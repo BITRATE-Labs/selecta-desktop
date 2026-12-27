@@ -1,10 +1,10 @@
 // The audience mic: pick it, check it in headphones, go on air. Voice chat
 // between DJs is separate and never reaches the crowd.
 import { useEffect, useRef, useState } from "react";
-import { complain, send, type Snapshot } from "./api";
+import { act, complain, roleName, send, type Snapshot } from "./api";
 import { LivePanel } from "./audio-routing";
 import { Icon } from "./icons";
-import { audienceMic, micSolo } from "./mic-rules";
+import { audienceMic } from "./mic-rules";
 import { useStopFirst } from "./stop-first";
 
 /** Picking one opens it muted. The decks and the outputs play on. */
@@ -13,7 +13,7 @@ export function MicDevice({ s }: { s: Snapshot }) {
   const { microphone = "" } = choice;
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
-  const blocked = s.room?.role !== "solo" || !!s.review;
+  const blocked = !!s.review;
   const names = microphones.includes(microphone)
     ? microphones
     : microphone
@@ -22,7 +22,7 @@ export function MicDevice({ s }: { s: Snapshot }) {
   return (
     <>
       <label>
-        Microphone · the audience hears this
+        Audience mic
         <select
           value={microphone}
           data-id="wasapi-mic"
@@ -49,21 +49,16 @@ export function MicDevice({ s }: { s: Snapshot }) {
           {error || s.audio.mic_error}
         </p>
       )}
-      <small>
-        {s.review
-          ? "Go back to the decks to choose one."
-          : blocked
-            ? micSolo
-            : microphone
-              ? s.audio.local.mic
-                ? "You are on air."
-                : "Nobody hears it until you go on air."
-              : "Pick one to talk to the audience."}
-        {microphone &&
-          s.record?.[1] &&
-          s.recordings?.automatic &&
-          " Going on air saves Selecta’s recording so far. The next one is WAV only."}
-      </small>
+      {blocked ? (
+        <small>Go back to the decks to choose one</small>
+      ) : (
+        microphone &&
+        s.room?.role === "solo" &&
+        s.record?.[1] &&
+        s.recordings?.automatic && (
+          <small>Going on air starts a new WAV-only recording.</small>
+        )
+      )}
     </>
   );
 }
@@ -79,19 +74,19 @@ export function AudienceMic({ s, setup }: { s: Snapshot; setup: () => void }) {
     if (error) complain(error);
   }, [error]);
   if (!mic) return prompt;
-  const { live, blocked, mode } = mic;
+  const { live, other, mode } = mic;
+  const on = live || !!other;
   return (
     <>
       <button
-        className={live ? "micOpen" : "bare"}
-        data-id={live ? "mute-mic" : "enable-mic"}
+        className={on ? "micOpen" : "bare"}
+        data-id={on ? "mute-mic" : "enable-mic"}
         // An agent may turn it off, never on.
-        data-agent-secret={live ? undefined : true}
-        aria-pressed={live}
-        aria-disabled={blocked}
+        data-agent-secret={on ? undefined : true}
+        aria-pressed={on}
         data-hint={mic.hint}
         onClick={(e) => {
-          if (blocked) complain(micSolo);
+          if (other) void act(0, s.view.board.decks[0], "mic", 0);
           else if (live || e.isTrusted)
             attempt("use the audience mic", () =>
               send("local_audio", {
@@ -103,7 +98,7 @@ export function AudienceMic({ s, setup }: { s: Snapshot; setup: () => void }) {
         }}
       >
         <Icon name="vocal" size={14} />
-        {mic.label}
+        {other ? roleName(other, s.room?.group) + " on air" : mic.label}
       </button>
       {mic.loud && (
         <b className="bad" role="alert">
@@ -141,7 +136,7 @@ export function AudienceMic({ s, setup }: { s: Snapshot; setup: () => void }) {
       >
         {open && (
           <>
-            {!blocked && <LivePanel s={s} attempt={attempt} />}
+            <LivePanel s={s} attempt={attempt} />
             {s.audio.choice.asio ? (
               <button
                 onClick={() => {

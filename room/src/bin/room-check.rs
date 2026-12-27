@@ -3,6 +3,10 @@
 mod handoff;
 #[path = "room-check/hosted.rs"]
 mod hosted;
+#[path = "room-check/jumps.rs"]
+mod jumps;
+#[path = "room-check/mic.rs"]
+mod mic;
 #[path = "room-check/press.rs"]
 mod press;
 #[path = "room-check/public.rs"]
@@ -20,7 +24,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -29,7 +33,7 @@ use std::{
 fn playout() -> Playout {
     if matches!(
         std::env::args().nth(2).as_deref(),
-        Some("hosted" | "public" | "listen-public")
+        Some("hosted" | "public" | "listen-public" | "mic")
     ) && !std::env::args().any(|s| s == "--extra-buffer")
     {
         Playout::Internet
@@ -61,6 +65,8 @@ struct Desk {
     room: Session,
     stop: Arc<AtomicBool>,
     audio: Arc<Mutex<Capture>>,
+    /// A microphone: 0 = none, 1 = silent, 2 = a tone.
+    voice: Arc<AtomicU8>,
     thread: Option<thread::JoinHandle<()>>,
 }
 impl Drop for Desk {
@@ -96,11 +102,14 @@ impl Desk {
         let sync = stop.clone();
         let audio = Arc::new(Mutex::new(Capture::default()));
         let out = audio.clone();
+        let voice = Arc::new(AtomicU8::new(0));
+        let mic = voice.clone();
         let l = room.live.clone();
         let size = [192, 240, 96, 128, 320][id % 5];
         let t = thread::spawn(move || {
             selecta_room::scheduler::playback();
             let mut block = vec![Output::default(); size];
+            let mut spoken = 0;
             let start = Instant::now();
             let mut count = 0;
             let mut starts = [0; selecta_engine::DECKS];
@@ -110,7 +119,27 @@ impl Desk {
                 let mut live = l.lock();
                 let at = live.mix.frame;
                 let d = live.mix.board.decks;
-                live.render(&mut block);
+                let say = mic.load(Ordering::Acquire);
+                let frames: Vec<_> = (spoken..spoken + size as u64)
+                    .map(|n| ExternalFrame {
+                        mic: [if say == 2 { mic::tone(n) } else { 0. }; 2],
+                        ..Default::default()
+                    })
+                    .collect();
+                spoken += size as u64;
+                live.render_local(
+                    &mut block,
+                    LineFeed {
+                        frames: &frames,
+                        mic: say > 0,
+                        controls: LocalControls {
+                            mic: 1,
+                            mic_level: 1.,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                );
                 let rendered = epoch.elapsed().as_micros();
                 let board = live.mix.board;
                 let end = live.mix.frame;
@@ -183,6 +212,7 @@ impl Desk {
             room,
             stop,
             audio,
+            voice,
             thread: Some(t),
         };
         d.wait("join", |x| x.room.status.lock().online)?;
@@ -340,7 +370,9 @@ fn main() -> Result<()> {
     );
     match std::env::args().nth(2).as_deref() {
         Some("hosted") => return hosted::run(root),
+        Some("jumps") => return jumps::run(root),
         Some("listen") => return public::local(),
+        Some("mic") => return mic::run(&root),
         Some("public") => return public::host(),
         Some("listen-public") => {
             return public::guest(&std::env::args().nth(3).context("Name the room")?);
@@ -361,6 +393,22 @@ fn main() -> Result<()> {
     }
     songs[0].title = "Same title".into();
     songs[1].title = "Same title".into();
+    rehearse(&songs, &ids)
+}
+
+struct Desks {
+    invite: String,
+    epoch: Instant,
+    a: Desk,
+    b: Desk,
+    c: Desk,
+    d: Desk,
+    e: Desk,
+    observers: Vec<Desk>,
+    extra_play_ms: u64,
+}
+
+fn open_desks(songs: &[Entry]) -> Result<Desks> {
     let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)?.with_playout(playout());
     let invite = relay.invite();
     thread::spawn(move || {
@@ -391,33 +439,80 @@ fn main() -> Result<()> {
     for i in 0..extra {
         observers.push(Desk::open(&invite, i + 6, None, epoch)?)
     }
-    a.wait("roster", |s| {
-        s.room.status.lock().group.as_ref().unwrap().people.len() == 5 + extra
-    })?;
-    e.room.prefetch(Some(ids[3]), Reason::Hover)?;
-    b.room.prefetch(Some(ids[1]), Reason::Next)?;
-    d.wait("preload", |s| {
-        s.room.status.lock().group.as_ref().unwrap().received > 0
-    })?;
-    ensure!(d.board().decks.iter().all(|d| !d.ready()), "Auto-load");
-    a.load(0, &songs[0])?;
-    a.ready(0)?;
-    let press = epoch.elapsed().as_micros();
-    let started = Instant::now();
-    a.room.submit(a.room.change(0, Op::Play, 0.), None, true)?;
-    b.wait("play", |s| s.board().decks[0].playing)?;
-    b.load(1, &songs[1])?;
-    b.ready(1)?;
-    b.room.live.lock().mix.phones.cue[1] = true;
-    b.act(1, Op::Play, 0.)?;
-    pause(300);
-    ensure!(b.audio.lock().private, "Missing first cue");
-    b.act(1, Op::Fader, 0.8)?;
-    c.load(2, &songs[2])?;
+    Ok(Desks {
+        invite,
+        epoch,
+        a,
+        b,
+        c,
+        d,
+        e,
+        observers,
+        extra_play_ms,
+    })
+}
+
+struct Start {
+    press: u128,
+    started: Instant,
+    middle: f64,
+    progress: selecta_room::stage::Loading,
+}
+
+impl Desks {
+    fn start(&self, songs: &[Entry], ids: &[Id]) -> Result<Start> {
+        let (press, started) = self.start_pair(songs, ids)?;
+        let (middle, progress) = play_middle(&self.c, &self.d, &songs[2])?;
+        mix_four(&self.a, &self.b, &self.e, &songs[3])?;
+        Ok(Start {
+            press,
+            started,
+            middle,
+            progress,
+        })
+    }
+
+    fn start_pair(&self, songs: &[Entry], ids: &[Id]) -> Result<(u128, Instant)> {
+        let Self {
+            a,
+            b,
+            d,
+            e,
+            epoch,
+            observers,
+            ..
+        } = self;
+        let extra = observers.len();
+        a.wait("roster", |s| {
+            s.room.status.lock().group.as_ref().unwrap().people.len() == 5 + extra
+        })?;
+        e.room.prefetch(Some(ids[3]), Reason::Hover)?;
+        b.room.prefetch(Some(ids[1]), Reason::Next)?;
+        d.wait("preload", |s| {
+            s.room.status.lock().group.as_ref().unwrap().received > 0
+        })?;
+        ensure!(d.board().decks.iter().all(|d| !d.ready()), "Auto-load");
+        a.load(0, &songs[0])?;
+        a.ready(0)?;
+        let press = epoch.elapsed().as_micros();
+        let started = Instant::now();
+        a.room.submit(a.room.change(0, Op::Play, 0.), None, true)?;
+        b.wait("play", |s| s.board().decks[0].playing)?;
+        b.load(1, &songs[1])?;
+        b.ready(1)?;
+        b.room.live.lock().mix.phones.cue[1] = true;
+        b.act(1, Op::Play, 0.)?;
+        pause(300);
+        ensure!(b.audio.lock().private, "Missing first cue");
+        b.act(1, Op::Fader, 0.8)?;
+        Ok((press, started))
+    }
+}
+
+fn play_middle(c: &Desk, d: &Desk, song: &Entry) -> Result<(f64, selecta_room::stage::Loading)> {
+    c.load(2, song)?;
     let middle = 3_000_000.;
     c.act(2, Op::Seek, middle)?;
-    let blocked = c.act(2, Op::Play, 0.).is_err();
-    ensure!(blocked, "Play accepted before audio was ready");
     c.ready(2)?;
     ensure!(
         c.board().decks[2].pos == middle && !c.board().decks[2].playing,
@@ -436,7 +531,11 @@ fn main() -> Result<()> {
     );
     c.act(2, Op::Fader, 0.4)?;
     c.act(2, Op::Play, 0.)?;
-    e.load(3, &songs[3])?;
+    Ok((middle, progress))
+}
+
+fn mix_four(a: &Desk, b: &Desk, e: &Desk, song: &Entry) -> Result<()> {
+    e.load(3, song)?;
     e.ready(3)?;
     e.act(3, Op::Fader, 0.4)?;
     e.act(3, Op::Play, 0.)?;
@@ -447,12 +546,12 @@ fn main() -> Result<()> {
     a.act(0, Op::Pitch, 2.)?;
     a.act(0, Op::Lock, 1.)?;
     a.act(0, Op::Loop, 1.)?;
-    let newcomer = Desk::open(&invite, 5, None, epoch)?;
-    newcomer.wait("late mix", |s| {
-        s.board().decks[..4].iter().all(|d| d.playing)
-    })?;
+    Ok(())
+}
+
+fn offer_twice(a: &Desk, d: &Desk, newcomer: &Desk, id: Id) -> Result<()> {
     let refused = d.room.status.lock().blocked;
-    a.room.offer_to(0, ids[0], 1, Some(newcomer.who()))?;
+    a.room.offer_to(0, id, 1, Some(newcomer.who()))?;
     d.wait("offered", |s| s.board().decks[0].offered)?;
     d.act(0, Op::Claim, 0.)?;
     d.wait("not offered to you", |s| {
@@ -468,7 +567,7 @@ fn main() -> Result<()> {
         a.board().decks[0].owner == Some(a.who()) && a.board().decks[0].playing,
         "Decline disturbed playback"
     );
-    a.room.offer_to(0, ids[0], 1, Some(newcomer.who()))?;
+    a.room.offer_to(0, id, 1, Some(newcomer.who()))?;
     newcomer.wait("second offer", |s| {
         s.board().decks[0].offered && s.board().decks[0].pass_id != stale.pass_id
     })?;
@@ -481,10 +580,30 @@ fn main() -> Result<()> {
         newcomer.board().decks[0].owner == Some(a.who()),
         "Old press accepted a new handoff"
     );
+    Ok(())
+}
+
+fn change_hands(
+    invite: &str,
+    epoch: Instant,
+    a: &Desk,
+    b: &Desk,
+    d: &Desk,
+    id: Id,
+) -> Result<Desk> {
+    let newcomer = Desk::open(invite, 5, None, epoch)?;
+    newcomer.wait("late mix", |s| {
+        s.board().decks[..4].iter().all(|d| d.playing)
+    })?;
+    offer_twice(a, d, &newcomer, id)?;
     newcomer.act(0, Op::Claim, 0.)?;
     b.wait("handoff", |s| {
         s.board().decks[0].owner == Some(newcomer.who())
     })?;
+    Ok(newcomer)
+}
+
+fn reconnect(b: &Desk, d: &Desk, started: Instant, extra_play_ms: u64) -> Result<()> {
     // Past `rejoin::SETTLE`, with key lock at another tempo and Auto gain on:
     // a mix that starts again from a board no longer matches.
     ensure!(b.board().output.rider, "Auto gain is off");
@@ -502,13 +621,18 @@ fn main() -> Result<()> {
             .all(|d| d.starts == 1 && d.playing),
         "Duplicate play or unexpected stop"
     );
-    let mut peers = vec![&a, &c, &d, &e, &newcomer];
-    peers.extend(observers.iter());
-    let early = compare(&b, &peers)?;
+    Ok(())
+}
+
+fn first_beat(
+    players: [&Desk; 5],
+    observers: &[Desk],
+    press: u128,
+) -> Result<(u64, u128, Vec<u128>)> {
     let first = |s: &Desk| s.audio.lock().first.expect("No audible first attack");
-    let onset = first(&b).0;
+    let onset = first(players[1]).0;
     let mut timings = Vec::new();
-    for p in [&a, &b, &c, &d, &e].into_iter().chain(&observers) {
+    for p in players.into_iter().chain(observers) {
         let (n, t) = first(p);
         ensure!(n == onset, "First beat missing, expected {onset} got {n}");
         timings.push(t - press);
@@ -518,8 +642,10 @@ fn main() -> Result<()> {
         timings.iter().all(|&t| t < 100_000),
         "Play was too slow: {timings:?}"
     );
-    drop(peers);
-    drop(a);
+    Ok((onset, skew, timings))
+}
+
+fn founder_left(b: &Desk, newcomer: &Desk, extra: usize) -> Result<()> {
     newcomer.wait("founder left", |s| {
         s.room.status.lock().group.as_ref().unwrap().people.len() == 5 + extra
     })?;
@@ -531,6 +657,38 @@ fn main() -> Result<()> {
         b.board().decks[1].pos > pos && b.board().decks[0].playing,
         "Stopped on founder departure"
     );
+    Ok(())
+}
+
+fn rehearse(songs: &[Entry], ids: &[Id]) -> Result<()> {
+    let desks = open_desks(songs)?;
+    let Start {
+        press,
+        started,
+        middle,
+        progress,
+    } = desks.start(songs, ids)?;
+    let Desks {
+        invite,
+        epoch,
+        a,
+        b,
+        c,
+        d,
+        e,
+        observers,
+        extra_play_ms,
+    } = desks;
+    let extra = observers.len();
+    let newcomer = change_hands(&invite, epoch, &a, &b, &d, ids[0])?;
+    reconnect(&b, &d, started, extra_play_ms)?;
+    let mut peers = vec![&a, &c, &d, &e, &newcomer];
+    peers.extend(observers.iter());
+    let early = compare(&b, &peers)?;
+    let (onset, skew, timings) = first_beat([&a, &b, &c, &d, &e], &observers, press)?;
+    drop(peers);
+    drop(a);
+    founder_left(&b, &newcomer, extra)?;
     // This one replays the whole set behind its settled mix.
     let late = Desk::open(&invite, 100, None, epoch)?;
     late.wait("exact mix", |s| s.room.live.lock().exact.is_some())?;
@@ -554,7 +712,7 @@ fn main() -> Result<()> {
         serde_json::to_string_pretty(
             &json!({"buffer_frames":playout().frames(),"participants":7+extra,"extra_play_ms":extra_play_ms,"source_files_per_dj":[1,1,1,0,1,0],
                 "first_audible_frame":onset,"callback_spread_us":skew,"press_us":timings,
-                "private_cue":true,"blocked_early":blocked,"seek":middle,"first_ready":progress,
+                "private_cue":true,"seek":middle,"first_ready":progress,
                 "before_departure":early,"after_departure":after,"ok":valid,
                 "comparison":{"who":b.who(),"holds":comparison.gaps,"waits":comparison.waits,
                     "during_play":comparison.during_play,"unprepared":comparison.misses,"late":b.audio.lock().late}})

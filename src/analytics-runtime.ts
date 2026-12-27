@@ -7,6 +7,8 @@ import {
   reporter,
   type Capture,
   type Surface,
+  type UsageKey,
+  type UsageSettings,
 } from "./analytics-core";
 import { observeJoins } from "./analytics-join";
 import { nearMiss, type Point } from "./control-stats";
@@ -22,9 +24,13 @@ export const analyticsConfigured =
   !!destination &&
   import.meta.env.PROD &&
   (windows || location.origin === "https://selecta.basicbit.net");
+// Resolve the one-time usage choice before opening another launch dialog.
+// A disabled build or a web page never waits for the native profile check.
+let checking = analyticsConfigured && windows;
+export const usagePending = () => checking;
 const key = "selecta.usage.v1";
 const listeners = new Set<() => void>();
-let ui = { ready: false, name: "" };
+let ui = { ready: false, name: "", unseen: false, desk: false };
 export const summary = () => ui;
 export function subscribe(fn: () => void) {
   listeners.add(fn);
@@ -32,19 +38,32 @@ export function subscribe(fn: () => void) {
     listeners.delete(fn);
   };
 }
-type Choice = { enabled: boolean; named: boolean };
-const off = { enabled: false, named: false };
+type Choice = { enabled: boolean; named: boolean; settings: boolean };
+// The desktop shares unless the DJ turns it off, with the DJ name. Nothing is
+// sent while `unseen`: the switch has not been shown here yet. The website
+// shares only after a visitor turns it on.
+export const onByDefault = windows;
+const off = { enabled: false, named: false, settings: false };
 let consent: Choice = off;
 export const choice = () => consent;
 export const reportingId = () =>
-  consent.enabled ? (guest ? "guest:" + guest : "account:" + scope) : "";
+  consent.enabled
+    ? scope === "guest"
+      ? "guest:" + guest
+      : "account:" + scope
+    : "";
 let metrics: ReturnType<typeof reporter> | undefined;
 let surface: Surface;
+let settingsSource: UsageSettings | undefined;
+// Kept until the visit ends, even after revocation. Turning the switch back
+// on must not send a second snapshot in the same visit.
+let settingsReport: AbortController | undefined;
 let layout = "",
   lastPlay = -Infinity,
   attempt = 0;
 let scope = "",
   guest = "",
+  unseen = false,
   pending: AbortController | undefined;
 let stopControls: (() => void) | undefined;
 type Native = (action: string, row?: Capture) => Promise<boolean>;
@@ -66,12 +85,14 @@ function update() {
     /* storage blocked */
   }
   if (metrics && consent.named && ui.name !== label) metrics.label(label);
-  ui = { ready: true, name: label };
+  ui = { ready: true, name: label, unseen, desk: !!settingsSource };
   listeners.forEach((f) => f());
 }
 function reset() {
   pending?.abort();
   pending = undefined;
+  settingsReport?.abort();
+  settingsReport = undefined;
   stopControls?.();
   stopControls = undefined;
   if (metrics && native) void native("stop");
@@ -82,9 +103,32 @@ function reset() {
   consent = off;
   lastPlay = -Infinity;
   guest = "";
+  unseen = false;
+}
+function shareSettings() {
+  if (!metrics || !settingsSource || !consent.settings || settingsReport)
+    return;
+  settingsReport = new AbortController();
+  try {
+    if (native) void native("settings");
+    metrics.settings(settingsSource);
+  } catch {
+    // A damaged preference must not interfere with the desk.
+  }
+}
+function delivery(row?: Capture) {
+  return row?.event === "settings_changed" ? settingsReport : pending;
 }
 function deliver(row: Capture) {
-  if (!destination || !pending || !consent.enabled || scope !== id()) return;
+  const request = delivery(row);
+  if (
+    !destination ||
+    !request ||
+    request.signal.aborted ||
+    !consent.enabled ||
+    scope !== id()
+  )
+    return;
   try {
     if (native) {
       void native("event", row);
@@ -97,65 +141,110 @@ function deliver(row: Capture) {
       redirect: "error",
       headers: { "Content-Type": "application/json" },
       keepalive: true,
-      signal: pending.signal,
+      signal: request.signal,
       body: JSON.stringify({ ...row, api_key: destination.token }),
     }).catch(() => {});
   } catch {
     /* Never interrupt playback for analytics. */
   }
 }
+
+type SavedChoice = Choice & { scope: string; guest: string };
+
+function currentChoice(
+  profile: string,
+  prompt: boolean,
+  saved: SavedChoice | null,
+): Choice {
+  const enabled =
+    !!profile &&
+    !prompt &&
+    (windows || saved?.scope === profile) &&
+    saved?.enabled === true &&
+    (profile !== "guest" || !!accountKey(saved.guest));
+  return {
+    enabled,
+    named: enabled && saved.named === true,
+    settings: enabled && saved.scope === profile && saved.settings === true,
+  };
+}
+
+function changeConsent(active: ReturnType<typeof reporter>, next: Choice) {
+  const prior = consent;
+  consent = next;
+  if (prior.named !== next.named) active.label(next.named ? name() : "");
+  if (prior.settings && !next.settings) {
+    settingsReport?.abort();
+    if (native) void native("settings");
+  }
+  shareSettings();
+}
+
+function startReporting(next: Choice, savedGuest: string, late: boolean) {
+  guest = savedGuest;
+  consent = next;
+  pending = new AbortController();
+  if (native) void native("start");
+  metrics = reporter(windows ? "windows" : "web", surface, version, deliver);
+  metrics.start(scope === "guest" ? guest : scope, scope !== "guest", late);
+  if (surface === "desk") {
+    observeJoins(metrics);
+    stopControls = controls(metrics);
+    shareSettings();
+  }
+  if (consent.named && name() === ui.name && ui.name) metrics.label(ui.name);
+}
+
 function sync(late: boolean) {
-  reset();
-  scope = id() ?? "";
+  const profile = id() ?? "";
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (
-      scope &&
-      saved?.scope === scope &&
-      saved.enabled === true &&
-      (scope !== "guest" || accountKey(saved.guest))
-    ) {
-      guest = scope === "guest" ? saved.guest : "";
-      consent = { enabled: true, named: saved.named === true };
-      pending = new AbortController();
-      if (native) void native("start");
-      metrics = reporter(
-        windows ? "windows" : "web",
-        surface,
-        version,
-        deliver,
-      );
-      metrics.start(guest || scope, !guest, late);
-      if (surface === "desk") {
-        observeJoins(metrics);
-        stopControls = controls(metrics);
-      }
-      if (consent.named && name() === ui.name && ui.name)
-        metrics.label(ui.name);
+    // 0.8.0 could share without the DJ name. That is no yes to it: show the switch.
+    const prompt =
+      windows &&
+      saved?.enabled !== false &&
+      !(saved?.named && accountKey(saved.guest));
+    const next = currentChoice(profile, prompt, saved);
+    // A preference change here or in another tab is still the same visit.
+    if (metrics && next.enabled && profile === scope && saved.guest === guest) {
+      changeConsent(metrics, next);
+      update();
+      return;
     }
+    reset();
+    scope = profile;
+    unseen = prompt;
+    if (next.enabled) startReporting(next, saved.guest, late);
   } catch {
     reset();
+    scope = profile;
   }
   update();
 }
-export function configure(next: Choice) {
+export function configure(requested: Choice) {
   if (!ui.ready || !scope || scope !== id()) return false;
+  const next = {
+    ...requested,
+    // Other web pages share this storage but cannot grant this permission.
+    settings:
+      requested.enabled &&
+      (settingsSource ? requested.settings === true : consent.settings),
+  };
   try {
-    if (!next.enabled) localStorage.removeItem(key);
+    if (!next.enabled && !windows) localStorage.removeItem(key);
+    else if (!next.enabled)
+      localStorage.setItem(key, JSON.stringify({ enabled: false }));
     else
       localStorage.setItem(
         key,
         JSON.stringify({
           ...next,
           scope,
-          guest: scope === "guest" ? guest || crypto.randomUUID() : "",
+          guest:
+            windows || scope === "guest" ? guest || crypto.randomUUID() : "",
         }),
       );
-    if (next.enabled && consent.enabled) {
-      consent = next;
-      metrics?.label(next.named ? name() : "");
-      update();
-    } else sync(true);
+    sync(true);
     return true;
   } catch {
     reset();
@@ -163,11 +252,37 @@ export function configure(next: Choice) {
     return false;
   }
 }
+export function toggleUsage(option: UsageKey, checked: boolean) {
+  if (option !== "usage.selecta" && !consent.enabled && !unseen) return false;
+  const next = { ...consent, enabled: true, named: windows || consent.named };
+  switch (option) {
+    case "usage.selecta":
+      next.enabled = checked;
+      next.settings = false;
+      break;
+    case "usage.named":
+      if (windows) return false;
+      next.named = checked;
+      break;
+    case "usage.settings":
+      if (!settingsSource) return false;
+      next.settings = checked;
+      break;
+  }
+  if (!configure(next)) return false;
+  settingsSource?.touch(option);
+  return true;
+}
+/** The switch was on screen and left on. */
+export function seen() {
+  if (ui.unseen) configure({ enabled: true, named: true, settings: false });
+}
 let active = false;
-export function activate(page: Surface) {
+export function activate(page: Surface, source?: UsageSettings) {
   if (!analyticsConfigured || active) return;
   active = true;
   surface = page;
+  settingsSource = page === "desk" ? source : undefined;
   let closed = false;
   function storage(e: StorageEvent) {
     if (e.key === key || e.key === null) sync(true);
@@ -177,7 +292,7 @@ export function activate(page: Surface) {
     if (!ui.ready) return;
     if (id() !== scope) {
       try {
-        localStorage.removeItem(key);
+        if (!windows) localStorage.removeItem(key);
       } catch {
         /* storage blocked */
       }
@@ -191,11 +306,12 @@ export function activate(page: Surface) {
       // Serialize IPC so stop cannot be overtaken by an earlier start.
       let tail = Promise.resolve(false);
       native = (action, row) => {
-        const epoch = pending;
+        const epoch = delivery(row);
+        const enabled = action === "settings" ? consent.settings : undefined;
         tail = tail.then(() => {
           if (epoch?.signal.aborted) return false;
           return invoke<boolean>("request", {
-            req: { cmd: "selecta_analytics", action, row },
+            req: { cmd: "selecta_analytics", action, row, enabled },
           }).catch(() => false);
         });
         return tail;
@@ -207,16 +323,25 @@ export function activate(page: Surface) {
     window.addEventListener("selecta-profile", update);
     sync(false);
   }
-  void boot().catch(() => {});
+  void boot()
+    .catch(() => {})
+    .finally(() => {
+      if (!closed && checking) {
+        checking = false;
+        listeners.forEach((f) => f());
+      }
+    });
   return () => {
     closed = true;
     active = false;
+    checking = analyticsConfigured && windows;
     unsubscribe();
     window.removeEventListener("storage", storage);
     window.removeEventListener("selecta-profile", update);
     metrics?.flush(performance.now());
     reset();
-    ui = { ready: false, name: "" };
+    settingsSource = undefined;
+    ui = { ready: false, name: "", unseen: false, desk: false };
   };
 }
 function controls(a: ReturnType<typeof reporter>) {

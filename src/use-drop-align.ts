@@ -16,6 +16,7 @@ import {
   loadStart,
   dropLeader,
   choosePhrase,
+  noMatch,
   preparedPosition,
 } from "./drop-align";
 import { startChoice, type StartChoice } from "./start-choice";
@@ -151,7 +152,7 @@ export function useDropAlign(
             r.preview,
             board.decks[r.preview.side],
             b,
-            bpm(board, r.leader),
+            bpm(board, r.preview.side),
             HZ,
             songs[r.preview.side],
           )
@@ -171,7 +172,7 @@ export function useDropAlign(
         if (r.preview) cancel();
         else preparePaused();
         complain(
-          "Deck " + (side + 1) + " paused. No matching phrase in range.",
+          "Deck " + (side + 1) + " paused. " + noMatch(a, b, incoming) + ".",
         );
         continue;
       }

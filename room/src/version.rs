@@ -7,20 +7,21 @@ use std::fmt;
 pub const APP: &str = env!("CARGO_PKG_VERSION");
 pub const ROOM: Network = Network {
     major: 2,
-    // 2.9 adds listeners from the public room list. Their access role,
-    // requests and reactions would fail to parse in a 2.8 roster.
-    // 2.10 adds master headroom and soft clip. Every DJ must run the same
-    // master chain, including after a handoff.
-    // 2.11 adds Studio readiness and clock activation messages. Even
-    // browsers playing in Instant mode must understand the new protocol.
-    // 2.12 optionally routes private library messages between capable DJs.
-    // 2.13 expands deck arrays and moves the master and sampler FX targets.
-    // Four-deck peers cannot decode these snapshots or replay their edits.
-    // 2.14 carries resolved phrase markers. 2.13 peers receive legacy cues.
-    // 2.15 can select Studio bass and other instruments separately.
-    // 2.16 lets a DJ play their own copy of a track instead of downloading it.
-    minor: 16,
-    min_minor: 13,
+    // Raise the minor for a change both sides can do without. Raise the
+    // minimum too when the change alters the mix, because every computer in
+    // the room mixes for itself.
+    // 2.18: Sync holds at any distance between two tempos and counts 87 under
+    // 174 as half, a DJ's own copy is found before the track is sent, and
+    // shared tracks tell their length.
+    // 2.19: a jump waits for its audio and keeps its beat, a track without a
+    // grid brings the supplier's measurement, and pointers name everything
+    // they are in.
+    // 2.20: shared playlists hold tracks that their owner reads only when a DJ
+    // asks, and a browser DJ asks for the room's older moves to have its exact
+    // mix. A hand on one deck can move it off the beat without moving others.
+    // The audience mic is part of every mix, including in the browser.
+    minor: 20,
+    min_minor: 20,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +43,6 @@ impl fmt::Display for Network {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mismatch {
-    Unversioned,
     Invalid,
     GuestTooOld,
     RoomTooOld,
@@ -50,17 +50,12 @@ pub enum Mismatch {
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Unversioned => {
-                "This invite predates room versions. Ask for a fresh invite from an updated app."
-            }
             Self::Invalid => "The room version could not be read. Ask for a new invite.",
             Self::GuestTooOld if cfg!(target_arch = "wasm32") => {
                 "This page is out of date. Reload to update."
             }
-            Self::GuestTooOld => "This room needs a newer app. Check for updates before joining.",
-            Self::RoomTooOld => {
-                "This room uses an older format. Ask the leader to update and create a new room."
-            }
+            Self::GuestTooOld => "This room needs a newer Selecta. Update yours to join.",
+            Self::RoomTooOld => "This room runs an older Selecta. The host needs to update.",
         })
     }
 }
@@ -102,7 +97,7 @@ impl Network {
         Ok(net)
     }
     pub(crate) fn invitation(token: &str) -> Result<(&str, Self), Mismatch> {
-        let (ticket, stamp) = token.split_once('/').ok_or(Mismatch::Unversioned)?;
+        let (ticket, stamp) = token.split_once('/').ok_or(Mismatch::Invalid)?;
         let room = Self::read(stamp)?;
         ROOM.negotiate(room)?;
         Ok((ticket, room))

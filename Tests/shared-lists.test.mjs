@@ -3,7 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runnerImport } from "vite";
 import { playlistRows } from "../src/playlist-tree.ts";
-import { indexCrates, roomBrowser, roomLists } from "../src/shared-browser.ts";
+import { computerOrigin, computerParts } from "../src/computer-rows.ts";
+import {
+  addPage,
+  indexCrates,
+  roomBrowser,
+  roomLists,
+} from "../src/shared-browser.ts";
 
 globalThis.window = new EventTarget();
 const { listIndex, matchList, rankTree } = (
@@ -73,7 +79,12 @@ test("A changed library replaces the old one after its last page", () => {
     ...["host:c", "host:b", "host:d"],
     ...["dj-1:z", "dj-1:y"],
   ]);
-  assert.ok(now.every((c) => !c.loading && !c.loaded && !c.tracks.length));
+  assert.ok(now.every((c) => !c.loading && !c.loaded));
+  // A list that stayed shows its old tracks until they are read again.
+  assert.deepEqual(
+    now.map((c) => c.tracks.length),
+    [1, 1, 0, 1, 0],
+  );
   // Sharing nothing any more shows at once.
   index(now, some(0, true, item("c")), 5);
   assert.deepEqual(keys(index(now, some(0, false), 6)), ["dj-1:z", "dj-1:y"]);
@@ -126,9 +137,51 @@ test("Shared folders keep their nesting and the lists between them", () => {
     after.filter((r) => r.open === false).map((r) => r.name),
     ["2026"],
   );
-  // 0.7.12 sends no folders.
   const old = index([], page("host", 0, item("b"), item("a")));
   assert.deepEqual(names(tree(old)), ["B", "A"]);
+});
+
+test("18,000 shared tracks show at once and never blink", () => {
+  const some = (from, n) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: "t" + (from + i),
+      seconds: 61,
+    }));
+  const sent = (from, more) => ({
+    ...{ op: "page", owner: "host", key: "all", more },
+    tracks: some(from, 100),
+  });
+  let drawn = 0;
+  let room = index([], page("host", 0, item("all"), item("b")));
+  const read = (check) => {
+    for (let i = 0; i < 18000; i += 100) {
+      const next = addPage(room, sent(i, i < 17900));
+      if (next !== room) roomBrowser(next, drawn++);
+      room = next;
+      check(room[0].tracks.length, i + 100);
+    }
+  };
+  const start = performance.now();
+  read((shown, got) => assert.ok(shown > got / 2 && shown <= got));
+  const took = performance.now() - start;
+  console.log(`18,000 tracks in ${drawn} drawings, ${took.toFixed(0)} ms`);
+  assert.ok(drawn < 12);
+  const [first] = room[0].tracks;
+  assert.deepEqual(first.meta, { TotalTime: "61" });
+  assert.ok(first.remote && !("seconds" in first));
+  assert.ok(room[0].loaded && !room[0].loading);
+  const order = room[0].tracks.map((t) => t.id);
+  assert.deepEqual(
+    order,
+    some(0, 18000).map((t) => t.id),
+  );
+  // The owner's library changed. The rows stay until the new ones are here.
+  room = index(room, page("host", 0, item("all"), item("b")), 2);
+  assert.ok(!room[0].loaded);
+  read((shown) => assert.equal(shown, 18000));
+  assert.ok(room[0].loaded);
+  const gone = { ...sent(0, false), key: "gone" };
+  assert.equal(addPage(room, gone), room);
 });
 
 test("A search finds shared lists by name, folder and DJ", () => {
@@ -172,4 +225,45 @@ test("5,000 shared lists arrive and filter quickly", () => {
     `125 pages in ${arrive.toFixed(0)} ms, one key in ${type.toFixed(1)} ms`,
   );
   assert.ok(type < 250, "typing " + type);
+});
+
+test("Another computer's playlists use the same tree and search", () => {
+  const owner = "pc:00ff";
+  const lists = [
+    item("all"),
+    item("late", ["Rekordbox", "Sets"]),
+    item("b", ["Rekordbox", "Sets", "2026"]),
+    item("loose", ["Rekordbox"]),
+  ].map((l) => ({ ...l, owner, name: "LAPTOP" }));
+  const rows = playlistRows(roomLists(lists), undefined, new Map(), owner);
+  assert.deepEqual(names(rows), [
+    "ALL",
+    "Rekordbox",
+    "  Sets",
+    "    LATE",
+    "    2026",
+    "      B",
+    "  LOOSE",
+  ]);
+  // Opened by these keys, which no track and no room playlist has.
+  const keys = rows.filter((r) => r.list).map((r) => r.key);
+  assert.deepEqual(keys, [
+    "pc:00ff",
+    "pc:00ff/late",
+    "pc:00ff/b",
+    "pc:00ff/loose",
+  ]);
+  assert.deepEqual(computerParts(keys[0]), {
+    computer: "00ff",
+    key: undefined,
+  });
+  assert.deepEqual(computerParts(keys[1]), { computer: "00ff", key: "late" });
+  assert.equal(computerParts("room:x"), undefined);
+  for (const key of keys) assert.equal(computerOrigin(key), undefined);
+  const lib = { songs: [], demos: [], catalog: { playlists: [] } };
+  const found = listIndex(lib, lists).filter(matchList("laptop 2026"));
+  assert.deepEqual(
+    found.map((l) => [l.key, l.place]),
+    [["pc:00ff/b", "My computers › LAPTOP › Rekordbox › Sets › 2026"]],
+  );
 });

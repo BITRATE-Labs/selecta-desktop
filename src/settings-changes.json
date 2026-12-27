@@ -1,0 +1,21 @@
+[
+  {
+    "id": "0.8.1-columns",
+    "key": "browse.columns",
+    "was": {
+      "fields": ["artist", "key", "bpm", "plays"],
+      "numbers": true
+    },
+    "for": "everyone",
+    "after": "default",
+    "tell": true,
+    "says": ["Previous columns", "Position, artist, BPM, key, time and genre"]
+  },
+  {
+    "id": "0.8.1-jog-media",
+    "key": "midi.jog_media",
+    "was": false,
+    "tell": true,
+    "says": ["Off", "On"]
+  }
+]

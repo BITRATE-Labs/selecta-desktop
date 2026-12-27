@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseLayout } from "../src/stage-layout.ts";
+import { clockFor } from "../src/stage-live.ts";
+import { analyse, music } from "../src/stage-music.ts";
 import {
   agentScene,
   assign,
@@ -8,11 +10,13 @@ import {
   autoCue,
   chooseClip,
   cueOf,
+  footage,
+  hasWebcam,
   loadVenue,
   sceneTargets,
+  surfacesOf,
   transitionMs,
   validMedia,
-  withShader,
 } from "../src/visual-show.ts";
 const orbit = JSON.parse(
   readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
@@ -56,7 +60,7 @@ assert.equal(assign(orbit, ["dmx"], "cover.png").zones.at(-1).content, "blank");
 assert.equal(assign(orbit, ["tv-1"], "cover.png").zones[0].content, "image");
 assert.equal(validMedia("../file.webm"), false);
 // Shader scenes are cued like clips.
-const live = withShader(orbit, "auto");
+const live = assign(orbit, ids, "+auto");
 const shown = parseLayout(live).zones.filter((z) => z.content === "shader");
 assert.equal(shown.length, 7);
 assert.ok(shown.every((z) => z.scene === "auto" && z.intensity === 1));
@@ -72,6 +76,26 @@ assert.deepEqual(
     [1, 2],
   ],
 );
+// A tile goes to the selected screens, and on one screen under its layers.
+assert.deepEqual(surfacesOf(orbit, ["tv-1", "deck-1"], "orbit"), ["tv-1"]);
+{
+  const zone = (id, content, more) => ({
+    id,
+    content,
+    rect: [0, 0, 9, 9],
+    ...more,
+  });
+  const layered = {
+    zones: [
+      zone("base", "clip", { src: "a.webm" }),
+      zone("wave", "waveform", { overlay: true }),
+    ],
+  };
+  assert.deepEqual(surfacesOf(layered, ["wave"], "simple"), ["base"]);
+  const drawn = zone("live", "shader", { scene: "auto" });
+  const both = { zones: [...layered.zones, drawn] };
+  assert.deepEqual(surfacesOf(both, ["base"], "simple"), ["live"]);
+}
 const pair = assign(edited, ["tv-2", "tv-3", "deck-1x"], "+liquid");
 assert.deepEqual(
   pair.zones.slice(0, 4).map((z) => [cueOf(z), z.part, z.parts]),
@@ -104,8 +128,8 @@ assert.equal(
 );
 assert.equal(
   chooseClip(
-    ["+wild", "+logo", "+terrain"],
-    "+wild",
+    ["+ink", "+logo", "+terrain"],
+    "+ink",
     { "+terrain": "drop" },
     "drop",
   ),
@@ -115,34 +139,78 @@ const state = loadVenue(
   "orbit",
   {
     media: ["a.webm"],
-    layouts: { "eclipse-orbit": edited },
+    layouts: {},
     shows: { orbit: { revision: 1, layout: orbit, fadeMs: 0 } },
   },
   orbit,
 );
-assert.equal(state.draft.zones[0].content, "clip");
+assert.equal(state.draft.zones[0].content, "show");
 assert.equal(state.program.layout.zones[0].content, "show");
 assert.equal(state.banks[0].clips[0], "a.webm");
 assert.equal(transitionMs("fade", 120), 500);
 assert.equal(transitionMs("fade", 0), 500);
 assert.equal(transitionMs("cut", 120), 0);
-const m = { beat: 63, bpm: 174, playing: true, energy: 0.5, build: 0, drop: 0 };
+const m = {
+  beat: 63,
+  p64: 63,
+  bpm: 174,
+  playing: true,
+  energy: 0.5,
+  build: 0,
+  drop: 0,
+};
+const next = { ...m, beat: 64, p64: 0 };
 assert.equal(autoCue(undefined, m), null);
-assert.equal(autoCue(m, { ...m, beat: 64, drop: 1 }), "drop");
-assert.equal(autoCue(m, { ...m, beat: 64, playing: false }), null);
-assert.equal(autoCue(m, { ...m, beat: 128 }), null);
-assert.equal(autoCue(m, { ...m, beat: 64, energy: 0.1 }), "breakdown");
+assert.equal(autoCue(m, { ...next, drop: 1 }), "drop");
+assert.equal(autoCue(m, { ...next, playing: false }), null);
+assert.equal(autoCue(m, { ...next, beat: 128 }), null);
+assert.equal(autoCue(m, { ...next, energy: 0.1 }), "breakdown");
 assert.equal(chooseClip(["a", "b", "c"], "a", { c: "drop" }, "drop"), "c");
 assert.equal(chooseClip(["a", "b"], "a", { a: "drop" }, "drop"), "b");
 assert.equal(chooseClip(["a"], "a", {}, "build"), undefined);
+// The same track can have short and long phrases. Only the marked beats
+// should trigger Auto, even when several phrases cross a 64-beat boundary.
+{
+  const beat = (48000 * 60) / 174;
+  const starts = [16];
+  for (const beats of [32, 48, 60, 64, 96, 8, 16, 48])
+    starts.push(starts.at(-1) + beats);
+  const track = {
+    id: "auto",
+    bpm: 174,
+    beat,
+    grid: 0,
+    length: 512 * beat,
+    level: 0.7,
+    playing: true,
+    loop_in: 0,
+    loop_out: 0,
+    heard: true,
+    drop: 0,
+    lines: starts.map((n) => n * beat),
+  };
+  const changes = [];
+  let before;
+  for (let t = 0; t * 48 < track.length; t += 33) {
+    const pos = t * 48;
+    analyse(music, {
+      t,
+      count: 1,
+      master: 0.7,
+      cross: 0.5,
+      view: () => ({ ...track, pos }),
+    });
+    const now = clockFor(music, true);
+    if (autoCue(before, now)) changes.push(Math.round(pos / beat));
+    before = now;
+  }
+  assert.deepEqual(changes, starts);
+}
 console.log(
   "Visuals: isolated draft, Orbit protection, media, transitions and phrase cues passed",
 );
 
-assert.equal(
-  autoCue({ ...m, deckId: "a" }, { ...m, beat: 64, deckId: "b" }),
-  null,
-);
+assert.equal(autoCue({ ...m, deckId: "a" }, { ...next, deckId: "b" }), null);
 assert.throws(
   () =>
     loadVenue(
@@ -179,3 +247,40 @@ assert.throws(() =>
     },
   }),
 );
+
+// Next, Auto and the clip bank never put a clip where the DJ is.
+const booth = {
+  name: "Booth",
+  size: [1280, 720],
+  zones: [
+    { id: "main", rect: [0, 0, 1280, 720], content: "show" },
+    {
+      id: "Webcam1",
+      rect: [900, 40, 320, 180],
+      content: "webcam",
+      shape: "logo",
+      src: "crew.png",
+      overlay: true,
+    },
+  ],
+};
+const inBooth = { layouts: { booth }, media: ["crew.png"] };
+assert.deepEqual(sceneTargets(booth), ["main"]);
+for (const cue of ["next.webm", "+liquid"]) {
+  const after = assign(booth, ["main", "Webcam1"], cue);
+  assert.equal(cueOf(after.zones[0]), cue);
+  assert.equal(after.zones[1], booth.zones[1]);
+}
+assert.equal(cueOf(booth.zones[1]), undefined, "its logo is not a clip");
+assert.deepEqual(
+  footage(booth, ["main", "Webcam1"]).map((z) => z.id),
+  ["Webcam1"],
+);
+assert.equal(hasWebcam(booth), true);
+assert.equal(hasWebcam(orbit), false);
+assert.equal(hasWebcam(undefined), false);
+for (const action of ["preview", "take"])
+  assert.throws(
+    () => agentScene({ venue: "simple", name: "booth", action }, inBooth),
+    /webcam/,
+  );

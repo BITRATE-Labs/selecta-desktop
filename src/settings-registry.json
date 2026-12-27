@@ -1,333 +1,458 @@
-[
-  {
-    "key": "display.textSize",
+{
+  "display.textSize": {
     "label": "Text size",
-    "words": "font zoom scale bigger smaller windows",
+    "words": "accessibility font zoom scale bigger smaller windows",
     "section": "general",
-    "open": "text"
+    "open": "text",
+    "default": 0,
+    "page": "general",
+    "usage": true,
+    "min": 80,
+    "max": 225
   },
-  {
-    "key": "view.camelot",
+  "visuals.limitFlashing": {
+    "label": "Limit flashing",
+    "words": "accessibility photosensitive epilepsy strobe flashes visuals",
+    "section": "general",
+    "desktop": true,
+    "flag": "stage",
+    "page": "general",
+    "hold": true,
+    "external": true
+  },
+  "view.camelot": {
     "label": "Key notation",
     "words": "camelot musical open key",
-    "section": "general"
+    "section": "general",
+    "default": true,
+    "page": "general",
+    "usage": true
   },
-  {
-    "key": "start_with_windows",
-    "label": "Start Selecta with Windows",
+  "start_with_windows": {
+    "label": "Start in the tray with Windows",
     "words": "startup login boot tray autostart",
     "section": "general",
-    "desktop": true
+    "desktop": true,
+    "page": "general",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "keep_in_tray",
+  "keep_in_tray": {
     "label": "Keep in the tray when I close",
     "words": "background quit exit icon notification area",
     "section": "general",
-    "desktop": true
+    "desktop": true,
+    "page": "general",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "tray_ask",
+  "tray_ask": {
     "label": "Ask before closing to the tray",
     "words": "quit exit confirm",
     "section": "general",
-    "desktop": true
+    "desktop": true,
+    "page": "general",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "confirm_close",
+  "confirm_close": {
     "label": "Ask before closing",
     "words": "quit exit confirm",
     "section": "general",
-    "desktop": true
+    "desktop": true,
+    "page": "general",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "app.layout",
+  "app.layout": {
     "label": "Layout",
     "words": "customize show hide panel colors sizes",
     "section": "general",
     "open": "layout"
   },
-  {
-    "key": "view.deckCount",
+  "view.deckCount": {
     "label": "Visible decks",
     "words": "deck count two four six eight",
     "section": "general",
-    "open": "layout"
+    "open": "layout",
+    "default": 4,
+    "page": "general",
+    "usage": true,
+    "values": [2, 4, 6, 8]
   },
-  {
-    "key": "view.waveColor",
+  "view.waveColor": {
     "label": "Waveform colour",
     "words": "color 3 band classic rgb deck rekordbox",
     "section": "general",
-    "open": "layout"
+    "open": "layout",
+    "default": "3band",
+    "page": "general",
+    "usage": true,
+    "values": ["3band", "3band-classic", "rgb", "deck"]
   },
-  {
-    "key": "updates",
+  "updates": {
     "label": "Updates",
     "words": "version automatic notify upgrade",
     "section": "general",
-    "desktop": true
+    "desktop": true,
+    "page": "general",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "load.mode",
+  "load.mode": {
     "label": "Track loading",
     "words": "live load rekordbox assisted automatic cue",
-    "section": "decks"
+    "section": "decks",
+    "default": true,
+    "page": "decks",
+    "usage": true
   },
-  {
-    "key": "load.start",
+  "load.start": {
     "label": "Start at",
     "words": "preferred start phrase drop",
-    "section": "decks"
+    "section": "decks",
+    "default": "one",
+    "page": "decks",
+    "usage": true,
+    "values": ["beginning", "cue", "memory", "two", "one", "drop"]
   },
-  {
-    "key": "load.firstAtZero",
+  "load.firstAtZero": {
     "label": "Start at 0:00 when no other deck is playing",
     "words": "beginning",
-    "section": "decks"
+    "section": "decks",
+    "default": true,
+    "page": "decks",
+    "usage": true
   },
-  {
-    "key": "load.muted",
+  "load.muted": {
     "label": "Start muted",
     "words": "fader down silent",
-    "section": "decks"
+    "section": "decks",
+    "default": false,
+    "page": "decks",
+    "usage": true
   },
-  { "key": "sync", "label": "Sync on load", "section": "decks" },
-  {
-    "key": "lock",
+  "sync": {
+    "label": "Sync on load",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "lock": {
     "label": "Key lock on load",
     "words": "keylock master tempo",
-    "section": "decks"
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "remember",
+  "remember": {
     "label": "Remember each deck",
     "words": "pads crossfader",
-    "section": "decks"
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "smart_load",
+  "smart_load": {
     "label": "Smart deck loading",
     "words": "double-click empty deck",
-    "section": "decks"
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "studio",
+  "stop_memory": {
+    "label": "Memory cues",
+    "words": "previous next stops at cue call controller",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "stop_hot": {
+    "label": "Hot cues",
+    "words": "previous next stops at cue call controller",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "stop_loops": {
+    "label": "Loops",
+    "words": "previous next stops at cue call controller",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "stop_sections": {
+    "label": "Section starts",
+    "words": "previous next stops at cue call controller",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "stop_notes": {
+    "label": "Notes",
+    "words": "previous next stops at cue call controller",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "studio": {
     "label": "Prepare Studio stems",
     "words": "stems separation vocals",
     "section": "decks",
-    "flag": "stems"
+    "flag": "stems",
+    "page": "decks",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "decks.jumpPads",
+  "decks.jumpPads": {
     "label": "Beat jump pads",
     "words": "jump pads beats",
     "section": "decks",
-    "open": "jumps"
+    "open": "jumps",
+    "page": "decks",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "audio_outputs",
+  "audio_outputs": {
     "label": "Outputs",
     "words": "device speakers headphones cue asio wasapi driver controller connect microphone master sound card",
     "section": "audio"
   },
-  {
-    "key": "audio.master",
+  "audio.master": {
     "label": "Master EQ and dynamics",
     "words": "limiter compressor auto gain max boost headroom",
     "section": "audio",
     "open": "master"
   },
-  {
-    "key": "speakers",
+  "speakers": {
     "label": "Speaker level",
     "words": "volume booth monitor eq",
     "section": "audio",
-    "open": "audio"
+    "open": "audio",
+    "page": "audio",
+    "hold": true,
+    "native": true
   },
-  {
-    "key": "obs.output",
+  "obs.output": {
     "label": "OBS output",
     "words": "obs stream send master video",
     "section": "audio",
     "open": "audio",
     "desktop": true
   },
-  {
-    "key": "controller.policy",
+  "controller.policy": {
     "label": "Controller preset",
     "words": "assisted manual hardware midi",
-    "section": "controller"
+    "section": "controller",
+    "default": "assist",
+    "page": "controller",
+    "usage": true,
+    "values": ["assist", "manual", "hardware"]
   },
-  {
-    "key": "controller.ghosts",
+  "controller.ghosts": {
     "label": "Show physical positions in red when they differ",
     "words": "ghost pickup",
-    "section": "controller"
+    "section": "controller",
+    "default": true,
+    "page": "controller",
+    "usage": true
   },
-  {
-    "key": "controller.pickup",
+  "controller.selectNext": {
+    "label": "Select the next track after loading",
+    "words": "auto advance highlight browse midi",
+    "section": "controller",
+    "default": true,
+    "page": "controller",
+    "usage": true
+  },
+  "controller.pickup": {
     "label": "Knobs and faders",
     "words": "pickup catch instant room",
     "section": "controller"
   },
-  {
-    "key": "controller.settings",
+  "controller.settings": {
     "label": "Controller settings",
     "words": "ports lights jog flx4 flx6 flx10 auto-connect fader start",
     "section": "controller",
     "open": "midi"
   },
-  {
-    "key": "library.folders",
+  "library.folders": {
     "label": "Music folders",
     "words": "folders import watch",
     "section": "library",
     "open": "music"
   },
-  {
-    "key": "library.linked",
+  "library.linked": {
     "label": "Rekordbox and Serato",
     "words": "music libraries xml link",
     "section": "library",
     "open": "linked-libraries"
   },
-  {
-    "key": "library.duplicates",
+  "analysis_bpm": {
+    "label": "BPM range for analysis",
+    "words": "tempo beatgrid half double limit minimum maximum analyze tracks",
+    "section": "library",
+    "page": "library",
+    "usage": true,
+    "native": true
+  },
+  "library.duplicates": {
     "label": "Duplicate tracks",
     "words": "playlist already skip add",
-    "section": "library"
+    "section": "library",
+    "default": "ask",
+    "page": "library",
+    "usage": true,
+    "values": ["ask", "add", "skip"]
   },
-  {
-    "key": "library.computers",
+  "library.computers": {
     "label": "My computers",
-    "words": "pair code home laptop remote other pc copy",
+    "words": "link pair code home laptop remote other pc copy browser web visit",
     "section": "library",
     "desktop": true
   },
-  {
-    "key": "record.auto",
+  "record.auto": {
     "label": "Save sessions automatically",
     "words": "record automatic",
     "section": "recording",
-    "desktop": true
+    "desktop": true,
+    "default": true,
+    "page": "recording",
+    "usage": true,
+    "browser": false
   },
-  {
-    "key": "record.format",
+  "record.format": {
     "label": "Save as",
     "words": "wav replay stereo mix format",
-    "section": "recording"
+    "section": "recording",
+    "default": "both",
+    "page": "recording",
+    "usage": true,
+    "values": ["both", "audio", "replay"]
   },
-  {
-    "key": "record.folder",
+  "record.folder": {
     "label": "Folder",
     "words": "save location disk space",
     "section": "recording",
-    "desktop": true
+    "desktop": true,
+    "page": "recording",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "previews",
+  "previews": {
     "label": "Share previews in B2B",
     "words": "hover preview room",
-    "section": "rooms"
+    "section": "rooms",
+    "page": "rooms",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "room.startup",
+  "room.startup": {
     "label": "Start a room when Selecta opens",
     "words": "startup automatic host",
     "section": "rooms",
-    "desktop": true
+    "desktop": true,
+    "default": null,
+    "page": "rooms",
+    "hold": true
   },
-  {
-    "key": "voice.chat",
+  "voice.chat": {
     "label": "Voice chat",
     "words": "microphone mic push to talk key headphones mute talk friends",
     "section": "rooms",
     "open": "voice"
   },
-  {
-    "key": "vrdex.profile",
+  "vrdex.profile": {
     "label": "VRDex profile",
     "words": "vrdex pictures",
     "section": "rooms",
     "open": "vrdex"
   },
-  {
-    "key": "account.selecta",
+  "account.selecta": {
     "label": "Selecta account",
     "words": "account sign in friends",
     "section": "rooms",
     "open": "selecta"
   },
-  {
-    "key": "usage_analytics",
+  "usage_analytics": {
     "label": "Usage analytics",
     "words": "share usage telemetry tracking",
     "section": "privacy",
-    "open": "usage"
+    "open": "usage",
+    "page": "privacy",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "agent",
+  "agent": {
     "label": "Agent control",
     "words": "ai agent mcp api automation",
     "section": "privacy",
     "desktop": true,
-    "flag": "agent"
+    "flag": "agent",
+    "page": "privacy",
+    "hold": true,
+    "external": true
   },
-  {
-    "key": "view.agentMoves",
+  "view.agentMoves": {
     "label": "Flash controls an agent moves",
     "words": "agent highlight",
     "section": "privacy",
     "desktop": true,
-    "flag": "agent"
+    "flag": "agent",
+    "default": true,
+    "page": "privacy",
+    "usage": true
   },
-  {
-    "key": "seek_timeout_ms",
-    "label": "Wait for room audio",
-    "words": "seek timeout confirm",
-    "section": "decks",
-    "advanced": true
-  },
-  {
-    "key": "live_eject",
-    "label": "Skip confirmation when ejecting a playing track",
+  "live_eject": {
+    "label": "Skip confirmation when ejecting a playing track (Solo)",
     "words": "eject",
     "section": "decks",
-    "advanced": true
+    "advanced": true,
+    "page": "advanced",
+    "usage": true,
+    "native": true
   },
-  {
-    "key": "stem_cache",
+  "stem_cache": {
     "label": "Studio stems cache",
     "words": "disk space clear",
     "section": "decks",
     "advanced": true,
-    "flag": "stems"
+    "flag": "stems",
+    "page": "advanced",
+    "hold": true,
+    "native": true
   },
-  {
-    "key": "controller.midiLearn",
+  "controller.midiLearn": {
     "label": "MIDI Learn",
     "words": "mapping bindings map",
     "section": "controller",
     "advanced": true,
     "open": "mapping"
   },
-  {
-    "key": "view.readAhead",
+  "view.readAhead": {
     "label": "Preload local tracks",
     "words": "read ahead prepare",
     "section": "library",
-    "advanced": true
+    "advanced": true,
+    "default": true,
+    "page": "advanced",
+    "usage": true
   },
-  {
-    "key": "account.beatport",
+  "account.beatport": {
     "label": "Beatport",
     "words": "account sign in download quality",
     "section": "library",
     "open": "beatport"
   },
-  {
-    "key": "display.headset",
+  "display.headset": {
     "label": "Headset display",
     "words": "vr steamvr",
     "section": "general",
@@ -335,8 +460,7 @@
     "open": "headset",
     "flag": "steamvr"
   },
-  {
-    "key": "app.setup",
+  "app.setup": {
     "label": "Run setup again",
     "words": "first-time wizard welcome",
     "section": "general",
@@ -344,18 +468,1222 @@
     "open": "setup",
     "desktop": true
   },
-  {
-    "key": "tool.diagnostics",
+  "tool.diagnostics": {
     "label": "Diagnostics",
     "words": "logs problems debug",
     "section": "general",
     "open": "diagnostics"
   },
-  {
-    "key": "tool.heatmap",
-    "label": "Control heatmap",
-    "words": "heat map usage",
+  "view.loadMeter": {
+    "label": "Load meter in the bottom bar",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
     "section": "general",
-    "open": "heatmap"
+    "pane": "Decks",
+    "field": "loadMeter",
+    "words": "Decks layout show hide",
+    "desktop": true
+  },
+  "view.height": {
+    "label": "Deck height",
+    "default": 430,
+    "page": "layout.Decks",
+    "usage": true,
+    "min": 266,
+    "max": 750,
+    "per": "page",
+    "at": {
+      "stack": 330,
+      "browse": 306
+    }
+  },
+  "view.locked": {
+    "label": "Lock sizes",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "preset"
+  },
+  "view.mixerWidth": {
+    "label": "Mixer width",
+    "default": 390,
+    "page": "layout.Mixer",
+    "usage": true,
+    "min": 325,
+    "max": 520,
+    "per": "page"
+  },
+  "view.zoom": {
+    "label": "Visible beats",
+    "default": 8,
+    "page": "layout.Waves",
+    "usage": true,
+    "values": [
+      4, 8, 16, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+      384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072,
+      3584, 4096, 5120, 6144, 7168, 8192, 10240, 12288, 14336, 16384, 20480,
+      24576, 28672, 32768, 40960, 49152, 57344, 65536
+    ],
+    "per": "page",
+    "at": {
+      "stack": 16
+    }
+  },
+  "view.waveHeight": {
+    "label": "Stack height",
+    "default": 194,
+    "page": "layout.Waves",
+    "usage": true,
+    "min": 84,
+    "max": 360,
+    "per": "page",
+    "at": {
+      "stack": 144,
+      "review": 238
+    }
+  },
+  "view.playhead": {
+    "label": "Playhead",
+    "default": 50,
+    "page": "layout.Waves",
+    "usage": true,
+    "min": 10,
+    "max": 90,
+    "per": "page"
+  },
+  "view.values": {
+    "label": "Always show names and values",
+    "default": false,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "values",
+    "words": "Mixer layout show hide"
+  },
+  "view.knobLabels": {
+    "label": "Channel labels",
+    "default": "shared",
+    "page": "layout.Mixer",
+    "usage": true,
+    "values": ["shared", "quiet", "full"],
+    "per": "page"
+  },
+  "view.pads": {
+    "label": "Performance pads",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "review": false
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "pads",
+    "words": "Decks layout show hide"
+  },
+  "view.parts": {
+    "label": "Track parts and dual decks",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "parts",
+    "words": "Decks layout show hide"
+  },
+  "view.detail": {
+    "label": "Moving waveform",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Waves",
+    "field": "detail",
+    "words": "Waves layout show hide"
+  },
+  "view.overview": {
+    "label": "Whole track",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "overview",
+    "words": "Waves layout show hide"
+  },
+  "view.fitQuiet": {
+    "label": "Enlarge quieter waveforms",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "fitQuiet",
+    "words": "Waves layout show hide"
+  },
+  "view.ruler": {
+    "label": "Beatgrid",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "ruler",
+    "words": "Waves layout show hide"
+  },
+  "view.trackPhrases": {
+    "label": "Phrase and drop numbers",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "trackPhrases",
+    "words": "Waves layout show hide"
+  },
+  "view.half": {
+    "label": "Upper half only",
+    "default": false,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "half",
+    "words": "Waves layout show hide"
+  },
+  "view.markers": {
+    "label": "Cue and memory markers",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "markers",
+    "words": "Waves layout show hide"
+  },
+  "view.autoCues": {
+    "label": "Phrase marker diamonds",
+    "default": true,
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Waves",
+    "field": "autoCues",
+    "words": "Waves layout show hide"
+  },
+  "view.times": {
+    "label": "Time display",
+    "default": "both",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": ["both", "elapsed", "remaining"],
+    "per": "page"
+  },
+  "view.mirror": {
+    "label": "Swap left and right decks",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "mirror",
+    "words": "Decks layout show hide"
+  },
+  "view.flipRows": {
+    "label": "Swap top and bottom decks",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "flipRows",
+    "words": "Decks layout show hide"
+  },
+  "view.alphabetical": {
+    "label": "Channels in 1 2 3 4 order",
+    "default": false,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "alphabetical",
+    "words": "Mixer layout show hide"
+  },
+  "view.colorA": {
+    "label": "Deck 1 colour",
+    "default": "Lagoon",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorB": {
+    "label": "Deck 2 colour",
+    "default": "Tangerine",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorC": {
+    "label": "Deck 3 colour",
+    "default": "Violet",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorD": {
+    "label": "Deck 4 colour",
+    "default": "Jade",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorE": {
+    "label": "Deck 5 colour",
+    "default": "Rose",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorF": {
+    "label": "Deck 6 colour",
+    "default": "Gold",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorG": {
+    "label": "Deck 7 colour",
+    "default": "Ice",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.colorH": {
+    "label": "Deck 8 colour",
+    "default": "Orchid",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": [
+      "Lagoon",
+      "Tangerine",
+      "Jade",
+      "Violet",
+      "Rose",
+      "Gold",
+      "Ice",
+      "Orchid"
+    ],
+    "per": "page"
+  },
+  "view.pitch": {
+    "label": "Tempo fader",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false,
+      "controller": false,
+      "review": false
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "pitch",
+    "words": "Decks layout show hide"
+  },
+  "view.loop": {
+    "label": "Separate loop control",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "loop",
+    "words": "Decks layout show hide"
+  },
+  "view.jump": {
+    "label": "Separate phrase jump",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "jump",
+    "words": "Decks layout show hide"
+  },
+  "view.sync": {
+    "label": "Show Sync and Master",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "sync",
+    "words": "Decks layout show hide"
+  },
+  "view.keyLock": {
+    "label": "Show Key lock",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "keyLock",
+    "words": "Decks layout show hide"
+  },
+  "view.marks": {
+    "label": "Jump to cue and drop",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "marks",
+    "words": "Decks layout show hide"
+  },
+  "view.markPosition": {
+    "label": "Jump shortcuts",
+    "default": "time",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": ["time", "pads"],
+    "per": "page"
+  },
+  "view.dropCount": {
+    "label": "Drop distance",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "dropCount",
+    "words": "Decks layout show hide"
+  },
+  "view.guidance": {
+    "label": "Double countdown",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "practice": true
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "guidance",
+    "words": "Decks layout show hide"
+  },
+  "view.quantize": {
+    "label": "Quantize button",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "section": "general",
+    "pane": "Decks",
+    "field": "quantize",
+    "words": "Decks layout show hide"
+  },
+  "view.swap": {
+    "label": "Bass swap button",
+    "default": false,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "swap",
+    "words": "Mixer layout show hide"
+  },
+  "view.mixer": {
+    "label": "Channel mixer",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "mixer",
+    "words": "Mixer layout show hide"
+  },
+  "view.eq": {
+    "label": "Three-band EQ",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Mixer",
+    "field": "eq",
+    "words": "Mixer layout show hide"
+  },
+  "view.color": {
+    "label": "Color FX and channel knobs",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Mixer",
+    "field": "color",
+    "words": "Mixer layout show hide"
+  },
+  "view.beatFx": {
+    "label": "Beat FX controls",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "beatFx",
+    "words": "Mixer layout show hide"
+  },
+  "view.knobs": {
+    "label": "Rotary EQ",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "knobs",
+    "words": "Mixer layout show hide"
+  },
+  "view.phones": {
+    "label": "Headphone controls",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Mixer",
+    "field": "phones",
+    "words": "Mixer layout show hide"
+  },
+  "view.cross": {
+    "label": "Crossfader",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "cross",
+    "words": "Mixer layout show hide"
+  },
+  "view.vu": {
+    "label": "Channel meters",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "vu",
+    "words": "Mixer layout show hide"
+  },
+  "view.gain": {
+    "label": "Trim control",
+    "default": true,
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Mixer",
+    "field": "gain",
+    "words": "Mixer layout show hide"
+  },
+  "view.filters": {
+    "label": "Key and BPM filters",
+    "default": true,
+    "page": "layout.Library",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Library",
+    "field": "filters",
+    "words": "Library layout show hide"
+  },
+  "view.dense": {
+    "label": "Compact rows",
+    "default": true,
+    "page": "layout.Library",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Library",
+    "field": "dense",
+    "words": "Library layout show hide"
+  },
+  "view.labels": {
+    "label": "Toolbar labels",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "browse": false
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "labels",
+    "words": "Decks layout show hide"
+  },
+  "view.keys": {
+    "label": "Shortcut hints",
+    "default": false,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "at": {
+      "practice": true
+    },
+    "section": "general",
+    "pane": "Decks",
+    "field": "keys",
+    "words": "Decks layout show hide"
+  },
+  "view.transport": {
+    "label": "Play and Cue",
+    "default": "snap",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": ["traditional", "wide", "minimal", "snap"],
+    "per": "page"
+  },
+  "view.library": {
+    "label": "Track browser",
+    "default": true,
+    "page": "layout.Library",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Library",
+    "field": "library",
+    "words": "Library layout show hide"
+  },
+  "view.moves": {
+    "label": "Control history",
+    "default": true,
+    "page": "layout.Review",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Review",
+    "field": "moves",
+    "words": "Review layout show hide"
+  },
+  "view.measurements": {
+    "label": "Measured sound",
+    "default": true,
+    "page": "layout.Review",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Review",
+    "field": "measurements",
+    "words": "Review layout show hide"
+  },
+  "monitor": {
+    "label": "Listening EQ",
+    "page": "audio",
+    "hold": true,
+    "native": true
+  },
+  "output": {
+    "label": "Master EQ and dynamics",
+    "page": "audio",
+    "hold": true,
+    "native": true
+  },
+  "midi.automatic": {
+    "label": "Auto-connect",
+    "page": "midi",
+    "usage": true,
+    "native": true
+  },
+  "midi.feedback": {
+    "label": "Controller lights",
+    "page": "midi",
+    "usage": true,
+    "native": true
+  },
+  "midi.remaining": {
+    "label": "Time remaining",
+    "page": "midi",
+    "usage": true,
+    "native": true
+  },
+  "midi.jog_media": {
+    "label": "Waveforms and cover art",
+    "page": "midi",
+    "usage": true,
+    "native": true
+  },
+  "midi.fader_start": {
+    "label": "Fader start",
+    "page": "midi",
+    "usage": true,
+    "native": true
+  },
+  "midi.ticks": {
+    "label": "Jog counts per turn",
+    "page": "midi",
+    "usage": true,
+    "native": true
+  },
+  "pickup.mode": {
+    "label": "Knobs and faders",
+    "page": "controller",
+    "usage": true,
+    "native": true
+  },
+  "pickup.overrides": {
+    "label": "Pickup per control",
+    "page": "controller",
+    "native": true
+  },
+  "controller.custom": {
+    "label": "Control overrides",
+    "default": {},
+    "page": "controller"
+  },
+  "load.assisted": {
+    "label": "Assisted loading",
+    "default": false,
+    "page": "decks",
+    "usage": true
+  },
+  "asio.connect": {
+    "label": "When a controller connects",
+    "default": "ask",
+    "page": "midi",
+    "usage": true,
+    "per": "model",
+    "values": ["always", "ask", "never"]
+  },
+  "voice.listen": {
+    "label": "Listen only",
+    "default": false,
+    "page": "voice",
+    "hold": true
+  },
+  "voice.mode": {
+    "label": "Talk with",
+    "default": "push",
+    "page": "voice",
+    "hold": true,
+    "values": ["push", "voice"]
+  },
+  "voice.style": {
+    "label": "Hold or toggle",
+    "default": "hold",
+    "page": "voice",
+    "usage": true,
+    "values": ["hold", "toggle"]
+  },
+  "voice.tail": {
+    "label": "Stay open after release",
+    "default": 200,
+    "page": "voice",
+    "usage": true,
+    "min": 0,
+    "max": 1000
+  },
+  "voice.key": {
+    "label": "Talk key",
+    "default": "F8",
+    "page": "voice"
+  },
+  "voice.anywhere": {
+    "label": "Works in other windows",
+    "default": true,
+    "page": "voice",
+    "hold": true
+  },
+  "voice.automatic": {
+    "label": "Automatic level",
+    "default": true,
+    "page": "voice",
+    "usage": true
+  },
+  "voice.threshold": {
+    "label": "Opens above",
+    "default": -40,
+    "page": "voice",
+    "usage": true,
+    "min": -70,
+    "max": -10
+  },
+  "voice.hang": {
+    "label": "Hold open",
+    "default": 400,
+    "page": "voice",
+    "usage": true,
+    "min": 100,
+    "max": 1000
+  },
+  "voice.gain": {
+    "label": "Mic level",
+    "default": 1,
+    "page": "voice",
+    "usage": true,
+    "min": 0,
+    "max": 2
+  },
+  "voice.noise": {
+    "label": "Remove background noise",
+    "default": true,
+    "page": "voice",
+    "usage": true
+  },
+  "voice.speakers": {
+    "label": "I’m on speakers",
+    "default": false,
+    "page": "voice",
+    "hold": true
+  },
+  "voice.sounds": {
+    "label": "Join, leave and mute sounds",
+    "default": true,
+    "page": "voice",
+    "usage": true
+  },
+  "voice.volume": {
+    "label": "Voice volume",
+    "default": 0.8,
+    "page": "voice",
+    "usage": true,
+    "min": 0,
+    "max": 2
+  },
+  "room.listed": {
+    "label": "List publicly",
+    "default": false,
+    "hold": true
+  },
+  "room.reactions": {
+    "label": "Allow reactions",
+    "default": true,
+    "usage": true
+  },
+  "room.requests": {
+    "label": "Allow requests",
+    "default": true,
+    "usage": true
+  },
+  "room.openControl": {
+    "label": "Open deck control",
+    "default": true,
+    "hold": true
+  },
+  "room.cursors": {
+    "label": "Show and share room cursors",
+    "default": true,
+    "hold": true
+  },
+  "room.hideReactions": {
+    "label": "Hide reactions",
+    "default": false,
+    "usage": true
+  },
+  "vrdex.pictures": {
+    "label": "Show profile pictures",
+    "default": false,
+    "page": "vrdex",
+    "usage": true
+  },
+  "record.performance": {
+    "label": "Performance mode",
+    "default": false,
+    "usage": true
+  },
+  "library.missing": {
+    "label": "Show missing tracks",
+    "default": false,
+    "usage": true
+  },
+  "labs.discover": {
+    "label": "Discover",
+    "default": false,
+    "page": "advanced",
+    "usage": true,
+    "testing": true,
+    "words": "labs experiment",
+    "section": "library",
+    "advanced": true,
+    "desktop": false
+  },
+  "labs.dropPreview": {
+    "label": "Drop Preview",
+    "default": false,
+    "page": "advanced",
+    "usage": true,
+    "testing": true,
+    "words": "labs experiment",
+    "section": "library",
+    "advanced": true,
+    "desktop": true
+  },
+  "labs.controllerBack": {
+    "label": "Controller Back selects playlist sources",
+    "default": false,
+    "page": "advanced",
+    "usage": true,
+    "testing": false,
+    "words": "labs experiment browse knob pane",
+    "section": "library",
+    "advanced": true,
+    "desktop": true
+  },
+  "labs.enrichment": {
+    "label": "Library enrichment",
+    "default": false,
+    "page": "advanced",
+    "usage": true,
+    "testing": true,
+    "words": "labs experiment",
+    "section": "library",
+    "advanced": true,
+    "desktop": true
+  },
+  "labs.deckPresentation": {
+    "label": "Per-deck controls",
+    "default": false,
+    "page": "advanced",
+    "usage": true,
+    "testing": false,
+    "words": "labs experiment",
+    "section": "library",
+    "advanced": true,
+    "desktop": false
+  },
+  "deckPresentation": {
+    "label": "Deck controls",
+    "default": "auto",
+    "page": "advanced",
+    "usage": true,
+    "per": "deck",
+    "values": ["auto", "compact", "full"]
+  },
+  "headset.width": {
+    "label": "Width",
+    "default": 1.45,
+    "page": "headset",
+    "usage": true,
+    "min": 0.65,
+    "max": 2.8
+  },
+  "headset.height": {
+    "label": "Above eye level",
+    "default": 0.04,
+    "page": "headset",
+    "usage": true,
+    "min": -0.7,
+    "max": 0.9
+  },
+  "headset.distance": {
+    "label": "Distance",
+    "default": 1.45,
+    "page": "headset",
+    "usage": true,
+    "min": 0.65,
+    "max": 3.5
+  },
+  "headset.large": {
+    "label": "Large text",
+    "default": false,
+    "page": "headset",
+    "usage": true
+  },
+  "headset.pair": {
+    "label": "Panels",
+    "default": 0,
+    "page": "headset",
+    "usage": true,
+    "min": 0,
+    "max": 6
+  },
+  "headset.beats": {
+    "label": "Visible beats",
+    "default": 16,
+    "page": "headset",
+    "usage": true,
+    "values": [8, 16, 32]
+  },
+  "browse.split": {
+    "label": "Library panes",
+    "default": "splitX",
+    "usage": true,
+    "values": ["one", "splitX", "splitY", "quad"]
+  },
+  "browse.columns": {
+    "label": "Library columns",
+    "fields": [
+      "artist",
+      "bpm",
+      "key",
+      "length",
+      "genre",
+      "label",
+      "album",
+      "year",
+      "comments",
+      "playlistNote",
+      "colour",
+      "rating",
+      "plays",
+      "last",
+      "date",
+      "count",
+      "grouping",
+      "from",
+      "kind",
+      "info"
+    ],
+    "default": {
+      "fields": ["artist", "bpm", "key", "length", "genre"],
+      "numbers": true
+    },
+    "usage": true,
+    "per": "pane"
+  },
+  "browse.sideHidden": {
+    "label": "Hide playlists",
+    "default": false,
+    "usage": true,
+    "per": "pane"
+  },
+  "browse.pct": {
+    "label": "BPM range",
+    "default": "6",
+    "usage": true,
+    "per": "pane"
+  },
+  "beatport.quality": {
+    "label": "Download quality",
+    "default": "lossless",
+    "page": "beatport",
+    "usage": true,
+    "values": ["lossless", "high", "medium"]
+  },
+  "visuals.previewRate": {
+    "label": "Preview frame rate",
+    "default": 30,
+    "usage": true,
+    "values": [30, 60]
+  },
+  "visuals.dock": {
+    "label": "Deck monitor",
+    "default": "off",
+    "usage": true,
+    "values": ["off", "left", "right"]
+  },
+  "visuals.snap": {
+    "label": "Snap",
+    "default": true,
+    "usage": true
+  },
+  "obs.width": {
+    "label": "Video size",
+    "default": 1280,
+    "usage": true,
+    "per": "venue",
+    "at": {
+      "orbit": 1920
+    },
+    "values": [640, 960, 1280, 1600, 1920, 2560, 3840]
+  },
+  "obs.fps": {
+    "label": "Frame rate",
+    "default": 0,
+    "usage": true,
+    "per": "venue",
+    "values": [0, 24, 25, 30, 50, 60]
+  },
+  "usage.selecta": {
+    "label": "Share usage with Selecta",
+    "hold": true,
+    "external": true
+  },
+  "usage.named": {
+    "label": "Include DJ name",
+    "hold": true,
+    "external": true
+  },
+  "usage.settings": {
+    "label": "Report changed settings",
+    "hold": true,
+    "external": true
+  },
+  "updates.ask": {
+    "label": "Ask about updates at launch",
+    "hold": true,
+    "external": true
+  },
+  "sharing.rules": {
+    "label": "Sharing rules",
+    "hold": true,
+    "external": true
+  },
+  "music.prefer": {
+    "label": "Prefer lossless copies",
+    "hold": true,
+    "external": true
+  },
+  "library.sourcePaused": {
+    "label": "Pause linked library",
+    "hold": true,
+    "external": true
+  },
+  "beatport.folder": {
+    "label": "Download folder",
+    "hold": true,
+    "external": true
+  },
+  "beatport.purchases": {
+    "label": "Purchases folder",
+    "hold": true,
+    "external": true
+  },
+  "beatport.remember": {
+    "label": "Stay signed in",
+    "hold": true,
+    "external": true
+  },
+  "visuals.logo": {
+    "label": "Logo",
+    "hold": true,
+    "external": true
+  },
+  "listen.view": {
+    "label": "Listener view",
+    "hold": true,
+    "external": true
+  },
+  "obs.reconnect": {
+    "label": "Connect to OBS",
+    "hold": true,
+    "external": true
+  },
+  "visuals.camera": {
+    "label": "Camera on startup",
+    "hold": true,
+    "external": true
+  },
+  "visuals.spout": {
+    "label": "Send visuals with Spout",
+    "hold": true,
+    "external": true
   }
-]
+}

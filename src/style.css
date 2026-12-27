@@ -6,6 +6,7 @@
 :root {
   /* 1 rem is 10 CSS pixels at the default text size. */
   --text-scale: 1;
+  --bar: max(43px, 2.75rem);
   font:
     calc(10px * var(--text-scale))/1.3 "Segoe UI Variable Text",
     "Segoe UI",
@@ -24,6 +25,9 @@
   --amber: #ffbd55;
   --red: #ff7182;
   --mono: "Cascadia Mono", Consolas, monospace;
+  /* Segoe UI's capitals stand below the middle of their line, and a line lands
+     on the whole pixel above. This much room below puts them in the middle. */
+  --even: max(0px, 0.128em - 1px);
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -380,13 +384,15 @@ main.full {
 header {
   background: #191f27;
   flex: none;
-  height: 43px;
+  height: var(--bar);
   gap: 7px;
   border-bottom: 1px solid #05070b;
   padding: 0 10px 0 16px;
   position: relative;
   z-index: 8;
   box-shadow: 0 1px #ffffff0b inset;
+  /* Rows here are whole and even, so this is the whole pixels to lift by. */
+  --even: round(0.08rem - 0.35px, 1px);
 }
 .brand {
   gap: 10px;
@@ -403,10 +409,18 @@ header {
   letter-spacing: -0.35px;
   color: #eef6ff;
 }
+/* Even heights in an even bar. An odd one puts its icons on half pixels. */
 header button {
-  padding: 4px 7px;
-  min-height: 29px;
+  padding: calc(3px - var(--even)) 7px calc(3px + var(--even));
   font-size: 1.25rem;
+  line-height: round(1.3em, 2px);
+}
+/* Only the letters are lifted. */
+header .djAvatar,
+.menuList button svg,
+header nav button svg,
+header > button > svg {
+  translate: 0 var(--even);
 }
 header nav {
   gap: 1px;
@@ -417,12 +431,13 @@ header nav {
   gap: 0;
 }
 .menuBar > div {
+  display: flex;
   position: relative;
 }
 .menuBar > div > button {
   font-weight: 450;
   font-size: 1.3rem;
-  padding: 4px 9px;
+  padding-inline: 9px;
   color: #e1e6ee;
 }
 .menuBar button[aria-expanded="true"] {
@@ -440,14 +455,15 @@ header nav {
   border-radius: 2px;
 }
 .menuList button {
+  display: flex;
   border: none;
   box-shadow: none;
   background: none;
   justify-content: flex-start;
   width: 100%;
-  font: inherit;
+  font-weight: inherit;
   text-align: left;
-  padding: 6px 10px;
+  padding: calc(6px - var(--even)) 10px calc(6px + var(--even));
   gap: 10px;
 }
 .menuList button i,
@@ -456,6 +472,8 @@ header nav {
 }
 .menuList button kbd {
   margin-left: auto;
+  color: #96a2b3;
+  border-color: #333b47;
 }
 .menuList button[aria-checked="true"] svg {
   color: var(--accent);
@@ -557,13 +575,6 @@ header nav {
 .performanceClock button.bare {
   padding-inline: 5px;
 }
-@container title (max-width: 155rem) {
-  .setTimes {
-    flex-direction: column;
-    gap: 1px;
-    font-size: 11px;
-  }
-}
 .recordModes {
   display: inline-grid;
   flex: none;
@@ -596,8 +607,7 @@ header nav {
   background: transparent;
   color: var(--muted);
   border: 0;
-  padding: 4px 7px;
-  min-height: 25px;
+  min-height: 24px;
 }
 .recordModes button:hover {
   color: white;
@@ -610,13 +620,11 @@ header nav {
   display: none;
   font-size: inherit;
 }
-@container title (max-width: 155rem) {
-  header .recordModes span {
-    display: none;
-  }
-  header .recordModes small {
-    display: inline;
-  }
+.practiceTools {
+  display: flex;
+}
+.practiceTools button.bare {
+  padding-inline: 5px;
 }
 .recordFlags {
   display: flex;
@@ -632,11 +640,6 @@ header nav {
   font-variant-numeric: tabular-nums;
   color: var(--accent);
   padding: 3px 6px;
-}
-@media (max-width: 1320px) {
-  .liveFlag span {
-    display: none;
-  }
 }
 .performance {
   height: var(--size);
@@ -720,7 +723,7 @@ header nav {
   touch-action: auto;
 }
 header .bare.layoutLock {
-  padding: 2px 5px;
+  padding-inline: 5px;
   min-width: 22px;
   color: #91a4b4;
 }
@@ -740,10 +743,13 @@ footer {
 footer button.bare,
 footer select {
   font-size: 1.15rem;
-  min-height: 21px;
+  min-height: 22px;
   padding: 1px 5px;
   border-radius: 3px;
   color: #c4cedb;
+}
+footer select {
+  padding-bottom: 3px;
 }
 footer button.liveLoadToggle {
   flex: none;
@@ -792,40 +798,13 @@ footer .state {
   padding-left: 12px;
   gap: 2px;
 }
-.savedPairs {
-  display: inline-flex;
-  position: relative;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 4px;
-  height: 22px;
-  white-space: nowrap;
-  color: #c4cedb;
-}
-.savedPairs select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-.savedPairs:focus-within,
-.savedPairs:hover {
-  background: #293240;
-  color: var(--ink);
-}
-@media (max-width: 1380px) {
-  .savedPairs span {
-    display: none;
-  }
-}
 footer .guide.bare {
   color: #ffda8c;
 }
 .recordStopped {
   position: fixed;
   z-index: 23;
-  top: 52px;
+  top: calc(var(--bar) + 9px);
   left: 50%;
   transform: translateX(-50%);
   max-width: min(83vw, 750px);
@@ -859,44 +838,45 @@ footer .guide.bare {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-@media (max-width: 1240px) {
-  header nav span {
-    display: none;
-  }
-  header nav button {
-    min-width: 33px;
-  }
-  .menuBar > div > button {
-    padding-inline: 6px;
-  }
+.undoToast {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 3.5em;
+  cursor: default;
+}
+.undoToast span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* A later message goes above, so Undo stays where it is. */
+body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
+  margin-bottom: 3.9em;
 }
 @media (max-width: 1120px) {
-  .shared .brand strong,
-  .reviewMode .brand strong,
   footer > button:last-child span {
     display: none;
-  }
-  header {
-    gap: 4px;
-    padding-inline: 9px;
-  }
-  .brand {
-    padding-right: 10px;
-  }
-  .menuBar > div > button {
-    font-size: 1.2rem;
-    padding-inline: 5px;
   }
   footer {
     gap: 6px;
   }
 }
+/* Half of a small screen: signs, and a hint with the word. */
+@media (max-width: 900px) {
+  footer > :is([data-id="toggleLibrary"], [data-id="mark-mix"]) span {
+    display: none;
+  }
+  footer > .audioDetail:not(.bad) {
+    font-size: 0;
+  }
+}
 @media (max-height: 750px) {
-  header {
-    height: 37px;
+  :root {
+    --bar: max(37px, 2.75rem);
   }
   footer {
-    height: 24px;
+    height: 25px;
   }
 }
 

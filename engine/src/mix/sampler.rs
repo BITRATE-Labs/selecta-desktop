@@ -1,15 +1,13 @@
-//! A pad plays a generated sound or an immutable range of an exact edit.
+//! A pad plays an immutable range of an exact edit.
 //! Only the descriptor travels with an event. Audio stays out of the take.
 use super::*;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, f64::consts::TAU, sync::OnceLock};
+use std::collections::HashMap;
 
 pub const SAMPLER: usize = DECKS + 1;
-pub const HITS: [&str; 16] = [
-    "Kick", "Rim", "Snare", "Clap", "Hat", "Open", "Tom", "Crash", "Sub", "Chord", "Bell", "Clav",
-    "Glass", "Zip", "Rise", "Fall",
-];
-const LENGTH: [usize; 16] = [
+// Older recordings have hits without a cut. Keep their original pad timing
+// so the recorded mixer state remains valid, but render them in silence.
+const LEGACY_FRAMES: [u32; 16] = [
     19500, 7900, 12320, 10600, 3600, 18750, 12900, 28200, 37300, 26900, 26600, 9100, 21800, 10060,
     34000, 28800,
 ];
@@ -88,7 +86,7 @@ impl Default for Sampler {
 }
 impl Sampler {
     fn length(&self, i: usize) -> u32 {
-        self.cuts[i].map_or(LENGTH[i] as u32, SampleCut::frames)
+        self.cuts[i].map_or(LEGACY_FRAMES[i], SampleCut::frames)
     }
     pub fn valid(&self) -> bool {
         (0.0..=1.0).contains(&self.level)
@@ -164,34 +162,23 @@ impl Sampler {
             let Some(index) = (self.ages[i] as usize).checked_sub(lag + 1) else {
                 continue;
             };
-            if let Some(cut) = self.cuts[i] {
-                // An unavailable custom cut is never substituted with a kit hit.
-                let Some(audio) = &kit.voices[i] else {
-                    continue;
-                };
-                let start = if audio.id == cut.source {
-                    cut.start as usize
-                } else {
-                    0
-                };
-                let a = audio.frame(start + index);
-                let b = if index == 0 || frac == 0. {
-                    a
-                } else {
-                    audio.frame(start + index - 1)
-                };
-                for c in 0..2 {
-                    let prev = if index == 0 { 0. } else { b[c] };
-                    sample[c] += a[c] + frac * (prev - a[c]);
-                }
+            let (Some(cut), Some(audio)) = (self.cuts[i], &kit.voices[i]) else {
                 continue;
-            }
-            let data = &kit.generated[i];
-            if let Some(&a) = data.get(index) {
-                let b = if index == 0 { [0.; 2] } else { data[index - 1] };
-                for c in 0..2 {
-                    sample[c] += a[c] + frac * (b[c] - a[c]);
-                }
+            };
+            let start = if audio.id == cut.source {
+                cut.start as usize
+            } else {
+                0
+            };
+            let a = audio.frame(start + index);
+            let b = if index == 0 || frac == 0. {
+                a
+            } else {
+                audio.frame(start + index - 1)
+            };
+            for c in 0..2 {
+                let prev = if index == 0 { 0. } else { b[c] };
+                sample[c] += a[c] + frac * (prev - a[c]);
             }
         }
         sample
@@ -219,10 +206,16 @@ impl Sampler {
         (cue, post, contribution)
     }
 }
-type Sounds = [Box<[Stereo]>; 16];
+struct PreparedSound {
+    clip: Arc<Clip>,
+    // An input request can already refer to this cut before it reaches
+    // the mixer's scheduled events. Library references do not count.
+    queued: Arc<()>,
+}
+
+#[derive(Default)]
 pub(super) struct Kit {
-    generated: &'static Sounds,
-    prepared: HashMap<SampleCut, Arc<Clip>>,
+    prepared: HashMap<SampleCut, PreparedSound>,
     voices: [Option<Arc<Clip>>; 16],
 }
 impl Kit {
@@ -240,7 +233,8 @@ impl Kit {
             return;
         }
         for (i, voice) in self.voices.iter_mut().enumerate() {
-            *voice = s.cuts[i].and_then(|cut| self.prepared.get(&cut).cloned());
+            *voice =
+                s.cuts[i].and_then(|cut| self.prepared.get(&cut).map(|sound| sound.clip.clone()));
         }
     }
 }
@@ -256,16 +250,27 @@ impl Mixer {
                 "Shared sample changed"
             );
         }
-        self.kit.prepared.insert(cut, clip);
+        self.kit
+            .prepared
+            .entry(cut)
+            .or_insert_with(|| PreparedSound {
+                clip,
+                queued: Arc::new(()),
+            });
         Ok(())
     }
     pub fn sample_ready(&self, cut: &SampleCut) -> bool {
         self.kit.prepared.contains_key(cut)
     }
+    /// Hold the cut until the coordinator hands the strike to the mixer.
+    pub fn retain_sample(&self, cut: &SampleCut) -> Option<Arc<()>> {
+        self.kit.prepared.get(cut).map(|sound| sound.queued.clone())
+    }
     /// Keep active and already scheduled voices if a pad is edited mid-hit.
     pub fn keep_samples(&mut self, armed: &[SampleCut]) {
-        self.kit.prepared.retain(|cut, _| {
-            armed.contains(cut)
+        self.kit.prepared.retain(|cut, sound| {
+            Arc::strong_count(&sound.queued) > 1
+                || armed.contains(cut)
                 || self.board.sampler.cuts.contains(&Some(*cut))
                 || self
                     .pending
@@ -273,68 +278,4 @@ impl Mixer {
                     .any(|p| p.event.board.sampler.cuts.contains(&Some(*cut)))
         });
     }
-}
-impl Default for Kit {
-    fn default() -> Self {
-        // Initialize on mixer construction, outside the audio callback.
-        static SOUNDS: OnceLock<Sounds> = OnceLock::new();
-        Self {
-            generated: SOUNDS.get_or_init(|| {
-                std::array::from_fn(|i| (0..LENGTH[i]).map(|n| synthesize(i, n)).collect())
-            }),
-            prepared: HashMap::new(),
-            voices: Default::default(),
-        }
-    }
-}
-
-fn synthesize(i: usize, n: usize) -> Stereo {
-    let t = n as f64 / HZ;
-    let u = n as f64 / LENGTH[i] as f64;
-    let note = |hz: f64| (TAU * hz * t).sin();
-    let sweep = |start: f64, end: f64| (TAU * t * (start + (end - start) * u * 0.5)).sin();
-    let env = |decay: f64| (-decay * t).exp();
-    let noise = |k: usize| {
-        let mut x = (k as u32).wrapping_add((i as u32 + 1) * 100000);
-        x ^= x >> 16;
-        x = x.wrapping_mul(0x7feb352d);
-        x ^= x >> 15;
-        x = x.wrapping_mul(0x846ca68b);
-        x ^= x >> 16;
-        x as f64 / (u32::MAX as f64 * 0.5) - 1.
-    };
-    let air = (noise(n) - noise(n + 1)) * 0.55;
-    let value = match i {
-        0 => {
-            (TAU * (52. * t + 2.8 * (1. - env(52.)))).sin() * env(10.) + noise(n) * env(470.) * 0.25
-        }
-        1 => (note(531.) + note(1060.) * 0.45) * env(65.),
-        2 => sweep(214., 145.) * env(28.) * 0.7 + noise(n) * env(15.),
-        3 => {
-            air * (0..4)
-                .map(|j| (t - 0.012 * j as f64).max(0.))
-                .filter(|dt| *dt > 0.)
-                .map(|dt| (-dt * 68.).exp())
-                .sum::<f64>()
-        }
-        4 => air * env(68.),
-        5 => (air * 0.76 + note(8050.) * 0.13) * env(11.),
-        6 => sweep(125., 65.) * env(15.),
-        7 => (air * 0.63 + note(6531.) * note(4102.) * 0.22) * env(6.),
-        8 => (note(73.416) + note(146.83) * 0.18) * env(4.),
-        9 => (note(293.66) + note(349.23) + note(440.)) * env(7.) * 0.41,
-        10 => (TAU * 880. * t + 3. * env(13.) * note(1300.)).sin() * env(6.) * 0.7,
-        11 => (note(220.) + 0.3 * note(443.) + 0.4 * note(667.)) * env(24.),
-        12 => (note(1174.66) + 0.7 * note(1821.47)) * env(10.) * 0.52,
-        13 => sweep(2300., 180.) * env(14.) * 0.65,
-        14 => (sweep(145., 925.) * 0.55 + air * 0.44) * u,
-        _ => (sweep(850., 73.) * 0.58 + air * 0.33) * (1. - u),
-    };
-    let shaped = value * 0.40 * (t * 1700.).min(1.) * ((1. - u) * 14.).min(1.);
-    let pan = if matches!(i, 0 | 2 | 8) {
-        0.
-    } else {
-        ((i as f64 + 1.) * 1.8).sin() * 0.12
-    };
-    [(shaped * (1. - pan)) as f32, (shaped * (1. + pan)) as f32]
 }

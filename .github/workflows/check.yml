@@ -30,6 +30,17 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: npm run check -- web
+      - name: Fetch the approved browser Vault worker
+        if: inputs.deploy_website && github.ref == 'refs/heads/main' && vars.SELECTA_VAULT_SHA256 != ''
+        shell: pwsh
+        env:
+          SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'vault-transfer.js'
+          node web/vault-artifact.mjs $file
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "SELECTA_VAULT_WORKER=$file" >> $env:GITHUB_ENV
+          "SELECTA_VAULT_SHA256=$env:SELECTA_VAULT_SHA256" >> $env:GITHUB_ENV
       - name: Build the web listener and check its wasm wrapper
         shell: pwsh
         run: |
@@ -217,11 +228,21 @@ jobs:
         with:
           name: selecta-web-${{ github.run_id }}
           path: web/dist
+      - name: Check the update notes before publishing the app
+        run: node Scripts/notes.mjs --check-web
       - name: Prepare Wrangler and check the artifact
+        env:
+          SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
         run: |
           for file in index.html app.html download.html listener.wasm _headers; do
             test -s "web/dist/$file"
           done
+          if [[ -n "$SELECTA_VAULT_SHA256" ]]; then
+            [[ "$SELECTA_VAULT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+            printf '%s  web/dist/vault-transfer.js\n' "$SELECTA_VAULT_SHA256" | sha256sum --check
+          else
+            test ! -f web/dist/vault-transfer.js
+          fi
           npm install --prefix "$RUNNER_TEMP/cf" --ignore-scripts --no-audit --no-fund wrangler@4.176.0
       # The download page names the desktop version of this commit. Publish that
       # GitHub release first, then run this job again.
@@ -249,16 +270,19 @@ jobs:
       - name: Deploy static assets to selecta-web
         if: steps.head.outputs.current == 'true'
         env:
+          SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Missing selecta-web account ID}"
           : "${CLOUDFLARE_API_TOKEN:?Missing selecta-web token}"
-          "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --config web/wrangler.jsonc
+          "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --config web/wrangler.jsonc --var "SELECTA_VAULT_SHA256:${SELECTA_VAULT_SHA256:-disabled}"
       - name: Verify the pages and the listener on the live domain
         if: steps.head.outputs.current == 'true'
         run: |
-          for file in index.html app.html download.html listener.wasm; do
+          files=(index.html app.html download.html listener.wasm)
+          if [[ -f web/dist/vault-transfer.js ]]; then files+=(vault-transfer.js); fi
+          for file in "${files[@]}"; do
             route="${file%.html}"
             if [[ "$route" == index ]]; then route=''; fi
             for attempt in {1..10}; do

@@ -60,7 +60,7 @@ function LoadMeter({ running, open }: { running: boolean; open: () => void }) {
       const [now, worst] = (shown.current = load ?? [0, 0]);
       drawLoad(canvas, shown.current);
       el.dataset.hint = load
-        ? `Sound load ${now}%, worst ${worst}% in the last 10 s. Sound cuts out at 100%`
+        ? `Load ${now}%, worst ${worst}% in 10 s`
         : "Sound is stopped";
     };
     show();
@@ -72,12 +72,12 @@ function LoadMeter({ running, open }: { running: boolean; open: () => void }) {
       className="bare loadMeter"
       data-id="load-meter"
       data-agent="performance"
-      aria-label="Sound load and performance"
+      aria-label="Load and performance"
       aria-haspopup="dialog"
       onClick={open}
     >
       <Icon name="gauge" size={15} />
-      <span>Sound load</span>
+      <span>Load</span>
       <canvas aria-hidden="true" />
     </button>
   );
@@ -139,8 +139,12 @@ export function HealthLine({
                   <small>since {time(t.since)}</small>
                 </h3>
                 <dl>
-                  <dt>What to do</dt>
-                  <dd className="healthDo">{t.do}</dd>
+                  {t.do && (
+                    <>
+                      <dt>What to do</dt>
+                      <dd className="healthDo">{t.do}</dd>
+                    </>
+                  )}
                   {t.cause && (
                     <>
                       <dt>Likely cause</dt>
@@ -157,7 +161,7 @@ export function HealthLine({
                 </dl>
               </section>
             ))}
-            <Readings well={!items.length} />
+            <Readings />
             <div className="healthEnd">
               <button
                 data-id="health-diagnostics"
@@ -176,7 +180,7 @@ export function HealthLine({
                     show(false);
                   }}
                 >
-                  Hide until it happens again
+                  Hide warning
                 </button>
               )}
             </div>
@@ -208,29 +212,26 @@ function useNumbers() {
   }, []);
   return numbers;
 }
+/** Only what can slow this PC down. Mains power says nothing. */
 const power = (n: Health["numbers"]) =>
   [
-    n.on_battery
-      ? "On battery" + (n.charge == null ? "" : `, ${n.charge}% left`)
-      : "Plugged in",
-    n.saving_power && "energy saver is on",
+    n.on_battery &&
+      "On battery" + (n.charge == null ? "" : `, ${n.charge}% left`),
+    n.saving_power && "Energy saver on",
   ]
     .filter(Boolean)
     .join(", ");
 const share = (v?: number | null) => (v == null ? "…" : v + "%");
 const size = (mb?: number | null) => (mb == null ? "…" : memorySize(mb));
 
-function Readings({ well }: { well: boolean }) {
+function Readings() {
   const n = useNumbers();
   if (!n) return <section className="healthNow" />;
   const line = loadLine(n.sound_history, 60, 300, 50);
   return (
     <section className="healthNow">
-      {well && n.sound_running && !loadTone(n.sound_worst_5min) && (
-        <p className="healthWell">This PC is keeping up</p>
-      )}
       <h3>
-        Sound load
+        Load
         {n.sound_running ? (
           <span>
             <b className={tone(n.sound_load)}>{n.sound_load}%</b> now
@@ -244,12 +245,11 @@ function Readings({ well }: { well: boolean }) {
         )}
       </h3>
       <figure>
-        <small>100% · sound cuts out</small>
         <svg
           viewBox="0 0 300 50"
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Sound load over the last five minutes, worst ${n.sound_worst_5min}%`}
+          aria-label={`Load over the last five minutes, worst ${n.sound_worst_5min}%`}
         >
           <polyline points={line} />
         </svg>
@@ -259,33 +259,35 @@ function Readings({ well }: { well: boolean }) {
         </figcaption>
       </figure>
       <dl>
-        <dt>Window</dt>
-        <dd>
-          {n.window_late
-            ? `${n.window_late} late ${n.window_late === 1 ? "frame" : "frames"} in 10 s`
-            : n.playing
-              ? "No late frames"
-              : "Late frames are counted while music plays"}
-        </dd>
+        {!!n.window_late && (
+          <>
+            <dt>Late frames</dt>
+            <dd>{n.window_late} in 10 s</dd>
+          </>
+        )}
         {n.room_delay_ms != null && (
           <>
             <dt>Room</dt>
             <dd>
-              {n.room_delay_ms} ms there and back, {n.room_buffer_ms} ms buffer
+              {n.room_delay_ms} ms · {n.room_buffer_ms} ms buffer
             </dd>
           </>
         )}
-        {n.record_minutes != null && (
+        {/* From when the desk first says that space is short (takes.rs). */}
+        {n.record_minutes != null && n.record_minutes < 120 && (
           <>
-            <dt>Recording</dt>
-            <dd>Room for {timeLeft(n.record_minutes)} more</dd>
+            <dt>Recording space</dt>
+            <dd>{timeLeft(n.record_minutes)}</dd>
           </>
         )}
-        <dt>Power</dt>
-        <dd>{power(n)}</dd>
+        {power(n) && (
+          <>
+            <dt>Power</dt>
+            <dd>{power(n)}</dd>
+          </>
+        )}
       </dl>
       <table>
-        <caption>Background only. A busy PC can still sound perfect.</caption>
         <thead>
           <tr>
             <td />
@@ -322,10 +324,9 @@ export function Performance({ health: h }: { health: Health }) {
     <section className="healthPast" data-id="diagnostic-health">
       <strong>Performance</strong>
       <span>
-        Sound load {h.numbers.sound_load}%, worst {h.numbers.sound_worst}% in
-        the last 10 s. Sound cuts out at 100%.
+        Load {h.numbers.sound_load}%, worst {h.numbers.sound_worst}% in 10 s
       </span>
-      {h.earlier.length ? (
+      {h.earlier.length > 0 && (
         <ul>
           {h.earlier.map((e) => (
             <li key={e.kind}>
@@ -334,8 +335,6 @@ export function Performance({ health: h }: { health: Health }) {
             </li>
           ))}
         </ul>
-      ) : (
-        <small>No warnings since Selecta opened.</small>
       )}
     </section>
   );

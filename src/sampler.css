@@ -1,22 +1,25 @@
 /* Keep the mode selector and its eight pad targets together. */
 .instruments .bank {
   position: relative;
-  background: #0c1118;
   padding: 2px;
-  border-radius: 6px;
-  outline: 1px solid #303b49;
-  outline-offset: 0;
   margin-inline: 1px;
 }
-.instruments.withBank:has(.markPads, .helpers)::after {
-  content: "";
-  grid-area: 1/3/4/4;
-  align-self: stretch;
-  justify-self: start;
-  margin-block: 4px;
-  transform: translateX(calc(-0.5 * var(--space)));
-  pointer-events: none;
-  border-left: 1px solid #3b4551;
+/* Wide decks separate the groups with space instead. */
+@container deck (max-width:64rem) {
+  .instruments .bank {
+    background: #0c1118;
+    border-radius: 6px;
+    outline: 1px solid #303b49;
+  }
+  .instruments.withBank:has(.markPads, .helpers)::after {
+    content: "";
+    grid-area: 1/3/4/4;
+    justify-self: start;
+    margin-block: 4px;
+    transform: translateX(calc(-0.5 * var(--space)));
+    pointer-events: none;
+    border-left: 1px solid #3b4551;
+  }
 }
 .instruments .bankModes:not(.extra) {
   grid-template-columns: repeat(4, minmax(0, 1fr)) 19px 18px 20px;
@@ -58,25 +61,32 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container bank (max-width:321px) or (max-width:25rem) {
+/* Give Hot Cue the extra space it needs. Stay below the 33rem cap on
+   unnamed pads so the tabs do not shift when the DJ switches pad modes. */
+@container bank (max-width:30rem) {
   .instruments .bankModes:not(.extra) {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) 17px 17px 18px;
+    grid-template-columns: 1fr 1.5fr 1fr 1fr 17px 17px 18px;
   }
 }
 @container bank (max-width:156px) {
   .instruments .bankModes:not(.extra) {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) 15px 15px;
+    grid-template-columns: 1fr 1.5fr 1fr 1fr 15px 15px;
   }
   .instruments .bankModes:not(.extra) button {
-    font-size: 0.9rem;
+    font-size: min(0.9rem, 6.4cqw);
   }
   .instruments .bankModes:not(.extra) .bankOptions {
     display: none;
   }
 }
-@container bank (max-width:126px) or ((max-width:156px) and (max-width:10rem)) {
+@container bank (max-width:140px) or ((max-width:156px) and (max-width:10rem)) {
   .instruments .bankModes:not(.extra) {
     grid-template-columns: 1fr 17px 17px 17px;
+  }
+  .instruments .bankModes:not(.extra) button {
+    font-size: min(0.95rem, 11cqw, 8.1cqh);
+    line-height: 1;
+    padding-bottom: 1px;
   }
   .instruments
     .bankModes:not(.extra)
@@ -86,10 +96,28 @@
   .instruments .bankModes:not(.extra) .bankOptions {
     display: flex;
   }
+  /* A coloured hot cue with room for an icon alone keeps its full name
+     in the tooltip. Don't leave half of one letter beside the icon. */
+  .instruments .bank.hot .bankKeys button:has(svg) span {
+    display: none;
+  }
+  @container bank (min-width:120px) {
+    .instruments .bank.hot .bankKeys button:has(svg) small {
+      display: block;
+      font-size: 9px;
+    }
+  }
+}
+@container bank (max-width:96px) {
+  .instruments .bankModes:not(.extra) {
+    grid-template-columns: 1fr 15px 15px;
+  }
+  .instruments .bankModes:not(.extra) .bankOptions {
+    display: none;
+  }
 }
 dialog:has(.sampleEditor) {
   width: min(840px, 95vw);
-  max-height: 96vh;
   padding: 18px 22px 20px;
   background: #171d25;
   border-color: #394655;
@@ -389,6 +417,16 @@ dialog:has(.sampleEditor) .popHead {
   background: #fff;
   box-shadow: 0 0 6px #000;
 }
+/* The time line above the wave, between the In flag and the Out edge. */
+.cutPlay {
+  position: absolute;
+  top: 0;
+  height: 2.2rem;
+  cursor: pointer;
+}
+.cutPlay:hover {
+  background: #50e1e538;
+}
 .cutOverview {
   height: clamp(27px, 4.6vh, 46px);
   cursor: grab;
@@ -478,7 +516,8 @@ dialog:has(.sampleEditor) .popHead {
 .cutRack .cutBar {
   padding: 0 0 8px;
   gap: 5px;
-  height: 35px;
+  min-height: 35px;
+  flex-wrap: wrap;
 }
 .cutRack .cutBar h3 {
   margin-right: 6px;

@@ -1,7 +1,6 @@
 dialog:has(.setEditor) {
   width: min(850px, 94vw);
   padding: 20px 24px;
-  max-height: 94vh;
   overflow: auto;
 }
 .setEditor {

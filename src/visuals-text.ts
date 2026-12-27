@@ -5,6 +5,7 @@ export type VisualsStatus = {
   /** Which fault, with "not-showing". */
   kind?: string;
   serious: boolean;
+  /** Empty when the state says it all. */
   text: string;
   do?: string;
 };
@@ -31,15 +32,15 @@ export const withoutDismissed = (
 export const pagesOpen = (n = 0) =>
   n + (n === 1 ? " page" : " pages") + " open";
 
-const sentence = (s: string) => (/[.!?]$/.test(s) ? s : s + ".");
+const sentence = (s?: string) => (!s || /[.!?]$/.test(s) ? s : s + ".");
 export const visualsReason = (s: VisualsStatus) =>
-  sentence(s.text) + (s.do ? " " + sentence(s.do) : "");
+  [s.text, s.do].map(sentence).filter(Boolean).join(" ");
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 /** The button's name and hint. */
 export const visualsName = (s?: VisualsStatus) =>
   !s || s.state === "off"
     ? "Visuals"
-    : `Visuals, ${lower(visualsWord[s.state])}. ${visualsReason(s)}`;
+    : `Visuals, ${lower(visualsWord[s.state])}. ${visualsReason(s)}`.trim();
 /** Read out only when the visuals stop or start showing. */
 export const visualsNews = (
   was: VisualsStatus["state"] | undefined,

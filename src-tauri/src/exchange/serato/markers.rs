@@ -325,6 +325,7 @@ fn install(tags: tags::Tags, duration: f64, item: &mut Exported) {
                 ink,
                 icon: if is_loop { Symbol::Loop } else { Symbol::Mark },
             }),
+            ..Default::default()
         });
     }
 }

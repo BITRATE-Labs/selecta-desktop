@@ -186,6 +186,7 @@ impl Desk {
             data.catalog.beatport.purchases = previous;
             return Err(e);
         }
+        self.preferences.touched("beatport.purchases");
         self.beatport.purchases.close(ticket);
         Ok(json!(folder))
     }

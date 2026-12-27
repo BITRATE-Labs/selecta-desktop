@@ -164,8 +164,9 @@ def run(name):
             assert report["first" + side] == check["passages"][i][0][0]
     if name == "preview":
         decks = report["loaded"]["view"]["board"]["decks"]
-        assert len({d["id"] for d in decks}) == 4
-        assert [d["starts"] for d in decks] == [1, 1, 1, 0]
+        assert len(decks) == 8 and len({d["id"] for d in decks[:4]}) == 4
+        assert [d["starts"] for d in decks] == [1, 1, 1, 0, 0, 0, 0, 0]
+        assert all(not d["length"] and not d["playing"] for d in decks[4:])
         for part in (
             "header",
             ".stacked",

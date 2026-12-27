@@ -57,11 +57,7 @@ export function PerformanceClock({
         <time
           role="timer"
           aria-label={armed ? "Waiting for playback" : "Performance elapsed"}
-          data-hint={
-            armed
-              ? "Starts when a playing deck reaches the master"
-              : "Time since the set started"
-          }
+          data-hint="Set time"
         >
           {elapsed(armed ? 0 : performance.now() - start)}
         </time>

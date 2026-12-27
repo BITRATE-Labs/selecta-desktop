@@ -1,13 +1,13 @@
-// Orrery: an engraved chart of four bodies in the logo's four colours. Their
+// Orrery: an engraved chart of four bodies in four colours. Their
 // years are 1, 2, 4 and 16 beats, as the moons of Jupiter keep time, and every
 // eighth of a beat a line is ruled from each to the next, so the rosettes are
 // drawn by the rhythm itself. Thin lines, black, and rest.
 // Kick: the inner body swings past the star and sends out a ring. Snare: a
 // transit, and the light drops a notch. Hats: the belt ticks on, with real gaps
-// in it. Behind it all the logo is a constellation, joined by one more line on
+// in it. Behind it all a wheel is a constellation, joined by one more line on
 // each snare. A breakdown tips the system edge-on to a single line, and above it
 // stand the last beats, one line each. The build halves the years. On the drop
-// all of it stands in line as the logo for a moment, and is flung out.
+// all of it closes to that wheel for a moment, and is flung out.
 import type { Scene } from "../scene";
 
 export default {
@@ -21,7 +21,7 @@ export default {
     #define JOINED own[11]
     #define SUN vec2(own[12], own[13])
     #define FLUNG own[14]
-    // From the chart to the paper: tipped, and leaning like the logo.
+    // From the chart to the paper: tipped, and leaning.
     vec2 lay(vec2 q) { return SUN + turn(-.28 * TIP) * (q * vec2(1, TIP)) * ZOOM; }
     vec2 lift(vec2 p) { return turn(.28 * TIP) * (p - SUN) / vec2(1, max(TIP, .004)) / ZOOM; }
     float bodySize(int i) { return (.017 + .009 * float(i)) * mix(1., ZOOM, .6); }
@@ -57,36 +57,36 @@ export default {
         float d = length(p - lay(body(i)));
         c += uInk[i] * smoothstep(bodySize(i) * .7, .3 * bodySize(i), d) * .3;
       }
-      // The moment of conjunction is the logo, whole, in its own colours.
+      // The moment of conjunction is the wheel, whole.
       if (dropAge < 1.) {
-        float size = logoFit(1.5, .8);
+        float size = .8;
         vec2 q = p / size;
-        float d = logoFlat(q);
-        c = mix(c, logoPaint(q) * 1.1, smoothstep(.006, -.006, d));
+        float d = wheelFlat(q);
+        c = mix(c, barColor(wheelBar) * 1.1, smoothstep(.006, -.006, d));
       }
       return vec4(c, dropAge < 1. ? 1. : 0.);
     }`,
   show: `
-    // The chart's own stars, and the logo among them.
+    // The chart's own stars, and the wheel among them.
     vec3 heavens(vec2 p) {
       vec3 c = vec3(0);
       vec2 g = p * 15., id = floor(g), dice = rand2(id);
       c += BONE * smoothstep(.09, .02, length(fract(g) - .15 - .7 * dice)) * step(.72, rand(id + 9.)) * (.08 + .3 * hat * step(.6, dice.x));
       // Stars sit where the outline bends out of its cell; lines join them.
       vec2 off = vec2(SUN.x > 0. ? -.88 : .88, .34);
-      float size = logoFit(.8, .5);
+      float size = .5;
       vec2 q = (turn(-.0) * (p - off)) / size;
-      float d = logoFlat(q);
+      float d = wheelFlat(q);
       if (d < .3) {
-        float a = atan(q.y / logoHalf.y, q.x / logoHalf.x) / TAU + .5, part = floor(a * 16.);
+        float a = atan(q.y, q.x) / TAU + .5, part = floor(a * 16.);
         float lit = step(mod(part * 7., 16.), JOINED - .5), fresh = step(abs(mod(part * 7., 16.) - JOINED + 1.), .5) * snare;
         c += BONE * line(d * size, .0011) * lit * (.4 + 1.6 * fresh);
         float n = 5.;
         vec2 cell = (floor(q * n) + .5) / n, e = vec2(.01, 0);
-        float at = logoFlat(cell);
-        vec2 out_ = vec2(logoFlat(cell + e.xy) - at, logoFlat(cell + e.yx) - at) / e.x;
+        float at = wheelFlat(cell);
+        vec2 out_ = vec2(wheelFlat(cell + e.xy) - at, wheelFlat(cell + e.yx) - at) / e.x;
         vec2 star = cell - out_ * at;
-        if (abs(at) < .7 / n && max(abs(star.x - cell.x), abs(star.y - cell.y)) < .5 / n) c += mix(BONE, logoPaint(star - out_ * .02), .5) * smoothstep(.011, .004, length(q - star) * size) * (.5 + 1.5 * fresh + .6 * hat * step(.7, rand(cell * 31.)));
+        if (abs(at) < .7 / n && max(abs(star.x - cell.x), abs(star.y - cell.y)) < .5 / n) c += mix(BONE, barColor(wheelBar), .5) * smoothstep(.011, .004, length(q - star) * size) * (.5 + 1.5 * fresh + .6 * hat * step(.7, rand(cell * 31.)));
       }
       return c;
     }

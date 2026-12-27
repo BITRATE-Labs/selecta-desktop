@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { localDetail, mergeRegions, regionUpdate } from "../src/stem-bins.ts";
-import { keepSwings, swingsOf } from "../src/wave-envelope.ts";
+import { keepSwings, readWave, swingsOf } from "../src/wave-envelope.ts";
 
 test("Studio progress only changes nearby windows, including the 100ms blends", () => {
   const key = (first, last, until) => localDetail(first, last, 600, 0, until);
@@ -25,11 +25,33 @@ test("a partial update preserves the last stem picture, even for silent bins", (
   assert.equal(first.bins.at(-1), 3);
   assert.equal(mergeRegions(next, peaks, "vocals", [patch(1, 0)]), next);
   assert.equal(mergeRegions(next, peaks, "vocals", []), next);
-  for (const changed of [
-    mergeRegions(first, peaks, "drums", [patch(1, 1)]),
-    mergeRegions(first, peaks.slice(), "vocals", [patch(1, 1)]),
-  ])
-    assert.deepEqual([...changed.bins], [...peaks, 0, 0, 0, 0, 1, 1, 1, 1]);
+  const drums = mergeRegions(first, peaks, "drums", [patch(1, 1)]);
+  assert.deepEqual([...drums.bins], [...peaks, 0, 0, 0, 0, 1, 1, 1, 1]);
+});
+
+test("stems stay on screen while more of a room track arrives", () => {
+  const patch = (offset, n) =>
+    regionUpdate(offset, new Uint8Array([n, n, n, n, 128 + n, 128 - n]), 1);
+  const picture = (n) => {
+    const { bins } = readWave(new Uint8Array(12).fill(n).buffer);
+    return bins;
+  };
+  const early = mergeRegions(undefined, picture(1), "vocals", [patch(0, 5)]);
+  const more = picture(2);
+  const next = mergeRegions(early, more, "vocals", [patch(1, 6)]);
+  assert.deepEqual([...next.bins], [...more, 5, 5, 5, 5, 6, 6, 6, 6]);
+  assert.deepEqual([...swingsOf(next.bins)], [2, 2, 2, 2, 133, 123, 134, 122]);
+});
+
+test("a picture says whether the room is still sending the track", () => {
+  const six = [9, 8, 7, 6, 200, 60];
+  const whole = readWave(new Uint8Array(six).buffer);
+  assert.deepEqual([...whole.bins], six.slice(0, 4));
+  assert.deepEqual([...swingsOf(whole.bins)], six.slice(4));
+  assert.equal(whole.arriving, false);
+  assert.equal(readWave(new Uint8Array([...six, 0]).buffer).arriving, true);
+  for (const length of [0, 1, 4, 8])
+    assert.throws(() => readWave(new ArrayBuffer(length)));
 });
 
 test("stems carry their own swings beside those of the full track", () => {

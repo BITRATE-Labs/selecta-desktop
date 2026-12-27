@@ -438,7 +438,7 @@ fn tools() -> Value {
             "wav": flag("start: save the stereo WAV"),
             "confirm": flag("stop: required. Only when the DJ asked")}}},
         {"name": "dialog", "annotations": reach,
-         "description": "Without button (Watch): the open dialog's title and buttons, and its text at Full, including Windows' own such as the close question and file pickers. With button (Full): press the button with that label. Anything but Cancel, Close, No or Keep... needs confirm. So do four that sound harmless: Keep in tray (closes the window and stops the sound), Keep BPM, Keep imported grid, and Cancel while a room code is being created. Sign-ins are never answered.",
+         "description": "Without button (Watch): the open dialog's title and buttons, and its text at Full, including Windows' own such as the close question and file pickers. With button (Full): press the button with that label. Anything but Cancel, Close, No or Keep... needs confirm. So do four that sound harmless: Keep in tray (closes the window and stops the sound), Keep BPM, Keep grid, and Cancel while a room code is being created. Sign-ins are never answered.",
          "inputSchema": {"type": "object", "properties": {
             "button": {"type": "string", "description": "A label from the last read"},
             "title": {"type": "string", "description": "The title you read; refused when another dialog is open now"},

@@ -13,6 +13,17 @@ pub(super) fn saved(root: &Path) -> SavedMic {
         .unwrap_or_default()
 }
 
+fn split_solo_replay(live: &mut selecta_engine::take::Live, saving: &mut takes::Saving<'_>) {
+    // One waiting for the first play would hold a replay too. The
+    // window arms the right kind next.
+    if live.armed.as_ref().is_some_and(|r| r.replay) {
+        live.armed = None;
+    }
+    if live.recorder.as_ref().is_some_and(|r| r.replay) {
+        saving.1 = takes::detach(live);
+    }
+}
+
 impl Desk {
     fn remember_mic(&self) {
         let path = self.root.join(FILE);
@@ -25,15 +36,32 @@ impl Desk {
             self.warn(format!("Could not remember your microphone. {e}"));
         }
     }
-    /// Solo only: the mic is mixed before the auto gain that every computer in
-    /// a room has to agree on.
+    /// For whoever plays. In a room the clock decides who has it.
     fn mic_allowed<'a>(&self, mode: &'a Mode) -> Result<&'a Session> {
         let s = mode.session()?;
-        ensure!(
-            s.status.lock().role == Actor::Solo,
-            "Audience mic works in Solo for now"
-        );
+        ensure!(!s.listening(), "Ask to play first");
         Ok(s)
+    }
+    /// How this DJ is on the air: 0 = off, 1 = on, 2 = talkover. The room
+    /// closes the mic of whoever loses the connection.
+    pub(super) fn mic_mode(&self, room: &selecta_room::Status, board: &Board) -> u8 {
+        if room.role == Actor::Solo {
+            return self.audio.local.lock().mic;
+        }
+        let mine = board.mic.filter(|m| room.online && m.who == room.role);
+        mine.map_or(0, |m| m.mode)
+    }
+    /// This DJ's mic is off here. Tell the room, so the music comes back now.
+    pub(super) fn leave_air(&self, mode: &Mode) {
+        if let Ok(s) = mode.session()
+            && s.status.lock().role != Actor::Solo
+            && !s.listening()
+            && s.planned()
+                .mic
+                .is_none_or(|m| s.status.lock().role == m.who)
+        {
+            let _ = s.request(Change::new(0, Op::Mic, 0.));
+        }
     }
     /// Pick a Windows microphone. It opens muted beside the running output.
     pub(super) fn choose_mic(&self, name: &str) -> Result<()> {
@@ -45,6 +73,7 @@ impl Desk {
             return Err(e);
         }
         self.remember_mic();
+        self.leave_air(&self.mode.lock());
         self.end_mic_effect()
     }
     /// The Beat FX cannot stay on a mic that is gone.
@@ -58,48 +87,60 @@ impl Desk {
         }
         Ok(())
     }
+
+    fn check_mic_live(&self, mode: &Mode, cue: bool) -> Result<()> {
+        let s = self.mic_allowed(mode)?;
+        // A replay can't contain a live input. Selecta's own recording is
+        // split instead. A room's replay has the voice as the room does.
+        let live = s.live.lock();
+        let own = live.clock.is_none()
+            && live
+                .recorder
+                .as_ref()
+                .is_some_and(|r| r.replay && !r.automatic);
+        ensure!(!own, FINISH_RECORDING);
+        let (role, mic) = (s.status.lock().role, live.mix.forecast().2.mic);
+        ensure!(
+            cue || mic.is_none_or(|m| m.who == role),
+            "Another DJ has the audience mic"
+        );
+        Ok(())
+    }
+
+    fn recheck_open_mic(&self, mode: &Mode, cue: bool) -> Result<()> {
+        if let Err(e) = self.check_mic_live(mode, cue) {
+            if self.mic_allowed(mode).is_err() {
+                self.audio.close_mic();
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// `mic` (1 on, 2 talkover) or `miccue` up. Opens the chosen microphone
     /// first when it is closed, so it can wait on a device: never call this on
     /// the controller's thread. `press` is the ticket from `Audio::press`.
     pub(super) fn mic_live(&self, name: &str, value: f64, press: u64) -> Result<()> {
         let cue = name == "miccue";
-        let check = |mode: &Mode| {
-            // A replay can't contain a live input. Selecta's own recording is
-            // split instead.
-            let own = self
-                .mic_allowed(mode)?
-                .live
-                .lock()
-                .recorder
-                .as_ref()
-                .is_some_and(|r| r.replay && !r.automatic);
-            ensure!(!own, FINISH_RECORDING);
-            Ok(())
-        };
-        check(&self.mode.lock())?;
+        self.check_mic_live(&self.mode.lock(), cue)?;
         self.audio.open_mic()?;
         let mut saving = takes::Saving(self, None);
         {
             let mode = self.mode.lock();
-            if let Err(e) = check(&mode) {
-                if self.mic_allowed(&mode).is_err() {
-                    self.audio.close_mic();
-                }
-                return Err(e);
-            }
+            self.recheck_open_mic(&mode, cue)?;
             // Turned off again while it opened.
             if !self.audio.latest(cue, press) {
                 return Ok(());
             }
             self.audio.local_control(name, 0, value)?;
-            let mut live = mode.session()?.live.lock();
-            // One waiting for the first play would hold a replay too. The
-            // window arms the right kind next.
-            if live.armed.as_ref().is_some_and(|r| r.replay) {
-                live.armed = None;
+            let s = mode.session()?;
+            let room = s.status.lock().role != Actor::Solo;
+            if room && !cue {
+                s.request(Change::new(0, Op::Mic, value))?;
             }
-            if live.recorder.as_ref().is_some_and(|r| r.replay) {
-                saving.1 = takes::detach(&mut live);
+            let mut live = s.live.lock();
+            if !room {
+                split_solo_replay(&mut live, &mut saving);
             }
         }
         if !cue && self.audio.mic_mode(value as u8) {
@@ -108,11 +149,14 @@ impl Desk {
         Ok(())
     }
     pub(crate) fn mic_on_air(&self) -> bool {
-        self.audio.local.lock().mic > 0
+        self.mode.lock().session().is_ok_and(|s| {
+            let board = s.planned();
+            self.mic_mode(&s.status.lock(), &board) > 0
+        })
     }
     /// The switch was already up when the controller connected.
     pub(crate) fn mic_switch_waits(&self) {
-        if self.audio.mic_enabled() && self.audio.local.lock().mic == 0 {
+        if self.audio.mic_enabled() && !self.mic_on_air() {
             self.warn("Flip the mic switch off and on to use your microphone.".into());
         }
     }
@@ -120,7 +164,9 @@ impl Desk {
     /// or finish a recording, so it leaves the controller's thread.
     pub(super) fn mic_switch(&self, value: f64) -> Result<()> {
         if value <= 0. {
-            return self.audio.local_control("mic", 0, 0.);
+            self.audio.local_control("mic", 0, 0.)?;
+            self.leave_air(&self.mode.lock());
+            return Ok(());
         }
         let Some(me) = self.me.get().cloned() else {
             return Ok(());
@@ -231,7 +277,7 @@ mod tests {
         assert!(lab.recording() && !folder.join("take.json").exists());
         lab.local("miccue", 1.).unwrap();
         assert_eq!(
-            lab.desk.audio.mic_view(),
+            lab.desk.audio.mic_view(false),
             json!({"on_air": false, "in_headphones": true})
         );
         assert!(!lab.recording() && folder.join("take.json").is_file());
@@ -260,37 +306,77 @@ mod tests {
             lab.local(name, 0.).unwrap();
         }
         lab.send(json!({"cmd": "host"})).unwrap();
-        assert_eq!(lab.mic(), (false, 0, false));
-        // Still chosen, and not for a room.
-        assert_eq!(lab.desk.audio.status.lock().choice.microphone, TEST);
-        let e = lab.local("mic", 1.).unwrap_err();
-        assert!(e.contains("Audience mic works in Solo for now"), "{e}");
-        assert!(lab.choose("").unwrap_err().contains("Solo"));
-        lab.desk.mic_switch(1.).unwrap();
-        lab.until("the switch's refusal", |l| {
-            l.desk.snapshot(false)["warning"]
-                .as_str()
-                .is_some_and(|w| w.contains("Solo"))
-        });
-        assert_eq!(lab.mic(), (false, 0, false));
+        assert_eq!(lab.mic(), (true, 0, false));
     }
 
     #[test]
-    fn a_driver_mic_names_the_step_that_frees_it() {
+    fn a_room_hears_the_mic_and_every_way_off_reaches_it() {
+        use selecta_room::stage::{Playout, Relay};
+        let lab = lab();
+        lab.choose(TEST).unwrap();
+        let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)
+            .unwrap()
+            .with_playout(Playout::Internet);
+        let invite = relay.invite();
+        std::thread::spawn(move || relay.run(Duration::from_secs(1)));
+        lab.send(json!({"cmd": "join", "invite": invite, "name": "Mic", "replaceDecks": null}))
+            .unwrap();
+        lab.until("the room", |l| {
+            l.desk.snapshot(false)["room"]["online"] == true
+        });
+        let on_air = |l: &Lab| l.desk.snapshot(false)["audio"]["local"]["mic"] == 1;
+        let off: [&dyn Fn(); 4] = [
+            &|| drop(lab.local("mic", 0.).unwrap()),
+            &|| lab.desk.mic_switch(0.).unwrap(),
+            &|| lab.desk.release_hardware(),
+            &|| drop(lab.choose("").unwrap()),
+        ];
+        // The room's replay holds the voice, so nothing is split.
+        lab.record("take-1000-aaaa", false);
+        for (i, off) in off.iter().enumerate() {
+            lab.desk.mic_switch(1.).unwrap();
+            lab.until("on air", on_air);
+            assert!(lab.desk.mic_on_air());
+            off();
+            // Before the clock would close it for want of a voice.
+            let end = std::time::Instant::now() + Duration::from_millis(1500);
+            lab.until(&format!("off {i}"), |l| !on_air(l));
+            assert!(std::time::Instant::now() < end, "way {i}");
+        }
+        assert!(lab.recording());
+        // A lost connection reads as off, as the room has it.
+        lab.choose(TEST).unwrap();
+        lab.desk.mic_switch(1.).unwrap();
+        lab.until("on air", on_air);
+        lab.desk.mode.lock().session().unwrap().interrupt();
+        lab.until("offline", |l| {
+            l.desk.snapshot(false)["room"]["online"] == false
+        });
+        assert!(!on_air(&lab) && !lab.desk.mic_on_air());
+    }
+
+    #[test]
+    fn a_drivers_mic_joins_a_room_and_its_lines_do_not() {
         let lab = lab();
         let audio = &lab.desk.audio;
         let device = audio.inspect(audio.drivers().unwrap().remove(0)).unwrap();
-        lab.send(
-            json!({"cmd": "audio", "choice": {"main": "", "phones": "", "pair": 0,
-            "asio": {"device": device, "frames": device.preferred, "master": 0,
-                "phones": null, "booth": null, "channels": [null, null, null, null], "mic": 0}}}),
-        )
-        .unwrap();
-        for on in [0., 1.] {
-            lab.local("mic", on).unwrap();
-            let e = lab.send(json!({"cmd": "host"})).unwrap_err();
-            assert_eq!(e, "Disconnect line and mic inputs in Audio first");
-        }
+        let open = |line: Value| {
+            lab.send(
+                json!({"cmd": "audio", "choice": {"main": "", "phones": "", "pair": 0,
+                "asio": {"device": device, "frames": device.preferred, "master": 0,
+                    "phones": null, "booth": null, "channels": [line, null, null, null], "mic": 0}}}),
+            )
+        };
+        let host = || lab.send(json!({"cmd": "host"}));
+        open(json!(1)).unwrap();
+        assert_eq!(host().unwrap_err(), "Disconnect line inputs in Audio first");
+        open(Value::Null).unwrap();
+        lab.local("mic", 1.).unwrap();
+        assert!(host().unwrap_err().starts_with("Turn off your microphone"));
+        lab.local("mic", 0.).unwrap();
+        host().unwrap();
+        let e = open(json!(1)).unwrap_err();
+        assert_eq!(e, "Use line inputs only during offline practice");
     }
 
     #[test]

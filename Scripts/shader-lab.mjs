@@ -1,11 +1,11 @@
 // Renders shader scenes from a recorded take, exactly and with sound.
 //   node Scripts/shader-lab.mjs <scene> [slice ...] [--limit] [--from s]
 //        [--seconds s] [--size 1280x720] [--out folder]
-//        [--intensity 0.5] [--seed 1] [--logo picture] [--wear yours|both]
-//        [--lead s] [--strip]
-//   "auto" as the scene is the director. --strip draws the decks, the drops
-//   ahead and its changes over the picture. --lead lets it listen that much
-//   earlier, so a long clip can be made in pieces.
+//        [--intensity 0.5] [--seed 1] [--every 8] [--strip]
+//        [--logo picture] [--logo-size 1]
+//   "auto" as the scene is the director, which changes every so many bars (0
+//   is never). --strip draws the decks, the drops ahead and its changes over
+//   the picture.
 //   node Scripts/shader-lab.mjs --play        live in your own browser
 // Slices come from Scripts/shader-slices.mjs (drop, full and blend). Each run
 // leaves clip.mp4, sheet.png (24 moments), motion.png (frames in a row from a
@@ -170,12 +170,12 @@ async function main() {
   const limit = toggle("limit"),
     strip = toggle("strip");
   const from = Number(flag("from", 0)),
-    lead = Number(flag("lead", 0)),
     asked = flag("seconds"),
     intensity = Number(flag("intensity", 1)),
     seed = Number(flag("seed", 1)),
     logo = flag("logo"),
-    wear = flag("wear", logo ? "yours" : "selecta"),
+    every = Number(flag("every", 8)),
+    size = Number(flag("logo-size", 1)),
     [w, h] = flag("size", "1920x1080").split("x").map(Number),
     base = flag("out", path.join(root, "work/lab"));
   const [scene, ...slices] = args;
@@ -190,12 +190,14 @@ async function main() {
       );
       const seconds = Math.min(Number(asked ?? whole), whole - from);
       const result = await lab.run(
-        `lab.render(${JSON.stringify({ scene, slice, w, h, from, lead, seconds, limit, intensity, seed, wear, strip })})`,
+        `lab.render(${JSON.stringify({ scene, slice, w, h, from, seconds, limit, intensity, seed, every, own: !!logo, size, strip })})`,
       );
       const out = path.join(
         base,
         scene,
-        slice + (logo ? "-" + wear : "") + (limit ? "-limited" : ""),
+        slice +
+          (logo ? "-" + path.parse(logo).name : "") +
+          (limit ? "-limited" : ""),
       );
       fs.mkdirSync(out, { recursive: true });
       const raw = path.join(out, "raw.h264"),
@@ -214,10 +216,10 @@ async function main() {
       fs.rmSync(raw);
       const stamp =
         "drawtext=text='%{pts\\:flt}':x=8:y=8:fontsize=22:fontcolor=white:box=1:boxcolor=black@.6";
-      const every = seconds / 24;
+      const apart = seconds / 24;
       ffmpeg(
         ...["-i", clip, "-frames:v", "1", "-vf"],
-        `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${every - 0.004}),scale=480:-1,${stamp},tile=6x4`,
+        `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${apart - 0.004}),scale=480:-1,${stamp},tile=6x4`,
         path.join(out, "sheet.png"),
       );
       // Neighbouring frames from just before a kick with the bass in.

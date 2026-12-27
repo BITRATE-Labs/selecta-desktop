@@ -1,28 +1,21 @@
 // Shared playlists and the playlist search in the real UI, with a fake
 // backend in headless Edge. Run `npm run build` first.
 // Usage: node Tests/playlist-search-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { viewFixture } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-lists-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve("dist"));
+const suite = viewFixture("lists", process.argv[2]);
+const server = await suite.serve();
 let edge;
 let checks = 0;
 const same = (...args) => (checks++, assert.deepEqual(...args));
 const stop = () => edge?.close();
 process.on("exit", stop);
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-    "--edge-skip-compat-layer-relaunch",
-  ]);
+  edge = await suite.open();
   const { call, evaluate: e, shot } = edge.page;
   await call("Page.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", { source: mock });
@@ -71,13 +64,17 @@ try {
     await delay(300);
   };
   const field = `document.querySelector("[data-id=list-search-0]")`;
+  // The rows from the heading in view on, without those under it.
+  const seen = `(()=>{const n=document.querySelector("#sources-0"),end=n.getBoundingClientRect().bottom;
+    return [...n.querySelectorAll(".sourceItem")].filter(r=>{const b=r.getBoundingClientRect(),y=b.y+b.height/2;
+      return y>=end||r.contains(document.elementFromPoint(b.x+b.width/2,y))})})()`;
   const rows = () =>
-    e(`[...document.querySelectorAll("#sources-0 .sourceItem")].map(r=>
+    e(`${seen}.map(r=>
       (r.classList.contains("marked")?"> ":"")+r.textContent)`);
   const show = async (name) => {
-    await e(
-      `document.querySelector('#sources-0 .sourceRow [aria-label="${name}"]').click()`,
-    );
+    const button = `document.querySelector('#sources-0 .sourceRow [aria-label="${name}"]')`;
+    await until("!!" + button);
+    await e(button + ".click()");
     await settle();
   };
   const focused = () => e(`document.activeElement===${field}`);
@@ -100,20 +97,14 @@ try {
   await key("Escape");
   same(await e(`!!${field}`), false);
 
-  // Another DJ's tree, in their order, or a few rows of each.
+  // Another DJ's tree, in their order.
   await open("?empty&shared=2");
   await share();
-  const everything = [
-    ...["AAlex9", "All tracks", "Zero hour", "After dark"],
-    ...["FFriend4", "All tracks", "Zebra", "Openers"],
-    ...["Folders", "My tracks"],
-  ];
-  same(await rows(), everything);
-  await show("Alex");
   const tree = [
-    ...["All tracks", "Zero hour", "After dark"],
+    ...["AAlex9", "All tracks", "Zero hour", "After dark"],
     ...["Rekordbox", "Sets", "2026", "Peak time", "Openers"],
     ...["Closers", "Warm up", "Archive 0", "Crate 0", "Crate 1"],
+    ...["FFriend4", "All tracks", "Zebra", "Openers", "Apple"],
   ];
   same(await rows(), tree);
   // The field came with the shared lists and did not take the keys.
@@ -128,6 +119,28 @@ try {
     ),
     ["4", "2", "3", "1"],
   );
+  // Alex's computer reads the selected track, and later sends its list again
+  // with the file's own id. The row stays selected and shows its deck.
+  const picked = () =>
+    e(`(()=>{const r=document.querySelector("[data-room-source] .song.selected");
+      return r.dataset.track[0]+r.dataset.position+r.dataset.loaded})()`);
+  await e(
+    `document.querySelector('[data-room-source] [data-track^="3"]').click()`,
+  );
+  await until(
+    `document.querySelector("[data-room-source] .song.selected").dataset.track[0]==="3"`,
+  );
+  same(await picked(), "33");
+  await e(`snap.view.board.decks[1].id="9".repeat(64);snap.token++;
+    lent.push({op:"opened",owner:"host",id:id(2),file:"9".repeat(64)})`);
+  await until(`!!document.querySelector('[data-loaded="2"]')`);
+  same(await picked(), "932");
+  await e(`(()=>{const old=id(2);window.read=(t)=>t.id===old?{...t,id:"9".repeat(64)}:t;
+    shareLists()})()`);
+  await until("lent.length===0");
+  await delay(300);
+  same(await picked(), "932");
+  await e(`snap.view.board.decks[1].id="0".repeat(64);snap.token++`);
   // Tall enough to show both DJs.
   await size(1300);
   await delay(400);
@@ -166,7 +179,7 @@ try {
   same(await chosen(), 'room:["dj-2","dj-2-2"]');
   same(await focused(), true);
   await key("Enter");
-  // The first Escape clears and goes back to Alex. The next leaves.
+  // The first Escape clears and shows the tree again. The next leaves.
   await key("Escape");
   same(await rows(), tree);
   same([await focused(), await e(`${field}.value`)], [true, ""]);
@@ -309,7 +322,7 @@ try {
     edge.logs.filter((l) => /exception|Error:/.test(l)),
     [],
   );
-  console.log("PASS", shots);
+  console.log("PASS", suite.shots);
 } finally {
   stop();
   server.close();

@@ -1,18 +1,21 @@
-//! The local catalogue's own rules, shared by both hosts: cue notes laid
+//! The local catalogue's own rules, shared by both hosts: edits laid
 //! over a track (manual fields, saved and hot cues, styles), where the deck
 //! jumps for a cue, cue suggestions, beat jump sizes and admitting scanned
 //! files. The host keeps the catalogue and saves it; imported cues (from a
 //! linked library) arrive as a plain list.
-use crate::field;
+mod cues;
+mod markers;
+mod walk;
+use crate::{field, preferences::Stops, written::When};
 use anyhow::{Context, Result, bail, ensure};
+pub use cues::{add_cue, cue_jump, hot_pad, memory_cue, nearest_memory_beat, point, select_point};
+pub use markers::{Batch, Put, State, changed_text, store_marker, track_note};
 use selecta_engine::phrases::{self, PhraseOverride};
 use selecta_engine::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+pub use walk::{Walk, adjacent, check_walk};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Cue {
@@ -25,6 +28,14 @@ pub struct Cue {
     /// The look an imported cue arrived with. The DJ's own choice wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art: Option<CueStyle>,
+    /// A pad can also be a memory cue. Unassigned cues always are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory: bool,
+}
+impl Cue {
+    pub fn is_memory(&self) -> bool {
+        self.slot.is_none() || self.memory
+    }
 }
 
 #[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Debug, Serialize, Deserialize)]
@@ -34,6 +45,7 @@ pub enum Field {
     Artist,
     Key,
     Grid,
+    /// Read from 0.8.0 files, where it kept phrase offsets.
     Phrases,
     Cue,
     Drop,
@@ -62,14 +74,60 @@ pub enum Symbol {
     Leave,
     Star,
     Rise,
+    Note,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct CueStyle {
     pub ink: Ink,
     pub icon: Symbol,
 }
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+
+/// Private annotations live apart from playback edits. A place alone
+/// creates neither a memory cue nor an edit to the track.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Notes {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub track: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub on: BTreeMap<String, Note>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<Cue>,
+    /// An entry without content remembers a removal.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, When>,
+    /// A linked program can give the same cue a different key. Remember a
+    /// unique match so a later move does not create a second cue.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sound: String,
+}
+impl Notes {
+    pub fn is_empty(&self) -> bool {
+        self.track.is_empty()
+            && self.on.is_empty()
+            && self.places.is_empty()
+            && self.when.is_empty()
+            && self.aliases.is_empty()
+            && self.sound.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hover: bool,
+    /// Last imported position, in case the source drops the cue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cue: Option<Cue>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Edits {
     // Older profiles only recorded that an edit was made. In this case
     // keep their complete row until we can distinguish the original fields.
     pub manual: bool,
@@ -88,16 +146,15 @@ pub struct Notes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrase_anchor: Option<u64>,
 }
-impl Notes {
+impl Edits {
     /// Add what an older version of the same recording had and this one
     /// doesn't. True if cues or phrases already here kept the older ones out.
-    pub fn inherit(&mut self, older: &Notes, old: &Entry, new: &mut Entry) -> bool {
+    pub fn inherit(&mut self, older: &Edits, old: &Entry, new: &mut Entry) -> bool {
         let fields: BTreeSet<_> = [
             Field::Title,
             Field::Artist,
             Field::Key,
             Field::Grid,
-            Field::Phrases,
             Field::Cue,
             Field::Drop,
         ]
@@ -105,7 +162,7 @@ impl Notes {
         .filter(|f| older.keeps(*f) && !self.keeps(*f))
         .collect();
         if !fields.is_empty() {
-            let part = Notes {
+            let part = Edits {
                 manual: true,
                 pinned: fields,
                 ..Default::default()
@@ -145,14 +202,9 @@ impl Notes {
             // The downbeat and tempo form one straight grid.
             (
                 Field::Grid,
-                !before.tagged
+                before.tagged != after.tagged
                     || before.marks.bpm != after.marks.bpm
                     || before.marks.grid != after.marks.grid,
-            ),
-            (
-                Field::Phrases,
-                before.marks.bar_offset != after.marks.bar_offset
-                    || before.marks.phrase_offset != after.marks.phrase_offset,
             ),
             (Field::Cue, before.marks.cue != after.marks.cue),
             (Field::Drop, before.marks.drop != after.marks.drop),
@@ -183,10 +235,6 @@ impl Notes {
             refreshed.marks.bpm = old.marks.bpm;
             refreshed.marks.grid = old.marks.grid;
         }
-        if keep(Field::Phrases) {
-            refreshed.marks.bar_offset = old.marks.bar_offset;
-            refreshed.marks.phrase_offset = old.marks.phrase_offset;
-        }
         if keep(Field::Cue) {
             refreshed.marks.cue = old.marks.cue;
         }
@@ -195,8 +243,8 @@ impl Notes {
         }
     }
 }
-/// Each track's notes, by edit.
-pub type Local = HashMap<Id, Notes>;
+/// Playback edits, by track.
+pub type Local = HashMap<Id, Edits>;
 
 pub struct TrackEdit {
     pub id: Id,
@@ -251,7 +299,7 @@ impl TrackEdit {
             anchor,
         })
     }
-    pub fn apply(self, e: &mut Entry, notes: &mut Notes, v: &Value) {
+    pub fn apply(self, e: &mut Entry, notes: &mut Edits, v: &Value) {
         if self.phrases_only {
             // A cue correction must not adopt a recalled grid or tag an unmeasured file.
             e.marks.drop = self.marks.drop;
@@ -284,64 +332,61 @@ fn moved_drop(edits: &[PhraseOverride], chosen: Option<u64>) -> Option<u64> {
         .map(|m| m.at)
 }
 
-/// The same track can be on two decks with different saved or recalled
-/// grids. Only borrow grid provenance from the row if it still matches.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum CueBasis {
-    Detected,
-    Grid,
-    Phrases,
-}
-pub fn cue_basis(
-    marks: Marks,
-    entry: &Entry,
-    notes: Option<&Notes>,
-    linked_grid: bool,
-) -> CueBasis {
+/// Whether a deck plays on a known grid, not on a measured one. The same
+/// track can be on two decks with different saved or recalled grids. Only
+/// borrow grid provenance from the row if it still matches.
+pub fn on_grid(marks: Marks, entry: &Entry, notes: Option<&Edits>, linked_grid: bool) -> bool {
     let same = entry.marks.bpm == marks.bpm && entry.marks.grid == marks.grid;
-    if marks.bar_offset != 0
-        || marks.phrase_offset != 0
-        || (same
-            && entry.marks.bar_offset == marks.bar_offset
-            && entry.marks.phrase_offset == marks.phrase_offset
-            && notes.is_some_and(|n| n.keeps(Field::Phrases)))
-    {
-        CueBasis::Phrases
-    } else if marks.grid != 0.
+    marks.grid != 0.
         || (same && (entry.has_grid || linked_grid || notes.is_some_and(|n| n.keeps(Field::Grid))))
-    {
-        CueBasis::Grid
-    } else {
-        CueBasis::Detected
+}
+/// Imported cues keep their order, including several on one pad. Only the
+/// DJ's own assignment of that pad covers them.
+pub fn visible<'a>(
+    mine: Option<&'a Edits>,
+    imported: impl Iterator<Item = &'a Cue>,
+) -> impl Iterator<Item = &'a Cue> {
+    imported
+        .filter(move |c| {
+            !mine.is_some_and(|n| {
+                n.hidden.contains(&c.key)
+                    || n.cues
+                        .iter()
+                        .any(|q| q.key == c.key || (c.slot.is_some() && q.slot == c.slot))
+            })
+        })
+        .chain(mine.into_iter().flat_map(|n| &n.cues))
+}
+
+/// The window computes sections and full phrase starts together. Key both
+/// to the loaded revision so a late response cannot replace a new track.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct PhraseLines {
+    pub id: Id,
+    pub rev: u64,
+    pub lines: Vec<u64>,
+    pub sections: Vec<u64>,
+}
+impl PhraseLines {
+    pub fn read(deck: &Deck, v: &Value) -> Result<Option<Self>> {
+        let id: Id = field(v, "id")?;
+        let rev: u64 = field(v, "rev")?;
+        if !deck.ready() || (deck.id, deck.rev) != (id, rev) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            id,
+            rev,
+            lines: field(v, "lines")?,
+            sections: v
+                .get("sections")
+                .map(|_| field(v, "sections"))
+                .transpose()?
+                .unwrap_or_default(),
+        }))
     }
 }
-/// Persist only the grid accepted at load time. An edited row, even on the
-/// other deck, always wins. True when the row took the measured grid.
-pub fn adopt(
-    draft: Option<&rhythm::Analysis>,
-    deck: Marks,
-    marks: Marks,
-    e: &mut Entry,
-    notes: Option<&Notes>,
-    linked: bool,
-) -> bool {
-    if let Some(a) = draft
-        && a.recommended
-        && deck == marks
-        && marks == a.grid_for(Marks::default())
-        && !notes.is_some_and(|n| n.manual)
-        && !linked
-        && !e.tagged
-        && e.marks == Marks::default()
-    {
-        e.marks = marks;
-        e.tagged = true;
-        e.has_grid = true;
-        e.meta.insert("SelectaGridSource".into(), "selecta".into());
-        return true;
-    }
-    false
-}
+
 /// Snapshot only the visible hints and decisions, then release catalogue
 /// locks before running either grid's detector or resolver.
 #[derive(Default)]
@@ -352,17 +397,9 @@ pub struct PhraseInputs {
     primary: Option<u64>,
 }
 impl PhraseInputs {
-    pub fn new<'a>(notes: Option<&'a Notes>, imported: impl Iterator<Item = &'a Cue>) -> Self {
-        let local = notes.into_iter().flat_map(|n| n.cues.iter());
-        let visible = imported.filter(|c| {
-            !notes.is_some_and(|n| {
-                n.hidden.contains(&c.key)
-                    || (c.slot.is_some() && n.cues.iter().any(|q| q.slot == c.slot))
-            })
-        });
+    pub fn new<'a>(notes: Option<&'a Edits>, imported: impl Iterator<Item = &'a Cue>) -> Self {
         Self {
-            labels: visible
-                .chain(local)
+            labels: visible(notes, imported)
                 .filter(|c| !c.name.is_empty())
                 .map(|c| (c.at, c.name.clone()))
                 .collect(),
@@ -370,6 +407,12 @@ impl PhraseInputs {
             edits: notes.and_then(|n| n.phrases.clone()),
             primary: notes.and_then(|n| n.primary_drop),
         }
+    }
+    pub fn labels(&self) -> Vec<(u64, &str)> {
+        self.labels
+            .iter()
+            .map(|(at, name)| (*at, name.as_str()))
+            .collect()
     }
 }
 
@@ -399,8 +442,6 @@ fn validate_anchor(anchor: Option<u64>, edits: &[PhraseOverride]) -> Result<()> 
 fn anchored_grid(marks: Marks, at: u64) -> Marks {
     Marks {
         grid: at as f64,
-        bar_offset: 0,
-        phrase_offset: 0,
         ..marks
     }
 }
@@ -416,44 +457,33 @@ pub fn preview_phrases(clip: &Clip, request: &Value, mut inputs: PhraseInputs) -
     validate_anchor(inputs.anchor, &edits)?;
     inputs.primary = field(request, "primary_drop")?;
     inputs.edits = Some(edits);
-    let basis = if marks.bar_offset != 0 || marks.phrase_offset != 0 {
-        CueBasis::Phrases
-    } else {
-        CueBasis::Grid
-    };
-    Ok(analysis(clip, marks, basis, None, inputs))
+    Ok(analysis(clip, marks, true, None, inputs))
 }
 
 pub fn analysis(
     clip: &Clip,
     marks: Marks,
-    basis: CueBasis,
-    draft: Option<Arc<rhythm::Analysis>>,
+    on_grid: bool,
+    draft: Option<rhythm::Measured>,
     inputs: PhraseInputs,
 ) -> Value {
+    let draft = draft.map(rhythm::Measured::suggestion);
     let anchor = inputs.anchor.filter(|at| *at < clip.frames() as u64);
-    let scoring = match anchor {
-        Some(at) => anchored_grid(marks, at),
-        None if basis == CueBasis::Grid => marks.for_phrase_analysis(),
-        None => marks,
-    };
-    let cues = if anchor.is_some() || basis != CueBasis::Detected {
+    let scoring = anchor.map_or(marks, |at| anchored_grid(marks, at));
+    let on_line = anchor.is_some() || on_grid;
+    let cues = if on_line {
         rhythm::cues_for_grid(
             &clip.peaks,
             Clip::peak_stride(clip.data.len()),
             clip.data.len(),
             scoring,
-            anchor.is_some() || basis == CueBasis::Phrases,
+            anchor.is_some(),
         )
         .unwrap_or_default()
     } else {
         draft.as_ref().map_or_else(Vec::new, |a| a.cues.clone())
     };
-    let labels = inputs
-        .labels
-        .iter()
-        .map(|(at, name)| (*at, name.as_str()))
-        .collect::<Vec<_>>();
+    let labels = inputs.labels();
     let edits = inputs.edits.as_deref().unwrap_or_default();
     let resolve = |mut grid: Marks, has_grid, detections: &[rhythm::Suggestion]| {
         // After migration the scalar is only a choice among resolved drops.
@@ -472,9 +502,7 @@ pub fn analysis(
     };
     let (markers, review) = resolve(
         scoring,
-        anchor.is_some()
-            || basis != CueBasis::Detected
-            || draft.as_ref().is_some_and(|a| a.recommended),
+        on_line || draft.as_ref().is_some_and(|a| a.recommended),
         &cues,
     );
     let chosen = inputs
@@ -490,269 +518,10 @@ pub fn analysis(
         measured["phrases"] = json!(preview);
         measured.as_object_mut().unwrap().remove("cues");
     }
+    // A skip or two is nothing to tell. From one second on, say how much.
+    let damaged = (clip.lost >= RATE as usize).then_some(clip.lost as f64 / HZ);
     json!({"analysis":measured,"phrases":markers,"primary_drop":primary,
-           "phrase_review":review,"onGrid":basis!=CueBasis::Detected})
-}
-
-pub fn nearest_memory_beat(d: &Deck) -> u64 {
-    // Keep the cue on a real beat even where the closest grid line lies
-    // just before the start or beyond the end of this edit.
-    let last = d.length.saturating_sub(1) as f64;
-    let mut at = d.marks.snap(d.pos.clamp(0., last));
-    if at.round() < 0. {
-        at += beat(d.marks.bpm);
-    } else if at.round() > last {
-        at -= beat(d.marks.bpm);
-    }
-    at.round().clamp(0., last) as u64
-}
-
-pub fn select_point(i: usize, d: &Deck, point: &Cue) -> Result<Change> {
-    ensure!(
-        point.at < d.length as u64
-            && point
-                .end
-                .is_none_or(|f| f > point.at && f <= d.length as u64),
-        "Cue is outside this exact edit"
-    );
-    let mut change = Change::new(
-        i,
-        if point.end.is_some() {
-            Op::CueLoop
-        } else {
-            Op::Seek
-        },
-        point.at as f64,
-    )
-    .on(d);
-    change.loop_end = point.end;
-    Ok(change)
-}
-
-/// The cue on a pad: the track's own first, then an imported one not hidden.
-pub fn point<'a>(
-    local: &'a Local,
-    mut imported: impl Iterator<Item = &'a Cue>,
-    id: Id,
-    slot: usize,
-) -> Option<&'a Cue> {
-    let notes = local.get(&id);
-    if let Some(c) = notes.and_then(|n| n.cues.iter().find(|c| c.slot == Some(slot))) {
-        return Some(c);
-    }
-    imported.find(|c| c.slot == Some(slot) && !notes.is_some_and(|n| n.hidden.contains(&c.key)))
-}
-pub fn add_cue(
-    local: &mut Local,
-    id: Id,
-    at: u64,
-    slot: Option<usize>,
-    name: String,
-) -> Result<()> {
-    ensure!(slot.is_none_or(|p| p < 16), "Unknown pad");
-    let notes = local.entry(id).or_default();
-    ensure!(
-        !notes.cues.iter().any(|c| if let Some(i) = slot {
-            c.slot == Some(i)
-        } else {
-            c.slot.is_none() && c.at == at
-        }),
-        "Cue already exists"
-    );
-    notes.cues.push(Cue {
-        key: format!("mine-{:016x}", rand::random::<u64>()),
-        name: name.trim().chars().take(128).collect(),
-        at,
-        end: None,
-        slot,
-        kind: "cue".into(),
-        art: None,
-    });
-    notes.cues.sort_by_key(|c| c.at);
-    Ok(())
-}
-/// `external`: the key belongs to an imported cue.
-pub fn style_cue(
-    local: &mut Local,
-    external: bool,
-    id: Id,
-    key: &str,
-    style: Option<CueStyle>,
-) -> Result<()> {
-    let notes = local.entry(id).or_default();
-    ensure!(
-        external || notes.cues.iter().any(|c| c.key == key),
-        "Cue not found"
-    );
-    if let Some(art) = style {
-        notes.styles.insert(key.into(), art);
-    } else {
-        notes.styles.remove(key);
-    }
-    Ok(())
-}
-/// `external`: the key belongs to an imported cue.
-pub fn change_cue(
-    local: &mut Local,
-    external: bool,
-    id: Id,
-    key: &str,
-    action: &str,
-    name: &str,
-) -> Result<()> {
-    let notes = local.entry(id).or_default();
-    match action {
-        "hide" if external => {
-            notes.hidden.insert(key.to_string());
-        }
-        "restore" if external => {
-            notes.hidden.remove(key);
-        }
-        "remove" if !external => {
-            ensure!(notes.cues.iter().any(|p| p.key == key), "Cue not found");
-            notes.cues.retain(|c| c.key != key);
-            notes.styles.remove(key);
-        }
-        "rename" if !external => {
-            notes
-                .cues
-                .iter_mut()
-                .find(|c| c.key == key)
-                .context("Cue not found")?
-                .name = name.trim().chars().take(128).collect();
-        }
-        _ => bail!("Imported cues can only be hidden or restored"),
-    }
-    Ok(())
-}
-
-/// A hot cue pad: jump to its cue (Some), or save one at the playhead
-/// (None; the host saves the catalogue).
-pub fn hot_pad(
-    local: &mut Local,
-    imported: &[Cue],
-    i: usize,
-    d: &Deck,
-    pad: usize,
-    shift: bool,
-) -> Result<Option<Change>> {
-    if let Some(p) = point(local, imported.iter(), d.id, pad) {
-        return Ok(Some(select_point(i, d, p)?));
-    }
-    ensure!(!shift, "No cue saved here");
-    ensure!(
-        d.pos.round() < d.length as f64,
-        "Choose a point inside the track"
-    );
-    add_cue(
-        local,
-        d.id,
-        d.pos.round() as u64,
-        Some(pad),
-        format!("Hot cue {}", pad + 1),
-    )?;
-    Ok(None)
-}
-/// A memory cue on the nearest beat. False when this beat already has one:
-/// a repeated press keeps the cue, including its name and color.
-pub fn memory_cue(local: &mut Local, d: &Deck) -> Result<bool> {
-    let at = nearest_memory_beat(d);
-    if local
-        .get(&d.id)
-        .is_some_and(|notes| notes.cues.iter().any(|c| c.slot.is_none() && c.at == at))
-    {
-        return Ok(false);
-    }
-    add_cue(local, d.id, at, None, String::new())?;
-    Ok(true)
-}
-/// The next or previous cue (or hot cue) from the playhead on a prepared deck.
-pub fn adjacent<'a>(
-    local: &'a Local,
-    imported: impl Iterator<Item = &'a Cue>,
-    i: usize,
-    d: &Deck,
-    forward: bool,
-    hot_only: bool,
-) -> Result<Change> {
-    let notes = local.get(&d.id);
-    let valid = |at: f64| {
-        at >= 0.
-            && at < d.length as f64
-            && if forward {
-                at > d.pos + 1.
-            } else {
-                at < d.pos - 1.
-            }
-    };
-    let cue = imported
-        .filter(|c| {
-            !notes.is_some_and(|n| {
-                n.hidden.contains(&c.key)
-                    || (c.slot.is_some() && n.cues.iter().any(|other| other.slot == c.slot))
-            })
-        })
-        .chain(notes.into_iter().flat_map(|n| n.cues.iter()))
-        .filter(|c| hot_only == c.slot.is_some() && valid(c.at as f64))
-        .min_by_key(|c| c.at.abs_diff(d.pos.round() as u64));
-    let legacy = [
-        Some(d.marks.cue),
-        (d.marks.drop > 0.).then_some(d.marks.drop),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|at| !hot_only && valid(*at))
-    .min_by(|a, b| (a - d.pos).abs().total_cmp(&(b - d.pos).abs()));
-    Ok(match (cue, legacy) {
-        (Some(point), Some(at)) if (point.at as f64 - d.pos).abs() > (at - d.pos).abs() => {
-            Change::new(i, Op::Seek, at).on(d)
-        }
-        (Some(point), _) => select_point(i, d, point)?,
-        (None, Some(at)) => Change::new(i, Op::Seek, at).on(d),
-        (None, None) if hot_only => bail!("No further hot cue in that direction"),
-        _ => bail!("No further memory cue in that direction"),
-    })
-}
-/// A `cues` request other than "memory" on a prepared deck: Some(change)
-/// to go to a cue, None when the notes changed (the host saves them).
-pub fn cue_edit(
-    local: &mut Local,
-    imported: &[Cue],
-    i: usize,
-    d: &Deck,
-    v: &Value,
-) -> Result<Option<Change>> {
-    let key = v["key"].as_str().unwrap_or_default();
-    let name = v["name"].as_str().unwrap_or_default();
-    let action = v["action"].as_str().unwrap_or_default();
-    let external = imported.iter().any(|c| c.key == key);
-    match action {
-        "go" => {
-            let p = local
-                .get(&d.id)
-                .and_then(|n| n.cues.iter().find(|c| c.key == key))
-                .or_else(|| imported.iter().find(|c| c.key == key))
-                .context("Cue not found")?;
-            return Ok(Some(select_point(i, d, p)?));
-        }
-        "store" => {
-            let at = if v.get("at").is_some() {
-                field::<u64>(v, "at")?
-            } else {
-                d.pos.round() as u64
-            };
-            ensure!(at < d.length as u64, "Choose a point inside the track");
-            let slot = if v["slot"].is_null() {
-                None
-            } else {
-                Some(field(v, "slot")?)
-            };
-            add_cue(local, d.id, at, slot, name.to_owned())?
-        }
-        "style" => style_cue(local, external, d.id, key, field(v, "style")?)?,
-        _ => change_cue(local, external, d.id, key, action, name)?,
-    }
-    Ok(None)
+           "phrase_review":review,"onGrid":on_grid,"damaged_seconds":damaged})
 }
 
 /// A `pads` request: beat jump sizes for both pages, from `current`.
@@ -790,6 +559,96 @@ pub fn admit(entries: &mut HashMap<Id, Entry>, entry: Entry) -> bool {
 }
 
 #[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    #[test]
+    fn old_cues_keep_their_shape_and_pads_may_also_be_memory_cues() -> Result<()> {
+        let old = json!({"key":"p","name":"Entry","at":400,"end":null,"slot":2,"kind":"cue"});
+        let mut cue: Cue = serde_json::from_value(old.clone())?;
+        assert_eq!(json!(cue), old);
+        assert!(!cue.is_memory());
+        cue.memory = true;
+        let both: Cue = serde_json::from_value(json!(cue))?;
+        assert!(both.is_memory());
+        assert_eq!(both.slot, Some(2));
+        cue.slot = None;
+        cue.memory = false;
+        assert!(cue.is_memory());
+        Ok(())
+    }
+
+    #[test]
+    fn a_place_is_private_and_cannot_put_its_icon_on_a_cue() -> Result<()> {
+        assert_eq!(json!(Notes::default()), json!({}));
+        assert_eq!(json!(Note::default()), json!({}));
+        let edits = Local::new();
+        let art = CueStyle {
+            ink: Ink::Light,
+            icon: Symbol::Note,
+        };
+        let imported = Cue {
+            key: "a".into(),
+            at: 24,
+            ..Default::default()
+        };
+        let was = State::read("a", &Edits::default(), &Notes::default(), Some(&imported)).unwrap();
+        let now = State {
+            art: Some(art),
+            ..was.clone()
+        };
+        let req = json!({"puts":[{"key":"a", "was":was, "now":now}]});
+        let deck = Deck {
+            length: 100,
+            ..Default::default()
+        };
+        let result = Batch::prepare(
+            &edits,
+            &HashMap::new(),
+            std::slice::from_ref(&imported),
+            &deck,
+            &req,
+        );
+        assert!(matches!(result, Err(e) if e.to_string() == "The note icon is only for places"));
+        assert!(edits.is_empty());
+        let place = Cue {
+            art: Some(art),
+            ..imported
+        };
+        let notes = Notes {
+            places: vec![place],
+            ..Default::default()
+        };
+        let saved = json!(notes);
+        assert_eq!(saved["places"][0]["art"]["icon"], "note");
+        assert_eq!(serde_json::from_value::<Notes>(saved)?, notes);
+        Ok(())
+    }
+
+    #[test]
+    fn section_starts_belong_to_one_loaded_revision() -> Result<()> {
+        let mut deck = Deck {
+            id: Id([1; 32]),
+            rev: 2,
+            length: 300,
+            ..Default::default()
+        };
+        let mut msg = json!({"id":deck.id,"rev":2,"lines":[0,64,128,192,256]});
+        assert!(PhraseLines::read(&deck, &msg)?.unwrap().sections.is_empty());
+        msg["sections"] = json!([0, 192]);
+        let lines = PhraseLines::read(&deck, &msg)?.unwrap();
+        assert_eq!(lines.lines, vec![0, 64, 128, 192, 256]);
+        assert_eq!(lines.sections, vec![0, 192]);
+        deck.rev += 1;
+        assert!(PhraseLines::read(&deck, &msg)?.is_none());
+        deck.rev -= 1;
+        deck.id = Id([2; 32]);
+        assert!(PhraseLines::read(&deck, &msg)?.is_none());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod phrase_tests {
     use super::*;
 
@@ -812,10 +671,18 @@ mod phrase_tests {
     #[test]
     fn untouched_and_reset_notes_remain_distinct_across_reopen() {
         let old = json!({"manual":false,"cues":[],"hidden":[]});
-        let mut notes: Notes = serde_json::from_value(old).unwrap();
+        let mut notes: Edits = serde_json::from_value(old).unwrap();
         assert!(json!(&notes).get("phrases").is_none());
+        let pinned = json!({"manual":true,"cues":[],"hidden":[],"pinned":["grid","phrases"]});
+        assert!(serde_json::from_value::<Edits>(pinned).is_ok());
+        let marks =
+            json!({"bar_offset":3,"phrase_offset":1,"bpm":120.,"grid":0.,"cue":0.,"drop":0.});
+        assert_eq!(
+            serde_json::from_value::<Marks>(marks).unwrap(),
+            Marks::default()
+        );
         notes.phrases = Some(vec![]);
-        let again: Notes = serde_json::from_value(json!(notes)).unwrap();
+        let again: Edits = serde_json::from_value(json!(notes)).unwrap();
         assert_eq!(again.phrases, Some(vec![]));
     }
 
@@ -823,8 +690,6 @@ mod phrase_tests {
     fn phrase_anchor_is_independent_of_deck_timing_and_must_exist() {
         let marks = Marks {
             grid: 111.,
-            bar_offset: 1,
-            phrase_offset: 3,
             ..Default::default()
         };
         let anchor = 64 * beat(marks.bpm) as u64 + 321;
@@ -861,7 +726,7 @@ mod phrase_tests {
         let anchor = 70 * step + 500;
         let id = Id::default();
         let bins = length.div_ceil(Clip::peak_stride(length));
-        let clip = Clip::with_peaks(id, vec![[0.; 2]; length], vec![[0; 4]; bins]).unwrap();
+        let clip = Clip::with_wave(id, vec![[0.; 2]; length], &vec![0; 6 * bins]).unwrap();
         let request = json!({"cmd":"edit","marks":marks,"phrase_anchor":anchor,"primary_drop":anchor,
           "phrases":[{"replacement":{"at":anchor,"kind":"drop","origin":"manual","bass_at":anchor+step*8}}]});
         let preview = preview_phrases(&clip, &request, PhraseInputs::default()).unwrap();
@@ -882,15 +747,15 @@ mod phrase_tests {
             has_grid: true,
             meta: Default::default(),
         };
-        let mut notes = Notes::default();
+        let mut notes = Edits::default();
         TrackEdit::parse(&request, &deck)
             .unwrap()
             .apply(&mut entry, &mut notes, &request);
-        let reopened: Notes = serde_json::from_value(json!(notes)).unwrap();
+        let reopened: Edits = serde_json::from_value(json!(notes)).unwrap();
         let actual = analysis(
             &clip,
             entry.marks,
-            CueBasis::Grid,
+            true,
             None,
             PhraseInputs::new(Some(&reopened), std::iter::empty()),
         );

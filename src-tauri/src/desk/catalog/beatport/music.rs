@@ -62,6 +62,19 @@ fn directory(path: &Path) -> bool {
     local(path) && path.ancestors().all(available_folder)
 }
 
+fn match_counts(bp: &beatport::Choices) -> (usize, usize) {
+    let mut matches = 0;
+    let mut compared = 0;
+    for (id, pick) in &bp.automatic {
+        if bp.review.contains(id) || bp.unavailable.contains(&pick.edit) {
+            continue;
+        }
+        matches += 1;
+        compared += usize::from(pick.reason == "audio");
+    }
+    (matches, compared)
+}
+
 impl Desk {
     pub(crate) fn start_music_index(self: &Arc<Self>) -> Result<()> {
         let weak = Arc::downgrade(self);
@@ -113,12 +126,9 @@ impl Desk {
     fn music_status(&self) -> Value {
         let data = self.data.lock();
         let bp = &data.catalog.beatport;
-        let matches = bp
-            .automatic
-            .iter()
-            .filter(|(id, m)| !bp.review.contains(*id) && !bp.unavailable.contains(&m.edit));
+        let (matches, compared) = match_counts(bp);
         json!({"roots":bp.roots, "prefer":!bp.original_only, "progress":&*self.beatport.music.progress.lock(),
-            "matches":matches.clone().count(),"compared":matches.filter(|(_,m)|m.reason=="audio").count()})
+            "matches":matches,"compared":compared})
     }
     pub(super) fn music_request(&self, op: &str, v: &Value) -> Result<Value> {
         let runtime = &self.beatport.music;
@@ -134,68 +144,82 @@ impl Desk {
             }
             _ => (),
         }
-        let mut add = vec![];
-        if op == "music_add" {
-            let paths = if self.qa.is_empty() {
-                rfd::FileDialog::new()
-                    .set_title("Choose music folders and their subfolders")
-                    .pick_folders()
-            } else {
-                Some(vec![self.root.join(match v["fixture"].as_str() {
-                    Some("second") => "LibraryTwo",
-                    Some("nested") => "LibraryOne/Tracks",
-                    _ => "LibraryOne",
-                })])
-            };
-            let Some(paths) = paths else {
+        let paths = if op == "music_add" {
+            let Some(paths) = self.music_folders(v)? else {
                 return Ok(self.music_status());
             };
-            for p in paths {
+            paths
+        } else {
+            Vec::new()
+        };
+        self.change_music(op, v, paths)?;
+        Ok(self.music_status())
+    }
+
+    fn music_folders(&self, v: &Value) -> Result<Option<Vec<PathBuf>>> {
+        let paths = if self.qa.is_empty() {
+            rfd::FileDialog::new()
+                .set_title("Choose music folders and their subfolders")
+                .pick_folders()
+        } else {
+            Some(vec![self.root.join(match v["fixture"].as_str() {
+                Some("second") => "LibraryTwo",
+                Some("nested") => "LibraryOne/Tracks",
+                _ => "LibraryOne",
+            })])
+        };
+        if let Some(picked) = &paths {
+            for p in picked {
                 ensure!(
-                    directory(&p),
+                    directory(p),
                     "Choose a local music folder on an available drive."
                 );
-                add.push(p);
             }
         }
-        {
-            let _writer = self.files.lock();
-            let mut data = self.data.lock();
-            let bp = &mut data.catalog.beatport;
-            let prior = (bp.roots.clone(), bp.original_only);
-            match op {
-                "music_add" => {
-                    for p in add {
-                        if !bp.roots.iter().any(|old| path_id(old) == path_id(&p)) {
-                            bp.roots.push(p);
-                        }
+        Ok(paths)
+    }
+
+    fn change_music(&self, op: &str, v: &Value, add: Vec<PathBuf>) -> Result<()> {
+        let _writer = self.files.lock();
+        let mut data = self.data.lock();
+        let bp = &mut data.catalog.beatport;
+        let prior = (bp.roots.clone(), bp.original_only);
+        match op {
+            "music_add" => {
+                for p in add {
+                    let key = path_id(&p);
+                    if !bp.roots.iter().any(|old| path_id(old) == key) {
+                        bp.roots.push(p);
                     }
                 }
-                "music_remove" => {
-                    let index: usize = field(v, "index")?;
-                    let shown: PathBuf = field(v, "path")?;
-                    ensure!(
-                        bp.roots.get(index) == Some(&shown),
-                        "The folder list changed. Select it again."
-                    );
-                    bp.roots.remove(index);
-                }
-                "music_prefer" => bp.original_only = !field::<bool>(v, "enabled")?,
-                _ => bail!("Unknown music action"),
             }
-            if prior.0 != bp.roots || prior.1 != bp.original_only {
-                if let Err(e) = self.store_collection(&mut data) {
-                    (
-                        data.catalog.beatport.roots,
-                        data.catalog.beatport.original_only,
-                    ) = prior;
-                    return Err(e);
-                }
-                runtime.changed();
-                self.generation.fetch_add(1, Ordering::Relaxed);
+            "music_remove" => {
+                let index: usize = field(v, "index")?;
+                let shown: PathBuf = field(v, "path")?;
+                ensure!(
+                    bp.roots.get(index) == Some(&shown),
+                    "The folder list changed. Select it again."
+                );
+                bp.roots.remove(index);
             }
+            "music_prefer" => bp.original_only = !field::<bool>(v, "enabled")?,
+            _ => bail!("Unknown music action"),
         }
-        Ok(self.music_status())
+        if prior.0 != bp.roots || prior.1 != bp.original_only {
+            if let Err(e) = self.store_collection(&mut data) {
+                (
+                    data.catalog.beatport.roots,
+                    data.catalog.beatport.original_only,
+                ) = prior;
+                return Err(e);
+            }
+            if op == "music_prefer" {
+                self.preferences.touched("music.prefer");
+            }
+            self.beatport.music.changed();
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
     }
 }
 

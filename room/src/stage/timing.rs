@@ -3,7 +3,6 @@
 //! only to a listener who already has the entire corresponding sequence.
 use super::socket::Bytes;
 
-pub(super) const MINOR: u16 = 7;
 const TAG: &[u8; 4] = b"STIM";
 // Audio pages always contain a 13-byte header and a multiple of 4 bytes.
 // They cannot collide even if a track happens to start with the same tag.

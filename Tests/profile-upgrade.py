@@ -141,8 +141,17 @@ def main():
     assert [p["selected"] for p in locked["panes"]] == [
         p["selected"] for p in restored["panes"]
     ]
-    assert locked["waves"] == restored["waves"], (locked["waves"], restored["waves"])
-    report["cases"]["layout"] = {"lockedAfterRestart": True, "waves": restored["waves"]}
+    # Older versions at the default text size drew the exact slider value.
+    # The new layout aligns both rows to whole pixels, rounding a tie up.
+    saved = first["one"].get("savedWaveHeight", locked["waves"])
+    assert second["review"]["savedWaveHeight"] == saved
+    aligned = 2 * ((saved + 1) // 2)
+    assert restored["waves"] == aligned, (saved, aligned, restored["waves"])
+    report["cases"]["layout"] = {
+        "lockedAfterRestart": True,
+        "savedWaveHeight": saved,
+        "waves": restored["waves"],
+    }
     print("PASS layout", report["cases"]["layout"], flush=True)
     (root / "results.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

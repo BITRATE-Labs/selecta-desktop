@@ -1,10 +1,8 @@
 import { readMeter } from "./meters-test";
-import { bpm, HZ, send } from "./api";
+import { bpm, HZ, monitoringCue, send } from "./api";
 import type { harness } from "./trial";
 import { metrics } from "./display-test";
 import { shiftGrid } from "./editor-time";
-import { division } from "./wave-envelope";
-import { appAction } from "./agent-app";
 function check(ok: unknown, label: string): asserts ok {
   if (!ok) throw Error(label);
 }
@@ -23,6 +21,28 @@ function choose(name: string, v: string) {
   el.value = v;
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
+function checkMasterSync() {
+  const sync = id("sync0");
+  const width = sync.getBoundingClientRect().width;
+  check(
+    width >= sync.parentElement!.clientWidth - 2 &&
+      width < 110 &&
+      sync.scrollWidth <= sync.clientWidth + 1,
+    "Sync fits the compact master column without a source picker",
+  );
+}
+
+function checkMarkerHint(tip: HTMLElement) {
+  const rect = tip.getBoundingClientRect();
+  check(tip.innerText.includes("Next marker"), "Next marker heading");
+  check(tip.innerText.includes("Memory cues"), "Selected marker stops");
+  check(
+    rect.top >= find(".stacked").getBoundingClientRect().bottom &&
+      rect.right <= innerWidth,
+    "Marker help covered incoming music or left the window",
+  );
+}
+
 export async function deckTools(
   notes: Record<string, unknown>,
   h: typeof harness,
@@ -51,8 +71,9 @@ export async function deckTools(
       "jump placement " + mode,
     );
     check(
-      JSON.parse(localStorage.getItem("selecta-desktop.desk.2") || "{}").pages
-        .stack.markPosition === mode,
+      ((await send<{ values: Record<string, unknown> }>("settings")).values[
+        "view.markPosition@keyboard.stack"
+      ] ?? "time") === mode,
       "placement was not saved",
     );
   };
@@ -136,33 +157,16 @@ export async function deckTools(
   notes.pausedMemory = saved.at;
   for (const bpm of [120, 174, 176.5]) {
     const beat = (60 * HZ) / bpm;
-    for (let offset = 0; offset < 16; offset++) {
-      for (const at of [0, HZ * 32 - 1]) {
-        const delta = at ? 240 : -240;
-        const origin = {
-          grid: at,
-          bar_offset: offset % 4,
-          phrase_offset: Math.floor(offset / 4),
-        };
-        const moved = shiftGrid(origin, delta, beat, HZ * 32);
-        check(moved && Math.abs(moved.wraps) === 1, "roll downbeat");
-        for (let n = -66; n < 66; n++) {
-          const j = n - 4 * moved.wraps;
-          check(
-            Math.abs(moved.grid + j * beat - (origin.grid + n * beat + delta)) <
-              1e-6 &&
-              division(j, moved.bar_offset, moved.phrase_offset) ===
-                division(n, origin.bar_offset, origin.phrase_offset),
-            "bar and phrase alignment",
-          );
-        }
-      }
+    for (const at of [0, HZ * 32 - 1]) {
+      const delta = at ? 240 : -240;
+      const moved = shiftGrid(at, delta, beat, HZ * 32);
+      check(
+        moved != null &&
+          Math.abs(Math.abs(moved - at - delta) - 4 * beat) < 1e-6,
+        "roll downbeat",
+      );
     }
   }
-  // The bar and phrase buttons are part of phrase lineup, which starts off.
-  const phrases = (on: boolean) =>
-    appAction({ route: "prefs", input: { set: { "view.phrases": on } } });
-  await phrases(true);
   await click("edit3");
   await click("editor-fields");
   const start = find('input[name="grid"]') as HTMLInputElement;
@@ -173,20 +177,6 @@ export async function deckTools(
   start.dispatchEvent(new Event("input", { bubbles: true }));
   await sleep(55);
   await click("editor-fields");
-  await click("bar_offset-0");
-  await click("phrase_offset-0");
-  await click("grid-earlier");
-  check(
-    id("bar_offset-3").ariaPressed === "true" &&
-      id("phrase_offset-3").ariaPressed === "true",
-    "wrapped phrase buttons",
-  );
-  await click("grid-later");
-  check(
-    id("bar_offset-0").ariaPressed === "true" &&
-      id("phrase_offset-0").ariaPressed === "true",
-    "grid nudge undo",
-  );
   await click("grid-earlier");
   id("grid-later").dispatchEvent(
     new MouseEvent("click", { bubbles: true, shiftKey: true }),
@@ -197,12 +187,11 @@ export async function deckTools(
   const shifted = (
     await until(
       "save adjusted grid",
-      (s) => s.view.board.decks[3].marks.phrase_offset === 3,
+      (s) => s.view.board.decks[3].marks.grid > width * 3,
     )
   ).view.board.decks[3];
   check(
     Math.abs(shifted.marks.grid - (width * 4 - 0.004 * HZ)) <= 0.51 &&
-      shifted.marks.bar_offset === 3 &&
       shifted.marks.bpm === paused.marks.bpm &&
       shifted.marks.cue === paused.marks.cue &&
       shifted.marks.drop === paused.marks.drop &&
@@ -212,7 +201,6 @@ export async function deckTools(
       ),
     "grid position or unrelated cue/tempo/playback changed",
   );
-  await phrases(false);
   notes.nudgeGrid = { ...shifted.marks, cases: 96, earlierMs: 4 };
   // The arrows step through saved cues, so save the detected drop first.
   const { cue: from, drop: to } = (await deck()).marks;
@@ -388,25 +376,14 @@ export async function deckTools(
     () => !document.querySelector('[data-id="source0"]'),
     "no tempo picker on a source with followers",
   );
-  const syncMaster = id("sync0");
-  check(
-    syncMaster.getBoundingClientRect().width >=
-      syncMaster.parentElement!.clientWidth - 2,
-    "full-width master Sync",
-  );
+  checkMasterSync();
   await measure("time");
   id("memory-next1").dispatchEvent(
     new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }),
   );
   await wait(() => document.querySelector(".deckHint"), "styled help");
-  const tip = find(".deckHint"),
-    r = tip.getBoundingClientRect();
-  check(
-    tip.innerText.includes("Next memory cue") &&
-      r.top >= find(".stacked").getBoundingClientRect().bottom &&
-      r.right <= innerWidth,
-    "help covered incoming music",
-  );
+  const tip = find(".deckHint");
+  checkMarkerHint(tip);
   notes.hint = tip.innerText;
   await photo("hint");
   id("memory-next1").dispatchEvent(
@@ -521,10 +498,12 @@ export async function deckTools(
     "lost saved graphic EQ",
   );
   await click("bus-phones");
+  const local = monitoringCue(await snap()) ? "Headphones" : "Speakers";
   check(
-    id("bus-phones").textContent?.includes("Speakers") &&
-      find(".outputPanel > p").textContent?.includes("master"),
-    "local EQ must identify speakers and explain master isolation",
+    id("bus-phones").ariaSelected === "true" &&
+      id("bus-master").ariaSelected === "false" &&
+      find("#phones-panel .busSpectrum b").textContent === local + " spectrum",
+    "local EQ must identify the active monitor output",
   );
   await click("eq-mode-8");
   await wait(
@@ -844,9 +823,9 @@ export async function deckTools(
   await click("speaker-mute");
   await until("restore speakers", (s) => s.audio.local.speakers === 1);
   await click("clip-review");
-  await click("preview-in");
-  check(id("preview-in").ariaPressed === "true", "review clip listen");
-  await click("preview-in");
+  await click("clip-play");
+  check(id("clip-play").ariaPressed === "true", "review clip listen");
+  await click("clip-play");
   closeClip();
   const end = (await snap()).review;
   check(

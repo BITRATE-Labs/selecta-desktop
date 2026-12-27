@@ -175,6 +175,7 @@ pub fn read(
                 name: list.name,
                 folder: (*folder).clone(),
                 ids,
+                ..Default::default()
             });
         }
     }

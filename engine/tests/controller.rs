@@ -29,9 +29,20 @@ fn source(n: usize) -> Live {
     l
 }
 fn act(l: &mut Live, op: Op, value: f64) {
-    let change = Change::new(0, op, value)
+    let mut change = Change::new(0, op, value)
         .on(&l.mix.board.decks[0])
         .resolve(&l.mix.board);
+    if op == Op::Sample && value > 0. {
+        let clip = l.mix.clips[0].as_ref().unwrap().clone();
+        let start = 97 * value as u32;
+        let cut = SampleCut {
+            source: clip.id,
+            start,
+            end: start + 37000,
+        };
+        l.mix.prepare_sample(cut, clip).unwrap();
+        change.cut = Some(cut);
+    }
     let mut board = l.mix.board;
     board.apply(Actor::Solo, change).unwrap();
     l.mix
@@ -382,14 +393,33 @@ fn sampler_has_sixteen_distinct_reproducible_voices_and_master_never_repeats_a_p
 }
 #[test]
 fn sample_and_beat_fx_resume_with_no_decoder_or_audio_recording() {
-    let mut l = Live::default();
+    let mut l = source(48000);
     act(&mut l, Op::BeatTarget, SAMPLER as f64);
     act(&mut l, Op::BeatOn, 1.);
     act(&mut l, Op::Sample, 9.);
     act(&mut l, Op::Sample, 3.);
     play(&mut l, 9599);
     let mut resumed = Live::default();
-    resumed.mix.board = l.mix.board;
+    for cut in l.mix.board.sampler.cuts.into_iter().flatten() {
+        resumed
+            .mix
+            .prepare_sample(cut, l.mix.clips[0].as_ref().unwrap().clone())
+            .unwrap();
+    }
+    resumed.mix.start_at(l.mix.frame);
+    resumed.mix.install(Prepared {
+        event: Event {
+            at: l.mix.frame,
+            seq: l.mix.seq,
+            who: Actor::Solo,
+            change: Change {
+                cut: l.mix.board.sampler.cuts[2],
+                ..Change::new(0, Op::Sample, 3.)
+            },
+            board: l.mix.board,
+        },
+        clips: l.mix.clips.clone(),
+    });
     let a = play(&mut l, 48000);
     let b = play(&mut resumed, 48000);
     assert!(a.iter().zip(&b).all(|(x, y)| x.master == y.master));

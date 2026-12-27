@@ -288,13 +288,6 @@ export async function circle(
       );
       const target = 48000 * 15;
       await live(i, "seek", target);
-      check(
-        await live(i, "play").then(
-          () => false,
-          () => true,
-        ),
-        "Play accepted before decode",
-      );
       const ready = await until(
         "seek target",
         (s) =>

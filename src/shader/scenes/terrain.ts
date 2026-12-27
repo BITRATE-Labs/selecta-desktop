@@ -9,7 +9,7 @@
 // still water under a low cold disc. It collapses just before the drop, then
 // fills the sky as the mountains go up.
 // Phrases take turns: open sea, canyon, small planet. The camera stays low and
-// leans as the logo leans: every four bars it skims the water, dives at the
+// leans 16 degrees: every four bars it skims the water, dives at the
 // record until its grooves fill the frame, or banks along a wall.
 import type { Scene } from "../scene";
 
@@ -21,7 +21,7 @@ const HOME = 0,
   SKIM = 1,
   DISC = 2,
   BANK = 3;
-/** The logo's slant, 16 degrees. */
+/** The slant of the bars, 16 degrees. */
 const LEANS = 0.28;
 // Four shots of four bars, one row per 16 bars.
 const shots = [
@@ -337,12 +337,6 @@ export default {
       // Deep blacks: haze falls away, light stays.
       float l = max(c.r, max(c.g, c.b));
       c *= (1.5 + .5 * kick) * (1. + .15 * drop) * (1. - .05 * calm) * l / (l + .12);
-      // Some snares burn the picture to a negative; more of them after a drop.
-      float every = drop > 0. ? 2. : 4.;
-      float flip = step(.6, snare) * step(every - 1.5, mod(snares, every)) * (1. - calm);
-      c = mix(c, uInk[int(look)] * max(1. - l * 1.6, 0.) * 1.4, flip);
-      // The drop: white, then all of it at once.
-      if (drop > 0. && dropAge < .12) c = vec3(1.6);
       return c;
     }`,
   // The record on the horizon.

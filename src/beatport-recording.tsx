@@ -46,6 +46,7 @@ export function Recording({
   track,
   optionsFor,
   forPlaylist,
+  use,
   onLoad,
   nextDeck,
   inRoom,
@@ -61,6 +62,8 @@ export function Recording({
   track: SourceTrack;
   optionsFor: ReturnType<typeof localOptions>;
   forPlaylist: boolean;
+  /** Work on this track began, so it counts as selected. */
+  use: () => void;
   onLoad?: (song: Song) => void;
   nextDeck?: Side;
   inRoom: boolean;
@@ -131,7 +134,7 @@ export function Recording({
   const seconds = Number(candidate?.duration) || 0;
   const conflict = candidate && reviewWarning(track, candidate);
   return (
-    <aside className="bpDetail" data-id="bp-detail">
+    <aside className="bpDetail" data-id="bp-detail" onFocus={use}>
       <div className="bpDetailTop">
         <span
           className={
@@ -179,16 +182,7 @@ export function Recording({
             <CopyName path={candidate.path} />
             <FilePreview key={candidate.ticket} file={candidate} track={id} />
           </article>
-          {conflict ? (
-            <p className="bpWarn">
-              {conflict} Check the edit before linking it.
-            </p>
-          ) : (
-            <p>
-              The next load will use this file. Anything already on a deck will
-              stay put.
-            </p>
-          )}
+          {conflict && <p className="bpWarn">{conflict}</p>}
           <button
             className="primary"
             data-id="bp-link"
@@ -210,10 +204,6 @@ export function Recording({
       ) : unlink ? (
         <>
           <h4>Unlink this recording?</h4>
-          <p>
-            Your file, cues and saved sets stay on this computer. Beatport will
-            wait for you to choose a copy.
-          </p>
           <button
             data-id="bp-unlink-yes"
             disabled={busy}
@@ -234,20 +224,13 @@ export function Recording({
             {local?.privateTrack || local?.privateList ? " · Private" : ""}
           </small>
           <p data-bp-match={reason}>
-            {reason === "audio"
-              ? "The recordings match throughout. This is the preferred local copy."
-              : reason === "isrc"
-                ? "The recording code, track details and length match."
-                : reason === "details"
-                  ? "Matched by artist, title, mix and length. You can choose a different file."
-                  : local?.beatport?.state === "matched"
-                    ? "The catalog number, track details and length match."
-                    : "This file will play when you load the track."}
-            {timing !== 0 &&
-              ` The music starts ${Math.abs(timing)} ms ${timing > 0 ? "later" : "earlier"} in this copy. Imported cues follow the music.`}
-            {reason &&
-              match?.other_edits &&
-              " A different edit was kept separate."}
+            {[
+              reason === "details" && "Matched by title and length",
+              timing !== 0 &&
+                `Starts ${Math.abs(timing)} ms ${timing > 0 ? "later" : "earlier"}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
           {onLoad && local && (
             <button
@@ -272,7 +255,7 @@ export function Recording({
               onClick={() => propose(local)}
             >
               <Icon name="link" />
-              Use this copy for Selecta
+              Use this copy
             </button>
           )}
           <button
@@ -314,11 +297,6 @@ export function Recording({
             local?.beatport?.state !== "separate" &&
             local?.beatport?.state !== "offline" && (
               <div className="bpAcquire">
-                <strong>
-                  {possible
-                    ? "Check the local matches below"
-                    : "No local file linked"}
-                </strong>
                 <BeatportAcquire
                   {...{ id, activity, busy, work, download, ready, warn }}
                 />

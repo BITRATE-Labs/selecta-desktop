@@ -318,19 +318,7 @@ export function ControllerProfile({
         )}
       {profile.notice && <p className="bad">{profile.notice}</p>}
       <details>
-        <summary>Controller setup and jog sensitivity</summary>
-        <p>
-          Choose your Windows output in Audio. Separate cue needs an independent
-          stereo pair.
-        </p>
-        {profile.model === "FLX10" ? (
-          <p>
-            Turn Browse to highlight a track. Press the encoder to load it on
-            the active deck. Back switches between playlists and tracks.
-          </p>
-        ) : (
-          <p>Turn Browse to select a track, then press Load on a deck.</p>
-        )}
+        <summary>Fader start and jog sensitivity</summary>
         <label className="check faderOption">
           <input
             type="checkbox"
@@ -340,27 +328,9 @@ export function ControllerProfile({
           />
           Enable fader start
         </label>
-        <small>Shift + fader can start a track or return to cue.</small>
-        {profile.model === "FLX10" && (
-          <p>
-            Shift + Deck Select links the two layers. Shift + channel Cue
-            switches to part levels. Hold Shift and double-tap a part to move it
-            to the other layer. Shift + Browse copies the opposite track here,
-            paused.
-          </p>
-        )}
-        {profile.model === "FLX6" && (
-          <p>
-            Switch channel 4 to Sampler to control sample volume with its fader.
-            Switch back to Deck 4 to mix that deck.
-          </p>
-        )}
         {turn ? (
           <div className="reading">
-            <p role="status">
-              Turn one jog wheel exactly once. MIDI controls are paused until
-              you finish.
-            </p>
+            <p role="status">Turn one jog wheel once</p>
             <div className="line">
               <strong>
                 {turn.side == null
@@ -423,11 +393,6 @@ export function ControllerProfile({
             </button>
           </div>
         )}
-        <small>
-          Higher counts make the wheel less sensitive. The starting value of
-          3600 is an estimate. One full turn should move 1.8 seconds at normal
-          speed.
-        </small>
       </details>
       {!turn && <MidiPorts m={m} onApply={onPorts} />}
     </section>

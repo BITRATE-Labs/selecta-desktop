@@ -1,7 +1,7 @@
 // A timeline over the lab's picture: what each deck plays, how loud it is, the
 // drops ahead, and what the Director does about them. For test renders only.
 import { music } from "../stage-music";
-import { GROW, type Plan } from "./director";
+import type { Plan } from "./director";
 import { landingsOf } from "./signals";
 
 const BACK = 8,
@@ -66,16 +66,9 @@ export function strip() {
       const from = Math.max(-BACK, p.beat - clock),
         to = (past[n + 1]?.beat ?? clock) - clock;
       if (to <= -BACK) return;
-      ctx.fillStyle =
-        p.kind === GROW ? "#8a5a12" : p.kind ? "#6b3fa0" : "#27405c";
+      ctx.fillStyle = p.kind ? "#6b3fa0" : "#27405c";
       ctx.fillRect(x(from), top + 8 * u, x(to) - x(from) - 2 * u, 28 * u);
-      if (to - from > 3)
-        say(
-          p.kind === GROW ? "opening " + p.name : p.name,
-          x(from) + 6 * u,
-          top + 22 * u,
-          17,
-        );
+      if (to - from > 3) say(p.name, x(from) + 6 * u, top + 22 * u, 17);
     });
     rows.forEach(({ d, i }, n) => {
       const v = d.v!,
@@ -113,7 +106,7 @@ export function strip() {
         ctx.fillRect(x(off) - 2 * u, y - lane * 0.5, 4 * u, lane);
         say("DROP", x(off) + 7 * u, y - lane * 0.3, 17);
         // Where its scene would start to open.
-        if (plan.kind === GROW && plan.from && off > 0 && d.audible > 0.3) {
+        if (plan.opens && off > 0 && d.audible > 0.3) {
           ctx.fillStyle = "#ffb02e";
           ctx.fillRect(x(0), top + 8 * u, x(off) - x(0), 28 * u);
           say(

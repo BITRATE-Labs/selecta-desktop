@@ -1,5 +1,5 @@
 dialog:has(.selPanes) {
-  width: min(82rem, 94vw);
+  width: min(91rem, 94vw);
 }
 dialog:has(.selecta) {
   padding: clamp(14px, 2.5vmin, 26px);
@@ -195,9 +195,6 @@ dialog .selecta label:not(.check) {
   flex: 1 0 12em;
   font-size: 0.95em;
 }
-dialog .selConnect label:not(.check) {
-  flex: none;
-}
 dialog .selecta :is(input:not([type="checkbox"]), button) {
   font-size: 1em;
   min-height: 2.3em;
@@ -205,8 +202,38 @@ dialog .selecta :is(input:not([type="checkbox"]), button) {
 .selConnect {
   gap: 1.05em;
 }
-.selConnect input {
-  width: 100%;
+.selCode {
+  font-size: 2.2em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  color: var(--accent);
+  user-select: text;
+}
+.selChange summary {
+  cursor: pointer;
+}
+.selChange ul,
+.selHistory {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.selChange ul {
+  max-height: 11em;
+  overflow: auto;
+  padding: 0.35em 0 0 1.1em;
+  color: #afbfce;
+}
+.selHistory {
+  overflow: auto;
+}
+.selHistory li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.52em 0.12em;
+  border-bottom: 1px solid #283342;
 }
 .selError,
 .selConfirm {
@@ -285,6 +312,105 @@ dialog .selecta :is(input:not([type="checkbox"]), button) {
   flex: 1 1 160px;
   line-height: 1.35;
 }
-.selDownload button {
+.selDownload button:not(.primary) {
   color: var(--accent);
+}
+
+.selMoves {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+}
+.selMoves progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.selMoves small {
+  flex: none;
+}
+.selMoves b {
+  min-width: 0;
+}
+.selMoves .selHistory {
+  max-height: 9em;
+}
+.selVault {
+  overflow: auto;
+  max-height: clamp(9em, 42vh, 28em);
+}
+.selVault section + section {
+  margin-top: 1em;
+}
+.selVault .selHistory li {
+  align-items: center;
+  min-height: 2.7em;
+  padding-block: 0.15em;
+}
+.selMoves .selHistory > li {
+  flex-direction: column;
+  gap: 0.3em;
+}
+.selMoves .selHistory ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.selMoves .selHistory ul li {
+  border: 0;
+  padding: 0;
+}
+.selVault .selHistory span,
+.selMoves .selHistory span {
+  flex: 1;
+  min-width: 0;
+}
+.selecta .grow {
+  flex: 1;
+}
+.selSync {
+  max-height: 7em;
+  overflow: auto;
+}
+.selSync small {
+  display: block;
+}
+.selecta .selBad {
+  color: #ffbc89;
+}
+@media (max-width: 1100px) {
+  .selecta .joined {
+    flex-wrap: wrap;
+  }
+}
+
+.selPeople li {
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.65em;
+}
+.selPeople li > span {
+  flex: 1 1 11em;
+  min-width: 0;
+}
+.selPeople small {
+  display: block;
+}
+.selShare {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.55em;
+}
+.selShare > summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.selShare .selLine {
+  margin-top: 0.55em;
+}
+.selShare select {
+  min-width: 0;
+  max-width: 22em;
+}
+.selecta .joined {
+  flex-wrap: wrap;
 }

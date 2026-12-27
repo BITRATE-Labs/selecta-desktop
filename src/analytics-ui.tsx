@@ -1,26 +1,33 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import type { Snapshot } from "./api";
+import type { UsageKey, UsageSettings } from "./analytics-core";
+import copy from "./usage-copy.json" with { type: "json" };
 import {
   activate,
   analyticsConfigured,
   choice,
-  configure,
+  toggleUsage,
   desk,
   listen,
+  onByDefault,
   reportingId,
+  seen,
   subscribe,
   summary,
+  usagePending,
 } from "./analytics-runtime";
 export { analyticsConfigured };
 
 export function DeskAnalytics({
   snapshot,
   layout,
+  settings,
 }: {
   snapshot: Snapshot;
   layout: string;
+  settings?: UsageSettings;
 }) {
-  useEffect(() => activate("desk"), []);
+  useEffect(() => activate("desk", settings), [settings]);
   useEffect(() => desk(snapshot, layout), [snapshot, layout]);
   return null;
 }
@@ -48,49 +55,56 @@ export function AnalyticsPreferences({
 }) {
   const state = useSyncExternalStore(subscribe, summary);
   const [failed, warn] = useState(false);
+  const detail = useId();
+  useEffect(() => seen, []);
   if (!analyticsConfigured || !state.ready) return null;
-  const toggle = (enabled: boolean, named: boolean) =>
-    warn(!configure({ enabled, named }));
   const value = choice();
+  const sharing = value.enabled || state.unseen;
+  const toggle = (option: UsageKey, checked: boolean) =>
+    warn(!toggleUsage(option, checked));
   const form = (
     <div className="selectaAnalytics">
       <label className="check">
         <input
           type="checkbox"
-          checked={value.enabled}
-          onChange={(e) => toggle(e.target.checked, false)}
+          checked={sharing}
+          onChange={(e) => toggle("usage.selecta", e.target.checked)}
         />{" "}
         Share usage with Selecta
       </label>
-      <p>
-        PostHog measures return visits, playback, room joins, clicks by area and
-        audio or room problems. Signed-in activity links across devices. PostHog
-        sees your network address. Audio and track titles stay private.
-      </p>
-      {value.enabled && (
+      <p>{onByDefault ? copy.windows : copy.web}</p>
+      {sharing && state.desk && (
+        <div data-agent-secret>
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="usage-settings"
+              checked={value.settings}
+              aria-describedby={detail}
+              onChange={(e) => toggle("usage.settings", e.target.checked)}
+            />{" "}
+            {copy.settings}
+          </label>
+          <p id={detail}>{copy.detail}</p>
+        </div>
+      )}
+      {value.enabled && !onByDefault && (
         <label className="check">
           <input
             type="checkbox"
             checked={value.named}
-            onChange={(e) => toggle(true, e.target.checked)}
+            onChange={(e) => toggle("usage.named", e.target.checked)}
           />{" "}
           Include my DJ name{state.name ? " (" + state.name + ")" : " when set"}
         </label>
       )}
-      <small>
-        Changes apply immediately on this device. Turning sharing off stops
-        future reports.
-      </small>
       {value.enabled && (
         <details>
           <summary>Reporting ID</summary>
           <code style={{ userSelect: "all", overflowWrap: "anywhere" }}>
             {reportingId()}
           </code>
-          <p>
-            Save this ID before turning sharing off if you plan to request
-            deletion.
-          </p>
+          <p>Needed to request deletion. Turning sharing off erases it.</p>
         </details>
       )}
       {failed && (
@@ -107,3 +121,7 @@ export function AnalyticsPreferences({
     </details>
   );
 }
+export const useUsageUnseen = () =>
+  useSyncExternalStore(subscribe, summary).unseen;
+export const useUsagePending = () =>
+  useSyncExternalStore(subscribe, usagePending);

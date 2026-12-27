@@ -174,7 +174,7 @@ pub(super) fn host() -> Result<()> {
     );
     owner.room.manage(Manage::AutoApprove { enabled: true })?;
     owner.wait("automatic approval enabled", |d| {
-        d.metrics().settings.auto_approve == Some(true)
+        d.metrics().settings.auto_approve
     })?;
     let guest = Desk::open(&rooms[0].invite(), 2, None, Instant::now())?;
     listen(None, &guest)?;

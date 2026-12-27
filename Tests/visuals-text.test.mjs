@@ -15,14 +15,8 @@ const cases = JSON.parse(
 test("the button says the word, the reason and the one thing to do", () => {
   assert.equal(visualsName(undefined), "Visuals");
   assert.equal(visualsName(cases.off), "Visuals");
-  assert.equal(
-    visualsName(cases["on-air"]),
-    "Visuals, on air. OBS is streaming your visuals.",
-  );
-  assert.equal(
-    visualsName(cases["in-obs"]),
-    "Visuals, in OBS. Your visuals are in OBS’s live picture.",
-  );
+  assert.equal(visualsName(cases["on-air"]), "Visuals, on air.");
+  assert.equal(visualsName(cases["in-obs"]), "Visuals, in OBS.");
   assert.equal(
     visualsName(cases.hidden),
     "Visuals, not showing. Hidden in OBS. Show the source in OBS.",

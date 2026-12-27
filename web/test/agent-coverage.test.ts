@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { desktopCommands } from "../src/commands.ts";
+import { agentSource, deskSource } from "./desktop-source.ts";
 
 const read = (path: string) =>
   readFileSync(new URL("../../" + path, import.meta.url), "utf8");
@@ -22,10 +23,10 @@ for (const line of read("docs/Agent-coverage.md").split("\n")) {
   if (rows.has(m[1])) duplicates.push(m[1]);
   rows.set(m[1], { reach: m[2], how: m[3].trim() });
 }
-const deskSource = read("src-tauri/src/desk.rs");
-const desktop = desktopCommands(deskSource, read("src-tauri/src/main.rs"));
+const commands = deskSource();
+const desktop = desktopCommands(commands, read("src-tauri/src/main.rs"));
 // Commands the desk answers itself, so POST /do can send them.
-const desk = desktopCommands(deskSource, "generate_handler![request]");
+const desk = desktopCommands(commands, "generate_handler![request]");
 
 test("every desktop command is classified once for agents", () => {
   assert.deepEqual(duplicates, []);
@@ -34,7 +35,7 @@ test("every desktop command is classified once for agents", () => {
 });
 
 test("routes exist, selectors exist, full rows reach the desk, refusals say why", () => {
-  const server = read("src-tauri/src/desk/agent.rs");
+  const server = agentSource();
   const ui = readdirSync(new URL("../../src", import.meta.url))
     .filter((f) => f.endsWith(".tsx"))
     .map((f) => read("src/" + f))
@@ -59,14 +60,19 @@ test("routes exist, selectors exist, full rows reach the desk, refusals say why"
     if (reach === "ui" || reach === "internal")
       assert.ok(!desk.has(name), name + " is answered by the window");
   }
-  // Nothing is out of reach at Full except secrets, access, voice chat, test hooks
-  // and window-only commands (a native dialog, the screen's own feed).
+  // New refusals require a reason and an explicit entry here.
   const refused = [...rows].filter(([, r]) => r.reach === "refused");
   for (const [name] of refused)
     assert.ok(
       name.startsWith("qa_") ||
         [
           "agent_bridge",
+          // Only the DJ can configure a broadcast or put the desk on air.
+          "broadcast",
+          "camera",
+          // Only the DJ chooses playlists and music to transfer to an account.
+          "selecta_send",
+          "selecta_vault",
           "soundcloud_connect",
           "shown",
           "buffer_hints",

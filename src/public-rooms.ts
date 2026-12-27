@@ -1,3 +1,4 @@
+import { getSetting, setSetting, subscribeSettings } from "./settings-store";
 // Public rooms, requests to play, reactions and the audience. The room sends
 // no events: everything here is read from each snapshot's room group.
 import { useSyncExternalStore } from "react";
@@ -25,10 +26,13 @@ export const respond = (target: string, accept: boolean) =>
   manage({ action: "answer", target, accept });
 export const sendReaction = (kind: string) => issue("react", { kind });
 
-type State = Feed & { hidden: boolean };
+// Something a listener did that needs a deck: a track or a deck's name, and
+// what the room's next DJ will do with it.
+type Wish = { what: string; verb?: "load" | "play"; run: () => void };
+type State = Feed & { hidden: boolean; wish?: Wish };
 let feed: State = {
   ...outside,
-  hidden: localStorage.getItem("selecta-hide-reactions") === "1",
+  hidden: getSetting("room.hideReactions"),
 };
 const watchers = new Set<() => void>();
 const bubbles = new Set<(r: Bubble) => void>();
@@ -62,18 +66,19 @@ let askedAt = 0;
 /** Between leaving without a name and coming back with one. */
 export const rejoining = () => !!after;
 
-// Call with every snapshot's room.
-export function roomSnapshot(r: Room | undefined) {
-  const { feed: next, bubbles: shown } = readRoom(feed, r);
-  if (next.ask === "pending" && !next.queued && Date.now() - askedAt > 5000)
-    next.ask = "idle"; // The room refused; its notice says why.
-  if (!next.inRoom && !feed.inRoom) return;
+function announceRoom(next: Feed, shown: Bubble[]) {
   if (!feed.hidden) shown.forEach((b) => bubbles.forEach((show) => show(b)));
-  if (next.ask === "accepted" && feed.ask === "pending")
+  if (feed.wish && !next.inRoom && !after) dropWish();
+  if (next.ask === "accepted" && feed.ask === "pending" && !feed.wish)
     complain("The host said yes. Take a free deck to play.");
-  if (JSON.stringify(next) !== JSON.stringify({ ...feed, hidden: undefined }))
+  if (
+    JSON.stringify(next) !==
+    JSON.stringify({ ...feed, hidden: undefined, wish: undefined })
+  )
     patch(next);
-  if (!next.live) return;
+}
+
+function startRoom(next: Feed) {
   if (start && next.access === "owner") {
     const l = start;
     start = undefined;
@@ -85,11 +90,41 @@ export function roomSnapshot(r: Room | undefined) {
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }
+}
+
+// Call with every snapshot's room.
+export function roomSnapshot(r: Room | undefined) {
+  const { feed: next, bubbles: shown } = readRoom(feed, r);
+  if (next.ask === "pending" && !next.queued && Date.now() - askedAt > 5000)
+    next.ask = "idle"; // The room refused; its notice says why.
+  if (!next.inRoom && !feed.inRoom) return;
+  announceRoom(next, shown);
+  if (!next.live) return;
+  startRoom(next);
   if (after && next.name) {
     const then = after;
     after = undefined;
     then();
   }
+}
+
+/** Everything a listener needs a deck for passes here. True means "Join as DJ?"
+ * is open (audience.tsx) and `run` follows once they are a DJ. */
+export function asDj(what: string, verb: Wish["verb"], run: () => void) {
+  if (feed.access !== "listener") return false;
+  patch({
+    wish: { what, verb, run },
+    ask: feed.ask === "declined" ? "idle" : feed.ask,
+  });
+  return true;
+}
+export const dropWish = () => patch({ wish: undefined });
+/** Call once the page has drawn this person as a DJ, so `run` sees the new rights. */
+export function runWish() {
+  const { wish, live, access, ask } = feed;
+  if (!wish || !live || access === "listener") return;
+  dropWish();
+  if (ask !== "declined") wish.run();
 }
 
 export function request() {
@@ -110,14 +145,14 @@ export async function named(name: string, then: () => void) {
     await send("join", { invite: joined, name, attempt: Date.now() });
   } catch (e) {
     after = undefined;
+    dropWish();
     throw e;
   }
 }
+subscribeSettings(() => {
+  const hidden = getSetting("room.hideReactions");
+  if (hidden !== feed.hidden) patch({ hidden });
+});
 export function hideReactions(hidden: boolean) {
-  try {
-    localStorage.setItem("selecta-hide-reactions", hidden ? "1" : "");
-  } catch {
-    /* optional */
-  }
-  patch({ hidden });
+  setSetting("room.hideReactions", hidden);
 }

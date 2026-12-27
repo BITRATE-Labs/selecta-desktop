@@ -5,7 +5,7 @@
 import { logoPulse } from "../logo-bars.ts";
 import type { Music } from "../stage-music";
 import { bassIn, mixer, nextLanding, type Moment } from "./mix.ts";
-import { tintOf } from "./tint.ts";
+import type { cells } from "./cells.ts";
 import weights from "./onset-weights.json" with { type: "json" };
 
 export type Sound = { hops: number[][]; fine: number[]; wave: number[] };
@@ -30,6 +30,8 @@ export type Signal = {
   bassTime: number;
   midTime: number;
   highTime: number;
+  /** Seconds that run faster the louder it is, with inertia: for turning. */
+  turned: number;
   /** 1 on the hit, then falling. */
   kick: number;
   snare: number;
@@ -68,10 +70,10 @@ export type Signal = {
   twin: boolean;
   /** Beats to that double, from any distance and however late it is known. */
   twinDue: number;
-  /** 1 from a double until one of its tracks has left, and which of the two is
-   * louder this moment: 1 is all left, -1 all right. */
-  pair: number;
-  lean: number;
+  /** How many tracks have a cell of the picture: more than one is a mix. */
+  cells: number;
+  /** 1 if the last drop broke the cells of three or more into shards. */
+  broke: number;
   /** The deck that dropped last was on its way in. */
   entered: boolean;
   /** Seconds to the first drop of a track that is coming in, from any distance
@@ -82,9 +84,8 @@ export type Signal = {
   grow: number;
   /** The lead deck came in over another and has not dropped yet. */
   intro: boolean;
-  /** The deck coming in, or -1, and its share of the mix, 0..1. */
+  /** The deck coming in, or -1. */
   into: number;
-  share: number;
   /** Things that just happened in the mix: how many, the last, and its deck. */
   moments: number;
   moment: Moment;
@@ -106,15 +107,11 @@ export type Feed = {
   wave: Float32Array;
   /** Half heights of the four logo bars, in logo units. */
   bars: Float32Array;
-  /** Whether scenes wear the DJ's own logo now. Set by the show. */
-  own?: boolean;
-  /** Where the logo is and how it looks: src/shader/body.ts. Set by the show. */
-  body?: Float32Array;
   /** Linear colours: two of the track that has the room, two of the next. */
   tints: Float32Array;
-  /** The same for the two of a double: the left track's, then the right's. */
-  sides: Float32Array;
-  /** 0 to 1: how far their halves have closed in before the hit. Set by the
+  /** The cells of the picture, one for each track that is heard. */
+  cells: ReturnType<typeof cells>["state"];
+  /** 0 to 1: how far the cells have closed in before the hit. Set by the
    * show. */
   close?: number;
 };
@@ -171,7 +168,15 @@ export function listener() {
   const s: Signal = {
     ...{ time: 0, beat: 0, phase: 0, bar: 0, phrase: 0, phraseIndex: 0 },
     ...{ bass: 0, mid: 0, high: 0, bassSlow: 0, midSlow: 0, highSlow: 0 },
-    ...{ bassTime: 0, midTime: 0, highTime: 0, kick: 0, snare: 0, hat: 0 },
+    ...{
+      turned: 0,
+      bassTime: 0,
+      midTime: 0,
+      highTime: 0,
+      kick: 0,
+      snare: 0,
+      hat: 0,
+    },
     ...{ kickAge: 9, snareAge: 9, kicks: 0, snares: 0, hats: 0 },
     ...{
       energy: 0,
@@ -184,22 +189,20 @@ export function listener() {
     },
     ...{ drops: 0, deck: 0, on: 0 },
     ...{ punch: 1, hush: false, entered: false, quiet: false, twin: false },
-    ...{ dueDeck: -1, dueSec: 99, grow: 0, intro: false, into: -1, share: 0 },
-    ...{ pair: 0, lean: 0, twinDue: 99 },
+    ...{ dueDeck: -1, dueSec: 99, grow: 0, intro: false, into: -1 },
+    ...{ cells: 0, broke: 0, twinDue: 99 },
     ...{ moments: 0, moment: "", momentDeck: -1 },
   };
+  const mix = mixer();
   const feed: Feed = {
     signal: s,
     spectrum: new Float32Array(64),
     slow: new Float32Array(64),
     wave: new Float32Array(256),
     bars: new Float32Array([6, 10.5, 7.5, 11.5]),
-    tints: new Float32Array([...tintOf(0), ...tintOf(1)]),
-    sides: new Float32Array([...tintOf(0), ...tintOf(1)]),
+    tints: mix.state.tints,
+    cells: mix.state.cells,
   };
-  const mix = mixer();
-  feed.tints = mix.state.tints;
-  feed.sides = mix.state.sides;
   const now = new Float32Array(64);
   const pulse = logoPulse("stage");
   // Peaks the levels are measured against: a quick set for finding hits
@@ -219,6 +222,7 @@ export function listener() {
     lowNow = 0,
     lowMean = 0,
     long = 0,
+    spin = 0.45,
     primed = 0,
     heardAt = -Infinity,
     last = NaN,
@@ -354,6 +358,175 @@ export function listener() {
     else if (lowMean > 0.55) quietFor = Math.max(0, quietFor - 3 * HOP);
   }
 
+  function grid(m: Music) {
+    const lead = m.decks[m.lead],
+      v = lead?.v;
+    const gridded = !!(m.playing && lead?.on && v);
+    playing = m.playing;
+    bare = m.calm > 0.5;
+    backbeat = undefined;
+    onLine = gridded && Math.abs(((lead.p64 + 8) % 16) - 8) < 0.8;
+    const beatAt = gridded ? lead.beats - (0.04 * v!.bpm) / 60 : 0;
+    offBeat = Math.abs(beatAt - Math.round(beatAt)) > 0.14;
+    if (gridded && v!.bpm > 150 && v!.bpm < 190) {
+      // The hit is heard about 30 ms after it leaves the deck.
+      const half = lead.beats - (0.03 * v!.bpm) / 60;
+      backbeat = Math.abs((((half % 2) + 2) % 2) - 1);
+    }
+    return gridded;
+  }
+
+  function fillGaps(t: number, ms: number, m: Music) {
+    // The headphone analyser can hold the tap. Use the waveform instead.
+    if (t - heardAt > 250 && m.playing) {
+      owed = Math.min(owed + ms, 100);
+      const db = (x: number) => Math.max(-70, 40 * Math.log10(x + 1e-3));
+      const [a, b, c] = [db(m.bass), db(m.mid), db(m.high)];
+      for (; owed >= HOP; owed -= HOP) row([a, a, b, b, b, c, c, c]);
+      for (let i = 0; i < 64; i++)
+        now[i] = m.spectrum[Math.min(29, Math.floor(i / 2.13))];
+      for (let i = 0; i < 256; i++)
+        feed.wave[i] = m.bass * Math.sin(i / 14 + m.showBeat * 9) * 0.7;
+    } else if (!m.playing) {
+      // Silence arrives as silent rows; a lost feed must settle as well.
+      amp.fill(0);
+      now.fill(0);
+      lowNow = 0;
+    }
+  }
+
+  function hearMix(ms: number, m: Music) {
+    const ears = {
+      ...{ low: lowNow, mean: lowMean, dropped: s.drops > dropsSeen },
+      sinceDrop: s.dropAge,
+    };
+    if (mix.frame(ms, m, ears)) {
+      s.drops++;
+      s.dropAge = quietFor = 0;
+      ownDue = 99;
+    }
+    const { into, dueSec, grow, intro, hush, entered, twin, twinDue } =
+      mix.state;
+    Object.assign(s, {
+      ...{ into, dueSec, grow, intro, hush, entered, twin, twinDue },
+    });
+    s.cells = feed.cells.decks.length;
+    if (s.drops > dropsSeen) {
+      const { at, meet, inks } = feed.cells;
+      s.broke = +(meet[3] > 0.2);
+      for (const x of [at, meet, inks])
+        x.copyWithin(x.length / 2, 0, x.length / 2);
+    }
+    dropsSeen = s.drops;
+    s.moments = mix.state.moments;
+    s.moment = mix.state.moment;
+    s.momentDeck = mix.state.momentDeck;
+    s.on = ease(s.on, m.playing || hush ? 1 : 0, ms, 90, 400);
+  }
+
+  function bands(ms: number) {
+    const mid = (amp[2] + amp[3] + amp[4]) / 3,
+      high = (amp[5] + amp[6] + amp[7]) / 3;
+    s.bass = ease(s.bass, clamp(lowNow), ms, 14, 110);
+    s.mid = ease(s.mid, clamp(mid * 1.15), ms, 14, 110);
+    s.high = ease(s.high, clamp(high * 1.2), ms, 8, 70);
+    s.bassSlow = ease(s.bassSlow, s.bass, ms, 500, 900);
+    s.midSlow = ease(s.midSlow, s.mid, ms, 500, 900);
+    s.highSlow = ease(s.highSlow, s.high, ms, 500, 900);
+    for (let i = 0; i < 64; i++) {
+      feed.spectrum[i] = ease(feed.spectrum[i], now[i], ms, 12, 90);
+      feed.slow[i] = ease(feed.slow[i], now[i], ms, 200, 600);
+    }
+  }
+
+  function motion(ms: number) {
+    const fall = (x: number, tau: number) => x * Math.exp(-ms / tau);
+    // A hit found since the last picture shows at full strength once.
+    if (s.kickAge > 0) s.kick = fall(s.kick, 130);
+    if (s.snareAge > 0) s.snare = fall(s.snare, 150);
+    s.hat = fall(s.hat, 60);
+    const sec = ms / 1000,
+      run = sec * (0.2 + 0.8 * s.on);
+    s.kickAge += Math.max(sec, 1e-6);
+    s.snareAge += Math.max(sec, 1e-6);
+    s.time += run;
+    s.bassTime += run * (0.15 + 1.7 * s.bass);
+    s.midTime += run * (0.15 + 1.7 * s.mid);
+    s.highTime += run * (0.15 + 1.7 * s.high);
+    const energy = 0.5 * s.bass + 0.25 * s.mid + 0.25 * s.high;
+    s.energy = ease(s.energy, energy, ms, 700, 1400);
+    // Exact for any frame rate: the integral of a speed that eases.
+    const pace = 0.45 + 1.4 * Math.min(1, energy) * s.on,
+      weight = pace > spin ? 0.35 : 0.9,
+      left = Math.exp(-sec / weight);
+    s.turned += pace * sec + (spin - pace) * weight * (1 - left);
+    spin = pace + (spin - pace) * left;
+    long = ease(long, energy, ms, 6000, 6000);
+    s.trend = clamp((s.energy - long) * 3, -1, 1);
+    return energy;
+  }
+
+  function breakdown(ms: number, m: Music) {
+    const { hush } = s;
+    s.calm = ease(
+      s.calm,
+      // A fill or a pickup kick in the last bars does not end a breakdown.
+      !m.playing && !hush
+        ? 0
+        : Math.min(ownDue, mix.state.due) < 8 && !mix.state.running
+          ? 1
+          : step(0.6, 0.35, lowMean),
+      ms,
+      600,
+      90,
+    );
+    s.quiet = s.calm > (s.quiet ? 0.2 : 0.85) && s.dropAge > 0;
+  }
+
+  function position(m: Music, gridded: boolean) {
+    const lead = m.decks[m.lead];
+    // Position. The count keeps running through a change of deck.
+    const beats = m.showBeat - s.beat;
+    s.beat = m.showBeat;
+    s.dropAge += Math.max(0, beats);
+    s.drop = Math.max(0, 1 - s.dropAge / 16) ** 1.5 * s.on;
+    s.phase = gridded ? lead.phase : 0;
+    s.bar = gridded ? lead.bar / 4 : 0;
+    s.phrase = gridded ? lead.p64 / 64 : 0;
+    s.phraseIndex = Math.floor(m.showBeat / 64);
+    s.deck = Math.max(0, m.lead);
+  }
+
+  function anticipate(ms: number, m: Music, gridded: boolean) {
+    const lead = m.decks[m.lead];
+    let coming = m.tension;
+    landing = false;
+    ownBass = bassIn(lead);
+    const next = gridded ? nextLanding(lead) : NaN;
+    if (!Number.isNaN(next)) {
+      const left = next - lead.beats;
+      landing = Math.abs(left) < 1;
+      coming = Math.max(coming, Math.min(1, 1 - left / 32));
+      // Armed by the waveform alone: a build may keep a light kick. Held until
+      // the bass is in or a beat late.
+      // With two decks in the room, mix.ts calls the drops.
+      if (left > 8 || left < -0.9 || s.intro || mix.state.company) ownDue = 99;
+      else if (ownDue < 99 || left > 0.5) ownDue = left;
+    } else ownDue = 99;
+    s.due = Math.min(ownDue, mix.state.due);
+    s.punch = ownDue < mix.state.due ? 1 : mix.state.punch;
+    s.dueDeck =
+      s.due === 99 ? -1 : ownDue < mix.state.due ? m.lead : mix.state.dueDeck;
+    const rising = clamp(2 * (s.highSlow + s.midSlow) - 1);
+    s.build = ease(
+      s.build,
+      s.calm * (coming > 0 ? coming : 0.35 * rising),
+      ms,
+      250,
+      60,
+    );
+  }
+
   return {
     feed,
     /** Sound rows from the app, as they arrive. */
@@ -371,136 +544,14 @@ export function listener() {
     frame(t: number, m: Music): Feed {
       const ms = Number.isFinite(last) ? clamp(t - last, 0, 200) : 0;
       last = t;
-      const lead = m.decks[m.lead],
-        v = lead?.v;
-      const gridded = !!(m.playing && lead?.on && v);
-      playing = m.playing;
-      bare = m.calm > 0.5;
-      backbeat = undefined;
-      onLine = gridded && Math.abs(((lead.p16 + 8) % 16) - 8) < 0.8;
-      const beatAt = gridded ? lead.beats - (0.04 * v!.bpm) / 60 : 0;
-      offBeat = Math.abs(beatAt - Math.round(beatAt)) > 0.14;
-      if (gridded && v!.bpm > 150 && v!.bpm < 190) {
-        // The hit is heard about 30 ms after it leaves the deck.
-        const half = lead.beats - (0.03 * v!.bpm) / 60;
-        backbeat = Math.abs((((half % 2) + 2) % 2) - 1);
-      }
-      // The headphone analyser can hold the tap. Use the waveform instead.
-      if (t - heardAt > 250 && m.playing) {
-        owed = Math.min(owed + ms, 100);
-        const db = (x: number) => Math.max(-70, 40 * Math.log10(x + 1e-3));
-        const [a, b, c] = [db(m.bass), db(m.mid), db(m.high)];
-        for (; owed >= HOP; owed -= HOP) row([a, a, b, b, b, c, c, c]);
-        for (let i = 0; i < 64; i++)
-          now[i] = m.spectrum[Math.min(29, Math.floor(i / 2.13))];
-        for (let i = 0; i < 256; i++)
-          feed.wave[i] = m.bass * Math.sin(i / 14 + m.showBeat * 9) * 0.7;
-      } else if (!m.playing) {
-        // Silence arrives as silent rows; a lost feed must settle as well.
-        amp.fill(0);
-        now.fill(0);
-        lowNow = 0;
-      }
-      const ears = {
-        ...{ low: lowNow, mean: lowMean, dropped: s.drops > dropsSeen },
-        sinceDrop: s.dropAge,
-      };
-      if (mix.frame(ms, m, ears)) {
-        s.drops++;
-        s.dropAge = quietFor = 0;
-        ownDue = 99;
-      }
-      dropsSeen = s.drops;
-      const { into, share, dueSec, grow, intro, hush, entered, twin, twinDue } =
-        mix.state;
-      Object.assign(s, {
-        ...{ into, share, dueSec, grow, intro, hush, entered, twin, twinDue },
-      });
-      s.pair = mix.state.pair;
-      s.lean = mix.state.lean;
-      s.moments = mix.state.moments;
-      s.moment = mix.state.moment;
-      s.momentDeck = mix.state.momentDeck;
-      s.on = ease(s.on, m.playing || hush ? 1 : 0, ms, 90, 400);
-      const mid = (amp[2] + amp[3] + amp[4]) / 3,
-        high = (amp[5] + amp[6] + amp[7]) / 3;
-      s.bass = ease(s.bass, clamp(lowNow), ms, 14, 110);
-      s.mid = ease(s.mid, clamp(mid * 1.15), ms, 14, 110);
-      s.high = ease(s.high, clamp(high * 1.2), ms, 8, 70);
-      s.bassSlow = ease(s.bassSlow, s.bass, ms, 500, 900);
-      s.midSlow = ease(s.midSlow, s.mid, ms, 500, 900);
-      s.highSlow = ease(s.highSlow, s.high, ms, 500, 900);
-      for (let i = 0; i < 64; i++) {
-        feed.spectrum[i] = ease(feed.spectrum[i], now[i], ms, 12, 90);
-        feed.slow[i] = ease(feed.slow[i], now[i], ms, 200, 600);
-      }
-      const fall = (x: number, tau: number) => x * Math.exp(-ms / tau);
-      // A hit found since the last picture shows at full strength once.
-      if (s.kickAge > 0) s.kick = fall(s.kick, 130);
-      if (s.snareAge > 0) s.snare = fall(s.snare, 150);
-      s.hat = fall(s.hat, 60);
-      const sec = ms / 1000,
-        run = sec * (0.2 + 0.8 * s.on);
-      s.kickAge += Math.max(sec, 1e-6);
-      s.snareAge += Math.max(sec, 1e-6);
-      s.time += run;
-      s.bassTime += run * (0.15 + 1.7 * s.bass);
-      s.midTime += run * (0.15 + 1.7 * s.mid);
-      s.highTime += run * (0.15 + 1.7 * s.high);
-      const energy = 0.5 * s.bass + 0.25 * s.mid + 0.25 * s.high;
-      s.energy = ease(s.energy, energy, ms, 700, 1400);
-      long = ease(long, energy, ms, 6000, 6000);
-      s.trend = clamp((s.energy - long) * 3, -1, 1);
-      s.calm = ease(
-        s.calm,
-        // A fill or a pickup kick in the last bars does not end a breakdown.
-        !m.playing && !hush
-          ? 0
-          : Math.min(ownDue, mix.state.due) < 8 && !mix.state.running
-            ? 1
-            : step(0.6, 0.35, lowMean),
-        ms,
-        600,
-        90,
-      );
-      s.quiet = s.calm > (s.quiet ? 0.2 : 0.85) && s.dropAge > 0;
-      // Position. The count keeps running through a change of deck.
-      const beats = m.showBeat - s.beat;
-      s.beat = m.showBeat;
-      s.dropAge += Math.max(0, beats);
-      s.drop = Math.max(0, 1 - s.dropAge / 16) ** 1.5 * s.on;
-      s.phase = gridded ? lead.phase : 0;
-      s.bar = gridded ? (lead.p16 % 4) / 4 : 0;
-      s.phrase = gridded ? lead.p64 / 64 : 0;
-      s.phraseIndex = Math.floor(m.showBeat / 64);
-      s.deck = Math.max(0, m.lead);
-      let coming = m.tension;
-      landing = false;
-      ownBass = bassIn(lead);
-      const next = gridded ? nextLanding(lead) : NaN;
-      if (!Number.isNaN(next)) {
-        const left = next - lead.beats;
-        landing = Math.abs(left) < 1;
-        coming = Math.max(coming, Math.min(1, 1 - left / 32));
-        // Armed by the waveform alone: a build may keep a light kick. Held until
-        // the bass is in or a beat late.
-        // With two decks in the room, mix.ts calls the drops.
-        if (left > 8 || left < -0.9 || s.intro || mix.state.company)
-          ownDue = 99;
-        else if (ownDue < 99 || left > 0.5) ownDue = left;
-      } else ownDue = 99;
-      s.due = Math.min(ownDue, mix.state.due);
-      s.punch = ownDue < mix.state.due ? 1 : mix.state.punch;
-      s.dueDeck =
-        s.due === 99 ? -1 : ownDue < mix.state.due ? m.lead : mix.state.dueDeck;
-      const rising = clamp(2 * (s.highSlow + s.midSlow) - 1);
-      s.build = ease(
-        s.build,
-        s.calm * (coming > 0 ? coming : 0.35 * rising),
-        ms,
-        250,
-        60,
-      );
+      const gridded = grid(m);
+      fillGaps(t, ms, m);
+      hearMix(ms, m);
+      bands(ms);
+      const energy = motion(ms);
+      breakdown(ms, m);
+      position(m, gridded);
+      anticipate(ms, m, gridded);
       pulse(t, energy * s.on, s.bass * s.on, s.kick * s.on).forEach(
         ({ height }, i) => (feed.bars[i] = height / 2),
       );

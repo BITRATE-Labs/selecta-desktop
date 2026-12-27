@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import {
   attachBeatport,
+  isReady,
+  localHint,
   needsReview,
   localBeatportLists,
+  unreadId,
 } from "../src/beatport-data.ts";
 import { localOptions, reviewWarning } from "../src/beatport-matches.ts";
 
@@ -245,11 +248,11 @@ assert.match(
 assert.equal(reviewWarning(reference, { ...copy, artist: "SELECTA LAB" }), "");
 assert.match(
   reviewWarning(reference, { ...copy, title: "After Hours (Club Edit)" }),
-  /mix name/,
+  /mix differs/,
 );
 assert.match(
   reviewWarning(reference, { ...copy, duration: "135", isrc: "BB0002688800" }),
-  /ISRC.*length/,
+  /ISRC.*Length/,
 );
 assert.match(
   reviewWarning(reference, { ...copy, tag: id, prefix: "803452" }),
@@ -266,6 +269,108 @@ assert.deepEqual(
   ])(reference),
   [],
 );
+// Songs of a linked library: the number is only in the file name.
+const linkedRow = (more = {}) => ({
+  ...renamed,
+  id: "rb:7",
+  nativeRow: "rb:7",
+  path: "C:\\Music\\" + id + "_After Hours.aiff",
+  ...more,
+});
+const numbered = linkedRow();
+assert(isReady(set([numbered])), "number, title, artist and length agree");
+assert.equal(set([numbered]).id, "rb:7");
+assert.equal(set([numbered]).beatport.state, "matched");
+assert.equal(set([numbered], null).beatport.state, "separate");
+// The library's own row of the same file wins over the linked one.
+assert.equal(set([numbered, { ...renamed, path: numbered.path }]).id, first);
+for (const [why, rows] of [
+  ["untagged", [linkedRow({ artist: "", title: id + "_After Hours" })]],
+  ["another mix", [linkedRow({ title: "After Hours (Radio Edit)" })]],
+  ["another length", [linkedRow({ meta: { TotalTime: "140" } })]],
+  ["two files", [numbered, linkedRow({ id: "rb:8", path: id + "-x.wav" })]],
+  ["offline", [linkedRow({ unavailable: "Offline" })]],
+]) {
+  assert.equal(set(rows).beatport.state, "missing", why);
+  if (why !== "offline")
+    assert.equal(localOptions(rows)(reference)[0].reason, "Catalog number");
+}
+assert.deepEqual(
+  attachBeatport({
+    songs: [numbered],
+    catalog: {
+      beatport: { pinned: {}, files: {}, review: [id], sets: shelfOf() },
+    },
+  }).beatport.byId.get(id).beatport.state,
+  "review",
+);
+function shelfOf() {
+  return { a: { key: "a", name: "A", items: [reference] } };
+}
+// Likely copies: one artist in common, or an untagged file named after both.
+for (const row of [
+  { ...renamed, artist: "Selecta Lab & Side Garden" },
+  { ...renamed, artist: "Side Garden feat. Selecta Lab" },
+  { ...renamed, artist: "", title: "Selecta Lab - After Hours (Original Mix)" },
+]) {
+  assert.equal(localOptions([row])(reference)[0]?.reason, "Track details");
+  assert.equal(set([row]).beatport.state, "missing", "never linked by itself");
+}
+assert.deepEqual(
+  localOptions([{ ...renamed, artist: "", title: "After Hours" }])(reference),
+  [],
+);
+// A playlist known by name only.
+const named = attachBeatport({
+  songs: [],
+  catalog: {
+    beatport: {
+      pinned: {},
+      files: {},
+      sets: {
+        "bp-playlist-31": { key: "bp-playlist-31", name: "New", items: [] },
+        "bp-playlist-32": {
+          key: "bp-playlist-32",
+          name: "Really empty",
+          items: [],
+          listed: 0,
+        },
+        "bp-rekordbox-33": {
+          key: "bp-rekordbox-33",
+          name: "Name only",
+          items: [],
+        },
+      },
+    },
+  },
+}).beatport.lists;
+assert.deepEqual(
+  named.map((l) => [l.name, l.note, unreadId(l)]),
+  [
+    ["New", "Not read yet", "31"],
+    ["Really empty", undefined, undefined],
+    ["Name only", undefined, "33"],
+  ],
+);
+const zero = { "On disk": 0, "Possible copies": 0, Review: 0 };
+const tell = (songs, ready = zero, linkedFailed = false) =>
+  localHint({ songs }, { ready, linkedFailed });
+assert.match(tell([], { ...zero, "On disk": 4 }, true), /Rekordbox/);
+assert.equal(tell([renamed], { ...zero, "On disk": 4 }), undefined);
+assert.equal(tell([renamed], null), undefined);
+assert.equal(tell([renamed], { ...zero, "Possible copies": 2 }), undefined);
+assert.match(tell([]), /^No local songs$/);
+assert.match(tell([renamed]), /^None of your 1 songs match$/);
+assert.match(tell([{ ...renamed, unavailable: "Offline" }]), /drive/);
+const streamed = ["/v4/catalog/tracks/7/", "soundcloud:tracks:7"].map(
+  (path) => ({
+    ...renamed,
+    path,
+    unavailable: "This entry needs a supported local audio file",
+  }),
+);
+assert.match(tell([...streamed, renamed]), /^None of your 1 songs match$/);
+assert.match(tell(streamed), /^No local songs$/);
 const oneReady = { id: "first", beatport: { id: "1" } };
 const oneMissing = {
   id: "second",

@@ -14,7 +14,7 @@ const snapshot={view:{board:{decks:[d]}},audio:{choice:{},running:true,separate:
 const root=createRoot(document.getElementById("app"));
 window.calls=[];
 window.__TAURI_INTERNALS__={invoke:async(command,{req})=>{
- if(command==="waveform") return new Uint8Array(4000).buffer;
+ if(command==="waveform") return new Uint8Array(6000).buffer;
  if(command!=="request")throw Error(command);
  window.calls.push(req);
  if(req.cmd==="cue_listen"){

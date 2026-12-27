@@ -53,6 +53,23 @@ test("Every list in the library tree can be found, in tree order", () => {
   );
 });
 
+test("Personal folders appear before loose playlists in search, including after a folder is deleted", () => {
+  const catalog = {
+    playlists: [
+      list("mine-1", "Weekend"),
+      { ...list("mine-2", "Late"), group: "mine-group" },
+    ],
+    folders: [{ key: "mine-group", name: "Practice" }],
+  };
+  const search = () => listIndex({ songs: [], demos: [], catalog }, []);
+  assert.deepEqual(keys(search()), ["mine-2", "mine-1"]);
+  assert.deepEqual(keys(rankLists(search(), "practice late")), ["mine-2"]);
+  assert.equal(search()[0].place, "Your playlists › Practice");
+  catalog.folders = [];
+  assert.deepEqual(keys(search()), ["mine-1", "mine-2"]);
+  assert.deepEqual(rankLists(search(), "practice"), []);
+});
+
 test("Playlists sort by how well the name matches, then by tree order", () => {
   const rows = index(
     list("folder", "Openers", "Drum Rollers"),

@@ -245,9 +245,17 @@ export class Listening {
       ws.onclose = (e) => {
         if (this.sockets[lane] !== ws || this.handing) return;
         const why = refusal(e.code);
-        // A room that was playing and is gone has ended.
+        // A room that was playing is away while it moves to a new code or its
+        // host reconnects. A page that missed a new code can lose the room.
         if (why === "missing" && this.everLive)
-          return this.stop("ended", "The room has ended.");
+          return this.attempt < 4
+            ? this.fail("Connection lost")
+            : this.stop(
+                "ended",
+                this.code.includes("/")
+                  ? "The room has ended."
+                  : "The room ended or its code changed. Ask the host for a new code.",
+              );
         if (why) return this.stop(...refused[why]);
         // Never reached the room before: say so instead of spinning forever.
         if (!this.everLive && !opened[lane] && this.attempt >= 3)

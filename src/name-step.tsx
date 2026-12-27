@@ -27,9 +27,7 @@ export function NameStep({
   back,
   hint = "Other DJs see this name.",
   keep = true,
-  optional = false,
-  action = "Continue",
-  skipAction = "Just listen",
+  customize,
 }: {
   lead?: string;
   done: (name: string) => void;
@@ -39,10 +37,8 @@ export function NameStep({
   hint?: string;
   // The web listener stores nothing between visits.
   keep?: boolean;
-  // An empty name continues too, and clears a saved one.
-  optional?: boolean;
-  action?: string;
-  skipAction?: string;
+  // First launch allows a blank name on either path. Rooms require a name.
+  customize?: (name: string) => void;
 }) {
   const [value, type] = useState(keep ? savedName : "");
   const name = djName(value);
@@ -55,7 +51,7 @@ export function NameStep({
   }, []);
   return (
     <form
-      className="welcome"
+      className={customize ? "welcome setupWelcome" : "welcome"}
       onKeyDown={(e) => {
         // Return to the previous step instead of closing the room dialog.
         if (e.key === "Escape" && back) {
@@ -65,7 +61,7 @@ export function NameStep({
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!name && !optional) return;
+        if (!name && !customize) return;
         if (keep) saveName(name);
         done(name);
       }}
@@ -75,7 +71,9 @@ export function NameStep({
         className="welcomeName"
         data-id="welcome-name"
         aria-label="DJ name"
-        aria-describedby={(lead ? "welcome-lead " : "") + "welcome-hint"}
+        aria-describedby={
+          customize ? undefined : (lead ? "welcome-lead " : "") + "welcome-hint"
+        }
         placeholder="Your DJ name"
         autoComplete="nickname"
         spellCheck={false}
@@ -85,16 +83,29 @@ export function NameStep({
         style={{ "--chars": Math.max(value.length || 12, 9) } as CSSProperties}
         onChange={(e) => type(e.target.value)}
       />
-      <p id="welcome-hint">{hint}</p>
+      {!customize && <p id="welcome-hint">{hint}</p>}
       <div className="welcomeActions">
         {skip && (
           <button type="button" className="bare" onClick={() => skip(name)}>
-            {skipAction}
+            Just listen
           </button>
         )}
-        <button className="primary" type="submit" disabled={!name && !optional}>
-          {action}
+        <button
+          className="primary"
+          type="submit"
+          disabled={!name && !customize}
+        >
+          {customize ? "Open decks" : "Continue"}
         </button>
+        {customize && (
+          <button
+            type="button"
+            className="bare"
+            onClick={() => customize(name)}
+          >
+            Customize
+          </button>
+        )}
       </div>
     </form>
   );

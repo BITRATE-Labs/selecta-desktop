@@ -1,22 +1,24 @@
-import { useState, useEffect } from "react";
-import { type BuildInfo, onSettingsChanged, send } from "./api";
+import { touchSetting } from "./settings-store";
+import { invoke } from "@tauri-apps/api/core";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  type BuildInfo,
+  type Snapshot,
+  complain,
+  onSettingsChanged,
+  send,
+} from "./api";
 import { Icon } from "./icons";
+import { useBroadcastActive } from "./broadcast";
+import { restartWarning, updateButton } from "./shell-rules";
+import { acceptUpdate } from "./update-approval";
 import { Pop } from "./widgets";
 import "./updates.css";
 
 export const modes = {
-  auto: [
-    "Automatic",
-    "Prepare compatible updates between sets. They take effect next time you open the app.",
-  ],
-  notify: [
-    "Notify me",
-    "Check when the app opens. You choose when to download.",
-  ],
-  off: [
-    "Off",
-    "Check only when you ask. Turning updates off also cancels a pending update.",
-  ],
+  auto: "Automatic",
+  notify: "Notify me",
+  off: "Off",
 };
 type Mode = keyof typeof modes;
 export type UpdateState = {
@@ -31,43 +33,442 @@ export type UpdateState = {
     notes: string;
     bytes: number;
   } | null;
+  /** A signed notice is waiting for quiet before an automatic transfer. */
+  deferred: boolean;
+  /** Verified locally. A room change still needs the DJ's approval. */
+  downloaded: boolean;
   pending: boolean;
   checked: boolean;
   busy: boolean;
+  /** Per cent, while an update downloads. */
+  progress: number | null;
 };
-function version({ network: n }: BuildInfo) {
-  return n.major + "." + n.minor;
-}
 function request(action: string, fields?: object) {
   return send<UpdateState>("updates", { action, ...fields });
 }
-export const updateStatus = () => request("status");
-let publish: (s: UpdateState) => void = () => {};
-// Check 9 s after the library is available, then on focus at most every
-// 30 minutes. Native code checks the room, live playback and recording again
-// before fetching even the release notice. The title bar shows the result.
-export function useUpdateCheck(ready: boolean) {
-  const [state, load] = useState<UpdateState>();
-  useEffect(() => {
-    publish = load;
-    void request("status").then(load, () => {});
-    if (!ready) return;
-    let next = Date.now() + 9000;
-    const check = () => {
-      if (document.hidden || Date.now() < next) return;
-      next = Date.now() + 30 * 60e3;
-      // An offline start is normal. Stay quiet.
-      void request("startup").then(load, () => {});
-    };
-    const timer = window.setTimeout(check, 9000);
-    window.addEventListener("focus", check);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", check);
-    };
-  }, [ready]);
+let store: { state?: UpdateState; restarting: boolean; failure?: string } = {
+  restarting: false,
+};
+const listeners = new Set<() => void>();
+function put(next: Partial<typeof store>) {
+  store = { ...store, ...next };
+  listeners.forEach((f) => f());
+}
+let revision = 0;
+function load(state: UpdateState) {
+  ++revision;
+  put({ state });
   return state;
 }
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+export const useUpdates = () => useSyncExternalStore(subscribe, () => store);
+export const updateStatus = () => request("status");
+async function refresh() {
+  const ticket = ++revision;
+  const state = await updateStatus();
+  // A late progress read must not put a completed transfer back on screen.
+  if (ticket === revision) load(state);
+}
+// A click on Update can join a download already in progress.
+let task: Promise<UpdateState> | undefined;
+/** Every window reads the store, so all of them follow the progress. */
+function run(action: string, fields?: object) {
+  // A change of policy can cancel a download.
+  if (action === "policy" || action === "cancel")
+    return request(action, fields).then(load);
+  if (task)
+    return Promise.reject(new Error("An update check is already in progress"));
+  let timer = 0;
+  if (action === "download" || action === "prepare") {
+    if (store.state)
+      load({
+        ...store.state,
+        busy: true,
+        progress: action === "download" ? 0 : null,
+      });
+    timer = window.setInterval(() => void refresh().catch(() => {}), 400);
+  }
+  put({ failure: undefined });
+  task = request(action, fields)
+    .finally(() => {
+      task = undefined;
+      window.clearInterval(timer);
+    })
+    .then(load, async (e) => {
+      await refresh().catch(() => {});
+      throw e;
+    });
+  return task;
+}
+/** Only the launch lookup can open a dialog. Later releases use the title
+ * bar, even if the first check was offline or the app stayed in focus. */
+export function useUpdateCheck(quiet: boolean) {
+  const { state } = useUpdates();
+  const [launch, answer] = useState<{ digest?: string }>();
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    const interval = 30 * 60e3;
+    let next = 0;
+    let timer = 0;
+    const check = () => {
+      const now = Date.now();
+      window.clearTimeout(timer);
+      if (now < next) {
+        timer = window.setTimeout(check, next - now);
+        return;
+      }
+      const first = !next;
+      next = now + interval;
+      timer = window.setTimeout(check, interval);
+      if (task) return;
+      void run("startup").then(
+        (s) => {
+          if (first)
+            answer({
+              digest: s.policy === "off" ? undefined : s.update?.digest,
+            });
+        },
+        () => {
+          if (first) answer({});
+        },
+      );
+    };
+    const focus = () => {
+      if (!document.hidden) check();
+    };
+    check();
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", focus);
+    const off = onSettingsChanged(() => void refresh().catch(() => {}));
+    return () => {
+      off();
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", focus);
+    };
+  }, []);
+  // The notice is already in the window. Start the transfer separately,
+  // including after playback, a recording or a room held it back.
+  const download = quiet && !!launch && state?.deferred && state.update?.digest;
+  useEffect(() => {
+    if (!download || task) return;
+    void run("download").catch(() => {
+      if (
+        store.state?.policy === "auto" &&
+        store.state.update?.digest === download
+      )
+        put({ failure: "Download failed. Try again." });
+    });
+  }, [download]);
+  return {
+    updateAnswered: !!launch,
+    updateFound:
+      !!launch?.digest &&
+      launch.digest === state?.update?.digest &&
+      state.policy !== "off",
+  };
+}
+const askKey = "selecta-update-ask";
+export function asksAtLaunch() {
+  try {
+    return localStorage.getItem(askKey) !== "off";
+  } catch {
+    return false;
+  }
+}
+function askAtLaunch(on: boolean) {
+  try {
+    const changed = asksAtLaunch() !== on;
+    if (on) localStorage.removeItem(askKey);
+    else localStorage.setItem(askKey, "off");
+    if (changed) touchSetting("updates.ask");
+  } catch (e) {
+    complain(e);
+  }
+}
+/** What a restart would stop. Empty restarts right away. */
+function restartStops(s: Snapshot) {
+  const room = s.room?.role !== "solo" && !s.review ? s.room : undefined;
+  const g = room?.group;
+  return restartWarning(
+    s.view.board.decks.some((d) => d.playing),
+    !!s.record && !s.recordings?.automatic,
+    !room
+      ? "solo"
+      : g?.timing.leader === room.role && g.people.length > 1
+        ? "keeper"
+        : "member",
+  );
+}
+async function restart(whenIdle: boolean) {
+  put({ restarting: true });
+  try {
+    await send("updates", { action: "restart", whenIdle });
+    // The usual close path: the room clock guard and recording flush.
+    await invoke("caption", { action: "close" });
+  } catch (e) {
+    complain(e);
+  }
+  // Still here: the close guard kept the window open, or the restart failed.
+  window.setTimeout(() => put({ restarting: false }), 4000);
+}
+function useUpdateApproval(
+  state: UpdateState | undefined,
+  quiet: boolean,
+  close: () => void,
+) {
+  const [wanted, want] = useState(false);
+  const [error, warn] = useState("");
+  const approved = useRef(false);
+  const ready = !!state?.pending;
+  const digest = state?.update?.digest;
+  const visible = !!digest && (state?.policy !== "off" || ready);
+  useEffect(() => {
+    if (!visible) close();
+    // Closing, changing versions or starting a set withdraws permission
+    // to restart at the end of a download.
+    return () => {
+      approved.current = false;
+    };
+  }, [close, digest, visible, quiet, state?.policy]);
+  async function update() {
+    if (!digest) return;
+    warn("");
+    want(true);
+    approved.current = true;
+    try {
+      await acceptUpdate(digest, {
+        transfer: task,
+        approved: () => (approved.current ? store.state : undefined),
+        prepare: (digest) => run("prepare", { digest }),
+        restart: () => restart(true),
+      });
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      want(false);
+    }
+  }
+  return { wanted, error, update };
+}
+
+function UpdateProgress({
+  state,
+  busy,
+  restarting,
+}: {
+  state: UpdateState;
+  busy: boolean;
+  restarting: boolean;
+}) {
+  if (!busy && state.progress == null) return null;
+  const ready = state.pending;
+  return (
+    <div className="updateProgress" role="status">
+      <progress max={100} value={ready ? 100 : (state.progress ?? undefined)} />
+      {state.progress == null && !ready
+        ? "Checking update…"
+        : updateButton(state, restarting)?.label}
+    </div>
+  );
+}
+
+function offerWarning(
+  s: Snapshot,
+  streaming: boolean | undefined,
+  ready: boolean,
+  blocked: boolean,
+) {
+  if (streaming) return "Stop the VRCDN stream before updating.";
+  if (streaming === false && blocked)
+    return "Stop playback and recording and leave the room to update.";
+  return ready && !blocked ? restartStops(s) : "";
+}
+
+/** Opens by itself at launch, and from the title bar. */
+export function UpdateOffer({
+  s,
+  quiet,
+  close,
+}: {
+  s: Snapshot;
+  quiet: boolean;
+  close: () => void;
+}) {
+  const { state, restarting, failure } = useUpdates();
+  const streaming = useBroadcastActive();
+  const { wanted, error, update } = useUpdateApproval(state, quiet, close);
+  if (!state?.update) return null;
+  const ready = state.pending;
+  const busy = wanted || restarting;
+  const blocked = streaming !== false || (!ready && !quiet);
+  const warning = offerWarning(s, streaming, ready, blocked);
+  const message = error || failure;
+  return (
+    <Pop
+      title={
+        "Selecta " +
+        state.update.build.app +
+        (ready || state.downloaded ? " is ready to install" : " is available")
+      }
+      close={close}
+    >
+      <div className="updatePanel" data-id="update-offer">
+        {!state.update.compatible && <OldRooms />}
+        {warning && <p>{warning}</p>}
+        {message && (
+          <p role="alert" className="amber">
+            {message}
+          </p>
+        )}
+        <UpdateProgress state={state} busy={busy} restarting={restarting} />
+        <div className="updateActions">
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="update-dont-ask"
+              defaultChecked={!asksAtLaunch()}
+              onChange={(e) => askAtLaunch(!e.target.checked)}
+            />
+            Don’t ask again
+          </label>
+          <button className="bare" disabled={restarting} onClick={close}>
+            Not now
+          </button>
+          <button
+            className="primary"
+            data-id="update-now"
+            disabled={busy || blocked}
+            onClick={() => void (ready ? restart(quiet) : update())}
+          >
+            {ready ? "Restart" : "Update"}
+          </button>
+        </div>
+      </div>
+    </Pop>
+  );
+}
+const OldRooms = () => (
+  <p className="amber">
+    Friends on the old version can’t join you until they update.
+  </p>
+);
+type UpdateView = {
+  state: UpdateState;
+  streaming: boolean | undefined;
+};
+
+function UpdateDetails({ state, streaming }: UpdateView) {
+  const { update } = state;
+  if (!update)
+    return state.checked ? (
+      <div className="updateHeadline" data-id="update-current">
+        <Icon name="check" />
+        You’re up to date
+      </div>
+    ) : null;
+  return (
+    <div
+      className="updateDetail"
+      data-id={state.pending ? "update-ready" : "update-candidate"}
+    >
+      <div className="updateHeadline">
+        <Icon name={state.pending ? "check" : "update"} size={19} />
+        <strong>
+          {state.pending
+            ? "Ready for next launch"
+            : "Version " +
+              update.build.app +
+              (state.downloaded ? " downloaded" : " available")}
+        </strong>
+      </div>
+      <span>{(update.bytes / 1e6).toFixed(1)} MB</span>
+      {update.notes && <p>{update.notes}</p>}
+      {!update.compatible && <OldRooms />}
+      {streaming && !state.pending && (
+        <p>Stop the VRCDN stream before updating.</p>
+      )}
+    </div>
+  );
+}
+
+function UpdateOptions({
+  state,
+  streaming,
+  action,
+  start,
+}: UpdateView & {
+  action: string;
+  start: (op: string, fields?: object) => Promise<void>;
+}) {
+  const { update } = state;
+  const busy = !!action || state.busy;
+  return (
+    <>
+      {state.isolated && <small>Offline update test · Local files only</small>}
+      <label>
+        Updates
+        <select
+          data-id="update-policy"
+          disabled={!!action && action !== "prepare"}
+          value={state.policy}
+          onChange={(e) =>
+            void start("policy", { policy: e.currentTarget.value })
+          }
+        >
+          {(Object.keys(modes) as Mode[]).map((m) => (
+            <option key={m} value={m}>
+              {modes[m]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <UpdateDetails state={state} streaming={streaming} />
+      <div className="updateActions" aria-live="polite">
+        {busy && (
+          <span>
+            {state.progress == null
+              ? "Checking…"
+              : updateButton(state, false)?.label}
+          </span>
+        )}
+        {state.pending ? (
+          <button
+            data-id="update-cancel"
+            disabled={busy}
+            onClick={() => void start("cancel")}
+          >
+            Cancel update
+          </button>
+        ) : (
+          <>
+            <button
+              data-id="update-check"
+              disabled={busy}
+              onClick={() => void start("check")}
+            >
+              Check now
+            </button>
+            {update && (
+              <button
+                className="primary"
+                data-id="update-prepare"
+                disabled={busy || streaming !== false}
+                onClick={() => void start("prepare", { digest: update.digest })}
+              >
+                Update on next launch
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
 export function Updates({
   close,
   installed,
@@ -75,170 +476,35 @@ export function Updates({
   close: () => void;
   installed: boolean;
 }) {
-  const [state, load] = useState<UpdateState>();
-  useEffect(() => {
-    if (state) publish(state);
-  }, [state]);
+  const { state } = useUpdates();
+  const streaming = useBroadcastActive();
   const [action, working] = useState("");
   const [error, warn] = useState("");
   useEffect(() => {
-    let active = true;
-    let timer = 0;
-    function read() {
-      request("status")
-        .then((s) => {
-          if (!active) return;
-          load(s);
-          if (s.busy) timer = window.setTimeout(read, 480);
-        })
-        .catch((e) => {
-          if (active) warn(String(e));
-        });
-    }
-    read();
-    // An agent may change the policy while this is open.
-    const stop = onSettingsChanged(read);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-      stop();
-    };
+    void refresh().catch((e) => warn(String(e)));
   }, []);
-  async function run(op: string, fields?: object) {
+  async function start(op: string, fields?: object) {
     warn("");
     working(op);
-    try {
-      load(await request(op, fields));
-    } catch (e) {
-      warn(String(e));
-      load(await request("status").catch(() => undefined));
-    } finally {
-      working("");
-    }
+    await run(op, fields).catch((e) => warn(String(e)));
+    working("");
   }
-  const update = state?.update;
-  const busy = !!action || !!state?.busy;
   return (
     <Pop title="Version and updates" close={close}>
       <section className="updatePanel">
         {state && (
           <>
             <div className="updateBuilds" data-id="update-build">
-              <div>
-                <span>Selecta</span>
-                <strong>{state.current.app}</strong>
-              </div>
-              <div>
-                <span>Room protocol</span>
-                <strong>{version(state.current)}</strong>
-              </div>
+              <span>Selecta</span>
+              <strong>{state.current.app}</strong>
             </div>
-            <p>
-              Friends can use different app versions. This build supports rooms
-              from {state.current.network.major}.
-              {state.current.network.min_minor} through {version(state.current)}
-              , plus newer rooms that still support this range.
-            </p>
             {state.configured ? (
-              <>
-                {state.isolated && (
-                  <small>Offline update test · Local files only</small>
-                )}
-                <label>
-                  Updates
-                  <select
-                    data-id="update-policy"
-                    disabled={!!action && action !== "prepare"}
-                    value={state.policy}
-                    onChange={(e) =>
-                      void run("policy", { policy: e.currentTarget.value })
-                    }
-                  >
-                    {(Object.keys(modes) as Mode[]).map((m) => (
-                      <option key={m} value={m}>
-                        {modes[m][0]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p>{modes[state.policy][1]}</p>
-                {update ? (
-                  <div
-                    className="updateDetail"
-                    data-id={
-                      state.pending ? "update-ready" : "update-candidate"
-                    }
-                  >
-                    <div className="updateHeadline">
-                      <Icon
-                        name={state.pending ? "check" : "update"}
-                        size={19}
-                      />
-                      <strong>
-                        {state.pending
-                          ? "Ready for next launch"
-                          : "Version " + update.build.app + " available"}
-                      </strong>
-                    </div>
-                    <span>
-                      Selecta {update.build.app} · Room {version(update.build)}{" "}
-                      · {(update.bytes / 1e6).toFixed(1)} MB
-                    </span>
-                    {update.notes && <p>{update.notes}</p>}
-                    {!update.compatible && (
-                      <p className="amber">
-                        Room compatibility changes. Coordinate with your friends
-                        before updating. This version needs your approval.
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  state.checked && (
-                    <div className="updateHeadline" data-id="update-current">
-                      <Icon name="check" />
-                      You’re up to date
-                    </div>
-                  )
-                )}
-                <div className="updateActions" aria-live="polite">
-                  {busy && (
-                    <span>
-                      {action === "prepare" ? "Preparing update…" : "Checking…"}
-                    </span>
-                  )}
-                  {state.pending ? (
-                    <button
-                      data-id="update-cancel"
-                      disabled={busy}
-                      onClick={() => void run("cancel")}
-                    >
-                      Cancel update
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        data-id="update-check"
-                        disabled={busy}
-                        onClick={() => void run("check")}
-                      >
-                        Check now
-                      </button>
-                      {update && (
-                        <button
-                          className="primary"
-                          data-id="update-prepare"
-                          disabled={busy}
-                          onClick={() =>
-                            void run("prepare", { digest: update.digest })
-                          }
-                        >
-                          Update on next launch
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </>
+              <UpdateOptions
+                state={state}
+                streaming={streaming}
+                action={action}
+                start={start}
+              />
             ) : (
               <div className="updateDetail" data-id="update-offline">
                 <div className="updateHeadline">
@@ -247,8 +513,8 @@ export function Updates({
                 </div>
                 <p>
                   {installed
-                    ? "Close Selecta and run the newer installer. Your settings, library and recordings stay on this computer."
-                    : "This portable copy keeps your settings, library and recordings in the Data folder beside the app. Keep that folder when you update."}
+                    ? "Run the newer installer"
+                    : "Keep the Data folder. It holds your library and recordings."}
                 </p>
               </div>
             )}

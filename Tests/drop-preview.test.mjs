@@ -48,7 +48,7 @@ test("an expired preview uses the next available phrase without moving the selec
   assert.equal(pair.targetAt, choice.targetAt);
   assert.equal(pair.advanced, true);
 });
-test("do not align against a stale reference, gridless track, active loop or out-of-range pitch", () => {
+test("do not align against a stale reference, gridless track or active loop", () => {
   for (const changed of [
     { rev: 8 },
     { id: "other" },
@@ -59,7 +59,7 @@ test("do not align against a stale reference, gridless track, active loop or out
   ])
     assert.equal(match({ ...d(32), ...changed }), undefined);
   assert.equal(match(d(32), { ...candidate, id: "other" }), undefined);
-  assert.equal(match(d(32), { ...candidate, range: 2 }), undefined);
+  assert.ok(match(d(32), { ...candidate, range: 2 }));
   assert.equal(match(d(32), { ...candidate, playing: true }), undefined);
   assert.equal(match(d(32), { ...candidate, has_grid: false }), undefined);
   assert.equal(match(d(500)), undefined);
@@ -78,18 +78,33 @@ test("prefer an upcoming drop or the next full phrase, with bounded manual jumps
     { at: 128 * 24000, kind: "phrase" },
     { at: 256 * 24000, kind: "drop" },
   ];
-  assert.equal(initialPoint(rows, 0, 24000), 64 * 24000);
-  assert.equal(initialPoint(rows, 66 * 24000, 24000), 128 * 24000);
+  assert.equal(initialPoint(rows, 0, 24000, 512 * 24000), 64 * 24000);
+  assert.equal(initialPoint(rows, 66 * 24000, 24000, 512 * 24000), 128 * 24000);
   assert.equal(shiftPoint(63 * 24000, 1, rows), 64 * 24000);
   assert.equal(shiftPoint(64 * 24000, -1, rows), 0);
   assert.equal(shiftPoint(256 * 24000, 1, rows), undefined);
+});
+test("a second phrase marked hype is still the next phrase of the drop", () => {
+  const phrases = [
+    { at: 0, kind: "drop", origin: "detected" },
+    { at: 128 * 24000, kind: "hype", origin: "detected" },
+    { at: 192 * 24000, kind: "phrase", origin: "detected" },
+  ];
+  assert.equal(
+    initialPoint(phrases, 70 * 24000, 24000, 512 * 24000),
+    128 * 24000,
+  );
+  assert.equal(
+    previewMatch(choice, d(70), candidate, 120, hz, { phrases }).at,
+    128 * 24000,
+  );
 });
 test("preview keeps a confirmed drop at zero and uses corrected reference positions", () => {
   const rows = [
     { at: 0, origin: "manual", kind: "drop" },
     { at: 106 * 24000, origin: "manual", kind: "drop" },
   ];
-  assert.equal(initialPoint(rows, 0, 24000), 0);
+  assert.equal(initialPoint(rows, 0, 24000, 512 * 24000), 0);
   const advance = (phrases) =>
     previewMatch(choice, d(65), candidate, 120, hz, { phrases });
   assert.equal(advance(rows).at, 106 * 24000);

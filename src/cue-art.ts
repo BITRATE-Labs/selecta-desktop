@@ -11,6 +11,7 @@ export const cuePaths = {
     "M10.2 3H4a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h6.2M10 12h11.5M17 7.5l4.5 4.5-4.5 4.5",
   star: "M12 2L15 9L22 9L17 14L19 21L12 17L5 21L7 14L2 9L9 9Z",
   rise: "M3 18L10 11L14 15L21 6M14 6H21V13",
+  note: "M4 3H20V15L14 21H4ZM8 8H16M8 12H14M14 21V15H20",
 } as const;
 export const cueColors = {
   red: "#ff586a",
@@ -35,4 +36,5 @@ export const cueLabels: Record<CueArt["icon"], string> = {
   leave: "Mix out",
   star: "Favorite",
   rise: "Build",
+  note: "Note",
 };

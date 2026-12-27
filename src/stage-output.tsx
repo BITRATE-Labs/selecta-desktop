@@ -93,7 +93,9 @@ export function StageOutput() {
             onChange={(e) => choose(e.target.value)}
           >
             <option value="simple">Full frame · 1280 × 720</option>
-            <option value="orbit">Orbit UVs · 1920 × 1080</option>
+            <optgroup label="BITRATE">
+              <option value="orbit">Orbit · 1920 × 1080</option>
+            </optgroup>
             <option value="profile">Profile · simple.json</option>
           </select>
         </label>
@@ -115,8 +117,8 @@ export function StageOutput() {
         )}
         {preset === "orbit" && laptop === "window" && (
           <p>
-            Place a Selecta Window Capture under Stage in OBS. Fit it to the
-            laptop at x 0, y 780, 512 × 300. Check that only Selecta is visible.
+            In OBS, put a Selecta Window Capture under Stage at x 0, y 780, 512
+            × 300. Check that only Selecta is visible.
           </p>
         )}
         <label>
@@ -141,8 +143,8 @@ export function StageOutput() {
         </details>
       </div>
       <p>
-        Paste the new URL into your OBS Browser source after each change. Set{" "}
-        <code>{browserSize}</code>.
+        After a change, paste the new address into OBS. Size{" "}
+        <code>{browserSize}</code>
       </p>
       <div className="obsHead">
         <button
@@ -153,7 +155,6 @@ export function StageOutput() {
           <Icon name="link" size={15} />
           {copied ? "Address copied" : "Copy stage address"}
         </button>
-        <span>Layouts live in the Stage folder of this profile</span>
       </div>
       {address && stage.enabled && (
         <input

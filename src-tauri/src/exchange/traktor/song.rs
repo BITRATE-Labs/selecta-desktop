@@ -67,6 +67,12 @@ impl Track {
                 {
                     fields.insert("TotalTime".into(), seconds.to_string());
                 }
+                let color = get(&attrs, "COLOR").parse::<usize>().unwrap_or(0);
+                // The last two are its Violet and Magenta.
+                let colors = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink"];
+                if let Some(name) = color.checked_sub(1).and_then(|n| colors.get(n)) {
+                    fields.insert("Colour".into(), (*name).into());
+                }
                 if let Some(bits) = number(&attrs, "BITRATE").filter(|v| *v > 0.0) {
                     fields.insert("BitRate".into(), (bits / 1000.0).round().to_string());
                 }
@@ -234,6 +240,7 @@ fn interpret(row: &mut Exported) {
                     name.into()
                 },
                 art: None,
+                ..Default::default()
             });
         }
     }

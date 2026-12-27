@@ -16,11 +16,16 @@
   left: 0;
   width: 0;
   height: 0;
-  z-index: 18;
+  /* Also over the window buttons. */
+  z-index: 2001;
   color: var(--pointer);
   pointer-events: none;
   user-select: none;
   will-change: transform;
+  transition: opacity 0.2s;
+}
+.friendPointer[data-away="true"] {
+  opacity: 0.4;
 }
 .friendPointer * {
   pointer-events: none;

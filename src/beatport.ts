@@ -1,7 +1,13 @@
-import { createContext } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef } from "react";
 import { send } from "./api";
 import type { Progress } from "./music";
-import type { EntryPoint, SourceTrack } from "./beatport-data";
+import {
+  syncedPlaylist,
+  unreadId,
+  type EntryPoint,
+  type Shelf,
+  type SourceTrack,
+} from "./beatport-data";
 export * from "./beatport-data";
 export const OpenBeatport = createContext<
   ((request?: EntryPoint) => void) | null
@@ -10,6 +16,29 @@ export const callBP = <T = void>(
   op: string,
   params: Record<string, unknown> = {},
 ) => send<T>("beatport", { op, ...params });
+/** Ask for the open playlist first when its tracks were not read yet. */
+export function useReadFirst(list: Parameters<typeof unreadId>[0]) {
+  const track = unreadId(list);
+  useEffect(() => {
+    if (track) void callBP("read_first", { track }).catch(() => undefined);
+  }, [track]);
+}
+/** Follow the open playlist when the account's copy replaces Rekordbox's. */
+export function useFollowPlaylist(
+  key: string | undefined,
+  sets: Shelf["sets"] | undefined,
+  follow: (key: string) => void,
+) {
+  const cached = key ? sets?.[key] : undefined;
+  const prior = useRef(cached);
+  useLayoutEffect(() => {
+    if (sets && prior.current && prior.current.key === key && !cached) {
+      const replacement = syncedPlaylist(prior.current, sets);
+      if (replacement) follow(replacement);
+    }
+    prior.current = cached;
+  }, [cached, key, sets, follow]);
+}
 export type Account = {
   configured: boolean;
   signed: boolean;

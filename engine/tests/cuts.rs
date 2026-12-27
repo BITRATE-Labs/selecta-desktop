@@ -1,5 +1,5 @@
 use selecta_engine::{
-    take::{Audition, CuePreview, Live, Recorder},
+    take::{Audition, CuePreview, History, Live, Player, Recorder},
     *,
 };
 use std::sync::Arc;
@@ -74,6 +74,41 @@ fn sample_bounds_identity_and_generated_compatibility() {
 }
 
 #[test]
+fn a_recording_with_a_pad_hit_but_no_cut_reopens_silently() -> anyhow::Result<()> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let folder = std::env::temp_dir().join(format!("selecta-old-hit-{nonce}"));
+    let mut live = Live::default();
+    live.recorder = Some(Recorder::start(
+        folder.clone(),
+        true,
+        false,
+        Actor::Solo,
+        &live.mix,
+    )?);
+    hit(&mut live.mix, 9, None, 12)?;
+    let mut out = vec![Output::default(); 4096];
+    live.render(&mut out);
+    assert_eq!(live.mix.board.sampler.mask, 1 << 8);
+    assert!(live.mix.board.sampler.valid());
+    live.recorder.take().unwrap().close()?;
+    let history = Arc::new(History::open(&folder)?);
+    assert!(history.events.iter().any(|e| e.change.op == Op::Sample
+        && e.change.cut.is_none()
+        && e.board.sampler.mask == 1 << 8));
+    let mut replay = Player::new(history, Default::default());
+    replay.playing = true;
+    replay.render(&mut out);
+    assert!(
+        out.iter()
+            .all(|f| f.master == [0.; 2] && f.sampler == [0.; 2])
+    );
+    std::fs::remove_dir_all(folder)?;
+    Ok(())
+}
+
+#[test]
 fn custom_pad_exact_attack_tail_retrigger_and_stop() {
     let (clip, cut) = source();
     let mut live = Live::default();
@@ -101,6 +136,18 @@ fn custom_pad_exact_attack_tail_retrigger_and_stop() {
     assert!(frames[378 + n..].iter().all(|o| o.master == [0.; 2]));
     assert!(live.mix.board.sampler.valid() && live.mix.board.sampler.mask == 0);
 }
+fn strike_during_preview(live: &mut Live, clip: Arc<Clip>, cut: SampleCut) {
+    live.mix.board.master = 1.;
+    live.mix.board.sampler.level = 1.;
+    live.mix.prepare_sample(cut, clip.clone()).unwrap();
+    let now = live.mix.frame;
+    hit(&mut live.mix, 1, Some(cut), now).unwrap();
+    let mut out = [Output::default(); 37];
+    live.render(&mut out);
+    assert!(live.audition.as_ref().unwrap().position().is_none());
+    assert_eq!(out[0].master, clip.data[cut.start as usize]);
+}
+
 #[test]
 fn headphone_preview_is_independent_and_stereo_preview_yields_to_play() {
     let (clip, cut) = source();
@@ -114,19 +161,15 @@ fn headphone_preview_is_independent_and_stereo_preview_yields_to_play() {
             .all(|o| o.master == [0.; 2] && o.phones[1] < -0.1)
     );
     assert_eq!(live.mix.levels.master, 0.);
-    live.audition = Some(Audition::new(clip, cut, false).unwrap());
+    live.audition = Some(Audition::new(clip.clone(), cut, false).unwrap());
     live.render(&mut out);
     assert!(out.iter().all(|o| o.master[1] < 0.));
-    let at = live.mix.frame;
-    hit(&mut live.mix, 1, None, at).unwrap();
-    live.render(&mut out);
-    assert!(live.audition.unwrap().position().is_none());
-    assert_eq!(out[0].master, [0.; 2]);
+    strike_during_preview(&mut live, clip, cut);
 }
 
 #[test]
 fn auditioning_a_library_file_stays_local_and_respects_transport_and_output() {
-    let (clip, _) = source();
+    let (clip, cut) = source();
     assert!(Audition::file(clip.clone(), 0, 123, true).is_err());
     assert!(Audition::file(clip.clone(), 7, 120000, true).is_err());
     let mut live = Live::default();
@@ -144,14 +187,10 @@ fn auditioning_a_library_file_stays_local_and_respects_transport_and_output() {
     assert!(live.audition.as_ref().unwrap().position().is_none());
     assert_eq!(live.mix.seq, 0);
     assert!(live.mix.board.decks.iter().all(|d| d.id == Id::default()));
-    live.audition = Some(Audition::file(clip, 78, 100, false).unwrap());
+    live.audition = Some(Audition::file(clip.clone(), 78, 100, false).unwrap());
     live.render(&mut out);
     assert!(out[256].master[1] < -0.1);
-    let now = live.mix.frame;
-    hit(&mut live.mix, 1, None, now).unwrap();
-    live.render(&mut out);
-    assert_eq!(out[0].master, [0.; 2]);
-    assert!(live.audition.unwrap().position().is_none());
+    strike_during_preview(&mut live, clip, cut);
 }
 
 #[test]

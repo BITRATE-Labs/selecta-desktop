@@ -134,7 +134,7 @@ dialog:has(> .musicRoots) {
   margin-top: 0.7rem;
   color: var(--accent);
 }
-.musicEnd {
+.musicEnd:not(:empty) {
   border-top: 1px solid var(--line);
   padding-top: 1.15rem;
 }

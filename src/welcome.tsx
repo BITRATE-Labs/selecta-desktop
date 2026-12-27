@@ -4,6 +4,7 @@ import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import { NameStep } from "./name-step";
 import { listPublicRooms, type Listing } from "./public-rooms";
+import { periodicCheck } from "./activity";
 import type { PublicRoom } from "./api";
 import "./welcome.css";
 
@@ -72,7 +73,7 @@ export function StartOptions({
 
 // Mounted only on the B2B dialog's second step, so the list loads when someone
 // asks for rooms: never at app start and never behind the name step. It
-// refreshes every 10 seconds while it is on screen.
+// refreshes every 10 seconds while the desk and the list are active.
 export function PublicRooms({
   join,
   busy,
@@ -94,23 +95,21 @@ export function PublicRooms({
         () => live && fail(true),
       );
     void read();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void read();
-    }, 10000);
+    const stop = periodicCheck(10000, read, { visibleOnly: true });
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, []);
   return (
     <section className="publicRooms" aria-labelledby="public-rooms">
       <h3 id="public-rooms">Public rooms</h3>
       {failed && !rooms ? (
-        <p role="alert">Public rooms are unavailable right now.</p>
+        <p role="alert">Public rooms unavailable</p>
       ) : !rooms ? (
         <p aria-live="polite">Looking for rooms…</p>
       ) : !rooms.length ? (
-        <p>No public rooms right now</p>
+        <p>No public rooms</p>
       ) : (
         <ul data-id="public-room-list">
           {rooms.map((room) => (

@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rand::{RngCore, rngs::OsRng};
-use selecta_engine::Actor;
+use selecta_engine::{Actor, Id};
+use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path};
 use zeroize::Zeroizing;
 
@@ -39,6 +40,16 @@ impl Identity {
 
     pub(super) fn public(&self) -> String {
         hex::encode(self.0.verifying_key().as_bytes())
+    }
+
+    /// What other DJs know a linked row by that nobody has read. It is the same
+    /// in every room, so a playlist can keep it, and tells nothing of the row.
+    pub(super) fn row(&self, key: &str) -> Id {
+        let hash = Sha256::new()
+            .chain_update(b"selecta-desktop/unread-row/v1\0")
+            .chain_update(self.0.as_bytes())
+            .chain_update(key);
+        Id(hash.finalize().into())
     }
 
     pub(super) fn sign(

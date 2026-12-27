@@ -66,6 +66,14 @@ export async function resizeLibrary(
   };
   const sections: Record<string, ReturnType<typeof snapshot>> = {};
   notes.sections = sections;
+  const readLockedHeight = async () => {
+    await click("viewPrefs");
+    await click("options-Waves");
+    const slider = select('input[aria-label="Waveform height"]');
+    check(slider.matches(":disabled"), "Locked slider");
+    notes.savedWaveHeight = (slider as HTMLInputElement).valueAsNumber;
+    await click("doneView");
+  };
   await screen(1920, 1080, 1.25);
   if (name === "resize-review") {
     check(
@@ -74,6 +82,7 @@ export async function resizeLibrary(
       "lock lost at restart",
     );
     sections.persisted = snapshot();
+    await readLockedHeight();
     await click("layout-lock");
     check(
       document.querySelectorAll(".divider[role=separator]").length === 2 &&
@@ -226,11 +235,5 @@ export async function resizeLibrary(
   );
   const locked = await capture("locked");
   compare(base, locked, -53);
-  await click("viewPrefs");
-  await click("options-Waves");
-  check(
-    select('input[aria-label="Waveform height"]').matches(":disabled"),
-    "Locked slider",
-  );
-  await click("doneView");
+  await readLockedHeight();
 }

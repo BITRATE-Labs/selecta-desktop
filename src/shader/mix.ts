@@ -3,7 +3,8 @@
 // No browser APIs: Tests/shader-mix.mjs runs it with made-up mixes.
 import type { DeckMusic, Music } from "../stage-music";
 import { landingsOf } from "./signals.ts";
-import { apart, tintOf } from "./tint.ts";
+import { cells } from "./cells.ts";
+import { tintOf } from "./tint.ts";
 
 export type Moment = "" | "drop" | "double" | "swap" | "cut" | "gone";
 /** What the listener knows from the sound itself. */
@@ -24,6 +25,8 @@ const fresh = () => ({
   ...{ top: 0, loudAt: -99, low: 1, upAt: -99, downAt: -99 },
   /** Its level over the last beats, and that without the fader. */
   ...{ loud: 0, gain: 0 },
+  /** What its faders let through, about a beat late. */
+  ...{ near: 0, open: 0 },
   /** Came in over another deck, and its drop is still ahead. */
   intro: true,
   /** Had the colours since it came in. */
@@ -98,18 +101,13 @@ export function mixer() {
     /** A landing, on its deck's own grid, and how far out it began. */
     plan: { i: number; at: number; from: number } | undefined,
     falling = 0,
-    pairUntil = -1,
-    /** The decks of a double, left and right, and when they last were one. */
-    seats: number[] = [],
-    /** The side that keeps its colours. The other one has to differ. */
-    first = 0,
-    seatedAt = -99,
-    slow = 1;
+    coming = -1;
+  const parts = cells();
   const s = {
     /** Two decks are in the room: their drops are called here. */
     company: false,
-    /** The deck coming in, or -1, and how much of the mix it is. */
-    ...{ into: -1, share: 0 },
+    /** The deck coming in, or -1. */
+    into: -1,
     /** Beats to a landing the room will hear, from 8 down, and whose. */
     ...{ due: 99, dueDeck: -1 },
     /** Seconds to the drop of a track that is coming in, or 99. */
@@ -136,50 +134,24 @@ export function mixer() {
     momentDeck: -1,
     /** Two linear colours of the room's track, then two of the one coming. */
     tints: new Float32Array([...tintOf(0), ...tintOf(1)]),
-    /** 1 from a double drop until one of its tracks has left. */
-    pair: 0,
-    /** Which of the two is louder this moment: 1 is all left, -1 all right. */
-    lean: 0,
-    /** Two colours for the left track of a double, and two for the right. */
-    sides: new Float32Array([...tintOf(0), ...tintOf(1)]),
+    /** The part of the picture that each of them has. */
+    cells: parts.state,
   };
-
-  /** Gives each track of a double a side, which it keeps to the end. */
-  function seat(list: number[]) {
-    if (clock - seatedAt > 16 && !s.pair) seats = [];
-    const stay = seats.findIndex((i) => list.includes(i));
-    if (stay < 0) {
-      seats = list.slice(0, 2);
-      first = 0;
-    } else if (!list.includes(seats[1 - stay])) {
-      // A third track takes the place of one of them. The other stays as it is.
-      seats[1 - stay] = list.find((i) => i !== seats[stay])!;
-      first = stay;
-    }
-    // Nobody has seen the sides yet, so they need no time to change.
-    if (clock - seatedAt > 16 && !s.pair) s.sides.fill(NaN);
-    seatedAt = clock;
-  }
 
   function say(kind: Moment, deck: number) {
     s.moment = kind;
     s.moments++;
     s.momentDeck = deck;
   }
-  /** Hands the colours over, in `beats`. 0 is on the spot. */
-  function hand(m: Music, to: number, beats: number) {
+  /** The room is another deck's now. */
+  function hand(m: Music, to: number) {
     if (to < 0 || to === owner) return;
     const was = m.decks[owner]?.v;
     if (was && decks[owner].room > 0) out = { i: owner, id: was.id };
     if (out?.i === to) out = undefined;
-    // Start from what is on screen now.
-    for (let i = 0; i < 6; i++)
-      s.tints[i] += (s.tints[i + 6] - s.tints[i]) * s.share;
-    s.share = 0;
     owner = to;
     s.into = -1;
     decks[to].owned = true;
-    slow = beats;
   }
   /** Calls the wind-up off. It closes again over two beats. */
   function call() {
@@ -202,10 +174,6 @@ export function mixer() {
         // Without a beat grid stage-music does not weigh a deck.
         return m.playing && d.v?.playing ? Math.min(1, d.v.level * 14) : 0;
       };
-      const weigh = (i: number) =>
-        m.decks[i].on
-          ? m.decks[i].presence
-          : audible(i) * Math.sqrt(m.decks[i].v?.level ?? 0);
 
       for (let i = 0; i < m.count; i++) {
         const d = m.decks[i],
@@ -273,6 +241,10 @@ export function mixer() {
         k.top = Math.max(raw, k.top * Math.exp(-beats / 8));
         k.loud = Math.max(raw, k.loud * Math.exp(-beats / 3));
         k.gain = k.loud / Math.max(0.02, heardIn(d, d.beats - 3, 3.2).top);
+        // Level against waveform: the music cancels out and the faders are left.
+        k.near = Math.max(raw, k.near * Math.exp(-2 * beats));
+        const open = k.near / Math.max(0.05, heardIn(d, d.beats - 1, 1.2).top);
+        k.open += (open - k.open) * (1 - Math.exp(-2 * beats));
         if (raw > k.top / 2) k.loudAt = clock;
         const low = (v.parts ?? 31) & 12 ? (v.low ?? 1) : 0;
         if (k.low <= 0.7 && low > 0.7 && k.room) k.upAt = clock;
@@ -352,17 +324,16 @@ export function mixer() {
           ? inside.filter(
               (i) =>
                 i !== ahead &&
-                Math.abs(decks[i].left - k.left) < 0.5 &&
+                Math.abs(
+                  (decks[i].left * m.decks[ahead].v!.bpm) / m.decks[i].v!.bpm -
+                    k.left,
+                ) < 0.5 &&
                 present(i) &&
                 !decks[i].off,
             )
           : [];
       s.twin = twins.length > 0;
       s.twinDue = s.twin ? k!.left : 99;
-      // The one that has the room is on the left.
-      // While two are on, a third may still join, in time to be seen.
-      if (s.twin && (!s.pair || k.left < 8))
-        seat([ahead, ...twins].sort((a, b) => +(b === owner) - +(a === owner)));
       const others = inside.filter(
         (i) => i !== (k ? ahead : m.lead) && heard(i) && m.decks[i].calm < 0.5,
       );
@@ -483,16 +454,11 @@ export function mixer() {
         s.entered = decks[who].intro;
         say(twice ? "double" : "drop", who);
         for (const o of decks) if (near(o.left)) o.done = o.next;
-        hand(m, who, 0);
+        hand(m, who);
         decks[who].intro = false;
         for (const i of both) decks[i].intro = false;
         if (twice) {
-          pairUntil = clock + 256;
-          seat([who, ...both]);
-          const i = seats.find((i) => i !== who)!;
-          out = { i, id: decks[i].id };
-          if (!s.pair) s.lean = 0;
-          s.pair = 1;
+          out = { i: both[0], id: decks[both[0]].id };
         }
         plan = undefined;
         s.grow = 0;
@@ -521,12 +487,12 @@ export function mixer() {
           clock - a.loudAt - a.shut < 0.75 &&
           !soon
         ) {
-          hand(m, loud, 0);
+          hand(m, loud);
           out = undefined;
           say("cut", loud);
         } else if (a.shut >= 1 && inside.length) {
           const to = s.into >= 0 ? s.into : nearest(inside);
-          hand(m, to, 4);
+          hand(m, to);
           out = undefined;
           if (a.owned) say("gone", to);
         } else if (
@@ -537,64 +503,54 @@ export function mixer() {
         ) {
           into.upAt = -99;
           const to = s.into;
-          hand(m, to, 1);
+          hand(m, to);
           say("swap", to);
         } else if (out) {
           const o = decks[out.i];
           if (!o || o.id !== out.id || o.shut >= 1) {
             out = undefined;
-            pairUntil = -1;
             if (inside.length) say("gone", owner);
           }
         }
       }
       s.intro = !!decks[m.lead]?.intro;
 
+      // --- Cells: one for each track that is heard, from its first beats until
+      // it has been out for one. Between the two levels it stays as it is.
+      parts.frame(
+        beats,
+        m.decks.map((d, i) => {
+          const { v } = d,
+            { room, loud, shut, open } = decks[i];
+          if (!v?.id) return;
+          // The music over two bars, or a cell would jump with every note. What
+          // the DJ does to it counts at once.
+          const { top, low } = heardIn(d, d.beats - 5, 8);
+          return {
+            ...{ id: v.id, tints: v.tints, key: v.key },
+            loud:
+              Math.max(0, 1 - shut) *
+              Math.sqrt(open) *
+              (top * 0.3 + (bassIn(d) ? low : 0) + 0.02),
+            joins: room > 0.5 && loud > 0.05 && audible(i) > 0.3,
+            stays: room > 0,
+          };
+        }),
+      );
+
       // --- Colours.
-      const paired =
-          clock < pairUntil &&
-          !!out &&
-          seats.includes(out.i) &&
-          seats.includes(owner),
-        // The two of a double keep their own sides instead of mixing.
-        other = paired ? -1 : s.into;
-      s.pair = paired ? 1 : Math.max(0, s.pair - beats / 4);
-      const [w, own] = other < 0 ? [0, 1] : [weigh(other), weigh(owner)];
-      const share = w / Math.max(1e-4, w + own);
-      s.share += (share - s.share) * (1 - Math.exp(-beats));
-      if (s.share < 0.002) s.share = 0;
-      const ease = (at: number, i: number, over: number) => {
-        const v = m.decks[i]?.v;
-        if (!v?.id) return;
-        const by = over ? 1 - Math.exp((-3 * beats) / over) : 1;
-        (v.tints ?? tintOf(i, v.key)).forEach(
-          (x, n) => (s.tints[at + n] += (x - s.tints[at + n]) * by),
+      const ease = (at: number, to: number[], by: number) =>
+        to.forEach((x, n) => (s.tints[at + n] += (x - s.tints[at + n]) * by));
+      const inkOn = (i: number) =>
+        parts.ink(i) ?? tintOf(i, m.decks[i]?.v?.key, m.decks[i]?.v?.tints);
+      ease(0, parts.main() ?? inkOn(owner), 1 - Math.exp(-3 * beats));
+      if (s.into >= 0)
+        ease(
+          6,
+          inkOn(s.into),
+          s.into === coming ? 1 - Math.exp(-3 * beats) : 1,
         );
-      };
-      ease(0, owner, slow);
-      if (other >= 0) ease(6, other, s.share < 0.01 ? 0 : 1);
-      if (!seats.length || !seats.every((i) => m.decks[i]?.v?.id))
-        return landed;
-      const pair = seats.map((i) => m.decks[i]),
-        [one, two] = [first, 1 - first];
-      const mine = pair[one].v!.tints ?? tintOf(seats[one], pair[one].v!.key);
-      const by = Number.isNaN(s.sides[0]) ? 1 : 1 - Math.exp(-2 * beats);
-      const set = (side: number, list: number[]) =>
-        list.forEach((x, n) => {
-          const at = side * 6 + n;
-          s.sides[at] = by === 1 ? x : s.sides[at] + (x - s.sides[at]) * by;
-        });
-      set(one, mine);
-      set(two, apart(mine, pair[two].v!.tints, seats[two], pair[two].v!.key));
-      // Their basses push the seam about, as they trade the room.
-      const [a, b] = pair.map((d, n) => {
-        const { top, low } = heardIn(d, d.beats, 0.3);
-        return weigh(seats[n]) * (top * 0.3 + (bassIn(d) ? low : 0) + 0.02);
-      });
-      const to = (a - b) / Math.max(1e-4, a + b);
-      // Two full tracks are close to even, so small differences count.
-      const far = Math.sign(to) * Math.abs(to) ** 0.6;
-      s.lean += (far - s.lean) * (1 - Math.exp(-2.5 * beats));
+      coming = s.into;
       return landed;
     },
   };

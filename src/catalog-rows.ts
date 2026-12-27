@@ -1,13 +1,14 @@
 // Shared by the collection worker and the optional aggregate coverage test.
 import type { Imported } from "./music";
 import type { Song } from "./api";
+import { isMemory } from "./markers.ts";
 export function nativeRows(items: Record<string, Imported>): Song[] {
   return Object.entries(items).map(([id, source]) => {
     const f = source.fields;
     const rate = Number(f.AverageBpm);
     const tagged = rate >= 30 && rate <= 360;
     const cue =
-      source.cues.find((c) => c.kind === "cue" && c.slot == null) ??
+      source.cues.find((c) => c.kind === "cue" && isMemory(c)) ??
       source.cues.find((c) => c.kind === "cue");
     const drop = source.cues.find((c) => c.name.toLowerCase() === "drop");
     return {

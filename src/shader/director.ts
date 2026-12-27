@@ -19,17 +19,9 @@ export const suits: Record<string, Part[]> = {
   star: ["drop", "steady", "breakdown"],
 };
 
-/** The logo that travels over the picture, the changes of scene made of it,
- * and the choice of the DJ's own logo in Visuals. Off until its replacement
- * is ready: scenes that show a logo use Selecta's bars. */
-export const TRAVELS: boolean = false;
-
 export const MELT = 1,
   TEAR = 2,
   DISSOLVE = 3,
-  WIPE = 4,
-  /** The next scene is inside the logo. */
-  GROW = 5,
   /** The camera flies into something round in the old picture. */
   THROUGH = 6,
   /** The old picture is liquid and drains into a point of the new one. */
@@ -38,28 +30,16 @@ export const MELT = 1,
   SHATTER = 8,
   /** Broken video: the old blocks move as the new picture does. */
   MOSH = 9,
-  /** Two halves close in from the sides, one for each track of a double. */
+  /** A double: the new picture closes in from the outside of every cell. */
   TWIN = 10;
 /** What has a hole to fly into. */
 const holes = ["tunnel", "lens", "star", "orrery", "terrain"];
-/** These show a logo of their own, so the travelling one stays away. */
-const marked = ["glitch", "logo", "lens", "liquid", "orrery"];
-export const wears = (id?: string) => !!id && marked.includes(id);
-
 /** The changes that suit a pair of scenes, the best one first. */
-function between(
-  a: string,
-  b: string,
-  quiet: boolean,
-  waits: boolean,
-  travels: boolean,
-) {
-  const free = travels && !wears(a) && !wears(b),
-    round = holes.includes(a) && holes.includes(b);
+function between(a: string, b: string, quiet: boolean, waits: boolean) {
+  const round = holes.includes(a) && holes.includes(b);
   // Waiting for a drop it stands half open for bars: only these bear that.
   if (waits)
     return [
-      ...(free ? [GROW] : []),
       ...(round ? [THROUGH, SHATTER] : [SHATTER, POUR]),
       ...(holes.includes(a) ? [THROUGH] : []),
     ];
@@ -70,22 +50,36 @@ function between(
     ...(a === "tunnel" || a === "lens" || round ? [THROUGH] : []),
     ...(fluid.includes(a) || b === "lens" || b === "star" ? [POUR] : []),
     ...(quiet ? [DISSOLVE] : []),
-    ...(free ? [WIPE] : []),
     ...(a === "liquid" ? [TEAR, MELT] : [MELT, TEAR]),
     ...[SHATTER, MOSH, DISSOLVE],
   ];
 }
 
+/** Bars from one change to the next. 0 is Off: only a person changes it. */
+export const paces = [0, 8, 16, 32, 64] as const;
+/** What the DJ sets in Visuals. */
+export type Direction = {
+  every: number;
+  /** The scenes a person switched on or off. The others are as shipped. */
+  uses: Record<string, boolean>;
+  /** The scene a person asked for last, and how often anyone has asked. */
+  scene?: string | null;
+  asked: number;
+};
+export const usual: Direction = { every: 8, uses: {}, asked: 0 };
+
 /** What the mixer draws for one picture. */
 export type Plan = {
   scene: string;
+  /** What it would choose now, if it may. */
+  next?: string;
   /** The scene on its way out, and how far the change is, 0 to 1. */
   from?: string;
   kind: number;
   mix: number;
   /** It opens for a drop that can still be called off. */
   opens: boolean;
-  /** A double: how far its two halves have closed in, 1 at the hit. */
+  /** A double: how far its cells have closed in, 1 at the hit. */
   close: number;
   /** Beats since the hit threw this change open, or -1. */
   flew: number;
@@ -95,20 +89,15 @@ export type Plan = {
   glitch: number;
   seed: number;
   force: number;
-  /** Beats since the logo landed on the picture, or -1. */
-  stamp: number;
-  /** 0 to 1 over the last bar before a drop that opened no scene: how far the
-   * picture has closed down to the logo. */
-  home: number;
 };
 export const fixed = (scene: string): Plan => ({
   ...{ scene, kind: 0, mix: 1, opens: false, flew: -1, tinted: false },
-  ...{ glitch: 0, seed: 0, force: 0, stamp: -1, home: 0, close: 0 },
+  ...{ glitch: 0, seed: 0, force: 0, close: 0 },
 });
 
 /** The same order on every page that is open today, another one tomorrow. */
 const today = () => Math.floor(Date.now() / 864e5);
-export function director(seed = today(), travels = TRAVELS) {
+export function director(seed = today()) {
   const off = new Map<string, number>();
   /** When each kind of change was used last, so that all get their turn. */
   const used: number[] = [];
@@ -138,7 +127,6 @@ export function director(seed = today(), travels = TRAVELS) {
     glitch = 0,
     glitchAt = -9,
     glitchBeat = -99,
-    owed = false,
     torn = false,
     coming = false,
     tinted = false,
@@ -146,10 +134,12 @@ export function director(seed = today(), travels = TRAVELS) {
     grown = 0,
     // What to go back to when a wind-up is called off.
     held: (() => void) | undefined,
-    home = 0,
+    // A person's choice waits only for a change that is under way.
+    wanted = "",
+    asked = -1,
+    hurry = 0,
     before = 0,
-    beatWas = 0,
-    logoAt = -999;
+    beatWas = 0;
 
   /** The scene that suits this part and has been off for longest. */
   function pick(ids: string[], to: Part, winds = false) {
@@ -173,18 +163,19 @@ export function director(seed = today(), travels = TRAVELS) {
   function change(
     s: Signal,
     ids: string[],
-    to: Part,
+    to?: Part,
     { how, beats = 8, by = "" as typeof steer } = {} as {
       how?: number[];
       beats?: number;
       by?: typeof steer;
     },
   ) {
-    const next = pick(ids, to, !!by);
+    // Without a part of the track, the first one is what somebody asked for.
+    const next = to ? pick(ids, to, !!by) : ids[0];
     if (!next) return;
     // Of what suits, the one nobody has seen for longest. New ones take turns
     // by the day's seed.
-    const list = how ?? between(scene, next, s.quiet, by === "wind", travels),
+    const list = how ?? between(scene, next, s.quiet, by === "wind"),
       last = (k: number) =>
         used[k] ?? -1 - (((k + 3) * ((seed % 96) + 5)) % 101);
     const as =
@@ -210,19 +201,29 @@ export function director(seed = today(), travels = TRAVELS) {
     beganAt = s.time;
     lasts = beats;
     steer = by;
-    far = 0;
+    far = hurry = 0;
     flewAt = NaN;
     dueAt = Math.max(1, s.due);
-    if (as === WIPE) logoAt = s.beat;
   }
 
-  /** `ids` are the scenes this machine has ready. */
-  return (s: Signal, ids: string[]): Plan | undefined => {
-    if (!ids.length) return;
-    if (!ids.includes(scene)) {
-      scene = "";
+  /** `ids` are the scenes it may choose, and `ready` all that this machine can
+   * draw: one that a person picked, or has just switched off, may be on. */
+  return (
+    s: Signal,
+    ids: string[],
+    { every, scene: ask, asked: asks }: Omit<Direction, "uses"> = usual,
+    ready = ids,
+  ): Plan | undefined => {
+    if (!ready.length) return;
+    const part = s.quiet ? "breakdown" : "steady";
+    if (asked !== asks) wanted = ask ?? "";
+    asked = asks;
+    if (!ready.includes(scene)) {
       from = held = undefined;
-      scene = pick(ids, s.quiet ? "breakdown" : "steady");
+      scene = "";
+      scene = ready.includes(wanted)
+        ? wanted
+        : pick(ids.length ? ids : ready, part);
       began = s.beat;
       beganAt = s.time;
     }
@@ -239,9 +240,10 @@ export function director(seed = today(), travels = TRAVELS) {
       flewAt = began = s.beat;
       beganAt = s.time;
       thrown = far;
-      if (kind === GROW || kind === TWIN) logoAt = s.beat - 9;
     }
-    if (held && !s.grow && far < 0.04) held();
+    // Off, or a click on what is on screen: what had begun to open closes.
+    const stay = !every || (!!held && wanted === from);
+    if (held && far < 0.04 && (!s.grow || stay)) held();
     // The second track came up when this had hardly begun.
     if (from && steer && s.twin && far < 0.1) kind = TWIN;
     if (from && !Number.isNaN(flewAt)) {
@@ -250,10 +252,9 @@ export function director(seed = today(), travels = TRAVELS) {
     } else if (steer === "wind") {
       // A third of the way by the last bar, three quarters by the hit.
       const near = Math.max(0, 1 - s.due / 4);
-      const to = Math.min(
-        0.75,
-        Math.min(s.grow, since * 0.12) + 0.4 * near ** 1.5,
-      );
+      const to =
+        +!stay *
+        Math.min(0.75, Math.min(s.grow, since * 0.12) + 0.4 * near ** 1.5);
       far += (to - far) * (1 - Math.exp(-6 * passed));
     } else if (steer === "soon" && s.due < 8)
       far += Math.min(
@@ -264,12 +265,22 @@ export function director(seed = today(), travels = TRAVELS) {
       // Called off: it is half done, so it completes.
       far = Math.min(1, far + passed / 4);
     else if (from) far = Math.max(since, (s.time - beganAt) * 1.5) / lasts;
-    if (from && far >= 1) from = undefined;
-    if (from && !ids.includes(from)) from = held = undefined;
-    // The halves of a double close in over whatever is on, as fast as they must.
+    if (wanted && from && !(held && stay)) {
+      hurry += Math.max(0, Math.min(0.1, s.time - before)) * 2.5;
+      far = Math.min(1, far + hurry);
+    }
+    if (from && far >= 1) from = held = undefined;
+    if (from && !ready.includes(from)) from = held = undefined;
+    if (!from && ready.includes(wanted)) {
+      if (wanted !== scene) change(s, [wanted], undefined, { beats: 2 });
+      // It is on already, and stays as long as a new one would.
+      else [began, beganAt] = [s.beat, s.time];
+      wanted = "";
+    }
+    // The cells of a double close in over whatever is on, as fast as they must.
     // A few pictures around the beat the count says nothing.
     if (s.twin) twinAt = s.beat;
-    const halves =
+    const inward =
       from && kind === TWIN && Number.isNaN(flewAt)
         ? far / 0.75
         : s.twin
@@ -280,7 +291,7 @@ export function director(seed = today(), travels = TRAVELS) {
     close = landed
       ? 0
       : close +
-        (Math.max(0, Math.min(1, halves)) - close) *
+        (Math.max(0, Math.min(1, inward)) - close) *
           (1 - Math.exp(Math.min(0, before - s.time) / 0.1));
     const at = s.phrase * 64;
     const news = moments >= 0 && s.moments > moments ? s.moment : "";
@@ -291,12 +302,12 @@ export function director(seed = today(), travels = TRAVELS) {
 
     if (s.build < 0.2 && s.due > 8 && !landed) coming = false;
     if (s.on > 0.5) {
-      // A drop has sixteen bars to itself. After that, eight are enough.
-      const line = s.pair || s.dropAge > 48 ? 32 : 64;
-      const free = !from && since > 14;
+      // A drop has sixteen bars to itself. After that, eight can be enough.
+      const line = s.dropAge > 48 && every < 16 ? 32 : 64;
+      // A drop, a cut or a new track need not wait for all of it.
+      const free = !from && !!every && since > (every > 8 ? 2 * every : 14);
       const barLine = s.bar < bar - 0.5;
-      const beats = s.quiet ? 16 : 8,
-        part = s.quiet ? "breakdown" : "steady";
+      const beats = s.quiet ? 16 : 8;
       if (landed) {
         // Nobody saw this one coming: the hit itself breaks the old picture,
         // and it is as far gone at once as if it had been opening all along.
@@ -325,8 +336,9 @@ export function director(seed = today(), travels = TRAVELS) {
         coming = true;
         if (free) change(s, ids, "drop", { by: s.due < 8 ? "soon" : "" });
       } else if (
-        !held &&
-        since >= 28 &&
+        !from &&
+        !!every &&
+        since >= 4 * every - 4 &&
         s.build < 0.36 &&
         // Leave the picture alone when a drop is about to change it.
         s.due > 8 &&
@@ -335,7 +347,7 @@ export function director(seed = today(), travels = TRAVELS) {
       ) {
         // Halfway about on the phrase line.
         change(s, ids, part, { beats });
-      } else if (!held && s.time - beganAt > 45 && since < 32)
+      } else if (!from && every && s.time - beganAt > 5.6 * every && since < 32)
         // No beat grid, so no phrases. Change now and then anyway.
         change(s, ids, part);
     }
@@ -374,44 +386,19 @@ export function director(seed = today(), travels = TRAVELS) {
     const force =
       scene !== "glitch" && !from && age < 0.3 ? Math.max(0, 1 - age / 0.3) : 0;
 
-    // The logo lands on the bar after a track has left, not more often than
-    // every 32 bars, and right on a double drop.
-    if (news === "gone") owed = true;
-    if (news === "double" && scene !== "logo" && !from) logoAt = s.beat;
-    // It is what the last bar closed down to, so the hit has it there at once.
-    if (landed && home > 0.5) logoAt = s.beat;
-    home =
-      !held &&
-      !from &&
-      s.on > 0.5 &&
-      scene !== "logo" &&
-      s.due < 5 &&
-      s.due > -0.15 &&
-      s.punch > 0.5
-        ? Math.min(1, (5 - s.due) / 4)
-        : // Called off, it opens again.
-          landed || s.time < before
-          ? 0
-          : Math.max(0, home - 2 * (s.time - before));
+    const soon = s.due < 8 || s.grow > 0;
     before = s.time;
-    if (s.bar < bar - 0.5 && owed && !from && s.calm < 0.3) {
-      owed = false;
-      if (!["logo", "ink"].includes(scene) && s.beat - logoAt > 128)
-        logoAt = s.beat;
-    }
     bar = s.bar;
     grown = s.grow;
-    const stamp = s.beat - logoAt;
     return {
       ...{ scene, from, kind: from ? kind : 0 },
+      next: every ? pick(ids, soon ? "drop" : part, soon) : undefined,
       mix: from ? Math.max(0, Math.min(1, far)) : 1,
       opens: !!held,
       close: close < 0.01 ? 0 : close,
       flew: from && !Number.isNaN(flewAt) ? s.beat - flewAt : -1,
       tinted,
       ...{ glitch, seed: glitchBeat, force },
-      home,
-      stamp: kind === WIPE && logoAt === began ? -1 : stamp < 4 ? stamp : -1,
     };
   };
 }

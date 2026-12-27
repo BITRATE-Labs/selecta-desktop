@@ -1,0 +1,452 @@
+import { desktopSetup } from "./first-run";
+import { StartupSettings } from "./startup-room";
+import { AnalyticsPreferences, analyticsConfigured } from "./analytics-ui";
+import { DuplicateSetting } from "./playlist-duplicates";
+import { AnalysisBpm } from "./analysis-bpm";
+import { useEffect, useState } from "react";
+import { complain, issue, onSettingsChanged, send } from "./api";
+import { LoadOptions, PickupSettings } from "./pickup-settings";
+import {
+  DeckAdvanced,
+  DeckDefaults,
+  StemCache,
+  StemSettings,
+} from "./deck-settings";
+import { browserMusic } from "./browser-music";
+import { AgentControl } from "./agent-control";
+import { minutesLeft } from "./recording-space";
+import { modes, updateStatus } from "./updates";
+import { labFeatures, type LabFeature } from "./lab-options";
+import { LabSettings } from "./lab-settings";
+import { MyComputers } from "./my-computers";
+import type { SettingsProps as Props } from "./settings";
+import {
+  Row,
+  ResetAll,
+  Line,
+  Switch,
+  desktop,
+  label,
+  has,
+} from "./settings-rows";
+
+function Updates({ show }: Pick<Props, "show">) {
+  const [policy, set] = useState<string>();
+  useEffect(() => {
+    const read = () =>
+      void updateStatus().then(
+        (u) => set(modes[u.policy]),
+        () => set(undefined),
+      );
+    read();
+    // An agent may change the policy.
+    return onSettingsChanged(read);
+  }, []);
+  return <Line k="updates" status={policy} onClick={() => show("updates")} />;
+}
+/** On the finished picture of the visuals, for every screen that shows them. */
+function LimitFlashing() {
+  const [on, set] = useState(false);
+  const ask = (on?: boolean) =>
+    void send<boolean>("visuals", { action: "limit", on }).then(set, complain);
+  useEffect(() => ask(), []);
+  return <Switch k="visuals.limitFlashing" checked={on} change={ask} />;
+}
+
+function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
+  const [error, warn] = useState("");
+  const [busy, setBusy] = useState(false);
+  const info = s.recordings;
+  const minutes = minutesLeft(
+    info?.free,
+    r.format !== "audio",
+    r.format !== "replay",
+    r.automatic,
+  );
+  async function folder(action: "choose" | "default") {
+    setBusy(true);
+    warn("");
+    try {
+      await send("recordings", { action });
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {desktop && (
+        <>
+          <Switch
+            k="record.auto"
+            checked={r.automatic}
+            change={r.setAutomatic}
+          />
+        </>
+      )}
+      <fieldset disabled={busy}>
+        <Row id="record.format">
+          <label>
+            {label("record.format")}
+            <select
+              value={r.format}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                if (value === "audio" || value === "both" || value === "replay")
+                  r.change(value);
+              }}
+            >
+              <option value="audio">Stereo mix · WAV</option>
+              <option value="replay">Replay</option>
+              <option value="both">WAV and Replay</option>
+            </select>
+          </label>
+          {r.format === "replay" && <p>Replay needs the original tracks.</p>}
+        </Row>
+        {info && (
+          <Row id="record.folder">
+            <div className="settingLine">
+              <span>
+                {label("record.folder")}
+                <small className="folderPath">{info.folder}</small>
+                <small>
+                  {info.free == null
+                    ? "Free space unknown"
+                    : (info.free / 2 ** 30).toFixed(1) + " GiB free"}
+                  {minutes != null && " · about " + minutes + " min left"}
+                </small>
+              </span>
+              <span className="settingsActions">
+                {info.custom && (
+                  <button onClick={() => void folder("default")}>
+                    Use default
+                  </button>
+                )}
+                <button onClick={() => void folder("choose")}>Choose…</button>
+              </span>
+            </div>
+          </Row>
+        )}
+      </fieldset>
+      {s.record && <p>From the next recording</p>}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+function GeneralOptions({
+  s,
+  layout,
+  patch,
+  preview,
+  show,
+}: Pick<Props, "s" | "layout" | "patch" | "preview" | "show">) {
+  return (
+    <>
+      <Row id="view.camelot">
+        <label>
+          {label("view.camelot")}
+          <select
+            aria-label="Key notation"
+            value={layout.camelot ? "wheel" : "musical"}
+            onChange={(e) =>
+              patch({ camelot: e.currentTarget.value === "wheel" })
+            }
+          >
+            <option value="wheel">Camelot · 7A</option>
+            <option value="musical">Musical · Dm</option>
+          </select>
+        </label>
+      </Row>
+      {desktop && (
+        <>
+          <Switch
+            k="start_with_windows"
+            checked={!!s.start_with_windows}
+            change={(on) =>
+              void issue("deck_setting", {
+                setting: "start_with_windows",
+                on,
+              })
+            }
+          />
+          <Switch
+            k="keep_in_tray"
+            checked={s.deck_settings.keep_in_tray}
+            change={(on) =>
+              void issue("deck_setting", {
+                setting: "keep_in_tray",
+                on,
+              })
+            }
+          />
+          {s.deck_settings.keep_in_tray ? (
+            <Switch
+              k="tray_ask"
+              checked={s.deck_settings.tray_ask}
+              change={(on) =>
+                void issue("deck_setting", { setting: "tray_ask", on })
+              }
+            />
+          ) : (
+            <Switch
+              k="confirm_close"
+              checked={s.deck_settings.confirm_close}
+              change={(on) =>
+                void issue("deck_setting", {
+                  setting: "confirm_close",
+                  on,
+                })
+              }
+            />
+          )}
+        </>
+      )}
+      <Line
+        k="app.layout"
+        action="Customize…"
+        onClick={() => preview("Decks")}
+      />
+      {desktop && <Updates show={show} />}
+      <h3>Accessibility</h3>
+      <Line k="display.textSize" onClick={() => show("text")} />
+      {has("visuals.limitFlashing") && <LimitFlashing />}
+    </>
+  );
+}
+
+function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
+  return (
+    <>
+      <Row id="load.mode load.assisted load.start load.firstAtZero load.muted">
+        <LoadOptions />
+      </Row>
+      <Row id="sync lock remember smart_load">
+        <DeckDefaults settings={s.deck_settings} />
+      </Row>
+      <h3>Previous / next stops at</h3>
+      {(
+        [
+          "stop_memory",
+          "stop_hot",
+          "stop_loops",
+          "stop_sections",
+          "stop_notes",
+        ] as const
+      ).map((setting) => (
+        <Switch
+          key={setting}
+          k={setting}
+          id={setting.replace("_", "-")}
+          checked={
+            s.deck_settings[setting] ??
+            (setting === "stop_memory" || setting === "stop_loops")
+          }
+          change={(on) => issue("deck_setting", { setting, on })}
+        />
+      ))}
+      {has("studio") && (
+        <Row id="studio">
+          <StemSettings settings={s.deck_settings} />
+        </Row>
+      )}
+      <Line k="decks.jumpPads" action="Edit…" onClick={() => show("jumps")} />
+    </>
+  );
+}
+
+function AudioOptions({ s, show }: Pick<Props, "s" | "show">) {
+  const output = s.view.board.output;
+  return (
+    <>
+      <Row id="audio_outputs">
+        <div className="settingLine">
+          <span>
+            {label("audio_outputs")}
+            <small>{s.audio.detail}</small>
+            <small>
+              {s.audio.choice.main || "System default"} ·{" "}
+              {s.audio.separate
+                ? "Separate cue"
+                : s.audio.choice.speaker_cue
+                  ? "Speaker cue"
+                  : "No headphone cue"}
+            </small>
+          </span>
+          <button onClick={() => show("audio")}>Configure…</button>
+        </div>
+      </Row>
+      {output && !output.legacy && (
+        <Line k="audio.master" onClick={() => show("master")} />
+      )}
+    </>
+  );
+}
+
+function ControllerOptions({ show }: Pick<Props, "show">) {
+  return (
+    <>
+      <Row id="controller.policy controller.custom controller.ghosts controller.selectNext controller.pickup pickup.mode pickup.overrides">
+        <PickupSettings />
+      </Row>
+      <Line k="controller.settings" onClick={() => show("midi")} />
+    </>
+  );
+}
+
+function LibraryOptions({ s, show }: Pick<Props, "s" | "show">) {
+  return (
+    <>
+      <Line
+        k="library.folders"
+        disabled={!!s.review}
+        onClick={() => show("music")}
+      />
+      <Line
+        k="library.linked"
+        disabled={!!s.review}
+        onClick={() => show("linked-libraries")}
+      />
+      <Row id="analysis_bpm">
+        <AnalysisBpm />
+      </Row>
+      <Row id="library.duplicates">
+        <DuplicateSetting />
+      </Row>
+      {desktop && (
+        <Row id="library.computers">
+          <MyComputers />
+        </Row>
+      )}
+    </>
+  );
+}
+
+function RoomOptions({
+  show,
+  preload,
+  onPreload,
+}: Pick<Props, "show" | "preload" | "onPreload">) {
+  return (
+    <>
+      <Switch
+        k="previews"
+        id="auto-preview"
+        checked={preload}
+        change={onPreload}
+      />
+      <p>Hovering a track shares a short preview.</p>
+      {desktopSetup && (
+        <Row id="room.startup">
+          <StartupSettings />
+        </Row>
+      )}
+      <Line k="voice.chat" onClick={() => show("voice")} />
+      <Line k="vrdex.profile" onClick={() => show("vrdex")} />
+    </>
+  );
+}
+
+function PrivacyOptions({
+  layout,
+  patch,
+  show,
+}: Pick<Props, "layout" | "patch" | "show">) {
+  return (
+    <>
+      {desktopSetup && analyticsConfigured && (
+        <Row id="usage_analytics">
+          <AnalyticsPreferences expanded />
+        </Row>
+      )}
+      {(desktopSetup || analyticsConfigured) && (
+        <Line k="usage_analytics" onClick={() => show("usage")} />
+      )}
+      {has("agent") && (
+        <>
+          <Row id="agent">
+            <AgentControl />
+          </Row>
+          <Switch
+            k="view.agentMoves"
+            checked={layout.agentMoves}
+            change={(agentMoves) => patch({ agentMoves })}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function AdvancedOptions({
+  s,
+  layout,
+  patch,
+  show,
+}: Pick<Props, "s" | "layout" | "patch" | "show">) {
+  return (
+    <>
+      <h3>Decks</h3>
+      <Row id="live_eject">
+        <DeckAdvanced settings={s.deck_settings} />
+      </Row>
+      {has("stem_cache") && (
+        <Row id="stem_cache">
+          <StemCache settings={s.deck_settings} />
+        </Row>
+      )}
+      {!browserMusic.selectaMidi && (
+        <>
+          <h3>Controller</h3>
+          <Line k="controller.midiLearn" onClick={() => show("mapping")} />
+        </>
+      )}
+      <h3>Library</h3>
+      <Switch
+        k="view.readAhead"
+        id="local-preload"
+        checked={layout.readAhead}
+        change={(readAhead) => patch({ readAhead })}
+      />
+      {(has("display.headset") || has("app.setup")) && <h3>General</h3>}
+      {has("display.headset") && (
+        <Line k="display.headset" onClick={() => show("headset")} />
+      )}
+      {has("app.setup") && (
+        <Line k="app.setup" action="Start…" onClick={() => show("setup")} />
+      )}
+      <Row
+        id={(Object.keys(labFeatures) as LabFeature[])
+          .map((f) => "labs." + f)
+          .join(" ")}
+      >
+        <LabSettings />
+      </Row>
+      <ResetAll />
+    </>
+  );
+}
+
+export function SettingsPage(props: Props) {
+  switch (props.section) {
+    case "general":
+      return <GeneralOptions {...props} />;
+    case "decks":
+      return <DeckOptions {...props} />;
+    case "audio":
+      return <AudioOptions {...props} />;
+    case "controller":
+      return <ControllerOptions {...props} />;
+    case "library":
+      return <LibraryOptions {...props} />;
+    case "recording":
+      return <RecordingOptions {...props} />;
+    case "rooms":
+      return <RoomOptions {...props} />;
+    case "privacy":
+      return <PrivacyOptions {...props} />;
+    case "advanced":
+      return <AdvancedOptions {...props} />;
+  }
+}

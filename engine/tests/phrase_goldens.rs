@@ -42,7 +42,7 @@ fn reviewed_sections() -> anyhow::Result<()> {
         assert!(!case.expected.is_empty());
         for (mode, grid, suggestions) in [
             ("detected", analysis.grid_for(saved), analysis.cues),
-            ("saved", saved.for_phrase_analysis(), cues),
+            ("saved", saved, cues),
         ] {
             let points = phrases::resolve(&grid, n as u64, &suggestions, &[], &[]);
             let times: Vec<_> = points.iter().map(|p| (p.at as f64 / HZ, p.kind)).collect();

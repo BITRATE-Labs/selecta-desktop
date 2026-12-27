@@ -1,0 +1,748 @@
+//! Resolve one move, check its scope, then reconcile tempo and motion once
+//! for the whole gesture (including a linked pair).
+use super::*;
+use Op::*;
+
+struct CueLanding {
+    pos: f64,
+    playing: bool,
+    loose: bool,
+}
+
+impl Board {
+    pub fn apply(&mut self, who: Actor, m: Change) -> Result<()> {
+        ensure!(
+            m.destination.is_none_or(|j| m.replaces_partner()
+                && m.partner.is_some()
+                && j < DECKS
+                && j != m.side),
+            "Choose another destination deck"
+        );
+        let live = self.live_mask();
+        let moving = self.jog_mask();
+        let beat = self.tempo_master.and_then(|i| self.beat(i));
+        let prior_tempo = (m.op == Op::Grid).then(|| std::array::from_fn(|i| self.bpm(i)));
+        let phases = std::array::from_fn::<_, DECKS, _>(|i| self.decks[i].phase_state(i));
+        // A deliberate replay includes the first sample, even on a follower.
+        let replay = if m.op == Op::Play {
+            self.mask(|_, d| d.ready() && d.pos >= d.length as f64)
+        } else {
+            0
+        };
+        if let Some(other) = m.partner {
+            let mut both = *self;
+            both.apply_pair(who, m, other)?;
+            *self = both;
+        } else {
+            self.apply_one(who, m)?;
+        }
+        if let Some(previous) = prior_tempo {
+            for (i, tempo) in previous.iter().enumerate() {
+                let own = self.decks[i].marks.bpm;
+                self.recount(i, [tempo * own / phases[i].2, own]);
+            }
+            self.release_incompatible(previous);
+        }
+        // Align preserves the chosen clock even when it starts a muted deck.
+        if m.op != Op::AlignPoint {
+            let nudged = self.record_motion(&m);
+            self.complete_motion(moving, live, nudged, beat);
+        }
+        let mut changed = self.mask(|i, d| d.phase_state(i) != phases[i]);
+        if matches!(m.op, Op::Sync | Op::TempoMaster) && m.value != 0. {
+            changed |= 1 << m.side;
+        }
+        let mark = m.op == Op::Seek && {
+            let marks = self.decks[m.side].marks;
+            (marks.cue - m.value).abs() < 0.5 || (marks.drop - m.value).abs() < 0.5
+        };
+        self.align_after(changed, mark.then_some(m.side), replay, beat);
+        self.settle();
+        Ok(())
+    }
+
+    fn record_motion(&mut self, m: &Change) -> u8 {
+        let mut nudged = 0;
+        for i in std::iter::once(m.side).chain(m.partner.map(|_| m.partner_side())) {
+            match m.op {
+                Op::Nudge => nudged |= 1 << i,
+                Op::Touch | Op::Wheel | Op::Scrub | Op::ScrubTo | Op::Reverse => {
+                    self.touched(i);
+                }
+                _ => (),
+            }
+        }
+        nudged
+    }
+
+    pub(super) fn apply_one(&mut self, who: Actor, m: Change) -> Result<()> {
+        let m = m.resolve(self);
+        let i = m.side;
+        ensure!(i < DECKS && m.value.is_finite(), "Invalid control");
+        ensure!(
+            m.cut.is_none() || m.op == Sample,
+            "Unexpected sampler source"
+        );
+        if m.op.output_setting() {
+            return self.adjust_output(&m);
+        }
+        let x = m.value;
+        match m.op {
+            Sample => self.sampler.hit(x, m.cut),
+            SampleLevel => {
+                self.sampler.set_level(x);
+                Ok(())
+            }
+            BeatSelect | BeatTime | BeatDepth | BeatOn | BeatTarget | FxParts => {
+                self.adjust_beat_fx(who, &m)
+            }
+            Mic => self.audience_mic(who, x),
+            SelectFx => self.choose_color_fx(who, x),
+            Cross => {
+                self.cross = x.clamp(-1., 1.) as f32;
+                Ok(())
+            }
+            Master => {
+                self.master = x.clamp(0., 1.5) as f32;
+                Ok(())
+            }
+            Unload => self.eject_track(who, &m),
+            Select => self.select_track(who, &m),
+            Retry | Resume => bail!("Reserved transition"),
+            _ => self.deck_change(who, &m),
+        }
+    }
+
+    fn adjust_output(&mut self, m: &Change) -> Result<()> {
+        let x = m.value;
+        if m.op == Op::Equalizer {
+            ensure!(
+                (0. ..8.).contains(&x) && x.fract() == 0.,
+                "Choose an equalizer point"
+            );
+            self.output
+                .eq
+                .set_point(x as usize, m.point.context("Missing equalizer point")?)?;
+            self.output.legacy = false;
+            return Ok(());
+        }
+        self.output.set(m.op, x)
+    }
+
+    fn adjust_beat_fx(&mut self, who: Actor, m: &Change) -> Result<()> {
+        ensure!(
+            !(m.op == FxParts
+                && who.shared()
+                && self.decks.iter().any(|q| q.playing
+                    && (q.color != 0. || q.pad_fx != 0)
+                    && who.owns_elsewhere(q))),
+            "Your friend is using a channel effect. Ask before changing FX parts"
+        );
+        let mut fx = self.beat_fx;
+        fx.apply(m.op, m.value)?;
+        if who.shared() {
+            ensure!(
+                fx.target != MIC,
+                "Mic effects are local to offline practice"
+            );
+            for target in [
+                if self.beat_fx.on {
+                    self.beat_fx.target
+                } else {
+                    DECKS
+                },
+                fx.target,
+            ] {
+                ensure!(
+                    target >= DECKS || !who.owns_elsewhere(&self.decks[target]),
+                    "Your friend owns that Beat FX channel"
+                );
+            }
+        }
+        self.beat_fx = fx;
+        Ok(())
+    }
+
+    fn audience_mic(&mut self, who: Actor, x: f64) -> Result<()> {
+        self.mic = if x == 0. {
+            None
+        } else {
+            ensure!(matches!(x, 1. | 2.), "Invalid mic control");
+            ensure!(
+                self.mic.is_none_or(|m| m.who == who),
+                "Another DJ has the audience mic"
+            );
+            Some(OnAir { who, mode: x as u8 })
+        };
+        Ok(())
+    }
+
+    fn choose_color_fx(&mut self, who: Actor, x: f64) -> Result<()> {
+        let fx = ColorFx::select(x).context("Choose a channel effect")?;
+        if fx != self.fx && who.shared() {
+            ensure!(
+                !self
+                    .decks
+                    .iter()
+                    .any(|q| q.playing && q.color != 0. && who.owns_elsewhere(q)),
+                "Your friend has a live Color knob turned. Ask them to center it before switching effects"
+            );
+        }
+        self.fx = fx;
+        Ok(())
+    }
+
+    fn eject_track(&mut self, who: Actor, m: &Change) -> Result<()> {
+        let i = m.side;
+        let d = &self.decks[i];
+        // In a room the clock decides: only the DJ who holds the deck.
+        ensure!(
+            d.owner == Some(who),
+            "Only the DJ who holds this deck can eject it"
+        );
+        ensure!(
+            d.id != Id::default() && d.id == m.id && d.rev == m.rev,
+            "Track changed. Check this deck again"
+        );
+        ensure!(
+            !d.holding && !d.jog.moving(),
+            "Release Cue and the waveform first"
+        );
+        ensure!(
+            !d.playing || (m.value == 1. && who == Actor::Solo),
+            "Pause this deck before ejecting"
+        );
+        let rev = d.rev.checked_add(1).context("Deck revision exhausted")?;
+        self.replacing(i);
+        let d = &mut self.decks[i];
+        *d = d.vacated(rev);
+        Ok(())
+    }
+
+    fn select_track(&mut self, who: Actor, m: &Change) -> Result<()> {
+        let i = m.side;
+        let d = &self.decks[i];
+        if let Some(before) = m.replace_before {
+            d.check_live_replacement(who, m, before)?;
+        }
+        ensure!(
+            !d.jog.moving()
+                && (!d.playing
+                    || m.replace_before.is_some()
+                    || (m.smart_before.is_some() && d.fader == 0.)),
+            "Pause the live deck before loading"
+        );
+        ensure!(
+            d.owner.is_none() || d.owner == Some(who),
+            "Take the deck first"
+        );
+        ensure!(
+            m.smart_before
+                .is_none_or(|before| before == d.rev && d.ready() && !d.holding && !d.offered),
+            "The deck changed. Choose the track again"
+        );
+        ensure!(
+            m.rev > d.rev && m.id != Id::default(),
+            "Superseded selection"
+        );
+        ensure!(
+            !m.empty_only || d.id == Id::default(),
+            "This deck is already occupied"
+        );
+        let marks = m.marks.context("Missing beatgrid")?;
+        marks.validate(MAX_FRAMES)?;
+        self.replacing(i);
+        let d = &mut self.decks[i];
+        *d = Deck {
+            id: m.id,
+            marks,
+            owner: Some(who),
+            lock: m.load.lock,
+            has_grid: m.has_grid,
+            no_tempo: m.no_tempo,
+            sync: m.load.sync,
+            leader: if m.load.sync { i } else { i ^ 1 },
+            fader: if m.mute_on_load { 0. } else { d.fader },
+            start_at_zero: who == Actor::Solo && m.start_at_zero,
+            ..d.vacated(m.rev)
+        };
+        Ok(())
+    }
+
+    fn deck_change(&mut self, who: Actor, m: &Change) -> Result<()> {
+        // Validate alignment before claiming a deck or moving its reference.
+        let landing = if m.op == AlignPoint {
+            Some(self.cue_landing(m)?)
+        } else {
+            None
+        };
+        let d = &mut self.decks[m.side];
+        d.check_change(m)?;
+        match m.op {
+            Ready => return self.deck_ready(who, m),
+            DetailedParts if who == Actor::System => {
+                // A quality gate belongs to the clock, never to a deck owner.
+                ensure!(
+                    d.ready() && m.detail.is_none_or(|s| s.valid(d.length)),
+                    "Invalid Studio region"
+                );
+                d.detail = m.detail;
+                return Ok(());
+            }
+            Decline | Claim => return d.accept_handoff(who, m.op),
+            _ => (),
+        }
+        d.take_control(who, m)?;
+        match m.op {
+            Offer | Release => d.pass_control(m),
+            Assign | PartEq | Color | Trim | Low | Mid | High | Fader => d.channel(m),
+            _ => self.playable(who, m, landing),
+        }
+    }
+
+    fn deck_ready(&mut self, who: Actor, m: &Change) -> Result<()> {
+        let i = m.side;
+        let d = &mut self.decks[i];
+        let x = m.value;
+        ensure!(
+            who == Actor::System && !d.ready() && d.id != Id::default(),
+            "Obsolete ready message"
+        );
+        ensure!(
+            (1.0..=MAX_FRAMES as f64).contains(&x),
+            "Invalid playable range"
+        );
+        let grid = m.marks.unwrap_or(d.marks);
+        grid.validate(x as usize)?;
+        d.marks = grid;
+        if m.marks.is_some() && d.has_grid.is_some() {
+            d.has_grid = Some(true);
+            d.no_tempo = false;
+        }
+        d.length = x as usize;
+        d.pos = if std::mem::take(&mut d.start_at_zero) {
+            0.
+        } else {
+            d.marks.cue
+        };
+        self.loaded(i);
+        Ok(())
+    }
+
+    fn cue_landing(&self, m: &Change) -> Result<CueLanding> {
+        let i = m.side;
+        // The first clicked cue is the fixed reference. Tempo leadership
+        // is independent of the order of this one-shot position edit.
+        let point = m.align.context("Choose a reference cue")?;
+        let lead = point.leader;
+        let reference = self.decks.get(lead).context("Invalid reference deck")?;
+        let target = &self.decks[i];
+        reference.check_alignment(target, i, point)?;
+        let at = point.at;
+        // A newly loaded track can be parked at a cue just past its
+        // beat-corrected drop. Its unused intro is still available.
+        let earliest = if !target.playing && target.starts == 0 && target.pos == target.marks.cue {
+            0.
+        } else {
+            target.pos
+        };
+        ensure!(
+            (reference.pos..reference.length as f64).contains(&at)
+                && (earliest..target.length as f64).contains(&m.value),
+            "Choose upcoming cues on both decks"
+        );
+        ensure!(
+            self.base_speed(lead) > 0. && self.base_speed(i) > 0.,
+            "Raise both tempo faders above -100% to align"
+        );
+        let mut pos = m.value - (at - reference.pos) * self.base_speed(i) / self.base_speed(lead);
+        // The first click stays fixed even when the second is the clock.
+        // Correct the target before reconciling its other followers.
+        if (reference.follows(lead) && reference.leader == i)
+            || (target.follows(i) && target.leader == lead)
+        {
+            // A loose Master left its beat with the others. Land on theirs.
+            let others = self
+                .heard(self.solid(lead) & !(1 << i))
+                .filter(|_| reference.loose);
+            pos = target
+                .matched_position(pos, others.as_ref().unwrap_or(reference), false)
+                .context("No matching beat on this deck")?;
+        }
+        ensure!(pos >= 0., "Choose a later point on this deck");
+        Ok(CueLanding {
+            pos,
+            playing: reference.playing,
+            loose: reference.loose,
+        })
+    }
+
+    fn playable(&mut self, who: Actor, m: &Change, landing: Option<CueLanding>) -> Result<()> {
+        let i = m.side;
+        let snap = m.op == LoopOut && self.holds_phase(i);
+        let d = &mut self.decks[i];
+        ensure!(
+            d.ready(),
+            "Audio isn't ready for this edit. Wait for Ready and press again"
+        );
+        // Sync and master selection update their own transport. Only other
+        // edits can carry a deferred landing for this deck.
+        match m.op {
+            Sync => return self.set_sync(*m),
+            TempoMaster => return self.choose_master(i, m.value != 0.),
+            Grid => self.correct_grid(m)?,
+            _ => d.playback(who, m, snap, landing)?,
+        }
+        if let Some([to, _]) = m.place {
+            self.decks[i].land(to)?;
+        }
+        Ok(())
+    }
+
+    fn correct_grid(&mut self, m: &Change) -> Result<()> {
+        let i = m.side;
+        let d = &mut self.decks[i];
+        let marks = m.marks.context("No grid")?;
+        marks.validate(d.length)?;
+        // A corrected BPM never changes the speed, also not
+        // while the deck keeps a tempo from Sync.
+        let ratio = marks.bpm / d.marks.bpm;
+        d.held_bpm = d.held_bpm.map(|bpm| (bpm * ratio).min(720.));
+        d.marks = marks;
+        d.has_grid = m.has_grid.or(Some(true));
+        let first = std::mem::replace(&mut d.no_tempo, m.no_tempo);
+        if first && !m.no_tempo && self.tempo_master.is_none() {
+            d.leader = i;
+            self.tempo_master = Some(i);
+        }
+        Ok(())
+    }
+}
+
+impl Deck {
+    /// Loading or ejecting clears the transport, keeping only the strip
+    /// and the deck's tempo-fader lock.
+    fn vacated(&self, rev: u64) -> Self {
+        Self {
+            rev,
+            assign: self.assign,
+            tempo_lock: self.tempo_lock,
+            fader: self.fader,
+            trim: self.trim,
+            low: self.low,
+            mid: self.mid,
+            high: self.high,
+            color: self.color,
+            part_eq: self.part_eq,
+            ..Default::default()
+        }
+    }
+
+    fn check_live_replacement(&self, who: Actor, m: &Change, before: u64) -> Result<()> {
+        ensure!(
+            who == Actor::Solo
+                && before == self.rev
+                && self.ready()
+                && self.playing
+                && !self.holding
+                && !self.offered
+                && !m.empty_only
+                && m.smart_before.is_none(),
+            "Deck changed. Choose the track again."
+        );
+        Ok(())
+    }
+
+    fn check_alignment(&self, target: &Deck, side: usize, point: Alignment) -> Result<()> {
+        ensure!(
+            side != point.leader
+                && self.ready()
+                && self.rev == point.rev
+                && self.id == point.id
+                && target.ready(),
+            "A track changed. Pick the cues again"
+        );
+        ensure!(
+            !self.looping()
+                && !target.looping()
+                && !self.jog.moving()
+                && !target.jog.moving()
+                && !self.holding
+                && !target.holding,
+            "Release Cue, scratching and loops before aligning"
+        );
+        Ok(())
+    }
+
+    fn check_change(&self, m: &Change) -> Result<()> {
+        ensure!(
+            m.id == self.id && m.rev == self.rev,
+            "Edit changed. Check the selected track and press again"
+        );
+        if matches!(m.op, Offer | Claim | Release | Decline) {
+            ensure!(
+                self.pass_id == m.pass_id,
+                "Deck control changed. Check who has it now."
+            );
+        }
+        Ok(())
+    }
+
+    fn accept_handoff(&mut self, who: Actor, op: Op) -> Result<()> {
+        if op == Decline {
+            ensure!(
+                self.offered && self.recipient == Some(who),
+                "That handoff is no longer available"
+            );
+        } else {
+            ensure!(
+                self.owner.is_none() || self.owner == Some(who) || self.offered,
+                "The owner needs to offer this deck"
+            );
+            ensure!(
+                self.recipient.is_none_or(|a| a == who),
+                "This handoff is for another DJ"
+            );
+            self.owner = Some(who);
+        }
+        self.offered = false;
+        self.recipient = None;
+        self.pass_id = self.pass_id.wrapping_add(1);
+        Ok(())
+    }
+
+    fn take_control(&mut self, who: Actor, m: &Change) -> Result<()> {
+        if matches!(m.op, Offer | Release) {
+            ensure!(
+                self.owner == Some(who),
+                "Only the DJ in control can pass this deck"
+            );
+            ensure!(m.recipient != Some(who), "Choose another DJ");
+        }
+        if self.owner.is_none() {
+            self.owner = Some(who);
+        }
+        ensure!(self.owner == Some(who), "Your friend owns this deck");
+        Ok(())
+    }
+
+    fn pass_control(&mut self, m: &Change) -> Result<()> {
+        if m.op == Offer {
+            self.offered = m.value != 0.;
+            self.recipient = if self.offered { m.recipient } else { None };
+        } else {
+            ensure!(
+                !self.playing && !self.jog.moving(),
+                "Offer a live deck for handoff"
+            );
+            self.owner = None;
+            self.offered = false;
+            self.recipient = None;
+        }
+        self.pass_id = self.pass_id.wrapping_add(1);
+        Ok(())
+    }
+
+    fn channel(&mut self, m: &Change) -> Result<()> {
+        let x = m.value;
+        match m.op {
+            Assign => {
+                ensure!(matches!(x, -1. | 0. | 1.), "Invalid crossfader assignment");
+                self.assign = x as i8;
+            }
+            PartEq => self.part_eq = x != 0.,
+            Color => self.color = x.clamp(-1., 1.) as f32,
+            Trim => self.trim = x.clamp(0., 2.) as f32,
+            Low => self.low = x.clamp(0., 2.) as f32,
+            Mid => self.mid = x.clamp(0., 2.) as f32,
+            High => self.high = x.clamp(0., 2.) as f32,
+            Fader => self.fader = x.clamp(0., 1.) as f32,
+            _ => bail!("Unexpected channel control"),
+        }
+        Ok(())
+    }
+
+    fn playback(
+        &mut self,
+        who: Actor,
+        m: &Change,
+        snap: bool,
+        landing: Option<CueLanding>,
+    ) -> Result<()> {
+        let x = m.value;
+        match m.op {
+            DetailedParts => {
+                ensure!(
+                    who == Actor::Solo && m.detail.is_none_or(|s| s.valid(self.length)),
+                    "Detailed stems require an offline deck"
+                );
+                self.detail = m.detail;
+            }
+            Parts => {
+                ensure!(
+                    x == f64::from(x as u8) && parts::valid(x as u8),
+                    "Invalid active parts"
+                );
+                self.parts = x as u8;
+            }
+            Play | Pause | CueOn | CueOff | ReturnCue => return self.play_pause(m.op),
+            Transpose | Keyboard | PadFx => return self.note(m.op, x),
+            EndScrub | ScrubTo => return self.drag(m.op, x),
+            Wheel | Scrub | Touch | Reverse | Slip | LetGo => return self.wheel(m.op, x),
+            LoopIn | LoopOut | ResizeLoop => return self.loop_edge(m.op, x, snap),
+            CueLoop | Loop => return self.loop_control(m),
+            Seek | AlignPoint | Nudge | Jump | BeatJump => {
+                return self.position_control(m, landing);
+            }
+            Lock | Pitch | TempoLock | ResetPitch | Range => return self.pitch_control(m),
+            _ => bail!("Unexpected action"),
+        }
+        Ok(())
+    }
+
+    fn play_pause(&mut self, op: Op) -> Result<()> {
+        match op {
+            Play => {
+                ensure!(!self.playing || self.holding, "Already playing");
+                if self.pos >= self.length as f64 {
+                    self.seek(0.)?;
+                }
+                self.reset_motion();
+                if !self.holding {
+                    self.starts += 1;
+                }
+                self.playing = true;
+                self.holding = false;
+                self.key_preview = false;
+            }
+            Pause => {
+                self.reset_motion();
+                self.playing = false;
+                self.holding = false
+            }
+            CueOn => {
+                ensure!(!self.playing, "Pause before previewing a cue");
+                self.seek(self.marks.cue)?;
+                self.playing = true;
+                self.holding = true;
+                self.starts += 1
+            }
+            CueOff | ReturnCue => {
+                if self.holding || op == ReturnCue {
+                    self.playing = false;
+                    self.holding = false;
+                    self.seek(self.marks.cue)?;
+                }
+            }
+            _ => bail!("Unexpected playback control"),
+        }
+        Ok(())
+    }
+
+    fn drag(&mut self, op: Op, x: f64) -> Result<()> {
+        if op == EndScrub {
+            if self.jog.pointer {
+                self.wheel(LetGo, 0.)?;
+            }
+        } else {
+            ensure!(
+                self.jog.pointer || !self.jog.moving(),
+                "Release the jog wheel first"
+            );
+            ensure!((0.0..self.length as f64).contains(&x), "Outside the track");
+            let speed = if self.jog.pointer && x < self.pos {
+                -1.
+            } else {
+                1.
+            };
+            self.wheel(Scrub, speed)?;
+            self.pos = x;
+        }
+        Ok(())
+    }
+
+    fn position_control(&mut self, m: &Change, landing: Option<CueLanding>) -> Result<()> {
+        let x = m.value;
+        match m.op {
+            Seek => self.seek(x),
+            AlignPoint => {
+                let landing = landing.context("Choose a reference cue")?;
+                self.seek(landing.pos)?;
+                if landing.playing && !self.playing {
+                    self.starts += 1;
+                }
+                self.playing = landing.playing;
+                self.loose = landing.loose;
+                self.key_preview = false;
+                Ok(())
+            }
+            Nudge => self.seek(
+                (self.pos + x.clamp(-0.25, 0.25) * beat(self.marks.bpm))
+                    .clamp(0., (self.length - 1) as f64),
+            ),
+            Jump => self.seek((self.pos + x * 4. * beat(self.marks.bpm)).max(0.)),
+            BeatJump => {
+                ensure!(
+                    x.abs() <= 512. && x != 0. && x.fract() == 0.,
+                    "Choose a whole number of beats"
+                );
+                self.seek((self.pos + x * beat(self.marks.bpm)).max(0.))
+            }
+            _ => bail!("Unexpected position control"),
+        }
+    }
+
+    fn loop_control(&mut self, m: &Change) -> Result<()> {
+        let x = m.value;
+        if m.op == CueLoop {
+            let end = m.loop_end.context("Missing loop end")? as f64;
+            ensure!(
+                x + 1. <= end && end <= self.length as f64,
+                "Cue loop is outside this edit"
+            );
+            self.seek(x)?;
+            self.loop_in = x;
+            self.loop_out = end;
+        } else if x <= 0. {
+            self.exit_loop();
+        } else {
+            let b = beat(self.marks.bpm);
+            let len = x.clamp(1. / 64., 32.) * 4. * b;
+            let align = b.min(len);
+            let start =
+                (self.marks.grid + ((self.pos - self.marks.grid) / align).floor() * align).max(0.);
+            self.set_loop(start, start + len)?;
+        }
+        Ok(())
+    }
+
+    fn pitch_control(&mut self, m: &Change) -> Result<()> {
+        let x = m.value;
+        match m.op {
+            Lock => {
+                self.lock = x != 0.;
+                if !self.lock {
+                    self.key_shift = 0;
+                }
+            }
+            Pitch => self.pitch_input(x),
+            TempoLock => {
+                self.tempo_lock = x != 0.;
+                if self.tempo_lock {
+                    self.pitch = 0.;
+                    self.held_bpm = None;
+                }
+            }
+            ResetPitch => {
+                self.held_bpm = None;
+                self.pitch = 0.;
+            }
+            Range => {
+                self.range = x.clamp(1., 100.);
+                self.pitch = self.pitch.clamp(-self.range, self.range)
+            }
+            _ => bail!("Unexpected pitch control"),
+        }
+        Ok(())
+    }
+}

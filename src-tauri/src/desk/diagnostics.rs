@@ -73,21 +73,12 @@ impl Desk {
             "health":self.health.report(),
             "headset_active":self.headset.status().active,
             "usage_enabled":self.usage.settings()["enabled"],
-            "controls":self.activity.snapshot(),
             "beatport":self.beatport_diagnostic(),
         })
     }
     pub fn diagnostics(&self, v: &Value, display: Option<Value>) -> Result<Value> {
         let action = v["action"].as_str().unwrap_or("status");
         match action {
-            "count" | "pause_count" | "clear_count" => {
-                if action == "clear_count" {
-                    self.activity.clear();
-                } else {
-                    self.activity.enable(action == "count");
-                }
-                self.diagnostic_preview.lock().take();
-            }
             "listen" | "stop" | "clear" => {
                 self.midi.trace(self, action)?;
                 self.diagnostic_preview.lock().take();

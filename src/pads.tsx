@@ -1,4 +1,5 @@
 import { cueColors } from "./cue-art";
+import { padFace } from "./pad-face";
 import {
   useContext,
   type CSSProperties,
@@ -11,22 +12,17 @@ import {
   type Song,
   type Snapshot,
   type Library,
-  clock,
   issue,
   send,
-  complain,
-  HZ,
   letter,
+  mayAsk,
   mayUse,
 } from "./api";
 import {
-  hotCue,
   padPayload,
   standardJumps,
   alternateJumps,
   type PadBank,
-  keyboardNotes as notes,
-  padEffects,
 } from "./music";
 import { Icon } from "./icons";
 import { OpenSampler } from "./sample-editor";
@@ -50,7 +46,110 @@ const compactNames = {
   loop: "Loop",
   sampler: "Smpl",
 };
-const sign = (n: number) => (n > 0 ? "+" + n : "−" + Math.abs(n));
+function BankModes({
+  i,
+  bank,
+  page,
+  noPads,
+  locked,
+  config,
+}: {
+  i: Side;
+  bank: PadBank;
+  page: number;
+  noPads: boolean;
+  locked: boolean;
+  config: () => void;
+}) {
+  const extra = !banks.some((k) => k === bank);
+  const sampler = bank === "sampler";
+  return (
+    <div className={"bankModes" + (extra ? " extra" : "")}>
+      {!extra &&
+        banks.map((k) => (
+          <button
+            key={k}
+            className={k === "sampler" ? "samplerMode" : undefined}
+            type="button"
+            data-midi={"abcdefgh"[i] + ".bank" + k}
+            data-id={"mode-" + i + "-" + k}
+            disabled={noPads}
+            aria-pressed={bank === k}
+            aria-label={padNames[k] + " pads on deck " + letter(i)}
+            data-hint={
+              padNames[k] + (k === "loop" ? " · lengths in beats" : "")
+            }
+            onClick={() => issue("bank", { side: i, bank: k })}
+          >
+            <span>{padNames[k]}</span>
+            <span>{compactNames[k]}</span>
+          </button>
+        ))}
+      <label className="moreBanks">
+        {extra ? <span>{padNames[bank]}</span> : null}
+        <Icon name={extra ? "down" : "dots"} size={13} />
+        <select
+          aria-label={"Pad mode on deck " + letter(i)}
+          value={bank}
+          data-id={"pad-mode-" + i}
+          disabled={noPads}
+          onChange={(e) =>
+            issue("bank", { side: i, bank: e.target.value, page: 0 })
+          }
+        >
+          {Object.entries(padNames).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="padPage"
+        data-midi={"abcdefgh"[i] + ".pageflip"}
+        data-id={"page-" + i}
+        disabled={noPads}
+        aria-label={
+          "Deck " +
+          letter(i) +
+          " pad page " +
+          (page + 1) +
+          ", switch to page " +
+          (2 - page)
+        }
+        data-hint={"Pad page " + (page + 1) + " of 2 · switch page"}
+        onClick={() => issue("bank", { side: i, bank, page: 1 - page })}
+      >
+        {page + 1}
+      </button>
+      <button
+        className="bankOptions"
+        data-id={"pad-options-" + i}
+        disabled={locked}
+        data-hint={
+          sampler
+            ? "Edit samples, level and cue"
+            : bank === "jump"
+              ? "Edit the eight beat jumps"
+              : "Manage cues and loops"
+        }
+        aria-label={
+          sampler
+            ? "Edit samples, level and cue"
+            : bank === "jump"
+              ? "Edit beat jump pads"
+              : "Open cues and loops"
+        }
+        onClick={config}
+      >
+        <Icon
+          name={bank === "jump" ? "settings" : sampler ? "cut" : "mark"}
+          size={13}
+        />
+      </button>
+    </div>
+  );
+}
 export function PerformancePads({
   s,
   i,
@@ -72,6 +171,8 @@ export function PerformancePads({
     flash = s.pads.flash[i];
   const shifted = !!s.pads.shift[i] && !s.review;
   const locked = !mayUse(d, s);
+  // A listener's press on a pad first asks to join.
+  const noPads = locked && !mayAsk(d, s);
   const [hit, light] = useState(0);
   useEffect(() => {
     if (!flash) return;
@@ -82,7 +183,6 @@ export function PerformancePads({
       clearTimeout(b);
     };
   }, [flash]);
-  const activeLoop = d.loop_out > d.loop_in;
   const editSample = useContext(OpenSampler);
   const open = (pad: number) =>
     editSample?.({
@@ -98,8 +198,8 @@ export function PerformancePads({
       : sampler
         ? () => open(page * 8)
         : cues;
-  const complex = bank !== "jump" && bank !== "hot" && bank !== "loop";
   const momentary = bank === "fx" || bank === "fx2" || bank === "keyboard";
+  const canPress = () => (sampler || !!d.length) && !noPads && !s.review;
   const releases = useRef(new Map<number, () => void>());
   function release(index: number) {
     releases.current.get(index)?.();
@@ -126,193 +226,30 @@ export function PerformancePads({
         if (!locked && !s.review) config();
       }}
     >
-      <div className={"bankModes" + (complex && !sampler ? " extra" : "")}>
-        {(!complex || sampler) &&
-          banks.map((k) => (
-            <button
-              key={k}
-              className={k === "sampler" ? "samplerMode" : undefined}
-              type="button"
-              data-midi={"abcdefgh"[i] + ".bank" + k}
-              data-id={"mode-" + i + "-" + k}
-              disabled={locked}
-              aria-pressed={bank === k}
-              aria-label={padNames[k] + " pads on deck " + letter(i)}
-              data-hint={
-                padNames[k] + (k === "loop" ? " · lengths in beats" : "")
-              }
-              onClick={() => issue("bank", { side: i, bank: k })}
-            >
-              <span>{padNames[k]}</span>
-              <span>{compactNames[k]}</span>
-            </button>
-          ))}
-        <label className="moreBanks">
-          {complex && !sampler ? <span>{padNames[bank]}</span> : null}
-          <Icon name={complex && !sampler ? "down" : "dots"} size={13} />
-          <select
-            aria-label={"Pad mode on deck " + letter(i)}
-            value={bank}
-            data-id={"pad-mode-" + i}
-            disabled={locked}
-            onChange={(e) =>
-              issue("bank", { side: i, bank: e.target.value, page: 0 })
-            }
-          >
-            {Object.entries(padNames).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          className="padPage"
-          data-midi={"abcdefgh"[i] + ".pageflip"}
-          data-id={"page-" + i}
-          disabled={locked}
-          aria-label={
-            "Deck " +
-            letter(i) +
-            " pad page " +
-            (page + 1) +
-            ", switch to page " +
-            (2 - page)
-          }
-          data-hint={"Pad page " + (page + 1) + " of 2 · switch page"}
-          onClick={() => issue("bank", { side: i, bank, page: 1 - page })}
-        >
-          {page + 1}
-        </button>
-        <button
-          className="bankOptions"
-          data-id={"pad-options-" + i}
-          disabled={locked}
-          data-hint={
-            sampler
-              ? "Edit samples, level and cue"
-              : bank === "jump"
-                ? "Edit the eight beat jumps"
-                : "Manage cues and loops"
-          }
-          aria-label={
-            sampler
-              ? "Edit samples, level and cue"
-              : bank === "jump"
-                ? "Edit beat jump pads"
-                : "Open cues and loops"
-          }
-          onClick={config}
-        >
-          <Icon
-            name={bank === "jump" ? "settings" : sampler ? "cut" : "mark"}
-            size={13}
-          />
-        </button>
-      </div>
+      <BankModes
+        i={i}
+        bank={bank}
+        page={page}
+        noPads={noPads}
+        locked={locked}
+        config={config}
+      />
       <div className="bankKeys">
         {jumps.map((value, index) => {
           const n = index + page * 8;
-          const jump = shifted ? -value : value;
-          const hot = bank === "hot" ? hotCue(song, n) : undefined;
-          const art = hot && (song?.mine?.styles?.[hot.key] ?? hot.art);
-          const beats = 2 ** index / (page ? 16 : 1);
-          const pitch = notes[n];
-          const pad = index + (bank === "fx2" ? 8 : 0);
-          const key = bank === "key" || bank === "keyboard";
-          const assigned = (s.room?.group?.samples ?? s.samples)?.find(
-            (x) => x.index === n,
+          const { assigned, hot, selected, short, hint } = padFace(
+            s,
+            i,
+            song,
+            value,
+            index,
+            shifted,
           );
-          const voice = assigned?.name ?? "+";
-          const extraName = sampler
-            ? assigned?.failed
-              ? "Missing"
-              : assigned && !assigned.ready
-                ? "Loading"
-                : voice
-            : key
-              ? pitch
-                ? sign(pitch)
-                : "Root"
-              : padEffects[pad] + (page ? "×4" : "");
-          const description = sampler
-            ? assigned
-              ? "Play " + voice + " · Shift to stop · Right-click to edit"
-              : "Choose a sample for pad " + (n + 1)
-            : key
-              ? (bank === "keyboard" ? "Hold to play " : "Transpose to ") +
-                (pitch ? sign(pitch) + " semitones" : "original key")
-              : "Hold for " +
-                (pad === 3 ? "Tremolo" : padEffects[pad]) +
-                (page ? " · fast" : "");
-          const selected = complex
-            ? sampler
-              ? !!((s.view.board.sampler?.mask ?? 0) & (1 << n))
-              : bank === "keyboard"
-                ? d.key_pad === n + 1
-                : bank === "key"
-                  ? (d.key_shift ?? 0) === pitch
-                  : d.pad_fx ===
-                    index + 1 + page * 8 + (bank === "fx2" ? 16 : 0)
-            : bank === "loop" &&
-              activeLoop &&
-              Math.abs(
-                d.loop_out - d.loop_in - (beats * 60 * HZ) / d.marks.bpm,
-              ) < 0.5;
-          const modified = shifted
-            ? sampler
-              ? ["× " + voice, "Stop " + voice]
-              : bank === "key"
-                ? ["Root", "Reset key shift"]
-                : bank === "loop"
-                  ? ["Exit", "Exit loop"]
-                  : bank === "hot" && !hot
-                    ? ["·", "No cue saved here"]
-                    : null
-            : null;
-          const short = modified
-            ? modified[0]
-            : complex
-              ? extraName
-              : bank === "jump"
-                ? sign(jump)
-                : bank === "loop"
-                  ? selected
-                    ? "Exit"
-                    : beats < 1
-                      ? "1/" + 1 / beats
-                      : beats
-                  : hot
-                    ? hot.name || clock(hot.at)
-                    : "+";
-          const hint = modified
-            ? modified[1]
-            : complex
-              ? description
-              : bank === "jump"
-                ? "Jump " +
-                  (jump < 0 ? "back " : "forward ") +
-                  Math.abs(jump) +
-                  (Math.abs(jump) === 1 ? " beat" : " beats")
-                : bank === "loop"
-                  ? selected
-                    ? "Exit loop"
-                    : "Loop " + beats + (beats === 1 ? " beat" : " beats")
-                  : hot
-                    ? "Go to " +
-                      (hot.name || "cue") +
-                      " · " +
-                      clock(hot.at, true)
-                    : "Set hot cue " + (n + 1) + " here";
+          const art = hot?.look;
           const press = (shift = false) => {
-            if (
-              (sampler || d.length) &&
-              !locked &&
-              !s.review &&
-              !releases.current.has(index)
-            ) {
+            if (canPress() && !releases.current.has(index)) {
               if (sampler && !assigned) {
-                if (!shift && !shifted) open(n);
+                if (!shift && !shifted && !locked) open(n);
                 return;
               }
               const payload = padPayload(i, d, bank, index, page);
@@ -329,7 +266,7 @@ export function PerformancePads({
               type="button"
               data-midi={"abcdefgh"[i] + ".padhold" + (index + 1)}
               data-id={"pad-" + i + "-" + index}
-              disabled={locked || !!s.review || (!sampler && !d.length)}
+              disabled={!canPress()}
               onContextMenu={
                 sampler && !locked
                   ? (e) => {
@@ -411,7 +348,7 @@ export function PerformancePads({
               }}
             >
               {bank === "hot" && <small>{n + 1}</small>}
-              {art && !modified && <Icon name={art.icon} size={13} />}
+              {art && <Icon name={art.icon} size={13} />}
               {short === "+" ? <Icon name="plus" /> : <span>{short}</span>}
             </button>
           );
@@ -454,17 +391,10 @@ export function JumpSetup({
             return;
           }
           send("pads", { jumps, jumps2 })
-            .then(() => {
-              close();
-              complain("Beat jumps saved for all four decks");
-            })
+            .then(close)
             .catch((e) => warn(String(e)));
         }}
       >
-        <p>
-          Set the number of beats on each pad. A minus sign moves back. A
-          positive number moves forward. All four decks use this bank.
-        </p>
         <nav className="editPages" aria-label="Beat jump pages">
           {[0, 1].map((n) => (
             <button

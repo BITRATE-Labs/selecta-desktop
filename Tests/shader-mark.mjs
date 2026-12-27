@@ -1,10 +1,13 @@
-// The DJ's own logo as a distance field: pieces, holes, thin strokes, colours
+// The DJ's own logo as a solid: its outline, print, holes, thin strokes, colours
 // and pictures without transparency. Pure numbers, no browser.
 import assert from "node:assert/strict";
+import console from "node:console";
+import { URL } from "node:url";
 import {
   backdropOf,
   boundsOf,
   coverage,
+  isPhoto,
   pad,
   selectaInk,
   traceMark,
@@ -19,7 +22,9 @@ function trace(w, h, colour) {
   const picture = { data, w, h },
     behind = backdropOf(picture),
     alpha = coverage(picture, behind);
-  const mark = traceMark(...pad(picture, alpha, 8), 8);
+  const mark = traceMark(
+    ...[...pad(picture, alpha, 8), 8, behind === "card" || isPhoto(picture)],
+  );
   /** At a pixel of the picture, counted from its top left. */
   const at = (x, y) => (mark.h - 1 - (y + 8)) * mark.w + x + 8;
   return {
@@ -56,17 +61,26 @@ const red = [230, 20, 30, 255],
   const unit = (2 * mark.half[0]) / 240;
   assert.ok(Math.abs(far(30, 30) / unit - 14) < 1.2, far(30, 30) / unit);
   assert.ok(Math.abs(far(180, 30) / unit + 20) < 1.2, far(180, 30) / unit);
-  // Three pieces, left to right, and colour runs on past the edge.
-  assert.deepEqual(
-    [paint(9, 30)[3], paint(90, 30)[3], paint(180, 30)[3]],
-    [0, 1, 2],
-  );
+  // Colour runs on past the edge.
   assert.deepEqual(paint(30, 30).slice(0, 3), red.slice(0, 3));
-  // Wide logos grow sideways, not without end. It aims into the big block.
+  // Wide logos grow sideways, not without end.
   assert.ok(mark.half[0] > 2 && mark.half[0] < 2.4 && mark.half[1] < 0.7);
-  assert.ok(mark.aim[0] > 0.3 && Math.abs(mark.aim[1]) < 0.4, mark.aim);
   assert.equal(mark.ink.length, 4);
   assert.ok(mark.ink[0][2] > mark.ink[0][0], "blue covers the most");
+}
+// A worn print: pinholes are filled, or each would be drawn as a well.
+{
+  const lines = (worn) =>
+    trace(300, 200, (x, y) =>
+      x > 20 &&
+      x < 280 &&
+      y > 20 &&
+      y < 180 &&
+      !(worn && (x * 7 + y * 13) % 10 < 1)
+        ? red
+        : undefined,
+    ).mark.lines.length;
+  assert.ok(lines(true) < lines(false) * 1.3, lines(true) + " numbers");
 }
 // No transparency: a flat background goes, holes in letters too.
 {
@@ -84,6 +98,7 @@ const red = [230, 20, 30, 255],
 {
   const card = trace(120, 80, (x, y) => [x * 2, y * 3, (x * y) % 255, 255]);
   assert.equal(card.behind, "card");
+  assert.ok(card.mark.card);
   assert.ok(card.inside(60, 40) && card.inside(1, 40) && !card.inside(0, 0));
 }
 // Black on nothing turns white, and lights with white. White stays white.
@@ -91,6 +106,88 @@ for (const colour of [black, white]) {
   const mono = trace(60, 60, (x) => (x > 10 && x < 40 ? colour : undefined));
   assert.ok(Math.min(...mono.paint(20, 30).slice(0, 3)) > 200);
   assert.ok(Math.min(...mono.mark.ink[0]) > 0.6);
+}
+function outlineCuts(lines, at) {
+  const cuts = [];
+  for (let i = 0; i < lines.length; i += 8) {
+    const [ax, ay, bx, by, nx, ny, mx, my] = lines.subarray(i, i + 8);
+    assert.ok(Math.abs(Math.hypot(nx, ny) - 1) < 1e-3, "no way out");
+    assert.ok(Math.abs(Math.hypot(mx, my) - 1) < 1e-3, "no way out");
+    if (ay > at !== by > at)
+      cuts.push(ax + ((at - ay) / (by - ay)) * (bx - ax));
+  }
+  cuts.sort((a, b) => a - b);
+  assert.equal(cuts.length % 2, 0, "the outline is open");
+  return cuts;
+}
+
+/** Seen from the front the sides stand exactly on the picture's own edge: fills
+ * the outline back in and counts the pixels that differ. */
+function front(mark, solid) {
+  const { w, h, lines, box } = mark,
+    unit = (2 * box[0]) / w,
+    seen = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const cuts = outlineCuts(lines, (y + 0.5 - h / 2) * unit + 1e-7);
+    for (let k = 0; k < cuts.length; k += 2)
+      for (let x = 0; x < w; x++) {
+        const u = (x + 0.5 - w / 2) * unit;
+        if (u > cuts[k] && u < cuts[k + 1]) seen[y * w + x] = 1;
+      }
+  }
+  let both = 0,
+    any = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const a = seen[y * w + x],
+        b = +solid(x - 8, h - 1 - y - 8);
+      both += a & b;
+      any += a | b;
+    }
+  return both / any;
+}
+{
+  const shapes = {
+    "a ring and a bar": (x, y) =>
+      Math.abs(Math.hypot(x - 60, y - 60) - 40) < 12 || (x > 120 && x < 190),
+    "thin script": (x, y) =>
+      x > 6 &&
+      x < 194 &&
+      Math.abs(y - 60 - 40 * Math.sin(x / 9)) < 7 + 2 * Math.cos(x),
+    "corners that touch": (x, y) => ((x >> 4) + (y >> 4)) % 2 === 0,
+  };
+  for (const [name, shape] of Object.entries(shapes)) {
+    const inside = (x, y) =>
+      x >= 0 && y >= 0 && x < 200 && y < 120 && shape(x, y);
+    const { mark } = trace(200, 120, (x, y) =>
+      inside(x, y) ? red : undefined,
+    );
+    const same = front(mark, inside);
+    assert.ok(same > 0.97, `${name}: ${same}`);
+  }
+}
+// Print: dark letters, light ones on a plate as light, and no more than that.
+{
+  const letter = (x, y) => x > 40 && x < 60 && y > 20 && y < 60;
+  const plate = (on, off) =>
+    trace(100, 80, (x, y) => (letter(x, y) ? on : x > 5 && off));
+  for (const [on, off, say] of [
+    [black, white, "black on white"],
+    [white, red, "white on red"],
+    [red, white, "red on white"],
+  ]) {
+    const { paint } = plate(on, off);
+    assert.ok(paint(50, 40)[3] > 200 && paint(20, 40)[3] < 60, say);
+  }
+  const night = plate(white, black);
+  assert.ok(night.paint(50, 40)[3] < 60 && night.paint(20, 40)[3] > 200);
+  const fade = trace(
+    100,
+    80,
+    (x) => x > 5 && [60 + x * 1.9, 200 - x, 250, 255],
+  );
+  for (const x of [10, 50, 90])
+    assert.ok(fade.paint(x, 40)[3] < 80, "a slow run of colour at " + x);
 }
 // Nothing there.
 assert.equal(boundsOf(new Float32Array(400), 20, 20), undefined);
@@ -108,4 +205,6 @@ assert.equal(boundsOf(new Float32Array(400), 20, 20), undefined);
     selectaInk,
   );
 }
-console.log("Own logo: holes, hairlines, pieces, cards and black ones passed");
+console.log(
+  "Own logo: outline, holes, hairlines, print, cards and black ones passed",
+);

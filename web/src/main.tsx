@@ -1,4 +1,5 @@
 import { RoomToast } from "../../src/room-toast";
+import { periodicCheck } from "../../src/activity";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bubbles } from "../../src/bubbles";
@@ -100,12 +101,10 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
       if (target && linked && !linked.problem) choose({ target, room: linked });
     };
     void load();
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, 10000);
+    const stop = periodicCheck(10000, load, { visibleOnly: true });
     return () => {
       live = false;
-      clearInterval(t);
+      stop();
     };
   }, [chosen, target]);
   const match =
@@ -388,9 +387,9 @@ function Room({
     setGate({ reason, then });
   };
   const react = (kind: ReactionKind) =>
-    withName("Choose a name before you react.", (l) => l.react(kind));
+    withName("Your name", (l) => l.react(kind));
   const request = () =>
-    withName("Choose a name before you ask to play.", (l) => {
+    withName("Your name", (l) => {
       setAsking(true);
       setNotice("");
       l.request();
@@ -467,9 +466,7 @@ function Room({
               {view.people.length + (view.people.length === 1 ? " DJ" : " DJs")}
               <b>·</b>
               <RadioIcon name="phones" />
-              <span data-id="audience-count">
-                {feed.count ? feed.count + " listening" : "No one listening"}
-              </span>
+              <span data-id="audience-count">{feed.count + " listening"}</span>
             </div>
           )}
           {!simple && frame && <PeakHistory history={frame.history} />}
@@ -555,9 +552,6 @@ function Room({
                   </button>
                 ))}
               </div>
-            )}
-            {feed.settings && !feed.settings.reactions && (
-              <p className="quiet">The host turned reactions off.</p>
             )}
             {listener && feed.settings?.requests && (
               <div className="playAsk">

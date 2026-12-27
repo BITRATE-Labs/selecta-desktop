@@ -9,12 +9,11 @@ mod flx6;
 mod profile;
 use profile::Model;
 mod learn;
-#[cfg(test)]
-mod tests_flx6;
-pub(crate) use learn::shape;
 mod ports;
 mod runtime;
 mod sweep;
+#[cfg(test)]
+mod tests_flx6;
 mod trace;
 pub(crate) use runtime::Setting;
 pub use runtime::{Nav, Preferences};
@@ -24,6 +23,7 @@ use crate::Desk;
 use anyhow::{Context, Result};
 
 use parking_lot::Mutex;
+use selecta_desk::preferences::{Profile, Saved};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -188,6 +188,7 @@ pub struct Midi {
     patch: Mutex<ports::Patch>,
     open: Mutex<runtime::Links>,
     out: Mutex<runtime::Output>,
+    preferences: Profile,
     settings: Mutex<Preferences>,
     pickup: Mutex<pickup::Pickup>,
     runtime: Mutex<runtime::Status>,
@@ -201,15 +202,30 @@ pub struct Midi {
     serial: Mutex<Instant>,
 }
 impl Midi {
+    pub(crate) fn import_preferences(root: &std::path::Path, saved: &mut Saved) {
+        let legacy = |name: &str| {
+            saved
+                .first()
+                .then(|| fs::read(root.join(name)).ok())
+                .flatten()
+        };
+        let settings = legacy("controller.json");
+        let pickup = legacy("midi-pickup.json");
+        saved.import::<Preferences>("midi.", settings.as_deref());
+        saved.import::<pickup::Preferences>("pickup.", pickup.as_deref());
+    }
+    #[cfg(test)]
     pub fn new(path: PathBuf) -> Self {
+        let preferences = crate::desk::preferences::open(path.parent().unwrap()).unwrap();
+        Self::using(path, preferences)
+    }
+    pub(crate) fn using(path: PathBuf, preferences: Profile) -> Self {
         let controls = fs::read(&path)
             .ok()
             .and_then(|x| serde_json::from_slice(&x).ok())
             .unwrap_or_default();
-        let settings = fs::read(path.with_file_name("controller.json"))
-            .ok()
-            .and_then(|x| serde_json::from_slice(&x).ok())
-            .unwrap_or_default();
+        let settings = preferences.section::<Preferences>("midi.");
+        let pickup = preferences.section::<pickup::Preferences>("pickup.");
         // Without native profiles a pinned port would only show a waiting
         // notice. Leave the file for a build that has them.
         let patch = fs::read(path.with_file_name("controller-ports.json"))
@@ -219,7 +235,8 @@ impl Midi {
             .unwrap_or_default();
         Self {
             writer: Mutex::default(),
-            pickup: Mutex::new(pickup::Pickup::read(&path)),
+            pickup: Mutex::new(pickup::Pickup::new(pickup)),
+            preferences,
             patch: Mutex::new(patch),
             path,
             state: Mutex::new(Mapping {

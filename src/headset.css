@@ -1,6 +1,5 @@
 dialog:has(.headsetPanel) {
   width: min(1000px, 96vw);
-  max-height: 96vh;
 }
 .headsetPanel {
   display: grid;
@@ -29,15 +28,6 @@ dialog:has(.headsetPanel) {
   justify-self: end;
   align-self: center;
   transition: opacity 0.16s;
-}
-.monitorInfo {
-  padding-right: 125px;
-  grid-area: note;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  color: #b5c6d5;
-  line-height: 1.5;
 }
 .monitorMode {
   display: flex;
@@ -114,7 +104,7 @@ dialog:has(.headsetPanel) {
   margin-top: 4px;
   padding-top: 16px;
 }
-.monitorAction :is(small, span) {
+.monitorAction span {
   flex: 1;
 }
 .monitorAction button {
@@ -122,6 +112,7 @@ dialog:has(.headsetPanel) {
   padding: 8px 16px;
 }
 dialog:has(.headsetPanel.wide) {
+  top: 0;
   width: 100vw;
   max-width: 100vw;
   max-height: 100vh;
@@ -170,12 +161,6 @@ dialog:has(.headsetPanel.wide) .popHead,
   .headsetPanel {
     gap: 10px 16px;
   }
-  .monitorInfo {
-    display: block;
-  }
-  .monitorInfo .monitorMode {
-    margin-bottom: 4px;
-  }
   .monitorAction {
     margin-top: 0;
     padding-top: 12px;
@@ -189,7 +174,7 @@ dialog:has(.headsetPanel.wide) .popHead,
   .monitorAction {
     flex-wrap: wrap;
   }
-  .monitorAction :is(small, span) {
+  .monitorAction span:not(:empty) {
     flex: 1 0 100%;
   }
 }

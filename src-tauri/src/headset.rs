@@ -8,6 +8,7 @@ use parking_lot::{Condvar, Mutex};
 use selecta_engine::{Board, Clip, DECKS, Levels, Phones};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     path::Path,
     sync::{Arc, Weak},
     thread::{self, JoinHandle},
@@ -74,16 +75,16 @@ pub(crate) struct Frame {
     pub recording: Option<u64>,
 }
 impl Frame {
-    fn peaks(&self, i: usize) -> &[[u8; 4]] {
+    fn peaks(&self, i: usize) -> Cow<'_, [[u8; 4]]> {
         self.clips[i]
             .as_ref()
-            .map(|c| c.peaks.as_slice())
+            .map(|c| c.picture().peaks)
             .or_else(|| {
                 self.review
                     .as_ref()?
                     .previews
                     .get(&self.board.decks[i].id)
-                    .map(Vec::as_slice)
+                    .map(Into::into)
             })
             .unwrap_or_default()
     }

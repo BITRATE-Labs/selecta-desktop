@@ -17,6 +17,12 @@ fn fine() -> Numbers {
         ..Default::default()
     }
 }
+impl Health {
+    /// Raise or clear the warning without a busy computer.
+    pub(in crate::desk) fn strain(&self, on: bool) {
+        self.0.lock().memories.states[SoundClose as usize].since = on.then_some((1, 1));
+    }
+}
 #[derive(Default)]
 struct Set {
     m: Memories,
@@ -65,6 +71,12 @@ fn one_bad_second_says_nothing_and_a_wavering_load_speaks_once() {
     assert!(s.run(1, |_| {}).is_empty());
     assert_eq!(s.log.len(), 3, "{:?}", s.log);
     assert_eq!(s.m.earlier()[0]["count"], 1);
+    // A spike now and then does not keep it up. A load that stays near does.
+    let spiky = |t, n: &mut Numbers| n.beat.load = if t % 8 == 0 { 0.8 } else { 0.48 };
+    assert_eq!(s.run(10, |n| n.beat.load = 0.8), [SoundClose]);
+    assert_eq!(s.run(120, |n| n.beat.load = 0.6), [SoundClose]);
+    assert!(s.each(25, spiky).is_empty());
+    assert!(s.each(120, spiky).is_empty());
 }
 
 #[test]
@@ -104,9 +116,11 @@ fn the_worst_comes_first_and_a_cause_is_not_a_second_warning() {
     });
     assert_eq!(shown, [SoundClose, Memory]);
     assert_eq!(s.shown[0].cause, Some("Windows is saving power"));
-    // The likely cause, or that nobody knows it.
+    // Nothing to plug in without a battery.
+    assert_eq!(s.shown[0].action, Some("Turn off energy saver"));
+    // Without a likely cause there is none to show.
     s.run(1, |n| n.beat.load = 0.8);
-    assert_eq!(s.shown[0].cause, Some("Not known"));
+    assert_eq!(s.shown[0].cause, None);
     s.run(1, |n| n.cpu = 0.95);
     assert_eq!(s.shown[0].cause, Some("The processor is busy"));
 }
@@ -117,7 +131,7 @@ fn a_slow_window_never_claims_the_sound_is_at_risk() {
     let report = |late, slow| move |n: &mut Numbers| (n.late, n.slow) = (late, slow);
     assert!(s.run(10, report(60, 1)).is_empty());
     assert_eq!(s.run(10, report(60, 2)), [Window]);
-    assert!(!s.shown[0].serious && s.shown[0].reading.1.ends_with("Sound is on time"));
+    assert!(!s.shown[0].serious);
     assert_eq!(s.run(29, |_| {}), [Window]);
     assert!(s.run(1, |_| {}).is_empty());
 }
@@ -163,6 +177,39 @@ fn a_slow_pc_and_a_slow_link_are_told_apart() {
     let mut s = Set::new();
     let joining = |t, n: &mut Numbers| (n.online, n.held) = (true, t * 4800);
     assert!(s.each(29, joining).is_empty());
+}
+
+/// Late room sound names a cause only if there was one when it was late.
+#[test]
+fn late_room_sound_names_what_was_measured() {
+    let shown = |change: fn(&mut Numbers)| {
+        let mut s = Set::new();
+        s.run(40, |n| n.online = true);
+        s.each(20, |t, n| {
+            (n.online, n.held) = (true, if t < 10 { 9600 } else { 19_200 });
+            n.room = Some([80., 96.]);
+            if t <= 10 {
+                change(n);
+            }
+        });
+        assert_eq!(s.shown[0].kind, RoomLink);
+        (s.shown[0].cause, s.shown[0].action)
+    };
+    assert_eq!(shown(|_| {}), (None, None));
+    let sending = shown(|n| (n.sending, n.cpu) = (true, 0.95));
+    assert_eq!(
+        sending,
+        (
+            Some("A track is being sent"),
+            Some("Wait until the track is sent")
+        )
+    );
+    assert_eq!(
+        shown(|n| n.room = Some([240., 96.])).0,
+        Some("The connection is slow")
+    );
+    let busy = shown(|n| n.cpu = 0.95);
+    assert_eq!(busy, (Some(BUSY.0), Some(BUSY.1)));
 }
 
 #[test]
@@ -398,11 +445,7 @@ fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
     thread::sleep(Duration::from_millis(1100));
     let report = desk.health.report();
     assert_eq!(report["numbers"]["window_late"], 80);
-    assert!(
-        report["earlier"]
-            .to_string()
-            .contains("Only the window is slow")
-    );
+    assert!(report["earlier"].to_string().contains("Window is slow"));
     assert!(desk.agent_state()?["health"]["items"].is_array());
     // Selecta's own use is measured only once somebody looks.
     thread::sleep(Duration::from_millis(2300));

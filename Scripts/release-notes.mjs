@@ -1,6 +1,5 @@
-// Release notes come from "What's new in <version>" in docs/Versions.md.
-// `line` is shown inside the app, `body` on the GitHub release page.
-//   node Scripts/release-notes.mjs 0.8.0
+// The first paragraph is the one-line update notice. The release page and the
+// app show the whole Markdown file. No dependencies in the signing job.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -17,46 +16,46 @@ export const repository = new URL(
 
 export function releaseNotes(
   version = JSON.parse(read("package.json")).version,
-  text = read("docs/Versions.md"),
+  source,
 ) {
-  const heading = "## What's new in " + version;
-  const sections = text.replaceAll("\r", "").split(/^(?=## )/m);
-  const found = sections.filter((s) => s.split("\n")[0].trim() === heading);
-  assert.equal(
-    found.length,
-    1,
-    'docs/Versions.md needs one "' + heading + '" section',
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  const text = (source ?? read("src/notes/" + version + ".md"))
+    .replaceAll("\r\n", "\n")
+    .trim();
+  const line = text.split(/\n\s*\n/, 1)[0].replace(/\n/g, " ");
+  assert(
+    line &&
+      [...line].length <= 500 &&
+      !/[\p{Cc}*`\[\]<>]|^[-#+>]|^\d+[.)]\s|\b_[^_]+_\b|~~/u.test(line),
+    "Start the release notes with up to 500 characters of plain text",
   );
-  const bullets = found[0].match(/^- .+(?:\n {2,}\S.*)*/gm) ?? [];
-  assert(bullets.length, '"' + heading + '" has no list of changes');
-  // The app shows one plain line of 500 characters at most. Keep whole points.
-  let line = "";
-  let shown = 0;
-  for (const bullet of bullets) {
-    const plain = bullet
-      .slice(2)
-      .replace(/\s+/g, " ")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/\*\*|`/g, "")
-      .trim();
-    const next = line ? line + " " + plain : plain;
-    if (next.length > 500) break;
-    line = next;
-    shown++;
-  }
-  assert(line, "The first change is too long to show in the app");
-  assert(!/\p{Cc}/u.test(line), "Unexpected control character in the notes");
   const files =
     "https://github.com/" + repository + "/releases/download/v" + version;
-  const body = `[Download Selecta ${version} for Windows x64](${files}/Selecta-${version}-x64-Setup.exe)
-
-Already installed? Open **Help → Version and updates**.
-
-${bullets.join("\n")}
-
-To check where a file was built: \`gh attestation verify <file> --repo ${repository}\`
-`;
-  return { line, body, shown, total: bullets.length };
+  const images =
+    "https://raw.githubusercontent.com/" +
+    repository +
+    "/v" +
+    version +
+    "/src/notes/";
+  const body =
+    [
+      "[Download Selecta " +
+        version +
+        " for Windows x64](" +
+        files +
+        "/Selecta-" +
+        version +
+        "-x64-Setup.exe)",
+      "Already installed? Open **Help → Version and updates**.",
+      text.replace(
+        /(!\[[^\n]*?\]\(\s*<?|^\s*\[.+?\]:\s*<?)(\d+\.\d+\.\d+\/[-\w]+\.(?:webp|png|jpe?g))/gm,
+        "$1" + images + "$2",
+      ),
+      "To check where a file was built, run `gh attestation verify <file> --repo " +
+        repository +
+        "`.",
+    ].join("\n\n") + "\n";
+  return { line, body };
 }
 
 if (

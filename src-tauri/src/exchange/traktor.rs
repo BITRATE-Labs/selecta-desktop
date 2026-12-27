@@ -156,6 +156,7 @@ pub fn read(
                             name: name.clone(),
                             folder: folders.clone(),
                             ids: Vec::new(),
+                            ..Default::default()
                         });
                         List
                     }

@@ -15,19 +15,10 @@
 }
 .updateBuilds {
   display: grid;
-  grid-template-columns: 1fr 1fr;
   border-bottom: 1px solid var(--line);
   padding-bottom: 1.4rem;
-  gap: 1.2rem;
-}
-.updateBuilds div {
-  display: grid;
   gap: 0.2rem;
   overflow-wrap: anywhere;
-}
-.updateBuilds div + div {
-  padding-left: 1.8rem;
-  border-left: 1px solid var(--line);
 }
 .updateBuilds span {
   color: var(--muted);
@@ -61,6 +52,18 @@ dialog .updatePanel label:not(.check) {
 }
 .updateHeadline svg {
   flex: none;
+}
+.updateActions .check {
+  margin: 0 auto 0 0;
+}
+.updateProgress {
+  display: grid;
+  gap: 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.updateProgress progress {
+  width: 100%;
+  accent-color: var(--accent);
 }
 .updateActions {
   flex-wrap: wrap;
@@ -105,7 +108,4 @@ dialog .updatePanel label:not(.check) {
 }
 .audioNotice .updatePanel {
   gap: 8px;
-}
-.audioNotice .updateActions .check {
-  margin-right: auto;
 }

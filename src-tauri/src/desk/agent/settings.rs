@@ -11,13 +11,13 @@ use std::sync::LazyLock;
 #[derive(Clone, Copy)]
 enum Kind {
     Bool,
-    Int(u64, u64),
     Num(f64, f64),
     Choice(&'static [&'static str]),
     /// Studio stems cache in GB, 0 for no limit.
     Gb,
     /// A JSON object the command checks itself.
     Object,
+    AnalysisBpm,
 }
 struct Key {
     key: &'static str,
@@ -45,25 +45,30 @@ const fn k(
 }
 use Kind::*;
 use Level::{Full, Play};
-const KEYS: [Key; 18] = [
+const KEYS: [Key; 23] = [
     k("sync", Play, Bool, "", "load-sync"),
     k("lock", Play, Bool, "", "load-lock"),
     k("remember", Play, Bool, "", "remember-decks"),
     // Safety rails for a live set: only the DJ, or an agent at Full.
     k("live_eject", Full, Bool, "", "live-eject"),
     k("smart_load", Play, Bool, "", "smart-load"),
+    k(
+        "analysis_bpm",
+        Play,
+        AnalysisBpm,
+        "New analysis only. Set min and max to whole BPM from 30 to 360 or null for no limit.",
+        "",
+    ),
+    k("stop_memory", Play, Bool, "", "stop-memory"),
+    k("stop_hot", Play, Bool, "", "stop-hot"),
+    k("stop_loops", Play, Bool, "", "stop-loops"),
+    k("stop_sections", Play, Bool, "", "stop-sections"),
+    k("stop_notes", Play, Bool, "", "stop-notes"),
     k("confirm_close", Full, Bool, "", ""),
     k("keep_in_tray", Full, Bool, "", ""),
     k("tray_ask", Full, Bool, "", ""),
     k("start_with_windows", Full, Bool, "", ""),
     k("studio", Play, Bool, "", "studio-stems"),
-    k(
-        "seek_timeout_ms",
-        Full,
-        Int(0, 5000),
-        "Milliseconds a room seek waits for audio; 0 always asks",
-        "",
-    ),
     k(
         "stem_cache",
         Full,
@@ -107,15 +112,12 @@ pub(super) const REFUSED: [(&str, &str); 3] = [
 ];
 
 /// The Settings page's registry: key, label, search words and section.
-static REGISTRY: LazyLock<Vec<Value>> = LazyLock::new(|| {
+static REGISTRY: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../src/settings-registry.json"))
-        .expect("src/settings-registry.json is a JSON list")
+        .expect("src/settings-registry.json is a JSON object")
 });
 fn listed(key: &str) -> &'static Value {
-    REGISTRY
-        .iter()
-        .find(|x| x["key"] == key)
-        .unwrap_or(&Value::Null)
+    &REGISTRY[key]
 }
 
 fn row(key: &Key) -> Value {
@@ -129,11 +131,6 @@ fn row(key: &Key) -> Value {
     }
     match key.kind {
         Bool => out["type"] = json!("bool"),
-        Int(min, max) => out.as_object_mut().unwrap().extend([
-            ("type".into(), json!("integer")),
-            ("min".into(), json!(min)),
-            ("max".into(), json!(max)),
-        ]),
         Num(min, max) => out.as_object_mut().unwrap().extend([
             ("type".into(), json!("number")),
             ("min".into(), json!(min)),
@@ -147,7 +144,7 @@ fn row(key: &Key) -> Value {
             out["type"] = json!("choice");
             out["values"] = json!(STEM_GB);
         }
-        Object => out["type"] = json!("object"),
+        Object | AnalysisBpm => out["type"] = json!("object"),
     }
     out
 }
@@ -174,33 +171,7 @@ pub(super) fn command(
         spec.level.name()
     );
     let cmd = match spec.kind {
-        Bool => {
-            let on = value
-                .as_bool()
-                .with_context(|| format!("{key} is true or false"))?;
-            match key {
-                "previews" => json!({"cmd": "previews", "enabled": on}),
-                "obs.output" => {
-                    ensure!(
-                        on || confirm,
-                        "Turning obs.output off cuts OBS's sound. Send \"confirm\": true"
-                    );
-                    json!({"cmd": "obs", "enable": on})
-                }
-                "usage_analytics" => json!({
-                    "cmd": "usage_set",
-                    "choice": {"enabled": on, "region": current["region"]},
-                }),
-                _ => json!({"cmd": "deck_setting", "setting": key, "on": on}),
-            }
-        }
-        Int(min, max) => {
-            let n = value
-                .as_u64()
-                .filter(|n| (min..=max).contains(n))
-                .with_context(|| format!("{key} is a whole number from {min} to {max}"))?;
-            json!({"cmd": "deck_setting", "setting": key, "value": n})
-        }
+        Bool => switch_command(key, value, confirm, current)?,
         Num(min, max) => {
             let n = value
                 .as_f64()
@@ -215,18 +186,10 @@ pub(super) fn command(
                 .with_context(|| format!("{key} is one of {}", values.join(", ")))?;
             json!({"cmd": "updates", "action": "policy", "policy": choice})
         }
-        Gb => {
-            let gb = value
-                .as_u64()
-                .filter(|n| STEM_GB.contains(n))
-                .with_context(|| format!("{key} is one of 1, 2, 4, 8, 16 or 0"))?;
-            let have = current.as_u64().unwrap_or(0);
-            let smaller = gb != 0 && (have == 0 || gb < have);
-            ensure!(
-                !smaller || confirm,
-                "Lowering stem_cache deletes prepared stems. Send \"confirm\": true, as the app asks first"
-            );
-            json!({"cmd": "stem_cache", "limit": gb})
+        Gb => stem_cache_command(key, value, confirm, current)?,
+        AnalysisBpm => {
+            let range: selecta_engine::rhythm::BpmRange = serde_json::from_value(value.clone())?;
+            json!({"cmd": "deck_setting", "setting": key, "value": range})
         }
         Object => {
             ensure!(value.is_object(), "{key} is a JSON object");
@@ -244,6 +207,84 @@ pub(super) fn command(
     Ok(Some(cmd))
 }
 
+fn switch_command(key: &str, value: &Value, confirm: bool, current: &Value) -> Result<Value> {
+    let on = value
+        .as_bool()
+        .with_context(|| format!("{key} is true or false"))?;
+    Ok(match key {
+        "previews" => json!({"cmd": "previews", "enabled": on}),
+        "obs.output" => {
+            ensure!(
+                on || confirm,
+                "Turning obs.output off cuts OBS's sound. Send \"confirm\": true"
+            );
+            json!({"cmd": "obs", "enable": on})
+        }
+        "usage_analytics" => json!({
+            "cmd": "usage_set",
+            "choice": {"enabled": on, "region": current["region"]},
+        }),
+        _ => json!({"cmd": "deck_setting", "setting": key, "on": on}),
+    })
+}
+
+fn stem_cache_command(key: &str, value: &Value, confirm: bool, current: &Value) -> Result<Value> {
+    let gb = value
+        .as_u64()
+        .filter(|n| STEM_GB.contains(n))
+        .with_context(|| format!("{key} is one of 1, 2, 4, 8, 16 or 0"))?;
+    let have = current.as_u64().unwrap_or(0);
+    let smaller = gb != 0 && (have == 0 || gb < have);
+    ensure!(
+        !smaller || confirm,
+        "Lowering stem_cache deletes prepared stems. Send \"confirm\": true, as the app asks first"
+    );
+    Ok(json!({"cmd": "stem_cache", "limit": gb}))
+}
+
+fn deck_value(key: &str, s: &selecta_desk::preferences::Settings) -> Option<Value> {
+    Some(match key {
+        "sync" => json!(s.sync),
+        "lock" => json!(s.lock),
+        "remember" => json!(s.remember),
+        "live_eject" => json!(s.live_eject),
+        "smart_load" => json!(s.smart_load),
+        "analysis_bpm" => json!(s.analysis_bpm),
+        "stop_memory" => json!(s.stops.stop_memory),
+        "stop_hot" => json!(s.stops.stop_hot),
+        "stop_loops" => json!(s.stops.stop_loops),
+        "stop_sections" => json!(s.stops.stop_sections),
+        "stop_notes" => json!(s.stops.stop_notes),
+        _ => return None,
+    })
+}
+
+struct CheckedSettings {
+    desk: Vec<(String, Value)>,
+    view: serde_json::Map<String, Value>,
+}
+
+fn feature_command(
+    key: &str,
+    name: &str,
+    value: &Value,
+    level: Level,
+    features: &[Value],
+) -> Result<Value> {
+    ensure!(
+        level >= Full,
+        "Refused: {key} needs Full. Choose it under Settings > Privacy > Agent control"
+    );
+    ensure!(
+        features.iter().any(|f| f["key"] == key),
+        "Unknown setting {key}. See GET /settings"
+    );
+    let on = value
+        .as_bool()
+        .with_context(|| format!("{key} is true or false"))?;
+    Ok(json!({"cmd": "feature_set", "name": name, "on": on}))
+}
+
 impl Desk {
     /// Current value of every desk key.
     fn setting_values(&self) -> serde_json::Map<String, Value> {
@@ -255,12 +296,7 @@ impl Desk {
         let updates = self.updates.settings()["policy"].clone();
         KEYS.iter()
             .map(|key| {
-                let v = match key.key {
-                    "sync" => json!(s.sync),
-                    "lock" => json!(s.lock),
-                    "remember" => json!(s.remember),
-                    "live_eject" => json!(s.live_eject),
-                    "smart_load" => json!(s.smart_load),
+                let v = deck_value(key.key, &s).unwrap_or_else(|| match key.key {
                     "confirm_close" => json!(s.confirm_close),
                     "keep_in_tray" => json!(s.keep_in_tray),
                     "tray_ask" => json!(s.tray_ask),
@@ -268,7 +304,6 @@ impl Desk {
                         json!(self.start_with_windows.load(Ordering::Relaxed))
                     }
                     "studio" => json!(s.studio),
-                    "seek_timeout_ms" => json!(s.seek_timeout_ms),
                     "stem_cache" => json!(s.stem_cache),
                     "speakers" => json!(s.speakers),
                     "audio_outputs" => outputs.clone(),
@@ -276,7 +311,7 @@ impl Desk {
                     "previews" => json!(previews),
                     "updates" => updates.clone(),
                     _ => usage["enabled"].clone(),
-                };
+                });
                 (key.key.to_owned(), v)
             })
             .collect()
@@ -326,21 +361,12 @@ impl Desk {
         Ok((json!({"settings": rows, "refused": refused}), String::new()))
     }
 
-    /// `POST /settings {key: value, ..., confirm?, tint?}`. Every value is
-    /// checked before anything changes; window keys apply first, together,
-    /// then desk keys one by one. A desk command can still fail (a device
-    /// that will not open): the error then names what already changed.
-    pub(super) fn agent_set(
-        self: &Arc<Self>,
-        v: &Value,
+    fn check_settings(
+        &self,
+        object: &serde_json::Map<String, Value>,
         level: Level,
-        shared: &Shared,
-    ) -> Result<(Value, String)> {
-        let object = v
-            .as_object()
-            .context("Send {\"key\": value, ...} from GET /settings")?;
-        let confirm = v["confirm"] == true;
-        let tint = v["tint"].as_str().filter(|t| tint_ok(t));
+        confirm: bool,
+    ) -> Result<CheckedSettings> {
         let values = self.setting_values();
         let usage = self.usage.settings();
         let features = self.feature_rows();
@@ -358,20 +384,9 @@ impl Desk {
             if let Some(cmd) = settings::command(key, value, level, confirm, current)? {
                 desk.push((key.clone(), cmd));
             } else if let Some(name) = key.strip_prefix("feature.") {
-                ensure!(
-                    level >= Full,
-                    "Refused: {key} needs Full. Choose it under Settings > Privacy > Agent control"
-                );
-                ensure!(
-                    features.iter().any(|f| f["key"] == key.as_str()),
-                    "Unknown setting {key}. See GET /settings"
-                );
-                let on = value
-                    .as_bool()
-                    .with_context(|| format!("{key} is true or false"))?;
                 desk.push((
                     key.clone(),
-                    json!({"cmd": "feature_set", "name": name, "on": on}),
+                    feature_command(key, name, value, level, &features)?,
                 ));
             } else if key.starts_with("view.") {
                 // The DJ's own way to see what an agent does.
@@ -385,6 +400,25 @@ impl Desk {
             }
         }
         ensure!(!desk.is_empty() || !view.is_empty(), "Nothing to change");
+        Ok(CheckedSettings { desk, view })
+    }
+
+    /// `POST /settings {key: value, ..., confirm?, tint?}`. Every value is
+    /// checked before anything changes; window keys apply first, together,
+    /// then desk keys one by one. A desk command can still fail (a device
+    /// that will not open): the error then names what already changed.
+    pub(super) fn agent_set(
+        self: &Arc<Self>,
+        v: &Value,
+        level: Level,
+        shared: &Shared,
+    ) -> Result<(Value, String)> {
+        let object = v
+            .as_object()
+            .context("Send {\"key\": value, ...} from GET /settings")?;
+        let confirm = v["confirm"] == true;
+        let tint = v["tint"].as_str().filter(|t| tint_ok(t));
+        let CheckedSettings { desk, view } = self.check_settings(object, level, confirm)?;
         if !view.is_empty() {
             self.agent.app_action(
                 shared,
@@ -432,6 +466,29 @@ impl Desk {
 
 #[cfg(test)]
 mod registry {
+    #[test]
+    fn cue_stops_use_the_same_boolean_command_as_the_decks_page() {
+        use super::*;
+        for key in [
+            "stop_memory",
+            "stop_hot",
+            "stop_loops",
+            "stop_sections",
+            "stop_notes",
+        ] {
+            assert_eq!(listed(key)["section"], "decks");
+            for on in [true, false] {
+                assert_eq!(
+                    command(key, &json!(on), Play, false, &Value::Null)
+                        .unwrap()
+                        .unwrap(),
+                    json!({"cmd":"deck_setting","setting":key,"on":on})
+                );
+            }
+            assert!(command(key, &json!(1), Play, false, &Value::Null).is_err());
+        }
+    }
+
     #[test]
     fn every_key_is_on_the_settings_page_registry() {
         for key in &super::KEYS {

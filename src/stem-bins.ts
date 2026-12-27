@@ -38,6 +38,26 @@ export const regionUpdate = (offset: number, packed: Bands, count: number) =>
       }
     : undefined;
 
+function startLayer(peaks: Bands, same?: PartLayer) {
+  // Only a track with swings of its own gets them for its stems, so both
+  // layers always share one look. A stem still being measured is silent.
+  const whole = swingsOf(peaks);
+  let swings: Bands | undefined;
+  const bins = new Uint8Array(peaks.length * 2);
+  bins.set(peaks);
+  if (whole) {
+    swings = new Uint8Array(whole.length * 2).fill(128);
+    swings.set(whole);
+  }
+  // More of a room track arrived. Its stems stay while they are read again.
+  if (same) {
+    bins.set(same.bins.subarray(peaks.length), peaks.length);
+    const old = swingsOf(same.bins);
+    if (old) swings?.set(old.subarray(old.length / 2), old.length / 2);
+  }
+  return { bins, swings };
+}
+
 // Published buffers can still be in use by the local painter. Copy only
 // once per batch, and keep the same buffer for unchanged cache hits.
 export function mergeRegions(
@@ -46,21 +66,11 @@ export function mergeRegions(
   key: string,
   updates: RegionUpdate[],
 ): PartLayer {
-  const prior =
-    previous?.key === key && previous.peaks === peaks ? previous : undefined;
-  // Only a track with swings of its own gets them for its stems, so both
-  // layers always share one look. A stem still being measured is silent.
-  const whole = swingsOf(peaks);
-  let bins = prior?.bins,
-    swings = bins && swingsOf(bins);
-  if (!bins) {
-    bins = new Uint8Array(peaks.length * 2);
-    bins.set(peaks);
-    if (whole) {
-      swings = new Uint8Array(whole.length * 2).fill(128);
-      swings.set(whole);
-    }
-  }
+  const same = previous?.key === key ? previous : undefined;
+  const prior = same?.peaks === peaks ? same : undefined;
+  let { bins, swings } = prior
+    ? { bins: prior.bins, swings: swingsOf(prior.bins) }
+    : startLayer(peaks, same);
   for (const { offset, bytes, swings: part } of updates) {
     const start = peaks.length + 4 * offset;
     if (prior && bins === prior.bins) {
@@ -71,6 +81,7 @@ export function mergeRegions(
     bins.set(bytes, start);
     if (part) swings?.set(part, start / 2);
   }
-  if (bins !== prior?.bins) keepSwings(bins, swings);
-  return prior && bins === prior.bins ? prior : { key, peaks, bins };
+  if (prior && bins === prior.bins) return prior;
+  keepSwings(bins, swings);
+  return { key, peaks, bins };
 }

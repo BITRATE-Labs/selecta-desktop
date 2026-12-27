@@ -46,9 +46,13 @@ body {
 #start [role="alert"] {
   color: #ff7182;
 }
-/* A browser tab has no window to minimize, maximize or close. */
-.windowTools {
+/* A browser tab has no window to minimize, maximize or close. The cog stays. */
+.windowTools:not(:has([data-id="title-settings"])),
+.windowTools > [data-id^="window-"] {
   display: none !important;
+}
+body {
+  --window-tools: 0px;
 }
 /* Title bar buttons for what the browser can't do yet (web/PARITY.md):
    recording and replays, audio devices, controllers. Their menu items are

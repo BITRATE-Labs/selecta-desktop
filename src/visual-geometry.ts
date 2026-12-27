@@ -67,6 +67,7 @@ export function assignContent(
     ...(content === "text" && !String(z.text ?? "").trim()
       ? { text: z.id }
       : {}),
+    ...(z.shape === "logo" ? { shape: undefined } : {}),
     ...(content !== "blank" && z.color === "transparent"
       ? { color: "#000000" }
       : {}),

@@ -1,0 +1,406 @@
+import type { Library, Song } from "./api";
+import {
+  beatportSource,
+  folderSource,
+  type Source,
+} from "./source-sections.ts";
+import { computersSource, isComputer } from "./computer-rows.ts";
+
+export type Cue = {
+  origin?: string;
+  key: string;
+  name: string;
+  at: number;
+  end?: number | null;
+  slot?: number | null;
+  /** A pad can also be a memory cue. Cues without a pad always count. */
+  memory?: boolean;
+  kind: string;
+  /** The look an imported cue arrived with. The DJ's own choice wins. */
+  art?: import("./cue-art").CueArt;
+};
+export type SourceFolder = {
+  key: string;
+  name: string;
+  depth: number;
+  at: number;
+};
+export type Playlist = {
+  originIds?: string[];
+  overlay?: import("./playlist-additions").Overlay;
+  key: string;
+  name: string;
+  folder: string[];
+  ids: string[];
+  /** One key per occurrence of a track in this playlist. */
+  rows?: string[];
+  group?: string;
+  from?: string;
+  notes?: Record<string, string>;
+  // Beatport lists read from Rekordbox's cache: where they came from, and
+  // why rows may be missing.
+  note?: string;
+  warning?: string;
+  // An account playlist whose tracks were not read yet.
+  unread?: boolean;
+};
+export function playlistName(
+  lists: readonly Pick<Playlist, "name">[] = [],
+  now = new Date(),
+) {
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return freeName(local.toISOString().slice(0, 19), lists);
+}
+export function freeName(
+  wanted: string,
+  lists: readonly Pick<Playlist, "name">[],
+) {
+  const names = new Set(lists.map((l) => l.name.toLowerCase()));
+  let name = wanted;
+  for (let n = 2; names.has(name.toLowerCase()); n++)
+    name = wanted + " (" + n + ")";
+  return name;
+}
+
+export type Fields = Record<string, string>;
+export type Imported = {
+  fields: Fields;
+  cues: Cue[];
+  tempos: Fields[];
+  markers: Fields[];
+  issue: string;
+};
+export type Edits = {
+  phrase_anchor?: number | null;
+  primary_drop?: number | null;
+  phrases?: import("./api").PhraseOverride[];
+  styles?: Record<string, import("./cue-art").CueArt>;
+  manual: boolean;
+  pinned: string[];
+  cues: Cue[];
+  hidden: string[];
+};
+export type Note = { text?: string; hover?: boolean; cue?: Cue };
+export type Notes = {
+  when?: Record<string, unknown>;
+  track?: string;
+  on?: Record<string, Note>;
+  places?: Cue[];
+};
+export type LinkedLibrary = {
+  rowNotes?: Record<string, Record<string, string>>;
+  native?: boolean;
+  file: string;
+  stamp: string;
+  items: Record<string, Imported>;
+  lists: Playlist[];
+  outline?: SourceFolder[];
+  missing: number;
+  skipped_refs: number;
+};
+export const providerNames = {
+  serato: "Serato",
+  virtualdj: "VirtualDJ",
+  traktor: "Traktor Pro",
+  engine: "Engine DJ",
+  usb: "Rekordbox USB",
+  mixxx: "Mixxx",
+  djay: "djay Pro",
+  itunes: "Apple Music / iTunes",
+  musicbee: "MusicBee",
+  mediamonkey: "MediaMonkey",
+} as const;
+export type Provider = keyof typeof providerNames;
+export const providers = Object.keys(providerNames) as Provider[];
+export function links(catalog: Catalog | undefined) {
+  const out: { key: "xml" | Provider; link: LinkedLibrary }[] = [];
+  if (catalog?.linked) out.push({ key: "xml", link: catalog.linked });
+  for (const key of providers) {
+    const source = catalog?.collections?.[key];
+    if (source) out.push({ key, link: source.link });
+  }
+  return out;
+}
+export const linkSource = (key: "xml" | Provider): Source => ({
+  key,
+  name: key === "xml" ? "Rekordbox" : providerNames[key],
+});
+export type Catalog = {
+  folders?: { key: string; name: string }[];
+  shelf?: Record<
+    string,
+    {
+      name?: string;
+      from?: string;
+      folder?: boolean;
+      gone?: boolean;
+      rows?: { key: string; note?: string }[];
+    }
+  >;
+  additions?: import("./playlist-additions").Additions[];
+  beatport?: import("./beatport").Shelf;
+  playlist_references?: Record<
+    string,
+    {
+      title?: string;
+      artist?: string;
+      key?: string;
+      bpm?: string;
+      seconds?: string;
+      from?: string;
+    }
+  >;
+  private_lists?: string[];
+  selecta_links?: Record<string, import("./selecta-data").Link>;
+  selecta_files?: Record<string, string>;
+  selecta_vault?: string[];
+  private_tracks?: string[];
+  /** Later versions of private files, and linked rows that hold one. */
+  private_from?: Record<string, string>;
+  previews_off?: boolean;
+  source_paused?: boolean;
+  native_ids?: Record<string, { id: string; stamp: string }>;
+  linked?: LinkedLibrary | null;
+  collections?: Partial<
+    Record<
+      Provider,
+      {
+        link: LinkedLibrary;
+        ids: Record<string, { id: string; stamp: string }>;
+        volume?: string | null;
+      }
+    >
+  >;
+  local: Record<string, Edits>;
+  notes?: Record<string, Notes>;
+  playlists: Playlist[];
+  jumps: number[];
+  jumps2?: number[];
+};
+export type Progress = {
+  provider?: Provider;
+  active: boolean;
+  folder: boolean;
+  completed: number;
+  total: number;
+  cancel: boolean;
+};
+
+type Sources = ReturnType<typeof links>;
+
+function withShelf(lib: Library, sources: Sources): Library {
+  const shelf = lib.catalog?.shelf;
+  if (!lib.catalog || !shelf) return lib;
+  const groups: NonNullable<Catalog["folders"]> = [];
+  const notes = new Map<string, Record<string, string>>();
+  const providers = new Map(
+    sources.map(
+      ({ key, link }) => [key === "xml" ? "rekordbox" : key, link] as const,
+    ),
+  );
+  for (const [key, item] of Object.entries(shelf)) {
+    if (item.gone) continue;
+    if (item.folder && item.name) groups.push({ key, name: item.name });
+    const rows = item.rows?.filter((r) => r.note);
+    if (!rows?.length) continue;
+    const text = Object.fromEntries(rows.map((r) => [r.key, r.note!]));
+    const at = key.indexOf(":");
+    if (at < 0) notes.set(key, text);
+    else {
+      const link = providers.get(key.slice(0, at) as Provider | "rekordbox");
+      if (link) (link.rowNotes ??= {})[key.slice(at + 1)] = text;
+    }
+  }
+  groups.sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    ...lib,
+    catalog: {
+      ...lib.catalog,
+      folders: groups,
+      playlists: lib.catalog.playlists.map((l) => ({
+        ...l,
+        from: shelf[l.key]?.from,
+        notes: notes.get(l.key),
+      })),
+    },
+  };
+}
+
+function importedTracks(sources: Sources) {
+  const raw: Record<string, Imported> = {};
+  const from: Record<string, Source> = {};
+  for (const { key, link } of sources) {
+    const source = linkSource(key);
+    for (const [id, item] of Object.entries(link.items)) {
+      const earlier = raw[id];
+      const cues = item.cues.map((c) => ({
+        ...c,
+        origin: source.name,
+      }));
+      from[id] ??= source;
+      raw[id] = earlier
+        ? { ...earlier, cues: [...earlier.cues, ...cues] }
+        : { ...item, cues };
+    }
+  }
+  return { raw, from };
+}
+
+type Reference = NonNullable<Catalog["playlist_references"]>[string];
+function providerRow(id: string, label?: Reference): Song | undefined {
+  const match = /^ref:(beatport|soundcloud):([1-9]\d{0,18})$/.exec(id);
+  if (!match) return;
+  const [, service, number] = match;
+  const provider = service === "beatport" ? "Beatport" : "SoundCloud";
+  return {
+    id,
+    path: "",
+    title: label?.title || provider + " #" + number,
+    artist: label?.artist || provider,
+    key: label?.key || "",
+    tagged: !!Number(label?.bpm),
+    marks: { bpm: Number(label?.bpm) || 120, grid: 0, cue: 0, drop: 0 },
+    meta:
+      service === "beatport"
+        ? { BeatportID: number }
+        : { SoundCloudID: number },
+    unavailable: provider + " link · No local audio",
+  };
+}
+
+function referenceRow(id: string, label?: Reference): Song | undefined {
+  // It waits for another DJ or computer, or its file is lost.
+  if (
+    label &&
+    (isComputer(id) || /^(?:[0-9a-f]{64}|waiting:[0-9a-f]{16})$/.test(id))
+  ) {
+    return {
+      id,
+      path: "",
+      title: label.title || "Missing recording",
+      artist: label.artist || "",
+      key: label.key || "",
+      tagged: !!Number(label.bpm),
+      marks: { bpm: Number(label.bpm) || 120, grid: 0, cue: 0, drop: 0 },
+      meta: label.seconds ? { TotalTime: label.seconds } : {},
+      unavailable: "No local audio",
+      away: label.from,
+    };
+  }
+  return providerRow(id, label);
+}
+
+function playlistSongs(lib: Library) {
+  const songs: Song[] = [...lib.songs];
+  // References are playlist rows only. Never turn one into a local audio ID.
+  const displayed = new Set(songs.map((s) => s.id));
+  const labels = lib.catalog?.playlist_references;
+  for (const list of lib.catalog?.playlists ?? []) {
+    for (const id of list.ids) {
+      if (displayed.has(id)) continue;
+      const row = referenceRow(id, labels?.[id]);
+      if (!row) continue;
+      displayed.add(id);
+      songs.push(row);
+    }
+  }
+  return songs;
+}
+
+function privateTracks(catalog: Catalog | undefined, sources: Sources) {
+  const locked = new Set(catalog?.private_lists);
+  const privateMarks = new Set(catalog?.private_tracks);
+  // Covered by an earlier version, or kept from its private playlist.
+  const covered = new Set(Object.keys(catalog?.private_from ?? {}));
+  const privateFromList = new Set(
+    [
+      ...(catalog?.playlists ?? []),
+      ...sources.flatMap(({ link }) => link.lists),
+    ]
+      .filter((l) => locked.has(l.key))
+      .flatMap((l) => l.ids),
+  );
+  for (const list of catalog?.additions ?? []) {
+    if (locked.has(list.key))
+      for (const row of list.rows) privateFromList.add(row.id);
+  }
+  return { privateMarks, covered, privateFromList };
+}
+
+function addMissingImports(songs: Song[], raw: Record<string, Imported>) {
+  for (const [id, imported] of Object.entries(raw)) {
+    if (!imported.issue) continue;
+    const fields = imported.fields;
+    songs.push({
+      id,
+      path: fields.Location ?? "",
+      title: fields.Name || "Unavailable track",
+      artist: fields.Artist ?? "",
+      key: fields.Tonality ?? "",
+      tagged: !!Number(fields.AverageBpm),
+      marks: {
+        bpm: Number(fields.AverageBpm) || 120,
+        grid: 0,
+        cue: 0,
+        drop: 0,
+      },
+      unavailable: imported.issue,
+    });
+  }
+}
+
+export function decorate(lib: Library): Library {
+  const sources = links(lib.catalog);
+  lib = withShelf(lib, sources);
+  const { raw, from } = importedTracks(sources);
+  const songs = playlistSongs(lib);
+  const { privateMarks, covered, privateFromList } = privateTracks(
+    lib.catalog,
+    sources,
+  );
+  const vault = new Set(lib.catalog?.selecta_vault);
+  addMissingImports(songs, raw);
+  const demos = new Set([lib.demos, lib.practice].flat());
+  const whence = (s: Song) =>
+    s.id.startsWith("ref:beatport:")
+      ? beatportSource
+      : isComputer(s.away ?? "")
+        ? computersSource
+        : s.path && !demos.has(s.id)
+          ? folderSource
+          : undefined;
+  return {
+    ...lib,
+    songs: songs.map((s) => {
+      const source = raw[s.id],
+        meta = { ...s.meta, ...source?.fields };
+      return {
+        ...s,
+        vaulted: vault.has(s.id),
+        privateTrack:
+          privateMarks.has(s.id) ||
+          (covered.has(s.id) && !privateFromList.has(s.id)),
+        privateList: privateFromList.has(s.id),
+        meta,
+        mine: lib.catalog?.local[s.id],
+        notes: lib.catalog?.notes?.[s.id],
+        source,
+        from: from[s.id] ?? whence(s),
+        localPlays: lib.totals?.[s.id] ?? 0,
+        sourcePlays: Math.max(0, Number(meta.PlayCount) || 0),
+      };
+    }),
+  };
+}
+export function reconcilePlays(lib: Library, recent: [string, number][]) {
+  const map = new Map(recent);
+  if (!recent.some(([key, n]) => n > (lib.totals?.[key] ?? 0))) return lib;
+  return {
+    ...lib,
+    totals: { ...lib.totals, ...Object.fromEntries(recent) },
+    songs: lib.songs.map((s) =>
+      map.has(s.id) ? { ...s, localPlays: map.get(s.id) } : s,
+    ),
+  };
+}
+export const djPlays = (s: Song) => (s.localPlays ?? 0) + (s.sourcePlays ?? 0);

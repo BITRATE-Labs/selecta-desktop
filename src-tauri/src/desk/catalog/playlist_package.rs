@@ -39,7 +39,7 @@ pub(in crate::desk) struct Analysis {
     pub marks: Marks,
     pub has_grid: bool,
     pub tagged: bool,
-    pub notes: shared::Notes,
+    pub notes: shared::Edits,
 }
 impl Analysis {
     /// Drop or shorten what doesn't fit the decoded file. A linked library
@@ -84,6 +84,14 @@ impl Analysis {
         self.marks.validate(frames)?;
         let len = frames as u64;
         let notes = &self.notes;
+        ensure!(
+            notes
+                .styles
+                .values()
+                .chain(notes.cues.iter().filter_map(|cue| cue.art.as_ref()))
+                .all(|art| art.icon != shared::Symbol::Note),
+            "The note icon is only for places"
+        );
         let edits = notes.phrases.as_deref().unwrap_or_default();
         ensure!(
             notes.cues.len() <= 4096 && edits.len() <= 4096,
@@ -116,7 +124,7 @@ impl Analysis {
     }
 }
 
-fn provider(id: &str) -> bool {
+pub(super) fn provider(id: &str) -> bool {
     let (digits, limit) = if let Some(raw) = id.strip_prefix("ref:soundcloud:") {
         (raw, 19)
     } else if let Some(raw) = id.strip_prefix("ref:beatport:") {
@@ -288,7 +296,7 @@ pub(super) fn extract(path: &Path, expected: &Manifest, target: &Path) -> Result
 }
 
 pub(in crate::desk) fn apply_analysis(entry: &mut Entry, row: &Row) -> Result<()> {
-    let frames = verified_frames_while(entry, &|| true)?;
+    let frames = playable_frames(entry)?;
     apply_verified(entry, row, frames)
 }
 /// `frames` is the length of the decoded, verified file.
@@ -363,7 +371,7 @@ fn ordered(c: &Catalog, native: &rekordbox::Source, key: &str) -> Result<List> {
     };
     let originals = edition.as_ref().map_or(&source.lists, |e| &e.index.lists);
     let mut list = list.clone();
-    if let Some(combined) = c.copy_including_additions(key, originals) {
+    if let Some(combined) = c.copy_including_additions(key, originals, false) {
         list.ids = combined.ids;
     }
     Ok(list)

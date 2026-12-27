@@ -1,9 +1,9 @@
 use super::*;
-fn registered() -> Mapping {
-    let mut s = Mapping::default();
-    s.flx.entry("flx".into()).or_default();
-    s
-}
+
+mod e1;
+mod fixtures;
+use fixtures::{DECK_NOTES, FLX10_STATE, decoded, input, registered};
+
 #[test]
 fn only_an_unambiguous_flx10_name_matches() {
     for name in [
@@ -43,17 +43,6 @@ fn native_pair_is_per_deck_and_device() {
     assert!(s.parse("flx", &[0xb0, 51, 7]).is_none());
 }
 
-fn input(a: u8, b: u8, c: u8) -> Gesture {
-    registered()
-        .parse("flx", &[a, b, c])
-        .unwrap_or_else(|| panic!("{a:x} {b:x} {c:x}"))
-}
-fn decoded(status: u8, n: u8, raw: u16) -> Gesture {
-    let mut s = registered();
-    assert!(s.parse("flx", &[status, n, (raw >> 7) as u8]).is_none());
-    s.parse("flx", &[status, n + 32, (raw & 127) as u8])
-        .unwrap()
-}
 #[test]
 fn all_eight_pad_banks_and_both_pages_are_explicit_even_after_a_layer_change() {
     let mut s = registered();
@@ -83,50 +72,17 @@ fn all_eight_pad_banks_and_both_pages_are_explicit_even_after_a_layer_change() {
 fn e1_deck_and_browser_controls_cover_four_independent_layers() {
     for side in 0..4 {
         let letter = ["a", "b", "c", "d"][side as usize];
-        for (n, target) in [
-            (0x0b, "play"),
-            (0x0c, "hold"),
-            (0x36, "touch"),
-            (0x58, "sync"),
-            (0x5c, "syncmaster"),
-            (0x41, "reset"),
-            (0x60, "range"),
-            // E1 D8: Key Sync press, long press, and Shift for Master Tempo.
-            (0x65, "keysync"),
-            (0x1a, "keyreset"),
-            (0x64, "lock"),
-            (0x51, "prev"),
-            (61, "prevhot"),
-            (62, "nexthot"),
-            (73, "markcue"),
-            (66, "markdrop"),
-            (67, "guidance"),
-            (0x53, "next"),
-            (0x10, "loopin"),
-            (0x11, "loopout"),
-            (0x14, "four"),
-            (0x4c, "half"),
-            (0x4d, "double"),
-            (0x59, "return"),
-            // Shift + Play returns to the cue, Shift + Cue to the track start.
-            (71, "return"),
-            (72, "start"),
-            (0x5a, "drop"),
-            (0x4a, "link"),
-            (0x15, "reverse"),
-            (0x35, "quantize"),
-            (0x40, "slip"),
-            (0x5e, "left4"),
-            (0x5f, "right4"),
-            (0x61, "left16"),
-            (0x62, "right16"),
-            (0x54, "cue"),
-        ] {
+        for &(n, target) in DECK_NOTES {
             assert_eq!(
                 input(0x90 + side, n, 127).target,
                 format!("{letter}.{target}")
             );
         }
+        assert!(
+            registered()
+                .parse("flx", &[0x90 + side, 0x4a, 127])
+                .is_none()
+        );
         assert_eq!(
             input(0x96, 0x46 + side, 127).target,
             format!("{letter}.load")
@@ -302,107 +258,14 @@ fn jump_feedback_follows_the_users_order_on_each_page_and_shift_reverses_it() {
 }
 #[test]
 fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
-    let mut p = feedback::Panel {
-        camelot: true,
-        modes: [2, 0, 6, 2, 0, 0, 0, 0],
-        pages: [0, 1, 0, 1, 0, 0, 0, 0],
-        ..Default::default()
-    };
-    for d in &mut p.board.decks {
-        d.length = 48000 * 131;
-        d.marks.bpm = 174.;
-        d.marks.cue = 24000.;
-        d.pos = 61. * 48000.;
-        d.playing = true;
-    }
-    p.key = [1, 2, 3, 4, 0, 0, 0, 0];
-    p.board.decks[2].key_shift = -2;
-    p.board.decks[2].tempo_lock = true;
-    p.level = [0.5; selecta_engine::DECKS];
-    p.cue_bits[1] = 1 << 9;
-    p.phones.cue[2] = true;
-    p.board.decks[3].sync = true;
-    p.board.decks[3].leader = 0;
-    // A named sync source is separate from the single tempo master.
-    p.board.decks[3].explicit_sync = true;
-    p.lead = Some(1);
+    let p = e1::playing_panel();
     let mut out = feedback::Driver::default();
     let pref = Preferences::default();
     out.draw(p, pref);
-    let has = |s, n, v| out.packets.contains(&[s, n, v]);
-    for i in 0..4u8 {
-        assert!(has(0x9f, 0x18 + i, if i == 1 { 127 } else { 0 }));
-        assert!(has(0x90 + i, 92, if i == 1 { 127 } else { 0 }));
-        assert!(has(0x90 + i, 0x0b, 127) && has(0xbf, 9 + i, 1));
-        assert!(has(0xbf, 0x14 + i, 13) && has(0xbf, 0x34 + i, 76));
-        assert!(has(0xbf, 0x18 + i, 39) && has(0xbf, 0x38 + i, 8));
-        assert!(has(0xbf, 0x1c + i, 0) && has(0xbf, 0x3c + i, 100));
-        assert!(has(0xbf, 0x42 + 2 * i, 1) && has(0xbf, 0x43 + 2 * i, 1));
-        assert!(has(0xb0 + i, 0x49, i + 1));
-        assert!(has(0x9f, 0x5d + i, 0));
-        // A free fader parked at zero must not look locked.
-        assert!(has(0x90 + i, 65, if i == 2 { 127 } else { 0 }));
-        for (alternate, normal) in [
-            (26, 101),
-            (75, 27),
-            (76, 20),
-            (77, 20),
-            (80, 20),
-            (96, 65),
-            (120, 88),
-        ] {
-            let note = |n| {
-                out.packets
-                    .iter()
-                    .find(|x| x[0] == 0x90 + i && x[1] == n)
-                    .unwrap()[2]
-            };
-            assert_eq!(note(normal), note(alternate));
-        }
-        for color in 0..6 {
-            let note = |n| {
-                out.packets
-                    .iter()
-                    .find(|x| x[0] == 0x96 && x[1] == n)
-                    .unwrap()[2]
-            };
-            assert_eq!(note(color), note(color + 8));
-        }
-        assert!(has(0xb0 + i, 2, 111));
-    }
-    assert!(has(0x92, 84, 127) && has(0xb2, 0x4a, 11));
-    assert!(has(0x9f, 0x1f, 127) && has(0x9f, 0x5b, 127));
-    assert!(has(0x99, 9, 9) && has(0x9d, 0x28, 41));
-    assert!(
-        !out.packets
-            .iter()
-            .any(|v| v[1] > 127 || v[2] > 127 || v[0] == 0xb6)
-    );
+    e1::initial_packets(&out);
     out.draw(p, pref);
     assert!(out.packets.is_empty());
-    p.board.decks[0].marks.bpm = 174.1;
-    out.draw(p, pref);
-    // The follower is now running 174.1/174 of the original speed.
-    // Speed becomes 5002. The lock light follows the latch independently.
-    assert_eq!(
-        out.packets,
-        [
-            [0xbf, 20, 13],
-            [0xbf, 52, 77],
-            [0xbf, 23, 13],
-            [0xbf, 55, 77],
-            [0xbf, 27, 39],
-            [0xbf, 59, 10]
-        ]
-    );
-    out.draw(
-        p,
-        Preferences {
-            remaining: true,
-            ..pref
-        },
-    );
-    assert!(out.packets.contains(&[0xbf, 0x43, 10]));
+    e1::check_follow_speed(&mut out, p, pref);
     out.dark();
     assert!(out.packets.contains(&[0x90, 11, 0]));
     assert!(out.packets.contains(&[0x9f, 0x60, 127]));
@@ -552,66 +415,11 @@ fn stale_browser_messages_are_discarded_as_a_unit_after_a_window_stall_or_review
 
 #[test]
 fn e1_profile_addresses() {
-    use std::collections::BTreeMap;
-    let mut inputs = BTreeMap::new();
-    for channel in 0..16u8 {
-        for status in [0x90 + channel, 0xb0 + channel] {
-            for number in 0..128u8 {
-                let mut m = registered();
-                let first = m.parse("flx", &[status, number, 127]);
-                if let Some(g) = first {
-                    inputs.insert((u16::from(status) << 8) | u16::from(number), g.target);
-                } else if status >= 0xb0
-                    && number < 32
-                    && let Some(g) = m.parse("flx", &[status, number + 32, 127])
-                    && g.fine
-                {
-                    for byte in [number, number + 32] {
-                        let prev = inputs
-                            .insert((u16::from(status) << 8) | u16::from(byte), g.target.clone());
-                        assert!(prev.is_none(), "Ambiguous CC {byte}");
-                    }
-                }
-            }
-        }
-    }
-    let mut outputs = std::collections::BTreeSet::new();
-    let mut panel = feedback::Panel::default();
-    for d in &mut panel.board.decks {
-        d.length = 480000;
-        d.marks.bpm = 174.;
-    }
-    for mode in 0..8 {
-        for page in 0..2 {
-            let mut driver = feedback::Driver::default();
-            panel.modes = [mode; selecta_engine::DECKS];
-            panel.pages = [page; selecta_engine::DECKS];
-            driver.draw(panel, Preferences::default());
-            for &[status, n, v] in &driver.packets {
-                assert!(v < 128 && n < 128);
-                outputs.insert((u16::from(status) << 8) | u16::from(n));
-            }
-        }
-    }
-    // Every normal and shifted pad on every layer, across all modes and pages.
-    for status in 0x97..=0x9eu16 {
-        for note in 0..128 {
-            let id = (status << 8) | note;
-            assert!(inputs.contains_key(&id) && outputs.contains(&id));
-        }
-    }
-    assert_eq!(inputs.len(), 1611);
-    assert!(outputs.remove(&0x9663), "Master Cue mirror outside E1");
-    // E1 gives the key format channels 1 to 4 but status 9F. The audit follows
-    // the status column, so the channel reading counts as outside it.
-    for id in 0x9000..=0x9300u16 {
-        if id & 0xff == 0 {
-            assert!(
-                outputs.remove(&(id | 0x5b)),
-                "Key format on the deck channel"
-            );
-        }
-    }
+    let inputs = e1::inputs();
+    let mut outputs = e1::outputs();
+    e1::check_pads_and_links(&inputs, &outputs);
+    assert_eq!(inputs.len(), 1607);
+    e1::remove_mirrors(&mut outputs);
     assert_eq!(outputs.len(), 1423);
     if std::env::var_os("SELECTA_DESKTOP_E1_AUDIT").is_some() {
         println!(
@@ -739,6 +547,40 @@ fn separate_controller_edits_never_restore_a_stale_form() {
 }
 
 #[test]
+fn every_sync_lamp_blinks_while_a_hand_has_the_deck_off_the_beat() {
+    for (name, lamps) in [
+        ("DDJ-FLX4", vec![[0x90, 88]]),
+        ("DDJ-FLX6", vec![[0x90, 88], [0x90, 93]]),
+        ("DDJ-FLX10", vec![[0x90, 88], [0x90, 120], [0x9f, 0x1c]]),
+    ] {
+        let mut out = Model::detect(name).unwrap().lights();
+        let mut p = feedback::Panel::default();
+        // The Master keeps its own Sync switch and blinks either way.
+        for (sync, loose, blink, lit) in [
+            (true, false, true, true),
+            (true, true, true, false),
+            (true, true, false, true),
+            (false, true, true, false),
+            (false, true, false, true),
+            (false, false, false, false),
+        ] {
+            p.board.decks[0].sync = sync;
+            p.board.decks[0].loose = loose;
+            p.blink = blink;
+            out.draw(p, Preferences::default(), false);
+            for lamp in &lamps {
+                let sent = out.packets().iter().find(|m| m[..2] == lamp[..]);
+                assert_eq!(
+                    sent,
+                    Some(&[lamp[0], lamp[1], if lit { 127 } else { 0 }]),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn an_external_strip_owns_its_meter_until_usb_returns() {
     let mut p = feedback::Panel {
         level: [0.25; selecta_engine::DECKS],
@@ -761,131 +603,6 @@ fn an_external_strip_owns_its_meter_until_usb_returns() {
     assert!(!driver.packets.iter().any(|row| row[..2] == [0xb2, 2]));
 }
 
-// The reply a DDJ-FLX10 sent to its state request on a real unit. Opposite
-// switch positions arrive as notes, faders and knobs as 14-bit pairs.
-const FLX10_STATE: [[u8; 3]; 121] = [
-    [0xb0, 0x00, 0x41],
-    [0xb0, 0x20, 0x33],
-    [0xb2, 0x00, 0x41],
-    [0xb2, 0x20, 0x33],
-    [0xb3, 0x00, 0x2d],
-    [0xb3, 0x20, 0x68],
-    [0xb0, 0x04, 0x3f],
-    [0xb0, 0x24, 0x67],
-    [0xb1, 0x04, 0x42],
-    [0xb1, 0x24, 0x4d],
-    [0xb2, 0x04, 0x46],
-    [0xb2, 0x24, 0x76],
-    [0xb3, 0x04, 0x36],
-    [0xb3, 0x24, 0x54],
-    [0xb0, 0x07, 0x3f],
-    [0xb0, 0x27, 0x5f],
-    [0xb1, 0x07, 0x40],
-    [0xb1, 0x27, 0x00],
-    [0xb2, 0x07, 0x40],
-    [0xb2, 0x27, 0x00],
-    [0xb3, 0x07, 0x3f],
-    [0xb3, 0x27, 0x1d],
-    [0xb0, 0x0b, 0x3e],
-    [0xb0, 0x2b, 0x6b],
-    [0xb1, 0x0b, 0x40],
-    [0xb1, 0x2b, 0x42],
-    [0xb2, 0x0b, 0x40],
-    [0xb2, 0x2b, 0x53],
-    [0xb3, 0x0b, 0x3f],
-    [0xb3, 0x2b, 0x6f],
-    [0xb0, 0x0f, 0x60],
-    [0xb0, 0x2f, 0x00],
-    [0xb1, 0x0f, 0x7b],
-    [0xb1, 0x2f, 0x1a],
-    [0xb2, 0x0f, 0x00],
-    [0xb2, 0x2f, 0x00],
-    [0xb3, 0x0f, 0x6d],
-    [0xb3, 0x2f, 0x2b],
-    [0xb6, 0x17, 0x40],
-    [0xb6, 0x37, 0x00],
-    [0xb6, 0x18, 0x40],
-    [0xb6, 0x38, 0x00],
-    [0xb6, 0x19, 0x40],
-    [0xb6, 0x39, 0x00],
-    [0xb6, 0x1a, 0x3e],
-    [0xb6, 0x3a, 0x7b],
-    [0xb0, 0x13, 0x7f],
-    [0xb0, 0x33, 0x7f],
-    [0xb1, 0x13, 0x00],
-    [0xb1, 0x33, 0x00],
-    [0xb2, 0x13, 0x00],
-    [0xb2, 0x33, 0x00],
-    [0xb3, 0x13, 0x00],
-    [0xb3, 0x33, 0x00],
-    [0xb6, 0x1f, 0x43],
-    [0xb6, 0x3f, 0x28],
-    [0xb4, 0x02, 0x15],
-    [0xb4, 0x22, 0x0f],
-    [0xb6, 0x03, 0x40],
-    [0xb6, 0x23, 0x7a],
-    [0xb6, 0x07, 0x61],
-    [0xb6, 0x27, 0x36],
-    [0xb6, 0x0f, 0x3e],
-    [0xb6, 0x2f, 0x28],
-    [0x94, 0x13, 0x7f],
-    [0x90, 0x55, 0x7f],
-    [0x91, 0x55, 0x7f],
-    [0x92, 0x55, 0x7f],
-    [0x93, 0x55, 0x7f],
-    [0x92, 0x46, 0x00],
-    [0x93, 0x46, 0x00],
-    [0x90, 0x1d, 0x7f],
-    [0x91, 0x1d, 0x7f],
-    [0x92, 0x16, 0x7f],
-    [0x93, 0x1d, 0x7f],
-    [0x94, 0x21, 0x7f],
-    [0x92, 0x3c, 0x00],
-    [0x90, 0x3c, 0x7f],
-    [0x93, 0x3c, 0x00],
-    [0x91, 0x3c, 0x7f],
-    [0x96, 0x1b, 0x00],
-    [0x96, 0x1c, 0x00],
-    [0x96, 0x1d, 0x00],
-    [0x90, 0x3a, 0x7f],
-    [0x91, 0x3a, 0x7f],
-    [0x92, 0x3a, 0x7f],
-    [0x93, 0x3a, 0x7f],
-    [0x90, 0x3b, 0x00],
-    [0x91, 0x3b, 0x00],
-    [0x92, 0x3b, 0x00],
-    [0x93, 0x3b, 0x00],
-    [0x96, 0x1a, 0x00],
-    [0x96, 0x00, 0x00],
-    [0x96, 0x01, 0x00],
-    [0x96, 0x02, 0x00],
-    [0x96, 0x03, 0x00],
-    [0x96, 0x04, 0x00],
-    [0x96, 0x05, 0x00],
-    [0x96, 0x19, 0x00],
-    [0x94, 0x46, 0x00],
-    [0xb4, 0x30, 0x19],
-    [0xb4, 0x31, 0x19],
-    [0xb4, 0x32, 0x19],
-    [0xb4, 0x33, 0x19],
-    [0xb4, 0x34, 0x0f],
-    [0xb4, 0x35, 0x14],
-    [0xb4, 0x37, 0x1e],
-    [0xb4, 0x38, 0x1e],
-    [0xb4, 0x36, 0x55],
-    [0xb4, 0x39, 0x19],
-    [0xb4, 0x3a, 0x14],
-    [0xb4, 0x3b, 0x14],
-    [0xb4, 0x3c, 0x55],
-    [0xb4, 0x3d, 0x55],
-    [0x94, 0x60, 0x00],
-    [0xb4, 0x50, 0x09],
-    [0xb4, 0x70, 0x30],
-    [0xb6, 0x04, 0x40],
-    [0x92, 0x4e, 0x7f],
-    [0xb1, 0x00, 0x2d],
-    [0xb1, 0x20, 0x68],
-];
 #[test]
 fn state_reply_sets_switches_selectors_and_faders_without_pressing_anything() {
     assert_eq!(

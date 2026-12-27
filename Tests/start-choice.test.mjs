@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { changeChoices, getChoices } from "../src/control-choices.ts";
+import { openSettings, settingsSaved } from "../src/settings-store.ts";
+import { fakeSettings } from "./fake-settings.mjs";
 import { startChoice, chooseMode } from "../src/start-choice.ts";
 
 test("new profiles start one full phrase before the first drop by default", () => {
@@ -36,7 +38,12 @@ test("legacy off stays paused even if the controller profile is corrupt", async 
     },
   });
   try {
-    const reload = async (n) => import("../src/control-choices.ts?test=" + n);
+    const reload = async (n) => {
+      await settingsSaved();
+      if (n < 4) store.delete("test.settings");
+      await openSettings(async (op) => fakeSettings(op));
+      return { getChoices, changeChoices };
+    };
     const old = await reload(1);
     assert.equal(old.getChoices().live, false);
     assert.equal(old.getChoices().assisted, false);
@@ -52,6 +59,10 @@ test("legacy off stays paused even if the controller profile is corrupt", async 
     assert.equal(restored.getChoices().live, false);
     assert.equal(restored.getChoices().assisted, true);
     assert.equal(restored.getChoices().start, "memory");
+    assert.equal(
+      store.get(key),
+      JSON.stringify({ assisted: "false", start: "bad" }),
+    );
   } finally {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
     else delete globalThis.localStorage;

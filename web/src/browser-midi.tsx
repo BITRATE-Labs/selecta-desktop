@@ -6,8 +6,39 @@ import { Pop } from "../../src/widgets";
 import { PracticeDesk } from "./practice-wasm";
 import { Controller, midiTargets, pickupPreferences } from "./midi-controls";
 import { midi } from "./commands";
-import { keep } from "./saved";
 import { MidiPorts, type Response } from "./midi-ports";
+
+function ControllerStatus({ ports }: { ports: MidiPorts }) {
+  const current = ports.connected;
+  if (current)
+    return (
+      <>
+        <strong>{current.input.name}</strong>
+        <p role="status">
+          {current.output ? "Connected" : "Connected · no lights"}
+        </p>
+      </>
+    );
+  return (
+    <>
+      <p role="status">
+        {ports.waiting
+          ? "Reconnecting…"
+          : ports.choices().length
+            ? "Choose a controller"
+            : "Connect a DDJ-FLX4, FLX6 or FLX10."}
+      </p>
+      {ports.choices().map(({ input, output }, index, list) => (
+        <button
+          key={JSON.stringify([input.id, output?.id])}
+          onClick={() => void ports.connect(list[index])}
+        >
+          {index + 1}. {input.name} → {output?.name ?? "Input only"}
+        </button>
+      ))}
+    </>
+  );
+}
 
 export function installMidi(
   module: WebAssembly.Module,
@@ -38,7 +69,7 @@ export function installMidi(
   midi.read = () => pickup;
   midi.write = async (input) => {
     const next = pickupPreferences(input);
-    await keep("midi_pickup", next);
+    await ask({ cmd: "midi_pickup", ...next });
     pickup = next;
     control.setPickup(next);
   };
@@ -107,7 +138,6 @@ export function installMidi(
         setPending(false);
       }
     }
-    const current = ports.connected;
     return (
       <Pop title="Controller" close={close} dismissOutside>
         <div className="webController">
@@ -118,31 +148,8 @@ export function installMidi(
             </p>
           ) : (
             <>
-              {current ? (
-                <>
-                  <strong>{current.input.name}</strong>
-                  <p role="status">
-                    {current.output
-                      ? "Controls and lights connected"
-                      : "Controls connected. No MIDI output for lights."}
-                  </p>
-                </>
-              ) : ports.enabled ? (
-                <>
-                  <p role="status">
-                    {ports.waiting
-                      ? "Waiting for your controller to reconnect."
-                      : "Choose a controller. If none appear, connect a DDJ-FLX4, FLX6 or FLX10."}
-                  </p>
-                  {ports.choices().map(({ input, output }, index, list) => (
-                    <button
-                      key={JSON.stringify([input.id, output?.id])}
-                      onClick={() => void ports.connect(list[index])}
-                    >
-                      {index + 1}. {input.name} → {output?.name ?? "Input only"}
-                    </button>
-                  ))}
-                </>
+              {ports.connected || ports.enabled ? (
+                <ControllerStatus ports={ports} />
               ) : (
                 <>
                   <p>Connect a DDJ-FLX4, FLX6 or FLX10.</p>
@@ -155,12 +162,7 @@ export function installMidi(
                     />{" "}
                     Read knob and fader positions on connect
                   </label>
-                  {sync && (
-                    <small>
-                      FLX4 and FLX10 need SysEx permission. This can change live
-                      levels.
-                    </small>
-                  )}
+                  {sync && <small>This can change live levels.</small>}
                   <button
                     className="primary"
                     data-id="web-midi-connect"
@@ -176,7 +178,6 @@ export function installMidi(
               {(error || ports.error) && (
                 <span role="alert">{error || ports.error}</span>
               )}
-              <small>Audio stays on the browser output.</small>
             </>
           )}
         </div>

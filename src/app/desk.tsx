@@ -1,0 +1,696 @@
+import { PhysicalContext } from "../physical";
+import { seen } from "../settings-store";
+import { deskInvite } from "../room-link";
+import { useAutoMix } from "../use-auto-mix";
+import { deckOrder } from "../deck-order";
+import { DeskProviders } from "../desk-providers";
+import { RoomPointers } from "../pointers";
+import { useAnalysis } from "../use-phrases";
+import { useState, useRef, useEffect, useCallback } from "react";
+import {
+  type Song,
+  songMap,
+  type Snapshot,
+  type Review,
+  send,
+  complain,
+} from "../api";
+import { OpenSampler } from "../sample-editor";
+import { Logo } from "../widgets";
+import { type EntryPoint } from "../beatport";
+import { TextScale } from "../display";
+import { useExplorer } from "../explorer";
+import { recoveryDeck } from "../deck-drop";
+import { type Found } from "../settings";
+import { readFolder } from "../source";
+import { MenuBar } from "../menus";
+import { developmentMenu } from "../flags";
+import { canRequestLoad } from "../panels";
+import { useSlide } from "../library-resize";
+import { DeckHints } from "../deck-hints";
+import { Caption, ProfileControl } from "../caption";
+import { WindowTools } from "../window-tools";
+import { Reactions } from "../audience";
+import { MixProvider } from "../mix-context";
+import { LibraryNotes } from "../library-note-card";
+import { OpenTags } from "../tag-review";
+
+import { type Panel } from "./panels";
+import { useKeyboard, useKeyState } from "./keyboard";
+import { useController } from "./controller";
+import { useLaunch, useSetup } from "./launch";
+import { useLibrary, useLibraryRead } from "./library";
+import { useSources } from "./sources";
+import {
+  useDeskFeed,
+  usePaintedSnapshot,
+  useTrial,
+  useFeedState,
+} from "./snapshot";
+import { useLoads } from "./loads";
+import { deckSongs, deckTracks } from "./deck-tracks";
+import { dropTiming } from "./pair-countdown";
+import { useRecording, recordingCommands } from "./recording";
+import {
+  useDeskView,
+  useDeckHost,
+  usePreferences,
+  useDeckSelection,
+  jumpToSetting,
+  configurePane,
+  deskClasses,
+} from "./view";
+import { mixerCommands } from "./mixer";
+import { ReviewControls, RoomControls, RecordingControls } from "./transport";
+import { Navigation } from "../desk-navigation";
+import { Footer, LibraryBar, Countdown, StatusBar } from "../desk-footer";
+import { deckColumn, StackedWaves, Performance } from "./performance";
+import { TimelinePane, LibraryPane } from "./browser";
+import { SettingsPanels, RecordingPanels, Notices } from "./settings";
+import { DeckEditors, ImportPanels, SearchPanel } from "./editors";
+import {
+  SessionDialogs,
+  AudioDialogs,
+  HelpDialogs,
+  Startup,
+  DeskServices,
+} from "./dialogs";
+import { ProviderDialogs } from "./providers";
+import type { AppMenus } from "../main";
+import {
+  useListener,
+  useEndedRoom,
+  listenerMode,
+  roomState,
+  Listener,
+} from "./room";
+import { useLoadChoices, useHistory, useExample } from "./load-state";
+import { useTrackMenu, TrackMenu, DeckBuffers, TagEditor } from "./track-menu";
+
+export function App({
+  menus,
+  settingsWarning,
+}: {
+  menus: AppMenus;
+  settingsWarning: string;
+}) {
+  const trackMenu = useTrackMenu();
+  const [s, set] = useState<Snapshot>();
+  const collection = useLibrary();
+  const { lib, library } = collection;
+  const [reference, linkRecording] = useState<Song>();
+  const [tagSelection, reviewTags] = useState<Song[]>([]);
+  const setup = useSetup();
+  const {
+    stepSetup,
+    returnSetup,
+    checkedSetup,
+    incomingRoom,
+    setIncomingRoom,
+  } = setup;
+  const listenerView = useListener();
+  const [modal, show] = useState<Panel>(() =>
+      deskInvite(location.hash) ? "room" : "",
+    ),
+    [notice, say] = useState(""),
+    [crashed, crash] = useState(false),
+    [meta, history] = useState<Review>();
+  useEffect(() => {
+    if (modal) seen(modal);
+  }, [modal]);
+  useEffect(() => {
+    if (!incomingRoom || modal) return;
+    show("room");
+    setIncomingRoom("");
+  }, [incomingRoom, modal, setIncomingRoom]);
+  useEffect(() => {
+    send<boolean>("log", { action: "crashed" }).then((last) => {
+      crash(last);
+      window.setTimeout(() => crash(false), 20000);
+    }, complain);
+  }, []);
+  const [entryPoint, selectBeatport] = useState<EntryPoint>({});
+  const openBeatport = useCallback((request: EntryPoint = {}) => {
+    selectBeatport(request);
+    show("beatport");
+  }, []);
+  const [busy, doing] = useState("");
+  const recorder = useRecording(s, lib, modal, busy);
+  const { recording } = recorder;
+  const previousSpeakers = useRef(1);
+  const [menu, menuOpen] = useState(false);
+  const {
+    view: deskView,
+    shown,
+    shownCount,
+    pairOptions,
+    maximumZoom,
+    textSize,
+    stacked,
+  } = useDeskView(s, lib);
+  const { layout, patch, style, preset } = deskView;
+  const prefs = usePreferences();
+  const { customize, preferences, settings, setSettings, openSettings } = prefs;
+  const selection = useDeckSelection(pairOptions);
+  const { pair, editSample, editPage } = selection;
+  const { shown: browsing, away } = useSlide(layout.library);
+  const openXml = useCallback(() => show("xml"), []);
+  const openMusic = useCallback(() => show("music"), []);
+  const closePrefs = useCallback(() => preferences(undefined), [preferences]);
+  const {
+    q,
+    reviewing,
+    navigate,
+    monitorHost,
+    setMonitorHost,
+    browser,
+    headPercent,
+    setHeadDraft,
+    layoutSlot,
+    setLayoutSlot,
+    latest,
+  } = useDeckHost(s, layout, show);
+  const byId = songMap(lib.songs);
+  const autoMix = useAutoMix(s, lib, shown);
+  const analyzed = useAnalysis(s, byId);
+  const {
+    liveLoad,
+    previewLive,
+    muteLoad,
+    prepareLoad,
+    physical,
+    dropped,
+    changeLive,
+  } = useLoadChoices(s, analyzed, autoMix);
+  const { mixHistory, sessionPlays, played, setPlayed, playedRows } =
+    useHistory(lib);
+  const { put, replacement, origins } = useLoads(
+    s,
+    latest,
+    browser,
+    shown,
+    mixHistory,
+    dropped,
+    prepareLoad,
+    autoMix,
+    { linkRecording, show, openBeatport },
+  );
+  const dropFiles = useExplorer(latest, put, canRequestLoad);
+  const close = useCallback(() => {
+    show(returnSetup.current ? "setup" : "");
+    returnSetup.current = false;
+  }, [returnSetup]);
+
+  const loadFromBeatport = useCallback(
+    (song: Song) => {
+      const deck = recoveryDeck(entryPoint, song.beatport?.id);
+      if (deck !== undefined && !shown.includes(deck)) {
+        complain("That deck is hidden. Choose a visible deck.");
+        return;
+      }
+      if (put(deck, song)) close();
+    },
+    [entryPoint, shown, put, close],
+  );
+  const feed = useFeedState();
+  const loadExample = useExample(latest, byId, lib, put);
+  const { request, readingLibrary, audioSettled, settleAudio, reload } =
+    useLibraryRead(collection, latest);
+  const { quiet, usagePending, askUsage } = useLaunch(
+    setup,
+    s,
+    lib,
+    readingLibrary,
+    audioSettled,
+    modal,
+    show,
+    { performance: recording.performance, settings, customize, menu },
+  );
+  const { openingSources, sourceError, openNative, hasProfile } = useSources(
+    lib,
+    latest,
+    request,
+    reload,
+  );
+  useDeskFeed(feed, settingsWarning, {
+    reload,
+    library,
+    sessionPlays,
+    setPlayed,
+    browser,
+    navigate,
+    say,
+    set,
+  });
+  usePaintedSnapshot(s);
+  useTrial(s, lib, feed.launched);
+  useEndedRoom(s, menuOpen, show);
+
+  const mixer = mixerCommands(s, pair, q, autoMix);
+  const { cue, bass, stopAll } = mixer;
+  const keyState = useKeyState();
+  function openPlaylist(source: string) {
+    close();
+    if (!layout.library) patch({ library: true }, true);
+    requestAnimationFrame(() => browser.current?.open(source));
+  }
+  const openSetting = (x: Found) => jumpToSetting(x, close, show, prefs);
+  const searchActive = () => {
+    if (!layout.library) patch({ library: true }, true);
+    requestAnimationFrame(() => browser.current?.focus());
+  };
+  useController(
+    navigate,
+    { modal, menu, customize },
+    { layout, patch },
+    maximumZoom,
+    browser,
+    byId,
+    latest,
+    {
+      load: (side, track) => put(side, track, "midi"),
+      bass,
+    },
+  );
+  const { simple, canSimplify, chooseSimple, simpleView } = listenerMode(
+    listenerView,
+    s,
+    modal,
+  );
+  useKeyboard(
+    keyState,
+    s,
+    {
+      modal,
+      menu,
+      canSimplify,
+      simple,
+      settings: !!settings,
+      performance: recording.performance,
+    },
+    shown,
+    browser,
+    {
+      settings() {
+        if (settings) setSettings(undefined);
+        else openSettings();
+      },
+      show,
+      cue,
+      bass,
+      quantize: q,
+      load: (i) => put(i, browser.current?.track()),
+      search: searchActive,
+    },
+  );
+  const { capture, open, retry } = recordingCommands(
+    s,
+    recording,
+    busy,
+    doing,
+    say,
+    history,
+    close,
+  );
+  function folder() {
+    if (s?.importing.active) {
+      show(
+        s.importing.provider
+          ? "linked-libraries"
+          : s.importing.folder
+            ? "folders"
+            : "xml",
+      );
+      return;
+    }
+    void readFolder().catch(complain);
+  }
+  if (!s)
+    return (
+      <div className="boot">
+        <Logo /> Selecta <small>{notice || "Opening decks…"}</small>
+        <WindowTools />
+      </div>
+    );
+  const { view, room, review } = s;
+  const b = view.board;
+  const leftReview = () => history(undefined);
+  const titleOf = (id: string) => byId.get(id)?.title;
+  const browseTakes = () => show("takes");
+  const { live, listener } = roomState(s);
+
+  const songs = deckSongs(s, analyzed, byId, meta);
+  if (simpleView)
+    return (
+      <Listener
+        s={s}
+        songs={songs}
+        chooseSimple={chooseSimple}
+        modal={modal}
+        close={close}
+        lib={lib}
+        notice={notice}
+        say={say}
+      />
+    );
+
+  const { prompt, bothLoaded } = dropTiming(s, songs, pair, live, q);
+  const tracks = deckTracks(s, lib, byId, browser, songs, { put, origins });
+  const { can } = tracks;
+
+  const order = deckOrder(shown, layout.mirror, layout.flipRows);
+  const deck = deckColumn({
+    s,
+    songs,
+    layout,
+    stacked,
+    lib,
+    show,
+    cue,
+    q,
+    tracks,
+    dropFiles,
+    replacement,
+    editPage,
+    showTrackMenu: trackMenu.showTrackMenu,
+  });
+
+  const status = busy || notice;
+  const desk = (
+    <OpenSampler.Provider value={review ? null : editSample}>
+      <DeskProviders s={s} preset={preset} shown={shown}>
+        <TextScale.Provider value={textSize.scale}>
+          <MixProvider board={b} songs={songs} played={playedRows}>
+            <DeckBuffers s={s} songs={songs} />
+            <TrackMenu
+              selection={trackMenu}
+              lib={lib}
+              tracks={tracks}
+              put={put}
+              openBeatport={openBeatport}
+            />
+            <main
+              className={deskClasses(
+                deskView,
+                modal,
+                !!review,
+                live,
+                listener,
+                browsing,
+                stacked,
+              )}
+              data-decks={shownCount}
+              style={style}
+              onContextMenu={(event) => configurePane(event, preferences)}
+            >
+              <DeckHints />
+              <Caption s={s} openUpdate={() => show("update-offer")}>
+                <MenuBar
+                  items={{
+                    File: menus.fileMenu(
+                      reviewing,
+                      show,
+                      openSettings,
+                      openMusic,
+                      browseTakes,
+                    ),
+                    View: menus.viewMenu(s, deskView, show, preferences),
+                    Decks: menus.decksMenu(
+                      reviewing,
+                      shown,
+                      deskView,
+                      tracks,
+                      show,
+                      preferences,
+                      () => editSample({ id: browser.current?.track()?.id }),
+                    ),
+                    Library: menus.libraryMenu(
+                      reviewing,
+                      busy,
+                      show,
+                      { played, sessionPlays, setPlayed },
+                      { openMusic, folder, searchActive, openBeatport },
+                      patch,
+                      browser,
+                      preferences,
+                    ),
+                    Session: menus.sessionMenu(
+                      s,
+                      live,
+                      busy,
+                      recorder,
+                      show,
+                      capture,
+                      menuOpen,
+                      browseTakes,
+                    ),
+                    Help: menus.helpMenu(show, stepSetup),
+                    ...developmentMenu(),
+                  }}
+                />
+                <ProfileControl
+                  room={live ? room : undefined}
+                  openProfile={() => show("vrdex")}
+                  openSettings={openSettings}
+                />
+                <Reactions />
+                {review ? (
+                  <ReviewControls leftReview={leftReview} retry={retry} />
+                ) : (
+                  <>
+                    <RoomControls
+                      s={s}
+                      show={show}
+                      listener={listener}
+                      canSimplify={canSimplify}
+                      chooseSimple={chooseSimple}
+                    />
+                    <RecordingControls
+                      s={s}
+                      listener={listener}
+                      recorder={recorder}
+                      busy={busy}
+                      capture={capture}
+                      stopAll={stopAll}
+                      show={show}
+                    />
+                  </>
+                )}
+                <Navigation
+                  s={s}
+                  view={deskView}
+                  prefs={prefs}
+                  monitorHost={monitorHost}
+                  busy={busy}
+                  browseTakes={browseTakes}
+                  show={show}
+                  closePrefs={closePrefs}
+                />
+              </Caption>
+              <WindowTools openSettings={openSettings} />
+              <Performance
+                s={s}
+                view={deskView}
+                stacked={stacked}
+                browsing={browsing}
+                order={order}
+                mixer={mixer}
+                show={show}
+                deck={deck}
+              >
+                {stacked && (
+                  <StackedWaves
+                    s={s}
+                    songs={songs}
+                    view={deskView}
+                    order={order}
+                    tracks={tracks}
+                    dropFiles={dropFiles}
+                    setMonitorHost={setMonitorHost}
+                    headPercent={headPercent}
+                    setHeadDraft={setHeadDraft}
+                  />
+                )}
+              </Performance>
+              {review ? (
+                <TimelinePane s={s} meta={meta} byId={byId} layout={layout} />
+              ) : (
+                browsing && (
+                  <LibraryPane
+                    s={s}
+                    shown={shown}
+                    analyzed={analyzed}
+                    can={can}
+                    liveLoad={previewLive}
+                    openBeatport={openBeatport}
+                    show={show}
+                    readingLibrary={readingLibrary}
+                    openingSources={openingSources}
+                    browser={{
+                      layoutSlot,
+                      away,
+                      bridge: browser,
+                      lib,
+                      layout,
+                      put,
+                      xml: openXml,
+                      music: openMusic,
+                      demo: loadExample,
+                    }}
+                  />
+                )
+              )}
+              <Footer browsing={browsing} review={review}>
+                <LibraryBar
+                  s={s}
+                  browsing={browsing}
+                  view={deskView}
+                  autoMix={autoMix}
+                  setLayoutSlot={setLayoutSlot}
+                  show={show}
+                  maximumZoom={maximumZoom}
+                  liveLoad={liveLoad}
+                  muteLoad={muteLoad}
+                  changeLive={changeLive}
+                />
+                <Countdown
+                  s={s}
+                  view={deskView}
+                  selection={selection}
+                  pairOptions={pairOptions}
+                  bothLoaded={bothLoaded}
+                  prompt={prompt}
+                />
+                <StatusBar
+                  s={s}
+                  layout={layout}
+                  show={show}
+                  folder={folder}
+                  previousSpeakers={previousSpeakers}
+                />
+              </Footer>
+              <SettingsPanels
+                s={s}
+                prefs={prefs}
+                view={deskView}
+                show={show}
+                lib={lib}
+                reload={reload}
+                recording={recording}
+                notice={status}
+                closePrefs={closePrefs}
+              />
+              <RecordingPanels
+                s={s}
+                recording={recording}
+                menu={menu}
+                menuOpen={menuOpen}
+              />
+              <Notices
+                s={s}
+                notice={status}
+                say={say}
+                crashed={crashed}
+                crash={crash}
+                show={show}
+              />
+              <DeckEditors
+                s={s}
+                lib={lib}
+                selection={selection}
+                modal={modal}
+                songs={songs}
+                close={close}
+                reload={reload}
+              />
+              <ImportPanels
+                s={s}
+                lib={lib}
+                modal={modal}
+                show={show}
+                close={close}
+                reference={reference}
+                openBeatport={openBeatport}
+                setup={setup}
+              />
+              <SearchPanel
+                s={s}
+                lib={lib}
+                modal={modal}
+                shown={shown}
+                close={close}
+                camelot={layout.camelot}
+                put={put}
+                openPlaylist={openPlaylist}
+                openSetting={openSetting}
+              />
+              <SessionDialogs
+                s={s}
+                modal={modal}
+                close={close}
+                open={open}
+                recording={recording}
+                lib={lib}
+                reload={reload}
+              />
+              <AudioDialogs
+                s={s}
+                modal={modal}
+                close={close}
+                show={show}
+                titleOf={titleOf}
+              />
+              <HelpDialogs
+                s={s}
+                modal={modal}
+                close={close}
+                textSize={textSize}
+                hasProfile={hasProfile}
+                quiet={quiet}
+                titleOf={titleOf}
+              />
+              <Startup
+                s={s}
+                lib={lib}
+                modal={modal}
+                checkedSetup={checkedSetup}
+                readingLibrary={readingLibrary}
+                audioSettled={audioSettled}
+                usagePending={usagePending}
+                askUsage={askUsage}
+                settleAudio={settleAudio}
+              />
+              <DeskServices s={s} modal={modal} close={close} view={deskView} />
+              <ProviderDialogs
+                s={s}
+                modal={modal}
+                close={close}
+                entryPoint={entryPoint}
+                loadFromBeatport={loadFromBeatport}
+                shown={shown}
+                lib={lib}
+                reload={reload}
+                openNative={openNative}
+                sourceError={sourceError}
+                camelot={layout.camelot}
+              />
+            </main>
+            {live && room?.group && <RoomPointers room={room} />}
+          </MixProvider>
+        </TextScale.Provider>
+      </DeskProviders>
+    </OpenSampler.Provider>
+  );
+  return (
+    <OpenTags.Provider value={reviewTags}>
+      <PhysicalContext.Provider value={physical}>
+        <LibraryNotes>{desk}</LibraryNotes>
+      </PhysicalContext.Provider>
+      <TagEditor
+        tagSelection={tagSelection}
+        reviewTags={reviewTags}
+        collection={collection}
+      />
+    </OpenTags.Provider>
+  );
+}

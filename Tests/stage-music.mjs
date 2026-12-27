@@ -13,8 +13,6 @@ const deck = (id, beats, level = 0.7) => ({
   length: 512 * beat,
   pos: beats * beat,
   grid: 0,
-  barOffset: 0,
-  phraseOffset: 0,
   loop_in: 0,
   loop_out: 0,
   heard: true,
@@ -76,6 +74,20 @@ assert.ok(
   music.high > 0.65 && music.bass < 0.1,
   "EQ cuts stop driving the field",
 );
+
+// Phrases that start 16 beats off the grid, the second one a half phrase.
+const lined = { lines: [16, 80, 112].map((n) => n * beat) };
+for (const [at, phrase, p64] of [
+  [100, 1, 20],
+  [120, 2, 8],
+  [190, 2, 63.99],
+]) {
+  step([{ ...deck("lines", at), ...lined }]);
+  assert.equal(music.decks[0].phrase, phrase);
+  assert.ok(Math.abs(music.decks[0].p64 - p64) < 1e-6);
+}
+step([deck("grid", 100)]);
+assert.deepEqual([music.decks[0].phrase, music.decks[0].p64], [1, 36]);
 
 const loop = (beats) => ({
   ...deck("loop", beats),

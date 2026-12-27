@@ -112,7 +112,59 @@ fn cue(point: &Fields, runs: &[(f64, f64)], seconds: Option<f64>) -> Option<Cue>
         slot,
         kind: kind.into(),
         art: None,
+        ..Default::default()
     })
+}
+
+/// Older libraries can store one or more beatgrid marks in place of a scanned phase.
+fn anchor(point: &Fields, base: Option<f64>, seconds: Option<f64>) -> Option<Fields> {
+    let mut start = position(point)?;
+    // Beatgrid Bpm is a display tempo, unlike Scan and Tags.
+    let rate = number(point, "Bpm").and_then(bpm).or(base);
+    if start < 0.0 {
+        start = start.rem_euclid(240.0 / rate?);
+    }
+    if seconds.is_some_and(|duration| start >= duration) {
+        return None;
+    }
+    let mut anchor = Fields::from([
+        ("Inizio".into(), start.to_string()),
+        ("Battito".into(), "1".into()),
+    ]);
+    if let Some(rate) = rate {
+        anchor.insert("Bpm".into(), rate.to_string());
+    }
+    Some(anchor)
+}
+
+fn locate(row: &mut Exported, path: &Path, checked: &mut HashSet<PathBuf>) {
+    let fields = &mut row.fields;
+    if !snapshot::safe_audio(path) || !local_path(path) {
+        row.issue = "VirtualDJ entry needs a supported local audio file".into();
+        return;
+    }
+    fields.insert("Location".into(), path.to_string_lossy().into_owned());
+    put(fields, "Kind", &extension(path).to_ascii_uppercase());
+    if !fields.contains_key("Name")
+        && let Some(name) = path.file_stem()
+    {
+        put(fields, "Name", &name.to_string_lossy());
+    }
+    match plain_file(path, checked) {
+        Err(_) => row.issue = "Original file is unavailable. Check the drive and refresh.".into(),
+        Ok(m)
+            if fields
+                .get("Size")
+                .is_some_and(|s| s != &m.len().to_string()) =>
+        {
+            row.issue = "File size differs from the VirtualDJ database. Check the edit.".into();
+        }
+        Ok(m) => {
+            fields
+                .entry("Size".into())
+                .or_insert_with(|| m.len().to_string());
+        }
+    }
 }
 
 impl Raw {
@@ -136,10 +188,7 @@ impl Raw {
         Ok(())
     }
 
-    pub(super) fn export(self, checked: &mut HashSet<PathBuf>) -> Exported {
-        let mut row = Exported::default();
-        let fields = &mut row.fields;
-        let path = Path::new(get(&self.attrs, "FilePath"));
+    fn metadata(&self, fields: &mut Fields) -> Option<f64> {
         for (src, dest) in [
             ("Author", "Artist"),
             ("Title", "Name"),
@@ -162,6 +211,9 @@ impl Raw {
         }
         put(fields, "Comments", &self.comment);
         put(fields, "BitRate", get(&self.infos, "Bitrate"));
+        if let Some(value) = color(get(&self.infos, "UserColor")) {
+            fields.insert("Colour".into(), value);
+        }
         if let Ok(count) = get(&self.infos, "PlayCount").parse::<u32>() {
             fields.insert("PlayCount".into(), count.to_string());
         }
@@ -179,35 +231,10 @@ impl Raw {
         {
             fields.insert("Size".into(), size.to_string());
         }
-        if !snapshot::safe_audio(path) || !local_path(path) {
-            row.issue = "VirtualDJ entry needs a supported local audio file".into();
-        } else {
-            fields.insert("Location".into(), path.to_string_lossy().into_owned());
-            put(fields, "Kind", &extension(path).to_ascii_uppercase());
-            if !fields.contains_key("Name")
-                && let Some(name) = path.file_stem()
-            {
-                put(fields, "Name", &name.to_string_lossy());
-            }
-            match plain_file(path, checked) {
-                Err(_) => {
-                    row.issue = "Original file is unavailable. Check the drive and refresh.".into()
-                }
-                Ok(m)
-                    if fields
-                        .get("Size")
-                        .is_some_and(|s| s != &m.len().to_string()) =>
-                {
-                    row.issue =
-                        "File size differs from the VirtualDJ database. Check the edit.".into();
-                }
-                Ok(m) => {
-                    fields
-                        .entry("Size".into())
-                        .or_insert_with(|| m.len().to_string());
-                }
-            }
-        }
+        seconds
+    }
+
+    fn grid(&self, row: &mut Exported, seconds: Option<f64>) -> Vec<(f64, f64)> {
         // The screen shows the scanned tempo. Tags can hold an older one.
         let base = period_rate(&self.scan).or_else(|| period_rate(&self.tags));
         // Current versions keep the first beat in Scan and leave an older
@@ -225,37 +252,17 @@ impl Raw {
                 ("Battito".into(), "1".into()),
                 ("Bpm".into(), rate.to_string()),
             ]));
-        }
-        let scanned = !row.tempos.is_empty();
-        for p in self
-            .points
-            .iter()
-            .filter(|p| !scanned && get(p, "Type") == "beatgrid")
-        {
-            let Some(mut start) = position(p) else {
-                continue;
-            };
-            // Beatgrid Bpm is a display tempo, unlike Scan and Tags.
-            let rate = number(p, "Bpm").and_then(bpm).or(base);
-            if start < 0.0 {
-                let Some(rate) = rate else { continue };
-                start = start.rem_euclid(240.0 / rate);
-            }
-            if seconds.is_some_and(|duration| start >= duration) {
-                continue;
-            }
-            let mut anchor = Fields::from([
-                ("Inizio".into(), start.to_string()),
-                ("Battito".into(), "1".into()),
-            ]);
-            if let Some(rate) = rate {
-                anchor.insert("Bpm".into(), rate.to_string());
-            }
-            row.tempos.push(anchor);
+        } else {
+            row.tempos.extend(
+                self.points
+                    .iter()
+                    .filter(|p| get(p, "Type") == "beatgrid")
+                    .filter_map(|p| anchor(p, base, seconds)),
+            );
         }
         let rate = row.tempos.first().and_then(|p| number(p, "Bpm")).or(base);
         if let Some(rate) = rate {
-            fields.insert("AverageBpm".into(), rate.to_string());
+            row.fields.insert("AverageBpm".into(), rate.to_string());
         }
         let mut tempo = runs(get(&self.scan, "BeatGrid"));
         if tempo.is_empty() {
@@ -269,6 +276,15 @@ impl Raw {
             tempo.extend(rate.map(|r| (0.0, 60.0 / r)));
         }
         tempo.sort_by(|a, b| a.0.total_cmp(&b.0));
+        tempo
+    }
+
+    pub(super) fn export(self, checked: &mut HashSet<PathBuf>) -> Exported {
+        let mut row = Exported::default();
+        let seconds = self.metadata(&mut row.fields);
+        let path = Path::new(get(&self.attrs, "FilePath"));
+        locate(&mut row, path, checked);
+        let tempo = self.grid(&mut row, seconds);
         let mut used = HashSet::new();
         for p in &self.points {
             if let Some(mark) = cue(p, &tempo, seconds)

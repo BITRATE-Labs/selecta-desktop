@@ -18,8 +18,8 @@ def example(cues, estimates=(drop,), missing=False, late=0, tests=10, bpm=120):
                    for i in range(tests)],
     }
     prediction = {
-        "bpm": bpm, "grid": pickup, "bar_offset": 0, "phrase_offset": 0,
-        "pulse": 1, "downbeat": 1, "phrasing": 1, "recommended": True,
+        "bpm": bpm, "grid": pickup,
+        "pulse": 1, "downbeat": 1, "recommended": True,
         "cues": [{"at": position} for position in estimates],
     }
     row = score["compare"](reference, None if missing else prediction)
@@ -29,7 +29,7 @@ def example(cues, estimates=(drop,), missing=False, late=0, tests=10, bpm=120):
 class Scoring(unittest.TestCase):
     def test_each_point_can_only_be_used_once(self):
         m = example([drop - 100, drop + 100])
-        for key in ("at16", "at64", "atPip", "nearPip"):
+        for key in ("atPip", "nearPip"):
             self.assertEqual(m[key], 1, key)
         self.assertEqual(m["editMeanCoverage"], .5)
         self.assertEqual(example([drop], [drop - 1, drop + 1])["atPip"], 1)

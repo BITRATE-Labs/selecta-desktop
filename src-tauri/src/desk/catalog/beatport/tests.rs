@@ -1,3 +1,4 @@
+mod playlist_sync;
 use super::super::tests::original;
 use super::*;
 use std::time::{Duration, Instant};
@@ -25,8 +26,8 @@ fn fresh() -> Result<(tempfile::TempDir, Arc<Desk>)> {
         let mut data = json!({"stream_quality":"generated-wav","location":"https://media.beatport.com/a?opaque=not-recorded"});
         match n {
             100002 => data["test_delay"] = json!(true),
-            100004 => data["location"] = json!("https://invalid.example/test"),
-            100005 => data["stream_only"] = json!(true),
+            100004 => data["location"] = json!("http://invalid.example/test"),
+            100005 => data["location"] = json!(null),
             100007 => data["test_status"] = json!(403),
             100008 => data["size_bytes"] = json!(1),
             _ => (),
@@ -176,14 +177,20 @@ fn rekordbox_cache_lists_follow_rekordbox_without_sign_in() -> Result<()> {
     assert_eq!(names()?, before);
     Ok(())
 }
+fn pages(desk: &Desk) -> impl Fn(&str, Value) -> std::io::Result<()> + use<> {
+    let folder = desk.root.join("Fixtures/Beatport");
+    move |name, v| fs::write(folder.join(name), serde_json::to_vec(&v).unwrap())
+}
+
+fn row(n: u32) -> Value {
+    json!({"id":n,"name":"Bright","artists":[{"name":"River"}],"length_ms":2000})
+}
+
 #[test]
 fn account_playlists_sync_in_the_background_incrementally() -> Result<()> {
     let (_dir, desk) = fresh()?;
-    let folder = desk.root.join("Fixtures/Beatport");
-    let put = |name: &str, v: Value| fs::write(folder.join(name), serde_json::to_vec(&v).unwrap());
+    let put = pages(&desk);
     let list = |id: u32, name: &str, count: u32, updated: &str| json!({"id":id,"name":name,"track_count":count,"updated_date":updated});
-    let row =
-        |n: u32| json!({"id":n,"name":"Bright","artists":[{"name":"River"}],"length_ms":2000});
     let listing = |ids: &[Value]| {
         let (a, b) = ids.split_at(2);
         put(
@@ -268,7 +275,7 @@ fn account_playlists_sync_in_the_background_incrementally() -> Result<()> {
     );
     assert_eq!(view["bp-playlist-301"]["listed"], 3);
     assert_eq!(view["bp-playlist-92"]["items"].as_array().unwrap().len(), 3);
-    assert!(view.get("bp-playlist-303").is_none());
+    assert_eq!(view["bp-playlist-303"]["items"], json!([]), "a name only");
     // One entry per playlist: the cached copy of 302 went, 777 stays.
     assert!(view.get("bp-rekordbox-302").is_none());
     assert!(view.get("bp-rekordbox-777").is_some());

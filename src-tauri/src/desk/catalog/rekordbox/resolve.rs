@@ -62,58 +62,37 @@ pub(crate) struct Reservation {
 }
 impl Desk {
     pub(in crate::desk) fn resolve_native(&self, v: &Value) -> Result<Value> {
-        self.mode.lock().session()?;
         let key = field::<String>(v, "key")?;
-        let epoch = field::<u64>(v, "epoch")?;
-        let edition = self.native.by_epoch(epoch)?;
-        let item = edition
-            .index
-            .items
-            .get(&key)
-            .context("That library row is no longer available")?;
-        ensure!(item.issue.is_empty(), "{}", item.issue);
-        let path = Path::new(item.fields.get("Location").context("No local audio file")?);
-        let stamp = exchange::stamp(path)?;
-        edition.validate(&key, item, path, &stamp)?;
-        let existing = edition
-            .previous(&self.data.lock().catalog)
-            .and_then(|(_, ids)| ids.get(&key).cloned());
-        if let Some(b) = existing {
-            ensure!(
-                b.stamp == stamp,
-                "This edit changed on disk. Refresh the library and select it again."
-            );
-            let row = self.lib.lookup(b.id)?;
-            exchange::beatport::check(item, &row)?;
-            ensure!(row.path == path, "That file moved. Refresh the library.");
-            return Ok(json!(row));
-        }
-        // Hashing and tag extraction may involve a slow drive. Never hold
-        // a live transport, source, collection or playlist lock during I/O.
-        let mut row = match self.native.scanned(epoch, &key, path, &stamp) {
-            Some(row) => row,
-            None => scan(path)?,
-        };
+        Ok(json!(self.read_linked(field(v, "epoch")?, &key, false)?))
+    }
+    fn bound_file(
+        &self,
+        b: &Binding,
+        item: &exchange::Exported,
+        path: &Path,
+        stamp: &str,
+    ) -> Result<Entry> {
         ensure!(
-            exchange::stamp(path)? == stamp,
-            "The file changed while opening. Choose it again."
+            b.stamp == stamp,
+            "This edit changed on disk. Refresh the library and select it again."
         );
+        let row = self.lib.lookup(b.id)?;
         exchange::beatport::check(item, &row)?;
-        let enriched = edition.apply(&key, item, &mut row)?;
-        ensure!(
-            exchange::stamp(path)? == stamp,
-            "Track changed while reading its markers"
-        );
-        // Serato writes each cue into the file. Its older version may have the
-        // DJ's own cues, which must be here for this load.
-        let changed = Entry::clone(&row);
-        let new = self.lib.lookup(row.id).is_err()
-            || self.data.lock().catalog.replaced().contains_key(&row.id);
-        if new {
-            self.listen_now(&[row.clone()], false, &|| true, |_, _| Ok(()))?;
-        }
-        let select = self.native.resolving.lock();
-        self.native.by_epoch(epoch)?;
+        ensure!(row.path == path, "That file moved. Refresh the library.");
+        Ok(row)
+    }
+
+    // This is the first point at which an unbound row can become visible.
+    // Any privacy change must have been saved by the caller.
+    fn bind_file(
+        &self,
+        edition: Arc<Edition>,
+        key: &str,
+        binding: Binding,
+        row: Entry,
+    ) -> Result<()> {
+        let _select = self.native.resolving.lock();
+        self.native.by_epoch(edition.epoch)?;
         let mut bindings = {
             let data = self.data.lock();
             let (link, ids) = edition
@@ -125,15 +104,7 @@ impl Desk {
             );
             ids.clone()
         };
-        let id = row.id;
-        bindings.insert(
-            key,
-            Binding {
-                id,
-                stamp,
-                enriched,
-            },
-        );
+        bindings.insert(key.to_owned(), binding);
         let linked = overlay(
             &edition.index,
             &bindings,
@@ -142,21 +113,100 @@ impl Desk {
             edition.missing,
         );
         self.commit_index(edition, bindings, linked, vec![row], false, None)?;
-        drop(select);
+        Ok(())
+    }
+
+    // Hashing and tag extraction may involve a slow drive. Never hold
+    // a live transport, source, collection or playlist lock during I/O.
+    fn scan_linked(
+        &self,
+        edition: &Edition,
+        key: &str,
+        item: &exchange::Exported,
+        path: &Path,
+        stamp: String,
+    ) -> Result<(Entry, Binding)> {
+        let mut row = match self.native.scanned(edition.epoch, key, path, &stamp) {
+            Some(row) => row,
+            None => scan(path)?,
+        };
+        ensure!(
+            exchange::stamp(path)? == stamp,
+            "The file changed while opening. Choose it again."
+        );
+        exchange::beatport::check(item, &row)?;
+        let enriched = edition.apply(key, item, &mut row)?;
+        ensure!(
+            exchange::stamp(path)? == stamp,
+            "Track changed while reading its markers"
+        );
+        let binding = Binding {
+            id: row.id,
+            stamp,
+            enriched,
+        };
+        Ok((row, binding))
+    }
+
+    fn prepare_linked(&self, row: &Entry, for_room: bool) -> Result<Option<sounds::Arrival>> {
+        // Serato writes each cue into the file. Its older version may have the
+        // DJ's own cues, which must be here for this load.
+        let new = self.lib.lookup(row.id).is_err()
+            || self.data.lock().catalog.replaced().contains_key(&row.id);
         if new {
-            let kept = self.follow_sounds(sounds::Arrival {
-                files: vec![changed],
-                new: HashSet::from([id]),
-                unasked: false,
-            });
+            self.listen_now(std::slice::from_ref(row), false, &|| true, |_, _| Ok(()))?;
+        }
+        if for_room && self.private_sound(row)? {
+            self.change(|data| {
+                data.catalog.private_tracks.insert(row.id.to_string());
+                Ok(())
+            })?;
+        }
+        Ok(new.then(|| sounds::Arrival {
+            files: vec![row.clone()],
+            new: HashSet::from([row.id]),
+            unasked: false,
+        }))
+    }
+
+    /// Read a linked row's file and add it to the library. For another DJ, a
+    /// copy of a private track is private before it joins.
+    pub(in crate::desk::catalog) fn read_linked(
+        &self,
+        epoch: u64,
+        key: &str,
+        for_room: bool,
+    ) -> Result<Entry> {
+        self.mode.lock().session()?;
+        let edition = self.native.by_epoch(epoch)?;
+        let item = edition
+            .index
+            .items
+            .get(key)
+            .context("That library row is no longer available")?;
+        ensure!(item.issue.is_empty(), "{}", item.issue);
+        let path = Path::new(item.fields.get("Location").context("No local audio file")?);
+        let stamp = exchange::stamp(path)?;
+        edition.validate(key, item, path, &stamp)?;
+        let existing = edition
+            .previous(&self.data.lock().catalog)
+            .and_then(|(_, ids)| ids.get(key).cloned());
+        if let Some(b) = existing {
+            return self.bound_file(&b, item, path, &stamp);
+        }
+        let (row, binding) = self.scan_linked(&edition, key, item, path, stamp)?;
+        let id = row.id;
+        let arrival = self.prepare_linked(&row, for_room)?;
+        self.bind_file(edition, key, binding, row)?;
+        if let Some(arrival) = arrival {
+            let kept = self.follow_sounds(arrival);
             match kept {
-                Ok(0) => (),
-                Ok(n) => self.warn(sounds::kept_line(n)),
+                Ok(_) => (),
                 // The track is here. The background reader tries again.
                 Err(e) => self.warn(format!("Could not save your library. {e}")),
             }
         }
-        Ok(json!(self.lib.lookup(id)?))
+        self.lib.lookup(id)
     }
 }
 

@@ -1,45 +1,93 @@
 /// <reference types="vite/client" />
 import vertex from "./chrome.vert?raw";
 import fragment from "./chrome.frag?raw";
-import { logoPulse } from "./logo-bars";
-const pulse = logoPulse("stage");
-export function badge(
+import { bars } from "./logo-bars";
+import type { Layout } from "./stage-layout";
+import type { Music } from "./stage-music";
+
+/** What a wall-clock second does to the mark. Everything in it eases. */
+const mark = { t: NaN, clock: 0, bass: 0, loud: 0 };
+/** How far it has melted, 0 to 1. More than half the time it is whole. */
+export const melts = (clock: number, loud: number) =>
+  loud * Math.max(0, Math.sin(clock * 0.42)) ** 2;
+const lighter = (colour: string, by: number) =>
+  "rgb(" +
+  [1, 3, 5].map((i) => {
+    const v = parseInt(colour.slice(i, i + 2), 16);
+    return Math.round(v + (255 - v) * by);
+  }) +
+  ")";
+/** Selecta's four bars, small in a corner of the finished picture, always. */
+export function cornerMark(
   ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  energy = 0,
-  bass = 0,
-  t = performance.now(),
-  beat = 0,
+  layout: Pick<Layout, "w" | "h" | "zones">,
+  t: number,
+  music: Pick<Music, "playing" | "energy" | "bass">,
 ) {
-  const scale = Math.min(w / 236, h / 46);
+  const sec = Math.min(0.1, Math.max(0, (t - mark.t) / 1000 || 0)),
+    to = music.playing ? music : { energy: 0, bass: 0 };
+  mark.t = t;
+  mark.loud += (to.energy - mark.loud) * (1 - Math.exp(-sec / 1.5));
+  mark.bass += (to.bass - mark.bass) * (1 - Math.exp(-sec / 0.3));
+  mark.clock += sec * (0.6 + mark.loud);
+  const { clock, bass } = mark,
+    soft = melts(clock, Math.min(1, mark.loud * 1.6));
+  // Orbit's frame is packed for many screens: there it is on the front one.
+  const front = layout.zones.find((z) => z.id === "tv-front"),
+    { x, y, w, h, lw, lh, rotate, flip } = front ?? {
+      ...{ x: 0, y: 0, w: layout.w, h: layout.h, rotate: 0, flip: "" },
+      ...{ lw: layout.w, lh: layout.h },
+    };
+  const size = 0.05 * Math.max(lh, (lw * 9) / 16),
+    unit = size / 24;
   ctx.save();
-  ctx.translate((w - 236 * scale) / 2, (h - 46 * scale) / 2);
-  ctx.scale(scale, scale);
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 236, 46, 11);
-  ctx.fillStyle = "rgba(6,9,16,.81)";
-  ctx.fill();
-  ctx.save();
-  ctx.translate(15.8, 11);
-  ctx.transform(1, 0, -Math.tan((16 * Math.PI) / 180), 1, 0, 0);
-  for (const { x, y, color, height, glow } of pulse(t, energy, bass, beat)) {
+  ctx.setTransform(ctx.canvas.width / layout.w, 0, 0, 1, 0, 0);
+  ctx.scale(1, ctx.canvas.height / layout.h);
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate((rotate * Math.PI) / 180);
+  ctx.scale(flip.includes("h") ? -1 : 1, flip.includes("v") ? -1 : 1);
+  ctx.translate(lw / 2 - size * 2.05, lh / 2 - size * 1.75);
+  ctx.scale(unit, unit);
+  ctx.transform(1, 0, -Math.tan((16 * Math.PI) / 180), 1, 3.8, 0);
+  ctx.globalAlpha = 0.94;
+  ctx.shadowColor = "#000000b0";
+  ctx.shadowBlur = size * 0.16 * (ctx.canvas.width / layout.w);
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 1.7;
+  // A light passes over it now and then, along the slant.
+  const at = ((clock * 0.09) % 1) * 90 - 25;
+  bars.forEach(([left, tall, colour], i) => {
+    const top = 12 - tall / 2 + 0.85,
+      end = 12 + tall / 2 - 0.85,
+      drip = soft * (2.2 + 1.6 * Math.sin(clock * 0.9 + i * 2.1));
+    // The lower it is, the more it ripples. The top stays where it is.
+    const edge = (side: number, k: number): [number, number] => [
+      left +
+        2 +
+        side * 1.15 * (1 + 0.16 * soft * Math.sin(k * 7 - clock * 2.2 + i)) +
+        soft * 0.75 * k * Math.sin(k * 5 - clock * 1.7 + i * 1.3),
+      top + (end - top) * k,
+    ];
+    const steps = [0, 0.2, 0.4, 0.6, 0.8, 1];
     ctx.beginPath();
-    ctx.roundRect(x, y, 4, height, 0.85);
-    ctx.fillStyle = color;
+    for (const k of steps) ctx.lineTo(...edge(-1, k));
+    const [a, low] = edge(-1, 1),
+      [b] = edge(1, 1);
+    ctx.bezierCurveTo(
+      ...([a + 0.3, low + drip, b - 0.3, low + drip, b, low] as const),
+    );
+    for (const k of steps.reverse()) ctx.lineTo(...edge(1, k));
+    ctx.closePath();
+    const light = ctx.createLinearGradient(at - 9, 0, at + 9, 7);
+    light.addColorStop(0, colour);
+    light.addColorStop(0.5, lighter(colour, 0.35 + 0.35 * bass));
+    light.addColorStop(1, colour);
+    ctx.fillStyle = ctx.strokeStyle = light;
+    ctx.stroke();
+    ctx.shadowColor = "transparent";
     ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255," + glow * 0.84 + ")";
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.fillStyle = "#d2d9e6";
-  ctx.font = '500 16px "Segoe UI", sans-serif';
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  ctx.fillText("DJed with", 55, 24, 77);
-  ctx.fillStyle = "#fff";
-  ctx.font = 'bold 22px "Segoe UI", sans-serif';
-  ctx.fillText("Selecta", 138, 23, 88);
+    ctx.shadowColor = "#000000b0";
+  });
   ctx.restore();
 }
 

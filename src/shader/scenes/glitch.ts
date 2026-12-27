@@ -1,9 +1,9 @@
-// Broken signal. A station shows one bold picture, and every picture is the
-// logo: so close that it is only edges, as a corridor of slabs, in giant cells
-// that sharpen, or on the test card. The snare breaks it, the wreck melts for
-// a beat, and the kick sends a clean ring out that repairs it. Damage is cut
-// along the logo's own slant. In a breakdown the logo is eight cells wide; the
-// build doubles its sharpness until the drop shows it whole.
+// Broken signal. A station shows one bold picture: a wheel of leaning bars so
+// close that it is only edges, a street of slabs, the wheel in giant cells that
+// sharpen, or the test card. The snare breaks it, the wreck melts for a beat,
+// and the kick sends a clean ring out that repairs it. Damage is cut along the
+// slant of the bars. In a breakdown the wheel is eight cells wide; the build
+// doubles its sharpness until the drop shows it whole.
 import type { Scene } from "../scene";
 
 // The programme, by picture: 0 cells, 1 close-up, 2 corridor, 3 test card. A
@@ -36,7 +36,7 @@ export default {
       t = clamp(t, 0., 1.) * 4.;
       return t < 1. ? a * t : t < 2. ? mix(a, b, t - 1.) : t < 3. ? mix(b, c, t - 2.) : mix(c, d, t - 3.);
     }
-    // What the station is painted in, black to white: the logo's own colours,
+    // What the station is painted in, black to white: the four colours,
     // or for one phrase in four nothing but alarm.
     vec3 ink(float t) {
       return look < .5 ? ramp(t, uInk[0] * .5, uInk[1], uInk[2], BONE)
@@ -47,7 +47,7 @@ export default {
     vec3 wound(float t) {
       return look < 1.5 ? ramp(t, ALARM * .2, ALARM, ALARM * 1.1, BONE) : ramp(t, uInk[0] * .3, uInk[0], uInk[3], BONE);
     }
-    // Everything that breaks, breaks along the slant of the logo.
+    // Everything that breaks, breaks along the slant of the bars.
     vec2 slant(vec2 uv) { return vec2(uv.x - (uv.y - .5) * LEAN * res.y / res.x, uv.y); }
     // One cell of the damage map: how far it jumps, life left (2 more on the
     // frame it breaks), and the snare that broke it with the kind of damage.
@@ -156,7 +156,7 @@ export default {
       return max(a * (kind == PLAIN || kind == MOSH ? .99 : .97) - .001, 0.);
     }`,
   draw: `
-    // The solid logo costs the most to compile, so it is drawn in one place
+    // The solid wheel costs the most to compile, so it is drawn in one place
     // only: a picture that wants it says here how it stands.
     bool stands = false;
     vec2 standsAt;
@@ -166,20 +166,20 @@ export default {
       stands = true; standsAt = p; turned = spin; standsBig = size; struck = hit;
       return c;
     }
-    // The logo in black glass, lit by two lamps and a rim in the station's ink.
-    vec3 withLogo(vec3 c, vec2 p, mat3 spin, float size, float hit) {
+    // The wheel in black glass, lit by two lamps and a rim in the station's ink.
+    vec3 withWheel(vec3 c, vec2 p, mat3 spin, float size, float hit) {
       mat3 back = transpose(spin);
       vec3 eye = back * vec3(0, 0, 5), dir = back * normalize(vec3(p / size, -5));
-      float t = logoTrace(eye, dir);
+      float t = wheelTrace(eye, dir);
       if (t < 0.) return c;
-      vec3 at = eye + dir * t, n = logoNormal(at), m = spin * reflect(dir, n);
+      vec3 at = eye + dir * t, n = wheelNormal(at), m = spin * reflect(dir, n);
       float rim = pow(1. - max(dot(n, -dir), 0.), 3.);
       // Bars of light sweep the faces, one per beat and one on the mids.
       float sweep = m.x + m.y * .7 + dot(at, vec3(.5, .8, .4));
       float lamp = smoothstep(.16, 0., abs(fract(sweep * .45 - beat * .25) - .5));
       float slow = smoothstep(.45, 0., abs(fract(sweep * .3 + midTime * .3) - .5));
-      vec3 mine = logoPaint(at.xy);
-      // A pale logo would burn out under them.
+      vec3 mine = barColor(wheelBar);
+      // A pale one would burn out under them.
       float dim = 1. - .65 * smoothstep(.3, .9, luma(mine));
       return mine * (.12 + (.3 + 1.1 * hit * dim) * max(dot(spin * n, vec3(-.4, .5, .77)), 0.))
         + (ink(1.) * lamp * lamp * 1.3 + ink(.5) * slow * slow * .55 + ink(.75) * rim * 1.5) * dim;
@@ -193,30 +193,38 @@ export default {
       c += ink(1.) * step(abs(tall - top), .012) * step(f, .46);
       return stand(c, p, turnY(.6 * sin(beat * PI / 8.)), .7 + .12 * hit, hit);
     }
-    // The logo in giant cells that lean as it does. Each unlit cell hums with
+    // The wheel in giant cells that lean as its bars do. Each unlit cell hums with
     // a band of the last seconds.
     vec3 cells(vec2 p, float hit) {
       float n = sinceDrop < 1.4 ? 200. : quiet > .5 ? 3. * exp2(floor(min(build / max(calm, .1), .99) * 5.)) : 6. * exp2(mod(turnNo + 1., 4.));
       vec2 g = vec2(p.x - LEAN * p.y, p.y) * n * .5, id = floor(g), at = (id + .5) / n * 2.;
       at.x += LEAN * at.y;
       // It pushes in, a step on each beat, and hangs left or right of centre.
-      float size = logoFit(1.55, .86) * (1. + .12 * mod(floor(beat), 4.) + .1 * hit) * (quiet > .5 ? 1.25 : 1.);
+      float size = .86 * (1. + .12 * mod(floor(beat), 4.) + .1 * hit) * (quiet > .5 ? 1.25 : 1.);
       vec2 q = (at - vec2(mod(seed, 2.) < 1. ? -.3 : .3, 0) * (1. - quiet)) / size;
-      float d = logoFlat(q) * size, on_ = step(d, n > 100. ? 0. : .55 / n);
-      vec3 mine = logoPaint(q);
+      float d = wheelFlat(q) * size, on_ = step(d, n > 100. ? 0. : .55 / n);
+      vec3 mine = barColor(wheelBar);
       float age = clamp(abs(id.y + .5) / n * 1.2 + .04 * rand(id), 0., .95), heard_ = past(fract(abs(at.x) * .42 + .05), age);
       vec3 c = mix(ink(.25 + .4 * heard_) * heard_ * heard_ * (n > 100. ? 0. : .5), mine * (.55 + .5 * rand(id + floor(beat)) * step(n, 30.) + .9 * hit), on_);
       // A few cells are simply wrong.
       if (n < 30. && rand(id + floor(beat * 2.) * 7.) > .997) c = ACID * .8;
       return c;
     }
-    // A street between two walls of logos, at building scale. The whole mark
-    // is never in sight. A kick shunts the walls, a snare lights one slab.
+    // A street between two endless rows of bars, at building scale. A kick
+    // shunts the rows, a snare lights every fourth slab.
+    float slab;
     float wallAt(vec3 q) {
-      float side = sign(q.x), tall = 1.7 / logoHalf.y, wide = logoHalf.x * tall * 2. + .5;
-      q.z += side * (.9 * floor(kicks) + .9 * (smoothstep(0., .09, kickAge) - 1.));
-      float no = floor(q.z / wide);
-      return logoSdf(vec3((mod(q.z, wide) - wide * .5) * side, q.y - .35, abs(q.x) - (OWN ? 1.75 : 1.25)) / tall) * tall;
+      const float big = 1.7 / 12.;
+      float side = sign(q.x), d = 1e3;
+      q.y -= .35;
+      float x = (q.z + side * (.9 * floor(kicks) + .9 * (smoothstep(0., .09, kickAge) - 1.))) * side - LEAN * q.y;
+      float at = x / big / 7., near = floor(at + .5), way = at > near ? 1. : -1.;
+      for (int i = 0; i < 2; i++) {
+        float no = near + float(i) * way;
+        float b = box(vec3(x - no * 7. * big, q.y, abs(q.x) - 1.25), vec3(2, uBars[int(mod(no, 4.))], 2.5) * big, .85 * big);
+        if (b < d) { d = b; slab = no; }
+      }
+      return d * .87;
     }
     vec3 street(vec2 p, float hit) {
       vec3 ro = vec3(.45 * (mod(seed, 2.) * 2. - 1.), -.55, bassTime * 5. + beat * 1.2), rd = normalize(vec3(turn(.28) * p + vec2(.25, .12), 1.15));
@@ -226,16 +234,15 @@ export default {
       if (t > far) return haze;
       vec3 q = ro + rd * t;
       wallAt(q);
-      float bar = logoBar, tall = 1.7 / logoHalf.y, wide = logoHalf.x * tall * 2. + .5, side = sign(q.x);
+      float no = slab;
       vec2 e = vec2(.004 * t + .002, 0);
       vec3 n = normalize(vec3(wallAt(q + e.xyy), wallAt(q + e.yxy), wallAt(q + e.yyx)) - d);
-      float z = q.z + side * (.9 * kicks + .9 * (smoothstep(0., .09, kickAge) - 1.));
-      vec3 mine = logoPaint(vec2((mod(z, wide) - wide * .5) * side, q.y - .35) / tall);
-      float face = abs(n.x), on_ = step(abs(mod(bar + floor(z / wide), 4.) - mod(snares, 4.)), .5);
+      vec3 mine = barColor(mod(no, 4.));
+      float face = abs(n.x), on_ = step(abs(mod(no, 4.) - mod(snares, 4.)), .5);
       vec3 c = mine * (face > .8 ? .16 + .5 * hit + 1.5 * on_ * max(snare, .4) : .04) + mix(mine, BONE, .12) * smoothstep(.95, .5, face) * smoothstep(.0, .5, abs(n.z) + abs(n.y)) * (.35 + 1.2 * hit);
       return mix(haze, c, exp(-t * .1));
     }
-    // So close to the logo that it is only light and edges. On a drop it
+    // So close to the wheel that it is only light and edges. On a drop it
     // starts further back, square on, so everyone reads it.
     vec3 macro(vec2 p, float hit) {
       float slam = 1. - smoothstep(1.3, 2.2, sinceDrop);
@@ -284,7 +291,7 @@ export default {
         }
       }
       vec3 c = shards && picture > .5 && picture < 1.5 ? stand(ink(.2) * .3, at, turnY((no2 - .5) * 1.6), .8, kick) : station(at, which);
-      if (stands) c = withLogo(c, standsAt, turned, standsBig, struck);
+      if (stands) c = withWheel(c, standsAt, turned, standsBig, struck);
       if (shards) return vec4(no2 < (quiet < .5 ? .2 : 0.) ? wound(.7 - min(sqrt(luma(c)), 1.) * .75) * 1.3 : c, 1);
       return vec4(c * (n > 1.5 ? 1. : mix(1., .45 + .5 * build, quiet)), 1);
     }`,
@@ -426,7 +433,7 @@ export default {
       s.build ** 2 *
       (1 - ((s.beat * (s.build > 0.7 ? 2 : 1)) % 1)) ** 4;
     return [
-      // A breakdown is the logo in cells, sharper with every step of the build.
+      // A breakdown is the wheel in cells, sharper with every step of the build.
       calm ? 0 : programme[mem.seed % programme.length],
       slip,
       calm ? 0 : mem.grid,

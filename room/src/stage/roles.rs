@@ -81,41 +81,29 @@ pub enum Manage {
 /// Room settings everyone sees in the roster.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    /// Older clocks cannot process an explicit room closure.
-    #[serde(default)]
-    pub close_room: bool,
     /// The public name while listed.
     pub listing: Option<String>,
     /// The relay's answer to the latest listing: "Listed" or a reason.
     pub listed: String,
-    #[serde(default)]
     pub open_control: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deck_grants: Option<Vec<Actor>>,
-    /// An absent field means an older clock does not support the command.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_approve: Option<bool>,
+    pub deck_grants: Vec<Actor>,
+    pub auto_approve: bool,
     pub requests: bool,
     pub reactions: bool,
 }
 impl Settings {
     pub fn controls_all(&self, who: Actor) -> bool {
-        self.open_control
-            || self
-                .deck_grants
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&who))
+        self.open_control || self.deck_grants.contains(&who)
     }
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            close_room: false,
             listing: None,
             listed: String::new(),
             open_control: true,
-            deck_grants: None,
-            auto_approve: None,
+            deck_grants: Vec::new(),
+            auto_approve: false,
             requests: true,
             reactions: true,
         }
@@ -170,8 +158,8 @@ impl Exit {
             Self::Removed => "You were removed from the room",
             Self::Expired => "This room is closed or the code has changed",
             Self::Incompatible => "The room version changed",
-            Self::UpdateApp => "This room needs a newer app",
-            Self::UpdateRoom => "This room uses an older format",
+            Self::UpdateApp => "This room needs a newer Selecta",
+            Self::UpdateRoom => "This room runs an older Selecta",
             Self::Full => "Room is full",
         }
     }

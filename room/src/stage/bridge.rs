@@ -46,6 +46,8 @@ pub(super) struct Seat {
 pub(super) struct Edit {
     pub key: Key,
     pub source: Actor,
+    #[serde(default)]
+    pub streaming: bool,
     pub card: Card,
     pub opened: u64,
     pub covered: Ranges,

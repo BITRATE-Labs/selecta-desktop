@@ -211,11 +211,28 @@ impl Desk {
             s.epoch += 1;
             s.token = None;
             s.logging_in = false;
-            s.remember = false;
+            let remembered = std::mem::take(&mut s.remember);
             self.stop_beatport();
             remember::forget(&self.bp_grant())?;
+            if remembered {
+                self.preferences.touched("beatport.remember");
+            }
             return Ok(Value::Null);
         }
+        Self::check_bp_sign_in(op, &s)?;
+        let app = s.app.clone();
+        s.epoch += 1;
+        let epoch = s.epoch;
+        let client = s.client.clone();
+        s.logging_in = true;
+        drop(s);
+        let result = self.authorize_beatport(epoch, &client, app);
+        self.finish_bp_sign_in(epoch, &client, v, result)?;
+        self.wake_bp_sync(false);
+        Ok(Value::Null)
+    }
+
+    fn check_bp_sign_in(op: &str, s: &State) -> Result<()> {
         if s.logging_in
             && let Some(app) = &s.app
         {
@@ -233,14 +250,17 @@ impl Desk {
             client_id(&s.client),
             "Sign-in is unavailable in this profile."
         );
-        let app = s.app.clone();
-        s.epoch += 1;
-        let epoch = s.epoch;
-        let client = s.client.clone();
-        s.logging_in = true;
-        drop(s);
+        Ok(())
+    }
+
+    fn authorize_beatport(
+        &self,
+        epoch: u64,
+        client: &str,
+        app: Option<tauri::AppHandle>,
+    ) -> Result<Token> {
         let current = || self.bp_epoch() == epoch;
-        let result = if self.bp_lab() && self.bp_stand_in().is_none() {
+        if self.bp_lab() && self.bp_stand_in().is_none() {
             self.exchange_code("offline-fixture")
         } else if client == window::PUBLIC_CLIENT {
             app.context("Open Selecta to sign in to Beatport.")
@@ -249,28 +269,38 @@ impl Desk {
                 })
                 .and_then(|form| self.exchange_code(&form))
         } else {
-            oauth::authorize(oauth::Provider::Beatport, &client, None, current).and_then(|form| {
+            oauth::authorize(oauth::Provider::Beatport, client, None, current).and_then(|form| {
                 ensure!(self.bp_epoch() == epoch, "Sign-in cancelled");
                 self.exchange_code(&form)
             })
-        };
+        }
+    }
+
+    fn finish_bp_sign_in(
+        &self,
+        epoch: u64,
+        client: &str,
+        v: &Value,
+        result: Result<Token>,
+    ) -> Result<()> {
         let mut s = self.beatport.account.state.lock();
         ensure!(s.epoch == epoch, "Sign-in cancelled");
         s.logging_in = false;
         let token = result?;
         let remember = v["remember"] == true && self.bp_can_remember() && token.refresh.is_some();
         if remember {
-            remember::save(&self.bp_grant(), &client, token.refresh.as_deref().unwrap())?;
+            remember::save(&self.bp_grant(), client, token.refresh.as_deref().unwrap())?;
         } else {
             remember::forget(&self.bp_grant())?;
         }
+        if s.remember != remember {
+            self.preferences.touched("beatport.remember");
+        }
         s.remember = remember;
         s.token = Some(token);
-        drop(s);
-        // Read the account's playlists in the background.
-        self.wake_bp_sync(false);
-        Ok(Value::Null)
+        Ok(())
     }
+
     fn exchange_code(&self, form: &str) -> Result<Token> {
         if self.bp_stand_in().is_some() {
             // The stand-in page picks the answer with its code.

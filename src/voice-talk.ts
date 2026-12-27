@@ -22,6 +22,7 @@ export type TalkOptions = {
 export class Talk {
   muted = false;
   deaf = false;
+  onAir = false;
   private held = new Set<string>();
   private on = false;
   private until = 0;
@@ -32,14 +33,14 @@ export class Talk {
   /** False when the DJ is muted, so the page can say so. */
   down(from: string) {
     if (this.options.mode !== "push") return true;
-    if (this.muted || this.deaf) return false;
+    if (this.silent) return false;
     if (this.options.style === "toggle") this.on = !this.on;
     else this.held.add(from);
     return true;
   }
   up(from: string, now: number) {
     if (this.held.delete(from) && !this.held.size)
-      this.until = now + this.options.tail;
+      this.until = this.onAir ? 0 : now + this.options.tail;
   }
   /** A blip in the room or the devices ends press on, press off. A key still
    * held is still a wish to talk. */
@@ -51,6 +52,12 @@ export class Talk {
     this.held.clear();
     this.on = false;
     this.until = 0;
+  }
+  /** Pause the chat mic without changing a DJ's mute, toggle or held keys.
+   * A word ending just before the switch must not resume in chat. */
+  setOnAir(on: boolean) {
+    this.onAir = on;
+    if (on) this.until = 0;
   }
   setMuted(muted: boolean) {
     this.muted = muted;
@@ -71,7 +78,7 @@ export class Talk {
     this.options = options;
   }
   get silent() {
-    return this.muted || this.deaf;
+    return this.muted || this.deaf || this.onAir;
   }
   /** `lost`: nobody knows whether it is still down, so only the
    * button on the screen counts. */

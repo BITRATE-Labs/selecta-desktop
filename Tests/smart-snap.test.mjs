@@ -2,6 +2,7 @@ import { activeTags } from "../src/mix-marks.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  doubling,
   landmarks,
   smartSnap,
   snapLeader,
@@ -308,4 +309,18 @@ test("estimates lose close snap ties and cannot supply a drop", () => {
     [0, 14, 15],
   );
   assert.deepEqual(snap(points, points).index, [2, 2]);
+});
+test("half and double follow the rule of the engine", () => {
+  for (const [own, tempo, n] of [
+    [87, 174, -1],
+    [86.9, 174, -1],
+    [95, 174, -1],
+    [97, 174, 0],
+    [105, 174, 0],
+    [128, 174, 0],
+    [174, 87, 1],
+    [105, 87, 0],
+    [174, 0, 0],
+  ])
+    assert.equal(doubling(own, tempo), n, own + " under " + tempo);
 });

@@ -20,7 +20,7 @@ window.reads=0;
 window.__TAURI_INTERNALS__={invoke:async(command)=>{
  if(command!=="waveform")throw Error(command);
  window.reads++;
- return new Uint8Array(Array(1024).fill([235,180,175,95]).flat()).buffer;
+ return new Uint8Array([...Array(1024).fill([235,180,175,95]).flat(),...Array(2048).fill(128)]).buffer;
 }};
 const root=createRoot(document.getElementById("test"));
 const tags=readTags(localStorage);

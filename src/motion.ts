@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { slowReads } from "./activity";
 import { meterHeight } from "./level-scale";
 import { HitchWatch, LateFrames } from "./hitch-watch";
 import { meterLevel, send, type Side } from "./api";
@@ -177,7 +178,13 @@ function pollFrame() {
       if (live && !poll)
         poll = window.setTimeout(
           pollFrame,
-          fail ? 100 * fail : active ? Math.max(3, 16 - (now() - started)) : 85,
+          fail
+            ? 100 * fail
+            : active
+              ? Math.max(3, 16 - (now() - started))
+              : slowReads()
+                ? 500
+                : 85,
         );
     });
 }

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { deskSource } from "./desktop-source.ts";
 import { desktopCommands, page, readMenu, readTable } from "../src/commands.ts";
 
 const read = (path: string) =>
@@ -10,13 +11,35 @@ const read = (path: string) =>
 const table = readTable(read("web/PARITY.md"));
 
 test("the command table lists every desktop command once", () => {
-  const desktop = desktopCommands(
-    read("src-tauri/src/desk.rs"),
-    read("src-tauri/src/main.rs"),
-  );
+  const desktop = desktopCommands(deskSource(), read("src-tauri/src/main.rs"));
   assert.ok(desktop.size > 110, "parsed " + desktop.size);
   assert.deepEqual([...desktop].filter((n) => !table.has(n)).sort(), []);
   assert.deepEqual([...table.keys()].filter((n) => !desktop.has(n)).sort(), []);
+});
+
+test("split command groups include every arm and exclude nested values and guards", () => {
+  const source = `
+   match cmd {
+       "one" | "two" => answer(),
+       _ => next(cmd),
+   }
+   match cmd {
+       "three"
+       | "four"
+       | "five" if role == "friend" => {
+           match action {
+               "nested" => answer(),
+               _ => stop(),
+           }
+       }
+       "last"
+           if view == "active" => answer(),
+       _ => stop(),
+   }`;
+  assert.deepEqual(
+    [...desktopCommands(source, "generate_handler![request]")],
+    ["one", "two", "three", "four", "five", "last"],
+  );
 });
 
 test("every refusal says why, and every page row has a handler", () => {

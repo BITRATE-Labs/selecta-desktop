@@ -246,7 +246,7 @@ export function recommend(
     .filter(eligible)
     .map((s) => {
       const delta =
-        bpm > 0 && s.marks.bpm > 0 ? Math.abs(s.marks.bpm / bpm - 1) : 1;
+        bpm > 0 && s.tagged !== false ? Math.abs(s.marks.bpm / bpm - 1) : 1;
       const offsets =
         hasDelays && delta <= 0.06
           ? s.phrases != null

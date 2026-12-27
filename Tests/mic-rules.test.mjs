@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { build } from "esbuild";
 import { audienceMic, micFill } from "../src/mic-rules.ts";
 
-const desk = (audio = {}, local = {}, role = "solo") => ({
-  room: { role },
+const desk = (audio = {}, local = {}, role = "solo", mic) => ({
+  room: { role, online: true },
+  view: { board: { mic } },
   audio: {
     separate: true,
     ...audio,
@@ -29,19 +31,46 @@ test("one click goes on air as last time, Talkover at first", () => {
   }
 });
 
-test("a room says why the mic waits", () => {
-  const m = audienceMic(desk({}, {}, "dj-1"));
-  assert.ok(m.blocked);
-  assert.equal(m.hint, "Audience mic works in Solo for now.");
-  assert.equal(audienceMic({ ...desk(), room: undefined }).blocked, false);
+test("in a room it is one mic for all, and anyone may turn it off", () => {
+  const mine = audienceMic(
+    desk({}, { mic: 1 }, "dj-1", { who: "dj-1", mode: 1 }),
+  );
+  assert.ok(mine.live && !mine.other);
+  const none = { choice: { microphone: "" } };
+  const other = desk(none, {}, "dj-1", { who: "dj-2", mode: 2 });
+  assert.equal(audienceMic(other).other, "dj-2");
+  assert.equal(audienceMic(other).hint, "Turn off");
+  other.room.online = false;
+  assert.equal(audienceMic(other), undefined);
+  other.room.online = true;
+  other.room.group = { people: [{ role: "dj-1", access: "listener" }] };
+  assert.equal(audienceMic(other), undefined);
+  assert.ok(!audienceMic({ ...desk(), room: undefined }).other);
 });
 
-test("an unplugged mic says so and that the music goes on", () => {
-  const m = audienceMic(
-    desk({ mic_error: "Microphone unplugged. Music keeps playing." }),
+test("a mic makes a recording WAV only in Solo, not in a room", async () => {
+  globalThis.window = { addEventListener() {} };
+  const { outputFiles } = await build({
+    entryPoints: ["src/api.ts"],
+    bundle: true,
+    write: false,
+    format: "esm",
+  });
+  const { wavOnly } = await import(
+    "data:text/javascript;base64," +
+      Buffer.from(outputFiles[0].contents).toString("base64")
   );
+  const driver = { choice: { asio: { mic: 0, channels: [] } } };
+  assert.ok(wavOnly(desk({}, { mic: 1 })));
+  assert.ok(wavOnly(desk(driver)));
+  assert.ok(!wavOnly(desk({}, { mic: 1 }, "dj-1")));
+  assert.ok(!wavOnly(desk(driver, {}, "dj-1")));
+});
+
+test("an unplugged mic says so", () => {
+  const m = audienceMic(desk({ mic_error: "Microphone unplugged" }));
   assert.equal(m.label, "Microphone unplugged");
-  assert.match(m.hint, /Music keeps playing/);
+  assert.equal(m.hint, "Microphone unplugged");
 });
 
 test("the mic in the speakers is called out", () => {

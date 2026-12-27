@@ -30,7 +30,7 @@ fn check(code: i32) -> Result<()> {
         2 => bail!("This SteamVR version does not supply the required overlay interfaces"),
         3 => bail!("The headset graphics adapter is unavailable. Check SteamVR and try again"),
         4 => bail!("Look forward with the headset tracking, then try again"),
-        5 => bail!("SteamVR closed. The mix is still running"),
+        5 => bail!("SteamVR closed"),
         6 => bail!("The texture did not match after Direct3D readback"),
         n if n >= 2000 => bail!(
             "SteamVR could not display the panel (overlay error {})",

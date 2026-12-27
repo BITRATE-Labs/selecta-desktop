@@ -1,6 +1,6 @@
 use super::*;
 #[test]
-fn prediction_favors_explicit_positions_and_keeps_a_short_hype_before_the_drop() {
+fn prediction_favors_explicit_positions_then_one_phrase_before_the_drop() {
     let step = beat(120.) as usize;
     let marks = Marks {
         bpm: 120.,
@@ -19,7 +19,7 @@ fn prediction_favors_explicit_positions_and_keeps_a_short_hype_before_the_drop()
         None,
     ];
     let positions: Vec<_> = landmarks(marks, 256 * step, hints).collect();
-    assert_eq!(positions, [145 * step, 160 * step, 64 * step, 0, 10 * step]);
+    assert_eq!(positions, [145 * step, 160 * step, 96 * step, 0, 10 * step]);
 }
 #[test]
 fn prediction_skips_missing_grid_and_invalid_or_duplicate_positions() {

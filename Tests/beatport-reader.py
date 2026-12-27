@@ -10,8 +10,9 @@ rows = {
     "artist": [{"ID": 2, "Name": "Selecta Lab"}],
     "content": [
         {"ID": 1, "FileType": 20, "FolderPath": "/v4/catalog/tracks/100012/",
-         "Title": "Night Drive", "ArtistID": 2, "AnalysisDataPath": "/grid/one.DAT"},
-        {"ID": 2, "FileType": 1, "FolderPath": r"C:\Generated\100012_Night Drive.wav"},
+         "Title": "Night Drive", "ArtistID": 2, "ColorID": "0", "AnalysisDataPath": "/grid/one.DAT"},
+        {"ID": 2, "FileType": 1, "FolderPath": r"C:\Generated\100012_Night Drive.wav",
+         "BitDepth": 24, "ColorID": "6"},
         {"ID": 3, "FileType": 21, "FolderPath": "/v4/catalog/tracks/100012/"},
         {"ID": 4, "FileType": 20, "FolderPath": "/v4/catalog/tracks/100012/?ticket=sample"},
         {"ID": 5, "FileType": 20, "FolderPath": "/v4/catalog/tracks/00/"},
@@ -38,6 +39,9 @@ assert snapshot["lists"][0]["ids"] == ["rb:1", "rb:3", "rb:1"]
 assert items["rb:1"]["fields"]["Artist"] == "Selecta Lab"
 assert items["rb:1"]["cues"][0]["at"] == 1234 * 48
 assert items["rb:1"]["fields"]["BeatportID"] == "100012"
+assert items["rb:2"]["fields"]["Colour"] == "Aqua"
+assert items["rb:2"]["fields"]["BitsPerSample"] == "24"
+assert "Colour" not in items["rb:1"]["fields"]
 assert items["rb:6"]["fields"]["BeatportID"] == "100013"
 assert snapshot["analysis"] == {"rb:1": "grid/one.DAT"}
 for number in (2, 3, 4, 5):

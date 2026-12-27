@@ -1,5 +1,6 @@
 //! Where new recordings go, the space left there, and a recording that
 //! stopped by itself: the DJ sees why, how much was kept and where.
+mod record;
 use super::*;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
@@ -249,7 +250,7 @@ fn notice(result: Result<Info>, folder: &Path, wav: bool, low: bool) -> String {
     let place = folder.display();
     match result {
         Ok(info) => format!(
-            "Recording stopped at {}: the drive is almost full. It is saved in Recordings ({place}).",
+            "Recording stopped at {}: the drive is almost full. Saved in {place}",
             minutes(info.frames)
         ),
         Err(e) => {
@@ -262,11 +263,12 @@ fn notice(result: Result<Info>, folder: &Path, wav: bool, low: bool) -> String {
             };
             match wav.then(|| salvage(&folder.join("master.wav"))) {
                 Some(Ok(frames)) if frames > 0 => format!(
-                    "Recording stopped by itself. {why}. The stereo mix up to {} is saved as master.wav in {place}. Open it from Recordings if the drive saved the failure details.",
-                    minutes(frames)
+                    "Recording stopped. {why}. Saved up to {}: {}",
+                    minutes(frames),
+                    folder.join("master.wav").display()
                 ),
                 _ => format!(
-                    "Recording stopped by itself. {why}. Nothing playable was saved. Any partial files are in {place}."
+                    "Recording stopped. {why}. Nothing playable was saved. Partial files: {place}"
                 ),
             }
         }
@@ -398,6 +400,9 @@ impl Desk {
         let tmp = self.recordings.file.with_extension("tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&next)?)?;
         fs::rename(tmp, &self.recordings.file)?;
+        if saved.folder != next.folder {
+            self.preferences.touched("record.folder");
+        }
         *saved = next;
         drop(saved);
         if let Ok(s) = mode.session() {
@@ -890,6 +895,33 @@ pub(super) mod tests {
         Ok(())
     }
 
+    fn check_incomplete_listing(dir: &Path, frames: u64, fixed: &[u8]) -> Result<()> {
+        // The list and Clip use the same read-only view. A live folder
+        // without a completion or failure marker must stay hidden.
+        assert!(listed(dir).is_err());
+        fs::write(
+            dir.join("incomplete.json"),
+            serde_json::to_vec(&json!({"written_frames": frames, "reason": "Disk full"}))?,
+        )?;
+        let row = listed(dir)?;
+        assert!(row.wav && !row.replay && row.actor.is_none());
+        assert_eq!(row.incomplete.as_deref(), Some("Disk full"));
+        assert_eq!(row.frames, frames);
+        assert!(!dir.join("take.json").exists());
+        assert_eq!(fs::read(dir.join("master.wav"))?, fixed);
+        // Silence it had not saved yet is left out, not refused.
+        fs::write(
+            dir.join("incomplete.json"),
+            serde_json::to_vec(&json!({"written_frames": frames + 9000, "reason": "Disk full"}))?,
+        )?;
+        let row = listed(dir)?;
+        assert!(row.wav && row.frames == frames);
+        fs::remove_file(dir.join("master.wav"))?;
+        let row = listed(dir)?;
+        assert!(!row.wav && !row.replay);
+        Ok(())
+    }
+
     #[test]
     fn a_wav_cut_short_by_a_full_disk_is_kept_up_to_its_last_whole_frame() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -914,35 +946,13 @@ pub(super) mod tests {
             "Recording incomplete at 3.0 seconds. There is not enough space on the disk. (os error 112)"
         );
         let text = notice(Err(error), dir.path(), true, false);
-        assert!(text.starts_with("Recording stopped by itself. There is not enough space"));
-        assert!(text.contains("up to 0:03 is saved as master.wav in"));
+        assert!(text.starts_with("Recording stopped. There is not enough space"));
+        assert!(text.contains("Saved up to 0:03: ") && text.ends_with("master.wav"));
         let fixed = fs::read(dir.path().join("master.wav"))?;
         assert_eq!(fixed.len() as u64, 44 + frames * 8);
         assert_eq!(&fixed[4..8], &(36 + frames as u32 * 8).to_le_bytes());
         assert_eq!(&fixed[40..44], &(frames as u32 * 8).to_le_bytes());
-        // The list and Clip use the same read-only view. A live folder
-        // without a completion or failure marker must stay hidden.
-        assert!(listed(dir.path()).is_err());
-        fs::write(
-            dir.path().join("incomplete.json"),
-            serde_json::to_vec(&json!({"written_frames": frames, "reason": "Disk full"}))?,
-        )?;
-        let row = listed(dir.path())?;
-        assert!(row.wav && !row.replay && row.actor.is_none());
-        assert_eq!(row.incomplete.as_deref(), Some("Disk full"));
-        assert_eq!(row.frames, frames);
-        assert!(!dir.path().join("take.json").exists());
-        assert_eq!(fs::read(dir.path().join("master.wav"))?, fixed);
-        // Silence it had not saved yet is left out, not refused.
-        fs::write(
-            dir.path().join("incomplete.json"),
-            serde_json::to_vec(&json!({"written_frames": frames + 9000, "reason": "Disk full"}))?,
-        )?;
-        let row = listed(dir.path())?;
-        assert!(row.wav && row.frames == frames);
-        fs::remove_file(dir.path().join("master.wav"))?;
-        let row = listed(dir.path())?;
-        assert!(!row.wav && !row.replay);
+        check_incomplete_listing(dir.path(), frames, &fixed)?;
         // Replay only: nothing playable, and the notice says so.
         let text = notice(
             Err(anyhow!("Recording worker ended")),

@@ -25,6 +25,8 @@ export type PreviewStats = {
   standIn?: boolean;
   /** Why the DJ's own logo is not on, in words. */
   logoFault?: string;
+  /** A green screen has none either, so the backdrop shows. */
+  keyMissing?: boolean;
 };
 
 // An iframe can redraw at 60 Hz while a clip is stuck. Track actual copies
@@ -44,6 +46,11 @@ export class PreviewPerformance {
   scale = 1;
   constructor(target: number) {
     this.target = target;
+  }
+  setRate(target: number) {
+    if (target === this.target) return;
+    this.target = target;
+    this.reset();
   }
   reset() {
     this.start = undefined;

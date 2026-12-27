@@ -50,6 +50,7 @@ fn append(
                 name: node.name.clone(),
                 folder: folder.clone(),
                 ids: node.ids,
+                ..Default::default()
             });
         }
         if children.contains_key(id) {

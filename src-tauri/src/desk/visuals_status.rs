@@ -23,7 +23,7 @@ const LOADING: u64 = 15;
 /// The venue pages, as `simple` and `orbit` in an address. None is a layout file.
 pub(super) type Venue = Option<usize>;
 pub(super) const VENUES: [&str; 2] = ["simple", "orbit"];
-const NAMES: [&str; 2] = ["Full frame", "Orbit UVs"];
+const NAMES: [&str; 2] = ["Full frame", "Orbit"];
 pub(super) fn venue(query: &str) -> Venue {
     let name = field_of(query, "live")?;
     VENUES.iter().position(|v| *v == name)
@@ -45,6 +45,21 @@ pub(super) enum Picture {
     Test,
     Error,
 }
+
+impl Picture {
+    fn reported(query: &str) -> Option<Self> {
+        Some(match field_of(query, "picture")? {
+            "loading" => Picture::Loading,
+            "scene" => Picture::Scene,
+            "nothing" => Picture::Nothing,
+            "nodata" => Picture::NoData,
+            "test" => Picture::Test,
+            "error" => Picture::Error,
+            _ => return None,
+        })
+    }
+}
+
 /// One open Stage page. The app's own previews are not counted.
 #[derive(Clone, Debug)]
 pub(super) struct Page {
@@ -52,11 +67,15 @@ pub(super) struct Page {
     /// Empty for a page from before pages reported on themselves.
     pub id: String,
     pub obs: bool,
+    /// Selecta's own drawing, sent through Spout. Nobody opened it.
+    pub spout: bool,
     pub venue: Venue,
     pub painted: Instant,
     /// Its reports can't get through now, so silence says nothing.
     pub mute: bool,
     pub picture: Picture,
+    /// The live scene it shows, and the one its Director would take next.
+    pub scenes: [Option<String>; 2],
     pub take: u64,
     pub visible: Option<bool>,
     pub active: Option<bool>,
@@ -69,16 +88,21 @@ impl Page {
             serial,
             id: page_id(query).unwrap_or_default().into(),
             obs: field_of(query, "host") == Some("obs"),
+            spout: field_of(query, "host") == Some("spout"),
             venue: venue(query),
             painted: Instant::now(),
             mute: false,
             picture: Picture::Loading,
+            scenes: [None, None],
             take: 0,
             visible: None,
             active: None,
             streaming: None,
             recording: None,
         }
+    }
+    fn still(&self, now: Instant) -> bool {
+        !self.mute && now.saturating_duration_since(self.painted) > seconds(STILL)
     }
     /// A page's report on itself. Only these words are accepted.
     pub fn report(&mut self, query: &str) -> Option<()> {
@@ -88,15 +112,7 @@ impl Page {
             None => Some(None),
             _ => None,
         };
-        let picture = match field_of(query, "picture")? {
-            "loading" => Picture::Loading,
-            "scene" => Picture::Scene,
-            "nothing" => Picture::Nothing,
-            "nodata" => Picture::NoData,
-            "test" => Picture::Test,
-            "error" => Picture::Error,
-            _ => return None,
-        };
+        let picture = Picture::reported(query)?;
         let paints: u32 = field_of(query, "paints")?.parse().ok()?;
         let take = field_of(query, "take")?.parse().ok()?;
         let [visible, active, streaming, recording] = [
@@ -105,6 +121,8 @@ impl Page {
             flag("streaming")?,
             flag("recording")?,
         ];
+        let scenes = reported_scenes(query)?;
+        self.scenes = scenes;
         if paints > 0 {
             self.painted = Instant::now();
         }
@@ -113,18 +131,45 @@ impl Page {
         (self.streaming, self.recording) = (streaming, recording);
         Some(())
     }
+    /// What the app's own previews follow, while this page goes out.
+    pub fn leads(&self) -> Option<Value> {
+        let [Some(scene), next] = &self.scenes else {
+            return None;
+        };
+        ((self.obs || self.spout) && self.painted.elapsed() < seconds(STILL))
+            .then(|| json!({"scene":scene,"next":next}))
+    }
 }
+
+fn reported_scenes(query: &str) -> Option<[Option<String>; 2]> {
+    let mut scenes = [None, None];
+    for (to, key) in scenes.iter_mut().zip(["scene", "next"]) {
+        if let Some(id) = field_of(query, key) {
+            *to = Some(stage::layout_name(id).then(|| id.to_owned())?);
+        }
+    }
+    Some(scenes)
+}
+
 pub(super) fn page_id(query: &str) -> Option<&str> {
     field_of(query, "page")
         .filter(|s| (8..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// One Selecta browser source in OBS.
+/// One source in OBS that shows the visuals.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Source {
     pub venue: Venue,
     /// False when it still has an address Selecta no longer uses.
     pub current: bool,
+    /// Selecta's own, set to one look instead of what the DJ sends.
+    pub fixed: bool,
+    /// Selecta's own, by its name.
+    pub mine: bool,
+    /// Gets Selecta's own drawing through Spout. Otherwise a browser source.
+    pub spout: bool,
+    /// Left in OBS by a switch between those two, for the way back.
+    pub parked: bool,
     /// In OBS's Program picture.
     pub active: bool,
     /// Somewhere on the OBS screen, such as its preview.
@@ -135,6 +180,8 @@ pub(super) struct Source {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Obs {
     pub sources: Vec<Source>,
+    /// The ids of the active Spout sources, for each of `VENUES`.
+    pub sent: [Vec<String>; 2],
     pub recording: bool,
 }
 #[derive(Clone, Default)]
@@ -149,6 +196,10 @@ pub(super) struct Numbers {
     pub stream: String,
     /// The revision last taken for each venue.
     pub shows: [Option<u64>; 2],
+    /// Whether Selecta sends each venue. None if it is not asked to.
+    pub sending: [Option<bool>; 2],
+    /// Sent, and OBS shows nothing of it.
+    pub blank: [bool; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -168,6 +219,9 @@ use State::*;
 pub(super) enum Kind {
     Off,
     Limit,
+    OldLook,
+    Sender,
+    Card,
     Address,
     NoPage,
     Frozen,
@@ -223,10 +277,10 @@ fn fault(kind: Kind, venue: Venue) -> Look {
             "Too many visuals pages are open",
             "Close other visuals pages",
         ),
-        Kind::Address => (
-            "OBS has an old visuals address",
-            "Delete the source in OBS, then press Add to OBS",
-        ),
+        Kind::Address => ("OBS has an old visuals address", "Press Repair"),
+        Kind::OldLook => ("OBS shows an old look", "Press Repair"),
+        Kind::Sender => ("Selecta is not sending the picture", "Use the web page"),
+        Kind::Card => ("OBS uses another graphics card", "Use the web page"),
         Kind::NoPage => (
             "OBS can’t load the visuals page",
             "Refresh the source in OBS",
@@ -290,38 +344,9 @@ impl Judge {
         self.shown.clone()
     }
     pub fn judge(&mut self, n: &Numbers, now: Instant, at: u64) -> Status {
-        let fresh = match self.before {
-            Some((server, last)) => (n.server && !server) || now - last > seconds(SLEPT),
-            None => true,
-        };
-        if fresh {
-            self.quiet_until = Some(now + seconds(GRACE));
-            self.run = None;
-            // A good word from before is not known to be true now.
-            self.shown.take_if(|s| s.state != NotShowing);
-        }
-        self.before = Some((n.server, now));
-        // Counted from the first Take a page missed: new ones do not reset it.
-        let before = std::mem::take(&mut self.behind);
-        for p in &n.pages {
-            let show = p.venue.and_then(|v| n.shows[v]);
-            if show.is_some_and(|revision| revision != p.take) {
-                let same = before
-                    .get(&p.serial)
-                    .filter(|(take, _)| *take == p.take && !p.mute);
-                let since = same.map_or(now, |b| b.1);
-                self.behind.insert(p.serial, (p.take, since));
-            }
-        }
-        let from_page = |f: fn(&Page) -> Option<bool>| {
-            n.pages.iter().filter(|p| p.obs).any(|p| f(p) == Some(true))
-        };
-        let streaming = matches!(n.stream.as_str(), "live" | "dropping")
-            || n.obs.is_none() && from_page(|p| p.streaming);
-        let busy = streaming
-            || n.obs.is_some() && matches!(n.stream.as_str(), "stalled" | "reconnecting")
-            || n.obs.as_ref().is_some_and(|o| o.recording)
-            || from_page(|p| p.recording);
+        self.check_clock(n, now);
+        self.check_takes(n, now);
+        let (streaming, busy) = activity(n);
         let look = self.look(n, now, streaming, busy);
 
         if look.state == OnAir {
@@ -332,45 +357,8 @@ impl Judge {
             // Not for a fault: a crash takes the page first, then OBS.
             self.aired = false;
         }
-        let class = match look.state {
-            Off => Class::Off,
-            Ready => Class::Ready,
-            InObs | OnAir => Class::Showing,
-            NotShowing => Class::Fault,
-        };
-        let since = match self.run {
-            Some((c, since)) if c == class => since,
-            _ => self.run.insert((class, now)).1,
-        };
         let old = self.shown.take();
-        let was = old.as_ref().map_or(Off, |s| s.state);
-        let wait = match (was, class) {
-            (NotShowing, Class::Fault) | (_, Class::Off) => 0,
-            (_, Class::Fault) => FAULT,
-            (NotShowing, _) | (InObs | OnAir, Class::Ready) => SETTLE,
-            _ => 0,
-        };
-        let early = class == Class::Fault
-            && was != NotShowing
-            && self.quiet_until.is_some_and(|until| now < until);
-        let mut next = if now - since >= seconds(wait) && !early {
-            Status {
-                state: look.state,
-                kind: look.kind,
-                text: look.text,
-                action: look.action,
-                ..Status::default()
-            }
-        } else {
-            match old.clone() {
-                Some(s) if s.state != Off => s,
-                _ => Status {
-                    state: Ready,
-                    text: "Checking OBS.".into(),
-                    ..Status::default()
-                },
-            }
-        };
+        let mut next = self.settle(look, now, old.as_ref());
         // A word that is being held still follows the stream.
         if matches!(next.state, InObs | OnAir) {
             next.state = if streaming { OnAir } else { InObs };
@@ -386,16 +374,79 @@ impl Judge {
             .map_or(at, |s| s.since);
         next.checked = at;
         next.streaming = streaming;
-        next.pages = Pages::default();
-        for p in &n.pages {
-            *match p {
-                p if p.id.is_empty() => &mut next.pages.older,
-                p if p.obs => &mut next.pages.obs,
-                _ => &mut next.pages.browser,
-            } += 1;
-        }
+        next.pages = Pages::count(&n.pages);
         self.shown = Some(next.clone());
         next
+    }
+
+    fn check_clock(&mut self, n: &Numbers, now: Instant) {
+        let fresh = match self.before {
+            Some((server, last)) => (n.server && !server) || now - last > seconds(SLEPT),
+            None => true,
+        };
+        if fresh {
+            self.quiet_until = Some(now + seconds(GRACE));
+            self.run = None;
+            // A good word from before is not known to be true now.
+            self.shown.take_if(|s| s.state != NotShowing);
+        }
+        self.before = Some((n.server, now));
+    }
+
+    fn check_takes(&mut self, n: &Numbers, now: Instant) {
+        // Counted from the first Take a page missed: new ones do not reset it.
+        let before = std::mem::take(&mut self.behind);
+        for p in &n.pages {
+            let show = p.venue.and_then(|v| n.shows[v]);
+            if show.is_some_and(|revision| revision != p.take) {
+                let same = before
+                    .get(&p.serial)
+                    .filter(|(take, _)| *take == p.take && !p.mute);
+                let since = same.map_or(now, |b| b.1);
+                self.behind.insert(p.serial, (p.take, since));
+            }
+        }
+    }
+
+    fn settle(&mut self, look: Look, now: Instant, old: Option<&Status>) -> Status {
+        let class = match look.state {
+            Off => Class::Off,
+            Ready => Class::Ready,
+            InObs | OnAir => Class::Showing,
+            NotShowing => Class::Fault,
+        };
+        let since = match self.run {
+            Some((c, since)) if c == class => since,
+            _ => self.run.insert((class, now)).1,
+        };
+        let was = old.map_or(Off, |s| s.state);
+        let wait = match (was, class) {
+            (NotShowing, Class::Fault) | (_, Class::Off) => 0,
+            (_, Class::Fault) => FAULT,
+            (NotShowing, _) | (InObs | OnAir, Class::Ready) => SETTLE,
+            _ => 0,
+        };
+        let early = class == Class::Fault
+            && was != NotShowing
+            && self.quiet_until.is_some_and(|until| now < until);
+        if now - since >= seconds(wait) && !early {
+            Status {
+                state: look.state,
+                kind: look.kind,
+                text: look.text,
+                action: look.action,
+                ..Status::default()
+            }
+        } else {
+            match old.cloned() {
+                Some(s) if s.state != Off => s,
+                _ => Status {
+                    state: Ready,
+                    text: "Checking OBS.".into(),
+                    ..Status::default()
+                },
+            }
+        }
     }
 
     fn look(&self, n: &Numbers, now: Instant, streaming: bool, busy: bool) -> Look {
@@ -405,72 +456,45 @@ impl Judge {
             return if used().next().is_some() && busy {
                 fault(Kind::Off, None)
             } else {
-                plain(Off, "Visuals are off.")
+                plain(Off, "")
             };
         }
-        let inside: Vec<&Page> = n
-            .pages
-            .iter()
-            .filter(|p| p.obs && !p.id.is_empty())
-            .collect();
         // The connection broke, and no page can say that OBS still streams.
         if n.obs.is_none() && n.stream == "lost" && self.aired && !streaming {
             return fault(Kind::Lost, None);
         }
-        let older = n.pages.iter().any(|p| p.id.is_empty());
-        const OLDER: &str = "OBS has an older page open. Refresh the source in OBS.";
-
-        // A source on screen with no page behind it.
-        let bare: Vec<&Source> = used()
-            .filter(|s| !s.current || !inside.iter().any(|p| p.venue == s.venue))
-            .collect();
-        let mut unknown = false;
-        if !bare.is_empty() {
-            if bare.iter().any(|s| s.current) && n.refused {
-                return fault(Kind::Limit, None);
-            }
-            if bare.iter().any(|s| !s.current) {
-                return fault(Kind::Address, None);
-            }
-            if !older {
-                return fault(Kind::NoPage, None);
-            }
-            unknown = true;
+        if used().any(|s| s.fixed) {
+            return fault(Kind::OldLook, None);
         }
-
-        let still = |p: &Page| !p.mute && now.saturating_duration_since(p.painted) > seconds(STILL);
-        // OBS tells a page where it is only when that changes. With copies of
-        // a source, the ones OBS hides do not draw, and that is no fault.
-        let copy = |p: &Page| {
-            let shown = |s: &&Source| s.current && s.venue == p.venue && (s.active || s.showing);
-            let drawing = inside.iter().filter(|o| o.venue == p.venue && !still(o));
-            p.active.is_none()
-                && still(p)
-                && drawing.count() >= sources.iter().filter(shown).count()
+        if let Some(problem) = sender_fault(n, sources) {
+            return problem;
+        }
+        let pages = ObsPages::new(n, sources, now);
+        let unknown = match pages.missing(n.refused) {
+            Ok(unknown) => unknown,
+            Err(kind) => return fault(kind, None),
         };
-        // OBS answers for a source it knows. Otherwise the page's own word.
-        let live: Vec<&Page> = inside
-            .iter()
-            .filter(|p| {
-                if !sources.iter().any(|s| s.current && s.venue == p.venue) {
-                    return p.active == Some(true);
-                }
-                used().any(|s| s.current && s.venue == p.venue)
-                    && !copy(p)
-                    && (p.active != Some(false)
-                        || inside
-                            .iter()
-                            .all(|o| o.venue != p.venue || o.active == Some(false)))
-            })
-            .copied()
-            .collect();
+        let live = pages.live(n, sources);
+        if let Some(problem) = self.first_fault(&live, now) {
+            return problem;
+        }
+        if unknown {
+            return plain(Ready, OLDER);
+        }
+        if live.is_empty() {
+            return pages.idle(n, sources);
+        }
+        live_picture(&live, streaming)
+    }
+
+    fn first_fault(&self, live: &[&Page], now: Instant) -> Option<Look> {
         let pictured = |want| move |p: &&&Page| p.picture == want;
         let late = |p: &&&Page| {
             let since = self.behind.get(&p.serial);
             since.is_some_and(|(_, since)| now - *since > seconds(LOADING))
         };
-        let first = [
-            (Kind::Frozen, live.iter().find(|p| still(p))),
+        [
+            (Kind::Frozen, live.iter().find(|p| !p.spout && p.still(now))),
             (Kind::Layout, live.iter().find(pictured(Picture::Error))),
             (Kind::NoData, live.iter().find(pictured(Picture::NoData))),
             (
@@ -481,23 +505,157 @@ impl Judge {
             (Kind::Test, live.iter().find(pictured(Picture::Test))),
         ]
         .into_iter()
-        .find_map(|(kind, page)| Some(fault(kind, page?.venue)));
-        if let Some(fault) = first {
-            return fault;
+        .find_map(|(kind, page)| Some(fault(kind, page?.venue)))
+    }
+}
+
+impl Pages {
+    fn count(pages: &[Page]) -> Self {
+        let mut counts = Self::default();
+        for p in pages {
+            *match p {
+                p if p.spout => continue,
+                p if p.id.is_empty() => &mut counts.older,
+                p if p.obs => &mut counts.obs,
+                _ => &mut counts.browser,
+            } += 1;
         }
-        if unknown {
-            return plain(Ready, OLDER);
+        counts
+    }
+}
+
+fn live_picture(live: &[&Page], streaming: bool) -> Look {
+    if !live.iter().all(|p| p.picture == Picture::Scene) {
+        plain(Ready, "The scene is loading in OBS.")
+    } else if streaming {
+        plain(OnAir, "")
+    } else {
+        plain(InObs, "")
+    }
+}
+
+fn activity(n: &Numbers) -> (bool, bool) {
+    let from_page =
+        |f: fn(&Page) -> Option<bool>| n.pages.iter().filter(|p| p.obs).any(|p| f(p) == Some(true));
+    let streaming = matches!(n.stream.as_str(), "live" | "dropping")
+        || n.obs.is_none() && from_page(|p| p.streaming);
+    let busy = streaming
+        || n.obs.is_some() && matches!(n.stream.as_str(), "stalled" | "reconnecting")
+        || n.obs.as_ref().is_some_and(|o| o.recording)
+        || from_page(|p| p.recording);
+    (streaming, busy)
+}
+
+fn sender_fault(n: &Numbers, sources: &[Source]) -> Option<Look> {
+    for venue in sources
+        .iter()
+        .filter(|s| s.active && s.spout)
+        .filter_map(|s| s.venue)
+    {
+        if n.sending[venue] != Some(true) {
+            return Some(fault(Kind::Sender, Some(venue)));
         }
-        if !live.is_empty() {
-            if !live.iter().all(|p| p.picture == Picture::Scene) {
-                return plain(Ready, "The scene is loading in OBS.");
-            }
-            return if streaming {
-                plain(OnAir, "OBS is streaming your visuals.")
-            } else {
-                plain(InObs, "Your visuals are in OBS’s live picture.")
-            };
+        if n.blank[venue] {
+            return Some(fault(Kind::Card, Some(venue)));
         }
+    }
+    None
+}
+
+const OLDER: &str = "OBS has an older page open. Refresh the source in OBS.";
+struct ObsPages<'a> {
+    inside: Vec<&'a Page>,
+    web: Vec<&'a Source>,
+    older: bool,
+    now: Instant,
+}
+
+impl<'a> ObsPages<'a> {
+    fn new(n: &'a Numbers, sources: &'a [Source], now: Instant) -> Self {
+        let inside: Vec<&Page> = n
+            .pages
+            .iter()
+            .filter(|p| p.obs && !p.id.is_empty())
+            .collect();
+        let older = n.pages.iter().any(|p| p.id.is_empty());
+        let web: Vec<&Source> = sources.iter().filter(|s| !s.spout).collect();
+        Self {
+            inside,
+            web,
+            older,
+            now,
+        }
+    }
+
+    fn missing(&self, refused: bool) -> Result<bool, Kind> {
+        let inside = &self.inside;
+        // A source on screen with no page behind it.
+        let bare: Vec<&&Source> = self
+            .web
+            .iter()
+            .filter(|s| s.active)
+            .filter(|s| !s.current || !inside.iter().any(|p| p.venue == s.venue))
+            .collect();
+        if bare.is_empty() {
+            return Ok(false);
+        }
+        if bare.iter().any(|s| s.current) && refused {
+            return Err(Kind::Limit);
+        }
+        if bare.iter().any(|s| !s.current) {
+            return Err(Kind::Address);
+        }
+        if !self.older {
+            return Err(Kind::NoPage);
+        }
+        Ok(true)
+    }
+
+    // OBS tells a page where it is only when that changes. With copies of
+    // a source, the ones OBS hides do not draw, and that is no fault.
+    fn copy(&self, p: &Page) -> bool {
+        let Self { web, inside, .. } = self;
+        let shown = |s: &&&Source| s.current && s.venue == p.venue && (s.active || s.showing);
+        let drawing = inside
+            .iter()
+            .filter(|o| o.venue == p.venue && !o.still(self.now));
+        p.active.is_none()
+            && p.still(self.now)
+            && drawing.count() >= web.iter().filter(shown).count()
+    }
+    // OBS answers for a source it knows. Otherwise the page's own word.
+    fn live(&self, n: &'a Numbers, sources: &[Source]) -> Vec<&'a Page> {
+        let Self { web, inside, .. } = self;
+        let mut live: Vec<&Page> = inside
+            .iter()
+            .filter(|p| {
+                let mut known = web.iter().filter(|s| s.current && s.venue == p.venue);
+                if known.clone().next().is_none() {
+                    return p.active == Some(true);
+                }
+                known.any(|s| s.active)
+                    && !self.copy(p)
+                    && (p.active != Some(false)
+                        || inside
+                            .iter()
+                            .all(|o| o.venue != p.venue || o.active == Some(false)))
+            })
+            .copied()
+            .collect();
+        // Selecta's own page cannot know where OBS has its picture. That it
+        // still draws is in `sending`.
+        let sent = |p: &&Page| {
+            p.spout
+                && sources
+                    .iter()
+                    .any(|s| s.active && s.spout && s.venue == p.venue)
+        };
+        live.extend(n.pages.iter().filter(sent));
+        live
+    }
+
+    fn idle(&self, n: &Numbers, sources: &[Source]) -> Look {
+        let inside = &self.inside;
         if sources.iter().any(|s| s.hidden) {
             return fault(Kind::Hidden, None);
         }
@@ -514,7 +672,7 @@ impl Judge {
                 "Not in OBS’s live picture."
             } else if n.refused {
                 "Too many visuals pages are open. Close one."
-            } else if older {
+            } else if self.older {
                 OLDER
             } else if !inside.is_empty() {
                 if n.obs.is_some() {
@@ -522,16 +680,24 @@ impl Judge {
                 } else {
                     "Open in OBS. Connect OBS to see if it is on screen."
                 }
-            } else if n.pages.iter().any(|p| !p.obs) {
-                "Open in a browser."
-            } else if n.obs.is_some() {
-                "Not in OBS yet. Press Add to OBS."
-            } else if !matches!(n.stream.as_str(), "" | "lost" | "stopped") {
-                "Checking OBS."
             } else {
-                "OBS is closed or not connected."
+                disconnected(n)
             },
         )
+    }
+}
+
+fn disconnected(n: &Numbers) -> &'static str {
+    if n.pages.iter().any(|p| !p.obs && !p.spout) {
+        "Open in a browser."
+    } else if n.obs.is_some() {
+        "Not in OBS yet. Press Add to OBS."
+    } else if !matches!(n.stream.as_str(), "" | "lost" | "stopped") {
+        "Checking OBS."
+    } else if n.sending.contains(&Some(true)) {
+        "Sending to Spout. OBS is not connected."
+    } else {
+        "OBS is closed or not connected."
     }
 }
 

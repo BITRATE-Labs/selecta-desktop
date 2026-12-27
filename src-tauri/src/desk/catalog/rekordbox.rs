@@ -181,6 +181,7 @@ fn overlay(
             name: list.name.clone(),
             folder: list.folder.clone(),
             ids,
+            ..Default::default()
         });
     }
     linked

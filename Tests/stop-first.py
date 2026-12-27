@@ -22,13 +22,15 @@ import {RoomSetup} from "./src/session";
 import {AudienceMic} from "./src/audience-mic";
 import {appAction} from "./src/agent-app";
 import {loadFeatures} from "./src/flags";
+import {setSetting} from "./src/settings-store";
+window.setSetting=setSetting;
 window.act=appAction;
 const deck=(playing,owner)=>({id:"a".repeat(64),rev:1,starts:1,fader:.8,length:4800000,pos:9,playing,owner,marks:{bpm:120,grid:0,cue:0,drop:0}});
 const root=createRoot(document.getElementById("app"));
 let s,scene,map;
 const midi=()=>({pinned:false,check:s.check??null,settings:{automatic:true,feedback:true,ticks:3600,invert:[]},profile:{model:"FLX4",turn:s.turn??null,device:"DDJ-FLX4",lights:true,stopped:false,notice:"",last:""},ports:[{id:"p",label:"DDJ-FLX4"}],mapping:{controls:{}}});
 const mapped={session:{ticket:1,target:"",source:"",listening:false},ports:[{id:"p",label:"DDJ-FLX4"}],bindings:{},factory:{},flx:["p"]};
-const report=()=>({build:{app:"0.7.12",network:{major:2,minor:7}},audio:{driver:"WASAPI",running:true,output_hz:48000,last_block_frames:480,cue_isolated:true},midi:{inputs:1,learned:0,model:"FLX4",listening:!!s.listening,messages:0,delayed_resets:0,events:[]},session:{kind:s.review?"review":"solo",playing:0},usage_enabled:false,controls:{active:false,hits:[]},health:{items:[],numbers:{sound_load:12,sound_worst:31},earlier:[]}});
+const report=()=>({build:{app:"0.7.12",network:{major:2,minor:7}},audio:{driver:"WASAPI",running:true,output_hz:48000,last_block_frames:480,cue_isolated:true},midi:{inputs:1,learned:0,model:"FLX4",listening:!!s.listening,messages:0,delayed_resets:0,events:[]},session:{kind:s.review?"review":"solo",playing:0},usage_enabled:false,health:{items:[],numbers:{sound_load:12,sound_worst:31},earlier:[]}});
 window.__TAURI_INTERNALS__={invoke:async(command,{req}={})=>{
  if(command!=="request")throw command;
  const {cmd,action}=req;
@@ -72,12 +74,12 @@ window.start=(name,x={})=>{
  window.calls=[];window.closes=0;window.opened=[];window.checked=window.turned=false;
  scene=name;
  const role=x.room?"dj-1":"solo";
- const person=(role,name)=>({role,name,access:role==="dj-1"?"owner":"member",live:true,connected:true,build:{app:"0.7.12",network:{major:2,minor:7}},rtt_ms:20});
+ const person=(role,name)=>({role,name,access:role==="dj-1"?(x.listener?"listener":"owner"):"member",live:true,connected:true,build:{app:"0.7.12",network:{major:2,minor:7}},rtt_ms:20});
  s={token:1,view:{board:{decks:x.decks??[deck(true,role),deck(true,x.room?"dj-2":role),deck(false,null),deck(false,null)],sampler:{mask:x.pads?1:0}},phones:{cue:[]},levels:{}},
   room:{role,online:true,invite:"",group:x.room?{ended:null,network:{major:2,minor:7},ballot:null,people:[person("dj-1","You"),person("dj-2","Ana")],timing:{leader:"dj-2",generation:1,proposal:null},settings:{open_control:!x.owned,listing:null,listed:""},decks:[],samples:[],transfers:[],phase:""}:null},
   record:x.record?[48000*754,true,true,false,0]:undefined,
   recordings:{automatic:x.record==="auto",active:x.record?"take-1766700000000-bbbb":null,folder:"D:/Sets",custom:false,free:2**38,active_free:2**38,stopped:null},
-  audio:{running:true,separate:true,devices:[{name:"Speakers",channels:2}],microphones:["Studio mic"],choice:{main:"",phones:"",pair:0,microphone:x.mic||x.chosen?"Studio mic":""},mic_peak:x.peak??0,mic_error:x.unplugged?"Microphone unplugged. Music keeps playing.":"",local:{mic:x.mic?1:0,mic_level:.6,mic_low:1,mic_high:1,input:[0,0,0,0],line:[]},error:""},
+  audio:{running:true,separate:true,devices:[{name:"Speakers",channels:2}],microphones:["Studio mic"],choice:{main:"",phones:"",pair:0,microphone:x.mic||x.chosen?"Studio mic":""},mic_peak:x.peak??0,mic_error:x.unplugged?"Microphone unplugged":"",local:{mic:x.mic?1:0,mic_level:.6,mic_low:1,mic_high:1,input:[0,0,0,0],line:[]},error:""},
   review:x.review?{cursor:0}:undefined,controller:name==="popup"?"FLX4":null,midi:{},learning:null,importing:{}};
  if(x.quiet)s.view.board.decks=s.view.board.decks.map(d=>({...d,playing:false}));
  if(x.empty)s.view.board.decks=s.view.board.decks.map(()=>({...deck(false,null),length:0}));
@@ -104,13 +106,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as driver:
     path = Path(tmp)
     subprocess.run(["node", "-e", """
 require("esbuild").build({stdin:{contents:require("node:fs").readFileSync(0,"utf8"),
-resolveDir:process.cwd(),loader:"tsx"},jsx:"automatic",define:{"import.meta.url":"location.href","import.meta.env":"{}"},
-loader:{".svg":"dataurl",".vert":"text",".frag":"text",".woff2":"dataurl"},bundle:true,outfile:process.argv[1],
+resolveDir:process.cwd(),loader:"tsx"},jsx:"automatic",define:{"import.meta.url":"location.href","import.meta.env":"{}","import.meta.glob":"sceneFiles"},
+banner:{js:"window.sceneFiles=()=>({});"},
+loader:{".png":"dataurl",".svg":"dataurl",".vert":"text",".frag":"text",".woff2":"dataurl"},bundle:true,outfile:process.argv[1],
 plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({contents:'export default ""'}))}}]}).catch(()=>process.exit(1));
 """, str(path / "test.js")], cwd=root, input=fixture, text=True, check=True, encoding="utf8")
     html = path / "index.html"
     html.write_text('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="test.css"><div id="app"></div><script src="test.js"></script>')
-    browser = driver.chromium.launch(args=["--disable-gpu", "--edge-skip-compat-layer-relaunch"])
+    browser = driver.chromium.launch(args=["--disable-gpu", "--mute-audio", "--disable-features=msWindowTabManagerPublic", "--edge-skip-compat-layer-relaunch"])
     page = browser.new_page(viewport={"width": 1100, "height": 720})
     page.set_default_timeout(4000)
     errors = []
@@ -153,7 +156,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
         """The music in reach on a controller screen, by keyboard and mouse."""
         assert not page.locator("[data-id=stop-first]").count()
         text = page.locator(f"{where} [data-id=live-strip]").inner_text()
-        assert "Your controller can’t move the mix" in text and "music keeps playing" in text
+        assert "Your controller can’t move the mix" in text
         assert "Orchard Wire" in text and "−01:39" in text, text
         assert not paused() and not calls("local_audio", "stop", "offline")
         shot(picture)
@@ -220,7 +223,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     assert calls("audio")[0]["choice"]["microphone"] == "Studio mic"
     assert not page.locator("[data-id=stop-first]").count() and not paused()
     page.locator("[data-id=mic-cue]").click()
-    assert "saved in Recordings" in prompt("Finish the recording you started?", "microphone")
+    prompt("Finish the recording you started?", "microphone")
     page.locator("[data-id=stop-keep]").click()
     page.wait_for_selector("[data-id=stop-first]", state="detached")
     assert not calls("stop")
@@ -270,8 +273,15 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     page.locator("[data-id=stop-go]").click()
     page.locator("[data-id=mute-mic]").wait_for()
     start("mic", chosen=True, room=True)
-    page.locator("[data-id=enable-mic]").click(force=True)
-    page.wait_for_timeout(100)
+    # A room DJ can open the mic. A script and a listener cannot.
+    page.evaluate("document.querySelector('[data-id=enable-mic]').click()")
+    assert not calls("local_audio")
+    page.locator("[data-id=enable-mic]").click()
+    page.locator("[data-id=mute-mic]").wait_for()
+    assert [(c["name"], c["value"]) for c in calls("local_audio")] == [("mic", 2)]
+    start("mic", chosen=True, room=True, listener=True)
+    page.locator("[data-id=mute-mic]").wait_for(state="detached")
+    assert not page.locator("[data-id=enable-mic]").count()
     assert not calls("local_audio")
     start("mic", chosen=True, unplugged=True)
     page.locator("[data-id=enable-mic]", has_text="Microphone unplugged").wait_for()
@@ -292,7 +302,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
 
     start("audio")
     page.locator("[data-id=audio-driver]").select_option("Virtual ASIO")
-    assert "Your decks keep going" in prompt("Switch audio now?", "asio-playing")
+    assert "Sound cuts for a moment." in prompt("Switch audio now?", "asio-playing")
     assert listed("play") == ["stop-decks.keep", "stop-decks.go"]
     page.keyboard.press("Enter")
     page.wait_for_selector("[data-id=stop-first]", state="detached")
@@ -302,7 +312,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     page.wait_for_selector("[data-id=asio-apply]")
     assert not paused()
     # The popup when a controller connects asks the same way.
-    page.evaluate("localStorage.setItem('selecta.asio.connect.v1.FLX4','always')")
+    page.evaluate("setSetting('asio.connect','always','FLX4')")
     for x, answers in [({"mic": True}, ["stop-decks.keep"]),
                        ({"record": "mine"}, ["stop-decks.keep", "host.stop-decks.go"]),
                        ({"record": "auto"}, ["stop-decks.keep", "stop-decks.go"])]:
@@ -333,8 +343,9 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     page.locator("[data-id=stop-go]").click()
     page.wait_for_function("closes===1")
     asio(room=True, quiet=True)
-    page.get_by_text("Line and mic inputs can’t be used in a room.").wait_for()
-    assert page.locator("[data-id=asio-mic]").is_disabled()
+    page.get_by_text("Line inputs can’t be used in a room.").wait_for()
+    assert page.locator("[data-id=asio-line-0]").is_disabled()
+    assert page.locator("[data-id=asio-mic]").is_enabled()
     shot("asio-room")
 
     # Recordings.
@@ -355,7 +366,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     # A microphone goes silent in a review, so say so.
     start("takes", mic=True, quiet=True)
     page.locator("[data-id=open-take-1766600000000-aaaa]").click()
-    page.get_by_text("Your microphone and line inputs go silent.").wait_for()
+    page.get_by_text("Mic and line go silent.").wait_for()
 
     # Rooms.
     start("takes", room=True, record="auto", quiet=True)
@@ -373,7 +384,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     assert not calls("offline")
     start("room", record="mine")
     page.locator("form.roomStart button[type=submit]").click()
-    page.get_by_text("The recording you started will be finished").wait_for()
+    page.get_by_text("Your recording ends.").wait_for()
     shot("start-room")
 
     assert not errors, errors

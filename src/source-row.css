@@ -33,6 +33,7 @@
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
 }
 .sourceList .sourceRow button.bare {
   flex: none;
@@ -53,12 +54,7 @@
   font-size: 10.5px;
   font-weight: 650;
 }
-.allBadge {
-  font-style: normal;
-  font-weight: 650;
-  font-size: 10.5px;
-  line-height: 15px;
-}
+.trackSource .djAvatar,
 .sourceList .djAvatar,
 .sourceMenu .djAvatar {
   flex: none;
@@ -68,36 +64,54 @@
   line-height: 1;
   letter-spacing: -0.3px;
 }
+.trackSource .djAvatar img,
 .sourceList .djAvatar img,
 .sourceMenu .djAvatar img {
   width: 16px;
   height: 16px;
 }
-/* The view of everything. */
-.sourceList .sourceItem .sectionHead.bare {
+/* A source's own heading. It stays under the row while its lists scroll. */
+.sourcesWindow {
+  display: flow-root;
+}
+.sourceHead {
+  position: sticky;
+  top: var(--bar);
+  z-index: 1;
+  background: #171c24;
+}
+.sourceList .sectionHead.bare {
   gap: 5px;
   padding: 0 7px 0 8px;
-  color: #aebccf;
+  color: #dbe5f2;
   font-size: 1.1rem;
   font-weight: 650;
   border-top: 1px solid #29303a;
 }
-.sectionHead > span[data-hint-clip] {
+/* The whole name first, at any text size. The longest is Apple Music / iTunes.
+   A count without room goes to a second line, out of view. */
+.sectionName {
   flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 5px;
+  height: 1lh;
   text-align: left;
+}
+.sectionName > [data-hint-clip] {
+  flex: 1 0 auto;
+  max-width: 100%;
 }
 .sectionHead small {
   color: #8291a7;
   font-size: 1rem;
   font-weight: 500;
 }
-@container sources (max-width: 118px) {
-  .sectionHead small {
-    display: none;
-  }
-}
 .sectionHead > svg:last-child {
   color: #8291a7;
+}
+.sectionHead[aria-expanded="false"] > svg:last-child {
+  transform: rotate(-90deg);
 }
 .controllerTree .sourceList button.aimed {
   box-shadow: inset 3px 0 var(--accent);
@@ -106,19 +120,6 @@
 /* One mark at a time: the knob is not on the list in view. */
 .paneBody.controllerTree:has(.aimed) button[data-source][aria-pressed="true"] {
   outline: none;
-}
-.sourceLeft {
-  height: 100%;
-  padding: 0 8px;
-  display: flex;
-  align-items: center;
-  color: var(--muted);
-  font-size: 1.1rem;
-}
-.sourceLeft > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Whose a found list is. Its own name gets the room first. */
 .sourceList button .whose {
@@ -142,7 +143,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 28px;
+  height: max(28px, 1.65em);
   padding: 0 10px 0 6px;
   text-align: left;
   border-radius: 3px;

@@ -1,15 +1,158 @@
+//! One member's connection to the Selecta website: the browser sign-in, the
+//! key it leaves behind and every request made with it.
 use super::*;
 mod group;
+mod keep;
+mod social;
+#[cfg(test)]
+pub(crate) use keep::fake;
+pub(crate) use keep::{Listing, Partial, Stored};
+mod login;
+#[cfg(test)]
+mod tests;
 mod vault;
+use login::{Answer, Pending};
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::{
+    io::{Read, Write},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 use zeroize::Zeroizing;
 
+type Upload = fn(&Url, &mut dyn Read, u32) -> Result<(u32, Vec<u8>)>;
+type Transport = fn(&Url, Option<&[u8]>, Option<&str>, usize) -> Result<(u32, Vec<u8>)>;
+/// The one service this app signs in to. Tests supply a local stand-in.
+struct Site {
+    web: Url,
+    api: Url,
+    cloud: String,
+    transport: Transport,
+    upload: Upload,
+    fetch: fn(&Url, u64, usize, &mut dyn Write) -> Result<u32>,
+}
+impl Site {
+    fn live() -> Self {
+        Self {
+            web: Url::parse("https://trackselecta.com/").expect("fixed address"),
+            api: Url::parse("https://upbeat-cormorant-912.convex.site/").expect("fixed address"),
+            cloud: "https://upbeat-cormorant-912.convex.cloud".into(),
+            transport: crate::https::member,
+            upload: crate::https::upload,
+            fetch: crate::https::resume,
+        }
+    }
+    fn send(
+        &self,
+        target: &Url,
+        body: Option<&Value>,
+        token: Option<&str>,
+        max: usize,
+    ) -> Result<(u32, Zeroizing<Vec<u8>>)> {
+        let body = body.map(serde_json::to_vec).transpose()?;
+        let (status, bytes) = (self.transport)(target, body.as_deref(), token, max)?;
+        Ok((status, Zeroizing::new(bytes)))
+    }
+    /// True when the service no longer accepts the key.
+    fn revoke(&self, key: &str) -> bool {
+        self.api
+            .join("api/key/revoke")
+            .map_err(anyhow::Error::from)
+            .and_then(|url| self.send(&url, Some(&json!({})), Some(key), 4096))
+            .is_ok_and(|(status, _)| matches!(status, 200 | 401))
+    }
+}
+
+/// Why the service declined a request.
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    pub status: u32,
+    /// The service's own reason. Plain-text refusals carry none.
+    pub code: Option<String>,
+    lacks: bool,
+}
+impl Refusal {
+    fn read(status: u32, body: &[u8]) -> Self {
+        Self {
+            status,
+            code: serde_json::from_slice::<Value>(body)
+                .ok()
+                .and_then(|v| v["code"].as_str().map(str::to_owned)),
+            lacks: std::str::from_utf8(body).is_ok_and(|s| s.starts_with("this key lacks")),
+        }
+    }
+}
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match (self.status, self.code.as_deref()) {
+            (401, _) => "Sign in to Selecta again.",
+            (403, _) if self.lacks => {
+                "This sign-in doesn’t allow that. Sign out, then sign in again and allow it."
+            }
+            (403, _) => "This Selecta account can’t make changes.",
+            (404, _) => "This is no longer available on Selecta.",
+            (400, Some("takenDown")) => "Selecta can’t store this recording.",
+            // Follows the folder's name.
+            (400, Some("folderShared")) => "stop sharing it on trackselecta.com, then try again.",
+            (400, Some("cannotFriendYourself")) => "That’s your own friend link.",
+            (409, _) => "This changed on Selecta. Refresh to review it.",
+            (413, _) => "This is too large to send to Selecta.",
+            (429 | 500.., _) => "Selecta is busy. Try again in a moment.",
+            _ => return write!(f, "Selecta declined this request ({}).", self.status),
+        })
+    }
+}
+impl Refusal {
+    pub fn folder_shared(&self) -> bool {
+        self.code.as_deref() == Some("folderShared")
+    }
+}
+impl std::error::Error for Refusal {}
+
 struct Client {
-    origin: Url,
     key: Zeroizing<String>,
-    vault: bool,
-    library: bool,
+    name: Option<String>,
+    scopes: Vec<String>,
+    contributes: bool,
+    member: Option<String>,
+}
+impl Client {
+    fn allows(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s == scope)
+    }
+    fn read(key: Zeroizing<String>, info: &Value) -> Result<Self> {
+        Ok(Self {
+            key,
+            name: info["displayName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().filter(|c| !c.is_control()).take(80).collect()),
+            scopes: info["scopes"]
+                .as_array()
+                .context("Selecta returned an incomplete account")?
+                .iter()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect(),
+            contributes: info["canContribute"] == true,
+            member: Some(
+                info["memberId"]
+                    .as_str()
+                    .filter(|s| id(s))
+                    .context("Selecta returned an incomplete account")?
+                    .to_owned(),
+            ),
+        })
+    }
+    fn context(site: &Site, key: Zeroizing<String>) -> Result<Self> {
+        let (status, body) =
+            site.send(&site.api.join("api/key/context")?, None, Some(&key), 65536)?;
+        if status != 200 {
+            return Err(Refusal::read(status, &body).into());
+        }
+        Self::read(key, &serde_json::from_slice(&body)?)
+    }
 }
 enum Connection {
     Fixture,
@@ -18,150 +161,355 @@ enum Connection {
 #[derive(Default)]
 struct State {
     rev: u64,
+    loaded: bool,
+    saved: bool,
     connection: Option<Arc<Connection>>,
+    pending: Option<Arc<Pending>>,
 }
-pub(super) struct Session(Mutex<State>);
+impl State {
+    /// A late response from an earlier attempt cannot cancel or approve a new one.
+    fn finish_attempt(&mut self, pending: &Arc<Pending>) -> bool {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(p, pending))
+        {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
+const SEAL: &str = "selecta-desktop/selecta/v1";
+pub(super) struct Session {
+    state: Mutex<State>,
+    site: Arc<Site>,
+    /// Where a sign-in may be kept. None where it always ends with the app.
+    file: Option<PathBuf>,
+}
 impl Session {
-    pub(super) fn new(lab: bool) -> Self {
-        Self(Mutex::new(State {
-            rev: 0,
-            connection: lab.then(|| Arc::new(Connection::Fixture)),
-        }))
+    pub(super) fn new(lab: bool, file: Option<PathBuf>) -> Self {
+        Self {
+            state: Mutex::new(State {
+                connection: lab.then(|| Arc::new(Connection::Fixture)),
+                ..State::default()
+            }),
+            site: Arc::new(Site::live()),
+            file,
+        }
+    }
+    pub(super) fn member(&self) -> Option<String> {
+        match self.connected().ok()?.0.as_ref() {
+            Connection::Member(client) => client.member.clone(),
+            Connection::Fixture => None,
+        }
     }
     pub(super) fn active(&self) -> bool {
-        self.0.lock().connection.is_some()
+        self.connected().is_ok()
     }
-    pub(super) fn handle(&self, mode: &Mode, v: &Value) -> Result<Value> {
-        let status = || {
-            let state = self.0.lock();
-            let vault = match state.connection.as_deref() {
-                Some(Connection::Member(c)) => c.vault,
-                Some(Connection::Fixture) => {
-                    matches!(mode,Mode::Lab(folder) if folder.join("groups.json").is_file())
-                }
-                None => false,
-            };
-            json!({"configured":state.connection.is_some(),"vault":vault,"lab":!matches!(mode,Mode::Online)})
-        };
-        match text(v, "op")? {
-            "status" => return Ok(status()),
-            "cancel_download" => {
-                self.0.lock().rev += 1;
-                return Ok(Value::Null);
-            }
-            "disconnect" => {
-                let mut state = self.0.lock();
-                state.rev += 1;
-                state.connection = None;
-                drop(state);
-                return Ok(status());
-            }
-            "connect" => {
-                ensure!(matches!(mode, Mode::Online), "Test profiles stay offline");
-                let rev = {
-                    let mut state = self.0.lock();
-                    state.rev += 1;
-                    state.connection = None;
-                    state.rev
-                };
-                let mut client = Client {
-                    origin: origin(text(v, "origin")?)?,
-                    key: Zeroizing::new(text(v, "key")?.to_string()),
-                    vault: false,
-                    library: false,
-                };
-                let info = client.read("api/key/context", None, None)?;
-                scopes(&info)?;
-                client.library = info["scopes"]
-                    .as_array()
-                    .is_some_and(|s| s.iter().any(|v| v == "library:read"));
-                client.vault = info["scopes"]
-                    .as_array()
-                    .is_some_and(|s| s.iter().any(|v| v == "vault:read"));
-                let mut state = self.0.lock();
-                ensure!(rev == state.rev, "Connection changed");
-                state.connection = Some(Arc::new(Connection::Member(client)));
-                drop(state);
-                return Ok(status());
-            }
-            _ => {}
+    /// Open the saved sign-in once. Reading it needs no network. A copy from
+    /// another computer or Windows account can't be opened and is dropped.
+    fn load(&self, state: &mut State) {
+        if std::mem::replace(&mut state.loaded, true) || state.connection.is_some() {
+            return;
         }
-        let (connection, rev) = {
-            let s = self.0.lock();
-            (
-                s.connection.clone().context("Connect to Selecta first")?,
-                s.rev,
-            )
+        let Some(file) = self.file.as_deref().filter(|f| f.is_file()) else {
+            return;
         };
-        let arg = |k| -> Result<&str> {
-            let given = text(v, k)?;
-            ensure!(id(given), "Invalid Selecta ID");
-            Ok(given)
-        };
-        let (op, data, file) = match text(v, "op")? {
-            "list" | "groups" | "group" => {
-                let cursor = &v["cursor"];
-                ensure!(
-                    cursor.is_null() || cursor.as_str().is_some_and(|n| n.len() <= 8192),
-                    "Select the first page again"
-                );
-                let mut data = json!({"paginationOpts":{"numItems":20,"cursor":cursor}});
-                let path = match text(v, "op")? {
-                    "groups" => "api/playlists/listGroups",
-                    "group" => {
-                        data["groupId"] = json!(arg("groupId")?);
-                        "api/playlists/listGroup"
-                    }
-                    _ => {
-                        let kind = text(v, "kind")?;
-                        ensure!(
-                            matches!(kind, "owned" | "shared"),
-                            "Choose owned or shared playlists"
-                        );
-                        data["kind"] = json!(kind);
-                        "api/playlists/list"
-                    }
-                };
-                (path, Some(data), None)
+        let opened = fs::read(file)
+            .map_err(anyhow::Error::from)
+            .and_then(|sealed| crate::protected::dpapi(&sealed, SEAL, false))
+            .and_then(|raw| {
+                let v: Value = serde_json::from_slice(&raw)?;
+                Client::read(Zeroizing::new(text(&v, "key")?.to_owned()), &v)
+            });
+        match opened {
+            Ok(client) => {
+                state.connection = Some(Arc::new(Connection::Member(client)));
+                state.saved = true;
             }
-            "get" => (
-                "api/playlists/get",
-                Some(json!({"crateId":arg("crateId")?})),
-                None,
-            ),
-            "track" => ("api/track", None, Some(arg("fileId")?)),
-            _ => bail!("This connection can read playlists and track identities only"),
-        };
-        let result = match (mode, connection.as_ref()) {
-            (Mode::Lab(folder), Connection::Fixture) => match op {
-                "api/playlists/listGroups" => fixture(folder, "groups.json")?,
-                "api/playlists/listGroup" if v["groupId"] == "test-group" => {
-                    fixture(folder, "group-page.json")?
-                }
-                "api/playlists/get" if v["crateId"] == "test-list" => {
-                    fixture(folder, "group-set.json")?
-                }
-                "api/playlists/list" if v["kind"] == "owned" => {
-                    json!({"page":[],"continueCursor":"","isDone":true})
-                }
-                "api/playlists/list" => fixture(folder, "playlist-list.json")?,
-                "api/playlists/get" if v["crateId"] == "playlist-a" => {
-                    fixture(folder, "playlist.json")?
-                }
-                "api/track" if file == Some("file-1") => fixture(folder, "track-1.json")?,
-                "api/track" if file == Some("file-2") => fixture(folder, "track-2.json")?,
-                _ => Value::Null,
-            },
-            (Mode::Online, Connection::Member(client)) if file.is_some() && !client.library => {
-                Value::Null
+            Err(_) => {
+                let _ = crate::protected::forget(file);
             }
-            (Mode::Online, Connection::Member(client)) => client.read(op, data, file)?,
-            _ => bail!("Test profiles stay offline"),
-        };
+        }
+    }
+    fn save(&self, client: &Client) -> Result<()> {
+        let file = self.file.as_deref().context("Sign-in ends with the app")?;
+        let raw = Zeroizing::new(serde_json::to_vec(&json!({
+            "key":&*client.key,"displayName":client.name,"scopes":client.scopes,
+            "canContribute":client.contributes,"memberId":client.member,
+        }))?);
+        crate::protected::write(file, &crate::protected::dpapi(&raw, SEAL, true)?)
+    }
+    fn forget(&self, state: &mut State) -> Result<()> {
+        state.rev += 1;
+        state.connection = None;
+        state.saved = false;
+        self.file
+            .as_deref()
+            .map_or(Ok(()), crate::protected::forget)
+    }
+    fn connected(&self) -> Result<(Arc<Connection>, u64)> {
+        let mut state = self.state.lock();
+        self.load(&mut state);
+        Ok((
+            state
+                .connection
+                .clone()
+                .context("Sign in to Selecta first.")?,
+            state.rev,
+        ))
+    }
+    fn status(&self, mode: &Mode) -> Value {
+        let mut state = self.state.lock();
+        self.load(&mut state);
+        let mut out = json!({
+            "configured":state.connection.is_some(),"lab":!matches!(mode,Mode::Online),
+            "stays":if state.connection.is_some() {state.saved} else {self.file.is_some()},"vault":false,
+            "pending":state.pending.as_ref().map(|p| json!({"code":p.code})),
+        });
+        match state.connection.as_deref() {
+            Some(Connection::Member(c)) => {
+                out["name"] = json!(c.name);
+                out["member"] = json!(c.member);
+                out["scopes"] = json!(c.scopes);
+                out["contributes"] = json!(c.contributes);
+                out["vault"] = json!(c.allows("vault:read"));
+            }
+            Some(Connection::Fixture) => {
+                out["vault"] =
+                    json!(matches!(mode,Mode::Lab(folder) if folder.join("groups.json").is_file()));
+            }
+            None => {}
+        }
+        out
+    }
+    /// One member request. Answers for a connection that has since changed are
+    /// dropped, and a key the service no longer accepts signs out here.
+    fn call(&self, client: &Client, rev: u64, target: &Url, body: Option<&Value>) -> Result<Value> {
+        let (status, bytes) = self
+            .site
+            .send(target, body, Some(&client.key), 12_000_000)?;
+        let mut state = self.state.lock();
         ensure!(
-            rev == self.0.lock().rev,
+            rev == state.rev,
             "The Selecta connection changed. Open the playlist again."
         );
+        if status == 401 {
+            self.forget(&mut state)?;
+        }
+        drop(state);
+        if status != 200 {
+            return Err(Refusal::read(status, &bytes).into());
+        }
+        serde_json::from_slice(&bytes).context("Selecta returned incomplete data")
+    }
+    pub(super) fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        let (connection, rev) = self.connected()?;
+        let Connection::Member(client) = connection.as_ref() else {
+            bail!("Test profiles stay offline")
+        };
+        self.call(client, rev, &self.site.api.join(path)?, Some(body))
+    }
+    /// The key was never kept, or nobody will use it. Returning it matters:
+    /// a member may hold 16, and an abandoned one counts until it is revoked.
+    fn give_back(&self, key: Zeroizing<String>) -> thread::JoinHandle<bool> {
+        let site = self.site.clone();
+        thread::spawn(move || site.revoke(&key))
+    }
+    pub(super) fn close(&self) {
+        let (pending, kept) = {
+            let mut state = self.state.lock();
+            let kept = state.saved;
+            (
+                state.pending.take(),
+                if kept { None } else { state.connection.take() },
+            )
+        };
+        let mut keys: Vec<_> = pending.iter().map(|p| p.key.clone()).collect();
+        if let Some(Connection::Member(client)) = kept.as_deref() {
+            keys.push(client.key.clone());
+        }
+        let jobs: Vec<_> = keys.into_iter().map(|k| self.give_back(k)).collect();
+        // Closing the app must not wait on a slow network.
+        for _ in 0..25 {
+            if jobs.iter().all(|j| j.is_finished()) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    fn sign_in(&self) -> Result<()> {
+        ensure!(
+            !self.active(),
+            "Sign out of the current Selecta account first."
+        );
+        self.cancel();
+        let pending = Arc::new(login::start(&self.site)?);
+        self.state.lock().pending = Some(pending);
+        Ok(())
+    }
+    fn cancel(&self) {
+        if let Some(pending) = self.state.lock().pending.take() {
+            // Approval may have landed a moment ago.
+            self.give_back(pending.key.clone());
+        }
+    }
+    fn poll(&self) -> Result<()> {
+        let Some(pending) = self.state.lock().pending.clone() else {
+            return Ok(());
+        };
+        let client = match pending.check(&self.site)? {
+            Answer::Waiting => return Ok(()),
+            Answer::Expired => {
+                let mut state = self.state.lock();
+                if !state.finish_attempt(&pending) {
+                    return Ok(());
+                }
+                drop(state);
+                self.give_back(pending.key.clone());
+                bail!("Sign-in was not approved in time. Try again.")
+            }
+            Answer::Approved => match Client::context(&self.site, pending.key.clone()) {
+                Ok(client) => client,
+                // Approved, but the account couldn't be read yet. Ask again.
+                Err(_) => return Ok(()),
+            },
+        };
+        let mut state = self.state.lock();
+        if !state.finish_attempt(&pending) {
+            return Ok(());
+        }
+        state.rev += 1;
+        // A sign-in that can't be saved still works until the app closes.
+        state.saved = self.save(&client).is_ok();
+        state.connection = Some(Arc::new(Connection::Member(client)));
+        Ok(())
+    }
+    /// Read the account again: a name, a permission or the whole key may have
+    /// changed on the website since it was saved.
+    fn refresh(&self) -> Result<()> {
+        let (connection, rev) = self.connected()?;
+        let Connection::Member(client) = connection.as_ref() else {
+            return Ok(());
+        };
+        let info = self.call(client, rev, &self.site.api.join("api/key/context")?, None)?;
+        let fresh = Client::read(client.key.clone(), &info)?;
+        ensure!(
+            fresh.member == client.member,
+            "Your Selecta account changed. Sign in again."
+        );
+        let mut state = self.state.lock();
+        if state.rev == rev {
+            if state.saved {
+                self.save(&fresh)?;
+            }
+            state.connection = Some(Arc::new(Connection::Member(fresh)));
+        }
+        Ok(())
+    }
+    pub(super) fn handle(&self, mode: &Mode, v: &Value) -> Result<Value> {
+        let op = text(v, "op")?;
+        if op.starts_with("friend")
+            || matches!(op, "sign_in" | "open_page" | "poll" | "account" | "profile")
+        {
+            ensure!(matches!(mode, Mode::Online), "Test profiles stay offline");
+        }
+        match op {
+            "session" => Ok(self.status(mode)),
+            "status" => {
+                // Agent-readable status never includes an approval code or an account.
+                let info = self.status(mode);
+                Ok(
+                    json!({"configured":info["configured"], "lab":info["lab"], "vault":info["vault"]}),
+                )
+            }
+            "cancel_download" => {
+                self.state.lock().rev += 1;
+                Ok(Value::Null)
+            }
+            "sign_in" => {
+                self.sign_in()?;
+                Ok(self.status(mode))
+            }
+            "open_page" => {
+                let pending = self.state.lock().pending.clone();
+                crate::https::open_in_browser(&pending.context("Start the sign-in again.")?.page)?;
+                Ok(Value::Null)
+            }
+            "poll" => {
+                self.poll()?;
+                Ok(self.status(mode))
+            }
+            "cancel_sign_in" => {
+                self.cancel();
+                Ok(self.status(mode))
+            }
+            "account" => {
+                self.refresh()?;
+                Ok(self.status(mode))
+            }
+            "disconnect" => self.disconnect(mode),
+            "profile" => {
+                crate::https::open_in_browser(&self.site.web.join("library/profile")?)?;
+                Ok(Value::Null)
+            }
+            _ if op.starts_with("friend") => self.social(op, v),
+            _ => self.library_request(mode, op, v),
+        }
+    }
+    fn disconnect(&self, mode: &Mode) -> Result<Value> {
+        self.cancel();
+        let (connection, forgotten) = {
+            let mut state = self.state.lock();
+            self.load(&mut state);
+            (state.connection.take(), self.forget(&mut state))
+        };
+        // Sign out here first. Selecta may be out of reach.
+        let revoked = match connection.as_deref() {
+            Some(Connection::Member(client)) => self.site.revoke(&client.key),
+            _ => true,
+        };
+        forgotten?;
+        let mut out = self.status(mode);
+        out["revoked"] = json!(revoked);
+        Ok(out)
+    }
+    fn online_library(
+        &self,
+        client: &Client,
+        rev: u64,
+        (path, data, file): Request<'_>,
+    ) -> Result<Value> {
+        let mut target = self.site.api.join(path)?;
+        if let Some(value) = file {
+            target.query_pairs_mut().append_pair("fileId", value);
+        }
+        Ok(match self.call(client, rev, &target, data.as_ref()) {
+            Err(e)
+                if e.downcast_ref::<Refusal>().is_some_and(|r| r.status == 404)
+                    && matches!(path, "api/track" | "api/playlists/get") =>
+            {
+                Value::Null
+            }
+            other => other?,
+        })
+    }
+    fn library_request(&self, mode: &Mode, op: &str, v: &Value) -> Result<Value> {
+        let (connection, rev) = self.connected()?;
+        let (path, data, file) = request_for(op, v)?;
+        let result = match (mode, connection.as_ref()) {
+            (Mode::Lab(folder), Connection::Fixture) => fixture_request(folder, path, v, file)?,
+            (Mode::Online, Connection::Member(client))
+                if file.is_some() && !client.allows("library:read") =>
+            {
+                Value::Null
+            }
+            (Mode::Online, Connection::Member(client)) => {
+                self.online_library(client, rev, (path, data, file))?
+            }
+            _ => bail!("Test profiles stay offline"),
+        };
         if file.is_some() && !result.is_null() {
             // Only the identities are needed. Do not expose remote paths,
             // private analysis, cues or account data to the webview.
@@ -174,75 +522,66 @@ impl Session {
     }
 }
 
-fn origin(value: &str) -> Result<Url> {
-    let base = value.trim_end_matches('/');
-    let deployment = base
-        .strip_prefix("https://")
-        .and_then(|t| t.strip_suffix(".convex.site"))
-        .context("Enter the HTTPS Selecta service address")?;
+fn pagination(v: &Value) -> Result<Value> {
+    let cursor = &v["cursor"];
     ensure!(
-        (1..=63).contains(&deployment.len())
-            && !deployment.starts_with('-')
-            && !deployment.ends_with('-')
-            && deployment
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-        "Check the Selecta service address"
+        cursor.is_null() || cursor.as_str().is_some_and(|n| n.len() <= 8192),
+        "Select the first page again"
     );
-    Ok(Url::parse(base)?)
+    Ok(json!({"paginationOpts":{"numItems":20,"cursor":cursor}}))
 }
-fn scopes(v: &Value) -> Result<()> {
-    let scopes = v["scopes"]
-        .as_array()
-        .context("Verify your Selecta member key")?;
-    ensure!(
-        scopes.iter().any(|q| q.as_str() == Some("playlists:read")),
-        "This key needs read access to playlists"
-    );
-    Ok(())
+
+type Request<'a> = (&'static str, Option<Value>, Option<&'a str>);
+fn request_for<'a>(op: &str, v: &'a Value) -> Result<Request<'a>> {
+    let arg = |k| -> Result<&str> {
+        let given = text(v, k)?;
+        ensure!(id(given), "Invalid Selecta ID");
+        Ok(given)
+    };
+    Ok(match op {
+        "list" | "groups" | "group" => {
+            let mut data = pagination(v)?;
+            let path = match op {
+                "groups" => "api/playlists/listGroups",
+                "group" => {
+                    data["groupId"] = json!(arg("groupId")?);
+                    "api/playlists/listGroup"
+                }
+                _ => {
+                    let kind = text(v, "kind")?;
+                    ensure!(
+                        matches!(kind, "owned" | "shared"),
+                        "Choose owned or shared playlists"
+                    );
+                    data["kind"] = json!(kind);
+                    "api/playlists/list"
+                }
+            };
+            (path, Some(data), None)
+        }
+        "get" => (
+            "api/playlists/get",
+            Some(json!({"crateId":arg("crateId")?})),
+            None,
+        ),
+        "track" => ("api/track", None, Some(arg("fileId")?)),
+        _ => bail!("Unknown Selecta request"),
+    })
 }
-impl Client {
-    fn read(&self, path: &str, input: Option<Value>, file: Option<&str>) -> Result<Value> {
-        let mut target = self.origin.join(path)?;
-        if let Some(value) = file {
-            target.query_pairs_mut().append_pair("fileId", value);
+
+fn fixture_request(folder: &Path, path: &str, v: &Value, file: Option<&str>) -> Result<Value> {
+    let name = match path {
+        "api/playlists/listGroups" => "groups.json",
+        "api/playlists/listGroup" if v["groupId"] == "test-group" => "group-page.json",
+        "api/playlists/get" if v["crateId"] == "test-list" => "group-set.json",
+        "api/playlists/list" if v["kind"] == "owned" => {
+            return Ok(json!({"page":[],"continueCursor":"","isDone":true}));
         }
-        let body = input.map(|v| serde_json::to_vec(&v)).transpose()?;
-        let (status, bytes) =
-            crate::https::bytes(&target, body.as_deref(), Some(&self.key), 12_000_000)?;
-        let bytes = Zeroizing::new(bytes);
-        match status {
-            200 => serde_json::from_slice(&bytes).context("Selecta returned incomplete data"),
-            404 if matches!(path, "api/track" | "api/playlists/get") => Ok(Value::Null),
-            401 | 403 => bail!("Check your Selecta member key and read permissions"),
-            429 => bail!("Selecta is busy. Try again in a moment."),
-            _ => bail!("Selecta could not complete this request ({status})"),
-        }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn read_scope_and_service_origin_are_specific() {
-        assert!(origin("https://example-only.convex.site").is_ok());
-        for bad in [
-            "http://example.convex.site",
-            "https://example.convex.site/api",
-            "https://.convex.site",
-            "https://invalid.example.convex.site",
-            "https://x@other.convex.site",
-        ] {
-            assert!(origin(bad).is_err());
-        }
-        assert!(
-            scopes(&json!({"scopes":["playlists:read","library:read"],"canContribute":false}))
-                .is_ok()
-        );
-        assert!(scopes(&json!({"scopes":["playlists:read","vault:read"]})).is_ok());
-        assert!(scopes(&json!({"scopes":["vault:read"]})).is_err());
-        let s = Session::new(false);
-        assert!(s.handle(&Mode::Offline, &json!({"op":"connect"})).is_err());
-        assert!(!s.active());
-    }
+        "api/playlists/list" => "playlist-list.json",
+        "api/playlists/get" if v["crateId"] == "playlist-a" => "playlist.json",
+        "api/track" if file == Some("file-1") => "track-1.json",
+        "api/track" if file == Some("file-2") => "track-2.json",
+        _ => return Ok(Value::Null),
+    };
+    fixture(folder, name)
 }

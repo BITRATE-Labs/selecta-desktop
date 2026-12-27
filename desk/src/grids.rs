@@ -1,104 +1,220 @@
-//! Missing tempos, filled between sets one edit at a time. The host runs
-//! the work (a thread on Windows, Workers in the browser); this queue says
-//! what is next and whether a result still counts.
-use selecta_engine::*;
+//! Tracks without a grid, BPM or key, filled in one at a time. The host runs
+//! the work (a thread on Windows, Workers in the browser). What is still to
+//! be done is read from the library; this queue only says what comes next.
+use crate::catalog::{Edits, Field};
+use selecta_engine::{rhythm::Measured, *};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 
 #[derive(Default)]
 pub struct Queue {
-    pub pending: VecDeque<Id>,
-    pub seen: HashSet<Id>,
-    pub active: bool,
+    pending: VecDeque<Id>,
+    /// Everything this run has taken on, so nothing comes twice.
+    seen: HashSet<Id>,
+    now: Option<Id>,
+    done: usize,
     pub paused: bool,
-    pub epoch: u64,
-    pub found: usize,
 }
 impl Queue {
-    /// True when a worker should start.
-    pub fn enqueue(&mut self, ids: Vec<Id>) -> bool {
+    /// New arrivals go before the backlog.
+    pub fn add(&mut self, ids: Vec<Id>) {
         for id in ids {
             if self.seen.insert(id) {
-                self.pending.push_back(id);
+                self.pending.push_front(id);
             }
         }
-        if self.active || self.pending.is_empty() {
-            return false;
+    }
+    /// The same track until it is done.
+    pub fn up_next(&mut self) -> Option<Id> {
+        self.now = self.now.take().or_else(|| self.pending.pop_front());
+        if self.now.is_none() {
+            self.done = 0;
         }
-        self.active = true;
-        true
+        self.now
+    }
+    /// False for a result that comes after `cancel`.
+    pub fn done(&mut self, id: Id) -> bool {
+        let current = self.now == Some(id);
+        if current {
+            self.now = None;
+            self.done += 1;
+        }
+        current
+    }
+    pub fn cancel(&mut self) {
+        self.pending.clear();
+        self.now = None;
+        self.done = 0;
     }
     pub fn status(&self) -> Option<Value> {
-        (!self.pending.is_empty()).then(|| {
+        let left = self.pending.len() + usize::from(self.now.is_some());
+        (left > 0).then(|| {
             json!({
-              "done":self.seen.len()-self.pending.len(),"total":self.seen.len(),
-              "paused":self.paused,"found":self.found
+              "done":self.done,"total":self.done+left,"paused":self.paused,"now":self.now
             })
         })
     }
-    // A selected edit gets its grid from the deck decode. A background
-    // result in flight must neither commit it nor pop the following edit.
-    pub fn claim(&mut self, id: Id) {
-        if self.seen.contains(&id)
-            && let Some(i) = self.pending.iter().position(|x| *x == id)
-        {
-            self.pending.remove(i);
-        }
-    }
-    pub fn current(&self, id: Id, epoch: u64) -> bool {
-        self.epoch == epoch && self.pending.front() == Some(&id)
-    }
-    pub fn cancel(&mut self) {
-        *self = Self {
-            epoch: self.epoch.wrapping_add(1),
-            active: self.active,
-            ..Default::default()
-        };
-    }
 }
-/// A row with no tempo yet, of a length worth measuring.
-pub fn missing(entry: &Entry) -> bool {
-    !entry.tagged
-        && entry.marks == Marks::default()
-        && entry
-            .meta
-            .get("TotalTime")
-            .and_then(|v| v.parse::<f64>().ok())
-            .is_none_or(|n| n == 0. || (24.0..=1600.0).contains(&n))
+
+/// What a track still lacks and nobody has tried to find: its grid, its key.
+/// The DJ's own values stay, and so does a key the DJ cleared.
+pub fn wanted(e: &Entry, notes: Option<&Edits>) -> [bool; 2] {
+    let own = |field| notes.is_some_and(|n| n.keeps(field));
+    [
+        e.wants_grid() && !own(Field::Grid),
+        e.wants_key() && !own(Field::Key),
+    ]
+}
+/// Keep what was measured. Without a sure result, only that it was tried.
+/// True when the row changed.
+pub fn fill(
+    e: &mut Entry,
+    notes: Option<&Edits>,
+    grid: Option<&Measured>,
+    key: Option<Option<&str>>,
+) -> bool {
+    let [no_grid, no_key] = wanted(e, notes);
+    let found = grid
+        .filter(|_| !notes.is_some_and(|n| n.keeps(Field::Grid)))
+        .and_then(|a| a.grid_on(e));
+    if let Some(marks) = found {
+        e.marks = marks;
+        (e.tagged, e.has_grid) = (true, true);
+        e.meta.insert("SelectaGridSource".into(), "selecta".into());
+        e.meta.remove(Entry::GRID_TRIED);
+    } else if no_grid {
+        e.meta.insert(Entry::GRID_TRIED.into(), "uncertain".into());
+    }
+    let key = key.filter(|_| no_key);
+    if let Some(found) = key {
+        e.key = found.unwrap_or_default().into();
+        let how = if found.is_some() {
+            "estimated"
+        } else {
+            "uncertain"
+        };
+        e.meta.insert(Entry::KEY_TRIED.into(), how.into());
+    }
+    found.is_some() || no_grid || key.is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn selecting_a_queued_track_does_not_discard_its_neighbor() {
-        let mut q = Queue::default();
-        let ids = [Id([1; 32]), Id([2; 32]), Id([3; 32])];
-        assert!(q.enqueue(ids.to_vec()));
-        let epoch = q.epoch;
-        assert!(q.current(ids[0], epoch));
-        q.claim(ids[2]);
-        q.claim(ids[0]);
-        assert!(!q.current(ids[0], epoch));
-        assert!(q.current(ids[1], epoch));
-        assert_eq!(q.pending.len(), 1);
-        q.cancel();
-        assert!(!q.current(ids[1], epoch));
+
+    fn row() -> Entry {
+        Entry {
+            id: Id([1; 32]),
+            path: Default::default(),
+            artist: String::new(),
+            title: String::new(),
+            key: String::new(),
+            marks: Marks::default(),
+            tagged: false,
+            has_grid: false,
+            meta: Default::default(),
+        }
+    }
+    fn sure(bpm: f64) -> Measured {
+        rhythm::BpmRange::default()
+            .measured(rhythm::Analysis {
+                bpm,
+                grid: 960,
+                recommended: true,
+                pulse: 1.,
+                downbeat: 1.,
+                cues: vec![],
+                odd: false,
+            })
+            .unwrap()
     }
 
     #[test]
-    fn one_worker_across_overlapping_imports_and_cancellation() {
+    fn a_tagged_track_gets_its_grid_and_an_unsure_one_is_tried_once() {
+        let mut tagged = row();
+        (tagged.tagged, tagged.marks.bpm) = (true, 174.);
+        assert_eq!(wanted(&tagged, None), [true, true]);
+        assert!(fill(&mut tagged, None, Some(&sure(174.)), Some(Some("4A"))));
+        assert_eq!((tagged.marks.grid, &*tagged.key), (960., "4A"));
+        assert_eq!(wanted(&tagged, None), [false, false]);
+
+        let mut unsure = row();
+        assert!(fill(&mut unsure, None, None, Some(None)));
+        assert!(!unsure.has_tempo() && unsure.key.is_empty());
+        assert_eq!(wanted(&unsure, None), [false, false]);
+        assert!(!fill(&mut unsure, None, None, Some(Some("4A"))));
+        // A deck that is sure later still gives it its grid.
+        assert!(fill(&mut unsure, None, Some(&sure(128.)), None));
+        assert_eq!(unsure.marks.bpm, 128.);
+    }
+
+    #[test]
+    fn only_fresh_grid_results_get_the_preferred_count() {
+        let mut e = row();
+        e.tagged = true;
+        e.marks.bpm = 87.;
+        let measured = sure(174.);
+        assert!(fill(&mut e, None, Some(&measured), None));
+        assert_eq!(e.marks.bpm, 174.);
+        let saved = e.marks;
+        assert!(!fill(&mut e, None, Some(&sure(140.)), None));
+        assert_eq!(e.marks, saved);
+        let mut imported = row();
+        imported.has_grid = true;
+        imported.marks.bpm = 87.;
+        imported.marks.grid = 12960.;
+        let before = imported.marks;
+        assert!(!fill(&mut imported, None, Some(&measured), None));
+        assert_eq!(imported.marks, before);
+        let mut manual = row();
+        manual.marks.bpm = 87.;
+        let notes = Edits {
+            manual: true,
+            pinned: [Field::Grid].into(),
+            ..Default::default()
+        };
+        assert!(!fill(&mut manual, Some(&notes), Some(&measured), None));
+        assert_eq!(manual.marks.bpm, 87.);
+    }
+
+    #[test]
+    fn the_dj_s_own_values_stay() {
+        let mut e = row();
+        let own = Edits {
+            manual: true,
+            ..Default::default()
+        };
+        assert!(!fill(
+            &mut e,
+            Some(&own),
+            Some(&sure(174.)),
+            Some(Some("4A"))
+        ));
+        // A new title is no tempo. A typed one is, and it stays.
+        let mut v = json!({"title":"Named"});
+        crate::edited(&mut e, Marks::default(), &v);
+        assert!(!e.has_tempo() && e.wants_grid());
+        v["tempoSet"] = true.into();
+        crate::edited(&mut e, Marks::default(), &v);
+        assert!(e.has_tempo());
+        assert!(!fill(&mut e, None, Some(&sure(174.)), None));
+        assert_eq!(e.marks, Marks::default());
+    }
+
+    #[test]
+    fn a_new_track_comes_first_and_a_stopped_one_does_not_return() {
+        let [a, b, c] = [1, 2, 3].map(|n| Id([n; 32]));
         let mut q = Queue::default();
-        let x = Id([7; 32]);
-        let y = Id([8; 32]);
-        assert!(q.enqueue(vec![x, x]));
-        assert!(!q.enqueue(vec![x, y]));
-        assert_eq!(q.pending.len(), 2);
-        let epoch = q.epoch;
+        q.add(vec![a, b]);
+        let first = q.up_next().unwrap();
+        q.add(vec![a, b, c]);
+        assert_eq!(q.up_next(), Some(first));
+        assert!(q.done(first));
+        assert_eq!(q.up_next(), Some(c));
+        assert_eq!(q.status().unwrap()["total"], 3);
         q.cancel();
-        assert_ne!(q.epoch, epoch);
-        assert!(q.status().is_none());
-        assert!(!q.enqueue(vec![y]));
-        assert_eq!(q.pending, vec![y]);
+        assert!(!q.done(c) && q.status().is_none());
+        q.add(vec![a, b, c]);
+        assert_eq!(q.up_next(), None);
     }
 }

@@ -1,22 +1,12 @@
 import { controlId } from "./room-link";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { roleName, send, type Room, type RoomPointer } from "./api";
 import "./pointers.css";
 
-const key = "selecta.roomPointers";
-const changed = "selecta-room-pointers";
-
+import { useSetting, setSetting } from "./settings-store";
 function usePointers() {
-  const saved = () => localStorage.getItem(key) !== "off";
-  const [active, set] = useState(saved);
-  useEffect(() => {
-    const update = () => set(saved());
-    window.addEventListener(changed, update);
-    return () => window.removeEventListener(changed, update);
-  }, []);
-  return active;
+  return useSetting("room.cursors");
 }
-
 export function PointerToggle() {
   const on = usePointers();
   return (
@@ -27,14 +17,9 @@ export function PointerToggle() {
       aria-pressed={on}
       aria-label="Show and share room cursors"
       data-hint={
-        on
-          ? "Hide room cursors and stop sharing yours"
-          : "Show and share cursors on the decks, mixer and library"
+        on ? "Stop sharing your cursor" : "Share your cursor with the room"
       }
-      onClick={() => {
-        localStorage.setItem(key, on ? "off" : "on");
-        window.dispatchEvent(new Event(changed));
-      }}
+      onClick={() => setSetting("room.cursors", !on)}
     >
       <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
         <path
@@ -50,37 +35,94 @@ export function PointerToggle() {
   );
 }
 
-type Point = Pick<RoomPointer, "target" | "x" | "y" | "click">;
-const leave: Point = { target: 0, x: 0, y: 0, click: false };
-const interactive = "[data-midi],[data-point]";
-const root = "[data-point]";
-const privateControl =
-  /^(?:[abcdefgh]\.cue|mix\.(?:blend|phones|mastercue|samplecue))$/;
+type Point = Pick<RoomPointer, "target" | "x" | "y" | "click" | "places">;
+type Place = [id: number, x: number, y: number];
+const leave: Point = { target: 0, x: 0, y: 0, click: false, places: [] };
+const names = "[data-point],[data-midi],[data-id],[data-agent]";
+// A page over the decks. The others learn no more than that.
+const page = "dialog,.vjDesk";
 function code(el: HTMLElement) {
-  const token = el.dataset.point || el.dataset.midi;
-  if (!token || privateControl.test(token)) return 0;
-  return controlId(token);
+  const { point, midi, id, agent } = el.dataset;
+  // Only these two differ in every deck and library pane by themselves.
+  const own = point ?? midi;
+  if (own) return controlId(own);
+  const area = el.parentElement?.closest<HTMLElement>("[data-point]");
+  return controlId((area?.dataset.point ?? "") + "/" + (id ?? agent));
 }
-function anchor(target: EventTarget | null) {
-  if (
-    !(target instanceof Element) ||
-    !target.closest(root) ||
-    target.closest(
-      "dialog,[popover],.headphones,input:not([type=range]),textarea,[contenteditable=true]",
-    )
-  )
-    return;
-  return target.closest<HTMLElement>(interactive);
-}
-function resolve(id: number) {
-  for (const node of document.querySelectorAll<HTMLElement>(interactive)) {
-    if (
-      code(node) === id &&
-      anchor(node) === node &&
-      node.getClientRects().length
-    )
-      return node;
+const share = (n: number, start: number, size: number) =>
+  Math.round(Math.max(0, Math.min(1, (n - start) / size)) * 1000);
+
+function pointerPosition(e: MouseEvent) {
+  let { clientX, clientY } = e;
+  // A held fader or bar keeps the pointer, wherever the hand is.
+  const held =
+    e instanceof PointerEvent &&
+    e.target instanceof Element &&
+    e.target.hasPointerCapture(e.pointerId) &&
+    e.target.closest<HTMLElement>(names);
+  if (held && !held.dataset.point) {
+    const r = held.getBoundingClientRect();
+    clientX = Math.max(r.left + 1, Math.min(r.right - 1, clientX));
+    clientY = Math.max(r.top + 1, Math.min(r.bottom - 1, clientY));
   }
+  return { clientX, clientY };
+}
+
+function addArea(
+  places: Place[],
+  area: string | undefined,
+  x: number,
+  y: number,
+) {
+  // The same track in another layout.
+  const lane = /^(?:wave|detail|overview)(\d)$/.exec(area ?? "")?.[1];
+  if (lane)
+    for (const other of ["wave", "detail", "overview", "deck"])
+      if (other + lane !== area) places.push([controlId(other + lane), x, y]);
+}
+
+function placeControls(
+  under: Element[],
+  top: Element,
+  clientX: number,
+  clientY: number,
+  point: Point,
+) {
+  const places: Place[] = [];
+  for (const el of under) {
+    if (!(el instanceof HTMLElement) || !el.matches(names)) continue;
+    const { point: area, midi } = el.dataset;
+    // Below a menu only the area counts, not a control it hides.
+    if (!area && !el.contains(top)) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const x = share(clientX, r.left, r.width);
+    const y = share(clientY, r.top, r.height);
+    const id = code(el);
+    if (!point.target && (area || midi))
+      Object.assign(point, { target: id, x, y });
+    places.push([id, x, y]);
+    addArea(places, area, x, y);
+  }
+  return places;
+}
+
+// What the pointer is in, from the innermost control out to the window.
+function place(e: MouseEvent): Point | undefined {
+  const point: Point = { ...leave };
+  const { clientX, clientY } = pointerPosition(e);
+  const under = document.elementsFromPoint(clientX, clientY);
+  const top = under[0];
+  // A held button sends moves from outside the window too.
+  if (!top) return;
+  const places = top.closest(page)
+    ? []
+    : placeControls(under, top, clientX, clientY, point);
+  point.places = [
+    ...places.slice(0, 7),
+    [0, share(clientX, 0, innerWidth), share(clientY, 0, innerHeight)],
+  ];
+  return point;
 }
 
 // Keep at most one in-flight call, one click and the newest movement.
@@ -88,90 +130,109 @@ function resolve(id: number) {
 export function sharePointer() {
   let last = 0,
     busy = false,
-    inside = false,
     ended = false,
-    settle = 0,
+    moved = false,
     timer = 0;
-  let tap: Point | undefined, move: Point | undefined;
+  let tap: Point | undefined;
+  // The last event, while the pointer is in the window.
+  let at: MouseEvent | undefined;
   function flush() {
-    if (busy || ended || (!tap && !move)) return;
     window.clearTimeout(timer);
-    const gap = 40 - (performance.now() - last);
+    if (busy || ended || (!tap && !moved && !at)) return;
+    // A resting pointer says so twice a second. The room forgets a silent one,
+    // and a busy control channel may have dropped its last movement.
+    const gap = last + (moved ? 40 : 500) - performance.now();
     if (!tap && gap > 0) {
       timer = window.setTimeout(flush, gap);
       return;
     }
-    const point = tap || move!;
+    const point = tap ?? (at && place(at));
+    if (!point) at = undefined;
     if (tap) tap = undefined;
-    else move = undefined;
+    else moved = false;
     busy = true;
     last = performance.now();
-    void send("pointer", { point })
+    void send("pointer", { point: point ?? leave })
       .catch(() => {})
       .finally(() => {
         busy = false;
         flush();
       });
   }
-  function hide() {
-    if (!inside) return;
-    inside = false;
-    window.clearTimeout(settle);
-    move = leave;
-    flush();
-  }
-  const normalize = (n: number) =>
-    Math.round(Math.max(0, Math.min(1, n)) * 1000);
-  function track(e: PointerEvent) {
-    if (!e.isPrimary || (e.type === "pointerdown" && e.button !== 0)) return;
-    const node = anchor(e.target);
-    const target = node && code(node);
-    if (!target || !node) {
-      hide();
-      return;
-    }
-    const rect = node.getBoundingClientRect();
-    if (!rect.width || !rect.height) {
-      hide();
-      return;
-    }
-    inside = true;
-    const point = {
-      target,
-      x: normalize((e.clientX - rect.left) / rect.width),
-      y: normalize((e.clientY - rect.top) / rect.height),
-      click: e.type === "pointerdown",
-    };
-    window.clearTimeout(settle);
-    if (point.click) {
-      tap = point;
-      move = undefined;
-    } else {
-      move = point;
-      // A busy control channel may drop the last sample in a burst. Reassert
-      // the resting position once, never a click or a periodic heartbeat.
-      settle = window.setTimeout(() => {
-        if (ended || !inside || move || tap) return;
-        move = point;
-        flush();
-      }, 120);
+  function track(e: MouseEvent) {
+    const down = e.type === "pointerdown";
+    if ((e as PointerEvent).isPrimary === false || (down && e.button)) return;
+    at = e;
+    moved = !down;
+    if (down) {
+      tap = place(e);
+      if (tap) tap.click = tap.places.length > 1;
     }
     flush();
   }
-  window.addEventListener("pointermove", track, true);
-  window.addEventListener("pointerdown", track, true);
-  window.addEventListener("blur", hide);
-  document.documentElement.addEventListener("pointerleave", hide);
+  function hide(e: MouseEvent) {
+    // From one element to the next in a drag, or the end of a track's drag.
+    if (!at || e.relatedTarget || !e.isTrusted) return;
+    at = undefined;
+    moved = true;
+    flush();
+  }
+  // No pointer moves while a playlist or a file is dragged.
+  const moves = ["pointermove", "pointerdown", "dragover"] as const;
+  const root = document.documentElement;
+  for (const type of moves) window.addEventListener(type, track, true);
+  // Not pointerleave: a drag that starts and a finger that lifts send that too.
+  root.addEventListener("mouseleave", hide);
+  root.addEventListener("dragleave", hide);
   return () => {
     ended = true;
-    window.clearTimeout(settle);
     window.clearTimeout(timer);
-    window.removeEventListener("pointermove", track, true);
-    window.removeEventListener("pointerdown", track, true);
-    window.removeEventListener("blur", hide);
-    document.documentElement.removeEventListener("pointerleave", hide);
-    if (inside) void send("pointer", { point: leave }).catch(() => {});
+    for (const type of moves) window.removeEventListener(type, track, true);
+    root.removeEventListener("mouseleave", hide);
+    root.removeEventListener("dragleave", hide);
+    if (at) void send("pointer", { point: leave }).catch(() => {});
   };
+}
+
+type Found = { x: number; y: number };
+// The place inside a control, if any of the control shows. Scrolled away is
+// not here, but the area it is in still is.
+function spot(el: HTMLElement, [, x, y]: Place): Found | undefined {
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  let { left, top, right, bottom } = r;
+  const clip = (by: DOMRect) => {
+    left = Math.max(left, by.left);
+    top = Math.max(top, by.top);
+    right = Math.min(right, by.right);
+    bottom = Math.min(bottom, by.bottom);
+  };
+  clip(new DOMRect(0, 0, innerWidth, innerHeight));
+  for (let up = el.parentElement; up; up = up.parentElement)
+    if (
+      (up.scrollHeight > up.clientHeight || up.scrollWidth > up.clientWidth) &&
+      getComputedStyle(up).overflow !== "visible"
+    )
+      clip(up.getBoundingClientRect());
+  if (left >= right || top >= bottom) return;
+  return {
+    x: Math.max(left, Math.min(right, r.left + (r.width * x) / 1000)),
+    y: Math.max(top, Math.min(bottom, r.top + (r.height * y) / 1000)),
+  };
+}
+function find(places: Place[]) {
+  const order = new Map(places.map(([id], i) => [id, i]));
+  let best = places.length;
+  let node: HTMLElement | undefined;
+  for (const el of document.querySelectorAll<HTMLElement>(names)) {
+    const i = order.get(code(el)) ?? best;
+    if (i < best && spot(el, places[i])) {
+      best = i;
+      node = el;
+      if (!i) break;
+    }
+  }
+  return { node, best };
 }
 
 const colors = [
@@ -184,46 +245,62 @@ const colors = [
 ];
 function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const packet = useRef(p);
+  packet.current = p;
   const state = useRef({
     x: NaN,
     y: NaN,
     pulse: 0,
-    node: null as HTMLElement | null,
+    ids: "",
+    looked: 0,
+    best: 0,
+    node: undefined as HTMLElement | undefined,
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
     const view = state.current;
+    const p = packet.current;
+    const { places } = p;
     let frame = 0;
     let at = performance.now();
-    if (!view.node?.isConnected || code(view.node) !== p.target)
-      view.node = resolve(p.target) ?? null;
-    const dest = view.node;
-    if (!dest) {
-      el.hidden = true;
-      return;
+    const ids = places.map(([id]) => id).join();
+    let to =
+      view.ids === ids && view.node?.isConnected && at - view.looked < 450
+        ? spot(view.node, places[view.best])
+        : undefined;
+    if (!to) {
+      Object.assign(view, { ids, looked: at }, find(places));
+      to = view.node && spot(view.node, places[view.best]);
     }
-    const rect = dest.getBoundingClientRect();
-    if (!rect.width || !rect.height) {
-      el.hidden = true;
-      return;
-    }
-    const x = rect.left + (rect.width * p.x) / 1000;
-    const y = rect.top + (rect.height * p.y) / 1000;
+    // The window comes last, and every app has that.
+    const [, x, y] = places[places.length - 1];
+    to ??= { x: (innerWidth * x) / 1000, y: (innerHeight * y) / 1000 };
+    const first = el.hidden || !Number.isFinite(view.x);
+    // With Visuals over the decks, there or here, they point at nothing here.
+    // Rest until both are back at the decks.
+    const away =
+      places.length === 1 || !!document.querySelector(".vjDesk:not([inert])");
+    if (away && !first)
+      to = {
+        x: Math.min(view.x, innerWidth),
+        y: Math.min(view.y, innerHeight),
+      };
+    const goal = to;
     const click = p.pulse !== view.pulse;
     view.pulse = p.pulse;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const first = el.hidden || !Number.isFinite(view.x);
     el.hidden = false;
-    el.dataset.edge = String(x > innerWidth - 170);
-    el.dataset.bottom = String(y > innerHeight - 58);
+    el.dataset.away = String(away);
+    el.dataset.edge = String(goal.x > innerWidth - 170);
+    el.dataset.bottom = String(goal.y > innerHeight - 58);
     const draw = (now: number) => {
       const dt = Math.max(0, now - at);
       at = now;
       const t = reduce || click || first ? 1 : 1 - Math.exp(-dt / 38);
-      view.x = t === 1 ? x : view.x + (x - view.x) * t;
-      view.y = t === 1 ? y : view.y + (y - view.y) * t;
+      view.x = t === 1 ? goal.x : view.x + (goal.x - view.x) * t;
+      view.y = t === 1 ? goal.y : view.y + (goal.y - view.y) * t;
       el.style.transform = "translate3d(" + view.x + "px," + view.y + "px,0)";
-      if (Math.abs(x - view.x) + Math.abs(y - view.y) > 0.35)
+      if (Math.abs(goal.x - view.x) + Math.abs(goal.y - view.y) > 0.35)
         frame = requestAnimationFrame(draw);
     };
     draw(at);
@@ -238,14 +315,8 @@ function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
         { duration: 320, easing: "ease-out" },
       );
     }
-    const timeout = window.setTimeout(() => {
-      el.hidden = true;
-    }, 1650);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.clearTimeout(timeout);
-    };
-  }, [p.target, p.seq, p.pulse, p.x, p.y]);
+    return () => cancelAnimationFrame(frame);
+  }, [p.seq, p.pulse]);
   const id = Number(p.role.split("-")[1]) || 1;
   return (
     <div
@@ -270,8 +341,7 @@ function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
   );
 }
 export function RoomPointers({ room }: { room: Room }) {
-  const enabled =
-    usePointers() && room.online && (room.group?.network.minor ?? 0) >= 5;
+  const enabled = usePointers() && room.online;
   useEffect(() => (enabled ? sharePointer() : undefined), [enabled, room.role]);
   if (!enabled || !room.group) return null;
   return (

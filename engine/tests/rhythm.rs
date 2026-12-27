@@ -1,6 +1,6 @@
 //! Independent fixture times. No labels or metadata enter the detector.
 use selecta_engine::{
-    HZ, Marks,
+    Entry, HZ, Marks, beat,
     rhythm::{Analysis, Kind, cues_for_grid, detect},
 };
 
@@ -103,9 +103,37 @@ fn phrase_marks_stay_at_the_boundary_when_bass_is_delayed() {
 }
 
 #[test]
-fn phase_controls_move_with_the_edit() {
+fn a_tag_keeps_its_count_unless_it_is_wrong() {
     let a = run(&signal(174., 0.31, 128, 0, 7));
-    assert_eq!((a.bar_offset, a.phrase_offset), (3, 1), "{a:?}");
+    let row = |bpm| Entry {
+        id: Default::default(),
+        path: Default::default(),
+        title: String::new(),
+        artist: String::new(),
+        key: String::new(),
+        marks: Marks {
+            bpm,
+            ..Default::default()
+        },
+        tagged: true,
+        has_grid: false,
+        meta: Default::default(),
+    };
+    let bar = 4. * beat(174.);
+    let same = a.grid_on(&row(174.)).unwrap();
+    assert_eq!(same.bpm, 174.);
+    // Seven bars before the phrase: the slow count starts one bar later.
+    let slow = a.grid_on(&row(87.)).unwrap();
+    assert_eq!(slow.bpm, 87.);
+    assert!((slow.grid - same.grid - bar).abs() < 1.);
+    // 87 is what is left of 87.5 in a tag without decimals.
+    let cut = run(&signal(175., 0.31, 128, 0, 0));
+    assert_eq!(cut.grid_on(&row(87.)).unwrap().bpm, 87.5);
+    assert!(a.grid_on(&row(116.)).is_none());
+    assert_eq!(a.grid_on(&row(109.)).unwrap().bpm, 174.);
+    let mut gridded = row(174.);
+    gridded.has_grid = true;
+    assert!(a.grid_on(&gridded).is_none());
 }
 
 #[test]
@@ -171,7 +199,7 @@ fn an_unmetered_intro_does_not_make_a_steady_grid() {
 }
 
 #[test]
-fn late_downbeat_and_explicit_offsets_keep_the_earlier_phrase_and_bass() {
+fn a_late_first_phrase_keeps_the_earlier_phrase_and_bass() {
     let bpm = 174.;
     let lead = 0.117;
     let bins = signal(bpm, lead, 128, 8, 0);
@@ -179,13 +207,10 @@ fn late_downbeat_and_explicit_offsets_keep_the_earlier_phrase_and_bass() {
     let beat = 60. * HZ / bpm;
     let anchor = lead * HZ + 64. * beat;
     let old = run(&bins);
-    // Select bar 19. With an offset of fourteen bars the next phrase
-    // starts on bar 33. Rewinding must keep the phrase at bar 17.
+    // The phrase that starts on bar 33 also places the one on bar 17.
     let grid = Marks {
         bpm,
-        grid: (lead * HZ + 72. * beat).round(),
-        bar_offset: 2,
-        phrase_offset: 3,
+        grid: (lead * HZ + 128. * beat).round(),
         ..Default::default()
     };
     let anchored = cues_for_grid(&bins, STEP, len, grid, true).unwrap();
@@ -194,9 +219,9 @@ fn late_downbeat_and_explicit_offsets_keep_the_earlier_phrase_and_bass() {
         .find(|x| x.kind == Kind::Drop && near(x.at, anchor))
         .unwrap_or_else(|| panic!("{anchored:?}"));
     assert!(cue.bass_at.is_some_and(|at| near(at, anchor + 8. * beat)));
-    // A second deck carrying the same file can use a different phrase grid.
+    // A second deck carrying the same file can start its phrases elsewhere.
     let second = Marks {
-        bar_offset: 3,
+        grid: grid.grid + 4. * beat,
         ..grid
     };
     let shifted = cues_for_grid(&bins, STEP, len, second, true).unwrap();
@@ -213,14 +238,6 @@ fn late_downbeat_and_explicit_offsets_keep_the_earlier_phrase_and_bass() {
         },
         Marks {
             grid: len as f64,
-            ..grid
-        },
-        Marks {
-            bar_offset: 4,
-            ..grid
-        },
-        Marks {
-            phrase_offset: 4,
             ..grid
         },
     ] {

@@ -2,17 +2,17 @@
   "off": {
     "state": "off",
     "serious": false,
-    "text": "Visuals are off."
+    "text": ""
   },
   "in-obs": {
     "state": "in-obs",
     "serious": false,
-    "text": "Your visuals are in OBS’s live picture."
+    "text": ""
   },
   "on-air": {
     "state": "on-air",
     "serious": false,
-    "text": "OBS is streaming your visuals."
+    "text": ""
   },
   "other-scene": {
     "state": "ready",
@@ -68,12 +68,19 @@
     "text": "Too many visuals pages are open",
     "do": "Close other visuals pages"
   },
+  "old-look": {
+    "state": "not-showing",
+    "kind": "old-look",
+    "serious": true,
+    "text": "OBS shows an old look",
+    "do": "Press Repair"
+  },
   "address": {
     "state": "not-showing",
     "kind": "address",
     "serious": true,
     "text": "OBS has an old visuals address",
-    "do": "Delete the source in OBS, then press Add to OBS"
+    "do": "Press Repair"
   },
   "no-page": {
     "state": "not-showing",
@@ -114,7 +121,7 @@
     "state": "not-showing",
     "kind": "nothing-taken",
     "serious": true,
-    "text": "OBS shows Orbit UVs, but nothing was sent there",
+    "text": "OBS shows Orbit, but nothing was sent there",
     "do": "Press Take"
   },
   "old-scene": {
@@ -144,5 +151,24 @@
     "serious": true,
     "text": "Lost contact with OBS while streaming",
     "do": "Check OBS"
+  },
+  "sender-live": {
+    "state": "not-showing",
+    "kind": "sender",
+    "serious": true,
+    "text": "Selecta is not sending the picture",
+    "do": "Use the web page"
+  },
+  "card-live": {
+    "state": "not-showing",
+    "kind": "card",
+    "serious": true,
+    "text": "OBS uses another graphics card",
+    "do": "Use the web page"
+  },
+  "sending": {
+    "state": "ready",
+    "serious": false,
+    "text": "Sending to Spout. OBS is not connected."
   }
 }

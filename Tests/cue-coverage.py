@@ -78,7 +78,7 @@ def summarize(refs, detected, saved):
         fresh["tempoMisses"] = int(not good_tempo)
         linked = score_rows(reference, given or [])
         fixed = scorer["grid_marks"](
-            reference["down"], 2_880_000 / reference["bpm"], 0, 64, reference["frames"]
+            reference["down"], 2_880_000 / reference["bpm"], 64, reference["frames"]
         )
         repeated = score_rows(
             reference, [{"at": at} for at in fixed if at < reference["frames"]]

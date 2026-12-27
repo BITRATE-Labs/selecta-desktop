@@ -130,7 +130,7 @@ export function plusEvidence(root, crate) {
   const replay = report(sub + "replayed");
   const version = report(sub + "take").version;
   assert(
-    Number.isInteger(version) && version >= 1 && version <= 7,
+    Number.isInteger(version) && version >= 1 && version <= 8,
     "Unknown playback version",
   );
   assert(

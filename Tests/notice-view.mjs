@@ -1,38 +1,25 @@
 // Prompts that open by themselves in the real UI with a fake backend, in
-// headless Edge: the controller's audio offer, the first start and a crash.
-// Run `npm run build` first. Usage: node Tests/notice-view.mjs [png folder]
+// headless Edge: the controller's audio offer, the first start, usage sharing,
+// an update and a crash. Usage: node Tests/notice-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { build } from "vite";
+import { viewFixture, openWindow, waitForPaint } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-notice-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve("dist"));
-let edge;
+import { updates } from "./fake-updates.mjs";
+const suite = viewFixture("notice", process.argv[2]);
+// A build of its own, because only a configured one has the usage switch.
+process.env.VITE_SELECTA_POSTHOG_REGION = "us";
+process.env.VITE_SELECTA_POSTHOG_TOKEN = "phc_fakeprojectTEST123";
+const outDir = join(suite.temp, "dist");
+await build({ logLevel: "error", build: { outDir } });
+const session = await openWindow(suite, outDir);
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-  ]);
-  const { call, evaluate: e, shot } = edge.page;
-  const size = (width, height) =>
-    call("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-  const until = async (test) => {
-    for (let n = 0; n < 100; n++) {
-      if (await e(test)) return delay(300);
-      await delay(100);
-    }
-    throw Error("Timed out: " + test);
-  };
+  const { server, edge, call, e, shot, size } = session;
+  const until = waitForPaint(e, 100, 300);
   const open = async (query) => {
     await call("Page.navigate", {
       url: `http://127.0.0.1:${server.address().port}/index.html${query}`,
@@ -82,7 +69,7 @@ try {
   // On a first start the offer waits for Welcome.
   await size(1100, 720);
   await open("?fresh&flx&crash");
-  await until(has("dialog[open] .setupNote"));
+  await until(has("dialog[open] .welcomeName"));
   await delay(700);
   await shot("notice-first-start");
   assert.equal(await e(has(".audioNotice")), false);
@@ -92,7 +79,7 @@ try {
 
   // Welcome asks for the DJ name only. Nothing it does changes Live load.
   const stored = `localStorage.getItem("selecta-room-name")||""`;
-  const live = `Object.entries(localStorage).filter(([k])=>/live|choices/.test(k)).join()`;
+  const live = `JSON.parse(localStorage["test.settings"]).values["load.mode"] ?? "default"`;
   const type = (text) => call("Input.insertText", { text });
   const press = async (key, code, text) => {
     for (const kind of ["keyDown", "keyUp"])
@@ -125,21 +112,38 @@ try {
   await shot("welcome-empty");
   assert.deepEqual(
     await e(
-      `[...document.querySelectorAll("dialog[open] :is(button,input,select)")].map(x=>[x.getAttribute("aria-label")||x.innerText.trim(),x.disabled])`,
+      `[...document.querySelectorAll("dialog[open] :is(button,input,select):not(.windowTools *)")].map(x=>[x.getAttribute("aria-label")||x.innerText.trim(),x.disabled])`,
     ),
     [
       ["Close", false],
       ["DJ name", false],
-      ["Customize", false],
       ["Open decks", false],
+      ["Customize", false],
     ],
   );
   assert.equal(
-    await e(
-      `document.activeElement.getAttribute("aria-describedby").split(" ").map(i=>document.getElementById(i).innerText).join(" ")`,
-    ),
-    "Optional. Other DJs see this name in rooms.",
+    await e(`document.activeElement.getAttribute("aria-describedby")`),
+    null,
   );
+  const welcomeActions = async () => {
+    const layout = await e(`(()=>{
+      const form=document.querySelector("dialog[open] .welcome");
+      const [primary,customize]=form.querySelectorAll("button");
+      const a=primary.getBoundingClientRect(),b=customize.getBoundingClientRect();
+      return {caption:form.innerText.trim(),prominent:a.width>b.width&&a.height>=44,
+        stacked:a.bottom<=b.top,inside:b.bottom<=innerHeight};
+    })()`);
+    assert.deepEqual(layout.caption.split(/\s+/), [
+      "Open",
+      "decks",
+      "Customize",
+    ]);
+    assert.ok(
+      layout.prominent && layout.stacked && layout.inside,
+      JSON.stringify(layout),
+    );
+  };
+  await welcomeActions();
   assert.doesNotMatch(
     await e(`document.querySelector("dialog[open]").innerText`),
     /live load/i,
@@ -148,15 +152,21 @@ try {
   await done("", before);
 
   // Nothing is cut off in a small window with large text.
-  await size(1100, 720);
-  await open("?fresh&text=150");
-  await until(has("dialog[open] .setupNote"));
-  await shot("welcome-small");
-  assert.deepEqual(
-    await e(`(()=>{const d=document.querySelector("dialog[open]"),r=d.getBoundingClientRect();
-      return [d.scrollHeight>d.clientHeight,d.scrollWidth>d.clientWidth,r.top<0||r.bottom>innerHeight]})()`),
-    [false, false, false],
-  );
+  for (const [width, height, scale] of [
+    [1100, 720, 150],
+    [760, 400, 225],
+  ]) {
+    await size(width, height);
+    await open("?fresh&text=" + scale);
+    await until(has("dialog[open] .welcomeName"));
+    await shot(width === 760 ? "welcome-compact" : "welcome-small");
+    await welcomeActions();
+    assert.deepEqual(
+      await e(`(()=>{const d=document.querySelector("dialog[open]"),r=d.getBoundingClientRect();
+        return [d.scrollHeight>d.clientHeight,d.scrollWidth>d.clientWidth,r.top<0||r.bottom>innerHeight]})()`),
+      [false, false, false],
+    );
+  }
   await size(1440, 900);
 
   before = await welcome();
@@ -212,15 +222,233 @@ try {
   await welcome();
   await e(`location.hash="join=ABC234"`);
   await delay(500);
-  assert.ok(await e(has("dialog[open] .setupNote")));
+  assert.ok(await e(has("dialog[open] .welcomeName")));
   await button("Open decks");
   await until(has("dialog[open]"));
-  assert.equal(await e(has(".setupNote")), false);
+  assert.equal(await e(has(".welcomeName")), false);
 
   // Anyone who finished setup never sees Welcome.
   await open("?");
   await delay(1000);
   assert.equal(await e(has("dialog[open]")), false);
+
+  await call("Page.addScriptToEvaluateOnNewDocument", { source: updates });
+  const pill = `document.querySelector("[data-id=title-update]")?.innerText`;
+  const offer = "dialog[open] [data-id=update-offer]";
+  const count = (action) => `updateCalls.filter(x=>x==="${action}").length`;
+  await open("?update=43&holdLibrary");
+  await until(has(offer) + `&&${pill}==="Downloading 43%"`);
+  assert.equal(await e("up.pending"), false);
+  assert.equal(await e("calls.includes('library')"), false);
+  await e("finishLibrary()");
+  await shot("update-offer");
+  await click("[data-id=update-now]");
+  await until(has("dialog[open] progress"));
+  await shot("update-progress");
+  assert.equal(await e("!!window.restarted"), false);
+  await e("finish()");
+  await until("window.restarted");
+  assert.equal(
+    await e(count("prepare")),
+    0,
+    "Update joins the current download",
+  );
+
+  // Not now lets it finish quietly. The corner always opens the dialog, even
+  // if it became ready between the pointer going down and the click.
+  await open("?update=43");
+  await until(has(offer));
+  await button("Not now");
+  await e("finish()");
+  await until(`${pill}?.startsWith("Update ready")`);
+  assert.equal(await e(has("dialog[open]") + "||!!window.restarted"), false);
+  await click("[data-id=title-update]");
+  await until(has(offer));
+  assert.equal(await e("!!window.restarted"), false);
+  await button("Restart");
+  await until("window.restarted");
+
+  // A set starting after Update revokes the requested restart. The transfer
+  // can resume when idle, without forcing the DJ to relaunch.
+  await open("?update=15");
+  await until(has(offer) + "&&up.busy");
+  await click("[data-id=update-now]");
+  await e("snap.view.board.decks[0].playing=true;snap.token++");
+  await until(
+    'document.querySelector("[data-id=update-offer]").innerText.includes("Stop playback")',
+  );
+  await e("pauseUpdate()");
+  await until(`${pill}==="Update 0.8.1"`);
+  await e("snap.view.board.decks[0].playing=false;snap.token++");
+  await until(`${count("download")}===2&&up.busy`);
+  await e("finish()");
+  await until(`${pill}?.startsWith("Update ready")`);
+  assert.equal(await e("!!window.restarted"), false);
+  assert.equal(await e(count("prepare")), 0);
+
+  // Downloading an incompatible room protocol does not select it.
+  await open("?update=12&different");
+  await until(has(offer));
+  await e("finish()");
+  await until(`${pill}?.startsWith("Update ready")`);
+  assert.equal(await e("up.pending || !!window.restarted"), false);
+  await click("[data-id=update-now]");
+  await until("window.restarted");
+  assert.equal(await e(count("prepare")), 1);
+  assert.equal(await e(count("download")), 1);
+
+  // Dismissing the offer while waiting withdraws the request to restart.
+  await open("?update=20&different");
+  await until(has(offer));
+  await click("[data-id=update-now]");
+  await button("Not now");
+  await e("finish()");
+  await until(`${pill}?.startsWith("Update ready")`);
+  assert.equal(await e("up.pending || !!window.restarted"), false);
+
+  // A failure stays in the popup and in the title bar, and can be tried again.
+  await open("?update=43");
+  await until(has(offer));
+  await click("[data-id=update-now]");
+  await e("fail()");
+  await until(has("dialog[open] [role=alert]"));
+  assert.equal(await e(pill), "Update 0.8.1");
+  await shot("update-failed");
+  await click("[data-id=update-now]");
+  await until("up.busy");
+  await e("finish()");
+  await until("window.restarted");
+
+  // No overlap, no popup at the next check. Test staying in the foreground
+  // and returning after sleep, including a failed launch lookup.
+  for (const mode of ["later", "offline"]) {
+    await open("?update=43&" + mode);
+    await e('window.dispatchEvent(new Event("focus"))');
+    assert.equal(await e(count("startup")), 1);
+    await e(`advance(${mode === "offline"})`);
+    await until(`${pill}==="Downloading 43%"`);
+    assert.equal(await e(has(offer)), false);
+    await e("advance()");
+    assert.equal(await e(count("startup")), 2);
+    assert.equal(await e(count("download")), 1);
+    await click("[data-id=title-update]");
+    await until(has(offer));
+    await button("Not now");
+    await e("finish()");
+    await until(`${pill}?.startsWith("Update ready")`);
+    assert.equal(await e(has(offer)), false);
+  }
+
+  // Slow launch checks can still offer an update, unless the DJ has moved on.
+  await open("?update=19&hold&flx&slow=15000");
+  await until("calls.includes('asio_drivers')");
+  await e("reveal()");
+  await until(has(offer));
+  await open("?update=19&hold");
+  await click("[data-id=audio]");
+  await until(has("dialog[open]"));
+  await e("reveal()");
+  await until(`${pill}==="Downloading 19%"`);
+  await click("[data-id=bus-close]");
+  await delay(450);
+  assert.equal(await e(has("dialog[open]")), false);
+  for (const event of ["pointerdown", "blur"]) {
+    await open("?update=19&hold");
+    await e(
+      `window.dispatchEvent(new Event("${event}"));window.dispatchEvent(new Event("focus"));reveal()`,
+    );
+    await until(`${pill}==="Downloading 19%"`);
+    assert.equal(await e(has(offer)), false);
+    assert.equal(await e(count("startup")), 1);
+  }
+
+  await open("?fresh&update=12");
+  await until(has("dialog[open] .welcomeName"));
+  await button("Open decks");
+  await until(`${pill}==="Downloading 12%"`);
+  assert.equal(await e(has("dialog[open]")), false);
+  await open("?update=12&off");
+  await e("advance()");
+  assert.equal(await e(`!!${pill} || up.busy || ${has(offer)}`), false);
+
+  // A quiet desk can resume the transfer but must not open a late dialog.
+  for (const mode of ["playing", "recording", "inroom"]) {
+    await open("?update=22&" + mode);
+    await until(`${pill}==="Update 0.8.1"`);
+    assert.equal(await e(has(offer)), false);
+    assert.equal(await e(count("download")), 0);
+    await e(
+      'snap.view.board.decks.forEach(d=>d.playing=false);snap.record=null;snap.room={...snap.room,role:"solo",group:undefined,online:false};snap.token++',
+    );
+    await until(`${pill}==="Downloading 22%"`);
+    assert.equal(await e(has(offer)), false);
+    assert.equal(await e(count("startup")), 1);
+  }
+
+  // Notify me finds it and leaves the download to the button.
+  await open("?update=0&notify");
+  await until(has(offer) + `&&${pill}==="Update 0.8.1"`);
+  assert.equal(await e("up.busy"), false);
+  await click("[data-id=update-dont-ask]");
+  await button("Not now");
+
+  // Never over a playing deck, and not after Don’t ask again.
+  for (const query of ["?update=0&playing", "?update=0"]) {
+    if (query.includes("playing"))
+      await e(`localStorage.removeItem("selecta-update-ask")`);
+    else await e(`localStorage.setItem("selecta-update-ask","off")`);
+    await open(query);
+    await until(`!!${pill}`);
+    await delay(700);
+    await shot("update-quiet");
+    assert.equal(await e(has("dialog[open]")), false);
+    await click("[data-id=title-update]");
+    await until(has(offer));
+    assert.equal(
+      await e(`document.querySelector("[data-id=update-dont-ask]").checked`),
+      !query.includes("playing"),
+    );
+  }
+  await e(`localStorage.removeItem("selecta-update-ask")`);
+
+  // An unresponsive local usage check cannot block a launch offer.
+  await open("?update=41&holdUsage");
+  await until(has(offer) + `&&${pill}==="Downloading 41%"`);
+  await button("Not now");
+  await e("finishUsage()");
+  await delay(450);
+  assert.equal(await e(has("dialog[open]")), false);
+
+  // The usage switch is shown once, before anything is sent, then the update.
+  const usage = "dialog[open] .selectaAnalytics input";
+  const rows = `calls.filter(c=>c==="usage-row").length`;
+  await e(`localStorage.removeItem("selecta.usage.v1")`);
+  await open("?usage&update=43");
+  await until(has(usage));
+  await shot("usage-once");
+  assert.equal(await e(rows), 0);
+  await click("[data-id=usage-seen]");
+  await until(has(offer));
+  assert.ok((await e(rows)) > 0);
+  // Playing at launch puts it off to the next start, not to the next pause.
+  await e(`localStorage.removeItem("selecta.usage.v1")`);
+  await open("?usage&playing");
+  await delay(700);
+  await e("snap.view.board.decks.forEach(d=>d.playing=false);snap.token++");
+  await delay(700);
+  assert.equal(await e(has("dialog[open]")), false);
+  assert.equal(await e(rows), 0);
+  // A startup room opens after it. Off stays off.
+  await open("?usage&startroom&empty");
+  await until(has(usage));
+  await click(usage);
+  await click("[data-id=usage-seen]");
+  await until(has(".startupNotice"));
+  assert.equal(await e(has("dialog[open]")), false);
+  await open("?usage");
+  await delay(1000);
+  assert.equal(await e(has("dialog[open]")), false);
+  assert.equal(await e(rows), 0);
 
   // A dialog opened while the drivers are read hides the offer, not loses it.
   await open("?flx&slow=1500");
@@ -231,6 +459,17 @@ try {
   assert.equal(await e(has(".audioNotice")), false);
   await click("[data-id=bus-close]");
   await until(has(".audioNotice"));
+
+  // RGB in Rekordbox arrives over the untouched 3 Band, and only once.
+  const color = `JSON.parse(localStorage["test.settings"]).values["view.waveColor"]`;
+  await open("?rgb");
+  await until(`${color}==="rgb"`);
+  await e(
+    `for(const [k,v] of Object.entries(localStorage))if(v.includes('"view.waveColor":"rgb"'))localStorage.setItem(k,v.replaceAll('"view.waveColor":"rgb"','"view.waveColor":"3band"'))`,
+  );
+  await open("?rgb");
+  await delay(700);
+  assert.equal(await e(color), "3band");
 
   // The crash message and the previous room's message are both readable.
   await open("?crash&startroom&empty");
@@ -278,8 +517,7 @@ try {
     );
   }
   assert.deepEqual(edge.logs, []);
-  console.log("Notice checks passed. Pictures: " + shots);
+  console.log("Notice checks passed. Pictures: " + suite.shots);
 } finally {
-  edge?.close();
-  server.close();
+  session.close();
 }

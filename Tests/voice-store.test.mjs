@@ -25,7 +25,7 @@ async setOutput(){this.playing=!this.barred}
 async openMic(d){this.opened++;await lab.slow;this.mic=d??{id:"m",label:"Mic"};return true}
 closeMic(){this.mic=undefined}
 hearBack(on){this.testing=on}
-mute(){}renew(){}setLevels(){}setGate(){}blip(){}close(){}}`,
+mute(on){this.muted=on}renew(){}setLevels(){}setGate(){}blip(){}close(){}}`,
   "./voice-call": `export const absent=6000;export const voiceMail=async()=>({signals:[]});
 export class VoiceCall{links=new Map();state="in";tracks=0;
 constructor(room,audio,on){this.audio=audio;this.on=on;lab.calls.push(this)}
@@ -90,6 +90,7 @@ const room = {
 const see = (main, asio, aside) =>
   v.voiceSnapshot({
     room,
+    view: { board: {} },
     controller_aside: aside,
     audio: { choice: { main, asio } },
     voice_keys: lab.keys,
@@ -241,5 +242,137 @@ test("a controller tool ends press on, press off, and keeps a real hold", async 
   see("Speakers", undefined, true);
   assert.equal(allow(), "talk");
   see("Speakers");
+});
+// Browser and desktop see the same room board. The browser has no local
+// audience input. A rejected switch never puts this DJ on the board.
+function mic(now, next = now, online = true) {
+  const board = (who) => ({ mic: who ? { who, mode: 2 } : undefined });
+  v.voiceSnapshot({
+    room: { ...room, online },
+    view: { board: board(now) },
+    plan: board(next),
+    audio: { choice: { main: "Speakers" }, local: { mic: 0 } },
+  });
+}
+
+test("the chat mic stays off from a confirmed switch until the room plays the off move", async () => {
+  await join({ mode: "voice" });
+  await v.setMuted(false);
+  const { opened } = lab.audio;
+  mic("dj-2");
+  assert.equal(allow(), "voice", "another DJ's mic or a refusal muted us");
+  mic(null, "dj-1");
+  assert.equal(allow(), "off");
+  assert.equal(lab.audio.muted, true);
+  assert.deepEqual(v.call.flags, [true, false]);
+  assert.equal(v.talk.muted, false, "overwrote the DJ's mute setting");
+  mic("dj-1", null);
+  assert.equal(allow(), "off");
+  mic(null, null, false);
+  assert.equal(allow(), "off", "an old board reopened the mic during a drop");
+  mic(null);
+  assert.equal(allow(), "voice");
+  assert.equal(lab.audio.muted, false);
+  assert.deepEqual(v.call.flags, [false, false]);
+  assert.equal(lab.audio.opened, opened, "opened the device again");
+});
+
+test("manual mute, deafen and losing the device win over leaving the air", async () => {
+  await join({ mode: "voice" });
+  mic("dj-1");
+  mic(null);
+  assert.equal(allow(), "off", "unmuted a voice activity call");
+  await v.setMuted(false);
+  mic("dj-1");
+  await v.setMuted(true);
+  mic(null);
+  assert.equal(allow(), "off");
+  mic("dj-1");
+  await v.setMuted(false);
+  assert.equal(allow(), "off", "unmute spoke over the audience mic");
+  v.setDeaf(true);
+  mic(null);
+  assert.equal(allow(), "off");
+  v.setDeaf(false);
+  assert.equal(allow(), "voice");
+  mic("dj-1");
+  const { opened } = lab.audio;
+  lab.audio.closeMic();
+  lab.audio.moved(true);
+  mic(null);
+  assert.equal(allow(), "off");
+  assert.equal(lab.audio.opened, opened);
+  assert.equal(lab.audio.track, null);
+});
+
+test("only a Talk hold that is still down can resume after going on air", async () => {
+  await join({ tail: 500 });
+  v.press("button");
+  mic("dj-1");
+  assert.equal(allow(), "off");
+  mic(null);
+  assert.equal(allow(), "talk");
+  mic("dj-1");
+  v.letGo("button");
+  mic(null);
+  assert.equal(allow(), "off", "letting go on air left a tail in chat");
+  v.press("button");
+  v.letGo("button");
+  mic("dj-1");
+  mic(null);
+  assert.equal(allow(), "off", "a tail from before going on air came back");
+});
+
+test("joining voice while on air starts silent and a tap cannot arm a toggle", async () => {
+  await join({ style: "toggle" });
+  v.leave();
+  mic("dj-1");
+  await v.join(true);
+  assert.equal(lab.audio.muted, true);
+  assert.deepEqual(v.call.flags, [true, false]);
+  v.press("button");
+  v.letGo("button");
+  mic(null);
+  assert.equal(allow(), "off");
+  v.press("button");
+  mic("dj-1");
+  assert.equal(allow(), "off");
+  mic(null);
+  assert.equal(allow(), "talk");
+  mic("dj-1");
+  v.justListen();
+  mic(null);
+  assert.equal(allow(), "off");
+  assert.equal(lab.audio.track, null);
+});
+test("switching devices on air stays silent and a later mute wins while it opens", async () => {
+  await join({ mode: "voice" });
+  await v.setMuted(false);
+  mic("dj-1");
+  v.change({ mic: { id: "new", label: "New mic" } });
+  await v.openMic();
+  assert.equal(lab.audio.mic.id, "new");
+  assert.equal(lab.audio.muted, true);
+  assert.equal(allow(), "off");
+  mic(null);
+  assert.equal(allow(), "voice");
+  for (const change of [
+    () => v.setMuted(true),
+    () => v.justListen(),
+    () => v.setDeaf(true),
+  ]) {
+    mic("dj-1");
+    v.justListen();
+    let done;
+    lab.slow = new Promise((ok) => (done = ok));
+    const opening = v.setMuted(false);
+    await change();
+    done();
+    await opening;
+    lab.slow = undefined;
+    mic(null);
+    assert.equal(allow(), "off", "a late device undid a mute");
+    assert.equal(lab.audio.muted, true);
+  }
 });
 test("nothing is left running", () => v.leave());

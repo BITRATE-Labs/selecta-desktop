@@ -3,13 +3,11 @@ import { providerReference } from "./deck-drop.ts";
 import type { Catalog } from "./music";
 
 export function referenceRows(catalog: Catalog | undefined, track: string) {
-  return (catalog?.playlists ?? [])
-    .filter((list) => !Object.hasOwn(catalog?.selecta_links ?? {}, list.key))
-    .flatMap((list) =>
-      list.ids.flatMap((id, index) =>
-        id === track ? [{ key: list.key, name: list.name, index }] : [],
-      ),
-    );
+  return (catalog?.playlists ?? []).flatMap((list) =>
+    list.ids.flatMap((id, index) =>
+      id === track ? [{ key: list.key, name: list.name, index }] : [],
+    ),
+  );
 }
 
 function words(text: string) {

@@ -440,7 +440,11 @@ async function dialog(input: Command["input"]) {
     ""
   ).trim();
   const buttons = controls().filter(
-    (el) => root.contains(el) && role(el) === "button" && label(el),
+    (el) =>
+      root.contains(el) &&
+      !el.closest(".windowTools") &&
+      role(el) === "button" &&
+      label(el),
   );
   if (!input.button)
     return {

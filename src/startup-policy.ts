@@ -88,12 +88,7 @@ export async function configureRoom(
     )
       throw Error("Room changed");
     const settings = room.group.settings;
-    if (
-      !settings ||
-      settings.auto_approve == null ||
-      settings.open_control == null
-    )
-      throw Error("Room permissions unavailable");
+    if (!settings) throw Error("Room permissions unavailable");
     return settings;
   };
   const matches = (x: Awaited<ReturnType<typeof inspect>>) =>

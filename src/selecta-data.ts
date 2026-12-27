@@ -8,6 +8,7 @@ export type Summary = {
   name: string;
   itemCount: number;
   revision: number;
+  owner?: string;
 };
 export type Page = { rows: Summary[]; cursor: string | null };
 type Track = {
@@ -33,19 +34,30 @@ type Occurrence = Target & {
   sizeBytes?: number;
   position: number;
   available?: boolean;
+  /** A copy in the vault that this computer doesn't have. */
+  stored?: Stored;
 };
-export type Playlist = Summary & { groupId?: string; items: Occurrence[] };
+export type Playlist = Summary & {
+  groupId?: string;
+  items: Occurrence[];
+  canManage?: boolean;
+};
 type Reason = "platform" | "unavailable" | "missing" | "unverified";
 export type Row = Occurrence &
   ({ id: string; reason?: never } | { reason: Reason; id?: never });
-export type Local = { name: string; ids: string[] };
+export type Local = {
+  name: string;
+  ids: string[];
+  key?: string;
+  rows?: string[];
+};
 export type Preview = { playlist: Playlist; rows: Row[]; ids: string[] };
 export class SelectaError extends Error {}
 
 function valid(ok: unknown): asserts ok {
   if (!ok)
     throw new SelectaError(
-      "Selecta returned an incomplete playlist. Refresh to try again.",
+      "Selecta returned an incomplete answer. Refresh to try again.",
     );
 }
 function record(o: unknown) {
@@ -78,51 +90,48 @@ function summary(value: unknown): Summary {
   const name = label(s.name),
     itemCount = number(s.itemCount);
   valid(isName(name) && itemCount <= 500);
-  return { id: id(s.id), name, itemCount, revision: number(s.revision) };
+  return {
+    id: id(s.id),
+    name,
+    itemCount,
+    revision: number(s.revision),
+    ...(s.ownerId === undefined ? {} : { owner: id(s.ownerId) }),
+  };
 }
-export function readGroups(raw: unknown, previous?: Groups): Groups {
+function resultPage(raw: unknown, last?: string | null) {
   const p = record(raw);
   valid(
     Array.isArray(p.page) &&
       p.page.length <= 50 &&
       typeof p.isDone === "boolean",
   );
-  const cursor = p.isDone ? null : p.continueCursor;
+  if (p.isDone) return { page: p.page, cursor: null };
+  const cursor = p.continueCursor;
   valid(
-    p.isDone ||
-      (typeof cursor === "string" &&
-        cursor.length > 0 &&
-        cursor.length <= 8192 &&
-        cursor !== previous?.cursor),
+    typeof cursor === "string" &&
+      cursor.length > 0 &&
+      cursor.length <= 8192 &&
+      cursor !== last,
   );
+  return { page: p.page, cursor };
+}
+
+export function readGroups(raw: unknown, previous?: Groups): Groups {
+  const { page, cursor } = resultPage(raw, previous?.cursor);
   const rows = new Map(previous?.rows.map((r) => [r.id, r]));
-  for (const entry of p.page) {
+  for (const entry of page) {
     const g = record(entry);
     const key = id(g.groupId),
       name = label(g.name);
     valid(name.length && typeof g.closed === "boolean");
     rows.set(key, { id: key, name, closed: g.closed });
   }
-  return { rows: [...rows.values()], cursor: cursor as string | null };
+  return { rows: [...rows.values()], cursor };
 }
 export function readPage(raw: unknown, previous?: Page): Page {
-  const p = record(raw);
-  valid(
-    Array.isArray(p.page) &&
-      p.page.length <= 50 &&
-      typeof p.isDone === "boolean",
-  );
-  let cursor: string | null = null;
-  if (!p.isDone) {
-    valid(
-      typeof p.continueCursor === "string" &&
-        p.continueCursor.length > 0 &&
-        p.continueCursor !== previous?.cursor,
-    );
-    cursor = p.continueCursor;
-  }
+  const { page, cursor } = resultPage(raw, previous?.cursor);
   const rows = new Map(previous?.rows.map((r) => [r.id, r]));
-  for (const entry of p.page) {
+  for (const entry of page) {
     const row = summary(entry);
     rows.set(row.id, row);
   }
@@ -213,7 +222,12 @@ export function readPlaylist(raw: unknown, source: string): Playlist {
     })
     .sort((a, b) => a.position - b.position);
   valid(items.every((it, i) => it.position === i));
-  return { ...head, groupId, items };
+  return {
+    ...head,
+    groupId,
+    items,
+    canManage: p.canManage === true,
+  };
 }
 
 // A group row must be explicitly available to this viewer. A playlist
@@ -353,6 +367,85 @@ export function downloads(view: Preview) {
     }
   return [...out.values()];
 }
+export type Stored = {
+  entry: string;
+  name: string;
+  size: number;
+  /** The exact edit and the website's file. */
+  id: string;
+  file: string;
+  here: boolean;
+};
+export type Folder = { name: string; owner: string | null; entries: Stored[] };
+export function readVault(raw: unknown) {
+  const v = record(raw);
+  valid(Array.isArray(v.folders));
+  return {
+    complete: v.complete === true,
+    folders: v.folders.map((value): Folder => {
+      const f = record(value);
+      valid(Array.isArray(f.entries));
+      return {
+        name: label(f.name) || "Folder",
+        owner: f.owner == null ? null : label(f.owner) || "another member",
+        entries: f.entries.map((value): Stored => {
+          const e = record(value);
+          const sha = hash(e.id);
+          valid(sha);
+          return {
+            entry: id(e.entry),
+            name: label(e.name) || "Unnamed file",
+            size: number(e.size),
+            id: sha,
+            file: id(e.file),
+            here: e.here === true,
+          };
+        }),
+      };
+    }),
+  };
+}
+/** A row this computer can't fill may have a copy in the vault. The website
+ * names both by the same recording, so that copy stands for the row. */
+export function withVault(
+  view: Preview,
+  folders: Folder[],
+  tracks: Track[],
+): Preview {
+  const copies = new Map<string, Stored>();
+  // Someone else's copy only fills in for a missing one of our own.
+  for (const own of [false, true])
+    for (const folder of folders)
+      if (!folder.owner === own)
+        for (const e of folder.entries) copies.set(e.file, e);
+  const local = new Map(
+    tracks.filter((t) => !t.remote && !t.unavailable).map((t) => [t.id, t]),
+  );
+  const rows = view.rows.map((row): Row => {
+    const copy =
+      (row.reason === "missing" || row.reason === "unverified") && row.fileId
+        ? copies.get(row.fileId)
+        : undefined;
+    if (!copy) return row;
+    const song = local.get(copy.id);
+    if (song)
+      return {
+        ...row,
+        reason: undefined,
+        id: copy.id,
+        title: song.title || row.title,
+        artist: song.artist || row.artist,
+      };
+    return {
+      ...row,
+      id: undefined,
+      reason: "missing",
+      title: row.title || copy.name.replace(/\.[^.]+$/, ""),
+      stored: copy,
+    };
+  });
+  return { ...view, rows, ids: rows.flatMap((r) => (r.id ? [r.id] : [])) };
+}
 export function isName(name: string) {
   const chars = [...name.trim()];
   return (
@@ -385,9 +478,7 @@ export function localWrite(
   // Compare the entire normalized projection. Visibility and the backing
   // group entry can change without a revision bump.
   if (JSON.stringify(fresh) !== JSON.stringify(playlist))
-    throw new SelectaError(
-      "The playlist or track availability changed. Your local copy is untouched. Refresh to review it again.",
-    );
+    throw new SelectaError("The playlist changed. Refresh it.");
   if (
     !ids.length ||
     !isName(name) ||
@@ -396,31 +487,93 @@ export function localWrite(
     throw new SelectaError(
       "Check the playlist name and local tracks before saving.",
     );
+  return written(preview, existing?.name ?? name.trim(), ids, existing);
+}
+function written(
+  preview: Preview,
+  name: string,
+  ids: string[],
+  existing?: Local,
+) {
   const links = preview.rows.flatMap((row) =>
     row.beatportId && row.id ? [[row.beatportId, row.id]] : [],
   );
   return {
-    name: existing?.name ?? name.trim(),
-    source: playlist.id,
-    revision: playlist.revision,
+    name,
+    source: preview.playlist.id,
+    revision: preview.playlist.revision,
     ids,
+    // Which website entry each local row stands for, so a later send can
+    // tell a track removed here from one that was never here.
+    rows: preview.rows.flatMap((row) =>
+      row.id ? [[row.entryId, row.id]] : [],
+    ),
+    files: Object.fromEntries(
+      preview.rows.flatMap((row) =>
+        row.id && row.fileId ? [[row.id, row.fileId]] : [],
+      ),
+    ),
     ...(links.length ? { beatport: Object.fromEntries(links) } : {}),
     ...(existing ? { expected: existing.ids } : {}),
+    ...(existing?.key ? { expected_key: existing.key } : {}),
+    ...(existing?.rows ? { expected_rows: existing.rows } : {}),
   };
 }
-export function connectionOrigin(value: string) {
-  const clean = value.trim().toLowerCase().replace(/\/$/, "");
-  if (
-    !/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.convex\.site$/.test(
-      clean,
-    )
-  )
-    throw new SelectaError(
-      "Enter the HTTPS address ending in .convex.site, with no path.",
-    );
-  return clean;
+/** A linked local list brought up to the website's order. A track that was
+ * never on the website stays where it was, and so does one whose file can't
+ * be found right now. `before` is the link from before a send, which knows
+ * the rows that were taken out there meanwhile. */
+export function follow(
+  preview: Preview,
+  list: Local,
+  link: Link,
+  before: Link,
+) {
+  const known = new Map(link.rows);
+  const rows = preview.rows.map((row): Row => {
+    const id = row.id ?? known.get(row.entryId);
+    return id && list.ids.includes(id)
+      ? { ...row, id, reason: undefined }
+      : row;
+  });
+  const ids = rows.flatMap((row) => (row.id ? [row.id] : []));
+  const there = new Set([
+    ...ids,
+    ...[...link.rows, ...before.rows].map(([, id]) => id),
+  ]);
+  list.ids.forEach((id, i) => {
+    if (there.has(id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0 && !at; j--)
+      at = ids.lastIndexOf(list.ids[j]) + 1;
+    ids.splice(at, 0, id);
+  });
+  return written({ ...preview, rows }, list.name, ids, list);
 }
-
+/** This computer's order without what was taken out on the website. */
+export function survivors(
+  ids: string[],
+  playlist: Playlist,
+  link: Link,
+  rows?: string[],
+) {
+  const there = new Set(playlist.items.map((row) => row.entryId));
+  const gone = new Map<string, boolean[]>();
+  const removed = new Set<string>();
+  for (const [entry, id] of link.rows) {
+    const key = link.keys?.[entry];
+    if (key && rows) {
+      if (!there.has(entry)) removed.add(key);
+    } else gone.set(id, [...(gone.get(id) ?? []), !there.has(entry)]);
+  }
+  const kept = ids.map(
+    (id, i) => !(rows && removed.has(rows[i])) && !gone.get(id)?.shift(),
+  );
+  return {
+    ids: ids.filter((_, i) => kept[i]),
+    rows: rows?.filter((_, i) => kept[i]),
+  };
+}
 export function changes(existing: Local, ids: string[]) {
   const held = new Map<string, number>();
   for (const id of existing.ids) held.set(id, (held.get(id) ?? 0) + 1);
@@ -437,4 +590,218 @@ export function changes(existing: Local, ids: string[]) {
       existing.ids.length === ids.length &&
       ids.every((id, i) => existing.ids[i] === id),
   };
+}
+
+export type Link = {
+  source: string;
+  revision: number;
+  rows: [entry: string, id: string][];
+  keys?: Record<string, string>;
+};
+type Ref =
+  | { kind: "file"; fileId: string }
+  | { kind: "platform"; platformTrackId: string };
+export type SendItem = {
+  /** Used only by the desktop to retain each occurrence’s own notes. */
+  localRow?: string;
+  entryId?: string;
+  groupEntryId?: string;
+  ref: Ref;
+  /** The local edit in this row. Absent for a row this computer doesn't hold. */
+  id?: string;
+};
+export type Plan = {
+  items: SendItem[];
+  /** Local edits the website playlist gains. */
+  added: string[];
+  /** Website rows the send takes out. */
+  removed: Occurrence[];
+  /** Website rows that stay although this computer doesn't hold them. */
+  kept: number;
+  /** Local edits the website has no file for. They are left out. */
+  unknown: string[];
+  same: boolean;
+};
+const sentRow = (row: Occurrence, id?: string): SendItem => ({
+  entryId: row.entryId,
+  ...(row.groupEntryId ? { groupEntryId: row.groupEntryId } : {}),
+  ref: row.fileId
+    ? { kind: "file", fileId: row.fileId }
+    : { kind: "platform", platformTrackId: row.platformId! },
+  ...(id ? { id } : {}),
+});
+
+function occurrences(remote?: Playlist, link?: Link, rows?: string[]) {
+  const ours = new Map(link?.rows);
+  const mine = new Map<string, Occurrence[]>(),
+    others = new Map<string, Occurrence[]>(),
+    keyed = new Map<string, Occurrence>();
+  for (const row of remote?.items ?? []) {
+    const id = ours.get(row.entryId);
+    const key = link?.keys?.[row.entryId];
+    if (key && rows && id) {
+      keyed.set(key, row);
+      continue;
+    }
+    const [pool, label] = id ? [mine, id] : [others, row.fileId];
+    if (label) pool.set(label, [...(pool.get(label) ?? []), row]);
+  }
+  return { mine, others, keyed, ours };
+}
+
+/** Keep the website's rows that have not been on this computer. */
+function preserve(
+  all: Occurrence[],
+  items: SendItem[],
+  used: Set<string>,
+  ours: Map<string, string>,
+) {
+  const removed: Occurrence[] = [];
+  let kept = 0;
+  all.forEach((row, i) => {
+    if (used.has(row.entryId)) return;
+    if (ours.has(row.entryId)) {
+      removed.push(row);
+      return;
+    }
+    kept++;
+    let at = 0;
+    for (let j = i - 1; j >= 0 && !at; j--)
+      at = items.findIndex((item) => item.entryId === all[j].entryId) + 1;
+    items.splice(at, 0, sentRow(row));
+  });
+  return { removed, kept };
+}
+
+/** A Group row must name the Group's own copy of the file. */
+function newEntry(
+  id: string,
+  fileId: string | undefined,
+  remote?: Playlist,
+): SendItem | undefined {
+  if (!fileId) return;
+  const source =
+    remote?.groupId === undefined
+      ? undefined
+      : remote.items.find((r) => r.fileId === fileId && r.available);
+  if (remote?.groupId !== undefined && !source) return;
+  return {
+    ...(source ? { groupEntryId: source.groupEntryId } : {}),
+    ref: { kind: "file", fileId },
+    id,
+  };
+}
+/** The website playlist that this local order asks for. An edit replaces the
+ * whole list, so every row that isn't ours to change has to be sent back. */
+export function planSend(
+  ids: string[],
+  files: Record<string, string>,
+  remote?: Playlist,
+  link?: Link,
+  rows?: string[],
+): Plan {
+  const { mine, others, keyed, ours } = occurrences(remote, link, rows);
+  const used = new Set<string>(),
+    added: string[] = [],
+    unknown: string[] = [],
+    items: SendItem[] = [];
+  // A repeated track keeps the occurrence that follows the last row, so
+  // removing an early one doesn't look like a reorder.
+  let last = -1;
+  const take = (pool?: Occurrence[]) => {
+    if (!pool?.length) return;
+    const next = pool.findIndex((row) => row.position > last);
+    return pool.splice(Math.max(0, next), 1)[0];
+  };
+  for (const [i, id] of ids.entries()) {
+    const fileId = files[id];
+    const localRow = rows?.[i];
+    const exact = localRow ? keyed.get(localRow) : undefined;
+    const mark = localRow ? { localRow } : {};
+    // A lost answer, or the same track added on both sides, already has a row.
+    const row =
+      exact && ours.get(exact.entryId) === id
+        ? exact
+        : (take(mine.get(id)) ?? take(others.get(fileId)));
+    if (row) {
+      last = row.position;
+      used.add(row.entryId);
+      items.push({ ...sentRow(row, id), ...mark });
+      continue;
+    }
+    const item = newEntry(id, fileId, remote);
+    if (item) {
+      added.push(id);
+      items.push({ ...item, ...mark });
+    } else unknown.push(id);
+  }
+  const all = remote?.items ?? [];
+  const { removed, kept } = preserve(all, items, used, ours);
+  return {
+    items,
+    added,
+    removed,
+    kept,
+    unknown,
+    same:
+      remote !== undefined &&
+      items.length === all.length &&
+      items.every((item, i) => item.entryId === all[i].entryId),
+  };
+}
+export const mayEdit = (raw: unknown) => record(raw).canEdit === true;
+
+export type Person = { id: string; name: string; about: string };
+export type Request = Person & { request: string };
+export type Friends = {
+  me: Person;
+  /** This member's own link, once they made one on the website. */
+  link: string | null;
+  friends: Person[];
+  incoming: Request[];
+  outgoing: Request[];
+};
+function person(value: unknown): Person {
+  const p = record(value);
+  return {
+    id: id(p.memberId),
+    name: label(p.displayName).slice(0, 80) || "Unnamed",
+    about: label(p.about),
+  };
+}
+function each<T>(value: unknown, read: (entry: unknown) => T): T[] {
+  valid(Array.isArray(value) && value.length <= 10_000);
+  return value.map(read);
+}
+const request = (value: unknown): Request => ({
+  ...person(value),
+  request: id(record(value).requestId),
+});
+export function readFriends(raw: unknown): Friends {
+  const f = record(raw);
+  return {
+    me: person(f.me),
+    link: f.link == null ? null : id(f.link),
+    friends: each(f.friends, person),
+    incoming: each(f.incoming, request),
+    outgoing: each(f.outgoing, request),
+  };
+}
+
+export type Viewer = { id: string; name: string; role: "viewer" | "editor" };
+export type Viewers = { rows: Viewer[]; cursor: string | null };
+export function readViewers(raw: unknown, before?: Viewers): Viewers {
+  const { page, cursor } = resultPage(raw, before?.cursor);
+  const rows = new Map(before?.rows.map((r) => [r.id, r]));
+  for (const entry of page) {
+    const row = record(entry);
+    const key = id(row.memberId);
+    valid(row.role === "viewer" || row.role === "editor");
+    rows.set(key, {
+      id: key,
+      role: row.role,
+      name: label(row.displayName) || "Account unavailable",
+    });
+  }
+  return { rows: [...rows.values()], cursor };
 }

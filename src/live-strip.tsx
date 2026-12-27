@@ -90,10 +90,7 @@ export function LiveStrip({
       data-id="live-strip"
       aria-label="Now playing"
     >
-      <p role="status">
-        {children}
-        {on && " The music keeps playing."}
-      </p>
+      <p role="status">{children}</p>
       {trouble && (
         <p
           className={
@@ -103,7 +100,7 @@ export function LiveStrip({
           data-id="live-trouble"
         >
           <Icon name={trouble.serious ? "stopSign" : "warning"} size={14} />
-          <b>{trouble.text}.</b> {trouble.do}.
+          <b>{trouble.text}.</b> {trouble.do && trouble.do + "."}
         </p>
       )}
       {heard &&

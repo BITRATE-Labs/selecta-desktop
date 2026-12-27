@@ -51,6 +51,12 @@ impl Library {
             "USB library has too many tracks"
         );
         fields.insert("TrackID".into(), id.to_string());
+        if let Some(number) = fields.remove("Colour")
+            && let Some(at) = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
+            && let Some(name) = COLORS.get(at)
+        {
+            fields.insert("Colour".into(), (*name).into());
+        }
         if (3000..=36000).contains(&bpm) {
             fields.insert("AverageBpm".into(), (f64::from(bpm) / 100.).to_string());
         }
@@ -144,6 +150,7 @@ impl Library {
                     name: node.name,
                     folder: folder.clone(),
                     ids: Vec::new(),
+                    ..Default::default()
                 };
                 for (_, id) in entries {
                     let key = format!("usb:{id}");

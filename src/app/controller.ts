@@ -1,0 +1,161 @@
+import { useLayoutEffect } from "react";
+import {
+  type Song,
+  type Side,
+  type Snapshot,
+  act,
+  issue,
+  letter,
+} from "../api";
+import { gridBrowse } from "../grid-review";
+import { useLayout, type Pane } from "../layout";
+import { type BrowserApi } from "../library";
+import { mayEditMixer } from "../room-control";
+import { asDj } from "../public-rooms";
+import { changeScale } from "../visible-audio";
+
+import type { RefObject } from "react";
+import type { Panel } from "./panels";
+
+type DeskView = Pick<ReturnType<typeof useLayout>, "layout" | "patch">;
+type Navigation = NonNullable<Snapshot["navigation"]>[number];
+
+function browse(
+  { op, value }: Navigation,
+  api: BrowserApi | null,
+  patch: DeskView["patch"],
+) {
+  if (op === "browse" && gridBrowse.turn(value)) return;
+  if (!api) patch({ library: true }, true);
+  else if (op === "browse") api.encoder(value);
+  else if (op === "backview") api.folders();
+  else api.stepPane(op === "nextpane" ? 1 : -1);
+}
+
+function changeView(
+  { op, value }: Navigation,
+  { layout, patch }: DeskView,
+  zoom: number,
+  maximumZoom: number,
+) {
+  switch (op) {
+    case "view":
+      patch({ library: !layout.library });
+      break;
+    case "fullview":
+      patch(
+        layout.locked
+          ? { library: true }
+          : { library: true, height: 266, waveHeight: 84 },
+        true,
+      );
+      break;
+    case "guidance":
+      patch({ guidance: !layout.guidance });
+      break;
+    case "zoom":
+      // Shift + browse: one detent is one Zoom button press, clockwise in.
+      for (let i = 0; i < Math.abs(value); i++)
+        zoom = changeScale(zoom, value < 0, maximumZoom);
+      patch({ zoom });
+      break;
+  }
+  return zoom;
+}
+
+function pressDeck(
+  state: Snapshot,
+  side: Side,
+  api: BrowserApi | null,
+  actions: Actions,
+  patch: DeskView["patch"],
+) {
+  if (gridBrowse.press(side, state.view.board.decks[side]?.id)) return true;
+  const track = api?.press(side);
+  if (track) actions.load(side, track);
+  else if (!api) patch({ library: true }, true);
+  return false;
+}
+
+function requestControl(
+  state: Snapshot,
+  byId: Map<string, Song>,
+  latest: RefObject<Snapshot | undefined>,
+) {
+  const { press, room } = state;
+  if (press && !document.querySelector("dialog[open]")) {
+    const { op, side, id } = press;
+    asDj(
+      (op === "select"
+        ? byId.get(id)?.title
+        : room?.group?.decks[side]?.title) ?? "Deck " + letter(side),
+      op === "select" || op === "copy_deck"
+        ? "load"
+        : op === "play" || op === "sample"
+          ? "play"
+          : undefined,
+      () => {
+        // Nobody holds these any more once the room answers.
+        if (["cue_on", "pad_fx", "keyboard"].includes(op)) return;
+        const now = latest.current!;
+        // The room plays samples only for a DJ with a deck.
+        if (op === "sample" && !mayEditMixer(now))
+          void act(side, (now.plan ?? now.view.board).decks[side], "claim");
+        void issue("control", { change: press });
+      },
+    );
+  }
+}
+
+type Actions = {
+  load: (
+    side: Side,
+    track: NonNullable<ReturnType<BrowserApi["press"]>>,
+  ) => void;
+  bass: () => void;
+};
+
+export function useController(
+  navigate: RefObject<(state: Snapshot) => void>,
+  { modal, menu, customize }: { modal: Panel; menu: boolean; customize?: Pane },
+  view: DeskView,
+  maximumZoom: number,
+  browser: RefObject<BrowserApi | null>,
+  byId: Map<string, Song>,
+  latest: RefObject<Snapshot | undefined>,
+  actions: Actions,
+) {
+  const blocked = !!(modal || menu || customize);
+  useLayoutEffect(() => {
+    navigate.current = (state) => {
+      let zoom = view.layout.zoom;
+      for (const command of state.navigation ?? []) {
+        if (
+          state.review ||
+          blocked ||
+          document.querySelector("dialog[open],.menuList,.tempoMenu")
+        )
+          continue;
+        const { op, side } = command,
+          api = browser.current;
+        switch (op) {
+          case "prevpane":
+          case "nextpane":
+          case "backview":
+          case "browse":
+            browse(command, api, view.patch);
+            break;
+          case "load":
+            if (pressDeck(state, side, api, actions, view.patch)) return;
+            break;
+          case "swap":
+            actions.bass();
+            break;
+          default:
+            zoom = changeView(command, view, zoom, maximumZoom);
+        }
+      }
+      requestControl(state, byId, latest);
+    };
+  });
+}

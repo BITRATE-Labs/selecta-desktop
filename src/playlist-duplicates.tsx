@@ -1,31 +1,17 @@
+import { setSetting, getSetting, useSetting } from "./settings-store";
 import { createRoot } from "react-dom/client";
 import { Pop } from "./widgets";
 import { uniqueAdds } from "./library-drop";
 import type { Playlist } from "./music";
 
-const key = "selecta-desktop.playlist-duplicates";
 type Choice = "add" | "skip";
-function preference() {
-  try {
-    const value = localStorage.getItem(key);
-    if (value === "add" || value === "skip") return value;
-  } catch {
-    /* Storage unavailable. Ask each time. */
-  }
-}
-function remember(choice: string) {
-  try {
-    localStorage.setItem(key, choice);
-  } catch {
-    /* The current choice still applies. */
-  }
-}
+const remember = (choice: string) => setSetting("library.duplicates", choice);
 export function DuplicateSetting() {
   return (
     <label>
       Duplicate tracks
       <select
-        defaultValue={preference() ?? "ask"}
+        value={useSetting("library.duplicates")}
         onChange={(e) => remember(e.currentTarget.value)}
       >
         <option value="ask">Ask each time</option>
@@ -44,8 +30,8 @@ export async function confirmAdditions(
   const fresh = uniqueAdds(list.ids, ids, original);
   const repeats = ids.length - fresh.length;
   if (!repeats) return ids;
-  const saved = preference();
-  if (saved) return saved === "add" ? ids : fresh;
+  const saved = getSetting("library.duplicates");
+  if (saved !== "ask") return saved === "add" ? ids : fresh;
   return new Promise<string[]>((resolve) => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -66,12 +52,11 @@ export async function confirmAdditions(
           <p>
             {ids.length === 1
               ? "This track is already in “" + list.name + "”."
-              : "Adding these tracks to “" +
+              : repeats +
+                (repeats === 1 ? " duplicate" : " duplicates") +
+                " in “" +
                 list.name +
-                "” would create " +
-                repeats +
-                (repeats === 1 ? " duplicate." : " duplicates.")}
-            {fresh.length > 0 && " Skip duplicates to add only the new tracks."}
+                "”"}
           </p>
           <label className="check">
             <input

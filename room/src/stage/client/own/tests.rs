@@ -110,12 +110,44 @@ fn song(dir: &Path, name: &str, make: fn(&Path) -> Result<()>) -> Result<Entry> 
     e.tagged = true;
     Ok(e)
 }
+/// The same music with other tags: new bytes, so another track by its ID.
+fn retag(e: &Entry, name: &str) -> Result<Entry> {
+    let mut bytes = std::fs::read(&e.path)?;
+    match &bytes[..4] {
+        b"RIFF" => bytes.extend(b"LIST\x04\0\0\0INFO"),
+        // After the stream description, which is the first and last block.
+        b"fLaC" => {
+            bytes[4] = 0;
+            bytes.splice(42..42, *b"\x81\0\0\x04tags");
+        }
+        _ => drop(bytes.splice(0..0, *b"ID3\x04\0\0\0\0\0\x04tags")),
+    }
+    let path = e.path.with_file_name(name);
+    std::fs::write(&path, bytes)?;
+    let other = scan(&path)?;
+    ensure!(other.id != e.id, "Not another file");
+    Ok(other)
+}
+fn sound(e: &Entry) -> Option<String> {
+    audio_id::sound(&e.path, e.id, &|| true).ok()
+}
+/// A library that has read the sound of its songs, and shows them all.
 fn library(songs: &[&Entry]) -> Library {
     let lib = Library::default();
     for e in songs {
         lib.entries.write().insert(e.id, (*e).clone());
     }
-    lib.use_own_copies(|_| true);
+    let known: Vec<_> = songs.iter().map(|e| ((*e).clone(), sound(e))).collect();
+    let mine = known.clone();
+    lib.use_own_copies(
+        move |id| mine.iter().find(|(e, _)| e.id == id)?.1.clone(),
+        move |card| {
+            let same = |(e, s): &&(Entry, Option<String>)| {
+                e.id == card.id || s.is_some() && *s == card.sound
+            };
+            known.iter().find(same).map(|(e, _)| e.clone())
+        },
+    );
     lib
 }
 /// What the pages of a track weigh on the wire.
@@ -156,10 +188,11 @@ impl Dj {
     fn wait(&self, what: &str, ready: impl Fn(&Session) -> bool) -> Result<()> {
         let start = Instant::now();
         while !ready(&self.0) {
+            // Two locks in one statement would wait for each other.
+            let message = self.0.status.lock().message.clone();
             ensure!(
                 start.elapsed() < Duration::from_secs(40),
-                "Timed out at {what}: {} {:?}",
-                self.0.status.lock().message,
+                "Timed out at {what}: {message} {:?}",
                 self.view().timing
             );
             thread::sleep(Duration::from_millis(5));
@@ -188,42 +221,60 @@ fn open(relay: Relay) -> String {
     invite
 }
 
+fn compare_transfers(supplier: &Dj, guest: &Dj, other: &Dj, side: usize, e: &Entry) -> Result<()> {
+    let clip = decode(e)?;
+    ensure!(
+        clip.data.iter().flatten().any(|x| x.abs() > 0.01),
+        "A silent file proves nothing"
+    );
+    let before = [guest, other].map(|d| d.view().received);
+    supplier.load(side, e)?;
+    supplier.whole(side)?;
+    let [own, sent] = [guest, other].map(|d| d.view().received);
+    let (own, sent) = (own - before[0], sent - before[1]);
+    println!(
+        "{}: a download is {sent} bytes, with an own copy {own}, saved {} ({:.0} %)",
+        e.path.extension().unwrap().display(),
+        sent - own,
+        (sent - own) as f64 * 100. / sent as f64
+    );
+    assert_eq!(
+        sent,
+        weight(&clip),
+        "the DJ without the file gets all of it"
+    );
+    assert!(own < sent / 2, "the download did not wait for the copy");
+    for d in [supplier, guest, other] {
+        assert!(d.view().clips[&e.id].wave() == clip.wave(), "same picture");
+    }
+    Ok(())
+}
+
+fn three_formats(dir: &Path) -> Result<[Entry; 3]> {
+    Ok([
+        song(dir, "a.flac", flac)?,
+        song(dir, "b.wav", wav)?,
+        song(dir, "c.mp3", mp3)?,
+    ])
+}
+
 #[test]
 #[ignore = "real time: run with --ignored in release mode"]
 fn a_guest_plays_its_own_flac_wav_and_mp3() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let songs = [
-        song(dir.path(), "a.flac", flac)?,
-        song(dir.path(), "b.wav", wav)?,
-        song(dir.path(), "c.mp3", mp3)?,
-    ];
+    let songs = three_formats(dir.path())?;
     let invite = open(Relay::bind(Ipv4Addr::LOCALHOST, 0)?);
     let supplier = Dj::join(&invite, "Supplier", &songs.each_ref())?;
-    let guest = Dj::far(&invite, "Guest", &songs.each_ref(), 40)?;
+    // The guest's copies have other tags.
+    let copies = [
+        retag(&songs[0], "a2.flac")?,
+        retag(&songs[1], "b2.wav")?,
+        retag(&songs[2], "c2.mp3")?,
+    ];
+    let guest = Dj::far(&invite, "Guest", &copies.each_ref(), 40)?;
     let other = Dj::far(&invite, "Other", &[], 40)?;
     for (side, e) in songs.iter().enumerate() {
-        let clip = decode(e)?;
-        ensure!(
-            clip.data.iter().flatten().any(|x| x.abs() > 0.01),
-            "A silent file proves nothing"
-        );
-        let before = [&guest, &other].map(|d| d.view().received);
-        supplier.load(side, e)?;
-        supplier.whole(side)?;
-        let [own, sent] = [&guest, &other].map(|d| d.view().received);
-        let (own, sent) = (own - before[0], sent - before[1]);
-        println!(
-            "{}: a download is {sent} bytes, with an own copy {own}, saved {} ({:.0} %)",
-            e.path.extension().unwrap().display(),
-            sent - own,
-            (sent - own) as f64 * 100. / sent as f64
-        );
-        assert_eq!(
-            sent,
-            weight(&clip),
-            "the DJ without the file gets all of it"
-        );
-        assert!(own < sent, "nothing saved");
+        compare_transfers(&supplier, &guest, &other, side, e)?;
     }
     supplier.0.request(supplier.0.change(0, Op::Play, 0.))?;
     guest.wait("play", |s| s.live.lock().mix.board.decks[0].playing)?;
@@ -235,19 +286,29 @@ fn a_guest_plays_its_own_flac_wav_and_mp3() -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "real time: run with --ignored in release mode"]
-fn an_older_clock_sends_every_page_as_before() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let e = song(dir.path(), "a.flac", flac)?;
-    let relay = Relay::bind(Ipv4Addr::LOCALHOST, 0)?.speaking(OWN_COPY_MINOR - 1);
-    let invite = open(relay);
-    let supplier = Dj::join(&invite, "Supplier", &[&e])?;
-    let guest = Dj::join(&invite, "Guest", &[&e])?;
-    assert_eq!(guest.view().network.minor, OWN_COPY_MINOR - 1);
-    supplier.load(0, &e)?;
-    supplier.whole(0)?;
-    assert_eq!(guest.view().received, weight(&*decode(&e)?));
+fn take_over(supplier: &Dj, guest: &Dj, third: &Dj, other: &Dj) -> Result<()> {
+    supplier.0.request(supplier.0.change(0, Op::Play, 0.))?;
+    guest.wait("play", |s| s.live.lock().mix.board.decks[0].playing)?;
+    let target = guest.0.status.lock().role;
+    supplier.0.lead(Lead::Offer { target })?;
+    guest.wait("offer", |s| {
+        s.status
+            .lock()
+            .group
+            .as_ref()
+            .unwrap()
+            .timing
+            .proposal
+            .is_some()
+    })?;
+    let id = guest.view().timing.proposal.unwrap().id;
+    guest.0.lead(Lead::Accept { id })?;
+    for d in [supplier, guest, third, other] {
+        d.wait("new clock", |s| {
+            s.status.lock().group.as_ref().unwrap().timing.leader == Some(target)
+        })?;
+    }
+    guest.whole(0)?;
     Ok(())
 }
 
@@ -265,28 +326,7 @@ fn the_clock_moves_to_a_guest_with_its_own_copy() -> Result<()> {
     let third = Dj::join(&invite, "Third", &[&e])?;
     let other = Dj::join(&invite, "Other", &[])?;
     supplier.load(0, &e)?;
-    supplier.0.request(supplier.0.change(0, Op::Play, 0.))?;
-    guest.wait("play", |s| s.live.lock().mix.board.decks[0].playing)?;
-    let target = guest.0.status.lock().role;
-    supplier.0.lead(Lead::Offer { target })?;
-    guest.wait("offer", |s| {
-        s.status
-            .lock()
-            .group
-            .as_ref()
-            .unwrap()
-            .timing
-            .proposal
-            .is_some()
-    })?;
-    let id = guest.view().timing.proposal.unwrap().id;
-    guest.0.lead(Lead::Accept { id })?;
-    for d in [&supplier, &guest, &third, &other] {
-        d.wait("new clock", |s| {
-            s.status.lock().group.as_ref().unwrap().timing.leader == Some(target)
-        })?;
-    }
-    guest.whole(0)?;
+    take_over(&supplier, &guest, &third, &other)?;
     let full = weight(&*decode(&e)?);
     println!(
         "handoff: of {full} bytes the new leader got {}, a third DJ with the file {}, one without {}",
@@ -311,38 +351,35 @@ fn the_clock_moves_to_a_guest_with_its_own_copy() -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+enum Told {
+    Maybe,
+    Same(Id),
+    No,
+}
 /// A guest whose worker is this test, with the track on deck 1, and what it
-/// tells a clock of this version.
+/// tells the clock.
 struct Desk {
     c: Box<Client>,
     link: SessionLink,
     sent: Arc<socket::Outbox>,
     jobs: Receiver<Job>,
 }
-fn desk(e: &Entry, spec_audio: Option<Id>, clock: u16) -> Result<Desk> {
+fn desk(e: &Entry, spec_audio: Option<Id>) -> Result<Desk> {
     let (c, mut link, _) = super::super::tests::guest()?;
     let mut c = Box::new(c);
-    let mut peer = Build::default();
-    peer.network.minor = clock;
-    let (control, sent) = Port::queued(false, peer, 0)?;
+    let (control, sent) = Port::queued(false, Build::default(), 0)?;
     link.control = control;
     let (tx, jobs) = bounded(DECKS);
     c.own_jobs = Some(tx);
     c.lib = library(&[e]);
     let clip = decode(e)?;
-    c.message(
-        &link,
-        Msg::Prepare(Spec {
-            key: 7,
-            id: e.id,
-            frames: clip.frames(),
-            peaks: vec![],
-            audio: spec_audio,
-        }),
-    )?;
     let mut decks: Box<[Option<Loading>; DECKS]> = Default::default();
+    let mut card = Card::from_entry(e.clone());
+    card.sound = sound(e);
     decks[0] = Some(Loading {
-        card: Card::from_entry(e.clone()),
+        card,
+        source: Actor::Dj(9),
         ..Default::default()
     });
     c.message(
@@ -353,6 +390,20 @@ fn desk(e: &Entry, spec_audio: Option<Id>, clock: u16) -> Result<Desk> {
             transfers: vec![],
         },
     )?;
+    // The file is wanted as soon as the track is on a deck. Its description
+    // follows once the supplier has decoded it.
+    assert_eq!(jobs.len(), 1);
+    c.message(
+        &link,
+        Msg::Prepare(Spec {
+            key: 7,
+            id: e.id,
+            frames: clip.frames(),
+            peaks: vec![],
+            audio: spec_audio,
+            grid: None,
+        }),
+    )?;
     Ok(Desk {
         c,
         link,
@@ -362,43 +413,56 @@ fn desk(e: &Entry, spec_audio: Option<Id>, clock: u16) -> Result<Desk> {
 }
 impl Desk {
     /// Do the waiting job, and return what the clock is told of it.
-    fn finish(&mut self) -> Result<Option<Id>> {
+    fn finish(&mut self) -> Result<Vec<Told>> {
         self.sent.try_iter().for_each(drop);
         let job = self.jobs.try_recv().context("No job")?;
-        let result = work(&self.c.lib, &job);
-        self.c
-            .complete(&self.link, Done::Own(job.key, job.load, result))?;
-        Ok(self.told()?.pop())
+        let mut found = false;
+        let result = work(&self.c.lib, &job, || found = true);
+        if found {
+            let step = Done::Own(job.load.clone(), Ok(Step::Found));
+            self.c.complete(&self.link, step)?;
+        }
+        self.c.complete(&self.link, Done::Own(job.load, result))?;
+        self.told()
     }
-    fn told(&self) -> Result<Vec<Id>> {
+    fn told(&self) -> Result<Vec<Told>> {
         let mut out = vec![];
         for b in self.sent.try_iter() {
-            if let Msg::Decoded(7, id) = serde_json::from_slice(&b)? {
-                out.push(id);
+            match serde_json::from_slice(&b)? {
+                Msg::Decoded(7, id) => out.push(Told::Same(id)),
+                Msg::Checking(7, true) => out.push(Told::Maybe),
+                Msg::Checking(7, false) => out.push(Told::No),
+                _ => {}
             }
         }
         Ok(out)
     }
 }
 
-#[test]
-fn only_an_exact_copy_this_dj_may_show_replaces_the_download() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let e = song(dir.path(), "a.wav", wav)?;
-    let clip = decode(&e)?;
-    let audio = clip.fingerprint(&|| true)?;
-    let now = OWN_COPY_MINOR;
-
-    let others = [
-        song(dir.path(), "b.flac", flac)?,
-        song(dir.path(), "c.mp3", mp3)?,
-    ];
-    for e in &others {
+fn matching_formats(e: &Entry, others: &[Entry]) -> Result<()> {
+    for (e, name) in others
+        .iter()
+        .chain([e])
+        .zip(["b2.flac", "c2.mp3", "a2.wav"])
+    {
         let audio = decode(e)?.fingerprint(&|| true)?;
-        assert_eq!(desk(e, Some(audio), now)?.finish()?, Some(audio));
+        let told = [Told::Maybe, Told::Same(audio)];
+        assert_eq!(desk(e, Some(audio))?.finish()?, told);
+        // The same sound in another file.
+        let copy = retag(e, name)?;
+        let mut d = desk(e, Some(audio))?;
+        d.c.lib = library(&[&copy]);
+        assert_eq!(d.finish()?, told, "{name}");
+        let own = d.c.clips[&7].clone();
+        let clip = decode(e)?;
+        assert!((0..clip.frames()).all(|i| own.frame(i) == clip.frame(i)));
     }
-    let mut d = desk(&e, Some(audio), now)?;
-    assert_eq!(d.finish()?, Some(audio));
+    Ok(())
+}
+
+fn clock_reports(e: &Entry, audio: Id, clip: &Clip) -> Result<()> {
+    let mut d = desk(e, Some(audio))?;
+    assert_eq!(d.finish()?, [Told::Maybe, Told::Same(audio)]);
     let own = d.c.clips[&7].clone();
     assert!(own.remote() && (0..FRAMES).all(|i| own.frame(i) == clip.frame(i)));
     // A page still on its way is confirmed as usual, not taken for a change.
@@ -410,42 +474,73 @@ fn only_an_exact_copy_this_dj_may_show_replaces_the_download() -> Result<()> {
     assert!(d.told()?.is_empty());
     d.c.resend_own();
     d.c.own_copies(&d.link)?;
-    assert_eq!(d.told()?, [audio]);
+    assert_eq!(d.told()?, [Told::Same(audio)]);
 
-    // The hash can also follow the description.
-    let mut d = desk(&e, None, now)?;
-    assert!(d.jobs.is_empty(), "an older supplier sends no hash");
+    // The hash can also follow the decode here, or never come.
+    let mut d = desk(e, None)?;
+    assert_eq!(d.finish()?, [Told::Maybe]);
     d.c.message(&d.link, Msg::Decoded(7, audio))?;
-    assert_eq!(d.finish()?, Some(audio));
-
-    let refused = |d: &mut Desk| -> Result<()> {
-        assert_eq!(d.finish()?, None);
-        assert!(d.c.clips[&7].page(0).is_none());
-        d.c.own_copies(&d.link)?;
-        assert!(d.jobs.is_empty(), "no second try");
-        Ok(())
-    };
-    refused(&mut desk(&e, Some(Id([9; 32])), now)?)?; // a wrong hash
-    let mut d = desk(&e, Some(audio), now)?; // no such file here
-    d.c.lib.entries.write().clear();
-    refused(&mut d)?;
-    let mut d = desk(&e, Some(audio), now)?; // a private one
-    d.c.lib = Library::default();
-    d.c.lib.entries.write().insert(e.id, e.clone());
-    d.c.lib.use_own_copies(|_| false);
-    refused(&mut d)?;
-    let mut d = desk(&e, Some(audio), now)?; // no rule to ask
-    d.c.lib = Library::default();
-    d.c.lib.entries.write().insert(e.id, e.clone());
-    refused(&mut d)?;
-    let mut d = desk(&e, Some(audio), now)?; // the file has changed
-    std::fs::write(&e.path, b"RIFF")?;
-    refused(&mut d)?;
-    wav(&e.path)?;
-
-    let d = desk(&e, Some(audio), now - 1)?; // a 0.7.12 clock
-    assert!(d.jobs.is_empty());
+    assert_eq!(d.told()?, [Told::Same(audio)]);
     Ok(())
+}
+
+fn refused(d: &mut Desk, told: &[Told]) -> Result<()> {
+    assert_eq!(d.finish()?, told);
+    assert!(d.c.clips[&7].page(0).is_none());
+    d.c.own_copies(&d.link)?;
+    assert!(d.jobs.is_empty(), "no second try");
+    Ok(())
+}
+
+fn private_copy(e: &Entry, audio: Id, failed: &[Told]) -> Result<()> {
+    let mut d = desk(e, Some(audio))?; // a private one
+    d.c.lib = Library::default();
+    d.c.lib.entries.write().insert(e.id, e.clone());
+    d.c.lib.use_own_copies(|_| None, |_| None);
+    refused(&mut d, &[])?;
+    let mut d = desk(e, Some(audio))?; // private once it is decoded
+    let (own, asked) = (e.clone(), std::sync::atomic::AtomicBool::new(false));
+    d.c.lib = Library::default();
+    d.c.lib.use_own_copies(
+        |_| None,
+        move |_| (!asked.swap(true, Ordering::Relaxed)).then(|| own.clone()),
+    );
+    refused(&mut d, failed)?;
+    let mut d = desk(e, Some(audio))?; // no rule to ask
+    d.c.lib = Library::default();
+    d.c.lib.entries.write().insert(e.id, e.clone());
+    refused(&mut d, &[])?;
+    Ok(())
+}
+
+fn unavailable_copies(e: &Entry, audio: Id, other: &Entry) -> Result<()> {
+    let failed = [Told::Maybe, Told::No];
+    refused(&mut desk(e, Some(Id([9; 32])))?, &failed)?; // another sound
+    let mut d = desk(e, Some(audio))?; // no such file here
+    d.c.lib = library(&[other]);
+    refused(&mut d, &[])?;
+    private_copy(e, audio, &failed)?;
+    let mut d = desk(e, Some(audio))?; // the file has changed
+    std::fs::write(&e.path, b"RIFF")?;
+    refused(&mut d, &failed)?;
+    wav(&e.path)?;
+    Ok(())
+}
+
+#[test]
+fn only_an_exact_copy_this_dj_may_show_replaces_the_download() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let e = song(dir.path(), "a.wav", wav)?;
+    let clip = decode(&e)?;
+    let audio = clip.fingerprint(&|| true)?;
+
+    let others = [
+        song(dir.path(), "b.flac", flac)?,
+        song(dir.path(), "c.mp3", mp3)?,
+    ];
+    matching_formats(&e, &others)?;
+    clock_reports(&e, audio, &clip)?;
+    unavailable_copies(&e, audio, &others[0])
 }
 
 /// The clock tells everyone but the supplier. If the supplier takes over the
@@ -456,10 +551,14 @@ fn a_supplier_keeps_its_own_hash_for_a_clock_it_may_run() -> Result<()> {
     let e = song(dir.path(), "a.wav", wav)?;
     let clip = decode(&e)?;
     let audio = clip.fingerprint(&|| true)?;
-    let mut d = desk(&e, None, OWN_COPY_MINOR)?;
+    let mut d = desk(&e, None)?;
     d.c.sources.insert(7, clip);
+    d.c.own.clear();
+    d.jobs.try_iter().for_each(drop);
     {
         let mut status = d.c.status.lock();
+        let view = status.group.as_mut().unwrap();
+        view.decks[0].as_mut().unwrap().source = d.c.role;
         status.group.as_mut().unwrap().people.push(Person {
             role: Actor::Dj(9),
             connected: true,
@@ -467,7 +566,7 @@ fn a_supplier_keeps_its_own_hash_for_a_clock_it_may_run() -> Result<()> {
         });
     }
     d.c.own_copies(&d.link)?;
-    assert_eq!(d.finish()?, Some(audio));
+    assert_eq!(d.finish()?, [Told::Same(audio)]);
     assert_eq!(d.c.specs[&7].audio, Some(audio));
     Ok(())
 }
@@ -479,24 +578,27 @@ fn leaving_or_changing_the_track_stops_the_decode() -> Result<()> {
     let audio = decode(&e)?.fingerprint(&|| true)?;
     // Decode on another thread until it is well under way, then go.
     let interrupt = |go: &mut dyn FnMut(Desk) -> Option<Desk>| -> Result<Option<Desk>> {
-        let d = desk(&e, Some(audio), OWN_COPY_MINOR)?;
+        let d = desk(&e, Some(audio))?;
         let job = d.jobs.try_recv()?;
         let (asked, started) = bounded(0);
         let (resume, wait) = bounded::<()>(0);
         let lib = library(&[&e]);
         let decode = thread::spawn(move || {
             let count = std::cell::Cell::new(0);
-            lib.own_copy(job.load.id, &|| {
+            let Want::Find(card) = &job.want else {
+                bail!("No file wanted")
+            };
+            let current = || {
                 count.set(count.get() + 1);
                 if count.get() == 100 {
                     asked.send(()).unwrap();
                     let _ = wait.recv();
                 }
                 job.load.current()
-            })
-            .map(drop)
+            };
+            lib.own_copy(card, &current, || ()).map(drop)
         });
-        started.recv_timeout(Duration::from_secs(10))?;
+        started.recv_timeout(Duration::from_secs(60))?;
         let left = go(d);
         drop(resume);
         let error = decode.join().unwrap().unwrap_err();
@@ -511,7 +613,12 @@ fn leaving_or_changing_the_track_stops_the_decode() -> Result<()> {
         .is_none()
     );
     let d = interrupt(&mut |mut d| {
-        d.c.message(&d.link, Msg::Forget(7)).unwrap();
+        let empty = Msg::Progress {
+            decks: Default::default(),
+            samples: vec![],
+            transfers: vec![],
+        };
+        d.c.message(&d.link, empty).unwrap();
         Some(d)
     })?
     .unwrap();

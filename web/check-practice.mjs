@@ -79,11 +79,7 @@ const server = deployed ? null : await serve(site);
 const url = deployed
   ? deployed + "/app"
   : `http://127.0.0.1:${server.address().port}/app.html`;
-const edge = await browser(
-  join(run, "browser"),
-  run,
-  deployed ? ["--mute-audio"] : [],
-);
+const edge = await browser(join(run, "browser"), run);
 const { call, evaluate, shot } = edge.page;
 const { size, click, key, read, motion, until } = controls(edge.page);
 const result = { run };
@@ -196,11 +192,14 @@ try {
   );
   await key("Home");
   await evaluate(`document.activeElement.blur(); true`);
+  // A first load starts at zero. B's start cue is 16 bars before its drop.
+  await key("k");
   await click("[data-id=quant0]");
   await click("[data-id=quant1]");
   let s = await until(
-    "B closed, quantize on",
+    "B closed on its cue, quantize on",
     (s) =>
+      Math.abs(s.view.board.decks[1].pos - bars(16)) <= 1 &&
       s.view.board.decks[1].fader === 0 &&
       s.view.board.decks[1].low === 0 &&
       s.pads.quant[0] &&
@@ -380,16 +379,29 @@ result.score = {
 // Grid lines fall between frames; a press lands on the nearest one.
 const on = (x, n) => x !== undefined && Math.abs(x - n) < 1e-3;
 check(on(result.score.b_play_bar, 16), "B did not start on bar 16");
-const faders = result.score.b_fader_bars;
+const matches = (moves, expected) =>
+  moves.length === expected.length &&
+  expected.every(([bar, v], n) => on(moves[n][0], bar) && moves[n][1] === v);
 check(
-  faders.length === 3 &&
-    [
-      [32, 1],
-      [40, 0],
-      [44, 1],
-    ].every(([bar, v], n) => on(faders[n][0], bar) && faders[n][1] === v),
+  matches(result.score.b_fader_bars, [
+    [32, 1],
+    [40, 0],
+    [44, 1],
+  ]),
   "B fader moves are not on bars 32, 40 and 44",
 );
+// Ignore the initial setting of B's low EQ before A starts.
+for (const [side, moves] of result.score.low_bars.entries())
+  check(
+    matches(
+      moves.filter(([bar]) => bar >= 0),
+      [
+        [32, side],
+        [48, 1 - side],
+      ],
+    ),
+    `Deck ${side + 1} bass did not swap on bars 32 and 48`,
+  );
 check(on(result.score.b_pause_bar, 48), "B did not stop on bar 48");
 
 // Signal: A is panned 2:1 left, B 1:2 right (engine/src/demo.rs), so the

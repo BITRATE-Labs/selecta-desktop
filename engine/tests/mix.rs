@@ -354,3 +354,37 @@ fn the_crossfader_curve_matches_the_cases_the_app_warns_from() {
         assert_eq!(peak > 0., case.gain > 0.);
     }
 }
+
+#[test]
+fn ejecting_a_long_track_does_not_hold_the_sound_up_to_free_it() {
+    use std::time::{Duration, Instant};
+    let sound = || std::hint::black_box(vec![[0.1; 2]; 5 * 60 * RATE as usize]);
+    let time = |f: &mut dyn FnMut()| {
+        let start = Instant::now();
+        f();
+        start.elapsed()
+    };
+    let (mut here, mut ejected) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        let mut data = Some(sound());
+        here = here.min(time(&mut || drop(data.take())));
+        let mut mix = Mixer::default();
+        mix.clips[0] = Some(Arc::new(Clip::new(Id([7; 32]), sound())));
+        let event = Event {
+            at: 0,
+            seq: 1,
+            who: Actor::Solo,
+            change: Change::new(0, Op::Unload, 0.),
+            board: Board::default(),
+        };
+        mix.queue(Prepared {
+            event,
+            clips: Default::default(),
+        })
+        .unwrap();
+        ejected = ejected.min(time(&mut || assert!(mix.due().is_some())));
+        assert!(mix.clips[0].is_none());
+    }
+    println!("freed here in {here:?}, ejected in {ejected:?}");
+    assert!(ejected * 4 < here, "{ejected:?} of {here:?}");
+}

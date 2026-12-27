@@ -46,10 +46,10 @@ fn independent_short_last_chunk_and_wrong_file_are_distinguished() {
 #[test]
 fn a_storage_request_is_separate_from_the_member_api() {
     let (mut a, _, _) = data();
-    let api = origin("https://sandbox-example.convex.site").unwrap();
+    let cloud = "https://sandbox-example.convex.cloud";
     a.url =
         Some("https://sandbox-example.convex.cloud/api/storage/abc?signature=fixture".to_owned());
-    assert!(a.storage(&api).is_ok());
+    assert!(a.storage(cloud).is_ok());
     for bad in [
         "http://sandbox-example.convex.cloud/api/storage/a",
         "https://sandbox-example.convex.site/api/storage/b",
@@ -58,11 +58,46 @@ fn a_storage_request_is_separate_from_the_member_api() {
         "https://127.0.0.1/api/storage/f",
     ] {
         a.url = Some(bad.into());
-        assert!(a.storage(&api).is_err())
+        assert!(a.storage(cloud).is_err())
     }
     a.filename = "../../music.exe".into();
     assert!(
         a.check(&digest(&a.file_sha).unwrap(), a.size_bytes)
             .is_err()
     );
+}
+#[test]
+fn sealing_matches_the_independent_writer_and_opens_again() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let (mut access, zeros, pin) = data();
+    let plain = open(&access, &zeros, pin)?;
+    let write = |bytes: &[u8], pin, size| {
+        let mut out = tempfile::tempfile_in(folder.path())?;
+        let mut source = bytes;
+        let key = "31".repeat(32);
+        let made = seal(&mut source, &mut out, pin, size, &key, 9, &|| true)?;
+        let mut sent = vec![];
+        out.read_to_end(&mut sent)?;
+        anyhow::Ok((made, sent))
+    };
+    // Byte for byte what the Node implementation makes of this file.
+    let (made, sent) = write(&plain, pin, plain.len())?;
+    assert_eq!(sent, zeros);
+    assert_eq!(made.ciphertext_sha, access.ciphertext_sha);
+    assert_eq!(made.chunk_tags, access.chunk_tags);
+    for size in [1, CHUNK - 1, CHUNK, 2 * CHUNK] {
+        let plain: Vec<u8> = (0..size).map(|n| (n * 7 / 5) as u8).collect();
+        let pin = Sha256::digest(&plain).into();
+        let (made, sent) = write(&plain, pin, size)?;
+        access.file_sha = hex::encode(pin);
+        access.size_bytes = size;
+        access.chunk_tags = made.chunk_tags;
+        access.ciphertext_sha = made.ciphertext_sha;
+        assert_eq!(open(&access, &sent, pin)?, plain);
+        // Shorter, longer or different bytes than the ones that were named.
+        assert!(write(&plain[1..], pin, size).is_err());
+        assert!(write(&[&plain[..], b"x"].concat(), pin, size).is_err());
+        assert!(write(&plain, [3; 32], size).is_err());
+    }
+    Ok(())
 }

@@ -1,7 +1,10 @@
 //! Audio storage is owned by a live selection or a small speculative cue
 //! window. A client can only supply pages for an edit it explicitly chose.
 use super::*;
+mod admission;
+mod delivery;
 mod handoff;
+mod priority;
 use handoff::Page;
 #[cfg(test)]
 mod tests;
@@ -14,6 +17,9 @@ pub(super) struct Slot {
     pub(super) came: HashMap<usize, (u64, u64)>,
     backing: Option<Arc<Clip>>,
     pub(super) used: Vec<bool>,
+    /// Room frame when the playing guard last needed each page. A seek or
+    /// loop can put the preroll far from the current playhead.
+    last_played: Vec<u64>,
     pub failed: bool,
     pub opened: u64,
     pub ready_since: Option<u64>,
@@ -21,6 +27,9 @@ pub(super) struct Slot {
     /// A second supplier took over halfway. No one decode is sure to match
     /// every page.
     mixed: bool,
+    /// The supplier is itself fetching the audio from a linked computer.
+    /// Its own deck needs the same protection against a gap as every guest.
+    streaming: bool,
 }
 impl Slot {
     pub fn new(card: Card, source: Actor, opened: u64, selected: bool) -> Self {
@@ -32,11 +41,13 @@ impl Slot {
             came: HashMap::new(),
             backing: None,
             used: vec![],
+            last_played: vec![],
             failed: false,
             opened,
             ready_since: None,
             selected,
             mixed: false,
+            streaming: false,
         }
     }
     pub(super) fn loaded(&self, i: usize) -> bool {
@@ -44,6 +55,10 @@ impl Slot {
     }
     pub(super) fn range(&self, at: usize) -> std::ops::Range<usize> {
         media::around(self.card.frames, at, media::LOOKBACK, media::LEAD)
+    }
+    fn recent(&self, page: usize, now: u64) -> bool {
+        // Keep one extra page across the boundary between guard ticks.
+        now.saturating_sub(self.last_played[page]) <= rejoin::SETTLE + PAGE as u64
     }
 }
 #[derive(Clone, Copy)]
@@ -53,28 +68,6 @@ pub(super) struct Need {
     urgent: bool,
     /// The room does not wait for it: it may wait for late timing.
     spare: bool,
-}
-
-// Keep reporting accurate totals even when adversarially fragmented input
-// exceeds the overview budget. Never join unbuffered holes to save space.
-fn coverage(frames: usize, joint: impl Fn(usize) -> bool) -> (usize, Vec<[usize; 2]>) {
-    let mut ranges = Vec::<[usize; 2]>::new();
-    let mut count = 0;
-    for i in 0..frames.div_ceil(PAGE) {
-        if !joint(i) {
-            continue;
-        }
-        count += 1;
-        let end = ((i + 1) * PAGE).min(frames);
-        if let Some(last) = ranges.last_mut()
-            && last[1] == i * PAGE
-        {
-            last[1] = end;
-        } else if ranges.len() < 64 {
-            ranges.push([i * PAGE, end]);
-        }
-    }
-    (count, ranges)
 }
 
 // Spend spare credits on complete model inputs after protecting playback.
@@ -105,6 +98,9 @@ fn spare_period(listeners: usize) -> u64 {
 // several different background pages on the wire during a round trip.
 pub(super) const SPARE_WINDOW: usize = media::DEPTH / 2;
 const FILL_INTERVAL: u64 = 720;
+/// How long the rest of a track waits for a DJ who compares a file of their
+/// own. After that it comes over the wire until the answer is there.
+pub(super) const CHECK: u64 = 15 * RATE as u64;
 impl Clock {
     pub(super) fn prune(&mut self) {
         let keep: HashSet<Key> = self
@@ -128,11 +124,9 @@ impl Clock {
             self.cache.remove(&key);
             for p in self.participants.values_mut() {
                 p.has.remove(&key);
-                // An older app still sends the pages it was asked for. Until
-                // they are here they fill its short queue, so they count.
-                if p.person.build.network.minor >= OWN_COPY_MINOR {
-                    p.issued.retain(self.now, |k| k != key);
-                }
+                p.backfill.retain(|(k, _)| *k != key);
+                p.checking.remove(&key);
+                p.issued.retain(self.now, |k| k != key);
                 p.receiving.retain(self.now, |k| k != key);
                 if let Some(port) = &p.ports.bulk {
                     port.forget(key);
@@ -150,6 +144,8 @@ impl Clock {
         while self.journal.len() > 1 && self.journal[1].event.at < oldest {
             self.journal.pop_front();
         }
+        let first = self.journal.front().map_or(0, |m| m.event.at);
+        mic::prune(&mut self.air.spoken, first);
     }
     pub(super) fn reserve(
         &mut self,
@@ -167,23 +163,12 @@ impl Clock {
             .find(|(_, s)| s.card.id == card.id && !s.failed)
         {
             if selected {
-                for p in self.participants.values_mut() {
-                    for hint in &mut p.hints {
-                        if *hint == Some(key) {
-                            *hint = None;
-                        }
-                    }
+                for peer in self.participants.values_mut() {
+                    peer.clear_hint(key);
                 }
                 s.selected = true;
                 s.ready_since = None;
-                if !self.participants.contains_key(&s.source)
-                    && (s.spec.is_none() || s.pages.iter().any(Option::is_none))
-                {
-                    s.source = who;
-                    if let Some(spec) = &mut s.spec {
-                        spec.audio = None;
-                        s.mixed = true;
-                    }
+                if !self.participants.contains_key(&s.source) && s.resume_from(who) {
                     self.participants[&who].send(&Msg::Produce {
                         ticket,
                         key,
@@ -223,13 +208,14 @@ impl Clock {
         }
         if let Some(known) = &s.spec {
             ensure!(known.frames == spec.frames, "Prepared edit length changed");
-            // A replacement supplier now has the full immutable clip.
+            // A replacement supplier will report what it has.
             self.participants[&who].send(&Msg::Prepare(known.clone()));
             return Ok(());
         }
         s.card.frames = spec.frames;
         s.pages = vec![None; spec.frames.div_ceil(PAGE)];
         s.used = vec![false; s.pages.len()];
+        s.last_played = vec![0; s.pages.len()];
         s.spec = Some(spec.clone());
         self.dirty = true;
         self.load_changed = true;
@@ -244,8 +230,9 @@ impl Clock {
             }
             return Ok(());
         };
+        let asked = self.participants[&who].issued.contains(&(key, page));
         ensure!(
-            slot.source == who,
+            slot.source == who || asked,
             "Only the track supplier can send this block"
         );
         let spec = slot.spec.as_ref().context("No track description")?;
@@ -266,25 +253,42 @@ impl Clock {
                 "Invalid audio samples"
             )
         }
+        // An upload can beat the first Have on the other socket. Keep that
+        // page on the supplier's side too, without sending it back.
+        if who == slot.source {
+            let has = p
+                .has
+                .entry(key)
+                .or_insert_with(|| vec![false; slot.pages.len()]);
+            if let Some(bit) = has.get_mut(page) {
+                *bit = true;
+            }
+        }
         slot.pages[page] = Some(Page::Packed(bytes, digest));
         slot.came.insert(page, (self.now, took));
         self.dirty = true;
         Ok(())
     }
     pub(super) fn ack(&mut self, who: Actor, key: Key, page: usize, digest: Id) -> Result<()> {
-        let Some(slot) = self.cache.get(&key) else {
+        let Some(slot) = self.cache.get_mut(&key) else {
             return Ok(());
         };
+        ensure!(slot.spec.is_some(), "No track description");
         let p = self.participants.get_mut(&who).unwrap();
         if page == usize::MAX - 1 && digest == slot.card.id {
+            if who == slot.source {
+                slot.streaming = true;
+            }
             p.has
                 .entry(key)
                 .or_insert_with(|| vec![false; slot.pages.len()]);
             return Ok(());
         }
         if page == usize::MAX && who == slot.source && digest == slot.card.id {
+            slot.streaming = false;
             p.has.insert(key, vec![]);
             p.receiving.retain(self.now, |k| k != key);
+            self.dirty = true;
             return Ok(());
         }
         if p.receiving.arrived((key, page), self.now).is_none() {
@@ -317,18 +321,18 @@ impl Clock {
             }
             spec.audio = Some(audio);
             for (&to, p) in &self.participants {
-                if to != who && p.person.connected && p.person.build.network.minor >= OWN_COPY_MINOR
-                {
+                if to != who && p.person.connected {
                     p.send(&Msg::Decoded(key, audio));
                 }
             }
             return;
         }
+        let p = self.participants.get_mut(&who).unwrap();
+        p.checking.remove(&key);
         if spec.audio != Some(audio) {
             return;
         }
         let n = slot.pages.len();
-        let p = self.participants.get_mut(&who).unwrap();
         let before = p.has.insert(key, vec![true; n]).unwrap_or_default();
         // Pages under way still arrive and are confirmed as usual, so this
         // connection's credits stay right.
@@ -339,6 +343,69 @@ impl Clock {
         ));
         self.dirty = true;
         self.load_changed = true;
+    }
+    /// Who can send the clock a page: the DJ who loaded the track or, once
+    /// they are gone, any other with all of it. A DJ who loads it again after
+    /// that has only some pages until their file is ready.
+    fn supplier(&self, key: Key) -> Option<Actor> {
+        let slot = &self.cache[&key];
+        if slot.failed {
+            return None;
+        }
+        let source = slot.source;
+        let sends = |&a: &Actor| {
+            self.participants.get(&a).is_some_and(|p| {
+                let whole = |pages: &Vec<bool>| pages.iter().all(|v| *v);
+                p.person.connected
+                    && p.person.access != Access::Listener
+                    && ((a == source && slot.streaming)
+                        || p.has.get(&key).map_or(a == source, whole))
+            })
+        };
+        let mut all = std::iter::once(&source).chain(self.participants.keys());
+        all.find(|a| sends(a)).copied()
+    }
+    /// Pulls held on one linked computer must not block another deck when
+    /// that link goes down. Keep the usual shared window for direct uploads
+    /// and at most one extra window per linked track on the decks.
+    fn outstanding(&self, who: Actor, key: Key) -> usize {
+        self.participants[&who]
+            .issued
+            .iter()
+            .filter(|(k, _)| {
+                *k == key
+                    || !self
+                        .cache
+                        .get(k)
+                        .is_some_and(|s| s.streaming && s.source == who)
+            })
+            .count()
+    }
+    /// Pages to fetch from the supplier: all of them while they are alone, for
+    /// whoever joins, else those another DJ still needs. What a DJ who checks
+    /// their own copy needs only later does not count.
+    fn missed(&self, key: Key, spare: bool) -> impl Fn(usize) -> bool + use<'_> {
+        let slot = &self.cache[&key];
+        move |i| {
+            // While the file comes, only pull what is needed now. Fetching
+            // a whole second copy as pages would crowd out the file.
+            if slot.streaming {
+                return !spare || slot.used[i];
+            }
+            // Check the common one-page request without building a list of
+            // every guest's page map for each missing page.
+            let mut alone = true;
+            for (&who, peer) in &self.participants {
+                if who == slot.source || !peer.person.connected {
+                    continue;
+                }
+                alone = false;
+                if !(spare && peer.checking(key, self.now)) && !peer.has(key, i) {
+                    return true;
+                }
+            }
+            alone
+        }
     }
     pub(super) fn cached_by(&self, who: Actor, key: Key, i: usize) -> bool {
         let slot = &self.cache[&key];
@@ -354,13 +421,11 @@ impl Clock {
     }
     /// Every active participant has this page. Track pages leave listeners
     /// out: a listener never holds up a deck, it may miss a moment instead.
-    fn all_have(&self, key: Key, i: usize, listeners: bool) -> bool {
-        self.cache[&key].loaded(i)
-            && self
-                .participants
-                .iter()
-                .filter(|(_, p)| p.active() && (listeners || p.person.access != Access::Listener))
-                .all(|(&a, _)| self.cached_by(a, key, i))
+    pub(super) fn all_have(&self, key: Key, i: usize, listeners: bool) -> bool {
+        self.participants
+            .iter()
+            .filter(|(_, p)| p.active() && (listeners || p.person.access != Access::Listener))
+            .all(|(&a, _)| self.cached_by(a, key, i))
     }
     pub(super) fn sample_ready(&self, pad: &RoomPad) -> bool {
         self.cache.get(&pad.key).is_some_and(|s| {
@@ -374,251 +439,11 @@ impl Clock {
         let s = &self.cache[&key];
         s.spec.is_some() && at < s.card.frames && s.range(at).all(|i| self.all_have(key, i, false))
     }
-    fn priority(&self) -> Vec<Need> {
-        let mut need = Vec::<Need>::new();
-        let mut seen = HashMap::new();
-        let mut add = |key, page, urgent, spare| {
-            let at = *seen.entry((key, page)).or_insert(need.len());
-            if let Some(known) = need.get_mut(at) {
-                known.spare &= spare;
-            } else {
-                need.push(Need {
-                    key,
-                    page,
-                    urgent,
-                    spare,
-                })
-            }
-        };
-        let warming = self
-            .participants
-            .values()
-            .any(|p| p.person.connected && !p.active());
-        // The playing guard and an explicit target preempt all background
-        // transfers. Credits cap the number of old packets already in flight.
-        for pass in 0..4 {
-            for (i, key) in self.tracks.iter().enumerate() {
-                let Some(key) = *key else { continue };
-                let slot = &self.cache[&key];
-                if slot.spec.is_none() {
-                    continue;
-                }
-                let deck = self.board.decks[i];
-                let at = self.focus(i);
-                let seek = self.aims[i].extra.filter(|(_, until)| self.now < *until);
-                let n = slot.card.frames;
-                if pass == 0 && deck.sounding() {
-                    for j in media::near(n, deck.pos as usize, 5, deck.jog.reverse) {
-                        add(key, j, true, false)
-                    }
-                }
-                if pass == 1 {
-                    if let Some(pending) = self.aims[i].pending {
-                        for j in media::near(n, pending.at as usize, 5, false) {
-                            add(key, j, true, false)
-                        }
-                    }
-                    for j in media::near(n, at, media::LEAD, false) {
-                        add(key, j, true, false)
-                    }
-                    if let Some((pos, _)) = seek {
-                        for j in media::near(n, pos, 5, false) {
-                            add(key, j, true, false)
-                        }
-                    }
-                    if deck.looping() {
-                        for j in media::near(n, deck.loop_in as usize, 5, false) {
-                            add(key, j, true, false)
-                        }
-                    }
-                }
-                if pass == 2 {
-                    // The room pauses a playing deck when a DJ runs out of
-                    // pages. These four seconds outlast a stalled link.
-                    for j in media::near(n, at, 16, deck.jog.reverse) {
-                        add(key, j, false, !deck.sounding())
-                    }
-                }
-                if pass == 3 {
-                    if warming {
-                        for (j, _) in slot.used.iter().enumerate().filter(|(_, used)| **used) {
-                            add(key, j, false, true)
-                        }
-                    }
-                    for mark in predict::landmarks(deck.marks, n, self.aims[i].hints) {
-                        for j in media::near(n, mark, media::LEAD, false) {
-                            add(key, j, false, true)
-                        }
-                    }
-                }
-            }
-        }
-        // A deck seek still wins. A pad needs all of its pages before the
-        // room will accept a strike, including after a late arrival.
-        for pad in &self.samples {
-            let slot = &self.cache[&pad.key];
-            if slot.spec.is_some() {
-                for j in 0..slot.pages.len() {
-                    add(pad.key, j, false, false)
-                }
-            }
-        }
-        for (&key, slot) in self.cache.iter().rev() {
-            if slot.spec.is_none() || self.pinned(key) {
-                continue;
-            }
-            for at in [slot.card.cue, slot.card.drop] {
-                for j in media::near(slot.card.frames, at, 4, false) {
-                    add(key, j, false, true)
-                }
-            }
-        }
-        need
-    }
-
-    pub(super) fn distribute(&mut self) -> Result<()> {
-        self.apply_ready();
-        // A joining client has no local Studio result yet. Publish the
-        // fallback before it receives history or any live commits.
-        if self
-            .participants
-            .values()
-            .any(|p| p.person.connected && !p.active())
-        {
-            self.refresh_studio()?;
-        }
-        self.admit();
-        let wanted = self.priority();
-        let period = spare_period(
-            self.participants
-                .values()
-                .filter(|p| p.person.connected)
-                .count(),
-        );
-        for Need {
-            key,
-            page,
-            urgent,
-            spare,
-        } in wanted
-        {
-            let s = &self.cache[&key];
-            if s.failed {
-                continue;
-            }
-            if !s.loaded(page) {
-                if let Some(p) = self.participants.get_mut(&s.source)
-                    && p.person.connected
-                    && p.issued.len()
-                        < if urgent || s.used[page] {
-                            media::DEPTH
-                        } else {
-                            p.window(spare, self.now)
-                        }
-                    && p.issued.insert((key, page), self.now)
-                {
-                    p.send(&Msg::Pull(key, page));
-                }
-                continue;
-            };
-            for (&who, peer) in &mut self.participants {
-                if !peer.person.connected
-                    || !peer.has.contains_key(&key)
-                    || peer.receiving.len() >= media::DEPTH
-                    || (!urgent
-                        && (peer.active() || !s.used[page])
-                        && (self.now < peer.next_spare
-                            || peer.receiving.len() >= peer.window(spare, self.now)))
-                    || who == s.source && peer.has.get(&key).is_some_and(Vec::is_empty)
-                    || peer.has(key, page)
-                    || !peer.receiving.insert((key, page), self.now)
-                {
-                    continue;
-                }
-                if let Some(port) = &peer.ports.bulk {
-                    let bytes = s.bytes(key, page);
-                    peer.receiving.size((key, page), bytes.len());
-                    let _ = port.bytes(Packet::page(key, bytes));
-                    peer.next_spare = self.now + period;
-                }
-                peer.transfer = Some((key, page, Instant::now()));
-            }
-        }
-        if self.now >= self.background + FILL_INTERVAL {
-            self.background = self.now;
-            self.fill_spare(period);
-        }
-        Ok(())
-    }
-    // Rotate across decks. Issue at most one background download each
-    // interval per receiver, without waiting for the previous acknowledgement.
-    fn fill_spare(&mut self, period: u64) {
-        self.rotation = (self.rotation + 1) % DECKS;
-        for i in 0..DECKS {
-            let side = (self.rotation + i) % DECKS;
-            let Some(key) = self.tracks[side] else {
-                continue;
-            };
-            let s = &self.cache[&key];
-            if s.failed || s.ready_since.is_none_or(|t| self.now < t + HZ as u64 / 2) {
-                continue;
-            }
-            let focus = self.focus(side);
-            let near = || {
-                spare_pages(
-                    s.card.frames,
-                    focus,
-                    self.board.decks[side].marks,
-                    self.aims[side].hints,
-                )
-            };
-            for (&who, peer) in &mut self.participants {
-                if !peer.person.connected {
-                    continue;
-                }
-                if who == s.source
-                    && peer.issued.len() < peer.window(true, self.now)
-                    && s.pages.iter().any(Option::is_none)
-                    && let Some(j) =
-                        near().find(|&j| !s.loaded(j) && !peer.issued.contains(&(key, j)))
-                {
-                    peer.issued.insert((key, j), self.now);
-                    peer.send(&Msg::Pull(key, j));
-                }
-                if peer.receiving.len() >= peer.window(true, self.now) || self.now < peer.next_spare
-                {
-                    continue;
-                }
-                let Some(has) = peer.has.get(&key) else {
-                    continue;
-                };
-                if has.iter().all(|v| *v) {
-                    continue;
-                }
-                if let Some(j) =
-                    near().find(|&j| !has[j] && s.loaded(j) && !peer.receiving.contains(&(key, j)))
-                    && let Some(port) = &peer.ports.bulk
-                {
-                    peer.receiving.insert((key, j), self.now);
-                    peer.next_spare = self.now + period.max(FILL_INTERVAL);
-                    let bytes = s.bytes(key, j);
-                    peer.receiving.size((key, j), bytes.len());
-                    let _ = port.bytes(Packet::page(key, bytes));
-                    peer.transfer = Some((key, j, Instant::now()));
-                }
-            }
-        }
-    }
-    pub(super) fn focus(&self, i: usize) -> usize {
-        let d = self.board.decks[i];
-        self.aims[i]
-            .seek
-            .map_or(if d.ready() { d.pos } else { d.marks.cue }, |(_, v)| v) as usize
-    }
     pub(super) fn unavailable(&self, key: Key, at: usize) -> bool {
         let s = &self.cache[&key];
         s.failed
             || (!self.participants.contains_key(&s.source)
+                && self.supplier(key).is_none()
                 && (s.spec.is_none() || s.range(at).any(|j| !s.loaded(j))))
     }
     pub(super) fn supplier_left(&mut self, who: Actor) {
@@ -631,14 +456,6 @@ impl Clock {
             }
             if !self.board.decks[i].ready() && self.unavailable(key, self.focus(i)) {
                 failed.push(key);
-            } else if let Some((actor, to)) = self.aims[i].seek
-                && self.unavailable(key, to as usize)
-            {
-                self.aims[i].seek = None;
-                self.notice(
-                    actor,
-                    "The supplier left before that beat arrived. Choose a buffered position.",
-                )
             }
         }
         failed.sort_unstable();
@@ -651,6 +468,7 @@ impl Clock {
         let key = self.tracks[i]?;
         let slot = self.cache.get(&key)?;
         let focus = self.focus(i);
+        let waits = self.waiting(i);
         let waiting_on = self
             .participants
             .iter()
@@ -658,9 +476,7 @@ impl Clock {
                 p.active()
                     && p.person.access != Access::Listener
                     && (slot.spec.is_none()
-                        || slot.range(focus).any(|j| {
-                            !self.cached_by(**a, key, j) || (!slot.loaded(j) && **a == slot.source)
-                        }))
+                        || slot.range(focus).any(|j| !self.cached_by(**a, key, j)))
             })
             .map(|(&a, _)| a)
             .collect();
@@ -679,10 +495,9 @@ impl Clock {
                 }
             })
             .collect();
-        let joint =
-            |j: usize| slot.loaded(j) && peers.iter().all(|bits| bits.get(j) == Some(&true));
+        let joint = |j: usize| peers.iter().all(|bits| bits.get(j) == Some(&true));
         let (prepared, available_ranges) =
-            coverage(slot.spec.as_ref().map_or(0, |s| s.frames), joint);
+            media::coverage(slot.spec.as_ref().map_or(0, |s| s.frames), joint);
         let mut from = (focus / PAGE).min(slot.pages.len().saturating_sub(1));
         let mut end = from;
         if joint(from) {
@@ -693,17 +508,17 @@ impl Clock {
                 end += 1
             }
         }
-        let incomplete = !self
-            .participants
-            .get(&slot.source)
-            .is_some_and(|p| p.person.connected)
+        let incomplete = self.supplier(key).is_none()
             && (slot.spec.is_none() || slot.pages.iter().any(Option::is_none));
         Some(Loading {
-            pending_seek: self.aims[i].pending.map(|p| PendingPosition {
-                who: p.who,
-                at: p.at,
-                automatic: self.now < p.until,
-                ready: self.ready_at(key, p.at as usize),
+            pending_seek: waits.and_then(|w| {
+                let at = w.on(i)?.pos;
+                Some(PendingPosition {
+                    who: w.who,
+                    at,
+                    automatic: self.now < w.until,
+                    ready: self.ready_at(key, at as usize),
+                })
             }),
             card: slot.card.clone(),
             loaded_by: self.loaded_by[i].clone(),
@@ -711,7 +526,8 @@ impl Clock {
             cue_source: self.cue_maps[i].0,
             deck_cues: self.cue_maps[i].1.clone(),
             focus,
-            waiting: !self.board.decks[i].ready() || self.aims[i].seek.is_some(),
+            waiting: !self.board.decks[i].ready()
+                || !self.board.decks[i].playing && waits.is_some_and(|w| self.now < w.until),
             waiting_on,
             incomplete,
             failed: slot.failed,
@@ -742,68 +558,16 @@ impl Clock {
                 })
             })
             .collect();
-        let mut progress = Msg::Progress {
+        let progress = Msg::Progress {
             decks: Box::new(decks),
             samples: self.room_pads(),
             transfers,
         };
-        // Encode once per negotiated format, even with a large audience.
-        let mut legacy = false;
+        // Encode once, even with a large audience.
         if let Ok(bytes) = socket::pack(&progress) {
             for p in self.participants.values().filter(|p| p.person.connected) {
-                if p.person.build.network.minor >= PHRASE_MINOR {
-                    p.ports.bytes(&bytes);
-                } else {
-                    legacy = true;
-                }
+                p.ports.bytes(&bytes);
             }
-        }
-        if legacy && let Msg::Progress { decks, .. } = &mut progress {
-            for deck in decks.iter_mut().flatten() {
-                deck.cue_rev = None;
-                if let Some(points) = &mut deck.deck_cues {
-                    points.downgrade();
-                }
-            }
-            if let Ok(bytes) = socket::pack(&progress) {
-                for p in self
-                    .participants
-                    .values()
-                    .filter(|p| p.person.connected && p.person.build.network.minor < PHRASE_MINOR)
-                {
-                    p.ports.bytes(&bytes);
-                }
-            }
-        }
-    }
-    fn apply_playing_seek(&mut self, i: usize, key: Key, p: PendingSeek) {
-        let d = self.board.decks[i];
-        if !d.playing
-            || !self.live(p.who)
-            || !d.ready()
-            || d.holding
-            || d.jog.moving()
-            || (d.owner != Some(p.who) && !self.shared_control(p.who))
-            || self.unavailable(key, p.at as usize)
-        {
-            self.aims[i].pending = None;
-            self.load_changed = true;
-            return;
-        }
-        if self.now >= p.until || !self.ready_at(key, p.at as usize) {
-            return;
-        }
-        self.aims[i].pending = None;
-        self.load_changed = true;
-        let mut m = Change::new(i, Op::Seek, p.at).on(&d);
-        m.input = p.input;
-        // A seek can also shift a synced follower. Recheck the complete
-        // resulting board, including every affected deck and active DJ.
-        if let Err(e) = self
-            .check_media(p.who, m)
-            .and_then(|_| self.commit(p.who, m))
-        {
-            self.notice(p.who, e);
         }
     }
     fn apply_ready(&mut self) {
@@ -811,9 +575,6 @@ impl Clock {
             let Some(key) = self.tracks[side] else {
                 continue;
             };
-            if let Some(p) = self.aims[side].pending {
-                self.apply_playing_seek(side, key, p);
-            }
             let slot = &self.cache[&key];
             if slot.failed || slot.spec.is_none() {
                 continue;
@@ -821,32 +582,20 @@ impl Clock {
             let frames = slot.card.frames;
             let d = self.board.decks[side];
             let target = self.focus(side);
-            if self.aims[side].seek.is_some() && target >= frames {
-                if let Some((a, _)) = self.aims[side].seek.take() {
-                    self.notice(a, "Position outside the selected edit. Seek again")
-                }
-                self.load_changed = true;
+            if d.ready() || !self.ready_at(key, target) {
                 continue;
             }
-            if (d.ready() && self.aims[side].seek.is_none()) || !self.ready_at(key, target) {
+            let mut ready = Change::new(side, Op::Ready, frames as f64).on(&d);
+            ready.marks = d.first_grid(slot.spec.as_ref().and_then(|s| s.grid));
+            if let Err(e) = self.commit(Actor::System, ready) {
+                self.fail(key, e.to_string());
                 continue;
             }
-            if !d.ready() {
-                if let Err(e) = self.commit(
-                    Actor::System,
-                    Change::new(side, Op::Ready, frames as f64).on(&d),
-                ) {
-                    self.fail(key, e.to_string());
-                    continue;
-                }
-                self.cache.get_mut(&key).unwrap().ready_since = Some(self.now);
-            }
-            if let Some((who, at)) = self.aims[side].seek.take()
-                && let Err(e) = self.commit(who, Change::new(side, Op::Seek, at).on(&d))
-            {
-                self.notice(who, e)
-            }
+            self.cache.get_mut(&key).unwrap().ready_since = Some(self.now);
             self.load_changed = true;
+        }
+        for (who, e) in self.land() {
+            self.notice(who, e)
         }
     }
     // Mark only the pages needed to reconstruct the signal. An arriving
@@ -860,112 +609,28 @@ impl Clock {
             let Some(key) = self.tracks[i] else { continue };
             let at = d.pos as usize;
             let frames = self.cache[&key].card.frames;
-            let span = media::around(frames, at, 1, 1);
-            let speed = self.board.speed(i);
-            let distance = (speed.abs() * 960.).ceil() as usize;
-            let end = at.saturating_add_signed(if speed < 0. {
-                -(distance as isize)
-            } else {
-                distance as isize
-            });
-            let travel = media::around(frames, end, 1, 1);
-            if span
-                .clone()
-                .chain(travel.clone())
-                .any(|j| !self.all_have(key, j, false))
-            {
+            let span = media::next(frames, at, self.board.speed(i));
+            if span.clone().any(|j| !self.all_have(key, j, false)) {
                 if let Some(owner) = d.owner {
                     let _ = self.commit(owner, Change::new(i, Op::Pause, 0.).on(&d));
                 }
-                self.broadcast(
-                    &Msg::Notice(format!(
-                        "Deck {} paused before unprepared audio. Press Play when buffered",
-                        i + 1
-                    )),
-                    false,
-                );
-                self.trouble("paused deck", i + 1, Some(i), key, span.chain(travel));
+                self.broadcast(&Msg::Notice(media::paused(i)), false);
+                self.trouble("paused deck", i + 1, Some(i), key, span);
                 continue;
             }
             let s = self.cache.get_mut(&key).unwrap();
-            for j in span.chain(travel) {
-                s.used[j] = true
+            for j in span {
+                s.used[j] = true;
+                s.last_played[j] = self.now;
             }
-        }
-    }
-    fn admit(&mut self) {
-        let waiting: Vec<_> = self
-            .participants
-            .iter()
-            .filter(|(_, p)| p.person.connected && !p.active())
-            .map(|(&a, _)| a)
-            .collect();
-        for who in waiting {
-            if self.samples.iter().any(|pad| {
-                let s = &self.cache[&pad.key];
-                !s.failed
-                    && s.used
-                        .iter()
-                        .enumerate()
-                        .any(|(j, u)| *u && !self.cached_by(who, pad.key, j))
-            }) {
-                continue;
-            }
-            // A guest that joins at "now" needs only the audio around each
-            // playhead. Everyone else replays the set and needs all of it.
-            let skip = self.participants[&who]
-                .ports
-                .control
-                .as_ref()
-                .is_some_and(|p| p.skip);
-            if self.tracks.iter().enumerate().any(|(i, k)| {
-                let Some(key) = k else { return false };
-                let s = &self.cache[key];
-                self.board.decks[i].ready()
-                    && (!skip
-                        && s.used
-                            .iter()
-                            .enumerate()
-                            .any(|(j, u)| *u && !self.cached_by(who, *key, j))
-                        || s.range(self.board.decks[i].pos as usize)
-                            .any(|j| !self.cached_by(who, *key, j)))
-            }) {
-                continue;
-            }
-            let p = self.participants.get_mut(&who).unwrap();
-            p.joining = true;
-            p.send(&Msg::First(self.now));
-            // It replays from the last board before its preroll
-            // (rejoin::Warm::skip with a page, as a browser guest skips).
-            let before = |m: &Move| m.event.at + PAGE as u64 <= self.now;
-            let from = if skip {
-                self.journal.iter().rposition(before).unwrap_or(0)
-            } else {
-                0
-            };
-            let tail: Vec<_> = self.journal.range(from..).collect();
-            let mut size = 0;
-            for span in tail.chunks(48) {
-                if let Ok(bytes) = socket::pack(&Msg::History(
-                    span.iter().map(|m| m.instant_history()).collect(),
-                )) {
-                    size += bytes.len() as u64;
-                    p.ports.bytes(&bytes);
-                }
-            }
-            p.send(&Msg::CatchUp(self.now));
-            crate::log(format!(
-                "room: {who:?} admitted after {:.1} s with {} of {} moves, {}",
-                (self.now - p.since) as f64 / HZ,
-                tail.len(),
-                self.journal.len(),
-                health::size(size)
-            ));
         }
     }
     pub(super) fn fail(&mut self, key: Key, why: String) {
         if let Some(s) = self.cache.get_mut(&key) {
             s.failed = true;
+            for p in self.participants.values_mut() {
+                p.issued.retain(self.now, |k| k != key);
+            }
             self.notice(self.cache[&key].source, why);
             if self.tracks.contains(&Some(key)) {
                 let edits = self
@@ -982,5 +647,32 @@ impl Clock {
                 self.load_changed = true;
             }
         }
+    }
+}
+
+impl Peer {
+    fn clear_hint(&mut self, key: Key) {
+        for hint in &mut self.hints {
+            if *hint == Some(key) {
+                *hint = None;
+            }
+        }
+    }
+}
+
+impl Slot {
+    // Reuse cached pages when the previous supplier is gone. The rest
+    // must come from the DJ loading the track now.
+    fn resume_from(&mut self, who: Actor) -> bool {
+        if self.spec.is_some() && self.pages.iter().all(Option::is_some) {
+            return false;
+        }
+        self.source = who;
+        self.streaming = false;
+        if let Some(spec) = &mut self.spec {
+            spec.audio = None;
+            self.mixed = true;
+        }
+        true
     }
 }

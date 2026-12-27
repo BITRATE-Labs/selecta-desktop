@@ -79,11 +79,7 @@ export function PlaylistExport({
       <Pop title="Export playlist" close={close}>
         <div className="playlistReview">
           <strong>{list.name}</strong>
-          <p>
-            Copy this linked playlist to Selecta to locate its recordings. Only
-            available tracks will be copied. Then right-click the copy and
-            choose Export playlist.
-          </p>
+          <p>Copy it to your playlists first, then export the copy.</p>
           <div className="line">
             <button onClick={close}>Cancel</button>
             <span className="grow" />
@@ -103,21 +99,11 @@ export function PlaylistExport({
         {result ? (
           <>
             <div role="status">{summary(result, audio, analysis)}</div>
-            {audio && (result.missing > 0 || result.references > 0) && (
-              <p role="alert">
-                Link local audio on the other computer to play the remaining
-                tracks.
-              </p>
-            )}
             <small>{result.path}</small>
-            <p>On the other computer, drop the .selecta file onto Playlists.</p>
           </>
         ) : (
           <>
-            <p>
-              {count(list.ids.length, "track")} in playlist order. Track details
-              and provider links are always included.
-            </p>
+            <p>{count(list.ids.length, "track")}</p>
             <div className="exportChoices">
               <label className="check">
                 <input
@@ -126,12 +112,7 @@ export function PlaylistExport({
                   disabled={busy}
                   onChange={(e) => setAudio(e.currentTarget.checked)}
                 />
-                <span>
-                  <b>Include audio files</b>
-                  <small>
-                    Copy available local files. Provider links stay as links.
-                  </small>
-                </span>
+                <b>Include audio files</b>
               </label>
               <label className="check">
                 <input
@@ -142,16 +123,10 @@ export function PlaylistExport({
                 />
                 <span>
                   <b>Include analysis</b>
-                  <small>Keep saved beatgrids, cues and phrase edits.</small>
+                  <small>Grids, cues, phrases</small>
                 </span>
               </label>
             </div>
-            {!audio && (
-              <p>
-                To play this playlist, the other computer needs matching audio
-                files.
-              </p>
-            )}
             {busy && (
               <div role="status" className="line">
                 <progress aria-label="Exporting playlist" /> Exporting…

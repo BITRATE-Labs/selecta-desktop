@@ -1,69 +1,43 @@
 use super::*;
 #[test]
-fn patch_or_even_major_app_changes_do_not_imply_a_wire_break() {
+fn only_the_room_version_decides_who_can_join() {
     let me = Build::default();
     let mut guest = Build {
         app: "17.5.1".to_string(),
         ..Build::default()
     };
     assert_eq!(me.check(&guest, true), Ok(ROOM.minor));
-    guest.network.minor = ROOM.min_minor;
-    assert_eq!(me.check(&guest, true), Ok(ROOM.min_minor));
-    assert_eq!(guest.check(&me, false), Ok(ROOM.min_minor));
-    guest.network.minor = 22;
+    guest.network.minor = ROOM.minor + 5;
     assert_eq!(me.check(&guest, true), Ok(ROOM.minor));
+    assert_eq!(guest.check(&me, false), Ok(ROOM.minor));
     guest.app = "Track titles must never be sent as versions".to_owned();
     assert_eq!(me.check(&guest, true), Err(Mismatch::Invalid));
 }
 #[test]
-fn invites_state_minimum_and_preserve_compatibility_on_handoff() {
-    let prior = Network {
-        minor: 1,
-        min_minor: 0,
+fn an_older_copy_is_told_to_update_whichever_side_it_is_on() {
+    // Selecta 0.8.0, whose Sync still ends outside the fader's range.
+    let old = Network {
+        minor: 16,
+        min_minor: 13,
         ..ROOM
     };
-    for version in [
-        "invite/2.0-0",
-        "invite/2.1-0",
-        "invite/2.1-1",
-        "invite/2.2-2",
-        "invite/2.3-3",
-        "invite/2.4-4",
-        "invite/2.5-4",
-        "invite/2.6-6",
-        "invite/2.7-6",
-        "invite/2.8-8",
-        "invite/2.9-9",
-        "invite/2.10-10",
-        "invite/2.11-10",
-        "invite/2.11-11",
-        "invite/2.12-11",
-        "invite/2.12-12",
+    assert_eq!(old.negotiate(ROOM), Err(Mismatch::GuestTooOld));
+    assert_eq!(ROOM.negotiate(old), Err(Mismatch::RoomTooOld));
+    for (version, said) in [
+        ("invite/2.16-13".to_owned(), "runs an older Selecta"),
+        ("invite/2.19-19".to_owned(), "runs an older Selecta"),
+        ("invite/1.1-0".to_owned(), "runs an older Selecta"),
+        (format!("invite/2.{0}-{0}", ROOM.minor + 1), "needs a newer"),
+        ("invite/3.0-0".to_owned(), "needs a newer Selecta. Update"),
+        ("invite".to_owned(), "Ask for a new invite"),
     ] {
-        assert_eq!(Network::invitation(version), Err(Mismatch::RoomTooOld));
+        let told = Network::invitation(&version).unwrap_err().to_string();
+        assert!(told.contains(said), "{version}: {told}");
     }
-    let prev = Network {
-        minor: 10,
-        min_minor: 10,
-        ..ROOM
-    };
-    let legacy = Network { minor: 13, ..ROOM };
     assert_eq!(
-        Network::invitation("invite/2.13-13"),
-        Ok(("invite", legacy))
+        Network::invitation(&format!("invite/{}", ROOM.stamp())),
+        Ok(("invite", ROOM))
     );
-    assert_eq!(legacy.negotiate(ROOM), Ok(13));
-    assert_eq!(
-        Network::invitation("invite/2.14-13"),
-        Ok(("invite", Network { minor: 14, ..ROOM }))
-    );
-    assert_eq!(
-        Network::invitation("invite/2.15-13"),
-        Ok(("invite", Network { minor: 15, ..ROOM }))
-    );
-    assert_eq!(Network::invitation("invite/2.16-13"), Ok(("invite", ROOM)));
-    assert_eq!(prev.negotiate(ROOM), Err(Mismatch::GuestTooOld));
-    assert_eq!(ROOM.negotiate(prev), Err(Mismatch::RoomTooOld));
     for invalid in [
         "1",
         "1.0",
@@ -77,26 +51,11 @@ fn invites_state_minimum_and_preserve_compatibility_on_handoff() {
     ] {
         assert_eq!(Network::read(invalid), Err(Mismatch::Invalid));
     }
-    assert_eq!(Network::invitation("invite"), Err(Mismatch::Unversioned));
-    assert_eq!(
-        Network::invitation("invite/3.0-0"),
-        Err(Mismatch::GuestTooOld)
-    );
-    assert_eq!(
-        Network::invitation(&format!("invite/2.{0}-{0}", ROOM.minor + 1)),
-        Err(Mismatch::GuestTooOld)
-    );
-    assert_eq!(
-        Network::invitation("invite/1.1-0"),
-        Err(Mismatch::RoomTooOld)
-    );
     let newer = Network {
         minor: ROOM.minor + 1,
         ..ROOM
     };
     assert_eq!(newer.negotiate(ROOM), Ok(ROOM.minor));
-    assert_eq!(newer.negotiate(prior), Err(Mismatch::RoomTooOld));
-    assert_eq!(prior.negotiate(newer), Err(Mismatch::GuestTooOld));
     assert_eq!(ROOM.negotiate(newer), Ok(ROOM.minor));
     assert_eq!(
         Network { major: 3, ..ROOM }.negotiate(ROOM),

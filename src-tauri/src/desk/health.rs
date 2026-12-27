@@ -8,6 +8,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+mod judge;
 mod meter;
 mod usage;
 use meter::{Meter, percent};
@@ -30,9 +31,15 @@ const DISK_SERIOUS: u64 = 10;
 const BACKLOG: u64 = 2 * RATE as u64;
 const MEMORY_LOW: u64 = 500;
 const CPU_BUSY: f32 = 0.85;
+const BUSY: Cause = ("The processor is busy", "Close other programs");
+/// Milliseconds there and back. A room within reach takes half of it.
+const FAR: f64 = 150.;
 /// Frames over 50 ms in one of the window's 10-second reports.
 const FRAMES_LATE: u32 = 20;
 const LOG_EVERY: u32 = 300;
+
+/// What makes this happen, and what to do about it.
+type Cause = (&'static str, &'static str);
 
 /// Most urgent first. The screen names only the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -66,7 +73,7 @@ impl Kind {
             Memory => "Memory is nearly full",
             Battery => "Battery is low",
             PowerSaver => "Windows is saving power",
-            Window => "Only the window is slow",
+            Window => "Window is slow",
         }
     }
     /// Seconds in a row before it shows, and quiet seconds before it goes.
@@ -74,7 +81,8 @@ impl Kind {
         match self {
             SoundDrop => (1, 30),
             RoomBehind => (1, 30),
-            SoundClose => (1, 20),
+            // Eight more pass before the high ones are out of the window.
+            SoundClose => (1, 13),
             DiskSlow => (1, 10),
             Disk => (1, 1),
             RoomLink => (1, ROOM_MEMORY as u32),
@@ -103,6 +111,8 @@ struct Numbers {
     behind_ms: u64,
     /// There and back, and the room's buffer, in milliseconds.
     room: Option<[f64; 2]>,
+    /// The room is sending somebody a track.
+    sending: bool,
     /// Frames of silence while a deck played, since joining.
     held: u64,
     incident: Option<(InterruptionKind, u64)>,
@@ -133,8 +143,8 @@ struct Item {
     reading: (&'static str, String),
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
-    #[serde(rename = "do")]
-    action: &'static str,
+    #[serde(rename = "do", skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
 }
 #[derive(Clone, Copy, Default)]
 struct State {
@@ -158,6 +168,8 @@ struct Memories {
     held: u64,
     incident: Option<(InterruptionKind, u64)>,
     holds: VecDeque<u64>,
+    /// What this computer could measure at the last of them.
+    held_by: Option<Cause>,
     /// Seconds behind the room in a row.
     behind: u32,
     /// While playing, since the last regular log line.
@@ -171,136 +183,6 @@ struct Memories {
 impl Memories {
     fn worst(&self) -> f32 {
         self.loads.iter().copied().fold(0., f32::max)
-    }
-    /// One second. Returns what to show and what to log.
-    fn judge(&mut self, n: &Numbers, at: u64) -> (Vec<Item>, Vec<String>) {
-        self.second += 1;
-        let now = self.second;
-        let b = &n.beat;
-        let playing = n.playing > 0 && b.running;
-        if b.device != self.device {
-            // An output that just opened starts unevenly.
-            self.device = b.device;
-            self.grace = 2;
-            self.overloads = b.overloads;
-            self.loads.clear();
-            self.drops.clear();
-        }
-        let count = playing && self.grace == 0;
-        self.grace = self.grace.saturating_sub(1);
-        let load = if count { b.load } else { 0. };
-        let drop = count && (load >= 1. || b.gap_ms >= SILENT_MS || b.overloads > self.overloads);
-        self.overloads = b.overloads;
-        self.loads.push_back(load);
-        self.drops.push_back(drop);
-        if self.loads.len() > 10 {
-            self.loads.pop_front();
-            self.drops.pop_front();
-        }
-
-        // A rejoin or a new room counts from zero.
-        let joined = match (n.online, self.online_at) {
-            (true, None) => *self.online_at.insert(now),
-            (true, Some(at)) => at,
-            _ => {
-                self.online_at = None;
-                now
-            }
-        };
-        let held = n.held.saturating_sub(self.held);
-        self.held = n.held;
-        let incident = n.incident.filter(|_| n.incident != self.incident);
-        self.incident = n.incident;
-        let lost = matches!(
-            incident,
-            Some((InterruptionKind::Link | InterruptionKind::ClockPaused, _))
-        );
-        // Silence this computer made itself is not the connection's fault.
-        let waited = held >= HELD && !drop && now - joined >= ROOM_JOIN;
-        if (lost || waited) && self.holds.back().is_none_or(|t| now - t >= 5) {
-            self.holds.push_back(now);
-        }
-        self.holds.retain(|t| now - t < ROOM_MEMORY);
-        self.behind = if n.behind_ms > BEHIND_MS {
-            self.behind + 1
-        } else {
-            0
-        };
-        let fell = matches!(incident, Some((InterruptionKind::OutputBehind, _)));
-
-        // Between sets nobody needs to hear about the battery.
-        let on = playing || n.online;
-        let charge = n.power.charge.unwrap_or(100);
-        let left = n.minutes.filter(|_| n.recording);
-        let mut log = vec![];
-        for (kind, state) in KINDS.into_iter().zip(&mut self.states) {
-            let (bad, calm) = match kind {
-                SoundDrop => (self.drops.iter().filter(|x| **x).count() >= 2, !drop),
-                SoundClose => (
-                    self.loads.iter().filter(|x| **x >= LOAD_HIGH).count() >= 3,
-                    load < LOAD_CALM,
-                ),
-                RoomBehind => (self.behind >= 3 || fell, n.behind_ms < BEHIND_MS / 4),
-                RoomLink => (self.holds.len() >= 2, self.holds.back() != Some(&now)),
-                DiskSlow => (n.backlog >= BACKLOG, n.backlog < BACKLOG / 4),
-                Disk => (
-                    left.is_some_and(|m| m < DISK_LOW),
-                    left.is_none_or(|m| m > DISK_LOW + 15),
-                ),
-                Memory => (
-                    on && n.free_mb.is_some_and(|m| m < MEMORY_LOW),
-                    n.free_mb.is_none_or(|m| m > MEMORY_LOW + 300),
-                ),
-                Battery => (
-                    on && n.power.battery && charge <= 20,
-                    !n.power.battery || charge >= 25,
-                ),
-                PowerSaver => (on && n.power.saver, !n.power.saver),
-                Window => (playing && n.slow >= 2, n.late < FRAMES_LATE / 4),
-            };
-            state.bad = if bad { state.bad + 1 } else { 0 };
-            state.calm = if calm { state.calm + 1 } else { 0 };
-            let (raise, clear) = kind.patience();
-            let name = json!(kind);
-            let name = name.as_str().unwrap_or_default();
-            match state.since {
-                None if state.bad >= raise => {
-                    state.since = Some((now, at));
-                    state.count += 1;
-                    state.last = at;
-                    log.push(format!("health: {name} raised"));
-                }
-                Some((from, _)) if state.calm >= clear => {
-                    state.since = None;
-                    log.push(format!("health: {name} cleared after {} s", now - from));
-                }
-                _ => {}
-            }
-        }
-        if log.iter().any(|l| l.ends_with("raised")) {
-            log.push(self.numbers(n));
-        }
-
-        if playing {
-            self.played += 1;
-            self.sum += load;
-            self.worst = self.worst.max(load);
-            self.dropped += u32::from(drop);
-            self.furthest = self.furthest.max(n.behind_ms);
-            if self.played >= LOG_EVERY {
-                log.push(format!(
-                    "health: 5 min of play, load usually {:.0}% worst {:.0}%, late in {} s, window late {}, behind {} ms",
-                    self.sum / self.played as f32 * 100.,
-                    self.worst * 100.,
-                    self.dropped,
-                    self.late,
-                    self.furthest
-                ));
-                (self.played, self.sum, self.worst) = (0, 0., 0.);
-                (self.dropped, self.late, self.furthest) = (0, 0, 0);
-            }
-        }
-        (self.items(n), log)
     }
     fn numbers(&self, n: &Numbers) -> String {
         let b = &n.beat;
@@ -326,25 +208,26 @@ impl Memories {
     }
     fn items(&self, n: &Numbers) -> Vec<Item> {
         let on = |k: Kind| self.states[k as usize].since.is_some();
+        // A computer without a battery has nothing to plug in.
+        let unsave = if n.power.battery {
+            "Plug in, or turn off energy saver"
+        } else {
+            "Turn off energy saver"
+        };
         // The likely cause of slow work on this computer, and what helps.
         let cause = if n.power.saver {
-            Some((
-                "Windows is saving power",
-                "Plug in, or turn off energy saver",
-            ))
+            Some(("Windows is saving power", unsave))
         } else if n.power.battery {
             Some(("Running on battery", "Plug in"))
         } else if n.free_mb.is_some_and(|m| m < MEMORY_LOW) {
             Some(("Memory is nearly full", "Close a browser or a game"))
         } else if n.cpu > CPU_BUSY {
-            Some(("The processor is busy", "Close other programs"))
+            Some(BUSY)
         } else {
             None
         };
-        let slow = |other| {
-            let (why, action) = cause.unwrap_or(("Not known", other));
-            (Some(why), action)
-        };
+        let told = |(why, action)| (Some(why), Some(action));
+        let slow = |other| cause.map_or((None, Some(other)), told);
         let sound = on(SoundDrop) || on(SoundClose);
         let shown = |k: Kind| {
             on(k)
@@ -362,17 +245,11 @@ impl Memories {
             .map(|kind| {
                 let charge = || match n.power.charge {
                     Some(c) => ("Battery", format!("{c}%")),
-                    None => ("Power", "Energy saver is on".into()),
+                    None => ("Power", "Energy saver on".into()),
                 };
                 let (reading, (cause, action)) = match kind {
                     SoundDrop | SoundClose => (
-                        (
-                            "Sound load",
-                            format!(
-                                "{}%, worst {}%. Sound cuts out at 100%",
-                                n.meter[0], n.meter[1]
-                            ),
-                        ),
+                        ("Load", format!("{}%, worst {}%", n.meter[0], n.meter[1])),
                         slow(if n.beat.asio {
                             "Choose a larger buffer in Audio"
                         } else {
@@ -393,9 +270,9 @@ impl Memories {
                     DiskSlow => (
                         (
                             "Waiting to be saved",
-                            format!("{:.0} s. Nothing is lost yet", n.backlog as f64 / HZ),
+                            format!("{:.0} s", n.backlog as f64 / HZ),
                         ),
-                        (None, "Keep Selecta open. Stop large copies"),
+                        (None, Some("Keep Selecta open. Stop large copies")),
                     ),
                     Disk => (
                         (
@@ -405,29 +282,23 @@ impl Memories {
                                 None => "Not known".into(),
                             },
                         ),
-                        (None, "Free some space on that drive"),
+                        (None, Some("Free some space on that drive")),
                     ),
                     RoomLink => (
                         (
                             "Interruptions",
                             format!("{} in the last 3 min", self.holds.len()),
                         ),
-                        (
-                            Some("The connection between you and the room"),
-                            "Use a cable, and stop uploads and downloads",
-                        ),
+                        self.held_by.map_or((None, None), told),
                     ),
                     Memory => (
                         ("Free memory", format!("{} MB", n.free_mb.unwrap_or(0))),
-                        (None, "Close a browser or a game"),
+                        (None, Some("Close a browser or a game")),
                     ),
-                    Battery => (charge(), (None, "Plug in")),
-                    PowerSaver => (charge(), (None, "Plug in, or turn off energy saver")),
+                    Battery => (charge(), (None, Some("Plug in"))),
+                    PowerSaver => (charge(), (None, Some(unsave))),
                     Window => (
-                        (
-                            "Late frames",
-                            format!("{} in 10 s. Sound is on time", n.late),
-                        ),
+                        ("Late frames", format!("{} in 10 s", n.late)),
                         slow("Close Stage and visuals"),
                     ),
                 };
@@ -539,6 +410,13 @@ impl Health {
             v => Some([(v >> 16) as u16, v as u16]),
         }
     }
+    /// While the screen warns that the sound cuts out or is close to it.
+    pub fn strained(&self) -> bool {
+        let states = &self.0.lock().memories.states;
+        [SoundDrop, SoundClose]
+            .iter()
+            .any(|k| states[*k as usize].since.is_some())
+    }
     /// For the Performance panel, agents and Diagnostics.
     pub fn report(&self) -> Value {
         let mut s = self.0.lock();
@@ -608,6 +486,7 @@ impl Desk {
         self.health.meter()
     }
     fn check_health(&self) {
+        self.check_stream();
         let numbers = self.health_numbers();
         let looking = self.health.0.lock().asked;
         let used = looking
@@ -667,6 +546,7 @@ impl Desk {
                 if let Some(g) = &room.group {
                     n.online = room.online;
                     n.room = room.online.then_some([room.rtt_ms, room.lead_ms]);
+                    n.sending = !g.transfers.is_empty();
                     n.leading = g.timing.leader == Some(room.role);
                     n.behind_ms = g.behind_ms;
                     n.held = g.during_play;

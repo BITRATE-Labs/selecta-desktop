@@ -101,9 +101,9 @@ function TrackForm({
     try {
       const result = trackEnergy(song, await binsFor(await exactId(song.id)));
       if (result) setEnergy(result.level);
-      report(result?.reason ?? "Too little signal to estimate energy.");
+      report(result ? "" : "No estimate");
     } catch {
-      report("Waveform unavailable. You can rate energy manually.");
+      report("No waveform");
     } finally {
       wait(false);
     }
@@ -122,9 +122,7 @@ function TrackForm({
       );
       next();
     } catch {
-      fail(
-        "Could not save tags on this device. Your original tags are unchanged.",
-      );
+      fail("Couldn’t save tags.");
     }
   }
   const changed =
@@ -191,12 +189,11 @@ function TrackForm({
         Genres
         <input
           maxLength={1024}
-          placeholder="Separate tags with semicolons"
+          placeholder="House; Techno"
           value={genre}
           onChange={(e) => setGenre(e.target.value)}
         />
       </label>
-      {styles.length > 0 && <span>From track tags · {styles.join(", ")}</span>}
       {single && (
         <div className="tagEnergy">
           <label>
@@ -252,9 +249,6 @@ function TrackForm({
           {failure || "Track changed. Reopen it from the library."}
         </span>
       )}
-      <small>
-        Saved in Selecta on this device. Music files stay untouched.
-      </small>
       <div className="tagActions">
         {changed && (
           <button

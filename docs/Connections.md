@@ -8,7 +8,7 @@ Open **Library → Music folders → Choose folders**. Select one or more local 
 
 Use **Check now** after plugging in a drive. **Stop checking** keeps the music and cue points in your library. An overlapping folder still covers its own subfolders. For a one-time import, choose **Library → Import folder once** instead.
 
-**Prefer the best local copy** starts on. It applies to Beatport entries, including those in a linked Rekordbox playlist. Existing local playlist rows keep the file you chose. A choice made in **Beatport source** takes priority. Turn the setting off to keep the reference copy when an alternative lines up. The change applies to future loads.
+**Prefer lossless copies** starts on. It applies to Beatport entries, including those in a linked Rekordbox playlist. Existing local playlist rows keep the file you chose. A choice made in **Beatport source** takes priority. Turn the setting off to keep the reference copy when an alternative lines up. The change applies to future loads.
 
 - A Beatport number or ISRC helps identify the recording. Without one, the app looks for a unique match on artist, title, mix and duration and checks other available details. This is an estimate when the playlist contains no audio.
 - For multiple copies, the app compares both channels throughout the recording, allowing a small fixed delay. It can spot a missing section or a different edit even when the name and length match. A conflict between equally plausible edits goes to **Review**.
@@ -74,7 +74,7 @@ Checks pause while mixing, recording, previewing, using a room or listening to a
 
 ### Find a renamed recording
 
-Choose **Possible copies** to check recordings already in the collection. A catalog number can identify a candidate. Without one, look for a recording code or a title, version and artist match, with a duration within two seconds. Two edits can share those details. Compare the file and both catalog numbers before confirming. A suggestion never replaces a track or starts playback. If none fits, choose another file.
+Choose **Possible copies** to check recordings already in the collection. A catalog number can identify a candidate. Without one, look for a recording code, or the same title and version with at least one artist in common, with a duration within two seconds. A file with the Beatport number in its name and the same title, artists and length counts as **On disk** without a check. Two edits can share those details. Compare the file and both catalog numbers before confirming. A suggestion never replaces a track or starts playback. If none fits, choose another file.
 
 Select a file and drag the preview slider to a section you recognize. Press **Preview in headphones** to hear up to 12 seconds. With one stereo output, **Preview on speakers** works in offline practice while the decks and sampler are silent and external inputs are disconnected. Starting playback stops a speaker preview. **Back** stops the preview and leaves the track unlinked. After **Link local file** or **Use this edit**, load the track when you’re ready.
 
@@ -99,22 +99,22 @@ Choose **Library → Beatport → Sign in → Sign in to Beatport**. Beatport’
 
 If you set up your own Beatport application ID, sign-in uses your normal browser instead.
 
-On an installed copy, **Stay signed in on this computer** lets Windows protect a saved refresh token. Leave this off for a single session. The sign-in window’s cookies are deleted either way. Portable sign-in always ends when you quit. **Disconnect** stops transfers and clears the saved connection. Local matching and [browser purchases](https://support.beatport.com/hc/en-us/articles/4412668129428-How-do-I-download-multiple-tracks-at-once) also work without signing in here.
+On an installed copy, **Stay signed in** lets Windows protect a saved refresh token. Leave this off for a single session. The sign-in window’s cookies are deleted either way. Portable sign-in always ends when you quit. **Disconnect** stops transfers and clears the saved connection. Local matching and [browser purchases](https://support.beatport.com/hc/en-us/articles/4412668129428-How-do-I-download-multiple-tracks-at-once) also work without signing in here.
 
 Account features were checked with an offline service. Live sign-in, provider responses and download access remain unverified. This build does not stream subscription tracks.
 
 #### Your playlists
 
-Once you sign in, every playlist in your Beatport account appears under **Beatport** in the playlist list with all its tracks, in order and with repeats. Selecta reads them in the background after sign-in, at each start while you stay signed in, every 30 minutes, and when you choose **Refresh** under **Playlists** or **Settings**. While it runs you see "Reading playlists 37 of 152", then when the last sync finished. Mixing and playback carry on as usual. A playlist that can’t be read is listed with the reason, and the others continue.
+Once you sign in, every playlist in your Beatport account appears under **Beatport** in the playlist list with all its tracks, in order and with repeats. The names appear at once. Opening a playlist reads its tracks first, and Selecta reads the others in the background, one after another. It does this after sign-in, at each start while you stay signed in, every 30 minutes, and when you choose **Refresh** under **Playlists** or **Settings**. While it runs you see "Reading playlists 37 of 152" there and at the bottom of **Library**, or why it stopped. The rows you are looking at stay where they are. New ones join when you turn a page, search, filter, open the tab again, or when everything is read. Mixing and playback carry on as usual. A playlist that can’t be read is listed with the reason, and the others continue.
 
 - **What is read:** the list of your playlists (name, track count, last change) and each playlist’s tracks (Beatport number, title, mix, artists, label, key, BPM, length, ISRC).
 - **What is stored:** that playlist information, in your profile’s library file. Sign-in is kept as described above. Syncing never downloads or streams audio and never changes anything on Beatport.
-- **Pacing:** one request at a time with a short pause between requests. If Beatport asks Selecta to slow down, it waits as long as Beatport says, or longer each time, and continues later. Only playlists whose last change or track count differ are read again. Each finished playlist is kept at once, so an interrupted sync continues where it stopped. **Disconnect** stops it straight away.
+- **Pacing:** one request at a time with a pause of almost a second between requests, shorter for the names and the playlist you opened. If Beatport asks Selecta to slow down, it waits as long as Beatport says, or longer each time, and continues later. Only playlists whose last change or track count differ are read again. Finished playlists are saved every few seconds, so an interrupted sync continues where it stopped. Without a connection it stops and tries again after 15 minutes. **Disconnect** stops it straight away.
 - **Unusual playlists:** an entry Beatport no longer offers is left out and counted on the list. A playlist over 5,000 tracks keeps its first 5,000. A playlist you delete on Beatport goes away here after the next complete sync.
 
 One entry per playlist: an account playlist replaces Rekordbox’s cached copy when the playlist number and the name or track count agree, or when exactly one account playlist has the same name and track count. Otherwise both stay, and the cached copy stays under **From Rekordbox**. A cached list has **Sync playlist** to read it from your account.
 
-**Beatport connection check** in **Settings** renews the sign-in, then reads the first page of your playlists and the first page of one playlist. It writes what came back to the log and to **Help → Diagnostics**: status codes, field names and value types, paging fields and which expected fields were missing. It records no token, password, cookie, e-mail address, playlist name or track title.
+**Check connection** in **Settings** renews the sign-in, then reads the first page of your playlists and the first page of one playlist. It writes what came back to the log and to **Help → Diagnostics**: status codes, field names and value types, paging fields and which expected fields were missing. It records no token, password, cookie, e-mail address, playlist name or track title.
 
 1. Use **Catalog** to search or paste a track, playlist, release or chart link. A public playlist link (`beatport.com/playlist/…`) opens from the catalog; if Beatport doesn’t share that playlist with apps, the panel says so. **Playlists → Online playlists** shows the connected account’s lists.
 2. **Save playlist** keeps a release, chart or public playlist on this computer, in order and with repeats. **Sync playlist** reads one list again now. Neither action downloads audio or writes to the provider.
@@ -127,7 +127,7 @@ An application ID alone does not guarantee access to full tracks. [Beatport’s 
 
 ## Bring a playlist into practice
 
-1. Open **Library → Selecta online playlists**. Enter your service address and read-only member key. Check the address with your service operator. The key stays in memory until you disconnect or quit.
+1. Open **Library → Selecta online playlists**. Choose **Sign in to Selecta**. Enter the code in your browser and approve the permissions you want. **Sign out** ends access on this computer.
 2. Choose **My playlists**, **Shared with me** or **Groups**. Open a playlist. Browsing reads the order and file references. It does not download music.
 3. Check missing edits and repeats. For a Group, **Download** saves the available missing files to **Data/Selecta**. The button shows the file count and total size first. New files start private and remain on this computer after disconnecting. Stopping a batch leaves completed copies in place.
 4. Save exact matches as a local playlist. Repeats keep their places. Rename your copy, edit it offline or replace it after reviewing changes.
@@ -147,7 +147,19 @@ flowchart TD
 
 A member key needs `playlists:read`. Add `library:read` for personal file matching and `vault:read` for available Group files. The app checks the specific Group entry and the full file hash before and after a transfer. The per-file limit is 1 GiB. A withdrawn entry cannot authorize a new download. Revocation leaves previously saved files alone.
 
-For a Beatport row, **Find file** lets you choose the local recording and then return to the preview. If there is already an automatic match, select **Use this copy for Selecta** to confirm it. Saving checks that the file is still linked. Other unresolved references and approximate matches stay in the preview. Group access and room membership are independent. Nothing writes back to Selecta and a room invite never puts your music into a permanent pool.
+For a Beatport row, **Find file** lets you choose the local recording and then return to the preview. If there is already an automatic match, select **Use this copy** to confirm it. Saving checks that the file is still linked. Other unresolved references and approximate matches stay in the preview. Group access and room membership are independent. Importing sends no changes to Selecta and a room invite never puts your music into a permanent pool.
+
+## Vault on Windows
+
+Choose **Library → Selecta account → Vault** to get a file you already keep there. To put music there, use **Keep in my vault** on a track selection and review the file count and size first. Only the files you choose are sent. Private tracks are skipped unless you select one on its own and explicitly allow it. Uploads use private storage and send the filename and audio details. Your annotations and marker edits stay off the service. The transfer queue pauses in a room and during playback.
+
+## Playing vault tracks in a browser
+
+On a desk with **Open Vault**, choose it in the library or open **Library → Selecta Vault**. If you want to upload music, check **Also let me upload music**. Choose **Sign in to Selecta**, then **Continue to Selecta**. Enter the code shown on the desk. The approval page may describe this as a desktop sign-in. Check that the request says **Selecta in this browser**. Allow **Download audio** to play music and **Upload audio** if you requested it.
+
+Open one of your folders. **Add** puts a track in this tab’s library. **Load A** and **Load B** load it onto the named deck if it is empty. New Vault tracks start private. To play one in a room, choose it in your library and confirm sharing.
+
+To keep a new track, use **Upload a track to Selecta private** and choose one WAV, MP3 or FLAC file up to 128 MB. The browser sends that file only. The upload stays in your vault after sign-out. Tracks opened only from Vault, and their edits, last for this visit. Signing out with those tracks open closes the decks and leaves your room. Finish your mix first.
 
 ## Find the lineup or show a room picture
 

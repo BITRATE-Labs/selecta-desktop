@@ -174,12 +174,6 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
           Find sets
         </button>
       </form>
-      {!gigs && !error && !busy && (
-        <p className="vrdexHint">
-          Pick a public set to review a recording on the test site. Your audio
-          and tracklist stay on this computer.
-        </p>
-      )}
       {gigs && (
         <section className="vrdexEvent" data-id="vrdex-gigs-result">
           <div className="vrdexSummary">
@@ -222,9 +216,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
                 ))}
               </ol>
             ) : (
-              <p className="vrdexHint">
-                No scheduled events with confirmed times.
-              </p>
+              <p className="vrdexHint">No events</p>
             ))}
           {gig &&
             slots &&
@@ -260,16 +252,10 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
                 ))}
               </ol>
             ) : (
-              <p className="vrdexHint">
-                No confirmed sets credit this profile yet.
-              </p>
+              <p className="vrdexHint">No confirmed sets</p>
             ))}
           {gig && (
             <div className="vrdexSetHelp">
-              <small>
-                Open the set page to review a recording link or paste your
-                tracklist. Nothing is published here.
-              </small>
               <button
                 className="bare"
                 data-id="vrdex-refresh"
@@ -284,7 +270,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
       )}
       {busy && (
         <p role="status" className="vrdexHint">
-          Checking the public lineup…
+          Checking…
         </p>
       )}
       {error && (

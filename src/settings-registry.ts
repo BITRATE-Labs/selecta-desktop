@@ -1,8 +1,8 @@
 // Every setting, settings link and tool by stable key. Data only, so node
 // tests import it. The agent API reads the same JSON: its keys, labels and
 // sections are these (src-tauri/src/desk/agent/settings.rs). A key an agent
-// can use never changes. Values stay in the stores they have today.
-import list from "./settings-registry.json" with { type: "json" };
+// can use never changes. The same rows also supply the defaults.
+import registry from "./settings-registry.json" with { type: "json" };
 
 export const sections = [
   ["general", "General", "settings"],
@@ -34,7 +34,6 @@ export type Panel =
   | "headset"
   | "setup"
   | "diagnostics"
-  | "heatmap"
   | "voice";
 export type Setting = {
   key: string;
@@ -50,7 +49,35 @@ export type Setting = {
   /** Shown only while this desktop feature is on. */
   flag?: string;
 };
-export const settings = list as readonly Setting[];
+export type SettingKey = keyof typeof registry;
+export type Descriptor = {
+  label: string;
+  section?: string;
+  page?: string;
+  per?: string;
+  at?: Record<string, unknown>;
+  default?: unknown;
+  min?: number;
+  max?: number;
+  values?: readonly unknown[];
+  fields?: readonly string[];
+  native?: boolean;
+  hold?: boolean;
+  usage?: boolean;
+  external?: boolean;
+  testing?: boolean;
+  browser?: boolean;
+  pane?: string;
+  field?: string;
+};
+export const rules: Readonly<Record<string, Descriptor>> = registry;
+export const rows = Object.entries(registry).map(([key, item]) => ({
+  key,
+  ...item,
+}));
+export const settings = rows.filter(
+  (row) => "section" in row && !("pane" in row) && !row.key.startsWith("labs."),
+) as readonly Setting[];
 
 const split = (text: string) => text.toLowerCase().split(/[^a-z0-9:]+/);
 /** Every word typed starts a word of the label, search words or section. */

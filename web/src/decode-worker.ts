@@ -13,7 +13,7 @@ type Exports = {
   work_decode(ep: number, el: number, bp: number, bl: number): number;
   work_study(n: number): number;
   work_samples(): number;
-  work_peaks(): void;
+  work_wave(): void;
 };
 export type Job =
   | { kind: "scan"; file: Blob; name: string }
@@ -25,9 +25,9 @@ export type Done =
       ok: true;
       /** The scanned row; or {frames, analysis, row?} for a clip. */
       info: Record<string, unknown>;
-      /** Interleaved stereo f32 at 48 kHz and the waveform peaks. */
+      /** Interleaved stereo f32 at 48 kHz and the waveform. */
       data?: Float32Array;
-      peaks?: Uint8Array;
+      wave?: Uint8Array;
     };
 
 // In a Worker, answer the page; web/test calls `run` directly in Node.
@@ -45,7 +45,7 @@ if ("WorkerGlobalScope" in globalThis)
       done = { ok: false, error: String(e instanceof Error ? e.message : e) };
     }
     const transfer = done.ok
-      ? [done.data?.buffer, done.peaks?.buffer].filter((b) => !!b)
+      ? [done.data?.buffer, done.wave?.buffer].filter((b) => !!b)
       : [];
     scope.postMessage(done, transfer as Transferable[]);
   };
@@ -93,6 +93,6 @@ export async function run(module: WebAssembly.Module, job: Job): Promise<Done> {
     x.work_samples(),
     info.frames * 2,
   ).slice();
-  x.work_peaks();
-  return { ok: true, info, data, peaks: out() };
+  x.work_wave();
+  return { ok: true, info, data, wave: out() };
 }

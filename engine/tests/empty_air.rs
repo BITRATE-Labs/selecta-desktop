@@ -93,6 +93,15 @@ fn run(live: &mut Live, frames: u64) -> Vec<Stereo> {
     }
     heard
 }
+// A continuous take and a resumed one use the same reference samples.
+fn replay_errors(player: &mut Player, heard: &[Stereo]) -> impl Iterator<Item = f32> {
+    player.playing = true;
+    let mut out = vec![Output::default(); heard.len()];
+    player.render(&mut out);
+    out.into_iter()
+        .zip(heard)
+        .map(|(x, y)| (x.master[0] - y[0]).abs())
+}
 fn over(live: &Live) -> bool {
     live.recorder.as_ref().unwrap().over()
 }
@@ -221,13 +230,7 @@ fn a_three_minute_break_and_restarted_decks_are_one_exact_take() {
     // Replay across the break, and from a point after it.
     let history = Arc::new(History::open(&folder.0).unwrap());
     let mut player = Player::new(history, clips);
-    player.playing = true;
-    let mut out = vec![Output::default(); heard.len()];
-    player.render(&mut out);
-    let error = out
-        .iter()
-        .zip(&heard)
-        .fold(0f32, |e, (x, y)| e.max((x.master[0] - y[0]).abs()));
+    let error = replay_errors(&mut player, &heard).fold(0f32, f32::max);
     assert!(error < 1e-6, "{error}");
     let at = heard.len() - SECOND as usize / 2;
     player.seek(at as u64);
@@ -385,15 +388,70 @@ fn twenty_six_dropouts_are_one_take_on_the_rooms_clock() {
     let history = Arc::new(History::open(&folder.0).unwrap());
     assert_eq!(history.entries.len(), 27);
     let mut player = Player::new(history, HashMap::from([(clip.id, clip)]));
-    player.playing = true;
-    let mut out = vec![Output::default(); heard.len()];
-    player.render(&mut out);
-    let wrong = out
-        .iter()
-        .zip(&heard)
-        .filter(|(x, y)| (x.master[0] - y[0]).abs() > 1e-3)
+    let wrong = replay_errors(&mut player, &heard)
+        .filter(|&e| e > 1e-3)
         .count();
     assert!(wrong < 27 * 480, "{wrong} frames differ around the drops");
+}
+
+/// The room is ahead with the voice too. A quick return gets the end of it
+/// again, and the time away is as silent in the replay as in the WAV.
+#[test]
+fn a_dropout_while_someone_speaks_keeps_the_take() {
+    let folder = Folder::new("spoken");
+    let mut live = desk(tone(14, 0., 5));
+    arm(&mut live, &folder, true);
+    live.recorder = live.armed.take();
+    let who = Actor::Dj(1);
+    live.mix.board.mic = Some(OnAir { who, mode: 1 });
+    live.recorder.as_mut().unwrap().attach(&live.mix);
+    let piece = |i: u64| Spoken::new(i * 960, &[6000; 960], &mut Coder::default());
+    (0..60).for_each(|i| live.hear(piece(i)));
+    let mut heard = run(&mut live, SECOND);
+    let mut away = desk(tone(14, 0., 5));
+    away.mix.board = live.mix.board;
+    away.mix.seq = live.mix.seq;
+    away.mix.frame = SECOND + 4800;
+    (55..110).for_each(|i| away.mix.hear(piece(i)));
+    let old = std::mem::replace(&mut live.mix, away.mix);
+    assert!(live.recorder.as_mut().unwrap().resume(&old, &live.mix));
+    heard.extend(vec![[0.; 2]; 4800]);
+    heard.extend(run(&mut live, SECOND));
+    close(&mut live);
+    assert!(folder.wav() == heard && peak(&heard) > 0.1);
+    let history = Arc::new(History::open(&folder.0).unwrap());
+    let clip = tone(14, 0., 5);
+    let mut player = Player::new(history, HashMap::from([(clip.id, clip)]));
+    let wrong = replay_errors(&mut player, &heard)
+        .filter(|&e| e > 1e-3)
+        .count();
+    assert!(wrong < 2 * 480, "{wrong} frames differ around the drop");
+}
+
+/// The room turned this DJ's mic off. Their own switch may still be up.
+#[test]
+fn a_mic_the_room_turned_off_does_not_keep_a_recording_open() {
+    let folder = Folder::new("switch");
+    let mut live = desk(tone(15, 0.3, 5));
+    arm(&mut live, &folder, true);
+    play(&mut live, 0, true);
+    run(&mut live, SECOND);
+    play(&mut live, 0, false);
+    live.mix.lockstep = true;
+    let mut input = LineFeed {
+        mic: true,
+        ..Default::default()
+    };
+    input.controls.mic = 1;
+    let mut out = [Output::default(); BLOCK];
+    for _ in 0..6 * MINUTE / BLOCK as u64 {
+        live.render_local(&mut out, input);
+        while live.recorder.as_ref().unwrap().backlog() > 4 * SECOND {
+            std::thread::yield_now();
+        }
+    }
+    assert!(over(&live));
+    close(&mut live);
 }
 
 #[test]
@@ -576,13 +634,7 @@ fn a_version_6_take_opens_the_same_as_before() {
     let spans: Vec<_> = history.entries.iter().map(|p| (p.start, p.end)).collect();
     assert_eq!(spans, [(96_000, 192_000), (384_000, 576_000)]);
     let mut player = Player::new(history, HashMap::from([(clip.id, clip)]));
-    player.playing = true;
-    let mut out = vec![Output::default(); heard.len()];
-    player.render(&mut out);
-    let error = out
-        .iter()
-        .zip(&heard)
-        .fold(0f32, |e, (x, y)| e.max((x.master[0] - y[0]).abs()));
+    let error = replay_errors(&mut player, &heard).fold(0f32, f32::max);
     assert!(error < 1e-6, "{error}");
 }
 

@@ -1,0 +1,423 @@
+import { canDragSong, elsewhere, providerReference } from "./deck-drop";
+import { badgeDetails, type Badge, type DropMatch } from "./discovery";
+import type { useTrackSelection } from "./track-selection";
+import { NoteButton } from "./library-note-card";
+import { noteText } from "./library-notes";
+import { startRowDrag } from "./row-drag";
+import type { MouseEvent, RefObject } from "react";
+import {
+  type Song,
+  type DeckSlots,
+  sides,
+  cssSide,
+  letter,
+  clock,
+  HZ,
+} from "./api";
+import type { Column } from "./layout";
+import { displayKey, keyHint, djPlays, tempo, type Playlist } from "./music";
+import { cues } from "./markers";
+import { SourceMark } from "./source-marks";
+import { WaitingTempo } from "./waiting-tempo";
+import { Icon } from "./icons";
+import { grabTrack, refused } from "./track-drag";
+import { Sleeve } from "./cover";
+import { SourcePicture } from "./source-row";
+import { audioFormat, shownTitle, trackColor } from "./track-columns";
+import { isComputer } from "./computer-rows";
+import { offline } from "./computers";
+
+export type Field = "title" | Column;
+const tags: Partial<Record<Column, string>> = {
+  album: "Album",
+  genre: "Genre",
+  rating: "Rating",
+  date: "DateAdded",
+  last: "LastPlayed",
+  label: "Label",
+  year: "Year",
+  grouping: "Grouping",
+};
+function trackMetadata(t: Song, k: Column) {
+  switch (k) {
+    case "colour":
+      return trackColor(t.meta?.Colour)?.name ?? "";
+    case "from":
+      return t.from?.name ?? "";
+    case "kind":
+      return audioFormat(t).quality;
+    case "info":
+      return t.path;
+    default:
+      return t.meta?.[tags[k] ?? ""] ?? "";
+  }
+}
+export function field(t: Song, k: Field, camelot: boolean) {
+  switch (k) {
+    case "title":
+      return shownTitle(t);
+    case "artist":
+      return t.artist;
+    case "comments":
+    case "playlistNote":
+      return noteText(t, k === "playlistNote");
+    case "key":
+      return displayKey(t.key, camelot);
+    case "bpm":
+      return t.tagged ? t.marks.bpm : "";
+    case "plays":
+      return djPlays(t);
+    case "length":
+      return Number(t.meta?.TotalTime) || "";
+    case "count":
+      return cues(t).length;
+    default:
+      return trackMetadata(t, k);
+  }
+}
+function cell(t: Song, k: Field, camelot: boolean) {
+  if (k === "comments" || k === "playlistNote")
+    return <NoteButton song={t} playlist={k === "playlistNote"} />;
+  const v = field(t, k, camelot);
+  if (v === "")
+    return k === "bpm" && !t.unavailable ? <WaitingTempo song={t} /> : "";
+  if (k === "length") return clock(Number(v) * HZ);
+  if (k === "bpm") return tempo(Number(v));
+  if (k === "kind") return audioFormat(t).label;
+  if (k === "colour")
+    return (
+      <i
+        className="trackColor"
+        role="img"
+        aria-label={String(v)}
+        data-hint={v}
+        style={{ background: trackColor(t.meta?.Colour)?.css }}
+      />
+    );
+  if (k === "from" && t.from)
+    return (
+      <span
+        className="trackSource"
+        role="img"
+        aria-label={t.from.name}
+        data-hint={t.from.name}
+      >
+        <SourcePicture source={t.from} />
+      </span>
+    );
+  return String(v);
+}
+export type RowProps = {
+  reasons?: ReadonlyMap<string, string>;
+  badges?: ReadonlyMap<string, Badge>;
+  dropMatches?: ReadonlyMap<string, DropMatch>;
+  numbers: boolean;
+  rows: Song[];
+  index: number;
+  select: (id: string, occurrence: number) => void;
+  open: (song: Song, shift?: boolean) => void;
+  loaded: DeckSlots<string>;
+  camelot: boolean;
+};
+type RowView = RowProps & {
+  keys: Field[];
+  played: ReadonlySet<string>;
+  displayed?: Playlist;
+  playlist?: Playlist;
+  root: RefObject<HTMLDivElement | null>;
+  selection: ReturnType<typeof useTrackSelection>;
+  position: (index: number) => number;
+  menu: (t: Song, e: MouseEvent<HTMLElement>, pos: number) => void;
+};
+
+function dropHint(match: DropMatch) {
+  const history = {
+    practice: "Practiced together",
+    live: "Played together live",
+    new: "",
+    unknown: "",
+  }[match.history];
+  return [
+    "Deck " +
+      match.deck +
+      " at " +
+      clock(match.source) +
+      (match.candidate == null
+        ? ""
+        : " ↔ this track at " + clock(match.candidate)),
+    "Bass +" + match.beats + (match.beats === 1 ? " beat" : " beats"),
+    history,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function rowDetails(
+  t: Song,
+  n: number,
+  { position, displayed, badges, dropMatches, loaded }: RowView,
+) {
+  const slot = position(n);
+  const added = displayed?.overlay?.placed.has(slot);
+  const badge = badges?.get(t.id);
+  const reference = t.unavailable && providerReference(t.id);
+  // A row in the list of another computer, not one kept from there.
+  const far = isComputer(t.id) && t.away === undefined;
+  const issue = t.unavailable || (far && offline(t.id));
+  const match = dropMatches?.get(t.id);
+  const badgeHint =
+    badge &&
+    (match
+      ? (badge === "marked" ? badgeDetails.marked + " · " : "") +
+        dropHint(match)
+      : badgeDetails[badge]);
+  const on = sides.filter((i) => loaded[i] === t.id);
+  const label = on.length
+    ? "Loaded on " +
+      (on.length === 1 ? "deck " : "decks ") +
+      on.map(letter).join(", ") +
+      " · "
+    : "";
+  return { slot, added, badge, reference, far, issue, badgeHint, on, label };
+}
+type Details = ReturnType<typeof rowDetails>;
+
+function rowClass(
+  t: Song,
+  n: number,
+  { selection, index, played }: RowView,
+  { on, issue, far }: Details,
+) {
+  return [
+    "song",
+    (selection.items?.has(n) ?? n === index) ? "selected" : "",
+    on.length ? "loaded " + cssSide(on[0]) : "",
+    played.has(t.id) ? "played" : "",
+    issue ? "missing" : "",
+    far && issue ? "far" : "",
+  ].join(" ");
+}
+
+function rowLabel(
+  t: Song,
+  played: ReadonlySet<string>,
+  { label, issue, added }: Details,
+) {
+  return (
+    label +
+    (played.has(t.id) ? "Played this session · " : "") +
+    shownTitle(t) +
+    " · " +
+    t.artist +
+    (issue ? " · " + issue : "") +
+    (added ? " · Local addition" : "")
+  );
+}
+
+function titleMarks(
+  t: Song,
+  numbers: boolean,
+  { added, on, reference, badge, badgeHint, issue }: Details,
+) {
+  return (
+    <>
+      {!numbers && added && (
+        <span className="addedInline" data-hint="Only in Selecta">
+          +{" "}
+        </span>
+      )}
+      {on.map((i) => (
+        <b key={i} className={cssSide(i)} />
+      ))}
+      {/* Covers stay in one column; status marks follow them. */}
+      {reference ? (
+        <span
+          className="referenceBadge"
+          data-hint={reference + " · " + t.unavailable}
+          data-hint-soon
+        >
+          <SourceMark
+            name={reference === "SoundCloud" ? "soundcloud" : "beatport"}
+            size={14}
+          />
+          <span className="sr">{reference}</span> link
+        </span>
+      ) : (
+        <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
+      )}
+      {badge && (
+        <span
+          className="recommendBadge"
+          role="img"
+          aria-label={badgeHint}
+          data-hint={badgeHint}
+        >
+          {
+            {
+              marked: "◆",
+              delayed: "⇊",
+              release: "✦",
+              added: "✚",
+              practice: "♬",
+              debut: "☆",
+              livePair: "●",
+              practicedPair: "◇",
+            }[badge]
+          }
+        </span>
+      )}
+      {(t.privateList || t.privateTrack) && (
+        <span className="trackPrivacy" data-hint="Private track">
+          <Icon name="lock" size={13} />
+        </span>
+      )}
+      {t.vaulted && (
+        <span
+          className="trackPrivacy"
+          role="img"
+          aria-label="In your vault"
+          data-hint="In your vault"
+        >
+          <Icon name="cloud" size={13} />
+        </span>
+      )}
+      {issue && !reference && (
+        <span data-hint={issue} aria-label={issue}>
+          <Icon
+            name={t.beatport ? "update" : "warning"}
+            size={t.beatport ? 14 : 13}
+          />
+        </span>
+      )}
+    </>
+  );
+}
+
+function trackCells(
+  t: Song,
+  n: number,
+  { keys, reasons, camelot, numbers, index }: RowView,
+  details: Details,
+) {
+  const { far, issue } = details;
+  return keys.map((k) => (
+    <span
+      key={k}
+      {...(k === "key" ? keyHint(t.key, camelot) : {})}
+      {...(k === "title" && reasons?.has(t.id)
+        ? { "data-hint": shownTitle(t) + " · " + reasons.get(t.id) }
+        : {})}
+      data-hint-clip={k === "title" || k === "artist" || undefined}
+      className={"cell " + k + (k === "title" ? " trackCell" : "")}
+    >
+      {k === "title" && titleMarks(t, numbers, details)}
+      {cell(t, k, camelot)}
+      {k === "title" && far && n === index && issue && (
+        <small className="rowIssue">{issue}</small>
+      )}
+    </span>
+  ));
+}
+
+export function trackRow(t: Song, n: number, view: RowView) {
+  const {
+    root,
+    playlist,
+    rows,
+    played,
+    index,
+    select,
+    open,
+    selection,
+    menu,
+    numbers,
+  } = view;
+  const details = rowDetails(t, n, view);
+  const { slot, added, on } = details;
+  const begin = (data: DataTransfer) => {
+    const picked = selection.items;
+    const fixed = !!playlist?.overlay && !added;
+    // In the DJ's own playlist, a drag moves the row it holds.
+    const several =
+      (!playlist || fixed) && picked?.has(n) && picked.size > 1
+        ? rows.filter((_, i) => picked.has(i))
+        : undefined;
+    if (!several) select(t.id, n);
+    return grabTrack(
+      data,
+      t,
+      playlist && { list: playlist, index: slot, fixed },
+      several,
+    );
+  };
+  return (
+    <div
+      key={t.id + "-" + n}
+      className={rowClass(t, n, view, details)}
+      data-position={slot + 1}
+      data-addition={added || undefined}
+      data-track={t.id}
+      data-beatport={t.beatport?.id}
+      data-private={t.privateList || t.privateTrack || undefined}
+      data-loaded={on.map(letter).join(",")}
+      role="listitem"
+      tabIndex={n === index ? 0 : -1}
+      aria-haspopup="dialog"
+      aria-label={rowLabel(t, played, details)}
+      aria-posinset={n + 1}
+      aria-setsize={rows.length}
+      onClick={(e) => {
+        if ((e.target as Element).closest("button")) return;
+        e.currentTarget.focus({ preventScroll: true });
+        select(t.id, n);
+        if (selection.choose(n, e)) return;
+        if (
+          e.shiftKey &&
+          e.detail === 1 &&
+          !e.button &&
+          !(e.target as Element).closest("button")
+        )
+          open(t, true);
+      }}
+      onDoubleClick={(e) => {
+        if (
+          e.button ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.shiftKey ||
+          (e.target as Element).closest("button")
+        )
+          return;
+        e.preventDefault();
+        open(t);
+      }}
+      onContextMenu={(e) => menu(t, e, n)}
+      draggable={canDragSong(t)}
+      onPointerDown={(e) => {
+        if (
+          canDragSong(t) &&
+          root.current &&
+          !(e.target as Element).closest("button")
+        )
+          startRowDrag(
+            e.nativeEvent,
+            root.current,
+            begin,
+            elsewhere(t) ? (under) => refused(root.current!, under) : undefined,
+          );
+      }}
+      onDragStart={(e) => begin(e.dataTransfer)}
+    >
+      {numbers && (
+        <span
+          className="rowPosition"
+          data-hint={added ? "Only in Selecta" : undefined}
+        >
+          {added && <span aria-hidden="true">+</span>}
+          {slot + 1}
+        </span>
+      )}
+      {trackCells(t, n, view, details)}
+    </div>
+  );
+}

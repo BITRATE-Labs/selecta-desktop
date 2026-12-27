@@ -30,7 +30,7 @@ def chord_levels(samples):
 
 def inspect(profile, r, side):
     assert r["starts"] == [1, 1] and r["playing"] == [True, True]
-    assert r["cues"] == [side == 0, side == 1, False, False]
+    assert r["cues"] == [i == side for i in range(8)]
     assert r["received"] > 0
     assert r["misses"] == 0 and r["late"] == 0 and r["duringPlay"] == 0, r
     folder = profile / "Takes" / r["take"]

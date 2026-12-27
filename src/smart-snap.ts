@@ -1,4 +1,5 @@
 import { dropPairs, isDrop } from "./drop-timing.ts";
+import { cues, label } from "./markers.ts";
 import type { Deck, Song, Side } from "./api";
 
 export function snapLeader(
@@ -23,11 +24,19 @@ export function busy(d: Deck) {
   );
 }
 
-function effectiveBpm(decks: Deck[], i: Side) {
+export function effectiveBpm(decks: Deck[], i: Side) {
   const clock = decks[decks[i].sync ? decks[i].leader : i];
   return clock
-    ? (clock.held_bpm ?? clock.marks.bpm * (1 + (clock.pitch ?? 0) / 100))
+    ? (clock.held_bpm ?? clock.marks.bpm * (1 + (clock.pitch ?? 0) / 100)) *
+        2 ** (decks[i].doubling ?? 0)
     : NaN;
+}
+
+/** The rule of `doubling` in engine/src/mix/tempo.rs, for a deck that does
+ * not follow yet: -1 for 87 BPM under 174, 0 for different music. */
+export function doubling(own: number, tempo: number) {
+  const n = Math.round(Math.log2(own / tempo));
+  return Math.abs(n) <= 2 && Math.abs(own / tempo / 2 ** n - 1) <= 0.1 ? n : 0;
 }
 
 export function compatibleClock(
@@ -39,9 +48,13 @@ export function compatibleClock(
 ) {
   if (i === leader) return true;
   const phase = (d: Deck) => ((d.pos - d.marks.grid) * d.marks.bpm) / (60 * hz);
-  const delta = phase(decks[i]) - phase(decks[leader]);
+  const own = effectiveBpm(decks, i),
+    count = 2 ** doubling(own, tempo);
+  // In beats of the faster deck.
+  const delta =
+    (phase(decks[i]) / count - phase(decks[leader])) * Math.max(count, 1);
   return (
-    Math.abs(effectiveBpm(decks, i) - tempo) < 0.01 &&
+    Math.abs(own / count - tempo) < 0.01 &&
     Math.abs(delta - Math.round(delta)) <= 0.05
   );
 }
@@ -144,27 +157,15 @@ export function landmarks(
         add({ at: p.bass_at, name: "Bass", role: "bass" });
     }
   add({ at: d.marks.cue, name: "Start cue" });
-  const hidden = new Set(song?.mine?.hidden);
-  const pads = new Set(song?.mine?.cues.map((c) => c.slot));
-  for (const cue of [
-    ...(song?.source?.cues ?? []).filter(
-      (p) => !hidden.has(p.key) && (p.slot == null || !pads.has(p.slot)),
-    ),
-    ...(song?.mine?.cues ?? []),
-  ]) {
-    if (cue.slot != null && !auto) continue;
+  for (const cue of cues(song)) {
+    if (!cue.memory && !auto) continue;
     add({
       at: cue.at,
       key: cue.key,
       slot: cue.slot ?? undefined,
       label: cue.name?.trim().toLowerCase(),
       name:
-        cue.name ||
-        (cue.slot != null
-          ? "Pad " + (cue.slot + 1)
-          : cue.end
-            ? "Saved loop"
-            : "Memory cue"),
+        !cue.name && cue.slot == null && cue.end ? "Saved loop" : label(cue),
     });
   }
   if (auto && song)
@@ -215,7 +216,8 @@ export function smartSnap(
     )
   )
     return;
-  const beat = (hz * 60) / masterBpm;
+  const beat = (hz * 60) / masterBpm,
+    count = 2 ** doubling(followerBpm, masterBpm);
   const origin = click?.at ?? follower.pos;
   let best:
     | {
@@ -234,11 +236,13 @@ export function smartSnap(
       // Keep the cue pair for scoring. Only shift the temporary alignment
       // target by the shortest phase difference, in source track frames.
       let targetAt = b.at;
-      if (follower.sync || (master.sync && masterBpm === followerBpm)) {
-        const step = (hz * 60) / follower.marks.bpm;
+      if (follower.sync || (master.sync && masterBpm * count === followerBpm)) {
+        // In beats of the faster deck, so two drops meet on any of them.
+        const step = (Math.min(count, 1) * hz * 60) / follower.marks.bpm;
         const aBeats =
           ((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60);
-        const delta = (b.at - follower.marks.grid) / step - aBeats;
+        const delta =
+          (b.at - follower.marks.grid) / step - aBeats * Math.max(count, 1);
         targetAt -= (delta - Math.ceil(delta - 0.5)) * step;
         if (targetAt < origin || targetAt >= follower.length) continue;
       }

@@ -14,7 +14,7 @@ fn nested_lists_resolve_collection_keys_in_order_including_repeats() -> Result<(
     let index = parse(
         r#"<NML VERSION="19"><COLLECTION ENTRIES="2">
         <ENTRY TITLE="A &amp; B" ARTIST="DJ"><LOCATION VOLUME="X:" DIR="/:Music/:" FILE="one.mp3"></LOCATION>
-        <ALBUM TITLE="Single"/><INFO PLAYTIME_FLOAT="60.5" KEY="10m" GENRE="House" BITRATE="320000"/>
+        <ALBUM TITLE="Single"/><INFO PLAYTIME_FLOAT="60.5" KEY="10m" GENRE="House" BITRATE="320000" COLOR="6"/>
         <TEMPO BPM="120"/><CUE_V2 TYPE="4" START="250" HOTCUE="-1"/>
         <CUE_V2 TYPE="5" START="1500" LEN="2000" HOTCUE="7" NAME="Roll"/>
         <CUE_V2 TYPE="3" START="10" HOTCUE="-1" NAME="n.n."/></ENTRY>
@@ -44,6 +44,7 @@ fn nested_lists_resolve_collection_keys_in_order_including_repeats() -> Result<(
     assert_eq!(row.fields["Name"], "A & B");
     assert_eq!(row.fields["Tonality"], "10m");
     assert_eq!(row.fields["BitRate"], "320");
+    assert_eq!(row.fields["Colour"], "Purple");
     assert_eq!(row.fields["TotalTime"], "60.5");
     assert_eq!(row.tempos[0]["Inizio"], "0.25");
     assert_eq!(row.tempos[0]["Bpm"], "120");

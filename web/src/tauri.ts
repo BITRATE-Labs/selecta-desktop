@@ -1,3 +1,4 @@
+import { LibraryRows } from "./library-rows";
 import { hostedEnabled, startHosted, cancelHosted } from "./hosted";
 // `@tauri-apps/api/core` for the practice page (web/vite.config.ts aliases
 // it). The desktop UI in ../../src calls `invoke` exactly as on Windows;
@@ -22,7 +23,7 @@ import {
 import workletUrl from "./practice-worklet.ts?worker&url";
 import { lookupRoom, publicRooms } from "./relay";
 import socketsUrl from "./room-sockets.ts?worker&url";
-import { keep, load } from "./saved";
+import { keep, load, settingsWriter, withPickup } from "./saved";
 import type { Snapshot, Library, PickupPreferences } from "../../src/api";
 let routing: BrowserOutputs | undefined;
 let controllers:
@@ -95,50 +96,8 @@ export async function invoke<T>(
   if (!row) throw "Not available in the browser yet";
   if (row.kind === "later" || row.kind === "never") throw row.reason;
   if (row.kind === "page") return page[name](args) as T;
-  if (recordingActive && (name === "sample_listen" || name === "cue_listen")) {
-    const req = args.req as {
-      separate?: boolean;
-      preview?: { separate?: boolean };
-    };
-    if (!(name === "sample_listen" ? req.separate : req.preview?.separate))
-      throw "Use separate headphones to preview while recording.";
-  }
-  if (name === "sample_stop" && (args.req as { close?: boolean }).close)
-    closeSample();
-  if (name === "sample_open")
-    return openSample<T>(
-      args.req as { file?: boolean; id?: string },
-    ) as Promise<T>;
-  if (name === "public_rooms") {
-    const input = (args.req as { code?: string })?.code;
-    if (input !== undefined) {
-      const code = input.trim().toUpperCase();
-      if (!/^[A-Z0-9]{6}$/.test(code))
-        throw "Enter a six-character listener code.";
-      const room = await lookupRoom(code);
-      if (room === null) throw "Room lookup is unavailable right now.";
-      return ask<T>({ cmd: "public_rooms", code, rooms: room ? [room] : [] });
-    }
-    const rooms = await publicRooms();
-    if (!rooms) throw "Public rooms are unavailable right now.";
-    return ask<T>({ cmd: "public_rooms", rooms });
-  }
-  if (name === "join") {
-    const req = args.req as Record<string, unknown>;
-    const attempt = req.attempt ?? Date.now();
-    await ask({ ...req, attempt });
-    return admitted(attempt) as T;
-  }
-  if (cmd === "request") {
-    const req = args.req as Record<string, unknown>;
-    const result = await ask<T>(req);
-    if (name === "library") controllers?.catalog((result as Library).catalog);
-    if (name === "snapshot") {
-      routing?.describe((result as Snapshot).audio);
-      controllers?.observe(result as Snapshot, !!req.navigation);
-    }
-    return result;
-  }
+  if (cmd === "request")
+    return deskRequest<T>(name, args.req as Record<string, unknown>);
   if (cmd === "transport_view") return json<T>("motion");
   if (cmd === "waveform")
     return binary("waveform", bytes(String(args.id))) as Promise<T>;
@@ -148,6 +107,64 @@ export async function invoke<T>(
       bytes(JSON.stringify(args.query)),
     ) as Promise<T>;
   throw "Not available in the browser yet";
+}
+
+let displayed = new LibraryRows();
+
+function checkPreview(name: string, req: Record<string, unknown>) {
+  if (recordingActive && (name === "sample_listen" || name === "cue_listen")) {
+    const route = req as {
+      separate?: boolean;
+      preview?: { separate?: boolean };
+    };
+    if (!(name === "sample_listen" ? route.separate : route.preview?.separate))
+      throw "Use separate headphones to preview while recording.";
+  }
+  if (name === "sample_stop" && (req as { close?: boolean }).close)
+    closeSample();
+}
+
+async function roomList<T>(input?: string) {
+  if (input !== undefined) {
+    const code = input.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(code))
+      throw "Enter a six-character listener code.";
+    const room = await lookupRoom(code);
+    if (room === null) throw "Room lookup is unavailable right now.";
+    return ask<T>({ cmd: "public_rooms", code, rooms: room ? [room] : [] });
+  }
+  const rooms = await publicRooms();
+  if (!rooms) throw "Public rooms are unavailable right now.";
+  return ask<T>({ cmd: "public_rooms", rooms });
+}
+
+async function deskRequest<T>(
+  name: string,
+  req: Record<string, unknown>,
+): Promise<T> {
+  checkPreview(name, req);
+  if (name === "sample_open") return openSample<T>(req) as Promise<T>;
+  if (name === "public_rooms")
+    return roomList<T>(req.code as string | undefined);
+  if (name === "library") {
+    const library = await displayed.read((song_version) =>
+      ask<Library>({ ...req, song_version }),
+    );
+    controllers?.catalog(library.catalog);
+    return library as T;
+  }
+  if (name === "join") {
+    const attempt = req.attempt ?? Date.now();
+    await ask({ ...req, attempt });
+    return admitted(attempt) as T;
+  }
+
+  const result = await ask<T>(req);
+  if (name === "snapshot") {
+    routing?.describe((result as Snapshot).audio);
+    controllers?.observe(result as Snapshot, !!req.navigation);
+  }
+  return result;
 }
 
 // As the desktop does, a join returns once the room has welcomed this DJ.
@@ -181,7 +198,7 @@ function deliver(id: string, done: Done & { ok: true }) {
         type: "clip",
         id: bytes(id),
         data: done.data,
-        peaks: done.peaks,
+        wave: done.wave,
         analysis,
       },
       [done.data!.buffer],
@@ -236,14 +253,15 @@ export async function start(onLoad?: (l: Load) => void) {
     clear();
   } else await ctx.resume();
   const none = new Uint8Array();
+  const writeSettings = settingsWriter(settings);
   const worklet = new AudioWorkletNode(ctx, "selecta-practice", {
-    numberOfInputs: 0,
+    numberOfInputs: 1,
     numberOfOutputs: 3,
     outputChannelCount: [2, 2, 2],
     processorOptions: {
       module,
       seed: crypto.getRandomValues(new Uint8Array(32)),
-      settings: settings ?? none,
+      settings: withPickup(settings, pickup),
       edits: edits ?? none,
       catalog: catalog ?? none,
       demos: bytes("[]"),
@@ -262,42 +280,60 @@ export async function start(onLoad?: (l: Load) => void) {
   worklet.port.postMessage({ type: "net-port", port: net.port2 }, [net.port2]);
   const writes = new Map<number, Promise<boolean>[]>();
   const keys = ["", "settings", "edits", "catalog"];
+  function finishRequest(m: Reply & { id: number }) {
+    const finish = (ok: boolean) => {
+      waiting.get(m.id)?.(
+        ok
+          ? { ok: m.ok, data: m.data }
+          : {
+              ok: false,
+              data: bytes(
+                "Could not save changes in this browser. Check available storage and retry.",
+              ).buffer,
+            },
+      );
+      waiting.delete(m.id);
+    };
+    const pending = writes.get(m.id);
+    writes.delete(m.id);
+    if (pending)
+      void Promise.all(pending).then((values) => finish(values.every(Boolean)));
+    else finish(true);
+  }
+  function remember(m: { id: number; kind: number; data: Uint8Array }) {
+    const pending = writes.get(m.id) ?? [];
+    pending.push(
+      (m.kind === 1 ? writeSettings(m.data) : keep(keys[m.kind], m.data)).then(
+        () => true,
+        () => false,
+      ),
+    );
+    writes.set(m.id, pending);
+  }
+  function stop(m: { why?: Uint8Array; error: string }) {
+    // Every pending and later command gets the same plain answer.
+    const why = m.why ? utf8.decode(m.why) : "";
+    stopped = "Audio stopped. Reload Selecta to continue.";
+    stopRecording?.();
+    controllers?.stop();
+    console.error("Selecta audio engine stopped", m.error, why);
+    arriving.forEach((answer) => answer(stopped));
+    arriving.clear();
+    const reply = { ok: false, data: bytes(stopped).buffer as ArrayBuffer };
+    waiting.forEach((answer) => answer(reply));
+    waiting.clear();
+  }
   await new Promise<void>((ok, fail) => {
     worklet.port.onmessage = ({ data: m }) => {
       if (m.type === "open") {
         if (!m.ok) return fail(Error(utf8.decode(m.error)));
         node = worklet;
+        displayed = new LibraryRows();
         ok();
       } else if (m.type === "result") {
-        const finish = (ok: boolean) => {
-          waiting.get(m.id)?.(
-            ok
-              ? { ok: m.ok, data: m.data }
-              : {
-                  ok: false,
-                  data: bytes(
-                    "Could not save changes in this browser. Check available storage and retry.",
-                  ).buffer,
-                },
-          );
-          waiting.delete(m.id);
-        };
-        const pending = writes.get(m.id);
-        writes.delete(m.id);
-        if (pending)
-          void Promise.all(pending).then((values) =>
-            finish(values.every(Boolean)),
-          );
-        else finish(true);
+        finishRequest(m);
       } else if (m.type === "saved") {
-        const pending = writes.get(m.id) ?? [];
-        pending.push(
-          keep(keys[m.kind], m.data).then(
-            () => true,
-            () => false,
-          ),
-        );
-        writes.set(m.id, pending);
+        remember(m);
       } else if (m.type === "clip") {
         const id = utf8.decode(m.id);
         arriving.get(id)?.(m.ok ? undefined : utf8.decode(m.error));
@@ -305,17 +341,7 @@ export async function start(onLoad?: (l: Load) => void) {
       } else if (m.type === "load") {
         onLoad?.(m);
       } else if (m.type === "failed") {
-        // Every pending and later command gets the same plain answer.
-        const why = m.why ? utf8.decode(m.why) : "";
-        stopped = "Audio stopped. Reload Selecta to continue.";
-        stopRecording?.();
-        controllers?.stop();
-        console.error("Selecta audio engine stopped", m.error, why);
-        arriving.forEach((answer) => answer(stopped));
-        arriving.clear();
-        const reply = { ok: false, data: bytes(stopped).buffer as ArrayBuffer };
-        waiting.forEach((answer) => answer(reply));
-        waiting.clear();
+        stop(m);
       } else if (m.type === "master") {
         master = m.data;
       } else if (m.type === "first") {
@@ -329,12 +355,21 @@ export async function start(onLoad?: (l: Load) => void) {
       }
     };
   });
-  stopRecording = installRecorder(ctx, worklet, () =>
-    ask<void>({ cmd: "stop_previews" }),
+  stopRecording = installRecorder(
+    ctx,
+    worklet,
+    () => ask<void>({ cmd: "stop_previews" }),
+    routes,
   );
   await startMusic(ask, deliver, module);
   const { installMidi } = await import("./browser-midi");
-  controllers = installMidi(module, ask, pickup);
+  const { values } = await ask<{ values: Record<string, unknown> }>({
+    cmd: "settings",
+  });
+  controllers = installMidi(module, ask, {
+    mode: values["pickup.mode"] as PickupPreferences["mode"],
+    overrides: values["pickup.overrides"] as PickupPreferences["overrides"],
+  });
   return ctx;
 }
 

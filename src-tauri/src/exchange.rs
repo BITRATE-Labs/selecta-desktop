@@ -22,6 +22,16 @@ use url::Url;
 
 pub type Fields = BTreeMap<String, String>;
 
+/// Rekordbox's track colours, by their number less one.
+const COLORS: [&str; 8] = [
+    "Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple",
+];
+/// A colour saved as one number, as a Rekordbox XML export writes it.
+fn color(value: &str) -> Option<String> {
+    let rgb = value.parse::<u32>().ok().filter(|n| *n > 0)?;
+    Some(format!("0x{:06X}", rgb & 0xff_ffff))
+}
+
 pub use selecta_desk::catalog::Cue;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -107,7 +117,7 @@ fn frame(m: &Fields, key: &str) -> Option<u64> {
         .filter(|x| (0.0..=86400.).contains(x))
         .map(|x| (x * HZ).round() as u64)
 }
-fn point(m: &Fields) -> Option<Cue> {
+pub(crate) fn point(m: &Fields) -> Option<Cue> {
     let at = frame(m, "Start")?;
     let kind = match get(m, "Type") {
         "0" => "cue",
@@ -137,6 +147,7 @@ fn point(m: &Fields) -> Option<Cue> {
         slot,
         kind: kind.into(),
         art: None,
+        ..Default::default()
     })
 }
 
@@ -215,6 +226,7 @@ pub(crate) fn read_document(data: impl BufRead) -> Result<Document> {
                                     name: title.clone(),
                                     folder,
                                     ids: Vec::new(),
+                                    ..Default::default()
                                 },
                                 get(&attrs, "KeyType") == "1",
                             ));
@@ -439,7 +451,7 @@ impl Exported {
                 self.cues
                     .iter()
                     .filter(valid)
-                    .find(|c| c.kind == "cue" && c.slot.is_none())
+                    .find(|c| c.kind == "cue" && c.is_memory())
             })
             .or_else(|| self.cues.iter().filter(valid).find(|c| c.kind == "cue"))
         {
@@ -550,6 +562,54 @@ pub struct Discovery {
     pub personal: bool,
     pub files: Vec<PathBuf>,
     pub installed: bool,
+    /// Rekordbox's waveform colour, under Selecta's name for it.
+    pub waveform: Option<&'static str>,
+}
+
+/// The value for Blue is unknown, so it counts as the default.
+fn wave_colour(settings: &str) -> &'static str {
+    if settings.contains(r#"name="ColorTypeV600" val="1""#) {
+        "rgb"
+    } else {
+        "3band"
+    }
+}
+#[test]
+fn rekordbox_rgb_is_read_and_the_older_colour_value_is_not() {
+    let old = r#"<VALUE name="ColorType" val="1"/>"#;
+    let new = r#"<VALUE name="ColorTypeV600" val="1"/>"#;
+    assert_eq!(wave_colour(old), "3band");
+    assert_eq!(wave_colour(&format!("{old}\n  {new}")), "rgb");
+    assert_eq!(wave_colour(&new.replace("\"1\"", "\"12\"")), "3band");
+}
+
+fn installed_rekordbox() -> bool {
+    ["APPDATA", "LOCALAPPDATA", "ProgramFiles"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .any(|path| {
+            [
+                "Pioneer/rekordbox",
+                "Pioneer/rekordbox 6",
+                "rekordbox",
+                "AlphaTheta/rekordbox",
+            ]
+            .iter()
+            .any(|dir| Path::new(&path).join(dir).is_dir())
+        })
+}
+
+fn rekordbox_exports(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for root in roots {
+        for name in ["rekordbox.xml", "rekordbox collection.xml"] {
+            let f = root.join(name);
+            if f.is_file() && !files.contains(&f) {
+                files.push(f);
+            }
+        }
+    }
+    files
 }
 
 pub fn discover(app: &Path, profile: &Path, lab: bool) -> Discovery {
@@ -563,33 +623,21 @@ pub fn discover(app: &Path, profile: &Path, lab: bool) -> Discovery {
                 roots.push(dir);
             }
         }
-        installed = ["APPDATA", "LOCALAPPDATA", "ProgramFiles"]
-            .iter()
-            .filter_map(std::env::var_os)
-            .any(|path| {
-                [
-                    "Pioneer/rekordbox",
-                    "Pioneer/rekordbox 6",
-                    "rekordbox",
-                    "AlphaTheta/rekordbox",
-                ]
-                .iter()
-                .any(|dir| Path::new(&path).join(dir).is_dir())
-            });
+        installed = installed_rekordbox();
     }
-    let mut files = Vec::new();
-    for root in roots {
-        for name in ["rekordbox.xml", "rekordbox collection.xml"] {
-            let f = root.join(name);
-            if f.is_file() && !files.contains(&f) {
-                files.push(f);
-            }
-        }
-    }
-    let database = !lab && !profile.join(".isolated").exists() && snapshot::standard().is_some();
+    let files = rekordbox_exports(roots);
+    // Offered only when the program that reads it is here.
+    let database = !lab
+        && !profile.join(".isolated").exists()
+        && app.join("LibraryReader.exe").is_file()
+        && snapshot::standard().is_some();
     Discovery {
         files,
         installed,
+        waveform: (!lab && !profile.join(".isolated").exists())
+            .then(snapshot::settings)
+            .flatten()
+            .map(|text| wave_colour(&text)),
         database,
         personal: false,
     }

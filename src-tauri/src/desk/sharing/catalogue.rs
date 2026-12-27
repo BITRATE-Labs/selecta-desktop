@@ -1,8 +1,12 @@
 use super::*;
+use selecta_desk::sharing::Track;
 use std::collections::HashSet;
 
+/// Changes the other DJs must hear of. A row that was read keeps working under
+/// the id they know, so nobody reads 18,000 rows again for each load.
 pub(super) fn revision(desk: &Desk) -> u64 {
-    desk.generation.load(Ordering::Acquire)
+    let _data = desk.data.lock();
+    desk.generation.load(Ordering::Acquire) - desk.opened.load(Ordering::Acquire)
 }
 
 pub(in crate::desk) fn label(value: &str, limit: usize) -> String {
@@ -18,13 +22,13 @@ pub(in crate::desk) fn label(value: &str, limit: usize) -> String {
 }
 
 /// One list another DJ may be offered.
-pub(super) struct Offered {
+pub(in crate::desk) struct Offered {
     pub key: String,
     pub title: String,
     pub folder: Vec<String>,
 }
 /// In the order of the DJ's own tree. Folders with nothing to share are left out.
-pub(super) fn lists(desk: &Desk) -> Vec<Offered> {
+pub(in crate::desk) fn lists(catalog: &catalog::Catalog) -> Vec<Offered> {
     let named = |name: &str, other: &str| {
         let name = label(name, 120);
         if name.is_empty() { other.into() } else { name }
@@ -34,7 +38,7 @@ pub(super) fn lists(desk: &Desk) -> Vec<Offered> {
         title: "All tracks".into(),
         folder: vec![],
     }];
-    for (source, list) in desk.data.lock().catalog.public_tree() {
+    for (source, list) in catalog.public_tree() {
         let around = list.folder.iter().filter(|_| source.is_some());
         result.push(Offered {
             key: list.key.clone(),
@@ -56,45 +60,6 @@ pub(in crate::desk) fn local(desk: &Desk, path: &std::path::Path) -> bool {
         && !(desk.discovery.personal && selecta_room::version::bundled(&desk.app_dir, path))
         && preload::local_file(path)
         && available_file(path)
-}
-
-pub(super) fn tracks(desk: &Desk, key: &str) -> Vec<Id> {
-    // Do all filesystem checks outside catalogue and library locks.
-    let mut rows = {
-        let data = desk.data.lock();
-        let cat = &data.catalog;
-        let excluded = cat.excluded_edits();
-        let entries = desk.lib.entries.read();
-        let candidate = |entry: &Entry| {
-            if excluded.contains(&entry.id.to_string()) || entry.marks.validate(MAX_FRAMES).is_err()
-            {
-                return None;
-            }
-            Some((
-                entry.id,
-                entry.path.clone(),
-                if key == "all" {
-                    format!("{}\0{}", entry.title, entry.artist).to_lowercase()
-                } else {
-                    String::new()
-                },
-            ))
-        };
-        if key == "all" {
-            entries.values().filter_map(candidate).collect::<Vec<_>>()
-        } else {
-            cat.shared_rows(key, &desk.native)
-                .into_iter()
-                .filter_map(|raw| candidate(entries.get(&Id::try_from(raw).ok()?)?))
-                .collect()
-        }
-    };
-    if key == "all" {
-        rows.sort_unstable_by(|a, b| a.2.cmp(&b.2).then(a.0.0.cmp(&b.0.0)));
-    }
-    rows.into_iter()
-        .filter_map(|(id, path, _)| local(desk, &path).then_some(id))
-        .collect()
 }
 
 pub(super) fn entry(desk: &Desk, id: Id) -> Option<Entry> {
@@ -127,12 +92,18 @@ pub(super) fn permitted(desk: &Desk, id: Id, allow: impl Fn(&str) -> bool) -> bo
     })
 }
 
-pub(super) fn song(desk: &Desk, id: Id) -> Option<Value> {
+pub(super) fn song(desk: &Desk, id: Id) -> Option<Track> {
     let row = entry(desk, id)?;
-    Some(
-        json!({"id":id,"title":label(&row.title,160),"artist":label(&row.artist,160),
-        "key":label(&row.key,24),"marks":row.marks,"tagged":row.tagged,"has_grid":row.has_grid}),
-    )
+    Some(Track {
+        id,
+        title: label(&row.title, 160),
+        artist: label(&row.artist, 160),
+        key: label(&row.key, 24),
+        marks: row.marks,
+        tagged: row.tagged,
+        has_grid: row.has_grid,
+        seconds: row.meta.get("TotalTime").and_then(|s| s.parse().ok()),
+    })
 }
 
 pub(super) fn contribute(desk: &Arc<Desk>, key: &str, ids: Vec<Id>) -> Result<()> {
@@ -181,15 +152,18 @@ pub(super) fn contribute(desk: &Arc<Desk>, key: &str, ids: Vec<Id>) -> Result<()
             return Ok(());
         }
         ensure!(previous + added.len() <= 100_000, "Playlist is full");
+        let prior_rows = cat.playlists[index].rows.clone();
         selecta_room::playlists::Edit::Insert {
             key: key.into(),
-            ids: added,
+            ids: added.iter().map(Id::to_string).collect(),
             anchor: None,
             allow_duplicates: false,
+            labels: Default::default(),
         }
         .apply(&mut cat.playlists, &[], &desk.lib, String::new())?;
         if let Err(err) = desk.store_collection(&mut data) {
             data.catalog.playlists[index].ids.truncate(previous);
+            data.catalog.playlists[index].rows = prior_rows;
             return Err(err);
         }
         desk.generation.fetch_add(1, Ordering::Release);
@@ -240,13 +214,20 @@ mod tests {
             "additions":[{"key":"xml-test","source":"source.xml","revision":"1",
                 "rows":[{"id":a,"near":{"row":b,"nth":1,"after":true}}]}]
         }))?;
-        assert_eq!(lists(&desk).len(), 3);
-        assert_eq!(tracks(&desk, "xml-test"), [b, a, b, a]);
-        assert_eq!(tracks(&desk, "all").len(), 2);
+        assert_eq!(lists(&desk.data.lock().catalog).len(), 3);
+        let missing = d;
+        let tracks = |list: &str| -> Vec<Id> {
+            let rows = desk.shared_tracks(list).into_iter();
+            let ids = rows.map(|row| Id::try_from(row).unwrap());
+            ids.filter(|id| song(&desk, *id).is_some()).collect()
+        };
+        assert!(song(&desk, missing).is_none());
+        assert_eq!(tracks("xml-test"), [b, a, b, a]);
+        assert_eq!(tracks("all").len(), 2);
         assert!(!includes(&desk, "mine-test", b));
         assert!(!includes(&desk, "all", c));
         assert!(song(&desk, c).is_none());
-        let row = song(&desk, b).unwrap();
+        let row = json!(song(&desk, b).unwrap());
         assert_eq!(row.as_object().unwrap().len(), 7);
         assert_eq!(row["has_grid"], true);
         assert_eq!(row["title"].as_str().unwrap().chars().count(), 160);
@@ -255,19 +236,26 @@ mod tests {
             assert!(contribute(&desk, key, vec![b]).is_err());
         }
         assert!(contribute(&desk, "mine-test", vec![b, c]).is_err());
-        assert_eq!(tracks(&desk, "mine-test"), [a]);
+        assert_eq!(tracks("mine-test"), [a]);
         let before = revision(&desk);
         fs::create_dir(desk.root.join("collection.tmp"))?;
         assert!(contribute(&desk, "mine-test", vec![b]).is_err());
-        assert_eq!(tracks(&desk, "mine-test"), [a]);
+        assert_eq!(tracks("mine-test"), [a]);
+        assert!(desk.data.lock().catalog.playlists[0].rows.is_empty());
         fs::remove_dir(desk.root.join("collection.tmp"))?;
         contribute(&desk, "mine-test", vec![a, b, b])?;
         assert!(revision(&desk) > before);
         let saved: Value = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
         assert_eq!(saved["catalog"]["playlists"][0]["ids"], json!([a, b]));
+        let keys = saved["catalog"]["playlists"][0]["rows"].as_array().unwrap();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(
+            keys[0],
+            saved["catalog"]["shelf"]["mine-test"]["rows"][0]["key"]
+        );
         desk.library_request("privacy", &json!({"id":b,"private":true}))?;
         assert!(!includes(&desk, "mine-test", b));
-        assert_eq!(tracks(&desk, "xml-test"), [a, a]);
+        assert_eq!(tracks("xml-test"), [a, a]);
         desk.lib.entries.write().get_mut(&a).unwrap().marks.bpm = f64::NAN;
         assert!(song(&desk, a).is_none());
         Ok(())

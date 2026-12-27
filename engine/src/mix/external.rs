@@ -16,18 +16,23 @@ pub struct LocalControls {
     pub mic_high: f32,
     pub mic_level: f32,
 }
+/// A mic as it comes, with nothing changed.
+pub(super) const PLAIN: LocalControls = LocalControls {
+    input: [0; DECKS],
+    line: [true; DECKS],
+    booth: 0.6,
+    speakers: 1.,
+    mic: 0,
+    mic_cue: false,
+    mic_low: 1.,
+    mic_high: 1.,
+    mic_level: 1.,
+};
 impl Default for LocalControls {
     fn default() -> Self {
         Self {
-            input: [0; DECKS],
-            line: [true; DECKS],
-            booth: 0.6,
-            speakers: 1.,
-            mic: 0,
-            mic_cue: false,
-            mic_low: 1.,
-            mic_high: 1.,
             mic_level: 0.6,
+            ..PLAIN
         }
     }
 }
@@ -64,6 +69,7 @@ pub(super) struct LiveMic {
     hold: usize,
     reduction: f32,
     pub on: bool,
+    room: bool,
     // The level in the master and in the headphones, for the fades.
     air: f32,
     ear: f32,
@@ -94,20 +100,47 @@ impl LiveMic {
             || self.ear > 0.
             || self.reduction > 1e-4
     }
-    pub fn prepare(&mut self, input: &LineFeed<'_>, fx: BeatFx) {
-        if !self.wanted(input) {
-            if self.on {
-                self.clear()
-            }
+    /// `room`: a room may want this voice.
+    pub fn prepare(&mut self, input: &LineFeed<'_>, fx: BeatFx, room: bool) {
+        self.room = input.mic && room;
+        self.on |= self.room || self.wanted(input);
+        if !self.on {
             return;
         }
-        self.on = true;
         if fx.applies(MIC) {
             self.delay.prepare(Id::default(), 0, 0, fx.elapsed)
         } else {
             self.delay.clear()
         }
     }
+    #[inline]
+    fn update_talkover(&mut self, talkover: bool) {
+        if talkover && self.last[0].abs().max(self.last[1].abs()) > 0.012 {
+            self.hold = 10560;
+        } else if !talkover {
+            self.hold = 0;
+        }
+        // Roughly 12 dB duck, a fast attack and a slower release.
+        if self.hold > 0 {
+            self.hold -= 1;
+            self.reduction += (0.75 - self.reduction) * 0.005;
+        } else {
+            self.reduction *= 0.99984;
+        }
+    }
+    /// A closed mic keeps its last filtered sample through the fade and
+    /// its gain envelope until the music has returned to full level.
+    #[inline]
+    fn released(&self, controls: LocalControls) -> bool {
+        controls.mic == 0
+            && !controls.mic_cue
+            && !self.room
+            && self.air == 0.
+            && self.ear == 0.
+            && self.reduction <= 1e-4
+    }
+
+    /// Returns the voice itself after its level and filter.
     #[inline]
     pub fn mix(
         &mut self,
@@ -117,9 +150,9 @@ impl LiveMic {
         controls: LocalControls,
         fx: BeatFx,
         bpm: f64,
-    ) {
+    ) -> f32 {
         if !self.on {
-            return;
+            return 0.;
         }
         let live = raw.is_some();
         if let Some(raw) = raw {
@@ -132,20 +165,9 @@ impl LiveMic {
             }
             self.last = x;
         }
+        let voice = if live { self.last[0] } else { 0. };
         let mut x = self.last;
-        let talkover = live && controls.mic == 2;
-        if talkover && x[0].abs().max(x[1].abs()) > 0.012 {
-            self.hold = 10560;
-        } else if !talkover {
-            self.hold = 0;
-        }
-        // Roughly 12 dB duck, a fast attack and a slower release.
-        if self.hold > 0 {
-            self.hold -= 1;
-            self.reduction += (0.75 - self.reduction) * 0.005;
-        } else {
-            self.reduction *= 0.99984;
-        }
+        self.update_talkover(live && controls.mic == 2);
         if fx.applies(MIC) {
             x = self.delay.process(x, fx, bpm)
         }
@@ -155,5 +177,10 @@ impl LiveMic {
             cue[k] += x[k] * ear;
             sum[k] = sum[k] * (1. - self.reduction) + x[k] * air;
         }
+        // Check each sample because room participants can use different block sizes.
+        if self.released(controls) {
+            self.clear()
+        }
+        voice
     }
 }

@@ -20,38 +20,46 @@ pub enum Action {
     Quit,
 }
 
+fn rehearsal(window: &WebviewWindow) -> bool {
+    window
+        .title()
+        .is_ok_and(|title| title.ends_with(" | isolated rehearsal"))
+}
+
+fn room_title(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+    let base = concat!("Selecta ", env!("CARGO_PKG_VERSION"));
+    if name.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{name} | {base}")
+    }
+}
+
+fn toggle(window: &WebviewWindow) -> tauri::Result<()> {
+    let result = if window.is_maximized()? {
+        window.unmaximize()
+    } else {
+        window.maximize()
+    };
+    #[cfg(windows)]
+    if rehearsal(window) {
+        let _ = behind_desktop_work(window);
+    }
+    result
+}
+
 #[tauri::command]
 pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
     use Action::*;
     let result = match action {
         // The lab locates only its own windows by PID and rehearsal title.
-        RoomTitle(_)
-            if window
-                .title()
-                .is_ok_and(|title| title.ends_with(" | isolated rehearsal")) =>
-        {
-            return Ok(true);
-        }
-        RoomTitle(name) => {
-            let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
-            let base = concat!("Selecta ", env!("CARGO_PKG_VERSION"));
-            let title = if name.is_empty() {
-                base.to_owned()
-            } else {
-                format!("{name} | {base}")
-            };
-            window.set_title(&title)
-        }
+        RoomTitle(_) if rehearsal(&window) => return Ok(true),
+        RoomTitle(name) => window.set_title(&room_title(&name)),
         Maximized => return window.is_maximized().map_err(|e| e.to_string()),
         Minimized => return window.is_minimized().map_err(|e| e.to_string()),
         Minimize => window.minimize(),
-        Toggle => {
-            if window.is_maximized().map_err(|e| e.to_string())? {
-                window.unmaximize()
-            } else {
-                window.maximize()
-            }
-        }
+        Toggle => toggle(&window),
         Drag => window.start_dragging(),
         // Go through CloseRequested, including the clock guard and recording flush.
         Close => window.close(),
@@ -150,16 +158,48 @@ pub fn taskbar_icon(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Keeps every window of this thread from taking the focus. Tauri activates a
+/// window whenever it shows or maximizes it, whatever its styles say.
+#[cfg(windows)]
+pub fn refuse_focus() {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{CallNextHookEx, HCBT_ACTIVATE, SetWindowsHookExW, WH_CBT},
+    };
+    unsafe extern "system" fn hook(code: i32, w: usize, l: isize) -> isize {
+        if code == HCBT_ACTIVATE as i32 {
+            return 1;
+        }
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
+    }
+    // Lives as long as the rehearsal's window thread.
+    unsafe {
+        SetWindowsHookExW(
+            WH_CBT,
+            Some(hook),
+            std::ptr::null_mut(),
+            GetCurrentThreadId(),
+        )
+    };
+}
+
 #[cfg(windows)]
 pub fn behind_desktop_work(window: &WebviewWindow) -> tauri::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
+    window.set_skip_taskbar(true)?;
+    let hwnd = window.hwnd()?.0;
     // The handle belongs to the just-created rehearsal window. Keep normal
-    // application windows and keyboard focus above an automated run.
+    // application windows and keyboard focus above an automated run, and the
+    // run out of Alt+Tab and the taskbar. It stays visible, so it draws as usual.
+    // Tauri resets these styles when it shows or maximizes a window: call this last.
     unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !(WS_EX_APPWINDOW as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW as isize);
         SetWindowPos(
-            window.hwnd()?.0,
+            hwnd,
             HWND_BOTTOM,
             0,
             0,
@@ -169,4 +209,21 @@ pub fn behind_desktop_work(window: &WebviewWindow) -> tauri::Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_ignore_controls_and_limit_names_by_character() {
+        let base = concat!("Selecta ", env!("CARGO_PKG_VERSION"));
+        assert_eq!(room_title("\r\n"), base);
+        assert_eq!(room_title("A\tB"), format!("AB | {base}"));
+        let long = "\u{e9}".repeat(42);
+        assert_eq!(
+            room_title(&long),
+            format!("{} | {base}", "\u{e9}".repeat(40))
+        );
+    }
 }

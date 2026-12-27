@@ -1,10 +1,13 @@
 // Audience, reactions and requests to play. Fed by public-rooms.ts.
 import { useState } from "react";
 import { rememberRoom, roomDefaults } from "./room-preferences";
+import { Icon } from "./icons";
 import { complain } from "./api";
 import { Bubbles } from "./bubbles";
+import { Pop } from "./widgets";
 import { reactionKinds, type ReactionKind } from "./shell-rules";
 import {
+  dropWish,
   hideReactions,
   named,
   onReaction,
@@ -29,6 +32,19 @@ const reactionNames: Record<ReactionKind, string> = {
   wave: "Wave",
 };
 
+// A listener chooses a name before asking to play or sending a reaction.
+function ListenerName({ close, run }: { close: () => void; run: () => void }) {
+  return (
+    <NameGate
+      reason="Your name"
+      close={close}
+      done={(name) => {
+        close();
+        named(name, run).catch(complain);
+      }}
+    />
+  );
+}
 // Bubbles float inside the title bar's drag area, never over decks or meters.
 export function Reactions() {
   return <Bubbles listen={onReaction} />;
@@ -95,13 +111,9 @@ export function ReactionMenu() {
         ))}
       </div>
       {gate && (
-        <NameGate
-          reason="Choose a name before you react."
+        <ListenerName
           close={() => ask(undefined)}
-          done={(name) => {
-            ask(undefined);
-            named(name, () => void sendReaction(gate)).catch(complain);
-          }}
+          run={() => void sendReaction(gate)}
         />
       )}
     </>
@@ -118,21 +130,26 @@ export function PlayRequests() {
       className="playRequest"
       role="group"
       aria-label={who + " asks to play"}
+      data-hint={who + " asks to play"}
     >
-      {who}
+      <b data-hint-clip>{who}</b>
       <span>asks to play</span>
       <button
         className="bare"
         data-id="accept-request"
+        data-hint={"Accept " + who}
         onClick={() => void respond(next.role, true)}
       >
+        <Icon name="check" size={15} />
         Accept
       </button>
       <button
         className="bare"
         data-id="decline-request"
+        data-hint={"Decline " + who}
         onClick={() => void respond(next.role, false)}
       >
+        <Icon name="close" size={15} />
         Decline
       </button>
     </div>
@@ -196,7 +213,7 @@ function HostSettings() {
       {owner && "__TAURI_INTERNALS__" in window && (
         <label
           className="check"
-          data-hint="Admitted DJs can browse, preview and load local tracks until you leave. Private tracks and saved restrictions still apply."
+          data-hint="DJs can browse and load your tracks until you leave, except private ones."
         >
           <input
             type="checkbox"
@@ -240,11 +257,8 @@ function HostSettings() {
         />
         Allow requests to play
       </label>
-      {owner && s.requests && s.auto_approve != null && (
-        <label
-          className="check"
-          data-hint="Anyone who asks to play can DJ immediately, including guests without an account."
-        >
+      {owner && s.requests && (
+        <label className="check" data-hint="Anyone who asks can DJ.">
           <input
             type="checkbox"
             data-id="auto-approve"
@@ -285,16 +299,53 @@ function PlayAsk() {
         </button>
       )}
       {gate && (
-        <NameGate
-          reason="Choose a name before you ask to play."
-          close={() => ask(false)}
-          done={(name) => {
-            ask(false);
-            named(name, () => void request()).catch(complain);
-          }}
-        />
+        <ListenerName close={() => ask(false)} run={() => void request()} />
       )}
     </div>
+  );
+}
+
+function requestRefusal(feed: ReturnType<typeof useRoomFeed>) {
+  if (feed.settings?.requests === false)
+    return "This room doesn’t take requests";
+  return feed.ask === "declined" ? askText.declined : "";
+}
+/** Opened by whatever a listener does that needs a deck. See `asDj`. */
+export function JoinDj() {
+  const feed = useRoomFeed();
+  const [gate, ask] = useState(false);
+  const { wish, settings } = feed;
+  if (!wish) return null;
+  if (gate)
+    return <ListenerName close={() => ask(false)} run={() => void request()} />;
+  const open = settings?.auto_approve;
+  const waiting = feed.ask === "pending" || !feed.inRoom;
+  const refused = requestRefusal(feed);
+  return (
+    <Pop title="Join as DJ?" close={dropWish}>
+      <p>
+        <strong>{wish.what}</strong>
+      </p>
+      {(refused || waiting) && (
+        <p role="status">{refused || (open ? "Joining…" : askText.pending)}</p>
+      )}
+      <div className="roomButtons">
+        <button data-id="join-cancel" onClick={dropWish}>
+          {refused ? "Close" : "Cancel"}
+        </button>
+        {!refused && !waiting && (
+          <button
+            className="primary"
+            data-id="join-dj"
+            onClick={() => (feed.name ? void request() : ask(true))}
+          >
+            {open
+              ? "Join" + (wish.verb ? " and " + wish.verb : "")
+              : "Ask to play"}
+          </button>
+        )}
+      </div>
+    </Pop>
   );
 }
 
@@ -320,13 +371,9 @@ export function ListenerActions() {
       )}
       {feed.settings?.requests && <PlayAsk />}
       {gate && (
-        <NameGate
-          reason="Choose a name before you react."
+        <ListenerName
           close={() => ask(undefined)}
-          done={(name) => {
-            ask(undefined);
-            named(name, () => void sendReaction(gate)).catch(complain);
-          }}
+          run={() => void sendReaction(gate)}
         />
       )}
     </div>
@@ -344,7 +391,7 @@ export function RoomAudience() {
   return (
     <section className="roomAudience" aria-labelledby="room-audience">
       <h4 id="room-audience" data-id="audience-count">
-        {feed.count ? feed.count + " listening" : "No one listening yet"}
+        {feed.count + " listening"}
       </h4>
       {!!feed.names.length && (
         <p data-id="audience-names">

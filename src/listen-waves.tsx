@@ -32,12 +32,8 @@ type Row = {
   title: string;
   artist: string;
 };
-const notes = {
-  joining: "Getting the music…",
-  quiet: "Quiet for now. The next song will pop up here.",
-  // Heard, but from no deck: the DJ's sampler, for example.
-  music: "Enjoy the music. Songs pop up here.",
-};
+// "music" is heard, but from no deck: the DJ's sampler, for example.
+type Note = "joining" | "quiet" | "music";
 type Words = { title: string; artist: string; secret?: true };
 const say = (r: Row) =>
   r.label + ": " + r.title + (r.artist ? " by " + r.artist : "");
@@ -48,7 +44,7 @@ export function ListenWaves(source: ListenSource) {
   const names = useRef(new Map<string, HTMLElement>());
   const latest = useRef(source);
   const [rows, setRows] = useState<Row[]>([]);
-  const [note, setNote] = useState<keyof typeof notes>("joining");
+  const [note, setNote] = useState<Note>("joining");
   const [spoken, speak] = useState("");
   useLayoutEffect(() => {
     latest.current = source;
@@ -62,7 +58,7 @@ export function ListenWaves(source: ListenSource) {
     const words = new Map<string, Words>();
     const waves = new Map<string, Float32Array | undefined>();
     let silent: Heading[] = [];
-    let mood: keyof typeof notes = "joining";
+    let mood: Note = "joining";
     let shown: Row[] = [];
     let frame = 0,
       last = now(),
@@ -197,7 +193,9 @@ export function ListenWaves(source: ListenSource) {
           </div>
         ))}
       </div>
-      {!rows.length && <p className="seaNote">{notes[note]}</p>}
+      {!rows.length && note === "joining" && (
+        <p className="seaNote">Getting the music…</p>
+      )}
       <p className="spoken" aria-live="polite">
         {spoken}
       </p>

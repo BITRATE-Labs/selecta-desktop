@@ -32,7 +32,7 @@ import { Tracklist } from "./tracklist";
 import { ClipEditor } from "./clip-editor";
 import { beatNames, lengths } from "./controller";
 import { partNames } from "./track-parts";
-import { hits, padEffects, keyboardNotes } from "./music";
+import { padEffects, keyboardNotes } from "./music";
 import { type Layout } from "./layout";
 const partGain = (op: string) =>
   op === "high"
@@ -128,7 +128,7 @@ function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
         (slot < 0
           ? "Stop samples"
           : value > 0
-            ? "Play " + hits[slot]
+            ? "Pad " + (slot + 1) + " · No sample"
             : "Stop pad " + (slot + 1))
       );
     case "pad_fx":
@@ -438,6 +438,7 @@ export function Timeline({
       )}
       {editingSet && (
         <SetEditor
+          audio={s.audio}
           meta={meta}
           songs={songs}
           initial={{ ...range, ...trim }}
@@ -476,13 +477,13 @@ export function Timeline({
               type="text"
               data-id="noteText"
               autoFocus
-              placeholder="What worked in this mix?"
+              placeholder="Note"
               maxLength={400}
               value={draft.note}
               onChange={(e) => writing({ ...draft, note: e.target.value })}
             />
             <div className="noteActions">
-              <small>Saved with this recording</small>
+              <span className="grow" />
               {!!points.find((m) => m.at === draft.at)?.note && (
                 <button
                   type="button"
@@ -557,16 +558,15 @@ export function Timeline({
       {meta.master && (
         <small className="recordedMaster">
           {meta.missing_parts
-            ? "Playing the recorded master. Some prepared parts are missing."
-            : "Listening to your recorded master. Re-import the original edits to retry the mix."}
+            ? "WAV only. Some Studio stems are missing."
+            : "WAV only. Re-import the original tracks to mix again."}
         </small>
       )}
       {!meta.complete && (
         <p className="bad">
           {meta.missing_parts
-            ? "Some Studio parts are missing. Prepare those tracks again to hear the mix."
-            : "Missing local edit. Re-import the original files to hear the mix."}{" "}
-          Measurements are available below.
+            ? "Some Studio stems are missing. Prepare those tracks again to hear the mix."
+            : "Original tracks are missing. Re-import them to hear the mix."}
         </p>
       )}
       {(trim || trimmed) && (
@@ -611,7 +611,7 @@ export function Timeline({
               </button>
               <button
                 disabled={!meta.passages.length}
-                data-hint="Keep the longest stretch of mixing. A minute without a deck on master separates sets."
+                data-hint="Longest stretch of mixing"
                 onClick={() => setTrim(mainSet(meta.passages, total))}
               >
                 Main set

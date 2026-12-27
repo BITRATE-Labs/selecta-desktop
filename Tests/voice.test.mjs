@@ -5,7 +5,6 @@ import {
   voiceRoster,
   acceptableSignal,
   retryIn,
-  signalFor,
   voiceGone,
   voiceOver,
 } from "../src/voice-policy.ts";
@@ -14,7 +13,6 @@ const me = {
   connected: true,
   live: true,
   access: "owner",
-  build: { network: { minor: 12 } },
 };
 const peer = { ...me, role: "dj-2", access: "member" };
 const radio = { ...me, role: "dj-3", access: "listener" };
@@ -24,7 +22,6 @@ const room = {
   reconnects: 0,
   public_id: "local-test",
   group: {
-    network: { minor: 12 },
     timing: { generation: 3 },
     people: [me, peer, radio],
   },
@@ -42,7 +39,6 @@ test("voice requires a live DJ on both ends", () => {
     { connected: false },
     { live: false },
     { access: "listener" },
-    { build: { network: { minor: 11 } } },
   ])
     assert.deepEqual(
       voiceRoster({
@@ -89,24 +85,6 @@ test("a removed person goes at once and a disconnected one may return", () => {
   );
   // An old list proves nothing while the room is away.
   assert.equal(voiceGone(people([me], { online: false }), "dj-2"), false);
-});
-test("a stock 0.7.12 peer is never sent what it does not know", () => {
-  const hello = {
-    kind: "hello",
-    session: "a".repeat(32),
-    caps: 2,
-    muted: true,
-    deaf: false,
-    again: true,
-  };
-  assert.deepEqual(Object.keys(signalFor(0, hello)), [
-    "kind",
-    "session",
-    "caps",
-  ]);
-  assert.equal(signalFor(2, hello).muted, true);
-  // Its own hello has none of it and still counts.
-  assert.ok(acceptableSignal({ kind: "hello", session: "a".repeat(32) }, "b"));
 });
 test("a call is tried again after 2, 5 and 10 seconds, then waits", () => {
   assert.deepEqual([1, 2, 3, 4].map(retryIn), [2, 5, 10, undefined]);

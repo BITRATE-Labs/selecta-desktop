@@ -1,5 +1,13 @@
 import { useContext, useEffect, useRef } from "react";
-import { HZ, send, type Deck, type Room, type Song, type Side } from "./api";
+import {
+  HZ,
+  incoming,
+  send,
+  type Deck,
+  type Room,
+  type Song,
+  type Side,
+} from "./api";
 import { predictionFrames } from "./buffer-hints";
 import { MixContext } from "./mix-context";
 import { useChoices } from "./control-choices";
@@ -22,9 +30,9 @@ export function BufferHints({
     id,
     rev,
     length,
-    marks: { cue, drop, grid, bpm, bar_offset, phrase_offset },
+    marks: { cue, drop, grid, bpm },
   } = deck;
-  const progress = room?.group?.decks[side];
+  const progress = incoming(room, side);
   const share =
     !!progress?.available_ranges?.length &&
     progress.id === id &&
@@ -78,8 +86,6 @@ export function BufferHints({
     drop,
     grid,
     bpm,
-    bar_offset,
-    phrase_offset,
   ]);
   return null;
 }

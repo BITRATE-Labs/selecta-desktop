@@ -1,24 +1,10 @@
 # Playing together across versions
 
-Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
+Open **Help → Version and updates**. The app number tells you which fixes you have. **B2B → Connection details** has the room number, which tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
-## What's new in 0.8.0
+In 0.8.1, with automatic updates on, Selecta checks at launch. If it finds an update, the window opens while Selecta downloads it. An update found later appears in the top right. Click it to see progress and choose when to restart. Selecta waits to start an automatic download while you play, record, stream directly or use a room.
 
-- Stay in the room when a PC or connection stalls. Selecta catches up with the music. Friends on 0.7.12 can still join.
-- Talk to the other DJs with **Voice chat** in the title bar. Hold F8 to talk. The audience, recordings and stream never hear it. Some networks block direct calls.
-- Read hits, drops and quiet parts at a glance in new **3 Band**, **RGB** and **Deck colour** waveforms.
-- Speak to the crowd with the audience mic in Solo. **Talkover** lowers the music, and the decks keep playing.
-- Play your own copy of a room track instead of downloading it. After a late join you soon hear exactly the mix the others hear.
-- Map or check your controller while music plays, and switch to ASIO in one step. Faders pick up without a jump when you finish.
-- Open your Serato or VirtualDJ library with its crates or lists, cues and grids. Check a few tracks before your first set.
-- Choose whose playlists you see from one row: yours, each friend’s, Rekordbox, Beatport and the rest. Shared playlists keep their order and folders. Press **Ctrl+K** to find anything. Sign in to Beatport on Beatport’s own page.
-- Load tracks from your other PC with **Settings → Library → My computers**. Private tracks stay out.
-- Keep cues, playlists and private locks when you retag, rename or move a WAV, FLAC, AIFF or MP3. Some tracks may be private again after this update. Selecta names them once.
-- Keep Selecta in the tray, and recover your library after a power cut.
-- Automatic recordings start with the first sound, skip empty air, end with the music and go on after a room dropout. Older versions can’t open the replay of a new recording, but its WAV plays anywhere.
-- See how close the sound is to cutting out on the **Sound load** meter in the bottom bar, with one thing to do when your PC falls behind. The window stays smoother on slow and 4K laptops.
-- Put **Live shaders** on your stream. They follow your mix and turn from scene to scene without cuts. **Limit flashing** starts on.
-- See on the **Visuals** button whether your visuals are on screen. Selecta warns you when the OBS stream drops.
+For 0.8.0 and later, open **Help → What’s new** in Selecta. It shows every update since you last read the notes, with older versions folded below. Select **Undo** beside a changed setting to bring your previous choice back.
 
 ## What's new in 0.7.12
 
@@ -113,35 +99,25 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
-**Room 2.16** lets a DJ who has the same file play their own copy instead of downloading it. The supplier, the room clock and that DJ need 2.16. Everyone else downloads as before, and 2.13 to 2.15 apps can still join.
+**Room 2.20** came with Selecta 0.8.1. Every computer in a room mixes the audio itself, so everyone must follow the same Sync rules. Shared playlists list tracks their owner has not opened yet, with new messages. A DJ joining from a browser gets earlier moves from the room clock to reproduce the same mix. The clock also sends the audience mic to everyone at the same point in the music. Everyone needs 2.20, including browser listeners. An older copy is told that the room needs a newer version, and a 2.20 copy says so when the host’s Selecta is older.
 
-**Room 2.13** supports eight decks. Every participant needs room 2.13, including the browser listener. Earlier versions use four-deck snapshots and different Beat FX target numbers.
+New recordings use replay format 8. Older recordings keep the Key Lock and Sync they were made with. Opening a recording leaves the original files untouched.
 
-**Room 2.12** adds optional library sharing for admitted DJs. The room clock and both desktops need 2.12 for sharing. Room 2.11 clients can still join a 2.12 room.
-
-**Room 2.11** requires everyone to update, including browser listeners. Each desktop prepares Studio audio locally and reports when it is ready. The room clock coordinates when Studio starts. Prepared audio stays on each computer. While a browser listener is connected, the whole room uses Instant.
-
-**Room 2.10** adds master **Headroom** and **Soft clip**. Every computer in a room mixes the audio itself, so everyone needs the same master chain: a 2.9 app reports that the room needs a newer version.
-
-**Room 2.9** adds listeners from the public room list, requests to play and reactions. Everyone needs 2.9: an earlier app reports that the room needs a newer version, and a 2.9 app reports that a 2.8 room uses an older format. Relay version 2 adds the public list. It keeps the pairing that 0.6.x apps use, on both the old and the new relay address.
-
-**Room 2.8** is the first version with the revised Key Lock. Everyone needs 2.8 or a compatible later mixer. An older mixer can play the same notes at a different pitch, so the version check runs before either computer shares audio.
-
-**Rooms 2.6 and 2.7** work together. A 2.7 leader can send a backup timing message to another 2.7 client on the audio connection. A DJ using 2.6 can still join, play and lead with the original timing messages.
-
-**Room 2.6** adds adjustable upward compression. Earlier versions cap the threshold at −12 dBFS and cannot reproduce the new gain settings. Update both computers and start a new room. Offline recordings and saved profiles keep their previous sound.
-
-Selecta 0.6.4 uses room **2.5** and can still play with 0.6.3 on **2.4**. Shared cursors need a 2.5 leader and two or more DJs using 2.5. A 2.4 client can still mix and record. It skips cursors and may omit input types in recordings.
-
-Rooms older than 2.4 lack the current master EQ and dynamics. A friend using a 2.3 room needs a compatible copy and a fresh invite.
-
-New recordings use replay format 5. Selecta keeps the earlier Key Lock algorithms for formats 2, 3 and 4. Opening a recording leaves the original files untouched.
-
-The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version. Newer software can speak an older minor version only when both sides support every required feature. App patches and room versions move independently.
+The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version, which goes up whenever the mix changes. App patches and room versions move independently.
 
 ## How do updates work?
 
-On a build with a signed channel, **Automatic** is the default for a new profile. A few seconds after your library opens, the app checks once if no deck is playing and you are outside a room. It downloads compatible updates for the **next launch**. If you started playing right away, use **Check now** between sets. A change that could stop you playing with friends needs your approval. **Notify me** checks without downloading. **Off** cancels the pending update and leaves checks to you. You can also choose **Cancel update** before the next launch.
+Selecta checks for updates when it opens and every 30 minutes while it runs. If the launch check finds a new version, a window opens as soon as the decks are available. **Update** restarts Selecta when the download is ready. **Not now** closes the window and lets an automatic download finish. **Don’t ask again** hides the window on future launches. You can untick it in the same window later.
+
+An update found later appears only in the top right. The same goes for a first run, starting a room, playing music or recording. The button shows the version, download progress and when the update is ready. It always opens the update window. Press **Restart** there to use a ready update now.
+
+Choose your policy in **Help → Version and updates**.
+
+- **Automatic** is the default on builds with a signed update channel. Downloads wait until playback and recording have stopped and you’re outside a room. Compatible updates take effect on the next launch. If an update changes which rooms you can join, Selecta downloads it but waits for you to choose **Update**.
+- **Notify me** checks for updates and leaves the download to you.
+- **Off** cancels the pending update and leaves checks to you.
+
+Use **Cancel update** to keep the current version on your next launch.
 
 Always open the original `Selecta.exe`. It checks the signature and installed files, then tries the new app alongside the old one. The new version takes over once its window opens. If a first launch fails before that, open the original again to return to the previous version. The library, MIDI settings and recordings stay in the original `Data` folder. Keep a separate backup before moving a portable installation. A rollback cannot undo edits you make to that folder.
 

@@ -56,7 +56,8 @@ pub struct PolledRoom {
     actions: VecDeque<Action>,
 }
 
-const PACE: f64 = media::RELAY_PAGE_MS as f64;
+/// Milliseconds between pages: a web page can only send whole ones.
+const PACE: f64 = 18.;
 
 pub(in crate::stage) fn open(
     lib: Library,
@@ -94,6 +95,15 @@ impl PolledRoom {
     /// The time the caller last gave, in milliseconds.
     pub fn now(&self) -> f64 {
         self.client.given
+    }
+
+    /// A share of the room's exact mix, for a caller with time to spare.
+    pub fn catch_up(&mut self) {
+        if let Some((link, _)) = &self.link
+            && let Err(e) = self.client.replay_step(link)
+        {
+            self.client.notice(e);
+        }
     }
 
     /// The next thing to do with the sockets.
@@ -214,6 +224,7 @@ impl PolledRoom {
                 bulk: false,
                 name: self.client.name.clone(),
                 skip: true,
+                backfill: false,
             },
             route,
             opened: now,
@@ -334,13 +345,15 @@ impl PolledRoom {
     }
 
     fn close(&mut self, which: impl Fn(&Line) -> bool) {
-        let (gone, kept) = std::mem::take(&mut self.lines)
-            .into_iter()
-            .partition(|l| which(l));
-        self.lines = kept;
-        for l in gone {
-            self.actions.push_back(Action::Close(l.conn));
-        }
+        // Every audio callback checks for a cancelled handoff. Keep the
+        // socket storage in place while the same connection plays on.
+        self.lines.retain(|line| {
+            if !which(line) {
+                return true;
+            }
+            self.actions.push_back(Action::Close(line.conn));
+            false
+        });
     }
 
     fn pass(&mut self, link: &mut SessionLink, net: &mut Receiver<Input>) -> Result<()> {

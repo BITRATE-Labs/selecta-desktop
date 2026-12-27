@@ -1,12 +1,12 @@
-// Breakneck: a flight between giant slabs of light in the dark. They are the
-// logo's bars, they lean as it leans, and one of its colours is lit at a time:
+// Breakneck: a flight between giant slabs of light in the dark. They all
+// lean the same way, and one of four colours is lit at a time:
 // the next one on every beat. The space itself is bent into an arc, so a snare
 // can throw the whole road round a corner and stand it on its side in two
 // pictures. Kick lurches the camera, widens the lens and is the only thing
 // that burns white. Bass squeezes the frames, hats chase a light round the
 // nearest ones and the recent spectrum runs off along the edges. Every eight
 // bars the road stalls, dives and comes out somewhere built differently:
-// leaning frames, the whole mark as a gate, or bare pylons. One bar in each
+// leaning frames, a gate of bars, or bare pylons. One bar in each
 // phrase stands perfectly still.
 import type { Scene } from "../scene";
 
@@ -60,27 +60,17 @@ export default {
       float R = 1.55 * (1. - .3 * bass) * (1. + OPEN), d;
       p.x -= LEAN * p.y;
       if (kind == 1.) {
-        // The logo as a gate, far too big. It splits down the middle at the
-        // last moment to let us by.
+        // Bars as a gate, far too big, as tall as the sound. It splits down the
+        // middle at the last moment to let us by.
         p.xy /= 1.15 + OPEN * .7;
         float right = step(0., p.x);
         p.x -= (right * 2. - 1.) * 1.5 * smoothstep(11., 3., along) * (1. - .35 * bass);
-        if (OWN) {
-          float big_ = 2.5 / logoHalf.y;
-          vec2 o = vec2(p.x + LEAN * p.y, p.y) / big_;
-          // Nothing of the other half may cross the gap.
-          float f = max(ownFlat(o) * big_, (1. - 2. * right) * p.x);
-          vec2 w = vec2(f, abs(lz) - .45);
-          d = (length(max(w, 0.)) + min(max(w.x, w.y), 0.)) * .87;
-          seam = max(abs(w.x), abs(w.y));
-        } else {
-          float bar = clamp(floor(p.x / 1.5), right * 2. - 2., right * 2. - 1.);
-          float tall = 2.5 + 1.8 * past(.1 + .2 * (bar + 2.), clamp(along / 60., 0., 1.));
-          vec3 q = abs(vec3(p.x - (bar + .5) * 1.5, p.y, lz)) - vec3(.43, tall, .45);
-          d = (length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.)) * .87;
-          seam = abs(middle(q));
-          gate = mod(bar + 2. + k, 240.);
-        }
+        float bar = clamp(floor(p.x / 1.5), right * 2. - 2., right * 2. - 1.);
+        float tall = 2.5 + 1.8 * past(.1 + .2 * (bar + 2.), clamp(along / 60., 0., 1.));
+        vec3 q = abs(vec3(p.x - (bar + .5) * 1.5, p.y, lz)) - vec3(.43, tall, .45);
+        d = (length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.)) * .87;
+        seam = abs(middle(q));
+        gate = mod(bar + 2. + k, 240.);
       } else if (kind == 2.) {
         // Pylons to the sky, left and right by turns, and more behind them.
         float out_ = abs(p.x + way * .55) - 1.35 * (1. - .2 * bass) - OPEN;
@@ -152,7 +142,7 @@ export default {
       return prev(at) * .9 * in_.x * in_.y;
     }`,
   draw: `
-    // Outside: a hall of lit logo bars far too big to be there.
+    // Outside: a hall of lit bars far too big to be there.
     vec3 hall(vec3 rd) {
       vec2 c = turn(ROLL * .5) * rd.xy / max(abs(rd.z), .05);
       float z = min(13. / max(length(c), .02), 150.);
@@ -223,13 +213,12 @@ export default {
       c *= mix(.6 + .2 * drop + .9 * kick + 1.1 * snare, 1., calm);
       // The end of a build strobes.
       c *= 1. + 2.5 * step(.6, build) * step(.5, fract(beat * 4.));
-      float d = length(p), hit = exp(-dropAge * 1.6);
+      float d = length(p);
       along = 0.;
-      // The road floods with the logo's colour, and drains over a bar.
+      // The road floods with that colour, and drains over a bar.
       float flood = exp(-dropAge * .5) * step(dropAge, 16.);
       vec3 dye = mix(uInk[0], uInk[1], .5 + .5 * sin(d * 3. - dropAge * 2.));
-      c = mix(c, dye * (luma(c) * 2.2 + .14), .85 * flood);
-      c += ink(floor(beat)) * hit * 7. * exp(-dropAge * 9. - d);
+      c = mix(c, dye * (luma(c) * 2.2 + .08), .85 * flood);
       // A new place opens with a ring too.
       c += ink(floor(beat)) * 1.5 * exp(-FRESH * 2.5) * step(2., dropAge) * glow(d - FRESH * 2.4, .02 + .05 * FRESH) * (1. - calm);
       return c * (1. - .12 * dot(p, p));

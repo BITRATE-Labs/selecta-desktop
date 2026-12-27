@@ -1,50 +1,34 @@
-// Logo ink: the logo is the ink, and the picture is what the music does to it.
-// Each of its pieces is a nozzle with its own pigment, fed by its own band. A
-// downbeat lays the whole mark down, legible for a moment, and then it is
-// carried away: the bath shears in lanes along the logo's slant, the kick
-// pushes it out from the mark, the snare turns every lane round and the hats
-// comb hairs out of it. The mark is the one logo of the whole show
-// (src/shader/body.ts): every four bars it travels to another place, bleeding
-// as it goes. In a breakdown the ink only rises, like smoke in water. The build
-// draws it all back towards the mark, and the drop bursts it.
-import type { Place } from "../body";
+// Ink: a wheel of leaning bars is the ink, and the picture is what the music
+// does to it. Each bar is a nozzle with its own pigment, fed by its own band. A
+// downbeat lays the whole wheel down for a moment, and then it is carried away:
+// the bath shears in lanes along the slant of the bars, the kick pushes it out
+// from the wheel, the snare turns every lane round and the hats comb hairs out
+// of it. Every four bars it drifts to another place, bleeding as it goes. In a
+// breakdown the ink only rises, like smoke in water. The build draws it all
+// back towards the wheel, and the drop bursts it.
 import type { Scene } from "../scene";
 
-const places: Place[] = [
-  [0, 0, 1],
-  [0.8, 0.7, 0.72],
-  [0, -0.4, 0.92],
-  [-0.8, -0.7, 0.72],
+/** Across, up and how large. */
+const places = [
+  [0, 0, 0.84],
+  [0.95, 0.25, 0.6],
+  [0, -0.1, 0.78],
+  [-0.95, -0.25, 0.6],
 ];
 
 export default {
-  name: "Logo ink",
+  name: "Ink",
   simSize: [320, 180],
   steeps: true,
   common: `
-    // The mark is the show's own logo, wherever it is on its way now.
-    #define AT bodySpot
+    #define AT vec2(own[3], own[4])
+    #define BIG own[5]
     #define STAMP_ own[0]
     #define PULL own[1]
     #define SPREAD own[2]
     // Along the slant, and across it.
     const vec2 ALONG = vec2(.2756, .9613), ACROSS = vec2(.9613, -.2756);
-    // A drop is laid down whole, also when the logo itself is still far away.
-    #define FAR_OFF (dropAge < .5 && uBody.z < .5)
-    float inkScale() { return FAR_OFF ? logoFit(res.x / res.y * .92, .82) : bodyScale(); }
-    vec2 inkAt(vec2 p) { return FAR_OFF ? p / inkScale() : bodyAt(p); }
-    float mark(vec2 p) {
-      vec2 q = inkAt(p);
-      if (OWN) ownDeep(q); // which piece
-      return logoFlat(q) * inkScale();
-    }
-    vec3 pigment(vec2 p) { return logoPaint(inkAt(p)); }
-    // What it bleeds: its strongest colours, by piece, and the pale one rarely.
-    vec3 bleed(vec2 p) {
-      if (!OWN) return pigment(p);
-      float which = mod(logoBar + floor(beat / 4.), 5.);
-      return uInk[which < 2. ? 1 : which < 4. ? 0 : 2];
-    }`,
+    float mark(vec2 p) { return wheelFlat(turn(-.12 * beat * PI / 4.) * (p - AT) / BIG) * BIG; }`,
   // The bath: xy is how far the ink moves in one step.
   sim: `
     vec4 sim(vec2 uv, vec2 p) {
@@ -92,8 +76,8 @@ export default {
     vec4 draw(vec2 uv, vec2 p) {
       float d = mark(p);
       if (d > .1) return vec4(0);
-      vec3 ink = bleed(p);
-      float piece = logoBar, inside = smoothstep(.03, -.03, d);
+      vec3 ink = barColor(wheelBar);
+      float piece = wheelBar, inside = smoothstep(.03, -.03, d);
       // Each piece has a band: the first bleeds on the bass, the last on hats.
       float open = piece < .5 ? .5 * bass * bass + kick : piece < 1.5 ? mid * mid * .7 + kick * .6 : piece < 2.5 ? snare + .3 * mid * mid : hat * .8 + .4 * high;
       // Threads, not floods: it leaves through a few openings, never in rows.
@@ -122,20 +106,26 @@ export default {
       c *= .8 + .7 * kick + .35 * snare;
       return c + blur(uv) * (.12 + .25 * kick);
     }`,
-  // Every four bars it goes somewhere else, and it is always whole.
-  place: (s) =>
-    s.dropAge < 16
-      ? [0, 0, 1]
-      : s.quiet
-        ? [0, 0, 0.8]
-        : places[Math.floor(s.beat / 16) % 4],
-  each: ({ signal: s }) => {
+  focus: ([, , , x, y, big]) => [x, y, 0.45 * big],
+  each: ({ signal: s }, mem) => {
     const rise = s.quiet ? Math.min(1, s.build / s.calm) : 0,
       landed = s.dropAge < 0.4;
+    // It is carried from place to place, never set down.
+    const dt = Math.min(0.1, Math.max(0, s.time - (mem.t ?? s.time)));
+    mem.t = s.time;
+    const to =
+      s.dropAge < 16 || s.quiet
+        ? places[0]
+        : places[Math.floor(s.beat / 16) % 4];
+    const at = to.map(
+      (v, i) =>
+        (mem["p" + i] = v + ((mem["p" + i] ?? v) - v) * Math.exp(-dt / 0.7)),
+    );
     return [
       landed ? 1 : !s.quiet && s.beat % 4 < 0.14 ? 0.95 : 0,
       rise ** 1.5,
       s.dropAge > 0.4 && s.dropAge < 3 ? Math.exp(-s.dropAge * 1.2) : 0,
+      ...at,
     ];
   },
 } satisfies Scene;

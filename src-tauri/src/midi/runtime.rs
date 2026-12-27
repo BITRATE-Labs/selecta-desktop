@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -63,7 +62,7 @@ impl Default for Preferences {
             automatic: true,
             feedback: true,
             remaining: false,
-            jog_media: false,
+            jog_media: true,
             fader_start: false,
             ticks: 3600,
         }
@@ -276,13 +275,10 @@ impl Midi {
     pub(crate) fn configure(&self, desk: &Arc<Desk>, change: Setting) -> Result<()> {
         {
             let _write = self.writer.lock();
-            let settings = change.apply(self.prefs())?;
-            let f = self.path.with_file_name("controller.json");
-            fs::write(
-                f.with_extension("tmp"),
-                serde_json::to_vec_pretty(&settings)?,
-            )?;
-            fs::rename(f.with_extension("tmp"), f)?;
+            let previous = self.prefs();
+            let settings = change.apply(previous)?;
+            self.preferences
+                .record_options("midi.", &previous, &settings);
             *self.settings.lock() = settings;
         }
         if matches!(change, Setting::Automatic(_) | Setting::Feedback(_)) && !Self::isolated(desk) {
@@ -477,12 +473,12 @@ impl Midi {
         let missed = switches
             .iter()
             .any(|(target, x)| desk.switch(target, *x).is_some_and(|now| now != *x));
-        let mut news = String::from("Your controller is back.");
+        let mut news = String::from("Controller back.");
         if waits {
-            news += " Move a fader or knob to its place on screen to pick it up.";
+            news += " Match faders and knobs to the screen.";
         }
         if missed {
-            news += " If you moved a switch or selector, move it away and back to use it.";
+            news += " Move changed switches away and back.";
         }
         if waits || missed {
             desk.warn(news);
@@ -915,7 +911,7 @@ impl Midi {
             {
                 desired = Some((scan, p, model))
             } else if pref.feedback {
-                notice = "Controller active. Choose its light output in MIDI ports.".into()
+                notice = "Choose the controller’s light output in MIDI ports.".into()
             }
         }
         let lights = desired.as_ref().filter(|_| pref.feedback);
@@ -935,7 +931,7 @@ impl Midi {
                         out.connection = Some((port.id(), conn));
                         fresh = true;
                     }
-                    Err(_) => notice = "Controller active. Light output busy.".into(),
+                    Err(_) => notice = "Light output busy.".into(),
                 }
             }
         }

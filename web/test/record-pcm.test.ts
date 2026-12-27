@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stereo, wav } from "../src/record-pcm.ts";
+import { hearRecording } from "../src/record-monitor.ts";
+
+test("recording monitor follows the announced pair only and leaves the master tap clean", () => {
+  const stereo = () => [new Float32Array(2), new Float32Array(2)];
+  const input = [Float32Array.of(0.5, -0.25), Float32Array.of(-0.5, 0.25)];
+  const main = stereo(),
+    cue = stereo(),
+    clean = stereo();
+  const outputs = [main, cue, clean];
+  assert.ok(hearRecording(input, outputs, false, 0.5));
+  assert.deepEqual(main, [
+    Float32Array.of(0.25, -0.125),
+    Float32Array.of(-0.25, 0.125),
+  ]);
+  assert.deepEqual(cue, stereo());
+  assert.deepEqual(clean, stereo());
+  // A short event can reach just one sample on the other channel, even
+  // with a muted local output. Reject the entire quantum.
+  main.forEach((x) => x.fill(0));
+  clean[1][1] = 0.125;
+  assert.equal(hearRecording(input, outputs, false, 1), false);
+  assert.deepEqual(main, stereo());
+  assert.equal(hearRecording(input, outputs, true, -1), false);
+  assert.deepEqual(cue, stereo());
+  assert.ok(hearRecording(input, outputs, true, 1));
+  assert.deepEqual(cue, input);
+  assert.deepEqual(main, stereo());
+  assert.deepEqual(clean, [Float32Array.of(0, 0), Float32Array.of(0, 0.125)]);
+});
 
 test("master PCM preserves stereo order, clipping and partial blocks in a seekable WAV", async () => {
   const bytes = new DataView(new ArrayBuffer(12));

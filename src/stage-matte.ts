@@ -1,4 +1,9 @@
 import { frameKey } from "./stage-frame.ts";
+import { videoPass } from "./stage-video-pass.ts";
+
+function waitingForFrame(v: HTMLVideoElement, w: number, h: number) {
+  return v.seeking || v.readyState < 2 || !w || !h;
+}
 
 // Decode a grayscale video into an alpha matte on the GPU. An ordinary
 // opaque WebM has alpha=1 everywhere, even over the black background.
@@ -10,21 +15,9 @@ function createMatte() {
     depth: false,
   });
   if (!gl) return;
-  const program = gl.createProgram()!;
-  for (const [type, src] of [
-    [
-      gl.VERTEX_SHADER,
-      `#version 300 es
- out vec2 uv;
- void main(){
- vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
- uv=vec2(p.x,1.-p.y);
- gl_Position=vec4(p*2.-1.,0.,1.);
- }`,
-    ],
-    [
-      gl.FRAGMENT_SHADER,
-      `#version 300 es
+  const uniforms = videoPass(
+    gl,
+    `#version 300 es
  precision mediump float;
  uniform sampler2D video;
  uniform bool flip;
@@ -38,29 +31,21 @@ function createMatte() {
  if(coverage!=0.) a=pow(clamp(a,0.,1.),exp2(-coverage*2.));
  color=vec4(a);
  }`,
-    ],
-  ] as const) {
-    const shader = gl.createShader(type)!;
-    gl.shaderSource(shader, src);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    gl.deleteShader(shader);
-  }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
-  gl.useProgram(program);
-  const flip = gl.getUniformLocation(program, "flip");
-  const feather = gl.getUniformLocation(program, "feather");
-  const coverage = gl.getUniformLocation(program, "coverage");
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    ["flip", "feather", "coverage"],
+  );
+  if (!uniforms) return;
+  const { flip, feather, coverage } = uniforms;
   let source: WeakRef<HTMLVideoElement> | undefined;
   let decoded: number | undefined;
   let textureWidth = 0,
     textureHeight = 0;
   let mipmaps = false;
+  const fit = (width: number, height: number) => {
+    if (canvas.width === width && canvas.height === height) return;
+    canvas.width = width;
+    canvas.height = height;
+    gl.viewport(0, 0, width, height);
+  };
   return (
     v: HTMLVideoElement,
     invert: boolean,
@@ -71,19 +56,12 @@ function createMatte() {
   ) => {
     const same = source?.deref() === v;
     const { videoWidth: w, videoHeight: h } = v;
-    if (v.seeking || v.readyState < 2 || !w || !h) {
+    if (waitingForFrame(v, w, h)) {
       if (!same) return;
     } else {
       const frame = frameKey(v);
       // Keep the source texture intact. Only shade pixels the monitor can show.
-      const width = Math.min(w, maxWidth);
-      const height = Math.min(h, maxHeight);
-      const resize = canvas.width !== width || canvas.height !== height;
-      if (resize) {
-        canvas.width = width;
-        canvas.height = height;
-        gl.viewport(0, 0, width, height);
-      }
+      fit(Math.min(w, maxWidth), Math.min(h, maxHeight));
       if (
         !same ||
         frame !== decoded ||

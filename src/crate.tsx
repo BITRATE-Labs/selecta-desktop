@@ -1,8 +1,5 @@
-import { canDragSong, providerReference } from "./deck-drop";
-import { badgeDetails, type Badge, type DropMatch } from "./discovery";
 import { useTrackSelection } from "./track-selection";
 import { PlayedContext } from "./mix-context";
-import { startRowDrag } from "./row-drag";
 import { useTextScale } from "./display";
 import {
   memo,
@@ -16,121 +13,36 @@ import {
   type DragEvent,
   type MouseEvent,
 } from "react";
-import {
-  type Song,
-  type DeckSlots,
-  sides,
-  cssSide,
-  letter,
-  clock,
-  HZ,
-  complain,
-} from "./api";
+import { type Song, complain } from "./api";
 import { type Column, columnName } from "./layout";
-import { displayKey, keyHint, djPlays, tempo, type Playlist } from "./music";
+import type { Playlist } from "./music";
 import { Icon } from "./icons";
-import { hint } from "./deck-hints";
-import {
-  acceptsPlaylist,
-  grabTrack,
-  movingRow,
-  placeTrack,
-} from "./track-drag";
+import { acceptsPlaylist, movingRow, placeTrack } from "./track-drag";
 import { playlistPositions } from "./playlist-additions";
-import { Sleeve } from "./cover";
+import { MissingTracks } from "./missing-tracks";
+import { useComputers } from "./computers";
+import { trackRow, type Field, type RowProps } from "./crate-row";
+export { field } from "./crate-row";
 
-export type Sort = { by: "title" | Column | "order"; desc: boolean };
-type Field = Exclude<Sort["by"], "order">;
+export type Sort = { by: Field | "order"; desc: boolean };
 const names = { title: "Title", ...columnName };
-const tags: Partial<Record<Column, string>> = {
-  album: "Album",
-  genre: "Genre",
-  rating: "Rating",
-  date: "DateAdded",
-  last: "LastPlayed",
-  label: "Label",
-  mix: "Mix",
-  year: "Year",
-  comments: "Comments",
-  kind: "Kind",
-  bitrate: "BitRate",
-  sample: "SampleRate",
-  size: "Size",
-  composer: "Composer",
-  remixer: "Remixer",
-  grouping: "Grouping",
-  number: "TrackNumber",
-  disc: "DiscNumber",
-  colour: "Colour",
-};
 const widths: Partial<Record<Field, number>> = {
   title: 120,
   artist: 75,
   bpm: 50,
   key: 43,
   plays: 71,
-  local: 84,
-  source: 92,
   length: 60,
   rating: 62,
-  disc: 56,
   year: 54,
-  size: 82,
-  cue: 62,
-  drop: 62,
-  edit: 92,
   count: 82,
-  kind: 78,
+  colour: 52,
+  from: 62,
+  kind: 88,
   comments: 180,
+  playlistNote: 180,
   info: 230,
-  file: 155,
 };
-export function field(t: Song, k: Field, camelot: boolean) {
-  switch (k) {
-    case "title":
-    case "artist":
-      return t[k];
-    case "key":
-      return displayKey(t.key, camelot);
-    case "bpm":
-      return t.tagged ? t.marks.bpm : "";
-    case "local":
-      return t.localPlays ?? 0;
-    case "source":
-      return t.sourcePlays ?? 0;
-    case "plays":
-      return djPlays(t);
-    case "file":
-      return t.path.split(/[\\/]/).pop() ?? "";
-    case "info":
-      return t.path;
-    case "edit":
-      return t.id.slice(0, 8);
-    case "cue":
-    case "drop":
-      return t.unavailable ? "" : t.marks[k];
-    case "length":
-      return Number(t.meta?.TotalTime) || "";
-    case "count":
-      return (
-        (t.mine?.cues.length ?? 0) +
-        (t.source?.cues.filter((c) => !t.mine?.hidden.includes(c.key)).length ??
-          0)
-      );
-    default:
-      return t.meta?.[tags[k] ?? ""] ?? "";
-  }
-}
-function cell(t: Song, k: Field, camelot: boolean) {
-  const v = field(t, k, camelot);
-  if (v === "") return k === "bpm" && !t.unavailable ? "Set grid" : "";
-  if (k === "length") return clock(Number(v) * HZ);
-  if (k === "bpm") return tempo(Number(v));
-  if (k === "size" && Number(v) > 0)
-    return (Number(v) / 1048576).toFixed(1) + " MB";
-  if (k === "cue" || k === "drop") return clock(Number(v));
-  return String(v);
-}
 export type ColumnSizes = Partial<Record<Field, number>>;
 function ColumnGrip({
   field,
@@ -193,29 +105,148 @@ export function here(e: MouseEvent<HTMLElement>): Point {
     : { x: r.left, y: r.bottom };
 }
 
-function dropHint(match: DropMatch) {
-  const history = {
-    practice: "These tracks have only been paired in practice",
-    live: "These tracks have played together live",
-    new: "No live pairing in saved sets",
-    unknown: "",
-  }[match.history];
-  return [
-    "Deck " +
-      match.deck +
-      " at " +
-      clock(match.source) +
-      (match.candidate == null
-        ? ""
-        : " ↔ this track at " + clock(match.candidate)),
-    "Bass arrives " +
-      match.beats +
-      (match.beats === 1 ? " beat" : " beats") +
-      " later on both",
-    history,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function columnStyle(
+  sizes: ColumnSizes,
+  keys: Field[],
+  numbers: boolean,
+  displayed: Playlist | undefined,
+  tracks: number,
+  scale: number,
+  row: number,
+  head: number,
+) {
+  const width = (k: Field) =>
+    sizes[k] ?? Math.ceil((widths[k] ?? 111) * (1 + (scale - 1) * 0.83));
+  const digits = String(displayed?.ids.length ?? tracks).length;
+  const gutter = numbers
+    ? Math.ceil(
+        (Math.max(2, digits) * 8 + (displayed?.overlay ? 20 : 14)) * scale,
+      )
+    : 0;
+  return {
+    "--columns":
+      (gutter ? gutter + "px " : "") +
+      keys
+        .map((k) =>
+          sizes[k]
+            ? width(k) + "px"
+            : "minmax(" +
+              width(k) +
+              "px," +
+              (k === "title" ? 2.2 : k === "artist" ? 1.35 : 0.45) +
+              "fr)",
+        )
+        .join(" "),
+    "--min": keys.reduce((n, k) => n + width(k), gutter) + "px",
+    "--row-height": row + "px",
+    "--column-height": head + "px",
+  } as CSSProperties;
+}
+function visibleRange(
+  length: number,
+  top: number,
+  row: number,
+  height: number,
+) {
+  const start =
+    length < 80
+      ? 0
+      : Math.min(
+          Math.max(0, length - 1),
+          Math.max(0, Math.floor(top / row) - 5),
+        );
+  const end =
+    length < 80
+      ? length
+      : Math.min(length, start + Math.ceil(height / row) + 12);
+  return { start, end };
+}
+type HeaderProps = {
+  sizes: ColumnSizes;
+  resize?: (sizes: ColumnSizes) => void;
+  sort: Sort;
+  setSort: (s: Sort) => void;
+  options: (p: Point) => void;
+};
+function ColumnHeaders({
+  sizes,
+  resize,
+  sort,
+  setSort,
+  options,
+  numbers,
+  displayed,
+  keys,
+}: HeaderProps & { numbers: boolean; displayed?: Playlist; keys: Field[] }) {
+  return (
+    <div className="songHead" onContextMenu={(e) => options(here(e))}>
+      {numbers && (
+        <button
+          data-id="sort-order"
+          className="positionHead"
+          aria-label={displayed ? "Playlist position" : "Library order"}
+          data-hint={
+            displayed ? "Restore playlist order" : "Restore library order"
+          }
+          data-sort={sort.by === "order" ? "ascending" : "none"}
+          onClick={() => setSort({ by: "order", desc: false })}
+        >
+          #
+        </button>
+      )}
+      {keys.map((k) => {
+        const first = [
+          "plays",
+          "date",
+          "last",
+          "rating",
+          "count",
+          "year",
+          "kind",
+        ].includes(k);
+        const active = sort.by === k;
+        return (
+          <div className="columnHeading" key={k}>
+            <button
+              data-id={"sort-" + k}
+              data-sort={
+                active ? (sort.desc ? "descending" : "ascending") : "none"
+              }
+              onClick={() =>
+                setSort({ by: k, desc: active ? !sort.desc : first })
+              }
+            >
+              {names[k]}
+              {active && (
+                <span className={sort.desc ? "" : "ascending"}>
+                  <Icon name="down" size={10} />
+                </span>
+              )}
+            </button>
+            {resize && (
+              <ColumnGrip
+                field={k}
+                onSize={(value) => {
+                  const next = { ...sizes };
+                  if (value === undefined) delete next[k];
+                  else next[k] = value;
+                  resize(next);
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+      <button
+        data-id="columns"
+        aria-label="Choose columns"
+        className="columnButton"
+        onClick={(e) => options(here(e))}
+      >
+        <Icon name="columns" size={14} />
+      </button>
+    </div>
+  );
 }
 
 export const CrateRows = memo(function CrateRows({
@@ -231,6 +262,8 @@ export const CrateRows = memo(function CrateRows({
   numbers,
   emptyMessage,
   rows,
+  all,
+  missing,
   index,
   select,
   open,
@@ -242,38 +275,27 @@ export const CrateRows = memo(function CrateRows({
   options,
   actions,
   camelot,
-}: {
-  pane: number;
-  source: string;
-  reasons?: ReadonlyMap<string, string>;
-  badges?: ReadonlyMap<string, Badge>;
-  dropMatches?: ReadonlyMap<string, DropMatch>;
-  emptyMessage?: ReactNode;
-  playlist?: Playlist;
-  sorting: boolean;
-  sizes: ColumnSizes;
-  resize?: (sizes: ColumnSizes) => void;
-  numbers: boolean;
-  rows: Song[];
-  index: number;
-  select: (id: string, occurrence: number) => void;
-  open: (song: Song, shift?: boolean) => void;
-  loaded: DeckSlots<string>;
-  show: Column[];
-  dense: boolean;
-  sort: Sort;
-  setSort: (s: Sort) => void;
-  options: (p: Point) => void;
-  actions: (s: Song, p: Point, occurrence?: number, bulk?: Song[]) => void;
-  camelot: boolean;
-}) {
+}: RowProps &
+  HeaderProps & {
+    pane: number;
+    source: string;
+    emptyMessage?: ReactNode;
+    playlist?: Playlist;
+    sorting: boolean;
+    /** The rows before missing tracks were left out. */
+    all: Song[];
+    missing: number;
+    show: Column[];
+    dense: boolean;
+    actions: (s: Song, p: Point, occurrence?: number, bulk?: Song[]) => void;
+  }) {
+  // Rows of a computer that comes or goes.
+  useComputers();
   const played = useContext(PlayedContext);
   const root = useRef<HTMLDivElement>(null),
     scale = useTextScale(),
     row = Math.ceil((dense ? 22 : 28) * (1 + (scale - 1) * 0.82)),
     head = Math.ceil((dense ? 22 : 24) * (1 + (scale - 1) * 0.75));
-  const width = (k: Field) =>
-    sizes[k] ?? Math.ceil((widths[k] ?? 111) * (1 + (scale - 1) * 0.83));
   const [top, scroll] = useState(0),
     [height, measure] = useState(300),
     [line, insertion] = useState<number>();
@@ -307,17 +329,28 @@ export const CrateRows = memo(function CrateRows({
       n.scrollTop = y + row + head - n.clientHeight;
     scroll(n.scrollTop);
   }, [index, row, head, height, selected]);
-  const start =
-    rows.length < 80
-      ? 0
-      : Math.min(
-          Math.max(0, rows.length - 1),
-          Math.max(0, Math.floor(top / row) - 5),
-        );
-  const end =
-    rows.length < 80
-      ? rows.length
-      : Math.min(rows.length, start + Math.ceil(height / row) + 12);
+  // Missing rows went or came back, by a click or with their drive. The rest
+  // of the list stays in place under the mouse.
+  const listed = useRef({ rows, all });
+  useLayoutEffect(() => {
+    const old = listed.current;
+    listed.current = { rows, all };
+    if (
+      old.rows.length === rows.length ||
+      old.all.length !== all.length ||
+      !all.every((t, i) => t.id === old.all[i].id)
+    )
+      return;
+    const ids = all.map((t) => t.id);
+    const first = Math.floor(top / row);
+    const was = playlistPositions(ids, old.rows)?.[first] ?? first;
+    const now = playlistPositions(ids, rows);
+    const at = now ? now.findIndex((i) => i >= was) : was;
+    const n = root.current!;
+    n.scrollTop = top && (at < 0 ? rows.length : at) * row + (top % row);
+    scroll(n.scrollTop);
+  }, [rows, all, top, row]);
+  const { start, end } = visibleRange(rows.length, top, row, height);
   // Keep playlist numbers and column widths stable during a background sort.
   // As before, only allow playlist edits once the new order is committed.
   const playlist = sorting ? undefined : displayed;
@@ -333,33 +366,20 @@ export const CrateRows = memo(function CrateRows({
     playlist,
     positions,
     sorting,
+    select,
   );
   const position = (n: number) => positions?.[n] ?? n;
-  const digits = String(displayed?.ids.length ?? rows.length).length;
-  const gutter = numbers
-    ? Math.ceil(
-        (Math.max(2, digits) * 8 + (displayed?.overlay ? 20 : 14)) * scale,
-      )
-    : 0;
   const keys: Field[] = ["title", ...show];
-  const style = {
-    "--columns":
-      (gutter ? gutter + "px " : "") +
-      keys
-        .map((k) =>
-          sizes[k]
-            ? width(k) + "px"
-            : "minmax(" +
-              width(k) +
-              "px," +
-              (k === "title" ? 2.2 : k === "artist" ? 1.35 : 0.45) +
-              "fr)",
-        )
-        .join(" "),
-    "--min": keys.reduce((n, k) => n + width(k), gutter) + "px",
-    "--row-height": row + "px",
-    "--column-height": head + "px",
-  } as CSSProperties;
+  const style = columnStyle(
+    sizes,
+    keys,
+    numbers,
+    displayed,
+    rows.length,
+    scale,
+    row,
+    head,
+  );
   const menu = (t: Song, e: MouseEvent<HTMLElement>, pos: number) => {
     select(t.id, pos);
     const group = selection.items;
@@ -369,6 +389,26 @@ export const CrateRows = memo(function CrateRows({
         : undefined;
     if (!bulk) selection.choose(pos, e);
     actions(t, here(e), playlist ? position(pos) : undefined, bulk);
+  };
+  const view = {
+    reasons,
+    badges,
+    dropMatches,
+    numbers,
+    rows,
+    index,
+    select,
+    open,
+    loaded,
+    camelot,
+    keys,
+    played,
+    displayed,
+    playlist,
+    root,
+    selection,
+    position,
+    menu,
   };
   return (
     <div
@@ -400,6 +440,7 @@ export const CrateRows = memo(function CrateRows({
             ? {
                 index: position(n),
                 id: rows[n].id,
+                row: rows[n].listRow?.row,
                 after,
               }
             : undefined;
@@ -424,276 +465,23 @@ export const CrateRows = memo(function CrateRows({
           style={{ top: head + line * row - (line ? 1 : 0) }}
         />
       )}
-      <div className="songHead" onContextMenu={(e) => options(here(e))}>
-        {numbers && (
-          <button
-            data-id="sort-order"
-            className="positionHead"
-            aria-label={displayed ? "Playlist position" : "Library order"}
-            data-hint={
-              displayed ? "Restore playlist order" : "Restore library order"
-            }
-            data-sort={sort.by === "order" ? "ascending" : "none"}
-            onClick={() => setSort({ by: "order", desc: false })}
-          >
-            #
-          </button>
-        )}
-        {keys.map((k) => {
-          const first = [
-            "plays",
-            "source",
-            "local",
-            "date",
-            "last",
-            "rating",
-            "count",
-            "year",
-          ].includes(k);
-          const active = sort.by === k;
-          return (
-            <div className="columnHeading" key={k}>
-              <button
-                data-id={"sort-" + k}
-                data-sort={
-                  active ? (sort.desc ? "descending" : "ascending") : "none"
-                }
-                data-hint={
-                  k === "plays" ? "Local plays plus imported plays" : undefined
-                }
-                onClick={() =>
-                  setSort({ by: k, desc: active ? !sort.desc : first })
-                }
-              >
-                {names[k]}
-                {active && (
-                  <span className={sort.desc ? "" : "ascending"}>
-                    <Icon name="down" size={10} />
-                  </span>
-                )}
-              </button>
-              {resize && (
-                <ColumnGrip
-                  field={k}
-                  onSize={(value) => {
-                    const next = { ...sizes };
-                    if (value === undefined) delete next[k];
-                    else next[k] = value;
-                    resize(next);
-                  }}
-                />
-              )}
-            </div>
-          );
-        })}
-        <button
-          data-id="columns"
-          aria-label="Choose columns"
-          className="columnButton"
-          onClick={(e) => options(here(e))}
-        >
-          <Icon name="columns" size={14} />
-        </button>
-      </div>
+      <ColumnHeaders
+        sizes={sizes}
+        resize={resize}
+        sort={sort}
+        setSort={setSort}
+        options={options}
+        numbers={numbers}
+        displayed={displayed}
+        keys={keys}
+      />
       <div role="list" aria-label="Track list">
         <div style={{ height: start * row }} />
-        {rows.slice(start, end).map((t, j) => {
-          const slot = position(start + j);
-          const added = displayed?.overlay?.placed.has(slot);
-          const badge = badges?.get(t.id);
-          const reference = t.unavailable && providerReference(t.id);
-          const match = dropMatches?.get(t.id);
-          const badgeHint =
-            badge &&
-            (match
-              ? (badge === "marked" ? badgeDetails.marked + " · " : "") +
-                dropHint(match)
-              : badgeDetails[badge]);
-          const on = sides.filter((i) => loaded[i] === t.id);
-          const label = on.length
-            ? "Loaded on " +
-              (on.length === 1 ? "deck " : "decks ") +
-              on.map(letter).join(", ") +
-              " · "
-            : "";
-          const begin = (data: DataTransfer) => {
-            select(t.id, start + j);
-            return grabTrack(
-              data,
-              t,
-              playlist && {
-                list: playlist,
-                index: slot,
-                fixed: !!playlist.overlay && !added,
-              },
-            );
-          };
-          return (
-            <div
-              key={t.id + "-" + (j + start)}
-              className={[
-                "song",
-                (selection.items?.has(start + j) ?? start + j === index)
-                  ? "selected"
-                  : "",
-                on.length ? "loaded " + cssSide(on[0]) : "",
-                played.has(t.id) ? "played" : "",
-                t.unavailable ? "missing" : "",
-              ].join(" ")}
-              data-position={slot + 1}
-              data-addition={added || undefined}
-              data-track={t.id}
-              data-beatport={t.beatport?.id}
-              data-private={t.privateList || t.privateTrack || undefined}
-              data-loaded={on.map(letter).join(",")}
-              role="listitem"
-              tabIndex={start + j === index ? 0 : -1}
-              aria-haspopup="dialog"
-              aria-label={
-                label +
-                (played.has(t.id) ? "Played this session · " : "") +
-                t.title +
-                " · " +
-                t.artist +
-                (t.unavailable ? " · " + t.unavailable : "") +
-                (added ? " · Local addition" : "")
-              }
-              aria-posinset={start + j + 1}
-              aria-setsize={rows.length}
-              onClick={(e) => {
-                if ((e.target as Element).closest("button")) return;
-                e.currentTarget.focus({ preventScroll: true });
-                select(t.id, start + j);
-                if (selection.choose(start + j, e)) return;
-                if (
-                  e.shiftKey &&
-                  e.detail === 1 &&
-                  !e.button &&
-                  !(e.target as Element).closest("button")
-                )
-                  open(t, true);
-              }}
-              onDoubleClick={(e) => {
-                if (
-                  e.button ||
-                  e.ctrlKey ||
-                  e.metaKey ||
-                  e.shiftKey ||
-                  (e.target as Element).closest("button")
-                )
-                  return;
-                e.preventDefault();
-                open(t);
-              }}
-              onContextMenu={(e) => menu(t, e, start + j)}
-              draggable={canDragSong(t)}
-              onPointerDown={(e) => {
-                if (
-                  canDragSong(t) &&
-                  root.current &&
-                  !(e.target as Element).closest("button")
-                )
-                  startRowDrag(e.nativeEvent, root.current, begin);
-              }}
-              onDragStart={(e) => begin(e.dataTransfer)}
-            >
-              {numbers && (
-                <span
-                  className="rowPosition"
-                  data-hint={added ? "Added in Selecta only" : undefined}
-                >
-                  {added && <span aria-hidden="true">+</span>}
-                  {slot + 1}
-                </span>
-              )}
-              {keys.map((k) => (
-                <span
-                  key={k}
-                  {...(k === "key" ? keyHint(t.key, camelot) : {})}
-                  {...(k === "title" && reasons?.has(t.id)
-                    ? { "data-hint": t.title + " · " + reasons.get(t.id) }
-                    : {})}
-                  data-hint-clip={k === "title" || k === "artist" || undefined}
-                  className={"cell " + k + (k === "title" ? " trackCell" : "")}
-                >
-                  {k === "title" && (
-                    <>
-                      {!numbers && added && (
-                        <span
-                          className="addedInline"
-                          data-hint="Added in Selecta only"
-                        >
-                          +{" "}
-                        </span>
-                      )}
-                      {on.map((i) => (
-                        <b key={i} className={cssSide(i)} />
-                      ))}
-                      {/* Covers stay in one column; status marks follow them. */}
-                      {reference ? (
-                        <span
-                          className="referenceBadge"
-                          data-hint={t.unavailable}
-                        >
-                          {reference === "SoundCloud" ? "SC" : "BP"} link
-                        </span>
-                      ) : (
-                        <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
-                      )}
-                      {badge && (
-                        <span
-                          className="recommendBadge"
-                          role="img"
-                          aria-label={badgeHint}
-                          data-hint={badgeHint}
-                        >
-                          {
-                            {
-                              marked: "◆",
-                              delayed: "⇊",
-                              release: "✦",
-                              added: "✚",
-                              practice: "♬",
-                              debut: "☆",
-                              livePair: "●",
-                              practicedPair: "◇",
-                            }[badge]
-                          }
-                        </span>
-                      )}
-                      {(t.privateList || t.privateTrack) && (
-                        <span
-                          className="trackPrivacy"
-                          {...hint(
-                            "Private track",
-                            "Stays on this computer. A B2B room asks before sharing it.",
-                          )}
-                        >
-                          <Icon name="lock" size={13} />
-                        </span>
-                      )}
-                      {t.unavailable && !reference && (
-                        <span
-                          data-hint={t.unavailable}
-                          aria-label={t.unavailable}
-                        >
-                          <Icon
-                            name={t.beatport ? "update" : "warning"}
-                            size={t.beatport ? 14 : 13}
-                          />
-                        </span>
-                      )}
-                    </>
-                  )}
-                  {cell(t, k, camelot)}
-                </span>
-              ))}
-            </div>
-          );
-        })}
+        {rows.slice(start, end).map((t, j) => trackRow(t, start + j, view))}
         <div style={{ height: (rows.length - end) * row }} />
       </div>
-      {!rows.length && (emptyMessage ?? <p>No tracks in this view</p>)}
+      {!rows.length && !missing && (emptyMessage ?? <p>No tracks</p>)}
+      <MissingTracks id={String(pane)} count={missing} />
     </div>
   );
 });

@@ -11,17 +11,14 @@ import {
 } from "react";
 import { meterHeight, peakColor, meterBands } from "./level-scale";
 import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
-import { watchMeter, type Bus } from "./motion";
+import { listen, watchMeter, type Bus } from "./motion";
 import { Icon } from "./icons";
 
 import { bars, logoPulse } from "./logo-bars";
 import { fitCanvas } from "./fit-canvas";
-export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
+import { WindowTools } from "./window-tools";
+export function Logo({ live = false }: { live?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const input = useRef(levels);
-  useLayoutEffect(() => {
-    input.current = levels;
-  }, [levels]);
   useLayoutEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
@@ -34,7 +31,10 @@ export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
       glow: 0,
     }));
     const still = state;
-    let drawn = "";
+    const key = () =>
+      state.map((b) => b.height.toFixed(2) + "," + b.glow.toFixed(2)).join();
+    const resting = key();
+    let drawn = resting;
     const draw = () => {
       const { width, height } = canvas;
       // The mark sits in a 41 by 40 box around (-4, -8).
@@ -68,35 +68,53 @@ export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
       }
     };
     const unfit = fitCanvas(canvas, draw);
-    if (!input.current) return unfit;
+    if (!live) return unfit;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    const pulse = logoPulse("header");
-    let frame = 0;
+    let pulse = logoPulse("header");
+    let frame: number | undefined;
+    let master = 0,
+      bass = 0,
+      until = 0;
     const paint = (time: number) => {
-      const l = input.current;
-      const next = pulse(time, l?.master ?? 0, l?.band_peaks?.[0]?.[3] ?? 0);
-      state = reduced.matches ? still : next;
-      const key = state
-        .map((b) => b.height.toFixed(2) + "," + b.glow.toFixed(2))
-        .join();
-      if (key !== drawn) {
-        drawn = key;
+      const active = time < until && !reduced.matches;
+      state = reduced.matches
+        ? still
+        : pulse(time, active ? master : 0, active ? bass : 0);
+      const next = key();
+      if (next === resting) state = still;
+      if (next !== drawn) {
+        drawn = next;
         draw();
       }
-      if (!reduced.matches) frame = requestAnimationFrame(paint);
+      if (active || next !== resting) frame = requestAnimationFrame(paint);
+      else {
+        frame = undefined;
+        pulse = logoPulse("header");
+      }
     };
+    // Level-only changes don't render the desk. Follow its existing transport
+    // readings, leaving the display asleep once the last pulse has settled.
+    const off = listen((packet) => {
+      master = packet?.levels.master ?? 0;
+      bass = packet?.levels.band_peaks?.[0]?.[3] ?? 0;
+      // Below a hundredth of a pixel. Also let a disconnected source fade
+      // after one missed slow reading (500 ms).
+      until = master > 1e-8 || bass > 1e-4 ? performance.now() + 750 : 0;
+      if (until && !reduced.matches && frame === undefined)
+        frame = requestAnimationFrame(paint);
+    });
     const restart = () => {
-      cancelAnimationFrame(frame);
+      if (frame !== undefined) cancelAnimationFrame(frame);
       paint(performance.now());
     };
     reduced.addEventListener("change", restart);
-    restart();
     return () => {
+      off();
       unfit();
-      cancelAnimationFrame(frame);
+      if (frame !== undefined) cancelAnimationFrame(frame);
       reduced.removeEventListener("change", restart);
     };
-  }, []);
+  }, [live]);
   return <canvas ref={ref} className="logo" aria-hidden="true" />;
 }
 /** Scrolls to a control, focuses it and outlines it for a moment. */
@@ -112,6 +130,7 @@ export function Pop({
   title,
   heading,
   close,
+  space,
   children,
 }: {
   title: string;
@@ -119,6 +138,8 @@ export function Pop({
   closeId?: string;
   dismissOutside?: boolean;
   close: () => void;
+  /** What Space does in this window, in place of the focused control. */
+  space?: () => void;
   children: ReactNode;
 }) {
   const r = useRef<HTMLDialogElement>(null);
@@ -133,6 +154,20 @@ export function Pop({
     el.showModal();
     return () => el.close();
   }, []);
+  useEffect(() => {
+    if (!space) return;
+    // On the page: a button that turns off takes the focus out of the window.
+    const press = (e: KeyboardEvent) => {
+      if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey) return;
+      const at = e.target as Node;
+      if (at !== document.body && !r.current!.contains(at)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) space();
+    };
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, [space]);
   return (
     <dialog
       ref={r}
@@ -164,6 +199,7 @@ export function Pop({
         </button>
       </div>
       {children}
+      <WindowTools />
     </dialog>
   );
 }
@@ -548,7 +584,7 @@ const Rail = memo(function Rail(props: FaderProps) {
   const { ghost, locked, hint } = usePhysical(
     attr["data-midi"],
     fraction,
-    !!pitch && (props.pickup != null || !!props.parked),
+    props.parked,
   );
   const muted = props.muted || locked;
   const reset = () => {

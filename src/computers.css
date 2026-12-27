@@ -20,38 +20,15 @@
   padding: 0 6px;
   font-size: 12px;
 }
-.song[data-track^="pc:"].missing {
+.song.far:not(.selected) {
   opacity: 0.5;
 }
-.computerCopies {
-  position: fixed;
-  z-index: 21;
-  right: 12px;
-  bottom: 48px;
-  display: grid;
-  gap: 6px;
-  width: min(85vw, 360px);
+.rowIssue {
+  margin-left: 8px;
 }
-.computerCopies > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 10px;
-  align-items: center;
-  padding: 8px 12px;
-  border: 1px solid #475866;
-  border-radius: 8px;
-  background: #131e29f5;
-  color: #f0f6fa;
-  box-shadow: 0 4px 14px #0006;
-}
-.computerCopies span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.computerCopies progress {
-  grid-column: 1 / -1;
-  width: 100%;
+.offline > :is(button, svg, span, b, small),
+button.offline > * {
+  opacity: 0.5;
 }
 .myComputer {
   display: flex;
@@ -61,20 +38,29 @@
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
-.myComputer > div {
+.myComputer > :is(div, strong) {
   flex: 1;
   min-width: 12rem;
 }
+.myComputer input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
 .settingsBody .myComputer p {
-  margin: 2px 0 0;
+  margin: 6px 0 0;
 }
 .pairingCode {
-  display: block;
+  display: flex;
+  gap: 16px;
+  align-items: center;
   margin: 8px 0;
+}
+.pairingCode output {
   color: var(--ink);
   font:
     600 2rem/1.3 Consolas,
     monospace;
-  overflow-wrap: anywhere;
-  user-select: text;
+  letter-spacing: 0.06em;
+  user-select: all;
 }

@@ -11,8 +11,6 @@ const actions = new Set([
   "cues",
   "dual",
   "edit",
-  "recall",
-  "link",
   "speakers",
   "midi_view",
 ]);
@@ -66,49 +64,11 @@ if (typeof window !== "undefined")
   ])
     window.addEventListener(type, remember, { capture: true, passive: true });
 
-const shortcuts: Record<string, string> = {
-  play: "play",
-  pause: "play",
-  cue_on: "hold",
-  toggle_loop: "loop",
-  toggle_fader: "fader",
-  select: "load",
-  cue: "cue",
-};
-function shortcut(params: Params) {
-  const { op, side, value } = (params.change || params) as Params;
-  if (op === "cross") return "mix.cross";
-  if (op === "low") return "mix.swap";
-  const name =
-    op === "jump"
-      ? Number(value) > 0
-        ? "ahead"
-        : "back"
-      : op === "nudge"
-        ? Number(value) > 0
-          ? "nudgeahead"
-          : "nudgeback"
-        : shortcuts[String(op)];
-  if (name && typeof side === "number") return "abcdefgh"[side] + "." + name;
-}
-
-let lastGesture: WeakRef<Event> | undefined;
 export function stamp(cmd: string, params: Params): Params {
   if (!actions.has(cmd) || "via" in params) return params;
   const e = current?.deref();
   if (!e || e.eventPhase === Event.NONE) return params;
   const via = source(e);
   if (!via) return params;
-  // A single press can change more than one channel (e.g. a bass swap).
-  const control =
-    via === "keyboard" && e.type !== "click" ? shortcut(params) : undefined;
-  const gesture =
-    lastGesture?.deref() === e
-      ? undefined
-      : control ||
-        (e.target instanceof Element
-          ? e.target.closest<HTMLElement>("[data-midi]")?.dataset.midi
-          : undefined);
-  lastGesture = current;
-  return { ...params, via, gesture };
+  return { ...params, via };
 }

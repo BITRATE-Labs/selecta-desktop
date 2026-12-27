@@ -23,6 +23,9 @@ fn track(id: u32, path: &str) -> Vec<u8> {
     put(&mut row, 68, 33);
     put(&mut row, 72, id);
     put(&mut row, 84, 210);
+    put(&mut row, 8, 44100);
+    row[82] = 24;
+    row[88] = 1;
     for slot in 0..21 {
         let at = 94 + slot * 2;
         let offset = row.len() as u16;
@@ -117,6 +120,9 @@ fn reads_live_rows_in_tree_and_playlist_order() {
     assert_eq!(f["Artist"], "DJ");
     assert_eq!(f["AverageBpm"], "174.25");
     assert_eq!(f["TotalTime"], "210");
+    assert_eq!(f["SampleRate"], "44100");
+    assert_eq!(f["BitsPerSample"], "24");
+    assert_eq!(f["Colour"], "Pink");
     assert_eq!(
         Path::new(&f["Location"]),
         root.path().join("Contents/Tune.wav")
@@ -157,12 +163,12 @@ fn protected_onelibrary_reports_alternatives() {
 fn reads_plain_onelibrary_without_creating_sidecars() {
     let (_root, db) = export("exportLibrary.db");
     sqlite::synthetic(&db, "
-        CREATE TABLE content(content_id INTEGER PRIMARY KEY, title, path, bpmx100, artist_id_artist, length);
+        CREATE TABLE content(content_id INTEGER PRIMARY KEY, title, path, bpmx100, artist_id_artist, length, color_id);
         CREATE TABLE artist(artist_id INTEGER PRIMARY KEY, name);
         CREATE TABLE playlist(playlist_id, playlist_id_parent, attribute, sequenceNo, name);
         CREATE TABLE playlist_content(playlist_id, sequenceNo, content_id);
         INSERT INTO artist VALUES(1,'DJ');
-        INSERT INTO content VALUES(4,'Title','/Contents/Tune.wav',17250,1,240000);
+        INSERT INTO content VALUES(4,'Title','/Contents/Tune.wav',17250,1,240000,8);
         INSERT INTO playlist VALUES(3,NULL,1,1,'Night'),(5,3,0,1,'Set');
         INSERT INTO playlist_content VALUES(5,1,4);
     ");
@@ -172,6 +178,7 @@ fn reads_plain_onelibrary_without_creating_sidecars() {
     assert_eq!(index.lists[0].ids, ["usb:4"]);
     let fields = &index.items["usb:4"].fields;
     assert_eq!(fields["AverageBpm"], "172.5");
+    assert_eq!(fields["Colour"], "Purple");
     assert_eq!(fields["Artist"], "DJ");
     assert_eq!(fields["TotalTime"], "240");
     assert_eq!(fs::read(&db).unwrap(), before);

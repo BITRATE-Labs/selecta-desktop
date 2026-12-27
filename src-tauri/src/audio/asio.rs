@@ -193,6 +193,7 @@ pub fn inspect(name: &str) -> Result<Inventory> {
 }
 pub(super) fn opened(state: &mut Status, choice: &Choice, buffer: usize) {
     let p = choice.asio.as_ref().expect("checked ASIO patch");
+    state.output_id = super::next_output();
     state.running = true;
     state.separate = p.phones.is_some();
     state.detail = format!(

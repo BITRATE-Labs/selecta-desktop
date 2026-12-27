@@ -53,8 +53,8 @@ export function usePurchases(
         const message = result.paused
           ? "Checks paused"
           : result.pending
-            ? "Checking for completed files…"
-            : "Watching for purchases";
+            ? "Checking…"
+            : "Watching";
         if (result.pending) interval = 2300;
         const failed = result.unreadable ?? 0;
         setNotice({
@@ -107,11 +107,7 @@ export function PurchaseFolder({
   return (
     <>
       <h3>Browser purchases</h3>
-      <p>
-        Choose the folder where your browser saves music. While this window is
-        open, Selecta can add finished purchases with a Beatport tag or a
-        missing track’s ID. New files start private.
-      </p>
+      {folder && <p>Checked only while this window is open.</p>}
       {folder && (
         <div className="bpIncoming" data-id="bp-inbox">
           <span className={notice.error ? "bpWarn" : "bpGreen"} role="status">
@@ -147,12 +143,6 @@ export function PurchaseFolder({
           My purchases <Icon name="outbound" size={14} />
         </button>
       </div>
-      {folder && (
-        <small>
-          For automatic checks in subfolders, use Music folders in the Library
-          menu.
-        </small>
-      )}
     </>
   );
 }

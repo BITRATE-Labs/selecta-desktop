@@ -1,0 +1,513 @@
+import { useState, useRef, useEffect } from "react";
+import { Pop } from "./widgets";
+import { destinationName } from "./destinations";
+import { control, readObs, useVisualOutput } from "./obs-connect";
+import type { Venue } from "./visual-show";
+import {
+  type Profile,
+  type Report,
+  broadcast,
+  onAir,
+  startStage,
+  transmit,
+  useBroadcast,
+  useBroadcastState,
+} from "./broadcast";
+import { defaultVideoRate, videoRates } from "./stage-delivery";
+import "./streaming.css";
+
+const labels = {
+  starting: "Starting",
+  live: "Live",
+  reconnecting: "Reconnecting",
+  failed: "Stopped",
+  stopped: "Stopped",
+  unknown: "Check stream",
+};
+type Run = (task: () => Promise<void>) => void;
+type Page = "pick" | "new" | "edit" | "forget" | "confirm";
+
+export function BroadcastButton({
+  compact,
+  open,
+}: {
+  compact?: boolean;
+  open: () => void;
+}) {
+  const state = useBroadcastState();
+  if ((compact && !state) || !("__TAURI_INTERNALS__" in window)) return null;
+  return (
+    <button
+      type="button"
+      data-agent-secret
+      data-id={compact ? "cast-live" : "cast-open"}
+      className="castButton"
+      data-state={state}
+      aria-label={state ? "VRCDN · " + labels[state] : "VRCDN"}
+      onClick={open}
+    >
+      VRCDN{state && " · " + labels[state]}
+    </button>
+  );
+}
+
+function quality(kbps: number) {
+  return (kbps === 5000 ? "1080p" : "720p") + " · " + kbps + " kbps";
+}
+
+type FormProps = {
+  initial?: Profile;
+  venue: Venue;
+  busy: boolean;
+  run: Run;
+  saved: (data: { profiles: Profile[]; id: number }) => void;
+  cancel?: () => void;
+};
+function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [layout, setLayout] = useState(initial?.venue ?? venue);
+  const [kbps, setRate] = useState(initial?.kbps ?? defaultVideoRate);
+  const secret = useRef<HTMLInputElement>(null);
+  function save() {
+    const input = secret.current;
+    if (!input) return;
+    const key = input.value.trim();
+    input.value = "";
+    const profile = {
+      id: initial?.id,
+      name: name.trim(),
+      venue: layout,
+      kbps,
+      ...(key && { key }),
+    };
+    run(async () => saved(await broadcast("save", { profile })));
+  }
+  return (
+    <form
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) save();
+      }}
+    >
+      <h3>{initial ? "Edit profile" : "New profile"}</h3>
+      <label>
+        Name
+        <input
+          data-id="cast-name"
+          autoComplete="off"
+          required
+          maxLength={48}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label>
+        Stream key
+        <input
+          data-id="cast-key"
+          type="password"
+          ref={secret}
+          maxLength={2048}
+          spellCheck={false}
+          autoComplete="new-password"
+          required={!initial}
+          placeholder={
+            initial ? "Leave blank to keep your key" : "Paste your VRCDN key"
+          }
+        />
+      </label>
+      <label>
+        Picture
+        <select
+          data-id="cast-venue"
+          value={layout}
+          onChange={(e) => {
+            const next = e.target.value as Venue;
+            if (next === "simple" && kbps === 5000) setRate(defaultVideoRate);
+            setLayout(next);
+          }}
+        >
+          <option value="simple">{destinationName.simple}</option>
+          <option value="orbit">{destinationName.orbit}</option>
+        </select>
+      </label>
+      <label>
+        Quality
+        <select
+          data-id="cast-rate"
+          value={kbps}
+          onChange={(e) => setRate(Number(e.target.value))}
+        >
+          {videoRates
+            .filter((r) => r !== 5000 || layout === "orbit")
+            .map((r) => (
+              <option key={r} value={r}>
+                {quality(r)}
+              </option>
+            ))}
+        </select>
+      </label>
+      <p>Windows encrypts this profile for your account on this computer.</p>
+      <div className="castActions">
+        {cancel && (
+          <button type="button" disabled={busy} onClick={cancel}>
+            Cancel
+          </button>
+        )}
+        <button
+          data-id="cast-save"
+          type="submit"
+          disabled={busy || !name.trim()}
+          className="castPrimary"
+        >
+          Save profile
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Spout({
+  venue,
+  run,
+  busy,
+}: {
+  venue: Venue;
+  run: Run;
+  busy: boolean;
+}) {
+  const output = useVisualOutput();
+  if (!output) return null;
+  const own = output.always.includes(venue);
+  const sender = output.senders.find((s) => s.venue === venue);
+  const name = venue === "orbit" ? "Selecta Orbit" : "Selecta";
+  const toggle = () =>
+    run(async () => {
+      if (!own) await startStage();
+      await control("output", { venue, always: !own });
+      await readObs();
+    });
+  return (
+    <section className="castSpout">
+      <label className="check">
+        <input
+          type="checkbox"
+          data-id="cast-spout"
+          disabled={busy}
+          checked={own}
+          onChange={toggle}
+        />
+        <span>Also send via Spout</span>
+      </label>
+      <p>
+        {sender?.sending
+          ? (own ? "Sending " : "Still in use by OBS · ") + name
+          : own
+            ? sender?.fault || "Starting " + name + "…"
+            : "Send the picture to OBS as " +
+              name +
+              ", even when VRCDN is off."}
+      </p>
+    </section>
+  );
+}
+
+function Time({ ms }: { ms: number }) {
+  const seconds = Math.floor(ms / 1000);
+  return (
+    <>
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </>
+  );
+}
+
+function Meter({ report }: { report: Report }) {
+  const t = report.transport;
+  const waiting = t.state === "starting";
+  return (
+    <div className="castMeter">
+      <strong>{labels[t.state]}</strong>
+      {t.state === "live" && (
+        <>
+          <span>
+            <Time ms={t.live_ms} />
+          </span>
+          <span>{t.kbps} kbps</span>
+        </>
+      )}
+      {t.error && <p role="alert">{t.error}</p>}
+      {waiting && <p>Preparing video and connecting to VRCDN…</p>}
+      {t.state === "live" && report.age > 2000 && (
+        <p role="alert">Waiting for video…</p>
+      )}
+      {!waiting && (
+        <details>
+          <summary>Stream health</summary>
+          <p>
+            Queue {t.queue_ms} ms · Reconnects {t.retries}
+          </p>
+          <p>
+            Video frames skipped {report.skipped} · Dropped {t.video_dropped}
+          </p>
+          <p>
+            Audio missed {report.missed * 10} ms · Packets dropped{" "}
+            {t.audio_dropped} · Silence added {t.silence * 10} ms
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Program({ profile, audio }: { profile: Profile; audio?: number }) {
+  return (
+    <p className="castProgram">
+      {destinationName[profile.venue]} · {quality(profile.kbps)} · 30 fps
+      <br />
+      Master audio · Stereo AAC · {audio ? audio + " kbps" : "320 kbps target"}
+    </p>
+  );
+}
+
+function ActiveStream({
+  live,
+  busy,
+  stop,
+}: {
+  live: ReturnType<typeof useBroadcast>;
+  busy: boolean;
+  stop: () => void;
+}) {
+  const profile = live.report?.profile;
+  return (
+    <>
+      {profile && (
+        <>
+          <h3>{profile.name}</h3>
+          <Program
+            profile={profile}
+            audio={live.report?.transport.audio_kbps}
+          />
+        </>
+      )}
+      {live.uncertain ? (
+        <p role="alert">Can’t check the stream. It may still be live.</p>
+      ) : live.report ? (
+        <Meter report={live.report} />
+      ) : (
+        <p>Starting…</p>
+      )}
+      <button
+        className="castStop"
+        data-id="cast-stop"
+        disabled={busy}
+        onClick={stop}
+      >
+        Stop VRCDN
+      </button>
+    </>
+  );
+}
+
+export function StreamPanel({
+  venue,
+  close,
+}: {
+  venue: Venue;
+  close: () => void;
+}) {
+  const live = useBroadcast();
+  const [list, setList] = useState<Profile[]>();
+  const [id, select] = useState(live.report?.profile.id);
+  const [page, setPage] = useState<Page>("pick");
+  const [pending, setPending] = useState(false);
+  const [problem, warn] = useState("");
+  const busy = pending || !!live.busy;
+  const run: Run = async (task) => {
+    if (busy) return;
+    setPending(true);
+    warn("");
+    try {
+      await task();
+    } catch (error) {
+      warn(String(error));
+    } finally {
+      setPending(false);
+    }
+  };
+  useEffect(() => {
+    let here = true;
+    void broadcast<Profile[]>("list").then(
+      (rows) => {
+        if (here) setList(rows);
+      },
+      (error) => {
+        if (here) warn(String(error));
+      },
+    );
+    return () => {
+      here = false;
+    };
+  }, []);
+  const pick = (next: Page) => {
+    setPage(next);
+    warn("");
+  };
+  const home = () => pick("pick");
+  const selected = list?.find((p) => p.id === id) ?? list?.[0];
+  const active = onAir();
+  // A lost start reply can leave a sender active before we know its profile.
+  // The first saved profile is only a default for the picker.
+  const profile = active ? live.report?.profile : selected;
+  function stop() {
+    run(async () => {
+      await transmit();
+      home();
+    });
+  }
+
+  function content() {
+    if (active) return <ActiveStream live={live} busy={busy} stop={stop} />;
+    if (!list) return problem ? null : <p>Loading profiles…</p>;
+    if (!profile || page === "new" || page === "edit")
+      return (
+        <EditProfile
+          initial={page === "edit" ? profile : undefined}
+          venue={venue}
+          busy={busy}
+          run={run}
+          saved={(next) => {
+            setList(next.profiles);
+            select(next.id);
+            home();
+          }}
+          cancel={profile ? home : undefined}
+        />
+      );
+    if (page === "forget")
+      return (
+        <>
+          <h3>Remove {profile.name}?</h3>
+          <p>
+            This deletes the profile and its saved stream key from this
+            computer.
+          </p>
+          <div className="castActions">
+            <button disabled={busy} onClick={home}>
+              Cancel
+            </button>
+            <button
+              data-id="cast-remove"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  setList(await broadcast("forget", { id: profile.id }));
+                  select(undefined);
+                  home();
+                })
+              }
+            >
+              Remove profile
+            </button>
+          </div>
+        </>
+      );
+    if (page === "confirm")
+      return (
+        <>
+          <h3>Go live with {profile.name}?</h3>
+          <Program profile={profile} />
+          <p>
+            Check the live picture first. A window capture can show private
+            text. VRCDN receives your stream key and media over unencrypted
+            RTMP.
+          </p>
+          <div className="castActions">
+            <button disabled={busy} onClick={home}>
+              Cancel
+            </button>
+            <button
+              data-id="cast-confirm"
+              className="castPrimary"
+              disabled={busy}
+              onClick={(e) => {
+                if (e.nativeEvent.isTrusted)
+                  run(async () => {
+                    await transmit(profile.id);
+                    home();
+                  });
+              }}
+            >
+              Go live
+            </button>
+          </div>
+        </>
+      );
+    return (
+      <>
+        <label>
+          Profile
+          <select
+            data-id="cast-profile"
+            value={profile.id}
+            disabled={busy}
+            onChange={(e) => select(Number(e.target.value))}
+          >
+            {list.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="castActions">
+          <button
+            data-id="cast-new"
+            disabled={busy}
+            onClick={() => pick("new")}
+          >
+            New
+          </button>
+          <button
+            data-id="cast-edit"
+            disabled={busy}
+            onClick={() => pick("edit")}
+          >
+            Edit
+          </button>
+          <button
+            data-id="cast-forget"
+            disabled={busy}
+            onClick={() => pick("forget")}
+          >
+            Remove
+          </button>
+        </div>
+        <Program profile={profile} />
+        <button
+          className="castPrimary"
+          data-id="cast-review"
+          disabled={busy}
+          onClick={() => pick("confirm")}
+        >
+          Go live…
+        </button>
+      </>
+    );
+  }
+  return (
+    <Pop title="VRCDN" close={close}>
+      <div className="castPanel" data-agent-secret>
+        {live.report?.transport.state === "failed" && (
+          <p role="alert">{live.report.transport.error}</p>
+        )}
+        {content()}
+        {problem && <p role="alert">{problem}</p>}
+        {page === "pick" && profile && (
+          <Spout venue={profile.venue} run={run} busy={busy} />
+        )}
+      </div>
+    </Pop>
+  );
+}

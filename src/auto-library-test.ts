@@ -1,5 +1,6 @@
 import { openLibraries } from "./tree-test";
 import { send } from "./api";
+import { showMissing } from "./missing-tracks";
 import type { harness } from "./trial";
 function verify(ok: unknown, what: string): asserts ok {
   if (!ok) throw Error(what);
@@ -118,6 +119,7 @@ export async function automaticLibrary(
     return;
   }
   const review = name === "auto-review";
+  showMissing(true);
   await wait(() => find(left + '[data-source="xml"]'), "linked library", 45000);
   await openLibraries();
   await wait(
@@ -238,13 +240,14 @@ export async function automaticLibrary(
       document.querySelector<HTMLInputElement>('input[aria-label="Cue name"]')!,
       "My cue",
     );
-    const sel = document.querySelector<HTMLSelectElement>(
-      'select[aria-label="Save as"]',
-    )!;
-    sel.value = "0";
-    sel.dispatchEvent(new Event("change", { bubbles: true }));
     await click("store-cue");
     await wait(() => find('[data-cue^="mine-"]'), "own cue");
+    await click("assign-0");
+    await wait(
+      () => find('[data-id="assign-0"][aria-pressed="true"]'),
+      "assigned pad",
+    );
+    await click("show-rb-skip");
     await click("visibility-rb-skip");
     await wait(() => find('[data-cue="rb-skip"].mutedCue'), "hidden cue");
     await close();

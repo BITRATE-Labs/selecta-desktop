@@ -5,9 +5,26 @@ use std::ops::Range;
 pub(super) const LOOKBACK: usize = 2;
 pub(super) const LEAD: usize = 4;
 pub(super) const DEPTH: usize = 6;
-// Preserve the four-deck relay's headroom (36 ms per page for four
-// quarter-second streams). Pace both browser and native clients alike.
-pub(super) const RELAY_PAGE_MS: u64 = 144 / DECKS as u64;
+/// Played pages still on the way to a desktop's exact replay. The clock
+/// tracks acknowledgements, the desktop checks its own immutable pages.
+pub(super) type Backfill = Vec<(Key, bridge::Ranges)>;
+pub(super) fn remaining(pages: &mut Backfill, has: impl Fn(Key, usize) -> bool) {
+    pages.retain_mut(|(key, ranges)| {
+        ranges.retain_mut(|[from, to]| {
+            while *from < *to && has(*key, *from) {
+                *from += 1;
+            }
+            *from < *to
+        });
+        !ranges.is_empty()
+    });
+}
+/// Over the internet a page leaves in slices with a gap between them, so the
+/// room's clock waits behind a slice and not behind whole pages. That is at
+/// most 26 Mbit/s to each person: eight decks at normal speed. A slower line
+/// still queues.
+pub(super) const SLICE: usize = 8 << 10;
+pub(super) const SLICE_GAP: Duration = Duration::from_micros(2500);
 
 pub(super) fn digest(b: &[u8]) -> Id {
     Id(Sha256::digest(b).into())
@@ -109,6 +126,40 @@ pub(super) fn around(frames: usize, at: usize, before: usize, after: usize) -> R
     let center = at.min(frames.saturating_sub(1)) / PAGE;
     center.saturating_sub(before)..(center + after + 1).min(frames.div_ceil(PAGE))
 }
+// Keep reporting accurate totals even when adversarially fragmented input
+// exceeds the overview budget. Never join unbuffered holes to save space.
+pub(super) fn coverage(frames: usize, joint: impl Fn(usize) -> bool) -> (usize, Vec<[usize; 2]>) {
+    let mut ranges = Vec::<[usize; 2]>::new();
+    let mut count = 0;
+    for i in 0..frames.div_ceil(PAGE) {
+        if !joint(i) {
+            continue;
+        }
+        count += 1;
+        let end = ((i + 1) * PAGE).min(frames);
+        if let Some(last) = ranges.last_mut()
+            && last[1] == i * PAGE
+        {
+            last[1] = end;
+        } else if ranges.len() < 64 {
+            ranges.push([i * PAGE, end]);
+        }
+    }
+    (count, ranges)
+}
+
+/// What a sounding deck reads before the next look at it.
+pub(super) fn next(frames: usize, at: usize, speed: f64) -> impl Iterator<Item = usize> + Clone {
+    let distance = (speed.abs() * 960.).ceil() as isize;
+    let end = at.saturating_add_signed(if speed < 0. { -distance } else { distance });
+    around(frames, at, 1, 1).chain(around(frames, end, 1, 1))
+}
+pub(super) fn paused(side: usize) -> String {
+    format!(
+        "Deck {} paused before unprepared audio. Press Play when buffered",
+        side + 1
+    )
+}
 // Send the touched page first, the two shoulders next, then lean into
 // playback. Never start a second sweep at zero on a seek to the middle.
 pub(super) fn near(
@@ -168,6 +219,7 @@ mod tests {
                 frames: data.len(),
                 peaks: vec![],
                 audio: None,
+                grid: None,
             };
             let b = pack(4, 0, &data);
             assert_eq!(valid(&b, &spec).unwrap(), 0);

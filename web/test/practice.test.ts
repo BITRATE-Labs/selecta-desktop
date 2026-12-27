@@ -43,7 +43,7 @@ test("a demo track arrives from a Worker, plays and keeps changed settings", asy
     desk.render(128);
   }
   const analysis = json(study.info.analysis ?? null);
-  assert.ok(desk.clipEnd(json(id).slice(1, -1), study.peaks!, analysis).ok);
+  assert.ok(desk.clipEnd(json(id).slice(1, -1), study.wave!, analysis).ok);
   desk.render(128);
   assert.deepEqual(ask({ cmd: "wanted" }).value, []);
   assert.ok(change("play", 1, 1).ok);

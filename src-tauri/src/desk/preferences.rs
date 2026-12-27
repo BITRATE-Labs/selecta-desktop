@@ -3,18 +3,23 @@
 //! coalesces changes, so no caller waits for the disk.
 use super::*;
 use crossbeam_channel::{Sender, bounded};
-use selecta_desk::preferences::{Profile, Settings, Store};
-use std::{path::Path, thread};
+use selecta_desk::preferences::{Profile, Saved, Store};
+use std::{
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::NamedTempFile;
 
 struct File {
-    latest: Arc<Mutex<Settings>>,
+    latest: Arc<Mutex<Saved>>,
     pending: Sender<Option<Sender<()>>>,
     fault: Arc<Mutex<Option<String>>>,
 }
 
 impl Store for File {
-    fn changed(&self, now: Settings) {
-        *self.latest.lock() = now;
+    fn changed(&self, now: &Saved) {
+        *self.latest.lock() = now.clone();
         let _ = self.pending.try_send(None);
     }
     fn flush(&self) {
@@ -28,38 +33,64 @@ impl Store for File {
     }
 }
 
-fn read(path: &Path) -> Result<Settings> {
-    if !path.is_file() {
-        return Ok(Settings::default());
+fn read(path: &Path, fault: &mut Option<String>) -> Result<Saved> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Saved::default()),
+        Err(e) => return Err(e.into()),
+    };
+    match Saved::parse(&bytes) {
+        Ok(saved) => Ok(saved),
+        Err(e) => {
+            // Never overwrite an earlier rescue copy or a file that failed to open.
+            let mut backup = path.with_extension("damaged.json");
+            let mut n = 2;
+            while backup.try_exists()? {
+                backup = path.with_extension(format!("damaged.{n}.json"));
+                n += 1;
+            }
+            fs::rename(path, backup)?;
+            *fault = Some(format!("Could not read deck preferences. {e}"));
+            Ok(Saved::default())
+        }
     }
-    Settings::parse(&fs::read(path)?)
 }
 
-pub(super) fn open(root: &Path) -> Result<Profile> {
+fn save(path: &Path, value: &Saved) -> Result<()> {
+    let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
+    serde_json::to_writer_pretty(&mut temp, value)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+pub(crate) fn open(root: &Path) -> Result<Profile> {
     let path = root.join("decks.json");
     let fault = Arc::new(Mutex::new(None));
-    let value = read(&path).unwrap_or_else(|e| {
-        *fault.lock() = Some(format!("Could not read deck preferences. {e}"));
-        Settings::default()
-    });
-    let latest = Arc::new(Mutex::new(value));
+    let mut value = read(&path, &mut fault.lock())?;
+    Midi::import_preferences(root, &mut value);
+    let latest = Arc::new(Mutex::new(value.clone()));
     let (pending, rx) = bounded::<Option<Sender<()>>>(1);
     let data = latest.clone();
     let error = fault.clone();
+    let mut written = value.clone();
     thread::Builder::new()
         .name("deck-preferences".into())
         .spawn(move || {
-            let temp = path.with_extension("tmp");
-            let mut written = value;
-            while let Ok(ack) = rx.recv() {
-                let next = *data.lock();
+            let mut ready = Instant::now();
+            while let Ok(mut ack) = rx.recv() {
+                // A drag can change many settings between writes. A flush
+                // bypasses the timer, including while a drag is in progress.
+                while ack.is_none() && Instant::now() < ready {
+                    match rx.recv_timeout(ready.saturating_duration_since(Instant::now())) {
+                        Ok(next) => ack = next,
+                        Err(_) => break,
+                    }
+                }
+                let next = data.lock().clone();
                 if next != written {
-                    let result = (|| -> Result<()> {
-                        fs::write(&temp, serde_json::to_vec_pretty(&next)?)?;
-                        fs::rename(&temp, &path)?;
-                        Ok(())
-                    })();
-                    match result {
+                    ready = Instant::now() + Duration::from_millis(500);
+                    match save(&path, &next) {
                         Ok(()) => written = next,
                         Err(e) => {
                             *error.lock() = Some(format!("Could not save deck preferences. {e}"))
@@ -84,7 +115,87 @@ pub(super) fn open(root: &Path) -> Result<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use selecta_desk::preferences::Choice;
+    use selecta_desk::preferences::{Choice, Settings};
+    #[test]
+    fn only_successful_outside_edits_leave_names_without_values() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let desk = Desk::open(
+            dir.path().join("Data"),
+            dir.path().to_owned(),
+            "choices".into(),
+            true,
+        )?;
+        let ask = |v: Value| desk.dispatch(v);
+        ask(json!({"cmd":"settings","first":{},"from":null}))?;
+        let told = || desk.preferences.request(&json!({})).unwrap()["about"]["touched"].clone();
+        ask(json!({"cmd":"updates","action":"status"}))?;
+        ask(json!({"cmd":"recordings","action":"dismiss"}))?;
+        ask(json!({"cmd":"previews","enabled":true}))?;
+        assert!(ask(json!({"cmd":"pads","jumps":vec![0; 8]})).is_err());
+        assert!(ask(json!({"cmd":"previews","enabled":"no"})).is_err());
+        assert_eq!(told(), json!([]));
+        ask(json!({"cmd":"previews","enabled":false}))?;
+        ask(json!({"cmd":"previews","enabled":true}))?;
+        ask(json!({"cmd":"pads","jumps":[1,2,3,4,5,6,7,8]}))?;
+        let state = desk.preferences.request(&json!({}))?;
+        assert_eq!(told(), json!(["decks.jumpPads", "previews"]));
+        assert_eq!(state["values"], json!({}));
+        assert!(state["about"]["seen"].as_object().unwrap().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_document_is_recovered_without_overwriting_an_earlier_rescue() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(root.join("decks.damaged.json"), b"earlier")?;
+        fs::write(root.join("decks.json"), b"{broken")?;
+        let p = open(root)?;
+        assert!(p.error().is_some());
+        assert!(p.error().is_none());
+        p.request(&json!({"first":{},"from":null}))?;
+        p.flush();
+        assert_eq!(fs::read(root.join("decks.damaged.json"))?, b"earlier");
+        assert_eq!(fs::read(root.join("decks.damaged.2.json"))?, b"{broken");
+        assert!(!Saved::parse(&fs::read(root.join("decks.json"))?)?.first());
+        Ok(())
+    }
+
+    #[test]
+    fn controller_preferences_migrate_once_and_leave_the_old_files_for_rollback() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let controller = br#"{"automatic":true,"feedback":false,"jog_media":false,"ticks":"bad"}"#;
+        let pickup = br#"{"mode":"catch","overrides":{"a.low":"instant"}}"#;
+        fs::write(root.join("controller.json"), controller)?;
+        fs::write(root.join("midi-pickup.json"), pickup)?;
+        let p = open(root)?;
+        let midi = Midi::using(root.join("midi.json"), p.clone());
+        let current = p.request(&json!({"first":{},"from":"0.8.0"}))?;
+        assert_eq!(current["values"].as_object().unwrap().len(), 3);
+        assert_eq!(current["values"]["midi.feedback"], false);
+        assert_eq!(current["values"]["pickup.mode"], "catch");
+        assert_eq!(current["values"]["pickup.overrides"]["a.low"], "instant");
+        assert!(midi.prefs().jog_media && !midi.prefs().feedback);
+        assert!(
+            current["about"]["told"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == "0.8.1-jog-media")
+        );
+        midi.configure_pickup(&json!({"mode":"instant","overrides":{}}))?;
+        p.request(&json!({"clear":["pickup.mode","pickup.overrides"]}))?;
+        p.flush();
+        drop(midi);
+        drop(p);
+        assert_eq!(fs::read(root.join("controller.json"))?, controller);
+        assert_eq!(fs::read(root.join("midi-pickup.json"))?, pickup);
+        let after = open(root)?.request(&json!({}))?;
+        assert_eq!(after["values"], json!({"midi.feedback":false}));
+        Ok(())
+    }
+
     #[test]
     fn new_profiles_start_compressed_and_keep_an_explicit_opt_out() {
         let root = tempfile::tempdir().unwrap();
@@ -148,7 +259,10 @@ mod tests {
         bus.eq.points[2].gain = 3.;
         p.monitor(eq);
         p.output(bus);
-        p.change(Choice::Reset, true);
+        p.change(Choice::Sync, true);
+        p.change(Choice::Sync, false);
+        p.request(&json!({"clear":["sync"]})).unwrap();
+        assert!(p.request(&json!({"clear":["monitor","output"]})).is_err());
         p.flush();
         drop(p);
         let p = open(root.path()).unwrap();

@@ -32,12 +32,23 @@ export function positions({ titles, ids, values, descending }: OrderKeys) {
 
 // A playlist can change while the sorter is busy. An edit may still be in
 // All tracks after it leaves this playlist, or may occur fewer times in it.
-export function retained<T extends { id: string }>(
+export function retained<T extends { id: string; listRow?: { row: string } }>(
   previous: T[],
   current: T[],
   byId: Map<string, T>,
   bindings?: Record<string, { id: string }>,
 ) {
+  // A filtered playlist can now show only the second copy of a file.
+  // Keep its new text, address and position even while a worker sorts it.
+  if (current[0]?.listRow) {
+    const keyed = new Map(current.map((t) => [t.listRow?.row, t]));
+    const rows: T[] = [];
+    for (const old of previous) {
+      const next = old.listRow && keyed.get(old.listRow.row);
+      if (next) rows.push(next);
+    }
+    return rows;
+  }
   const remaining = new Map<string, number>();
   for (const row of current)
     remaining.set(row.id, (remaining.get(row.id) ?? 0) + 1);

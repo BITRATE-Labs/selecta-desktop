@@ -1,5 +1,6 @@
 // The rules of the playlist source row. No DOM, so node tests import it.
 import type { Role } from "./api";
+import { isComputer } from "./computer-rows.ts";
 
 export type Source = {
   key: string;
@@ -8,22 +9,27 @@ export type Source = {
   owner?: Role;
   /** The linked library that always stays in view. */
   main?: boolean;
+  /** A computer that can't be reached now. */
+  offline?: boolean;
 };
 type Someone = { owner: Role; name: string };
 const person = "room-dj:";
-/** With the name, so the next DJ in the same place is somebody else. */
-export const personKey = ({ owner, name }: Someone) =>
-  person + owner + ":" + name;
-export const everything: Source = { key: "", name: "All playlists" };
+/** With the name, so the next DJ in the same place is somebody else. A
+ * computer of the DJ's own stays the same one. */
+export const personKey = ({ owner, name }: { owner: string; name: string }) =>
+  isComputer(owner) ? owner : person + owner + ":" + name;
+export const beatportSource: Source = { key: "beatport", name: "Beatport" };
+export const folderSource: Source = { key: "paths", name: "Folders" };
 
 /** Every source there is, in the order of the row. */
 export function listSources(there: {
   own: number;
+  ownFolders?: boolean;
   people: (Someone & { count: number })[];
   /** Rekordbox first. */
   links: { key: string; name: string; count: number }[];
   beatport?: number;
-  computers: number;
+  computers: { key: string; name: string; count: number; offline?: boolean }[];
   folders: boolean;
 }): Source[] {
   const [main, ...others] = there.links.map((link, i) => ({
@@ -31,21 +37,20 @@ export function listSources(there: {
     main: !i,
   }));
   const out: (Source | false | undefined)[] = [
-    !!there.own && { key: "you", name: "My playlists", count: there.own },
+    (!!there.own || !!there.ownFolders) && {
+      key: "you",
+      name: "My playlists",
+      count: there.own,
+    },
     ...there.people.map((p) => ({ ...p, key: personKey(p) })),
     main,
     there.beatport !== undefined && {
-      key: "beatport",
-      name: "Beatport",
+      ...beatportSource,
       count: there.beatport,
     },
     ...others,
-    !!there.computers && {
-      key: "computers",
-      name: "My computers",
-      count: there.computers,
-    },
-    there.folders && { key: "paths", name: "Folders" },
+    ...there.computers,
+    there.folders && folderSource,
   ];
   return out.filter((s) => !!s);
 }
@@ -60,13 +65,12 @@ export function arrivals<T>(last: T[], now: T[]) {
 /** What fits on one line. Below about 125 px the row takes a second one. */
 export function fitRow(sources: Source[], chosen: string, space: number) {
   const size = space < 170 ? 18 : 22;
-  const all = size + 5,
-    more = size + 4;
+  const more = size + 4;
   const hidden = new Set<Source>();
   const width = () =>
-    all + (sources.length - 1 - hidden.size) * size + (hidden.size ? more : 0);
+    (sources.length - hidden.size) * size + (hidden.size ? more : 0);
   const spare = sources
-    .filter((s) => !["", "you", chosen].includes(s.key) && !s.main)
+    .filter((s) => !["you", chosen].includes(s.key) && !s.main)
     .reverse();
   for (const source of [
     ...spare.filter((s) => s.owner),
@@ -82,19 +86,11 @@ export function fitRow(sources: Source[], chosen: string, space: number) {
     width: width(),
   };
 }
-/** The name of the chosen person, if they are no longer there. */
-export const whoLeft = (chosen: string, sources: Source[]) =>
-  chosen.startsWith(person) && !sources.some((s) => s.key === chosen)
-    ? chosen.slice(chosen.indexOf(":", person.length) + 1)
-    : undefined;
-/** The source to keep for the next start. Nobody from this room is in it. */
-export const forget = (chosen: unknown) =>
-  typeof chosen === "string" && !chosen.startsWith(person) ? chosen : "";
 /** The source beside this one, round the ends as in Ctrl+K. */
 export const beside = (keys: string[], from: string, by: number) =>
   keys[(keys.indexOf(from) + by + keys.length) % keys.length];
 
-type Row = { kind: string; key: string; depth: number; open?: boolean };
+type Row = { kind: string; key: string; depth: number };
 /** A source's rows without the folders that hold all of it. Lists that stand
  * for the whole library may be beside them. */
 export function flat<T extends Row>(
@@ -121,9 +117,3 @@ export function flat<T extends Row>(
     wrappers.add(key);
   }
 }
-/** A few rows of a source for the view of everything. Folders stay closed. */
-export const short = <T extends Row>(rows: T[], most = 3) =>
-  rows
-    .filter((r) => !r.depth && r.kind !== "missing")
-    .slice(0, most)
-    .map((r) => (r.open ? { ...r, open: false } : r));

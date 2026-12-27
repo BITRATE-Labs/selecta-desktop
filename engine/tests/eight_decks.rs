@@ -102,6 +102,7 @@ fn old_takes_keep_fx_destinations_and_silent_extra_channels() -> anyhow::Result<
     let history = History::open(&dir)?;
     assert_eq!(history.events[0].change.value, DECKS as f64);
     assert_eq!(history.events[0].board.beat_fx.target, DECKS);
+    mix.board.range_ends_sync = true;
     assert_eq!(history.screens[0].board, mix.board);
     assert_eq!(history.entries.len(), 1);
     assert_eq!(history.entries[0].side, 3);

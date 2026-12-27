@@ -13,6 +13,7 @@
 // started, and the room is listed publicly on the live relay while it runs.
 //
 // Writes work/web-relay/<run>/: result.json and a screenshot per state.
+import { startLocalRelay } from "./check-local-relay.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -66,50 +67,15 @@ must(
   ),
 );
 const server = deployed ? null : await serve(site);
-const origin = deployed ?? `http://127.0.0.1:${server.address().port}`;
+const origin = deployed || `http://127.0.0.1:${server.address().port}`;
 const health = deployed
   ? "https://selecta-rooms.basicbit.net/health"
   : `http://${relay}/health`;
 
-// Only the process tree started here is ever stopped.
-const wrangler = deployed
+const stopRelay = deployed
   ? null
-  : spawn(
-      "npx",
-      [
-        "--yes",
-        "wrangler@4",
-        "dev",
-        "--config",
-        "Rooms/wrangler.jsonc",
-        "--ip",
-        "127.0.0.1",
-        "--port",
-        String(relayPort),
-        "--local",
-        "--persist-to",
-        join(run, "relay-state"),
-        "--var",
-        "LOCAL_HTTP:1",
-        "--var",
-        `ORIGINS:${origin}`,
-        "--show-interactive-dev-session=false",
-      ],
-      {
-        cwd: root,
-        stdio: ["ignore", "ignore", "inherit"],
-        shell: true,
-        windowsHide: true,
-      },
-    );
-const stopRelay = () => {
-  if (!wrangler) return;
-  if (process.platform === "win32")
-    spawnSync("taskkill", ["/pid", String(wrangler.pid), "/t", "/f"], {
-      stdio: "ignore",
-    });
-  else wrangler.kill();
-};
+  : startLocalRelay({ port: relayPort, origin, run });
+
 const results = { seconds, long_join_at: longAt, steps: [] };
 let host;
 let edge;
@@ -171,8 +137,6 @@ try {
     deployed ? ["--mute-audio"] : [],
   );
   const A = edge.page;
-  const state = (p) =>
-    p.evaluate("document.querySelector('.state')?.textContent ?? ''");
   const until = async (p, expr, ms = 20000) => {
     const t = Date.now();
     for (;;) {
@@ -252,12 +216,8 @@ try {
       );
       if (!/^#listen=[A-Z0-9]{6}$/.test(hash))
         throw Error("Invalid spectator link");
+      // It starts by itself.
       await load(A, hash);
-      await until(
-        A,
-        "!!document.querySelector('.start') && !document.querySelector('input')",
-      );
-      await click(A, ".start");
       await live(A, 30000);
       await click(A, ".room header button");
       await until(A, "!!document.querySelector('.home')");
@@ -326,7 +286,7 @@ try {
   });
   await step("reactions off hides the picker", async () => {
     say("reactions off");
-    await until(A, has("The host turned reactions off."));
+    await until(A, "!document.querySelector('[data-id=react-fire]')");
     await A.shot("08-reactions-off");
     say("reactions on");
     await until(A, "!!document.querySelector('[data-id=react-fire]')");
@@ -385,7 +345,11 @@ try {
   });
   await step("connection lost reconnects on its own", async () => {
     await A.evaluate("window.selectaDrop(); true");
-    await until(A, has("Connection lost. Reconnecting"), 2000);
+    await until(
+      A,
+      "document.querySelector('.state')?.textContent === 'Connection lost. Reconnecting'",
+      2000,
+    );
     await A.shot("12-connection-lost");
     await live(A, 30000);
   });
@@ -444,7 +408,7 @@ try {
   edge?.close();
   host?.kill();
   server?.close();
-  stopRelay();
+  stopRelay?.();
   writeFileSync(join(run, "result.json"), JSON.stringify(results, null, 2));
 }
 console.log(JSON.stringify({ ...results, host: undefined }, null, 2));

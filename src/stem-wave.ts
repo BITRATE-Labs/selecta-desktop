@@ -138,7 +138,5 @@ export function usePartLayer(
     last,
     stride,
   ]);
-  return show && layer?.key === key && layer.peaks === peaks
-    ? layer.bins
-    : peaks;
+  return show && layer?.key === key ? layer.bins : peaks;
 }

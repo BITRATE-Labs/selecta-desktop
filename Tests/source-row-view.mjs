@@ -1,45 +1,30 @@
-// The row of playlist sources, used as a DJ would: mouse, keys, a controller,
+// One list of all playlist sources and the row that scrolls it to each, used
+// as a DJ would: mouse, keys, a controller,
 // an agent and Ctrl+K, alone and in a room. Headless Edge, fake backend.
 // Run `npm run build` first.
 // Usage: node Tests/source-row-view.mjs [png folder] [site]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { viewFixture, installDesk, waitForDesk } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-row-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve(process.argv[3] ?? "dist"));
+const suite = viewFixture("row", process.argv[2]);
+const server = await suite.serve(process.argv[3]);
 let edge;
 let checks = 0;
 const same = (...values) => (checks++, assert.deepEqual(...values));
 const store = "selecta-desktop.browser.2";
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-  ]);
+  edge = await suite.open();
   const { call, evaluate: e, shot } = edge.page;
-  await call("Page.enable");
-  await call("Page.addScriptToEvaluateOnNewDocument", { source: mock });
-  await call("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 900,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  const until = async (test) => {
-    for (let n = 0; n < 250; n++) {
-      if (await e(test)) return;
-      await delay(40);
-    }
-    await shot("timeout");
-    console.log(edge.logs.slice(0, 5).join("\n").slice(0, 2000));
-    throw Error("Timed out: " + test);
-  };
+  await installDesk(call, mock);
+  const motion = (value) =>
+    call("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  await motion("reduce");
+  const until = waitForDesk(edge, { log: true });
   const open = async (query, keep = false) => {
     // The old page saves its panes on the way out, so clear them on the way in.
     const added = await call("Page.addScriptToEvaluateOnNewDocument", {
@@ -102,83 +87,202 @@ try {
     e(
       `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]')?.dataset.pick`,
     );
+  // The rows from the heading in view on, without those under it.
+  const seen = `(()=>{const n=document.querySelector("#sources-0"),end=n.getBoundingClientRect().bottom;
+    return [...n.querySelectorAll(".sourceItem")].filter(r=>{const b=r.getBoundingClientRect(),y=b.y+b.height/2;
+      return y>=end||r.contains(document.elementFromPoint(b.x+b.width/2,y))})})()`;
   const rows = (n = 99) =>
     e(
-      `[...document.querySelectorAll("#sources-0 .sourceItem")].slice(0,${n}).map(r=>r.innerText.trim().replace(/\\s*\\n\\s*/g," | "))`,
+      `${seen}.slice(0,${n}).map(r=>r.innerText.trim().replace(/\\s*\\n\\s*/g," | "))`,
     );
   const indents = () =>
+    e(`${seen}.map(r=>r.textContent+" "+parseFloat(r.style.paddingLeft))`);
+  const scrolled = (to) =>
+    to === undefined
+      ? e(`document.querySelector("#sources-0").scrollTop`)
+      : e(`document.querySelector("#sources-0").scrollTop=${to}`).then(() =>
+          delay(150),
+        );
+  const branch = (name) =>
     e(
-      `[...document.querySelectorAll("#sources-0 .sourceItem")].map(r=>r.textContent+" "+parseFloat(r.style.paddingLeft))`,
-    );
+      `[...document.querySelectorAll("#sources-0 .sourceBranch")].find(b=>b.textContent===${JSON.stringify(name)}).click()`,
+    ).then(() => delay(150));
   const chosen = () =>
     e(
       `document.querySelector('#sources-0 [data-source][aria-pressed="true"]')?.dataset.source`,
     );
+  const burst = async (...moves) => {
+    const nav = moves.map(([op, value = 1]) => ({ op, side: 0, value }));
+    await e(`void(snap.navigation=${JSON.stringify(nav)})`);
+    await until("!snap.navigation");
+    await delay(120);
+  };
+  const knob = (op, value) => burst([op, value]);
+  const driven = (klass) =>
+    e(
+      `document.querySelector(".${klass}")?.closest("[data-pane]").dataset.pane`,
+    );
+  const sourceOption = async (on) => {
+    await click("[data-id=menu-File]");
+    await click("[data-id=settings]");
+    await click("[data-id=settings-advanced]");
+    const box = "[data-id=lab-controllerBack]";
+    same(await e(`document.querySelector("${box}")?.checked`), !on);
+    await click(box);
+    same(await e(`document.querySelector("${box}").checked`), on);
+    await click("[data-id=settings-back]");
+  };
 
-  // One source: the old heading, and the tree as it was.
+  const find = async (name) => {
+    await press("k", 2);
+    await until(`document.activeElement?.dataset.id==="quick-find"`);
+    await call("Input.insertText", { text: name });
+    await delay(200);
+    await press("Enter");
+    await until(
+      `document.querySelector('#sources-0 [aria-pressed="true"][data-source]')?.textContent==="${name}"`,
+    );
+  };
+
+  // A profile with no folders or linked libraries has no empty headings.
   await open("");
   same(await row(), []);
   same(
     await e(`document.querySelector("#sources-0 .listHeading").textContent`),
     "Playlists",
   );
-  same(await rows(), ["Folders", "My tracks"]);
+  same(await rows(), []);
 
-  // Alone: every playlist of the DJ's own, then a little of the rest.
+  // Back skips the source row unless the DJ asks for it.
   await open(linked);
-  same(await row(), ["", "you", "xml", "beatport", "paths"]);
+  await burst(["backview"], ["backview"]);
+  same(await driven("controllerPane"), "0");
+  await sourceOption(true);
+  await open(linked);
+  await click('#sources-0 [data-section="xml"]');
+  const closedXml = () =>
+    e(
+      `document.querySelector('#sources-0 [data-section="xml"]').getAttribute("aria-expanded")`,
+    );
+  await burst(["backview"], ["backview"]);
+  same([await driven("controllerSources"), await at()], ["0", "you"]);
+  await burst(["browse"], ["browse"], ["browse", -1]);
+  same(
+    [await at(), await closedXml(), await chosen()],
+    ["xml", "false", "all"],
+  );
+  await shot("source-knob");
+  // The press and first turn can arrive together from the controller.
+  await burst(["load"], ["browse"]);
+  same([await driven("controllerTree"), await closedXml()], ["0", "true"]);
+  same(await chosen(), "xml");
+  const trackSearch = `document.querySelector('[data-pane="0"] .search input')`;
+  await e(trackSearch + ".focus()");
+  await call("Input.insertText", { text: "Track 00042" });
+  await delay(220);
+  await open(linked, true);
+  same([await chosen(), await at()], ["xml", "xml"]);
+  same(await e(trackSearch + ".value"), "Track 00042");
+  await knob("backview");
+  // The bar follows the cursor into the next source while still in playlists.
+  await knob("browse", 11);
+  same(await at(), "beatport");
+  await knob("backview");
+  same([await driven("controllerSources"), await at()], ["0", "beatport"]);
+  await knob("browse", 8);
+  same(await at(), "paths");
+  await burst(["backview"], ["browse"]);
+  same(await driven("controllerPane"), "1");
+  await knob("load");
+  same(await driven("controllerSources"), "1");
+  await knob("load");
+  same(await driven("controllerTree"), "1");
+  // No extra level in a pane without a source row.
+  await open("");
+  await burst(["backview"], ["backview"]);
+  same(await driven("controllerPane"), "0");
+  await sourceOption(false);
+
+  // Alone: every playlist of the DJ's own, then the next source.
+  await open(linked);
+  same(await row(), ["you", "xml", "beatport", "paths"]);
+  same(await at(), "you");
   const all = await rows();
-  same(all.slice(0, 3), ["Friday night", "Warm up", "Peak time"]);
-  same(all.slice(13, 19), [
-    "Requests",
-    "Rekordbox | 600",
-    "All Rekordbox",
-    "Year 0",
-    "Year 1",
-    "Beatport | 4",
+  same(all.slice(0, 4), [
+    ...["My playlists | 14", "Friday night", "Warm up", "Peak time"],
   ]);
-  // The row is no higher than the heading and as many playlists fit.
+  same(all.slice(14, 19), [
+    ...["Requests", "Rekordbox | 600", "All Rekordbox", "Year 0", "Year 1"],
+  ]);
+  // The row is no higher than the old heading.
   const top = `document.querySelector("#sources-0 .sourcesWindow").getBoundingClientRect().top-document.querySelector("#sources-0").getBoundingClientRect().top`;
   const height = await e(top);
-  console.log("The first playlist starts at " + height + " px");
+  console.log("The first source starts at " + height + " px");
   same(height <= 96, true);
   await shot("alone");
 
-  // Flat from the left edge. Only real folders indent.
-  await pick("xml");
-  same((await indents()).slice(0, 3), [
-    "All Rekordbox 0",
-    "Year 0 0",
-    "Year 1 0",
-  ]);
-  // Scrolled down, a short source leaves every button where it was.
-  await e(
-    `document.querySelectorAll("#sources-0 .sourceBranch").forEach(b=>b.click())`,
-  );
-  await delay(150);
-  await e(`document.querySelector("#sources-0").scrollTop=400`);
-  await delay(150);
+  // A click scrolls to a source. Only real folders indent.
   const buttonTop = () =>
     e(
       `document.querySelector('#sources-0 [data-pick="paths"]').getBoundingClientRect().y`,
     );
   const still = await buttonTop();
-  await pick("paths");
-  same(await buttonTop(), still);
   await pick("xml");
-  await e(
-    `document.querySelectorAll("#sources-0 .sourceBranch").forEach(b=>b.click())`,
-  );
-  // Remembered for this pane, and not for the other.
+  same(await at(), "xml");
+  same((await indents()).slice(0, 4), [
+    ...["Rekordbox600 0", "All Rekordbox 0", "Year 0 0", "Year 1 0"],
+  ]);
+  // The short last one comes up to the row too. No button moves.
+  await pick("paths");
+  same([await at(), (await rows())[0]], ["paths", "Folders"]);
+  same(await buttonTop(), still);
+  await shot("last");
+  // The source in view is lit while the list scrolls, and its heading stays.
+  await pick("xml");
+  const from = await scrolled();
+  await scrolled(from + 100);
+  same([await at(), (await rows())[0]], ["xml", "Rekordbox | 600"]);
+  await scrolled(from - 100);
+  same([await at(), (await rows())[0]], ["you", "My playlists | 14"]);
+  await scrolled(1e6);
+  same(await at(), "paths");
+  await scrolled(0);
+  same(await at(), "you");
+  // The list slides into place, unless the DJ wants no motion.
+  const slides = (key) =>
+    e(
+      `(async()=>{const n=document.querySelector("#sources-0");n.querySelector('.sourceRow [data-pick="${key}"]').click();await 0;await 0;
+        return n.getAnimations({subtree:true}).filter(a=>a.constructor===Animation).length})()`,
+    );
+  same(await slides("xml"), 0);
+  await motion("no-preference");
+  same(await slides("paths"), 1);
+  await motion("reduce");
+  // A heading folds its source where it stands. Its button unfolds it.
+  await pick("xml");
+  await branch("Year 0");
+  await branch("Month 0");
+  await scrolled(from + 180);
+  await click('#sources-0 [data-section="xml"]');
+  same(await rows(2), ["Rekordbox | 600", "Beatport | 4"]);
+  await pick("you");
+  await pick("xml");
+  same((await rows()).slice(0, 5), [
+    ...["Rekordbox | 600", "All Rekordbox", "Year 0", "Month 0", "Set 0"],
+  ]);
+  // Folds are remembered for this pane, and not for the other.
+  await branch("Month 0");
+  await branch("Year 0");
+  await click('#sources-0 [data-section="xml"]');
   await delay(200);
   await open(linked, true);
-  same(await at(), "xml");
-  same(
-    await e(
-      `document.querySelector('#sources-1 .sourceRow [aria-pressed="true"]').dataset.pick`,
-    ),
-    "",
-  );
+  const shut = (pane) =>
+    e(
+      `document.querySelector('#sources-${pane} [data-section="xml"]').getAttribute("aria-expanded")`,
+    );
+  same([await shut(0), await shut(1)], ["false", "true"]);
+  await click('#sources-0 [data-section="xml"]');
+  await pick("xml");
 
   // Arrows in the empty field and on the row, round the ends.
   await e(`${field}.focus()`);
@@ -192,7 +296,6 @@ try {
     `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]').focus()`,
   );
   await press("ArrowLeft");
-  await press("ArrowLeft");
   same(await at(), "paths");
   same(await e("document.activeElement.dataset.pick"), "paths");
   // With text in it, the arrows belong to the text.
@@ -201,36 +304,28 @@ try {
   await press("Escape");
   same(await at(), "paths");
 
-  // Ctrl+K switches to the source of what it opens.
-  await press("k", 2);
-  await until(`document.activeElement?.dataset.id==="quick-find"`);
-  await call("Input.insertText", { text: "Set 433" });
-  await delay(200);
-  await press("Enter");
-  await until(
-    `document.querySelector('#sources-0 [aria-pressed="true"][data-source]')?.textContent==="Set 433"`,
-  );
+  // Ctrl+K scrolls to what it opens, in a folded source too.
+  await click('#sources-0 [data-section="paths"]');
+  await pick("xml");
+  await click('#sources-0 [data-section="xml"]');
+  await find("Set 433");
   same(await at(), "xml");
 
-  // The knob: down to a source, in, and back out where it was.
+  // The knob: a press on a source folds it, another unfolds it.
   await open("&linked&clean&own&more");
-  const knob = async (op, value = 1) => {
-    await e(
-      `void(snap.navigation=[${JSON.stringify({ op, side: 0, value })}])`,
-    );
-    await until("!snap.navigation");
-    await delay(120);
-  };
   const aimed = () =>
     e(
       `(()=>{const a=document.querySelector("#sources-0 .aimed");return a?.dataset.section??a?.textContent})()`,
     );
   await knob("backview");
-  for (let i = 0; i < 15; i++) await knob("browse");
+  for (let i = 0; i < 16; i++) await knob("browse");
   same([await aimed(), await chosen()], ["xml", "mine-14"]);
   await shot("knob");
   await knob("load");
-  same([await at(), await aimed()], ["xml", undefined]);
+  await knob("browse");
+  same(await aimed(), "beatport");
+  await knob("browse", -1);
+  await knob("load");
   await knob("browse");
   same(await chosen(), "xml");
   // Folders are on the way: a press opens one, and another closes it.
@@ -249,9 +344,7 @@ try {
   same(await aimed(), "Month 0");
   await knob("load");
   same(await e(`!!document.querySelector("[data-source=rk-list-180]")`), false);
-  await knob("backview");
-  same([await at(), await aimed()], ["", "xml"]);
-  await knob("browse");
+  await knob("browse", -5);
   same(await chosen(), "xml");
   // On to a name and back to the same list: its tracks still load.
   await knob("browse", -2);
@@ -266,26 +359,34 @@ try {
     `document.body.textContent.includes("Deck 1 cannot load a track right now")`,
   );
 
-  // Three people: short sections, own playlists first.
+  // From the source an icon scrolled to, and from what Ctrl+K opened.
+  await knob("backview");
+  await pick("beatport");
+  await knob("browse");
+  same(await chosen(), "beatport");
+  await knob("browse", -1);
+  same(await aimed(), "beatport");
+  await find("Set 433");
+  await knob("backview");
+  await knob("browse");
+  same([await aimed(), await chosen()], [undefined, "rk-list-434"]);
+
+  // Three people: own playlists first.
   await party(3);
   await width(200);
   same(await row(), [
-    ...["", "you", alex, "room-dj:dj-3:Mira", jonas],
+    ...["you", alex, "room-dj:dj-3:Mira", jonas],
     ...["xml", "beatport", "paths"],
   ]);
-  same(await rows(8), [
-    "My playlists | 14",
-    ...["Friday night", "Warm up", "Peak time"],
-    ...["Alex | 17", "All tracks", "Warm up", "Peak time"].map((r) =>
-      r.replace("Alex", "A | Alex"),
-    ),
+  same((await rows()).slice(14, 18), [
+    ...["Requests", "A | Alex | 17", "All tracks", "Warm up"],
   ]);
   await shot("room-three");
   await width(145);
   await shot("room-three-145");
   await width(200);
   await pick(alex);
-  same((await indents()).slice(0, 8), [
+  same((await indents()).slice(1, 9), [
     ...["All tracks 0", "Warm up 0", "Peak time 0", "Closers 0"],
     ...["After hours 0", "Rekordbox 0", "2026 8", "Set 1 16"],
   ]);
@@ -293,12 +394,7 @@ try {
 
   // A friend's exact name comes before the DJ's own that only contain it.
   await pick("xml");
-  await e(
-    `[...document.querySelectorAll("#sources-0 .sourceBranch")].slice(0,3).forEach(b=>b.click())`,
-  );
-  await delay(100);
-  await e(`document.querySelector("#sources-0").scrollTop=130`);
-  await delay(100);
+  const place = await scrolled();
   await type("after hours");
   same(await rows(), [
     "A | After hours | Alex",
@@ -309,14 +405,11 @@ try {
   await shot("search");
   same((await rows())[0], "Peak time | Mine");
   await type("set 1");
-  same(
-    (await rows(5)).map((r) => r.replace(/^RB \| /, "")),
-    [
-      ...["Set 1 | Rekordbox", "A | Set 1 | Alex", "M | Set 1 | Mira"],
-      ...["J | Set 1 | Jonas", "Set 10 | Rekordbox"],
-    ],
-  );
-  // Found by folder: the folder is named. The source in view comes first.
+  same(await rows(5), [
+    ...["A | Set 1 | Alex", "M | Set 1 | Mira", "J | Set 1 | Jonas"],
+    ...["Set 1 | Rekordbox", "A | Set 10 | Alex"],
+  ]);
+  // Found by folder: the folder is named.
   await type("year 3 180");
   same((await rows(1))[0], "Set 180 | Rekordbox · Year 3");
   const { nodes } = await call("Accessibility.getFullAXTree");
@@ -329,28 +422,19 @@ try {
   await press("Enter");
   same(await chosen(), "rk-list-180");
   await press("Escape");
-  same(
-    [await at(), await e(`document.querySelector("#sources-0").scrollTop`)],
-    ["xml", 130],
-  );
+  same([await at(), await scrolled()], ["xml", place]);
+  // A source chosen during a search ends it.
+  await type("set 1");
+  await pick(jonas);
+  same([await at(), await e(`${field}.value`)], [jonas, ""]);
 
-  // Alex leaves while chosen: everything again, and one line says so.
-  await pick(alex);
+  // Alex leaves from above the source in view. Nothing in it moves.
+  await scrolled((await scrolled()) + 40);
+  const before = [await rows(), await scrolled()];
   await e(`crew.shift()`);
-  await until(
-    `document.querySelector("#sources-0 .sourceLeft")?.textContent==="Alex is no longer sharing"`,
-  );
-  same(await at(), "");
-  await shot("friend-left");
-  // Back again, the line is gone.
-  await e(
-    `crew.unshift({role:"dj-2",name:"Alex"});lend("dj-2",["All tracks"])`,
-  );
-  await until(
-    `!!document.querySelector('#sources-0 [data-pick="${alex}"]')&&!document.querySelector("#sources-0 .sourceLeft")`,
-  );
-  await e("crew.shift()");
   await until(`!document.querySelector('#sources-0 [data-pick="${alex}"]')`);
+  same(await rows(), before[0]);
+  same((await scrolled()) < before[1], true);
   // Another DJ takes that place in the room. They come after the others.
   await e(
     `crew.unshift({role:"dj-2",name:"Bea"});lend("dj-2",["All tracks"],["Bea's own"])`,
@@ -358,20 +442,12 @@ try {
   await until(
     `!!document.querySelector('#sources-0 [data-pick="room-dj:dj-2:Bea"]')`,
   );
-  same((await row()).slice(2, 5), [
+  same((await row()).slice(1, 4), [
     "room-dj:dj-3:Mira",
     jonas,
     "room-dj:dj-2:Bea",
   ]);
-  same(await at(), "");
-  await pick(jonas);
-  same(await e(`!document.querySelector("#sources-0 .sourceLeft")`), true);
-  // Nobody of this room is remembered for the next start.
-  await delay(200);
-  same(
-    await e(`JSON.parse(localStorage["${store}"]).panes[0].playlistSource`),
-    "",
-  );
+  same([await at(), await rows()], [jonas, before[0]]);
   // Under the pointer nothing moves until it leaves.
   const { x, y } = await e(
     `(()=>{const r=document.querySelector('#sources-0 [data-pick="xml"]').getBoundingClientRect();return{x:r.x+9,y:r.y+9}})()`,
@@ -393,14 +469,14 @@ try {
   for (const px of [85, 110, 145, 200]) {
     await width(px);
     const seen = await row();
-    for (const key of ["", "you", "xml"]) same(seen.includes(key), true);
+    for (const key of ["you", "xml"]) same(seen.includes(key), true);
     same(
       await e(
         `[...document.querySelectorAll("#sources-0 .sourceRow button")].every(b=>{const r=b.getBoundingClientRect(),n=document.querySelector("#sources-0").getBoundingClientRect();return r.right<=n.left+document.querySelector("#sources-0").clientWidth})`,
       ),
       true,
     );
-    console.log(px + " px: " + seen.map((k) => k || "all").join(" "));
+    console.log(px + " px: " + seen.join(" "));
     await shot("room-eight-" + px);
   }
   await width(145);
@@ -431,8 +507,171 @@ try {
   await agent("act", { selector: "library.1.source.dj-9", action: "click" });
   same(await at(), "room-dj:dj-9:Noor");
 
+  // Every source has a picture of its own, and its whole name as text.
+  const every = linked + "&every&people=1";
+  // Wide enough for all of them on one line. The list takes 35% of its pane.
+  const screen = (deviceScaleFactor, width = 2800) =>
+    call("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 900,
+      deviceScaleFactor,
+      mobile: false,
+    });
+  await screen(1);
+  await open(every);
+  await e("sharePeople()");
+  await until("lent.length===0");
+  await width(460);
+  const keys = await row();
+  same(keys.length, 16);
+  const art = await e(
+    `[...document.querySelectorAll("#sources-0 .sourceRow button svg")].map(s=>s.innerHTML)`,
+  );
+  same([art.length, new Set(art).size], [15, 15]);
+  // Two letters say nothing. Only a person's initials are text.
+  same(
+    await e(
+      `[...document.querySelectorAll("#sources-0 .sourceRow button")].map(b=>b.innerText.trim()).filter(Boolean)`,
+    ),
+    ["A"],
+  );
+  await shot("every");
+  const full = await e(
+    `[...document.querySelectorAll("#sources-0 .sourceRow button")].map(b=>b.getAttribute("aria-label"))`,
+  );
+  // The heading under the row, if its name is whole.
+  const named = () =>
+    e(
+      `(()=>{const n=${seen}[0].querySelector(".sectionHead span[data-hint-clip]");return n&&n.scrollWidth<=n.clientWidth?n.textContent:null})()`,
+    );
+  // At 145 px the row folds, so the arrow keys choose there.
+  for (const px of [460, 145]) {
+    await width(px);
+    await pick("you");
+    await e(
+      `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]').focus()`,
+    );
+    for (const [i, name] of full.entries()) {
+      same(await at(), keys[i]);
+      // The arrow leaves the longest name too little room at 145 px.
+      if (px === 460) same(await named(), name);
+      if (px === 460 || keys[i] === "itunes")
+        await shot(`chosen-${px}-${i}-${keys[i].replace(/\W/g, "")}`);
+      await press("ArrowRight");
+    }
+  }
+  await width(200);
+  // The name comes quickly, by mouse and by key, in both panes.
+  const tip = `document.querySelector(".deckHint strong")?.textContent`;
+  for (const pane of [0, 1]) {
+    await e(`document.querySelector("#try")?.remove()`);
+    await point(700, 890);
+    await delay(200);
+    const spot = await e(
+      `(()=>{const r=document.querySelector('#sources-${pane} .sourceRow [data-pick="beatport"],#sources-${pane} .sourceRow [data-pick="xml"]').getBoundingClientRect();return{x:r.x+9,y:r.y+9}})()`,
+    );
+    const from = Date.now();
+    await point(spot.x, spot.y);
+    await until(`["Rekordbox","Beatport"].includes(${tip})`);
+    const took = Date.now() - from;
+    console.log("Hint after " + took + " ms");
+    // The usual wait is 800 ms.
+    same(took < 700, true);
+    await shot("hint-" + pane);
+  }
+  await point(700, 890);
+  await e(
+    `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]').focus()`,
+  );
+  await press("ArrowLeft");
+  await until(
+    `${tip}===document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]').dataset.hint`,
+  );
+  await shot("hint-key");
+  // The list behind +N, with pictures and names.
+  await width(145);
+  await click("#sources-0 .moreSources");
+  same(
+    await e(
+      `[...document.querySelectorAll(".sourceMenu button")].every(b=>b.querySelector("svg,.djAvatar")&&b.querySelector("b").textContent.length>2)`,
+    ),
+    true,
+  );
+  await shot("every-more");
+  await press("Escape");
+  await pick("xml");
+  await e(
+    `[...document.querySelectorAll("#sources-0 .sourceBranch")].find(b=>b.getAttribute("aria-expanded")==="false")?.click()`,
+  );
+  await delay(150);
+  await e(
+    `[...document.querySelectorAll("#sources-0 .sourceBranch")].find(b=>b.textContent==="Month 0"&&b.getAttribute("aria-expanded")==="false")?.click()`,
+  );
+  await delay(150);
+  await click("#sources-0 [data-source=rk-list-0]");
+  await until(`document.querySelectorAll(".referenceBadge").length>=2`);
+  same(
+    await e(
+      `[...document.querySelectorAll("[data-pane='0'] .referenceBadge")].map(b=>b.querySelector("svg").dataset.mark+": "+b.textContent)`,
+    ),
+    ["beatport: Beatport link", "soundcloud: SoundCloud link"],
+  );
+  await shot("links");
+  // As on a screen at 150% and 175%.
+  for (const deviceScaleFactor of [1.5, 1.75]) {
+    await screen(deviceScaleFactor);
+    const at = "-" + deviceScaleFactor * 100;
+    await width(460);
+    await shot("every" + at);
+    await e(
+      `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]').focus()`,
+    );
+    for (const key of keys) {
+      await pick(key);
+      await shot("chosen" + at + "-" + key.replace(/\W/g, ""));
+    }
+    await point(700, 890);
+    await delay(200);
+    const r = await e(
+      `(()=>{const r=document.querySelector('#sources-0 [data-pick="virtualdj"]').getBoundingClientRect();return{x:r.x+9,y:r.y+9}})()`,
+    );
+    await point(r.x, r.y);
+    await until(`${tip}==="VirtualDJ"`);
+    await shot("hint" + at);
+    await point(700, 890);
+    await width(145);
+    await shot("every-narrow" + at);
+    await click("#sources-0 .moreSources");
+    await shot("every-more" + at);
+    await press("Escape");
+  }
+  await screen(1, 1440);
+
+  // The largest text: names whole, +N in line, and no row of its list cut.
+  await open(every + "&text=225");
+  await width(200);
+  await pick("xml");
+  same(await named(), "Rekordbox");
+  same(
+    await e(
+      `(()=>{const mid=(q)=>{const r=document.querySelector("#sources-0 .sourceRow "+q).getBoundingClientRect();return r.y+r.height/2};return Math.abs(mid(".moreSources")-mid("[data-pick=xml]"))<1})()`,
+    ),
+    true,
+  );
+  await click("#sources-0 .moreSources");
+  same(
+    await e(
+      `[...document.querySelectorAll(".sourceMenu button")].filter(b=>b.scrollHeight>b.clientHeight||b.querySelector("b").offsetHeight>b.clientHeight).length`,
+    ),
+    0,
+  );
+  await shot("large-text");
+  await press("Escape");
+
   // A real picture once the People panel has fetched it.
-  await e(`localStorage.setItem("selecta.vrdex.pictures.v1","true")`);
+  await e(`(()=>{const book=JSON.parse(localStorage.getItem("test.settings"));
+    book.values["vrdex.pictures"]=true;
+    localStorage.setItem("test.settings",JSON.stringify(book))})()`);
   await party(3);
   await width(200);
   same(await e(`!document.querySelector(".sourceRow img")`), true);
@@ -445,15 +684,7 @@ try {
     edge.logs.filter((l) => /exception|Error:/.test(l)),
     [],
   );
-  console.log(checks + " checks passed. Pictures: " + shots);
+  console.log(checks + " checks passed. Pictures: " + suite.shots);
 } finally {
-  edge?.close();
-  server.close();
-  server.closeAllConnections();
-  await delay(500);
-  try {
-    rmSync(temp, { recursive: true, force: true });
-  } catch {
-    /* Edge still holds its profile. */
-  }
+  await suite.disconnectAndDiscard(edge, server);
 }

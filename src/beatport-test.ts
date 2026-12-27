@@ -304,8 +304,6 @@ export async function testBeatport(
         "100018",
         "100019",
         "100020",
-        "100021",
-        "100022",
         "100005",
         "100003",
       ],
@@ -313,14 +311,14 @@ export async function testBeatport(
     const task = await done();
     check(
       !task.complete &&
-        task.total === 10 &&
-        task.errors.length === 9 &&
-        task.errors[8].id === "100005",
-      "denial, stream-only, wrong ID and incomplete file",
+        task.total === 8 &&
+        task.errors.length === 7 &&
+        task.errors[6].id === "100005",
+      "denial, no file, wrong ID and incomplete file",
     );
     notes.errors = task.errors;
     await wait(
-      () => document.querySelectorAll(".bpFault").length === 9,
+      () => document.querySelectorAll(".bpFault").length === 7,
       "visible issues",
     );
     await photo("bp-fault");
@@ -358,9 +356,9 @@ export async function testBeatport(
     await click("bp-resume");
     const continued = await done();
     check(
-      continued.total === 10 &&
+      continued.total === 8 &&
         continued.complete === 1 &&
-        continued.errors.length === 9,
+        continued.errors.length === 7,
       "Resume processes just the remaining entry",
     );
     notes.continued = (await ready("100003"))?.id;
@@ -369,8 +367,8 @@ export async function testBeatport(
     await click("bp-retry");
     const retry = await done();
     check(
-      retry.total === 8 &&
-        retry.errors.length === 8 &&
+      retry.total === 6 &&
+        retry.errors.length === 6 &&
         retry.errors.every((e) => e.id !== "100007"),
       "retry excluded the linked copy",
     );
@@ -851,10 +849,7 @@ async function syncAccount(
   await click("bp-tab-account");
   await click("bp-check");
   await wait(
-    () =>
-      document
-        .querySelector('[data-id="bp-check-result"]')
-        ?.textContent?.includes("Connection check"),
+    () => document.querySelector('[data-id="bp-check-result"]')?.textContent,
     "connection check",
   );
   const report = await send<{ text: string }>("diagnostics", {

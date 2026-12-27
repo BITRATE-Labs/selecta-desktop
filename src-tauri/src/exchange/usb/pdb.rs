@@ -97,6 +97,26 @@ fn lookup(kind: u32, row: &[u8], names: &mut Names) -> Result<()> {
     Ok(())
 }
 
+fn numeric_fields(row: &[u8], fields: &mut Fields) -> Result<()> {
+    for (key, value) in [
+        ("TotalTime", u32::from(word(row, 84)?)),
+        ("Year", u32::from(word(row, 80)?)),
+        ("PlayCount", u32::from(word(row, 78)?)),
+        ("Size", int(row, 16)?),
+        ("BitRate", int(row, 48)?),
+        ("TrackNumber", int(row, 52)?),
+        ("Rating", u32::from(row[89])),
+        ("SampleRate", int(row, 8)?),
+        ("BitsPerSample", u32::from(word(row, 82)?)),
+        ("Colour", u32::from(row[88])),
+    ] {
+        if value > 0 {
+            fields.insert(key.into(), value.to_string());
+        }
+    }
+    Ok(())
+}
+
 fn track(row: &[u8], names: &Names, library: &mut Library) -> Result<()> {
     ensure!(row.len() >= 136, "Truncated Device Library track");
     let text = |slot: usize| -> Result<String> {
@@ -133,19 +153,7 @@ fn track(row: &[u8], names: &Names, library: &mut Library) -> Result<()> {
             fields.insert(key.into(), name.clone());
         }
     }
-    for (key, value) in [
-        ("TotalTime", u32::from(word(row, 84)?)),
-        ("Year", u32::from(word(row, 80)?)),
-        ("PlayCount", u32::from(word(row, 78)?)),
-        ("Size", int(row, 16)?),
-        ("BitRate", int(row, 48)?),
-        ("TrackNumber", int(row, 52)?),
-        ("Rating", u32::from(row[89])),
-    ] {
-        if value > 0 {
-            fields.insert(key.into(), value.to_string());
-        }
-    }
+    numeric_fields(row, &mut fields)?;
     library.track(int(row, 72)?, &text(20)?, int(row, 56)?, fields)
 }
 

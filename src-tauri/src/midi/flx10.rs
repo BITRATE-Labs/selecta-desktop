@@ -136,7 +136,6 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             73 => "markcue",
             90 => "drop",
             66 => "markdrop",
-            74 => "link",
             67 => "guidance",
             21 => "reverse",
             56 => "reverse",

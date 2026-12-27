@@ -292,6 +292,56 @@ fn listen(c: &mut Clock, i: u32, name: &str) {
     p.person.access = Access::Listener;
     p.person.name = name.into();
 }
+#[test]
+fn only_the_same_listener_with_the_code_can_resume_at_the_previous_address() -> Result<()> {
+    let mut c = setup(4);
+    let (door, _rx) = edge::Registration::fixture();
+    c.registration = Some(door);
+    listen(&mut c, 9, "Guest");
+    listen(&mut c, 10, "Public");
+    c.participants.get_mut(&LISTENER).unwrap().coded = true;
+    c.disconnect(9, false);
+    let old = c.members.admission;
+    c.manage(OWNER, remove(EXTRA))?;
+    let next = c.members.admission;
+    let mut pair = 20;
+    let mut visit = |c: &mut Clock, id: u8, listener, admission| -> Result<Vec<Msg>> {
+        pair += 1;
+        let mut out = vec![];
+        for bulk in [true, false] {
+            let (mut port, sent) = Port::queued(bulk, Build::default(), 0)?;
+            port.listener = listener;
+            port.relay_admission = Some(old);
+            c.connect(pair, [id; 16], admission, String::new(), port);
+            for p in sent.try_iter() {
+                out.push(serde_json::from_slice(&p)?);
+            }
+        }
+        Ok(out)
+    };
+    // A new arrival, a DJ (including the removed one), and a listener from
+    // the public list cannot use this address to join or learn the new code.
+    for (id, listener, admission) in [
+        (11, true, old),
+        (11, true, next),
+        (2, false, old),
+        (4, true, old),
+        (10, true, old),
+        (9, false, old),
+    ] {
+        let reply = visit(&mut c, id, listener, admission)?;
+        assert!(matches!(reply.as_slice(), [Msg::Ended(_)]));
+    }
+    let reply = visit(&mut c, 9, true, old)?;
+    assert!(
+        matches!(reply.as_slice(), [Msg::Welcome(LISTENER, ..), Msg::Admission(t)] if *t == next)
+    );
+    assert_eq!(c.access(LISTENER), Access::Listener);
+    c.members.previous = Some((old, Instant::now()));
+    let reply = visit(&mut c, 9, true, old)?;
+    assert!(matches!(reply.as_slice(), [Msg::Ended(Exit::Expired)]));
+    Ok(())
+}
 fn act(c: &mut Clock, who: Actor, ticket: u64, m: Change) -> Result<()> {
     c.command(
         who,
@@ -394,7 +444,7 @@ fn owner_can_admit_one_named_listener_and_grant_decks_without_opening_the_room()
     assert_eq!(c.access(LISTENER), Access::Member);
     c.manage(OWNER, grant(LISTENER, true))?;
     c.depart(LISTENER);
-    assert!(c.settings.deck_grants.unwrap().is_empty());
+    assert!(c.settings.deck_grants.is_empty());
     Ok(())
 }
 
@@ -402,11 +452,7 @@ fn owner_can_admit_one_named_listener_and_grant_decks_without_opening_the_room()
 fn automatic_answers_need_owner_consent_and_an_eligible_new_request() -> Result<()> {
     let mut c = setup(3);
     let enable = || Manage::AutoApprove { enabled: true };
-    assert_eq!(c.settings.auto_approve, Some(false));
-    let old: Settings = serde_json::from_value(serde_json::json!({
-        "listing":null,"listed":"","requests":true,"reactions":true
-    }))?;
-    assert!(serde_json::to_value(old)?.get("auto_approve").is_none());
+    assert!(!c.settings.auto_approve);
     c.manage(OWNER, Manage::Grant { target: MOD })?;
     listen(&mut c, 9, "Sam");
     listen(&mut c, 10, "");
@@ -438,7 +484,7 @@ fn automatic_answers_need_owner_consent_and_an_eligible_new_request() -> Result<
             reactions: true,
         },
     )?;
-    assert_eq!(c.settings.auto_approve, Some(false));
+    assert!(!c.settings.auto_approve);
     assert!(c.manage(OWNER, enable()).is_err());
     c.manage(
         OWNER,
@@ -447,10 +493,10 @@ fn automatic_answers_need_owner_consent_and_an_eligible_new_request() -> Result<
             reactions: true,
         },
     )?;
-    assert_eq!(c.settings.auto_approve, Some(false));
+    assert!(!c.settings.auto_approve);
     c.manage(OWNER, enable())?;
     c.manage(OWNER, Manage::Transfer { target: DJ })?;
-    assert_eq!(c.settings.auto_approve, Some(false));
+    assert!(!c.settings.auto_approve);
     Ok(())
 }
 #[test]
@@ -523,6 +569,38 @@ fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> R
     Ok(())
 }
 
+// Found in review: the web page of an accepted listener becomes a desk, which
+// starts without the audio the listener had. The clock sent none of it again:
+// four seconds of silence there, and the room paused the playing deck.
+#[test]
+fn an_accepted_listeners_desk_gets_its_audio_again() -> Result<()> {
+    let mut c = setup(2);
+    listen(&mut c, 9, "Sam");
+    c.manage(LISTENER, Manage::Request)?;
+    let back = |c: &mut Clock, pair| -> Result<bool> {
+        let peer = c.participants.get_mut(&LISTENER).unwrap();
+        peer.has.insert(1, vec![true]);
+        for bulk in [false, true] {
+            let (port, _) = Port::queued(bulk, Build::default(), 0)?;
+            c.connect(pair, [9; 16], [0; 16], "Sam".into(), port);
+        }
+        assert_eq!(c.participants[&LISTENER].pair, Some(pair));
+        Ok(c.participants[&LISTENER].has(1, 0))
+    };
+    assert!(back(&mut c, 90)?, "a listener keeps its audio over a drop");
+    let target = LISTENER;
+    c.manage(
+        OWNER,
+        Manage::Answer {
+            target,
+            accept: true,
+        },
+    )?;
+    assert!(!back(&mut c, 91)?);
+    assert!(back(&mut c, 92)?, "the desk keeps its own over a drop");
+    Ok(())
+}
+
 #[test]
 fn reactions_need_a_name_and_stay_within_rate_limits() -> Result<()> {
     let mut c = setup(2);
@@ -574,6 +652,43 @@ fn passing_the_clock_sends_listeners_away_and_keeps_the_room() -> Result<()> {
     assert!(!c.participants.contains_key(&LISTENER));
     let p = c.turn.timing.proposal.context("still moving")?;
     assert_eq!(p.step, Step::Connecting);
+    Ok(())
+}
+
+#[test]
+fn an_accepted_handoff_keeps_listeners_until_earlier_audio_arrives() -> Result<()> {
+    for cancel in [false, true] {
+        let mut c = setup(2);
+        c.turn.timing.leader = Some(OWNER);
+        listen(&mut c, 9, "Listener");
+        c.participants.get_mut(&DJ).unwrap().backfill = vec![(1, vec![[0, 2]])];
+        c.lead(OWNER, Lead::Offer { target: DJ })?;
+        let id = c.turn.timing.proposal.context("offered")?.id;
+        c.lead(DJ, Lead::Accept { id })?;
+        assert!(c.participants.contains_key(&LISTENER) && !c.moving());
+        c.participants.get_mut(&DJ).unwrap().backfill.clear();
+        if cancel {
+            c.lead(DJ, Lead::Cancel { id })?;
+        }
+        c.progress_handoff();
+        assert_eq!(c.moving(), !cancel);
+        assert_eq!(c.participants.contains_key(&LISTENER), cancel);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_open_audience_mic_keeps_the_clock_and_the_audience() -> Result<()> {
+    let mut c = setup(2);
+    c.turn.timing.leader = Some(OWNER);
+    listen(&mut c, 9, "Sam");
+    c.commit(DJ, Change::new(0, Op::Mic, 1.))?;
+    if c.lead(OWNER, Lead::Offer { target: DJ }).is_ok() {
+        let id = c.turn.timing.proposal.context("offered")?.id;
+        let _ = c.lead(DJ, Lead::Accept { id });
+    }
+    assert!(c.participants.contains_key(&LISTENER));
+    assert!(c.turn.timing.proposal.is_none());
     Ok(())
 }
 
@@ -652,9 +767,10 @@ fn listening_desk_can_point_without_owning_or_controlling_a_deck() -> Result<()>
         x: 250,
         y: 500,
         click: true,
+        places: vec![(0, 250, 500)],
     };
-    c.command(LISTENER, Msg::Pointer(point))?;
-    assert_eq!(c.pointers.take(0), Some(vec![(LISTENER, point)]));
+    c.command(LISTENER, Msg::Pointer(point.clone()))?;
+    assert_eq!(c.pointers.take(0), Some(vec![(LISTENER, point.clone())]));
     let claim = Change::new(0, Op::Claim, 1.).on(&c.board.decks[0]);
     assert!(act(&mut c, LISTENER, 1, claim).is_err());
     assert!(c.board.decks[0].owner.is_none());
@@ -666,28 +782,5 @@ fn listening_desk_can_point_without_owning_or_controlling_a_deck() -> Result<()>
     c.participants.get_mut(&LISTENER).unwrap().person.connected = false;
     c.command(LISTENER, Msg::Pointer(point))?;
     assert!(c.pointers.take(3840).is_none());
-    Ok(())
-}
-
-#[test]
-fn split_bass_requires_compatible_peers_without_blocking_grouped_controls() -> Result<()> {
-    let mut c = setup(2);
-    c.participants
-        .get_mut(&DJ)
-        .unwrap()
-        .person
-        .build
-        .network
-        .minor = 14;
-    c.commit(OWNER, Change::new(0, Op::FxParts, 4.))?;
-    assert!(c.commit(OWNER, Change::new(0, Op::FxParts, 8.)).is_err());
-    c.participants
-        .get_mut(&DJ)
-        .unwrap()
-        .person
-        .build
-        .network
-        .minor = 15;
-    c.commit(OWNER, Change::new(0, Op::FxParts, 8.))?;
     Ok(())
 }

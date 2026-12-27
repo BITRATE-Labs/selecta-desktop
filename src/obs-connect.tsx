@@ -1,10 +1,13 @@
-import { useEffect, useState, useRef, useSyncExternalStore } from "react";
+import { getSetting, setSettings } from "./settings-store";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { rates } from "./stage-delivery";
-import { send } from "./api";
+import { complain, send } from "./api";
+import type { Venue } from "./visual-show";
 import { on } from "./flags";
 import { streamLine, streamProblem, type Stream } from "./stream-text";
+import { VisualsNote } from "./visuals-status";
+import { OutputControls, type VisualOutput } from "./visual-outputs";
 import {
-  pagesOpen,
   sameStatus,
   withoutDismissed,
   type VisualsStatus,
@@ -12,42 +15,38 @@ import {
 import "./obs-connect.css";
 
 const widths = [640, 960, 1280, 1600, 1920, 2560, 3840];
-type Venue = "simple" | "orbit";
-type Status = {
+/** `Control::status` in src-tauri/src/desk/obs_control.rs. */
+type Link = {
+  state: "connected" | "waiting" | "password" | "disabled" | "missing";
   collection: string | null;
-  remember: boolean;
-  reconnect: boolean;
   port: number;
-  restoreStage?: boolean | null;
+  /** The DJ typed the password in use. */
+  typed: boolean;
+  trouble: string | null;
+  /** The venues with a source in OBS. */
+  added: Venue[];
 };
-type Output = {
-  enabled: boolean;
-  url?: string;
-  clients?: number;
-  connected?: boolean;
-};
+type Sound = { enabled: boolean; connected?: boolean };
 type Setup = {
   scene: string;
-  collection: string;
-  adopt?: Record<string, string>;
-  desktop?: boolean;
-  scaled?: boolean;
-  outputFps?: number | null;
+  /** Sources in OBS that also hear the mix. */
+  doubles: string[];
 };
-const control = <T,>(action: string, params: Record<string, unknown> = {}) =>
-  send<T>("obs_control", { action, ...params });
+export const control = <T,>(
+  action: string,
+  params: Record<string, unknown> = {},
+) => send<T>("obs_control", { action, ...params });
 
-export async function reconnectObs(): Promise<void> {
-  const startup = await control<Status>("startup");
-  if (startup.restoreStage == null) return;
+/** The outputs this scene collection uses, on again. */
+async function restoreOutputs() {
+  const used = await control<{ stage: boolean; sound: boolean }>("startup");
   await Promise.all([
-    send("obs", { enable: true }),
-    startup.restoreStage
-      ? send<Output>("stage", { enable: true }).then(async (stage) => {
-          window.dispatchEvent(new Event("stage-change"));
-          if (stage.url) await control("refreshStage", { base: stage.url });
-        })
-      : undefined,
+    used.sound && send("obs", { enable: true }),
+    used.stage &&
+      send("stage", { enable: true }).then(() => {
+        window.dispatchEvent(new Event("stage-change"));
+        return control("refreshStage");
+      }),
   ]);
 }
 
@@ -56,9 +55,47 @@ let stream: Stream | null = null;
 let dismissed: Stream["state"] | undefined;
 let visuals: VisualsStatus | undefined;
 let aside: string | undefined;
+let link: Link | undefined;
+let output: VisualOutput | undefined;
+let restored = false;
+let started = false;
 let poll = 0;
 const watchers = new Set<() => void>();
-type Watched = { stream: Stream | null; visuals: VisualsStatus };
+type Watched = {
+  stream: Stream | null;
+  visuals: VisualsStatus;
+  obs: Link;
+  output?: VisualOutput;
+};
+/** Without what changes with every picture. */
+const outputFacts = [
+  ...["way", "plugin", "rate", "transparent", "always"],
+  ...["note", "senders"],
+  ...["venue", "name", "size", "sending", "fault"],
+];
+function publishOutput(now?: Watched | null) {
+  if (now?.output) {
+    const facts = JSON.stringify(now.output, outputFacts);
+    if (facts !== JSON.stringify(output))
+      output = JSON.parse(facts) as VisualOutput;
+  }
+}
+
+function startOutputs() {
+  // Resolume and others wait for it, whether OBS is there or not.
+  if (output?.always.length && !started) {
+    started = true;
+    void send("stage", { enable: true }).then(
+      () => window.dispatchEvent(new Event("stage-change")),
+      complain,
+    );
+  }
+  if (link?.state === "connected" && !restored) {
+    restored = true;
+    void restoreOutputs().catch(complain);
+  }
+}
+
 function publish(now?: Watched | null) {
   const next = now?.stream ?? null;
   if (next?.state !== dismissed) dismissed = undefined;
@@ -67,6 +104,10 @@ function publish(now?: Watched | null) {
   // Every answer has a new time. Only a new meaning draws the switcher again.
   const seen = withoutDismissed(now?.visuals, aside);
   if (!seen || !visuals || !sameStatus(seen, visuals)) visuals = seen;
+  // A read that failed says nothing about the connection.
+  if (now && JSON.stringify(now.obs) !== JSON.stringify(link)) link = now.obs;
+  publishOutput(now);
+  startOutputs();
   watchers.forEach((f) => f());
 }
 async function read() {
@@ -96,6 +137,8 @@ function dismiss() {
   stream = stream && { ...stream };
   watchers.forEach((f) => f());
 }
+export const readObs = read;
+export const useVisualOutput = () => useSyncExternalStore(watch, () => output);
 const useStream = () => useSyncExternalStore(watch, () => stream);
 export const useVisualsStatus = () =>
   useSyncExternalStore(watch, () => visuals);
@@ -134,7 +177,8 @@ function StreamReadout() {
   const now = useStream();
   if (!now) return null;
   const problem = dismissed === now.state ? undefined : streamProblem(now);
-  const line = streamLine(now);
+  const line = now.state !== "idle" && streamLine(now);
+  if (!problem && !line) return null;
   return (
     <div className="obsStream" data-id="obs-stream">
       {problem && (
@@ -150,85 +194,150 @@ function StreamReadout() {
   );
 }
 
+const serverSettings = "OBS > Tools > WebSocket Server Settings";
+const linkName = {
+  connected: "Connected",
+  waiting: "Waiting for OBS",
+  password: "Wrong password",
+  disabled: "Turn on the WebSocket server in OBS",
+  missing: "OBS not found",
+} satisfies Record<Link["state"], string>;
+/** Under the OBS button in Visuals, and in Audio. */
 export function ObsConnect({ venue }: { venue: Venue }) {
-  return <ConnectionPanel key={venue} venue={venue} />;
+  const now = useSyncExternalStore(watch, () => link);
+  return now && <Panel key={venue} venue={venue} link={now} />;
 }
-function ConnectionPanel({ venue }: { venue: Venue }) {
-  const [status, setStatus] = useState<Status>();
-  const [stage, setStage] = useState<Output>();
-  const [master, setMaster] = useState<Output>();
-  const [port, setPort] = useState("4455");
-  const password = useRef<HTMLInputElement>(null);
-  const [remember, setRemember] = useState(false);
-  const [reconnect, setReconnect] = useState(false);
+function needsConnection(link: Link) {
+  return (
+    link.state === "password" ||
+    link.state === "missing" ||
+    (link.state !== "connected" && link.trouble)
+  );
+}
+
+function ConnectionForm({
+  link,
+  busy,
+  act,
+}: {
+  link: Link;
+  busy: boolean;
+  act: (action: string, params?: Record<string, unknown>) => Promise<void>;
+}) {
+  return (
+    <form
+      data-hint={serverSettings}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const typed = new FormData(e.currentTarget);
+        e.currentTarget.reset();
+        void act("connect", {
+          port: Number(typed.get("port")),
+          password: typed.get("password"),
+        });
+      }}
+    >
+      <label>
+        Port
+        <input
+          key={link.port}
+          name="port"
+          type="number"
+          min="1024"
+          max="65535"
+          required
+          defaultValue={link.port}
+        />
+      </label>
+      <label>
+        Password
+        <input name="password" type="password" autoComplete="off" />
+      </label>
+      <button className="primary" disabled={busy}>
+        Connect
+      </button>
+    </form>
+  );
+}
+
+function SoundControls({
+  added,
+  busy,
+  sound,
+  report,
+  setup,
+}: {
+  added: boolean;
+  busy: boolean;
+  sound?: Sound;
+  report?: Setup;
+  setup: (soundOnly: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="obsRow">
+        Sound
+        <span>
+          {sound?.connected
+            ? "Connected"
+            : sound?.enabled
+              ? "Waiting for OBS"
+              : "Off"}
+        </span>
+      </div>
+      <div className="obsButtons">
+        <button
+          className={added ? "" : "primary"}
+          disabled={busy}
+          onClick={() => setup(false)}
+        >
+          {added ? "Repair" : "Add to OBS"}
+        </button>
+        <button disabled={busy} onClick={() => setup(true)}>
+          Sound only
+        </button>
+      </div>
+      {report && <p role="status">In scene “{report.scene}”</p>}
+      {!!report?.doubles.length && (
+        <p className="obsWarning">
+          Also hears the mix: {report.doubles.join(", ")}
+        </p>
+      )}
+    </>
+  );
+}
+
+function Panel({ venue, link }: { venue: Venue; link: Link }) {
+  const connected = link.state === "connected",
+    added = link.added.includes(venue);
+  const status = useVisualsStatus();
+  const [sound, setSound] = useState<Sound>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [report, setReport] = useState<Setup>();
-  const [audioOnly, setAudioOnly] = useState(false);
-  const [image, setImage] = useState("");
-  const first = useRef(true);
-  const name = venue === "simple" ? "Full frame" : "Orbit UVs";
-  const key = "selecta-obs-video-" + venue;
-  const [width, setWidth] = useState(
-    () =>
-      Number(localStorage.getItem(key + "-width")) ||
-      (venue === "simple" ? 1280 : 1920),
-  );
-  const [fps, setFps] = useState(() =>
-    Number(localStorage.getItem(key + "-fps") ?? 0),
-  );
-  const [custom, setCustom] = useState(!widths.includes(width));
-  const height = (width * 9) / 16;
-  const valid =
-    width >= 640 &&
-    width <= 3840 &&
-    width % 32 === 0 &&
-    (fps === 0 || rates.includes(fps));
-
+  const [width, setWidth] = useState(() => getSetting("obs.width", venue));
+  const [fps, setFps] = useState(() => getSetting("obs.fps", venue));
   useEffect(() => {
-    if (busy) return;
+    if (busy || !connected) return;
     let stopped = false;
-    let timer: number;
-    let failed = "";
-    async function refresh() {
-      try {
-        const [current, screen, audio] = await Promise.all([
-          control<Status>("status"),
-          send<Output>("stage"),
-          send<Output>("obs"),
-        ]);
-        if (stopped) return;
-        setStatus(current);
-        // Selecta can reconnect by itself. Its own old error is then untrue.
-        setError((e) => (e === failed ? "" : e));
-        setStage(screen);
-        setMaster(audio);
-        if (first.current) {
-          first.current = false;
-          setRemember(current.remember);
-          setReconnect(current.reconnect);
-          setPort(String(current.port));
-        }
-      } catch (e) {
-        if (!stopped) {
-          setStatus(undefined);
-          setError((failed = String(e)));
-        }
-      } finally {
-        if (!stopped) timer = window.setTimeout(refresh, 2500);
-      }
-    }
+    const refresh = () =>
+      send<Sound>("obs").then(
+        (now) => {
+          if (!stopped) setSound(now);
+        },
+        () => {},
+      );
     void refresh();
+    const timer = window.setInterval(refresh, 2500);
     return () => {
       stopped = true;
-      window.clearTimeout(timer);
+      window.clearInterval(timer);
     };
-  }, [busy]);
-  const collection = status?.collection;
+  }, [busy, connected]);
   useEffect(() => {
-    setImage("");
     setReport(undefined);
-  }, [collection]);
+    setError("");
+  }, [link.collection]);
 
   async function run(task: () => Promise<void>) {
     setBusy(true);
@@ -241,317 +350,91 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
       setBusy(false);
     }
   }
-  function connect() {
-    const input = password.current;
-    if (!input) return;
-    const pending = control<Status>("connect", {
-      port: Number(port),
-      password: input.value,
-      remember,
-      reconnect: remember && reconnect,
+  const act = (action: string, params?: Record<string, unknown>) =>
+    run(async () => {
+      await control(action, params);
+      await read();
     });
-    input.value = "";
-    return pending.then(setStatus);
-  }
-  async function setup(onlyAudio: boolean, adopt?: Setup["adopt"]) {
+  async function setup(soundOnly: boolean) {
     setReport(undefined);
-    setImage("");
-    setAudioOnly(onlyAudio);
-    const audio = await send<Output>("obs", { enable: true });
-    setMaster(audio);
-    let stageUrl: string | undefined;
-    if (!onlyAudio) {
-      const screen = await send<Output>("stage", { enable: true });
-      setStage(screen);
+    await send("obs", { enable: true });
+    if (!soundOnly) {
+      await send("stage", { enable: true });
       window.dispatchEvent(new Event("stage-change"));
-      if (!screen.url) throw Error("Start Stage before adding this venue.");
-      stageUrl = screen.url + "?live=" + venue;
     }
-    const result = await control<Setup>("setup", {
-      venue,
-      collection,
-      adopt,
-      audioOnly: onlyAudio,
-      audio: audio.url,
-      stage: stageUrl,
-      video: onlyAudio ? undefined : { width, height, fps },
-    });
-    setReport(result);
-    if (!onlyAudio && !result.adopt) {
-      localStorage.setItem(key + "-width", String(width));
-      localStorage.setItem(key + "-fps", String(fps));
+    setReport(await control<Setup>("setup", { venue, soundOnly, width, fps }));
+    await read();
+    if (!soundOnly) {
+      setSettings({ ["obs.width@" + venue]: width, ["obs.fps@" + venue]: fps });
     }
   }
   return (
     <section className="obsConnect" data-id="obs-connect" aria-busy={busy}>
-      <div className="obsConnectRow" role="status">
-        <strong className={collection ? "obsOnline" : ""}>
-          {collection ? "OBS connected · " + collection : "OBS disconnected"}
-        </strong>
-        <span>Stage · {stage?.enabled ? pagesOpen(stage.clients) : "off"}</span>
-        <span>
-          Master ·{" "}
-          {master?.connected
-            ? "connected"
-            : master?.enabled
-              ? "waiting"
-              : "off"}
-        </span>
-      </div>
-      <StreamReadout />
-      <div className="obsConnectRow">
-        <label>
-          OBS source
-          <select
-            disabled={busy}
-            value={custom ? "custom" : width}
-            onChange={(e) => {
-              setCustom(e.target.value === "custom");
-              if (e.target.value !== "custom") setWidth(Number(e.target.value));
-              setReport(undefined);
-            }}
-          >
-            {widths.map((w) => (
-              <option key={w} value={w}>
-                {w} × {(w * 9) / 16}
-              </option>
-            ))}
-            <option value="custom">Custom 16:9</option>
-          </select>
-        </label>
-        {custom && (
-          <label>
-            Width
-            <input
-              type="number"
-              min={640}
-              max={3840}
-              step={32}
-              value={width || ""}
-              disabled={busy}
-              onChange={(e) => {
-                setWidth(Number(e.target.value));
-                setReport(undefined);
-              }}
-            />
-            {valid ? "× " + height : "640 to 3840 in steps of 32"}
-          </label>
-        )}
-        <label>
-          Frame rate
-          <select
-            disabled={busy}
-            value={fps}
-            onChange={(e) => {
-              setFps(Number(e.target.value));
-              setReport(undefined);
-            }}
-          >
-            <option value={0}>Follow OBS</option>
-            {rates.map((rate) => (
-              <option key={rate} value={rate}>
-                {rate} fps
-              </option>
-            ))}
-          </select>
-        </label>
-        <span>Apply with Add to OBS / repair.</span>
-        {(fps > 30 || width > 1920) && (
-          <span className="obsWarning">Higher settings use more GPU.</span>
-        )}
-      </div>
-      {collection ? (
-        <>
-          <div className="obsConnectRow">
-            <button
-              className="primary"
-              disabled={busy || !valid}
-              onClick={() => void run(() => setup(false))}
-            >
-              Add to OBS / repair · {name}
-            </button>
-            <button disabled={busy} onClick={() => void run(() => setup(true))}>
-              Audio only
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  setImage("");
-                  setImage(
-                    (await control<{ image: string }>("preview", { venue }))
-                      .image,
-                  );
-                })
-              }
-            >
-              Check OBS picture
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void run(async () =>
-                  setStatus(await control<Status>("disconnect")),
-                )
-              }
-            >
-              Disconnect
-            </button>
-          </div>
-          <p>
-            Setup adds sources to Selecta ·{" "}
-            {venue === "simple" ? "ESRR" : "Orbit"}. Switch scenes in OBS.
-            Disconnect leaves both outputs running.
-          </p>
-          {report?.adopt ? (
-            <div className="obsConnectRow obsWarning">
-              <span>
-                {report.collection} already contains{" "}
-                {Object.keys(report.adopt).join(", ")}. Allow Selecta to manage
-                these items?{" "}
-                {audioOnly
-                  ? ""
-                  : "This can switch an existing Browser Source to live visuals and fit it to the canvas. "}
-                Changes may affect a live scene.
-              </span>
-              <button
-                disabled={busy}
-                onClick={() => void run(() => setup(audioOnly, report.adopt))}
-              >
-                Use existing items
+      {(connected || status?.state === "not-showing") && <VisualsNote />}
+      {(!connected || !status) && (
+        <div className="obsRow" data-hint={serverSettings}>
+          <strong role="status">{linkName[link.state]}</strong>
+          {link.typed && (
+            <span>
+              Password entered{" "}
+              <button disabled={busy} onClick={() => void act("forget")}>
+                Change
               </button>
-              <button disabled={busy} onClick={() => setReport(undefined)}>
-                Cancel
-              </button>
-            </div>
-          ) : (
-            report && (
-              <div role="status">
-                <p>
-                  {report.scene} is set up for{" "}
-                  {audioOnly ? "master audio" : "Stage and master audio"}. Check
-                  the picture and meters in OBS.
-                </p>
-                {!audioOnly &&
-                  fps !== 0 &&
-                  report.outputFps &&
-                  Math.abs(report.outputFps - fps) > 0.1 && (
-                    <p className="obsWarning">
-                      OBS outputs {+report.outputFps.toFixed(2)} fps. Match the
-                      source rate for smoother motion.
-                    </p>
-                  )}
-                {report.scaled && (
-                  <p className="obsWarning">
-                    OBS will scale {name}. Match the canvas and output to{" "}
-                    {width} × {height} for pixel alignment.
-                  </p>
-                )}
-                <p className={report.desktop ? "obsWarning" : ""}>
-                  {report.desktop ? "Desktop capture detected. " : ""}Check that
-                  Desktop Audio is not capturing the same mix twice.
-                </p>
-              </div>
-            )
+            </span>
           )}
-          {image && (
-            <figure>
-              <img
-                src={image}
-                alt={name + " Browser Source snapshot from OBS"}
-              />
-              <figcaption>
-                OBS source snapshot · {name}{" "}
-                <button onClick={() => setImage("")}>Close picture</button>
-              </figcaption>
-            </figure>
-          )}
-        </>
-      ) : (
-        <>
-          <p>
-            In OBS, open Tools &gt; WebSocket Server Settings. Enable the server
-            and authentication, then enter the local server details.
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(async () => {
-                await connect();
-              });
-            }}
-          >
-            <div className="obsConnectRow">
-              <label>
-                Port{" "}
-                <input
-                  type="number"
-                  min="1024"
-                  max="65535"
-                  required
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                />
-              </label>
-              <label>
-                Password{" "}
-                <input
-                  ref={password}
-                  type="password"
-                  autoComplete="off"
-                  placeholder={status?.remember ? "Saved password" : ""}
-                  required={!status?.remember || Number(port) !== status.port}
-                />
-              </label>
-              <button className="primary" disabled={busy}>
-                Connect OBS
-              </button>
-            </div>
-            <div className="obsConnectRow">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => {
-                    setRemember(e.target.checked);
-                    if (!e.target.checked) setReconnect(false);
-                  }}
-                />{" "}
-                Remember in Windows Credential Manager
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={!remember}
-                  checked={reconnect}
-                  onChange={(e) => setReconnect(e.target.checked)}
-                />{" "}
-                Reconnect automatically and restore outputs on launch
-              </label>
-            </div>
-          </form>
-        </>
-      )}
-      {status?.remember && (
-        <div className="obsConnectRow">
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                setStatus(await control<Status>("forget"));
-                setRemember(false);
-                setReconnect(false);
-              })
-            }
-          >
-            Forget password
-          </button>
-          {status.reconnect && <span>Automatic reconnect on</span>}
         </div>
       )}
-      {error && (
+      <StreamReadout />
+      {needsConnection(link) && (
+        <ConnectionForm link={link} busy={busy} act={act} />
+      )}
+      <OutputControls venue={venue} busy={busy} connected={connected} run={run}>
+        {connected && (
+          <>
+            <label>
+              Size
+              <select
+                disabled={busy}
+                value={width}
+                onChange={(e) => setWidth(Number(e.target.value))}
+              >
+                {[...new Set([...widths, width])].map((w) => (
+                  <option key={w} value={w}>
+                    {w} × {(w * 9) / 16}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Frame rate
+              <select
+                disabled={busy}
+                value={fps}
+                onChange={(e) => setFps(Number(e.target.value))}
+              >
+                <option value={0}>Follow OBS</option>
+                {rates.map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate} fps
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+      </OutputControls>
+      {connected && (
+        <SoundControls
+          added={added}
+          busy={busy}
+          sound={sound}
+          report={report}
+          setup={(soundOnly) => void run(() => setup(soundOnly))}
+        />
+      )}
+      {(error || link.trouble) && (
         <p role="alert" className="obsWarning">
-          {error}
+          {error || link.trouble}
         </p>
       )}
     </section>

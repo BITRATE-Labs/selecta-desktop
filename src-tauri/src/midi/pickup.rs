@@ -7,11 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fs,
-    path::Path,
     time::{Duration, Instant},
 };
 
+mod telemetry;
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
@@ -21,6 +20,7 @@ enum Mode {
 }
 
 #[derive(Default, Clone, Deserialize, Serialize)]
+#[serde(default)]
 pub(super) struct Preferences {
     mode: Mode,
     overrides: BTreeMap<String, Mode>,
@@ -97,6 +97,35 @@ impl Position {
         }
         !self.waiting && !self.pending.is_empty() && self.tracks(shown, now)
     }
+
+    /// Decide whether the physical movement crosses a software control or a held tempo.
+    fn crosses(&self, value: f64, target: f64, held: Option<f64>) -> bool {
+        let same = self.target.is_nan() || (target - self.target).abs() < 1e-6;
+        let crossed = |x: f64| (self.value - x) * (value - x) <= 0.;
+        // An initial report and a burst of power-on positions are observations,
+        // never a sweep. A software edit cannot cross a stationary knob either.
+        let caught = value != self.value
+            && (near(value, target) || (same && (crossed(target) || near(self.value, target))));
+        caught || held.is_some_and(crossed)
+    }
+
+    fn advance(&mut self, value: f64, target: f64, now: Instant, acquired: bool, take: bool) {
+        self.pending
+            .retain(|&(at, _)| take && now.duration_since(at) < LAG);
+        if take {
+            // The board's own value counts only where a move starts away from
+            // it. Later ones it did not get from here are somebody else's.
+            let left = if acquired || !self.pending.is_empty() {
+                self.value
+            } else {
+                target
+            };
+            self.pending.push_back((now, left));
+        }
+        self.target = target;
+        self.value = value;
+        self.waiting = !take && !near(value, target);
+    }
 }
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= TOLERANCE
@@ -125,11 +154,7 @@ pub(super) struct Pickup {
     pub(super) switches: BTreeMap<String, f64>,
 }
 impl Pickup {
-    pub(super) fn read(path: &Path) -> Self {
-        let preferences = fs::read(path.with_file_name("midi-pickup.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+    pub(super) fn new(preferences: Preferences) -> Self {
         Self {
             preferences,
             ..Self::default()
@@ -200,33 +225,40 @@ impl Pickup {
             )
         });
     }
+
+    fn take_at_zero(&mut self, port: &str, key: &str, value: f64) -> bool {
+        let waiting = value > TOLERANCE;
+        if !waiting {
+            self.zero.remove(key);
+        }
+        self.positions.insert(
+            key.to_owned(),
+            Position {
+                port: port.to_owned(),
+                value,
+                target: value,
+                waiting,
+                ..Position::default()
+            },
+        );
+        !waiting
+    }
+
+    /// `held` is where on the control the tempo is that a deck kept after
+    /// Sync, while `target` is where the deck's fader rests.
     fn take(
         &mut self,
         port: &str,
         key: &str,
         value: f64,
         target: f64,
-        held: bool,
+        held: Option<f64>,
         now: Instant,
     ) -> bool {
         if self.zero.contains(key) {
-            let waiting = value > TOLERANCE;
-            if !waiting {
-                self.zero.remove(key);
-            }
-            self.positions.insert(
-                key.to_owned(),
-                Position {
-                    port: port.to_owned(),
-                    value,
-                    target: value,
-                    waiting,
-                    ..Position::default()
-                },
-            );
-            return !waiting;
+            return self.take_at_zero(port, key, value);
         }
-        let catch = self.catches(key);
+        let catch = self.catches(key) || held.is_some();
         let dump = self.dumping(now);
         let now = self.clock(now);
         let pos = self.positions.entry(key.to_owned()).or_default();
@@ -240,31 +272,11 @@ impl Pickup {
                 ..Position::default()
             };
         }
-        let same = pos.target.is_nan() || (target - pos.target).abs() < 1e-6;
         let acquired = !pos.waiting && pos.tracks(target, now);
-        let near = (value - target).abs() <= TOLERANCE;
-        let crossed = (pos.value - target) * (value - target) <= 0.;
-        // An initial report and a burst of power-on positions are observations,
-        // never a sweep. A software edit cannot cross a stationary knob either.
-        let caught = value != pos.value
-            && (near || (same && (crossed || (pos.value - target).abs() <= TOLERANCE)));
-        // The engine already owns pitch takeover after Sync releases.
-        let take = !catch || (!dump && (held || (!first && (acquired || caught))));
-        pos.pending
-            .retain(|&(at, _)| take && now.duration_since(at) < LAG);
-        if take {
-            // The board's own value counts only where a move starts away from
-            // it. Later ones it did not get from here are somebody else's.
-            let left = if acquired || !pos.pending.is_empty() {
-                pos.value
-            } else {
-                target
-            };
-            pos.pending.push_back((now, left));
-        }
-        pos.target = target;
-        pos.value = value;
-        pos.waiting = !take && !near;
+        // From the resting place the engine picks the tempo up. A control
+        // left anywhere else must come past that place or past the tempo.
+        let take = !catch || (!dump && !first && (acquired || pos.crosses(value, target, held)));
+        pos.advance(value, target, now, acquired, take);
         if take && let Some(joined) = &mut self.joined {
             joined.insert(key.to_owned());
         }
@@ -283,14 +295,10 @@ impl Midi {
             "Unknown MIDI axis"
         );
         let _write = self.writer.lock();
-        let path = self.path.with_file_name("midi-pickup.json");
-        fs::write(
-            path.with_extension("tmp"),
-            serde_json::to_vec_pretty(&preferences)?,
-        )?;
-        fs::rename(path.with_extension("tmp"), path)?;
         let mut state = self.pickup.lock();
         let previous = std::mem::replace(&mut state.preferences, preferences);
+        self.preferences
+            .record_options("pickup.", &previous, &state.preferences);
         let Pickup {
             preferences,
             positions,
@@ -330,7 +338,13 @@ impl Midi {
             p.zero.remove(&key);
         }
     }
-    pub(crate) fn take_axis(&self, port: &str, g: &Gesture, target: f64, held: bool) -> bool {
+    pub(crate) fn take_axis(
+        &self,
+        port: &str,
+        g: &Gesture,
+        target: f64,
+        held: Option<f64>,
+    ) -> bool {
         self.pickup
             .lock()
             .take(port, &g.target, g.value, target, held, Instant::now())
@@ -353,81 +367,6 @@ impl Midi {
         waits(&fader, f64::from(board.decks[side].fader))
             || cross && waits("mix.cross", (f64::from(board.cross) + 1.) / 2.)
     }
-    fn targets(&self) -> BTreeSet<String> {
-        let ports = self.ports.lock().clone();
-        let state = self.state.lock();
-        let mut keys = BTreeSet::new();
-        for (key, binding) in &state.controls {
-            if axis(key) && ports.iter().any(|p| p.id == binding.key.port) {
-                keys.insert(key.clone());
-            }
-        }
-        for (port, decoder) in &state.flx {
-            for (key, &(status, number)) in learn::defaults(decoder.model()) {
-                if axis(key)
-                    && !state.controls.contains_key(key)
-                    && !state.controls.values().any(|b| {
-                        b.key.port == *port && b.key.status == status && b.key.number == number
-                    })
-                {
-                    if decoder.sampler() && key.starts_with("d.") {
-                        if key == "d.fader" && !state.controls.contains_key("mix.samplelevel") {
-                            keys.insert("mix.samplelevel".to_owned());
-                        }
-                        if key != "d.pitch" {
-                            continue;
-                        }
-                    }
-                    keys.insert(key.clone());
-                }
-            }
-        }
-        keys
-    }
-    pub(crate) fn telemetry(&self, result: &mut Value, board: &Board, local: &LocalControls) {
-        let keys = self.targets();
-        if keys.is_empty() {
-            return;
-        }
-        let mut values = serde_json::Map::new();
-        let mut pickup = self.pickup.lock();
-        let now = pickup.clock(Instant::now());
-        let Pickup {
-            preferences,
-            positions,
-            zero,
-            room,
-            joined,
-            ..
-        } = &mut *pickup;
-        for (key, p) in positions {
-            if !keys.contains(key) {
-                continue;
-            }
-            let Some((deck, name)) = key.split_once('.') else {
-                continue;
-            };
-            let side = super::deck_side(deck).unwrap_or(0);
-            let target = match name {
-                "phones" => result["view"]["phones"]["level"].as_f64(),
-                "blend" => result["view"]["phones"]["blend"].as_f64(),
-                _ => board_axis(name, side, board).or_else(|| local_axis(name, local)),
-            };
-            let waiting = zero.contains(key)
-                || ((preferences.catch(key)
-                    || (*room && shared(key))
-                    || joined.as_ref().is_some_and(|j| !j.contains(key)))
-                    && (p.waiting || target.is_some_and(|x| !p.tracks(x, now))));
-            let moving = !waiting && target.is_some_and(|x| p.moving(x, now));
-            values.insert(
-                key.clone(),
-                json!({"value":p.value,"waiting":waiting,"moving":moving}),
-            );
-        }
-        drop(pickup);
-        result["midi_targets"] = json!(keys);
-        result["midi_positions"] = Value::Object(values);
-    }
 }
 
 #[cfg(test)]
@@ -437,32 +376,51 @@ mod tests {
     fn catch_survives_startup_dump_and_honours_overrides_and_engine_pitch() {
         let mut p = Pickup::default();
         let now = Instant::now();
-        assert!(p.take("deck", "a.low", 0.1, 0.5, false, now));
+        assert!(p.take("deck", "a.low", 0.1, 0.5, None, now));
         p.preferences.mode = Mode::Catch;
         p.preferences
             .overrides
             .insert("mix.master".into(), Mode::Instant);
         p.begin_dump();
         let at = p.dump.unwrap();
-        assert!(!p.take("deck", "a.low", 0.1, 0.5, false, at));
-        assert!(!p.take("deck", "a.low", 0.9, 0.5, false, at));
-        assert!(p.take("deck", "mix.master", 0.8, 0.1, false, at));
+        assert!(!p.take("deck", "a.low", 0.1, 0.5, None, at));
+        assert!(!p.take("deck", "a.low", 0.9, 0.5, None, at));
+        assert!(p.take("deck", "mix.master", 0.8, 0.1, None, at));
         let after = at + Duration::from_millis(120);
-        assert!(!p.take("deck", "a.low", 0.89, 0.5, false, after));
-        assert!(p.take("deck", "a.low", 0.4, 0.5, false, after));
+        assert!(!p.take("deck", "a.low", 0.89, 0.5, None, after));
+        assert!(p.take("deck", "a.low", 0.4, 0.5, None, after));
         // The first accepted request is still in flight.
-        assert!(p.take("deck", "a.low", 0.3, 0.5, false, after));
-        assert!(p.take("deck", "a.low", 0.2, 0.4, false, after));
-        assert!(!p.take("deck", "a.low", 0.1, 0.8, false, after));
-        assert!(!p.take("second", "a.low", 0.9, 0.8, false, after));
-        assert!(p.take("deck", "a.pitch", 0.1, 0.5, true, after));
+        assert!(p.take("deck", "a.low", 0.3, 0.5, None, after));
+        assert!(p.take("deck", "a.low", 0.2, 0.4, None, after));
+        assert!(!p.take("deck", "a.low", 0.1, 0.8, None, after));
+        assert!(!p.take("second", "a.low", 0.9, 0.8, None, after));
+    }
+
+    #[test]
+    fn a_tempo_fader_left_elsewhere_never_jumps_after_sync() {
+        // The fader rests in the middle. The tempo waits at 0.75.
+        let now = Instant::now();
+        let taken = |mode: Mode, moves: &[f64]| {
+            let mut p = Pickup::default();
+            p.preferences.mode = mode;
+            moves
+                .iter()
+                .map(|&x| p.take("deck", "a.pitch", x, 0.5, Some(0.75), now))
+                .collect::<Vec<_>>()
+        };
+        for mode in [Mode::Instant, Mode::Catch] {
+            // Above both, below both, and already at the resting place.
+            assert_eq!(taken(mode, &[0.9, 0.8, 0.74]), [false, false, true]);
+            assert_eq!(taken(mode, &[0.1, 0.3, 0.5]), [false, false, true]);
+            assert_eq!(taken(mode, &[0.5, 0.505]), [false, true]);
+        }
     }
 
     #[test]
     fn a_room_with_other_djs_catches_every_shared_control() {
         let at = Instant::now();
         let take = |p: &mut Pickup, key: &str, value: f64, target: f64| {
-            p.take("deck", key, value, target, false, at)
+            p.take("deck", key, value, target, None, at)
         };
         for key in [
             "mix.cross",
@@ -508,7 +466,7 @@ mod tests {
             let board = ms.saturating_sub(60) as f64 / 500.;
             let now = start + Duration::from_millis(ms);
             let x = ms as f64 / 500.;
-            assert!(p.take("deck", "mix.cross", x, board, false, now), "{ms}");
+            assert!(p.take("deck", "mix.cross", x, board, None, now), "{ms}");
         }
     }
 
@@ -539,7 +497,7 @@ mod tests {
         let start = Instant::now();
         let (mut sent, mut board) = (VecDeque::new(), 0.);
         let (mut dropped, mut red) = (0, 0);
-        p.take("deck", "a.fader", 0., board, false, start);
+        p.take("deck", "a.fader", 0., board, None, start);
         for ms in 1..=end.max(back) + lag + 40 {
             let now = start + Duration::from_millis(ms);
             // As the room counts it, from 100 ms of silence.
@@ -551,7 +509,7 @@ mod tests {
             }
             let value = path(ms.min(end));
             if ms <= end {
-                if p.take("deck", "a.fader", value, board, false, now) {
+                if p.take("deck", "a.fader", value, board, None, now) {
                     let at = ms.div_ceil(30) * 30 + lag;
                     sent.retain(|x: &(u64, f64)| x.0 != at);
                     sent.push_back((at, value));
@@ -601,7 +559,7 @@ mod tests {
         let sweep = |p: &mut Pickup, from: u64, to: u64, board: &dyn Fn(f64) -> f64| {
             for ms in from..to {
                 let x = ms as f64 / 1000.;
-                p.take("deck", "a.fader", x, board(x), false, at(ms));
+                p.take("deck", "a.fader", x, board(x), None, at(ms));
             }
         };
         let red = |p: &mut Pickup, board: f64, ms: u64| {
@@ -638,13 +596,13 @@ mod tests {
             let ride = |ms: u64| 0.9 - (ms / 30) as f64 * 0.02;
             for ms in 0..900 {
                 let x = 0.2 + (ms % 100) as f64 / 1000.;
-                p.take("deck", "a.fader", x, ride(ms), false, at(ms));
+                p.take("deck", "a.fader", x, ride(ms), None, at(ms));
                 assert!(ms < 60 || red(&mut p, ride(ms), ms), "hidden at {ms} ms");
             }
             // A new connection reports a position and sends nothing in Catch.
             let mut p = new();
             p.dump = Some(start);
-            p.take("deck", "a.fader", 0.9, 0.1, false, start);
+            p.take("deck", "a.fader", 0.9, 0.1, None, start);
             assert_eq!(red(&mut p, 0.1, 1), mode == Mode::Catch);
             assert!(red(&mut p, 0.1, 700));
         }
@@ -666,7 +624,7 @@ mod tests {
         let send = |key: &str, value: f64, target: f64| {
             let now = Instant::now();
             let mut p = midi.pickup.lock();
-            p.take("lab-flx", key, value, target, false, now)
+            p.take("lab-flx", key, value, target, None, now)
         };
         // (waiting, moving) as the screen reads them.
         let shown = |key: &str, board: &Board| {
@@ -720,8 +678,8 @@ mod tests {
             let mut p = midi.pickup.lock();
             p.preferences.mode = Mode::Catch;
             let now = Instant::now();
-            assert!(!p.take("lab-spare", "h.fader", 0.3, 0.5, false, now));
-            assert!(p.take("lab-spare", "h.fader", 0.5, 0.5, false, now));
+            assert!(!p.take("lab-spare", "h.fader", 0.3, 0.5, None, now));
+            assert!(p.take("lab-spare", "h.fader", 0.5, 0.5, None, now));
         }
         let mut result = json!({});
         midi.telemetry(&mut result, &board, &LocalControls::default());
@@ -733,15 +691,15 @@ mod tests {
 
     #[test]
     fn connected_targets_follow_learned_remaps_and_persist_only_preferences() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("selecta-pickup-{}", rand::random::<u64>()));
-        fs::create_dir(&root)?;
-        let path = root.join("midi.json");
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("midi.json");
         let m = Midi::new(path.clone());
         m.configure_pickup(&json!({"mode":"instant","overrides":{"a.low":"catch"}}))?;
         assert!(
             m.configure_pickup(&json!({"mode":"catch","overrides":{"mix.mastercue":"instant"}}))
                 .is_err()
         );
+        m.preferences.flush();
         let next = Midi::new(path);
         assert!(next.pickup.lock().preferences.catch("a.low"));
         assert!(!next.pickup.lock().preferences.catch("a.high"));
@@ -767,8 +725,8 @@ mod tests {
         let keys = next.targets();
         assert!(keys.contains("mix.samplelevel") && keys.contains("d.pitch"));
         assert!(!keys.contains("d.fader") && !keys.contains("d.trim"));
-        fs::remove_file(root.join("midi-pickup.json"))?;
-        fs::remove_dir(root)?;
+        assert!(root.path().join("decks.json").exists());
+        assert!(!root.path().join("midi-pickup.json").exists());
         Ok(())
     }
 }

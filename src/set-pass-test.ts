@@ -58,7 +58,7 @@ export async function setPass(
   const savedLook = async () => {
     const notes = (await h.lib()).catalog?.local[loaded.view.board.decks[0].id];
     const marker = notes?.cues.find((x) => x.name === "Bass returns");
-    const look = marker && notes?.styles?.[marker.key];
+    const look = marker && (notes?.styles?.[marker.key] ?? marker.art);
     return look?.ink === "violet" && look?.icon === "drop" && look;
   };
   if (name === "set-pass-review") {
@@ -439,22 +439,20 @@ export async function setPass(
   );
   h.input(field, "Bass returns");
   await click("store-cue");
-  const marker = await wait(
-    () =>
-      document.querySelector<HTMLButtonElement>('[data-id^="style-mine-"]')
-        ?.dataset.id,
-    "saved point",
-  );
-  await click(marker);
+  const chosen = (id: string) =>
+    document.querySelector('[data-id="' + id + '"][aria-pressed="true"]');
+  await wait(() => chosen("ink-red"), "saved point");
   await click("ink-violet");
+  await wait(() => chosen("ink-violet"), "new color");
   await click("icon-drop");
-  await shot("cue");
-  await click("style-apply");
   notes.styledCue = await wait(savedLook, "cue appearance");
   await wait(
-    () => element(marker).style.color === "rgb(187, 153, 255)",
-    "cue button reflects style",
+    () =>
+      document.querySelector<HTMLElement>(".markerTitle i")?.style.color ===
+      "rgb(187, 153, 255)",
+    "cue field reflects style",
   );
+  await shot("cue");
   await close();
   const recording = await send<string>("start", { replay: true, wav: true });
   await click("play0");

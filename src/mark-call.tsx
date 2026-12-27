@@ -8,7 +8,6 @@ import {
 import {
   act,
   bpm,
-  clock,
   complain,
   send,
   HZ,
@@ -30,6 +29,7 @@ import {
   snapOrigin,
 } from "./smart-snap";
 import { hint } from "./deck-hints";
+import { stopNames } from "./markers";
 
 type Props = {
   i: Side;
@@ -226,7 +226,7 @@ function Align({
           onClick={() => void begin()}
           {...hint(
             "Align",
-            "Click two waveform cues. The second deck moves and plays or pauses to match the first, even if it’s master. Esc cancels.",
+            "Click two cues. The second deck jumps to match, even live. Esc cancels.",
           )}
           aria-label={"Align cues on deck " + letter(i)}
         >
@@ -243,9 +243,9 @@ function Align({
             "Smart Snap",
             master === i
               ? reference == null
-                ? "Play exactly one other deck to move the master."
-                : "Move the master to match deck " + letter(reference) + "."
-              : "Match upcoming cues on a playing deck that shares the beat.",
+                ? "Play exactly one other deck to move the master"
+                : "Move the master to match deck " + letter(reference)
+              : undefined,
           )}
           aria-label={"Smart Snap on deck " + letter(i)}
           onClick={() => void begin(true)}
@@ -277,10 +277,7 @@ function MemoryButton({ i, s, disabled }: Props) {
       data-id={"memory-add" + i}
       data-midi={"abcdefgh"[i] + ".memory"}
       aria-label={"Save memory cue on deck " + letter(i)}
-      {...hint(
-        "Save memory cue",
-        "Marks the nearest beat without moving playback.",
-      )}
+      data-hint="Save memory cue"
       onPointerDown={(e) => {
         if (e.isPrimary && e.button === 0) save();
       }}
@@ -294,13 +291,9 @@ function MemoryButton({ i, s, disabled }: Props) {
   );
 }
 export function MarkJumps(props: Props) {
-  const { s, i, songs, disabled } = props,
+  const { s, i, disabled } = props,
     d = s.view.board.decks[i];
-  const points = landmarks(d, songs[i], false);
-  const pair = [
-    points.findLast((p) => p.at < d.pos - 1),
-    points.find((p) => p.at > d.pos + 1),
-  ];
+  const stops = stopNames(s.deck_settings);
   const looping = d.loop_out > d.loop_in,
     pin = d.jog?.pin;
   const size = ((d.loop_out - d.loop_in) * d.marks.bpm) / (HZ * 60);
@@ -308,36 +301,24 @@ export function MarkJumps(props: Props) {
     <div
       className="markPads"
       role="group"
-      aria-label={"Memory cues and loop on deck " + letter(i)}
+      aria-label={"Markers and loop on deck " + letter(i)}
     >
       <MemoryButton key={d.id + "/" + d.rev} {...props} />
-      {pair.map((p, k) => {
-        const action = k ? "Next memory cue" : "Previous memory cue";
+      {[false, true].map((forward) => {
+        const action = forward ? "Next marker" : "Previous marker";
         return (
           <button
-            key={k}
-            disabled={disabled || !p}
+            key={action}
+            disabled={disabled || !d.length || !stops}
             aria-label={action + " on deck " + letter(i)}
-            data-midi={"abcdefgh"[i] + (k ? ".next" : ".prev")}
-            data-id={(k ? "memory-next" : "memory-prev") + i}
-            {...hint(
-              action,
-              p ? p.name + " · " + clock(p.at) : "No cue in this direction.",
-            )}
-            onClick={() => {
-              if (p)
-                void (p.key
-                  ? issue("cues", {
-                      side: i,
-                      id: d.id,
-                      rev: d.rev,
-                      key: p.key,
-                      action: "go",
-                    })
-                  : act(i, d, "seek", p.at));
-            }}
+            data-midi={"abcdefgh"[i] + (forward ? ".next" : ".prev")}
+            data-id={(forward ? "memory-next" : "memory-prev") + i}
+            {...hint(action, stops || "No stops selected")}
+            onClick={() =>
+              void issue("cues", { action: "adjacent", side: i, forward })
+            }
           >
-            <Icon name="arrow" reverse={!k} size={13} />
+            <Icon name="arrow" reverse={!forward} size={13} />
           </button>
         );
       })}
@@ -357,12 +338,7 @@ export function MarkJumps(props: Props) {
         className="edgeLoop"
         aria-pressed={looping || pin != null}
         aria-label={looping ? "Halve loop" : "Loop in"}
-        {...hint(
-          looping ? "Halve loop" : "Loop in",
-          looping
-            ? "Keep the start and bring the end closer."
-            : "Mark the nearest beat on the grid. Press Out to close the loop.",
-        )}
+        data-hint={looping ? "Halve loop" : "Loop in"}
         onClick={() => act(i, d, "loop_in")}
       >
         {looping ? "½" : "In"}
@@ -392,12 +368,7 @@ export function MarkJumps(props: Props) {
         className="edgeLoop"
         aria-pressed={looping}
         aria-label={looping ? "Double loop" : "Loop out"}
-        {...hint(
-          looping ? "Double loop" : "Loop out",
-          looping
-            ? "Keep the start and extend the end."
-            : "Close the loop on the nearest beat when a grid is available.",
-        )}
+        data-hint={looping ? "Double loop" : "Loop out"}
         onClick={() => act(i, d, "loop_out")}
       >
         {looping ? "2×" : "Out"}

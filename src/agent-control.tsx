@@ -90,20 +90,15 @@ export function AgentControl() {
       </div>
       <ol>
         <li>
-          <strong>Watch</strong> lets agents on this computer read the decks and
-          the library, saved scene names and visible controls.
+          <strong>Watch</strong>: read the decks and library
         </li>
         <li>
-          <strong>Play</strong> also lets them load tracks, move controls,
-          switch visuals, change the view and use supported buttons. You can
-          turn off the flashes.
+          <strong>Play</strong>: also mix and load tracks
         </li>
         <li>
-          <strong>Full</strong> lets them do anything you can: rooms, sharing,
-          settings, devices and the library. Never your sign-ins.
+          <strong>Full</strong>: also rooms, sharing, settings and devices
         </li>
       </ol>
-      <p>Selecta remembers your choice.</p>
       <div className="obsHead">
         <button
           data-id="agent-copy"

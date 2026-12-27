@@ -51,6 +51,22 @@ pub struct SavedList {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
 }
+impl SavedList {
+    /// An account playlist known by name only. A read one always has `listed`.
+    pub fn unread(id: &str, name: String) -> Self {
+        Self {
+            key: format!("bp-playlist-{id}"),
+            name,
+            items: vec![],
+            listed: None,
+            cached: None,
+            version: None,
+        }
+    }
+    pub fn is_unread(&self) -> bool {
+        self.key.starts_with("bp-playlist-") && self.items.is_empty() && self.listed.is_none()
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TrackInfo {
     pub id: String,
@@ -141,29 +157,14 @@ pub fn compatible(a: &Fields, b: &Fields) -> bool {
 
 // Check embedded metadata before the download is renamed or any catalog
 // fields are applied. An untagged file still has the temporary filename.
+/// Selecta asked for this track by its number. Names may be spelt another way.
 pub fn check_download_tags(info: &TrackInfo, row: &Entry) -> Result<()> {
     ensure!(
         row.meta
             .get("BeatportTag")
-            .is_none_or(|tag| *tag == info.id),
+            .is_none_or(|tag| *tag == info.id || row.meta.contains_key("BeatportTagFrame")),
         "The downloaded file belongs to another Beatport ID."
     );
-    let isrc = words(get(&row.meta, "ISRC"));
-    ensure!(
-        isrc.is_empty() || info.isrc.is_empty() || isrc == words(&info.isrc),
-        "The recording ID differs from the selected track."
-    );
-    let artist = credits(&row.artist);
-    ensure!(
-        artist.is_empty() || info.artist.is_empty() || artist == credits(&info.artist),
-        "The file credits a different artist. Review a local copy."
-    );
-    if row.path.file_stem().and_then(|s| s.to_str()) != Some(&row.title) && !row.title.is_empty() {
-        ensure!(
-            recording_name(&row.title, get(&row.meta, "Mix")) == recording_name(&info.title, ""),
-            "The file names a different title or mix. Review a local copy."
-        );
-    }
     Ok(())
 }
 
@@ -454,10 +455,11 @@ pub fn project(
                 row.fields.insert("BeatportState".into(), reason.into());
                 row.issue = match reason {
                     "review" => "Choose a local copy in Beatport",
-                    "offline" => "The linked file changed or is offline. Reconnect its drive or choose a different file.",
+                    "offline" => "File changed or offline. Reconnect its drive or choose another.",
                     "separate" => "Local copy unlinked",
-                    _ => "Download or locate this Beatport track",
-                }.into();
+                    _ => "No local file",
+                }
+                .into();
             }
             continue;
         };

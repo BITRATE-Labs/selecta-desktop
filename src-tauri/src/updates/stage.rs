@@ -84,8 +84,11 @@ impl Store {
             fs::rename(bundle, &dest)?;
         }
         release.verify(&dest)?;
-        write(&self.top.join(PENDING), receipt)?;
         Ok(release)
+    }
+    /// Only this step selects a verified version for the next launch.
+    pub fn schedule(&self, receipt: &[u8]) -> Result<()> {
+        write(&self.top.join(PENDING), receipt)
     }
     fn inspect(&self, slot: &str, base: &Version) -> Option<(Release, PathBuf)> {
         let (release, _) = self.read(slot).ok()?;

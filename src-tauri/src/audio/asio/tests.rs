@@ -18,11 +18,11 @@ fn saved_four_channel_patches_keep_new_channels_disconnected() {
     assert_eq!(saved.channels, patch().channels);
 }
 
-fn routing() -> (Route, Arc<Mutex<Live>>, Arc<Mutex<LocalControls>>) {
+fn routing() -> (Route, Arc<LiveMutex>, Arc<Mutex<LocalControls>>) {
     let mut live = Live::default();
     live.mix.phones.cue[1] = true;
     live.mix.phones.level = 1.;
-    let l = Arc::new(Mutex::new(live));
+    let l = Arc::new(LiveMutex::new(live));
     let local = LocalControls {
         mic: 1,
         mic_level: 1.,

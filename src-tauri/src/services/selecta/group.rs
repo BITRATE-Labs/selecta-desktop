@@ -2,24 +2,8 @@
 //! A personal playlist, provider reference or room invite grants no bytes.
 use super::*;
 use selecta_engine::{Entry, scan};
-use std::io::{self, Write};
+use std::io;
 use tempfile::NamedTempFile;
-
-struct Writer<'a> {
-    file: &'a mut fs::File,
-    current: &'a dyn Fn() -> bool,
-}
-impl Write for Writer<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if !(self.current)() {
-            return Err(io::Error::other("Transfer stopped"));
-        }
-        self.file.write(buf)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
-    }
-}
 
 // Compare the occurrence, not just revision or audioSha. Two files can have
 // the same musical content while containing different bytes and cue tags.
@@ -67,14 +51,8 @@ impl Services {
             (1..=vault::MAX_TRACK).contains(&bytes),
             "Choose a track up to 1 GiB"
         );
-        let (session, rev) = {
-            let state = self.selecta.0.lock();
-            (
-                state.connection.clone().context("Connect to Selecta")?,
-                state.rev,
-            )
-        };
-        let current = || self.selecta.0.lock().rev == rev;
+        let (session, rev) = self.selecta.connected()?;
+        let current = || self.selecta.state.lock().rev == rev;
         let preview = || {
             self.selecta
                 .handle(&self.mode, &json!({"op":"get","crateId":v["crateId"]}))
@@ -84,12 +62,13 @@ impl Services {
         ensure!(current(), "Connection changed");
         let grant = match (&self.mode, session.as_ref()) {
             (Mode::Lab(folder), Connection::Fixture) => fixture(folder, "access.json")?,
-            (Mode::Online, Connection::Member(client)) if client.vault => client.read(
-                "api/vault/download",
-                Some(json!({"groupEntryId":v["groupEntryId"]})),
-                None,
+            (Mode::Online, Connection::Member(client)) => self.selecta.call(
+                client,
+                rev,
+                &self.selecta.site.api.join("api/vault/download")?,
+                Some(&json!({"groupEntryId":v["groupEntryId"]})),
             )?,
-            _ => bail!("Group audio requires vault:read"),
+            _ => bail!("Transfer unavailable"),
         };
         let access: vault::Access = serde_json::from_value(grant)
             .map_err(|_| anyhow::anyhow!("Invalid Selecta file grant"))?;
@@ -97,9 +76,9 @@ impl Services {
         ensure!(current(), "Transfer stopped");
         fs::create_dir_all(dir)?;
         let mut cipher = tempfile::tempfile_in(dir)?;
-        let mut sink = Writer {
+        let mut sink = vault::Flow {
             file: &mut cipher,
-            current: &current,
+            step: &|_| current(),
         };
         match (&self.mode, session.as_ref()) {
             (Mode::Lab(folder), Connection::Fixture) => {
@@ -107,8 +86,8 @@ impl Services {
                 ensure!(f.metadata()?.len() == bytes as u64, "Incomplete test file");
                 io::copy(&mut f, &mut sink)?;
             }
-            (Mode::Online, Connection::Member(client)) => {
-                let url = access.storage(&client.origin)?;
+            (Mode::Online, Connection::Member(_)) => {
+                let url = access.storage(&self.selecta.site.cloud)?;
                 // The storage request carries its own grant. The member key is
                 // only ever sent to the explicitly connected service.
                 let status = crate::https::request(&url, None, None, bytes, &mut sink)?;
@@ -151,7 +130,7 @@ impl Services {
         check(&after, v)?;
         // Coordinate cancellation with the final local commit. No network
         // or audio work is performed under this guard.
-        let state = self.selecta.0.lock();
+        let state = self.selecta.state.lock();
         ensure!(
             state.rev == rev && state.connection.is_some(),
             "Transfer stopped"

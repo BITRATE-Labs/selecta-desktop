@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "checks": {
+    "complexity": { "cyclomatic": 15, "cognitive": 15 },
+    "fileSize": { "maxLines": 1000 },
+    "duplication": { "minLines": 8, "minTokens": 50 }
+  }
+}

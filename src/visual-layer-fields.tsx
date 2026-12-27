@@ -1,0 +1,511 @@
+// The inspector edits the selection. The layout keeps the drag, undo and
+// camera activation decisions, including the original click.
+import type { ReactNode } from "react";
+import { scenes } from "./shader/scenes";
+import {
+  passes,
+  opacityBands,
+  defaultOpacityDepth,
+  blends,
+  contents,
+  styles,
+  splits,
+  washBands,
+} from "./stage-layout";
+import type { VisualScene } from "./visual-show";
+import { CameraFields } from "./camera-controls";
+import { pixels, toUV, type editZones } from "./visual-geometry";
+const bandLabels = {
+  off: "Off",
+  bass: "Bass",
+  mid: "Mids",
+  high: "Highs",
+  energy: "Full mix",
+};
+
+type Fields = {
+  picked: VisualScene["zones"];
+  size: VisualScene["size"];
+  uv: boolean;
+  setUV: (show: boolean) => void;
+  patch: (change: Parameters<typeof editZones>[2]) => void;
+  effects: ReactNode;
+  files: (kind: string) => string[];
+  media: string[];
+  selectContent: (content: string, click: Event) => void;
+};
+
+// Commit on blur, so typing a decimal or replacing a width is one undo step.
+function Field({
+  label,
+  value,
+  onCommit,
+  numeric = false,
+  maxLength,
+}: {
+  label: string;
+  value: string | number;
+  onCommit: (value: string) => void;
+  numeric?: boolean;
+  maxLength?: number;
+}) {
+  const display =
+    typeof value === "number" ? String(+value.toFixed(10)) : value;
+  return (
+    <label>
+      {label}
+      <input
+        key={display}
+        type={numeric ? "number" : "text"}
+        step={numeric ? "any" : undefined}
+        maxLength={maxLength}
+        defaultValue={display}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") e.currentTarget.value = display;
+          if (e.key === "Enter" || e.key === "Escape") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={(e) => {
+          const input = e.currentTarget;
+          if (
+            input.value !== display &&
+            (!numeric || Number.isFinite(input.valueAsNumber))
+          )
+            onCommit(input.value);
+          input.value = display;
+        }}
+      />
+    </label>
+  );
+}
+
+function Choice({
+  label,
+  value,
+  options,
+  onPick,
+}: {
+  label: string;
+  value: string;
+  options: readonly string[];
+  onPick: (v: string, click: Event) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select
+        value={value}
+        onChange={(e) => onPick(e.target.value, e.nativeEvent)}
+      >
+        {!options.includes(value) && (
+          <option disabled value={value}>
+            {value || "Mixed"}
+          </option>
+        )}
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function editors({ picked, patch }: Fields) {
+  const same = (key: string, fallback: string | number = "") => {
+    const values = picked.map((z) => String(z[key] ?? fallback));
+    return values.every((v) => v === values[0]) ? values[0] : "";
+  };
+  const option = (
+    label: string,
+    key: string,
+    options: readonly string[],
+    fallback: string,
+  ) => (
+    <Choice
+      label={label}
+      value={same(key, fallback)}
+      options={options}
+      onPick={(v) => patch({ [key]: v })}
+    />
+  );
+  const number = (label: string, key: string, fallback: number) => (
+    <Field
+      label={label}
+      numeric
+      value={same(key, fallback)}
+      onCommit={(v) => patch({ [key]: Number(v) })}
+    />
+  );
+  return {
+    primary: picked[0],
+    content: same("content"),
+    same,
+    option,
+    number,
+    patch,
+  };
+}
+
+type Editors = ReturnType<typeof editors>;
+
+function Position({
+  picked,
+  size,
+  uv,
+  setUV,
+  editor,
+}: { editor: Editors } & Pick<Fields, "picked" | "size" | "uv" | "setUV">) {
+  const { primary, number, patch, same } = editor;
+  const rect = pixels(primary, size);
+  const coordinates = uv ? (primary.uv ?? toUV(rect, size)) : rect;
+  return (
+    <>
+      <Field
+        label="Group"
+        value={same("group")}
+        maxLength={32}
+        onCommit={(v) => patch({ group: v.trim() || undefined })}
+      />
+      {picked.length === 1 && (
+        <>
+          <div className="vlRow">
+            <button aria-pressed={!uv} onClick={() => setUV(false)}>
+              Pixels
+            </button>
+            <button aria-pressed={uv} onClick={() => setUV(true)}>
+              Unity UV
+            </button>
+          </div>
+          <div className="vlPair">
+            {(uv
+              ? ["U min", "V min", "U max", "V max"]
+              : ["X", "Y", "Width", "Height"]
+            ).map((label, i) => (
+              <Field
+                key={label}
+                label={label}
+                numeric
+                value={coordinates[i]}
+                onCommit={(v) => {
+                  const next = coordinates.with(i, Number(v));
+                  patch(uv ? { uv: next } : { rect: next });
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+      <div className="vlPair">
+        {number("Rotation °", "rotate", 0)}
+        {number("Inset px", "inset", 6)}
+      </div>
+      <div className="vlRow">
+        {["h", "v"].map((axis) => (
+          <button
+            key={axis}
+            aria-pressed={picked.every((z) =>
+              String(z.flip ?? "").includes(axis),
+            )}
+            onClick={() =>
+              patch((z) => {
+                const flip = String(z.flip ?? "");
+                return {
+                  flip: flip.includes(axis)
+                    ? flip.replace(axis, "")
+                    : (flip + axis).replace("vh", "hv"),
+                };
+              })
+            }
+          >
+            {axis === "h" ? "Flip horizontal" : "Flip vertical"}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Source({
+  editor,
+  picked,
+  effects,
+  media,
+  files,
+  selectContent,
+}: { editor: Editors } & Pick<
+  Fields,
+  "picked" | "effects" | "media" | "files" | "selectContent"
+>) {
+  const { primary, content, same, patch } = editor;
+  return (
+    <>
+      <Choice
+        label="Content"
+        value={content}
+        options={contents.filter(
+          (c) =>
+            c !== "video" &&
+            (c !== "chrome" || media.includes("chrome-logo.png")) &&
+            (c !== "window" ||
+              (picked.length === 1 && primary.id === "laptop")),
+        )}
+        onPick={selectContent}
+      />
+      {(content === "image" || content === "clip") && (
+        <Choice
+          label="File"
+          value={same("src")}
+          options={files(content)}
+          onPick={(src) => patch({ src })}
+        />
+      )}
+      {content === "webcam" && (
+        <CameraFields
+          zone={primary}
+          logos={files("image").filter((n) => !/\.jpe?g$/i.test(n))}
+          patch={patch}
+        />
+      )}
+      {picked.some((z) => ["clip", "image", "webcam"].includes(z.content)) &&
+        effects}
+    </>
+  );
+}
+
+function Compositing({
+  editor,
+  files,
+}: {
+  editor: Editors;
+  files: Fields["files"];
+}) {
+  const { primary, option, patch, same } = editor;
+  const stack = (primary.stack ?? []) as string[];
+  return (
+    <>
+      {option("Blend", "blend", blends, "normal")}
+      <label>
+        Opacity
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          value={same("opacity", 1)}
+          onChange={(e) => patch({ opacity: e.currentTarget.valueAsNumber })}
+        />
+      </label>
+      <label>
+        Opacity follows
+        <select
+          value={same("opacityBand", "off")}
+          onChange={(e) => patch({ opacityBand: e.currentTarget.value })}
+        >
+          {opacityBands.map((band) => (
+            <option key={band} value={band}>
+              {bandLabels[band]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {same("opacityBand", "off") !== "off" && (
+        <label>
+          Depth ·{" "}
+          {Math.round(Number(same("opacityDepth", defaultOpacityDepth)) * 100)}
+          %
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            value={same("opacityDepth", defaultOpacityDepth)}
+            onChange={(e) =>
+              patch({ opacityDepth: e.currentTarget.valueAsNumber })
+            }
+          />
+        </label>
+      )}
+      <Choice
+        label="Mask"
+        options={[
+          "None",
+          ...files("clip"),
+          ...files("image").filter((name) => /\.(png|webp)$/i.test(name)),
+        ]}
+        value={same("mask") || "None"}
+        onPick={(v) => patch({ mask: v === "None" ? undefined : v })}
+      />
+      {same("mask").endsWith(".webm") && (
+        <>
+          {(["maskFeather", "maskBias"] as const).map((key) => {
+            const value = same(key, 0);
+            return (
+              <label key={key}>
+                {key === "maskFeather" ? "Feather" : "Reveal"} ·{" "}
+                {value === "" ? "Mixed" : Math.round(Number(value) * 100) + "%"}
+                <input
+                  type="range"
+                  min={key === "maskFeather" ? 0 : -1}
+                  max={1}
+                  step={0.01}
+                  value={value}
+                  onChange={(e) =>
+                    patch({ [key]: e.currentTarget.valueAsNumber })
+                  }
+                  onDoubleClick={() => patch({ [key]: 0 })}
+                />
+              </label>
+            );
+          })}
+          <label>
+            Invert mask
+            <input
+              type="checkbox"
+              checked={primary.invertMask === true}
+              onChange={(e) => patch({ invertMask: e.currentTarget.checked })}
+            />
+          </label>
+        </>
+      )}
+      <h3>Effects</h3>
+      {stack.map((pass, index) => (
+        <div className="layerTools" key={index}>
+          <span>{pass}</span>
+          <button
+            disabled={!index}
+            aria-label={"Move " + pass + " earlier"}
+            onClick={() => {
+              const next = [...stack];
+              next.splice(index, 1);
+              next.splice(index - 1, 0, pass);
+              patch({ stack: next });
+            }}
+          >
+            ↑
+          </button>
+          <button
+            aria-label={"Remove " + pass}
+            onClick={() =>
+              patch({ stack: stack.filter((_, i) => i !== index) })
+            }
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      {stack.length < 6 && (
+        <Choice
+          label="Add effect"
+          value="Choose"
+          options={["Choose", ...passes]}
+          onPick={(pass) => {
+            if (pass !== "Choose") patch({ stack: [...stack, pass] });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function DeckOptions({ content, option, same, patch, number }: Editors) {
+  return (
+    <>
+      {["deck", "waveform", "ring", "wash"].includes(content) && (
+        <Choice
+          label="Deck"
+          value={same("deck", "loudest")}
+          options={[
+            "loudest",
+            "loudest2",
+            ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
+          ]}
+          onPick={(v) => patch({ deck: Number(v) || v })}
+        />
+      )}
+      {(content === "deck" || content === "mirror") &&
+        option("Display", "display", ["standard", "track"], "standard")}
+      {(content === "deck" || content === "mirror") &&
+        option(
+          "Track titles",
+          "titles",
+          ["never", "audible", "always"],
+          "audible",
+        )}
+      {["deck", "waveform"].includes(content) &&
+        number("Beats", "beats", content === "deck" ? 8 : 16)}
+      {content === "waveform" &&
+        option("Scroll", "scroll", ["left", "down"], "left")}
+      {content === "mirror" && option("View", "split", splits, "dj|vj")}
+    </>
+  );
+}
+
+function SceneOptions({ content, option, same, patch, number }: Editors) {
+  return (
+    <>
+      {content === "shader" &&
+        option("Scene", "scene", ["auto", ...Object.keys(scenes)], "auto")}
+      {content === "wash" && option("Band", "band", washBands, "low")}
+      {content === "spectrum" && number("Bars", "bands", 30)}
+      {content === "show" && (
+        <>
+          {option("Style", "style", styles, "simple")}
+          {number("Variant", "variant", 0)}
+        </>
+      )}
+      {content === "text" && (
+        <Field
+          label="Text"
+          value={same("text")}
+          maxLength={80}
+          onCommit={(text) => patch({ text })}
+        />
+      )}
+      {content === "blank" && (
+        <Field
+          label="Color or transparent"
+          value={same("color", "#000000")}
+          onCommit={(color) => patch({ color })}
+        />
+      )}
+      {content === "ring" && (
+        <div className="vlPair">
+          {number("Part (from 0)", "part", 0)}
+          {number("Parts", "parts", 2)}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function LayerFields(props: Fields) {
+  const editor = editors(props);
+  const { picked, uv, size, setUV, effects, media, files, selectContent } =
+    props;
+  return (
+    <>
+      <Position
+        editor={editor}
+        picked={picked}
+        size={size}
+        uv={uv}
+        setUV={setUV}
+      />
+      <Source
+        editor={editor}
+        picked={picked}
+        effects={effects}
+        media={media}
+        files={files}
+        selectContent={selectContent}
+      />
+      {picked.length === 1 && <Compositing editor={editor} files={files} />}
+      <DeckOptions {...editor} />
+      <SceneOptions {...editor} />
+    </>
+  );
+}

@@ -22,7 +22,7 @@ type Choice = {
   icon: Glyph;
   label: string;
   prompt: string;
-  info: string;
+  info?: string;
   accept: string;
   danger?: boolean;
 };
@@ -46,7 +46,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
             icon: "remove",
             label: "Remove from room",
             prompt: "Remove " + name + "?",
-            info: "They’ll disconnect. The room code stays the same, and the public list still lets them back in as someone new.",
+            info: "They can join again.",
             accept: "Remove listener",
             danger: true,
           },
@@ -66,7 +66,6 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
       icon: "clock",
       label: "Pass leadership",
       prompt: "Ask " + name + " to lead?",
-      info: "If they accept, their computer will keep the decks in time. You can keep playing.",
       accept: "Send offer",
     });
   if (self) return entries;
@@ -78,7 +77,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
             icon: "shield",
             label: "Make moderator",
             prompt: "Make " + name + " a moderator?",
-            info: "They’ll be able to remove participants from this room.",
+            info: "They can remove people.",
             accept: "Make moderator",
           }
         : {
@@ -86,7 +85,6 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
             icon: "shield",
             label: "Remove moderator role",
             prompt: "Remove moderator role?",
-            info: name + " can keep mixing as a participant.",
             accept: "Remove role",
           },
     );
@@ -95,7 +93,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
       icon: "crown",
       label: "Transfer ownership",
       prompt: "Make " + name + " the owner?",
-      info: "You’ll become a participant. Only the new owner can give ownership back. The clock stays where it is.",
+      info: "Only the new owner can give it back.",
       accept: "Transfer ownership",
     });
   }
@@ -111,7 +109,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
         icon: "ballot",
         label: "Start a removal vote",
         prompt: "Vote to remove " + name + "?",
-        info: "Your vote counts as yes. More than half the other DJs must agree within 45 seconds. Removing someone changes the room code.",
+        info: "More than half must agree in 45 s. The room code changes.",
         accept: "Start vote",
         danger: true,
       });
@@ -121,7 +119,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
         icon: "remove",
         label: "Remove from room",
         prompt: "Remove " + name + "?",
-        info: "They’ll disconnect immediately. Their decks will be available to take over. The old room code will stop working.",
+        info: "The room code changes.",
         accept: "Remove DJ",
         danger: true,
       });
@@ -306,7 +304,7 @@ export function Pending({ r, g }: LiveRoom) {
         <div>
           <b>Remove {name(b.target)}?</b>
           <small>
-            {b.yes} of {b.needed} yes votes needed · {b.seconds}s left
+            {b.yes} of {b.needed} votes · {b.seconds} s
             {b.choice !== null
               ? " · You voted " + (b.choice ? "yes" : "no")
               : !b.eligible
@@ -348,17 +346,15 @@ export function Pending({ r, g }: LiveRoom) {
               ? target
                 ? name(p.from) + " wants you to lead"
                 : "Waiting for " + name(p.target)
-              : "Moving the clock to " + name(p.target)}
+              : "Passing leadership to " + name(p.target)}
           </b>
-          <small>
-            {asked && target
-              ? canHost
-                ? "Keep Selecta open while you lead. Pass leadership before you quit."
-                : "Only DJs using Selecta for Windows can lead."
-              : asked
-                ? "The current leader keeps time until the handoff."
-                : "Checking each DJ’s connection. The mix keeps playing."}
-          </small>
+          {asked && target && (
+            <small>
+              {canHost
+                ? "Keep Selecta open while you lead."
+                : "Only DJs using Selecta for Windows can lead."}
+            </small>
+          )}
         </div>
         {target && asked ? (
           <>
@@ -398,13 +394,13 @@ export function Pending({ r, g }: LiveRoom) {
         <Icon name="clock" size={22} />
         <div>
           <b>The room needs a leader</b>
-          <small>
-            {!canHost
-              ? "Ask a DJ using Selecta for Windows to take over."
-              : hosting
-                ? "Keep Selecta open while you lead. Pass leadership before you quit."
-                : "The mix is still running. Take over to keep the room in sync."}
-          </small>
+          {(!canHost || hosting) && (
+            <small>
+              {canHost
+                ? "Keep Selecta open while you lead."
+                : "Ask a DJ using Selecta for Windows to take over."}
+            </small>
+          )}
         </div>
         {canHost && (
           <>
@@ -428,7 +424,6 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
   useVoice();
   const [focus, select] = useState<Role>();
   const [confirm, pick] = useState<Command>();
-  const [help, explain] = useState(false);
   const [filter, search] = useState("");
   const current = g.people.find((p) => p.role === focus);
   const actions = current ? choices(r, g, current) : [];
@@ -455,7 +450,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
         {action ? (
           <div className="confirmDJ">
             <h3>{action.prompt}</h3>
-            <p>{action.info}</p>
+            {action.info && <p>{action.info}</p>}
             <div className="roomButtons">
               <button onClick={() => pick(undefined)}>Cancel</button>
               <button
@@ -505,29 +500,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
     <section className="roomRoster">
       <div className="roomSubhead">
         <h3>People</h3>
-        <button
-          className="bare"
-          aria-label="What do room roles mean?"
-          aria-expanded={help}
-          onClick={() => explain(!help)}
-        >
-          <Icon name="info" size={15} />
-        </button>
       </div>
-      {help && (
-        <div className="roleGuide">
-          <p>
-            <strong>Owner</strong> chooses moderators and can transfer
-            ownership.
-          </p>
-          <p>
-            <strong>Moderator</strong> can remove participants.
-          </p>
-          <p>
-            <strong>Leader</strong> keeps the decks in time. Any DJ can lead.
-          </p>
-        </div>
-      )}
       {shown.length > 7 && (
         <input
           type="search"

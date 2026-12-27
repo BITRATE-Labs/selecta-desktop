@@ -1,5 +1,6 @@
 // A desk without a backend for checks of the real UI in a headless browser.
 // The page's query picks the state: ?flx&playing&crash and so on.
+import { fakeSettings } from "./fake-settings.mjs";
 export const mock = `
 const ask=new URLSearchParams(location.search);
 if(ask.has("fresh"))localStorage.clear();else localStorage.setItem("selecta-setup-v1","done");
@@ -70,7 +71,12 @@ if(ask.has("linked")){
   ["Peak time","Closers","Festival 2026","Rollers","Vocal","Tools","New this week","B2B with Alex","Liquid","Jungle","Radio","Requests"].forEach((name,i)=>catalog.playlists.push({key:"mine-"+(i+3),name,folder:[],ids:songs.slice(i*9,i*9+9).map(s=>s.id)}));
   const items=[{id:"7",title:"Shelf Song",artist:"Artist 99",label:"",isrc:"",key:"4A",bpm:174,seconds:300}];
   catalog.beatport.sets=Object.fromEntries(["My Beatport picks","Hype chart","To buy","Techno weekly"].map((name,i)=>["bp-playlist-"+i,{key:"bp-playlist-"+i,name,items}]));
+ } // &every: a library of every other program, another computer, and two links.
+ if(ask.has("every")){
+  catalog.collections=Object.fromEntries(["serato","virtualdj","traktor","engine","usb","mixxx","djay","itunes","musicbee","mediamonkey"].map((key,i)=>[key,{link:{file:key,stamp:"1",items:{},missing:0,skipped_refs:0,lists:[{key:key+"-1",name:"Crate "+(i+1),folder:[],ids:songs.slice(i*5,i*5+20).map(s=>s.id)}]}}]));
+  for(const at of ["ref:soundcloud:5","ref:beatport:7"]){items[at]={fields:{Name:"Linked song",Artist:"Artist 99"},issue:"Streaming reference",cues:[],tempos:[],markers:[]};lists[0].ids.unshift(at);}
  }
+
 }
 // ?shared: two other DJs in the room share their playlists, in pages of 40 as
 // the desk sends them. &shared=N makes the first one's library N lists larger.
@@ -94,14 +100,26 @@ window.sharePeople=()=>{
  snap.room.group.people=[me,...crew.map(p=>({...friend,...p}))];
  for(const [i,{role}] of crew.entries())lend(role,["All tracks"],["Warm up"],["Peak time"],["Closers"],["After hours"],...Array.from({length:12+i*9},(_,n)=>["Set "+(n+1),"Rekordbox",n<6?"2026":"2025"]));
 };
+const storedSettings=JSON.parse(localStorage.getItem("test.settings")||"null");
+if(storedSettings?.about){
+ if(ask.has("startroom"))storedSettings.values["room.startup"]=JSON.parse(localStorage.getItem("selecta-startup-room-v1"));
+ if(ask.has("text"))storedSettings.values["display.textSize"]=Number(ask.get("text"));
+ if(ask.has("decks"))storedSettings.values["view.deckCount"]=Number(ask.get("decks"));
+ localStorage.setItem("test.settings",JSON.stringify(storedSettings));
+}
 const reply=(req)=>{
  calls.push(req.cmd);
  switch(req.cmd){
-  case "snapshot": {const now=structuredClone(snap); delete snap.navigation; return now;}
-  case "library": return {songs,demos:[],links:[],root:"",qa:"",generation:1,catalog};
+  case "settings": return (${fakeSettings.toString()})(req);
+  case "deck_setting":
+    if(req.setting==="analysis_bpm")reply({cmd:"settings",set:{analysis_bpm:req.value}});
+    return null;
+  case "snapshot": {if(ask.has("every"))snap.computers??=[{id:"c1",name:"Laptop",online:true}];const now=structuredClone(snap); delete snap.navigation; return now;}
+  case "library": return {songs,demos:[],root:"",qa:"",generation:1,catalog,discovery:ask.has("rgb")?{waveform:"rgb",files:[]}:undefined};
   case "control": {const c=req.change; sent.push(req); const b=snap.view.board; if(c.op==="cross"||c.op==="master")b[c.op]=c.value; else b.decks[c.side][c.op]=c.value; snap.token++; return null;}
+  case "computers": return req.action==="browser_view" ? null : {offer:null};
   case "sharing": {
-   if(req.action==="fetch")lent.push({op:"page",owner:req.owner,key:req.key,more:false,tracks:[3,1,2,0].map(i=>({id:id(i),title:titles[i],artist:"Shared artist",key:"4A",marks:deck(i).marks,tagged:true,has_grid:true}))});
+   if(req.action==="fetch")lent.push({op:"page",owner:req.owner,key:req.key,more:false,tracks:[3,1,2,0].map(i=>({id:id(i),title:titles[i],artist:"Shared artist",key:"4A",marks:deck(i).marks,tagged:true,has_grid:true})).map(window.read??(t=>t))});
    const events=pages>0?lent.splice(0,1):[];pages-=events.length;
    return {room:1,people:ask.has("people")?crew.map(({role,name})=>({role,name})):[{role:"host",name:"Alex"},{role:"dj-2",name:"Friend"}],events,active:!!events.length,roomShare:false};}
   case "log": return req.action==="crashed"&&ask.has("crash");
@@ -111,10 +129,14 @@ const reply=(req)=>{
   case "stage": if(ask.has("visuals"))return {enabled:true,url:location.origin+"/",clients:1};
   case "obs": return {enabled:false};
   case "visuals": return ask.has("visuals")?{media:[],layouts:{},shows:{}}:null;
-  case "obs_control": return window.visuals&&req.action==="watch"?{stream:window.stream??null,visuals:structuredClone(window.visuals)}:ask.has("visuals")?{collection:"Rehearsal",remember:false,reconnect:false,port:4455}:null;
+  case "obs_control":
+   if(window.obsFails)throw "no answer";
+   if(req.action!=="watch")return (window.obsAsked??=[]).push(req)&&null;
+   return ask.has("visuals")?{stream:window.stream??null,visuals:structuredClone(window.visuals??{state:"off"}),output:structuredClone(window.output),obs:structuredClone(window.obs??{state:"connected",collection:"Rehearsal",port:4455,typed:false,trouble:null,added:[]})}:null;
   case "vrdex_picture": return "data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><path fill="#7a4fd0" d="M0 0h36v36H0z"/><circle cx="18" cy="14" r="7" fill="#ffd9b8"/><path fill="#ffd9b8" d="M4 36a14 12 0 0 1 28 0z"/></svg>');
   case "stem_cache": return 0;
-  case "updates": return {policy:"off"};
+  case "selecta_analytics": if(req.row)calls.push("usage-row"); return ask.has("usage");
+  case "updates": return window.updates?.(req)??{policy:"off"};
   case "audio_devices": return [];
   case "takes": return [];
   case "asio_drivers": return new Promise(r=>setTimeout(r,+(ask.get("slow")??0),["DDJ-FLX10 ASIO"]));
@@ -123,5 +145,5 @@ const reply=(req)=>{
  }
  return null;
 };
-window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},transformCallback:()=>1,invoke:async(cmd,a)=>cmd==="request"?reply(a.req):null};
+window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},transformCallback:()=>1,invoke:async(cmd,a)=>cmd==="request"?reply(a.req):cmd==="waveform"?new ArrayBuffer(4096):null};
 `;

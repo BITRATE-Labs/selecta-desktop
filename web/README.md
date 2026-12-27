@@ -10,7 +10,7 @@ After building the site, run `node web/check-download.mjs` to check the links an
 
 ## Practice
 
-`/app` opens the same desk as the desktop app. Add local music or connect to Vault on builds that include it. Local tracks and edits stay in the browser unless you choose to share or upload them. The shared mixer runs in an AudioWorklet, with decoding on Workers. See `PARITY.md` for supported commands. The demo crate is available only to the local test harness.
+`/app` opens the same desk as the desktop app. Add local music, choose **Library → My computer** for a read-only visit to your desktop, or connect to Vault on builds that include it. Local tracks and edits stay in the browser unless you choose to share or upload them. The shared mixer runs in an AudioWorklet, with decoding on Workers. See `PARITY.md` for supported commands. The demo crate is available only to the local test harness.
 
 ```
 npm run web:build
@@ -18,9 +18,11 @@ node web/check-practice.mjs      # plays the reference mix through the UI in hea
 node web/check-music.mjs         # your own music: 31 generated tracks through the page (needs ffmpeg)
 node web/bench-practice.mjs      # audio-thread cost of two key-locked decks, in Node
 node web/check-room.mjs 5        # a browser DJ in a room, against a local relay
+node Tests/own-devices.mjs --browser  # desktop approval, search, read, playback and revoke on loopback
+node Tests/own-devices.mjs --browser-ui  # same visit through the picker in muted headless Edge
 ```
 
-`check-room.mjs` runs a local relay (`wrangler dev`), the desktop's room code in a native process (`wasm/examples/web-host.rs`: the clock and a desktop DJ with a paced output, its master recorded) and muted headless Edge. A practice page joins by code through the B2B dialog, takes deck B with its own generated 174 BPM track and plays it synced over the host's deck A; a listener page joins by code; the two play the reference double on the beat; the room code changes and the clock moves to another desktop DJ; the page's sockets drop; and a listener asks to play, is accepted and becomes the desk in the same page. The host's master is rendered again natively from its events and compared, B's beats are timed against A's in it, and each page's output is timed against the host's. Results and 1440×900 screenshots go to `work/room-check/<run>/`; the numbers are in `PARITY.md`.
+`check-room.mjs` is what a guest with only a link does, against a local relay (`wrangler dev`) and the desktop's room code in a native process (`wasm/examples/web-host.rs`: the clock and a desktop DJ with a paced output, its master recorded). In muted headless Edge the guest opens the link, types a name, loads a file of its own on deck B, plays it synced over the host's deck A, plays the reference double on the beat, scratches with the mouse, talks to a second guest, stays through a new room code, a dropped network and a new clock, and leaves. Beside it a listener joins by code, and another one asks to play and becomes the desk in the same page. The guest's mix, the listener's mix and deck B's beats are compared with the host's. Results and 1440×900 screenshots go to `work/room-check/<run>/`; the numbers are in `PARITY.md`. On a busy computer give it more minutes: only seconds without a gap in the sound can be compared.
 
 `check-music.mjs` generates test tracks once (`make-music.mjs`, into `work/music-test/`), compares the browser's decoders with the desktop's, adds the tracks through the page's file input, checks tags, search and filters, loads tracks while another plays, records a two-deck mix and renders it again natively, loads every track to measure memory, reloads, and saves screenshots under `work/music-check/<run>/`. The numbers are in `PARITY.md`.
 
@@ -43,7 +45,27 @@ npm run web:build        # web/dist: index.html, assets, listener.wasm, _headers
 npm run web:check        # types, lint, wasm wrapper tests (after web:build)
 ```
 
-The relay host is fixed at build time: `VITE_SELECTA_RELAY=rooms.example.net npm run web:build`. It defaults to `selecta-rooms.basicbit.net`. The Content-Security-Policy (meta tag and `_headers`) allows only this site and that relay.
+Set `VITE_SELECTA_RELAY` at build time to change the relay. It defaults to `selecta-rooms.basicbit.net`. The content security policy in the page and `_headers` includes the relay and the destinations needed by the enabled integrations.
+
+## A visit to your desktop
+
+Choose **Allow browser once** in **Settings → Library → My computers** on the desktop, enter its code in **Library → My computer** on the web, and compare the name before approving. This works without a Vault account. Search and load use a single encrypted connection with its own relay address. The browser never joins a room to fetch a file.
+
+The desktop sends pages of up to 80 search results. A selection reads a WAV, FLAC or MP3 of up to 128 MB in groups of four 256 KB blocks. The Worker checks the exact file hash before handing it to the normal scanner and mixer. The cache holds up to 256 MB of selected files across temporary sources. Each source keeps its own read permission. Disconnecting removes browser-only selections and cancels pending reads. An already loaded deck can finish playing.
+
+## Optional browser Vault
+
+The public build and the development server work without an account or the website source. Run `node web/check-vault.mjs` after a public build to check that a local desk opens without Vault traffic.
+
+For an integration build, point `SELECTA_SDK_ROOT` at a prepared Selecta website checkout with its dependencies installed. Run `npm run web:build` and then `node web/check-vault.mjs` with that variable set. This compiles the website SDK into the browser transfer worker and runs the website’s in-memory test service. The check uses generated audio and two disposable members. It exercises device approval, private upload, a duplicate selection, sign-out, account separation and a verified download through the desk’s audio worklet. It requires Edge or Chrome.
+
+### Enabling Vault on the hosted desk
+
+1. The website service needs the device approval, key context, self-revocation, private upload, list and download routes. The desk sends these requests through its own Worker at `/api/vault/`. The approval link opens `trackselecta.com`. Encrypted audio travels directly to and from the signed storage address on `upbeat-cormorant-912.convex.cloud`. Storage must allow `https://selecta.basicbit.net` to GET files and POST `application/octet-stream`, including OPTIONS preflight. No account key or browser cookie is sent to file storage. The local test exercises separate browser origins with those permissions. Check the deployed headers separately.
+2. Build the integration at the desktop revision being deployed. Review and publish only its browser bundle `web/dist/vault-transfer.js` at `https://trackselecta.com/vault-workers/<digest>.js`, replacing `<digest>` with the file’s lowercase SHA-256. Keep the website checkout and source maps out of the public repository.
+3. Provision a random 32-byte secret as 64 lowercase hexadecimal characters in the hosting dashboard’s encrypted Worker secret named **SELECTA_VAULT_SESSION**. Keep it out of builds, repository variables and source control. The Worker seals each device credential in an HttpOnly, Secure, SameSite cookie. It also checks a per-tab identifier kept only in memory. Approval expires after five minutes and an approved tab can use the cookie for up to six hours. Rotating the secret expires all tabs.
+4. Set the public desktop repository variable `SELECTA_VAULT_SHA256` to this digest. Run the manual website deployment on main. The workflow checks the digest, the adapter revision and the deployed bytes. If the bundle is unavailable or mismatched the deployment stops. An unset pin produces a desk with local music only. The workflow passes the pin to Wrangler for each deployment. Requests fail closed if either the pin or the session secret is missing. Refresh the bundle and the pin whenever `web/vault-transfer.mjs` or the SDK changes.
+5. To reproduce that build without a website checkout, unset `SELECTA_SDK_ROOT`, set `SELECTA_VAULT_WORKER` to the downloaded bundle path and `SELECTA_VAULT_SHA256` to its approved digest, and run `npm run web:build`. The bundle is served by the desk’s origin. No private-repository credentials are needed.
 
 ## Try it locally
 
@@ -79,7 +101,7 @@ After publishing, the job compares the live home page, `/app`, `/download` and `
 The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `selecta-web`, custom domain `selecta.basicbit.net`).
 
 1. Deploy the relay (`Rooms/worker.mjs`, browser close codes and `v=1` lanes) to `selecta-rooms.basicbit.net`, and make sure its `ORIGINS` lists the site.
-2. Build and deploy the site from the repository root:
+2. Build and deploy the site from the repository root after [approving the release notes](../docs/BUILD.md#publish-a-release). Wrangler checks that the site was built with that approval. Local builds and development still work before approval.
 
    ```
    npm ci
@@ -105,5 +127,5 @@ The site uses no third-party scripts. Optional usage reporting requires a config
 - A browser can join a room as a DJ, not start one or keep its time (`PARITY.md`, Hosting). A clock offered to a browser DJ is declined with that reason.
 - Your own music: WAV, FLAC and MP3. A remembered folder (Chromium) needs **Reconnect your music folder** once per visit; in other browsers, and for files dropped one by one, tracks are for that visit only. No playlists, sampler, cover art or rekordbox, Serato or VirtualDJ libraries yet.
 - Listeners are sent away before a clock handoff, as on the desktop (the next clock has a new code); a browser DJ follows the room to the next clock. A listener that joined with the room code follows it when the code changes.
-- The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.
+- The browser's mix is not bit-identical to the desktop's (a different maths library). The envelopes agree to a few parts in a million: for a DJ once it has caught up with the set, for a listener without key lock and with Auto gain settled.
 - Desktop browsers only. Safari is untested.

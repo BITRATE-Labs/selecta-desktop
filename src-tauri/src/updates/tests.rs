@@ -69,10 +69,21 @@ impl Fixture {
         )
     }
     fn prepare(&self, r: &Release, zip: &[u8]) -> Result<Release> {
-        self.store
-            .stage(&sign(&self.key, r), &Build::default(), |w| {
-                Ok(w.write_all(zip)?)
-            })
+        let receipt = sign(&self.key, r);
+        let checked = self
+            .store
+            .stage(&receipt, &Build::default(), |w| Ok(w.write_all(zip)?))?;
+        self.store.schedule(&receipt)?;
+        Ok(checked)
+    }
+    /// Exercise normal automatic policy against only the signed local fixture.
+    fn transfer_case(&self) -> (Updates, Release, Vec<u8>) {
+        let (release, bytes) = self.report("40.5.2", None);
+        self.feed(&release, &bytes);
+        let dir = self.dir.path();
+        let mut updates = Updates::new(dir, "updates-one", dir);
+        updates.isolated = false;
+        (updates, release, bytes)
     }
     fn feed(&self, r: &Release, bytes: &[u8]) {
         let fixtures = self.dir.path().join("Fixtures");
@@ -242,18 +253,28 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
     );
 }
 #[test]
+fn a_damaged_choice_file_is_not_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = || Updates::new(dir.path(), "", dir.path()).settings()["policy"].clone();
+    assert_eq!(policy(), "auto");
+    for (saved, expected) in [("\"off\"", "off"), ("\"no", "auto"), ("", "auto")] {
+        fs::write(dir.path().join("updates.json"), saved).unwrap();
+        assert_eq!(policy(), expected);
+    }
+}
+#[test]
 fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
     let f = Fixture::new();
     let (mut r, bytes) = f.report("40.5.2", None);
     f.feed(&r, &bytes);
     let dir = f.dir.path();
     let startup = json!({"action":"startup"});
+    let download = json!({"action":"download"});
     let mut u = Updates::new(dir, "updates-one", dir);
     let set = |policy: &str| json!({"action":"policy","policy":policy});
     let live = || false;
     let idle = || true;
     assert_eq!(u.settings()["policy"], "off");
-    assert!(u.handle(&json!({"action":"check"}), live).is_err());
     u.handle(&set("auto"), idle).unwrap();
     assert_eq!(
         u.handle(&startup, idle).unwrap()["checked"],
@@ -261,19 +282,43 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
         "labs cannot auto-check"
     );
     u.isolated = false; // Enable the policy logic using only a local, signed fixture.
-    assert_eq!(u.handle(&startup, live).unwrap()["checked"], false);
     u.handle(&set("off"), idle).unwrap();
     assert_eq!(u.handle(&startup, idle).unwrap()["checked"], false);
+    // During a set the version is found, and its download waits.
+    u.handle(&set("auto"), idle).unwrap();
+    let state = u.handle(&startup, live).unwrap();
+    assert_eq!(state["update"]["build"]["app"], "40.5.2");
+    assert_eq!(state["pending"], false);
+    assert_eq!(state["deferred"], true);
+    assert_eq!(u.handle(&download, live).unwrap()["deferred"], true);
+    assert!(!f.store.top.exists());
+    let prepare = json!({"action":"prepare","digest":r.selection()});
+    assert!(u.handle(&prepare, live).is_err());
     u.handle(&set("notify"), idle).unwrap();
     let state = u.handle(&startup, idle).unwrap();
     assert_eq!(state["update"]["compatible"], true);
     assert_eq!(state["pending"], false);
+    assert_eq!(u.handle(&download, idle).unwrap()["downloaded"], false);
     r.release.network.major += 1;
     f.feed(&r, &bytes);
     u.handle(&set("auto"), idle).unwrap();
     let state = u.handle(&startup, idle).unwrap();
     assert_eq!(state["update"]["compatible"], false);
     assert_eq!(state["pending"], false);
+    assert_eq!(state["deferred"], true);
+    assert!(
+        !f.store.top.exists(),
+        "the check returns before the transfer"
+    );
+    let state = u.handle(&download, idle).unwrap();
+    assert_eq!(state["downloaded"], true);
+    assert_eq!(state["pending"], false);
+    assert_eq!(state["deferred"], false);
+    assert!(f.store.pending().is_none());
+    assert!(f.store.next(&Version::new(0, 0, 0), false).is_none());
+    assert_eq!(u.handle(&startup, idle).unwrap()["deferred"], false);
+    // Consent uses the verified copy, even without another archive download.
+    fs::remove_file(dir.join("Fixtures/Selecta-win-x64.zip")).unwrap();
     assert!(
         u.handle(&json!({"action":"prepare","digest":"unknown"}), idle)
             .is_err()
@@ -288,7 +333,8 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
     r.release.network.major -= 1;
     f.feed(&r, &bytes);
     u.handle(&set("auto"), idle).unwrap();
-    assert_eq!(u.handle(&startup, idle).unwrap()["pending"], true);
+    assert_eq!(u.handle(&startup, idle).unwrap()["deferred"], true);
+    assert_eq!(u.handle(&download, idle).unwrap()["pending"], true);
     assert!(f.store.pending().is_some());
     assert_eq!(
         Updates::new(dir, "updates-one", dir).settings()["pending"],
@@ -312,4 +358,153 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
     u.isolated = false;
     u.handle(&json!({"action":"cancel"}), idle).unwrap();
     assert!(u.handle(&restart, idle).is_err(), "nothing staged");
+    assert_eq!(u.handle(&startup, idle).unwrap()["deferred"], false);
+    assert!(
+        f.store.pending().is_none(),
+        "cancel lasts through the next poll"
+    );
+}
+
+#[test]
+fn automatic_transfer_yields_to_the_set_and_uses_the_original_notice() {
+    let f = Fixture::new();
+    let (u, _, _) = f.transfer_case();
+    let dir = f.dir.path();
+    let idle = || true;
+    let startup = json!({"action":"startup"});
+    let download = json!({"action":"download"});
+    u.handle(&json!({"action":"policy","policy":"auto"}), idle)
+        .unwrap();
+    assert_eq!(u.handle(&startup, idle).unwrap()["deferred"], true);
+    fs::remove_file(dir.join("Fixtures/channel.json")).unwrap();
+    let playing = std::cell::Cell::new(false);
+    let interrupted = u
+        .handle(&download, || {
+            if playing.replace(true) {
+                assert_eq!(u.settings()["progress"], 0);
+                false
+            } else {
+                true
+            }
+        })
+        .unwrap();
+    assert_eq!(interrupted["deferred"], true);
+    assert!(interrupted["progress"].is_null());
+    assert!(!interrupted["busy"].as_bool().unwrap());
+    assert!(f.store.pending().is_none());
+    assert_eq!(u.handle(&download, idle).unwrap()["pending"], true);
+    assert!(
+        u.handle(&json!({"action":"restart","whenIdle":true}), || false)
+            .is_err()
+    );
+    assert!(!u.restarting());
+}
+
+#[test]
+fn policy_change_failure_and_cancel_stop_the_queued_download() {
+    let f = Fixture::new();
+    let (u, r, bytes) = f.transfer_case();
+    let dir = f.dir.path();
+    let idle = || true;
+    let startup = json!({"action":"startup"});
+    let download = json!({"action":"download"});
+    for change in [
+        json!({"action":"cancel"}),
+        json!({"action":"policy","policy":"notify"}),
+        json!({"action":"policy","policy":"off"}),
+    ] {
+        u.handle(&json!({"action":"policy","policy":"auto"}), idle)
+            .unwrap();
+        assert_eq!(u.handle(&startup, idle).unwrap()["deferred"], true);
+        u.handle(&change, idle).unwrap();
+        assert_eq!(u.handle(&download, idle).unwrap()["deferred"], false);
+        assert!(!f.store.top.exists());
+    }
+    u.handle(&json!({"action":"policy","policy":"auto"}), idle)
+        .unwrap();
+    u.handle(&startup, idle).unwrap();
+    fs::write(dir.join("Fixtures/Selecta-win-x64.zip"), b"incomplete").unwrap();
+    assert!(u.handle(&download, idle).is_err());
+    assert_eq!(u.settings()["deferred"], false, "don't loop on errors");
+    assert!(u.settings()["progress"].is_null());
+    assert!(f.store.pending().is_none());
+    f.feed(&r, &bytes);
+    assert_eq!(u.handle(&startup, idle).unwrap()["deferred"], true);
+    assert_eq!(u.handle(&download, idle).unwrap()["pending"], true);
+}
+
+#[test]
+fn a_replaced_release_needs_fresh_approval() {
+    let f = Fixture::new();
+    let (first, bytes) = f.report("40.5.2", None);
+    f.feed(&first, &bytes);
+    let dir = f.dir.path();
+    let u = Updates::new(dir, "updates-one", dir);
+    let idle = || true;
+    let checked = u.handle(&json!({"action":"check"}), idle).unwrap();
+    let (replacement, bytes) = f.report("40.5.3", None);
+    f.feed(&replacement, &bytes);
+    let prepare = json!({"action":"prepare","digest":checked["update"]["digest"]});
+    assert!(u.handle(&prepare, idle).is_err());
+    let state = u.settings();
+    assert_eq!(state["update"]["digest"], replacement.selection());
+    assert_eq!(state["checked"], true);
+    assert_eq!(state["deferred"], false);
+    assert!(!f.store.top.exists(), "no unapproved transfer");
+}
+
+#[test]
+fn a_set_starting_during_verification_blocks_selection_even_with_cached_files() {
+    let f = Fixture::new();
+    let (u, release, bytes) = f.transfer_case();
+    let dir = f.dir.path();
+    let idle = || true;
+    u.handle(&json!({"action":"policy","policy":"auto"}), idle)
+        .unwrap();
+    u.handle(&json!({"action":"startup"}), idle).unwrap();
+    f.store
+        .stage(&sign(&f.key, &release), &u.current, |out| {
+            Ok(out.write_all(&bytes)?)
+        })
+        .unwrap();
+    fs::remove_file(dir.join("Fixtures/Selecta-win-x64.zip")).unwrap();
+
+    // The cached copy needs no network chunks. The set starts after the
+    // initial permission check, before the final selection.
+    let playing = std::cell::Cell::new(false);
+    let starts_playing = || !playing.replace(true);
+    let download = json!({"action":"download"});
+    let deferred = u.handle(&download, starts_playing).unwrap();
+    assert_eq!(deferred["deferred"], true);
+    assert!(f.store.pending().is_none());
+    playing.set(false);
+    let prepare = json!({"action":"prepare","digest":release.selection()});
+    assert!(u.handle(&prepare, starts_playing).is_err());
+    assert_eq!(u.settings()["deferred"], false);
+    assert!(f.store.pending().is_none());
+    assert_eq!(u.handle(&prepare, idle).unwrap()["pending"], true);
+}
+
+#[test]
+fn cancel_during_transfer_blocks_selection_and_checks_cannot_overlap() {
+    let f = Fixture::new();
+    let (u, _, _) = f.transfer_case();
+    let idle = || true;
+    let startup = json!({"action":"startup"});
+    let download = json!({"action":"download"});
+    u.handle(&json!({"action":"policy","policy":"auto"}), idle)
+        .unwrap();
+    u.handle(&startup, idle).unwrap();
+    let canceled = std::cell::Cell::new(false);
+    let result = u.handle(&download, || {
+        if u.settings()["progress"] == 0 && !canceled.replace(true) {
+            assert!(u.handle(&startup, idle).is_err());
+            u.handle(&json!({"action":"cancel"}), idle).unwrap();
+        }
+        true
+    });
+    assert!(canceled.get() && result.is_err());
+    assert!(u.settings()["progress"].is_null());
+    assert_eq!(u.settings()["deferred"], false);
+    assert!(f.store.pending().is_none());
 }

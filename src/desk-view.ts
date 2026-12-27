@@ -1,4 +1,4 @@
-import type { Board, Snapshot } from "./api";
+import type { Board, Loading, Snapshot } from "./api";
 
 // The scrolling display and peak meters follow their own clock. The desk
 // still needs every cue, button, beat and control change, plus occasional
@@ -27,10 +27,19 @@ function panel(board?: Board) {
 // show, at the same pace as a playing deck.
 function membership(room: Snapshot["room"]) {
   const group = room?.group;
+  const still = (d: Loading | null) =>
+    d && {
+      ...d,
+      available: 0,
+      available_ranges: 0,
+      focus: 0,
+      prepared: 0,
+    };
   return (
     room && {
       ...room,
       rtt_ms: 0,
+      arriving: room.arriving?.map(still),
       group: group && {
         ...group,
         received: 0,
@@ -38,20 +47,23 @@ function membership(room: Snapshot["room"]) {
         buffer_ms: 0,
         correction: 0,
         people: group.people.map((p) => ({ ...p, rtt_ms: 0 })),
-        decks: group.decks.map(
-          (d) =>
-            d && {
-              ...d,
-              available: 0,
-              available_ranges: 0,
-              focus: 0,
-              prepared: 0,
-            },
-        ),
+        decks: group.decks.map(still),
       },
     }
   );
 }
+function moving(x: Snapshot) {
+  const { record, view } = x;
+  return (
+    !!record ||
+    !!x.room?.group ||
+    !!x.room?.arriving ||
+    view.board.decks.some((d) => d.playing || d.holding || d.jog?.frames) ||
+    !!view.board.sampler?.mask ||
+    x.audition != null
+  );
+}
+
 export class DeskRefresh {
   private signature = "";
   private last = -Infinity;
@@ -60,12 +72,6 @@ export class DeskRefresh {
     // An open mic never reads the same twice. MicMeter draws it by itself.
     const audio = { ...x.audio, mic_peak: 0 };
     const { record, view } = x;
-    const timeDependent =
-      !!record ||
-      !!x.room?.group ||
-      view.board.decks.some((d) => d.playing || d.holding || d.jog?.frames) ||
-      !!view.board.sampler?.mask ||
-      x.audition != null;
     // A recording is immutable. At a parked frame both the measured values
     // and last displayed controls are identical, even if a deck was playing.
     // Still react to changes outside the recording (audio, import, settings).
@@ -104,7 +110,7 @@ export class DeskRefresh {
     if (
       this.signature === next &&
       focus === this.focus &&
-      (x.review || !timeDependent || now - this.last < 115)
+      (x.review || now - this.last < 115 || !moving(x))
     )
       return false;
     this.focus = focus;

@@ -14,6 +14,95 @@ const GOLD: u32 = 0xffbd58;
 const RED: u32 = 0xff6d79;
 const COLOR: [u32; 4] = [0x48ddf4, 0xffaf64, 0xc4a2ff, 0x55edaf];
 
+#[derive(Clone, Copy)]
+struct WaveArea {
+    left: i32,
+    w: i32,
+    top: i32,
+    h: i32,
+    start: f64,
+    span: f64,
+}
+
+impl WaveArea {
+    fn screen(self, frame: f64) -> i32 {
+        self.left + ((frame - self.start) * self.w as f64 / self.span).round() as i32
+    }
+}
+
+fn peak_levels(peaks: &[[u8; 4]]) -> [i32; 4] {
+    let mut levels = [0u8; 4];
+    for p in peaks {
+        for (a, b) in levels.iter_mut().zip(p) {
+            *a = (*a).max(*b)
+        }
+    }
+    levels.map(i32::from)
+}
+
+struct Timing {
+    remaining: Option<u64>,
+    time: String,
+    bar: String,
+    tempo: String,
+    drop: String,
+}
+
+fn drop_label(d: &Deck, until: Option<f64>) -> String {
+    if d.looping() {
+        "Loop".into()
+    } else if let Some(v) = until.filter(|v| *v > 0. && *v <= 128.) {
+        let n = v.ceil() as u32;
+        if n == 1 {
+            "1 bar".into()
+        } else {
+            format!("{n} bars")
+        }
+    } else {
+        String::new()
+    }
+}
+
+fn timing(f: &Frame, i: usize) -> Timing {
+    let d = &f.board.decks[i];
+    let speed = f.board.base_speed(i);
+    let remaining =
+        (speed > 0.).then(|| ((d.length as f64 - d.pos).max(0.) / (HZ * speed)).ceil() as u64);
+    let time = if let Some(remaining) = remaining {
+        format!("−{:02}:{:02}", remaining / 60, remaining % 60)
+    } else {
+        "Stopped".to_owned()
+    };
+    let position = ((d.pos - d.marks.grid) / beat(d.marks.bpm)).floor() as i64;
+    let bar = if d.has_grid == Some(false) {
+        String::new()
+    } else {
+        format!(
+            "{}.{}",
+            position.div_euclid(4) + 1,
+            position.rem_euclid(4) + 1
+        )
+    };
+    let bpm = f.board.tempo(i);
+    let tempo = match bpm {
+        None => "–".into(),
+        Some(bpm) if (bpm - bpm.round()).abs() < 0.05 => format!("{bpm:.0}"),
+        Some(bpm) => format!("{bpm:.1}"),
+    };
+    let until = f
+        .board
+        .until_drop(i)
+        .zip(bpm)
+        .map(|(x, bpm)| x / (4. * beat(bpm)));
+    Timing {
+        remaining,
+        time,
+        bar,
+        tempo,
+        drop: drop_label(d, until),
+    }
+}
+
 struct Text {
     x: i32,
     y: i32,
@@ -184,52 +273,65 @@ impl Canvas {
             self.rect(x + j * width / n, y, width / n - 3, 26, color)
         }
     }
-    fn wave(&mut self, top: i32, h: i32, d: &Deck, peaks: &[[u8; 4]], cfg: Options) {
-        let left = 136;
-        let w = 1348;
+
+    fn bands(&mut self, area: WaveArea, d: &Deck, peaks: &[[u8; 4]]) {
+        if peaks.is_empty() || d.length == 0 {
+            return;
+        }
+        let WaveArea {
+            left,
+            w,
+            top,
+            h,
+            start,
+            span,
+        } = area;
         let mid = top + h / 2;
-        self.rect(left, top, w, h, BG);
-        let period = beat(d.marks.bpm);
-        let span = cfg.beats as f64 * period;
-        let start = d.pos - span * 0.25;
-        let screen = |frame: f64| left + ((frame - start) * w as f64 / span).round() as i32;
-        if !peaks.is_empty() && d.length > 0 {
-            let bin = |x: i32| {
-                ((start + span * x as f64 / w as f64) / d.length as f64 * peaks.len() as f64)
-                    .floor()
-                    .max(0.) as usize
-            };
-            for x in 0..w {
-                if start + span * x as f64 / (w as f64) < 0. {
-                    continue;
-                }
-                let lo = bin(x);
-                let hi = bin(x + 1).max(lo + 1).min(peaks.len());
-                if lo >= hi {
-                    continue;
-                }
-                let mut levels = [0u8; 4];
-                for p in &peaks[lo..hi] {
-                    for (a, b) in levels.iter_mut().zip(p) {
-                        *a = (*a).max(*b)
-                    }
-                }
-                let [peak, bass, body, air] = levels.map(i32::from);
-                let amp = peak * (h - 6) / 510;
-                let sum = (bass + body + air).max(1);
-                for (height, color) in [
-                    (amp, 0x408add),
-                    (amp * (body + air) / sum, 0xf39848),
-                    (amp * air / sum, 0xe0edff),
-                ] {
-                    self.rect(left + x, mid - height, 1, 2 * height, color)
-                }
+        let bin = |x: i32| {
+            ((start + span * x as f64 / w as f64) / d.length as f64 * peaks.len() as f64)
+                .floor()
+                .max(0.) as usize
+        };
+        for x in 0..w {
+            if start + span * x as f64 / (w as f64) < 0. {
+                continue;
+            }
+            let lo = bin(x);
+            let hi = bin(x + 1).max(lo + 1).min(peaks.len());
+            if lo >= hi {
+                continue;
+            }
+            let [peak, bass, body, air] = peak_levels(&peaks[lo..hi]);
+            let amp = peak * (h - 6) / 510;
+            let sum = (bass + body + air).max(1);
+            for (height, color) in [
+                (amp, 0x408add),
+                (amp * (body + air) / sum, 0xf39848),
+                (amp * air / sum, 0xe0edff),
+            ] {
+                self.rect(left + x, mid - height, 1, 2 * height, color)
             }
         }
+    }
+
+    fn beat_grid(&mut self, area: WaveArea, d: &Deck, period: f64, cfg: Options) {
+        let WaveArea {
+            left,
+            w,
+            top,
+            h,
+            start,
+            ..
+        } = area;
         let first = ((start - d.marks.grid) / period).ceil() as i64;
-        for n in first..=first + cfg.beats as i64 {
+        let beats = if d.has_grid == Some(false) {
+            0..0
+        } else {
+            first..first + cfg.beats as i64 + 1
+        };
+        for n in beats {
             let pt = d.marks.grid + n as f64 * period;
-            let x = screen(pt);
+            let x = area.screen(pt);
             if (left..left + w).contains(&x) && pt >= 0. && pt <= d.length as f64 {
                 self.rect(
                     x,
@@ -240,8 +342,27 @@ impl Canvas {
                 );
             }
         }
+    }
+
+    fn wave(&mut self, top: i32, h: i32, d: &Deck, peaks: &[[u8; 4]], cfg: Options) {
+        let left = 136;
+        let w = 1348;
+        self.rect(left, top, w, h, BG);
+        let period = beat(d.marks.bpm);
+        let span = cfg.beats as f64 * period;
+        let start = d.pos - span * 0.25;
+        let area = WaveArea {
+            left,
+            w,
+            top,
+            h,
+            start,
+            span,
+        };
+        self.bands(area, d, peaks);
+        self.beat_grid(area, d, period, cfg);
         for (mark, color) in [(d.marks.cue, MINT), (d.marks.drop, GOLD)] {
-            let x = screen(mark);
+            let x = area.screen(mark);
             if (left..left + w).contains(&x) {
                 self.rect(x, top, 3, h, color);
                 self.rect(x, top, 22, 8, color)
@@ -252,37 +373,10 @@ impl Canvas {
             self.rect(left + w / 4 - 12 + i, top + i, 24 - i * 2, 1, WHITE)
         }
     }
-    fn draw_row(&mut self, f: &Frame, i: usize, y: i32, h: i32, cfg: Options) {
+
+    fn status(&mut self, f: &Frame, i: usize, y: i32, h: i32, center: i32, channel: f32) {
         let d = &f.board.decks[i];
         let duos = h > 200;
-        let color = COLOR[i];
-        let channel = f.levels.channels()[i];
-        self.rect(26, y, 1484, h, PANEL);
-        self.rect(26, y, 6, h, color);
-        let center = y + if duos { 28 } else { 10 };
-        self.label(
-            60,
-            center,
-            68,
-            if duos { 72 } else { 56 },
-            color,
-            (i + 1).to_string(),
-        );
-        if !d.ready() {
-            self.label(
-                145,
-                y + h / 2 - 25,
-                1140,
-                44,
-                DIM,
-                if d.id == Default::default() {
-                    "Empty deck"
-                } else {
-                    "Loading…"
-                },
-            );
-            return;
-        }
         let live = channel > 0.00001 && f.board.master > 0.;
         let status = if live {
             "LIVE"
@@ -303,45 +397,24 @@ impl Canvas {
             self.rect(46, y + h - 44, 76, 32, GOLD);
             self.label(58, y + h - 44, 70, 24, BG, "CUE")
         }
+    }
+
+    fn song(&mut self, f: &Frame, i: usize, y: i32, duos: bool, cfg: Options, channel: f32) {
+        let d = &f.board.decks[i];
+        let color = COLOR[i];
         let title_size = match (duos, cfg.large) {
             (true, true) => 67,
             (true, false) => 58,
             (false, true) => 49,
             (false, false) => 42,
         };
-        let speed = f.board.base_speed(i);
-        let remaining =
-            (speed > 0.).then(|| ((d.length as f64 - d.pos).max(0.) / (HZ * speed)).ceil() as u64);
-        let time = if let Some(remaining) = remaining {
-            format!("−{:02}:{:02}", remaining / 60, remaining % 60)
-        } else {
-            "Stopped".to_owned()
-        };
-        let position = ((d.pos - d.marks.grid) / beat(d.marks.bpm)).floor() as i64;
-        let bar = format!(
-            "{}.{}",
-            position.div_euclid(4) + 1,
-            position.rem_euclid(4) + 1
-        );
-        let bpm = f.board.bpm(i);
-        let tempo = if (bpm - bpm.round()).abs() < 0.05 {
-            format!("{bpm:.0}")
-        } else {
-            format!("{bpm:.1}")
-        };
-        let until = f.board.until_drop(i).map(|x| x / (4. * beat(bpm)));
-        let drop = if d.looping() {
-            "Loop".into()
-        } else if let Some(v) = until.filter(|v| *v > 0. && *v <= 128.) {
-            let n = v.ceil() as u32;
-            if n == 1 {
-                "1 bar".into()
-            } else {
-                format!("{n} bars")
-            }
-        } else {
-            String::new()
-        };
+        let Timing {
+            remaining,
+            time,
+            bar,
+            tempo,
+            drop,
+        } = timing(f, i);
         let number = if cfg.large { 42 } else { 36 };
         let title = &f.songs[i].0;
         self.label(
@@ -387,8 +460,43 @@ impl Canvas {
                 time,
             );
         }
+    }
+
+    fn draw_row(&mut self, f: &Frame, i: usize, y: i32, h: i32, cfg: Options) {
+        let d = &f.board.decks[i];
+        let duos = h > 200;
+        let color = COLOR[i];
+        let channel = f.levels.channels()[i];
+        self.rect(26, y, 1484, h, PANEL);
+        self.rect(26, y, 6, h, color);
+        let center = y + if duos { 28 } else { 10 };
+        self.label(
+            60,
+            center,
+            68,
+            if duos { 72 } else { 56 },
+            color,
+            (i + 1).to_string(),
+        );
+        if !d.ready() {
+            self.label(
+                145,
+                y + h / 2 - 25,
+                1140,
+                44,
+                DIM,
+                if d.id == Default::default() {
+                    "Empty deck"
+                } else {
+                    "Loading…"
+                },
+            );
+            return;
+        }
+        self.status(f, i, y, h, center, channel);
+        self.song(f, i, y, duos, cfg, channel);
         let offset = if duos { 165 } else { 74 };
-        self.wave(y + offset, h - offset - 14, d, f.peaks(i), cfg);
+        self.wave(y + offset, h - offset - 14, d, &f.peaks(i), cfg);
         if !duos {
             self.rect(1490, y + 11, 9, h - 22, 0x324356);
             let level = (1. + channel.max(0.0001).log10() * 0.5).clamp(0., 1.);
@@ -470,3 +578,6 @@ impl Canvas {
         self.finish(dest);
     }
 }
+
+#[cfg(test)]
+mod tests;

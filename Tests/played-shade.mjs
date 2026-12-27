@@ -1,16 +1,18 @@
 // The shade over the played part of each track overview, in the real UI with a
 // fake backend and generated tracks, in headless Edge.
 // Run `npm run build` first. Usage: node Tests/played-shade.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import {
+  viewFixture,
+  openWindow,
+  waitForPaint,
+  viewport,
+} from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-played-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
+const suite = viewFixture("played", process.argv[2]);
 // Heads that move on a mixer clock, plus drags and seeks from the page.
 const moving = `
 if(ask.has("page")){for(const k of Object.keys(localStorage))if(k.startsWith("selecta-desktop.desk"))localStorage.removeItem(k);
@@ -24,7 +26,7 @@ window.put=(i,pos,speed=0,more={})=>{const d=snap.view.board.decks[i];Object.ass
 const local={};
 for(const s of songs){const n=+s.id[0];local[s.id]={manual:false,pinned:[],hidden:[],cues:[{at:48000*20,key:"a"},{at:48000*(90+n*9),key:"b",slot:1}]};
  s.phrases=[22,66,110,176,220].map((t,k)=>({at:48000*t,kind:k%2?"drop":"breakdown",origin:"manual"}))}
-const bars=(id)=>{const n=300*150,out=new Uint8Array(n*4),k=+id[0];for(let i=0;i<n;i++){const t=i/150,beat=(t*174/60)%1,loud=[.62,.95,.72,1,.55][Math.floor(t/22+k)%5],hit=Math.exp(-5*beat);
+const bars=(id)=>{const n=300*150,out=new Uint8Array(n*6).fill(128),k=+id[0];for(let i=0;i<n;i++){const t=i/150,beat=(t*174/60)%1,loud=[.62,.95,.72,1,.55][Math.floor(t/22+k)%5],hit=Math.exp(-5*beat);
  const w=.6+.4*Math.sin(t*(1.3+k*.2));out.set([.95*loud,loud*(.35+.6*hit),loud*(.4+.35*w),loud*(.25+.3*(1-w))].map(v=>Math.round(255*Math.min(1,v))),i*4)}return out.buffer};
 const inner=window.__TAURI_INTERNALS__.invoke;
 window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
@@ -37,22 +39,10 @@ window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
  return a?.req?.cmd==="library"?{...r,catalog:{local,linked:null}}:r};
 `;
 const LENGTH = 48000 * 300;
-const server = await serve(resolve("dist"));
-let edge;
+const session = await openWindow(suite);
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-    "--edge-skip-compat-layer-relaunch",
-  ]);
-  const { call, evaluate: e, shot } = edge.page;
-  const until = async (test) => {
-    for (let n = 0; n < 100; n++) {
-      if (await e(test)) return delay(300);
-      await delay(100);
-    }
-    throw Error("Timed out: " + test);
-  };
+  const { server, edge, call, e, shot } = session;
+  const until = waitForPaint(e, 100, 300);
   const open = async (page = {}, query = "") => {
     await call("Page.navigate", {
       url: `http://127.0.0.1:${server.address().port}/index.html?page=${encodeURIComponent(JSON.stringify(page))}${query}`,
@@ -109,13 +99,7 @@ try {
   await call("Page.addScriptToEvaluateOnNewDocument", {
     source: mock + moving,
   });
-  const size = (width, height) =>
-    call("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+  const size = (width, height) => viewport(call, width, height);
   await size(1440, 900);
   await open();
 
@@ -286,8 +270,7 @@ try {
   });
   await shot("dim-played");
   assert.deepEqual(edge.logs, []);
-  console.log("Played shade checks passed. Pictures: " + shots);
+  console.log("Played shade checks passed. Pictures: " + suite.shots);
 } finally {
-  edge?.close();
-  server.close();
+  session.close();
 }

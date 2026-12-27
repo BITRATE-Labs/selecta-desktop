@@ -1,0 +1,210 @@
+import { DeskAnalytics } from "../analytics-ui";
+import { StartupRoom } from "../startup-room";
+import { ControllerAudio } from "../controller-audio";
+import { VoiceHost } from "../voice";
+import { desktopSetup } from "../first-run";
+import { getChosenSettingNames, touchSetting } from "../settings-store";
+import { deskInvite } from "../room-link";
+import { type Snapshot, type Library } from "../api";
+import { useRecordingFormat } from "../recordings";
+import { RoomSetup, ConfirmShare } from "../session";
+import { Usage, UsageChoice } from "../usage";
+import { Diagnostics } from "../diagnostics";
+import { Updates, UpdateOffer } from "../updates";
+import { WhatsNew } from "../whats-new";
+import { Vrdex } from "../vrdex";
+import { Headset } from "../headset";
+import { useTextSize, TextSize } from "../display";
+import { useLayout } from "../layout";
+import { AudioSetup, Learn, Takes, Help } from "../panels";
+import { LearnDecks } from "../midi-learn";
+import { JoinDj } from "../audience";
+import { ClipEditor } from "../clip-editor";
+import { rules } from "../settings-registry";
+
+import type { Panel, ShowPanel } from "./panels";
+import type { recordingCommands } from "./recording";
+
+type PanelProps = { s: Snapshot; modal: Panel; close: () => void };
+type SongTitle = (id: string) => string | undefined;
+
+export function SessionDialogs({
+  s,
+  modal,
+  close,
+  open,
+  recording,
+  lib,
+  reload,
+}: PanelProps & {
+  open: ReturnType<typeof recordingCommands>["open"];
+  recording: ReturnType<typeof useRecordingFormat>;
+  lib: Library;
+  reload: () => Promise<void>;
+}) {
+  const room = s.room;
+  return (
+    <>
+      {modal === "takes" && (
+        <Takes
+          close={close}
+          open={open}
+          s={s}
+          performance={recording.performance}
+          setPerformance={recording.setPerformance}
+        />
+      )}
+      {modal === "clip" && <ClipEditor close={close} s={s} />}
+      {room?.group && <ConfirmShare s={s} reload={reload} />}
+      <JoinDj />
+      {modal === "room" && room && <RoomSetup close={close} s={s} lib={lib} />}
+    </>
+  );
+}
+
+export function AudioDialogs({
+  s,
+  modal,
+  close,
+  show,
+  titleOf,
+}: PanelProps & { show: ShowPanel; titleOf: SongTitle }) {
+  return (
+    <>
+      {(modal === "audio" || modal === "master" || modal === "phones") && (
+        <AudioSetup
+          initial={modal === "audio" ? "devices" : modal}
+          s={s}
+          close={close}
+        />
+      )}
+      {modal === "midi" && (
+        <Learn
+          s={s}
+          title={titleOf}
+          close={close}
+          choose={() => show("mapping")}
+        />
+      )}
+      {modal === "mapping" && (
+        <LearnDecks
+          s={s}
+          title={titleOf}
+          close={close}
+          settings={() => show("midi")}
+        />
+      )}
+    </>
+  );
+}
+
+export function HelpDialogs({
+  s,
+  modal,
+  close,
+  textSize,
+  hasProfile,
+  quiet,
+  titleOf,
+}: PanelProps & {
+  textSize: ReturnType<typeof useTextSize>;
+  hasProfile?: boolean;
+  quiet: boolean;
+  titleOf: SongTitle;
+}) {
+  return (
+    <>
+      {modal === "help" && <Help close={close} />}
+      {modal === "text" && <TextSize size={textSize} close={close} />}
+      {modal === "headset" && <Headset close={close} />}
+      {modal === "updates" && (
+        <Updates close={close} installed={!!hasProfile} />
+      )}
+      {modal === "update-offer" && (
+        <UpdateOffer s={s} quiet={quiet} close={close} />
+      )}
+      {modal === "whats-new" && <WhatsNew close={close} />}
+      {modal === "diagnostics" && (
+        <Diagnostics s={s} title={titleOf} close={close} />
+      )}
+    </>
+  );
+}
+
+export function Startup({
+  s,
+  lib,
+  modal,
+  checkedSetup,
+  readingLibrary,
+  audioSettled,
+  usagePending,
+  askUsage,
+  settleAudio,
+}: {
+  s: Snapshot;
+  lib: Library;
+  modal: Panel;
+  checkedSetup: boolean;
+  readingLibrary: boolean;
+  audioSettled: boolean;
+  usagePending: boolean;
+  askUsage: boolean;
+  settleAudio: (settled: boolean) => void;
+}) {
+  return (
+    <>
+      {desktopSetup && (
+        <ControllerAudio
+          s={s}
+          ready={checkedSetup && !readingLibrary}
+          blocked={!!modal}
+          settle={settleAudio}
+        />
+      )}
+      {desktopSetup && (
+        <StartupRoom
+          s={s}
+          lib={lib}
+          blocked={!!modal || readingLibrary || !!deskInvite(location.hash)}
+          ready={
+            checkedSetup &&
+            !readingLibrary &&
+            audioSettled &&
+            !usagePending &&
+            !askUsage &&
+            modal !== "usage-choice"
+          }
+        />
+      )}
+    </>
+  );
+}
+
+// The listener and download pages use analytics without opening a desk.
+const usageSettings = {
+  chosen: getChosenSettingNames,
+  touch: touchSetting,
+  registry: rules,
+};
+
+export function DeskServices({
+  s,
+  modal,
+  close,
+  view: { preset, view: mode, layout },
+}: PanelProps & { view: ReturnType<typeof useLayout> }) {
+  return (
+    <>
+      <VoiceHost s={s} />
+      <DeskAnalytics
+        snapshot={s}
+        layout={preset + "." + mode + "." + layout.transport}
+        settings={usageSettings}
+      />
+      {modal === "usage" && <Usage close={close} />}
+      {modal === "usage-choice" && <UsageChoice close={close} />}
+      {modal === "vrdex" && <Vrdex close={close} />}
+    </>
+  );
+}

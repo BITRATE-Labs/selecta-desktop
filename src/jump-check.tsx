@@ -75,13 +75,7 @@ export function JumpTest({
         })}
       </div>
       <div className="checkPattern">
-        <small>Each deck, page and Shift state has its own count.</small>
-        <button
-          data-id="tap-reset"
-          onClick={reset}
-          disabled={!card}
-          data-hint="All decks. The message log stays"
-        >
+        <button data-id="tap-reset" onClick={reset} disabled={!card}>
           Reset taps
         </button>
       </div>

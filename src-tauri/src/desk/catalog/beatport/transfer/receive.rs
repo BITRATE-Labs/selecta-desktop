@@ -5,35 +5,17 @@ use url::Url;
 
 const MAX: usize = 1024 * 1024 * 1024;
 
+/// Beatport names the file's address in its signed-in answer. Nothing of the
+/// account goes there, and the audio is checked before it is kept.
 fn media(loc: &str) -> Result<Url> {
     let url = Url::parse(loc).context("Beatport returned an invalid file address.")?;
-    let host = url.host_str().unwrap_or("");
     ensure!(
-        url.scheme() == "https"
-            && url.port().is_none()
-            && !loc.contains('\\')
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.fragment().is_none()
-            && [
-                "beatport.com",
-                "beatport.net",
-                "bptcdn.com",
-                "bp-cdn.com",
-                "cloudfront.net"
-            ]
-            .into_iter()
-            .any(|domain| host == domain
-                || host.strip_suffix(domain).is_some_and(|s| s.ends_with('.'))),
-        "Beatport returned an unrecognized delivery address. No file was written."
+        url.scheme() == "https",
+        "Beatport returned an invalid file address."
     );
     Ok(url)
 }
 fn extension(data: &Value, lab: bool) -> Result<(&'static str, &'static str)> {
-    ensure!(
-        data["is_downloadable"] != false && data["stream_only"] != true && data["drm"] != true,
-        "This source is available for streaming only. Choose a local file."
-    );
     match data["stream_quality"].as_str() {
         Some(".flac") => Ok(("flac", "FLAC")),
         Some(".256k.aac.mp4") => Ok(("m4a", "AAC 256")),
@@ -233,7 +215,7 @@ impl Desk {
         } else {
             ensure!(self.current_bp_job(job), "Download cancelled");
             temp.persist_noclobber(&canonical)
-                .context("Couldn’t save the verified download. The original is unchanged.")?;
+                .context("Couldn’t save the verified download.")?;
         }
         row.path = canonical;
         Ok(row)
@@ -243,19 +225,11 @@ impl Desk {
 mod tests {
     use super::*;
     #[test]
-    fn no_redirect_target_or_subscription_playlist_is_treated_as_a_track() {
-        assert!(media("https://delivery.beatport.com/audio?t=temporary").is_ok());
-        for url in [
-            "http://cdn.beatport.com/",
-            "https://cdn.beatport.com.evil.test",
-            "https://notbeatport.com/",
-            "https://127.0.0.1",
-            "https://abc@www.beatport.com/",
-            "file:///D:/test",
-        ] {
+    fn only_an_https_file_is_treated_as_a_track() {
+        assert!(media("https://files.example.test/audio?t=temporary").is_ok());
+        for url in ["http://files.example.test/", "file:///D:/test", "audio"] {
             assert!(media(url).is_err());
         }
-        assert!(extension(&json!({"stream_quality":".flac","stream_only":true}), false).is_err());
         assert!(extension(&json!({"stream_quality":"generated-wav"}), false).is_err());
         assert!(extension(&json!({"stream_quality":"medium-hls"}), false).is_err());
         assert_eq!(

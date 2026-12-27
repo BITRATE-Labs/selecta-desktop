@@ -8,12 +8,14 @@
 // and the installed Selecta is never touched.
 // Run: node Tests/voice-pair.mjs   Writes work/voice-pair/<run>/.
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import console from "node:console";
+import process from "node:process";
 import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -22,6 +24,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { labPage, waitForRelay } from "./lab-page.mjs";
 import { at, loudness, mix, quiet, RATE, spoken } from "./voice-sounds.mjs";
 
 const run = resolve(
@@ -67,7 +70,13 @@ const relay = spawn(
   `--yes wrangler@4 dev --config Rooms/wrangler.jsonc --ip 127.0.0.1 --port ${port} --local --persist-to ${JSON.stringify(join(run, "relay"))} --var LOCAL_HTTP:1 --show-interactive-dev-session=false`.split(
     " ",
   ),
-  { stdio: "ignore", shell: true, windowsHide: true },
+  {
+    stdio: "ignore",
+    // Its trace of every message holds up the relay for seconds.
+    env: { ...process.env, X_LOCAL_OBSERVABILITY: "false" },
+    shell: true,
+    windowsHide: true,
+  },
 );
 const children = [];
 const stop = () => {
@@ -113,64 +122,19 @@ async function open(name, seed) {
     },
   );
   children.push(child);
-  const data = join(root, "WebView");
-  let page;
-  for (let i = 0; i < 300 && !page; i++) {
-    await delay(150);
-    assert.equal(child.exitCode, null, name + " closed");
-    try {
-      const file = readdirSync(data, { recursive: true }).find((f) =>
-        f.endsWith("DevToolsActivePort"),
-      );
-      const devtools = parseInt(readFileSync(join(data, file), "utf8"), 10);
-      page = (
-        await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json()
-      ).find((p) => p.type === "page" && /tauri\.localhost/.test(p.url));
-    } catch {
-      // Still starting.
-    }
-  }
-  assert.ok(page, name + " has no window");
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((ok, fail) => {
-    socket.onopen = ok;
-    socket.onerror = fail;
-  });
-  let id = 0;
-  const waiting = new Map();
   const logs = [];
-  socket.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m.method === "Log.entryAdded") logs.push(m.params.entry.text);
-    if (m.method === "Runtime.exceptionThrown")
-      logs.push(m.params.exceptionDetails.exception?.description ?? "error");
-    waiting.get(m.id)?.(m);
-    waiting.delete(m.id);
-  };
-  const call = async (method, params = {}) => {
-    const n = ++id;
-    const reply = new Promise((ok) => waiting.set(n, ok));
-    socket.send(JSON.stringify({ id: n, method, params }));
-    const { result, error } = await reply;
-    if (error) throw Error(method + " " + error.message);
-    return result;
-  };
-  const evaluate = async (expression) => {
-    const r = await call("Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
-    if (r.exceptionDetails)
-      throw Error(
-        name +
-          ": " +
-          (r.exceptionDetails.exception?.description ??
-            r.exceptionDetails.exception?.value ??
-            r.exceptionDetails.text),
-      );
-    return r.result.value;
-  };
+  const { call, evaluate } = await labPage({
+    root,
+    child,
+    name,
+    attempts: 300,
+    interval: 150,
+    onEvent(m) {
+      if (m.method === "Log.entryAdded") logs.push(m.params.entry.text);
+      if (m.method === "Runtime.exceptionThrown")
+        logs.push(m.params.exceptionDetails.exception?.description ?? "error");
+    },
+  });
   await call("Runtime.enable");
   await call("Log.enable");
   await call("Emulation.setDeviceMetricsOverride", {
@@ -211,14 +175,7 @@ const speaking = (role) =>
 
 let code = 1;
 try {
-  for (let i = 0; ; i++) {
-    assert.ok(i < 600, "The local relay did not start");
-    try {
-      if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) break;
-    } catch {
-      await delay(500);
-    }
-  }
+  await waitForRelay(port);
   const [host, friend, radio] = await Promise.all([
     open("host", 11),
     open("friend", 23),
@@ -414,7 +371,7 @@ try {
   );
   assert.equal(results.pictures, 2, "a face has no picture");
   results.titleBarOver = await host.evaluate(
-    `Math.round(document.querySelector("header .windowTools").getBoundingClientRect().right-innerWidth)`,
+    `Math.round(document.querySelector(".windowTools").getBoundingClientRect().right-innerWidth)`,
   );
   assert.ok(results.titleBarOver <= 0, "the window buttons were pushed out");
   await friend.until(

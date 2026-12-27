@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   complain,
   HZ,
+  incoming,
   roomTrack,
   send,
   type Room,
@@ -14,11 +15,16 @@ import {
   type PhraseOverride,
   type PhraseMarker,
 } from "./api";
+import { sections } from "./anatomy";
+import { cues } from "./markers";
 import { rememberDrops } from "./drop-timing";
 import { cueSnapshot, withRoomCues, roomCuesMatch } from "./room-cues";
 import { legacyPhrases, includeLegacyDrop } from "./anatomy-edits";
 
-type Estimate = Pick<Song, "primary_drop" | "phrase_review"> & {
+type Estimate = Pick<
+  Song,
+  "primary_drop" | "phrase_review" | "damaged_seconds"
+> & {
   analysis: Analysis | null;
   phrases: PhraseMarker[];
   onGrid: boolean;
@@ -71,9 +77,7 @@ async function migrate(
         .sort(),
     );
   if (!saved || signature(saved) !== signature(phrases))
-    throw Error(
-      "Could not verify saved phrase markers. The original edits are still on this device.",
-    );
+    throw Error("Couldn’t check saved phrase markers.");
   if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
 }
 
@@ -85,7 +89,7 @@ function useDeckCard(
   recording: boolean,
 ) {
   const shared = !!room && room.role !== "solo";
-  const card = room?.group?.decks[side];
+  const card = incoming(room, side);
   const id = deck?.id,
     rev = deck?.rev,
     length = deck?.length;
@@ -98,15 +102,16 @@ function useDeckCard(
     card.cue_source === room?.role
   );
   const remote = shared && !supplier;
-  const notes = useMemo(
+  const phraseInputs = useMemo(
     () =>
       JSON.stringify([
         song?.mine?.phrases,
         song?.mine?.primary_drop,
         song?.mine?.phrase_anchor,
-        song?.mine?.hidden,
-        song?.mine?.cues,
-        song?.source?.cues,
+        // The desk reads only names and positions for its phrase hints.
+        cues(song)
+          .filter((c) => c.name)
+          .map(({ at, name }) => [at, name]),
       ]),
     [song],
   );
@@ -116,12 +121,12 @@ function useDeckCard(
           id,
           rev,
           shared,
+          // Once more when a track is whole.
+          !room?.arriving?.[side],
           m?.bpm,
           m?.grid,
-          m?.bar_offset ?? 0,
-          m?.phrase_offset ?? 0,
           m?.drop,
-          notes,
+          phraseInputs,
         ].join("/")
       : "";
   const [result, update] = useState<{ key: string; estimate: Estimate }>();
@@ -174,13 +179,12 @@ function useDeckCard(
         : song;
     return base && estimate ? { ...base, ...estimate } : base;
   }, [song, estimate, fallbackDeck, fallbackCard]);
-  const minor = room?.group?.network?.minor ?? 13;
   const outgoing = useMemo(
     () =>
       supplier && estimate?.phrases && local && length
-        ? JSON.stringify(cueSnapshot(local, minor))
+        ? JSON.stringify(cueSnapshot(local))
         : undefined,
-    [supplier, estimate, local, length, minor],
+    [supplier, estimate, local, length],
   );
   const received =
     card?.id === id && (card?.cue_rev == null || card.cue_rev === rev)
@@ -204,30 +208,31 @@ function useDeckCard(
     return () => window.clearInterval(retry);
   }, [outgoing, synced, side, id, rev, room?.online]);
   const current = remote && local ? withRoomCues(local, received) : local;
-  const snapshot = useMemo(
-    () =>
-      recording && current?.phrases
-        ? JSON.stringify({
-            side,
-            id,
-            rev,
-            markers: current.phrases,
-            primary:
-              current.primary_drop ??
-              current.phrases.find((p) => p.kind === "drop" && p.at === drop)
-                ?.at ??
-              current.phrases.find((p) => p.kind === "drop")?.at ??
-              null,
-          })
-        : undefined,
-    [recording, current, side, id, rev, drop],
-  );
+  const snapshot = useMemo(() => {
+    if (!current?.phrases || !length || !bpm) return;
+    const parts = sections(current.phrases, length, (60 * HZ) / bpm);
+    return JSON.stringify({
+      side,
+      id,
+      rev,
+      markers: current.phrases,
+      sections: parts.map((s) => s.start),
+      lines: parts.flatMap((s) =>
+        s.lines.filter((l) => !l.half).map((l) => l.at),
+      ),
+      primary:
+        current.primary_drop ??
+        current.phrases.find((p) => p.kind === "drop" && p.at === drop)?.at ??
+        current.phrases.find((p) => p.kind === "drop")?.at ??
+        null,
+    });
+  }, [current, side, id, rev, drop, length, bpm]);
   useEffect(() => {
     if (snapshot)
       void send("record_phrases", JSON.parse(snapshot)).catch(() => {
-        /* A take may have finished. */
+        /* The deck may have changed. */
       });
-  }, [snapshot]);
+  }, [snapshot, recording]);
   return current;
 }
 export function useAnalysis(

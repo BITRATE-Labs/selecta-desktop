@@ -23,10 +23,7 @@ export function SoundCloudPlayer(props: { song: Song } | { playlist: string }) {
       )}
       {open && (
         <>
-          <p>
-            Plays through system audio, outside Selecta’s mix and cue. Desktop
-            capture can still pick it up.
-          </p>
+          <p>Plays on your system output. A stream can pick it up.</p>
           <iframe
             aria-label={
               "song" in props
@@ -38,11 +35,6 @@ export function SoundCloudPlayer(props: { song: Song } | { playlist: string }) {
             referrerPolicy="no-referrer"
             src={src}
           />
-          {"song" in props && (
-            <small>
-              If SoundCloud restricts playback, link a local copy instead.
-            </small>
-          )}
         </>
       )}
     </div>

@@ -1,0 +1,42 @@
+dialog.computerVisit[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(620px, 94vw);
+  max-height: 85vh;
+  padding: 20px;
+}
+.computerVisit :is(header, form, footer, nav, .computerTrack) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.computerVisit :is(p, h2) {
+  margin: 0;
+  line-height: 1.4;
+}
+.computerVisit :is(input, .computerTrack div) {
+  min-width: 0;
+  flex: 1;
+}
+.computerVisit section {
+  overflow: auto;
+  min-height: 64px;
+}
+.computerTrack {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.computerTrack :is(strong, small) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .computerVisit .computerTrack {
+    flex-wrap: wrap;
+  }
+  .computerVisit .computerTrack div {
+    flex: 1 0 100%;
+  }
+}

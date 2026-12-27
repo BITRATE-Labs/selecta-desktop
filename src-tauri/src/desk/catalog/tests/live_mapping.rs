@@ -19,7 +19,7 @@ fn playing() -> Result<Arc<Desk>> {
     assert!(wait_for_midi(&desk, 1).decks[0].playing);
     Ok(desk)
 }
-fn live(desk: &Desk) -> Arc<Mutex<Live>> {
+fn live(desk: &Desk) -> Arc<LiveMutex> {
     desk.mode.lock().session().unwrap().live.clone()
 }
 fn send(desk: &Desk, packets: &[[u8; 3]]) -> Result<()> {
@@ -111,6 +111,30 @@ const TOOLS: [Tool; 4] = [
     }),
 ];
 
+/// Keep at least 100 ms after the last move, even on a slow machine. The
+/// time it took to send the MIDI packets need not fill the half-second sample.
+fn finish_sample(live: &LiveMutex) {
+    let frames = || {
+        let live = live.lock();
+        let recorder = live.recorder.as_ref().expect("the recording keeps going");
+        assert!(!recorder.failed, "the recorder stopped accepting frames");
+        recorder.accepted_frames()
+    };
+    let target = (frames() + 4_800).max(24_001);
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let recorded = frames();
+        if recorded >= target {
+            return;
+        }
+        assert!(
+            Instant::now() < until,
+            "recorded {recorded} of {target} frames"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn every_controller_tool_leaves_a_live_mix_and_its_recording_alone() -> Result<()> {
     let desk = playing()?;
@@ -145,7 +169,7 @@ fn every_controller_tool_leaves_a_live_mix_and_its_recording_alone() -> Result<(
     let live = live(&desk);
     assert!(live.lock().recorder.is_some(), "the recording keeps going");
     let from = live.lock().mix.board.decks[0].pos;
-    thread::sleep(Duration::from_millis(100));
+    finish_sample(&live);
     assert!(live.lock().mix.board.decks[0].pos > from, "still playing");
 
     // The recorded master is one unbroken tone.
@@ -240,7 +264,7 @@ fn a_mic_button_and_a_held_talk_let_go_when_mapping_opens() -> Result<()> {
 #[test]
 fn a_switch_moved_while_mapping_is_named_and_not_applied() -> Result<()> {
     let desk = playing()?;
-    let told = || std::mem::take(&mut *desk.error.lock()).contains("switch or selector");
+    let told = || std::mem::take(&mut *desk.error.lock()).contains("changed switches");
     // Channel 2 to A, line on channel 1, mic on, and both Beat FX selectors.
     let assign = |n| [0x91, n, 127];
     desk.audio.status.lock().choice.microphone = "Mic".into();

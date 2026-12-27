@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { clock, send, type Review } from "./api";
+import { HZ, clock, send, type Review } from "./api";
 import { SampleGrid, type Range, type Sound } from "./sample-grid";
 import "./sampler.css";
 import "./clip-editor.css";
 import "./set-wave.css";
+import type { ClipOutput, ClipRoute } from "./clip-output";
 
 type Span = { start: number; end: number };
 type Props = Span & {
   meta: Review;
   onChange: (start: number, end: number) => void;
-  preview?: Span & { tail?: boolean };
+  output: ClipOutput;
+  preview?: Span & ClipRoute & { tail?: boolean };
   audition: (tail: boolean) => void;
 };
 const flat = { fade_in: 0, fade_out: 0, curve: "linear" };
@@ -25,6 +27,7 @@ function RecordingWave({
   start,
   end,
   preview,
+  output,
   audition,
   onChange,
 }: Props) {
@@ -76,12 +79,16 @@ function RecordingWave({
   useEffect(() => {
     if (!track || !preview) return;
     let active = true;
+    let { start, end } = preview;
+    if (preview.tail) start = Math.max(start, end - 12 * HZ);
+    else end = Math.min(end, start + 12 * HZ);
     void send("clip_preview", {
       id: track.id,
+      separate: preview.separate,
+      output_id: preview.output_id,
       set: true,
-      review: true,
-      tail: preview.tail,
-      cut: { ...flat, start: preview.start, end: preview.end },
+      at: start,
+      cut: { ...flat, start, end },
     }).catch((e) => {
       if (active) warn(String(e));
     });
@@ -195,8 +202,20 @@ function RecordingWave({
             />
           </label>
         ))}
-        <button onClick={() => audition(false)}>Play start</button>
-        <button onClick={() => audition(true)}>Play end</button>
+        <button
+          aria-description={output.label}
+          disabled={!output.route}
+          onClick={() => audition(false)}
+        >
+          Play start
+        </button>
+        <button
+          aria-description={output.label}
+          disabled={!output.route}
+          onClick={() => audition(true)}
+        >
+          Play end
+        </button>
         <button
           disabled={!preview}
           onClick={() =>
@@ -216,10 +235,10 @@ function RecordingWave({
           {busy ? "Exporting…" : "Export WAV"}
         </button>
       </div>
-      <small>
-        48 kHz stereo · 16-bit WAV · Exports to Clips without changing the
-        original.
-      </small>
+      <span role="status" data-id="clip-output">
+        {output.label}
+      </span>
+      <small> · 48 kHz · 16-bit WAV</small>
       {error && <div role="alert">{error}</div>}
       {message && <div role="status">{message}</div>}
     </section>

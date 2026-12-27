@@ -189,16 +189,7 @@ mod tests {
             "sharing".into(),
         )?;
         let path = root.path().join("original.WAV");
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + RATE * 2).to_le_bytes());
-        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav.extend(RATE.to_le_bytes());
-        wav.extend((RATE * 2).to_le_bytes());
-        wav.extend(b"\x02\0\x10\0data");
-        wav.extend((RATE * 2).to_le_bytes());
-        wav.resize(44 + RATE as usize * 2, 0);
-        fs::write(&path, &wav)?;
-        let entry = scan(&path)?;
+        let (entry, wav) = super::super::tests::silence(&path)?;
         let id = entry.id;
         desk.lib.entries.write().insert(id, entry);
         let mut download = Download::new(&desk, id)?;

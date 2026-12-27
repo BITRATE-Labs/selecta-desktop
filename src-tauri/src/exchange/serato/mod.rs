@@ -85,6 +85,7 @@ impl Tree {
                     },
                     folder: path.clone(),
                     ids: rows.into_iter().map(|i| ids[i].clone()).collect(),
+                    ..Default::default()
                 });
             }
             if !child.children.is_empty() {
@@ -513,6 +514,7 @@ fn browse_all(
             name: unread(&format!("Serato on {}", drive.display())),
             folder: Vec::new(),
             ids: Vec::new(),
+            ..Default::default()
         });
     }
     progress(count, count)?;

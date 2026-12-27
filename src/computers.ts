@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { complain, send, type Side, type Song } from "./api";
+import { idle, onIdleChange } from "./activity";
+import { send, type Side, type Song } from "./api";
+import type { ElsewhereList } from "./shared-browser";
 import {
   computerOrigin,
+  computerParts,
   computerSong,
   computerSource,
-  isComputer,
   withLocal,
   type Listed,
 } from "./computer-rows";
 
-export type Computer = { id: string; name: string; serves: boolean };
+export type Computer = {
+  id: string;
+  name: string;
+  online: boolean;
+  synced?: number;
+};
 export type Offer = {
   code: string;
   seconds: number;
@@ -19,23 +26,31 @@ export type Offer = {
     reason?: string;
   };
 };
-type Listing = { rows: Listed[]; withheld: number; saved: number };
+type Listing = {
+  rows: Listed[];
+  // Tracks are places in the rows.
+  lists: { key: string; title: string; folder: string[]; tracks: number[] }[];
+  withheld: number;
+  saved: number;
+};
 type List = Listing & {
   songs: Song[];
   reading: boolean;
-  // It answered since Selecta opened.
-  connected: boolean;
   problem?: string;
 };
-export type Copy = { job: string; title: string; done: number; total: number };
-type State = {
+type Progress = {
+  waitingTracks?: number;
+  waitingRows?: number;
+  longLists?: number;
+  longListNames?: string[];
+};
+type State = Progress & {
   computers: Computer[];
   offer?: Offer;
   problem?: string;
   lists: Record<string, List>;
-  copies: Copy[];
 };
-let state: State = { computers: [], lists: {}, copies: [] };
+let state: State = { computers: [], lists: {} };
 const listeners = new Set<() => void>();
 const snapshot = () => state;
 function subscribe(fn: () => void) {
@@ -56,40 +71,63 @@ export const computersCommand = <T = void>(
 
 export async function readComputers() {
   try {
-    const view = await computersCommand<{
-      computers: Computer[];
-      offer: Offer | null;
-      jobs: Record<string, { done: number; total: number }>;
-    }>("view");
+    const view = await computersCommand<
+      Progress & {
+        offer: Offer | null;
+      }
+    >("view");
     publish({
-      computers: view.computers,
       offer: view.offer ?? undefined,
+      waitingTracks: view.waitingTracks,
+      waitingRows: view.waitingRows,
+      longLists: view.longLists,
+      longListNames: view.longListNames,
       problem: undefined,
-      copies: state.copies.map((c) => ({ ...c, ...view.jobs[c.job] })),
     });
   } catch (e) {
-    publish({ computers: [], offer: undefined, problem: String(e) });
+    publish({ offer: undefined, problem: String(e) });
   }
 }
-let started = false;
-export function useComputers() {
-  const current = useSyncExternalStore(subscribe, snapshot);
-  useEffect(() => {
-    if (started || !desktop()) return;
-    started = true;
-    void readComputers();
-  }, []);
-  return current;
+export const useComputers = () => useSyncExternalStore(subscribe, snapshot);
+const deferred = new Set<string>();
+let stopWatching: (() => void) | undefined;
+/** The linked computers of a snapshot. Read the list of one that came. */
+export function seeComputers(computers: Computer[] = []) {
+  const before = state.computers;
+  if (JSON.stringify(computers) === JSON.stringify(before)) return;
+  if (computers.length) stopWatching ??= onIdleChange(attention);
+  else {
+    stopWatching?.();
+    stopWatching = undefined;
+    deferred.clear();
+  }
+  publish({ computers });
+  for (const { id, online } of computers) {
+    const known = before.find((c) => c.id === id);
+    if (!known || (online && !known.online)) {
+      if (online && idle()) deferred.add(id);
+      else void openList(id);
+    }
+  }
+}
+/** Why a row of another computer can't load now. */
+export function offline(id: string) {
+  const origin = computerOrigin(id);
+  const computer =
+    origin && state.computers.find((c) => c.id === origin.computer);
+  return computer && !computer.online
+    ? computer.name + " is offline"
+    : undefined;
 }
 
 function change(id: string, patch: Partial<List>) {
   const old = state.lists[id] ?? {
     rows: [],
+    lists: [],
     songs: [],
     withheld: 0,
     saved: 0,
     reading: false,
-    connected: false,
   };
   publish({ lists: { ...state.lists, [id]: { ...old, ...patch } } });
 }
@@ -107,29 +145,92 @@ export async function refreshList(id: string) {
       id,
       job: "list-" + ++serial,
     });
-    change(id, { ...listed(id, listing), connected: true });
+    change(id, listed(id, listing));
   } catch (e) {
-    change(id, { problem: String(e), connected: false });
+    change(id, { problem: String(e) });
   } finally {
     change(id, { reading: false });
   }
 }
-const opened = new Set<string>();
 async function openList(id: string) {
-  if (opened.has(id)) return;
-  opened.add(id);
   try {
     const { list, busy } = await computersCommand<{
       list: Listing | null;
       busy: boolean;
     }>("saved", { id });
-    if (list) change(id, listed(id, list));
+    if (list && !state.lists[id]?.saved) change(id, listed(id, list));
     // During a set, only a click on Refresh reads a list again.
-    if (!list || !busy) await refreshList(id);
+    const online = state.computers.find((c) => c.id === id)?.online;
+    if (online && (!list || !busy)) await refreshList(id);
   } catch (e) {
-    opened.delete(id);
     change(id, { problem: String(e) });
   }
+}
+/** The playlists of every linked computer, each with all its tracks first. */
+export function useComputerLists(): ElsewhereList[] {
+  const { computers, lists } = useComputers();
+  return useMemo(
+    () =>
+      computers.flatMap(({ id, name, online }) => {
+        const from = { owner: computerSource(id), name, offline: !online };
+        return [
+          { ...from, key: "all", title: "All tracks" },
+          ...(lists[id]?.lists ?? []).map(({ key, title, folder }) => ({
+            ...from,
+            key,
+            title,
+            folder,
+          })),
+        ];
+      }),
+    [computers, lists],
+  );
+}
+/** The tracks of one of its playlists. */
+export function computerTracks({ owner, key }: ElsewhereList) {
+  const list = state.lists[computerParts(owner)?.computer ?? ""];
+  const tracks = list?.lists.find((l) => l.key === key)?.tracks ?? [];
+  return tracks.map((n) => list!.songs[n]);
+}
+const shown = new Map<string, number>();
+// Only a visible, attended list needs the two-second check. The desk
+// separately watches transfers and hears when the other computer closes.
+let telling = false,
+  changed = false;
+function tellShown() {
+  // A slow hide must never arrive after the next wake.
+  if (telling) {
+    changed = true;
+    return;
+  }
+  telling = true;
+  const ids = document.hidden || idle() ? [] : [...shown.keys()];
+  void computersCommand("watch", { ids })
+    .catch(() => undefined)
+    .finally(() => {
+      telling = false;
+      if (changed) {
+        changed = false;
+        tellShown();
+      }
+    });
+}
+function attention(asleep: boolean) {
+  if (shown.size) tellShown();
+  if (!asleep) {
+    for (const id of deferred)
+      if (state.computers.some((c) => c.id === id && c.online))
+        void openList(id);
+    deferred.clear();
+  }
+}
+function show(id: string, by: 1 | -1) {
+  if (!shown.size) document.addEventListener("visibilitychange", tellShown);
+  const before = shown.get(id) ?? 0;
+  if (before + by) shown.set(id, before + by);
+  else shown.delete(id);
+  if (!shown.size) document.removeEventListener("visibilitychange", tellShown);
+  if (!before !== !(before + by)) tellShown();
 }
 /** The other computer's library behind a source of the browser. */
 export function useComputerSource(
@@ -137,25 +238,33 @@ export function useComputerSource(
   local: ReadonlyMap<string, Song>,
 ) {
   const { computers, lists } = useComputers();
-  const computer = isComputer(source)
-    ? computers.find((c) => !c.serves && computerSource(c.id) === source)
-    : undefined;
-  const id = computer?.id;
+  const part = computerParts(source);
+  const computer = part && computers.find((c) => c.id === part.computer);
+  const id = computer?.id,
+    key = part?.key;
   useEffect(() => {
-    if (id) void openList(id);
+    if (!id) return;
+    void openList(id);
+    show(id, 1);
+    return () => show(id, -1);
   }, [id]);
   const list = id ? lists[id] : undefined;
   const rows = list?.rows,
     songs = list?.songs,
-    connected = !!list?.connected;
+    online = !!computer?.online;
+  const all = useMemo(
+    () => (rows && songs ? withLocal(rows, songs, local, online) : []),
+    [rows, songs, local, online],
+  );
+  const playlist = key ? list?.lists.find((l) => l.key === key) : undefined;
   const shown = useMemo(() => {
-    const tracks =
-      rows && songs ? withLocal(rows, songs, local, connected) : [];
+    const tracks = key ? (playlist?.tracks ?? []).map((n) => all[n]) : all;
     return { tracks, items: new Map(tracks.map((t) => [t.id, t])) };
-  }, [rows, songs, local, connected]);
+  }, [all, key, playlist]);
+  const gone = !!key && !playlist && !!list?.saved;
   return useMemo(
-    () => computer && { ...shown, computer, list },
-    [shown, computer, list],
+    () => computer && { ...shown, computer, list, gone },
+    [shown, computer, list, gone],
   );
 }
 export type ComputerLibrary = NonNullable<ReturnType<typeof useComputerSource>>;
@@ -167,23 +276,7 @@ export function computerRow(id: string) {
   );
 }
 
-let watching = false;
-/** Follow progress only while something runs that this window started. */
-async function watch() {
-  if (watching) return;
-  watching = true;
-  while (state.copies.length) {
-    await readComputers();
-    await new Promise((done) => setTimeout(done, 400));
-  }
-  watching = false;
-}
-const stopped = new Set<string>();
-export function stopCopy(job: string) {
-  stopped.add(job);
-  void computersCommand("stop", { job }).catch(complain);
-}
-/** Copy a track here, then load it. The desk keeps or gives up the deck. */
+/** Load a track of another computer. The desk keeps or gives up the deck. */
 export async function computerLoad(
   song: Song,
   params: {
@@ -199,31 +292,15 @@ export async function computerLoad(
   const origin = computerOrigin(song.id);
   if (!origin) return null;
   const { computer, key } = origin;
-  const job = "load-" + ++serial;
-  publish({
-    copies: [...state.copies, { job, title: song.title, done: 0, total: 0 }],
+  const id = await send<string | null>("pick_computer", {
+    ...params,
+    id: computer,
+    key,
   });
-  void watch();
-  try {
-    const id = await send<string | null>("pick_computer", {
-      ...params,
-      id: computer,
-      key,
-      job,
+  const list = state.lists[computer];
+  if (id && list)
+    change(computer, {
+      rows: list.rows.map((row) => (row.key === key ? { ...row, id } : row)),
     });
-    const list = state.lists[computer];
-    if (id && list)
-      change(computer, {
-        rows: list.rows.map((row) => (row.key === key ? { ...row, id } : row)),
-      });
-    return id;
-  } catch (e) {
-    if (stopped.has(job)) return null;
-    // It may be gone. Tracks copied earlier now show as this computer's own.
-    if (state.lists[computer]) change(computer, { connected: false });
-    throw e;
-  } finally {
-    stopped.delete(job);
-    publish({ copies: state.copies.filter((c) => c.job !== job) });
-  }
+  return id;
 }

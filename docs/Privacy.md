@@ -5,12 +5,29 @@ You can use Selecta without an account. This page lists what leaves your compute
 ## What stays on your computer
 
 - Your library: folders, playlists, cues, tags and settings.
-- Your music files. Selecta reads them where they are and never uploads them on its own.
+- Your music files. Selecta reads them where they are. The sharing and sync options below can send copies.
 - Recordings and replays.
 - Logs and crash reports.
-- A fingerprint of each track's sound, so your cues can follow a file when its tags change.
+- Sound fingerprints help your cues follow a file when its tags change and identify copies of the same recording. If you link your own computers, Selecta shares an exact sound identifier with them to find matching files.
 
 All of this lives in the **Data** folder: `%LOCALAPPDATA%\Selecta\Data` for the installed copy, or **Data** beside `Selecta.exe` for a portable copy. [Installation](Installation.md#which-copy-am-i-using) has the details.
+
+## Your webcam
+
+Selecta opens a camera only after you click **Webcam**, **Turn on**, **Go live** or a camera in **Visuals**, or at start if you ticked **Turn on when Selecta starts, if Program shows it**. That choice is off until you make it. An agent can't turn the camera on, choose one or send a webcam layer live. **Camera on · Turn off** stays in view while it is on, and reads **Camera live** once Program shows it. Turning it off stops the camera itself. Selecta never opens the microphone for this.
+
+- Pictures stay in memory on this computer. Selecta doesn't save them, log them or send them to a room.
+- Before **Take**, only Selecta's own window has the picture. While Program has a webcam layer, the Stage page shows it, and any program on this computer that has the private Stage address can read it.
+- While Selecta sends to **Spout**, any program on this computer can receive the finished picture, with your webcam in it once Program has a webcam layer. Spout has no password.
+- What OBS streams or records contains the picture like everything else in the scene.
+- Orbit's **Selecta window** shows your whole window on the laptop, Preview and your webcam in it included.
+- Selecta remembers which camera you used last, by an ID that means nothing outside this app, and the start choice. A saved or exported layout holds neither the ID nor the camera's name.
+
+## Direct streaming
+
+**Visuals → VRCDN** saves named profiles and stream keys on this computer. Windows encrypts each profile for your sign-in. Choose **Remove** and confirm **Remove profile** to delete a saved profile and its key.
+
+When you confirm **Go live**, Selecta sends the master mix and live picture to VRCDN, including any webcam, titles or window capture in that picture. VRCDN receives your network address. The RTMP connection carries your key and media without encryption. **Stop VRCDN** ends this connection. OBS or another app receiving Spout can continue to stream or record independently.
 
 ## Rooms
 
@@ -30,35 +47,70 @@ Selecta opens your microphone only when you press something. **Just listen** nev
 
 ## Your own computers
 
-**Settings → Library → My computers** links two computers you own. Nothing is shared until you type a one-time code and choose **Allow** on the computer with the music. After that, the other computer can read track titles, artists, keys, tempos and lengths, and copy original files with their cues and grids, whenever Selecta's window is open on the first one. It never receives file paths or anything marked private, only how many private tracks were left out.
+**Settings → Library → My computers** links two computers you own. Nothing is shared until you type the one-time code of one computer into the other and choose **Allow** on the first. When Selecta's window is open on both, each can browse the other's public tracks and copy them with their cues and grids. File paths stay on the computer that holds the music.
 
-The link uses the same relay as rooms and is encrypted between the two computers with a secret only they hold. The relay and its operator can see connection addresses, timing and how much data moves, not names, titles or music. While a computer is paired, Selecta's window keeps a connection to the relay open on the one with the music. The tray icon alone doesn't connect.
+Your linked computers also sync track notes, markers you made or changed, and your playlists with their names, folders, order, privacy settings and row notes. **This includes private tracks.** Notes travel with file and sound identifiers and linked library row IDs. A playlist also includes track titles, artists, keys, tempos and lengths. A linked computer can copy a private recording in one of your own playlists. That copy stays private. Notes do not go to rooms, friends, agents or exported playlist files. Your play queue stays on this computer.
 
-Windows protects the saved secret for your account. The other computer keeps the last list, unencrypted, in its Data folder so you can browse offline. **Remove** on the computer with the music deletes its secret and closes the link at once. Remove it on the other computer too to delete the saved list. Files that were already copied stay there.
+The link uses the same relay as rooms and is encrypted between the two computers with a secret only they hold. They agree it with the help of the code and never send it. The relay and its operator can see connection addresses, timing, how much data moves and the first two characters of a code, not names, titles or music. Three wrong codes end a code. While both windows are open, the computers check whether they can reach each other. Checks slow down when Selecta is idle and resume when you use it. The tray icon alone doesn't connect.
+
+Windows protects the saved secret for your account. Each computer keeps the last list of the other, unencrypted, in its Data folder so you can browse offline. **Remove** on either computer stops all sharing at once and deletes the saved list there. The other computer deletes its list and secret when it next connects, and only then does the first delete its own secret. Both keep notes, markers, playlists and recordings already received.
+
+A read-only browser visit is separate from Vault and from pairing computers. Once you approve the visit, a single encrypted connection can return search results and eligible files chosen in that browser. Private tracks and notes stay off the connection. A visit never syncs changes or keeps permission for another visit.
+
+## Selecta for Windows
+
+You can play music and join rooms without an account. If you choose to sign in, the website asks you to approve this computer. The app keeps a copy of the sign-in protected by your Windows account. A portable copy signs out when you quit. **Sign out** clears this computer’s access and asks the website to remove the sign-in. If that request fails, remove it under **Keys** on the website.
+
+**Keep in my vault** uploads the selected files after review. The app encrypts them before upload. Selecta holds the keys and its operator could open them. A playlist skips private tracks. You can keep a single private track by confirming that choice. Audio stays private in Vault even if you share a playlist.
+
+**Sync** can transfer music added to a linked playlist. It sends the playlist name, order and website track references. Local comments, cues, grids and folder names stay here. The app remembers which local playlists you chose for each account, including interrupted transfers. Signing out leaves any music and playlists already saved on this computer.
+
+Selecta account **Friends** uses the contacts on the website. Sending a friend request shares your profile with that person. Sharing a playlist shows the recipient the names and order of the tracks. Removing a friend leaves existing playlists shared until you remove access to each playlist. Account Friends do not join a room or receive a room invitation automatically.
+
+## Browser Vault
+
+In the browser desk, **Open Vault** asks for permission to read your Vault and optionally upload music. The site keeps your approval in an encrypted cookie that scripts cannot read. The cookie works for up to six hours and only with an identifier held in that tab’s memory. Selected tracks stay in memory. The desk forwards sign-in and Vault requests through its own site. The browser encrypts your selected upload before sending it to file storage. No other local file is included. Signing out asks Selecta to revoke this tab’s access. If the tab closes while offline, you can remove the browser sign-in on Selecta. Your room name and permissions are separate from this sign-in.
 
 ## Beatport sign-in
 
 Signing in is optional. Beatport’s own page opens in a separate window and your username and password go from that page to Beatport. Selecta doesn’t read or save them. It sees the address of each page the window opens, not what’s on the page. The last address carries a one-use code, which Selecta trades for access to your account.
 
-The window can’t use any of Selecta’s functions. Its cookies are kept apart from the app and your browser, and deleted when it closes. If Selecta stops during a sign-in, they’re deleted the next time it starts. **Stay signed in on this computer** saves a Beatport key that Windows protects for your account. Leave it off and the key is gone when you quit. **Disconnect** deletes it at once.
+The window can’t use any of Selecta’s functions. Its cookies are kept apart from the app and your browser, and deleted when it closes. If Selecta stops during a sign-in, they’re deleted the next time it starts. **Stay signed in** saves a Beatport key that Windows protects for your account. Leave it off and the key is gone when you quit. **Disconnect** deletes it at once.
 
 Selecta’s log notes which Beatport pages the window went through: the site, the page and the names of its settings. It never notes their values, apart from Beatport’s standard error names such as “access_denied”.
 
 ## Update checks
 
-Selecta checks for updates on GitHub, at the project's [releases page](https://github.com/BITRATE-Labs/selecta-desktop/releases). GitHub sees your network address when it does. You can turn automatic checks off in **Help → Version and updates**.
+Selecta checks for updates on GitHub, at the project's [releases page](https://github.com/BITRATE-Labs/selecta-desktop/releases). GitHub sees your network address when it does. It checks each time it opens, and later at most every 30 minutes. You can turn automatic checks off in **Help → Version and updates**.
 
 ## Usage reporting
 
-Usage reporting is off by default. Choose **Help → Usage analytics** in the DJ app or **Usage privacy** on the radio and download pages. The two destinations have independent switches.
+**The DJ app for Windows shares usage with Selecta unless you turn it off.** The switch, **Share usage with Selecta**, is on the **Customize** page of the first setup and in **Settings → Privacy**. If you never saw it, Selecta shows it once. Nothing is sent before then, and if you turned sharing off it stays off. Only builds set up for reporting have the switch.
 
-**Share usage with Selecta** appears only in builds configured for it. PostHog receives the app version, platform, page type, a random session ID and events for opening the app, playback, room joins and download clicks. It also reports click totals by area of the desk and categories of playback and room failures. For Play, Cue, Smart Snap and Align it receives totals by layout, pointer type and button size, including estimated misses and repeats. Pointer coordinates stay on your device. Reports exclude music, titles, file paths, room codes, URLs and raw errors. PostHog sees your network address. Selecta requests no location lookup.
+Reports go to PostHog, a statistics service, and carry your DJ name. While you are signed in to a Selecta account they also carry that account's reporting ID. Otherwise they carry a random ID made on this computer. PostHog sees your network address. Selecta requests no location lookup.
 
-A random ID identifies returning guests in this browser or desktop profile. If you opt in while signed in, Selecta uses a separate account ID to link activity across devices where you opted in. Guest activity stays separate. **Include my DJ name** is optional. Matching names never merge profiles.
+They contain:
 
-Turn sharing off to clear the saved choice and guest ID and stop future reports. This does not erase reports already received. For deletion, contact the Selecta operator privately with the reporting ID shown in Usage analytics before turning sharing off. Never send an invite, password or project token.
+- the app version, the platform and a random ID for each session
+- when the app opened, the first track was ready and playback first started
+- joining a room, whether it worked, and the kind of failure
+- how long each layout was on screen, and click totals by area of the desk
+- for Play, Cue, Smart Snap and Align: click totals by layout, pointer type and button size, with estimated misses and repeats
+- playback and room faults by kind
 
-**Your own PostHog project** on Windows uses a token you supply and a fresh random ID each launch. Events cover opening the app, creating or joining a room, saving a recording and opening a review. Selecta does not receive those reports. Your existing project settings do not enable sharing with Selecta.
+They never contain track titles, artists, file names, folders, room codes, links, passwords, sign-in keys or the text of an error. Pointer positions stay on your computer.
+
+Turn sharing off to stop reports at once and delete the random ID from this computer. Reports already received stay with PostHog. To have them deleted, copy the **Reporting ID** under the switch first and send it privately to the Selecta operator. Never send a room code, password or key with it.
+
+**On the website** (the listening page, the download page and the DJ app in a browser) sharing is off until you turn it on under **Usage privacy** or **Help → Usage analytics**. There your DJ name is a separate choice, and signing in to another account turns sharing off again. The download page also reports which download you clicked.
+
+**Your own PostHog project** on Windows uses a token you supply and a fresh random ID each launch. Events cover opening the app, creating or joining a room, saving a recording and opening a review. Selecta does not receive those reports. It is off until you set it up in **Help → Usage analytics**, separately from sharing with Selecta.
+
+### Settings in usage reports
+
+In the DJ app, **Include the names of settings I changed** is off until you check it under **Share usage with Selecta**. With both switches on, Selecta can send PostHog one list per visit. The list contains names from a fixed set of settings, such as Visible beats. A setting can appear even if you changed it back to the default. The list leaves out setting values and which Settings pages you opened.
+
+Turning off **Share usage with Selecta** clears this choice too. The listening and download pages never send the list.
 
 ## Problem reports
 
@@ -66,4 +118,4 @@ Nothing is uploaded. **Help → Diagnostics → Review report** builds a report 
 
 ## Optional services
 
-Some library features talk to a service only when you use them, for example a Selecta online playlists address you enter yourself or a VRDex lookup. Those services see the requests you make to them.
+Some library features talk to a service only when you use them, for example a Selecta playlist you open or a VRDex lookup. Those services see the requests you make to them.

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { type Review, type Song, clock } from "./api";
+import { type Audio, type Review, type Song, clock } from "./api";
+import { clipOutput, type ClipRoute } from "./clip-output";
 import { Pop } from "./widgets";
 import { SetWave } from "./set-wave";
 import { detectDoubles, suggestRange } from "./set-analysis";
@@ -7,10 +8,9 @@ import { type SetDraft, saveSet, overlapKey } from "./set-history";
 import "./set-editor.css";
 
 const modes = {
-  Practice: "Discover can suggest these pairs. They stay out of live history.",
-  Review: "Choose doubles to recommend without counting this as a performance.",
-  Performance:
-    "All qualifying doubles in this range count toward recommendations.",
+  Practice: "Not in set history",
+  Review: "Choose pairs to recommend",
+  Performance: "In set history",
 };
 function Seconds({
   label,
@@ -42,12 +42,14 @@ function Seconds({
   );
 }
 export function SetEditor({
+  audio,
   meta,
   songs,
   initial,
   close,
   saved,
 }: {
+  audio: Audio;
   meta: Review;
   songs: Map<string, Song>;
   initial: SetDraft;
@@ -56,11 +58,14 @@ export function SetEditor({
 }) {
   const [draft, set] = useState(initial);
   const [error, warn] = useState("");
-  const [preview, play] = useState<{
-    start: number;
-    end: number;
-    tail?: boolean;
-  }>();
+  const output = clipOutput(audio);
+  const [preview, play] = useState<
+    ClipRoute & {
+      start: number;
+      end: number;
+      tail?: boolean;
+    }
+  >();
   const { start, end, frames, gap, edge, minimum, mode, accepted } = draft;
   const update = (change: Partial<SetDraft>) =>
     set((old) => ({ ...old, ...change }));
@@ -86,7 +91,7 @@ export function SetEditor({
       saveSet(meta.name, next, doubles, localStorage, meta.passages);
       saved(next, tracklist);
     } catch {
-      warn("Could not save this set. Your previous settings are unchanged.");
+      warn("Couldn’t save this set. Try again.");
     }
   }
   return (
@@ -119,12 +124,15 @@ export function SetEditor({
           </div>
         </details>
         <SetWave
+          output={output}
           meta={meta}
           start={start}
           end={end}
           onChange={(start, end) => update({ start, end })}
           preview={preview}
-          audition={(tail) => play({ start, end, tail })}
+          audition={(tail) =>
+            output.route && play({ start, end, tail, ...output.route })
+          }
         />
         <div className="setToolbar">
           <strong>Recommendations</strong>
@@ -161,7 +169,12 @@ export function SetEditor({
                 <div key={key}>
                   <button
                     aria-label={"Preview double at " + clock(d.start)}
-                    onClick={() => play({ start: d.start, end: d.end })}
+                    aria-description={output.label}
+                    disabled={!output.route}
+                    onClick={() =>
+                      output.route &&
+                      play({ start: d.start, end: d.end, ...output.route })
+                    }
                   >
                     ▶ {clock(d.start)}
                   </button>

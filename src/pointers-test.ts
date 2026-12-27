@@ -85,10 +85,6 @@ export async function testPointers(
   await sleep(180);
   if (host) {
     await see("ready");
-    gesture("a.cue", true);
-    await sleep(200);
-    await mark("local-only");
-    await see("clear");
     gesture("tracks-0", false, 0.34);
     await see("tracks-seen");
     await match("sources-0", "Friend", 0.6);
@@ -111,9 +107,6 @@ export async function testPointers(
       .querySelector<HTMLElement>("main")!
       .style.setProperty("--mixer-w", "304px");
     await mark("ready");
-    await see("local-only");
-    check(!cursor(), "shared a private headphone action");
-    await mark("clear");
     await match("tracks-0", "River", 0.34);
     await mark("tracks-seen");
     gesture("sources-0", false, 0.6);

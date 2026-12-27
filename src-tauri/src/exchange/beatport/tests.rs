@@ -98,6 +98,7 @@ fn occurrences_rebind_to_one_file_and_keep_local_mark_priority() {
         name: "List".into(),
         folder: vec![],
         key: "t".into(),
+        ..Default::default()
     }];
     project(&mut items, &mut lists, &Choices::default(), &[], true);
     assert_eq!(lists[0].ids, ["a", "a", "a", "a"]);
@@ -126,6 +127,7 @@ fn conflicting_credits_never_auto_link_even_on_one_label() {
             name: "Same name".into(),
             folder: vec![],
             key: "compilation".into(),
+            ..Default::default()
         }];
         project(&mut items, &mut lists, &Choices::default(), &[], true);
         assert_eq!(lists[0].ids, ["b", "a", "b"]);

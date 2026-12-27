@@ -5,9 +5,10 @@
 // The full in-process run is the Rust test desk::agent::tests.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { agentSource } from "../web/test/desktop-source.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const server = read("../src-tauri/src/desk/agent.rs");
+const server = agentSource();
 const doc = read("../docs/Agent-control.md");
 const flash = read("../src/agent-flash.tsx");
 

@@ -28,10 +28,31 @@ impl Clock {
     pub(super) fn moving(&self) -> bool {
         self.turn.plan.is_some()
     }
-    pub(super) fn expire_handoff(&mut self) {
+    fn expire_handoff(&mut self) {
         if self.turn.timing.proposal.is_some() && self.now >= self.turn.expires {
-            self.interrupt("The handoff timed out. The current clock is still running.");
+            self.interrupt("Leadership handoff timed out");
         }
+    }
+    pub(super) fn progress_handoff(&mut self) {
+        self.expire_handoff();
+        // A cancel arriving just after the final acknowledgement must not
+        // start the switch (and disconnect listeners) before it is handled.
+        if self
+            .turn
+            .timing
+            .proposal
+            .is_some_and(|p| p.step == Step::Connecting)
+            && self.turn.plan.is_none()
+            && !self.backfilling()
+        {
+            // begin_move reports any problem to the room.
+            let _ = self.begin_move();
+        }
+    }
+    fn backfilling(&self) -> bool {
+        self.participants
+            .values()
+            .any(|p| p.active() && !p.backfill.is_empty())
     }
     pub(super) fn interrupt(&mut self, note: &str) {
         if let Some(proposal) = self.turn.timing.proposal.take() {
@@ -89,7 +110,7 @@ impl Clock {
                     if matches!(cmd, Lead::Accept { .. }) {
                         self.begin_move()?;
                     } else {
-                        self.interrupt("Handoff declined. The clock stayed where it was.")
+                        self.interrupt("Leadership declined")
                     }
                 }
             }
@@ -98,6 +119,7 @@ impl Clock {
     }
     fn offer_clock(&mut self, from: Actor, target: Actor) -> Result<()> {
         ensure!(self.members.poll.is_none(), "Finish the room vote first");
+        ensure!(self.board.mic.is_none(), "Turn off the audience mic first");
         let id = u64::from_le_bytes(random()) & ((1 << 52) - 1);
         self.turn.timing.proposal = Some(Proposal {
             id,
@@ -110,6 +132,14 @@ impl Clock {
         Ok(())
     }
     fn begin_move(&mut self) -> Result<()> {
+        // The new clock must be able to supply every played page. Keep the
+        // old clock and its listeners until those pages are acknowledged.
+        if self.backfilling() {
+            self.turn.timing.proposal.as_mut().unwrap().step = Step::Connecting;
+            self.turn.expires = self.now + 60 * u64::from(RATE);
+            self.update("Waiting for earlier audio before passing the clock.");
+            return Ok(());
+        }
         let result = self.plan();
         if let Err(e) = &result {
             self.interrupt(&e.to_string());
@@ -195,10 +225,6 @@ impl Clock {
                     "Unexpected room type"
                 );
                 ensure!(
-                    self.playout != Playout::Extra || route.network.min_minor >= 1,
-                    "The new leader needs support for this room buffer"
-                );
-                ensure!(
                     self.participants[&who]
                         .ports
                         .control
@@ -234,7 +260,7 @@ impl Clock {
                 }
             }
             Bridge::Failed(id) if id == p.id => {
-                self.interrupt("Couldn’t connect everyone to the next DJ. The clock stayed here.")
+                self.interrupt("Couldn’t connect everyone to the new leader")
             }
             _ => (),
         }
@@ -252,21 +278,12 @@ impl Clock {
         }
         let plan = self.turn.plan.as_ref().context("Clock switch cancelled")?;
         ensure!(
-            self.tracks == plan.tracks && self.aims.iter().all(|a| a.seek.is_none()),
+            self.tracks == plan.tracks && self.waits.iter().all(|w| self.now >= w.until),
             "The decks changed. Try again when ready."
         );
-        let mut cue_maps = self.cue_maps.clone();
-        if self.participants[&p.target].person.build.network.minor < PHRASE_MINOR {
-            for points in cue_maps
-                .iter_mut()
-                .filter_map(|(_, points)| points.as_mut())
-            {
-                points.downgrade();
-            }
-        }
         let state = State {
             loaded_by: self.loaded_by.clone(),
-            cue_maps,
+            cue_maps: self.cue_maps.clone(),
             at: self.now,
             seq: self.seq,
             board: self.board,
@@ -313,7 +330,8 @@ impl Clock {
         }
         Ok(())
     }
-    pub(super) fn activate(&mut self, state: State, mut log: VecDeque<Move>) -> Result<()> {
+    pub(super) fn activate(&mut self, state: State, log: Log) -> Result<()> {
+        let (mut log, spoken) = log;
         while log.front().is_some_and(|m| m.event.seq < state.first_seq) {
             log.pop_front();
         }
@@ -323,6 +341,7 @@ impl Clock {
             "Incomplete deck history"
         );
         self.journal = log;
+        self.air.spoken = spoken;
         self.turn = Turn {
             timing: Leadership {
                 hosted: false,
@@ -361,18 +380,17 @@ impl Clock {
         self.roster_changed = true;
         self.broadcast(&Msg::Pulse(self.now), true);
         crate::log(format!("room: clock took over · {}", crate::version::APP));
-        self.about(
-            state.leader,
-            "{} is leading. Share the new room code with anyone joining.",
-        );
+        self.about(state.leader, "{} is leading. The room code changed.");
         Ok(())
     }
 }
 
+/// The moves, and the audience mic's last minutes.
+type Log = (VecDeque<Move>, VecDeque<Spoken>);
 pub(in crate::stage) struct Standby {
     pub local: Option<Route>,
     pub invite: String,
-    pub commit: Sender<(Box<State>, VecDeque<Move>)>,
+    pub commit: Sender<(Box<State>, Log)>,
 }
 
 // Nothing here touches the desktop. Each peer runs the same relay code.
@@ -425,7 +443,7 @@ pub(in crate::stage) fn standby(
         );
     }
     clock.inherit_audio(seed.edits, &clips, &specs)?;
-    let (commit, go) = bounded::<(Box<State>, VecDeque<Move>)>(1);
+    let (commit, go) = bounded::<(Box<State>, Log)>(1);
     let (tx, rx) = bounded(1024);
     let stop = Arc::new(AtomicBool::new(false));
     clock.registration = relay

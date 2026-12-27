@@ -1,0 +1,170 @@
+dialog:has(.updateNotes) {
+  width: min(740px, 90vw);
+  max-height: min(90vh, calc(100vh - var(--bar) - 8px));
+  padding: 0;
+  overflow: hidden;
+}
+dialog[open]:has(.updateNotes) {
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(.updateNotes) .popHead {
+  padding: 16px 25px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.updateNotes {
+  padding: 0 25px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  line-height: 1.5;
+  font-size: 1.4rem;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.updateNotes > * {
+  padding: 18px 0;
+}
+.updateNotes > * + * {
+  border-top: 1px solid var(--line);
+}
+.updateNotes h3,
+.updateNotes summary {
+  margin: 0;
+  font-size: 1.55rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.noteChange {
+  display: grid;
+  grid-template-columns: minmax(8em, 1fr) auto auto;
+  align-items: center;
+  margin-top: 8px;
+  gap: 6px 14px;
+  min-height: 31px;
+}
+.noteChange:not(:has(button)) {
+  grid-template-columns: minmax(8em, 1fr) auto;
+}
+.noteChange > span[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.noteChange svg {
+  flex: none;
+}
+.noteChange b {
+  color: var(--accent);
+  font-weight: 600;
+}
+.noteVersion {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+}
+.noteVersion > h3 {
+  position: sticky;
+  top: 18px;
+  align-self: start;
+  color: var(--accent);
+}
+.updateNotes summary {
+  cursor: pointer;
+}
+.updateNotes details .noteText {
+  margin: 12px 0 0 74px;
+}
+.noteText {
+  color: #bbc6d6;
+}
+.noteText :is(p, ul, ol, pre, blockquote, figure) {
+  margin: 0;
+}
+.noteText :is(h1, h2, h3, h4, h5, h6) {
+  margin: 18px 0 3px;
+  color: var(--ink);
+  font-size: 1.55rem;
+  font-weight: 650;
+}
+.noteText :is(ul, ol) {
+  padding-left: 1.4em;
+}
+.noteText li + li,
+.noteText p + p {
+  margin-top: 0.5em;
+}
+.noteText strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.noteText a {
+  color: var(--accent);
+}
+.noteText pre,
+.noteText table {
+  display: block;
+  overflow: auto;
+}
+.noteText :is(th, td) {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.noteText blockquote {
+  border-left: 2px solid var(--line);
+  padding-left: 1em;
+}
+.notePictures {
+  margin: 12px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 14px;
+}
+.noteText img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.notePictures figcaption {
+  margin-top: 6px;
+  font-size: 1.25rem;
+  color: var(--muted);
+}
+.notePictures figure {
+  display: flex;
+  flex-direction: column;
+}
+.notePictures img {
+  margin-bottom: auto;
+}
+.notePictures figure:last-child figcaption {
+  color: var(--ink);
+}
+@media (max-width: 620px) {
+  .noteVersion {
+    display: block;
+  }
+  .noteVersion > h3 {
+    position: static;
+    margin-bottom: 8px;
+  }
+  .noteChange,
+  .noteChange:not(:has(button)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .noteChange > span[role="status"] {
+    grid-row: 2;
+    flex-wrap: wrap;
+  }
+  .noteChange button {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  .noteChange > span[role="status"],
+  .updateNotes details .noteText {
+    margin-left: 0;
+  }
+}

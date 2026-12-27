@@ -25,9 +25,7 @@ export function loadLine(
 }
 export function timeLeft(minutes: number) {
   const hours = Math.floor(minutes / 60);
-  return hours >= 100
-    ? "over 100 h"
-    : (hours ? hours + " h " : "") + (minutes % 60) + " min";
+  return (hours ? hours + " h " : "") + (minutes % 60) + " min";
 }
 /** "8.4 GB". Task Manager counts the same way. */
 export const memorySize = (mb: number) =>

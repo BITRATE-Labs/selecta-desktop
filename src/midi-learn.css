@@ -47,7 +47,7 @@ dialog.mapDesk {
   top: 0;
   height: var(--learn-head);
   display: grid;
-  grid-template-rows: 55% 45%;
+  grid-template-rows: max(55%, var(--bar)) 1fr;
   border-bottom: 1px solid #455363;
 }
 .mapTitle,
@@ -63,7 +63,6 @@ dialog.mapDesk {
 .controllerLearn,
 .mapWelcome,
 .savedLabel,
-.mapWelcome span,
 .moveWarning {
   display: flex;
   align-items: center;
@@ -75,6 +74,7 @@ dialog.mapDesk {
   padding-inline: clamp(12px, 1.6vw, 40px);
 }
 .mapTitle {
+  padding-right: calc(var(--window-tools) + 12px);
   background: #19212b;
   border-bottom: 1px solid #070a10;
 }
@@ -238,26 +238,17 @@ dialog.mapDesk {
 .mapWelcome {
   gap: 16px;
   max-width: 41em;
-  align-items: flex-start;
   margin-block: auto;
 }
-.mapWelcome p,
 .mapInspector p {
   margin: 0;
   font-size: 1em;
   line-height: 1.42;
   color: #c5d1e0;
 }
-.mapWelcome p {
-  margin: 0.5em 0 1em;
-  font-size: 1.08em;
-  max-width: 43ch;
+.mapWelcome h3 + button {
+  margin-top: 0.8em;
 }
-.mapWelcome span {
-  color: var(--accent);
-  font-size: 0.96em;
-}
-.mapWelcome i,
 .waiting i {
   display: inline-block;
   width: 7px;
@@ -329,8 +320,7 @@ dialog.mapDesk {
 }
 .inputBlock small,
 .inputBlock span,
-.mapInspector .mapTip,
-.mapActions .opNote {
+.mapInspector .mapTip {
   font-size: 0.94em;
   color: #9fb0c5;
 }
@@ -502,7 +492,7 @@ dialog.mapDesk {
 }
 @media (max-height: 735px) {
   main.mapping {
-    --learn-head: 86px;
+    --learn-head: max(86px, calc(var(--bar) + 38px));
     --learn-body: clamp(220px, calc(100vh - 295px), 42vh);
   }
   .mapInspector {
@@ -516,12 +506,16 @@ dialog.mapDesk {
   .mapActions button {
     min-height: 27px;
   }
-  .mapInspector .mapTip,
-  .mapActions .opNote {
+  .mapInspector .mapTip {
     display: none;
   }
   .mapOptions {
     gap: 12px;
+  }
+}
+@media (max-width: 900px) {
+  .chooseDevice select {
+    min-width: 4em;
   }
 }
 @media (max-width: 1170px), (max-height: 610px) {
@@ -529,8 +523,7 @@ dialog.mapDesk {
     font-size: clamp(11px, 1.2rem, 16px);
   }
   .mapDesk .chooseDevice label,
-  .mapKey,
-  .mapActions .opNote {
+  .mapKey {
     display: none;
   }
   .mapZones button.bare {
@@ -567,7 +560,7 @@ dialog.mapDesk {
 }
 @media (max-height: 595px) {
   main.mapping {
-    --learn-head: 49px;
+    --learn-head: max(49px, var(--bar));
     --learn-body: clamp(218px, calc(100vh - 239px), 44vh);
   }
   .mapHead {

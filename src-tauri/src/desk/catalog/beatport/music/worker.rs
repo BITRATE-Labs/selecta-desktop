@@ -48,6 +48,7 @@ pub(super) fn run(weak: Weak<Desk>) {
     }
     let mut worker = Worker::default();
     let mut listener = sounds::Listener::default();
+    let mut comparer = alike::Comparer::default();
     let mut more = false;
     loop {
         // A short breath between files leaves the disk to everyone else.
@@ -58,7 +59,7 @@ pub(super) fn run(weak: Weak<Desk>) {
         });
         let Some(desk) = weak.upgrade() else { return };
         worker.turn(&desk);
-        more = listener.turn(&desk);
+        more = listener.turn(&desk) || comparer.turn(&desk);
     }
 }
 
@@ -459,7 +460,6 @@ impl Pass<'_> {
         })?;
         if kept > 0 {
             cache.rebind = true;
-            self.desk.warn(sounds::kept_line(kept));
         }
         Ok(())
     }

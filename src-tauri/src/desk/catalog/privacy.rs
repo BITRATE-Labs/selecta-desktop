@@ -148,14 +148,8 @@ impl Catalog {
         };
         match again.len() {
             0 => String::new(),
-            1 => format!(
-                "{} is private again, because an earlier version of its file was. Unlock it to share it.",
-                some[0]
-            ),
-            n => format!(
-                "{n} tracks are private again, because an earlier version of each file was. Unlock those you want to share: {}{more}.",
-                some.join(", ")
-            ),
+            1 => format!("{} is private again. Unlock it to share it.", some[0]),
+            n => format!("{n} tracks are private again: {}{more}", some.join(", ")),
         }
     }
     /// Whether the DJ unlocked this version although an earlier one is

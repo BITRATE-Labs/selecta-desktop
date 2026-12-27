@@ -1,11 +1,12 @@
 // What Ctrl+K lists. No DOM, so node tests import it.
 import type { Library, Song } from "./api";
 import { practiceLists } from "./demo-library";
+import { ownGroups } from "./library-notes";
 import { links, providerNames, type Playlist } from "./music";
 import type { Found } from "./settings";
 import { search, type Setting } from "./settings-registry";
-import { roomSource } from "./shared-browser";
-import type { SharedCrate } from "./sharing";
+import { isComputer } from "./computer-rows";
+import { roomSource, type ElsewhereList } from "./shared-browser";
 
 export const filters = [
   ["all", "All"],
@@ -35,7 +36,10 @@ const wordsIn = (text: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .join(" ");
 /** Every playlist in the library tree, in the tree's order. */
-export function listIndex(lib: Library, room: SharedCrate[]): FoundList[] {
+export function listIndex(
+  lib: Library,
+  elsewhere: ElsewhereList[],
+): FoundList[] {
   const out: FoundList[] = [];
   const add = (key: string, name: string, source: string, folder: string[]) =>
     out.push({
@@ -48,12 +52,19 @@ export function listIndex(lib: Library, room: SharedCrate[]): FoundList[] {
     });
   const each = (lists: Playlist[] | undefined, source: string) =>
     lists?.forEach((l) => add(l.key, l.name, source, l.folder));
-  for (const crate of room)
-    add(roomSource(crate), crate.title, "Shared in room", [
-      crate.name,
-      ...(crate.folder ?? []),
-    ]);
-  each(lib.catalog?.playlists, "Your playlists");
+  for (const crate of elsewhere)
+    add(
+      roomSource(crate),
+      crate.title,
+      isComputer(crate.owner) ? "My computers" : "Shared in room",
+      [crate.name, ...(crate.folder ?? [])],
+    );
+  for (const { group, lists } of ownGroups(
+    lib.catalog?.playlists ?? [],
+    lib.catalog?.folders,
+  ))
+    for (const l of lists)
+      add(l.key, l.name, "Your playlists", group ? [group.name] : l.folder);
   each(practiceLists(lib), "Practice sets");
   each(lib.beatport?.lists, "Beatport");
   for (const { key, link } of links(lib.catalog))

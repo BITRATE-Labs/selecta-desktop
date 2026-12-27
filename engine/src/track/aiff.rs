@@ -11,6 +11,7 @@ pub(super) struct Form {
     pub name: Option<String>,
     pub author: Option<String>,
     pub id3: Option<MetadataRevision>,
+    pub beatport: Option<String>,
 }
 impl Form {
     pub fn read(path: &Path, read_tags: bool) -> Result<Self> {
@@ -88,6 +89,7 @@ impl Form {
                 b"ID3 " | b"id3 " if read_tags && len <= 16 * 1024 * 1024 => {
                     let mut buf = vec![0; len as usize];
                     file.read_exact(&mut buf)?;
+                    form.beatport = ufid::number(Cursor::new(&buf));
                     let mut input =
                         MediaSourceStream::new(Box::new(Cursor::new(buf)), Default::default());
                     form.id3 = Id3v2Reader::new(&MetadataOptions::default())

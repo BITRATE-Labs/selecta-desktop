@@ -46,8 +46,8 @@ export function usePhysical(
     : ghost === undefined
       ? ""
       : pos?.waiting
-        ? "Catch the live value with the controller"
-        : "Controller position shown in red";
+        ? "Waiting for controller"
+        : "";
   return { ghost, locked, hint };
 }
 export function PhysicalRange({

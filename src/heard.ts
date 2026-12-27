@@ -368,9 +368,11 @@ export function simpleWanted(store?: Store) {
 }
 export function rememberSimple(simple: boolean, store?: Store) {
   try {
+    const changed = simpleWanted(store) !== simple;
     (store ?? localStorage).setItem(key, simple ? "simple" : "dj");
+    return changed;
   } catch {
-    /* this visit only */
+    return false;
   }
 }
 

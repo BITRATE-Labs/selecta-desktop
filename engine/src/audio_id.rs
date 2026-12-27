@@ -2,7 +2,10 @@
 //! tags, so a retagged copy keeps it. The website computes the same value from
 //! uploaded bytes and refuses a different one, so nothing here may guess.
 //! Lossless audio is hashed as signed little-endian PCM at its own bit depth.
-use crate::Id;
+use crate::{
+    Id,
+    track::packets::{self, Packets},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -10,7 +13,6 @@ use std::{io::Read, path::Path};
 use symphonia::core::{
     audio::AudioBufferRef,
     codecs::{CODEC_TYPE_MP3, DecoderOptions},
-    errors::Error,
     formats::FormatOptions,
     io::MediaSourceStream,
     meta::MetadataOptions,
@@ -106,24 +108,18 @@ fn update(hash: &mut Sha256, bytes: &[u8], current: &dyn Fn() -> bool) -> Result
 /// headers without decoding.
 fn mp3_range(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<(u64, u64)> {
     let source = Box::new(std::io::Cursor::new(bytes));
-    let mut format = crate::track::probe_source(source, Path::new("audio.mp3"))?.format;
+    let format = crate::track::probe_source(source, Path::new("audio.mp3"))?.format;
     let track = format
         .default_track()
         .filter(|t| t.codec_params.codec == CODEC_TYPE_MP3)
         .context("This MP3 file has no audio")?
-        .id;
+        .clone();
+    let mut packets = Packets::new(format, track.id, &track.codec_params);
     let (mut start, mut frames) = (0, 0);
-    loop {
+    while let Some((packet, _)) = packets.next()? {
         ensure!(current(), STOPPED);
-        let packet = match format.next_packet() {
-            Ok(packet) => packet,
-            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.into()),
-        };
-        if packet.track_id() == track {
-            start += u64::from(packet.trim_start());
-            frames += packet.dur();
-        }
+        start += u64::from(packet.trim_start());
+        frames += packet.dur();
     }
     Ok((start, frames))
 }
@@ -376,7 +372,7 @@ fn flac(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
     let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
     hint.with_extension("flac");
-    let mut format = symphonia::default::get_probe()
+    let format = symphonia::default::get_probe()
         .format(
             &hint,
             stream,
@@ -384,11 +380,12 @@ fn flac(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
             &MetadataOptions::default(),
         )?
         .format;
-    let params = format
+    let track = format
         .default_track()
         .context("This FLAC file has no audio")?
-        .codec_params
         .clone();
+    let params = track.codec_params;
+    let mut stream = Packets::new(format, track.id, &params);
     let spec = Pcm {
         rate: params.sample_rate.context("Unknown sample rate")?,
         channels: params.channels.context("Unknown channels")?.count() as u32,
@@ -402,14 +399,12 @@ fn flac(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
     let mut hash = domain("pcm");
     let mut frames = 0u64;
     let mut out = Vec::new();
-    loop {
+    // Silence is no part of the master, so a damaged file gets no name.
+    while let Some((packet, missing)) = stream.next()? {
         ensure!(current(), STOPPED);
-        let packet = match format.next_packet() {
-            Ok(packet) => packet,
-            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.into()),
-        };
-        let AudioBufferRef::S32(audio) = decoder.decode(&packet)? else {
+        ensure!(missing == 0, "This FLAC file is damaged");
+        let audio = packets::decode(&mut *decoder, &packet);
+        let AudioBufferRef::S32(audio) = audio.context("This FLAC file is damaged")? else {
             bail!("Unsupported sample format")
         };
         let planes = audio.planes();
@@ -474,6 +469,10 @@ fn frame(bytes: &[u8], at: usize) -> Option<Frame> {
         bytes: (samples / 8 * kbps * 1000 / rate) as usize + usize::from((b[2] >> 1) & 1),
         samples,
     })
+}
+/// Sample rate and channels. Every frame of one MP3 shares them.
+pub(crate) fn mp3_kind(packet: &[u8]) -> Option<(u32, u32)> {
+    frame(packet, 0).map(|f| (f.rate, f.channels))
 }
 /// The frames alone. Tags at either end and the encoder's Xing, Info or VBRI
 /// frame change when someone edits a tag.

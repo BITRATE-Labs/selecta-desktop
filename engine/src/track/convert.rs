@@ -161,6 +161,7 @@ impl<'a> Convert<'a> {
             mp3_trim: None,
             data: self.data,
             frames: goal,
+            lost: 0,
         })
     }
 }

@@ -3,8 +3,7 @@
 // Works from signals only, so a recorded take renders the same every time.
 import { head, library, passed, vertex } from "./glsl";
 import type { Scene } from "./scene";
-import { selectaInk, type Mark, type Wear } from "./mark";
-import type { Room } from "./body";
+import { selectaInk, type Mark } from "./mark";
 import type { Feed } from "./signals";
 
 type GL = WebGL2RenderingContext;
@@ -81,16 +80,19 @@ export function buffer(
   gl: GL,
   w: number,
   h: number,
-  { half = true, near = false, wrap = false } = {},
+  { half = true, near = false, wrap = false, levels = 1 } = {},
 ): Buffer {
   const tex = gl.createTexture()!,
     fbo = gl.createFramebuffer()!;
   gl.bindTexture(gl.TEXTURE_2D, tex);
   const type = half && floats(gl) ? gl.RGBA16F : gl.RGBA8;
-  gl.texStorage2D(gl.TEXTURE_2D, 1, type, w, h);
+  gl.texStorage2D(gl.TEXTURE_2D, levels, type, w, h);
   const filter = near ? gl.NEAREST : gl.LINEAR,
     edge = wrap ? gl.MIRRORED_REPEAT : gl.CLAMP_TO_EDGE;
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(
+    ...([gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER] as const),
+    levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : filter,
+  );
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, edge);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, edge);
@@ -117,11 +119,16 @@ export type Program = {
   check: () => void;
 };
 /** Starts compiling. Call check() once ready, or at once to wait for it. */
-export function compile(gl: GL, label: string, fragment: string): Program {
+export function compile(
+  gl: GL,
+  label: string,
+  fragment: string,
+  corners = vertex,
+): Program {
   const program = gl.createProgram()!;
   const shaders = (
     [
-      [gl.VERTEX_SHADER, vertex],
+      [gl.VERTEX_SHADER, corners],
       [gl.FRAGMENT_SHADER, fragment],
     ] as const
   ).map(([type, source]) => {
@@ -222,7 +229,7 @@ export function sources(s: Scene) {
   };
 }
 const plain = "#version 300 es\nprecision highp float;\nin vec2 vUv;\n";
-const shrink = `${plain}uniform sampler2D uFrom; uniform vec2 px; uniform float cut; out vec4 o;
+export const shrink = `${plain}uniform sampler2D uFrom; uniform vec2 px; uniform float cut; out vec4 o;
 void main() {
   // Four soft taps; the first level also drops what is not bright.
   vec3 c = (texture(uFrom, vUv + px * vec2(-1, -1)).rgb + texture(uFrom, vUv + px * vec2(1, -1)).rgb +
@@ -364,60 +371,13 @@ function earsOf(gl: GL, feed: Feed, t: number) {
   for (; rows > 0; rows--) upload(e.past, e.head++ % PAST, 64, feed.spectrum);
   return e;
 }
-// The DJ's own logo, once for the page. Scenes wear it when the feed says so.
-let mine: Mark | undefined,
-  wear: Wear = "selecta",
-  worn: { mark?: Mark; age: number; far: WebGLTexture; paint: WebGLTexture };
-export const setMark = (mark: Mark | undefined, which: Wear) => {
-  mine = mark;
-  wear = which;
-};
-/** Both take turns, a phrase each, and a drop brings on the other one. */
-export const wearsOwn = ({ phraseIndex, drops }: Feed["signal"]) =>
-  !!mine &&
-  (wear === "yours" || (wear === "both" && (phraseIndex + drops) % 2 === 1));
-/** The colours of light of the logo a scene wears. */
-export const inkOf = (own?: boolean) => (own && mine?.ink) || selectaInk;
-function markOf(gl: GL) {
-  if (worn?.age === generation && worn.mark === mine) return worn;
-  if (worn?.age === generation) {
-    gl.deleteTexture(worn.far);
-    gl.deleteTexture(worn.paint);
-  }
-  const { w, h } = mine ?? { w: 1, h: 1 };
-  gl.activeTexture(gl.TEXTURE0);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  const texture = (
-    format: number,
-    kind: number,
-    type: number,
-    data: ArrayBufferView,
-  ) => {
-    const tex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
-    gl.texSubImage2D(
-      ...([gl.TEXTURE_2D, 0, 0, 0, w, h, kind, type, data] as const),
-    );
-    for (const side of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
-      gl.texParameteri(gl.TEXTURE_2D, side, gl.LINEAR);
-    for (const way of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
-      gl.texParameteri(gl.TEXTURE_2D, way, gl.CLAMP_TO_EDGE);
-    return tex;
-  };
-  return (worn = {
-    ...{ mark: mine, age: generation },
-    far: texture(gl.R16F, gl.RED, gl.FLOAT, mine?.far ?? new Float32Array(1)),
-    paint: texture(
-      gl.SRGB8_ALPHA8,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      mine?.paint ?? new Uint8Array(4),
-    ),
-  });
-}
-const still = new Float32Array([0, 0, 0.8, 0, 0, 0, 0, 0]);
-/** Hands a program everything a scene can hear and wear. Uses units 3 to 7. */
+// The DJ's own logo, once for the page. Scenes take their colours from it.
+let mine: Mark | undefined;
+export const setMark = (mark?: Mark) => void (mine = mark);
+export const markNow = () => mine;
+export const inkNow = () => mine?.ink ?? selectaInk;
+const rays = new Float32Array(16);
+/** Hands a program everything a scene can hear. Uses units 3 to 5. */
 export function listenIn(
   gl: GL,
   p: Program,
@@ -430,41 +390,23 @@ export function listenIn(
   for (const key of passed) gl.uniform1f(p.at(key), feed.signal[key]);
   gl.uniform4fv(p.at("uBars"), feed.bars);
   gl.uniform3fv(p.at("uTint"), feed.tints);
-  const { pair, lean } = feed.signal;
-  gl.uniform3f(p.at("uPair"), pair, lean, feed.close ?? 0);
-  gl.uniform3fv(p.at("uSide"), feed.sides);
+  gl.uniform3fv(p.at("uCell"), feed.cells.at);
+  gl.uniform4fv(p.at("uMeets"), feed.cells.meet);
+  const { at, meet } = feed.cells;
+  for (let i = 0; i < 8; i++) {
+    const a = (at[i * 3] + meet[i < 4 ? 2 : 6]) * 2 * Math.PI,
+      [x, y] = [(Math.sin(a) * into.w) / into.h, Math.cos(a)];
+    rays.set([x / Math.hypot(x, y), y / Math.hypot(x, y)], i * 2);
+  }
+  gl.uniform2fv(p.at("uCellRay"), rays);
+  gl.uniform3fv(p.at("uCellInk"), feed.cells.inks);
+  gl.uniform1f(p.at("uClose"), feed.close ?? 0);
   gl.uniform1fv(p.at("own"), own);
   gl.uniform1f(p.at("uPastHead"), (e.head - 0.5) / PAST);
   sample(gl, p, "uLevels", 3, e.levels);
   sample(gl, p, "uWave", 4, e.wave);
   sample(gl, p, "uPast", 5, e.past);
-  const { far, paint } = markOf(gl),
-    mark = feed.own ? mine : undefined;
-  sample(gl, p, "uMark", 6, far);
-  sample(gl, p, "uPaint", 7, paint);
-  gl.uniform4f(
-    p.at("uMarkBox"),
-    ...(mark?.box ?? [1, 1]),
-    mark?.bevel ?? 0,
-    +!!mark,
-  );
-  // The Selecta mark is aimed at through the middle of its third bar.
-  gl.uniform4f(
-    p.at("uMarkFit"),
-    ...(mark?.half ?? [1.33, 1]),
-    ...(mark?.aim ?? [3.5 / 12, 0]),
-  );
-  gl.uniform3fv(p.at("uInk"), inkOf(feed.own).flat());
-  const body = feed.body ?? still;
-  gl.uniform4fv(p.at("uBody"), body.subarray(0, 4));
-  gl.uniform4fv(p.at("uBodyLook"), body.subarray(4, 8));
-}
-/** Half the picture's width, and half the worn logo's size when it fills it.
- * The same sums as bodyScale() in glsl.ts. */
-export function roomOf(aspect: number, own?: boolean): Room {
-  const [w, h] = (own && mine?.half) || [1.33, 1],
-    fit = Math.min((aspect * 0.92) / w, 0.82 / h);
-  return [aspect, w * fit, h * fit];
+  gl.uniform3fv(p.at("uInk"), inkNow().flat());
 }
 
 /** GPU time of one piece of work, smoothed, where the browser can tell. */

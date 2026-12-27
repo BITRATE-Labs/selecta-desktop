@@ -12,22 +12,14 @@ import { useChoices, changeChoices } from "./control-choices";
 import { startPoints, type Policy } from "./pickup-rules";
 import { chooseMode, startChoice, type StartChoice } from "./start-choice";
 import "./pickup.css";
+import { useNativeSetting } from "./settings-store";
 
 const presets = {
-  assist: [
-    "Assisted",
-    "Selecta can move controls. Hardware takes over immediately.",
-  ],
-  manual: [
-    "Manual",
-    "Mouse edits stay available. Move the hardware to the live value to take over.",
-  ],
-  hardware: [
-    "Hardware only",
-    "Only the controller moves mapped knobs and faders. Sync can still follow another deck.",
-  ],
+  assist: "Assisted · instant",
+  manual: "Manual · catch",
+  hardware: "Hardware only",
 };
-const options = Object.entries(presets).map(([key, [name]]) => (
+const options = Object.entries(presets).map(([key, name]) => (
   <option value={key} key={key}>
     {name}
   </option>
@@ -54,11 +46,9 @@ const modes = (
     <option value="catch">Catch</option>
   </>
 );
-/** Smart deck loading closes the fader on a double-click. */
-const faderText = (smart: boolean) =>
-  "start in sync at the current fader level." +
-  (smart ? " A double-click lowers the fader to zero." : "");
-function LiveLoadChoice({ smart }: { smart: boolean }) {
+// Loading then goes straight on air.
+const airing = "Tracks start on load, at the current fader level.";
+function LiveLoadChoice() {
   const { live, mute } = useChoices();
   return (
     <div className="setupLiveLoad">
@@ -72,30 +62,17 @@ function LiveLoadChoice({ smart }: { smart: boolean }) {
       >
         Live load <span aria-hidden="true">{live ? "On" : "Off"}</span>
       </button>
-      <small id="live-load-description">
-        {!live
-          ? "Tracks load paused. Press Play when you’re ready."
-          : mute
-            ? "When another deck is playing, matched tracks start in sync with the fader down."
-            : "When another deck is playing, matched tracks " +
-              faderText(smart)}
-      </small>
+      {live && !mute && <small id="live-load-description">{airing}</small>}
     </div>
   );
 }
 
-export function LoadOptions({
-  wizard = false,
-  smart,
-}: {
-  wizard?: boolean;
-  smart: boolean;
-}) {
+export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
   const p = useChoices();
   const { mode, start } = startChoice(p);
   return (
     <>
-      {wizard && <LiveLoadChoice smart={smart} />}
+      {wizard && <LiveLoadChoice />}
       <div className="pickupSettings">
         {(!wizard || !p.live) && (
           <>
@@ -113,15 +90,7 @@ export function LoadOptions({
                 {!wizard && <option value="auto">Automatic (Live load)</option>}
               </select>
             </label>
-            <small>
-              {mode === "classic"
-                ? "Load paused at the usual cue."
-                : mode === "assisted"
-                  ? "Prepare the start point and wait for Play."
-                  : p.mute
-                    ? "Matched tracks start in sync with the fader down."
-                    : "Matched tracks " + faderText(smart)}
-            </small>
+            {mode === "auto" && !p.mute && <small>{airing}</small>}
           </>
         )}
         {mode !== "classic" && (
@@ -144,13 +113,6 @@ export function LoadOptions({
             </select>
           </label>
         )}
-        {p.live && (
-          <small>
-            {start === "drop"
-              ? "Live load uses the shortest lead-in. Saved mixes take priority."
-              : "Live load can start later to align drops. Saved mixes take priority."}
-          </small>
-        )}
       </div>
       {!wizard && (
         <label className="check">
@@ -169,18 +131,30 @@ export function LoadOptions({
             checked={p.mute}
             onChange={(e) => changeChoices({ mute: e.target.checked })}
           />
-          <span>
-            Start muted
-            {wizard && <small>Lower the channel fader to zero on load.</small>}
-          </span>
+          Start muted
         </label>
       )}
     </>
   );
 }
+function customPickup(
+  p: ReturnType<typeof useChoices>,
+  prefs: PickupPreferences | undefined,
+) {
+  return (
+    Object.keys(p.custom).length ||
+    Object.keys(prefs?.overrides ?? {}).length ||
+    (prefs && prefs.mode !== (p.policy === "manual" ? "catch" : "instant"))
+  );
+}
+
 export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
   const p = useChoices();
-  const [prefs, set] = useState<PickupPreferences>();
+  const [initial, set] = useState<PickupPreferences>();
+  const mode = useNativeSetting("pickup.mode") as PickupMode | undefined;
+  const overrides = useNativeSetting("pickup.overrides") as
+    PickupPreferences["overrides"] | undefined;
+  const prefs = mode && overrides ? { mode, overrides } : initial;
   const [key, choose] = useState("a.fader");
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
@@ -213,10 +187,7 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
       wait(false);
     }
   }
-  const custom =
-    Object.keys(p.custom).length ||
-    Object.keys(prefs?.overrides ?? {}).length ||
-    (prefs && prefs.mode !== (p.policy === "manual" ? "catch" : "instant"));
+  const custom = customPickup(p, prefs);
   const selector = (
     <label>
       Controller preset
@@ -244,15 +215,9 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
   return (
     <div className="pickupSettings">
       {selector}
-      <small>
-        {custom
-          ? "Individual choices saved. Choosing a preset replaces them."
-          : presets[p.policy][1]}
-      </small>
-      <small>
-        In a room with other DJs, faders, EQ, filter, trim, crossfader and
-        master always use Catch.
-      </small>
+      {custom ? (
+        <small>Choosing a preset replaces your custom choices.</small>
+      ) : null}
       {error && <p role="alert">{error}</p>}
       {!wizard && prefs && (
         <>
@@ -264,12 +229,16 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
             />
             Show physical positions in red when they differ
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.selectNext}
+              onChange={(e) => changeChoices({ selectNext: e.target.checked })}
+            />
+            Select the next track after loading
+          </label>
           <details>
             <summary>Knobs and faders</summary>
-            <p>
-              Instant follows the next movement. Catch waits until the
-              controller reaches the live value.
-            </p>
             <label>
               Default pickup
               <select
@@ -317,7 +286,7 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
                   changeChoices({ custom });
                 }}
               >
-                <option value="">Default ({presets[p.policy][0]})</option>
+                <option value="">Default ({presets[p.policy]})</option>
                 {options}
               </select>
             </label>
@@ -338,12 +307,6 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
                 {modes}
               </select>
             </label>
-            {key.endsWith(".pitch") && (
-              <small>
-                Sync changes playback speed independently of the parked slider.
-                After Sync, use the amber pickup mark.
-              </small>
-            )}
           </details>
         </>
       )}

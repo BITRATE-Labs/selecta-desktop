@@ -46,6 +46,28 @@ fn initial() -> Value {
     json!({"entries":[],"catalog":{},"favorites":{},"links":[]})
 }
 
+#[test]
+fn marker_notes_stay_out_of_tool_playlist_views() -> Result<()> {
+    let book = Book {
+        root: PathBuf::new(),
+        lib: Library::default(),
+        warning: String::new(),
+        data: json!({"catalog":{
+            "notes":{"x":{"track":"private fixture"}},
+            "shelf":{"list":{"rows":[{"key":"row","note":"private fixture"}]}},
+            "playlists":[{"key":"list","name":"List","ids":["x"],"folder":[],"rows":["row"]}]
+        }}),
+    };
+    let (native, linked) = book.lists()?;
+    assert_eq!(native[0].ids, ["x"]);
+    assert!(
+        !json!([native, linked])
+            .to_string()
+            .contains("private fixture")
+    );
+    Ok(())
+}
+
 fn valid_take(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -267,7 +289,8 @@ fn parse_edit(args: &[String]) -> Result<Edit> {
         ("create", [name, tracks @ ..]) => Edit::Create {
             name: name.clone(),
             id: None,
-            ids: ids(tracks)?,
+            ids: ids(tracks)?.iter().map(Id::to_string).collect(),
+            labels: Default::default(),
         },
         ("copy", [key, name]) => Edit::Duplicate {
             key: key.clone(),

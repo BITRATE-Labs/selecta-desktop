@@ -2,10 +2,13 @@
 use super::*;
 use socket::{Bytes, Input, Packet, Port};
 use std::{net::TcpListener, sync::atomic::AtomicUsize};
+mod connect;
 mod dispatch;
 mod handoff;
 mod health;
 mod members;
+mod mic;
+pub(super) use mic::{keep, prune};
 mod samples;
 mod studio;
 pub(super) use handoff::{Standby, standby};
@@ -13,6 +16,7 @@ mod transfer;
 use health::{Flow, Health};
 use members::Membership;
 use transfer::Slot;
+use wait::{Wait, Waiting};
 // A clock accepted from a peer runs in this process. Its lifetime is
 // independent of this DJ's deck session, including after Leave or removal.
 // The creator's original SelectaClock process does not need a desktop guard.
@@ -116,12 +120,6 @@ impl Relay {
     pub fn invite(&self) -> String {
         self.route.invite()
     }
-    /// Negotiate as an earlier release did.
-    #[cfg(test)]
-    pub(super) fn speaking(mut self, minor: u16) -> Self {
-        self.route.network.minor = minor;
-        self
-    }
     pub fn run(self, empty_timeout: Duration) -> Result<()> {
         crate::tag_clock();
         crate::log(format!("room: clock started · {}", crate::version::APP));
@@ -202,6 +200,11 @@ struct Peer {
     live_at: u64,
     next_spare: u64,
     has: HashMap<Key, Vec<bool>>,
+    /// Older pages this DJ still needs to replay the set exactly.
+    backfill: media::Backfill,
+    /// Tracks this DJ compares with a file of their own, and until when the
+    /// pages they need only later wait for that.
+    checking: HashMap<Key, u64>,
     hints: [Option<Key>; 2],
     rtt_seen: u64,
     /// The usual round trip, in ms. A shorter one counts at once. A lasting
@@ -211,9 +214,13 @@ struct Peer {
     reacted: Option<u64>,
     /// A listener who joined with the room code, not from the public list.
     coded: bool,
+    /// They were a listener when the current connection opened.
+    listens: bool,
 }
 /// Frames between two pings.
 const PING: u64 = 24_000;
+/// Keep the person's place while a fresh pair of sockets arrives.
+const RECONNECT: Duration = Duration::from_secs(4);
 /// Within the least reserve a guest keeps (`Playout::transit`, 56 ms).
 const LATE_MS: u32 = 40;
 impl Peer {
@@ -240,22 +247,9 @@ impl Peer {
             .get(&key)
             .is_some_and(|pages| pages.get(i) == Some(&true))
     }
-}
-#[derive(Clone, Copy)]
-struct PendingSeek {
-    who: Actor,
-    input: selecta_engine::mix::InputSource,
-    at: f64,
-    until: u64,
-}
-#[derive(Clone, Copy, Default)]
-struct Aim {
-    // Audio keeps playing at the original position while this fills.
-    pending: Option<PendingSeek>,
-    // A drag on a paused deck is held until the selected samples are present.
-    seek: Option<(Actor, f64)>,
-    extra: Option<(usize, u64)>,
-    hints: [Option<usize>; 8],
+    fn checking(&self, key: Key, now: u64) -> bool {
+        self.checking.get(&key).is_some_and(|until| now < *until)
+    }
 }
 #[derive(Default)]
 struct Clock {
@@ -282,8 +276,10 @@ struct Clock {
     cue_maps: [(Option<Actor>, Option<DeckCues>); DECKS],
     cache: BTreeMap<Key, Slot>,
     next_key: Key,
-    aims: [Aim; DECKS],
+    waits: Vec<Wait>,
+    hints: [predict::Hints; DECKS],
     journal: VecDeque<Move>,
+    air: mic::Air,
     future: BTreeMap<(u64, u64), (Actor, Change)>,
     order: u64,
     roster_changed: bool,
@@ -308,12 +304,6 @@ const MAX_LISTENERS: usize = 8;
 impl Clock {
     fn new() -> Self {
         Self {
-            settings: Settings {
-                close_room: true,
-                auto_approve: Some(false),
-                deck_grants: Some(Vec::new()),
-                ..Settings::default()
-            },
             board: Board {
                 output: MasterBus::performance(),
                 ..Default::default()
@@ -499,156 +489,6 @@ impl Clock {
             self.notice(who, e)
         }
     }
-    fn connect(&mut self, pair: u64, cookie: Cookie, admission: Cookie, name: String, port: Port) {
-        if self.links.contains_key(&pair) {
-            return;
-        }
-        let pending = self.pending.entry(pair).or_insert_with(|| Pending {
-            listener: port.listener,
-            cookie,
-            admission,
-            name: label(&name, 28),
-            ports: Channel::default(),
-            since: Instant::now(),
-        });
-        if pending.cookie != cookie
-            || pending.admission != admission
-            || pending.listener != port.listener
-        {
-            return;
-        }
-        if port.bulk {
-            pending.ports.bulk = Some(port)
-        } else {
-            pending.ports.control = Some(port)
-        }
-        if pending.ports.control.is_none() || pending.ports.bulk.is_none() {
-            return;
-        }
-        let Pending {
-            name,
-            ports,
-            listener,
-            ..
-        } = self.pending.remove(&pair).unwrap();
-        let a = ports.control.as_ref().unwrap();
-        let b = ports.bulk.as_ref().unwrap();
-        if a.peer != b.peer || a.profile != b.profile {
-            return;
-        }
-        let build = a.peer.clone();
-        // A late join replays recent boards, including transitions back to all parts.
-        if build.network.minor < FOUR_PART_MINOR
-            && (has_split_bass(&self.board)
-                || self
-                    .journal
-                    .iter()
-                    .any(|row| has_split_bass(&row.event.board)))
-        {
-            crate::log(format!(
-                "room: a guest was turned away ({:?})",
-                Exit::UpdateApp
-            ));
-            self.members.finish(ports, Exit::UpdateApp);
-            return;
-        }
-        let profile = a.profile.clone();
-        if self.turn.standby.is_some() && !self.identities.contains_key(&cookie) {
-            return;
-        }
-        let returning = self.identities.contains_key(&cookie);
-        let reason = self.deny(cookie, admission, listener).or_else(|| {
-            let listeners = self
-                .participants
-                .values()
-                .filter(|p| p.person.access == Access::Listener && p.person.connected)
-                .count();
-            let djs = self
-                .participants
-                .values()
-                .any(|p| p.person.access != Access::Listener);
-            // A listener never opens or owns a room.
-            (listener && !returning && (listeners >= MAX_LISTENERS || !djs)).then_some(if djs {
-                Exit::Full
-            } else {
-                Exit::Expired
-            })
-        });
-        if let Some(reason) = reason {
-            crate::log(format!("room: a guest was turned away ({reason:?})"));
-            self.members.finish(ports, reason);
-            return;
-        }
-        self.interrupt("The room changed. Try passing the clock again.");
-        let who = *self.identities.entry(cookie).or_insert_with(|| {
-            self.next += 1;
-            Actor::Dj(self.next)
-        });
-        if let Some(old) = self.participants.get(&who).and_then(|m| m.pair) {
-            self.disconnect(old, false)
-        }
-        let first = self.participants.is_empty();
-        let fresh = !self.participants.contains_key(&who);
-        let peer = self.participants.entry(who).or_default();
-        peer.person = Person {
-            build,
-            profile,
-            role: who,
-            access: if first {
-                Access::Owner
-            } else if fresh && listener {
-                Access::Listener
-            } else {
-                peer.person.access
-            },
-            name,
-            connected: true,
-            ..Default::default()
-        };
-        peer.left = None;
-        peer.rtt_usual = None;
-        peer.since = self.now;
-        peer.before = peer.receiving.total;
-        peer.ports = ports;
-        peer.pair = Some(pair);
-        peer.coded = listener && admission == self.members.admission;
-        self.links.insert(pair, who);
-        let skip = peer.ports.control.as_ref().is_some_and(|p| p.skip);
-        crate::log(format!(
-            "room: {who:?} {} as {:?}{}",
-            if fresh { "joined" } else { "rejoined" },
-            peer.person.access,
-            if skip { ", at now" } else { "" }
-        ));
-        if let Some(id) = self.turn.standby {
-            peer.person.live = true;
-            peer.send(&Msg::Bridge(Box::new(Bridge::Registered(id, who))));
-            return;
-        }
-        if first {
-            self.owner_claim = None;
-            if !self.turn.timing.hosted {
-                self.turn.timing.leader = Some(who);
-            }
-        }
-        peer.send(&Msg::Welcome(
-            who,
-            self.cache.keys().copied().collect(),
-            self.playout,
-        ));
-        // The code admits DJs. Listeners never receive it.
-        if admission != self.members.admission && !listener {
-            peer.send(&Msg::Admission(self.members.admission));
-        }
-        for slot in self.cache.values() {
-            if let Some(spec) = &slot.spec {
-                peer.send(&Msg::Prepare(spec.clone()))
-            }
-        }
-        self.roster_changed = true;
-        self.load_changed = true;
-        self.dirty = true;
-    }
     fn roster(&self) {
         let people = self
             .participants
@@ -727,7 +567,7 @@ impl Clock {
         let Some(who) = self.links.remove(&pair) else {
             return;
         };
-        self.interrupt("A connection changed. The clock stayed here.");
+        self.interrupt("A connection changed. Leadership not passed.");
         self.pointers.forget(who);
         for (&actor, peer) in &mut self.participants {
             for request in &mut peer.library_requests {
@@ -757,9 +597,12 @@ impl Clock {
         // pages. Only unacknowledged work is requested again.
         p.receiving.retain(self.now, |_| false);
         p.issued.retain(self.now, |_| false);
+        p.backfill.clear();
+        p.checking.clear();
         p.hints = [None; 2];
         self.future.retain(|_, (a, _)| *a != who);
-        self.cancel_peer_seeks(who);
+        self.cancel_waits(who);
+        self.leave_mic(who);
         self.dirty = true;
         self.roster_changed = true;
         self.load_changed = true;
@@ -773,16 +616,14 @@ impl Clock {
             .retiring
             .retain(|(when, _)| when.elapsed() < Duration::from_secs(1));
         self.finish_poll();
-        self.expire_handoff();
+        self.progress_handoff();
+        self.quiet_mic();
         self.pending
             .retain(|_, p| p.since.elapsed() < Duration::from_secs(5));
         let gone: Vec<_> = self
             .participants
             .iter()
-            .filter(|(_, p)| {
-                p.left
-                    .is_some_and(|x| x.elapsed() >= Duration::from_secs(4))
-            })
+            .filter(|(_, p)| p.left.is_some_and(|x| x.elapsed() >= RECONNECT))
             .map(|(a, _)| *a)
             .collect();
         for who in gone {
@@ -790,23 +631,16 @@ impl Clock {
             self.depart(who)
         }
     }
-    fn cancel_peer_seeks(&mut self, who: Actor) {
-        for (i, aim) in self.aims.iter_mut().enumerate() {
-            if aim
-                .pending
-                .is_some_and(|p| p.who == who || self.board.decks[i].owner == Some(who))
-            {
-                aim.pending = None;
-            }
-        }
+    fn cancel_waits(&mut self, who: Actor) {
+        let decks = &self.board.decks;
+        self.waits
+            .retain(|w| w.who != who && w.sides().all(|i| decks[i].owner != Some(who)));
     }
     fn depart(&mut self, who: Actor) {
-        self.cancel_peer_seeks(who);
+        self.cancel_waits(who);
         self.pointers.forget(who);
         self.asks.retain(|a| *a != who);
-        if let Some(ids) = &mut self.settings.deck_grants {
-            ids.retain(|a| *a != who);
-        }
+        self.settings.deck_grants.retain(|a| *a != who);
         let Some(peer) = self.participants.remove(&who) else {
             return;
         };
@@ -825,9 +659,6 @@ impl Clock {
                     Op::Release
                 };
                 let _ = self.commit(who, Change::new(i, op, 1.).on(&d));
-            }
-            if self.aims[i].seek.is_some_and(|(a, _)| a == who) {
-                self.aims[i].seek = None;
             }
             // A named invitation never becomes a public one if the recipient leaves.
             if d.recipient == Some(who) {

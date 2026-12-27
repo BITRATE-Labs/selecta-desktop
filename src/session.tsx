@@ -70,6 +70,7 @@ type Ask = {
   startMuted?: boolean;
   startAtZero?: boolean;
   catchFader?: boolean;
+  confirmed?: (id?: string | null) => void;
 };
 export function ConfirmShare({
   s,
@@ -126,10 +127,7 @@ export function ConfirmShare({
       <p>
         <strong>{song.title}</strong> · Deck {letter(i)}
       </p>
-      <p>
-        Anyone in the room can hear and record this track, including people who
-        join while it’s loaded.
-      </p>
+      <p>Anyone in the room can hear and record it.</p>
       {song.privateTrack && (
         <label className="check">
           <input
@@ -138,14 +136,8 @@ export function ConfirmShare({
             checked={unlock === ask}
             onChange={(e) => setUnlock(e.target.checked ? ask : undefined)}
           />
-          Remove this track’s private lock in my library
+          Also unlock it in my library
         </label>
-      )}
-      {song.privateList && (
-        <p>
-          This track is in a private playlist. Future room loads will still ask
-          first.
-        </p>
       )}
       {!exact && (
         <p role="status">
@@ -166,7 +158,7 @@ export function ConfirmShare({
             close();
             const load = async () => {
               if (isComputer(song.id)) {
-                await computerLoad(song, {
+                return computerLoad(song, {
                   side: i,
                   before: ask.before,
                   emptyOnly: ask.emptyOnly,
@@ -175,10 +167,9 @@ export function ConfirmShare({
                   catch: ask.catchFader,
                   allowRoom: ask.invite,
                 });
-                return;
               }
-              if (rowSource(song.id)) {
-                await send("pick_native", {
+              if (rowSource(song.id))
+                return send<string | null>("pick_native", {
                   side: i,
                   key: song.id,
                   epoch: ask.epoch,
@@ -192,8 +183,6 @@ export function ConfirmShare({
                   allowEdit: exact,
                   allowRoom: ask.invite,
                 });
-                return;
-              }
               await send("control", {
                 catch: ask.catchFader,
                 allowRoom: ask.invite,
@@ -210,9 +199,11 @@ export function ConfirmShare({
                 },
               });
               window.dispatchEvent(new Event("desk-changed"));
+              return song.id;
             };
             void load()
-              .then(async () => {
+              .then(async (id) => {
+                ask.confirmed?.(id);
                 if (unlock !== ask) return;
                 await send("privacy", { id: exact, private: false });
                 await reload();
@@ -226,9 +217,19 @@ export function ConfirmShare({
     </Pop>
   );
 }
+/** What a copy button just copied. It says so for a moment. */
+export function useCopied() {
+  const [copied, copy] = useState("");
+  useEffect(() => {
+    if (!copied) return;
+    const stop = window.setTimeout(() => copy(""), 2200);
+    return () => window.clearTimeout(stop);
+  }, [copied]);
+  return [copied, copy] as const;
+}
 function Invite({ room }: { room: Room }) {
-  const [copied, copy] = useState(""),
-    [manual, show] = useState("");
+  const [copied, copy] = useCopied();
+  const [manual, show] = useState("");
   const [failedCopy, copyFailed] = useState(false);
   async function share(value: string) {
     copyFailed(false);
@@ -268,16 +269,11 @@ function Invite({ room }: { room: Room }) {
           : null,
       },
     });
-  useEffect(() => {
-    if (!copied) return;
-    const stop = window.setTimeout(() => copy(""), 2200);
-    return () => window.clearTimeout(stop);
-  }, [copied]);
   function button(
     text: string,
     value: string,
     id: string,
-    hint: string,
+    hint?: string,
     style = "",
   ) {
     return (
@@ -301,7 +297,7 @@ function Invite({ room }: { room: Room }) {
           className="inviteButton primaryLink"
           data-id="enable-room-code"
           disabled={!room.online}
-          data-hint="Anyone with the code can listen. This room stays off the public list."
+          data-hint="Anyone with the code can listen"
           onClick={() => changeCode(true)}
         >
           Create room code
@@ -315,18 +311,18 @@ function Invite({ room }: { room: Room }) {
             "Copy link",
             link,
             "copy-link",
-            "Guests open the decks as listeners.",
+            "Opens as a listener",
             "primaryLink",
           )}
           <div className="codeGroup">
             <code className="roomCode">{code}</code>
-            {button("Copy code", code, "copy-invite", "Join as a listener")}
+            {button("Copy code", code, "copy-invite", undefined)}
           </div>
           {button(
             "Radio link",
             radio,
             "copy-listener",
-            "Listen without the deck controls",
+            "Listen only",
             "listenerInvite",
           )}
         </>
@@ -337,7 +333,7 @@ function Invite({ room }: { room: Room }) {
           // Even as Cancel it turns the code off for everyone.
           data-agent-confirm
           onClick={() => changeCode(false)}
-          data-hint="Stops new code lookups. Current listeners stay connected."
+          data-hint="Current listeners stay"
         >
           {hidden ? "Disable code" : failed ? "Dismiss" : "Cancel"}
         </button>
@@ -389,7 +385,7 @@ function RoomHeader({ r, g }: Group) {
           )}
         </div>
       </div>
-      {g.network.minor >= 5 && <PointerToggle />}
+      <PointerToggle />
     </div>
   );
 }
@@ -565,11 +561,7 @@ function Details({ g, r }: Group) {
                 " ms during playback)"
               : "",
             g.misses ? g.misses + " missing samples" : "",
-            g.recovered
-              ? "Caught up by " +
-                Math.round(g.recovered / 48) +
-                " ms. The mix kept those frames even though this output missed them."
-              : "",
+            g.recovered ? Math.round(g.recovered / 48) + " ms recovered" : "",
             r.reconnects
               ? r.reconnects + " reconnect" + (r.reconnects === 1 ? "" : "s")
               : "",
@@ -653,7 +645,7 @@ function InvitePreview({
       setConnection(0);
       request(false);
       warn(
-        /needs a newer app/i.test(String(err))
+        /needs a newer Selecta/.test(String(err))
           ? "This browser version is too old for the room. Reload the page or open the latest Selecta for Windows."
           : String(err),
       );
@@ -790,9 +782,7 @@ export function RoomSetup({
     if (!sentClose) return;
     const timer = window.setTimeout(() => {
       setSentClose(false);
-      warn(
-        "Room closure hasn’t been confirmed. Check the connection before trying again.",
-      );
+      warn("The room may still be open. Try again.");
     }, 8000);
     return () => window.clearTimeout(timer);
   }, [confirmClose, sentClose]);
@@ -956,13 +946,7 @@ export function RoomSetup({
       )}
       {r.role === "solo" && step === "name" ? (
         <NameStep
-          lead={
-            after === "room"
-              ? "Choose a name before you start a room."
-              : after === "join"
-                ? "Choose a name before you join."
-                : "Welcome to B2B"
-          }
+          lead="Your DJ name"
           skip={after ? undefined : () => go("rooms")}
           back={after ? () => go("rooms") : undefined}
           done={(next) => {
@@ -981,17 +965,11 @@ export function RoomSetup({
             {tracks && (
               <p>
                 {bring
-                  ? "Playback will stop. These tracks will load paused on the same decks and their audio will be shared with the room."
-                  : "This will stop and unload all of your tracks."}
+                  ? "Playback stops. The room can hear these tracks."
+                  : "Loaded decks are cleared."}
               </p>
             )}
-            {s.record && (
-              <p>
-                {s.recordings?.automatic
-                  ? "Selecta’s recording of your set will be saved in Recordings."
-                  : "The recording you started will be finished and saved in Recordings."}
-              </p>
-            )}
+            {s.record && <p>Your recording ends.</p>}
           </div>
           {pending.cmd === "room" && !browserOnly && tracks && (
             <fieldset className="startOptions">
@@ -1081,7 +1059,7 @@ export function RoomSetup({
           )}
           {tab === "room" && hosted && (
             <p className="roomHint">
-              Selecta’s server processes shared tracks in memory.
+              Shared tracks pass through Selecta’s server.
             </p>
           )}
           {tab === "join" && (
@@ -1129,11 +1107,6 @@ export function RoomSetup({
               <option value="extra">40 ms</option>
             </select>
           )}
-          <p className="roomHint">
-            {tab === "room"
-              ? "Guests can listen and ask to play."
-              : "Use the six-character room code or a direct DJ invite."}
-          </p>
           <div className="roomButtons">
             <button
               className="primary"
@@ -1165,19 +1138,18 @@ export function RoomSetup({
               <h3>
                 {r.group.ended === "full" ? "Room is full" : r.group.phase}
               </h3>
-              {s.record && <p>Your recording will be saved in Recordings.</p>}
               <p>
                 {r.group.ended === "expired"
-                  ? "To join another session, ask for a new invite."
+                  ? "Ask for a new invite."
                   : r.group.ended === "update_app"
                     ? "Check for updates before joining again."
                     : r.group.ended === "update_room"
                       ? "Ask the leader to update and make a new room."
                       : r.group.ended === "incompatible"
-                        ? "Ask for a fresh invite."
+                        ? "Ask for a new invite."
                         : r.group.ended === "full"
-                          ? "A room holds eight listeners. Try again later."
-                          : "Your connection has ended."}
+                          ? "Try again later."
+                          : ""}
               </p>
             </div>
           ) : r.group ? (
@@ -1192,41 +1164,20 @@ export function RoomSetup({
           {confirmLeave && !r.group?.ended && (
             <div className="leaveCheck">
               <h3>{s.record ? "Save and leave?" : "Leave the room?"}</h3>
-              {s.record && (
-                <p>
-                  {s.recordings?.automatic
-                    ? "Selecta’s recording of your set"
-                    : "The recording you started"}{" "}
-                  will be saved in Recordings on this computer.
-                </p>
-              )}
               {r.group?.timing.leader === r.role &&
                 r.group.people.length > 1 && (
-                  <p>
-                    {r.group.timing.generation
-                      ? "Your computer keeps time. Pass leadership before you quit the app."
-                      : "Keep this computer on or pass leadership to a friend first."}
-                  </p>
+                  <p>You lead this room. Pass leadership before you quit.</p>
                 )}
-              <p>
-                {!r.group
-                  ? "This will disconnect your friend."
-                  : partial
-                    ? "You’re still sending audio. Leaving now could pause that deck for everyone."
-                    : "Other DJs can take over your decks."}
-              </p>
+              {r.group && partial && (
+                <p>Leaving can pause your track for everyone.</p>
+              )}
             </div>
           )}
           {confirmClose && (
             <div className="leaveCheck" role="alert">
               <h3>Close the room for everyone?</h3>
-              <p>
-                Playback stops for all DJs and listeners. Room codes and invite
-                links will stop working.
-              </p>
-              {s.record && (
-                <p>Your recording ends here and is saved in Recordings.</p>
-              )}
+              <p>Playback stops for everyone. Codes and links stop working.</p>
+              {s.record && <p>Your recording ends.</p>}
             </div>
           )}
           {r.group?.ended ? (

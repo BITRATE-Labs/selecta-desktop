@@ -1,4 +1,5 @@
 dialog:has(> .settingsPage) {
+  top: 0;
   width: 100vw;
   height: 100dvh;
   max-width: none;
@@ -14,7 +15,8 @@ dialog[open]:has(> .settingsPage) {
   flex-direction: column;
 }
 dialog:has(> .settingsPage) > .popHead {
-  padding: 12px 20px;
+  /* Its close button is where the cog was. */
+  padding: 12px calc(var(--window-tools) + 3px) 12px 20px;
   margin: 0;
   border-bottom: 1px solid var(--line);
   background: #10141a;
@@ -40,7 +42,7 @@ dialog:has(> .settingsPage) .popHead button:first-child {
 }
 .settingsPage {
   display: grid;
-  grid-template-columns: clamp(220px, 24vw, 320px) 1fr;
+  grid-template-columns: clamp(22rem, 24vw, 32rem) 1fr;
   flex: 1;
   min-height: 0;
 }
@@ -74,7 +76,8 @@ dialog:has(> .settingsPage) .popHead button:first-child {
 .settingsBody {
   min-width: 0;
   overflow: auto;
-  padding: 30px max(28px, calc((100% - 680px) / 2)) 60px;
+  /* Beside the menu, and lines no longer than can be read. */
+  padding: 30px max(28px, calc(100% - 40px - 72rem)) 60px 40px;
   font-size: 1.45rem;
 }
 .settingsBody h2 {
@@ -139,13 +142,6 @@ dialog:has(> .settingsPage) .popHead button:first-child {
 .labRow > :is(input, small) {
   grid-column: 2;
   grid-row: 1;
-}
-.labRow .labNote {
-  grid-column: 1;
-  padding-left: 23px;
-  color: var(--muted);
-  font-weight: 400;
-  line-height: 1.5;
 }
 .labOption > label > span {
   display: inline-flex;
@@ -312,4 +308,65 @@ dialog:has(> .settingsPage) .popHead button:first-child {
 .settingsResults label small {
   margin-left: auto;
   margin-right: 12px;
+}
+
+button.resetSetting {
+  flex: 0 0 auto;
+  padding: 3px 5px;
+  font-size: 1.2rem;
+  min-height: 24px;
+  color: var(--accent);
+}
+
+.settingsHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settingRow:has(> .resetSetting) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settingRow:has(> .resetSetting) > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.settingResets:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-block: 6px;
+}
+.resetAll {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 26px;
+}
+.resetAll button + button {
+  margin-left: 10px;
+}
+
+.settingsBody .bpmLimits {
+  flex-wrap: wrap;
+}
+.settingsBody .bpmLimits > span {
+  flex: 1 1 210px;
+  gap: 4px;
+}
+.settingsBody .bpmLimits label:not(.check) {
+  flex-direction: column;
+  align-items: start;
+  gap: 5px;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+.bpmLimits input {
+  width: 9rem;
+}
+.bpmLimits [role="alert"] {
+  color: var(--amber);
 }

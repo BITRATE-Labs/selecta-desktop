@@ -27,97 +27,52 @@ struct Head {
     starts: u32,
 }
 impl Core {
-    // A whole file uses at most 64,000 groups of four bytes. Return one
-    // contiguous buffer instead of serializing 256,000 JSON numbers. Clone
-    // the immutable source under its lock and copy bytes after releasing it.
-    pub fn waveform(&self, id: Id) -> Result<Vec<u8>> {
-        let session = {
-            let mode = self.mode.lock();
-            match &*mode {
-                Mode::Review(_, player) => {
-                    let player = player.clone();
-                    drop(mode);
-                    let history = player.lock().history.clone();
-                    if let Some(bins) = history.previews.get(&id) {
-                        return Ok(bins.as_flattened().to_vec());
-                    }
-                    None
+    /// The clip the mix or the replay plays, or the room's before its deck is
+    /// ready.
+    pub fn clip(&self, id: Id) -> Option<Arc<Clip>> {
+        let mut room = None;
+        let playing = match &*self.mode.lock() {
+            Mode::Review(_, p) => p.lock().source_clip(id),
+            Mode::Active(s) => {
+                if let Some(group) = &s.status.lock().group {
+                    room = group.clips.get(&id).cloned();
                 }
-                Mode::Active(s) => Some((s.status.clone(), s.live.clone())),
-            }
-        };
-        if let Some((status, live)) = session {
-            // The compact room overview is for peers without local audio.
-            let active = self.lib.cached(id).or_else(|| {
-                live.lock()
-                    .mix
+                let live = s.live.lock();
+                live.mix
                     .clips
                     .iter()
                     .flatten()
                     .find(|c| c.id == id)
                     .cloned()
-            });
-            if let Some(clip) = active
-                .as_ref()
-                .filter(|c| !c.remote() && !c.peaks.is_empty())
-            {
-                return Ok(clip.peaks.as_flattened().to_vec());
             }
-            let bins = status
-                .lock()
-                .group
-                .as_ref()
-                .and_then(|g| g.previews.get(&id))
-                .cloned();
-            if let Some(bins) = bins {
-                return Ok(bins.as_flattened().to_vec());
-            }
-            if let Some(clip) = active.filter(|c| !c.peaks.is_empty()) {
-                return Ok(clip.peaks.as_flattened().to_vec());
-            }
-        }
-        let clip = match self.lib.cached(id) {
-            Some(clip) => clip,
-            None => self.lib.load(id)?,
         };
-        Ok(clip.peaks.as_flattened().to_vec())
+        playing.or(room)
     }
-
-    /// Two bytes per waveform bin, measured when the track was loaded. Empty
-    /// when only the room's compact overview is here.
-    pub fn wave_swings(&self, id: Id) -> Vec<u8> {
-        let clip = self.lib.cached(id).or_else(|| match &*self.mode.lock() {
-            Mode::Review(..) => None,
-            Mode::Active(s) => s
-                .live
-                .lock()
-                .mix
-                .clips
-                .iter()
-                .flatten()
-                .find(|c| c.id == id)
-                .cloned(),
-        });
-        clip.map_or_else(Vec::new, |c| c.swings.as_flattened().to_vec())
+    // A whole file uses at most 64,000 bins of six bytes. Return one contiguous
+    // buffer instead of serializing 384,000 JSON numbers, and copy it after
+    // releasing every lock.
+    pub fn waveform(&self, id: Id) -> Result<Vec<u8>> {
+        // This computer's own copy is whole, also while a room sends the same.
+        // Another computer of this DJ sends its whole picture first.
+        let arriving = self.lib.arriving(id).map(|track| track.clip.clone());
+        let own = self.lib.cached(id).or(arriving);
+        if let Some(clip) = own.or_else(|| self.clip(id)) {
+            return Ok(clip.wave());
+        }
+        // A replay keeps an outline of each track for computers without it.
+        let history = match &*self.mode.lock() {
+            Mode::Review(_, p) => Some(p.lock().history.clone()),
+            Mode::Active(_) => None,
+        };
+        if let Some(peaks) = history.as_ref().and_then(|h| h.previews.get(&id)) {
+            let swings = Clip::even_swings(peaks);
+            return Ok([peaks.as_flattened(), swings.as_flattened()].concat());
+        }
+        Ok(self.lib.load(id)?.wave())
     }
 
     pub fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {
-        let clip = {
-            let mode = self.mode.lock();
-            match &*mode {
-                Mode::Review(_, p) => p.lock().source_clip(query.id),
-                Mode::Active(s) => s
-                    .live
-                    .lock()
-                    .mix
-                    .clips
-                    .iter()
-                    .flatten()
-                    .find(|c| c.id == query.id)
-                    .cloned(),
-            }
-        }
-        .context("Track changed")?;
+        let clip = self.clip(query.id).context("Track changed")?;
         query.measure(&clip)
     }
     pub fn motion(&self) -> Option<Motion> {

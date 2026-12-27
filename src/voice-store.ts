@@ -5,14 +5,17 @@ import { complain, send, type Person, type Role, type Snapshot } from "./api";
 import { on } from "./flags";
 import { canPickOutput, VoiceAudio, voiceDevices } from "./voice-audio";
 import { absent, VoiceCall, voiceMail, type Inbox } from "./voice-call";
-import { acceptableSignal, voiceRoster } from "./voice-policy";
+import { acceptableSignal, ringSize, voiceRoster } from "./voice-policy";
 import {
   loadVoice,
+  currentVoice,
   sameDevice,
   saveVoice,
   type VoiceSettings,
 } from "./voice-settings";
 import { eventCode, Presses, Talk } from "./voice-talk";
+import { seen as seenSettings, subscribeSettings } from "./settings-store";
+import { same } from "./settings-values";
 
 const desktop = "__TAURI_INTERNALS__" in window;
 export const voiceSupported =
@@ -53,6 +56,7 @@ export const gateSettings = (s: VoiceSettings) => ({
 });
 export function openSheet(which: typeof sheet) {
   sheet = which;
+  if (which === "settings") seenSettings("voice");
   if (!which) {
     audio?.hearBack(false);
     if (!call) dropAudio();
@@ -123,6 +127,7 @@ export async function openOutput() {
 export async function openMic() {
   const a = sound();
   const opened = await a.openMic(settings.mic, settings.noise);
+  if (audio !== a) return false;
   // "Just listen" was chosen while it opened.
   if (settings.listen) a.closeMic();
   if (opened && a.mic && a.mic.id !== settings.mic?.id) change({ mic: a.mic });
@@ -136,10 +141,16 @@ export async function showDevices() {
 }
 
 export function change(patch: Partial<VoiceSettings>) {
+  const next = { ...settings, ...patch };
+  saveVoice(next, patch);
+  applySettings(next);
+}
+subscribeSettings(() => applySettings(settings));
+function applySettings(source: VoiceSettings) {
   const before = settings;
-  settings = { ...settings, ...patch };
-  if (settings.speakers) settings.mode = "push";
-  saveVoice(settings);
+  const next = currentVoice(source);
+  if (same(before, next)) return;
+  settings = next;
   talk.set(settings);
   audio?.setGate(gateSettings(settings));
   audio?.setLevels(settings.volume, talk.deaf);
@@ -240,7 +251,7 @@ export async function join(confirmed = false) {
     talk.deaf = false;
     // Voice activity never starts by sending the room.
     talk.muted = settings.mode === "voice" || settings.listen;
-    a.mute(talk.muted);
+    a.mute(talk.silent);
     if (settings.listen) a.closeMic();
     const [ready] = await Promise.all([
       openOutput(),
@@ -286,7 +297,7 @@ export async function join(confirmed = false) {
     // friends hear nothing.
     a.hearBack(false);
     sheet = "";
-    call.setFlags(talk.muted, talk.deaf);
+    apply();
     call.start();
     // Main may have moved here while this opened.
     guard();
@@ -304,11 +315,16 @@ window.addEventListener("pagehide", leave);
 
 // --- Talking -------------------------------------------------------------
 
+// A device can take seconds to open. A later Mute or Deafen, including
+// Just listen, must still hold when the DJ goes off air.
+let muteChange = 0;
 export async function setMuted(muted: boolean, tone = true) {
   if (!call || !audio) return;
+  const request = ++muteChange;
   if (!muted && !audio.track) {
     if (settings.listen) change({ listen: false });
-    if (!(await openMic()) || !call) return refresh();
+    if (!(await openMic()) || !call || !audio?.track || request !== muteChange)
+      return refresh();
   }
   talk.setMuted(muted);
   apply();
@@ -323,6 +339,7 @@ export function justListen() {
   refresh();
 }
 export function setDeaf(deaf: boolean) {
+  muteChange++;
   talk.setDeaf(deaf);
   apply();
 }
@@ -330,14 +347,14 @@ function apply() {
   audio?.mute(talk.silent);
   audio?.setLevels(settings.volume, talk.deaf);
   audio?.renew();
-  call?.setFlags(talk.muted || !audio?.track, talk.deaf);
+  call?.setFlags(talk.muted || talk.onAir || !audio?.track, talk.deaf);
   refresh();
 }
 /** Shown for a moment when Talk is pressed while muted. */
 export let blocked = false;
 let unblock = 0;
 export function press(from: string) {
-  if (!call) return;
+  if (!call || talk.onAir) return;
   if (!talk.down(from)) {
     blocked = true;
     window.clearTimeout(unblock);
@@ -357,7 +374,8 @@ export function letGo(from: string) {
   audio?.renew();
   refresh();
 }
-export const talking = () => !!call && !!audio?.report.open && !audio.testing;
+export const talking = () =>
+  !!call && !talk.silent && !!audio?.report.open && !audio.testing;
 
 // The key. Selecta for Windows looks for it, also behind other windows. A
 // browser hears it only while this page has the focus.
@@ -421,7 +439,28 @@ export function voiceSnapshot(s: Snapshot) {
     room = s.room;
     call?.sync(room);
   }
-  const { choice } = s.audio;
+  syncAudienceMic(s);
+  syncMainOutput(s.audio);
+}
+
+function syncAudienceMic(s: Snapshot) {
+  // The clock accepted the switch before the speakers reach it. Pause on
+  // that first confirmation, and resume only when both boards are clear.
+  // During a drop voice chat can stay connected while the board is stale.
+  const onAir =
+    !!room &&
+    room.role !== "solo" &&
+    !room.group?.ended &&
+    (room.online
+      ? s.plan?.mic?.who === room.role || s.view.board.mic?.who === room.role
+      : talk.onAir);
+  if (onAir !== talk.onAir) {
+    talk.setOnAir(onAir);
+    if (call || joining) apply();
+  }
+}
+
+function syncMainOutput({ choice }: Snapshot["audio"]) {
   // Empty while another output opens. That is not a move away from the crowd.
   const next = choice.asio ? "" : choice.main || main;
   if (next !== main) {
@@ -478,18 +517,16 @@ let painter = 0;
 let loud = false;
 export const tooLoud = "Too loud here for voice activity. Use push to talk.";
 /** What stands between you and your friends, in one line. */
-export const trouble = () =>
-  call?.state === "reconnecting"
-    ? "Reconnecting voice chat…"
-    : audio?.outputLost
-      ? "Headphones unplugged. Voice is silent."
-      : audio?.barred
-        ? "The crowd would hear your friends there. Voice is silent."
-        : call && audio?.micMessage
-          ? audio.micMessage
-          : loud
-            ? tooLoud
-            : notice;
+export const trouble = () => {
+  if (call?.state === "reconnecting") return "Reconnecting voice chat…";
+  if (audio?.outputLost) return "Headphones unplugged. Voice is silent.";
+  if (audio?.barred)
+    return "The crowd would hear your friends there. Voice is silent.";
+  if (call && audio?.micMessage) return audio.micMessage;
+  if (call && talk.onAir && audio?.track)
+    return "Your chat mic is paused while you’re on air.";
+  return loud ? tooLoud : notice;
+};
 const heard = new Map<string, number>();
 const rings = (role: string) =>
   document.querySelectorAll<HTMLElement>(
@@ -500,27 +537,38 @@ const rings = (role: string) =>
 function paint() {
   if (!call || !room) return;
   const now = performance.now();
-  const speaking = (role: string, on: boolean) => {
+  /** `level` in dB of full scale. */
+  const speaking = (role: string, on: boolean, level: number, mute = false) => {
     if (on) heard.set(role, now);
-    const lit = now - (heard.get(role) ?? -Infinity) < 250;
-    for (const el of rings(role))
-      if (el.hasAttribute("data-speaking") !== lit)
-        el.toggleAttribute("data-speaking", lit);
+    const lit = !mute && now - (heard.get(role) ?? -Infinity) < 250;
+    for (const el of rings(role)) {
+      el.toggleAttribute("data-speaking", lit);
+      el.toggleAttribute("data-muted", mute && !lit);
+      if (lit) el.style.setProperty("--loud", ringSize(level).toFixed(2));
+    }
   };
-  speaking(room.role, talking());
+  speaking(
+    room.role,
+    talking(),
+    audio?.report.level ?? -100,
+    talk.muted || talk.onAir || !audio?.track,
+  );
   const noisy = !!audio?.report.loud && settings.mode === "voice";
   if (noisy !== loud) {
     loud = noisy;
     refresh();
   }
-  // From what arrives, so it also works for friends on an older Selecta.
-  for (const [id, link] of call.links)
-    speaking(id, (link.peer?.level() ?? 0) > 0.008);
+  for (const [id, link] of call.links) {
+    const peak = link.peer?.level() ?? 0;
+    speaking(id, peak > 0.008, 20 * Math.log10(peak + 1e-5), link.muted);
+  }
 }
 function clearRings() {
   heard.clear();
-  for (const el of document.querySelectorAll("[data-speaking]"))
+  for (const el of document.querySelectorAll("[data-speaking],[data-muted]")) {
     el.removeAttribute("data-speaking");
+    el.removeAttribute("data-muted");
+  }
 }
 
 /** The headphones the DJ already uses for cueing, if the browser has them. */

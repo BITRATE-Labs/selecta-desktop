@@ -43,7 +43,7 @@ test("only trouble gets a warning", () => {
   // Without a saved password nothing reconnects, so the warning must say so.
   assert.match(
     streamProblem(s("lost", { retrying: true })).help,
-    /keeps trying/,
+    /Reconnecting/,
   );
   assert.match(streamProblem(s("lost")).short, /warnings off/);
 });

@@ -13,14 +13,10 @@ import {
 import { openSharing, roomShareCount } from "./sharing";
 import "./startup-room.css";
 
-const key = "selecta-startup-room-v1";
-function stored() {
-  try {
-    return readPreset(JSON.parse(localStorage.getItem(key) ?? "null"));
-  } catch {
-    return null;
-  }
-}
+import { getSetting, setSetting, settingsSaved } from "./settings-store";
+const stored = () => readPreset(getSetting("room.startup"));
+/** A saved startup room opens at launch, and any dialog would cancel it. */
+export const startsRoom = () => !!stored();
 function defaults(): Preset {
   const dj = djName(savedName());
   return {
@@ -72,11 +68,11 @@ function Editor({
   const [persisted, setPersisted] = useState(enabled);
   const [status, report] = useState("");
   const valid = readPreset(p);
-  function save() {
+  async function save() {
     if (on && !valid) return;
     try {
-      if (on) localStorage.setItem(key, JSON.stringify(valid));
-      else localStorage.removeItem(key);
+      setSetting("room.startup", on ? valid : null);
+      await settingsSaved();
       setPersisted(on);
       report(on ? "Startup room saved" : "Selecta will open solo");
     } catch {
@@ -162,17 +158,6 @@ function Editor({
               onChange={(e) => set({ ...p, reactions: e.target.checked })}
             />
           </label>
-          <p>
-            {p.listed
-              ? "Anyone can listen when Selecta opens."
-              : "Listeners need a code."}{" "}
-            {!p.requests
-              ? "DJ requests are off."
-              : !p.autoApprove && "You approve DJs."}{" "}
-            {p.openControl
-              ? "DJs can control every deck."
-              : "DJs can take empty decks."}
-          </p>
           {p.autoApprove && <ShareWarning />}
         </>
       )}

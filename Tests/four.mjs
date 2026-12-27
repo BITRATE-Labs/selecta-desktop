@@ -91,8 +91,15 @@ for (const row of blocks) {
     if (op === "pause") playing[side] = false;
     if (op === "fader") gains[side] = value;
   }
-  assert.deepEqual(row.pos, pos, "source positions at " + frame);
-  assert.deepEqual(row.play, playing);
+  // The score has four channels. The recording also carries the four empty
+  // slots, which must stay parked and silent for the whole take.
+  assert.deepEqual(
+    row.pos,
+    [...pos, 0, 0, 0, 0],
+    "source positions at " + frame,
+  );
+  assert.deepEqual(row.play, [...playing, false, false, false, false]);
+  assert.deepEqual(row.phones.cue.slice(4), [false, false, false, false]);
   const peaks = [0, 0, 0, 0, 0, 0];
   if (playing.every(Boolean) && gains.every(Boolean)) together += row.n;
   if (playing[cue] && !gains[cue] && row.phones.cue[cue]) isolated += row.n;

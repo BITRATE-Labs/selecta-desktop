@@ -1,15 +1,7 @@
 import type { PhraseMarker, PhraseOverride, Song } from "./api";
 import { nearestBeat } from "./editor-time.ts";
 
-export const kinds = [
-  "phrase",
-  "drop",
-  "intro",
-  "build",
-  "hype",
-  "break",
-  "outro",
-] as const;
+export const kinds = ["intro", "build", "drop", "break", "outro"] as const;
 
 export function reviseMarker(
   edits: PhraseOverride[],
@@ -27,35 +19,6 @@ export function reviseMarker(
       ...(replacement && { replacement: { ...replacement, origin: "manual" } }),
     });
   return next;
-}
-
-export function movePhrase(
-  edits: PhraseOverride[],
-  rows: PhraseMarker[],
-  index: number,
-  at: number,
-  beat: number,
-  length: number,
-) {
-  const row = rows[index],
-    previous = rows[index - 1],
-    next = rows[index + 1]?.at ?? length;
-  if (
-    !row ||
-    !(beat > 0) ||
-    !Number.isSafeInteger(at) ||
-    at < 0 ||
-    at === row.at ||
-    at >= next ||
-    (previous && at <= (previous.bass_at ?? previous.at))
-  )
-    return;
-  const moved = { ...row, at };
-  if (row.bass_at != null) {
-    moved.bass_at = at + (row.bass_at - row.at);
-    if (moved.bass_at >= next) return;
-  }
-  return reviseMarker(edits, row, moved);
 }
 
 // Work from the saved positions on every preview so toggling and nudging never compound.
@@ -86,6 +49,19 @@ export function gridMarkerDraft(
   return { count, edits: shifted, blocked };
 }
 
+function invalidLegacyBass(
+  row: { kind: string; at: number; bass?: number | null },
+  length: number,
+) {
+  return (
+    row.bass != null &&
+    (row.kind !== "drop" ||
+      !Number.isSafeInteger(row.bass) ||
+      row.bass <= row.at ||
+      row.bass >= length)
+  );
+}
+
 export function legacyPhrases(
   raw: string,
   length: number,
@@ -106,15 +82,13 @@ export function legacyPhrases(
         edits.push({ original: { at: row.at } });
         continue;
       }
-      if (!kinds.includes(row.kind)) return;
       if (
-        row.bass != null &&
-        (row.kind !== "drop" ||
-          !Number.isSafeInteger(row.bass) ||
-          row.bass <= row.at ||
-          row.bass >= length)
+        row.kind !== "phrase" &&
+        row.kind !== "hype" &&
+        !kinds.includes(row.kind)
       )
         return;
+      if (invalidLegacyBass(row, length)) return;
       edits.push({
         replacement: {
           at: row.at,

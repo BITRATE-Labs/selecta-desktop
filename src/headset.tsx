@@ -5,15 +5,27 @@ import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import "./headset.css";
 
-const initial = {
-  width: 1.45,
-  distance: 1.45,
-  height: 0.04,
-  large: false,
-  pair: 0,
-  beats: 16,
-};
-type Options = typeof initial;
+import { getSetting, setSettings, subscribeSettings } from "./settings-store";
+import { reset } from "./reset-setting";
+const fields = [
+  "width",
+  "height",
+  "distance",
+  "large",
+  "pair",
+  "beats",
+] as const;
+function saved() {
+  return {
+    width: getSetting("headset.width"),
+    height: getSetting("headset.height"),
+    distance: getSetting("headset.distance"),
+    large: getSetting("headset.large"),
+    pair: getSetting("headset.pair"),
+    beats: getSetting("headset.beats"),
+  };
+}
+type Options = ReturnType<typeof saved>;
 export type MonitorStatus = {
   requested: boolean;
   active: boolean;
@@ -37,28 +49,6 @@ const sliders = [
   ["distance", "Distance", 0.65, 3.5],
   ["height", "Above eye level", -0.7, 0.9],
 ] as const;
-const key = "selecta.monitor.v1";
-function saved(): Options {
-  try {
-    const cfg = JSON.parse(localStorage.getItem(key) ?? "null") as Options;
-    if (
-      cfg &&
-      typeof cfg.large === "boolean" &&
-      [8, 16, 32].includes(cfg.beats) &&
-      Number.isInteger(cfg.pair) &&
-      panels[cfg.pair] &&
-      sliders.every(
-        ([id, , min, max]) =>
-          Number.isFinite(cfg[id]) && cfg[id] >= min && cfg[id] <= max,
-      )
-    )
-      return cfg;
-  } catch {
-    /* A damaged view preference never blocks playback. */
-  }
-  return initial;
-}
-
 // Keep last-close and next-open ordered even when moving a slider.
 // Only an explicit press can start OpenVR, never restoring preferences.
 let updates = Promise.resolve();
@@ -119,6 +109,13 @@ export function Headset({ close }: { close: () => void }) {
     let alive = true,
       timer = 0;
     configure(latest.current, true);
+    const unsubscribe = subscribeSettings(() => {
+      const next = saved();
+      if (fields.every((k) => next[k] === latest.current[k])) return;
+      set(next);
+      latest.current = next;
+      configure(next, true);
+    });
     async function check() {
       try {
         const s = await send<MonitorStatus>("headset_state");
@@ -134,19 +131,16 @@ export function Headset({ close }: { close: () => void }) {
       alive = false;
       window.clearTimeout(timer);
       window.clearTimeout(pointer.current);
+      unsubscribe();
       configure(latest.current, false);
     };
   }, []);
   function change(patch: Partial<Options>) {
-    const next = { ...latest.current, ...patch };
-    set(next);
-    latest.current = next;
-    configure(next, true);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      complain("Couldn’t save display settings");
-    }
+    setSettings(
+      Object.fromEntries(
+        Object.entries(patch).map(([k, v]) => ["headset." + k, v]),
+      ),
+    );
   }
   const wake = () => {
     hide(false);
@@ -190,16 +184,6 @@ export function Headset({ close }: { close: () => void }) {
           <Icon name={full ? "settings" : "one"} />
           {full ? "Back to settings · Esc" : "Fill window"}
         </button>
-        <div className="monitorInfo">
-          <div className="monitorMode">
-            <Icon name="lock" size={15} />
-            <b>Locked in place</b>
-          </div>
-          <span>
-            Mix from your controller or desktop. The panel ignores hand
-            movements.
-          </span>
-        </div>
         <div className="monitorAside">
           <div className="monitorLabels">
             <label>
@@ -275,7 +259,7 @@ export function Headset({ close }: { close: () => void }) {
             <button
               className="bare"
               data-id="monitor-reset"
-              onClick={() => change(initial)}
+              onClick={() => reset(fields.map((k) => "headset." + k))}
             >
               <Icon name="reset" />
               Reset
@@ -291,17 +275,9 @@ export function Headset({ close }: { close: () => void }) {
           </div>
         </div>
         <div className="monitorAction">
-          {status?.error ? (
-            <span className="bad" role="alert">
-              {status.error}
-            </span>
-          ) : (
-            <small>
-              {active
-                ? "Look straight ahead and recenter to move the panel. Closing settings leaves it on."
-                : "Start SteamVR, then look straight ahead when you show the panel."}
-            </small>
-          )}
+          <span className="bad" role="alert">
+            {status?.error}
+          </span>
           <button
             data-id="monitor-switch"
             disabled={!status}

@@ -1,0 +1,408 @@
+import { AudienceMic } from "./audience-mic";
+import { useAutoMix } from "./use-auto-mix";
+import { StreamAlert } from "./obs-connect";
+import { type Side, type Snapshot, db, issue, letter } from "./api";
+import { HealthLine } from "./health";
+import { Icon } from "./icons";
+import { Zoom } from "./deck";
+import { useLayout } from "./layout";
+import { keys } from "./shortcuts";
+import { on } from "./flags";
+import { MarkMix } from "./mix-context";
+
+import type { RefCallback, RefObject, ReactNode } from "react";
+import type { ShowPanel } from "./app/panels";
+import type { useDeckSelection } from "./app/view";
+
+type DeskView = ReturnType<typeof useLayout>;
+type AutoMix = ReturnType<typeof useAutoMix>;
+
+function LibraryControls({
+  review,
+  browsing,
+  autoMix,
+  view: { layout, patch },
+  setLayoutSlot,
+}: {
+  review: Snapshot["review"];
+  browsing: boolean;
+  autoMix: AutoMix;
+  view: DeskView;
+  setLayoutSlot: RefCallback<HTMLDivElement>;
+}) {
+  return (
+    <>
+      {autoMix.visible && !review && (
+        <button
+          type="button"
+          data-id="auto-mix"
+          aria-pressed={autoMix.on}
+          className={autoMix.on ? "lit" : "bare"}
+          onClick={autoMix.toggle}
+          data-hint={autoMix.on ? undefined : "Fades through the queue"}
+        >
+          {autoMix.on ? "Stop Auto Mix" : "Auto Mix"}
+        </button>
+      )}
+      {!review && (
+        <button
+          className="bare"
+          data-id="toggleLibrary"
+          data-agent="toggleLibrary"
+          aria-label="Library"
+          aria-pressed={layout.library}
+          onClick={() => patch({ library: !layout.library })}
+        >
+          <Icon name="library" />
+          <span>Library</span>
+        </button>
+      )}
+      {browsing && !review && (
+        <div className="libraryLayoutSlot" ref={setLayoutSlot} />
+      )}
+    </>
+  );
+}
+
+function statusMessage(
+  room: Snapshot["room"],
+  review: Snapshot["review"],
+  show: ShowPanel,
+) {
+  if (review) return "Offline review";
+  if (!room || room.role === "solo") return "Offline";
+  if (!room.online) return room.group?.phase || "Waiting for a friend";
+  if (!room.group)
+    return "Connected · " + room.rtt_ms.toFixed(0) + " ms round trip";
+  return (
+    <button className="bare roomStatus" onClick={() => show("room")}>
+      {room.group.transfers.length ? "Sharing audio" : "In sync"}
+    </button>
+  );
+}
+
+function RoomStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
+  const { room, review } = s;
+  const live = !!room && room.role !== "solo" && !review;
+  return (
+    <>
+      <span className="state">
+        <i />
+        {statusMessage(room, review, show)}
+      </span>
+      {live && !!s.late && <b className="bad">{s.late} late moves</b>}
+    </>
+  );
+}
+
+function liveLoadHint(
+  liveLoad: boolean,
+  autoMix: AutoMix,
+  muteLoad: boolean,
+  s: Snapshot,
+) {
+  if (!liveLoad) return "Tracks load paused";
+  if (autoMix.on) return "Paused by Auto Mix";
+  if (muteLoad) return "Starts in sync, fader down · Alt-drag: paused";
+  return s.deck_settings.smart_load
+    ? "Starts in sync at the fader level · Double-click: fader down · Alt-drag: paused"
+    : "Starts in sync at the fader level · Alt-drag: paused";
+}
+
+export function LibraryBar({
+  s,
+  browsing,
+  view,
+  autoMix,
+  setLayoutSlot,
+  show,
+  maximumZoom,
+  liveLoad,
+  muteLoad,
+  changeLive,
+}: {
+  s: Snapshot;
+  browsing: boolean;
+  view: DeskView;
+  autoMix: AutoMix;
+  setLayoutSlot: RefCallback<HTMLDivElement>;
+  show: ShowPanel;
+  maximumZoom: number;
+  liveLoad: boolean;
+  muteLoad: boolean;
+  changeLive: (enabled: boolean) => void;
+}) {
+  const { review } = s,
+    b = s.view.board,
+    { layout, patch } = view;
+  return (
+    <>
+      <LibraryControls
+        review={review}
+        browsing={browsing}
+        autoMix={autoMix}
+        view={view}
+        setLayoutSlot={setLayoutSlot}
+      />
+      <RoomStatus s={s} show={show} />
+      {layout.detail && (
+        <Zoom layout={layout} patch={patch} maximum={maximumZoom} />
+      )}
+      {!review && (
+        <button
+          className="bare liveLoadToggle"
+          data-id="live-load"
+          aria-label="Live load"
+          aria-pressed={liveLoad}
+          data-hint={liveLoadHint(liveLoad, autoMix, muteLoad, s)}
+          onClick={() => changeLive(!liveLoad)}
+        >
+          Live load
+          <span aria-hidden="true">{liveLoad ? "On" : "Off"}</span>
+        </button>
+      )}
+      <MarkMix playing={b.decks.some((deck) => deck.playing)} />
+    </>
+  );
+}
+
+export function Countdown({
+  s,
+  view: { layout, patch },
+  selection: { pair, pickPair },
+  pairOptions,
+  bothLoaded,
+  prompt,
+}: {
+  s: Snapshot;
+  view: DeskView;
+  selection: ReturnType<typeof useDeckSelection>;
+  pairOptions: [Side, Side][];
+  bothLoaded: boolean;
+  prompt: string;
+}) {
+  if (s.review || (!layout.guidance && !layout.swap)) return null;
+  return (
+    <>
+      {pairOptions.length > 1 && (
+        <div className="pair">
+          <select
+            aria-label="Deck pair"
+            value={pair.join()}
+            onChange={(e) => pickPair(e.target.value)}
+          >
+            {pairOptions.map((p) => (
+              <option key={p.join()} value={p.join()}>
+                {p.map(letter).join(" + ")}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {layout.guidance && bothLoaded && (
+        <button
+          className="bare guide"
+          onClick={() => patch({ guidance: false })}
+          data-hint="Hide countdown"
+        >
+          {prompt}
+          <Icon name="close" size={13} />
+        </button>
+      )}
+    </>
+  );
+}
+
+function ImportStatus({ s, folder }: { s: Snapshot; folder: () => void }) {
+  const { room, review, record: active } = s;
+  const live = !!room && room.role !== "solo" && !review;
+  return (
+    <>
+      {s.grids && !s.importing.active && !review && !live && !active && (
+        <button
+          className="bare"
+          data-id="grid-progress"
+          data-hint="Stop background analysis"
+          onClick={() => issue("cancel_grids")}
+        >
+          {s.grids.paused ? "Analysis paused" : "Analyzing tracks"}{" "}
+          {s.grids.done}/{s.grids.total}
+          <Icon name="close" size={12} />
+        </button>
+      )}
+      {s.importing.active && (
+        <button className="bare" onClick={folder}>
+          {s.importing.total
+            ? s.importing.completed.toLocaleString() +
+              " / " +
+              s.importing.total.toLocaleString()
+            : "Reading music…"}
+        </button>
+      )}
+    </>
+  );
+}
+
+function Speakers({
+  s,
+  previousSpeakers,
+}: {
+  s: Snapshot;
+  previousSpeakers: RefObject<number>;
+}) {
+  return (
+    <div
+      className={
+        "speakerLevel" + (s.audio.local.speakers === 0 ? " silent" : "")
+      }
+    >
+      <button
+        className="bare"
+        data-id="speaker-mute"
+        aria-label={
+          s.audio.local.speakers ? "Mute speakers" : "Unmute speakers"
+        }
+        aria-pressed={s.audio.local.speakers === 0}
+        data-hint={
+          s.audio.local.speakers
+            ? "This computer only"
+            : "Restore speaker level"
+        }
+        onClick={() => {
+          if (s.audio.local.speakers)
+            previousSpeakers.current = s.audio.local.speakers;
+          void issue(
+            "speakers",
+            {
+              value: s.audio.local.speakers ? 0 : previousSpeakers.current,
+            },
+            "speakers",
+          );
+        }}
+      >
+        <Icon
+          name={s.audio.local.speakers ? "speaker" : "speakerOff"}
+          size={16}
+        />
+        <span>Speakers</span>
+      </button>
+      <input
+        type="range"
+        data-id="speaker-level"
+        min={0}
+        max={1000}
+        aria-label="Speaker level on this computer"
+        aria-valuetext={
+          s.audio.local.speakers ? db(s.audio.local.speakers) : "Muted"
+        }
+        data-hint={
+          "Speakers only · " +
+          (s.audio.local.speakers ? db(s.audio.local.speakers) : "Muted")
+        }
+        value={Math.round(Math.sqrt(s.audio.local.speakers) * 1000)}
+        onChange={(e) =>
+          void issue(
+            "speakers",
+            { value: (e.currentTarget.valueAsNumber / 1000) ** 2 },
+            "speakers",
+          )
+        }
+        onDoubleClick={() => void issue("speakers", { value: 1 }, "speakers")}
+      />
+    </div>
+  );
+}
+
+function AudioStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
+  const { review } = s;
+  return (
+    <>
+      {review ? (
+        <span>Master peak {db(review.inspect.row.levels.master)}</span>
+      ) : (
+        <button
+          data-id="audio-settings"
+          className={"bare audioDetail " + (s.audio.error ? "bad" : "")}
+          onClick={() => show("audio")}
+          data-hint={s.audio.error ? undefined : s.audio.detail}
+        >
+          <Icon name="phones" size={14} />
+          {s.audio.error ||
+            (!s.audio.running
+              ? "Audio stopped"
+              : s.audio.separate
+                ? "Separate cue"
+                : s.audio.choice.speaker_cue
+                  ? "Speaker cue"
+                  : "Set up cue")}
+        </button>
+      )}
+      <button
+        className="bare"
+        data-hint={"Keyboard shortcuts · " + keys.help}
+        onClick={() => show("help")}
+      >
+        <Icon name="keyboard" size={17} />
+        <span>Shortcuts</span>
+      </button>
+    </>
+  );
+}
+
+export function StatusBar({
+  s,
+  layout,
+  show,
+  folder,
+  previousSpeakers,
+}: {
+  s: Snapshot;
+  layout: DeskView["layout"];
+  show: ShowPanel;
+  folder: () => void;
+  previousSpeakers: RefObject<number>;
+}) {
+  const { record: active, review } = s;
+  return (
+    <>
+      <span className="grow" />
+      <ImportStatus s={s} folder={folder} />
+      {on("stage") && <StreamAlert />}
+      {active?.[3] ? (
+        <b className="bad" role="alert">
+          Saving interrupted recording…
+        </b>
+      ) : null}
+      {!review && (
+        <HealthLine
+          items={s.health}
+          meter={layout.loadMeter}
+          running={s.audio.running}
+          diagnostics={() => show("diagnostics")}
+        />
+      )}
+      {!review && <AudienceMic s={s} setup={() => show("audio")} />}
+      <Speakers s={s} previousSpeakers={previousSpeakers} />
+      <AudioStatus s={s} show={show} />
+    </>
+  );
+}
+
+export function Footer({
+  browsing,
+  review,
+  children,
+}: {
+  browsing: boolean;
+  review: Snapshot["review"];
+  children: ReactNode;
+}) {
+  return (
+    <footer
+      data-point="footer"
+      className={browsing && !review ? "browsing" : undefined}
+    >
+      {children}
+    </footer>
+  );
+}

@@ -1,4 +1,9 @@
 use super::*;
+use std::thread;
+mod large;
+mod linked;
+mod visit;
+
 #[test]
 fn grants_follow_verified_devices_and_never_a_display_name() {
     let mut p = Policy::default();
@@ -40,44 +45,37 @@ fn session_grants_expire_and_an_invisible_rule_cannot_authorize_audio() {
     assert!(p.validate().is_err());
 }
 
-#[test]
-#[ignore = "real loopback room with paced output"]
-fn two_desks_share_by_proof_then_revoke() -> Result<()> {
-    use std::{net::Ipv4Addr, thread};
-    let root = tempfile::tempdir()?;
-    let relay = selecta_room::stage::Relay::bind(Ipv4Addr::LOCALHOST, 0)?;
-    let home = relay.bootstrap();
-    thread::spawn(move || relay.run(Duration::from_secs(3)));
-    let join = |name: &str, invite: &str| -> Result<Arc<Desk>> {
-        let desk = Desk::new(
-            root.path().join(name),
-            root.path().to_owned(),
-            "sharing".into(),
-        )?;
-        let session = Session::room(desk.lib.clone(), invite, name, Faults::default())?;
-        let live = Arc::downgrade(&session.live);
-        *desk.mode.lock() = Mode::Active(session);
-        thread::spawn(move || {
-            let start = Instant::now();
-            let mut block = [Output::default(); 240];
-            let mut count = 0;
-            while let Some(l) = live.upgrade() {
-                l.lock().render(&mut block);
-                count += 5;
-                thread::sleep(Duration::from_millis(count).saturating_sub(start.elapsed()));
-            }
-        });
-        let started = Instant::now();
-        while !desk.mode.lock().session()?.status.lock().online {
-            ensure!(started.elapsed().as_secs() < 15, "Join timed out");
-            thread::sleep(Duration::from_millis(20));
+/// Take a desk into a real room, with paced output.
+pub(in crate::desk) fn enter(desk: &Arc<Desk>, name: &str, invite: &str) -> Result<()> {
+    let session = Session::room(desk.lib.clone(), invite, name, Faults::default())?;
+    let live = Arc::downgrade(&session.live);
+    *desk.mode.lock() = Mode::Active(session);
+    thread::spawn(move || {
+        let start = Instant::now();
+        let mut block = [Output::default(); 240];
+        let mut count = 0;
+        while let Some(l) = live.upgrade() {
+            l.lock().render(&mut block);
+            count += 5;
+            thread::sleep(Duration::from_millis(count).saturating_sub(start.elapsed()));
         }
-        Ok(desk)
-    };
-    let owner = join("Owner", &home)?;
-    let invite = owner.mode.lock().session()?.status.lock().invite.clone();
-    let guest = join("Guest", &invite)?;
-    let path = root.path().join("signal.wav");
+    });
+    let started = Instant::now();
+    while !desk.mode.lock().session()?.status.lock().online {
+        ensure!(started.elapsed().as_secs() < 15, "Join timed out");
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+pub(in crate::desk) fn relay() -> Result<String> {
+    let relay = selecta_room::stage::Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)?;
+    let invite = relay.bootstrap();
+    thread::spawn(move || relay.run(Duration::from_secs(3)));
+    Ok(invite)
+}
+/// One second of silence with a valid mono WAV header. Return the original
+/// bytes so downloads can be compared to the entire file, including its header.
+pub(super) fn silence(path: &std::path::Path) -> Result<(Entry, Vec<u8>)> {
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + RATE * 2).to_le_bytes());
     wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
@@ -86,176 +84,135 @@ fn two_desks_share_by_proof_then_revoke() -> Result<()> {
     wav.extend(b"\x02\0\x10\0data");
     wav.extend((RATE * 2).to_le_bytes());
     wav.resize(44 + RATE as usize * 2, 0);
-    fs::write(&path, &wav)?;
-    let entry = scan(&path)?;
-    let id = entry.id;
-    for n in 1..30 {
-        let mut extra = entry.clone();
-        extra.id = Id([n; 32]);
-        extra.title = format!("Extra {n}");
-        owner.lib.entries.write().insert(extra.id, extra);
-    }
-    owner.lib.entries.write().insert(id, entry);
-    let poll = |desk: &Arc<Desk>| desk.dispatch(json!({"cmd":"sharing","action":"poll"}));
-    let wait = |what: &str, condition: &dyn Fn(&Value, &Value) -> bool| -> Result<(Value, Value)> {
-        let start = Instant::now();
-        loop {
-            let a = poll(&owner)?;
-            let b = poll(&guest)?;
-            if condition(&a, &b) {
-                return Ok((a, b));
-            }
-            ensure!(start.elapsed().as_secs() < 8, "Timed out at {what}");
-            thread::sleep(Duration::from_millis(25))
-        }
-    };
-    let (a, b) = wait("proof", &|a, b| {
-        a["people"][0]["device"].is_string() && b["people"][0]["device"].is_string()
-    })?;
-    let role = &b["people"][0]["role"];
-    let ask = |action: &str| {
-        guest.dispatch(json!({"cmd":"sharing","action":action,"room":b["room"],"owner":role,"id":id,"key":wire_key("all"),"side":0}))
-    };
-    let event = |op: &str| -> Result<Value> {
-        let (_, r) = wait(op, &|_, b| {
-            b["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v["op"] == op)
-        })?;
-        Ok(r["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| v["op"] == op)
-            .unwrap()
-            .clone())
-    };
-    ask("preview")?;
-    event("denied")?;
+    fs::write(path, &wav)?;
+    let entry = scan(path)?;
+    Ok((entry, wav))
+}
 
-    let toggle = |enabled: bool| {
-        owner.dispatch(
-            json!({"cmd":"sharing","action":"room_share","room":a["room"],"enabled":enabled}),
+fn poll(desk: &Arc<Desk>) -> Result<Value> {
+    desk.dispatch(json!({"cmd":"sharing","action":"poll"}))
+}
+
+#[test]
+#[ignore = "real loopback room with paced output"]
+fn two_desks_share_by_proof_then_revoke() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let visit = visit::Visit::open(root.path())?;
+    visit.temporary_grant()?;
+    let mut grant = visit.trust_guest()?;
+    visit.ordered_playlists()?;
+    visit.listen_download_and_load(&mut grant)?;
+    visit.owner_keeps_analysis()?;
+    let (unread, page) = visit.connect_unread()?;
+    visit.unread_load(unread, &page)?;
+    visit.unread_identity(unread, &page)?;
+    let _outsider = visit.outsider_cannot_borrow_grant()?;
+    visit.revoke()
+}
+
+#[test]
+#[ignore = "real loopback rooms with paced output"]
+fn a_row_kept_from_one_room_loads_in_the_next() -> Result<()> {
+    let home = computers::tests::home(2);
+    let owner = &home.desk;
+    let open = || {
+        Desk::new(
+            home.root.path().join("friend"),
+            home.root.path().to_owned(),
+            "sharing".into(),
         )
     };
-    assert_eq!(toggle(true)?["roomShare"], true);
-    let share = event("index")?;
-    assert_eq!(share["lists"][0]["dj"], true);
-    assert_eq!(share["lists"][0]["download"], false);
-    assert_eq!(share["lists"][0]["contribute"], false);
-    guest.mode.lock().session()?.send_library(
-        serde_json::from_value(role.clone())?,
-        json!({"op":"refresh"}),
-    )?;
-    assert_eq!(event("index")?["lists"][0]["preview"], true);
-    assert_eq!(toggle(false)?["roomShare"], false);
-    assert!(event("index")?["lists"].as_array().unwrap().is_empty());
-    ask("preview")?;
-    event("denied")?;
-
-    let save = |policy: &Policy| {
-        let settings = owner.dispatch(json!({"cmd":"sharing","action":"settings"}))?;
-        owner.dispatch(json!({"cmd":"sharing","action":"save","policy":policy,"epoch":settings["settings"]["epoch"]}))
-    };
-    let mut grant = Policy::default();
-    grant.friends.push(Friend {
-        device: a["people"][0]["device"].as_str().unwrap().into(),
-        name: "Guest".into(),
-        trusted: true,
-    });
-    save(&grant)?;
-    assert!(!event("index")?["lists"].as_array().unwrap().is_empty());
-    ask("fetch")?;
-    let first = event("page")?;
-    assert_eq!(first["more"], true);
-    let second = event("page")?;
-    assert_eq!(second["more"], false);
-    let pages = [first, second];
-    let rows = pages
-        .iter()
-        .flat_map(|p| p["tracks"].as_array().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 30);
-    assert!(rows.iter().all(|t| t.get("path").is_none()));
-    assert!(rows.iter().any(|t| t["id"] == json!(id)));
-    // A playlist's own order survives paging, a repeated track and an edit.
-    let mut ids: Vec<Id> = (1..30).rev().map(|n| Id([n; 32])).collect();
-    ids.insert(3, id);
-    ids.push(id);
-    for _ in 0..2 {
-        ids.rotate_left(7);
-        owner.data.lock().catalog.playlists = serde_json::from_value(
-            json!([{"key":"mine-z","name":"Zebra","folder":[],"ids":ids},
-                {"key":"mine-a","name":"Apple","folder":[],"ids":[]}]),
-        )?;
-        owner.generation.fetch_add(1, Ordering::Release);
-        let index = event("index")?;
-        assert_eq!(index["lists"][1]["title"], "Zebra");
-        assert_eq!(index["lists"][2]["title"], "Apple");
-        guest.dispatch(json!({"cmd":"sharing","action":"fetch","room":b["room"],"owner":role,"key":wire_key("mine-z")}))?;
-        let pages = [event("page")?, event("page")?];
-        let read: Vec<Id> = pages
-            .iter()
-            .flat_map(|p| p["tracks"].as_array().unwrap())
-            .map(|t| serde_json::from_value(t["id"].clone()).unwrap())
-            .collect();
-        assert_eq!(read, ids);
-    }
-    ask("preview")?;
-    assert_eq!(
-        B64.decode(event("sound")?["data"].as_str().unwrap())?.len(),
-        8000
-    );
-    ask("download")?;
-    event("denied")?;
-    grant.rules[0].rights.download = true;
-    save(&grant)?;
-    event("index")?;
-    ask("download")?;
-    assert_eq!(fs::read(event("saved")?["path"].as_str().unwrap())?, wav);
-    ask("load")?;
-    wait("loaded", &|_, _| {
-        guest.mode.lock().session().unwrap().planned().decks[0].id == id
-    })?;
-    // A second DJ without a grant is not the trusted device.
-    let outsider = join("Other", &invite)?;
-    let start = Instant::now();
-    loop {
-        let r = poll(&outsider)?;
-        let a = poll(&owner)?;
-        poll(&guest)?;
-        assert!(
-            r["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|e| e["op"] != "index" || e["lists"].as_array().unwrap().is_empty())
-        );
-        if a["people"].as_array().is_some_and(|people| {
-            people.len() == 2 && people.iter().all(|p| p["device"].is_string())
-        }) {
-            break;
+    let friend = open()?;
+    let list = wire_key("rk-list-2");
+    let share = |friend: &Arc<Desk>| -> Result<(Value, Value)> {
+        enter(owner, "Owner", &relay()?)?;
+        let invite = owner.mode.lock().session()?.status.lock().invite.clone();
+        enter(friend, "Friend", &invite)?;
+        let room = poll(owner)?["room"].clone();
+        owner
+            .dispatch(json!({"cmd":"sharing","action":"room_share","room":room,"enabled":true}))?;
+        let started = Instant::now();
+        let mut listed = false;
+        loop {
+            poll(owner)?;
+            let seen = poll(friend)?;
+            listed |= seen.to_string().contains(&list);
+            if listed && seen["people"][0]["device"].is_string() {
+                return Ok((seen["room"].clone(), seen["people"][0].clone()));
+            }
+            ensure!(started.elapsed().as_secs() < 10, "No proof or no list");
+            thread::sleep(Duration::from_millis(25));
         }
-        ensure!(start.elapsed().as_secs() < 10, "Third DJ unavailable");
+    };
+    let wait = |friend: &Arc<Desk>, what: &str, done: &dyn Fn(&Value) -> bool| -> Result<Value> {
+        let started = Instant::now();
+        loop {
+            poll(owner)?;
+            for event in poll(friend)?["events"].as_array().unwrap() {
+                if done(event) {
+                    return Ok(event.clone());
+                }
+            }
+            ensure!(started.elapsed().as_secs() < 10, "Timed out at {what}");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let rows = |friend: &Arc<Desk>, room: &Value, who: &Value| -> Result<Vec<Value>> {
+        friend.dispatch(
+            json!({"cmd":"sharing","action":"fetch","room":room,"owner":who["role"],"key":list}),
+        )?;
+        let page = wait(friend, "page", &|e| e["op"] == "page")?;
+        Ok(page["tracks"].as_array().unwrap().clone())
+    };
+    // The friend drags a row nobody has opened into a playlist and leaves.
+    let (room, who) = share(&friend)?;
+    let row = rows(&friend, &room, &who)?.remove(0);
+    let kept = row["id"].as_str().unwrap().to_owned();
+    assert_ne!(kept, home.linked.to_string());
+    let label = json!({"title":row["title"],"bpm":"174","from":who["device"]});
+    friend.library_request(
+        "playlist",
+        &json!({"action":"create","name":"Kept","ids":[kept, kept],"labels":{&kept:label}}),
+    )?;
+    let ids = |desk: &Desk| desk.data.lock().catalog.playlists[0].ids.clone();
+    assert_eq!(ids(&friend), [kept.clone(), kept.clone()]);
+    owner.sharing.lock().unread.clear();
+    drop(friend);
+
+    // Another evening, another room: nobody has looked at the list yet.
+    let friend = open()?;
+    assert_eq!(ids(&friend), [kept.clone(), kept.clone()]);
+    let (room, who) = share(&friend)?;
+    assert_eq!(who["device"], label["from"]);
+    assert!(owner.lib.lookup(home.linked).is_err());
+    friend.dispatch(
+        json!({"cmd":"sharing","action":"load","room":room,"owner":who["role"],"id":kept,"side":1}),
+    )?;
+    let file = home.linked.to_string();
+    let opened = wait(&friend, "opened", &|e| e["op"] == "opened")?;
+    assert_eq!(
+        (&opened["id"], &opened["file"]),
+        (&json!(kept), &json!(file))
+    );
+    let started = Instant::now();
+    let deck = || friend.mode.lock().session().unwrap().planned().decks[1];
+    while deck().id != home.linked || !deck().ready() {
+        poll(owner)?;
+        poll(&friend)?;
+        ensure!(started.elapsed().as_secs() < 10, "Not loaded");
         thread::sleep(Duration::from_millis(25));
     }
-    let outsider_room = outsider.mode.lock().session()?.library_generation();
-    outsider.dispatch(
-        json!({"cmd":"sharing","action":"preview","owner":role,"room":outsider_room,"id":id}),
+    // The playlist has the file's own name now, with its details, until the
+    // file itself is here.
+    assert_eq!(ids(&friend), [file.clone(), file.clone()]);
+    let labels = &friend.collection()["catalog"]["playlist_references"];
+    assert_eq!(labels[&file], label);
+    assert!(labels[&kept].is_null());
+    // The same row also works by its old name, as in another playlist.
+    friend.dispatch(
+        json!({"cmd":"sharing","action":"preview","room":room,"owner":who["role"],"id":kept}),
     )?;
-    wait("third DJ denied", &|_, _| {
-        poll(&outsider).unwrap()["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["op"] == "denied")
-    })?;
-    save(&Policy::default())?;
-    assert!(event("index")?["lists"].as_array().unwrap().is_empty());
-    ask("preview")?;
-    event("denied")?;
+    wait(&friend, "sound", &|e| e["op"] == "sound")?;
     Ok(())
 }
 
@@ -292,7 +249,10 @@ fn private_everywhere(desk: &Arc<Desk>, id: Id) -> Result<bool> {
     let agree = |what: &str, answer: bool| assert_eq!(answer, private, "{what}");
     agree("deck load", Platform::private(&**desk, id));
     agree("room preview", !desk.data.lock().catalog.automatic(id));
-    agree("shared list", !catalogue::tracks(desk, "all").contains(&id));
+    agree(
+        "shared list",
+        !desk.shared_tracks("all").contains(&id.to_string()),
+    );
     agree("shared title", catalogue::song(desk, id).is_none());
     agree(
         "friend's request",
@@ -328,6 +288,99 @@ fn lock(desk: &Desk, id: Id, private: bool) -> Result<Value> {
 }
 
 #[test]
+fn a_room_sees_linked_tracks_nobody_has_opened() -> Result<()> {
+    let home = computers::tests::home(2);
+    let desk = &home.desk;
+    let copy = linked::add_unread_playlist(&home)?;
+    let other = linked::overlap(&home)?;
+    let here = |list: &str| -> Vec<String> {
+        let rows = desk.shared_tracks(list).into_iter();
+        let there = rows.filter(|row| match Id::try_from(row.clone()) {
+            Ok(id) => catalogue::song(desk, id).is_some(),
+            Err(_) => desk.unread_track(row, Id::default()).is_some(),
+        });
+        there.collect()
+    };
+    // In its order, without the private, missing and streaming ones.
+    assert_eq!(here("rk-list-3"), ["rb:5", "rb:1", "rb:1"]);
+    let own = home.own.to_string();
+    let all = here("all");
+    assert_eq!(&all[..2], ["rb:5", "rb:1"], "by title");
+    assert_eq!((all.len(), &all[3]), (4, &own));
+    let shown = json!(desk.unread_track("rb:1", Id([7; 32])));
+    assert_eq!(
+        (&shown["title"], &shown["artist"], &shown["seconds"]),
+        (&json!("linked"), &json!("Lake"), &json!(2.))
+    );
+    assert_eq!(
+        (&shown["marks"]["bpm"], &shown["tagged"]),
+        (&json!(174.), &json!(true))
+    );
+    let folder = home.root.path().file_name().unwrap().to_str().unwrap();
+    assert!(!shown.to_string().contains(folder));
+    let only = |list: &'static str| move |scope: &str| scope == list;
+    assert!(desk.may_ask("rb:1", only("rk-list-3")) && desk.may_ask("rb:1", only("all")));
+    assert!(!desk.may_ask("rb:1", only("rk-list-1")) && !desk.may_ask("rb:1", |_| false));
+    for hidden in ["rb:2", "rb:3", "rb:4", "rb:9"] {
+        assert!(!desk.may_ask(hidden, |_| true), "{hidden}");
+        assert!(desk.read_for_room(hidden).is_err(), "{hidden}");
+    }
+
+    // Reading reveals that it is a copy of a track marked private meanwhile.
+    lock(desk, home.own, true)?;
+    assert!(desk.may_ask("rb:5", |_| true));
+    let said = desk.original("rb:5").err().unwrap().to_string();
+    assert_eq!(said, "That track is private", "for a paired computer too");
+    let said = desk.read_for_room("rb:5").unwrap_err().to_string();
+    assert_eq!(said, "That track is private");
+    assert!(private_everywhere(desk, copy)?);
+    // The others become tracks of this library, in the same places. The DJs
+    // in the room need not read 18,000 rows again for that.
+    let before = catalogue::revision(desk);
+    assert_eq!(desk.read_for_room("rb:1")?, home.linked);
+    assert_eq!(catalogue::revision(desk), before);
+    assert_eq!(desk.read_for_room("rb:1")?, home.linked);
+    let linked = home.linked.to_string();
+    assert_eq!(here("rk-list-3"), [linked.clone(), linked.clone()]);
+    assert!(!private_everywhere(desk, home.linked)?);
+    assert_eq!(desk.read_for_room(&all[2])?, other);
+    let mut now = here("all");
+    now.sort();
+    let mut both = [linked, other.to_string()];
+    both.sort();
+    assert_eq!(now, both);
+    Ok(())
+}
+
+#[test]
+fn a_track_that_may_be_a_private_copy_stays_here() -> Result<()> {
+    let home = computers::tests::home(2);
+    let desk = &home.desk;
+    let file = |name: &str| home.root.path().join(name);
+    // Nothing has heard the private track yet, and its drive is away.
+    lock(desk, home.own, true)?;
+    fs::rename(file("own.wav"), file("away.wav"))?;
+    assert!(desk.may_ask("rb:1", |_| true));
+    assert!(desk.read_for_room("rb:1").is_err());
+    assert!(desk.lib.lookup(home.linked).is_err());
+    fs::rename(file("away.wav"), file("own.wav"))?;
+    assert_eq!(desk.read_for_room("rb:1")?, home.linked);
+    Ok(())
+}
+
+#[test]
+#[ignore = "timing: run alone in release mode"]
+fn eighteen_thousand_unread_tracks_stay_quick() -> Result<()> {
+    let home = computers::tests::home(2);
+    let desk = &home.desk;
+    large::populate(&home)?;
+    large::measure_listing(desk)?;
+    let guest = large::connect(&home)?;
+    let (owner, linked) = large::measure_transfer(desk, &guest)?;
+    large::measure_load(&home, &guest, owner, linked)
+}
+
+#[test]
 fn a_tag_edit_never_shares_a_private_file_with_a_room() -> Result<()> {
     let home = computers::tests::home(2);
     let desk = &home.desk;
@@ -345,7 +398,7 @@ fn a_tag_edit_never_shares_a_private_file_with_a_room() -> Result<()> {
     assert!(private_everywhere(desk, home.own)?);
     assert!(private_everywhere(desk, secret)?);
     assert!(!private_everywhere(desk, home.linked)?);
-    assert_eq!(desk.offered().1, 2, "own.wav and secret.wav");
+    assert_eq!(desk.offered().withheld, 2, "own.wav and secret.wav");
     // It stays so after a restart, without the linked library open.
     let saved: Data = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
     assert!(saved.catalog.protected(new) && saved.catalog.protected(secret));
@@ -877,5 +930,62 @@ fn going_back_to_0_7_12_opens_nothing() -> Result<()> {
     let desk = Desk::new(root, app, "auto-home".into())?;
     assert!(private_everywhere(&desk, newer)?);
     assert_eq!(desk.take_warning(), "");
+    Ok(())
+}
+
+#[test]
+fn a_track_from_elsewhere_waits_in_a_playlist_and_is_never_shared_on() -> Result<()> {
+    let home = computers::tests::home(2);
+    let desk = &home.desk;
+    let playlist = |v: Value| desk.library_request("playlist", &v);
+    let away = Id([9; 32]);
+    let far = "pc:0a:rb:1";
+    let label = json!({"title":"Lent","artist":"DJ","bpm":"174","seconds":"301","from":"device"});
+    let rows = json!([[home.own, label], [away, label], [far, label]]);
+    assert_eq!(
+        playlist(json!({"action":"own","rows":rows}))?,
+        json!([home.own, null, null])
+    );
+    // Its drive isn't connected, so the other DJ's copy is the one to load.
+    let offline = |on: bool| {
+        let unavailable = &mut desk.data.lock().catalog.beatport.unavailable;
+        unavailable.clear();
+        unavailable.extend(on.then_some(home.own));
+    };
+    offline(true);
+    assert_eq!(
+        playlist(json!({"action":"own","rows":rows}))?,
+        json!([null, null, null])
+    );
+    offline(false);
+    let made = playlist(
+        json!({"action":"create","name":"Mixed","ids":[home.own, away, far],
+        "labels":{away.to_string():label, far:label}}),
+    )?;
+    let key = made["created"].as_str().unwrap();
+    let ids = || desk.data.lock().catalog.playlists[0].ids.clone();
+    let [own, waits] = [home.own, away].map(|id| id.to_string());
+    assert_eq!(ids(), [own.as_str(), &waits, far]);
+    // Saved with its details, and only the DJ's own file is offered to others.
+    let saved: Value = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
+    assert_eq!(saved["catalog"]["playlist_references"][&waits], label);
+    assert_eq!(desk.shared_tracks(key), [own.as_str()]);
+    assert!(!catalogue::permitted(desk, away, |_| true));
+    lock(desk, home.own, true)?;
+    assert!(desk.shared_tracks(key).is_empty());
+    // A copy from the other computer takes the place of its row.
+    let linked = home.linked.to_string();
+    desk.row_is(far, home.linked, "device")?;
+    assert_eq!(ids(), [own.clone(), waits.clone(), linked.clone()]);
+    // Its DJ has read the file behind the other row. It waits under that name,
+    // whoever else claims to know better.
+    let file = Id([8; 32]);
+    desk.row_is(&waits, home.own, "another device")?;
+    assert_eq!(ids(), [own.clone(), waits.clone(), linked.clone()]);
+    desk.row_is(&waits, file, "device")?;
+    assert_eq!(ids(), [own, file.to_string(), linked]);
+    let labels = &desk.collection()["catalog"]["playlist_references"];
+    assert_eq!(labels[file.to_string()], label);
+    assert!(labels[&waits].is_null());
     Ok(())
 }

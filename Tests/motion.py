@@ -25,6 +25,17 @@ def cadence(stamps):
     )
 
 
+def check_replay(replay):
+    assert replay["worst_absolute_sample_difference"] == 0
+    # This score jumps on C and D. Counts for E through H are reported in
+    # entry_jumps, outside the four-deck score.
+    jumps = replay["entry_jumps_ABCD"]
+    all_jumps = replay["entry_jumps"]
+    assert len(all_jumps) == 8 and len(jumps) == 4 and jumps == all_jumps[:4]
+    assert jumps[2] >= 3, "Missing jumps on C"
+    assert jumps[3] >= 3, "Missing jumps on D"
+
+
 def inspect(folder, app):
     r = read(folder / "one/motion-one.json")
     assert r["ok"] and r["looped"] and r["stop"][0] == r["stop"][1]
@@ -58,7 +69,13 @@ def inspect(folder, app):
     assert len(wav) == info["frames"] * 8 and info["replay"] and info["wav"]
     check = take / "replayed.json"
     subprocess.run(
-        ["target/release/replay-check.exe", app / "Crate", take, check], check=True
+        [
+            Path("target/release/replay-check.exe").resolve(strict=True),
+            app / "Crate",
+            take,
+            check,
+        ],
+        check=True,
     )
     blocks = r["blocks"]
     assert len(blocks) > 1600 and all(
@@ -83,9 +100,7 @@ def inspect(folder, app):
     assert len(changes) == 4 and len({row["id"] for row in changes}) == 4
     assert all(0 < row["bytes"] <= 256000 and row["bytes"] % 4 == 0 for row in changes)
     replay = read(check)
-    assert replay["worst_absolute_sample_difference"] == 0 and all(
-        n >= 3 for n in replay["entry_jumps_ABCD"][2:]
-    )
+    check_replay(replay)
     assert r["late"] == 0, "Late deck change"
     report = dict(
         render=render,

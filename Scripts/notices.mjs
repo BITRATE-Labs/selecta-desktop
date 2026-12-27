@@ -6,7 +6,8 @@ const m = JSON.parse(
   fs.readFileSync("work/metadata.json", "utf8").replace(/^\uFEFF/, ""),
 );
 const lock = JSON.parse(fs.readFileSync("package-lock.json"));
-const pkgs = m.packages.filter((x) => x.source || x.name === "maolan-asio");
+const vendored = ["maolan-asio", "symphonia-bundle-mp3"];
+const pkgs = m.packages.filter((x) => x.source || vendored.includes(x.name));
 const notices = [];
 const trial = process.argv[2];
 if (trial && !/^[a-zA-Z0-9_-]+$/.test(trial)) throw Error("Invalid trial name");
@@ -55,6 +56,11 @@ for (const p of pkgs) {
     texts.push(
       "Selecta modifies the callback lifetime and negotiated buffer reporting.",
     );
+  if (p.name === "symphonia-bundle-mp3" && !p.source)
+    texts.push(
+      mpl,
+      "Selecta changes one comparison in src/layer3/mod.rs, marked there. The changed source is in vendor/symphonia-bundle-mp3 at https://github.com/BITRATE-Labs/selecta-desktop.",
+    );
   if (!texts.length) {
     if (p.license === "MPL-2.0") texts.push(mpl);
     else if (p.name.startsWith("webview2-com"))
@@ -88,6 +94,18 @@ for (const p of pkgs) {
     source: url,
   });
 }
+// Compiled into Selecta from the released sources, unmodified.
+const spout = {
+  name: "Spout2",
+  version: "2.007.018",
+  license: "BSD-2-Clause",
+  source: "https://github.com/leadedge/Spout2/tree/2.007.018",
+};
+add(
+  `${spout.name} ${spout.version}  ·  ${spout.license}\n${spout.source}`,
+  read(`src-tauri/vendor/spout-${spout.version}/LICENSE`),
+);
+manifest.push({ ecosystem: "C++", ...spout });
 for (const [dir, p] of Object.entries(lock.packages)) {
   if (!dir) continue;
   const name = dir.split("node_modules/").at(-1);
@@ -115,7 +133,7 @@ fs.writeFileSync(
 );
 fs.writeFileSync(
   path.join(out, "License texts.txt"),
-  "Selecta / Windows build. Includes Cargo build-time libraries and the npm client. Development packages are listed separately in Libraries.json.\n\nThe MPL 2.0 components remain unmodified. Obtain each corresponding source archive from its exact source URL in Libraries.json. The Mozilla Public License is at https://mozilla.org/MPL/2.0/.\n" +
+  "Selecta / Windows build. Includes Cargo build-time libraries and the npm client. Development packages are listed separately in Libraries.json.\n\nThe MPL 2.0 components remain unmodified, except for symphonia-bundle-mp3 as noted below. Obtain each corresponding source archive from its exact source URL in Libraries.json. The Mozilla Public License is at https://mozilla.org/MPL/2.0/.\n" +
     notices.join(""),
 );
 console.log(manifest.length, "manifest entries,", notices.length, "notices");

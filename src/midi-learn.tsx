@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { send, complain, type Snapshot } from "./api";
+import { WindowTools } from "./window-tools";
 import { Icon } from "./icons";
 import {
   Address,
   Bindings,
   type MapStatus,
   custom,
-  device,
   native,
   zones,
   zoneName,
@@ -152,7 +152,6 @@ export function LearnDecks({ s, title, close, settings }: Props) {
   }
   const save = () =>
     act("assign", { reverse, replace: !!conflict }, "Binding saved");
-  const editing = !!current && !proposed && !m?.listening;
   const pending = !!(proposed || remove);
   return (
     <dialog
@@ -224,6 +223,7 @@ export function LearnDecks({ s, title, close, settings }: Props) {
           >
             {pending ? "Discard & close" : "Done"}
           </button>
+          <WindowTools />
         </div>
         {status && (
           <div className="mapOptions">
@@ -263,7 +263,7 @@ export function LearnDecks({ s, title, close, settings }: Props) {
           <Outlines status={status} zone={zone} select={select} point={point} />
           <div className="mapBottom">
             <LiveStrip s={s} title={title}>
-              Your controller can’t move the mix while you map.
+              Your controller can’t move the mix.
             </LiveStrip>
             <section className="mapInspector" aria-label="Assignment">
               {key ? (
@@ -357,17 +357,13 @@ export function LearnDecks({ s, title, close, settings }: Props) {
                     >
                       <Icon name="warning" size={16} />
                       <span>
-                        Already controls <b>{bindingName(conflict)}</b>. Moving
-                        this input will disconnect it from that action.
+                        Already controls <b>{bindingName(conflict)}</b>
                       </span>
                     </p>
                   )}
                   {remove && (
                     <p className="moveWarning" role="alert">
-                      Remove your binding?{" "}
-                      {original
-                        ? "The built-in control will work again."
-                        : "This action will be unassigned."}
+                      Remove your binding?
                     </p>
                   )}
                   {m?.notice && <p role="status">{m.notice}</p>}
@@ -465,25 +461,13 @@ export function LearnDecks({ s, title, close, settings }: Props) {
                             Stop listening
                           </button>
                         )}
-                        {editing && !axis && !busy && (
-                          <span className="opNote">
-                            Press Change input to remap.
-                          </span>
-                        )}
                       </>
                     )}
                   </div>
-                  {(current || proposed) && !conflict && !remove && (
-                    <p className="mapTip">
-                      {current
-                        ? device(status, current) +
-                          " is assigned to this control."
-                        : "Confirm to use this input."}{" "}
-                      {original
-                        ? "The original control stays off until you remove your binding."
-                        : ""}
-                    </p>
-                  )}
+                  {original &&
+                    (current || proposed) &&
+                    !conflict &&
+                    !remove && <p className="mapTip">Built-in control off</p>}
                 </>
               ) : (
                 <div className="mapWelcome">
@@ -496,17 +480,7 @@ export function LearnDecks({ s, title, close, settings }: Props) {
                         ? "Choose a control"
                         : "Connect a MIDI controller"}
                     </h3>
-                    <p>
-                      {status.ports.length
-                        ? "Click a dashed outline, then move a knob or press a button. Review the input before you save."
-                        : "Plug in your controller and rescan. You can still browse the available actions."}
-                    </p>
-                    {status.ports.length ? (
-                      <span>
-                        <i />
-                        Your music and recording carry on
-                      </span>
-                    ) : (
+                    {!status.ports.length && (
                       <button onClick={() => act("rescan")}>
                         Connect / rescan MIDI
                       </button>

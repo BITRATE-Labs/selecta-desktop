@@ -287,8 +287,7 @@ const swings = new WeakMap<Uint8Array, Swings>();
 const signed = (v: number) =>
   (Math.max(-127, v - 128) * Math.abs(v - 128)) / 127 ** 2;
 /** Remember the highest and lowest point of the sound itself in each bin,
- * as signed sqrt(amplitude) around 128. Room guests, stems and older hosts
- * have none. */
+ * as signed sqrt(amplitude) around 128. */
 export function keepSwings(raw: Uint8Array, bins?: Uint8Array) {
   if (!bins?.length || bins.length * 2 !== raw.length) return;
   const seen = new Uint32Array(129);
@@ -298,6 +297,16 @@ export function keepSwings(raw: Uint8Array, bins?: Uint8Array) {
   for (let left = 0.005 * (bins.length / 2); top > 1; top--)
     if ((left -= seen[top]) < 0) break;
   swings.set(raw, { bins, top: (top / 127) ** 2 });
+}
+/** Read the engine's `Clip::wave`. With `arriving`, a room is still sending
+ * the track and the rest is only an outline. */
+export function readWave(raw: ArrayBuffer) {
+  const count = Math.floor(raw.byteLength / 6),
+    extra = raw.byteLength % 6;
+  if (!count || extra > 1) throw Error("This waveform could not be read.");
+  const bins = new Uint8Array(raw, 0, 4 * count);
+  keepSwings(bins, new Uint8Array(raw, 4 * count, 2 * count));
+  return { bins, arriving: extra === 1 };
 }
 export const swingsOf = (raw: Uint8Array) => swings.get(raw)?.bins;
 
@@ -325,15 +334,6 @@ export function swingColumn(raw: Uint8Array, scale = 1, reference = raw) {
     if (2 * a >= stop) return [0, 0];
     return [high, low].map((v) => Math.max(-1, Math.min(1, reach * signed(v))));
   };
-}
-
-/** The phase offsets are counts of whole four-beat bars and whole groups
- * of sixteen. They never displace a beat or change when playback starts. */
-export function division(beatIndex: number, bars = 0, groups = 0, long = true) {
-  if (beatIndex % 4) return 1;
-  const start = beatIndex - 4 * bars;
-  if (start % 16) return 4;
-  return long && (start - 16 * groups) % 64 === 0 ? 64 : 16;
 }
 
 /** Usual sustained level of lows, mids and highs, for tracks not fitted. */

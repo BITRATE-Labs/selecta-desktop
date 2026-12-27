@@ -11,14 +11,14 @@ import {
 } from "react";
 import {
   blank,
-  bpm,
+  knownBpm,
   clock,
   external,
   HZ,
+  mayAsk,
   mayUse,
   send,
   sides,
-  type PhraseMarker,
   type Deck,
   type Side,
   type Snapshot,
@@ -30,10 +30,8 @@ import { liveLoadMode } from "./pickup-rules";
 import { Icon } from "./icons";
 import { LabMark } from "./labs";
 import { resolveRow, rowSource } from "./rekordbox";
-import type { Sound } from "./sample-grid";
+import { Line, type Clip } from "./drop-preview-line";
 import { Fader } from "./widgets";
-import { Painter, type Lane } from "./wave-painter";
-import { wavePoints, waveSections, sectionHint } from "./wave-markers";
 import { MixContext } from "./mix-context";
 import { activeTags } from "./mix-marks";
 import {
@@ -41,8 +39,8 @@ import {
   previewMatch,
   savedPreviews,
   previewTrack,
-  shiftPoint,
 } from "./drop-preview-plan";
+import { doubling } from "./smart-snap";
 import { usePreviewTransport } from "./drop-preview-transport";
 import "./drop-preview.css";
 
@@ -61,11 +59,6 @@ export function DropPreviewProvider({
   return <Context.Provider value={live}>{children}</Context.Provider>;
 }
 type Props = { song?: Song; put: (i: Side | undefined, song: Song) => void };
-type Clip = Sound & {
-  phrases?: PhraseMarker[];
-  primary_drop?: number | null;
-  has_grid?: boolean;
-};
 type Ready = { sound: Clip; song?: Song };
 type Row = { clip?: Ready; error?: string; key: string };
 
@@ -130,6 +123,29 @@ function useClip(id: string, candidate?: Song) {
   return row?.key === key ? row : undefined;
 }
 
+function previewSetup(s: Snapshot, shown: Live["shown"]) {
+  const board = s.view.board;
+  const available = sides.filter(
+    (i) =>
+      board.decks[i]?.length &&
+      !external(s.audio, i) &&
+      (!shown || shown.includes(i)),
+  );
+  const master = board.tempo_master;
+  const preferred =
+    master != null && available.includes(master) && board.decks[master].playing
+      ? master
+      : (available.find((i) => board.decks[i].playing) ?? available[0]);
+  const local = !!s.audio.choice.speaker_cue;
+  const setup = !s.audio.running || (!s.audio.separate && !local);
+  const reason = setup
+    ? "Choose headphones or Cue through speakers in Audio."
+    : preferred == null
+      ? "Load a reference track first."
+      : "";
+  return { available, preferred, local, setup, reason };
+}
+
 export function DropPreview({
   song,
   put,
@@ -153,25 +169,10 @@ export function DropPreview({
   }, [open]);
   const s = live?.snapshot;
   if (!s || s.review || !s.room?.online) return null;
-  const board = s.view.board;
-  const available = sides.filter(
-    (i) =>
-      board.decks[i]?.length &&
-      !external(s.audio, i) &&
-      (!live.shown || live.shown.includes(i)),
+  const { available, preferred, local, setup, reason } = previewSetup(
+    s,
+    live.shown,
   );
-  const master = board.tempo_master;
-  const preferred =
-    master != null && available.includes(master) && board.decks[master].playing
-      ? master
-      : (available.find((i) => board.decks[i].playing) ?? available[0]);
-  const local = !!s.audio.choice.speaker_cue;
-  const setup = !s.audio.running || (!s.audio.separate && !local);
-  const reason = setup
-    ? "Choose headphones or Cue through speakers in Audio."
-    : preferred == null
-      ? "Load a reference track first."
-      : "";
   return (
     <>
       {createPortal(
@@ -182,9 +183,7 @@ export function DropPreview({
             data-id="open-drop-preview"
             aria-expanded={open}
             aria-pressed={open}
-            data-hint={
-              reason || "Hear the selected track with a deck in headphones"
-            }
+            data-hint={reason || undefined}
             onClick={() => setOpen(!open)}
           >
             <span className="previewIcon">
@@ -205,7 +204,7 @@ export function DropPreview({
           <button
             aria-label="Close Drop Preview"
             className="bare dpClose"
-            data-hint="Return to normal monitoring · Esc"
+            data-hint="Close · Esc"
             onClick={() => setOpen(false)}
           >
             <Icon name="close" />
@@ -236,6 +235,38 @@ export function DropPreview({
   );
 }
 
+function clipProblem(ref?: Deck, song?: Song, source?: Row, candidate?: Row) {
+  if (!ref) return "Choose a loaded reference deck.";
+  if (!song) return "Select a track to preview.";
+  if (song.unavailable || song.remote)
+    return "Choose a track with local audio.";
+  return source?.error || candidate?.error;
+}
+
+function usePreviewClips(ref?: Deck, song?: Song) {
+  const source = useClip(ref?.id ?? "");
+  const candidate = useClip(
+    song && !song.unavailable && !song.remote ? song.id : "",
+    song,
+  );
+  const problem = clipProblem(ref, song, source, candidate);
+  const a = source?.clip,
+    b = candidate?.clip;
+  const tracks =
+    ref && song && a && b && !problem ? { ref, song, a, b } : undefined;
+  return { problem, tracks };
+}
+
+function playableGrids(ref: Deck, candidate: Ready, tempo: number) {
+  return (
+    ref.has_grid !== false &&
+    candidate.song?.has_grid !== false &&
+    tempo > 0 &&
+    ref.marks.bpm > 0 &&
+    candidate.sound.marks.bpm > 0
+  );
+}
+
 function Preview({
   s,
   live,
@@ -251,24 +282,10 @@ function Preview({
   const [playing, play] = useState(false);
   const board = s.view.board;
   const ref = available.includes(pin) ? board.decks[pin] : undefined;
-  const source = useClip(ref?.id ?? "");
-  const candidate = useClip(
-    song && !song.unavailable && !song.remote ? song.id : "",
-    song,
-  );
+  const { tracks, problem } = usePreviewClips(ref, song);
   const [anchor, pick] = useState<{ key: string; at: number }>();
   const key = pin + "/" + ref?.id + "/" + ref?.rev;
-  const problem = !ref
-    ? "Choose a loaded reference deck."
-    : !song
-      ? "Select a track to preview."
-      : song.unavailable || song.remote
-        ? "Choose a track with local audio."
-        : source?.error || candidate?.error;
-  const a = source?.clip,
-    b = candidate?.clip;
-  const tempo = bpm(board, pin);
-  const tracks = ref && a && b && !problem;
+  const tempo = knownBpm(board, pin) ?? 0;
   useEffect(() => {
     if (problem) play(false);
   }, [problem]);
@@ -279,7 +296,7 @@ function Preview({
         {s.audio.choice.speaker_cue && (
           <button
             className="bare"
-            data-hint="Only your local output switches to preview. The room and recording keep the master."
+            data-hint="Your speakers play the preview"
             onClick={live.openAudio}
           >
             Local cue
@@ -341,22 +358,20 @@ function Preview({
           />
         </div>
       </div>
-      {tracks && ref && a && b && song ? (
-        ref.has_grid === false ||
-        b.song?.has_grid === false ||
-        !(tempo > 0 && ref.marks.bpm > 0 && b.sound.marks.bpm > 0) ? (
+      {tracks ? (
+        !playableGrids(tracks.ref, tracks.b, tempo) ? (
           <div role="status">Set a beat grid on both tracks first.</div>
         ) : (
           <Pair
-            key={key + "/" + b.sound.id}
+            key={key + "/" + tracks.b.sound.id}
             s={s}
             live={live}
-            song={song}
+            song={tracks.song}
             put={put}
             side={pin}
-            refDeck={ref}
-            source={a}
-            candidate={b}
+            refDeck={tracks.ref}
+            source={tracks.a}
+            candidate={tracks.b}
             tempo={tempo}
             lead={lead}
             gain={gain}
@@ -391,6 +406,68 @@ type PairProps = Props & {
   anchor?: number;
   pick: (at: number) => void;
 };
+// The plan may already have committed a controller change the board hasn't
+// drawn yet. The destination must still be the same idle deck in both.
+function idleDeck(now: Deck, d: Deck) {
+  return (
+    !d.offered &&
+    !now.playing &&
+    !d.playing &&
+    !d.holding &&
+    !d.jog?.touch &&
+    !d.jog?.frames &&
+    !d.jog?.reverse
+  );
+}
+
+function canLoad(d: Deck, s: Snapshot) {
+  return mayUse(d, s) || mayAsk(d, s);
+}
+
+function useDestinations(s: Snapshot, side: Side, shown: Live["shown"]) {
+  const board = s.view.board;
+  const choices = useChoices();
+  const mapped = targets(s);
+  return (shown ?? sides).filter((i) => {
+    const now = board.decks[i],
+      d = (s.plan ?? board).decks[i];
+    return (
+      i !== side &&
+      !s.checking?.[i] &&
+      !s.copying?.[i] &&
+      !external(s.audio, i) &&
+      idleDeck(now, d) &&
+      canLoad(d, s) &&
+      canLoad(now, s) &&
+      now.rev === d.rev &&
+      liveLoadMode(choices, mapped, i) !== "paused"
+    );
+  });
+}
+
+function loadProblem(
+  s: Snapshot,
+  a: Deck,
+  song: Song,
+  liveLoad: boolean,
+  allowed: boolean,
+  matched: boolean,
+) {
+  if (!liveLoad) return "Enable Live load and turn off Auto Mix to align.";
+  if (!a.playing || (a.sync && !s.view.board.decks[a.leader].playing))
+    return "Start the reference deck to line up a live load.";
+  if (!allowed) return "Choose an available deck for the new track.";
+  if (s.room?.group && (song.privateList || song.privateTrack))
+    return "Share this track before loading it into the room.";
+  return matched ? "" : "Choose a future phrase.";
+}
+
+function playLabel(starting: boolean, playing: boolean, position: number) {
+  if (starting) return "Starting…";
+  if (playing) return "Pause";
+  return position > 0 ? "Resume" : "Preview";
+}
+
 function Pair({
   s,
   live,
@@ -410,6 +487,8 @@ function Pair({
   pick,
 }: PairProps) {
   const b = candidate.sound;
+  // Counted like the reference, so 87 BPM previews as 174 beside 174.
+  const counted = b.marks.bpm / 2 ** doubling(b.marks.bpm, tempo);
   const refSong = live.songs[side];
   const { groups, tags } = useContext(MixContext);
   const previewTags = useMemo(
@@ -427,7 +506,7 @@ function Pair({
     true,
   );
   const [refDefault] = useState(() =>
-    initialPoint(left, a.pos, (HZ * 60) / a.marks.bpm),
+    initialPoint(left, a.pos, (HZ * 60) / a.marks.bpm, a.length),
   );
   const at = anchor ?? refDefault;
   useEffect(() => {
@@ -437,14 +516,14 @@ function Pair({
     const primary = candidate.song?.primary_drop;
     return (
       right.find((row) => row.kind === "drop" && row.at === primary)?.at ??
-      initialPoint(right, 0, (HZ * 60) / b.marks.bpm)
+      initialPoint(right, 0, (HZ * 60) / b.marks.bpm, b.frames)
     );
   });
   const { position, span, starting, error, reset } = usePreviewTransport(
     {
       speakerCue: !!s.audio.choice.speaker_cue,
       reference: { id: a.id, at, bpm: a.marks.bpm },
-      candidate: { id: b.id, at: targetAt, bpm: b.marks.bpm },
+      candidate: { id: b.id, at: targetAt, bpm: counted },
       side,
       rev: a.rev,
       tempo,
@@ -464,62 +543,30 @@ function Pair({
     targetAt,
   };
   const board = s.view.board;
-  const choices = useChoices();
-  const mapped = targets(s);
-  const safe = (live.shown ?? sides).filter((i) => {
-    const now = board.decks[i],
-      d = (s.plan ?? board).decks[i];
-    return (
-      i !== side &&
-      !s.checking?.[i] &&
-      !s.copying?.[i] &&
-      !external(s.audio, i) &&
-      !d.offered &&
-      !now.playing &&
-      !d.playing &&
-      !d.holding &&
-      !d.jog?.touch &&
-      !d.jog?.frames &&
-      !d.jog?.reverse &&
-      mayUse(d, s) &&
-      mayUse(now, s) &&
-      now.rev === d.rev &&
-      liveLoadMode(choices, mapped, i) !== "paused"
-    );
-  });
+  const safe = useDestinations(s, side, live.shown);
   const [chosen, setChosen] = useState<Side>();
   const destination = chosen ?? safe.find((i) => board.decks[i].id === blank);
-  const pair =
-    destination != null && safe.includes(destination)
-      ? previewMatch(
-          intent,
-          a,
-          {
-            ...board.decks[destination],
-            id: b.id,
-            marks: b.marks,
-            length: b.frames,
-            has_grid: b.has_grid,
-            pos: 0,
-            loop_in: 0,
-            loop_out: 0,
-          },
-          tempo,
-          HZ,
-          refSong,
-        )
-      : undefined;
-  const reason = !live.liveLoad
-    ? "Enable Live load and turn off Auto Mix to align."
-    : !a.playing || (a.sync && !board.decks[a.leader].playing)
-      ? "Start the reference deck to line up a live load."
-      : destination == null || !safe.includes(destination)
-        ? "Choose an available deck for the new track."
-        : s.room?.group && (song.privateList || song.privateTrack)
-          ? "Share this track before loading it into the room."
-          : !pair
-            ? "Choose a future phrase and check the tempo range."
-            : "";
+  const allowed = destination != null && safe.includes(destination);
+  const pair = allowed
+    ? previewMatch(
+        intent,
+        a,
+        {
+          ...board.decks[destination],
+          id: b.id,
+          marks: b.marks,
+          length: b.frames,
+          has_grid: b.has_grid,
+          pos: 0,
+          loop_in: 0,
+          loop_out: 0,
+        },
+        tempo,
+        HZ,
+        refSong,
+      )
+    : undefined;
+  const reason = loadProblem(s, a, song, live.liveLoad, allowed, !!pair);
   const offset = ((position - (span?.lead ?? 0)) * tempo) / (HZ * 60);
   const view = Math.floor((offset + 8) / 32) * 32;
   return (
@@ -544,7 +591,7 @@ function Pair({
         at={targetAt}
         select={choose}
         song={candidate.song}
-        marks={b.marks}
+        marks={{ ...b.marks, bpm: counted }}
         mixTags={previewTags.get(b.id)}
         offset={offset}
         view={view}
@@ -585,13 +632,7 @@ function Pair({
           onClick={() => play(!playing)}
         >
           <Icon name={playing ? "pause" : "play"} size={14} />
-          {starting
-            ? "Starting…"
-            : playing
-              ? "Pause"
-              : position > 0
-                ? "Resume"
-                : "Preview"}
+          {playLabel(starting, playing, position)}
         </button>
         <button aria-label="Stop preview and rewind" onClick={reset}>
           <Icon name="stop" size={14} />
@@ -603,9 +644,7 @@ function Pair({
         </span>
         <select
           aria-label="Load destination"
-          value={
-            destination != null && safe.includes(destination) ? destination : ""
-          }
+          value={allowed ? destination : ""}
           onChange={(e) => setChosen(Number(e.target.value) as Side)}
         >
           <option value="" disabled>
@@ -621,9 +660,7 @@ function Pair({
         <button
           data-id="drop-load"
           disabled={!!reason}
-          data-hint={
-            reason || "Start on the selected deck at the matching beat"
-          }
+          data-hint={reason || undefined}
           onClick={() => {
             if (reason || !pair || destination == null) return;
             reset();
@@ -635,159 +672,5 @@ function Pair({
       </div>
       {error && <div role="alert">{error}</div>}
     </>
-  );
-}
-
-function Line({
-  title,
-  rows,
-  sound,
-  at,
-  select,
-  song,
-  marks,
-  mixTags,
-  offset,
-  view,
-  name,
-}: {
-  title: string;
-  rows: PhraseMarker[];
-  sound: Clip;
-  at: number;
-  select: (n: number) => void;
-  song?: Song;
-  marks: Clip["marks"];
-  mixTags: Lane["mixTags"];
-  offset: number;
-  view: number;
-  name: string;
-}) {
-  const { bpm, grid, cue, bar_offset = 0, phrase_offset = 0 } = marks;
-  const step = (HZ * 60) / bpm;
-  const points = useMemo(
-    () => wavePoints(song?.mine, song?.source),
-    [song?.mine, song?.source],
-  );
-  const data = useMemo(
-    () => new Uint8Array(sound.overview.flat()),
-    [sound.overview],
-  );
-  const before = shiftPoint(at, -1, rows),
-    after = shiftPoint(at, 1, rows);
-  const node = useRef<HTMLCanvasElement>(null);
-  const start = at + (view - 8) * step,
-    span = 32 * step;
-  useLayoutEffect(() => {
-    const canvas = node.current!;
-    const painter = new Painter(canvas);
-    const sections = waveSections(rows, true, true);
-    const draw = () => {
-      painter.setup(
-        {
-          fixed: true,
-          side: 0,
-          rev: 0,
-          id: sound.id,
-          length: sound.frames,
-          pos: start + span / 2,
-          span,
-          w: canvas.clientWidth,
-          h: canvas.clientHeight,
-          scale: devicePixelRatio,
-          text: 1,
-          beat: step,
-          grid,
-          cue,
-          barOffset: bar_offset,
-          phraseOffset: phrase_offset,
-          points,
-          sections,
-          mixTags,
-          markers: true,
-          ruler: true,
-          color: "#247cd8",
-          waveColor: "3band",
-          fitQuiet: false,
-          overview: false,
-          longBars: false,
-          loop_in: 0,
-          loop_out: 0,
-        },
-        data,
-      );
-      painter.draw(undefined, 0);
-    };
-    const observer = new ResizeObserver(draw);
-    observer.observe(canvas);
-    draw();
-    return () => observer.disconnect();
-  }, [
-    sound.id,
-    sound.frames,
-    data,
-    start,
-    span,
-    step,
-    grid,
-    cue,
-    bar_offset,
-    phrase_offset,
-    points,
-    rows,
-    mixTags,
-  ]);
-  return (
-    <div className="dpLine">
-      <span className="dpTitle">{title}</span>
-      <button
-        disabled={before == null}
-        aria-label={name + " previous phrase"}
-        onClick={() => before != null && select(before)}
-      >
-        <Icon name="arrow" reverse size={12} />
-      </button>
-      <select
-        aria-label={name + " phrase"}
-        value={at}
-        onChange={(e) => select(Number(e.target.value))}
-      >
-        {!rows.some((r) => r.at === at) && (
-          <option value={at}>{clock(at)}</option>
-        )}
-        {rows.map((r, index) => (
-          <option key={index} value={r.at}>
-            {sectionHint(r)} {clock(r.at)}
-          </option>
-        ))}
-      </select>
-      <button
-        disabled={after == null}
-        aria-label={name + " next phrase"}
-        onClick={() => after != null && select(after)}
-      >
-        <Icon name="arrow" size={12} />
-      </button>
-      <div className="dpWave">
-        <canvas ref={node} aria-hidden="true" />
-        {view === 0 && <i className="dpAnchor" />}
-        <i
-          className="dpHead"
-          style={{ left: ((offset - view + 8) / 32) * 100 + "%" }}
-        />
-      </div>
-      {([-1, 1] as const).map((n) => (
-        <button
-          key={n}
-          aria-label={
-            name + (n === -1 ? " back one beat" : " forward one beat")
-          }
-          disabled={at + n * step < 0 || at + n * step >= sound.frames}
-          onClick={() => select(Math.round(at + n * step))}
-        >
-          {n === 1 ? "+1" : "−1"}
-        </button>
-      ))}
-    </div>
   );
 }

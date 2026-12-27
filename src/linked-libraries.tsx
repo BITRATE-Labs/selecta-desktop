@@ -44,16 +44,16 @@ function describe(summary: SourceSummary, provider: Provider | "rekordbox") {
 }
 
 const hints: Record<Provider, string> = {
-  serato: "Brings your crates, cues, loops and played sets",
-  virtualdj: "database.xml beside MyLists or Playlists",
-  traktor: "collection.nml in your Traktor folder",
-  engine: "Engine Library / Database2 / m.db on your computer or drive",
-  usb: "PIONEER / rekordbox / export.pdb or an unencrypted exportLibrary.db",
-  mixxx: "mixxxdb.sqlite in your Mixxx folder",
+  serato: "",
+  virtualdj: "database.xml",
+  traktor: "collection.nml",
+  engine: "m.db",
+  usb: "export.pdb or exportLibrary.db",
+  mixxx: "mixxxdb.sqlite",
   mediamonkey: "MM5.DB or MM.DB",
-  djay: "MediaLibrary.db or an exported playlist CSV",
-  itunes: "Export your library as XML",
-  musicbee: "iTunes-compatible library XML",
+  djay: "MediaLibrary.db or CSV",
+  itunes: "XML export",
+  musicbee: "XML export",
 };
 export function LinkedLibraries({
   openRekordbox,
@@ -97,7 +97,7 @@ export function LinkedLibraries({
                   ? describe(lib.native, "rekordbox")
                   : lib.catalog?.linked
                     ? "Linked"
-                    : "Desktop collection or XML export"}
+                    : ""}
               </p>
             </div>
             <button disabled={busy} onClick={openRekordbox}>
@@ -122,8 +122,7 @@ export function LinkedLibraries({
               <>
                 {serato && (
                   <p>
-                    Choose the <b>_Serato_</b> folder. It is usually in your
-                    Music folder, or at the top of the drive with your music.
+                    Choose the <b>_Serato_</b> folder
                   </p>
                 )}
                 {serato && (
@@ -134,7 +133,7 @@ export function LinkedLibraries({
                       onChange={(e) => chooseDrive(e.target.checked)}
                       disabled={busy}
                     />
-                    Music is on another drive or in a backup folder
+                    Music is on another drive
                   </label>
                 )}
                 <div className="line">
@@ -178,7 +177,7 @@ export function LinkedLibraries({
                         : summary
                           ? describe(summary, provider)
                           : saved
-                            ? "Last saved tracks · Refresh to reopen the collection"
+                            ? "Saved copy"
                             : hints[provider]}
                     </p>
                   </div>
@@ -216,10 +215,7 @@ export function LinkedLibraries({
                       {pick}
                       {confirm === provider ? (
                         <div className="line">
-                          <span>
-                            Remove this link and its imported cues from the
-                            browser?
-                          </span>
+                          <span>Remove this link and its imported cues?</span>
                           <button
                             disabled={busy}
                             onClick={() => ask(undefined)}
@@ -248,7 +244,7 @@ export function LinkedLibraries({
                   </div>
                 ) : serato ? (
                   <details>
-                    <summary>My library is somewhere else</summary>
+                    <summary>Choose location</summary>
                     {pick}
                   </details>
                 ) : null}
@@ -274,10 +270,6 @@ export function LinkedLibraries({
               </section>
             );
           })}
-        <p>
-          Selecta checks linked libraries when it opens. Your cues and playlist
-          changes stay in Selecta. The original files are read-only.
-        </p>
       </div>
     </Pop>
   );

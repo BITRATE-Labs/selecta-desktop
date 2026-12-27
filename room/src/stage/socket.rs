@@ -9,7 +9,13 @@ use std::{
     io::ErrorKind,
     net::{TcpListener, TcpStream},
 };
-use tungstenite::{Error, Message, WebSocket};
+use tungstenite::{
+    Error, Message, WebSocket,
+    protocol::frame::{
+        Frame,
+        coding::{Data, OpCode},
+    },
+};
 
 pub(super) type Bytes = Arc<[u8]>;
 #[derive(Clone, Serialize, Deserialize)]
@@ -23,9 +29,13 @@ pub(super) struct Hello {
     pub name: String,
     /// The guest joins at "now" instead of replaying the room's history
     /// (the browser listener), so it needs only the audio around each
-    /// playhead to start. Older clocks ignore it.
+    /// playhead to start.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip: bool,
+    /// The desktop can finish downloading older audio after going live.
+    /// Only a guest that opts in understands Msg::Settle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backfill: bool,
 }
 
 pub(super) enum Input {
@@ -45,13 +55,16 @@ pub(super) struct Port {
     pub peer: Build,
     pub profile: Option<Profile>,
     pub bulk: bool,
+    /// Which room address the relay accepted, independent of the guest's Hello.
+    pub relay_admission: Option<Cookie>,
     /// The guest proved the listener key, not the DJ key.
     pub listener: bool,
     /// See `Hello::skip`.
     pub skip: bool,
+    pub backfill: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
-    /// Pages keep a distance on this lane.
+    /// Pages leave in slices on this lane.
     paced: bool,
     outbox: Arc<Outbox>,
     outbound: Arc<Event>,
@@ -65,18 +78,12 @@ impl Drop for Port {
 }
 impl Port {
     pub(super) fn timing(&self, data: &Bytes) {
-        if self.peer.network.minor >= timing::MINOR {
-            self.outbox.timing(data.clone(), self.paced);
-            self.outbound.wake();
-        }
+        self.outbox.timing(data.clone(), self.paced);
+        self.outbound.wake();
     }
-    // Decorative packets never wait behind controls, force a reconnect or
-    // reach a peer which predates support for this optional message.
+    // Decorative packets never wait behind controls or force a reconnect.
     pub(super) fn pointer(&self, data: &Packet) {
-        if self.peer.network.minor >= pointers::MINOR
-            && self.outbox.len() < 3
-            && self.outbox.push(data.clone())
-        {
+        if self.outbox.len() < 3 && self.outbox.push(data.clone()) {
             self.outbound.wake();
         }
     }
@@ -116,7 +123,9 @@ impl Port {
             profile: None,
             bulk,
             listener: false,
+            relay_admission: None,
             skip: true,
+            backfill: false,
             local: Ipv4Addr::LOCALHOST,
             remote: Ipv4Addr::LOCALHOST,
             paced: false,
@@ -215,9 +224,9 @@ fn lane(
         outbound: Arc::new(Event::new()?),
         bulk,
         listener,
+        relay_admission: None,
         skip,
-        // A late arrival needs several pages at once. Spreading that
-        // initial burst keeps the uplink available for the room clock.
+        backfill: false,
         paced: bulk && stream.relayed(),
         outbox: Arc::new(Outbox::new(bulk)),
         close: Default::default(),
@@ -231,7 +240,11 @@ fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
         ..Build::default()
     };
     let keys = [route.key, edge::listen_key(route.admission)];
-    accept_lane(connect_version(s, true, route.addr, &keys, &offered)?, tx)
+    accept_lane(
+        connect_version(s, true, route.addr, &keys, &offered)?,
+        tx,
+        None,
+    )
 }
 /// The accept step of a room's door.
 pub(super) fn relayed(tx: Sender<Input>) -> impl Fn(edge::Socket, Cookie) + Clone + Send + 'static {
@@ -241,17 +254,22 @@ pub(super) fn relayed(tx: Sender<Input>) -> impl Fn(edge::Socket, Cookie) + Clon
 }
 fn accept_relay(ws: edge::Socket, admission: Cookie, tx: Sender<Input>) -> Result<()> {
     let keys = [edge::secret(admission), edge::listen_key(admission)];
-    accept_lane(authenticate_any(ws, true, &keys, &Build::default())?, tx)
+    accept_lane(
+        authenticate_any(ws, true, &keys, &Build::default())?,
+        tx,
+        Some(admission),
+    )
 }
 fn accept_lane<S: Transport>(
     (mut ws, mut cipher, peer, key): (WebSocket<S>, Cipher, Build, usize),
     tx: Sender<Input>,
+    relay_admission: Option<Cookie>,
 ) -> Result<()> {
     let hello: Hello = serde_json::from_slice(&cipher.open(ws.read()?)?)?;
     // Optional profile cards are part of the 2.0 baseline. connect() has
     // already negotiated the protocol before either side sends a Hello.
     let profile = hello.profile.filter(Profile::valid);
-    let port = lane(
+    let mut port = lane(
         hello.bulk,
         key == 1,
         hello.skip,
@@ -259,6 +277,8 @@ fn accept_lane<S: Transport>(
         peer,
         profile,
     )?;
+    port.relay_admission = relay_admission;
+    port.backfill = hello.backfill && !hello.skip && !port.listener;
     let pump = Pump::new(&port, hello.pair, tx.clone(), Duration::ZERO);
     let pair = hello.pair;
     let what = if hello.bulk { "audio" } else { "controls" };
@@ -291,6 +311,7 @@ pub(super) fn dial(
             bulk,
             name: name.to_string(),
             skip: false,
+            backfill: true,
         };
         if route.remote() {
             let stream = edge::guest(&route.relay_room())?;
@@ -351,6 +372,25 @@ struct Pump {
 /// A socket that takes nothing for this long, or a room that takes nothing
 /// from it, will not recover.
 const STUCK: Duration = Duration::from_secs(10);
+
+/// Work still owned by this connection between bursts. The room can
+/// replace a queued packet only until it leaves the outbox.
+struct Sending {
+    blocked: bool,
+    // Rehearsals can delay a message after it leaves the outbox.
+    flying: VecDeque<(Instant, Bytes)>,
+    slices: VecDeque<Frame>,
+    sent: Instant,
+    send_after: Instant,
+}
+
+struct Receiving {
+    // Keep one message when the room is full and leave the rest on the wire.
+    held: Option<Input>,
+    heard: Instant,
+    taken: Instant,
+}
+
 impl Pump {
     fn new(port: &Port, pair: u64, tx: Sender<Input>, delay: Duration) -> Self {
         Self {
@@ -376,6 +416,18 @@ impl Pump {
         let _ = self.tx.send_timeout(Input::End(self.pair), STUCK);
         result
     }
+    /// A page over the internet in slices, anything else in one piece. The
+    /// other end puts a message together before it reads it.
+    fn cut(&self, m: Message) -> impl Iterator<Item = Frame> {
+        let size = if self.paced { media::SLICE } else { usize::MAX };
+        let mut left = m.into_data();
+        let mut kind = Data::Binary;
+        std::iter::from_fn(move || {
+            let part = left.split_to(left.len().min(size));
+            let kind = std::mem::replace(&mut kind, Data::Continue);
+            (!part.is_empty()).then(|| Frame::message(part, OpCode::Data(kind), left.is_empty()))
+        })
+    }
     fn connected(
         &self,
         ws: &mut WebSocket<impl Transport>,
@@ -389,114 +441,187 @@ impl Pump {
         ws.get_ref().tcp().set_write_timeout(None)?;
         ws.get_ref().tcp().set_nonblocking(true)?;
         network.subscribe(ws.get_ref().tcp())?;
-        let mut backpressure = false;
-        // Only a rehearsal delays its messages. They are then on their way,
-        // so a newer one can no longer replace them.
-        let mut flying: VecDeque<(Instant, Bytes)> = VecDeque::new();
-        // A message the room had no space for yet.
-        let mut held: Option<Input> = None;
-        let mut sent = Instant::now();
-        let mut heard = sent;
-        // The last time the socket and the room took what they were given.
-        let mut wrote = sent;
-        let mut taken = sent;
-        let mut send_after = sent;
+
+        let now = Instant::now();
+        let mut send = Sending {
+            blocked: false,
+            flying: VecDeque::new(),
+            slices: VecDeque::new(),
+            sent: now,
+            send_after: now,
+        };
+        let mut receive = Receiving {
+            held: None,
+            heard: now,
+            taken: now,
+        };
         while !self.close.load(Ordering::Acquire) {
-            if backpressure {
-                match ws.flush() {
-                    Ok(()) => backpressure = false,
-                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
-                        ensure!(wrote.elapsed() < STUCK, "The connection takes nothing");
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-                self.outbox.block(backpressure);
-            }
-            // Read again after a while, however much is waiting to leave.
-            let mut burst = 0;
-            while !backpressure && burst < 64 {
-                burst += 1;
-                let now = Instant::now();
-                let next = if self.delay.is_zero() {
-                    self.outbox.pop(!self.paced || now >= send_after)
-                } else {
-                    while let Some(m) = self.outbox.pop(true) {
-                        flying.push_back((now + self.delay, m));
-                    }
-                    let due = flying.front().is_some_and(|(at, _)| *at <= now);
-                    due.then(|| flying.pop_front().unwrap().1)
-                };
-                let m = match next {
-                    Some(m) => m,
-                    None if now - sent > Duration::from_millis(500) && self.outbox.is_empty() => {
-                        Arc::from([])
-                    }
-                    None => break,
-                };
-                if self.paced && timing::Report::read(&m).is_none() && !m.is_empty() {
-                    send_after = now + Duration::from_millis(media::RELAY_PAGE_MS);
-                }
-                match ws.send(cipher.seal(&m)?) {
-                    Ok(()) => {}
-                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
-                        backpressure = true;
-                        self.outbox.block(true);
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-                sent = Instant::now();
-                wrote = sent;
-            }
-            if let Some(m) = held.take() {
-                match self.tx.try_send(m) {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(m)) => {
-                        // Leave the rest with the sender, which drops what
-                        // it can spare, and go on sending from here.
-                        ensure!(taken.elapsed() < STUCK, "Room inbox full");
-                        held = Some(m);
-                        thread::sleep(Duration::from_millis(1));
-                        continue;
-                    }
-                    Err(_) => bail!("Room closed"),
-                }
-                heard = Instant::now();
+            self.write_burst(ws, &mut cipher, &mut send)?;
+            if !self.deliver(&mut receive)? {
+                continue;
             }
             match ws.read() {
                 Ok(Message::Close(_)) => break,
                 Ok(packet) => {
                     let bytes = cipher.open(packet)?;
-                    heard = Instant::now();
+                    receive.heard = Instant::now();
                     if bytes.is_empty() {
                         continue;
                     }
-                    let msg = if self.bulk {
-                        let digest = media::digest(&bytes);
-                        Input::Page(self.pair, bytes.into(), digest)
-                    } else {
-                        Input::Json(self.pair, Box::new(serde_json::from_slice(&bytes)?))
-                    };
-                    taken = heard;
-                    held = Some(msg);
+                    receive.taken = receive.heard;
+                    receive.held = Some(self.decode(bytes)?);
                 }
                 Err(Error::Io(e))
                     if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
                 {
                     ensure!(
-                        heard.elapsed() < Duration::from_secs(3),
+                        receive.heard.elapsed() < Duration::from_secs(3),
                         "Room connection lost"
                     );
-                    if !backpressure && (!flying.is_empty() || !self.outbox.is_empty()) {
-                        // Only relayed audio and injected faults use a delay.
-                        // Keep sub-millisecond precision in that test path.
-                        thread::sleep(Duration::from_micros(700));
-                    } else {
-                        network.wait(ws.get_ref().tcp(), &self.outbound)?;
-                    }
+                    self.wait(ws, network, &send)?;
                 }
                 Err(e) => return Err(e.into()),
             }
         }
         Ok(())
+    }
+
+    fn next_packet(&self, send: &mut Sending, open: bool, now: Instant) -> Option<Bytes> {
+        let next = if self.delay.is_zero() {
+            self.outbox.pop(open)
+        } else {
+            while let Some(m) = self.outbox.pop(true) {
+                send.flying.push_back((now + self.delay, m));
+            }
+            let due = send.flying.front().is_some_and(|(at, _)| *at <= now);
+            due.then(|| send.flying.pop_front().unwrap().1)
+        };
+        next.or_else(|| {
+            (now - send.sent > Duration::from_millis(500) && self.outbox.is_empty())
+                .then(|| Arc::from([]))
+        })
+    }
+
+    fn write_burst(
+        &self,
+        ws: &mut WebSocket<impl Transport>,
+        cipher: &mut Cipher,
+        send: &mut Sending,
+    ) -> Result<()> {
+        self.flush_blocked(ws, send)?;
+        // Read again after a while, however much is waiting to leave.
+        let mut burst = 0;
+        while !send.blocked && burst < 64 {
+            burst += 1;
+            let now = Instant::now();
+            let open = !self.paced || now >= send.send_after;
+            if send.slices.is_empty() {
+                let Some(m) = self.next_packet(send, open, now) else {
+                    break;
+                };
+                send.slices.extend(self.cut(cipher.seal(&m)?));
+            } else if !open {
+                break;
+            }
+            let Some(slice) = send.slices.pop_front() else {
+                break;
+            };
+            send.send_after = (send.send_after + media::SLICE_GAP).max(now);
+            match ws.send(Message::Frame(slice)) {
+                Ok(()) => {}
+                Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                    send.blocked = true;
+                    self.outbox.block(true);
+                }
+                Err(e) => return Err(e.into()),
+            }
+            send.sent = Instant::now();
+        }
+        Ok(())
+    }
+
+    fn flush_blocked(&self, ws: &mut WebSocket<impl Transport>, send: &mut Sending) -> Result<()> {
+        if send.blocked {
+            match ws.flush() {
+                Ok(()) => send.blocked = false,
+                Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                    ensure!(send.sent.elapsed() < STUCK, "The connection takes nothing");
+                }
+                Err(e) => return Err(e.into()),
+            }
+            self.outbox.block(send.blocked);
+        }
+        Ok(())
+    }
+
+    fn deliver(&self, receive: &mut Receiving) -> Result<bool> {
+        if let Some(m) = receive.held.take() {
+            match self.tx.try_send(m) {
+                Ok(()) => {}
+                Err(TrySendError::Full(m)) => {
+                    // Leave the rest with the sender, which drops what
+                    // it can spare, and go on sending from here.
+                    ensure!(receive.taken.elapsed() < STUCK, "Room inbox full");
+                    receive.held = Some(m);
+                    thread::sleep(Duration::from_millis(1));
+                    return Ok(false);
+                }
+                Err(_) => bail!("Room closed"),
+            }
+            receive.heard = Instant::now();
+        }
+        Ok(true)
+    }
+
+    fn decode(&self, bytes: Vec<u8>) -> Result<Input> {
+        Ok(if self.bulk {
+            let digest = media::digest(&bytes);
+            Input::Page(self.pair, bytes.into(), digest)
+        } else {
+            Input::Json(self.pair, Box::new(serde_json::from_slice(&bytes)?))
+        })
+    }
+
+    fn wait(&self, ws: &WebSocket<impl Transport>, network: &Event, send: &Sending) -> Result<()> {
+        if !send.blocked
+            && (!send.slices.is_empty() || !send.flying.is_empty() || !self.outbox.is_empty())
+        {
+            // Only relayed audio and injected faults use a delay.
+            // Keep sub-millisecond precision in that test path.
+            thread::sleep(Duration::from_micros(700));
+        } else {
+            network.wait(ws.get_ref().tcp(), &self.outbound)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tungstenite::protocol::Role;
+
+    #[test]
+    fn a_page_leaves_over_time_and_arrives_whole() -> Result<()> {
+        let door = TcpListener::bind("127.0.0.1:0")?;
+        let near = TcpStream::connect(door.local_addr()?)?;
+        let far = door.accept()?.0;
+        let (mut port, _) = Port::queued(true, Build::default(), 0)?;
+        port.paced = true;
+        let pump = Pump::new(&port, 1, bounded(4).0, Duration::ZERO);
+        let sender = thread::spawn(move || {
+            let ws = WebSocket::from_raw_socket(near, Role::Client, None);
+            pump.run(ws, Cipher::guest([1; 32], [2; 32]))
+        });
+        let page = media::pack(4, 0, &vec![[0.1234567; 2]; PAGE]);
+        let gaps = page.len() / media::SLICE;
+        let began = Instant::now();
+        port.bytes(Packet::page(4, page.clone()))?;
+        let mut far = WebSocket::from_raw_socket(far, Role::Server, None);
+        assert_eq!(far.read()?.len(), page.len() + 40);
+        assert!(began.elapsed() >= media::SLICE_GAP * (gaps as u32 - 1));
+        // The far end stays open until the sender has left.
+        drop(port);
+        sender.join().unwrap()
     }
 }

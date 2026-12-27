@@ -7,6 +7,16 @@
   background: #101319;
   container: browser / size;
 }
+/* Only the library moves, as one layer. The decks take their new size once,
+   before it comes or after it has gone, so the waveforms keep running. */
+.crate.away {
+  transform: translateY(100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .crate {
+    transition: transform 180ms ease-out;
+  }
+}
 .browserTools,
 .paneCounts,
 .filters,
@@ -29,6 +39,19 @@
 }
 .sourceList .sourceBranch[aria-expanded="false"] svg {
   transform: rotate(-90deg);
+}
+.sourceList .sourceItem button.bare.dropping {
+  background: #24403f;
+  color: #a9f7ec;
+}
+.sourceList .playlistOrigin {
+  max-width: 46%;
+  flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 1.05rem;
 }
 .sourceItem > .sourceFold {
   display: flex;
@@ -54,12 +77,8 @@
 .sourceList .sourceFold button[data-source] {
   padding-left: 2px;
 }
-.sourceItem .listHeading {
-  margin-top: 0;
-}
 .sourceItem > .playlistItem,
-.sourceList .sourceItem button.bare,
-.sourceList .sourceItem > .listHeading {
+.sourceList .sourceItem button.bare {
   height: 100%;
 }
 .sourcesWindow,
@@ -209,7 +228,7 @@ footer .paneCounts button[aria-pressed="true"] {
 .filters select,
 .filters input,
 .filters button {
-  height: 27px;
+  height: 28px;
   padding: 2px 6px;
   font-size: 1.2rem;
   min-height: 0;
@@ -285,7 +304,7 @@ button.masterFilter:enabled:hover {
   background: #0c0f14;
   border: 1px solid #383f4c;
   border-radius: 2px;
-  height: 27px;
+  height: 28px;
   gap: 2px;
 }
 .search {
@@ -472,27 +491,11 @@ main[data-pane-rows][data-pane-rows] {
   color: #b8c6da;
   height: 20px;
 }
-.providerBadge {
-  font-style: normal;
-  font-weight: 700;
-  font-size: 9px;
-  min-width: 16px;
-  height: 15px;
-  line-height: 15px;
-  text-align: center;
-  color: #94c2ee;
-  background: #203244;
-  border-radius: 2px;
-}
-.providerBadge::before {
-  content: attr(data-provider);
+.sourceMark {
+  flex: none;
 }
 .sourceList .playlistItem.linked > button:first-child svg {
   color: #94c2ee;
-}
-.providerBadge[data-provider="BP"] {
-  color: #89dcb4;
-  background: #1c392e;
 }
 .sourceList .listHeading > span {
   min-width: 0;
@@ -606,8 +609,9 @@ main[data-pane-rows][data-pane-rows] {
   border: 0;
   border-right: 1px solid #313a46;
   border-radius: 0;
-  min-height: 22px;
-  padding: 1px 5px;
+  height: 100%;
+  min-height: 0;
+  padding: 1px 5px calc(1px + var(--even));
   gap: 3px;
   font-size: 1.1rem;
   white-space: nowrap;
@@ -663,6 +667,9 @@ main[data-pane-rows][data-pane-rows] {
 .sourceList .playlistItem.dropping {
   background: #235956;
 }
+.sourceList.dropping {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
 .sourceList .playlistItem.dropping > button.bare {
   background: transparent;
   color: #ebfffc;
@@ -675,6 +682,55 @@ main[data-pane-rows][data-pane-rows] {
   pointer-events: none;
   border: 2px solid var(--accent);
   border-left-width: 5px;
+}
+.song .cell:is(.comments, .playlistNote) {
+  padding-inline: 0;
+}
+.libraryNote {
+  display: block;
+}
+.song .cell .libraryNote,
+.trackInfo .libraryNote {
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  min-height: 0;
+  border: 0;
+  padding: 0 5px;
+  font: inherit;
+  color: var(--ink);
+}
+.song .cell .libraryNote {
+  width: 100%;
+  height: 100%;
+}
+.song .cell .libraryNote.inherited,
+.trackInfo .libraryNote.inherited {
+  color: var(--muted);
+}
+.libraryNoteCard {
+  position: fixed;
+  margin: 0;
+  z-index: 30;
+  width: min(28rem, calc(100vw - 12px));
+  padding: 12px;
+}
+.libraryNoteCard .noteCard {
+  display: grid;
+  gap: 8px;
+}
+.libraryNoteCard label {
+  display: grid;
+  gap: 4px;
+}
+.libraryNoteCard textarea {
+  width: 100%;
+  resize: vertical;
+  max-height: 50vh;
+}
+.libraryNoteCard button {
+  justify-self: end;
 }
 .songHead button[data-id="sort-title"],
 .song .trackCell {
@@ -694,7 +750,6 @@ main[data-pane-rows][data-pane-rows] {
   color: var(--muted);
   padding: 0;
   width: 25px;
-  min-height: 21px;
   border-radius: 0;
 }
 .songHead button.columnButton {
@@ -745,7 +800,8 @@ main[data-pane-rows][data-pane-rows] {
   padding-inline: 5px;
   font-size: 1.2rem;
   color: #bec8d6;
-  line-height: var(--row-height);
+  line-height: calc(var(--row-height) - var(--even));
+  padding-bottom: var(--even);
 }
 .song .trackCell {
   color: #eaf0f8;
@@ -780,6 +836,18 @@ main[data-pane-rows][data-pane-rows] {
 .song .cell b + b + b + b {
   left: 10px;
 }
+.trackColor {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: calc(0.35em - 5px);
+}
+.trackSource {
+  display: flex;
+  align-items: center;
+  height: var(--row-height);
+}
 .song .key {
   color: #b7dbec;
   font-size: 1.2rem;
@@ -807,6 +875,12 @@ main[data-pane-rows][data-pane-rows] {
   color: var(--muted);
   padding: 7px 10px;
 }
+.missingTracks {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 dialog.libraryMenu {
   position: fixed;
   z-index: 100;
@@ -833,6 +907,12 @@ dialog.libraryMenu {
   gap: 2px 7px;
   margin: 9px 0 12px;
 }
+.fieldChoices small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
 .libraryMenu .fieldChoices .check {
   display: flex;
   align-items: center;
@@ -856,6 +936,18 @@ dialog.libraryMenu {
   font-size: 1.3rem;
   padding: 0 6px 6px;
   overflow-wrap: anywhere;
+}
+.trackOptions .playlistFolder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  font-size: 1.2rem;
+}
+.playlistFolder select {
+  min-width: 0;
+  flex: 1;
+  max-width: 200px;
 }
 .trackOptions small {
   font-size: 1.1rem;
@@ -1154,8 +1246,11 @@ footer .paneCounts button svg {
 .rowCount .libraryBusy {
   margin-right: 0.35rem;
 }
+.libraryBusy.waits {
+  border-top-color: #406461;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .libraryBusy {
+  .libraryBusy:not(.waits) {
     animation: library-spin 0.85s linear infinite;
   }
 }
@@ -1182,7 +1277,7 @@ footer .paneCounts button svg {
   border: 1px solid #435264;
   border-radius: 2px;
   box-shadow: 0 7px 25px #0009;
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - var(--bar) - 14px);
   overflow: auto;
 }
 .filterCard:empty {
@@ -1607,6 +1702,10 @@ div.keyPicker button:focus-visible {
   background: #48372d;
   border-radius: 3px;
   font-size: 0.86em;
+}
+.referenceBadge .sourceMark {
+  color: #fff;
+  vertical-align: -2px;
 }
 .playlistReview.linkRecording {
   width: min(34rem, 75vw);

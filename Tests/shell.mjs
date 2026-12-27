@@ -17,12 +17,28 @@ assert.equal(updateButton(undefined, false), null);
 assert.equal(updateButton(state("auto", false, null), false), null);
 assert.equal(updateButton(state("off", false), false), null);
 const known = updateButton(state("notify", false), false);
-assert.equal(known.label, "Update to v0.7.0");
+assert.equal(known.label, "Update 0.7.0");
 assert.equal(known.version, "0.7.0");
-assert.equal(known.restart, false);
+assert.equal(known.ready, false);
+assert.equal(
+  updateButton({ ...state("off", false), progress: 43 }, false).label,
+  "Downloading 43%",
+);
+assert.equal(
+  updateButton({ ...state("auto", false), progress: 0 }, false).label,
+  "Downloading 0%",
+);
+assert.equal(
+  updateButton({ ...state("auto", false), progress: 100 }, false).label,
+  "Checking update…",
+);
+assert.equal(
+  updateButton({ ...state("auto", false), downloaded: true }, false).label,
+  "Update ready",
+);
 const staged = updateButton(state("auto", true), false);
-assert.equal(staged.label, "Restart to update");
-assert.equal(staged.restart, true);
+assert.equal(staged.label, "Update ready");
+assert.equal(staged.ready, true);
 assert.equal(updateButton(state("auto", true), true).label, "Restarting…");
 
 assert.equal(restartWarning(false, false, "solo"), "");

@@ -21,7 +21,6 @@ test("compare only the local imported grid and ignore harmless timing difference
     { roomGrid: undefined },
     { mine: { pinned: ["grid"] } },
     { mine: { manual: true, pinned: [] } },
-    { mine: { manual: true, pinned: ["phrases"] } },
     { analysis: null },
     { meta: {} },
     { meta: { SelectaGridSource: "selecta" } },
@@ -29,7 +28,7 @@ test("compare only the local imported grid and ignore harmless timing difference
     assert.equal(gridReview({ ...song, ...patch }, marks, 48000), undefined);
   assert.equal(gridReview(song, { ...marks, grid: 7000 }, 48000), undefined);
 });
-test("defer once, keep across restarts, revisit changed analysis or imports", () => {
+test("defer once, refuse for good, revisit only a new analysis", () => {
   const data = new Map();
   const storage = {
     getItem: (k) => data.get(k),
@@ -49,10 +48,11 @@ test("defer once, keep across restarts, revisit changed analysis or imports", ()
   const b = reviewStore(storage);
   assert.equal(b.pending(song.id), false);
   assert.equal(b.record(song.id, review), false);
-  assert.equal(
-    b.record(song.id, gridReview(song, { ...marks, grid: 2000 }, 48000)),
-    true,
-  );
+  // Whatever the DJ does to their own grid, the refusal stays.
+  b.clear(song.id);
+  const edited = gridReview(song, { ...marks, grid: 2000 }, 48000);
+  assert.equal(b.kept(song.id, edited), true);
+  assert.equal(b.record(song.id, edited), false);
   assert.equal(
     b.record(
       song.id,
@@ -158,8 +158,6 @@ test("Use Selecta is the first encoder choice, clamps and resets to Use Selecta"
       { ...marks, cue: 256, drop: 5000 },
       {
         ...song.analysis,
-        bar_offset: 1,
-        phrase_offset: 2,
         bpm: 174,
         phrases: [],
       },
@@ -169,13 +167,11 @@ test("Use Selecta is the first encoder choice, clamps and resets to Use Selecta"
       bpm: 174,
       cue: 256,
       drop: 5000,
-      bar_offset: 1,
-      phrase_offset: 2,
     },
   );
 });
-test("inferred phrase groups do not block a matching imported beatgrid", () => {
-  const draft = { ...marks, bar_offset: 2, phrase_offset: 1 };
+test("a grid that starts whole bars away matches", () => {
+  const draft = marks;
   assert.equal(
     gridReview({ ...song, analysis: draft }, marks, 48000),
     undefined,
@@ -244,4 +240,9 @@ test("only verified exact Rekordbox timing offsets get MP3 delay guidance", () =
     gridReview(file, { ...marks, bpm: 141 }, 48000).detail,
     /MP3/,
   );
+});
+test("a choice kept in 0.8.0 still counts", () => {
+  const saved = JSON.stringify([["one", "rekordbox:1/174/0/0:2/174/3/1"]]);
+  const store = reviewStore({ getItem: () => saved, setItem() {} });
+  assert.ok(store.kept("one", { key: "2/174" }));
 });

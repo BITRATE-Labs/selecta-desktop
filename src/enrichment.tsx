@@ -122,7 +122,7 @@ let runModel: (() => void) | undefined;
 let stopModel: AbortController | undefined;
 async function infer(songs: Song[], signal: AbortSignal) {
   if (!model || state.running) return;
-  report({ running: true, model: "Checking for an installed model…" });
+  report({ running: true, model: "Checking…" });
   const ctrl = (stopModel = new AbortController());
   const cancel = () => ctrl.abort();
   signal.addEventListener("abort", cancel);
@@ -131,7 +131,7 @@ async function infer(songs: Song[], signal: AbortSignal) {
   let reviewed = 0;
   try {
     if ((await model.availability()) !== "available") {
-      report({ model: "No on-device model is installed." });
+      report({ model: "No on-device model" });
       return;
     }
     for (const song of songs) {
@@ -160,19 +160,17 @@ async function infer(songs: Song[], signal: AbortSignal) {
       pending.set(key, proposal);
       reviewed++;
       report({
-        model: reviewed.toLocaleString() + " tracks checked on this device",
+        model: reviewed.toLocaleString() + " checked",
       });
       if (pending.size >= 16) {
         await save(pending);
         pending = new Map();
       }
     }
-    if (!reviewed) report({ model: "No missing credits to check." });
+    if (!reviewed) report({ model: "Nothing missing" });
   } catch {
     report({
-      model: ctrl.signal.aborted
-        ? "Check stopped."
-        : "The on-device model could not finish.",
+      model: ctrl.signal.aborted ? "Check stopped" : "Check failed",
     });
   } finally {
     await save(pending);
@@ -274,8 +272,7 @@ export function useEnrichment(lib: Library) {
       flush();
     }
     void scan().catch(() => {
-      if (!ctrl.signal.aborted)
-        report({ progress: "Library scan interrupted." });
+      if (!ctrl.signal.aborted) report({ progress: "Scan stopped" });
     });
     return () => {
       ctrl.abort();
@@ -297,21 +294,13 @@ export function EnrichmentSettings() {
   return (
     <>
       <p>{status.progress}</p>
-      <p>
-        Dates and styles come from local tags and linked catalogues. Energy is
-        estimated as waveforms load. Use Review tags to check credits.
-      </p>
-      {status.storageError && (
-        <p role="alert">Results are available for this session only.</p>
-      )}
+      {status.storageError && <p role="alert">Couldn’t save results</p>}
       {model && (
         <button
           disabled={!runModel && !status.running}
           onClick={() => (status.running ? stopModel?.abort() : runModel?.())}
         >
-          {status.running
-            ? "Stop checking"
-            : "Check missing credits with an on-device model"}
+          {status.running ? "Stop checking" : "Check missing credits"}
         </button>
       )}
       {status.model && <p>{status.model}</p>}
@@ -326,8 +315,7 @@ export function Findings({ row }: { row: Enrichment }) {
   return (
     <details>
       <summary>
-        <LabMark feature="enrichment" /> Suggested details · v{row.version} ·{" "}
-        {new Date(row.generatedAt).toLocaleDateString()}
+        <LabMark feature="enrichment" /> Suggested details
       </summary>
       {Object.entries(row.fields).map(([key, field]) => (
         <div key={key}>

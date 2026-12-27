@@ -18,28 +18,33 @@ import {
 import { Icon } from "./icons";
 import { stemFrames } from "./stem-wave";
 
-const sources = [
-  { bit: 1, name: "Drums", icon: "drums" },
-  { bit: 2, name: "Vocal", icon: "vocal" },
-  { bit: 4, name: "Instruments", icon: "song" },
-] as const;
-const studioSources = [
-  sources[0],
-  sources[1],
-  { bit: 8, name: "Bass", icon: "bass" },
-  { bit: 16, name: "Other", icon: "song" },
-] as const;
-function supportsBass(s: Snapshot) {
-  const group = s.room?.group;
-  return (
-    !group ||
-    (group.network.minor >= 15 &&
-      group.people.every((p) => !p.connected || p.build.network.minor >= 15))
-  );
-}
+const BASS = 8;
+/** The same four places everywhere. Inst holds the bass too (4) until the two
+ * are split (16). */
+const parts = (split: boolean) =>
+  [
+    { bit: 1, name: "Drums", short: "Drums", icon: "drums" },
+    { bit: 2, name: "Vocal", short: "Vocal", icon: "vocal" },
+    { bit: split ? 16 : 4, name: "Instruments", short: "Inst", icon: "song" },
+    { bit: BASS, name: "Bass", short: "Bass", icon: "bass" },
+  ] as const;
 function studioHere(d: Deck) {
   const page = Math.floor(d.pos / stemFrames);
   return !!d.detail && page >= d.detail.from && page < d.detail.until;
+}
+function progress(s: Snapshot, i: Side) {
+  const d = s.view.board.decks[i],
+    p = s.stems?.decks[i];
+  return p?.id === d.id && p.rev === d.rev ? p : null;
+}
+/** Why Bass can't work at the playhead yet. */
+function bassState(s: Snapshot, i: Side) {
+  if (!s.stems?.available) return "Studio unavailable";
+  const p = progress(s, i);
+  const page = Math.floor(s.view.board.decks[i].pos / stemFrames);
+  const ready = p?.ready.some((r) => r.from <= page && page < r.until);
+  if (s.room?.group && ready) return "Waiting for the room";
+  return ready || p?.preparing ? "Preparing" : "Not prepared";
 }
 function activePart(mask: number, bit: number) {
   return !!((mask & 4 ? mask | 24 : mask) & bit);
@@ -49,7 +54,7 @@ export function partNames(mask: number) {
     ? "All parts"
     : mask === 0
       ? "None"
-      : (mask > 7 ? studioSources : sources)
+      : parts(mask > 7)
           .filter((p) => mask & p.bit)
           .map((p) => p.name)
           .join(" + ");
@@ -58,10 +63,7 @@ export function partNames(mask: number) {
 export function SendParts({ s }: { s: Snapshot }) {
   const b = s.view.board;
   const mask = b.beat_fx?.parts ?? 7;
-  const buttons =
-    mask > 7 || (supportsBass(s) && b.decks.some(studioHere))
-      ? studioSources
-      : sources;
+  const bass = b.decks.some(studioHere);
   return (
     <div className="sendParts">
       <div>
@@ -69,10 +71,11 @@ export function SendParts({ s }: { s: Snapshot }) {
         <small>Shift + click to solo</small>
       </div>
       <div className="partStrip">
-        {buttons.map(({ name, bit, icon }) => (
+        {parts(bass || mask > 7).map(({ name, short, bit, icon }) => (
           <button
-            key={bit}
+            key={name}
             type="button"
+            disabled={bit === BASS && !bass}
             data-id={"sendpart-" + bit}
             aria-pressed={activePart(mask, bit)}
             onClick={(e) =>
@@ -85,7 +88,7 @@ export function SendParts({ s }: { s: Snapshot }) {
             }
           >
             <Icon name={icon} size={14} />
-            {bit === 4 ? "Inst" : name}
+            {short}
           </button>
         ))}
       </div>
@@ -150,16 +153,12 @@ export function StemCoverage({
 }
 
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
-  const d = s.view.board.decks[i],
-    state = s.stems?.decks[i];
+  const d = s.view.board.decks[i];
   if (!d.length || s.review) return null;
-  if (!on("stems"))
-    return "__TAURI_INTERNALS__" in window ? null : (
-      <small>Instant separation · Studio requires the desktop app.</small>
-    );
-  if (!s.stems) return <small>Studio unavailable. Using Instant.</small>;
+  if (!on("stems")) return null;
+  if (!s.stems) return <small>Studio unavailable</small>;
   const shared = !!s.room && s.room.role !== "solo";
-  const p = state?.id === d.id && state.rev === d.rev ? state : null;
+  const p = progress(s, i);
   const spans = p?.ready ?? [];
   const done =
     spans.length === 1 &&
@@ -189,12 +188,10 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
         <div>
           <small>
             {!s.stems.available
-              ? "Stem engine missing"
+              ? "Selecta is missing files"
               : working
-                ? "Preparing on this computer"
-                : spans.length
-                  ? "Finish this track"
-                  : "Start at the playhead"}
+                ? "Preparing"
+                : ""}
           </small>
           {s.stems.available && (
             <button
@@ -220,22 +217,19 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
                 : working && p?.active != null
                   ? "Preparing " + range(p.active, p.active + 1)
                   : done
-                    ? shared
-                      ? "Full track ready locally"
-                      : "Full track ready"
+                    ? "Ready"
                     : working
-                      ? "Queued"
+                      ? p.paused
+                        ? "Paused · sound load high"
+                        : "Queued"
                       : ""}
           </small>
           {!done && spans.length > 0 && (
             <small>
-              {shared ? "Ready locally" : "Ready"}{" "}
-              {spans.map((r) => range(r.from, r.until)).join(", ")}
+              Ready {spans.map((r) => range(r.from, r.until)).join(", ")}
             </small>
           )}
-          {waitingForRoom && (
-            <small>Waiting for the room to match this section.</small>
-          )}
+          {waitingForRoom && <small>Waiting for the room</small>}
         </>
       )}
       {p?.error && <small className="bad">{p.error}</small>}
@@ -262,8 +256,8 @@ export function TrackParts({
   const pair = b.decks[linked];
   const dual = i < 4 && s.pads.dual[i & 1];
   const bits = d.parts ?? 7;
-  const studio = studioHere(d) && supportsBass(s);
-  const buttons = studio || bits > 7 ? studioSources : sources;
+  const studio = studioHere(d);
+  const buttons = parts(studio || bits > 7);
   const solo = (bit: number) => act(i, d, "parts", bits === bit ? 7 : bit);
   const direct = external(s.audio, i);
   const blocked = readOnly || direct;
@@ -307,20 +301,25 @@ export function TrackParts({
         {buttons.map(({ name, bit, icon }) => (
           <button
             type="button"
-            disabled={blocked}
-            key={bit}
+            disabled={blocked || (bit === BASS && !studio)}
+            key={name}
             aria-label={name + " on deck " + letter(i)}
+            aria-description={
+              bit === BASS && !studio && d.length ? bassState(s, i) : undefined
+            }
             data-midi={
-              bit > 4
+              bit === BASS
                 ? undefined
                 : "abcdefgh"[i] + "." + icon.replace("song", "inst")
             }
             data-id={"part-" + i + "-" + bit}
             data-hint={
-              name +
-              (bits === bit
-                ? " · Shift + click to restore all"
-                : " · Shift + click to solo")
+              bit === BASS && !studio
+                ? name
+                : name +
+                  (bits === bit
+                    ? " · Shift + click to restore all"
+                    : " · Shift + click to solo")
             }
             data-stem={bit}
             aria-pressed={activePart(bits, bit)}
@@ -329,7 +328,6 @@ export function TrackParts({
             }
           >
             <Icon name={icon} size={16} />
-            <span>{bit === 4 ? "Inst" : name}</span>
           </button>
         ))}
         <button
@@ -354,22 +352,16 @@ export function TrackParts({
               ? "Track parts and dual control "
               : "Track parts ") + letter(i)
           }
-          data-hint="Move a part or link decks"
+          data-hint="Track parts"
           aria-description={title}
           popoverTarget={name}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             if (ref.current) {
               ref.current.style.left =
-                Math.max(
-                  8,
-                  Math.min(
-                    innerWidth - (buttons === studioSources ? 418 : 342),
-                    r.right - 208,
-                  ),
-                ) + "px";
-              ref.current.style.top =
-                Math.max(8, Math.min(innerHeight - 465, r.bottom + 6)) + "px";
+                Math.max(8, Math.min(innerWidth - 418, r.right - 208)) + "px";
+              // Below the title bar, so the window buttons stay free.
+              ref.current.style.top = `max(var(--bar) + 4px, min(100vh - 465px, ${r.bottom + 6}px))`;
             }
           }}
         >
@@ -399,21 +391,18 @@ export function TrackParts({
         {/* Every desktop prepares its own copy, even on another DJ's deck. */}
         <fieldset disabled={direct || !!s.checking?.[i]}>
           <Quality i={i} s={s} />
-          {bits > 7 && !studio && (
-            <small>
-              Instant groups bass with Other. Separate bass returns in Studio
-              sections.
-            </small>
-          )}
+          {bits > 7 && !studio && <small>Bass is in Inst here</small>}
         </fieldset>
         <fieldset disabled={blocked}>
           <div className="partStrip" role="group" aria-label="Solo a part">
-            {buttons.map(({ name, bit }) => (
+            {buttons.map(({ name, short, bit }) => (
               <button
-                key={bit}
+                key={name}
                 type="button"
                 data-id={"solo-part-" + i + "-" + bit}
-                disabled={!d.length}
+                disabled={
+                  !d.length || (bit === BASS && !studio && bits !== bit)
+                }
                 aria-label={bits === bit ? "Restore all parts" : "Solo " + name}
                 aria-pressed={bits === bit}
                 data-hint={
@@ -423,9 +412,7 @@ export function TrackParts({
                 }
                 onClick={() => solo(bit)}
               >
-                {bits === bit
-                  ? "Restore all"
-                  : "Solo " + (bit === 4 ? "Inst" : name)}
+                {bits === bit ? "Restore all" : "Solo " + short}
               </button>
             ))}
           </div>
@@ -438,11 +425,7 @@ export function TrackParts({
               <Icon name="settings" size={15} />
               Part EQ
             </button>
-            <span>
-              {d.part_eq
-                ? "High · Vocal   /   Mid · Inst   /   Low · Drums"
-                : "Use EQ knobs as part levels"}
-            </span>
+            {d.part_eq && <span>High · Vocal / Mid · Inst / Low · Drums</span>}
           </div>
           <div className="partRoute">
             <div className="partDestination">
@@ -471,14 +454,18 @@ export function TrackParts({
               </div>
             </div>
             <div className="partStrip movePart">
-              {buttons.map(({ name, bit }) => (
+              {buttons.map(({ name, short, bit }) => (
                 <button
-                  key={bit}
+                  key={name}
                   data-id={"move-" + i + "-" + bit}
-                  disabled={!!noMove || !activePart(bits, bit)}
+                  disabled={
+                    !!noMove ||
+                    !activePart(bits, bit) ||
+                    (bit === BASS && !studio)
+                  }
                   onClick={() => move(bit)}
                 >
-                  {bit === 4 ? "Inst" : name}
+                  {short}
                   <Icon name="arrow" size={13} />
                 </button>
               ))}
@@ -494,10 +481,8 @@ export function TrackParts({
                     : noMove
                       ? "Check the input and track on " + otherLabel + "."
                       : other.length
-                        ? "Replaces the paused track on " +
-                          otherLabel +
-                          ". Its fader stays put."
-                        : "Keeps the same timing and uses the destination fader."}
+                        ? "Replaces the track on " + otherLabel + "."
+                        : ""}
             </small>
           </div>
         </fieldset>
@@ -521,13 +506,7 @@ export function TrackParts({
             <strong>{dual ? "On" : "Off"}</strong>
           </button>
         )}
-        <small>
-          {direct
-            ? "Switch back to a computer input to use parts."
-            : dual
-              ? "Transport, jogs, loops and jumps move together."
-              : "Muted parts may still be faintly audible."}
-        </small>
+        {direct && <small>Switch back to a computer input to use parts.</small>}
       </div>
     </>
   );

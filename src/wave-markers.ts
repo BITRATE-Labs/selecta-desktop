@@ -1,4 +1,6 @@
 import type { PhraseMarker, Song } from "./api";
+import { sectionAt, type sections } from "./anatomy.ts";
+import { label, look, markers, ownFirst, type Marker } from "./markers.ts";
 import type { Lane } from "./wave-painter";
 
 export function waveStart(position: number, span: number, playhead = 0.5) {
@@ -46,27 +48,32 @@ export function* mixDiamonds(
   }
 }
 
-export type WaveSection = PhraseMarker & { diamond: boolean; label?: string };
+export type WaveSection = PhraseMarker & {
+  diamond: boolean;
+  label?: string;
+  section?: string;
+};
 
 export function waveSections(
   rows: PhraseMarker[],
   diamond: boolean,
   labels: boolean,
+  parts?: ReturnType<typeof sections>,
 ): WaveSection[] {
   if (!diamond && !labels) return [];
   let drop = 0;
-  return rows.map((row, i) => ({
-    ...row,
-    diamond,
-    label: labels
-      ? "P" + (i + 1) + (row.kind === "drop" ? " · D" + ++drop : "")
-      : undefined,
-  }));
+  return rows.map((row, i) => {
+    const s = parts && sectionAt(parts, row.at);
+    const section = s && s.name + " " + s.phrase + "/" + s.of;
+    const name =
+      section ?? "P" + (i + 1) + (row.kind === "drop" ? " · D" + ++drop : "");
+    return { ...row, diamond, section, label: labels ? name : undefined };
+  });
 }
 
-export function sectionHint(p: PhraseMarker) {
+export function sectionHint(p: PhraseMarker & { section?: string }) {
   return (
-    p.kind +
+    (p.section ?? p.kind) +
     " · " +
     (p.origin === "estimated" ? "estimated by counting beats" : p.origin)
   );
@@ -158,16 +165,148 @@ export function wavePoints(
   edits: Song["mine"],
   source: Song["source"],
 ): Lane["points"] {
-  const mine = edits?.cues ?? [];
-  const hidden = new Set(edits?.hidden);
-  const used = new Set(mine.flatMap((c) => (c.slot == null ? [] : [c.slot])));
-  const external = (source?.cues ?? []).filter(
-    (c) => !hidden.has(c.key) && (c.slot == null || !used.has(c.slot)),
-  );
-  const saved = [...mine, ...external].map((c) => ({
+  const saved = ownFirst({ mine: edits, source }).map((c) => ({
     at: c.at,
     hot: c.slot != null,
-    art: edits?.styles?.[c.key] ?? c.art,
+    art: c.look,
   }));
   return saved.sort((a, b) => a.at - b.at);
+}
+
+export const noteFont = (thin: boolean, bold: boolean) =>
+  (bold ? "700 " : "500 ") + (thin ? 12 : 15) + "px Segoe UI, sans-serif";
+
+let pen: CanvasRenderingContext2D | null;
+function measure(text: string, font: string) {
+  pen ??= document.createElement("canvas").getContext("2d")!;
+  pen.font = font;
+  return Math.ceil(pen.measureText(text).width);
+}
+
+function fitTag(
+  m: Marker,
+  thin: boolean,
+  room: number,
+  widthOf: typeof measure,
+) {
+  const icon = thin ? 20 : 22;
+  const tag = { name: "", note: "", head: 0, width: 0 };
+  if (room < icon) return tag;
+  tag.head = tag.width = icon;
+  if (m.hover) return tag;
+  if (m.name) {
+    const head = icon + widthOf(m.name, noteFont(thin, true)) + 5;
+    if (head > room) return tag;
+    tag.head = tag.width = head;
+    tag.name = m.name;
+  }
+  const text = m.note?.replace(/\s+/g, " ").trim();
+  if (text) {
+    const total = tag.head + widthOf(text, noteFont(thin, false)) + 12;
+    if (total <= room) {
+      tag.note = text;
+      tag.width = total;
+    }
+  }
+  return tag;
+}
+
+function hasTag(m: Marker) {
+  return (!m.memory && m.slot == null) || m.look || m.name || m.note || m.hover;
+}
+
+// Fit each flag to the next line on its edge once per zoom.
+function noteLayout(
+  rows: Marker[],
+  w: number,
+  h: number,
+  span: number,
+  overview: boolean,
+) {
+  const thin = h < 50;
+  // Keep one flag for coincident lines, with every name in the hover.
+  const space = rows.map(() => 0);
+  if (overview || !(h >= 16 && span > 0 && w > 0)) return { thin, space };
+  const previous = [-1, -1];
+  for (const [i, m] of rows.entries()) {
+    // On the shortest lanes the two 16 px flags share vertical space.
+    const edge = Number(thin && h >= 34 && m.slot != null);
+    const j = previous[edge];
+    if (j >= 0) {
+      if (rows[j].at === m.at && hasTag(rows[j])) continue;
+      space[j] = Math.min(space[j], ((m.at - rows[j].at) * w) / span - 4);
+    }
+    previous[edge] = i;
+    space[i] = thin ? 220 : 300;
+  }
+  return { thin, space };
+}
+
+// One private layer, separate from wavePoints and any jump targets.
+export function waveNotes(
+  song: Pick<Song, "mine" | "notes" | "source"> | undefined,
+  w: number,
+  h: number,
+  span: number,
+  overview = false,
+  widthOf = measure,
+) {
+  const rows = markers(song)
+    .filter((m) => !m.off)
+    .sort((a, b) => a.at - b.at || Number(a.imported) - Number(b.imported));
+  const { thin, space } = noteLayout(rows, w, h, span, overview);
+  return rows.map((m, i) => {
+    const hot = m.slot != null,
+      bottom = thin && hot,
+      place = !hot && !m.memory;
+    const tag = fitTag(m, thin, hasTag(m) ? space[i] : 0, widthOf);
+    const hint = label(m) + (m.note ? "\n" + m.note : "");
+    return {
+      at: m.at,
+      end: m.end,
+      key: m.key,
+      hot,
+      bottom,
+      place,
+      art: look(m),
+      ...tag,
+      hint,
+    };
+  });
+}
+export type WaveNote = ReturnType<typeof waveNotes>[number];
+
+export function nearestNote(
+  notes: WaveNote[],
+  x: (at: number) => number,
+  pointer: number,
+  y: number,
+  h: number,
+) {
+  let found: WaveNote | undefined;
+  let distance = 6;
+  for (const n of notes) {
+    const dx = pointer - x(n.at);
+    if (
+      dx >= 0 &&
+      dx < n.width &&
+      (n.bottom ? h - y : y) <= (h < 50 ? 16 : 18)
+    ) {
+      found = n;
+      break;
+    }
+    if (Math.abs(dx) <= distance) {
+      found = n;
+      distance = Math.abs(dx);
+    }
+  }
+  if (!found) return;
+  const at = found.at;
+  return {
+    at,
+    hint: notes
+      .filter((n) => n.at === at)
+      .map((n) => n.hint)
+      .join("\n"),
+  };
 }

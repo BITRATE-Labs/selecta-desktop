@@ -91,9 +91,9 @@ test("startup confirms access before either visibility choice", async () => {
     assert.equal(f.settings.reactions, false);
   }
 });
-test("startup refuses unsupported policies, missing owner, stale rooms and unacknowledged changes", async () => {
+test("startup refuses missing permissions, missing owner, stale rooms and unacknowledged changes", async () => {
   for (const tweak of [
-    (f) => delete f.settings.auto_approve,
+    (f) => delete f.s.room.group.settings,
     (f) => (f.s.room.group.people = []),
     (f) => (f.s.room.invite = "other"),
     (f) => (f.change = async (x) => f.sent.push(x.action)),

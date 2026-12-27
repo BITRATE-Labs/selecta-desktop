@@ -7,12 +7,15 @@ use super::*;
 use crate::desk::preload::{headroom, local_drive, local_file, volume};
 use folders::lookup_key;
 use selecta_engine::audio_id;
+use selecta_room::stage::Card;
 use std::{
     sync::atomic::AtomicUsize,
     time::{Duration, Instant},
 };
 
-pub(super) const STOPPED: &str = "Import stopped. Your library is unchanged";
+mod compare;
+mod inherit;
+pub(super) const STOPPED: &str = "Import stopped";
 const FILE: &str = "Sounds.json";
 /// The library as it was before the first automatic change, never replaced.
 const BEFORE: &str = "collection.before-kept-cues.json";
@@ -22,6 +25,10 @@ const BEFORE: &str = "collection.before-kept-cues.json";
 struct Book {
     /// Keyed by exact bytes, so nothing here goes out of date.
     known: HashMap<Id, String>,
+    /// Derived locally for matching a page without searching the whole
+    /// library for every waiting row.
+    #[serde(skip)]
+    by_sound: HashMap<String, Vec<Id>>,
     /// The disk each file was last read from.
     volumes: HashMap<Id, u64>,
     /// The order tracks joined in. Zero once the DJ or a comparison with
@@ -31,6 +38,8 @@ struct Book {
 #[derive(Default)]
 pub(in crate::desk) struct Sounds {
     book: Mutex<Book>,
+    #[cfg(test)]
+    test_free_mib: Mutex<Option<u64>>,
     unsaved: AtomicUsize,
     /// Imports, the window and the background reader all save.
     saving: Mutex<()>,
@@ -44,6 +53,9 @@ impl Sounds {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let first = book.arrived.is_none();
+        for (id, sound) in &book.known {
+            book.by_sound.entry(sound.clone()).or_default().push(*id);
+        }
         if first {
             // What the DJ shares already stays shared.
             let entries = library.entries.read();
@@ -73,6 +85,19 @@ impl Sounds {
         self.unsaved.fetch_sub(saved, Ordering::Relaxed);
         Ok(())
     }
+    /// Snapshot the exact copies together. The comparer can then read the
+    /// library without locking the sound index for every library row.
+    pub(super) fn include_copies(&self, ids: &mut HashSet<Id>) {
+        let book = self.book.lock();
+        let names: HashSet<_> = ids.iter().filter_map(|id| book.known.get(id)).collect();
+        ids.extend(
+            names
+                .into_iter()
+                .filter_map(|name| book.by_sound.get(name))
+                .flatten()
+                .copied(),
+        );
+    }
     fn knows(&self, id: Id) -> bool {
         self.book.lock().known.contains_key(&id)
     }
@@ -84,7 +109,10 @@ impl Sounds {
             .lock()
             .insert(entry.path.clone(), (stamp, entry.id));
         self.locate(entry);
-        self.book.lock().known.insert(entry.id, sound);
+        let mut book = self.book.lock();
+        if book.known.insert(entry.id, sound.clone()).is_none() {
+            book.by_sound.entry(sound).or_default().push(entry.id);
+        }
         self.unsaved.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
@@ -146,12 +174,17 @@ impl Sounds {
         self.owners.lock().insert(path.into(), (stamp, owner));
         owner == id
     }
-}
-/// Whether the audio fits in memory beside whatever else is running.
-fn room_for(path: &Path) -> bool {
-    // The file, and a working copy for some formats.
-    let size = path.metadata().map_or(0, |m| m.len());
-    headroom(1200 + (size >> 19))
+
+    /// Reserve space for the decoder, the file and a working copy.
+    pub(super) fn room_for(&self, path: &Path) -> bool {
+        let size = path.metadata().map_or(0, |m| m.len());
+        let required = 1200 + (size >> 19);
+        #[cfg(test)]
+        if let Some(free) = *self.test_free_mib.lock() {
+            return free >= required;
+        }
+        headroom(required)
+    }
 }
 
 /// What the headers say about a file, to skip reading most others.
@@ -227,6 +260,7 @@ pub(super) struct Arrival {
     /// Private only because Selecta found them by itself.
     pub unasked: bool,
 }
+#[derive(Default)]
 pub(super) struct Plan {
     pairs: Vec<Pair>,
     /// New copies of private tracks.
@@ -241,15 +275,8 @@ pub(super) struct Plan {
     lifted: Vec<Id>,
 }
 
-pub(super) fn kept_line(n: usize) -> String {
-    format!(
-        "Kept your cues and playlists for {n} changed file{}.",
-        if n == 1 { "" } else { "s" }
-    )
-}
-
 /// The track that took over from an older version of its file.
-pub(super) fn current(replaced: &HashMap<Id, Id>, mut id: Id) -> Id {
+pub(in crate::desk) fn current(replaced: &HashMap<Id, Id>, mut id: Id) -> Id {
     // Bounded, so a damaged file can't loop here.
     for _ in 0..replaced.len() {
         let Some(next) = replaced.get(&id) else {
@@ -277,205 +304,123 @@ impl Catalog {
             .chain(&private)
             .filter_map(|id| Id::try_from(id.clone()).ok())
             .chain(self.local.keys().copied())
+            .chain(
+                self.notes
+                    .keys()
+                    .filter_map(|id| Id::try_from(id.clone()).ok()),
+            )
             .chain(self.added_tracks().map(|(_, id)| id))
             .chain(self.beatport.pinned.values().flatten().copied())
             .chain(self.beatport.files.keys().copied())
             .collect()
     }
-    /// Move the DJ's work from the old version to the new one. The old row
-    /// and its notes stay in the library file, out of sight. `later` means
-    /// the old one has a later state of the same work. True if everything
-    /// there was to move did.
-    fn take_over(&mut self, entries: &mut HashMap<Id, Entry>, pair: &Pair, later: bool) -> bool {
-        let (old, new) = (pair.old, pair.new);
-        let (Some(from), Some(to)) = (entries.get(&old).cloned(), entries.get_mut(&new)) else {
-            return false;
-        };
-        let theirs = self.local.get(&old).cloned().unwrap_or_default();
-        let own = self.local.get(&new).cloned().unwrap_or_default();
-        let mut moved = theirs != shared::Notes::default();
-        let mut stayed = false;
-        if moved {
-            let notes = if later {
-                theirs.apply(&from, to);
-                theirs
-            } else {
-                let mut notes = own.clone();
-                stayed = notes.inherit(&theirs, &from, to);
-                notes
-            };
-            self.local.insert(new, notes);
-        }
-        if stayed {
-            self.apart.insert(old);
-        }
-        let (mine, marks) = (to.marks, from.marks);
-        let keeps = |field| !later && own.keeps(field);
-        if (from.has_grid || marks.grid != 0.)
-            && (later || !to.has_grid)
-            && !keeps(shared::Field::Grid)
-        {
-            to.marks = marks;
-            if keeps(shared::Field::Phrases) {
-                to.marks.bar_offset = mine.bar_offset;
-                to.marks.phrase_offset = mine.phrase_offset;
-            }
-            (to.tagged, to.has_grid) = (from.tagged, from.has_grid);
-            if let Some(source) = from.meta.get("SelectaGridSource") {
-                to.meta.insert("SelectaGridSource".into(), source.clone());
-            }
-        }
-        let either = |field, mine: f64, old: f64| {
-            if !keeps(field) && (later || mine == 0.) {
-                old
-            } else {
-                mine
-            }
-        };
-        to.marks.cue = either(shared::Field::Cue, mine.cue, marks.cue);
-        to.marks.drop = either(shared::Field::Drop, mine.drop, marks.drop);
-        if to.key.trim().is_empty() {
-            to.key.clone_from(&from.key);
-            if let Some(how) = from.meta.get("KeyAnalysis") {
-                to.meta.insert("KeyAnalysis".into(), how.clone());
-            }
-        }
-        if let Some(day) = from.meta.get("DateAdded") {
-            to.meta.insert("DateAdded".into(), day.clone());
-        }
-
-        let (was, now) = (old.to_string(), new.to_string());
-        for id in self.playlists.iter_mut().flat_map(|l| &mut l.ids) {
-            if *id == was {
-                id.clone_from(&now);
-                moved = true;
-            }
-        }
-        moved |= self.move_additions(old, new);
-        let bp = &mut self.beatport;
-        if !bp.pinned.values().any(|e| *e == Some(new)) {
-            for edit in bp.pinned.values_mut().filter(|e| **e == Some(old)) {
-                *edit = Some(new);
-                moved = true;
-            }
-        }
-        for pick in bp.automatic.values_mut() {
-            for edit in [&mut pick.edit, &mut pick.anchor] {
-                if *edit == old {
-                    *edit = new;
-                }
-            }
-        }
-        if let Some(track) = bp.files.get(&old).cloned() {
-            bp.files.entry(new).or_insert(track);
-        }
-        if let Some(stamp) = &pair.stamp
-            && bp.stamps.contains_key(&old)
-        {
-            bp.stamps.insert(new, stamp.clone());
-        }
-        if !self.linked_only.contains(&was) {
-            self.linked_only.remove(&now);
-        }
-        self.replaced.insert(old, new);
-        moved && !stayed
-    }
-}
-impl Data {
-    /// Returns how many changed files kept some work.
-    pub(super) fn follow_sounds(
-        &mut self,
-        entries: &mut HashMap<Id, Entry>,
-        plan: &Plan,
-        editions: &[Arc<rekordbox::Edition>],
-    ) -> usize {
-        let cat = &mut self.catalog;
-        // An earlier version came back, such as a file restored from a
-        // backup. It is current again, and what replaced it had later work,
-        // unless cues stayed behind on the way there.
-        let mut returned = HashMap::new();
-        for id in &plan.fresh {
-            let (mut latest, mut whole) = (*id, true);
-            // Bounded, so a damaged file can't loop here.
-            for _ in 0..cat.replaced.len() {
-                let Some(next) = cat.replaced.get(&latest) else {
-                    break;
-                };
-                whole &= !cat.apart.contains(&latest);
-                latest = *next;
-            }
-            if cat.replaced.remove(id).is_some() {
-                cat.apart.remove(id);
-                returned.insert(*id, (latest, whole));
-            }
-        }
-        // One private older version is enough, in any order.
-        let before = cat.private_before(&plan.found);
-        let private: HashSet<Id> = plan
-            .pairs
-            .iter()
-            .filter(|p| before.contains(&p.old.to_string()))
-            .map(|p| p.new)
-            .collect();
-        for id in &plan.lifted {
-            cat.private_tracks.remove(&id.to_string());
-        }
-        let own = cat.own_marks();
-        let mut kept = 0;
-        for pair in &plan.pairs {
-            let later = returned.get(&pair.new) == Some(&(pair.old, true));
-            kept += usize::from(cat.take_over(entries, pair, later));
-            // A private playlist now names only the new version. Should the
-            // old file come back, it is private for as long as that one is.
-            let (was, now) = (pair.old.to_string(), pair.new.to_string());
-            if own.contains(&was) && !cat.private_tracks.contains(&was) {
-                for from in cat.private_from.values_mut().filter(|f| **f == was) {
-                    from.clone_from(&now);
-                }
-                cat.private_from.insert(was, now);
-            }
-            if plan.found.contains(&pair.new) && !private.contains(&pair.new) {
-                cat.private_tracks.remove(&pair.new.to_string());
-            }
-            let mut links = vec![];
-            for link in self.links.iter().filter(|l| l.ids.contains(&pair.old)) {
-                let ids = link
-                    .ids
-                    .map(|id| if id == pair.old { pair.new } else { id });
-                if !self.links.iter().any(|l| l.ids == ids) {
-                    links.push(Link {
-                        ids,
-                        marks: link.marks,
-                    });
-                }
-            }
-            self.links.extend(links);
-        }
-        // What the marks and lists cover now, before adding any.
-        cat.settle_privacy(entries, editions);
-        // Another copy of a private track is private too.
-        for id in private.iter().chain(&plan.locks) {
-            if !cat.protected(*id) && !cat.unlocked(*id) {
-                cat.private_tracks.insert(id.to_string());
-            }
-        }
-        kept
-    }
 }
 
 impl Desk {
+    pub(in crate::desk) fn resolve_note_row(&self, key: &str) -> Result<()> {
+        if self.data.lock().catalog.native_ids.contains_key(key) {
+            return Ok(());
+        }
+        if let Some(edition) = self
+            .native
+            .editions()
+            .into_iter()
+            .find(|e| e.index.items.contains_key(key))
+        {
+            self.resolve_native(&json!({"epoch":edition.epoch, "key":key}))?;
+        }
+        Ok(())
+    }
+    /// A linked computer can name a sound but never supplies a path.
+    /// Choose a stable, current library entry, never a title match.
+    pub(in crate::desk) fn sound_file(&self, catalog: &Catalog, sound: &str) -> Option<Id> {
+        if sound.is_empty() {
+            return None;
+        }
+        let book = self.sounds.book.lock();
+        let entries = self.lib.entries.read();
+        book.by_sound
+            .get(sound)?
+            .iter()
+            .filter(|id| !catalog.replaced.contains_key(*id) && entries.contains_key(*id))
+            .copied()
+            .min_by_key(|id| id.0)
+    }
+    /// Asked by the room's own thread, which must not wait for the library.
+    pub(in crate::desk) fn sound(&self, id: Id) -> Option<String> {
+        let book = self.sounds.book.try_lock_for(Duration::from_millis(5))?;
+        book.known.get(&id).cloned()
+    }
+    /// A file that may hold a friend's track: the same bytes, the same sound
+    /// or, where one of the two has not been read yet, the same title and
+    /// length. The room compares every sample before it plays.
+    pub(in crate::desk) fn own_file(&self, card: &Card) -> Option<Entry> {
+        let mut ids = vec![card.id];
+        {
+            let book = self.sounds.book.lock();
+            let known = &book.known;
+            let sound = card.sound.as_ref().or(known.get(&card.id));
+            if let Some(sound) = sound {
+                ids.extend(known.iter().filter(|(_, s)| *s == sound).map(|(id, _)| *id));
+            }
+            let seconds = card.frames as f64 / HZ;
+            let entries = self.lib.entries.read();
+            let alike = entries.values().filter(|e| {
+                let length = || e.meta.get("TotalTime")?.parse::<f64>().ok();
+                e.title == card.title
+                    && length().is_some_and(|s| (s - seconds).abs() <= 1.01)
+                    && (sound.is_none() || !known.contains_key(&e.id))
+            });
+            ids.extend(alike.map(|e| e.id));
+        }
+        // An older version's file now holds something else.
+        ids.retain(|id| !self.data.lock().catalog.replaced.contains_key(id));
+        let mut files = ids.into_iter().filter_map(|id| self.lib.lookup(id).ok());
+        files.find(|e| self.may_own_copy(e))
+    }
     /// Other tracks with exactly this sound.
     pub(super) fn same_sound(&self, id: Id) -> Vec<Id> {
         let book = self.sounds.book.lock();
-        let known = &book.known;
-        let Some(sound) = known.get(&id) else {
-            return vec![];
-        };
-        known
-            .iter()
-            .filter(|(other, s)| **other != id && *s == sound)
-            .map(|(other, _)| *other)
+        book.known
+            .get(&id)
+            .and_then(|name| book.by_sound.get(name))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|other| *other != id)
             .collect()
+    }
+    /// Whether a file has exactly the sound of a private track, although its
+    /// bytes differ. Reads both if they are equally long. Fails if one can't
+    /// be read now, as with its drive away or little memory left.
+    pub(super) fn private_sound(&self, file: &Entry) -> Result<bool> {
+        self.listen_now(std::slice::from_ref(file), true, &|| true, |_, _| Ok(()))?;
+        let copies = self.same_sound(file.id);
+        let data = self.data.lock();
+        let c = &data.catalog;
+        if c.unlocked(file.id) || !audio_id::has_sound(&file.path) {
+            return Ok(false);
+        }
+        if copies.iter().any(|id| c.protected(*id)) {
+            return Ok(true);
+        }
+        let mut unheard = Outlines::default();
+        let known = &self.sounds.book.lock().known;
+        for e in self.lib.entries.read().values() {
+            if !(known.contains_key(&file.id) && known.contains_key(&e.id))
+                && audio_id::has_sound(&e.path)
+            {
+                unheard.add(Outline::new(e, false));
+            }
+        }
+        let outline = Outline::new(file, false);
+        ensure!(
+            !unheard
+                .like(&outline)
+                .any(|o| o.same_length(&outline) && c.protected(o.id)),
+            "That track may be private"
+        );
+        Ok(false)
     }
     /// The DJ just marked this track private. Library files that could hold
     /// the same sound, but can't be compared until one of the two is read,
@@ -507,241 +452,6 @@ impl Desk {
             }
         }
     }
-    /// Read the sound of files about to join the library, but only where an
-    /// older track of the same length could need it now: one with work whose
-    /// file changed, or, with `lock`, one that is private. The rest wait for
-    /// a quiet moment. This can run while decks play, so it must stay rare.
-    pub(super) fn listen_now(
-        &self,
-        files: &[Entry],
-        lock: bool,
-        current: &dyn Fn() -> bool,
-        report: impl Fn(usize, usize) -> Result<()>,
-    ) -> Result<()> {
-        self.sounds.number(&self.lib);
-        let mut older = Outlines::default();
-        {
-            let data = self.data.lock();
-            let worked = data.catalog.worked();
-            let private = data.catalog.private_ids();
-            let book = self.sounds.book.lock();
-            for e in self.lib.entries.read().values() {
-                let private = lock && private.contains(&e.id.to_string());
-                if worked.contains(&e.id)
-                    && (private || book.known.contains_key(&e.id))
-                    && audio_id::has_sound(&e.path)
-                {
-                    older.add(Outline::new(e, private));
-                }
-            }
-        }
-        let mut wanted: Vec<Entry> = vec![];
-        let mut chosen = HashSet::new();
-        for file in files {
-            ensure!(current(), STOPPED);
-            self.sounds.locate(file);
-            let outline = Outline::new(file, false);
-            if outline.seconds.is_none() || !audio_id::has_sound(&file.path) {
-                continue;
-            }
-            let key = lookup_key(&file.path);
-            let mut needed = false;
-            for o in older.like(&outline).filter(|o| o.seconds.is_some()) {
-                let here = lookup_key(&o.path) == key;
-                let copied = o.private && o.same_length(&outline);
-                if self.sounds.knows(o.id) {
-                    needed |= here || copied || self.sounds.gone(o.id, &o.path);
-                } else if copied && !here && local_file(&o.path) {
-                    needed = true;
-                    if chosen.insert(o.id) {
-                        wanted.extend(self.lib.lookup(o.id));
-                    }
-                }
-            }
-            if needed && !self.sounds.knows(file.id) && chosen.insert(file.id) {
-                wanted.push(file.clone());
-            }
-        }
-        let mut read = false;
-        for (i, file) in wanted.iter().enumerate() {
-            ensure!(current(), STOPPED);
-            report(i, wanted.len())?;
-            if room_for(&file.path) {
-                // A file that can't be read this way joins as a new track.
-                read |= self.sounds.read(file, current).is_ok();
-            }
-        }
-        if read {
-            // These sounds can be read again. The import matters more.
-            let _ = self.sounds.save(&self.root);
-        }
-        Ok(())
-    }
-    /// Compare the library with what is on disk now. Takes no lock during
-    /// file access.
-    pub(super) fn plan_sounds(&self, arrival: Arrival) -> Plan {
-        let fresh: HashMap<Id, &Path> = arrival
-            .files
-            .iter()
-            .map(|e| (e.id, e.path.as_path()))
-            .collect();
-        let taken: HashMap<String, Id> = fresh.iter().map(|(id, p)| (lookup_key(p), *id)).collect();
-        let mut groups: Vec<Vec<(Id, PathBuf)>> = vec![];
-        let (mut locks, mut settled, mut lifted) = (vec![], vec![], vec![]);
-        let found = if arrival.unasked {
-            arrival.new
-        } else {
-            HashSet::new()
-        };
-        {
-            let (replaced, private) = {
-                let data = self.data.lock();
-                let cat = &data.catalog;
-                (cat.replaced.clone(), cat.private_before(&found))
-            };
-            let private = |id: Id| private.contains(&id.to_string());
-            let book = self.sounds.book.lock();
-            let known = &book.known;
-            // Files about to join have no number yet, and are the newest.
-            let since = |id: Id| {
-                let arrived = book.arrived.as_ref();
-                arrived
-                    .and_then(|a| a.get(&id).copied())
-                    .unwrap_or(u64::MAX)
-            };
-            let mut same: HashMap<&str, Vec<Id>> = HashMap::new();
-            for (id, sound) in known.iter() {
-                if fresh.contains_key(id) || !replaced.contains_key(id) {
-                    same.entry(sound).or_default().push(*id);
-                }
-            }
-            let entries = self.lib.entries.read();
-            for ids in same.into_values() {
-                if ids.len() < 2 || !(fresh.is_empty() || ids.iter().any(|i| fresh.contains_key(i)))
-                {
-                    continue;
-                }
-                let mut rows: Vec<_> = ids
-                    .into_iter()
-                    .filter_map(|id| {
-                        let path = match fresh.get(&id) {
-                            Some(path) => path.to_path_buf(),
-                            None => entries.get(&id)?.path.clone(),
-                        };
-                        Some((id, path))
-                    })
-                    .collect();
-                // Nor is a new version of a file the DJ shares beside a private
-                // copy. It must stay shared next time too.
-                let shared: Vec<_> = rows
-                    .iter()
-                    .filter(|(id, _)| since(*id) == 0 && !private(*id))
-                    .map(|(id, path)| (*id, lookup_key(path)))
-                    .collect();
-                let carries_on = |new: &(Id, PathBuf)| {
-                    fresh.contains_key(&new.0) && {
-                        let key = lookup_key(&new.1);
-                        shared.iter().any(|(old, k)| *old != new.0 && *k == key)
-                    }
-                };
-                settled.extend(rows.iter().filter(|r| carries_on(r)).map(|(id, _)| *id));
-                lifted.extend(rows.iter().filter_map(|(new, path)| {
-                    let key = lookup_key(path);
-                    let mut before = rows
-                        .iter()
-                        .filter(|(old, p)| old != new && lookup_key(p) == key)
-                        .map(|(old, _)| private(*old))
-                        .peekable();
-                    (found.contains(new) && before.peek().is_some() && before.all(|p| !p))
-                        .then_some(*new)
-                }));
-                // Only a copy that came later is locked, never the track the
-                // DJ already shares.
-                locks.extend(
-                    rows.iter()
-                        .filter(|r| !carries_on(r))
-                        .map(|(id, _)| *id)
-                        .filter(|new| {
-                            since(*new) != 0
-                                && !private(*new)
-                                && rows.iter().any(|(old, _)| {
-                                    old != new && private(*old) && since(*old) <= since(*new)
-                                })
-                        }),
-                );
-                // A file just read is the best one to carry on with.
-                rows.sort_by_key(|(id, path)| (!fresh.contains_key(id), path.clone()));
-                groups.push(rows);
-            }
-            if fresh.is_empty() {
-                let mut unread = Outlines::default();
-                for e in entries.values() {
-                    if private(e.id) && !known.contains_key(&e.id) && audio_id::has_sound(&e.path) {
-                        unread.add(Outline::new(e, true));
-                    }
-                }
-                let waiting = entries.values().filter(|e| since(e.id) != 0);
-                let compared = waiting.filter(|e| {
-                    !audio_id::has_sound(&e.path)
-                        || known.contains_key(&e.id)
-                            && unread.like(&Outline::new(e, false)).next().is_none()
-                });
-                settled.extend(compared.map(|e| e.id));
-            }
-        }
-        // The deck still saves cues under the version it has loaded.
-        let loaded: Vec<Id> = match self.mode.lock().session() {
-            Ok(s) => s.planned().decks.iter().map(|d| d.id).collect(),
-            Err(_) => vec![],
-        };
-        let mut pairs = vec![];
-        for rows in groups {
-            let keys: Vec<_> = rows.iter().map(|(_, p)| lookup_key(p)).collect();
-            let there: Vec<bool> = rows
-                .iter()
-                .zip(&keys)
-                .map(|((id, path), key)| {
-                    if let Some(owner) = taken.get(key) {
-                        return owner == id;
-                    }
-                    local_file(path)
-                        && (keys.iter().filter(|k| *k == key).count() == 1
-                            || self.sounds.holds(path, *id))
-                })
-                .collect();
-            for (o, (old, path)) in rows.iter().enumerate() {
-                if there[o] {
-                    continue;
-                }
-                let Some(n) = (0..rows.len())
-                    .filter(|n| there[*n])
-                    .min_by_key(|n| (keys[*n] != keys[o], *n))
-                else {
-                    continue;
-                };
-                let (new, target) = &rows[n];
-                let gone = !loaded.contains(old)
-                    && (keys[n] == keys[o]
-                        || taken.contains_key(&keys[o])
-                        || self.sounds.gone(*old, path));
-                if gone {
-                    pairs.push(Pair {
-                        old: *old,
-                        new: *new,
-                        stamp: exchange::stamp(target).ok(),
-                    });
-                }
-            }
-        }
-        Plan {
-            pairs,
-            locks,
-            settled,
-            fresh: arrival.files.iter().map(|e| e.id).collect(),
-            found,
-            lifted,
-        }
-    }
     /// Whether the plan changes anything. Keeps a copy of the library file
     /// before the first change this feature ever makes.
     pub(super) fn ready_to_follow(&self, plan: &Plan) -> Result<bool> {
@@ -770,14 +480,22 @@ impl Desk {
         let plan = self.plan_sounds(arrival);
         if !self.ready_to_follow(&plan)? {
             self.sounds.settle(&plan.settled);
+            let _files = self.files.lock();
+            let mut data = self.data.lock();
+            if self.follow_notes(&mut data)? {
+                self.settle_privacy(&mut data);
+                self.save_soon();
+            }
             return Ok(0);
         }
         let kept = self.change(|data| {
-            Ok(data.follow_sounds(
+            let kept = data.follow_sounds(
                 &mut self.lib.entries.write(),
                 &plan,
                 &self.native.editions(),
-            ))
+            )?;
+            self.follow_notes(data)?;
+            Ok(kept)
         })?;
         self.sounds.settle(&plan.settled);
         self.sounds_followed();
@@ -788,6 +506,17 @@ impl Desk {
         self.plays.follow(&replaced);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.clear_previews();
+    }
+
+    /// Each worker tracks its own queue. Record the generation before taking
+    /// snapshots so a change during planning is seen on the next turn.
+    pub(super) fn begin_sound_plan(&self, planned: &mut Option<u64>) -> bool {
+        let current = self.generation.load(Ordering::Acquire);
+        if *planned == Some(current) {
+            return false;
+        }
+        *planned = Some(current);
+        true
     }
 }
 
@@ -809,11 +538,9 @@ pub(super) struct Listener {
 impl Listener {
     /// Files still to read, those with something to lose first.
     fn plan(&mut self, desk: &Desk) {
-        let generation = desk.generation.load(Ordering::Acquire);
-        if self.generation == Some(generation) {
+        if !desk.begin_sound_plan(&mut self.generation) {
             return;
         }
-        self.generation = Some(generation);
         desk.sounds.number(&desk.lib);
         let data = desk.data.lock();
         let worked = data.catalog.worked();
@@ -837,6 +564,31 @@ impl Listener {
             let _ = desk.sounds.save(&desk.root);
         }
     }
+
+    fn read_entry(&mut self, desk: &Desk, id: Id, entry: &Entry) -> bool {
+        if !desk.sounds.room_for(&entry.path) {
+            self.queue.push_back(id);
+            return false;
+        }
+        let current = beatport::music::polled(|| desk.music_idle());
+        if desk.sounds.read(entry, &current).is_err() {
+            if !current() {
+                self.queue.push_front(id);
+                return false;
+            }
+            // Changed or unreadable. Not again until the next start.
+            self.failed.insert(id);
+            return true;
+        }
+        self.save(desk, 32);
+        if self.matched.is_none() && !desk.same_sound(id).is_empty() {
+            self.matched = Some(Instant::now());
+        }
+        if self.matched.is_some_and(|t| t.elapsed() >= PERIOD) {
+            self.follow(desk);
+        }
+        true
+    }
     /// Read one file. True when there is more to do right away.
     pub(super) fn turn(&mut self, desk: &Desk) -> bool {
         if !desk.music_idle() {
@@ -855,28 +607,7 @@ impl Listener {
             if !local_file(&entry.path) || desk.sounds.knows(id) {
                 continue;
             }
-            if !room_for(&entry.path) {
-                self.queue.push_back(id);
-                return false;
-            }
-            let current = beatport::music::polled(|| desk.music_idle());
-            if desk.sounds.read(&entry, &current).is_err() {
-                if !current() {
-                    self.queue.push_front(id);
-                    return false;
-                }
-                // Changed or unreadable. Not again until the next start.
-                self.failed.insert(id);
-                return true;
-            }
-            self.save(desk, 32);
-            if self.matched.is_none() && !desk.same_sound(id).is_empty() {
-                self.matched = Some(Instant::now());
-            }
-            if self.matched.is_some_and(|t| t.elapsed() >= PERIOD) {
-                self.follow(desk);
-            }
-            return true;
+            return self.read_entry(desk, id, &entry);
         }
         // Someone may delete the old copy long after converting it.
         if self.matched.is_some() || self.checked.is_none_or(|t| t.elapsed() >= PERIOD) {
@@ -890,12 +621,11 @@ impl Listener {
     fn follow(&mut self, desk: &Desk) {
         self.matched = None;
         match desk.follow_sounds(Arrival::default()) {
-            Ok(0) => (),
-            Ok(n) => desk.warn(kept_line(n)),
+            Ok(_) => (),
             Err(e) => desk.warn(format!("Could not save your library. {e}")),
         }
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

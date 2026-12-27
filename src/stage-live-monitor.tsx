@@ -1,4 +1,13 @@
-import { useSyncExternalStore, useLayoutEffect, useRef, useState } from "react";
+import { useSetting, setSetting } from "./settings-store";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { hasWebcam, type VisualScene } from "./visual-show";
+import { camera } from "./webcam";
 import type { clockFor } from "./stage-live";
 import type { PreviewStats } from "./stage-resolution";
 
@@ -10,6 +19,54 @@ type Props = {
   onRate?: (stats?: PreviewStats) => void;
   onMusic?: (music: ReturnType<typeof clockFor>) => void;
 };
+
+/** Hands the webcam to a Stage page in this window. OBS reads its own. */
+function useCameraFrames(
+  frame: RefObject<HTMLIFrameElement | null>,
+  loaded: number,
+  layout: unknown,
+) {
+  const on = !!loaded && hasWebcam(layout as VisualScene | undefined);
+  useEffect(() => {
+    if (!on) return;
+    return camera.watch((jpeg) => {
+      const page = frame.current;
+      page?.contentWindow?.postMessage(
+        { camera: jpeg },
+        new URL(page.src).origin,
+      );
+    });
+  }, [on, frame]);
+}
+
+/** What goes out, as the page in OBS draws it. */
+export function LiveMonitor({
+  src,
+  layout,
+}: {
+  src: string;
+  layout?: VisualScene;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [loaded, setLoaded] = useState(0);
+  useCameraFrames(frame, loaded, layout);
+  return (
+    <iframe
+      className="stageMonitor"
+      aria-label="Program output"
+      ref={frame}
+      src={src}
+      onLoad={() => setLoaded((n) => n + 1)}
+      tabIndex={-1}
+      style={{
+        width: "100%",
+        height: "100%",
+        border: 0,
+        pointerEvents: "none",
+      }}
+    />
+  );
+}
 
 // Keep the Stage origin, deck state and media URLs inside the viewer. Drafts
 // travel only down a private message channel, never through the Stage server.
@@ -23,6 +80,7 @@ export function StageMonitor({
 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(0);
+  useCameraFrames(frame, loaded, layout);
   const callbacks = useRef({ onReady, onMusic, onRate });
   const expiry = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
@@ -98,17 +156,9 @@ export function StageMonitor({
   );
 }
 
-const rateKey = "selecta-preview-fps";
-function subscribe(update: () => void) {
-  window.addEventListener(rateKey, update);
-  return () => window.removeEventListener(rateKey, update);
-}
 export function useMonitorRate() {
-  return useSyncExternalStore(subscribe, () =>
-    localStorage.getItem(rateKey) === "60" ? 60 : 30,
-  );
+  return useSetting("visuals.previewRate");
 }
 export function setMonitorRate(rate: string) {
-  localStorage.setItem(rateKey, rate);
-  window.dispatchEvent(new Event(rateKey));
+  setSetting("visuals.previewRate", Number(rate));
 }

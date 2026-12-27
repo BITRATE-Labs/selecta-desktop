@@ -2,14 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   reviseMarker,
-  movePhrase,
+  shiftMarkers,
   legacyPhrases,
   gridMarkerDraft,
 } from "../src/anatomy-edits.ts";
 const drop = { at: 1000, kind: "drop", origin: "detected", bass_at: 1650 };
 test("moving twice remembers one original and preserves the 6.5 beat bass delay", () => {
-  const first = movePhrase([], [drop], 0, 1200, 100, 4000);
-  const second = movePhrase(first, [first[0].replacement], 0, 1400, 100, 4000);
+  const first = shiftMarkers(
+    { edits: [], primary: null, anchor: null },
+    [drop],
+    0,
+    1200,
+    4000,
+    "one",
+  );
+  const second = shiftMarkers(
+    first,
+    [first.edits[0].replacement],
+    0,
+    1400,
+    4000,
+    "one",
+  ).edits;
   assert.deepEqual(second, [
     {
       original: { at: 1000, kind: "drop" },

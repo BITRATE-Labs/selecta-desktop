@@ -125,6 +125,7 @@ impl Tree {
                 name: name.clone(),
                 folder: folder.clone(),
                 ids,
+                ..Default::default()
             });
             if self.children.contains_key(&id) {
                 index.outline.push(Folder {

@@ -9,6 +9,11 @@ import {
 
 test("room decks use the supplier's effective pins and delayed drops without importing notes", () => {
   const song = {
+    notes: {
+      track: "private track note",
+      on: { keep: { text: "private marker note" } },
+      places: [{ key: "private place", at: 111 }],
+    },
     mine: {
       cues: [{ key: "private", name: "private name", at: 200, slot: 0 }],
       hidden: ["skip"],
@@ -29,17 +34,17 @@ test("room decks use the supplier's effective pins and delayed drops without imp
   ]);
   assert.equal(JSON.stringify(points).includes("private"), false);
   const local = {
+    notes: song.notes,
     mine: { cues: [{ at: 40 }] },
     phrases: [{ kind: "intro", at: 0, origin: "manual" }],
   };
   const view = withRoomCues(local, JSON.parse(JSON.stringify(points)));
   assert.deepEqual(cueSnapshot(view), points);
+  assert.equal(view.notes, undefined);
+  assert.equal(local.notes.track, "private track note");
   assert.equal(local.mine.cues[0].at, 40);
   assert.equal(local.phrases[0].kind, "intro");
-  assert.deepEqual(
-    withRoomCues(local, { saved: [], auto: [] }).source.cues,
-    [],
-  );
+  assert.deepEqual(withRoomCues(local, { saved: [] }).source.cues, []);
 });
 test("room timing identifies the supplier's grid even over an existing local copy", () => {
   const local = { meta: { SelectaGridSource: "selecta" } };
@@ -72,7 +77,6 @@ test("room markers override local edits, including an empty or pending snapshot"
   ];
   const points = cueSnapshot({ phrases });
   assert.deepEqual(points.phrases, phrases);
-  assert.deepEqual(points.auto, []);
   assert.deepEqual(withRoomCues(local, points).phrases, phrases);
   assert.deepEqual(
     withRoomCues(local, cueSnapshot({ phrases: [] })).phrases,
@@ -81,29 +85,6 @@ test("room markers override local edits, including an empty or pending snapshot"
   assert.equal(withRoomCues(local, undefined).phrases, undefined);
   assert.equal(withRoomCues(local, points).mine, undefined);
   assert.equal(local.phrases[0].at, 7);
-});
-
-test("a legacy clock gets four kinds and keeps late drops and manual markers before estimates", () => {
-  const phrases = Array.from({ length: 140 }, (_, at) => ({
-    at,
-    kind: "phrase",
-    origin: "estimated",
-  }));
-  phrases.push(
-    { at: 141, kind: "build", origin: "manual" },
-    { at: 142, kind: "drop", origin: "detected", bass_at: 143 },
-  );
-  const points = cueSnapshot({ phrases }, 13);
-  assert.equal(points.phrases, undefined);
-  assert.equal(points.auto.length, 128);
-  assert.deepEqual(points.auto.slice(-2), [
-    [141, "change", null],
-    [142, "drop", 143],
-  ]);
-  assert.deepEqual(withRoomCues({}, points).phrases.slice(-2), [
-    { at: 141, kind: "phrase", origin: "detected" },
-    { at: 142, kind: "drop", origin: "detected", bass_at: 143 },
-  ]);
 });
 
 test("supplier primary drop and read-only state survive recipient conflicts and key reordering", () => {
@@ -129,7 +110,6 @@ test("supplier primary drop and read-only state survive recipient conflicts and 
       primary_drop: 88,
       phrases: phrases.map(({ at, kind, origin }) => ({ origin, kind, at })),
       saved: [],
-      auto: [],
     }),
     true,
   );

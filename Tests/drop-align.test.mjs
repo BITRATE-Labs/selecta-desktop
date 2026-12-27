@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dropLeader, planDrop } from "../src/drop-align.ts";
+import { compatibleClock } from "../src/smart-snap.ts";
 const beat = 24000;
 function deck(pos = 0, drop = 128, bpm = 120) {
   const unit = (48000 * 60) / bpm;
@@ -78,7 +79,7 @@ test("use a named memory cue and preserve beat phase for an off-grid marker", ()
   });
   assert.ok(Math.abs(p.targetAt - 64 * beat) < 0.001);
 });
-test("abstain on bad timing, out-of-range, looping, held, playing and missing grids", () => {
+test("abstain on bad timing, looping, held, playing and missing grids", () => {
   for (const a of [
     { playing: false },
     { loop_out: beat },
@@ -90,11 +91,11 @@ test("abstain on bad timing, out-of-range, looping, held, playing and missing gr
   for (const b of [
     deck(0, 0),
     deck(0, 8),
-    deck(0, 64, 160),
     { ...deck(0, 64), playing: true },
     { ...deck(0, 64), has_grid: false },
   ])
     assert.equal(plan(deck(100), b), undefined);
+  assert.ok(plan(deck(100), deck(0, 64, 80)), "any distance in tempo");
 });
 test("a saved double beats the generic drop, even without automatic drop analysis", () => {
   const a = deck(100),
@@ -141,7 +142,7 @@ test("skip past, unreachable or unrelated doubles and never combine separate gro
   );
 });
 import { choosePhrase, preparedPosition } from "../src/drop-align.ts";
-test("a 96-beat build fits the second phrase better than a drop in 24 beats", () => {
+test("a 96-beat build still meets the drop in 24 beats", () => {
   const a = deck(104),
     b = deck(0, 160);
   const incoming = {
@@ -161,8 +162,8 @@ test("a 96-beat build fits the second phrase better than a drop in 24 beats", ()
     [],
     "one",
   );
-  assert.equal(result.at, 192 * beat);
-  assert.equal(result.destination, 72 * beat);
+  assert.equal(result.at, 128 * beat);
+  assert.equal(result.destination, 136 * beat);
   assert.equal(preparedPosition(b, incoming, "one", 48000), 64 * beat);
 });
 test("tempo master can be in a break while another deck supplies the drop", () => {
@@ -257,10 +258,10 @@ test("paused preparation respects first memory even with an earlier pad", () => 
   assert.equal(preparedPosition(b, timeline(b), "two", 48000), 0);
   assert.equal(preparedPosition(b, timeline(b), "drop", 48000), 128 * beat);
 });
-test("24 beats to the first drop can instead line up with the second phrase", () => {
+test("with 24 beats to the first drop, both drops land together", () => {
   const result = plan(deck(104), deck(0, 128));
-  assert.equal(result.at, 192 * beat);
-  assert.equal(result.destination, 40 * beat);
+  assert.equal(result.at, 128 * beat);
+  assert.equal(result.destination, 104 * beat);
 });
 test("the first drop setting takes the earliest safe entry", () => {
   const result = planDrop(
@@ -275,14 +276,11 @@ test("the first drop setting takes the earliest safe entry", () => {
   );
   assert.equal(result.at, 128 * beat);
 });
-test("when the preferred entry is between two phrases, start earlier on the incoming track", () => {
-  for (const pos of [96, 96.4]) {
-    const result = plan(deck(pos), deck(0, 128));
-    assert.equal(result.at, 192 * beat);
-    assert.ok(result.destination < 64 * beat);
-  }
+test("halfway between two lines, the coming drop wins", () => {
+  for (const pos of [96, 96.4])
+    assert.equal(plan(deck(pos), deck(0, 128)).at, 128 * beat);
 });
-test("the earlier incoming entry also wins across two reference decks", () => {
+test("the nearer drop also wins across two reference decks", () => {
   const a = deck(96),
     ref = deck(160, 256),
     b = deck(0, 128);
@@ -302,11 +300,11 @@ test("the earlier incoming entry also wins across two reference decks", () => {
     [],
     "one",
   );
-  assert.equal(result.side, 1);
-  assert.equal(result.destination, 32 * beat);
+  assert.equal(result.side, 0);
+  assert.equal(result.destination, 96 * beat);
 });
 
-import { loadStart } from "../src/drop-align.ts";
+import { loadStart, noMatch } from "../src/drop-align.ts";
 test("Live load starts at zero with only parked decks or when replacing the sole playing deck", () => {
   const choice = { mode: "auto", start: "one" };
   const board = { decks: [deck(50), deck()], tempo_master: 0 };
@@ -453,4 +451,312 @@ test("the supplier's selected drop takes precedence over local library choices",
     ),
     128 * beat,
   );
+});
+
+// Real drum and bass tempo, so a line never falls on a whole frame.
+const step = (48000 * 60) / 174;
+const track = (id, rows, length, pos = 0) => ({
+  deck: {
+    id,
+    rev: 1,
+    length: Math.round(length * step),
+    pos: pos * step,
+    marks: { bpm: 174, grid: 0, drop: 0, cue: 0 },
+    range: 6,
+    playing: pos > 0,
+    loop_in: 0,
+    loop_out: 0,
+  },
+  song: {
+    phrases: rows.map(([at, kind, origin = "detected"]) => ({
+      at: Math.round(at * step),
+      kind,
+      origin,
+    })),
+  },
+});
+const incoming = [
+  [0, "intro"],
+  [64, "build"],
+  [128, "drop"],
+  [192, "phrase"],
+  [256, "break"],
+];
+// Where the new drop lands on the reference, in beats.
+function lands(
+  rows,
+  pos,
+  { length = 576, start = "one", next = incoming } = {},
+) {
+  const a = track("a", rows, length, pos),
+    b = track("b", next, 320);
+  const pair = planDrop(a.deck, b.deck, a.song, b.song, 174, 48000, [], start);
+  return pair && Math.round(pair.at / step);
+}
+const before = [
+  [0, "intro"],
+  [64, "build"],
+  [128, "drop"],
+];
+const after = [
+  [448, "build"],
+  [512, "drop"],
+];
+for (const [name, rows] of Object.entries({
+  "two phrases": [...before, [192, "phrase"], [256, "break"], ...after],
+  "four phrases": [
+    ...before,
+    [192, "phrase"],
+    [256, "phrase"],
+    [320, "phrase"],
+    [384, "break"],
+    ...after,
+  ],
+  "hype halfway through the first phrase": [
+    ...before,
+    [160, "hype"],
+    [192, "phrase"],
+    [256, "break"],
+    ...after,
+  ],
+  "a second phrase marked hype": [
+    ...before,
+    [192, "hype"],
+    [256, "break"],
+    ...after,
+  ],
+  "pieces of 32 beats": [
+    ...before,
+    [160, "phrase"],
+    [192, "phrase"],
+    [224, "phrase"],
+    [256, "break"],
+    ...after,
+  ],
+  "only drops marked": [
+    [128, "drop"],
+    [512, "drop"],
+  ],
+  "only drop and break marked": [
+    [128, "drop"],
+    [256, "break"],
+    [512, "drop"],
+  ],
+  "a second drop marker": [
+    ...before,
+    [192, "drop"],
+    [256, "phrase"],
+    [320, "break"],
+    ...after,
+  ],
+}))
+  test("a load during a drop lands on its second phrase: " + name, () => {
+    for (const start of ["one", "two", "drop"])
+      for (const left of [56, 40, 24, 16, 8, 5])
+        assert.equal(lands(rows, 192 - left, { start }), 192, left + start);
+  });
+
+test("a drop whose lines sit 32 beats off its start keeps its own lines", () => {
+  const rows = [
+    ...before,
+    [160, "phrase"],
+    [224, "phrase"],
+    [288, "phrase", "estimated"],
+    [352, "break"],
+    ...after,
+  ];
+  assert.equal(lands(rows, 140), 160);
+  assert.equal(lands(rows, 170), 224);
+  assert.equal(lands(rows, 230), 288);
+});
+test("too close to a line, the next one is used", () => {
+  const rows = [...before, [192, "phrase"], [256, "break"], ...after];
+  assert.equal(lands(rows, 190.9), 192);
+  assert.equal(lands(rows, 191.1), 256);
+  assert.equal(lands([...before, [192, "phrase"]], 127.1), 192);
+});
+test("both drops together beat a landing one phrase before the other drop", () => {
+  const rows = [
+    [0, "intro"],
+    [64, "build"],
+    [128, "drop"],
+    [256, "break"],
+    [320, "drop"],
+  ];
+  assert.equal(lands(rows, 18), 128);
+  // The drop ends 64 beats before the next one.
+  assert.equal(lands(rows, 235), 320);
+  // This intro only reaches the earlier spots.
+  const next = [
+    [0, "intro"],
+    [64, "drop"],
+  ];
+  assert.equal(lands(rows, 18, { next }), 64);
+  assert.equal(lands(rows, 235, { next }), 256);
+});
+test("the last phrase of a drop ends where the drop does", () => {
+  const rows = [...before, [192, "phrase"], [256, "break"], ...after];
+  for (const pos of [195, 230, 250]) assert.equal(lands(rows, pos), 256);
+  // The half line is the only one left inside the drop.
+  assert.equal(
+    lands([...before, [160, "phrase"], [192, "break"], ...after], 130),
+    160,
+  );
+  // A drop that comes back after a short break wins over the break.
+  const short = [...before, [192, "break"], [224, "drop"]];
+  assert.equal(lands(short, 170), 224);
+  // Nothing follows when the drop runs to the end of the file.
+  assert.equal(
+    lands([...before, [192, "phrase"]], 200, { length: 256 }),
+    undefined,
+  );
+});
+test("before a drop, wait for it or line up phrases when it is out of reach", () => {
+  const rows = [
+    [0, "intro"],
+    [64, "phrase"],
+    [128, "phrase"],
+    [192, "drop"],
+    [256, "break"],
+    [320, "phrase", "estimated"],
+    [384, "phrase", "estimated"],
+    [448, "phrase", "estimated"],
+    [512, "drop"],
+  ];
+  assert.equal(lands(rows, 10), 64);
+  assert.equal(lands(rows, 100), 192);
+  assert.equal(lands(rows, 180), 192);
+  assert.equal(lands(rows, 260), 320);
+  assert.equal(lands(rows, 440), 512);
+});
+test("a master in a break gives way to another deck inside its drop", () => {
+  const a = track("a", [[0, "break"]], 576, 100),
+    ref = track("c", [...before, [192, "phrase"], [256, "break"]], 576, 170),
+    b = track("b", incoming, 320);
+  const result = choosePhrase(
+    [a.deck, ref.deck, b.deck],
+    [a.song, ref.song, b.song],
+    2,
+    0,
+    174,
+    48000,
+    [],
+    "one",
+  );
+  assert.equal(result.side, 1);
+  assert.equal(Math.round(result.at / step), 192);
+});
+test("a short intro also counts back from the end of a drop", () => {
+  const rows = [
+    [0, "drop"],
+    [64, "phrase"],
+    [128, "break"],
+  ];
+  const next = [
+    [0, "intro"],
+    [32, "drop"],
+  ];
+  assert.equal(lands(rows, 78, { next }), 96);
+  assert.equal(
+    lands(
+      [
+        [0, "intro"],
+        [128, "break"],
+      ],
+      100,
+      { next: incoming },
+    ),
+    undefined,
+  );
+});
+test("an intro that ends just short of the line takes the half line, not 16 beats", () => {
+  const rows = [...before, [192, "phrase"], [256, "phrase"], [320, "break"]];
+  const next = [
+    [0, "intro"],
+    [48, "drop"],
+  ];
+  assert.equal(lands(rows, 141, { next }), 160);
+  assert.equal(lands(rows, 157, { next }), 192);
+});
+test("a deck nobody hears only counts when no open deck fits", () => {
+  const rows = [...before, [192, "phrase"], [256, "break"]];
+  const a = track("a", rows, 576, 150),
+    quiet = track("c", rows, 576, 182),
+    b = track("b", incoming, 320);
+  quiet.deck.fader = 0;
+  const side = () =>
+    choosePhrase(
+      [a.deck, quiet.deck, b.deck],
+      [a.song, quiet.song, b.song],
+      2,
+      0,
+      174,
+      48000,
+      [],
+      "one",
+    )?.side;
+  assert.equal(side(), 0);
+  a.song.phrases = [];
+  assert.equal(side(), 1);
+});
+test("a paused load names its reason", () => {
+  const a = track("a", before, 576, 100),
+    b = track("b", incoming, 320);
+  const why = (ref, d, song = b.song) =>
+    noMatch({ ...a.deck, ...ref }, { ...b.deck, ...d }, song);
+  assert.equal(why({}, { has_grid: false }), "No beat grid");
+  assert.equal(why({ has_grid: false }, {}), "No beat grid");
+  assert.equal(why({}, {}, { phrases: [] }), "No drop marked");
+  assert.equal(why({ loop_out: 9 }, {}), "The playing track is in a loop");
+  assert.equal(why({}, {}), "No matching phrase in range");
+});
+test("a track counted at half the tempo lands at its own speed", () => {
+  // In beats of 174 the drop is 28 away: 14 beats of the 87 BPM track.
+  for (const [lead, own] of [
+    [174, 87],
+    [87, 174],
+  ]) {
+    const a = deck(100, 128, lead),
+      b = deck(0, 64, own),
+      count = own / lead;
+    const songs = [a, b].map((d) => ({
+      id: d.id,
+      phrases: [
+        { at: 0, kind: "phrase", origin: "detected" },
+        { at: d.marks.drop, kind: "drop", origin: "imported" },
+      ],
+    }));
+    const result = choosePhrase([a, b], songs, 1, 0, lead, 48000, [], "one");
+    assert.equal(result.at, a.marks.drop);
+    assert.ok(Math.abs(result.targetAt - b.marks.drop) < 1e-3);
+    const beats = (result.destination * own) / 2880000;
+    assert.ok(Math.abs(beats - (64 - 28 * count)) < 1e-6);
+    // A drop on an odd beat of the faster track is met there, not beside it.
+    const odd = [a, b].map((d) => ({ ...d, marks: { ...d.marks } }));
+    const fast = odd[own > lead ? 1 : 0];
+    fast.marks.drop += 2880000 / 174;
+    const met = choosePhrase(
+      odd,
+      odd.map((d, i) => ({
+        ...songs[i],
+        phrases: [{ ...songs[i].phrases[1], at: d.marks.drop }],
+      })),
+      1,
+      0,
+      lead,
+      48000,
+      [],
+      "one",
+    );
+    assert.equal(met.at, odd[0].marks.drop);
+    assert.ok(Math.abs(met.targetAt - odd[1].marks.drop) < 1e-3);
+    // Once it follows and plays, the other decks can land on it as well.
+    const c = { ...b, sync: true, leader: 0, playing: true };
+    c.doubling = Math.log2(count);
+    c.pos = (50 * count * 2880000) / own;
+    a.pos = (50 * 2880000) / lead;
+    assert.ok(compatibleClock([a, c], 1, 0, lead, 48000));
+    c.pos += (0.2 * 2880000) / own;
+    assert.ok(!compatibleClock([a, c], 1, 0, lead, 48000));
+  }
 });

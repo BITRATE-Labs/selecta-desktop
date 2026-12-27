@@ -1,6 +1,6 @@
 # Practice with your own library
 
-**Open a crate, pick a track and keep both hands on the mix.** Each pane has its own playlists on the left and tracks on the right. Choose one pane, side by side, top and bottom, or a grid of four. Drag the dividing lines to change the space. Right-click a column heading to choose fields. Click **DJ plays** to put the most played tracks first.
+**Open a crate, pick a track and keep both hands on the mix.** Each pane has its own playlists on the left and tracks on the right. Choose one pane, side by side, top and bottom, or a grid of four. Drag the dividing lines to change the space. Right-click a column heading to choose fields. Choose **Plays** and click its heading to put the most played tracks first.
 
 Drag a track to a stopped deck, press its number for the selected row or use the row menu. A colored stripe marks a loaded track. Deck numbers match the keyboard’s number row. The existing letter shortcuts for playback still work. When a track contains a supported JPEG, PNG or WebP cover up to 2 MB, its deck shows it beside the track name if space permits, and library and playlist rows show a small copy beside the title once a row has stayed on screen for a moment. Images are read locally.
 
@@ -26,7 +26,7 @@ flowchart TD
 ```
 
 - **My playlists** carry the music-list icon. Linked Rekordbox playlists carry a blue list-and-link icon. Selecta never changes the linked XML.
-- **My playlists** let you move any row. Right-click and choose **Remove this row** to remove just one occurrence.
+- **My playlists** let you move any row. Right-click and choose **Remove this row** to remove just one occurrence. **Undo**, or **Ctrl+Z**, puts removed rows back while the message shows.
 - **Linked playlists** show a **+** for each track you add in Selecta. Drag those rows to reposition them or right-click and choose **Remove local addition**. Your original library stays unchanged. A row from the list itself cannot be dropped back into it, so no duplicate appears. To rearrange the original rows too, choose **Copy to my playlists** from the Rekordbox playlist menu.
 - **#** shows the position in the playlist, including repeated tracks. Sorting and searching keep these numbers. Click **#** to return to playlist order. Placing a track between rows also returns that pane to playlist order and keeps its filters. Right-click the header and clear **# Position** to hide the numbers in that pane.
 
@@ -57,19 +57,19 @@ A B2B room starts with empty pads. The leader or a DJ with a deck can choose **S
 
 ## Prepare parts
 
-For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. By default, the desktop app starts preparing a higher-quality **Studio** split as each track loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
+For an immediate split, tap the **Drums**, **Vocal** or **Inst** icon on a deck. **Bass** beside them stays dim until Studio can separate it. Hold the pointer over it to see why. By default, the desktop app starts preparing a higher-quality **Studio** split as each track loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
 
-In Studio, **Bass** and **Other** replace **Inst**. If playback moves outside a prepared section, Instant puts the combined instruments on Other. A solo Bass deck goes quiet until Studio resumes. Prepare the full track before using a bass solo live. Old three-part files remain available for replay. Selecta prepares new four-part files for live use.
+In Studio, **Bass** works by itself and **Inst** is the instruments without it. Elsewhere Inst holds the bass too, and that includes a deck you split in Studio when playback moves outside a prepared section. A solo Bass deck goes quiet until Studio resumes. Prepare the full track before using a bass solo live. Old three-part files remain available for replay. Selecta prepares new four-part files for live use.
 
 The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready on this computer. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 3.4 MiB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
 
 The stacked waveform keeps a faint outline of the full track when you remove a part. Use the deck overview to see the original throughout. Listen before relying on a soloed part. Both methods estimate sounds from a finished mix.
 
-Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed.
+Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed. While Selecta warns that the sound is cutting out or close to it, preparing pauses. It goes on when the warning ends.
 
-In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready locally** can still mean **Instant here**.
+In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready** can still mean **Instant here**.
 
-If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant. Separate Bass and Other controls require room protocol 2.15 on all connected clients.
+If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant.
 
 ## What does the fifth knob do?
 
@@ -90,7 +90,7 @@ The names come from the manufacturer’s [DDJ-FLX10 hardware control table](http
 
 ## When a file changes on disk
 
-Edit a tag, add artwork, rename a file or move it. Your work follows the sound, not the name. Your cues, grid, playlist places, play count, private mark and Beatport choice move to the changed file. Selecta says so in one line, such as **Kept your cues and playlists for 3 changed files**.
+Edit a tag, add artwork, rename a file or move it. Your work follows the sound, not the name. Your cues, grid, playlist places, play count, private mark and Beatport choice move to the changed file.
 
 | What you do | WAV, FLAC, AIFF | MP3 | M4A and other formats |
 | --- | --- | --- | --- |
@@ -116,6 +116,16 @@ The old version stays in the library file, out of sight. If you put the old file
 
 Notes for developers: `Sounds.json` in the Data folder maps each exact file ID to its sound, the disk it was read from, and whether it still needs comparing with private tracks. You can delete it, but files changed before the next read are then new tracks, and copies not compared yet stay as they are. `engine/src/audio_id.rs` makes the value: the website's hash of the audio without tags, plus sample rate, channels, bit depth and an MP3's start and length. `src-tauri/src/desk/catalog/sounds.rs` decides what moves. The value never leaves this computer and is never logged.
 
+`src-tauri/src/desk/catalog/alike.rs` also finds copies that are not identical, such as an MP3 of a WAV, and other versions of a song. It works while nothing plays, one track at a time, and never moves anything. `Alike.jsonl` holds what it found and `Prints.bin` a fingerprint of 32 bytes for each second of music. Delete both to start again. The library request `alike` with a track's `id` answers with a level for each related track:
+
+| Level | Meaning | May be linked without asking |
+| --- | --- | --- |
+| A | Every sample is the same | Yes |
+| B | The same recording from start to end in another encoding, loudness, clock or with other silence at the ends | Yes |
+| C | Another version, or a copy with something missing. `differs` says what and where | No, only suggested |
+
+`stretches` says where each moment is in the other file. A cue outside them must not move. `engine/src/same.rs` decides, and [Same recording](../Tests/same-recording/README.md) measures how often it is right.
+
 ## Where is my music in the library?
 
 | Where | What it shows |
@@ -125,7 +135,7 @@ Notes for developers: `Sounds.json` in the Data folder maps each exact file ID t
 | **Folders** | Only the folders you added under **Library → Music folders**. The name shows the folder and everything inside it, the arrow its subfolders. |
 | **My tracks** | Every local file: your music folders, files you dropped, folders you imported once and files of linked libraries |
 
-A folder that only a linked library uses is not listed. Its tracks are in **All tracks**, in **My tracks** and under that library. Each pane remembers what you open and close. It also remembers which source you chose. **All** shows a few playlists of each source, and all of your own while nobody else shares. The playlist search looks in every source, and Ctrl+K switches to the right one. On a controller, press the browse knob on the name of a source to enter it, and on a folder to open or close it. The back button returns to **All**.
+A folder that only a linked library uses is not listed. Its tracks are in **All tracks**, in **My tracks** and under that library. Each pane remembers what you open and close. The playlist search looks in every source, and Ctrl+K scrolls to the right one. On a controller, press the browse knob on the name of a source or a folder to open or close it.
 
 A Mac leaves a small `._name` file next to each file it copies to a shared drive. These hold no audio, so Selecta leaves them out, also when a linked library lists them. The other tracks of a playlist keep their order.
 
@@ -147,7 +157,7 @@ Use local folders on their own or follow a [Rekordbox collection](Rekordbox.md).
 | You replace a file with a different edit | The new audio gets its own identity. Old cues and recordings keep referring to the original bytes. |
 | A refresh fails | The last successful collection remains available. Missing or unsupported tracks are identified. |
 
-**DJ plays** combines the count in the latest collection with plays made locally since using Selecta. A local play counts on its first audible contribution to the master. Previewing privately, closing and reopening the channel or reviewing a recording adds no extra plays. The two systems count independently. A performance counted separately by both can appear twice in that total.
+**Plays** combines the count in the latest collection with plays made locally since using Selecta. A local play counts on its first audible contribution to the master. Previewing privately, closing and reopening the channel or reviewing a recording adds no extra plays. The two systems count independently. A performance counted separately by both can appear twice in that total.
 
 The published [collection export](https://cdn.rekordbox.com/files/20260409151936/rekordbox7.214_manual_EN.pdf#page=246) and [XML fields](https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf) describe XML. [Rekordbox setup](Rekordbox.md) covers automatic discovery and database limitations. The [key table](https://mixedinkey.com/camelot-wheel-/) defines the key conversion. The importer preserves tempo markers, using a straight grid for this version. The reader writes only to this app’s data folder and temporary working files.
 

@@ -1,11 +1,19 @@
 import test from "node:test";
+import { markers } from "../src/markers.ts";
+import {
+  original,
+  assignPad,
+  moveMarker,
+  inverse,
+  changeMarker,
+  newMarker,
+} from "../src/marker-edits.ts";
 import assert from "node:assert/strict";
-import { cursorFrame, downbeatShift, barBeat } from "../src/editor-time.ts";
+import { cursorFrame, shiftGrid, barBeat } from "../src/editor-time.ts";
 import {
   shiftMarkers,
   previewMarkers,
   reviseMarker,
-  movePhrase,
 } from "../src/anatomy-edits.ts";
 
 test("a clipped downbeat still starts bar one and accepts cues at zero", () => {
@@ -13,67 +21,58 @@ test("a clipped downbeat still starts bar one and accepts cues at zero", () => {
   const grid = 66167;
   assert.equal(barBeat(0, grid, beat), "1.1");
   assert.equal(barBeat(grid, grid, beat), "2.1");
-  assert.equal(cursorFrame(12, grid, beat, 9732414, false), 0);
-  assert.equal(cursorFrame(12, grid, beat, 9732414, true), 12);
-  assert.equal(cursorFrame(0, beat * 4 - 384, beat, 9732414, false), 0);
+  assert.equal(cursorFrame(12, grid, beat, 9732414, beat), 0);
+  assert.equal(cursorFrame(12, grid, beat, 9732414, -1), 12);
+  assert.equal(cursorFrame(0, beat * 4 - 384, beat, 9732414, beat), 0);
   assert.equal(
-    cursorFrame(0, beat * 4 - 385, beat, 9732414, false),
+    cursorFrame(0, beat * 4 - 385, beat, 9732414, beat),
     Math.round(beat - 385),
   );
   assert.equal(barBeat(0, beat * 4 - 385, beat), "");
 });
 
-test("a distant beat becomes one without adopting the cursor's timing error", () => {
-  const beat = (48000 * 60) / 174;
-  const grid = 49632;
-  const origin = { grid, bar_offset: 0, phrase_offset: 0 };
-  const target = Math.round(grid + 123 * beat);
-  const shifted = downbeatShift(origin, beat, 9000000, { at: target + 300 });
-  assert.equal(shifted.grid, Math.round(grid - beat));
-  assert.equal(barBeat(target, shifted.grid, beat).split(".")[1], "1");
-  assert.deepEqual(
-    downbeatShift(origin, beat, 9000000, { at: grid + 64 * beat }),
-    { ...origin, wraps: 0 },
-  );
-});
-test("moving beat one earlier wraps at the track edge", () => {
-  const origin = { grid: 0, bar_offset: 0, phrase_offset: 0 };
-  assert.deepEqual(downbeatShift(origin, 100, 800, { by: -1 }), {
-    grid: 300,
-    bar_offset: 3,
-    phrase_offset: 3,
-    wraps: 1,
-  });
-  assert.equal(downbeatShift(origin, 100, 200, { by: -1 }), null);
+test("moving the grid earlier wraps at the track edge", () => {
+  assert.equal(shiftGrid(0, -100, 100, 800), 300);
+  assert.equal(shiftGrid(0, -100, 100, 200), null);
 });
 test("moving a drop retires the original and preserves its delayed bass interval", () => {
   const drop = { kind: "drop", at: 1000, bass_at: 1800, origin: "detected" };
-  assert.deepEqual(movePhrase([], [drop], 0, 1400, 100, 3000), [
+  const draft = { edits: [], primary: null, anchor: null };
+  assert.deepEqual(shiftMarkers(draft, [drop], 0, 1400, 3000, "one").edits, [
     {
       original: { kind: "drop", at: 1000 },
       replacement: { kind: "drop", at: 1400, bass_at: 2200, origin: "manual" },
     },
   ]);
-  assert.equal(movePhrase([], [drop], 0, 2300, 100, 3000), undefined);
+  assert.equal(shiftMarkers(draft, [drop], 0, 2300, 3000, "one"), undefined);
   assert.equal(
-    movePhrase([], [drop, { ...drop, at: 2000 }], 0, 1400, 100, 3000),
+    shiftMarkers(draft, [drop, { ...drop, at: 2000 }], 0, 1400, 3000, "one"),
     undefined,
   );
 });
 
-test("waveform pointer picks the closest beat, with Alt for exact placement", () => {
-  assert.equal(cursorFrame(1091, 100, 500, 3000, false), 1100);
-  assert.equal(cursorFrame(1350, 100, 500, 3000, false), 1100);
-  assert.equal(cursorFrame(1091.4, 100, 500, 3000, true), 1091);
-  assert.equal(cursorFrame(3000, 100, 500, 3000, true), 2999);
-  assert.equal(cursorFrame(123, 0, Infinity, 3000, false), 123);
+test("waveform pointer picks a beat within reach, or else the exact place", () => {
+  assert.equal(cursorFrame(1091, 100, 500, 3000, 50), 1100);
+  assert.equal(cursorFrame(1350, 100, 500, 3000, 250), 1100);
+  assert.equal(cursorFrame(1091.4, 100, 500, 3000, -1), 1091);
+  assert.equal(cursorFrame(3000, 100, 500, 3000, -1), 2999);
+  assert.equal(cursorFrame(1151, 100, 500, 3000, 50), 1151);
+  assert.equal(cursorFrame(1150, 100, 500, 3000, 50), 1100);
+  assert.equal(cursorFrame(123, 0, Infinity, 3000, 50), 123);
 });
 
 test("grid edits replace a detected marker once and preserve an exact free placement", () => {
   const drop = { at: 1000, kind: "drop", origin: "detected", bass_at: 1200 };
   const next = { at: 2000, kind: "phrase", origin: "estimated" };
   const rows = [drop, next];
-  const edits = movePhrase([], rows, 0, 1091, 100, 3000);
+  const edits = shiftMarkers(
+    { edits: [], primary: null, anchor: null },
+    [drop],
+    0,
+    1091,
+    3000,
+    "one",
+  ).edits;
   const moved = { ...drop, origin: "manual", at: 1091, bass_at: 1291 };
   assert.deepEqual(previewMarkers(rows, edits, 0, 3000), [moved, next]);
   assert.deepEqual(previewMarkers(rows, edits, 5, 3000), [
@@ -211,4 +210,125 @@ test("a single correction holds the next counted boundary in place", () => {
     [200, 6500],
   );
   assert.equal(result.primary, 200);
+});
+
+test("an occupied pad swaps the full pair in one undo without touching their text or ranges", () => {
+  const song = {
+    mine: {
+      cues: [
+        { key: "a", at: 10, slot: 0, memory: true, name: "Loop", end: 90 },
+        { key: "b", at: 20, slot: 1, name: "Vocal" },
+      ],
+    },
+    notes: {
+      on: { a: { text: "First" }, b: { text: "Second", hover: true } },
+      places: [{ key: "c", at: 30, name: "Spot" }],
+    },
+  };
+  const [a, b, c] = markers(song);
+  const [saved] = original(song, a);
+  const edits = assignPad(song, saved, 1);
+  assert.deepEqual(
+    edits.map(({ key, now }) => [
+      key,
+      now.pad,
+      now.memory,
+      now.note,
+      now.hover,
+      now.end,
+    ]),
+    [
+      ["a", 1, true, "First", false, 90],
+      ["b", 0, false, "Second", true, null],
+    ],
+  );
+  assert.deepEqual(
+    inverse(edits).map((p) => p.now),
+    [saved.was, original(song, b)[0].was],
+  );
+  const single = assignPad(song, original(song, c)[0], 1);
+  assert.deepEqual(
+    single.map((p) => [p.now.pad, p.now.memory]),
+    [
+      [1, false],
+      [null, true],
+    ],
+  );
+  assert.deepEqual(inverse(inverse(single)), single);
+  assert.equal(song.mine.cues[1].slot, 1);
+});
+test("paired imports edit both real keys and move to one own marker", () => {
+  const art = { ink: "sky", icon: "vocal" };
+  const song = {
+    source: {
+      cues: [
+        { key: "m", at: 100, name: "Verse", end: 160 },
+        { key: "h", at: 100, slot: 11, name: "" },
+      ],
+    },
+    mine: { styles: { m: art } },
+    notes: { on: { m: { text: "One", hover: true }, h: { text: "Two" } } },
+  };
+  const [joined] = markers(song);
+  assert.equal(joined.with, "m");
+  const saved = original(song, joined);
+  assert.deepEqual(
+    saved.map(({ key, was: s }) => [
+      key,
+      s.pad,
+      s.memory,
+      s.name,
+      s.end,
+      s.art,
+      s.note,
+      s.hover,
+    ]),
+    [
+      ["h", 11, false, "", null, null, "Two", false],
+      ["m", null, true, "Verse", 160, art, "One", true],
+    ],
+  );
+  const look = changeMarker(saved, { note: "Both", art, hover: true });
+  assert.ok(
+    look.every(
+      (p) => p.now.art === art && p.now.note === "Both" && p.now.hover,
+    ),
+  );
+  const [copy, ...hidden] = moveMarker(song, joined, 200);
+  assert.match(copy.key, /^mine-[a-f0-9]{16}$/);
+  assert.deepEqual(copy.now, {
+    at: 200,
+    end: 260,
+    name: "Verse",
+    pad: 11,
+    memory: true,
+    art,
+    note: "Two\nOne",
+    hover: true,
+    hidden: false,
+  });
+  assert.deepEqual(hidden, changeMarker(saved, { hidden: true }));
+  assert.deepEqual(
+    inverse(hidden).map((p) => p.now),
+    saved.map((p) => p.was),
+  );
+  assert.equal(inverse([copy])[0].now, null);
+  assert.equal(song.source.cues[0].at, 100);
+});
+test("new markers can take the live position and undo restores the actual returned state", () => {
+  const fresh = newMarker();
+  assert.equal(fresh.now.at, undefined);
+  const stored = {
+    ...fresh,
+    now: { ...fresh.now, at: 587, note: "Local\nOther" },
+  };
+  assert.deepEqual(inverse([stored])[0], {
+    key: fresh.key,
+    was: stored.now,
+    now: null,
+  });
+  assert.equal(
+    markers({ notes: { places: [{ key: "a", at: 1, slot: null }] } })[0].memory,
+    false,
+  );
 });

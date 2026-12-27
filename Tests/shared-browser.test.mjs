@@ -29,12 +29,13 @@ test("room rows preserve owner and playlist when recordings overlap", () => {
   }
   assert.equal(sharedOrigin(track), undefined);
 });
-test("preview-only rows never supply a deck drop, even after permission changes", () => {
+test("preview-only rows refuse a deck and say why, even after permission changes", () => {
   const drag = [...roomBrowser([crate]).drops.keys()][0];
   const { sources, drops } = roomBrowser([
     { ...crate, dj: false, preview: true },
   ]);
-  assert.ok([...sources.values()][0].tracks[0].unavailable);
-  assert.equal(drops.get(drag), undefined);
+  const [row] = [...sources.values()][0].tracks;
+  assert.ok(row.unavailable);
+  assert.equal(drops.get(drag), row);
   assert.equal(roomBrowser([]).drops.get(drag), undefined);
 });

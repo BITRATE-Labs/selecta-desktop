@@ -1,5 +1,5 @@
 // GLSL every scene starts with: what the music is doing, noise, colour,
-// shapes and the logo, Selecta's or the DJ's own, as a solid object. docs/Shaders.md lists it.
+// shapes and a wheel of bars as a solid object. docs/Shaders.md lists it.
 
 /** Signal fields passed straight through as float uniforms of that name. */
 export const passed = [
@@ -8,7 +8,7 @@ export const passed = [
   ...["bassTime", "midTime", "highTime", "kick", "snare", "hat"],
   ...["kickAge", "snareAge", "kicks", "snares", "hats", "energy", "trend"],
   ...["calm", "build", "due", "drop", "dropAge", "drops", "deck", "on"],
-  ...["share", "dueSec"],
+  "dueSec",
 ] as const;
 
 export const head = `#version 300 es
@@ -20,15 +20,19 @@ uniform vec2 res;
 uniform float ${passed.join(", ")};
 uniform vec4 uBars;
 uniform vec3 uTint[4];
-uniform vec3 uSide[4], uPair; // a double: its two tracks, on, louder side, closing
+// The tracks that are heard together. Of each cell: where it begins in turns,
+// how lit it is, its size. Then the point they meet at, the first border, and
+// how much more than two meet. A double closes in before it hits. From the fifth
+// cell on, and in the second point, it is how it was at the last drop.
+uniform vec3 uCell[8], uCellInk[16];
+uniform vec2 uCellRay[8]; // which way each border runs
+uniform vec4 uMeets[2];
+#define uMeet uMeets[0]
+uniform float uClose;
 uniform float own[16];
 uniform sampler2D uPrev, uSim, uBloom, uLevels, uWave, uPast;
 uniform float uPastHead;
-uniform sampler2D uMark, uPaint; // the DJ's own logo: distance, colours
-uniform vec4 uMarkBox; // half its textures, how round its edges are, 1 = worn
-uniform vec4 uMarkFit; // half its size, and the middle of its widest part
 uniform vec3 uInk[4];  // four colours of light, from the logo that is worn
-uniform vec4 uBody, uBodyLook; // where the logo is now: src/shader/body.ts
 const float PI = 3.14159265359, TAU = 6.28318530718;
 
 // --- What was drawn before. The picture lives in linear light, 1 is white.
@@ -192,20 +196,63 @@ vec3 deckColor() {
 // their keys, or the logo. t loops through a track's two colours.
 vec3 tintNow(float t) { return mix(uTint[0], uTint[1], .5 - .5 * cos(TAU * t)); }
 vec3 tintNext(float t) { return mix(uTint[2], uTint[3], .5 - .5 * cos(TAU * t)); }
-// What the room hears: the next track seeps in with its share of the mix.
-// The two of a double have a side of the picture each, and do not mix.
 const float LEAN = .286745;
-vec3 tintSide(float side, float t) {
-  float k = .5 - .5 * cos(TAU * t);
-  return side < 0. ? mix(uSide[0], uSide[1], k) : mix(uSide[2], uSide[3], k);
+
+// --- Cells: two to four tracks, each with a part of the picture round one
+// point, as src/shader/cells.ts lays them out.
+bool split() { return uCell[1].z > 0.; }
+vec3 cellTint(int i, float t) { return mix(uCellInk[i * 2], uCellInk[i * 2 + 1], .5 - .5 * cos(TAU * t)); }
+vec2 cellMeet() { return uMeet.xy * vec2(res.x / res.y, 1); }
+vec2 cellRay(float at) {
+  at = (at + uMeet.z) * TAU;
+  return normalize(vec2(sin(at) * res.x / res.y, cos(at)));
 }
-// How far a point is from the seam between them. The louder one pushes it.
-float pairSeam(vec2 p) { return p.x - LEAN * p.y - uPair.y * (res.x / res.y + LEAN) * 1.05; }
+// The cell a point is in, the one across the nearest border, how far that is
+// and the way from it. With live at 1 the borders are the sound itself. cellFlat
+// is the distance without it. With then at 1 it is how they were at the drop.
+int cellIn, cellBy;
+float cellEdge, cellFlat;
+vec2 cellOff;
+void cellsAt(vec2 p, float live, int then) {
+  vec4 meet = uMeets[then];
+  vec2 o = p - meet.xy * vec2(res.x / res.y, 1), dir = vec2(0, 1);
+  float at = fract(atan(o.x * res.y / res.x, o.y) / TAU - meet.z), along = 0., across = 0.;
+  int first = then * 4, near = first, last = first;
+  cellEdge = 1e3;
+  cellIn = first;
+  for (int i = first; i < first + 4 && uCell[i].z > 0.; i++) {
+    last = i;
+    if (at >= uCell[i].x) cellIn = i;
+    vec2 r = uCellRay[i];
+    float t = dot(o, r), x = dot(o, vec2(r.y, -r.x)), d = t > 0. ? abs(x) : length(o);
+    if (d < cellEdge) { cellEdge = d; near = i; along = t; across = x; dir = r; }
+  }
+  int prior = near > first ? near - 1 : last;
+  cellBy = cellIn == near ? prior : near;
+  cellOff = normalize(o + 1e-5);
+  cellFlat = cellEdge;
+  if (along <= 0.) return;
+  // Up and down are one line while only two meet, so both sway the same way.
+  float way = near == first ? -1. : 1., x = .5 + .5 * (meet.y + way * along) + .17 * float(near) * meet.w;
+  float sway = .16 * wave(1. - abs(1. - x)) * (.4 + bass) * live * mix(1., smoothstep(0., .3, along), meet.w);
+  // A narrow one is still a crack.
+  float k = along * way * 5., i = floor(k), thin = min(uCell[near].z, uCell[prior].z);
+  sway += (mix(rand(i), rand(i + 1.), k - i) - .5) * .2 * (1. - smoothstep(.04, .22, thin)) * mix(1., smoothstep(0., .2, along), meet.w);
+  across -= way * sway;
+  cellIn = across > 0. ? near : prior;
+  cellBy = across > 0. ? prior : near;
+  cellEdge = abs(across);
+  cellOff = vec2(dir.y, -dir.x) * (across > 0. ? 1. : -1.);
+}
+// What the room hears at this spot: every track colours its own cell.
+bool cellKnown = false;
 vec3 tint(float t) {
-  vec3 c = mix(tintNow(t), tintNext(t), share);
-  if (uPair.x <= 0.) return c;
-  float u = pairSeam((vUv * 2. - 1.) * vec2(res.x / res.y, 1));
-  return mix(c, mix(tintSide(-1., t), tintSide(1., t), smoothstep(-.06, .06, u)), uPair.x);
+  vec3 c = tintNow(t);
+  if (!split()) return c;
+  if (!cellKnown) cellsAt((vUv * 2. - 1.) * vec2(res.x / res.y, 1), 0., 0);
+  cellKnown = true;
+  float k = .5 + .5 * smoothstep(0., .06, cellEdge);
+  return mix(c, mix(cellTint(cellBy, t), cellTint(cellIn, t), k), mix(uCell[cellBy].y, uCell[cellIn].y, k));
 }
 
 // --- Shapes and folds.
@@ -233,102 +280,49 @@ mat3 turnY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0, -s, 0, 1, 
 mat3 turnX(float a) { float c = cos(a), s = sin(a); return mat3(1, 0, 0, 0, c, s, 0, -s, c); }
 mat3 turnZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0, -s, c, 0, 0, 0, 1); }
 
-// --- The logo, solid: the Selecta mark or the DJ's own. One unit is half its
-// height, or less for a wide one. The Selecta bars are the four of logo-bars.ts:
-// 4 wide, 7 apart, leaning 16 degrees, here 5 deep.
-#define OWN (uMarkBox.w > .5)
-#define logoHalf uMarkFit.xy // half its width and height
-#define logoAim uMarkFit.zw  // the middle of its widest part, to fly into
-float logoBar; // which bar or piece the last call was nearest, 0 to 3
-// Distance to the outline of the DJ's logo.
-float ownFlat(vec2 p) {
-  vec2 q = clamp(p, -uMarkBox.xy, uMarkBox.xy), o = p - q;
-  float d = textureLod(uMark, q / uMarkBox.xy * .5 + .5, 0.).r;
-  return dot(o, o) > 0. ? length(vec2(d, length(o))) : d;
-}
-vec4 ownPaint(vec2 p) {
-  ivec2 size = textureSize(uPaint, 0);
-  return texelFetch(uPaint, clamp(ivec2((p / uMarkBox.xy * .5 + .5) * vec2(size)), ivec2(0), size - 1), 0);
-}
-// 1 on what stands out inside the DJ's logo, such as letters on a plate.
-float ownDetail(vec2 p) {
-  if (!OWN) return 0.;
-  vec2 size = vec2(textureSize(uPaint, 0)), at = (p / uMarkBox.xy * .5 + .5) * size - .5, f = fract(at);
-  ivec2 i = ivec2(floor(at)), last = ivec2(size) - 1;
-  vec4 on = vec4(texelFetch(uPaint, clamp(i, ivec2(0), last), 0).a, texelFetch(uPaint, clamp(i + ivec2(1, 0), ivec2(0), last), 0).a,
-                 texelFetch(uPaint, clamp(i + ivec2(0, 1), ivec2(0), last), 0).a, texelFetch(uPaint, clamp(i + 1, ivec2(0), last), 0).a);
-  on = step(.5, on);
-  return smoothstep(.25, .75, mix(mix(on.x, on.y, f.x), mix(on.z, on.w, f.x), f.y));
-}
-// Every piece stands out as far as its own band is loud.
-float ownDeep(vec2 p) {
-  logoBar = mod(floor(ownPaint(p).a * 255. + .5), 4.);
-  return .13 + .11 * uBars[int(logoBar)] / 12.;
-}
-float logoSdf(vec3 p) {
-  if (OWN) {
-    float d = ownFlat(p.xy), r = uMarkBox.z;
-    vec2 w = vec2(d, abs(p.z) - (d < .05 ? ownDeep(p.xy) : .24)) + r;
-    return (length(max(w, 0.)) + min(max(w.x, w.y), 0.) - r) * .87;
+// --- The wheel: twenty of the leaning bars set round a ring, 1 from its middle
+// to its longest tip, as long as their bands are loud. Scenes may break it, bend
+// it and melt it. They never draw a logo: src/shader/logo.ts does that.
+float wheelBar; // which band and colour the last call was nearest, 0 to 3
+float wheelSdf(vec3 p) {
+  float at = atan(p.y, p.x) / TAU * 20., near = floor(at + .5), way = at > near ? 1. : -1., d = 1e3;
+  for (int i = 0; i < 2; i++) {
+    float n = near + float(i) * way, no = mod(n, 4.);
+    vec2 q = p.xy * turn(n / 20. * TAU) - vec2(.66, 0);
+    q.y -= LEAN * q.x;
+    float b = box(vec3(q, p.z), vec3(min(.05 + .25 * uBars[int(no)] / 12., .34), .055, .13), .025);
+    if (b < d) { d = b; wheelBar = no; }
   }
-  vec3 q = p * 12.;
-  q.x -= LEAN * q.y;
-  float d = 1e3;
-  for (int i = 0; i < 4; i++) {
-    float b = box(vec3(q.x - (float(i) * 7. - 10.5), q.yz), vec3(2, uBars[i], 2.5), .85);
-    if (b < d) { d = b; logoBar = float(i); }
-  }
-  return d * .87 / 12.;
+  return d * .87;
 }
-// Scale at which the logo is at most 2w wide and 2h high.
-float logoFit(float w, float h) { return min(w / logoHalf.x, h / logoHalf.y); }
 // The outline alone, for flat pictures and for ink.
-float logoFlat(vec2 p) { return OWN ? ownFlat(p) : logoSdf(vec3(p, 0)); }
-vec3 logoColor(float bar) { return uInk[int(bar)]; }
-// Its colour at a point, after a call for that point: a flat brand colour, or
-// what the DJ's picture has there, lifted where it would drown in the dark.
-vec3 logoPaint(vec2 p) {
-  if (!OWN) return logoColor(logoBar);
-  vec3 c = textureLod(uPaint, p / uMarkBox.xy * .5 + .5, 0.).rgb;
-  float top = max(c.r, max(c.g, c.b));
-  return c * clamp(.3 / max(top, 1e-3), 1., 5.) + .012;
+float wheelFlat(vec2 p) { return wheelSdf(vec3(p, 0)); }
+vec3 barColor(float bar) { return uInk[int(bar)]; }
+vec3 wheelNormal(vec3 p) {
+  vec2 e = vec2(1, -1) * .002;
+  return normalize(e.xyy * wheelSdf(p + e.xyy) + e.yyx * wheelSdf(p + e.yyx) +
+                   e.yxy * wheelSdf(p + e.yxy) + e.xxx * wheelSdf(p + e.xxx));
 }
-vec3 logoNormal(vec3 p) {
-  vec2 e = vec2(1, -1) * (OWN ? .013 : .002);
-  return normalize(e.xyy * logoSdf(p + e.xyy) + e.yyx * logoSdf(p + e.yyx) +
-                   e.yxy * logoSdf(p + e.yxy) + e.xxx * logoSdf(p + e.xxx));
-}
-float logoNear; // closest the last logoTrace ray came, for edges and glow
-// Distance along the ray to the logo, or -1. ro and rd in the logo's space.
-float logoTrace(vec3 ro, vec3 rd) {
+float wheelNear; // closest the last wheelTrace ray came, for edges and glow
+// Distance along the ray to the wheel, or -1. ro and rd in the wheel's space.
+float wheelTrace(vec3 ro, vec3 rd) {
   // Seen flat first, so a glow does not stop at the box below.
-  logoNear = abs(rd.z) > .05 ? logoFlat((ro - rd * ro.z / rd.z).xy) * abs(rd.z) : 1e3;
-  // Skip empty space: a box around the bars at full height.
-  vec3 k = 1. / rd, n = -ro * k, f = abs(k) * (OWN ? vec3(logoHalf + .06, .3) : vec3(1.75, 1.8, .5));
+  wheelNear = abs(rd.z) > .05 ? wheelFlat((ro - rd * ro.z / rd.z).xy) * abs(rd.z) : 1e3;
+  // Skip empty space.
+  vec3 k = 1. / rd, n = -ro * k, f = abs(k) * vec3(1.1, 1.1, .2);
   float a = max(max(-f.x + n.x, -f.y + n.y), -f.z + n.z), b = min(min(f.x + n.x, f.y + n.y), f.z + n.z);
   if (a > b || b < 0.) return -1.;
   float t = max(a, 0.);
   for (int i = 0; i < 64 && t < b; i++) {
-    float d = logoSdf(ro + rd * t);
-    logoNear = min(logoNear, d);
+    float d = wheelSdf(ro + rd * t);
+    wheelNear = min(wheelNear, d);
     if (d < .0012) return t;
     t += d;
   }
   return -1.;
 }
-// --- The one logo that travels through the whole show. The mixer draws it, and
-// a scene may work with where it is.
-#define bodySpot uBody.xy
-#define bodyLit uBodyLook.z
-float bodyScale() { return uBody.z * logoFit(res.x / res.y * .92, .82); }
-// A point of the picture on the logo's own plane, which leans and swings.
-vec2 bodyAt(vec2 p) {
-  vec2 q = turn(uBody.w) * (p - uBody.xy) / bodyScale();
-  float c = cos(uBodyLook.x), s = sin(uBodyLook.x), u = 5. * q.x / (5. * c - q.x * s);
-  return vec2(u, q.y * (5. + u * s) / 5.);
-}
 // Studio lights plus the scene itself wrapped around the object.
-vec3 logoEnv(vec3 d) {
+vec3 studioEnv(vec3 d) {
   vec2 uv = vec2(atan(d.x, d.z) / TAU + .5, asin(clamp(d.y, -1., 1.)) / PI + .5);
   vec3 c = blur(uv) * 1.6 + vec3(.01, .012, .02);
   c += vec3(.9, .95, 1) * 5. * smoothstep(.86, .95, dot(d, normalize(vec3(-.45, .5, .8))));
@@ -336,38 +330,18 @@ vec3 logoEnv(vec3 d) {
   c += vec3(1, .97, .93) * 1.5 * exp(-pow(abs(d.y + .25) * 14., 2.));
   return c;
 }
-const int CHROME = 0, GLASS = 1, NEON = 2, LACQUER = 3, BRAND = 4;
-// Light leaving point p of the logo towards the eye, in the logo's space.
-// view turns directions from there back to the world the lights are in.
-vec3 logoShade(vec3 p, vec3 rd, mat3 view, int material) {
-  vec3 n = logoNormal(p), own = logoPaint(p.xy);
-  float facing = max(dot(n, -rd), 0.), rim = pow(1. - facing, 5.);
-  vec3 mirror = logoEnv(view * reflect(rd, n));
-  // Its own colours, flat and lit from inside, with one hard light on the edges.
-  if (material == BRAND) {
-    float edge = smoothstep(.05, .4, 1. - abs(n.z)), light = max(dot(view * n, normalize(vec3(-.5, .75, .4))), 0.);
-    return own * mix(.85 + .6 * kick, .3, edge) + (own * .8 + .25) * edge * light * light * 1.5;
-  }
-  if (material == CHROME) return mirror * mix(vec3(.82, .85, .92), vec3(1), rim) + own * kick * .35;
-  if (material == LACQUER) {
-    float light = max(dot(view * n, normalize(vec3(-.4, .6, .8))), 0.);
-    return own * (.12 + .9 * light + kick) + mirror * (.06 + .94 * rim);
-  }
-  if (material == NEON) return own * (.5 + 5. * facing * facing * (.35 + kick)) + mirror * rim * .5;
-  // Glass: what is behind, bent and split by colour, under a clear coat.
-  vec3 behind;
-  for (int c = 0; c < 3; c++)
-    behind[c] = logoEnv(view * refract(rd, n, 1. / (1.38 + .06 * float(c))))[c];
-  return behind * mix(vec3(1), own * 2.2, .55) + mirror * (.05 + .95 * rim) + own * (.04 + kick * .4);
-}
-// The whole logo in one call: size 1 fills the height, spin turns it. Returns
-// colour with coverage in a, ready for draw(). logoNear is left for glows.
-vec4 logo(vec2 p, mat3 spin, float size, int material) {
+const int CHROME = 0, NEON = 1;
+// The wheel in one call: size 1 fills the height, spin turns it. Returns colour
+// with coverage in a, ready for draw(). wheelNear is left for glows.
+vec4 wheel(vec2 p, mat3 spin, float size, int material) {
   mat3 back = transpose(spin);
-  vec3 eye = vec3(0, 0, 5), dir = normalize(vec3(p / size, 0) - eye);
-  float t = logoTrace(back * eye, back * dir);
+  vec3 eye = back * vec3(0, 0, 5), dir = back * normalize(vec3(p / size, -5));
+  float t = wheelTrace(eye, dir);
   if (t < 0.) return vec4(0);
-  return vec4(logoShade(back * eye + back * dir * t, back * dir, spin, material), 1);
+  vec3 n = wheelNormal(eye + dir * t), mine = barColor(wheelBar), mirror = studioEnv(spin * reflect(dir, n));
+  float facing = max(dot(n, -dir), 0.), rim = pow(1. - facing, 5.);
+  if (material == NEON) return vec4(mine * (.5 + 5. * facing * facing * (.35 + kick)) + mirror * rim * .5, 1);
+  return vec4(mirror * mix(vec3(.82, .85, .92), vec3(1), rim) + mine * kick * .35, 1);
 }
 `;
 

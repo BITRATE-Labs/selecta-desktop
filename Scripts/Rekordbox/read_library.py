@@ -16,6 +16,9 @@ import sys
 import warnings
 from collections import defaultdict
 
+# By their number in djmdColor. A DJ may have renamed them there.
+COLORS = dict(zip("12345678", "Pink Red Orange Yellow Green Aqua Blue Purple".split()))
+
 
 def _number(value):
     try:
@@ -87,7 +90,7 @@ def build_index(fetch):
     for row in fetch("content",
             "ID Title FolderPath FileType ArtistID GenreID AlbumID LabelID KeyID ComposerID RemixerID "
             "Length Rating BPM TrackNo DiscNo StockDate ReleaseYear DJPlayCount BitRate "
-            "FileSize SampleRate Commnt Subtitle ISRC AnalysisDataPath"):
+            "FileSize SampleRate BitDepth ColorID Commnt Subtitle ISRC AnalysisDataPath"):
         code = str(row.ID)
         provider = beatport_track(row.FolderPath, getattr(row, "FileType", None))
         path = local_path(row.FolderPath)
@@ -104,6 +107,7 @@ def build_index(fetch):
             "TrackNumber":row.TrackNo,"DiscNumber":row.DiscNo,"DateAdded":row.StockDate,
             "Year":row.ReleaseYear,"PlayCount":row.DJPlayCount,"BitRate":row.BitRate,
             "Size":row.FileSize, "SampleRate":row.SampleRate, "Comments":row.Commnt,
+            "BitsPerSample":row.BitDepth, "Colour":COLORS.get(str(row.ColorID)),
             "Mix":row.Subtitle, "ISRC":row.ISRC,
             "Kind":PureWindowsPath(path).suffix[1:].upper() if path else "Streaming",
             "Location":path, "BeatportID":provider,

@@ -1,16 +1,34 @@
-import { sharedOrigin } from "./shared-browser";
+import { sharedOrigin, type ElsewhereList } from "./shared-browser";
 import { uniqueAdds } from "./library-drop";
 import { confirmAdditions } from "./playlist-duplicates";
 import { complain, send, type Song } from "./api";
+import { elsewhere } from "./deck-drop";
+import { rowOf, type Row } from "./elsewhere";
+import { sharedTracks } from "./sharing";
+import { computerTracks } from "./computers";
+import { isComputer } from "./computer-rows";
 import { hasFiles, importDrop, dropSummary } from "./explorer";
 import { exactId } from "./rekordbox";
-import type { Playlist } from "./music";
+import { freeName, playlistName, type Playlist } from "./music";
 import { changeAdditions, type Placement } from "./playlist-additions";
 
 export const musicType = "application/x-selecta-desktop-track";
 const recoveryType = "application/x-selecta-missing-audio";
-const sharedType = "application/x-selecta-room-track";
+const heldType = "application/x-selecta-held-tracks";
 const positionType = "application/x-selecta-desktop-occurrence";
+const rowType = "application/x-selecta-playlist-row";
+// Keep notes and playlist names out of the native drag payload.
+export function draggedRow(data?: DataTransfer) {
+  const value = data?.getData(rowType);
+  if (!value) return;
+  try {
+    const row = JSON.parse(value);
+    if (typeof row?.key === "string" && typeof row.row === "string")
+      return { key: row.key as string, row: row.row as string };
+  } catch {
+    // Other applications may use the same drag type.
+  }
+}
 const deckType = (i: number) => "application/x-selecta-desktop-deck-" + i;
 // Native drag types are ASCII and case-insensitive, while XML list keys are not.
 const listType = (key: string) =>
@@ -24,6 +42,11 @@ const fixedType = (key: string) => listType(key) + "-fixed";
 type Origin =
   { list: Playlist; index: number; fixed?: boolean } | { deck: number };
 
+// What a drag with `heldType` holds: tracks of another DJ or computer, several
+// tracks, or a whole playlist of one.
+type Held = { songs: Song[]; crate?: ElsewhereList };
+let held: Held = { songs: [] };
+
 export function acceptsTrack(data: DataTransfer, deck: number) {
   return (
     hasFiles(data) ||
@@ -33,17 +56,17 @@ export function acceptsTrack(data: DataTransfer, deck: number) {
 export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
   return (
     (list.overlay != null || list.key.startsWith("mine-")) &&
-    (hasFiles(data) || data.types.includes(musicType)) &&
+    (hasFiles(data) || data.types.includes(musicType) || holds(data)) &&
     !data.types.includes(recoveryType) &&
-    !data.types.includes(sharedType) &&
     !data.types.includes(fixedType(list.key))
   );
 }
+export const holds = (data: DataTransfer) => data.types.includes(heldType);
 export function movingRow(data: DataTransfer, list: Playlist) {
   return data.types.includes(listType(list.key));
 }
 
-function dragCard(t: Song) {
+function dragCard(title: string, detail: string) {
   // Let the OS track the pointer, even if a long playlist is scrolling.
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -80,17 +103,14 @@ function dragCard(t: Song) {
     }
     ctx.fillText(value, 47, y);
   };
-  line(t.title || "Untitled", 26, "bold 15px", "#ffffff");
-  line(t.artist || "Unknown artist", 46, "13px", "#b7c8dc");
+  line(title || "Untitled", 26, "bold 15px", "#ffffff");
+  line(detail, 46, "13px", "#b7c8dc");
   return canvas;
 }
 
-export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
-  const room = sharedOrigin(song);
-  data.setData(musicType, room?.token ?? song.id);
-  if (song.remote) data.setData(sharedType, "1");
+function dragOrigin(data: DataTransfer, songs: Song[], origin?: Origin) {
   data.effectAllowed = "copy";
-  if (song.unavailable) {
+  if (songs.some((t) => t.unavailable && !elsewhere(t))) {
     data.setData(recoveryType, "1");
   } else if (origin && "deck" in origin) {
     data.setData(deckType(origin.deck), "1");
@@ -101,9 +121,101 @@ export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
     data.setData(listType(origin.list.key), "1");
     data.setData(positionType, String(origin.index));
   }
-  const card = dragCard(song);
+}
+
+/** With several picked rows, a playlist takes all and a deck the one held. */
+export function grabTrack(
+  data: DataTransfer,
+  song: Song,
+  origin?: Origin,
+  songs = [song],
+) {
+  const room = sharedOrigin(song);
+  data.setData(musicType, room?.token || song.id);
+  if (song.listRow) {
+    const { key, row } = song.listRow;
+    data.setData(rowType, JSON.stringify({ key, row }));
+  }
+  if (songs.length > 1 || elsewhere(song)) {
+    held = { songs };
+    data.setData(heldType, "1");
+  }
+  dragOrigin(data, songs, origin);
+  const card =
+    songs.length > 1
+      ? dragCard(songs.length + " tracks", song.title)
+      : dragCard(song.title, song.artist || "Unknown artist");
   if (card) data.setDragImage(card, 8, 8);
   return card;
+}
+export function grabCrate(data: DataTransfer, crate: ElsewhereList) {
+  held = { songs: [], crate };
+  data.setData(heldType, "1");
+  data.effectAllowed = "copy";
+  return dragCard(crate.title, crate.name);
+}
+/** Say why nothing happened, unless it was put back where it came from. */
+export function refused(from: Element, under: Element) {
+  const at = under.closest(".songs,.sourceList" + (held.crate ? ",.deck" : ""));
+  if (at && !from.contains(under)) complain("Drop on one of your playlists");
+}
+
+/** Own tracks by their file here. The others come with a label. */
+async function resolve(songs: Song[]) {
+  const rows: Row[] = [];
+  for (const t of songs)
+    rows.push(elsewhere(t) ? rowOf(t) : [await exactId(t.id), {}]);
+  const own = songs.some(elsewhere)
+    ? await send<(string | null)[]>("playlist", { action: "own", rows })
+    : rows.map(([id]) => id);
+  return {
+    ids: rows.map(([id], i) => own[i] ?? id),
+    labels: Object.fromEntries(rows.filter((_, i) => own[i] === null)),
+  };
+}
+/** Returns the rows that went in. */
+export async function addRows(
+  list: Playlist,
+  songs: Song[],
+  anchor?: Placement,
+  duplicates: "ask" | "skip" = "ask",
+) {
+  const { ids: all, labels } = await resolve(songs);
+  if (list.overlay && Object.keys(labels).length)
+    throw Error("“" + list.name + "” takes only tracks on this computer");
+  const ids =
+    duplicates === "skip"
+      ? uniqueAdds(list.ids, all)
+      : await confirmAdditions(list, all);
+  if (!ids.length) return ids;
+  if (list.overlay) await saveAddition(list, ids, undefined, anchor);
+  else
+    await send("playlist", {
+      action: "insert",
+      key: list.key,
+      ids,
+      anchor,
+      labels,
+      allow_duplicates: uniqueAdds(list.ids, ids).length !== ids.length,
+    });
+  return ids;
+}
+async function heldTracks({ crate, songs }: Held) {
+  if (!crate) return songs;
+  if (crate.loaded === false) complain("Reading “" + crate.title + "”…");
+  const tracks = isComputer(crate.owner)
+    ? computerTracks(crate)
+    : await sharedTracks(crate);
+  if (!tracks.length) throw Error("No tracks in “" + crate.title + "”");
+  return tracks;
+}
+/** Make a playlist of what was dropped beside the DJ's own. */
+export async function newPlaylist(lists: Playlist[], from = held) {
+  const { crate } = from;
+  const { ids, labels } = await resolve(await heldTracks(from));
+  const name = crate ? freeName(crate.title, lists) : playlistName(lists);
+  await send("playlist", { action: "create", name, ids, labels });
+  complain("Added “" + name + "”");
 }
 
 export async function saveAddition(
@@ -124,6 +236,63 @@ export async function saveAddition(
   });
 }
 
+function added(list: Playlist, count: number) {
+  const many = count === 1 ? "" : count + " tracks ";
+  return (
+    "Added " +
+    many +
+    "to " +
+    list.name +
+    (list.overlay ? " · Only in Selecta" : "")
+  );
+}
+
+async function dropFiles(
+  data: DataTransfer,
+  list: Playlist,
+  anchor?: Placement,
+) {
+  const result = await importDrop(data);
+  const ids = await confirmAdditions(list, result.ids);
+  if (!ids.length) return;
+  try {
+    if (list.overlay) await saveAddition(list, ids, undefined, anchor);
+    else
+      await send("playlist", {
+        action: "insert",
+        allow_duplicates: uniqueAdds(list.ids, ids).length !== ids.length,
+        key: list.key,
+        ids,
+        anchor,
+      });
+  } catch (error) {
+    throw Error(dropSummary(result) + ". " + String(error));
+  }
+  complain(dropSummary(result, added(list, ids.length)));
+  return ids[0];
+}
+
+// Validate the occurrence before resolving a linked track. A second copy can
+// have the same track ID and its own note, even if the list still looks equal.
+function sourceRow(
+  data: DataTransfer,
+  list: Playlist,
+  track: string,
+  anchor?: Placement,
+) {
+  const from = movingRow(data, list)
+    ? Number(data.getData(positionType))
+    : undefined;
+  const row = from === undefined ? undefined : draggedRow(data)?.row;
+  if (
+    (from !== undefined &&
+      (list.ids[from] !== track || list.rows?.[from] !== row)) ||
+    anchor?.index === -1
+  )
+    throw Error("The playlist changed. Drop the track again.");
+  return { from, row };
+}
+
 export async function placeTrack(
   data: DataTransfer,
   list: Playlist,
@@ -131,42 +300,23 @@ export async function placeTrack(
 ) {
   // Read the native drag payload before awaiting any background import.
   if (!acceptsPlaylist(data, list)) return;
-  if (hasFiles(data)) {
-    const result = await importDrop(data);
-    const ids = await confirmAdditions(list, result.ids);
-    if (!ids.length) return;
-    try {
-      if (list.overlay) await saveAddition(list, ids, undefined, anchor);
-      else
-        await send("playlist", {
-          action: "insert",
-          allow_duplicates: uniqueAdds(list.ids, ids).length !== ids.length,
-          key: list.key,
-          ids,
-          anchor,
-        });
-    } catch (error) {
-      throw Error(dropSummary(result) + ". " + String(error));
-    }
-    complain(
-      dropSummary(
-        result,
-        "Added " +
-          (ids.length === 1 ? "" : ids.length + " tracks ") +
-          "to " +
-          list.name +
-          (list.overlay ? " · Only in Selecta" : ""),
-      ),
-    );
+  if (hasFiles(data)) return dropFiles(data, list, anchor);
+  if (holds(data) && !movingRow(data, list)) {
+    const ids = await addRows(list, await heldTracks(held), anchor);
+    if (ids.length) complain(added(list, ids.length));
     return ids[0];
   }
+  return placeSong(data, list, anchor);
+}
+
+async function placeSong(
+  data: DataTransfer,
+  list: Playlist,
+  anchor?: Placement,
+) {
   const track = data.getData(musicType);
   if (!track) return;
-  const from = movingRow(data, list)
-    ? Number(data.getData(positionType))
-    : undefined;
-  if ((from !== undefined && list.ids[from] !== track) || anchor?.index === -1)
-    throw Error("The playlist changed. Drop the track again.");
+  const { from, row } = sourceRow(data, list, track, anchor);
   // Dropped back on itself.
   if (from !== undefined && anchor?.index === from) return;
   const id = await exactId(track);
@@ -181,6 +331,7 @@ export async function placeTrack(
       id,
       anchor,
       from,
+      row,
     });
   complain(
     (from === undefined ? "Added to " : "Moved in ") +

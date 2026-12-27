@@ -121,6 +121,7 @@ impl Layer {
         self.input.fill(Frame::default());
         self.output.fill(Frame::default());
     }
+    #[inline]
     pub(super) fn add(
         &mut self,
         plan: &Plan,
@@ -129,7 +130,7 @@ impl Layer {
         unshifted: &[C],
         cursor: (usize, usize),
     ) {
-        let (ring, skip) = cursor;
+        let (mut ring, skip) = cursor;
         for n in 0..plan.size {
             let index = origin + n;
             let w = plan.window[n];
@@ -147,10 +148,15 @@ impl Layer {
             // the next window is added. Normalize once for all of them.
             a.normalization = 1. / a.weight.max(0.015);
             if n >= skip {
-                let b = &mut self.output[(ring + n - skip) % plan.size];
+                let b = &mut self.output[ring];
                 b.sum[0] += shifted[n].re * (w / plan.size as f32);
                 b.sum[1] += shifted[n].im * (w / plan.size as f32);
                 b.weight += w * w;
+                // Only the audible suffix advances the output ring after a seek.
+                ring += 1;
+                if ring == plan.size {
+                    ring = 0;
+                }
             }
         }
     }

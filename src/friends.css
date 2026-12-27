@@ -62,7 +62,7 @@
 .friendToast {
   position: fixed;
   right: 14px;
-  top: 58px;
+  top: calc(var(--bar) + 15px);
   z-index: 120;
   background: #16342f;
   color: #9ef5e9;

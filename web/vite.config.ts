@@ -1,11 +1,24 @@
 // The browser site. `npm run web:build` writes static files to web/dist.
 import { buildSync } from "esbuild";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { defineConfig, loadEnv } from "vite";
+import { notePages } from "../Scripts/note-pages.mjs";
+import { webStamp } from "../Scripts/notes.mjs";
+
+function vaultBuild(command: string) {
+  const sdk = process.env.SELECTA_SDK_ROOT;
+  const worker = process.env.SELECTA_VAULT_WORKER;
+  if (command !== "serve" && !worker && process.env.SELECTA_VAULT_SHA256)
+    throw Error("Missing the pinned browser Vault worker.");
+  const vault = !!(sdk || worker) && command !== "serve";
+  return { sdk, worker, vault };
+}
 
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, import.meta.dirname, "VITE_");
-  const sdk = process.env.SELECTA_SDK_ROOT;
+  const { sdk, worker, vault } = vaultBuild(command);
   const relay = env.VITE_SELECTA_RELAY || "selecta-rooms.basicbit.net";
   // A local `wrangler dev` relay (web/check-relay.mjs) has no TLS.
   const secure = !/^(127\.0\.0\.1|localhost):\d+$/.test(relay);
@@ -14,6 +27,7 @@ export default defineConfig(({ mode, command }) => {
     : `http://${relay} ws://${relay}`;
   // Local checks dial a desktop clock on this computer without the relay.
   const dev = command === "serve";
+  const notes = dev ? "" : webStamp();
   const loopback =
     env.VITE_SELECTA_LOOPBACK === "1" || dev ? " ws://127.0.0.1:*" : "";
   const region = env.VITE_SELECTA_POSTHOG_REGION;
@@ -30,12 +44,12 @@ export default defineConfig(({ mode, command }) => {
     dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
     // The desktop UI inlines its small SVG and PNG assets.
     "img-src 'self' data:",
-    `connect-src 'self' https://friends.selecta.basicbit.net ${analytics}${sdk ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
+    `connect-src 'self' https://friends.selecta.basicbit.net ${analytics}${vault ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
   return {
-    define: { "import.meta.env.VAULT_ENABLED": JSON.stringify(!!sdk && !dev) },
+    define: { "import.meta.env.VAULT_ENABLED": JSON.stringify(vault) },
     root: import.meta.dirname,
     envDir: import.meta.dirname,
     // Practice runs the desktop UI (../src); its one Tauri import is
@@ -59,39 +73,73 @@ export default defineConfig(({ mode, command }) => {
     },
     worker: { format: "es" },
     plugins: [
+      notePages,
       {
         name: "selecta-csp",
         // The desktop package version can be ahead of the published installer.
-        transformIndexHtml: (html) =>
+        transformIndexHtml: (html, ctx) =>
           html
+            .replace(
+              "</head>",
+              (ctx.path === "/app.html" ? notes : "") + "</head>",
+            )
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.8.0"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.8.1"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
-          if (sdk) {
-            const built = buildSync({
-              entryPoints: [join(import.meta.dirname, "vault-transfer.mjs")],
-              alias: {
-                "vault-prepare": join(
-                  sdk,
-                  "packages/sdk/src/import/prepare.ts",
-                ),
-                "vault-transfer": join(
-                  sdk,
-                  "packages/sdk/src/vault/transfer.ts",
-                ),
-              },
-              bundle: true,
-              write: false,
-              format: "esm",
-              target: "es2022",
-              minify: true,
-            });
+          if (vault) {
+            const entry = join(import.meta.dirname, "vault-transfer.mjs");
+            // A prebuilt worker must use the same adapter and permissions
+            // as this browser release.
+            const digest = (data: string | Uint8Array) =>
+              createHash("sha256").update(data).digest("hex");
+            const header =
+              "// Selecta Vault " +
+              digest(readFileSync(entry, "utf8").replaceAll("\r\n", "\n")) +
+              "\n";
+            let source: string;
+            if (worker) {
+              const bytes = readFileSync(worker);
+              if (
+                sdk ||
+                bytes.length > 4 * 1024 * 1024 ||
+                digest(bytes) !== process.env.SELECTA_VAULT_SHA256
+              )
+                throw Error(
+                  "Use one verified Vault worker or the website SDK.",
+                );
+              source = bytes.toString("utf8");
+              if (
+                !source.startsWith(header) ||
+                digest(source) !== digest(bytes)
+              )
+                throw Error("Rebuild the Vault worker for this version.");
+            } else if (sdk) {
+              const built = buildSync({
+                entryPoints: [entry],
+                alias: {
+                  "vault-prepare": join(
+                    sdk,
+                    "packages/sdk/src/import/prepare.ts",
+                  ),
+                  "vault-transfer": join(
+                    sdk,
+                    "packages/sdk/src/vault/transfer.ts",
+                  ),
+                },
+                bundle: true,
+                write: false,
+                format: "esm",
+                target: "es2022",
+                minify: true,
+              });
+              source = header + built.outputFiles[0].text;
+            } else throw Error("Missing Vault worker.");
             this.emitFile({
               type: "asset",
               fileName: "vault-transfer.js",
-              source: built.outputFiles[0].contents,
+              source,
             });
           }
           this.emitFile({
@@ -103,6 +151,8 @@ export default defineConfig(({ mode, command }) => {
               "/app",
               "  Cache-Control: no-store",
               "/download",
+              "  Cache-Control: no-store",
+              "/vault-transfer.js",
               "  Cache-Control: no-store",
               "/listener.wasm",
               "  Cache-Control: no-cache",

@@ -12,6 +12,7 @@ import {
   isolate,
   assignContent,
 } from "../src/visual-geometry.ts";
+import { exportLayout, readLayout, relink } from "../src/visual-exchange.ts";
 
 const orbit = JSON.parse(
   readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
@@ -183,4 +184,72 @@ test("duplicate in stack order, preserve settings, keep copies independent and p
       "Logo1",
     ]),
   );
+});
+
+test("a webcam layer travels with its look and never with its camera", () => {
+  const look = {
+    shape: "logo",
+    zoom: 1.6,
+    panX: 0.2,
+    panY: -0.3,
+    mirror: true,
+    border: 0.02,
+    borderColor: "deck",
+    glow: 0.5,
+    key: "#00ff00",
+    keyStrength: 0.5,
+    opacityBand: "bass",
+    stack: ["bloom"],
+  };
+  const booth = {
+    name: "Booth",
+    size: [1280, 720],
+    zones: [
+      {
+        id: "Webcam1",
+        rect: [900, 40, 320, 180],
+        content: "webcam",
+        src: "my-crew.png",
+        overlay: true,
+        ...look,
+        // Planted: none of this may leave.
+        camera: "HD Webcam C920",
+        deviceId: "f00d",
+        label: "HD Webcam C920",
+      },
+      {
+        id: "Webcam2",
+        rect: [0, 0, 100, 100],
+        content: "webcam",
+        src: "old-logo.png",
+      },
+    ],
+  };
+  const file = JSON.stringify(exportLayout(booth));
+  for (const word of ["C920", "f00d", "my-crew", "old-logo"])
+    assert.ok(!file.includes(word), word);
+  const read = readLayout(JSON.parse(file), [1280, 720]);
+  assert.deepEqual(read.slots, ["media-1.png"]);
+  const here = relink(read.layout, { "media-1.png": "their.png" }, [
+    "their.png",
+  ]);
+  const [first, second] = here.zones;
+  assert.equal(first.src, "their.png");
+  assert.equal(second.src, undefined);
+  for (const [key, value] of Object.entries(look))
+    assert.deepEqual(first[key], value, key);
+  parseLayout(here);
+});
+test("crop, move and a change of content keep a webcam layer valid", () => {
+  const made = assignContent(orbit, ["tv-front"], "webcam");
+  const zone = parseLayout(made).zones.find((z) => z.id === "tv-front");
+  assert.equal(zone.content, "webcam");
+  const cropped = editZones(made, ["tv-front"], { zoom: 2, panX: 1 });
+  assert.equal(parseLayout(cropped).zones[4].zoom, 2);
+  assert.throws(() => editZones(made, ["tv-front"], { zoom: 9 }), /zoom/);
+  // A logo cut-out has no meaning for the next content of this surface.
+  const logo = editZones(made, ["tv-front"], { shape: "logo", src: "a.png" });
+  const text = assignContent(logo, ["tv-front"], "webcam");
+  assert.equal(text.zones[4].shape, undefined);
+  parseLayout(text);
 });

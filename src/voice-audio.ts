@@ -246,8 +246,7 @@ export class VoiceAudio {
       this.gate = gate;
       this.raw = raw;
       raw.onended = () => {
-        if (this.raw === raw)
-          this.loseMic("Mic unplugged. You can still listen.");
+        if (this.raw === raw) this.loseMic("Mic unplugged.");
       };
       this.source = this.ctx.createMediaStreamSource(stream);
       this.source.connect(gate);
@@ -265,10 +264,10 @@ export class VoiceAudio {
         name === "NotAllowedError"
           ? "Windows is blocking the microphone. Allow it in Windows privacy settings."
           : name === "NotFoundError" || name === "OverconstrainedError"
-            ? "That microphone isn’t connected. You can still listen."
+            ? "That microphone isn’t connected."
             : name === "Error" && message
               ? message
-              : "Microphone unavailable. You can still listen.";
+              : "Microphone unavailable.";
       return false;
     } finally {
       this.opening = false;

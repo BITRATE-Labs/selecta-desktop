@@ -1,3 +1,4 @@
+import { choiceKeys, defaultValue } from "./settings-values.ts";
 export type Policy = "assist" | "manual" | "hardware";
 export const startPoints = {
   beginning: "Beginning of track",
@@ -11,22 +12,16 @@ export type ControlChoices = {
   policy: Policy;
   custom: Record<string, Policy>;
   ghosts: boolean;
+  selectNext: boolean;
   mute: boolean;
   live: boolean;
   firstAtZero: boolean;
   assisted: boolean;
   start: keyof typeof startPoints;
 };
-export const defaults: ControlChoices = {
-  policy: "assist",
-  custom: {},
-  ghosts: true,
-  mute: false,
-  live: true,
-  firstAtZero: true,
-  assisted: false,
-  start: "one",
-};
+export const defaults = Object.fromEntries(
+  Object.entries(choiceKeys).map(([k, name]) => [k, defaultValue(name)]),
+) as ControlChoices;
 export function mismatch(
   position: { value: number; waiting?: boolean; moving?: boolean } | undefined,
   live: number,

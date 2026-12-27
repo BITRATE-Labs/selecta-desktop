@@ -44,7 +44,8 @@ export function VisualsWord({ status }: { status?: VisualsStatus }) {
           data-id="visuals-state"
         >
           <Mark state={status.state} />
-          <em>{visualsWord[status.state]}</em>
+          {/* Ready is normal. The mark and the hint are enough. */}
+          {status.state !== "ready" && <em>{visualsWord[status.state]}</em>}
         </b>
       )}
       <i className="sr" role="status">
@@ -54,12 +55,16 @@ export function VisualsWord({ status }: { status?: VisualsStatus }) {
   );
 }
 
-/** What is known, and the one thing to do, at the top of the OBS page. */
-export function VisualsNote({ openSwitcher }: { openSwitcher: () => void }) {
+/** What is known, and the one thing to do, at the top of the OBS panel. */
+export function VisualsNote() {
   const status = useVisualsStatus();
   const [error, fail] = useState("");
   if (!status) return null;
   const { state, kind } = status;
+  // The button that helps is right here.
+  const said = ["off", "no-data", "address", "old-look"].includes(kind ?? "")
+    ? status.text
+    : visualsReason(status);
   async function start(restart: boolean) {
     fail("");
     try {
@@ -79,9 +84,9 @@ export function VisualsNote({ openSwitcher }: { openSwitcher: () => void }) {
             : ""
         }
       >
-        <Mark state={state} /> {visualsWord[state] || "Off"}
+        <Mark state={state} /> {visualsWord[state] || "Visuals off"}
       </strong>
-      <span>{visualsReason(status)}</span>
+      {said && <span>{said}</span>}
       {kind === "off" && (
         <button className="primary" onClick={() => void start(false)}>
           Start visuals
@@ -92,15 +97,7 @@ export function VisualsNote({ openSwitcher }: { openSwitcher: () => void }) {
           Restart Stage
         </button>
       )}
-      {(kind === "nothing-taken" || kind === "old-scene") && (
-        <button className="primary" onClick={openSwitcher}>
-          Open Switcher
-        </button>
-      )}
       {canDismiss(status) && <button onClick={dismissVisuals}>Dismiss</button>}
-      {(state === "in-obs" || state === "on-air") && (
-        <small>Selecta can’t see if something covers them in OBS.</small>
-      )}
       {error && <span role="alert">{error}</span>}
     </p>
   );

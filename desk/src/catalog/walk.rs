@@ -1,0 +1,120 @@
+//! The deck arrows and dedicated controller steps share the same search.
+use super::*;
+
+/// A supplied deck revision protects against stale presses from a page.
+pub fn check_walk(v: &Value, d: &Deck) -> Result<()> {
+    ensure!(
+        (v.get("id").is_none() || field::<Id>(v, "id")? == d.id)
+            && (v.get("rev").is_none() || field::<u64>(v, "rev")? == d.rev),
+        "Track changed. Press again."
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+pub struct Walk<'a> {
+    pub stops: Stops,
+    pub notes: Option<&'a Notes>,
+    pub phrases: Option<&'a PhraseLines>,
+}
+
+impl Walk<'_> {
+    fn calls(&self, cue: &Cue, hot_only: bool) -> bool {
+        if hot_only {
+            return cue.slot.is_some();
+        }
+        let memory = if cue.end.is_some() {
+            self.stops.stop_loops
+        } else {
+            self.stops.stop_memory
+        };
+        (cue.slot.is_some() && self.stops.stop_hot) || (cue.is_memory() && memory)
+    }
+
+    fn landmarks(&self, d: &Deck, mut seek: impl FnMut(f64)) {
+        if self.stops.stop_memory {
+            seek(d.marks.cue);
+            if d.marks.drop > 0. {
+                seek(d.marks.drop);
+            }
+        }
+        if self.stops.stop_sections
+            && let Some(p) = self.phrases
+            && (p.id, p.rev) == (d.id, d.rev)
+        {
+            for &at in &p.sections {
+                seek(at as f64);
+            }
+        }
+    }
+}
+
+fn note_positions(
+    notes: &Notes,
+    mine: Option<&Edits>,
+    missing: BTreeMap<&str, u64>,
+    mut seek: impl FnMut(f64),
+) {
+    for place in &notes.places {
+        seek(place.at as f64);
+    }
+    for (key, at) in missing {
+        if !mine.is_some_and(|e| e.hidden.contains(key) || e.cues.iter().any(|c| c.key == key)) {
+            seek(at as f64);
+        }
+    }
+}
+
+/// Cue call and the deck arrows. Dedicated hot steps always visit pads only.
+pub fn adjacent<'a>(
+    local: &'a Local,
+    imported: impl Iterator<Item = &'a Cue>,
+    i: usize,
+    d: &Deck,
+    forward: bool,
+    hot_only: bool,
+    walk: Walk<'_>,
+) -> Result<Change> {
+    let mine = local.get(&d.id);
+    // Visit the visible cues first, preserving order at a shared frame.
+    // Only a selected cue may start a loop. Notes and sections always seek.
+    let mut nearest = None;
+    let mut best = f64::INFINITY;
+    let mut offer = |at: f64, cue: Option<&'a Cue>| {
+        let distance = if forward { at - d.pos } else { d.pos - at };
+        if (0.0..d.length as f64).contains(&at) && distance > 1. && distance < best {
+            best = distance;
+            nearest = Some((at, cue));
+        }
+    };
+    let notes = walk.notes.filter(|_| !hot_only && walk.stops.stop_notes);
+    // An import that really disappeared keeps a seekable note at its last
+    // position. Hidden and covered imports still exist, so exclude them too.
+    let mut missing: BTreeMap<_, _> = notes
+        .into_iter()
+        .flat_map(|n| &n.on)
+        .filter_map(|(key, n)| Some((key.as_str(), n.cue.as_ref()?.at)))
+        .collect();
+    let imported = imported.inspect(|c| {
+        missing.remove(c.key.as_str());
+    });
+    for c in visible(mine, imported) {
+        if walk.calls(c, hot_only) {
+            offer(c.at as f64, Some(c));
+        } else if notes.is_some_and(|n| n.on.contains_key(&c.key)) {
+            offer(c.at as f64, None);
+        }
+    }
+    if !hot_only {
+        walk.landmarks(d, |at| offer(at, None));
+    }
+    if let Some(notes) = notes {
+        note_positions(notes, mine, missing, |at| offer(at, None));
+    }
+    match nearest {
+        Some((_, Some(c))) => select_point(i, d, c),
+        Some((at, None)) => Ok(Change::new(i, Op::Seek, at).on(d)),
+        None if hot_only => bail!("No further hot cue in that direction"),
+        _ => bail!("No further marker in that direction"),
+    }
+}

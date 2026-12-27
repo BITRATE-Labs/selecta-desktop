@@ -2,7 +2,7 @@ import { hintAddsInfo } from "./hint-rules";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export function hint(label: string, text: string) {
+export function hint(label: string, text?: string) {
   return { "data-hint": label, "aria-description": text };
 }
 
@@ -34,10 +34,27 @@ export function placeCard(card: HTMLElement, anchor: HTMLElement) {
   card.style.top =
     (bottom + card.offsetHeight + edge <= innerHeight
       ? bottom
-      : Math.max(top + 4, above)) + "px";
+      : Math.max(
+          Math.min(top + 4, innerHeight - card.offsetHeight - edge),
+          above,
+        )) + "px";
   const style = getComputedStyle(anchor);
   for (const prop of ["--color", "--a", "--b", "--c", "--d"])
     card.style.setProperty(prop, style.getPropertyValue(prop));
+}
+
+// A steady mouse keeps the current dwell timer. Touch and dragging never start one.
+function canShowHint(
+  e: Event,
+  button: HTMLElement,
+  active: HTMLElement | undefined,
+  x: number,
+  y: number,
+) {
+  if (e.type === "focusin" && !button.matches(":focus-visible")) return false;
+  if (!(e instanceof PointerEvent)) return active !== button;
+  if (e.buttons || e.pointerType === "touch") return false;
+  return active !== button || Math.hypot(e.clientX - x, e.clientY - y) >= 5;
 }
 
 export function DeckHints() {
@@ -69,16 +86,7 @@ export function DeckHints() {
         return;
       }
       const keyboard = e.type === "focusin";
-      if (keyboard && !button.matches(":focus-visible")) return;
-      if (e instanceof PointerEvent && (e.buttons || e.pointerType === "touch"))
-        return;
-      if (active === button) {
-        if (
-          !(e instanceof PointerEvent) ||
-          Math.hypot(e.clientX - x, e.clientY - y) < 5
-        )
-          return;
-      }
+      if (!canShowHint(e, button, active, x, y)) return;
       if (e instanceof PointerEvent) {
         x = e.clientX;
         y = e.clientY;
@@ -109,7 +117,8 @@ export function DeckHints() {
           )
             show(button);
         },
-        keyboard ? 300 : 800,
+        // A row of pictures is read by pointing along it.
+        button.hasAttribute("data-hint-soon") ? 150 : keyboard ? 300 : 800,
       );
     };
     const leave = (e: PointerEvent) => {
@@ -163,8 +172,19 @@ export function DeckHints() {
     return () => watcher.disconnect();
   }, [anchor, anchor?.dataset.hint]);
   if (!anchor) return null;
+  // The portal leaves the source's protected subtree when it opens.
+  const secret = "[data-agent-secret]";
   return createPortal(
-    <div ref={tip} className="deckHint" role="tooltip">
+    <div
+      ref={tip}
+      className="deckHint"
+      role="tooltip"
+      data-agent-secret={
+        anchor.closest(secret) || anchor.querySelector(secret)
+          ? true
+          : undefined
+      }
+    >
       <strong>{anchor.dataset.hint ?? anchor.textContent}</strong>
       {!anchor.hasAttribute("data-key-hint") &&
         anchor.getAttribute("aria-description")}

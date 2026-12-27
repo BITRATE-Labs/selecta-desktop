@@ -282,7 +282,7 @@ fn unplugged(gate: &Arc<AtomicBool>, local: &Mutex<LocalControls>, status: &Mute
     // A mic that was replaced says nothing about the one in use.
     if s.mic_open && Arc::ptr_eq(&s.mic_gate, gate) {
         s.mic_open = false;
-        s.mic_error = "Microphone unplugged. Music keeps playing.".into();
+        s.mic_error = "Microphone unplugged".into();
         drop(s);
         mute(local);
     }
@@ -362,7 +362,7 @@ mod tests {
     fn live_mic() -> (Route, Arc<Mutex<LocalControls>>, Renderer, Plug) {
         let mut src = Live::default();
         src.mix.board.master = 1.;
-        let route = Arc::new(Mutex::new(Source::Live(Arc::new(Mutex::new(src)))));
+        let route = Arc::new(Mutex::new(Source::Live(Arc::new(LiveMutex::new(src)))));
         let controls: Arc<Mutex<LocalControls>> = Arc::new(Mutex::new(LocalControls {
             mic_level: 1.,
             ..Default::default()
@@ -437,7 +437,7 @@ mod tests {
         let gate = status.lock().mic_gate.clone();
         unplugged(&gate, &local, &status);
         let s = status.lock();
-        assert_eq!(s.mic_error, "Microphone unplugged. Music keeps playing.");
+        assert_eq!(s.mic_error, "Microphone unplugged");
         // It is still the chosen one, Off, and the output carries on.
         assert!(!s.mic_open && s.running && s.error.is_empty());
         assert_eq!(s.choice.microphone, "Studio mic");

@@ -1,10 +1,30 @@
 //! Windows user-scoped storage. Each use supplies an independent context.
-use anyhow::Result;
 #[cfg(windows)]
 use anyhow::ensure;
+use anyhow::{Context, Result};
+use std::{fs, io::Write, path::Path};
 #[cfg(windows)]
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
+
+/// Replace a sealed sign-in file in one step.
+pub(crate) fn write(file: &Path, sealed: &[u8]) -> Result<()> {
+    let mut temp =
+        tempfile::NamedTempFile::new_in(file.parent().context("Missing connection folder")?)?;
+    temp.write_all(sealed)?;
+    temp.as_file().sync_all()?;
+    temp.persist(file)
+        .context("Couldn’t save this connection. Check free space.")?;
+    Ok(())
+}
+pub(crate) fn forget(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).context("Windows couldn’t forget this sign-in. Check the profile folder.")
+        }
+        _ => Ok(()),
+    }
+}
 
 #[cfg(windows)]
 pub(crate) fn dpapi(input: &[u8], context: &str, seal: bool) -> Result<Zeroizing<Vec<u8>>> {

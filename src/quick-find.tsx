@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as Key,
   type MouseEvent as Click,
 } from "react";
 import {
@@ -14,7 +15,10 @@ import {
   type Side,
 } from "./api";
 import { displayKey, tempo } from "./music";
+import { shownTitle } from "./track-columns";
 import { providerReference } from "./deck-drop";
+import { supplied } from "./elsewhere";
+import { offline } from "./computers";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import {
@@ -29,6 +33,9 @@ import {
 } from "./quick-search";
 import { findable, place, type Found } from "./settings";
 import { useSharedCrates } from "./sharing";
+import { ariaKeys, keys, mac } from "./shortcuts";
+import { MissingTracks, useMissing, withoutMissing } from "./missing-tracks";
+import { useComputerLists } from "./computers";
 import "./quick-find.css";
 
 const groups = [
@@ -36,6 +43,11 @@ const groups = [
   ["list", "Playlists"],
   ["setting", "Settings"],
 ] as const;
+const allSettings: Found = {
+  key: "settings",
+  label: "Settings",
+  section: "general",
+};
 const empty: Record<Filter, string> = {
   all: "No matches",
   tracks: "No matching tracks",
@@ -43,7 +55,6 @@ const empty: Record<Filter, string> = {
   settings: "No matching settings",
 };
 
-const mac = navigator.platform.startsWith("Mac");
 /** A double-click may close the search on its first click. Its second must
  * not reach the deck or mixer control underneath. */
 function guardRepeat({ detail, clientX, clientY, currentTarget }: Click) {
@@ -67,6 +78,104 @@ function guardRepeat({ detail, clientX, clientY, currentTarget }: Click) {
   setTimeout(() => {
     for (const name of events) window.removeEventListener(name, stop, true);
   }, 1000);
+}
+
+function useQuickResults(
+  lib: Library,
+  keepInTray: boolean,
+  q: string,
+  filter: Filter,
+) {
+  const crates = useSharedCrates();
+  const computers = useComputerLists();
+  const lists = useMemo(
+    () => listIndex(lib, [...crates, ...computers]),
+    [lib, crates, computers],
+  );
+  const options = useMemo(
+    () => [allSettings, ...findable(keepInTray)],
+    [keepInTray],
+  );
+  // Matched on typing only. Changing the filter reuses these.
+  const { songs } = lib;
+  const missingShown = useMissing();
+  const all = useMemo(
+    () => withoutMissing(songs, missingShown),
+    [songs, missingShown],
+  );
+  const tracks = useMemo(() => filterTracks(all.rows, q, "", "", ""), [all, q]);
+  const missing = useMemo(
+    () => filterTracks(all.missing, q, "", "", "").length,
+    [all, q],
+  );
+  const more = filter === "all" || filter === "tracks" ? missing : 0;
+  const foundLists = useMemo(() => rankLists(lists, q), [lists, q]);
+  const foundSettings = useMemo(() => rankSettings(options, q), [options, q]);
+  const rows = useMemo(
+    () => results(filter, q, tracks, foundLists, foundSettings),
+    [filter, q, tracks, foundLists, foundSettings],
+  );
+  const count: Partial<Record<Filter, number>> = q.trim()
+    ? {
+        tracks: tracks.length,
+        playlists: foundLists.length,
+        settings: foundSettings.length,
+      }
+    : {};
+  // Everything found in the groups shown, also past the rows drawn.
+  const found = [
+    ["track", tracks.length],
+    ["list", foundLists.length],
+    ["setting", foundSettings.length],
+  ] as const;
+  const total = found.reduce(
+    (sum, [kind, n]) => (rows.some((r) => r.kind === kind) ? sum + n : sum),
+    0,
+  );
+  return { rows, more, count, total };
+}
+
+function actionLabel(current: Hit | undefined, filter: Filter, song?: Song) {
+  if (current ? !song : filter === "playlists" || filter === "settings")
+    return "Open";
+  if (song?.unavailable && providerReference(song.id)) return "Link audio";
+  if (song?.unavailable && song.beatport) return "Find on Beatport";
+  return "Load";
+}
+
+function resultLabel(hit: Hit) {
+  if (hit.kind === "track")
+    return (
+      <span>
+        <b>{shownTitle(hit.song)}</b>
+        <small>{hit.song.artist}</small>
+      </span>
+    );
+  if (hit.kind === "list")
+    return (
+      <span>
+        <b>{hit.list.name}</b>
+        <small>{hit.list.place}</small>
+      </span>
+    );
+  return (
+    <span>
+      <b>{hit.setting.label + (hit.setting.open ? "…" : "")}</b>
+      <small>{place(hit.setting)}</small>
+    </span>
+  );
+}
+
+// With Ctrl, Shift, Cmd or Option these move the text cursor.
+// Alt stays blocked elsewhere: Alt+Left leaves a browser page.
+function changesFilter(e: Key) {
+  return (
+    (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+    !e.ctrlKey &&
+    !e.shiftKey &&
+    !e.metaKey &&
+    !(mac && e.altKey)
+  );
 }
 
 export function QuickFind({
@@ -97,34 +206,11 @@ export function QuickFind({
   // The row last chosen. The first one stands in while it is not listed.
   const [selected, select] = useState("");
   const [hint, note] = useState("");
-  const crates = useSharedCrates();
-  const lists = useMemo(() => listIndex(lib, crates), [lib, crates]);
-  const options = useMemo(() => findable(keepInTray), [keepInTray]);
-  // Matched on typing only. Changing the filter reuses these.
-  const { songs } = lib;
-  const tracks = useMemo(() => filterTracks(songs, q, "", "", ""), [songs, q]);
-  const foundLists = useMemo(() => rankLists(lists, q), [lists, q]);
-  const foundSettings = useMemo(() => rankSettings(options, q), [options, q]);
-  const rows = useMemo(
-    () => results(filter, q, tracks, foundLists, foundSettings),
-    [filter, q, tracks, foundLists, foundSettings],
-  );
-  const count: Partial<Record<Filter, number>> = q.trim()
-    ? {
-        tracks: tracks.length,
-        playlists: foundLists.length,
-        settings: foundSettings.length,
-      }
-    : {};
-  // Everything found in the groups shown, also past the rows drawn.
-  const found = [
-    ["track", tracks.length],
-    ["list", foundLists.length],
-    ["setting", foundSettings.length],
-  ] as const;
-  const total = found.reduce(
-    (sum, [kind, n]) => (rows.some((r) => r.kind === kind) ? sum + n : sum),
-    0,
+  const { rows, more, count, total } = useQuickResults(
+    lib,
+    keepInTray,
+    q,
+    filter,
   );
   const index = Math.max(
     0,
@@ -132,27 +218,26 @@ export function QuickFind({
   );
   const current: Hit | undefined = rows[index];
   const song = current?.kind === "track" ? current.song : undefined;
-  const opens = current
-    ? !song
-    : filter === "playlists" || filter === "settings";
   const headed = rows[0]?.kind !== rows.at(-1)?.kind;
   function activate(hit: Hit) {
     if (hit.kind === "track") choose(hit.song);
     else if (hit.kind === "list") openPlaylist(hit.list.key);
     else openSetting(hit.setting);
   }
-  function choose(t: Song, side?: Side) {
+  function choose(row: Song, side?: Side) {
+    const t = supplied(row);
     if (t.unavailable && providerReference(t.id)) {
       close();
       load(t, side);
       return;
     }
-    if (t.unavailable && !t.beatport) {
-      note(t.unavailable);
+    const issue = t.unavailable || offline(t.id);
+    if (issue && !t.beatport) {
+      note(issue);
       return;
     }
     if (load(t, side)) close();
-    else if (!t.unavailable) note("Choose a deck below to replace its track.");
+    else if (!t.unavailable) note("Choose a deck");
   }
   function reveal(i: number) {
     // The top also shows the first heading.
@@ -178,8 +263,20 @@ export function QuickFind({
     at.current = index;
   });
   useLayoutEffect(() => reveal(at.current), [filter]);
+  function deckShortcut(e: Key) {
+    if (e.altKey && /^[1-8]$/.test(e.key)) {
+      e.preventDefault();
+      const side = shown.find((i) => letter(i) === e.key);
+      if (song && side !== undefined && available(side) && !e.repeat)
+        choose(song, side);
+    }
+  }
   function row(hit: Hit, i: number) {
     const t = hit.kind === "track" ? hit.song : undefined;
+    const shortcut =
+      hit.kind === "setting" && hit.setting === allSettings
+        ? keys.settings
+        : undefined;
     return (
       <button
         key={hit.id}
@@ -196,6 +293,7 @@ export function QuickFind({
               : undefined
         }
         className="bare"
+        aria-keyshortcuts={ariaKeys(shortcut)}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (!t) return activate(hit);
@@ -204,22 +302,8 @@ export function QuickFind({
         }}
         onDoubleClick={() => t && choose(t)}
       >
-        {hit.kind === "track" ? (
-          <span>
-            <b>{hit.song.title}</b>
-            <small>{hit.song.artist}</small>
-          </span>
-        ) : hit.kind === "list" ? (
-          <span>
-            <b>{hit.list.name}</b>
-            <small>{hit.list.place}</small>
-          </span>
-        ) : (
-          <span>
-            <b>{hit.setting.label + (hit.setting.open ? "…" : "")}</b>
-            <small>{place(hit.setting)}</small>
-          </span>
-        )}
+        {resultLabel(hit)}
+        {shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
         {t?.unavailable && (
           <small>
             {providerReference(t.id) ??
@@ -260,15 +344,7 @@ export function QuickFind({
                 e.preventDefault();
                 move(index + (e.key === "ArrowDown" ? 1 : -1));
               }
-              // With Ctrl, Shift, Cmd or Option these move the text cursor.
-              // Alt stays blocked elsewhere: Alt+Left leaves a browser page.
-              if (
-                (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
-                !e.ctrlKey &&
-                !e.shiftKey &&
-                !e.metaKey &&
-                !(mac && e.altKey)
-              ) {
+              if (changesFilter(e)) {
                 e.preventDefault();
                 change(stepFilter(filter, e.key === "ArrowRight" ? 1 : -1));
               }
@@ -276,12 +352,7 @@ export function QuickFind({
                 e.preventDefault();
                 if (current && !e.repeat) activate(current);
               }
-              if (e.altKey && /^[1-8]$/.test(e.key)) {
-                e.preventDefault();
-                const side = shown.find((i) => letter(i) === e.key);
-                if (song && side !== undefined && available(side) && !e.repeat)
-                  choose(song, side);
-              }
+              deckShortcut(e);
             }}
           />
         </label>
@@ -317,7 +388,10 @@ export function QuickFind({
               </div>
             );
           })}
-          {!rows.length && <p>{empty[filter]}</p>}
+          {!rows.length && !more && <p>{empty[filter]}</p>}
+          <div onMouseDown={(e) => e.preventDefault()}>
+            <MissingTracks id="search" count={more} />
+          </div>
         </div>
         <p role="status" className={hint ? undefined : "sr"}>
           {hint ||
@@ -331,14 +405,7 @@ export function QuickFind({
             disabled={!current}
             onClick={() => current && activate(current)}
           >
-            {opens
-              ? "Open"
-              : song?.unavailable && providerReference(song.id)
-                ? "Link audio"
-                : song?.unavailable && song.beatport
-                  ? "Find on Beatport"
-                  : "Load"}{" "}
-            <kbd>Enter</kbd>
+            {actionLabel(current, filter, song)} <kbd>Enter</kbd>
           </button>
           <span>Deck</span>
           {shown.map((i) => (

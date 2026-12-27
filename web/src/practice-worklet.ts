@@ -3,7 +3,9 @@
 // queue hands changes to the mixer, as on the desktop. A track decoded by a
 // Worker arrives whole and is copied in a slice per quantum, so a long file
 // never holds up the audio.
+import { arrive, type Clip } from "./clip-arrival";
 import { PracticeDesk } from "./practice-wasm";
+import { hearRecording, type Monitor } from "./record-monitor";
 
 declare const sampleRate: number;
 declare const currentTime: number;
@@ -22,16 +24,9 @@ type Options = {
     demos: Uint8Array;
   };
 };
-type Clip = {
-  type: "clip";
-  id: Uint8Array;
-  data: Float32Array;
-  peaks: Uint8Array;
-  analysis: Uint8Array;
-  done: number;
-};
-// 2 MB of audio per quantum: a seven-minute track (161 MB) in 0.2 s.
-const SLICE = 1 << 19;
+// The room's exact mix is made beside the one that plays (exact.rs), at five
+// times its work. A slow computer spends no more of each second on both.
+const SPARE = 2 / 3;
 // A frame from a room socket, or its end (web/src/tauri.ts owns them).
 type Net =
   | { type: "net"; conn: number; lane: number; data: ArrayBuffer }
@@ -61,6 +56,7 @@ class Practice extends AudioWorkletProcessor {
   private late = 0;
   private clips: Clip[] = [];
   private sounding = false;
+  private monitor?: Monitor;
   private sockets?: MessagePort;
   private first = -1;
   constructor(options: Options) {
@@ -76,7 +72,15 @@ class Practice extends AudioWorkletProcessor {
       error: opened.data,
       rate: sampleRate,
     });
-    this.port.onmessage = ({ data }: { data: Call | Clip | Port }) => {
+    this.port.onmessage = ({
+      data,
+    }: {
+      data: Call | Clip | Port | Monitor;
+    }) => {
+      if (data.type === "monitor") {
+        this.monitor = data.ticket ? data : undefined;
+        return;
+      }
       if (data.type === "net-port") {
         // The room's sockets, on their own Worker (room-sockets.ts).
         this.sockets = data.port;
@@ -120,31 +124,6 @@ class Practice extends AudioWorkletProcessor {
       this.sockets?.postMessage(m, transfer as Transferable[]);
     }
   }
-  // The next slice of the first arriving clip; the page hears when it is in.
-  private arrive(desk: PracticeDesk) {
-    const c = this.clips[0];
-    let ok = true;
-    if (c.done < 0) {
-      ok = desk.clipBegin(c.data.length / 2);
-      c.done = 0;
-    } else if (c.done < c.data.length) {
-      const end = Math.min(c.data.length, c.done + SLICE);
-      ok = desk.clipFill(c.data.subarray(c.done, end));
-      c.done = end;
-    } else {
-      const r = desk.clipEnd(c.id, c.peaks, c.analysis);
-      ok = r.ok;
-      if (ok) this.port.postMessage({ type: "clip", id: c.id, ok });
-      this.clips.shift();
-    }
-    if (!ok) {
-      const error = desk.error();
-      this.port.postMessage({ type: "clip", id: c.id, ok, error }, [
-        error.buffer,
-      ]);
-      this.clips.shift();
-    }
-  }
   private answer(m: Call) {
     const desk = this.desk;
     if (!desk) return;
@@ -177,10 +156,30 @@ class Practice extends AudioWorkletProcessor {
   }
   private save(id: number) {
     for (let s; (s = this.desk?.saved());)
-      this.port.postMessage({ type: "saved", id, kind: s.kind, data: s.data });
+      this.port.postMessage({ type: "saved", id, kind: s.kind, data: s.data }, [
+        s.data.buffer,
+      ]);
   }
-  process(_: Float32Array[][], outputs: Float32Array[][]) {
+  private route(outputs: Float32Array[][], pcm: Float32Array) {
     const [left, right] = outputs[0];
+    const [cueL, cueR] = outputs[1];
+    const [cleanL, cleanR] = outputs[2];
+    const cue = left.length * 2;
+    const clean = cue * 2;
+    let sound = false;
+    for (let i = 0; i < left.length; i++) {
+      left[i] = pcm[2 * i];
+      right[i] = pcm[2 * i + 1];
+      cueL[i] = pcm[cue + 2 * i];
+      cueR[i] = pcm[cue + 2 * i + 1];
+      cleanL[i] = pcm[clean + 2 * i];
+      cleanR[i] = pcm[clean + 2 * i + 1];
+      sound ||= left[i] !== 0 || right[i] !== 0;
+    }
+    return sound;
+  }
+  process(inputs: Float32Array[][], outputs: Float32Array[][]) {
+    const left = outputs[0][0];
     if (!this.desk) return true;
     if (this.first < 0) {
       // The audio frame of the desk's first output frame (check timing).
@@ -189,22 +188,31 @@ class Practice extends AudioWorkletProcessor {
     }
     const began = clock();
     try {
-      if (this.clips.length) this.arrive(this.desk);
+      const arrival = arrive(this.desk, this.clips, this.sounding);
+      if (arrival)
+        this.port.postMessage(
+          arrival,
+          arrival.error ? [arrival.error.buffer] : [],
+        );
+      const monitor = this.monitor;
+      const before = monitor ? this.desk.previewLevel(monitor.phones) : -1;
       const pcm = this.desk.render(left.length, currentTime * 1000);
-      const [cueL, cueR] = outputs[1];
-      const [cleanL, cleanR] = outputs[2];
-      const cue = left.length * 2;
-      const clean = cue * 2;
-      let sound = false;
-      for (let i = 0; i < left.length; i++) {
-        left[i] = pcm[2 * i];
-        right[i] = pcm[2 * i + 1];
-        cueL[i] = pcm[cue + 2 * i];
-        cueR[i] = pcm[cue + 2 * i + 1];
-        cleanL[i] = pcm[clean + 2 * i];
-        cleanR[i] = pcm[clean + 2 * i + 1];
-        sound ||= left[i] !== 0 || right[i] !== 0;
+      const sound = this.route(outputs, pcm);
+      if (
+        monitor &&
+        !hearRecording(
+          inputs[0],
+          outputs,
+          monitor.phones,
+          before < 0 ? -1 : this.desk.previewLevel(monitor.phones),
+        )
+      ) {
+        // Stay silent until a fresh press, even if the page is busy.
+        this.monitor = undefined;
+        this.port.postMessage({ type: "monitor-stop", ticket: monitor.ticket });
       }
+      if (this.busy + this.commands < (began - this.second) * SPARE)
+        this.desk.catchUp();
       this.net();
       // When the output starts and stops sounding (a room's join gap).
       if (sound !== this.sounding) {

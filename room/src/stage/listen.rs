@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use socket::Hello;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host;
+mod messages;
 
 const BLOCK: usize = 96;
 const WINDOW: u64 = RATE as u64;
@@ -101,6 +102,7 @@ pub struct Listener {
     clips: Clips,
     specs: HashMap<Key, Spec>,
     history: Vec<Move>,
+    spoken: Vec<Spoken>,
     warm: Option<rejoin::Warm>,
     people: Vec<Person>,
     settings: Settings,
@@ -219,6 +221,7 @@ impl Listener {
             clips: Clips::new(),
             specs: HashMap::new(),
             history: vec![],
+            spoken: vec![],
             warm: None,
             people: vec![],
             settings: Settings::default(),
@@ -353,6 +356,7 @@ impl Listener {
             bulk: false,
             name: self.name.clone(),
             skip: !self.exact,
+            backfill: false,
         };
         let Some(bytes) = self
             .guest
@@ -375,18 +379,18 @@ impl Listener {
 
     fn page(&mut self, b: &[u8], now: f64) -> Result<()> {
         if let Some(copy) = timing::Report::read(b) {
-            let minor = self.guest.peers[AUDIO]
-                .as_ref()
-                .map_or(0, |p| p.network.minor);
             if self.playout == Playout::Internet
-                && minor >= timing::MINOR
                 && self.welcomed
                 && !self.syncing
                 && copy.through > self.buffer_at
             {
                 let seq = self.live.mix.accepted_sequence();
+                let heard = self.live.mix.heard_through();
                 let clock = self.live.clock.as_mut().unwrap();
-                if clock.running && copy.usable(self.buffer_at, clock.through, seq) {
+                if clock.running
+                    && copy.through <= heard
+                    && copy.usable(self.buffer_at, clock.through, seq)
+                {
                     clock.confirm(copy.through, elapsed(now - self.last_pulse));
                     self.last_pulse = now;
                 }
@@ -410,169 +414,6 @@ impl Listener {
         }
         self.received += b.len() as u64;
         self.send(&Msg::Have(key, page, digest), now)
-    }
-
-    fn message(&mut self, msg: Msg, now: f64) -> Result<()> {
-        match msg {
-            Msg::Welcome(who, keys, playout) => {
-                self.playout = playout;
-                if who != self.role {
-                    self.clips.clear();
-                    self.specs.clear();
-                }
-                self.clips.retain(|k, _| keys.contains(k));
-                self.specs.retain(|k, _| keys.contains(k));
-                self.role = who;
-                self.welcomed = true;
-            }
-            Msg::Live(_) if self.welcomed && !self.syncing => self.online = true,
-            Msg::Roster {
-                people,
-                timing,
-                settings,
-                requests,
-                ..
-            } => {
-                let rtt = people
-                    .iter()
-                    .find(|p| p.role == self.role)
-                    .map(|p| p.rtt_ms);
-                self.people = people;
-                self.settings = settings;
-                self.requests = requests;
-                self.leader = timing.leader;
-                if self.playout == Playout::Internet
-                    && let Some(ms) = rtt.filter(|ms| *ms > 0 || !self.route.remote())
-                {
-                    let clock = self.live.clock.as_mut().unwrap();
-                    let target = self.playout.frames() - self.playout.transit(ms.into());
-                    clock.target = (3 * clock.target + target) / 4;
-                }
-            }
-            Msg::Progress { decks, .. } => self.decks = *decks,
-            Msg::Ping(t) => self.send(&Msg::Pong(t), now)?,
-            Msg::Pulse(t) => {
-                ensure!(t >= self.buffer_at, "Clock moved backwards");
-                self.buffer_at = t;
-                if !self.syncing {
-                    let clock = self.live.clock.as_mut().unwrap();
-                    if t > clock.through {
-                        clock.confirm(t, elapsed(now - self.last_pulse));
-                    }
-                }
-                self.last_pulse = now;
-            }
-            Msg::Notice(text) => {
-                self.notice = text;
-                self.notices += 1;
-            }
-            Msg::Update(_) => {}
-            // The code changed (a DJ was removed). A listener who joined
-            // with the code follows the room to the new one.
-            Msg::Admission(ticket) if self.coded => {
-                let mut id = [0; 32];
-                hex::decode_to_slice(edge::lookup(ticket), &mut id)?;
-                self.route.room = Some(id);
-                self.route.admission = ticket;
-                self.route.key = edge::listen_key(ticket);
-            }
-            Msg::Ended(reason) => {
-                self.ended = Some(reason);
-                bail!("{}", reason.text());
-            }
-            Msg::Prepare(spec) => {
-                ensure!(
-                    (1..=MAX_FRAMES).contains(&spec.frames) && spec.peaks.len() <= 8192,
-                    "Invalid track overview"
-                );
-                let (key, id, frames) = (spec.key, spec.id, spec.frames);
-                if self
-                    .clips
-                    .get(&key)
-                    .is_none_or(|c| c.id != id || c.frames() != frames)
-                {
-                    let clip = Clip::paged(id, frames, spec.peaks.clone())?;
-                    self.clips.insert(key, Arc::new(clip));
-                }
-                self.specs.insert(key, spec);
-                // "Send me this track" is the 64-bit desktop's usize::MAX - 1.
-                // A wasm32 usize cannot hold it, so write that number directly.
-                let mut want = serde_json::to_value(Msg::Have(key, 0, id))?;
-                want["Have"][1] = (u64::MAX - 1).into();
-                self.seal(CONTROL, &serde_json::to_vec(&want)?, now)?
-            }
-            Msg::Forget(key) => {
-                self.clips.remove(&key);
-                self.live.mix.keep_samples(&[]);
-                self.specs.remove(&key);
-            }
-            Msg::First(t) => {
-                self.syncing = true;
-                self.buffer_at = t;
-                self.history.clear();
-                self.warm = None;
-            }
-            Msg::History(mut part) if self.syncing => self.history.append(&mut part),
-            Msg::CatchUp(t) if self.syncing => {
-                let history = std::mem::take(&mut self.history);
-                let mut w = rejoin::Warm::new(history, t);
-                // A long set would take seconds to fetch and replay on the
-                // audio thread.
-                if !self.exact {
-                    w.skip(PREROLL, &self.clips)?;
-                }
-                self.warm = Some(w);
-            }
-            Msg::Commit(m) => {
-                let p = rejoin::prepare(&m, &self.clips);
-                if self.syncing {
-                    p.validate()?;
-                    match &mut self.warm {
-                        Some(w) => w.history.push_back(*m),
-                        None => self.history.push(*m),
-                    }
-                } else {
-                    let mix = &mut self.live.mix;
-                    ensure!(
-                        mix.accepted_sequence() + 1 == p.event.seq && p.event.at >= mix.frame,
-                        InterruptionKind::ControlOrder
-                    );
-                    rejoin::bind(mix, &p.event.board.sampler, &self.clips)?;
-                    mix.queue(p)?;
-                }
-            }
-            // As the desktop: ids count reactions seen on this computer.
-            Msg::Reacted(role, kind) => {
-                let id = self.reactions.back().map_or(1, |r| r.id + 1);
-                self.reactions.push_back(Reacted { id, role, kind });
-                if self.reactions.len() > 32 {
-                    self.reactions.pop_front();
-                }
-            }
-            // The clock sends listeners away before it moves. A DJ accepted
-            // from the browser still holds no clock, so it rejoins.
-            Msg::Bridge(_) => bail!("The room clock is moving. Reconnecting"),
-            Msg::Pointers(points) => {
-                for (role, point) in points {
-                    if !point.valid()
-                        || !self.people.iter().any(|p| {
-                            p.role == role && p.connected && p.live && p.access != Access::Listener
-                        })
-                    {
-                        continue;
-                    }
-                    if point.target == 0 {
-                        self.pointers.remove(&role);
-                    } else {
-                        self.pointers.insert(role, (point, now));
-                    }
-                }
-            }
-            // Deck offers, ballots and supplier traffic are for
-            // DJs with a desk. A listener has nothing to do with them.
-            _ => {}
-        }
-        Ok(())
     }
 
     // The desktop guest warms on a worker thread while later controls and
@@ -642,8 +483,8 @@ impl Listener {
         self.device.render(&mut self.live, out, &mut self.witness)
     }
 
-    /// A track's overview for the page to draw, four bytes a bin as the
-    /// desktop's `waveform` gives it. The room sent it with `Prepare`.
+    /// A track's outline for the page to draw, four bytes a bin. The room sent
+    /// it with `Prepare`.
     pub fn picture(&self, id: &str) -> Option<Vec<u8>> {
         let id = Id::try_from(id.to_owned()).ok()?;
         let clip = self.clips.values().find(|c| c.id == id)?;
@@ -764,8 +605,10 @@ mod tests {
             x: 501,
             y: 99,
             click: true,
+            places: vec![(0, 501, 99)],
         };
-        ear.message(Msg::Pointers(vec![(who, point)]), 5.).unwrap();
+        ear.message(Msg::Pointers(vec![(who, point.clone())]), 5.)
+            .unwrap();
         assert_eq!(ear.view()["pointers"][0]["target"], 123);
         ear.tick(1900.).unwrap();
         assert_eq!(ear.view()["pointers"], serde_json::json!([]));
@@ -789,6 +632,7 @@ mod tests {
                 frames: 96_000,
                 peaks: vec![[1, 2, 3, 4], [5, 6, 7, 8]],
                 audio: None,
+                grid: None,
             }),
             0.,
         )

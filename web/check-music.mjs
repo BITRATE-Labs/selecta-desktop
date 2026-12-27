@@ -144,7 +144,7 @@ for (const t of sample) {
     same_frames: decoded.info.frames === n.frames,
     identical_samples: sha(bytes) === n.samples,
     worst_sample_difference: worst,
-    identical_peaks: sha(decoded.peaks) === n.peaks,
+    identical_wave: sha(decoded.wave) === n.wave,
     wasm_decode_ms_in_node: Math.round(ms),
   };
   result.decoders.push(row);
@@ -164,7 +164,7 @@ const server = await serve(site);
 const url = `http://127.0.0.1:${server.address().port}/app.html`;
 const edge = await browser(join(out, "browser"), out);
 const { call, evaluate, shot } = edge.page;
-const { size, click, key, read, until } = controls(edge.page);
+const { size, hover, click, key, read, until } = controls(edge.page);
 const timeline = [];
 const began = Date.now();
 const note = (what) => {
@@ -199,17 +199,6 @@ async function type(selector, text) {
     el.focus(); el.select?.(); return true })()`);
   await call("Input.insertText", { text });
   await delay(300);
-}
-// The first option whose text is one of `texts` (Camelot or classic).
-async function choose(selector, texts) {
-  const chosen =
-    await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
-    const o = [...el.options].find((o) => ${JSON.stringify(texts)}.includes(o.textContent));
-    if (!o) return null;
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, o.value);
-    el.dispatchEvent(new Event("change", { bubbles: true })); return o.textContent })()`);
-  await delay(300);
-  return chosen;
 }
 async function load(deck, id) {
   await click(`[data-pane="0"] .song[data-track="${id}"]`);
@@ -287,6 +276,7 @@ try {
 
   // Search and filters, through the pane's own fields.
   const pane = '[data-pane="0"]';
+  const keyList = ".filterCard .keyPicker:popover-open";
   result.search = {};
   // The library matches every word anywhere in the title or artist.
   const matches = (q) =>
@@ -303,19 +293,21 @@ try {
   result.search.artist = await rowCount();
   check(result.search.artist === matches("Test H"), "search by artist");
   await type(`${pane} input[aria-label="Search"]`, "");
-  await evaluate(
-    `document.querySelector('${pane} input[aria-label="Search"]').value === ""`,
-  );
   const all = await rowCount();
   result.search.all = all;
   check(all === tracks.length, "clearing the search: " + all);
   await click(`[data-id="filters-0"]`);
-  result.search.key = await choose(`select[aria-label="Pane key"]`, [
-    "Am",
-    "8A",
-  ]);
+  // Choose just A minor. The default mode pairs it with a major key.
+  await click(`[aria-label="Pane key"]`);
+  await click(`${keyList} [data-mode="1"]`);
+  await click(`${keyList} [data-key="8A"]`);
+  result.search.key = await evaluate(
+    `document.querySelector('[aria-label="Pane key"]').value`,
+  );
+  check(result.search.key === "8A", "A minor was not selected");
   result.search.key_am = await rowCount();
   await type(`input[aria-label="Pane BPM"]`, "126");
+  await type(`input[aria-label="Pane tolerance"]`, "0");
   result.search.key_am_bpm_126 = await rowCount();
   await shot("1440x900-filtered");
   await click(`[data-id="applyFilters"]`);
@@ -325,16 +317,12 @@ try {
     `key filter ${result.search.key_am} ≠ ${expectAm}`,
   );
   check(
-    result.search.key_am_bpm_126 >= 1 &&
-      result.search.key_am_bpm_126 <= expectAm,
-    "BPM filter",
+    result.search.key_am_bpm_126 ===
+      tracks.filter((x) => x.key === "Am" && x.bpm === 126).length,
+    "exact BPM and key filter",
   );
-  await click(`[data-id="filters-0"]`);
-  await evaluate(
-    `[...document.querySelectorAll(".filterButtons button")].find((b) => b.textContent === "Clear filters").click(); true`,
-  );
-  await click(`[data-id="applyFilters"]`);
-  await evaluate(`document.activeElement?.blur(); true`);
+  await click('[data-id="clear-filters-0"]');
+  check((await rowCount()) === tracks.length, "clearing key and BPM filters");
   note("search and filters");
 
   // Two tracks loaded, cues and a grid edit.
@@ -375,7 +363,15 @@ try {
   await key("l");
   await delay(4000);
   await key("x");
-  for (const k of "]]]") await key(k);
+  for (const target of [0.1, 0.2, 0.3]) {
+    // Each press reads the fader from the latest rendered desk.
+    await delay(150);
+    await key("]");
+    await until(
+      "crossfader moved to " + target,
+      (s) => Math.abs(s.view.board.cross - target) < 0.001,
+    );
+  }
   await delay(6000);
   await shot("1440x900-mixing");
   await size(1920, 1080);
@@ -389,6 +385,10 @@ try {
 
   // Load the seven-minute FLAC onto B while A plays.
   await key("l");
+  await until(
+    "B paused while A plays",
+    (s) => s.view.board.decks[0].playing && !s.view.board.decks[1].playing,
+  );
   const L = pick(long.name);
   await delay(1500);
   await evaluate(`selectaLoad.length = 0; selectaTimings.length = 0; true`);
@@ -418,6 +418,7 @@ try {
       memory_mb: Math.round(l.memory / 2 ** 20),
     })),
   };
+  check(result.load_while_playing.a_playing, "A stopped while loading B");
   // The output's own count of underruns (Chromium's playbackStats) is the
   // dropout measure; a quantum over its length is reported, not failed, as
   // the output buffer covers a short one.
@@ -463,16 +464,22 @@ try {
   await click(`[data-id="menu-Library"]`);
   result.menu =
     await evaluate(`[...document.querySelectorAll(".menuList button")].map((b) =>
-    ({ item: b.textContent, disabled: b.disabled, why: b.title || undefined }))`);
+    ({ id: b.dataset.id, item: b.textContent, disabled: b.disabled, why: b.dataset.hint }))`);
+  await hover('.menuList [data-id="xml"]');
+  let hint;
+  for (let i = 0; i < 40 && !hint; i++) {
+    await delay(100);
+    hint = await evaluate(
+      `document.querySelector('[role="tooltip"]')?.textContent`,
+    );
+  }
   await shot("1440x900-library-menu");
   await key("Escape");
-  const xml = result.menu.find((m) => m.item.startsWith("Rekordbox"));
-  const folder = result.menu.find((m) =>
-    m.item.startsWith("Import folder once"),
-  );
+  const xml = result.menu.find((m) => m.id === "xml");
+  const folder = result.menu.find((m) => m.id === "import");
   check(
-    xml?.disabled && xml.why,
-    "Rekordbox menu item not disabled with a reason",
+    xml?.disabled && xml.why && hint === xml.why,
+    "Rekordbox menu item not disabled with a visible reason",
   );
   check(folder && !folder.disabled, "Import folder once is disabled");
 

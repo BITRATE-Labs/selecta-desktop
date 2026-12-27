@@ -18,7 +18,7 @@ const sound = {
   serious: false,
   text: "Sound close to cutting out",
   since: Date.now() - 48000,
-  reading: ["Sound load", "74%, worst 96%. Sound cuts out at 100%"],
+  reading: ["Load", "74%, worst 96%"],
   cause: "Windows is saving power",
   do: "Plug in, or turn off energy saver",
 };
@@ -39,13 +39,20 @@ const behind = {
   cause: "The processor is busy",
   do: "Close other programs",
 };
+const late = {
+  kind: "room-link",
+  serious: false,
+  text: "Room sound is arriving late",
+  since: Date.now() - 20000,
+  reading: ["Interruptions", "2 in the last 3 min"],
+};
 // Sound on two decks, so the meters draw, and a note of what is logged.
 const playing = `
 window.logged=[];window.load=[12,31];
 const report=window.report={build:{app:"0.7.12",network:{major:1,minor:1}},audio:{driver:"WASAPI",running:true,output_hz:48000,last_block_frames:480,cue_isolated:true},
-  midi:{inputs:0,learned:0,listening:false,messages:0,events:[]},session:{kind:"solo",playing:2},controls:{active:false,hits:[]},
+  midi:{inputs:0,learned:0,listening:false,messages:0,events:[]},session:{kind:"solo",playing:2},
   health:{items:[],numbers:{sound_load:12,sound_worst:31,sound_worst_5min:38,sound_running:true,playing:2,
-    sound_history:Array.from({length:60},(_,i)=>i===22?38:Math.round(13+4*Math.sin(i/3)+(i*7)%5)),room_delay_ms:24,room_buffer_ms:40,behind_ms:0,record_minutes:null,window_late:0,
+    sound_history:Array.from({length:60},(_,i)=>i===22?38:Math.round(13+4*Math.sin(i/3)+(i*7)%5)),room_delay_ms:24,room_buffer_ms:40,behind_ms:0,record_minutes:1656,window_late:0,
     on_battery:false,charge:null,saving_power:false,cpu:34,free_mb:14100,total_mb:32560,selecta_cpu:6,selecta_mb:1340},earlier:[{kind:"sound-close",text:"Sound close to cutting out",count:2,last:Date.now()-1500000}]}};
 const plain=__TAURI_INTERNALS__.invoke, begun=performance.now();
 __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
@@ -146,7 +153,7 @@ try {
     assert.deepEqual(await e(drawn), wanted(...want, row.length));
     assert.equal(await e(footer), still, "nothing moved at " + load);
   }
-  assert.ok(await e(`${meter}.dataset.hint.startsWith("Sound load 0%")`));
+  assert.ok(await e(`${meter}.dataset.hint.startsWith("Load 0%")`));
   // The same reading again touches nothing.
   await e(
     `void (window.touched=0,new MutationObserver(x=>touched+=x.length).observe(${meter},{attributes:true,subtree:true}))`,
@@ -160,17 +167,13 @@ try {
   await until(`!!document.querySelector(".healthNow dl")`);
   const panel = await e(`document.querySelector(".healthPanel").innerText`);
   for (const words of [
-    "This PC is keeping up",
     "12% now",
     "38% worst in 5 min",
-    "No late frames",
-    "24 ms there and back, 40 ms buffer",
-    "Plugged in",
-    "Background only",
+    "24 ms · 40 ms buffer",
     "18.0 GB of 31.8 GB",
   ])
     assert.ok(panel.replace(/\s+/g, " ").includes(words), words + panel);
-  assert.ok(!panel.includes("Recording") && !panel.includes("What to do"));
+  assert.ok(!/Recording|What to do|Power|Late frames/.test(panel), panel);
   await shot("health-panel-well");
   await e(`document.querySelector("dialog[open] button").click()`);
   await until(`!document.querySelector("dialog[open]")`);
@@ -249,12 +252,37 @@ try {
   await until(`!!document.querySelector(".healthNow dl")`);
   assert.ok(
     await e(
-      `!/keeping up|worst 96%|Space left/.test(document.querySelector(".healthPanel").innerText)`,
+      `!/worst 96%|Space left/.test(document.querySelector(".healthPanel").innerText)`,
     ),
+  );
+  assert.match(
+    await e(`document.querySelector(".healthNow").innerText`),
+    /Recording space\s+42 min/,
   );
   await shot("health-panel");
   await key("Escape");
   await until(`!document.querySelector("dialog[open]")`);
+
+  // Late room sound: a cause and a tip only when there is one.
+  await say([
+    {
+      ...late,
+      cause: "A track is being sent",
+      do: "Wait until the track is sent",
+    },
+  ]);
+  await e(line + ".click()");
+  const words = `document.querySelector(".healthPanel section").innerText.replace(/\\s+/g," ")`;
+  await until(words + `.includes("Likely cause A track is being sent")`);
+  await shot("health-late-sending");
+  await say([late]);
+  await until(`!${words}.includes("What to do")`);
+  assert.match(await e(words), /Interruptions 2 in the last/);
+  await shot("health-late");
+  await key("Escape");
+  await until(`!document.querySelector("dialog[open]")`);
+  await say([sound, disk]);
+  await until(`${line}?.innerText.includes("Sound close")`);
 
   // Hidden until it happens again. Serious trouble can't be hidden.
   await e(line + ".click()");
@@ -278,7 +306,7 @@ try {
   );
   await shot("health-no-library");
   // Nothing in the footer lies over anything else, whatever is in it.
-  const clear = `(()=>{const f=document.querySelector("footer"),x=[...f.querySelectorAll("button,select,input,.state")].filter(b=>b.getBoundingClientRect().width&&!(b.closest(".healthNote")&&f.querySelector(".libraryLayoutSlot"))&&!b.contains(b.parentElement)).map(b=>[b,b.getBoundingClientRect()]);const bad=[];x.forEach(([a,r],i)=>x.slice(i+1).forEach(([b,q])=>{if((a.closest(".health")&&b.closest(".health"))||a.contains(b)||b.contains(a)||a.closest(".savedPairs"))return;if(r.right>q.left+1&&q.right>r.left+1)bad.push([a.innerText||a.ariaLabel,b.innerText||b.ariaLabel])}));const last=x.at(-1)[1];if(last.right>innerWidth)bad.push("past the edge "+last.right);return bad})()`;
+  const clear = `(()=>{const f=document.querySelector("footer"),x=[...f.querySelectorAll("button,select,input,.state")].filter(b=>b.getBoundingClientRect().width&&!(b.closest(".healthNote")&&f.querySelector(".libraryLayoutSlot"))&&!b.contains(b.parentElement)).map(b=>[b,b.getBoundingClientRect()]);const bad=[];x.forEach(([a,r],i)=>x.slice(i+1).forEach(([b,q])=>{if((a.closest(".health")&&b.closest(".health"))||a.contains(b)||b.contains(a))return;if(r.right>q.left+1&&q.right>r.left+1)bad.push([a.innerText||a.ariaLabel,b.innerText||b.ariaLabel])}));const last=x.at(-1)[1];if(last.right>innerWidth)bad.push("past the edge "+last.right);return bad})()`;
   const footers = async (name) => {
     for (const [w, h] of [
       [1100, 720],
@@ -376,10 +404,9 @@ try {
   await e(
     `[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="Help").click()`,
   );
-  await delay(300);
-  await e(
-    `[...document.querySelectorAll("button")].find(b=>b.innerText.includes("Diagnostics…")).click()`,
-  );
+  const report = `[...document.querySelectorAll("button")].find(b=>b.innerText.includes("Diagnostics…"))`;
+  await until(`!!${report}`);
+  await e(`${report}.click()`);
   await until(`!!document.querySelector("[data-id=diagnostic-health] li")`);
   await shot("health-diagnostics");
   await key("Escape");
@@ -425,10 +452,14 @@ try {
   edge?.close();
   server.close();
   // The browser needs a moment to let go of its profile.
-  rmSync(join(temp, "profile"), {
-    recursive: true,
-    force: true,
-    maxRetries: 10,
-    retryDelay: 200,
-  });
+  try {
+    rmSync(join(temp, "profile"), {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 200,
+    });
+  } catch {
+    // Still held on a busy PC. An error here would hide a failed check.
+  }
 }

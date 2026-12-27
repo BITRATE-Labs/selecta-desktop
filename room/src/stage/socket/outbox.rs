@@ -36,7 +36,7 @@ impl Kind {
             Msg::Pong(_) => State::Pong,
             Msg::Roster { .. } => State::Roster,
             Msg::Progress { .. } => State::Progress,
-            Msg::History(_) => return Self::History,
+            Msg::History(_) | Msg::Spoken(_) => return Self::History,
             // The room's own moves (Commit) all arrive, or two mixes differ.
             Msg::Action { m, card: None, .. } if client::continuous(m) && !m.next_beat => {
                 return Self::Move(m.op, m.side);

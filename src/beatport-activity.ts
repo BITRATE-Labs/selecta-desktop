@@ -1,9 +1,9 @@
+import { getSetting } from "./settings-store";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { callBP, type Activity, type Quality } from "./beatport";
 import type { Work } from "./beatport-account";
 export function quality(): Quality {
-  const q = localStorage.getItem("bpQuality");
-  return q === "high" || q === "medium" ? q : "lossless";
+  return getSetting("beatport.quality") as Quality;
 }
 export function useBeatportActivity() {
   const [activity, status] = useState<Activity>(),
@@ -70,7 +70,7 @@ export function useBeatportActivity() {
 
       report(
         res.paused
-          ? "Added to the paused queue. Resume in Downloads."
+          ? "Queued · Paused"
           : !res.added
             ? "Already in the queue"
             : res.added === 1

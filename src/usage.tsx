@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { send, complain, onSettingsChanged } from "./api";
 import { Pop } from "./widgets";
-import { Icon } from "./icons";
 import { AnalyticsPreferences } from "./analytics-ui";
 type Region = "us" | "eu";
 const labels = {
-  ready: "Sharing is on",
-  sent: "Last request accepted",
-  offline: "Last request failed. Events are discarded when offline.",
+  ready: "On",
+  sent: "On",
+  offline: "Last request failed",
   isolated: "Test profile · Network disabled",
-  off: "Sharing is off",
+  off: "Off",
 };
 export type Preferences = {
   enabled: boolean;
@@ -89,29 +88,11 @@ function DesktopUsage({ close }: { close: () => void }) {
               <strong>Send to my own PostHog project</strong>
             </label>
             <p>
-              This is optional. You can mix, record and join rooms with sharing
-              off.
+              Sends event names, app version, a random ID and your network
+              address.
             </p>
-            <div className="usageInfo">
-              <Icon name="shield" size={21} />
-              <div>
-                <b>What gets sent</b>
-                <p>
-                  When you opt in, open the app, create or join a room, take
-                  over the clock, save a recording or a diagnostics report, or
-                  open a replay, we send the event name, app version and a
-                  random ID that changes each launch.
-                </p>
-                <p>
-                  Your audio, library, invites, DJ names and control movements
-                  stay out of this project. The service can see your network
-                  address when you connect.
-                </p>
-              </div>
-            </div>
             <details className="usageProject" data-agent-secret>
               <summary data-id="usage-project">
-                <Icon name="signal" size={16} />
                 {base.configured
                   ? "PostHog · " + base.region.toUpperCase()
                   : "Set up a PostHog project"}
@@ -146,10 +127,6 @@ function DesktopUsage({ close }: { close: () => void }) {
                   />
                 </label>
               </div>
-              <small>
-                Use the public project token only. Never enter a personal API
-                key.
-              </small>
               {base.configured && key !== "" && (
                 <button
                   data-id="usage-clear"
@@ -164,9 +141,7 @@ function DesktopUsage({ close }: { close: () => void }) {
               )}
             </details>
             {enabled && !configured && (
-              <p className="amber">
-                Add a project token above to enable sharing.
-              </p>
+              <p className="amber">Add a project token</p>
             )}
           </>
         )}
@@ -186,6 +161,20 @@ function DesktopUsage({ close }: { close: () => void }) {
             Save
           </button>
         </div>
+      </div>
+    </Pop>
+  );
+}
+
+/** Shown once to installs that never chose. */
+export function UsageChoice({ close }: { close: () => void }) {
+  return (
+    <Pop title="Usage sharing" close={close}>
+      <AnalyticsPreferences expanded />
+      <div className="roomButtons">
+        <button className="primary" data-id="usage-seen" onClick={close}>
+          Done
+        </button>
       </div>
     </Pop>
   );

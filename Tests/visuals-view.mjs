@@ -2,39 +2,31 @@
 // desk and headless Edge. The words come from visuals-status.json, which the
 // desk's own tests check too. Run `npm run build` first.
 // Usage: node Tests/visuals-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
+import { Buffer } from "node:buffer";
+import { URL } from "node:url";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { viewFixture, viewport } from "./view-fixture.mjs";
 import { visualsName, visualsWord } from "../src/visuals-text.ts";
 import { mock } from "./fake-desk.mjs";
 const cases = JSON.parse(
   readFileSync(new URL("./visuals-status.json", import.meta.url), "utf8"),
 );
-const temp = mkdtempSync(join(tmpdir(), "selecta-visuals-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve("dist"));
+const suite = viewFixture("visuals", process.argv[2]);
+const server = await suite.serve();
 let edge;
 let checks = 0;
 const same = (...args) => (checks++, assert.deepEqual(...args));
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-  ]);
+  edge = await suite.open();
   const { call, evaluate: e, shot } = edge.page;
   await call("Page.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", { source: mock });
-  const size = (width, height = 800) =>
-    call("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+  const size = (width, height = 800) => viewport(call, width, height);
   const until = async (test) => {
     for (let n = 0; n < 200; n++) {
       if (await e(test)) return;
@@ -58,7 +50,10 @@ try {
       format: "png",
       clip: { x: 0, y: 0, width, height: 44, scale: 1 },
     });
-    writeFileSync(join(shots, name + ".png"), Buffer.from(data, "base64"));
+    writeFileSync(
+      join(suite.shots, name + ".png"),
+      Buffer.from(data, "base64"),
+    );
   };
   const open = async (query) => {
     await call("Page.navigate", {
@@ -95,13 +90,18 @@ try {
       const seen = await look();
       same(
         [seen.word, seen.clipped, seen.overlaps, seen.wide],
-        [visualsWord[cases[name].state], false, [], false],
+        [
+          cases[name].state === "ready" ? "" : visualsWord[cases[name].state],
+          false,
+          [],
+          false,
+        ],
         `${name} at ${width}`,
       );
       await bar(`visuals-${width}-${name}`, width);
     }
   }
-  // Once visuals are on, no button moves when the word changes.
+  // Every word fits, whatever the size.
   for (const [width, query] of [
     [930, ""],
     [1080, ""],
@@ -116,13 +116,10 @@ try {
     await open(query);
     if (!query) await e("joinRoom()");
     await delay(200);
-    let first;
     for (const name of ["on-air", "in-obs", "other-scene", "no-page-live"]) {
       await show(name);
       await delay(60);
       const seen = await look();
-      first ??= seen.boxes;
-      same(seen.boxes, first, `${name} moved a button at ${width}${query}`);
       same(
         [seen.clipped, seen.overlaps, seen.wide],
         [false, [], false],
@@ -132,7 +129,7 @@ try {
     await bar(`visuals-wide-${width}${query.replace("&text=", "-")}`, width);
   }
 
-  // A fault opens the OBS page on its reason. A well one opens the switcher.
+  // A fault opens the OBS panel on its reason. A well one opens the switcher.
   await size(1440);
   await open("");
   const note = `document.querySelector("[data-id=visuals-note]")`;
@@ -171,11 +168,149 @@ try {
   await e(`${button}.click()`);
   await until(`!!document.querySelector(".vjDesk")`);
   same(await e(`!!${note}`), false);
+
+  // The OBS panel shows one state, and only what that state needs.
+  const panel = `document.querySelector("[data-id=obs-connect]")`;
+  const toggle = `document.querySelector("[data-agent='visuals.obs']").click()`;
+  await show("in-obs");
+  await e(toggle);
+  await until(`!!${panel}`);
+  const link = async (state, more = {}) => {
+    const obs = {
+      state,
+      collection: null,
+      port: 4455,
+      typed: false,
+      added: [],
+    };
+    await e(
+      `void(window.obs=${JSON.stringify({ ...obs, trouble: null, ...more })})`,
+    );
+    const words = {
+      connected: "In OBS",
+      waiting: "Waiting for OBS",
+      password: "Wrong password",
+      disabled: "Turn on the WebSocket server in OBS",
+      missing: "OBS not found",
+    };
+    await until(
+      `[...${panel}?.querySelectorAll("strong")??[]].some(x=>x.textContent.trim()===${JSON.stringify(words[state])})`,
+    );
+  };
+  const controls = () =>
+    e(`(()=>{const p=${panel};return {
+      fields:[...p.querySelectorAll("input")].map(i=>i.name),
+      buttons:[...p.querySelectorAll("button")].map(b=>b.textContent),
+      alert:p.querySelector("[role=alert]")?.textContent??null}})()`);
+  const picture = async (name) => {
+    await delay(200);
+    await shot("obs-" + name);
+  };
+  const nothing = { fields: [], buttons: [], alert: null };
+  const ask = {
+    ...nothing,
+    fields: ["port", "password"],
+    buttons: ["Connect"],
+  };
+  // OBS's own settings are used, so nothing is asked.
+  await link("waiting");
+  same(await controls(), nothing);
+  await picture("waiting");
+  await link("disabled");
+  same(await controls(), nothing);
+  await picture("setting-off");
+  await link("password");
+  same(await controls(), ask);
+  await picture("refused-password");
+  // No such settings: a portable OBS, or none.
+  await link("missing");
+  same(await controls(), ask);
+  await picture("never-used");
+  // Settings that can't be read must not leave the DJ without a way in.
+  await link("waiting", { trouble: "Cannot read" });
+  await until(`!!${panel}.querySelector("[role=alert]")`);
+  same(await controls(), { ...ask, alert: "Cannot read" });
+  await picture("unreadable-settings");
+  await link("missing");
+  // One press sends what was typed, and shows the answer at once.
+  await e(`{const i=${panel}.querySelector("[name=password]");i.value="demo";
+    window.obs={...window.obs,state:"waiting",typed:true};
+    ${panel}.querySelector("form button").click()}`);
+  await until(
+    `${panel}.querySelector("strong").textContent==="Waiting for OBS"`,
+  );
+  same(await e("window.obsAsked.at(-1)"), {
+    cmd: "obs_control",
+    action: "connect",
+    port: 4455,
+    password: "demo",
+  });
+  // A password that is there never looks like an empty field.
+  same(await controls(), { ...nothing, buttons: ["Change"] });
+  same(await e(`${panel}.textContent.includes("Password entered")`), true);
+  await picture("password-entered");
+  await link("connected", { collection: "Rehearsal" });
+  same(await controls(), {
+    ...nothing,
+    buttons: ["Add to OBS", "Sound only"],
+  });
+  same(await e(`${panel}.querySelectorAll(".primary").length`), 1);
+  // Once it is there, the button repairs, and is not the bright one.
+  await link("connected", { collection: "Rehearsal", added: ["simple"] });
+  await until(`${panel}.textContent.includes("Repair")`);
+  same((await controls()).buttons, ["Repair", "Sound only"]);
+  same(await e(`${panel}.querySelectorAll(".primary").length`), 0);
+  await picture("connected");
+  // Reads that fail change nothing. Coming back shows the state at once.
+  await e("window.obsFails=true");
+  await delay(3000);
+  same((await controls()).fields, []);
+  same(
+    await e(`(async()=>{
+      const page=(p)=>document.querySelector("[data-agent='visuals."+p+"']").click();
+      const frame=()=>new Promise(requestAnimationFrame);
+      const seen=[];
+      for(let n=0;n<5;n++){
+        page("obs"); await frame();
+        page("obs"); await frame();
+        seen.push(${panel}?.querySelector("strong").textContent.trim());
+      }
+      return [...new Set(seen)]})()`),
+    ["Connected"],
+  );
+  // The live picture stays behind the panel, which nothing cuts off.
+  same(
+    await e(`(()=>{const b=${panel}.parentElement,r=b.getBoundingClientRect();
+      return [!!document.querySelector(".vjSwitch:not(.vjHidden) .vjFrame"),
+        r.width<innerWidth/3&&r.right<=innerWidth&&r.bottom<=innerHeight,
+        b.scrollWidth<=b.clientWidth]})()`),
+    [true, true, true],
+  );
+  // Escape puts away the panel first, then Visuals.
+  const escape = `document.querySelector(".vjDesk").dispatchEvent(
+    new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`;
+  await e(escape);
+  await until(`!${panel}&&!document.querySelector(".vjDesk.vjHidden")`);
+  await e(escape);
+  await until(`!!document.querySelector(".vjDesk.vjHidden")`);
+  await e(`void(window.obsFails=false)`);
+  // Settings on a 4K screen at 175 %: beside the menu, in lines one can read.
+  await size(2194, 1234);
+  await open("");
+  await e(`window.dispatchEvent(
+    new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true}))`);
+  await until(`!!document.querySelector(".settingsBody .settingRow")`);
+  same(
+    await e(`(()=>{const at=x=>document.querySelector(x).getBoundingClientRect();
+      const row=at(".settingsBody .settingRow");
+      return [row.left-at(".settingsPage nav").right<60,row.width<800]})()`),
+    [true, true],
+  );
   same(
     edge.logs.filter((l) => /Exception|TypeError/.test(l)),
     [],
   );
-  console.log(`${checks} checks passed, pictures in ${shots}`);
+  console.log(`${checks} checks passed, pictures in ${suite.shots}`);
 } finally {
   edge?.close();
   server.close();

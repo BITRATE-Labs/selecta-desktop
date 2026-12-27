@@ -15,6 +15,42 @@ fn cached(
     let bytes = fs::read(root.join("Rekordbox.index")).ok()?;
     snapshot::index_from(bytes.strip_prefix(key.as_bytes())?, progress).ok()
 }
+
+fn remember_beatport_bindings(
+    catalog: &mut Catalog,
+    edition: &Edition,
+    bindings: &HashMap<String, Binding>,
+) {
+    for (key, binding) in bindings {
+        if let Some(item) = edition.index.items.get(key)
+            && let Some(id) = item.fields.get("BeatportID")
+            && item.fields.contains_key("BeatportState")
+        {
+            // Preserve the verified identity for future comparisons and
+            // replay. Only an explicit file choice can pin a recording.
+            let bp = &mut catalog.beatport;
+            match bp.pinned.get(id) {
+                Some(None) => continue,
+                Some(Some(_)) => (),
+                None => {
+                    bp.automatic.entry(id.clone()).or_insert_with(|| {
+                        exchange::beatport::matching::Pick::original(binding.id)
+                    });
+                }
+            }
+            bp.stamps.insert(binding.id, binding.stamp.clone());
+        }
+    }
+}
+
+/// The selected database and the exact cache it can use while offline.
+struct NativeDatabase {
+    file: PathBuf,
+    old_stamp: Option<String>,
+    key: String,
+    only_cache: bool,
+}
+
 impl Desk {
     fn default_database(&self) -> Option<PathBuf> {
         if self.qa.is_empty() && !self.root.join(".isolated").exists() {
@@ -24,12 +60,67 @@ impl Desk {
             file.is_file().then_some(file)
         }
     }
+    fn choose_database(
+        &self,
+        method: &str,
+        prior: Option<(PathBuf, String)>,
+        paused: bool,
+    ) -> Result<Option<NativeDatabase>> {
+        let (file, old_stamp) = if method == "database" {
+            let selected = if self.qa.is_empty() {
+                rfd::FileDialog::new()
+                    .set_title("Choose a local Rekordbox library")
+                    .add_filter("Rekordbox library", &["db"])
+                    .pick_file()
+            } else {
+                Some(self.root.join("Imports/custom.db"))
+            };
+            let Some(selected) = selected else {
+                return Ok(None);
+            };
+            (selected, None)
+        } else if let Some((file, stamp)) = prior.filter(|_| method != "native") {
+            (file, Some(stamp))
+        } else {
+            (
+                self.default_database().context(
+                    "No local Rekordbox database found. Choose a library or an XML export.",
+                )?,
+                None,
+            )
+        };
+        ensure!(
+            file.is_absolute() && !file.to_string_lossy().starts_with(r"\\"),
+            "Choose a local database file"
+        );
+        let stamp = snapshot::fingerprint(&file);
+        let offline = stamp.is_err();
+        let only_cache = method == "rebind" || (method == "connect" && (paused || offline));
+        let key = if only_cache {
+            old_stamp
+                .clone()
+                .context("Rekordbox is currently unavailable")?
+        } else {
+            stamp?
+        };
+        Ok(Some(NativeDatabase {
+            file,
+            old_stamp,
+            key,
+            only_cache,
+        }))
+    }
+
     pub(in crate::desk) fn read_native(&self, method: &str, _v: &Value) -> Result<Value> {
         if matches!(method, "pause" | "resume") {
-            self.change(|data| {
+            let changed = self.change(|data| {
+                let before = data.catalog.source_paused;
                 data.catalog.source_paused = method == "pause";
-                Ok(())
+                Ok(before != data.catalog.source_paused)
             })?;
+            if changed {
+                self.preferences.touched("library.sourcePaused");
+            }
             self.generation.fetch_add(1, Ordering::Relaxed);
             return Ok(Value::Null);
         }
@@ -51,42 +142,14 @@ impl Desk {
         if method == "connect" && paused && earlier.is_some() {
             return Ok(Value::Null);
         }
-        let (file, old_stamp) = if method == "database" {
-            let selected = if self.qa.is_empty() {
-                rfd::FileDialog::new()
-                    .set_title("Choose a local Rekordbox library")
-                    .add_filter("Rekordbox library", &["db"])
-                    .pick_file()
-            } else {
-                Some(self.root.join("Imports/custom.db"))
-            };
-            let Some(selected) = selected else {
-                return Ok(Value::Null);
-            };
-            (selected, None)
-        } else if let Some((file, stamp)) = prior.filter(|_| method != "native") {
-            (file, Some(stamp))
-        } else {
-            (
-                self.default_database().context(
-                    "No local Rekordbox database found. Choose a library or an XML export.",
-                )?,
-                None,
-            )
-        };
-        ensure!(
-            file.is_absolute() && !file.to_string_lossy().starts_with(r"\\"),
-            "Choose a local database file"
-        );
-        let stamp = snapshot::fingerprint(&file);
-        let offline = stamp.is_err();
-        let only_cache = method == "rebind" || (method == "connect" && (paused || offline));
-        let mut key = if only_cache {
-            old_stamp
-                .clone()
-                .context("Rekordbox is currently unavailable")?
-        } else {
-            stamp?
+        let Some(NativeDatabase {
+            file,
+            old_stamp,
+            mut key,
+            only_cache,
+        }) = self.choose_database(method, prior, paused)?
+        else {
+            return Ok(Value::Null);
         };
         if method == "connect"
             && earlier
@@ -119,7 +182,7 @@ impl Desk {
                             return Err(err);
                         };
                         key = previous;
-                        self.warn("Opened the last saved library. Refresh when the source is ready.".into());
+                        self.warn("Opened the last saved library. Refresh later.".into());
                         (index, None)
                     }
                 }
@@ -144,7 +207,7 @@ impl Desk {
             if let Some(cache) = staged
                 && cache.persist(self.root.join("Rekordbox.index")).is_err()
             {
-                self.warn("Library opened. Could not save an offline copy. Check free space and refresh.".into());
+                self.warn("Couldn’t save an offline copy. Check free space.".into());
             }
             Ok(report)
         })
@@ -214,6 +277,51 @@ impl Desk {
         self.commit_index(edition, bindings, linked, entries, explicit, None)
             .map(drop)
     }
+
+    fn replace_source_entries(
+        &self,
+        catalog: &mut Catalog,
+        edition: &Edition,
+        entries: Vec<Entry>,
+    ) -> Vec<(Id, Option<Entry>)> {
+        let mut undo = vec![];
+        let mut library = self.lib.entries.write();
+        for mut row in entries {
+            let id = row.id;
+            // A secondary source contributes cues and membership without
+            // replacing the primary grid or the DJ's own edits.
+            if let Some(kind) = edition.reader.kind()
+                && catalog.earlier_than(kind, id)
+                && let Some(old) = library.get(&id)
+            {
+                row = old.clone();
+            }
+            if let (Some(old), Some(local)) = (library.get(&id), catalog.local.get(&id)) {
+                local.apply(old, &mut row)
+            }
+            let previous = library.insert(id, row);
+            if previous.is_none() {
+                catalog.linked_only.insert(id.to_string());
+            }
+            undo.push((id, previous));
+        }
+        undo
+    }
+
+    fn restore_source_entries(&self, catalog: &mut Catalog, undo: Vec<(Id, Option<Entry>)>) {
+        // A source may bind the same track more than once. Undo each
+        // replacement in reverse to recover the original local entry.
+        let mut library = self.lib.entries.write();
+        for (id, entry) in undo.into_iter().rev() {
+            if let Some(entry) = entry {
+                library.insert(id, entry);
+            } else {
+                library.remove(&id);
+                catalog.linked_only.remove(&id.to_string());
+            }
+        }
+    }
+
     pub(super) fn commit_index(
         &self,
         edition: Arc<Edition>,
@@ -225,53 +333,12 @@ impl Desk {
     ) -> Result<usize> {
         let _writer = self.files.lock();
         let mut data = self.data.lock();
-        let mut copied = false;
-        let mut undo = vec![];
-        {
-            let mut library = self.lib.entries.write();
-            for mut row in entries {
-                let id = row.id;
-                // A secondary source contributes cues and membership without
-                // replacing the primary grid or the DJ's own edits.
-                if let Some(kind) = edition.reader.kind()
-                    && data.catalog.earlier_than(kind, id)
-                    && let Some(old) = library.get(&id)
-                {
-                    row = old.clone();
-                }
-                if let (Some(old), Some(local)) = (library.get(&id), data.catalog.local.get(&id)) {
-                    local.apply(old, &mut row)
-                }
-                let previous = library.insert(id, row);
-                if previous.is_none() {
-                    data.catalog.linked_only.insert(id.to_string());
-                }
-                undo.push((id, previous));
-            }
-        }
+        let mut copied = None;
+        let undo = self.replace_source_entries(&mut data.catalog, &edition, entries);
         let previous_stamps = data.catalog.beatport.stamps.clone();
         let previous_additions = data.catalog.additions.clone();
         let previous_automatic = data.catalog.beatport.automatic.clone();
-        for (k, b) in &bindings {
-            if let Some(item) = edition.index.items.get(k)
-                && let Some(id) = item.fields.get("BeatportID")
-                && item.fields.contains_key("BeatportState")
-            {
-                // Preserve the verified identity for future comparisons and
-                // replay. Only an explicit file choice can pin a recording.
-                let bp = &mut data.catalog.beatport;
-                match bp.pinned.get(id) {
-                    Some(None) => continue,
-                    Some(Some(_)) => (),
-                    None => {
-                        bp.automatic
-                            .entry(id.clone())
-                            .or_insert_with(|| exchange::beatport::matching::Pick::original(b.id));
-                    }
-                }
-                bp.stamps.insert(b.id, b.stamp.clone());
-            }
-        }
+        remember_beatport_bindings(&mut data.catalog, &edition, &bindings);
         let previous = edition.install(
             &mut data.catalog,
             Some(Collection {
@@ -292,9 +359,14 @@ impl Desk {
         let mut count = 0;
         let result = (|| {
             if let Some(edit) = copy {
-                data.catalog
+                let key = data
+                    .catalog
                     .list(edit, &self.lib, Some(&edition.index.lists))?;
-                copied = true;
+                copied = Some((
+                    key,
+                    data.catalog.unlocked_tracks.clone(),
+                    data.catalog.copies.clone(),
+                ));
                 count = data
                     .catalog
                     .playlists
@@ -307,7 +379,7 @@ impl Desk {
                     "There are no available local tracks in this playlist."
                 );
             }
-            self.store_collection(&mut data)
+            self.store_with_samples(&mut data)
         })();
         if let Err(e) = result {
             data.catalog.beatport.stamps = previous_stamps;
@@ -318,20 +390,23 @@ impl Desk {
                 data.catalog.removed_sources.insert(kind);
             }
             data.catalog.source_paused = paused;
-            if copied {
-                data.catalog.playlists.remove(0);
-            }
-            let mut library = self.lib.entries.write();
-            for (id, entry) in undo.into_iter().rev() {
-                if let Some(entry) = entry {
-                    library.insert(id, entry);
-                } else {
-                    library.remove(&id);
-                    data.catalog.linked_only.remove(&id.to_string());
+            if let Some((key, unlocked, copies)) = copied {
+                let c = &mut data.catalog;
+                c.playlists.remove(0);
+                c.private_lists.remove(&key);
+                c.list_notes = None;
+                c.unlocked_tracks = unlocked;
+                c.copies = copies;
+                for (id, _) in &undo {
+                    c.last_paths.remove(id);
                 }
             }
+            self.restore_source_entries(&mut data.catalog, undo);
+            self.settle_privacy(&mut data);
+            self.follow_samples(&mut data);
             return Err(e);
         }
+        let known = copy.is_none() && self.native.by_epoch(edition.epoch).is_ok();
         if let Some(kind) = edition.reader.kind() {
             self.native.others.lock().insert(kind, edition);
         } else {
@@ -339,7 +414,10 @@ impl Desk {
         }
         // Private playlists of a library that just opened cover its files.
         self.settle_privacy(&mut data);
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Release);
+        if known && !undo.iter().any(|(id, _)| data.catalog.protected(*id)) {
+            self.opened.fetch_add(1, Ordering::Release);
+        }
         Ok(count)
     }
 }

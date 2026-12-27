@@ -12,7 +12,13 @@ import {
   type Side,
   type Song,
 } from "./api";
-import { indexCrates } from "./shared-browser";
+import {
+  addPage,
+  indexCrates,
+  opened,
+  roomBrowser,
+  type ElsewhereList,
+} from "./shared-browser";
 import { SharingPanel } from "./sharing-panel";
 
 type Access = {
@@ -32,9 +38,11 @@ export type SharedCrate = Access & {
   name: string;
   key: string;
   title: string;
-  /** Folders around it, outermost first. 0.7.12 and older send none. */
+  /** Folders around it, outermost first. */
   folder?: string[];
   tracks: Song[];
+  /** Pages of this list that are not shown yet. */
+  coming: Song[];
   loading: boolean;
   revision: number;
   loaded: boolean;
@@ -55,11 +63,20 @@ export type SharedIndex = {
   more: boolean;
   lists: (Access & { key: string; title: string; folder?: string[] })[];
 };
+export type SharedPage = {
+  op: "page";
+  owner: Role;
+  key: string;
+  tracks: (Song & { seconds?: number })[];
+  more: boolean;
+};
 type Update =
   | SharedIndex
-  | { op: "page"; owner: Role; key: string; tracks: Song[]; more: boolean }
+  | SharedPage
   | { op: "saved"; path: string }
   | { op: "added" }
+  | { op: "opened"; id: string; file: string }
+  | { op: "refused" }
   | { op: "denied"; owner: Role }
   | { op: "sound"; owner: Role; data: string };
 type Response = {
@@ -88,6 +105,12 @@ export function useSharedCrates() {
 }
 let generation = 0;
 let room = 0;
+let here: SharingState["people"] = [];
+/** A DJ in the room by their device, which stays the same in every room. */
+export const deviceOf = (role: Role) =>
+  here.find((p) => p.role === role)?.device ?? "";
+export const roleOf = (device: string) =>
+  here.find((p) => p.device === device)?.role;
 let sharingHere = false;
 export function useRoomShare() {
   return useSyncExternalStore(subscribe, () => sharingHere);
@@ -115,7 +138,8 @@ function listen(data: string) {
   playing.start();
 }
 function apply(response: Response) {
-  const people = new Map(response.people.map((p) => [p.role, p.name]));
+  here = response.people;
+  const people = new Map(here.map((p) => [p.role, p.name]));
   let next =
     room === response.room ? crates.filter((c) => people.has(c.owner)) : [];
   room = response.room;
@@ -123,53 +147,51 @@ function apply(response: Response) {
     next.length !== crates.length || sharingHere !== !!response.roomShare;
   sharingHere = !!response.roomShare;
   for (const event of response.events) {
-    switch (event.op) {
-      case "index": {
-        if (!event.offset) indexGeneration++;
-        const last = next;
-        next = indexCrates(last, event, people, indexGeneration, waiting);
-        changed ||= next !== last;
-        break;
-      }
-      case "page":
-        next = next.map((c) =>
-          c.owner === event.owner && c.key === event.key
-            ? {
-                ...c,
-                loaded: !event.more,
-                loading: event.more,
-                tracks: c.tracks.concat(
-                  event.tracks.map((t) => ({ ...t, path: "", remote: true })),
-                ),
-              }
-            : c,
-        );
-        changed = true;
-        break;
-      case "sound":
-        if (requested === event.owner) {
-          requested = undefined;
-          listen(event.data);
-        }
-        break;
-      case "added":
-        complain("Added to the shared playlist.");
-        break;
-      case "saved":
-        complain("Saved to " + event.path);
-        break;
-      case "denied":
-        next = next.map((c) =>
-          c.owner === event.owner && c.loading
-            ? { ...c, loading: false, loaded: true }
-            : c,
-        );
-        changed = true;
-        complain("Shared track unavailable. Check access with the DJ.");
-        break;
-    }
+    const previous = next;
+    next = applyEvent(previous, event, people);
+    changed ||= previous !== next;
   }
   if (changed) publish(next);
+}
+
+function applyEvent(
+  crates: SharedCrate[],
+  event: Update,
+  people: ReadonlyMap<Role, string>,
+): SharedCrate[] {
+  switch (event.op) {
+    case "index":
+      if (!event.offset) indexGeneration++;
+      return indexCrates(crates, event, people, indexGeneration, waiting);
+    case "page":
+      return addPage(crates, event);
+    case "sound":
+      if (requested === event.owner) {
+        requested = undefined;
+        listen(event.data);
+      }
+      break;
+    case "added":
+      complain("Added to the shared playlist.");
+      break;
+    case "saved":
+      complain("Saved to " + event.path);
+      break;
+    case "denied":
+      complain("Shared track unavailable");
+      return crates.map((c) =>
+        c.owner === event.owner && c.loading
+          ? { ...c, loading: false, loaded: true }
+          : c,
+      );
+    case "opened":
+      opened.set(event.id, event.file);
+      return [...crates];
+    case "refused":
+      complain("Shared track unavailable");
+      break;
+  }
+  return crates;
 }
 let queue: Promise<unknown> = Promise.resolve();
 function request(action: string, params: Record<string, unknown> = {}) {
@@ -187,23 +209,51 @@ function request(action: string, params: Record<string, unknown> = {}) {
   queue = task.catch(() => {});
   return task;
 }
+function readCrate(owner: string | undefined, key: string | undefined) {
+  const current = crates.find((c) => c.owner === owner && c.key === key);
+  if (!current || current.loaded || current.loading) return;
+  publish(crates.map((c) => (c === current ? { ...c, loading: true } : c)));
+  void request("fetch", { owner, key }).catch((e) => {
+    publish(
+      crates.map((c) =>
+        c.owner === owner && c.key === key ? { ...c, loading: false } : c,
+      ),
+    );
+    complain(e);
+  });
+}
 export function useSharedContents(crate: SharedCrate | undefined) {
   const owner = crate?.owner,
     key = crate?.key,
     revision = crate?.revision;
-  useEffect(() => {
-    const current = crates.find((c) => c.owner === owner && c.key === key);
-    if (!current || current.loaded || current.loading) return;
-    publish(crates.map((c) => (c === current ? { ...c, loading: true } : c)));
-    void request("fetch", { owner, key }).catch((e) => {
-      publish(
-        crates.map((c) =>
-          c.owner === owner && c.key === key ? { ...c, loading: false } : c,
-        ),
-      );
-      complain(e);
-    });
-  }, [owner, key, revision]);
+  useEffect(() => readCrate(owner, key), [owner, key, revision]);
+}
+/** All tracks of a shared playlist, once they have arrived. */
+export function sharedTracks({
+  owner,
+  key,
+}: Pick<ElsewhereList, "owner" | "key">) {
+  return new Promise<Song[]>((resolve, reject) => {
+    let asked = -1;
+    const look = () => {
+      const crate = crates.find((c) => c.owner === owner && c.key === key);
+      if (crate?.loading) return;
+      // A changed library is read again. A failed read is not.
+      if (crate && !crate.loaded && crate.revision !== asked) {
+        asked = crate.revision;
+        readCrate(owner, key);
+        return;
+      }
+      stop();
+      const [source] = crate?.loaded
+        ? roomBrowser([crate]).sources.values()
+        : [];
+      if (source) resolve(source.tracks);
+      else reject(Error("That playlist is no longer shared"));
+    };
+    const stop = subscribe(look);
+    look();
+  });
 }
 export async function sharedLoad(owner: Role, id: string, side: Side) {
   await request("load", { owner, id, side });
@@ -216,7 +266,7 @@ export async function sharedPreview(owner: Role, id: string) {
 }
 export async function sharedDownload(owner: Role, id: string) {
   await request("download", { owner, id });
-  complain("Downloading to Selecta’s Downloads folder…");
+  complain("Downloading…");
 }
 export async function sharedContribute(
   owner: Role,
@@ -260,6 +310,7 @@ export function SharingHost({ active }: { active: boolean }) {
     if (!active) {
       sharingHere = false;
       room = 0;
+      here = [];
       playing?.stop();
       requested = undefined;
       publish([]);

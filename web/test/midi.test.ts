@@ -7,6 +7,7 @@ import {
   pickupPreferences,
 } from "../src/midi-controls.ts";
 import type { Snapshot } from "../../src/api";
+import type { Catalog } from "../../src/music";
 import { mismatch } from "../../src/pickup-rules.ts";
 
 function pickupRig() {
@@ -44,6 +45,72 @@ function pickupRig() {
     controller.accept({ target, value, bank: null, fine: false, down: true });
   return { controller, deck, snapshot, requests, send };
 }
+test("pad lights follow visible imports and the local changes above them", () => {
+  const { controller, snapshot } = pickupRig();
+  const incoming = [
+    { key: "external", slot: 15 },
+    { key: "hidden", slot: 1 },
+    { key: "copied", slot: 2 },
+    { key: "covered", slot: 3 },
+  ];
+  const catalog = {
+    linked: { items: { track: { cues: incoming } } },
+    local: {
+      track: {
+        cues: [{ key: "copied" }, { key: "mine", slot: 3, memory: true }],
+        hidden: ["hidden"],
+      },
+    },
+  } as unknown as Catalog;
+  controller.setCatalog(catalog);
+  assert.deepEqual(controller.observe(snapshot).cue_bits, [
+    (1 << 15) | (1 << 3),
+  ]);
+  const card = {
+    id: "track",
+    cue_source: "dj-2",
+    cue_rev: 1,
+    deck_cues: {
+      saved: [
+        [10, null, null],
+        [10, 5, null],
+      ],
+    },
+  };
+  snapshot.room = {
+    role: "dj-1",
+    group: { decks: [card] },
+  } as unknown as Snapshot["room"];
+  assert.deepEqual(controller.observe(snapshot).cue_bits, [1 << 5]);
+  card.cue_rev = 0;
+  assert.deepEqual(controller.observe(snapshot).cue_bits, [0]);
+  snapshot.room = undefined;
+  assert.deepEqual(controller.observe(snapshot).cue_bits, [
+    (1 << 15) | (1 << 3),
+  ]);
+  controller.setCatalog(undefined);
+  assert.deepEqual(controller.observe(snapshot).cue_bits, [0]);
+});
+test("ordinary cue calls use the deck preferences and hot calls stay separate", () => {
+  const { requests, send } = pickupRig();
+  for (const action of ["prev", "next", "prevhot", "nexthot"])
+    send("a." + action, 1);
+  assert.deepEqual(
+    requests.map(({ cmd, action, side, forward, hot_only }) => [
+      cmd,
+      action,
+      side,
+      forward,
+      hot_only,
+    ]),
+    [
+      ["cues", "adjacent", 0, false, undefined],
+      ["cues", "adjacent", 0, true, undefined],
+      ["cues", "adjacent", 0, false, true],
+      ["cues", "adjacent", 0, true, true],
+    ],
+  );
+});
 function jumpRig() {
   const rig = pickupRig();
   const deck = rig.snapshot.view.board.decks[0];
@@ -360,7 +427,7 @@ test("a moving software target cannot forge a crossing, and Catch can be enabled
   send("a.fader", 0.15);
   assert.equal(requests.length, 1);
 });
-test("pitch follows the parked manual position and leaves BPM handoffs to the engine", () => {
+test("a tempo fader left elsewhere never jumps after Sync", () => {
   const { controller, snapshot, send, requests } = pickupRig();
   const deck = snapshot.view.board.decks[0];
   deck.pitch = -3;
@@ -371,10 +438,46 @@ test("pitch follows the parked manual position and leaves BPM handoffs to the en
   assert.equal(requests.length, 0);
   send("a.pitch", 0.25);
   assert.equal(requests.length, 1);
-  controller.release();
-  deck.held_bpm = 172;
-  send("a.pitch", 0.9);
-  assert.equal(requests.length, 2);
+  // The fader rests in the middle. The tempo waits at 0.75.
+  for (const mode of ["instant", "catch"] as const)
+    for (const [moves, taken, bpm = 103] of [
+      [[0.9, 0.8, 0.74], 1],
+      [[0.1, 0.3, 0.495], 1],
+      [[0.9, 0.8], 0],
+      [[0.5, 0.505], 2],
+      // The tempo equals the fader's own.
+      [[0.9, 0.8, 0.49], 1, 100],
+    ] as const) {
+      const { controller, snapshot, send, requests } = pickupRig();
+      const deck = snapshot.view.board.decks[0];
+      Object.assign(deck, { marks: { bpm: 100 }, held_bpm: bpm });
+      controller.setPickup({ mode, overrides: {} });
+      for (const x of moves) send("a.pitch", x);
+      assert.equal(requests.length, taken, mode + moves.join());
+    }
+});
+test("Sync blinks on a deck moved by hand, and one press puts it back", () => {
+  const { controller, snapshot, send, requests, deck } = pickupRig();
+  Object.assign(snapshot.view.board, { decks: [deck, { ...deck }] });
+  const press = (sync: boolean, loose: boolean, leader: 0 | 1) => {
+    Object.assign(deck, { sync, loose, leader });
+    send("a.sync", 1);
+    return (requests.at(-1)!.change as { value: number }).value;
+  };
+  assert.equal(press(true, true, 1), 3);
+  assert.equal(press(true, true, 0), 1);
+  assert.equal(press(false, true, 0), 1);
+  assert.equal(press(true, false, 1), 0);
+  assert.equal(press(false, false, 1), 1);
+  for (const [at, blink] of [
+    [0, false],
+    [23999, false],
+    [24000, true],
+    [48000, false],
+  ] as const) {
+    snapshot.view.at = at;
+    assert.equal(controller.observe(snapshot).blink, blink);
+  }
 });
 test("each continuous hardware control uses its own normalized software range", () => {
   const { controller, requests, send } = pickupRig();

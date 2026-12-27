@@ -149,100 +149,80 @@ impl Desk {
             .unwrap_or_else(|| self.root.join("Music").join("Beatport"))
     }
     pub(super) fn transfer(self: &Arc<Self>, op: &str, v: &Value) -> Result<Value> {
-        if op == "status" {
-            let account = self.bp_account();
-            let folder = self.bp_folder();
-            let purchases = self.data.lock().catalog.beatport.purchases.clone();
-            let import = *self.importing.lock();
-            let progress = import.beatport.then_some(import);
-            let sync = self.bp_sync_status();
-            let status = self.beatport.task.lock();
-            return Ok(
-                json!({"account":account,"task":&*status,"folder":folder,"purchases":purchases,"scan":progress,
-                "waiting":status.pending.iter().map(|j|&j.id).collect::<Vec<_>>(),"sync":sync}),
-            );
-        }
-        if op == "cancel_scan" {
-            let mut job = self.importing.lock();
-            if job.beatport {
-                job.cancel = true;
+        match op {
+            "status" => return Ok(self.bp_transfer_status()),
+            "cancel_scan" => {
+                let mut job = self.importing.lock();
+                if job.beatport {
+                    job.cancel = true;
+                }
             }
-            return Ok(Value::Null);
+            "cancel" => self.stop_beatport(),
+            "pause" => self.pause_bp(),
+            "resume" => self.resume_bp()?,
+            "download" => return self.enqueue(v),
+            "save_playlist" | "forget_playlist" => return self.save_bp_list(op, v),
+            _ => return self.transfer_folder(op),
         }
-        if op == "cancel" {
-            self.stop_beatport();
-            return Ok(Value::Null);
-        }
-        if op == "pause" {
-            self.pause_bp();
-            return Ok(Value::Null);
-        }
-        if op == "resume" {
-            self.resume_bp()?;
-            return Ok(Value::Null);
-        }
-        if op == "download" {
-            return self.enqueue(v);
-        }
-        if op == "save_playlist" || op == "forget_playlist" {
-            return self.save_bp_list(op, v);
-        }
+        Ok(Value::Null)
+    }
+
+    fn bp_transfer_status(&self) -> Value {
+        let account = self.bp_account();
+        let folder = self.bp_folder();
+        let purchases = self.data.lock().catalog.beatport.purchases.clone();
+        let import = *self.importing.lock();
+        let progress = import.beatport.then_some(import);
+        let sync = self.bp_sync_status();
+        let status = self.beatport.task.lock();
+        json!({"account":account,"task":&*status,"folder":folder,"purchases":purchases,"scan":progress,
+            "waiting":status.pending.iter().map(|j|&j.id).collect::<Vec<_>>(),"sync":sync})
+    }
+
+    fn transfer_folder(&self, op: &str) -> Result<Value> {
         ensure!(
             !self.beatport.task.lock().active,
             "Wait for the queue to finish or cancel downloads first."
         );
-        match op {
-            "folder" => {
-                let folder = if self.qa.is_empty() {
-                    let Some(p) = rfd::FileDialog::new()
-                        .set_title("Where should Beatport downloads go?")
-                        .pick_folder()
-                    else {
-                        return Ok(Value::Null);
-                    };
-                    p
-                } else {
-                    self.root.join("Downloads")
-                };
-                ensure!(
-                    folder.is_absolute()
-                        && !folder.to_string_lossy().starts_with(r"\\")
-                        && folder.is_dir(),
-                    "Choose a local downloads folder"
-                );
-                let _writer = self.files.lock();
-                let mut data = self.data.lock();
-                let prior = data.catalog.beatport.folder.replace(folder.clone());
-                if let Err(e) = self.store_collection(&mut data) {
-                    data.catalog.beatport.folder = prior;
-                    return Err(e);
-                }
-                self.generation.fetch_add(1, Ordering::Relaxed);
-                Ok(json!(folder))
-            }
-            "scan" => self.bp_scan(&self.bp_folder()),
-            "scan_folder" => {
-                let path = if self.qa.is_empty() {
-                    let Some(p) = rfd::FileDialog::new()
-                        .set_title("Find Beatport purchases in this music folder and subfolders")
-                        .pick_folder()
-                    else {
-                        return Ok(Value::Null);
-                    };
-                    p
-                } else {
-                    self.root.join("Downloads")
-                };
-                ensure!(
-                    path.is_absolute()
-                        && !path.to_string_lossy().starts_with(r"\\")
-                        && path.is_dir(),
-                    "Choose a local music folder"
-                );
-                self.bp_scan(&path)
-            }
+        let (title, invalid) = match op {
+            "scan" => return self.bp_scan(&self.bp_folder()),
+            "folder" => (
+                "Where should Beatport downloads go?",
+                "Choose a local downloads folder",
+            ),
+            "scan_folder" => (
+                "Find Beatport purchases in this music folder and subfolders",
+                "Choose a local music folder",
+            ),
             _ => bail!("Unknown Beatport action"),
+        };
+        let folder = if self.qa.is_empty() {
+            let Some(p) = rfd::FileDialog::new().set_title(title).pick_folder() else {
+                return Ok(Value::Null);
+            };
+            p
+        } else {
+            self.root.join("Downloads")
+        };
+        ensure!(
+            folder.is_absolute() && !folder.to_string_lossy().starts_with(r"\\") && folder.is_dir(),
+            "{invalid}"
+        );
+        if op == "scan_folder" {
+            return self.bp_scan(&folder);
         }
+        let _writer = self.files.lock();
+        let mut data = self.data.lock();
+        let prior = data.catalog.beatport.folder.replace(folder.clone());
+        if let Err(e) = self.store_collection(&mut data) {
+            data.catalog.beatport.folder = prior;
+            return Err(e);
+        }
+        if prior.as_ref() != Some(&folder) {
+            self.preferences.touched("beatport.folder");
+        }
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        Ok(json!(folder))
     }
     fn save_bp_list(&self, op: &str, v: &Value) -> Result<Value> {
         let id = track_id(v)?;
@@ -253,7 +233,12 @@ impl Desk {
         );
         let key = format!("bp-{kind}-{id}");
         let epoch = self.bp_epoch();
+        if self.beatport.sync.lock().paused() {
+            return Err(store::Busy(None).into());
+        }
+        self.beatport.lists_wanted.fetch_add(1, Ordering::Relaxed);
         let _one = self.beatport.lists.lock();
+        self.beatport.lists_wanted.fetch_sub(1, Ordering::Relaxed);
         let original = self.data.lock().catalog.beatport.sets.get(&key).cloned();
         let (saved, skipped) = if op == "save_playlist" {
             let name = field::<String>(v, "name")?;
@@ -323,9 +308,7 @@ impl Desk {
             Ok(())
         });
         if outcome.is_err() {
-            self.warn(
-                "Couldn’t read Rekordbox’s Beatport playlists. Your lists are unchanged.".into(),
-            );
+            self.warn("Couldn’t read Rekordbox’s Beatport playlists.".into());
         }
         // Retry only after Rekordbox writes again, not on every refresh.
         *self.beatport.cache.lock() = Some(stamp);

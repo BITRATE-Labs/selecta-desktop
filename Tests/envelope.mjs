@@ -4,7 +4,6 @@ import {
   bandLevels,
   bandReach,
   classicBands,
-  division,
   envelope,
   heldBands,
   keepSwings,
@@ -85,19 +84,7 @@ const row = new Uint8Array(400);
 row.set(hard);
 assert.ok(envelope(row, 0, 100) < 0.45 * envelope(hard, 0, 1));
 assert.deepEqual(envelope(row, 0.21, 0.4), envelope(hard, 0.21, 0.4));
-for (let a = 0; a < 4; a++)
-  for (let b = 0; b < 4; b++) {
-    const down = a * 4 + 16 * b;
-    assert.equal(division(down, a, b), 64);
-    assert.equal(division(down + 64, a, b), 64);
-    assert.equal(division(down, a, b, false), 16);
-    assert.equal(division(down + 16, a, b), 16);
-    assert.equal(division(down + 4, a, b), 4);
-    assert.equal(division(down + 3, a, b), 1);
-  }
-console.log(
-  "PASS waveform contrast, silence, peak pooling and all phrase offsets",
-);
+console.log("PASS waveform contrast, silence and peak pooling");
 
 const quiet = Uint8Array.from(
   Array.from({ length: 400 }, () => [144, 88, 67, 40]).flat(),

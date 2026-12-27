@@ -1,6 +1,9 @@
 //! Small, per-profile preferences. The audio thread never reads a file or
 //! waits for the writer. Changed preferences coalesce before reaching storage.
 use super::*;
+mod choices;
+pub use choices::Saved;
+use choices::State;
 
 #[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Debug)]
 #[serde(default)]
@@ -15,6 +18,28 @@ struct Last {
 /// Studio stems cache sizes in GB. 0 is no limit.
 pub const STEM_CACHE: [u8; 6] = [1, 2, 4, 8, 16, 0];
 
+/// Both the deck arrows and the controller's cue call buttons use these.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub struct Stops {
+    pub stop_memory: bool,
+    pub stop_hot: bool,
+    pub stop_loops: bool,
+    pub stop_sections: bool,
+    pub stop_notes: bool,
+}
+impl Default for Stops {
+    fn default() -> Self {
+        Self {
+            stop_memory: true,
+            stop_hot: false,
+            stop_loops: true,
+            stop_sections: false,
+            stop_notes: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -23,7 +48,9 @@ pub struct Settings {
     pub remember: bool,
     pub live_eject: bool,
     pub smart_load: bool,
-    pub seek_timeout_ms: u32,
+    #[serde(flatten)]
+    pub stops: Stops,
+    pub analysis_bpm: rhythm::BpmRange,
     pub confirm_close: bool,
     /// Closing the window leaves an icon in the Windows tray.
     pub keep_in_tray: bool,
@@ -47,7 +74,8 @@ impl Default for Settings {
             remember: true,
             live_eject: false,
             smart_load: true,
-            seek_timeout_ms: 2000,
+            stops: Stops::default(),
+            analysis_bpm: rhythm::BpmRange::default(),
             confirm_close: true,
             keep_in_tray: false,
             tray_ask: true,
@@ -64,14 +92,10 @@ impl Default for Settings {
 impl Settings {
     /// Saved settings, repaired where a value is out of range.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let mut saved: serde_json::Value = serde_json::from_slice(bytes)?;
-        if let Some(last) = saved.get_mut("last").and_then(|v| v.as_array_mut())
-            && last.len() == 4
-        {
-            last.resize(DECKS, serde_json::json!({}));
-        }
-        let mut s: Self = serde_json::from_value(saved)?;
-        s.seek_timeout_ms = s.seek_timeout_ms.min(5000);
+        Ok(Saved::parse(bytes)?.section::<Self>("").repaired())
+    }
+    fn repaired(self) -> Self {
+        let mut s = self;
         s.speakers = s.speakers.clamp(0., 1.);
         if !STEM_CACHE.contains(&s.stem_cache) {
             s.stem_cache = Self::default().stem_cache;
@@ -86,7 +110,7 @@ impl Settings {
             deck.assign = deck.assign.filter(|a| (-1..=1).contains(a));
             deck.page = deck.page.min(1);
         }
-        Ok(s)
+        s
     }
     fn last(&self, side: usize) -> Last {
         if self.remember {
@@ -139,28 +163,29 @@ impl Settings {
             Choice::KeepInTray => self.keep_in_tray = on,
             Choice::TrayAsk => self.tray_ask = on,
             Choice::SmartLoad => self.smart_load = on,
+            Choice::StopMemory => self.stops.stop_memory = on,
+            Choice::StopHot => self.stops.stop_hot = on,
+            Choice::StopLoops => self.stops.stop_loops = on,
+            Choice::StopSections => self.stops.stop_sections = on,
+            Choice::StopNotes => self.stops.stop_notes = on,
             Choice::LiveEject => self.live_eject = on,
             Choice::Studio => self.studio = on,
-            Choice::Sync => {
-                self.sync = on;
-                for deck in &mut self.last {
-                    deck.sync = None;
-                }
-            }
-            Choice::Lock => {
-                self.lock = on;
-                for deck in &mut self.last {
-                    deck.lock = None;
-                }
-            }
-            Choice::Reset => {
-                *self = Self {
-                    monitor: self.monitor,
-                    speakers: self.speakers,
-                    output: self.output,
-                    ..Self::default()
-                }
-            }
+            Choice::Sync => self.sync_by_default(on),
+            Choice::Lock => self.lock_by_default(on),
+        }
+    }
+
+    fn sync_by_default(&mut self, on: bool) {
+        self.sync = on;
+        for deck in &mut self.last {
+            deck.sync = None;
+        }
+    }
+
+    fn lock_by_default(&mut self, on: bool) {
+        self.lock = on;
+        for deck in &mut self.last {
+            deck.lock = None;
         }
     }
 }
@@ -173,17 +198,21 @@ pub enum Choice {
     Remember,
     LiveEject,
     SmartLoad,
+    StopMemory,
+    StopHot,
+    StopLoops,
+    StopSections,
+    StopNotes,
     ConfirmClose,
     KeepInTray,
     TrayAsk,
     Studio,
-    Reset,
 }
 
 /// Where settings are kept: a file on Windows, IndexedDB in the browser.
 pub trait Store: Send + Sync {
     /// The settings changed. Save them without blocking the caller.
-    fn changed(&self, now: Settings);
+    fn changed(&self, now: &Saved);
     /// Wait until the last change is saved.
     fn flush(&self) {}
     /// A read or save failure, reported once.
@@ -192,34 +221,36 @@ pub trait Store: Send + Sync {
     }
 }
 
+#[derive(Clone)]
 pub struct Profile {
-    current: Mutex<Settings>,
-    store: Box<dyn Store>,
+    current: Arc<Mutex<State>>,
+    store: Arc<dyn Store>,
 }
 
 impl Profile {
-    pub fn new(value: Settings, store: Box<dyn Store>) -> Self {
+    pub fn new(saved: Saved, store: Box<dyn Store>) -> Self {
         Self {
-            current: Mutex::new(value),
-            store,
+            current: Arc::new(Mutex::new(State::open(saved, store.as_ref()))),
+            store: Arc::from(store),
         }
     }
     pub fn get(&self) -> Settings {
-        *self.current.lock()
+        self.current.lock().settings
     }
     fn update(&self, f: impl FnOnce(&mut Settings)) {
-        let mut s = self.current.lock();
-        let old = *s;
-        f(&mut s);
-        if *s != old {
-            self.store.changed(*s);
+        let mut state = self.current.lock();
+        let old = state.settings;
+        f(&mut state.settings);
+        let new = state.settings;
+        if new != old {
+            state.saved.record("", &old, &new);
+            self.store.changed(&state.saved);
         }
     }
     pub fn deck_setting(&self, v: &Value) -> Result<()> {
-        if v["setting"] == "seek_timeout_ms" {
-            let ms: u32 = field(v, "value")?;
-            ensure!(ms <= 5000, "Choose a seek timeout up to 5 seconds");
-            self.update(|s| s.seek_timeout_ms = ms);
+        if v["setting"] == "analysis_bpm" {
+            let range = field(v, "value")?;
+            self.update(|s| s.analysis_bpm = range);
         } else {
             self.change(field(v, "setting")?, field(v, "on")?);
         }
@@ -262,11 +293,47 @@ impl Profile {
 }
 
 #[cfg(test)]
-mod seek_tests {
+mod tests {
     use super::*;
     struct Memory;
     impl Store for Memory {
-        fn changed(&self, _: Settings) {}
+        fn changed(&self, _: &Saved) {}
+    }
+    #[test]
+    fn cue_stops_are_independent_persistent_and_reset_together() -> Result<()> {
+        let profile = Profile::new(Saved::default(), Box::new(Memory));
+        let defaults = profile.get();
+        let controls = [
+            ("stop_memory", true),
+            ("stop_hot", false),
+            ("stop_loops", true),
+            ("stop_sections", false),
+            ("stop_notes", false),
+        ];
+        for (key, start) in controls {
+            assert_eq!(json!(defaults)[key], start);
+            profile.deck_setting(&json!({"setting":key,"on":!start}))?;
+        }
+        let reopen = |p: &Profile| -> Result<Profile> {
+            let bytes = serde_json::to_vec(&p.request(&json!({}))?["values"])?;
+            Ok(Profile::new(Saved::parse(&bytes)?, Box::new(Memory)))
+        };
+        let restored = reopen(&profile)?;
+        assert_eq!(
+            restored.get().stops,
+            Stops {
+                stop_memory: false,
+                stop_hot: true,
+                stop_loops: false,
+                stop_sections: true,
+                stop_notes: true
+            }
+        );
+        for (key, start) in controls {
+            restored.deck_setting(&json!({"setting":key,"on":start}))?;
+        }
+        assert_eq!(reopen(&restored)?.get().stops, defaults.stops);
+        Ok(())
     }
     #[test]
     fn four_deck_preferences_preserve_existing_choices() -> Result<()> {
@@ -278,19 +345,51 @@ mod seek_tests {
         Ok(())
     }
     #[test]
-    fn room_seek_timeout_is_bounded_and_survives_reload() -> Result<()> {
-        let profile = Profile::new(Settings::parse(b"{}")?, Box::new(Memory));
-        assert_eq!(profile.get().seek_timeout_ms, 2000);
-        for ms in [0, 500, 5000] {
-            profile.deck_setting(&json!({"setting":"seek_timeout_ms","value":ms}))?;
-            let restored = Settings::parse(&serde_json::to_vec(&profile.get())?)?;
-            assert_eq!(restored.seek_timeout_ms, ms);
+    fn analysis_limits_can_be_cleared_independently_saved_and_reset() -> Result<()> {
+        let p = Profile::new(Saved::default(), Box::new(Memory));
+        let before = p.request(&json!({"first": {}, "from": null}))?;
+        let initial = json!({"min":90,"max":200});
+        let set = |value: Value| p.deck_setting(&json!({"setting":"analysis_bpm","value":value}));
+        assert_eq!(before["defaults"]["analysis_bpm"], initial);
+        assert!(before["values"].get("analysis_bpm").is_none());
+        for value in [
+            json!({"min":null,"max":155}),
+            json!({"min":123,"max":null}),
+            json!({"min":null,"max":null}),
+            json!({"min":120,"max":160}),
+        ] {
+            set(value.clone())?;
+            assert_eq!(p.request(&json!({}))?["values"]["analysis_bpm"], value);
+            let restored = Settings::parse(&serde_json::to_vec(&p.get())?)?;
+            assert_eq!(json!(restored.analysis_bpm), value);
         }
-        assert!(
-            profile
-                .deck_setting(&json!({"setting":"seek_timeout_ms","value":6000}))
-                .is_err()
-        );
+        assert!(set(json!({"min":180,"max":140})).is_err());
+        assert_eq!(json!(p.get().analysis_bpm), json!({"min":120,"max":160}));
+        set(initial)?;
+        let after = p.request(&json!({"clear":["analysis_bpm"]}))?;
+        assert!(after["values"].get("analysis_bpm").is_none());
+        let restored = Settings::parse(br#"{"sync":true,"analysis_bpm":{"min":189,"max":98}}"#)?;
+        assert!(restored.sync);
+        assert_eq!(restored.analysis_bpm, rhythm::BpmRange::default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_retired_wait_time_cannot_override_room_timing() -> Result<()> {
+        for ms in [0, 500, 5000] {
+            let saved = Saved::parse(&serde_json::to_vec(
+                &json!({"seek_timeout_ms": ms,"sync":true}),
+            )?)?;
+            let profile = Profile::new(saved, Box::new(Memory));
+            let snapshot = profile.request(&json!({"first":{}, "from":"0.8.0"}))?;
+            assert_eq!(snapshot["values"], json!({"sync":true}));
+            assert!(snapshot["defaults"].get("seek_timeout_ms").is_none());
+            assert!(
+                profile
+                    .deck_setting(&json!({"setting":"seek_timeout_ms","value":ms}))
+                    .is_err()
+            );
+        }
         Ok(())
     }
 }

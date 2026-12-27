@@ -3,16 +3,12 @@ use super::*;
 use serde_json::Value;
 mod voice;
 
-pub(super) const MINOR: u16 = 12;
 pub(super) const MAX_BYTES: usize = 64 * 1024;
 const MAX_MESSAGES: usize = 64;
 
 impl Person {
     pub(super) fn can_share(&self) -> bool {
-        self.connected
-            && self.live
-            && self.access != Access::Listener
-            && self.build.network.minor >= MINOR
+        self.connected && self.live && self.access != Access::Listener
     }
 }
 
@@ -21,6 +17,8 @@ pub(crate) struct LibraryMail {
     voice: VecDeque<(Actor, String)>,
     messages: VecDeque<(Actor, String)>,
     requests: VecDeque<(Actor, usize, Id)>,
+    /// The last load asked for on each deck, and the deck's revision then.
+    asked: [Option<(Actor, Id, u64)>; DECKS],
 }
 
 impl LibraryMail {
@@ -55,10 +53,7 @@ impl Session {
     pub fn library_peers(&self) -> Vec<Actor> {
         let s = self.status.lock();
         let Some(g) = &s.group else { return vec![] };
-        if !s.online
-            || g.network.minor < MINOR
-            || !g.people.iter().any(|p| p.role == s.role && p.can_share())
-        {
+        if !s.online || !g.people.iter().any(|p| p.role == s.role && p.can_share()) {
             return vec![];
         }
         g.people
@@ -98,7 +93,25 @@ impl Session {
             "Choose a track and deck"
         );
         let rev = self.planned().decks[side].rev;
+        self.library_mail.lock().asked[side] = Some((owner, id, rev));
         self.library_action(owner, Local::LibraryRequest(owner, side, id, rev))
+    }
+
+    /// The owner had to read this track first. Ask again for the file it is,
+    /// on each deck that still waits for it. None of them waits for a refusal.
+    pub fn library_opened(&self, owner: Actor, id: Id, file: Option<Id>) -> Result<()> {
+        let asked = self.library_mail.lock().asked.each_mut().map(|load| {
+            let load = load.take_if(|(who, track, _)| (*who, *track) == (owner, id));
+            load.map(|(.., rev)| rev)
+        });
+        for (side, rev) in asked.into_iter().enumerate() {
+            if let Some(file) = file
+                && let Some(rev) = rev.filter(|rev| self.planned().decks[side].rev == *rev)
+            {
+                self.library_action(owner, Local::LibraryRequest(owner, side, file, rev))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn drain_library_loads(&self) -> Vec<(Actor, usize, Id)> {

@@ -127,7 +127,7 @@ function play(gain) {
       view: () => ({
         ...{ id: "a" + gain, rev: 1, bpm, beat, level: 0.7, playing: true },
         ...{ length: audio.length, pos: frame, grid: 0, drop: 0, heard: true },
-        ...{ barOffset: 0, phraseOffset: 0, loop_in: 0, loop_out: 0 },
+        ...{ loop_in: 0, loop_out: 0 },
       }),
     });
     const { signal: s } = ears.frame(t, music);
@@ -196,7 +196,7 @@ function listen(seconds, change, { playing = true, row } = {}) {
       view: () => ({
         ...{ id: "loud", rev: 1, bpm, beat, level: 0.7, playing },
         ...{ length: rate * 200, pos: f * 800, grid: 0, drop: 0, heard: true },
-        ...{ barOffset: 0, phraseOffset: 0, loop_in: 0, loop_out: 0 },
+        ...{ loop_in: 0, loop_out: 0 },
         bins: loud,
       }),
     });
@@ -258,7 +258,7 @@ assert.deepEqual(landingsOf(bins, 8, 0), [32]);
       view: () => ({
         ...{ id: "due", rev: 1, bpm, beat, level: 0.7, playing: true },
         ...{ length: beat * 64, pos, grid: 0, drop: 0, heard: true },
-        ...{ barOffset: 0, phraseOffset: 0, loop_in: 0, loop_out: 0 },
+        ...{ loop_in: 0, loop_out: 0 },
         bins,
       }),
     });

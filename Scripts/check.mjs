@@ -56,7 +56,7 @@ const older = [
   "stage-music",
   "shader-director",
   "shader-mix",
-  "shader-body",
+  "shader-logo",
   "shader-signals",
   "shader-flash",
   "shader-mark",
@@ -74,6 +74,7 @@ const web = () => [
   run(process.execPath, "Scripts/check-private.mjs"),
   run(process.execPath, "Tests/selecta/vault-vector.mjs"),
   run("python", "Tests/beatport-reader.py"),
+  run("python", "Tests/same-recording/score.py", "test"),
   run("cargo", "fmt", "--all", "--", "--check"),
   js(
     "prettier/bin/prettier.cjs",

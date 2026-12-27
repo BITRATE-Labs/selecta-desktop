@@ -54,8 +54,8 @@ impl Host {
     }
 
     /// Another desktop DJ joining a room, with its own paced output. A
-    /// desktop DJ waits for the audio already played, then replays the
-    /// last 20 s (`rejoin::SETTLE`), within `seconds`.
+    /// desktop DJ replays the last 20 s (`rejoin::SETTLE`) within `seconds`.
+    /// Older audio for the exact mix can keep arriving after it goes live.
     pub fn join(lib: Library, invite: &str, name: &str, seconds: f64) -> Result<Self> {
         let session = Arc::new(Session::room(lib, invite, name, Faults::default())?);
         let stop = Arc::new(AtomicBool::new(false));
@@ -69,13 +69,24 @@ impl Host {
         );
         thread::spawn(move || {
             let mut block = [Output::default(); 240];
+            // A microphone that hums. It is heard once the room is told.
+            let hum = std::array::from_fn::<_, 240, _>(|i| ExternalFrame {
+                mic: [(i as f32 / 240. * std::f32::consts::TAU).sin() * 0.2; 2],
+                ..Default::default()
+            });
+            let mut input = LineFeed {
+                mic: true,
+                frames: &hum,
+                ..Default::default()
+            };
+            input.controls.mic = 1;
             let start = Instant::now();
             let mut count = 0u64;
             while !done.load(Ordering::Acquire) {
                 let at = wall_us();
                 let mut l = live.lock();
                 let first = l.mix.frame;
-                l.render(&mut block);
+                l.render_local(&mut block, input);
                 let end = l.mix.frame;
                 drop(l);
                 proofs.lock().note(first, end, &block, at);
@@ -223,7 +234,8 @@ mod tests {
                 deck.ready()
                     && deck.id == track.id
                     && deck.owner == Some(from)
-                    && deck.has_grid == Some(track.has_grid)
+                    // The owner measured it on the way.
+                    && deck.has_grid == Some(true)
                     && deck.marks.bpm == track.marks.bpm
             })?;
         }
@@ -333,12 +345,27 @@ mod tests {
         assert!(e.to_string().starts_with("unknown variant"), "{e}");
     }
 
+    type Lanes = [tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>; 2];
+
+    fn dial_lanes(url: &str) -> Lanes {
+        let addr = url
+            .strip_prefix("ws://")
+            .unwrap()
+            .trim_end_matches("/selecta");
+        let dial = || {
+            let s = std::net::TcpStream::connect(addr).unwrap();
+            let (ws, _) = tungstenite::client(url, MaybeTlsStream::Plain(s)).unwrap();
+            if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+                s.set_nonblocking(true).unwrap();
+            }
+            ws
+        };
+        [dial(), dial()]
+    }
+
     /// A web page's sockets for a polled DJ: what `Action`s ask for.
     struct Page {
-        lanes: Vec<(
-            u32,
-            [tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>; 2],
-        )>,
+        lanes: Vec<(u32, Lanes)>,
     }
     impl Page {
         fn serve(&mut self, dj: &Session, now: f64) {
@@ -347,21 +374,7 @@ mod tests {
             while let Some(a) = room.action() {
                 match a {
                     Action::Dial(conn, url) => {
-                        let addr = url
-                            .strip_prefix("ws://")
-                            .unwrap()
-                            .trim_end_matches("/selecta");
-                        let dial = || {
-                            let s = std::net::TcpStream::connect(addr).unwrap();
-                            let (ws, _) =
-                                tungstenite::client(url.as_str(), MaybeTlsStream::Plain(s))
-                                    .unwrap();
-                            if let MaybeTlsStream::Plain(s) = ws.get_ref() {
-                                s.set_nonblocking(true).unwrap();
-                            }
-                            ws
-                        };
-                        self.lanes.push((conn, [dial(), dial()]));
+                        self.lanes.push((conn, dial_lanes(&url)));
                     }
                     Action::Send(conn, lane, data) => {
                         if let Some((_, ws)) = self.lanes.iter_mut().find(|(c, _)| *c == conn) {
@@ -516,6 +529,26 @@ mod tests {
         same_mix(&witness.proofs, &host.witness.lock().proofs);
     }
 
+    fn listen_and_tick(ear: &mut Listener, lanes: &mut Lanes, now: impl Fn() -> f64) -> Result<()> {
+        for (i, ws) in lanes.iter_mut().enumerate() {
+            while let Ok(m) = ws.read() {
+                if let Message::Binary(data) = m {
+                    ear.receive(i, &data, now())?;
+                }
+            }
+        }
+        ear.tick(now())
+    }
+
+    fn send_replies(ear: &mut Listener, lanes: &mut Lanes) {
+        while let Some((i, data)) = ear.outgoing() {
+            let _ = lanes[i].send(Message::Binary(data.into()));
+        }
+        for ws in lanes {
+            let _ = ws.flush();
+        }
+    }
+
     fn listen_across_a_drop(exact: bool) -> (Vec<Proof>, Vec<Proof>) {
         let _room = ONE_ROOM.lock();
         let dir = tempfile::tempdir().unwrap();
@@ -528,23 +561,12 @@ mod tests {
             host.press(|s| s.change(0, Op::Rider, 0.)).unwrap();
         }
         host.play(&a, &b).unwrap();
+        host.press(|_| Change::new(0, Op::Mic, 2.)).unwrap();
 
         let mut ear = Listener::new(&host.invite, "Ear", 44_100).unwrap();
         ear.exact = exact;
         let url = ear.endpoint();
-        let addr = url
-            .strip_prefix("ws://")
-            .unwrap()
-            .trim_end_matches("/selecta");
-        let dial = || {
-            let s = std::net::TcpStream::connect(addr).unwrap();
-            let (ws, _) = tungstenite::client(url.as_str(), MaybeTlsStream::Plain(s)).unwrap();
-            if let MaybeTlsStream::Plain(s) = ws.get_ref() {
-                s.set_nonblocking(true).unwrap();
-            }
-            ws
-        };
-        let mut lanes = [dial(), dial()];
+        let mut lanes = dial_lanes(&url);
         let start = Instant::now();
         let now = || start.elapsed().as_secs_f64() * 1000.;
         ear.restart(now());
@@ -565,20 +587,7 @@ mod tests {
                 "Stuck at step {step}: {}",
                 ear.view()
             );
-            let mut result = Ok(());
-            for (i, ws) in lanes.iter_mut().enumerate() {
-                while result.is_ok()
-                    && let Ok(m) = ws.read()
-                {
-                    if let Message::Binary(data) = m {
-                        result = ear.receive(i, &data, now());
-                    }
-                }
-            }
-            if result.is_ok() {
-                result = ear.tick(now());
-            }
-            if let Err(e) = result {
+            if let Err(e) = listen_and_tick(&mut ear, &mut lanes, now) {
                 // Late output, a paused clock or a silent socket on a starved
                 // computer: the page reconnects. Anything else is a bug.
                 assert!(
@@ -591,14 +600,9 @@ mod tests {
                 );
                 late += 1;
                 ear.restart(now());
-                lanes = [dial(), dial()];
+                lanes = dial_lanes(&url);
             }
-            while let Some((i, data)) = ear.outgoing() {
-                let _ = lanes[i].send(Message::Binary(data.into()));
-            }
-            for ws in &mut lanes {
-                let _ = ws.flush();
-            }
+            send_replies(&mut ear, &mut lanes);
             // A 10 ms callback at 44.1 kHz, paced by the wall clock.
             while (device as f64) < start.elapsed().as_secs_f64() * 44_100. {
                 ear.render(&mut out);
@@ -622,7 +626,7 @@ mod tests {
                     }
                     thread::sleep(Duration::from_millis(300));
                     ear.restart(now());
-                    lanes = [dial(), dial()];
+                    lanes = dial_lanes(&url);
                     live_since = None;
                     step = 2
                 }
@@ -631,8 +635,13 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(2));
         }
+        assert_rejoined(&mut ear, &host, late)
+    }
+
+    fn assert_rejoined(ear: &mut Listener, host: &Host, late: u64) -> (Vec<Proof>, Vec<Proof>) {
         let view = ear.view();
         assert_eq!(view["phase"], "live", "{view}");
+        assert!(ear.live.mix.board.mic.is_some() && ear.live.mix.heard_through() > 0);
         // A rejoin before the first sync isn't counted as a reconnect.
         let reconnects = view["reconnects"].as_u64().unwrap();
         assert!((1..=1 + late).contains(&reconnects), "{view}");

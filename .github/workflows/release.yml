@@ -45,7 +45,7 @@ jobs:
           gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n selecta-provenance -D release
           cd release
           version="${GITHUB_REF_NAME#v}"
-          for file in Selecta-win-x64.zip "Selecta-$version-x64-Setup.exe" notice.json; do
+          for file in Selecta-win-x64.zip "Selecta-$version-x64-Setup.exe" notice.json build-notes.json; do
             gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --bundle provenance.sigstore.json \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/check.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "refs/heads/release/$version" \
@@ -53,7 +53,7 @@ jobs:
           done
           {
             echo 'sums<<END'
-            sha256sum Selecta-win-x64.zip "Selecta-$version-x64-Setup.exe" notice.json provenance.sigstore.json
+            sha256sum Selecta-win-x64.zip "Selecta-$version-x64-Setup.exe" notice.json build-notes.json provenance.sigstore.json
             echo END
           } >> "$GITHUB_OUTPUT"
 

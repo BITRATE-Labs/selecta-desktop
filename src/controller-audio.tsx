@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { complain, send, type Snapshot } from "./api";
 import { on } from "./flags";
-import { crashedOpening, hasPairs, openAsio } from "./audio-routing";
+import { crashedOpening, openAsio } from "./audio-routing";
 import {
   audioMove,
   audioNeed,
@@ -20,41 +20,34 @@ import { StopFirst } from "./stop-first";
 import { agentGo } from "./stop-rules";
 import "./updates.css";
 
-const key = (model: string) => "selecta.asio.connect.v1." + model;
-function preference(model: string): Preference {
-  try {
-    const value = localStorage.getItem(key(model));
-    if (value === "always" || value === "never") return value;
-  } catch {
-    /* Storage unavailable. Ask each time. */
-  }
-  return "ask";
-}
-function remember(model: string, choice: string) {
-  try {
-    localStorage.setItem(key(model), choice);
-  } catch {
-    /* The current choice still applies. */
-  }
-}
-// The connected controller, and any other with a saved choice.
+import { getSetting, setSetting, useSetting } from "./settings-store";
+const preference = (model: string) =>
+  getSetting("asio.connect", model) as Preference;
+const remember = (model: string, choice: string) =>
+  setSetting("asio.connect", choice, model);
+
 export function ControllerAudioSetting({ model }: { model?: string | null }) {
-  return ["FLX4", "FLX6", "FLX10"]
-    .filter((m) => m === model || preference(m) !== "ask")
-    .map((m) => (
-      <label key={m}>
-        When a DDJ-{m} connects
-        <select
-          data-id={"asio-connect-" + m}
-          defaultValue={preference(m)}
-          onChange={(e) => remember(m, e.currentTarget.value)}
-        >
-          <option value="ask">Ask to use its ASIO driver</option>
-          <option value="always">Always switch to its ASIO driver</option>
-          <option value="never">Don’t ask</option>
-        </select>
-      </label>
-    ));
+  return ["FLX4", "FLX6", "FLX10"].map((m) => (
+    <ControllerChoice key={m} m={m} active={model === m} />
+  ));
+}
+function ControllerChoice({ m, active }: { m: string; active: boolean }) {
+  const current = useSetting("asio.connect", m);
+  if (!active && current === "ask") return null;
+  return (
+    <label key={m}>
+      When a DDJ-{m} connects
+      <select
+        data-id={"asio-connect-" + m}
+        value={current}
+        onChange={(e) => remember(m, e.currentTarget.value)}
+      >
+        <option value="ask">Ask to use its ASIO driver</option>
+        <option value="always">Always switch to its ASIO driver</option>
+        <option value="never">Never switch to its ASIO driver</option>
+      </select>
+    </label>
+  );
 }
 
 // Opens by itself, so it never takes focus or blocks the decks. It sits over
@@ -84,9 +77,7 @@ export function StopForAudio({
     <StopFirst
       title="Switch audio now?"
       why={[
-        "Your sound cuts for a moment. Your decks" +
-          (s.record ? " and recording" : "") +
-          " keep going." +
+        "Sound cuts for a moment." +
           (micOn(s) ? " Your microphone turns off." : ""),
       ]}
       keep="Keep current audio"
@@ -102,6 +93,41 @@ export function StopForAudio({
 // desk next looks for controllers, every 1.25 s.
 const UNPLUGGING = 3000;
 type Ask = { model: string; driver: string; busy: boolean };
+type Connection = {
+  model?: string;
+  gone?: Gone;
+  // The controller's own driver while it is the output.
+  own?: string;
+  // When Selecta opened it, and the last snapshot from before that.
+  opened?: number;
+  before?: Snapshot;
+  // How often it stopped by itself, soon after opening, while connected.
+  // Set, even to 0: only dead sound still needs the driver.
+  stops?: number;
+  declined?: boolean;
+};
+
+function nextConnection(
+  last: Connection,
+  model: string | undefined,
+): Connection {
+  const gone = last.model ? { model: last.model, at: Date.now() } : last.gone;
+  const same = !!model && sameConnection(last.gone, model, Date.now());
+  return {
+    model,
+    gone,
+    declined: !model || same ? last.declined : undefined,
+  };
+}
+
+function lostDriver(last: Connection) {
+  // A short dropout can bring MIDI back before the driver gives up.
+  // After a minute of sound, a failure is a new one.
+  const soon = Date.now() - (last.opened ?? 0) < 60_000;
+  last.stops = (soon ? (last.stops ?? 0) : 0) + 1;
+  last.declined = undefined;
+}
+
 export function ControllerAudio({
   s,
   ready,
@@ -116,18 +142,9 @@ export function ControllerAudio({
   settle: (settled: boolean) => void;
 }) {
   const [ask, setAsk] = useState<Ask>();
-  const [quiet, setQuiet] = useState(false);
   const latest = useRef(s);
   const covered = useRef(blocked);
-  const link = useRef<{
-    model?: string;
-    gone?: Gone;
-    // The controller's own driver while it is the output.
-    own?: string;
-    // How often that driver stopped by itself with the controller connected.
-    stops?: number;
-    declined?: boolean;
-  }>({});
+  const link = useRef<Connection>({});
   const pending = useRef(false);
   const working = useRef(false);
   // Answered for this connection. Opening the driver clears it again.
@@ -152,14 +169,18 @@ export function ControllerAudio({
           (!latest.current.audio.running || !interruption(latest.current)) &&
           !document.querySelector("dialog[open]"),
       );
-      link.current.declined = undefined;
+      Object.assign(link.current, {
+        declined: undefined,
+        own: driver,
+        opened: Date.now(),
+        before: latest.current,
+      });
       pending.current = false;
       complain(
-        "Sound now plays through " +
+        "Sound: " +
           driver +
-          "." +
           (patch.phones == null
-            ? " Headphones are off. Choose their channels in Audio."
+            ? ". Headphones are off. Choose their channels in Audio."
             : ""),
       );
     } catch (e) {
@@ -168,12 +189,12 @@ export function ControllerAudio({
       else {
         complain(e);
         const { controller, audio } = latest.current;
-        if (
-          preference(model) === "always" &&
-          controller === model &&
-          !audio.running
-        )
-          setAsk({ model, driver, busy: false });
+        if (controller !== model || audio.running) return;
+        // A dialog ended the attempts. Go on when it closes.
+        if (document.querySelector("dialog[open]")) {
+          link.current.stops ??= 0;
+          pending.current = true;
+        } else setAsk({ model, driver, busy: false });
       }
     } finally {
       working.current = false;
@@ -199,6 +220,8 @@ export function ControllerAudio({
         pending.current = true;
         return;
       }
+      // The DJ has chosen another output since.
+      if (link.current.stops !== undefined && !dead(now)) return;
       const driver = controllerDriver(model, drivers);
       if (now.controller !== model || !driver) return;
       const move = audioMove({
@@ -213,7 +236,6 @@ export function ControllerAudio({
       setAsk(undefined);
       if (move === "switch") await open(model, driver, false);
       else if (move !== "none") {
-        setQuiet(false);
         setAsk({ model, driver, busy: move === "ask" });
       }
     } catch (e) {
@@ -223,36 +245,36 @@ export function ControllerAudio({
       settle(true);
     }
   }
-  useEffect(() => {
-    latest.current = s;
-    covered.current = blocked;
-    const model = s.controller ?? undefined;
+  function observeConnection(
+    model: string | undefined,
+    current: string | undefined,
+  ) {
     const last = link.current;
-    const current = s.audio.choice.asio?.device.driver;
+    const fresh = s !== last.before;
     if (model !== last.model) {
-      const gone = last.model
-        ? { model: last.model, at: Date.now() }
-        : last.gone;
-      const same = !!model && sameConnection(last.gone, model, Date.now());
-      link.current = {
-        model,
-        gone,
-        declined: !model || same ? last.declined : undefined,
-      };
+      link.current = nextConnection(last, model);
       if (model) pending.current = true;
-    } else if (model && last.own && !current && dead(s)) {
-      // A short dropout can bring MIDI back before the driver gives up.
-      last.stops = (last.stops ?? 0) + 1;
-      last.declined = undefined;
+    } else if (fresh && model && last.own && !current && dead(s)) {
+      lostDriver(last);
       pending.current = true;
     }
-    link.current.own =
-      current && model && controllerDriver(model, [current])
-        ? current
-        : undefined;
-    // Settled in Audio while the popup was open.
-    if (ask && (current === ask.driver || preference(ask.model) === "never"))
-      close();
+    rememberOutput(model, current, fresh);
+  }
+
+  function rememberOutput(
+    model: string | undefined,
+    current: string | undefined,
+    fresh: boolean,
+  ) {
+    // Between outputs, neither open nor failed, it stays the same.
+    if (fresh && (current || s.audio.running || dead(s) || !model))
+      link.current.own =
+        current && model && controllerDriver(model, [current])
+          ? current
+          : undefined;
+  }
+
+  function offerDriver(model: string | undefined) {
     if (working.current || !ready) return;
     if (!model || !pending.current || !on("asio")) return settle(true);
     // Let the first output open or fail before comparing against it.
@@ -262,6 +284,18 @@ export function ControllerAudio({
       return settle(true);
     pending.current = false;
     void connected(model);
+  }
+
+  useEffect(() => {
+    latest.current = s;
+    covered.current = blocked;
+    const model = s.controller ?? undefined;
+    const current = s.audio.choice.asio?.device.driver;
+    observeConnection(model, current);
+    // Settled in Audio while the popup was open.
+    if (ask && (current === ask.driver || preference(ask.model) === "never"))
+      close();
+    offerDriver(model);
   });
   // An offer ends with its connection. Plugging in decides again.
   if (ask && s.controller !== ask.model) setAsk(undefined);
@@ -291,19 +325,12 @@ export function ControllerAudio({
     >
       <div className="updatePanel">
         {silent ? (
-          <p>
-            Your {name} is connected, but sound has stopped. Open {ask.driver}?
-            Playing decks keep running.
-          </p>
+          <p>Sound has stopped. Open {ask.driver}?</p>
         ) : (
           <p>
-            Your {name} is connected. Sound is on{" "}
-            {choice.asio?.device.driver || choice.main || "Windows audio"}.
-            Switch to {ask.driver}?
+            {choice.asio?.device.driver || choice.main || "Windows audio"} →{" "}
+            {ask.driver}
           </p>
-        )}
-        {ask.model !== "FLX10" && !hasPairs(ask.driver) && (
-          <p>Headphones start off. Choose their channels in Audio.</p>
         )}
         {crashedOpening(ask.driver) && (
           <p className="amber">
@@ -311,23 +338,21 @@ export function ControllerAudio({
           </p>
         )}
         <div className="updateActions">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={quiet}
-              onChange={(e) => setQuiet(e.currentTarget.checked)}
-            />
-            Don’t ask again if I choose No
-          </label>
           <button
             data-id="asio-offer-no"
             data-agent="audio.offer.no"
+            onClick={close}
+          >
+            No
+          </button>
+          <button
+            data-id="asio-offer-never"
             onClick={() => {
-              if (quiet) remember(ask.model, "never");
+              remember(ask.model, "never");
               close();
             }}
           >
-            No
+            Never
           </button>
           <button
             data-id="asio-offer-always"

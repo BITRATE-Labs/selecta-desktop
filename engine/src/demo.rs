@@ -24,7 +24,6 @@ pub fn marks(index: usize) -> Marks {
         grid: 0.,
         cue: if index % 2 == 1 { bars(16.) as f64 } else { 0. },
         drop: bars(32.) as f64,
-        ..Default::default()
     }
 }
 

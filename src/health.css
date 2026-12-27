@@ -151,7 +151,8 @@ footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
 /* The last playlist can be scrolled clear of the line. Always there: a :has()
    on main would restyle the window with every button. */
 .sourceList {
-  padding-bottom: 34px;
+  --clear: 34px;
+  padding-bottom: var(--clear);
 }
 /* The sentence gives up its end before any control gives up room. */
 footer:not(.browsing) .healthNote {
@@ -212,14 +213,11 @@ footer:not(.browsing) .healthNote {
 }
 /* The size it will have, so the panel does not jump when it is read. */
 .healthNow {
-  min-height: 33.5rem;
+  min-height: 23.5rem;
   font-variant-numeric: tabular-nums;
 }
-.healthWell {
-  margin: 0 0 1.2rem;
-  color: var(--green);
-  font-size: 1.6rem;
-  font-weight: 650;
+.healthNow dl:empty {
+  display: none;
 }
 .healthNow h3 > span {
   margin-left: auto;
@@ -237,11 +235,6 @@ footer:not(.browsing) .healthNote {
 .healthNow figure {
   position: relative;
   margin: 0.8rem 0 0;
-}
-.healthNow figure > small {
-  position: absolute;
-  top: 0.4rem;
-  left: 0.7rem;
 }
 .healthNow figure svg {
   display: block;
@@ -273,11 +266,6 @@ footer:not(.browsing) .healthNote {
 }
 .healthNow :is(td, th) {
   padding: 0.2rem 0;
-}
-.healthNow caption {
-  caption-side: bottom;
-  padding-top: 0.6rem;
-  text-align: left;
 }
 .healthNow th {
   font-weight: 400;

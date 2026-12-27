@@ -19,6 +19,7 @@
 }
 .textSteps {
   display: flex;
+  margin-bottom: 1.4rem;
   flex-wrap: wrap;
   gap: 4px;
 }
@@ -90,14 +91,11 @@
 .quick > select {
   width: max(82px, 6.7em);
 }
-header {
-  min-height: 2.75rem;
-}
 footer {
   min-height: 2.1rem;
 }
 .menuList {
-  max-height: calc(100vh - 60px);
+  max-height: calc(100vh - max(60px, 3.4rem));
   overflow-y: auto;
   max-width: 92vw;
 }
@@ -106,15 +104,6 @@ footer {
 }
 :root:not([data-text="normal"]) .menuList button {
   min-height: 1.85em;
-}
-:root:is([data-text="large"], [data-text="largest"]) .menuBar > div > button {
-  padding-inline: 5px;
-}
-:root:is([data-text="large"], [data-text="largest"]) header nav span {
-  display: none;
-}
-:root:is([data-text="large"], [data-text="largest"]) .brand strong {
-  display: none;
 }
 :root:not([data-text="normal"]) .deckHead {
   height: clamp(32px, min(31cqh, 4.1rem), 94px);
@@ -229,18 +218,6 @@ footer {
     max-height: 245px;
   }
 }
-@media (max-width: 1020px) {
-  header .brand strong {
-    display: none;
-  }
-  header nav {
-    padding-left: 0;
-  }
-  .brand {
-    padding-right: 5px;
-    gap: 0;
-  }
-}
 @media (max-height: 630px) {
   main:not(.reviewMode) {
     --ceiling: clamp(313px, calc(100vh - 200px), 430px);
@@ -349,7 +326,7 @@ footer {
 }
 @container deck (min-width:750px) {
   .deck .instruments {
-    --tools: min(26cqw, 300px);
+    --tools: min(26cqw, 21rem, 300px);
     --transport: clamp(60px, 25cqh, 100px);
   }
 
@@ -387,13 +364,6 @@ footer {
   }
 }
 @media (min-width: 2000px) {
-  :root:is([data-text="large"], [data-text="largest"]) header nav span,
-  :root:is([data-text="large"], [data-text="largest"]) .brand strong {
-    display: inline;
-  }
-  :root:is([data-text="large"], [data-text="largest"]) .menuBar > div > button {
-    padding-inline: 12px;
-  }
   .mixer .chHeading b {
     font-size: min(1.4rem, 3.85cqw);
   }
@@ -431,7 +401,7 @@ footer {
   .paneCounts svg,
   footer button svg,
   .monitor .pfl svg {
-    width: min(1.65rem, 28px);
+    width: round(min(1.65rem, 28px), 2px);
     height: auto;
   }
   .paneCounts button {

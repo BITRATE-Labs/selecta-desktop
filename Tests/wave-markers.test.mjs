@@ -8,7 +8,11 @@ import {
   waveClick,
   wavePoints,
   waveSections,
+  nearestNote,
+  waveNotes,
+  sectionHint,
 } from "../src/wave-markers.ts";
+import { sections } from "../src/anatomy.ts";
 
 test("mix diamonds center pairs and grow sideways in two rows", () => {
   const layout = (count) =>
@@ -200,4 +204,126 @@ test("stacked playhead keeps the playing sample under the same pixel at every zo
       assert.equal(start + (span * percent) / 100, 3);
     }
   }
+});
+
+// Fixed glyph sizes make these geometry checks independent of installed fonts.
+const plan = (song, h = 72, span = 500, overview = false) =>
+  waveNotes(song, 500, h, span, overview, (s) => 7 * s.length);
+const song = {
+  mine: { cues: [{ key: "pad", at: 100, name: "Mix", slot: 0 }] },
+  notes: {
+    on: {
+      pad: { text: "Fade\nslowly" },
+      place: { text: "Leave room", hover: true },
+    },
+    places: [{ key: "place", at: 280, name: "Brass", end: 320 }],
+  },
+};
+
+test("a tag changes from name and note to name to icon only as zoom changes", () => {
+  const at = (span) => {
+    const [n] = plan(song, 72, span);
+    return [n.name, n.note, n.width];
+  };
+  assert.deepEqual(at(500), ["Mix", "Fade slowly", 137]);
+  assert.deepEqual(at(1000), ["Mix", "", 48]);
+  assert.deepEqual(at(2000), ["", "", 22]);
+  assert.deepEqual(at(4000), ["", "", 0]);
+  const flags = plan(song);
+  for (const scroll of [0, 21, 100, 128]) {
+    const tip = nearestNote(flags, (at) => at - scroll, 166 - scroll, 10, 72);
+    assert.deepEqual(tip, { at: 100, hint: "Mix\nFade\nslowly" });
+  }
+  const [, place] = flags;
+  assert.equal(place.width, 22);
+  assert.equal(place.note, "");
+  assert.equal(place.art.icon, "note");
+  assert.deepEqual(
+    nearestNote(flags, (n) => n, 291, 8, 72),
+    { at: 280, hint: "Brass\nLeave room" },
+  );
+  assert.equal(
+    nearestNote(flags, (n) => n, 291, 40, 72),
+    undefined,
+  );
+  assert.equal(nearestNote(flags, (n) => n, 280, 40, 72).at, 280);
+});
+
+test("private places are not cue clicks, including a ranged place on an overview", () => {
+  const points = wavePoints(song.mine);
+  const notes = plan(song, 80, 500, true);
+  assert.deepEqual(
+    points.map((p) => p.at),
+    [100],
+  );
+  assert.deepEqual(
+    notes.map((p) => p.width),
+    [0, 0],
+  );
+  const d = { ...lane, span: 500, length: 500, points, notes, sections: [] };
+  assert.equal(waveClick(d, 0, 280, 3, false, undefined), undefined);
+  assert.equal(waveClick(d, 0, 100, 3, false, undefined), 100);
+});
+
+test("short lanes split hot and memory flags without crossing on the shortest lanes", () => {
+  const close = {
+    ...song,
+    notes: { ...song.notes, places: [{ key: "place", at: 151 }] },
+  };
+  assert.equal(plan(close, 50)[0].bottom, false);
+  const [bottom, top] = plan(close, 49);
+  assert.equal(bottom.bottom, true);
+  assert.equal(top.bottom, false);
+  assert.equal(bottom.note, "Fade slowly");
+  assert.equal(
+    nearestNote([bottom], (x) => x, 120, 5, 49),
+    undefined,
+  );
+  assert.equal(nearestNote([bottom], (x) => x, 120, 40, 49).at, 100);
+  assert.equal(plan(close, 20)[0].note, "");
+  assert.equal(plan(close, 15)[0].width, 0);
+});
+
+test("coincident markers keep all visible names and suppress hidden text", () => {
+  const same = plan({
+    ...song,
+    mine: { cues: [{ key: "plain", at: 280, name: "" }] },
+  });
+  assert.deepEqual(
+    same.map((n) => n.width),
+    [0, 22],
+  );
+  const shared = plan({
+    ...song,
+    mine: { ...song.mine, hidden: ["secret"] },
+    source: {
+      cues: [
+        { key: "other", at: 100, name: "Second" },
+        { key: "secret", at: 100, name: "Hidden" },
+      ],
+    },
+  });
+  assert.deepEqual(
+    shared.map((n) => n.key),
+    ["pad", "other", "place"],
+  );
+  assert.equal(shared[1].width, 0);
+  assert.equal(
+    nearestNote(shared, (x) => x, 103, 5, 72).hint,
+    "Mix\nFade\nslowly\nSecond",
+  );
+});
+
+test("wave labels use the shared section boundaries, including half phrases", () => {
+  const rows = [0, 32, 64].map((at) => ({
+    at,
+    kind: at ? "phrase" : "drop",
+    origin: "manual",
+  }));
+  const labels = waveSections(rows, true, true, sections(rows, 128, 1));
+  assert.equal(sectionHint(labels[1]), "Drop 1/2 · manual");
+  assert.deepEqual(
+    labels.map((p) => p.label),
+    ["Drop 1/2", "Drop 1/2", "Drop 2/2"],
+  );
 });

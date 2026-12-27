@@ -13,16 +13,7 @@ type Imported = {
   new: number;
   skipped: number;
   errors: string[];
-  kept?: number;
 };
-
-/** Files whose cues and playlists came along from their older version. */
-export const keptNote = (n = 0) =>
-  n
-    ? "Kept cues for " +
-      n.toLocaleString() +
-      (n === 1 ? " changed file" : " changed files")
-    : "";
 
 export const hasFiles = (data: DataTransfer) => data.types.includes("Files");
 
@@ -58,10 +49,7 @@ function stage<T = Imported>(files: File[], playlist = false) {
   ).selectaImportFiles;
   if (!post)
     throw Error("File drops need a newer WebView2. Use Add music folder.");
-  if (!files.length)
-    throw Error(
-      "Drop audio files here. Use Add music folder for a whole folder.",
-    );
+  if (!files.length) throw Error("Use Add music folder for folders.");
   if (files.length > 512)
     throw Error("Drop up to 512 files at once or use Add music folder.");
   const ticket = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
@@ -100,7 +88,6 @@ export function dropSummary(result: Imported, message?: string) {
         : n === 1
           ? "Added to library"
           : n + " tracks added to library")) +
-    (result.kept ? " · " + keptNote(result.kept) : "") +
     (skipped ? " · " + skipped + " skipped" : "")
   );
 }

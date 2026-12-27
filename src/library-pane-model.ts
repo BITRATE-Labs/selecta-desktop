@@ -1,0 +1,689 @@
+import { reviews } from "./grid-review";
+import {
+  useCallback,
+  useContext,
+  useSyncExternalStore,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  type Song,
+  type Library,
+  type Side,
+  type DeckSlots,
+  filterTracks,
+  send,
+  complain,
+} from "./api";
+import { matchesAudio, dateRange, matchesDate } from "./audio-filter";
+import { OpenBeatport, useFollowPlaylist, useReadFirst } from "./beatport";
+import { useMusicPriority } from "./music-folders";
+import type { Folds, WalkSources } from "./source-window";
+import { exactId, selectedEpoch } from "./rekordbox";
+import { doubles } from "./demo-library";
+import type { Sort, Point } from "./crate";
+import { useSongOrder } from "./use-song-order";
+import { readingOrder } from "./read-ahead";
+import type { Level } from "./browse-focus";
+import { type EditList, libraryIndex } from "./library-parts";
+import { MasterFilterContext, MixContext, PlayedContext } from "./mix-context";
+import { discoverySources, scopedSongs, historyFilter } from "./discovery";
+import { recordingHistory, subscribeSets } from "./set-history";
+import { recommend, matchesGenre } from "./mix-marks";
+import { displayKey } from "./music";
+import { followMasterKey } from "./master-filters";
+import { fileOf, roomBrowser, type ElsewhereList } from "./shared-browser";
+import { useComputerSource } from "./computers";
+import { computerParts } from "./computer-rows";
+import { useLab } from "./labs";
+import { useMissing, withoutMissing } from "./missing-tracks";
+import { useSharedContents } from "./sharing";
+import { queueKey } from "./smart-load";
+import { controllerLoads, rowAfter, type Taken } from "./select-next";
+import { getChoices } from "./control-choices";
+import { browserMusic } from "./browser-music";
+import { setSetting, useSetting } from "./settings-store";
+import { reset } from "./reset-setting";
+import { shown, type Shelf, keysIn, hasTempo, percent } from "./library-state";
+
+export type PanelProps = {
+  checking: boolean;
+  locked: boolean;
+  practiceControls?: ReactNode;
+  preview: boolean;
+  local: boolean;
+  hovered?: Song;
+  lib: Library;
+  pane: Shelf;
+  number: number;
+  active: boolean;
+  change: (i: number, patch: Partial<Shelf>, own?: boolean) => void;
+  activate: (n: number) => void;
+  loaded: DeckSlots<string>;
+  can: DeckSlots<boolean>;
+  put: (
+    i: Side | undefined,
+    t: Song,
+    gesture?: "double" | "shift" | "queue",
+  ) => void;
+  dense: boolean;
+  showFilters: boolean;
+  camelot: boolean;
+  catalog: ReturnType<typeof libraryIndex>;
+  room: ReturnType<typeof roomBrowser>;
+  /** Those of the room and of the DJ's other computers. */
+  elsewhere: Map<string, ElsewhereList>;
+  keys: string[];
+  xml: () => void;
+  music: () => void;
+  bind: (n: number, a: PaneApi | null) => void;
+  // What the controller is driving in this pane; unset while the mouse is.
+  focus?: Level;
+};
+export type PaneApi = {
+  focus: () => void;
+  move: (by: number) => void;
+  track: () => Song | undefined;
+  encoder: (by: number, tree: boolean) => void;
+  hasSources: () => boolean;
+  source: (by: number, enter?: boolean) => void;
+  press: (side: Side) => Song | undefined;
+  /** Selects the row after a loaded one. */
+  passed: (row: Taken) => void;
+  /** Opens or closes the source or folder the knob is on, if it is one. */
+  expand: () => boolean;
+  /** Shows a playlist, as a click in the tree does. */
+  open: (source: string) => void;
+};
+
+function usePaneSettings({
+  pane: savedPane,
+  number,
+  change,
+  catalog,
+  room,
+}: PanelProps) {
+  const masterValues = useContext(MasterFilterContext);
+  const paneKey = String(savedPane.identity);
+  const [editing, editTolerance] = useState<string>();
+  const pct = useSetting("browse.pct", paneKey);
+  const paneColumns = useSetting("browse.columns", paneKey) as Shelf["columns"];
+  const p = {
+    ...savedPane,
+    columns: paneColumns,
+    pct: editing ?? pct,
+    sideHidden: useSetting("browse.sideHidden", paneKey),
+    key: savedPane.followKey
+      ? followMasterKey(masterValues.key, savedPane.keyMode)
+      : savedPane.key,
+    tempo: savedPane.followTempo ? masterValues.tempo : savedPane.tempo,
+  };
+  const search = useRef<HTMLInputElement>(null);
+  const update = useCallback(
+    (v: Partial<Shelf>) => {
+      if ("columns" in v) {
+        if (v.columns) setSetting("browse.columns", v.columns, paneKey);
+        else reset(["browse.columns@" + paneKey]);
+      }
+      if (v.sideHidden !== undefined)
+        setSetting("browse.sideHidden", v.sideHidden, paneKey);
+      if (v.pct !== undefined) {
+        editTolerance(undefined);
+        setSetting("browse.pct", v.pct, paneKey);
+      }
+      change(number, v);
+    },
+    [number, change, paneKey],
+  );
+  const select = useCallback(
+    (selected: string, occurrence: number) => update({ selected, occurrence }),
+    [update],
+  );
+  const folds = useMemo<Folds>(
+    () => ({
+      saved: p.folds,
+      calm: p.calm,
+      save: (change) => update({ folds: change(p.folds) }),
+    }),
+    [p.folds, p.calm, update],
+  );
+  const sort = useCallback((sort: Sort) => update({ sort }), [update]);
+  const [columnsAt, pickColumns] = useState<Point>();
+  const [actions, more] = useState<{
+    id: string;
+    row?: string;
+    source: string;
+    at: Point;
+    occurrence?: number;
+    bulk?: Song[];
+  }>();
+  const [job, edit] = useState<EditList>();
+  const closeJob = () => edit(undefined);
+  const reveal = useCallback(
+    (t: Song, at: Point, occurrence?: number, bulk?: Song[]) =>
+      more({
+        id: t.id,
+        row: t.listRow?.row,
+        source: p.source,
+        at,
+        occurrence,
+        bulk,
+      }),
+    [p.source],
+  );
+  const pick = useCallback(
+    (source: string) =>
+      update({
+        source,
+        selected: "",
+        sort: {
+          by:
+            source === "recommended" ||
+            source.startsWith("mine-") ||
+            catalog.byList.has(source) ||
+            room.sources.has(source) ||
+            computerParts(source)?.key
+              ? "order"
+              : "title",
+          desc: false,
+        },
+      }),
+    [catalog, room, update],
+  );
+
+  return {
+    p,
+    editTolerance,
+    commitTolerance() {
+      if (editing !== undefined) update({ pct: percent(editing) });
+    },
+    search,
+    update,
+    select,
+    folds,
+    sort,
+    columnsAt,
+    pickColumns,
+    actions,
+    more,
+    job,
+    edit,
+    closeJob,
+    reveal,
+    pick,
+  };
+}
+type PaneSettings = ReturnType<typeof usePaneSettings>;
+
+function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
+  return (
+    computer ||
+    p.source.startsWith("room:") ||
+    catalog.byList.has(p.source) ||
+    (p.source === "other-copies" && catalog.hasCopies) ||
+    ["all", "local", "recommended"].includes(p.source) ||
+    (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
+    (p.source === "demo" && lib.demos.length > 0) ||
+    catalog.hasSource(p.source) ||
+    catalog.tree.has(p.source)
+  );
+}
+
+function resolveSource(props: PanelProps, p: Shelf, computer: boolean) {
+  const { lib } = props;
+  // The former starter playlist in the second pane becomes the first
+  // nonempty personal playlist. Saved choices stay as the DJ left them.
+  return hasSource(props, p, computer)
+    ? p.source
+    : p.source === doubles && lib.discovery?.personal
+      ? (lib.catalog?.linked?.lists.find((l) => l.ids.length)?.key ?? "all")
+      : "all";
+}
+
+function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
+  const { lib, room, catalog, keys: localKeys, camelot } = props;
+  const openBeatport = useContext(OpenBeatport);
+  const sets = lib.catalog?.beatport?.sets;
+  const follow = useCallback((source: string) => update({ source }), [update]);
+  useFollowPlaylist(p.source, sets, follow);
+  const remote = room.sources.get(p.source);
+  useSharedContents(remote);
+  const machine = useComputerSource(p.source, catalog.items);
+  const listed = remote ?? machine;
+  const keys = useMemo(
+    () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
+    [listed, camelot, localKeys],
+  );
+
+  const source = resolveSource(props, p, !!machine);
+  const playlist = catalog.byList.get(source);
+  // Playlist notes live on the desktop shelf. Queue, practice and service
+  // playlists have no entry there, even when they expose positions for drag.
+  const playlistNotes =
+    !browserMusic.selectaFiles &&
+    !!playlist?.rows &&
+    playlist.key !== queueKey &&
+    playlist.overlay?.source !== null;
+  const fields = shown(p).fields;
+  const visibleFields = useMemo(
+    () => (playlistNotes ? fields : fields.filter((k) => k !== "playlistNote")),
+    [fields, playlistNotes],
+  );
+  useReadFirst(playlist);
+  const queueHead =
+    playlist?.key === queueKey ? catalog.items.get(playlist.ids[0]) : undefined;
+
+  return {
+    source,
+    remote,
+    listed,
+    machine,
+    keys,
+    playlist,
+    playlistNotes,
+    visibleFields,
+    queueHead,
+    openBeatport,
+  };
+}
+type PaneSource = ReturnType<typeof usePaneSource>;
+
+function usePaneTracks(
+  { lib, catalog, camelot }: PanelProps,
+  { p }: PaneSettings,
+  { source, listed, playlist }: PaneSource,
+) {
+  const mix = useContext(MixContext);
+  const [addingPlaying, setAddingPlaying] = useState(false);
+  const playingTracks = useMemo(() => {
+    if (!playlist || !(playlist.key.startsWith("mine-") || playlist.overlay))
+      return [];
+    const seen = new Set(
+      playlist.ids.map((id) => lib.catalog?.native_ids?.[id]?.id ?? id),
+    );
+    const tracks: Song[] = [];
+    for (const id of mix.playing) {
+      const song = catalog.items.get(id);
+      if (!song || song.remote || song.unavailable || seen.has(id)) continue;
+      seen.add(id);
+      tracks.push(song);
+    }
+    return tracks;
+  }, [catalog, playlist, mix.playing, lib.catalog]);
+  const played = useContext(PlayedContext);
+  const recorded = useSyncExternalStore(subscribeSets, recordingHistory);
+  const discoverLab = useLab("discover");
+  const showModes = discoverLab && source === "recommended";
+  const discover = showModes && !!p.discover;
+  const setFilter =
+    source === "recommended" ? historyFilter(p.setFilter) : "all";
+  const scopes = useMemo(
+    () => (showModes ? discoverySources(catalog) : []),
+    [catalog, showModes],
+  );
+  const scopeKey = showModes ? (p.recommendationScope ?? "") : "";
+  const scope = scopes.find((s) => s.key === scopeKey);
+  const missingScope = !!scopeKey && !scope;
+  const {
+    rows: sourceRows,
+    reasons,
+    badges,
+    dropMatches,
+  } = useMemo(
+    () =>
+      source === "recommended"
+        ? recommend(
+            missingScope ? [] : scopedSongs(catalog, scope),
+            mix.ids,
+            mix.key,
+            mix.tempo,
+            mix.artist,
+            mix.groups,
+            (t) => displayKey(t.key),
+            mix.delays,
+            undefined,
+            played,
+            mix.genre,
+            recorded.pairs,
+            {
+              discover,
+              keyMode: p.rankingMode,
+              history: recorded,
+              filter: setFilter,
+              drops: mix.drops,
+            },
+          )
+        : {
+            rows: listed?.tracks ?? catalog.pick(source),
+            reasons: undefined,
+            badges: undefined,
+            dropMatches: undefined,
+          },
+    [
+      catalog,
+      source,
+      mix,
+      played,
+      recorded,
+      listed,
+      scope,
+      missingScope,
+      setFilter,
+      p.rankingMode,
+      discover,
+    ],
+  );
+  const { ordered, sorting } = useSongOrder(
+    sourceRows,
+    source,
+    p.sort,
+    camelot,
+    listed?.items ?? catalog.items,
+    listed ? undefined : lib.catalog?.native_ids,
+  );
+  const reviewVersion = useSyncExternalStore(
+    reviews.subscribe,
+    reviews.snapshot,
+  );
+  const gridFilter = p.gridReview ? reviewVersion : undefined;
+  const available = useMemo(() => {
+    const range = dateRange(p.period);
+    if (
+      gridFilter == null &&
+      !range &&
+      !p.localOnly &&
+      !p.genre &&
+      !p.energy &&
+      p.quality === "any"
+    )
+      return ordered;
+    return ordered.filter(
+      (song) =>
+        (gridFilter == null || reviews.pending(song.id)) &&
+        matchesAudio(song, p.localOnly, p.quality) &&
+        matchesGenre(song, p.genre) &&
+        (!p.energy || song.energy === p.energy) &&
+        matchesDate(song, p.dateField, range),
+    );
+  }, [
+    ordered,
+    gridFilter,
+    p.localOnly,
+    p.quality,
+    p.dateField,
+    p.period,
+    p.genre,
+    p.energy,
+  ]);
+  const matching = useMemo(
+    () =>
+      filterTracks(
+        available,
+        p.search,
+        p.key,
+        hasTempo(p.tempo) ? p.tempo : "",
+        percent(p.pct),
+      ),
+    [available, p.key, p.pct, p.search, p.tempo],
+  );
+  const missingShown = useMissing();
+  // The tree's own lists of unavailable tracks always show them.
+  const onlyMissing = catalog.hasSource(source) && source.endsWith("missing");
+  const { rows, missing } = useMemo(
+    () =>
+      onlyMissing
+        ? { rows: matching, missing: [] }
+        : withoutMissing(matching, missingShown),
+    [matching, missingShown, onlyMissing],
+  );
+
+  return {
+    mix,
+    addingPlaying,
+    setAddingPlaying,
+    playingTracks,
+    showModes,
+    discover,
+    setFilter,
+    scopes,
+    scopeKey,
+    missingScope,
+    sourceRows,
+    reasons,
+    badges,
+    dropMatches,
+    sorting,
+    matching,
+    missingShown,
+    rows,
+    missing,
+  };
+}
+type PaneTracks = ReturnType<typeof usePaneTracks>;
+
+function menuTrack(
+  { catalog }: PanelProps,
+  { actions, p }: PaneSettings,
+  { playlist, remote, listed }: PaneSource,
+) {
+  const actionRow = actions?.row
+    ? (playlist?.rows?.indexOf(actions.row) ?? -1)
+    : actions?.occurrence;
+  const track =
+    actions &&
+    actionRow !== -1 &&
+    actions.source === p.source &&
+    (!actions.source.startsWith("room:") || remote)
+      ? (listed?.items ?? catalog.items).get(fileOf(actions.id))
+      : undefined;
+
+  return { actionRow, track };
+}
+
+function useSelection(
+  { lib, catalog, preview, active, local, loaded, hovered }: PanelProps,
+  { p }: PaneSettings,
+  { source, listed, remote }: PaneSource,
+  { rows, missing, matching, sorting }: PaneTracks,
+) {
+  const selected =
+    lib.catalog?.native_ids?.[p.selected]?.id ?? fileOf(p.selected);
+  const index = useMemo(() => {
+    if (!selected) return 0;
+    if (p.occurrence != null && rows[p.occurrence]?.id === selected)
+      return p.occurrence;
+    const at = rows.findIndex((r) => r.id === selected);
+    if (at >= 0 || !missing.length) return Math.max(0, at);
+    // Its file went missing. The row that took its place is next.
+    const gone = matching.findIndex((r) => r.id === selected);
+    const place = gone - missing.indexOf(matching[gone]);
+    return gone < 0 ? 0 : Math.max(0, Math.min(place, rows.length - 1));
+  }, [selected, rows, matching, missing, p.occurrence]);
+  const next =
+    preview &&
+    active &&
+    catalog.byList.has(source) &&
+    selected &&
+    rows[index]?.id === selected
+      ? rows[index + 1]
+      : undefined;
+  usePreview("next", preview && active, next, 300);
+  useMusicPriority(rows, index, active && !listed);
+  const reading = useMemo(
+    () =>
+      !local || !active || sorting || remote
+        ? []
+        : readingOrder(
+            rows,
+            rows[index]?.id === selected ? index : -1,
+            loaded,
+            hovered,
+          ),
+    [local, active, sorting, rows, index, selected, loaded, hovered, remote],
+  );
+  useReadAhead(local && active, lib, reading);
+
+  return index;
+}
+
+function usePaneControls(
+  { lib, bind, change, number }: PanelProps,
+  { p, update, search, pick, select }: PaneSettings,
+  source: string,
+  rows: Song[],
+  index: number,
+) {
+  const tree = useRef<HTMLDivElement>(null);
+  const walk = useRef<WalkSources>(null);
+  useLayoutEffect(() => {
+    let cursor = index,
+      pendingFolder = "";
+    function move(by: number) {
+      cursor = Math.max(0, Math.min(rows.length - 1, cursor + by));
+      const t = rows[cursor];
+      if (t) select(t.id, cursor);
+    }
+    const file = (id: string) => lib.catalog?.native_ids?.[id]?.id ?? id;
+    bind(number, {
+      focus: () => {
+        search.current?.focus();
+        search.current?.select();
+      },
+      move,
+      track: () => rows[cursor],
+      hasSources: () => !p.sideHidden && !!walk.current?.hasSources,
+      source: (by, enter = false) =>
+        walk.current?.source(pendingFolder || source, by, enter),
+      encoder: (by, tree) => {
+        if (!tree) {
+          move(by);
+          return;
+        }
+        const next = walk.current?.step(pendingFolder || source, by);
+        if (next) {
+          // Back on the list in view, nothing is still to come.
+          pendingFolder = next === source ? "" : next;
+          pick(next);
+        }
+      },
+      press: (side) => {
+        controllerLoads.skip(side);
+        if (pendingFolder) return;
+        if (p.sort.by !== "order" || p.sort.desc || !getChoices().selectNext)
+          return rows[cursor];
+        return rows[controllerLoads.press(side, number, rows, cursor, file)];
+      },
+      passed: (row) => {
+        const next = rowAfter(row, rows, file);
+        if (next < 0) return;
+        cursor = next;
+        change(number, { selected: rows[next].id, occurrence: next }, true);
+      },
+      expand: () => !!walk.current?.expand(pendingFolder || source),
+      open: (source) => {
+        update({ search: "" });
+        pick(source);
+        walk.current?.reveal(source);
+      },
+    });
+    return () => bind(number, null);
+  }, [
+    index,
+    search,
+    rows,
+    select,
+    bind,
+    number,
+    pick,
+    source,
+    update,
+    change,
+    p.sort,
+    p.sideHidden,
+    lib.catalog?.native_ids,
+  ]);
+
+  return { tree, walk };
+}
+
+export function usePane(props: PanelProps) {
+  const settings = usePaneSettings(props);
+  const source = usePaneSource(props, settings);
+  const tracks = usePaneTracks(props, settings, source);
+  const menu = menuTrack(props, settings, source);
+  const index = useSelection(props, settings, source, tracks);
+  const { tree, walk } = usePaneControls(
+    props,
+    settings,
+    source.source,
+    tracks.rows,
+    index,
+  );
+  return { props, settings, source, tracks, menu, index, tree, walk };
+}
+export type PaneView = ReturnType<typeof usePane>;
+
+let requestNumber = Date.now() * 1000;
+function queueRead(request: { keys: string[]; epochs: number[] }) {
+  void send("prepare_local", {
+    ...request,
+    epoch: request.epochs[0] ?? 0,
+    serial: ++requestNumber,
+  }).catch(() => {
+    // Background reads are optional. The real load reports file errors.
+  });
+}
+function useReadAhead(active: boolean, lib: Library, ids: string[]) {
+  const signature = JSON.stringify({
+    keys: ids,
+    epochs: ids.map((id) => selectedEpoch(lib, id) ?? 0),
+  });
+  useEffect(() => {
+    if (!active) return;
+    return () => queueRead({ keys: [], epochs: [] });
+  }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(
+      () => queueRead(JSON.parse(signature)),
+      135,
+    );
+    return () => window.clearTimeout(timer);
+  }, [active, signature]);
+}
+export function usePreview(
+  reason: "next" | "hover",
+  active: boolean,
+  song: Song | undefined,
+  delay: number,
+) {
+  const id =
+    song && !song.privateList && !song.privateTrack && !song.unavailable
+      ? song.id
+      : null;
+  useEffect(() => {
+    if (!active || !id) return;
+    let shared = false;
+    const timer = setTimeout(() => {
+      shared = true;
+      void exactId(id)
+        .then((real) => {
+          if (shared) return send("preview", { id: real, reason });
+        })
+        .catch(complain);
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+      const requested = shared;
+      shared = false;
+      if (requested)
+        void send("preview", { id: null, reason }).catch(() => {
+          /* left the room */
+        });
+    };
+  }, [active, id, reason, delay]);
+}

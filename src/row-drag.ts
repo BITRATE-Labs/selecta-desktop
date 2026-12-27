@@ -6,12 +6,13 @@ export function startRowDrag(
   down: PointerEvent,
   pane: HTMLElement,
   begin: (data: DataTransfer) => HTMLCanvasElement | undefined,
+  refused?: (under: Element) => void,
 ) {
   if (!down.isPrimary || down.button !== 0 || down.pointerType !== "mouse")
     return;
   down.preventDefault();
   (down.target as Element)
-    .closest<HTMLElement>(".song")
+    .closest<HTMLElement>(".song,button")
     ?.focus({ preventScroll: true });
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
@@ -110,7 +111,10 @@ export function startRowDrag(
       if (e.pointerId !== down.pointerId || e.button !== 0) return;
       x = e.clientX;
       y = e.clientY;
-      finish(!!data && !!hover());
+      const dropped = !!data && !!hover();
+      const under = !dropped && data && document.elementFromPoint(x, y);
+      finish(dropped);
+      if (under) refused?.(under);
     },
     options,
   );

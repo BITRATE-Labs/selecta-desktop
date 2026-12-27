@@ -1,0 +1,13 @@
+{
+  "analysisMin": "Minimum",
+  "analysisMax": "Maximum",
+  "analysisOpen": "Off",
+  "analysisHint": "Leave either limit blank to remove it. Only new analysis uses this range.",
+  "analysisInvalid": "Use whole numbers from 30 to 360. The minimum cannot exceed the maximum.",
+  "reset": "Reset",
+  "page": "Reset page",
+  "all": "Reset all settings…",
+  "confirm": "Reset all settings?",
+  "keep": "Your sound, stems cache, sharing, privacy and access settings stay as they are.",
+  "cancel": "Cancel"
+}

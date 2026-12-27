@@ -10,9 +10,10 @@ import { createPortal } from "react-dom";
 import {
   act,
   issue,
-  bpm,
+  knownBpm,
   cssSide,
   letter,
+  type Board,
   type Side,
   type Song,
   type Snapshot,
@@ -29,7 +30,20 @@ type Props = {
   disabled: boolean;
 };
 
-function Follow({ s, i, songs, disabled }: Props) {
+type Picked = { side: Side; rev: number; master?: Side };
+
+function tempoSource(board: Board, i: Side, leaders: Side[], picked?: Picked) {
+  const master = board.tempo_master;
+  const d = board.decks[i];
+  const pinned =
+    picked &&
+    picked.master === master &&
+    leaders.includes(picked.side) &&
+    board.decks[picked.side].rev === picked.rev;
+  return d.sync ? d.leader : pinned ? picked.side : (master ?? i);
+}
+
+function useFollow({ s, i }: Props) {
   const board = s.view.board;
   const d = board.decks[i];
   const master = board.tempo_master;
@@ -41,18 +55,8 @@ function Follow({ s, i, songs, disabled }: Props) {
       board.decks[j].length &&
       (!board.decks[j].sync || board.decks[j].leader === j),
   );
-  const [picked, choose] = useState<{
-    side: Side;
-    rev: number;
-    master?: Side;
-  }>();
-  const pinned =
-    picked &&
-    picked.master === master &&
-    leaders.includes(picked.side) &&
-    board.decks[picked.side].rev === picked.rev;
-  const source = d.sync ? d.leader : pinned ? picked.side : (master ?? i);
-  const label = "Deck " + letter(i);
+  const [picked, choose] = useState<Picked>();
+  const source = tempoSource(board, i, leaders, picked);
   const leading = board.decks.some(
     (f, j) => i !== j && f.sync && f.leader === i,
   );
@@ -60,25 +64,28 @@ function Follow({ s, i, songs, disabled }: Props) {
   const why = !d.length
     ? "Load a track on this deck first."
     : leading && !current
-      ? "Another deck follows this one. Make it Master or choose a new source there first."
+      ? "Another deck follows this one. Change its source first."
       : "";
   const canPick = leaders.length > 0 && !leading;
-  function syncTo(j: Side) {
-    return issue("control", {
-      change: {
-        side: i,
-        id: d.id,
-        rev: d.rev,
-        op: "sync",
-        value: j === master ? 1 : 2 + j,
-        source_rev: board.decks[j].rev,
-      },
-    });
-  }
+  return {
+    board,
+    d,
+    master,
+    current,
+    source,
+    target,
+    canPick,
+    why,
+    leaders,
+    choose,
+  };
+}
+
+function useTempoMenu(leaders: Side[], available: boolean) {
   const anchor = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const enabled = open && !disabled && !why && canPick;
+  const enabled = open && available;
   const close = () => {
     setOpen(false);
     anchor.current?.focus({ preventScroll: true });
@@ -155,39 +162,65 @@ function Follow({ s, i, songs, disabled }: Props) {
       items[next]?.focus({ preventScroll: true });
     }
   }
+  return { anchor, menu, open, setOpen, enabled, close, key };
+}
+
+function syncHint(
+  { board, d, source, current, target, why }: ReturnType<typeof useFollow>,
+  songs: Props["songs"],
+) {
+  if (d.loose && !why) return hint("Back on the beat", "");
+  return hint(
+    d.sync ? "Turn off Sync" : "Beat sync",
+    why ||
+      (d.sync || (current && !target)
+        ? undefined
+        : "Match " +
+          (songs[source]?.title || "deck " + target) +
+          " at " +
+          tempo(knownBpm(board, source)) +
+          " BPM"),
+  );
+}
+
+function syncLabel(i: Side, { d, target }: ReturnType<typeof useFollow>) {
+  const state = d.loose ? " sync off the beat" : d.sync ? " sync on" : " sync";
+  return "Deck " + letter(i) + state + (target ? " to deck " + target : "");
+}
+
+function Follow(props: Props) {
+  const { i, songs, disabled } = props;
+  const follow = useFollow(props);
+  const { board, d, master, leaders, source, target, why, canPick, choose } =
+    follow;
+  const { anchor, menu, open, setOpen, enabled, close, key } = useTempoMenu(
+    leaders,
+    !disabled && !why && canPick,
+  );
+  function syncTo(j: Side) {
+    return issue("control", {
+      change: {
+        side: i,
+        id: d.id,
+        rev: d.rev,
+        op: "sync",
+        value: j === master ? 1 : 2 + j,
+        source_rev: board.decks[j].rev,
+      },
+    });
+  }
   return (
-    <div className={"follow" + (d.sync ? " lit" : "")}>
+    <div className={"follow" + (d.loose ? " lit loose" : d.sync ? " lit" : "")}>
       <button
         className="syncSwitch"
-        aria-pressed={d.sync}
+        aria-pressed={d.loose ? "mixed" : d.sync}
         data-midi={"abcdefgh"[i] + ".sync"}
         data-id={"sync" + i}
         disabled={disabled || !!why}
-        aria-label={
-          label +
-          (d.sync ? " sync on" : " sync") +
-          (target ? " to deck " + target : "")
-        }
-        {...hint(
-          d.sync ? "Turn off Sync" : "Beat sync",
-          why ||
-            (current && !target
-              ? d.sync
-                ? "Keep setting the tempo without following the next master."
-                : "This deck sets the tempo. Turn on Sync to follow the next master when you hand over."
-              : d.sync
-                ? "Keep the current tempo and release this deck from Sync."
-                : "Match " +
-                  (songs[source]?.title || "deck " + target) +
-                  " at " +
-                  tempo(bpm(board, source)) +
-                  " BPM. " +
-                  (d.playing && board.decks[source].playing
-                    ? "Align the nearest beats."
-                    : "Your cue stays in place.")),
-        )}
+        aria-label={syncLabel(i, follow)}
+        {...syncHint(follow, songs)}
         onClick={() => {
-          if (d.sync) {
+          if (d.sync && !d.loose) {
             choose(undefined);
             void act(i, d, "sync", 0);
           } else void syncTo(source);
@@ -249,19 +282,38 @@ function Follow({ s, i, songs, disabled }: Props) {
                   {j === master && <strong>Master · </strong>}
                   {songs[j]?.title || "Deck " + letter(j)}
                 </span>
-                <span>{tempo(bpm(board, j))} BPM</span>
+                <span>{tempo(knownBpm(board, j))} BPM</span>
                 {source === j && <Icon name="check" size={16} />}
               </button>
             ))}
-            <p>
-              {d.sync
-                ? "Sync is on. Choosing a deck changes tempo now."
-                : "Choose a deck, then press Sync to match its tempo."}
-            </p>
+            {d.sync && <p>Changes the tempo now</p>}
           </div>,
           document.body,
         )}
     </div>
+  );
+}
+
+function KeyLock({ s, i, disabled }: Props) {
+  const d = s.view.board.decks[i];
+  const name = letter(i);
+  const shift = d.key_shift;
+  return (
+    <button
+      disabled={disabled}
+      className={"lockSwitch" + (d.lock ? " lit" : "")}
+      aria-label={"Key lock " + name}
+      aria-pressed={d.lock}
+      data-midi={"abcdefgh"[i] + ".lock"}
+      data-id={"lock" + i}
+      onClick={() => act(i, d, "lock", d.lock ? 0 : 1)}
+      {...hint(
+        "Key lock",
+        shift ? "Shifted " + shift + " semitones. Turn off to reset." : "",
+      )}
+    >
+      <span>Key lock</span>
+    </button>
   );
 }
 
@@ -274,12 +326,13 @@ export function TimingTools({
   const { i, s } = props;
   const d = s.view.board.decks[i];
   const name = letter(i);
-  if (!layout.sync && !layout.keyLock && !layout.quantize && !quant)
-    return null;
-  const shift = d.key_shift;
+  const quantize = layout.quantize || quant;
+  const masterRow = layout.sync || quantize;
+  const toggles = layout.sync || layout.keyLock;
+  if (!masterRow && !toggles) return null;
   return (
     <div className="helpers">
-      {(layout.sync || layout.quantize || quant) && (
+      {masterRow && (
         <div className="masterRow">
           {layout.sync && (
             <button
@@ -290,30 +343,24 @@ export function TimingTools({
               data-id={"master-deck" + i}
               aria-pressed={s.view.board.tempo_master === i}
               aria-label={"Deck " + name + " tempo master"}
-              {...hint(
+              data-hint={
                 s.view.board.tempo_master === i
                   ? "Tempo master"
-                  : "Set tempo master",
-                s.view.board.tempo_master === i
-                  ? "Synced decks follow this tempo. Choose Master on another deck to switch."
-                  : "Make deck " + name + " the tempo source for Sync.",
-              )}
+                  : "Set tempo master"
+              }
               onClick={() => act(i, d, "tempo_master", 1)}
             >
               <span>Master</span>
             </button>
           )}
-          {(layout.quantize || quant) && (
+          {quantize && (
             <button
               disabled={props.disabled}
               aria-label={"Quantize " + name}
               className={"beatSnap" + (quant ? " on" : "")}
               data-midi={"abcdefgh"[i] + ".quantize"}
               data-id={"quant" + i}
-              {...hint(
-                "Quantize",
-                "Wait for the next beat after Play, Pause, a fader key or a bass swap.",
-              )}
+              data-hint="Quantize"
               aria-pressed={quant}
               onClick={setQuant}
             >
@@ -322,28 +369,10 @@ export function TimingTools({
           )}
         </div>
       )}
-      {(layout.sync || layout.keyLock) && (
+      {toggles && (
         <div className="tempoToggles">
           {layout.sync && <Follow key={d.id + "." + d.rev} {...props} />}
-          {layout.keyLock && (
-            <button
-              disabled={props.disabled}
-              className={"lockSwitch" + (d.lock ? " lit" : "")}
-              aria-label={"Key lock " + name}
-              aria-pressed={d.lock}
-              data-midi={"abcdefgh"[i] + ".lock"}
-              data-id={"lock" + i}
-              onClick={() => act(i, d, "lock", d.lock ? 0 : 1)}
-              {...hint(
-                "Key lock",
-                shift
-                  ? "Shifted " + shift + " semitones. Turn off to reset."
-                  : "",
-              )}
-            >
-              <span>Key lock</span>
-            </button>
-          )}
+          {layout.keyLock && <KeyLock {...props} />}
         </div>
       )}
     </div>

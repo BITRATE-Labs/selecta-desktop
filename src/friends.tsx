@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { periodicCheck } from "./activity";
 import { createPortal } from "react-dom";
 import {
   friendAction,
@@ -58,10 +59,13 @@ export function Friends({
       }
     };
     void refresh();
-    const timer = setInterval(refresh, 25000);
+    // Explicit availability needs its heartbeat even with the window idle.
+    const stop = !available && periodicCheck(25000, refresh);
+    const timer = available ? window.setInterval(refresh, 25000) : undefined;
     return () => {
       disposed = true;
-      clearInterval(timer);
+      if (stop) stop();
+      window.clearInterval(timer);
     };
   }, [id, available]);
   useEffect(() => {
@@ -149,10 +153,6 @@ function SignIn() {
   return (
     <>
       <h3>{target ? "Add @" + target : "Play together again"}</h3>
-      <p>
-        Sign in to find DJs and exchange invites. You can keep mixing as a
-        guest.
-      </p>
       {login ? (
         <>
           <p>Enter this code in your browser</p>
@@ -424,11 +424,6 @@ function Directory({
                   Listen in a new tab · {radio}
                 </a>
               ))}
-            {!contacts.length && (
-              <p>
-                Add a DJ by their exact handle or send them your friend link.
-              </p>
-            )}
             {contacts.map((c) => {
               const h = c.handle;
               const sent = invites.find((i) => i.sent && i.handle === h);
@@ -505,9 +500,7 @@ function Directory({
                             Block
                           </button>
                           <button onClick={() => ask("")}>Cancel</button>
-                          <small>
-                            Saved devices and room access stay unchanged.
-                          </small>
+                          <small>They keep room and saved device access.</small>
                         </>
                       ) : (
                         <button onClick={() => ask(h)}>Manage</button>

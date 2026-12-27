@@ -36,6 +36,9 @@ function graph() {
 }
 test("private monitoring uses only discrete channels 3 and 4 and is dropped on device change", async () => {
   const { routes, links, status, media, ctx } = graph();
+  const changes: [boolean, boolean][] = [];
+  routes.onMonitorChange = (separate) =>
+    changes.push([separate, links.has("0>out:0")]);
   await routes.open({ main: "", phones: "", pair: 1 });
   assert.equal(ctx.destination.channelCount, 4);
   assert.ok(links.has("1>split:0"));
@@ -45,6 +48,14 @@ test("private monitoring uses only discrete channels 3 and 4 and is dropped on d
   media.dispatchEvent(new Event("devicechange"));
   assert.deepEqual([...links], ["0>out:0"]);
   assert.deepEqual(status, [true, false]);
+  // The WAV player is stopped before reconnecting the default output.
+  assert.deepEqual(changes, [
+    [true, true],
+    [false, false],
+  ]);
+  media.dispatchEvent(new Event("devicechange"));
+  assert.deepEqual(changes.at(-1), [false, true]);
+  assert.equal(changes.length, 3);
   assert.equal(ctx.destination.channelCount, 2);
 });
 test("refuses stale, default and unsupported cue routes before rewiring master", async () => {

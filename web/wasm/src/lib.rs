@@ -3,6 +3,7 @@
 //! frames in and out; nothing here touches the network), and the practice
 //! desk (`desk_*`, see desk.rs). A Worker loads the same module to read,
 //! decode and measure tracks off the audio thread (`work_*`).
+mod computer;
 mod desk;
 #[cfg(target_arch = "wasm32")]
 mod midi;
@@ -51,6 +52,14 @@ unsafe fn slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
         // SAFETY: see the function contract.
         unsafe { std::slice::from_raw_parts(ptr, len) }
     }
+}
+
+/// Keep room for a mixer (48 MB) free, called once per audio callback. Rust
+/// grows a page's memory 64 KB at a time, and each time costs the browser up to
+/// milliseconds. A join took hundreds of them on the audio thread: on a busy
+/// computer it stopped for seconds, and the room paused its deck.
+fn reserve() {
+    let _ = std::hint::black_box(Vec::<u8>::new()).try_reserve_exact(64 << 20);
 }
 
 #[unsafe(no_mangle)]
@@ -134,6 +143,7 @@ pub unsafe extern "C" fn receive(lane: usize, data: *const u8, len: usize, now: 
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn tick(now: f64) -> i32 {
+    reserve();
     with(|s| {
         let Some(ear) = s.ear.as_mut() else { return OK };
         let r = ear.tick(now);
@@ -351,10 +361,21 @@ pub extern "C" fn desk_motion() -> i32 {
 /// Interleaved stereo at 48 kHz. `now` is the audio clock in milliseconds.
 #[unsafe(no_mangle)]
 pub extern "C" fn desk_render(frames: usize, now: f64) -> *const f32 {
+    reserve();
     DESK.with_borrow_mut(|d| match d.as_mut() {
         Some(d) => d.render(frames, now).as_ptr(),
         None => std::ptr::null(),
     })
+}
+/// Local recording monitor gain. A negative value stops the media element.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_preview_level(phones: bool) -> f32 {
+    DESK.with_borrow(|d| d.as_ref().map_or(-1., |d| d.preview_level(phones)))
+}
+/// After `desk_render`, when there is time left: see `PolledRoom::catch_up`.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_catch_up() {
+    DESK.with_borrow_mut(|d| d.as_mut().map(|d| d.catch_up()));
 }
 /// # Safety
 /// `data` is a slice passed with `alloc`: one frame from a room socket.
@@ -457,28 +478,28 @@ fn clip_step(f: impl FnOnce(&mut desk::Desk) -> anyhow::Result<*mut f32>) -> *mu
     p
 }
 /// # Safety
-/// All are slices passed with `alloc`: the edit ID in hex, the peaks and
+/// All are slices passed with `alloc`: the edit ID in hex, its `wave` and
 /// the measurement as JSON (`null` if none).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn desk_clip_end(
     id: *const u8,
     id_len: usize,
-    peaks: *const u8,
-    peaks_len: usize,
+    wave: *const u8,
+    wave_len: usize,
     analysis: *const u8,
     analysis_len: usize,
 ) -> i32 {
     // SAFETY: see the function contract.
-    let (id, peaks, analysis) = unsafe {
+    let (id, wave, analysis) = unsafe {
         (
             slice(id, id_len),
-            slice(peaks, peaks_len),
+            slice(wave, wave_len),
             slice(analysis, analysis_len),
         )
     };
     on_desk(|d| {
         let id = selecta_engine::Id::try_from(String::from_utf8_lossy(id).into_owned())?;
-        d.clip_end(id, peaks, analysis)?;
+        d.clip_end(id, wave, analysis)?;
         Ok(vec![])
     })
 }
@@ -570,14 +591,14 @@ pub extern "C" fn work_samples() -> *const f32 {
             .map_or(std::ptr::null(), |c| c.data.as_ptr().cast())
     })
 }
-/// The held clip's peaks in `out`; the clip is let go.
+/// The held clip's waveform in `out`; the clip is let go.
 #[unsafe(no_mangle)]
-pub extern "C" fn work_peaks() {
-    let peaks = WORK
+pub extern "C" fn work_wave() {
+    let wave = WORK
         .with_borrow_mut(Option::take)
-        .map(|c| c.peaks.as_flattened().to_vec())
+        .map(|c| c.wave())
         .unwrap_or_default();
-    with(|s| s.out = peaks)
+    with(|s| s.out = wave)
 }
 /// The captured master, little-endian f32 pairs, in `out`.
 #[unsafe(no_mangle)]

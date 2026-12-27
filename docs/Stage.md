@@ -1,65 +1,111 @@
 # Stage
 
-Selecta can draw your decks as one video frame for a VRChat world's video player. OBS loads the frame as a **Browser Source** and streams it; the world shows the stream on its screens.
+Open **Visuals** to choose what the audience sees. You can stream the picture and master mix straight to VRCDN, send the picture to OBS, or do both.
 
-Open **Visuals** to set up the feed.
+## Stream to VRCDN
+
+1. Open **Visuals → VRCDN**. Give the profile a name and paste your stream key. Choose **Full frame** or **Orbit** under **Picture**, then **Save profile**. Choose **New** to save another destination.
+2. Check the live picture, including any webcam or window capture. Check the master mix. The stream includes master effects. Speaker volume, headphone cue and local EQ stay on your computer.
+3. Pick the profile, choose **Go live…** and check the name before you confirm **Go live**. The panel shows the audio rate, time live and total send rate. Open **Stream health** to check for missing audio, dropped frames or reconnects.
+4. Choose **Stop VRCDN** to end the stream. Stop before switching profiles or closing Selecta. The app never starts a stream just because you opened it.
+
+Windows protects saved profiles for your sign-in. VRCDN receives the stream key, picture and audio over unencrypted RTMP. Use a network you trust.
+
+New profiles use 720p at 30 fps and target 3,000 kbps for H.264 video. **Quality** also offers 2,500 or 3,500 kbps at 720p. Orbit adds 1080p at 5,000 kbps. Selecta requests a keyframe about once a second. The master uses 48 kHz stereo AAC at 320 kbps. If the Windows encoder declines that rate, Selecta tries 256 and then 192 kbps. The live panel shows the rate it accepted.
+
+[VRCDN counts audio and video together](https://wiki.vrcdn.live/en/stream/troubleshooting). The default settings add up to 3,320 kbps before network overhead. The actual rate varies with the picture. If the connection struggles, lower the video rate before the next set.
+
+## Send the same show to OBS
+
+In **Visuals → VRCDN**, turn on **Also send via Spout** for the selected layout. It also works with VRCDN off. Spout sends the picture only. Use **Selecta Sound** for the master in OBS and check that desktop audio does not duplicate it.
+
+Stopping VRCDN leaves Spout running. An OBS scene using the Spout source can keep it active even when **Also send via Spout** is off. Changing the Spout frame rate leaves the direct stream at 30 fps. To stream only through OBS, leave VRCDN off and start the stream in OBS.
+
+## Spout or web page
+
+**Visuals → OBS → Output** says who draws the picture:
+
+| Output       | What happens                                                                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Spout**    | Selecta draws the picture once and hands it to OBS, Resolume and others on this computer. OBS needs the [Spout plugin](https://github.com/Off-World-Live/obs-spout2-plugin/releases/latest). |
+| **Web page** | OBS draws the picture itself in a **Browser Source**. Nothing to install. The **Live** picture in Visuals is then a second drawing.                                                          |
+
+Selecta starts with Spout when OBS has the plugin. If OBS already has your web page, it stays until you press **Spout**.
+
+**Add to OBS** adds the source for the chosen output. Changing **Output** later puts the new source in every place where the old one is on, at the same size and in the same order, with a copy of its filters. The old one stays in the scene, off and unloaded, so you can go back. Selecta doesn't do this while OBS is live. Take the source out of an OBS group first.
+
+With Spout:
+
+- **Sender** is the name other programs see: `Selecta` for **Full frame** at 1280 × 720, `Selecta Orbit` for **Orbit** at 1920 × 1080. In Resolume, pick it under **Sources**.
+- **Frame rate** is 30 or 60. 60 needs more of the graphics card.
+- Selecta sends once it is connected to OBS and OBS has the source. For Resolume, others and an OBS it is not connected to, turn on **Always send**. It is set for **Full frame** and **Orbit** separately, stays on after a restart, and **Web page** turns it off. Pressing **Spout** turns it on if OBS has no source to change.
+- The **Live** picture in Visuals is the very picture that goes out.
+- OBS, Resolume and Selecta must use the same graphics card. If OBS uses another, Selecta goes back to the web page and says so. It can't tell behind a filter in OBS that hides the whole picture.
+- If the picture stops, OBS keeps the last one while Selecta restarts it, mostly within a second. After 15 seconds the web page takes over in OBS, also while you stream. It stays until you choose **Spout** again. This also replaces a Spout source you named yourself.
+- If the graphics card has no memory for both pictures, the one on program in OBS is sent.
+- Only one Selecta can send at a time. A second one says **Another Selecta is sending**.
+- The computer's screen stays on while Selecta sends.
+
+**Clear background** leaves out the layout's background colour, so OBS shows what is under the source, such as a camera. Areas that a layer fills stay as they are. In a Spout source you made or renamed, set the composite mode to premultiplied alpha yourself.
 
 ## Run the switcher
 
-Open **Visuals** beside the display presets. [Run visuals during a set](manual.md#run-visuals-during-a-set) covers Preview, Take, Auto and OBS setup. Choose **Load layout** to recall a venue file, including your own Eclipse edits. **Save draft** stores both venues privately. Only **Take** or an enabled Auto cue updates the managed OBS picture.
+Open **Visuals** beside the display presets. [Run visuals during a set](manual.md#run-visuals-during-a-set) covers the tiles, Take, Auto and OBS setup. A tile goes live at once: a visual, a clip, or a file under **Layouts**, your own included. What you edit in **Layout** stays private: **Preview** shows it beside the tiles until you press **Take**. **Save draft** stores both venues privately.
 
-The OBS panel lets you connect on this computer, add or repair the selected venue scene, or set up audio alone. Verify the source preview and audio meters before switching OBS scenes. The Program monitor shows Selecta's output and does not include OBS overlays or confirm transmission.
+The OBS panel adds the chosen picture with the sound, or the sound alone, and sets them right again. Verify the source preview and audio meters before switching OBS scenes. The **Live** picture shows Selecta's output and does not include OBS overlays or confirm transmission.
 
 ## Are they on screen?
 
 The **Visuals** button in the title bar says so:
 
-| Word | Meaning |
-| --- | --- |
-| none | Visuals are off. |
-| **Ready** | On, but not in OBS's live picture. Point at the button to see why. |
-| **In OBS** | In OBS's live picture and drawing. OBS is not streaming, or Selecta can't tell. |
-| **On air** | The same, and OBS says it is streaming. |
+| Word            | Meaning                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------- |
+| none            | Off                                                                                             |
+| **Ready**       | On, but not in OBS's live picture. Point at the button to see why.                              |
+| **In OBS**      | In OBS's live picture and drawing. OBS is not streaming, or Selecta can't tell.                 |
+| **On air**      | The same, and OBS says it is streaming.                                                         |
 | **Not showing** | OBS should be showing them, but something is wrong. Amber, or red while OBS streams or records. |
 
-Press the button on **Not showing** to see what is wrong and what to do. A problem shows after about five seconds, so changing scenes does not set it off. **Hidden in OBS** may be on purpose: press **Dismiss**. Connect OBS to get the full answer. Without that, Selecta only knows what the page in OBS can tell. Selecta can't see if something covers the visuals in OBS, or what viewers get. While OBS loads five or more large clips at once, a frozen page can take longer to show.
+Press the button on **Not showing** to see what is wrong and what to do. A problem shows after about five seconds, so changing scenes does not set it off. **Hidden in OBS** may be on purpose: press **Dismiss**. Connect OBS to get the full answer. Without that, Selecta only knows what the page in OBS can tell, or that it sends the picture through Spout. It can't see whether Resolume or another program shows it. Selecta can't see if something covers the visuals in OBS, or what viewers get. While OBS loads five or more large clips at once, a frozen page can take longer to show.
 
 ## Live shaders
 
 Live shaders are pictures the graphics card draws from the music as it plays. Kicks, snares, bass and hats each move something different, and a breakdown looks nothing like a drop.
 
-In **Visuals**, open the clip bank menu and choose **Live shaders**. Every tile is a live preview. Click one to put it in **Preview** on the selected surfaces, then press **Take**.
+In **Visuals**, every visual is a tile with its picture. Click one and it is on screen now, with a real transition. The tile of the one that is on says **On screen**, and **Next** is the one the Director would take next. The switch on a tile says whether the Director may choose it. At least one stays on.
 
 | Tile              | What it is                                                                                |
 | ----------------- | ----------------------------------------------------------------------------------------- |
-| **Director**      | Picks the scenes itself. Start here.                                                      |
-| **Broken signal** | The logo on a station that snares smash and kicks repair.                                 |
-| **Logo ink**      | The logo is the ink. Each downbeat lays it down, and the music carries it off.            |
+| **Broken signal** | A station of slanted bars that snares smash and kicks repair.                             |
+| **Ink**           | A wheel of bars is the ink. Each downbeat lays it down, and the music carries it off.     |
 | **Lens**          | A black hole. It bends the light of whatever passes behind it.                            |
-| **Liquid**        | Molten metal, folded and torn, with the logo pressed up from below.                       |
-| **Broken mirror** | The logo in glass, steel and black stone. A snare shatters it, the next one puts it back. |
+| **Liquid**        | Molten metal, folded and torn, with a wheel of bars pressed up from below.                |
+| **Broken mirror** | A slab of glass, steel or black stone. A snare shatters it, the next one puts it back.    |
 | **Orrery**        | Four small worlds that keep time by beats, drawn in thin lines.                           |
 | **Collapse**      | A star's life: it is crushed before the drop, bursts on it and leaves a pulsar.           |
 | **Edge of now**   | An eclipse that is a record, over a black sea and burning mountains.                      |
-| **Breakneck**     | A road between the logo's bars, as tall as buildings.                                     |
+| **Breakneck**     | A road between bars as tall as buildings.                                                 |
 | **Undertow**      | The picture pours into itself: ridges and worms that the drums rake, punch and turn over. |
-| **The Swallow**   | Creatures that sing the track and eat each other. The Director never picks it.            |
 
-**The Director** follows the mix. It changes on eight- and sixteen-bar lines, picks a different scene each time and keeps its biggest scenes for drops. One scene turns into the next: the camera flies into the end of the tunnel or the black hole and comes out in the new picture, the old one drains away like liquid, breaks like glass, falls apart like broken video, melts or tears. When you blend in a new track, its colours seep into the picture, and in its build-up the next scene starts to open inside the current one. The drop throws it wide open. Two tracks that drop together close in from both sides, each in its own colours, and slam shut on the drop. From there each track keeps its own half of the picture until one of them has left, and the louder bass pushes the line between them. Swap the bass on the drop, roll into it or pull every fader out before it, and it still lands. Pull the fader back, loop or jump away, and it closes again. A deck that only you hear changes nothing. A hard cut to another deck breaks the picture within a beat, and a bass swap tears it. It works while **Visuals** is closed. The Program monitor and OBS each run their own Director, so they can differ for a while if one was opened later.
+**The Director** changes the visual by itself: every **8**, **16**, **32** or **64** bars, or never with **Off**. It starts at 8. A change waits for the phrase line, so it can come a little later. A drop, a hard cut or a track on its way in can bring it forward, to half of the bars at the earliest. With 8, a drop keeps its visual for sixteen bars. With **Off** the visual on screen stays, also through drops: they still set off its own drop, and nothing else. If the next one was already opening, it closes again. A tile you click stays until the next change is due.
 
-**The logo.** Scenes that show a logo use Selecta’s bars. To put your own logo on the stage, add a **Logo** layer in the visual layout editor.
+It follows the mix, picks a different scene each time and keeps its biggest scenes for drops. One scene turns into the next: the camera flies into the end of the tunnel or the black hole and comes out in the new picture, the old one drains away like liquid, breaks like glass, falls apart like broken video, melts or tears. When you blend in a new track, it cracks open its own cell of the picture, lit in its colours, and in its build-up the next scene starts to open inside the current one. The drop throws it wide open. Two, three or four tracks have a cell each until they leave. A cell is as large as its track is loud, so your faders and the bass knob move the borders, and the borders are the live waveform. Tracks that drop together close in from the outside of every cell and slam shut on the drop. A drop with three or four tracks breaks the cells into small shards, which settle back. Swap the bass on the drop, roll into it or pull every fader out before it, and it still lands. Pull the fader back, loop or jump away, and it closes again. A deck that only you hear changes nothing. A hard cut to another deck breaks the picture within a beat, and a bass swap tears it. It works while **Visuals** is closed. The pictures in Selecta show the visual that OBS shows. A page you open in a browser runs its own Director.
 
-**Next** and **Auto** also work with **Live shaders** open. Auto then takes a new scene every sixteen bars, chosen by what the music is doing.
+**Your logo.** Beside **Logo**, press **Choose your logo** once and pick a PNG, WebP or SVG. It becomes one solid piece of metal in the middle of the picture that turns slowly, faster when the music is louder, and reflects the scene behind it. **On** means it is there all the time, in one place, through every change of scene. **Off** leaves the middle free, and so does having no logo. **Size** sets how large it is. The scenes take their light from the colours of your logo. Dark letters on it stay dark and readable. A transparent background works best. Without one, a flat background colour is removed, and any other picture is shown as a card. The largest file is 16 MB, or 2 MB for an SVG. Changes reach OBS at once, without a Take.
+
+**Selecta's mark.** Four small bars stand in the bottom right corner of the picture, on Orbit of the front screen. **Selecta mark**, beside your logo, takes them away and brings them back. They never come or go by themselves. With loud music they melt and ripple a little and catch the light, and they always settle again.
+
+**Next** shows the next visual now, or the next clip while a clip is on.
 
 **Intensity** sets how hard a shader hits. 100% is everything it has. Lower is calmer, with softer hits and slower changes. Each surface remembers its own setting. Screens that show the same shader at the same size and intensity share one picture; at different intensities each costs its own.
 
-In Orbit the four pillars share one wide picture, the front screen gets its own, and the ring wears a band from the pillars. To use a scene on one screen, select that screen first.
+In Orbit the four pillars share one wide picture, the front screen gets its own, and the ring wears a band from the pillars. To keep a scene on one screen, select that screen first and click a tile. **Director** under the picture hands the screen back. The bars beside **Director** count for all screens it has. While a clip or a picture without a visual is on, they say **Off**, and a number starts the Director.
 
 The first time a scene appears, the graphics card may need several seconds to prepare it. The standard show fills in until then. It also fills in on a computer without WebGL 2 or a working graphics card. If the card was only busy, the page tries again by itself, and **Visuals** says when its own preview has no card. When the card cannot keep up, the picture gets softer instead of slower. [Shader scenes](Shaders.md) explains how to write one.
 
 ## Limit flashing
 
-**Limit flashing** in **Visuals** starts on. It allows at most three large flashes a second in the finished picture, in brightness and in red, and softens saturated red. The picture stays sharp: where it would flash more often, that part of it stays darker until the next flash is due. Blackouts pass, and one flash is kept for a drop, so it still lights the screen after a busy wind-up. Busy scenes look clearly calmer and darker with it on. It covers every scene and clip. Leave it on for streams and mixed crowds. Turn it off when the room expects strobes: the picture then goes out untouched. Selecta remembers your choice.
+**Limit flashing** is off until you turn it on under **File → Settings → General → Accessibility**. It allows at most three large flashes a second in the finished picture, in brightness and in red, and softens saturated red. The picture stays sharp: where it would flash more often, that part of it stays darker until the next flash is due. Blackouts pass, and one flash is kept for a drop, so it still lights the screen after a busy wind-up. Busy scenes look clearly calmer and darker with it on. It covers every scene and clip. Turn it on for streams and mixed crowds. While it is off, the picture goes out untouched, strobes included. Selecta remembers your choice.
 
 ## Reveal a clip on the beat
 
@@ -69,10 +115,47 @@ Set **Opacity follows** to **Bass** and **Depth** to 75%. With opacity at 80%, t
 
 Under **Add effect**, choose **spiral** and then **bloom**. The bass widens the zoom, and the rotation swings over 16 beats. Both effects stay inside the mask. Check the packed frame before pressing **Take**.
 
+## Put your webcam in the picture
+
+A webcam is a layer like any other. Selecta turns a camera on only when you click.
+
+1. In **Visuals → Layout**, choose **Add layer → Webcam**. The camera opens in **Preview**, and only you see it. If Program already has a webcam layer, the camera waits for **Go live**.
+2. Move and resize the layer. Pick a **Shape**, then use **Zoom**, **Left/right** and **Up/down** to frame yourself.
+3. Press **Take & show webcam** to put the camera in Program. It appears on every active output, including a direct stream.
+
+| Control                 | What it does                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Camera**              | Which camera to use. A phone or virtual camera appears here if Windows lists it.                                                           |
+| **Shape**               | **Full**, **Rounded**, **Round**, or **Logo** for the outline of a PNG or WebP you imported.                                               |
+| **Mirror the camera**   | Off by default, so viewers can read your shirt.                                                                                            |
+| **Border** and **Glow** | A line and a light around the shape, in Selecta's colour, the playing deck's or your own. The glow follows the bass.                       |
+| **Green screen**        | Makes your backdrop clear. Pick its colour with the dropper, then raise **Strength** until the backdrop is gone. It needs a graphics card. |
+
+**Opacity**, **Opacity follows**, **Blend**, **Mask** and **Effects** work as they do on a clip. For Orbit, select a surface and set **Content** to **webcam**. One camera can fill several surfaces, each with its own crop. **Next**, **Auto** and clip cues leave the webcam layer alone. Only **Take** shows it: a layout with a webcam waits in **Preview**.
+
+**Camera on · Turn off** stays in view while the camera is on, also when **Visuals** is closed. It reads **Camera live** once Program has a webcam layer. Turning it off stops the camera itself. It also turns off when neither Preview nor Program has a webcam layer. After a restart the camera is off, and **Camera off · Go live** turns it on if Program has a webcam layer. **Turn on when Selecta starts, if Program shows it** changes that.
+
+| Selecta says                            | What to do                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **No camera found**                     | Plug one in.                                                                                             |
+| **Another program is using the camera** | Close it there. Selecta tries again every three seconds. An OBS camera source counts as another program. |
+| **Windows blocks the camera**           | Press **Open camera settings**, allow desktop apps, then **Try again**.                                  |
+| **Camera unplugged**                    | Plug the same camera in and it returns. Selecta never switches to another camera by itself.              |
+| **No picture from the camera**          | Check the cable.                                                                                         |
+| **Picture is dark**                     | Check the lens cover.                                                                                    |
+
+When pictures stop, the layer fades out after one second, so OBS never holds a frozen face. On an Orbit surface the standard show plays there instead.
+
+Camera pictures are at most 1280 pixels wide, 30 a second. A webcam usually lags the sound a little. If you see it, add a **Sync Offset** to the audio in OBS under **Advanced Audio Properties**. If the picture flickers under room lights, set 50 or 60 Hz in Windows' camera settings.
+
+**Without Selecta's layer:** you can instead put a camera source in OBS under a transparent Stage. That gives full camera quality and OBS's own filters. It stays out of Preview and Take, does not move with the music, and keeps the camera from Selecta.
+
 ## Manual source setup
 
+For the web page, without Selecta's connection to OBS:
+
 1. Open **File → Settings → OBS & visuals → Advanced**. Under **Stage page for OBS**, press **Start stage**.
-2. Choose **ESRR** or **Orbit**, set title visibility, then press **Copy stage address**. Paste a fresh address into OBS after changing these options. Existing sources keep their previous settings.
+2. Choose **Full frame** or **Orbit**, set title visibility, then press **Copy stage address**. Paste a fresh address into OBS after changing these options. Existing sources keep their previous settings.
 3. In OBS add a **Browser** source. Paste the address into **URL**, tick **Custom frame rate** and set **FPS** 30. Leave **Shutdown source when not visible** off. Set **Width** and **Height** to the layout's size: 1280 × 720 for `simple`, 1920 × 1080 for `orbit`.
 4. For Orbit, turn on **ADVANCED UV** on the world's Googie board (upper deck). Without it the world expects a plain 16:9 picture, so use `simple`.
 
@@ -118,7 +201,7 @@ Each zone:
 | `rotate`                                 | Degrees about the zone's centre. At 90 or 270 the content is drawn at height × width, so a `waveform` with `rotate: 270` scrolls downward.                                                                           |
 | `flip`                                   | `"h"`, `"v"` or `"hv"`, for surfaces whose UVs are mirrored.                                                                                                                                                         |
 | `inset`                                  | Dark gutter inside the zone in pixels (default 6).                                                                                                                                                                   |
-| `content`                                | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved.                                 |
+| `content`                                | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `webcam` shows the DJ's camera. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
 | `deck`                                   | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card.                                                   |
 | `beats`                                  | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8).                                                                                                                                     |
 | `scroll`                                 | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward).                                                                                                                               |
@@ -127,13 +210,19 @@ Each zone:
 | `text`                                   | `text` only: up to 80 characters.                                                                                                                                                                                    |
 | `src`                                    | `image`: a `.png`, `.jpg` or `.webp` file in the `Stage` folder. `clip`: a video file in `Stage/media`.                                                                                                              |
 | `scene`                                  | `shader` only: `auto` (default, the Director) or a scene in `src/shader/scenes`. A name Selecta does not know also gives you the Director. `part` and `parts` cut one picture across screens.                        |
-| `effects`                                | For clips and images, choose `off` (default), `pulse`, `prism` or `impact`.                                                                                                                                          |
+| `shape`                                  | `webcam` only: `full` (default), `rounded`, `round` or `logo`. `logo` takes the outline of the PNG or WebP in `src`.                                                                                                 |
+| `zoom`, `panX`, `panY`, `mirror`         | `webcam` only: 1 to 4, then -1 to 1 for the crop, and `true` to mirror.                                                                                                                                              |
+| `border`, `borderColor`, `glow`          | `webcam` only: line width from 0 to 0.1 of the short side; `selecta`, `deck` or a colour; glow from 0 to 1.                                                                                                          |
+| `key`, `keyStrength`                     | `webcam` only: the backdrop colour to remove, such as `#00b140`, and how much of it from 0 to 1 (default 0.4).                                                                                                       |
+| `effects`                                | For clips, images and webcams, choose `off` (default), `pulse`, `prism` or `impact`.                                                                                                                                 |
 | `stack`                                  | Up to six passes in order, chosen from `bloom`, `zoom`, `spiral`, `radial`, `mirror` and `mono`.                                                                                                                     |
 | `mask`                                   | A PNG or WebP alpha mask, or a WebM brightness mask. Set `invertMask` to reverse a video mask.                                                                                                                       |
 | `opacity`, `opacityBand`, `opacityDepth` | Maximum opacity from 0 to 1, the band (`off`, `bass`, `mid`, `high`, `energy`) and the fraction that fades in silence. Defaults are 1, `off` and 0.75.                                                               |
 | `intensity`                              | Effect strength from 0 to 1. The default is 0.65 for footage and 1 for `shader`.                                                                                                                                     |
 | `flashes`                                | Set to `true` to add brief highlights. Defaults to `false`.                                                                                                                                                          |
 | `color`                                  | `blank` only: fill colour, default black.                                                                                                                                                                            |
+
+A layout never says which camera you use, so you can share it.
 
 A mistake in a layout (bad JSON, a zone outside the frame, a repeated id) is shown on the page in words instead of a blank frame.
 
@@ -143,23 +232,23 @@ Add `&demo=1` to a preset address for a silent 64-beat loop. The fabric narrows 
 
 ## Orbit laptop
 
-In **Visuals → Orbit**, choose **Selecta window** in the laptop menu, then **Take & share window**. On Windows the live Orbit source fits the main Selecta view into the laptop, including your library, private titles and settings. Other apps stay out. The in-app monitors show a placeholder to avoid a repeating picture. Press **Stop sharing window** to switch the laptop back to DJ view. Restarting Selecta also stops sharing.
+In **Visuals → Orbit**, choose the **Selecta window** tile under **Laptop**, then **Take & share window**. On Windows the live Orbit source fits the main Selecta view into the laptop, including your library, private titles and settings. Other apps stay out. The in-app monitors show a placeholder to avoid a repeating picture. Press **Stop sharing window** to switch the laptop back to DJ view. Restarting Selecta also stops sharing.
 
-**Track cards** puts the cover, title, artist and a three-band waveform on the laptop and each deck. The loading DJ appears in B2B when known. The cards reveal details once the track is heard and hide private tracks. Press **Take** to send them live. **Track list** changes only the laptop and keeps its title policy.
+**Track cards** puts the cover, title, artist and a three-band waveform on the laptop and each deck. The loading DJ appears in B2B when known. The cards reveal details once the track is heard and hide private tracks. **Track list** changes only the laptop and keeps its title policy.
 
 The static source defaults to DJ and VJ views side by side. For manual OBS compositing, choose **Selecta window via OBS** and paste the updated address. Put a **Window Capture** restricted to Selecta below Stage. Fit the capture into a 512 × 300 box at x 0, y 780. Leave the rest of the background black. Check a local recording after minimizing or reopening Selecta. Any dialog in the captured window could appear on screen.
 
-The ESRR and Orbit choices use built-in layouts, leaving profile edits untouched. A URL with `?layout=orbit` continues to use the profile file. Set `titles=off` to hide automatic titles on that source. This affects the picture only. It cannot redact text in a window capture or clip.
+The Full frame and Orbit choices use built-in layouts, leaving profile edits untouched. A URL with `?layout=orbit` continues to use the profile file. Set `titles=off` to hide automatic titles on that source. This affects the picture only. It cannot redact text in a window capture or clip.
 
 ## Clips
 
 A `clip` zone loops a video from `Stage/media`, muted (the stream's audio is the DJ mix), cropped to fill the zone. Orbit's optional loop expects `laptop.webm`; until the file is there it shows "put laptop.webm in Stage/media". Selecta does not supply clips.
 
-In **Visuals**, select a screen or group such as **Pillars**, then choose a clip or image. **Effects** shows how many selected screens contain footage. You can also select individual screens in **Layout**.
+In **Visuals**, open **All media** or a bank under the live picture. On Orbit, select a screen or group such as **Pillars** first. A click on a clip or image shows it at once. **Effects** shows how many selected screens contain footage. You can also select individual screens in **Layout**.
 
-**Pulse** pushes in with the kick and drifts with the mids. **Prism** separates colors on bright hits. **Impact** pulls in during a build and sends a zoom echo out on the drop. Adjust **Intensity** in Preview, then press **Take** to update Program. Changing an effect stops Auto. Switching clips keeps the effect on that screen.
+**Pulse** pushes in with the kick and drifts with the mids. **Prism** separates colors on bright hits. **Impact** pulls in during a build and sends a zoom echo out on the drop. Effects and **Intensity** reach the output at once. Changing an effect stops Auto. Switching clips keeps the effect on that screen.
 
-**Beat highlights** starts off. Enabling it adds brief highlights on strong downbeats or drops, which can affect photosensitive viewers. Choose **Off** to clear the effect and the highlights, then **Take** to send the clean picture live.
+**Beat highlights** starts off. Enabling it adds brief highlights on strong downbeats or drops, which can affect photosensitive viewers. Choose **Off** to clear the effect and the highlights.
 
 Use WebM (VP9). H.264 in OBS's browser source has not been checked. To convert a clip and drop its sound:
 

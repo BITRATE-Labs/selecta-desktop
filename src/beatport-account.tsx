@@ -21,6 +21,20 @@ function when(seconds: number) {
     ? time
     : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
 }
+/** What the background read of the playlists does now, or why it stopped. */
+export function syncLine(sync: Sync) {
+  if (sync.waiting) return "Beatport busy · resumes " + when(sync.waiting);
+  if (sync.running)
+    return sync.total
+      ? `Reading playlists ${Math.min(sync.done + 1, sync.total).toLocaleString()} of ${sync.total.toLocaleString()}`
+      : "Reading playlists…";
+  if (!sync.stopped) return;
+  return (
+    (sync.total
+      ? `Stopped at playlist ${Math.min(sync.done + 1, sync.total).toLocaleString()} of ${sync.total.toLocaleString()} · `
+      : "") + sync.stopped
+  );
+}
 // The account's playlists, read in the background: progress, last sync,
 // Refresh and anything that could not be read.
 export function AccountSync({
@@ -40,15 +54,10 @@ export function AccountSync({
     <div className="bpSync" data-id="bp-sync">
       <span role="status">
         {sync.running
-          ? sync.waiting
-            ? "Beatport asked Selecta to wait · continuing at " +
-              when(sync.waiting)
-            : sync.total
-              ? `Reading playlists ${Math.min(sync.done + 1, sync.total).toLocaleString()} of ${sync.total.toLocaleString()}`
-              : "Reading your playlists…"
+          ? syncLine(sync)
           : sync.synced
             ? "Playlists synced " + when(sync.synced)
-            : "Playlists not synced yet"}
+            : ""}
       </span>
       {sync.running && sync.total > 0 && (
         <progress value={sync.done} max={sync.total} />
@@ -118,8 +127,7 @@ export function BeatportSignIn({
     });
   }
 
-  if (!account.configured)
-    return <p>Sign-in is off. You can still link a local file.</p>;
+  if (!account.configured) return <p>Sign-in is off</p>;
   return (
     <div className="bpSignIn">
       {account.signing ? (
@@ -149,13 +157,7 @@ export function BeatportSignIn({
             <Icon name="outbound" size={16} />
             Sign in to Beatport
           </button>
-          <p>
-            {account.lab
-              ? "Use the offline test library."
-              : account.window
-                ? "Opens Beatport's sign-in page. Selecta doesn't read or save your password."
-                : "Continue in your browser, then return to Selecta."}
-          </p>
+          {account.lab && <p>Use the offline test library.</p>}
           {account.canRemember && (
             <label className="check">
               <input
@@ -164,7 +166,7 @@ export function BeatportSignIn({
                 checked={remember}
                 onChange={(e) => keep(e.target.checked)}
               />
-              Stay signed in on this computer
+              Stay signed in
             </label>
           )}
         </>
@@ -205,7 +207,7 @@ export function BeatportPreferences({
             <p>
               <span className="bpLight" />
               Signed in
-              {account.remember ? " on this computer" : " for this session"}
+              {account.remember ? "" : " for this session"}
             </p>
             <AccountSync
               sync={activity.sync}
@@ -243,21 +245,17 @@ export function BeatportPreferences({
                         s.ok === false || s.error || (s.status ?? 200) !== 200,
                     ).length;
                     note(
-                      (failed
-                        ? `Connection check: ${failed} of ${r.steps.length} steps failed.`
-                        : "Connection check finished.") +
-                        " The result is in Help → Diagnostics.",
+                      failed
+                        ? `${failed} of ${r.steps.length} failed · Help → Diagnostics`
+                        : "Connection OK",
                     );
                   })
                 }
               >
-                Beatport connection check
+                Check connection
               </button>
             </div>
-            <small data-id="bp-check-result">
-              {checked ||
-                "Disconnecting stops downloads. Music and saved playlists stay on this computer."}
-            </small>
+            {checked && <small data-id="bp-check-result">{checked}</small>}
           </>
         ) : (
           <BeatportSignIn
@@ -280,10 +278,6 @@ export function BeatportPreferences({
       </div>
       <div>
         <h3>Local copies</h3>
-        <p>
-          Use the linked file on each load. Choose another copy from the track’s
-          menu whenever you need to.
-        </p>
         <label>
           Download quality
           <select
@@ -291,17 +285,13 @@ export function BeatportPreferences({
             aria-label="Download quality"
             onChange={(e) => qualityChange(e.target.value as Quality)}
           >
-            <option value="lossless">Best available</option>
+            <option value="lossless">Lossless (FLAC)</option>
             <option value="high">AAC 256 kbps</option>
             <option value="medium">AAC 128 kbps</option>
           </select>
         </label>
-        <small>
-          Actual quality depends on the file Beatport returns. New downloads are
-          private in rooms.
-        </small>
         <hr />
-        <h3>Save app downloads to</h3>
+        <h3>Download folder</h3>
         <code>{folder}</code>
         <div className="bpLine">
           <button
@@ -343,10 +333,7 @@ export function BeatportPreferences({
             Check downloads
           </button>
         </div>
-        <small>
-          {feedback ||
-            "Checks this folder for Beatport IDs. For automatic matching across subfolders, use Library → Music folders."}
-        </small>
+        {feedback && <small>{feedback}</small>}
       </div>
     </section>
   );
@@ -463,18 +450,9 @@ export function Downloads({
         </div>
       )}
       {paused ? (
-        <p>
-          Waiting tracks stay here until you close the app or disconnect.
-          Completed files stay on disk.
-        </p>
+        <p>Closing Selecta or disconnecting clears this queue.</p>
       ) : (
         waiting.length > 0 && <p>{waiting.length} waiting</p>
-      )}
-      {!t.total && (
-        <p>
-          Download a track or the missing files in a playlist. You can keep
-          mixing while the queue runs.
-        </p>
       )}
       {!!issues.length && (
         <>

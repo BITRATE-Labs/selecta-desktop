@@ -6,8 +6,11 @@
 *.mjs text eol=lf
 *.css text eol=lf
 *.html text eol=lf
+src/notes/*.md text eol=lf
 *.svg text eol=lf
 Scripts/pre-push text eol=lf
 # Keep the pinned Valve distribution byte-for-byte across Git checkouts.
 src-tauri/vendor/openvr-2.18.4/** -text
 src-tauri/vendor/openvr-2.18.4/openvr.h -whitespace
+# The Spout sources as released, byte for byte.
+src-tauri/vendor/spout-2.007.018/** -text -whitespace

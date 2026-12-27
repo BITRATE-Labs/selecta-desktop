@@ -17,15 +17,42 @@
   flex: none;
   gap: 8px;
 }
-/* One question needs less room than the B2B pane it borrows from. */
-dialog:has(.welcome + .setupNote) {
+/* Keep both actions in view on short windows, even at large text sizes. */
+dialog:has(.welcome.setupWelcome) {
   width: min(96rem, 95vw);
   height: min(46rem, 92vh);
+  padding-block: min(3.5vh, 22px);
 }
-.setupNote {
-  margin: 0;
-  color: var(--muted);
-  text-align: center;
+.welcome.setupWelcome {
+  font-size: clamp(10px, 1rem, 3vh);
+  padding-bottom: clamp(0px, 10vh - 46px, 4rem);
+}
+dialog .setupWelcome.welcome input.welcomeName {
+  margin-block: 0 min(1rem, 2vh);
+  padding-bottom: min(0.6rem, 1vh);
+  font-size: min(8em, 13vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
+}
+.setupWelcome input::placeholder {
+  color: #8491a3;
+}
+.setupWelcome .welcomeActions {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6em;
+  margin-top: 1.5em;
+}
+.setupWelcome .welcomeActions button {
+  border-radius: 5px;
+  padding-inline: 1.2em;
+}
+.setupWelcome button.primary {
+  min-width: min(11em, 100%);
+  min-height: 2.6em;
+  font-size: 2em;
+}
+.setupWelcome button.bare {
+  min-height: 2.5em;
+  font-size: 1.6em;
 }
 .firstRun .check,
 .firstRun .setupRow {
@@ -47,6 +74,9 @@ dialog:has(.welcome + .setupNote) {
 }
 .firstRun :is(.check, .setupRow):hover {
   border-color: var(--accent);
+}
+.firstRun .selectaAnalytics p {
+  margin-top: 8px;
 }
 .firstRun small {
   display: block;

@@ -3,11 +3,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { releaseNotes, repository } from "../Scripts/release-notes.mjs";
+import { approvalReview } from "../Scripts/notes.mjs";
 import {
   assertPassed,
   assertProtected,
@@ -20,22 +28,34 @@ import { retried } from "../Scripts/flaky.mjs";
 const read = (file) => readFileSync(file, "utf8");
 const { version } = JSON.parse(read("package.json"));
 
-test("notes come from one section, in plain text and within the app's limit", () => {
+test("the app shows the first paragraph, GitHub shows the whole Markdown file with pinned pictures", () => {
   const text =
-    "# Versions\r\n\r\n## What's new in 1.2.30\r\n\r\n- Wrong\r\n\r\n" +
-    "## What's new in 1.2.3\r\n\r\n- Open **Help** for [more](a.md).\r\n- " +
-    "x".repeat(490) +
-    "\r\n\r\n## Other\r\n\r\n- Wrong\r\n";
+    "Open Help\r\nfor more.\r\n\r\n## New tools\r\n\r\n- Open **Help**\r\n\r\n" +
+    "![Earlier](1.2.3/one.webp) ![Now](1.2.3/two.webp)";
   const notes = releaseNotes("1.2.3", text);
   assert.equal(notes.line, "Open Help for more.");
-  assert.deepEqual([notes.shown, notes.total], [1, 2]);
-  assert(notes.body.includes("- Open **Help** for [more](a.md).\n- xxx"));
-  assert(!notes.body.includes("Wrong"));
-  assert.throws(() => releaseNotes("1.2.4", text), /needs one/);
-  assert.throws(
-    () => releaseNotes("1.0.0", "## What's new in 1.0.0\n\nSoon.\n"),
-    /no list/,
-  );
+  assert(notes.body.includes("## New tools\n\n- Open **Help**"));
+  for (const image of ["one.webp", "two.webp"]) {
+    assert(
+      notes.body.includes(
+        "https://raw.githubusercontent.com/" +
+          repository +
+          "/v1.2.3/src/notes/1.2.3/" +
+          image,
+      ),
+    );
+  }
+  for (const invalid of [
+    "",
+    "x".repeat(501),
+    "a\u0000b",
+    "**Bold**",
+    "_Emphasis_",
+    "1. Item",
+    "~~Deleted~~",
+  ])
+    assert.throws(() => releaseNotes("1.2.3", invalid), /plain text/);
+  assert.throws(() => releaseNotes("../outside"), /match/);
 });
 
 test("a bump changes the version and nothing else, or refuses", () => {
@@ -117,6 +137,42 @@ test("a release needs a reviewer and a tag rule on the signing key", () => {
 test("signing accepts only the matching key, version and ZIP", () => {
   const dir = mkdtempSync(join(tmpdir(), "selecta-sign-"));
   try {
+    // The signing job runs without npm. Its test copy has only the scripts
+    // and the words of a fictional version, never a real release approval.
+    const version = "99.4.0";
+    for (const sub of ["Scripts", "src/notes", "src-tauri", "docs"])
+      mkdirSync(join(dir, sub), { recursive: true });
+    for (const script of [
+      "sign-notice",
+      "notes",
+      "release-notes",
+      "channel-credentials",
+      "update-channel",
+      "check-feed",
+    ])
+      copyFileSync(
+        "Scripts/" + script + ".mjs",
+        join(dir, "Scripts/" + script + ".mjs"),
+      );
+    for (const file of ["src/note-rules.ts", "src-tauri/update-channel.json"])
+      copyFileSync(file, join(dir, file));
+    const write = (file, data) =>
+      writeFileSync(
+        join(dir, file),
+        typeof data === "string" ? data : JSON.stringify(data),
+      );
+    write("package.json", { version, type: "module" });
+    write("src/notes/" + version + ".md", "Test");
+    for (const name of [
+      "notes/labels",
+      "settings-labels",
+      "usage-copy",
+      "settings-registry",
+    ])
+      write("src/" + name + ".json", {});
+    write("src/settings-changes.json", []);
+    write("docs/Privacy.md", "### Settings in usage reports\n\nTest");
+    const review = approvalReview(version, dir);
     const pair = () => {
       const { privateKey, publicKey } = generateKeyPairSync("ed25519");
       return {
@@ -147,6 +203,7 @@ test("signing accepts only the matching key, version and ZIP", () => {
     };
     const sign = (key) =>
       execFileSync(process.execPath, ["Scripts/sign-notice.mjs", dir], {
+        cwd: dir,
         encoding: "utf8",
         stdio: "pipe",
         windowsHide: true,
@@ -158,12 +215,26 @@ test("signing accepts only the matching key, version and ZIP", () => {
         },
       });
     prepare();
+    assert.throws(() => sign(ours.pem), /not approved/i);
+    write("src/notes/approved.json", { [version]: review.hash });
+    write("build-notes.json", { review: review.hash, archive: sha(zip) });
+    const original = read(join(dir, "notice.json"));
+    write("notice.json", { ...JSON.parse(original), notes: "Not reviewed" });
+    assert.throws(() => sign(ours.pem), /reviewed text/);
+    write("notice.json", original);
     assert.match(sign(ours.pem), new RegExp("Signed " + version));
+    const signed = read(join(dir, "channel.json"));
     assert.throws(() => sign(other.pem), /does not match the public key/);
     prepare("0.0.1");
     assert.throws(() => sign(ours.pem), /Another version/);
     prepare(version, sha("another file"));
+    assert.throws(() => sign(ours.pem), /another archive/);
+    write("build-notes.json", {
+      review: review.hash,
+      archive: sha("another file"),
+    });
     assert.throws(() => sign(ours.pem), /archive hash differs/);
+    assert.equal(read(join(dir, "channel.json")), signed);
   } finally {
     rmSync(dir, { recursive: true });
   }

@@ -1,3 +1,4 @@
+import { getSetting, setSetting } from "./settings-store.ts";
 // Only consume public VRDex fields. No profile, photo, invite or operator
 // credential belongs in a playback link or a saved event preview.
 export type VrdexKind = "event" | "person";
@@ -212,15 +213,12 @@ export function eventPage(e: VrdexEvent) {
 export function playbackAvailability(e: VrdexEvent, now: number) {
   if (e.cancelled) return "Cancelled";
   if (e.start === undefined) return "Time to be announced";
-  if (e.sequence)
-    return "Each set uses its own player. Follow the lineup on VRDex.";
-  if (!e.watch) return "The organizer hasn’t enabled event playback.";
-  if (!e.players.length)
-    return "There’s no public PC or Quest link for this event.";
+  if (e.sequence) return "Each set has its own player on VRDex";
+  if (!e.watch) return "No event playback";
+  if (!e.players.length) return "No player links";
   if (!Number.isFinite(now) || now < (e.doors ?? e.start))
-    return "Player links open when the event begins.";
-  if (now > (e.end ?? e.start + 6 * 60 * 60 * 1000))
-    return "This event has ended.";
+    return "Player links open when the event starts";
+  if (now > (e.end ?? e.start + 6 * 60 * 60 * 1000)) return "Ended";
   return "";
 }
 export function playerUrl(e: VrdexEvent, target: PlayerLink, now: number) {
@@ -234,8 +232,7 @@ export function playerUrl(e: VrdexEvent, target: PlayerLink, now: number) {
     )?.url ?? null
   );
 }
-const profileKey = "selecta.vrdex.profile.v1",
-  pictureKey = "selecta.vrdex.pictures.v1";
+const profileKey = "selecta.vrdex.profile.v1";
 export function getVrdexProfile(): VrdexProfile | null {
   try {
     const value: unknown = JSON.parse(
@@ -248,13 +245,7 @@ export function getVrdexProfile(): VrdexProfile | null {
   }
   return null;
 }
-export function showVrdexPictures(): boolean {
-  try {
-    return localStorage.getItem(pictureKey) === "true";
-  } catch {
-    return false;
-  }
-}
+export const showVrdexPictures = () => getSetting("vrdex.pictures");
 export function storeVrdexProfile(profile: VrdexProfile | null) {
   if (!profile) {
     localStorage.removeItem(profileKey);
@@ -272,8 +263,7 @@ export function storeVrdexProfile(profile: VrdexProfile | null) {
     window.dispatchEvent(new Event("selecta-profile"));
 }
 export function storeVrdexPictures(enabled: boolean) {
-  if (enabled) localStorage.setItem(pictureKey, "true");
-  else localStorage.removeItem(pictureKey);
+  setSetting("vrdex.pictures", enabled);
   if (typeof window !== "undefined")
     window.dispatchEvent(new Event("selecta-profile"));
 }

@@ -104,6 +104,10 @@ impl Cipher {
             received: 0,
         }
     }
+    /// Go on with another key.
+    pub(crate) fn rekey(&mut self, key: [u8; 32]) {
+        self.cipher = XChaCha20Poly1305::new(&key.into());
+    }
     fn aad(&self, host: bool, seq: u64) -> [u8; 41] {
         let mut ad = [0; 41];
         ad[..32].copy_from_slice(&self.challenge);

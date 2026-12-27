@@ -1,6 +1,7 @@
 //! Local, frame-exact excerpts of the master. The reader owns its file handle
 //! and its upper bound. Later writes cannot move either selection edge.
 use super::*;
+use crossbeam_channel::{Receiver, TryRecvError};
 use std::io::{Seek, SeekFrom};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -63,6 +64,8 @@ type Piece = hound::WavReader<BufReader<File>>;
 pub struct RecordingAudio {
     parts: Vec<(Option<Piece>, u32)>,
     frames: u32,
+    /// The peak of every second, known once `wave` has read it all.
+    loud: Vec<f32>,
 }
 impl RecordingAudio {
     pub fn open(file: File, frames: u64) -> Result<Self> {
@@ -129,7 +132,11 @@ impl RecordingAudio {
                 (p, n)
             })
             .collect();
-        Ok(Self { parts, frames })
+        Ok(Self {
+            parts,
+            frames,
+            loud: Vec::new(),
+        })
     }
     /// Where the last saved file ends. Only silence follows.
     pub fn saved(&self) -> u32 {
@@ -178,6 +185,28 @@ impl RecordingAudio {
         file.seek(SeekFrom::Start(0))?;
         Self::open(file, frames)
     }
+    fn scan_piece(
+        reader: &mut Piece,
+        offset: u32,
+        range: std::ops::Range<u32>,
+        visit: &mut impl FnMut(u32, Stereo) -> Result<()>,
+    ) -> Result<()> {
+        reader.seek(range.start - offset)?;
+        let mut samples = reader.samples::<f32>();
+        for n in range {
+            let s = [
+                samples.next().context("Missing left sample")??,
+                samples.next().context("Missing right sample")??,
+            ];
+            ensure!(
+                s.iter().all(|x| x.is_finite()),
+                "Invalid sample in the master"
+            );
+            visit(n, s)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn scan(
         &mut self,
         start: u32,
@@ -195,25 +224,13 @@ impl RecordingAudio {
             }
             let next = offset.saturating_add(*frames);
             if start < next {
-                let Some(reader) = reader else {
-                    for n in start.max(offset)..end.min(next) {
+                let range = start.max(offset)..end.min(next);
+                if let Some(reader) = reader {
+                    Self::scan_piece(reader, offset, range, &mut visit)?;
+                } else {
+                    for n in range {
                         visit(n, [0.; 2])?;
                     }
-                    offset = next;
-                    continue;
-                };
-                reader.seek(start.saturating_sub(offset))?;
-                let mut samples = reader.samples::<f32>();
-                for n in start.max(offset)..end.min(next) {
-                    let s = [
-                        samples.next().context("Missing left sample")??,
-                        samples.next().context("Missing right sample")??,
-                    ];
-                    ensure!(
-                        s.iter().all(|x| x.is_finite()),
-                        "Invalid sample in the master"
-                    );
-                    visit(n, s)?;
                 }
             }
             offset = next;
@@ -228,10 +245,22 @@ impl RecordingAudio {
             start < end && end <= self.frames,
             "Choose a section of this recording"
         );
-        let stride = ((end - start) as usize).div_ceil(2000);
+        self.bins(start, end, (end - start).div_ceil(2000) as usize)
+    }
+    /// Part of a wave: one bin for every `stride` frames.
+    pub fn bins(&mut self, start: u32, end: u32, stride: usize) -> Result<Vec<[u8; 4]>> {
+        let whole = start == 0 && end == self.frames;
+        let mut loud: Vec<f32> = Vec::new();
         let mut result = Vec::with_capacity(2000);
         let mut samples = Vec::with_capacity(stride * 16);
         self.scan(start, end, |n, frame| {
+            if whole {
+                if n % RATE == 0 {
+                    loud.push(0.);
+                }
+                let peak = loud.last_mut().unwrap();
+                *peak = peak.max(frame[0].abs()).max(frame[1].abs());
+            }
             samples.push(frame);
             if samples.len() == stride * 16 || n + 1 == end {
                 result.extend(Clip::bands(&samples, stride, &|| true)?);
@@ -239,38 +268,47 @@ impl RecordingAudio {
             }
             Ok(())
         })?;
+        if whole {
+            self.loud = loud;
+        }
         Ok(result)
     }
-    pub fn preview(
+    /// The loudest sample of the clip after its fades, or full scale. Once
+    /// the overview is known, only loud seconds at an edge or in a fade are
+    /// read again.
+    pub fn peak(&mut self, sel: Selection) -> Result<f32> {
+        sel.validate(self.frames)?;
+        let full = sel.start + sel.fade_in..=sel.end - sel.fade_out;
+        let mut peak = 1f32;
+        for i in sel.start / RATE..=(sel.end - 1) / RATE {
+            let start = i * RATE;
+            let end = start.saturating_add(RATE).min(self.frames);
+            if let Some(&loud) = self.loud.get(i as usize)
+                && (loud <= peak || full.contains(&start) && full.contains(&end))
+            {
+                peak = peak.max(loud);
+                continue;
+            }
+            self.scan(sel.start.max(start), sel.end.min(end), |at, s| {
+                peak = peak.max(s[0].abs().max(s[1].abs()) * sel.fade(at));
+                Ok(())
+            })?;
+        }
+        Ok(peak)
+    }
+    /// Part of the clip as `write` saves it, before rounding to 16 bits.
+    pub fn read(
         &mut self,
         sel: Selection,
-        tail: bool,
-        phones: bool,
-        ticket: u64,
-    ) -> Result<Audition> {
-        sel.validate(self.frames)?;
-        let n = (sel.end - sel.start).min(12 * RATE);
-        let start = if tail { sel.end - n } else { sel.start };
-        let mut pcm = Vec::with_capacity(n as usize);
-        self.scan(start, start + n, |at, s| {
-            pcm.push(s.map(|v| v * sel.fade(at)));
+        peak: f32,
+        part: std::ops::Range<u32>,
+        out: &mut Vec<Stereo>,
+    ) -> Result<()> {
+        self.scan(part.start, part.end, |at, s| {
+            let gain = sel.fade(at) / peak;
+            out.push(s.map(|v| v * gain));
             Ok(())
-        })?;
-        let source = Arc::new(Clip::new(Id([0x31; 32]), pcm));
-        let mut a = Audition::new(
-            source.clone(),
-            SampleCut {
-                source: source.id,
-                start: 0,
-                end: n,
-            },
-            phones,
-        )?;
-        a.kind = ListenSource::Excerpt {
-            ticket,
-            offset: start,
-        };
-        Ok(a)
+        })
     }
     /// Copy a captured set without changing gain, adding fades or quantizing.
     /// The caller stages the result in a disposable directory until verified.
@@ -308,12 +346,7 @@ impl RecordingAudio {
     /// Shareable stereo PCM. Attenuate only a selection that exceeds full
     /// scale after fades. Never change the original float master.
     pub fn write(&mut self, sel: Selection, file: &mut File) -> Result<f32> {
-        sel.validate(self.frames)?;
-        let mut peak = 1f32;
-        self.scan(sel.start, sel.end, |at, s| {
-            peak = peak.max(s[0].abs().max(s[1].abs()) * sel.fade(at));
-            Ok(())
-        })?;
+        let peak = self.peak(sel)?;
         let mut w = hound::WavWriter::new(
             BufWriter::new(file),
             hound::WavSpec {
@@ -339,7 +372,10 @@ pub fn recording_grid(b: &Board, at: u64) -> Option<Marks> {
     let i = b
         .tempo_master
         .filter(|&i| i < DECKS && b.decks[i].playing)
-        .or_else(|| b.decks.iter().position(|d| d.playing && d.ready()))?;
+        .or_else(|| {
+            let known = |d: &Deck| d.playing && d.ready() && !d.no_tempo;
+            b.decks.iter().position(known)
+        })?;
     let d = b.decks[i];
     let speed = b.base_speed(i);
     let bpm = b.bpm(i);
@@ -361,11 +397,136 @@ impl Player {
         (self.history.clone(), self.clips.clone())
     }
 }
-impl Audition {
-    pub fn excerpt_ticket(&self) -> Option<u64> {
-        match self.kind {
-            ListenSource::Excerpt { ticket, .. } => Some(ticket),
-            _ => None,
+/// A clip on its way to the ears of this DJ only, straight from the disk.
+struct Playing {
+    ticket: u64,
+    at: u32,
+    end: u32,
+    sound: Receiver<Stereo>,
+    /// Frames left until the window has to ask for the position again.
+    lease: u32,
+}
+
+impl Playing {
+    /// An empty queue pauses the source position. Only a closed queue or an
+    /// expired lease ends this preview before its selected range runs out.
+    fn sample(&mut self, filling: &mut Option<Arc<()>>) -> Stereo {
+        self.lease -= 1;
+        if self.lease == 0 {
+            self.end = self.at;
+            *filling = None;
+            return [0.; 2];
+        }
+        match self.sound.try_recv() {
+            Ok(sample) => {
+                self.at += 1;
+                sample
+            }
+            Err(TryRecvError::Empty) => [0.; 2],
+            Err(TryRecvError::Disconnected) => {
+                self.end = self.at;
+                [0.; 2]
+            }
+        }
+    }
+}
+
+/// A local monitor after every recorder and broadcast tap. A clip never
+/// takes over a playing mix or moves between outputs.
+#[derive(Default)]
+pub struct ClipPlayer {
+    now: Option<Playing>,
+    phones: bool,
+    filling: Option<Arc<()>>,
+    last: Stereo,
+    /// What a cut off clip leaves behind, gone within 12 ms.
+    rest: Stereo,
+}
+impl ClipPlayer {
+    /// Longer than the 12 seconds the set editor plays without asking.
+    const LEASE: u32 = 15 * RATE;
+    /// `sound` carries the frames from `part.start` on. A worker fills it.
+    /// Returns the sound it replaces, to drop once the device has the lock.
+    pub fn play(
+        &mut self,
+        ticket: u64,
+        part: std::ops::Range<u32>,
+        sound: Receiver<Stereo>,
+        phones: bool,
+    ) -> Option<Receiver<Stereo>> {
+        if self.phones != phones {
+            self.cancel();
+        }
+        self.rest = self.last;
+        self.phones = phones;
+        self.filling = Some(Arc::new(()));
+        let next = Playing {
+            ticket,
+            at: part.start,
+            end: part.end,
+            sound,
+            lease: Self::LEASE,
+        };
+        self.now.replace(next).map(|c| c.sound)
+    }
+    pub fn stop(&mut self, ticket: u64) -> Option<Receiver<Stereo>> {
+        let over = self.now.take_if(|c| c.ticket == ticket)?;
+        self.filling = None;
+        self.rest = self.last;
+        Some(over.sound)
+    }
+    /// A blocked reader can quit without dropping a full queue on the mixer.
+    pub fn reader(&self) -> std::sync::Weak<()> {
+        self.filling
+            .as_ref()
+            .map(Arc::downgrade)
+            .unwrap_or_default()
+    }
+    /// Cut even the short stop tail before another device or source is heard.
+    pub fn cancel(&mut self) {
+        self.filling = None;
+        if let Some(c) = &mut self.now {
+            c.end = c.at;
+        }
+        self.last = [0.; 2];
+        self.rest = [0.; 2];
+    }
+    pub fn on_main(&self) -> bool {
+        !self.phones && (self.filling.is_some() || self.rest != [0.; 2])
+    }
+    pub fn on_phones(&self) -> bool {
+        self.phones
+    }
+    /// The next frame to hear. None once the clip is over.
+    pub fn position(&mut self, ticket: u64) -> Option<u32> {
+        let c = self.now.as_mut().filter(|c| c.ticket == ticket)?;
+        c.lease = Self::LEASE;
+        (c.at < c.end).then_some(c.at)
+    }
+    pub fn mix(&mut self, out: &mut [Output], level: f32) {
+        let mut now = self.now.as_mut().filter(|c| c.at < c.end);
+        if now.is_none() && self.rest == [0.; 2] {
+            self.filling = None;
+            self.last = [0.; 2];
+            return;
+        }
+        for frame in out {
+            now = now.filter(|c| c.at < c.end);
+            let sample = now
+                .as_mut()
+                .map_or([0.; 2], |c| c.sample(&mut self.filling));
+            let bus = if self.phones {
+                &mut frame.phones
+            } else {
+                &mut frame.master
+            };
+            for (ch, target) in bus.iter_mut().enumerate() {
+                let rest = self.rest[ch] * 0.98;
+                self.rest[ch] = if rest.abs() < 1e-5 { 0. } else { rest };
+                let x = sample[ch] + self.rest[ch];
+                self.last[ch] = x;
+                *target = (*target + x * level).clamp(-1., 1.);
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { frameGate, liveSize } from "../src/stage-delivery.ts";
+import { frameGate, liveSize, ownOutput } from "../src/stage-delivery.ts";
 import { exportLayout, readLayout, relink } from "../src/visual-exchange.ts";
 test("preview pacing follows deadlines and skips stalled frames", () => {
   for (const fps of [24, 25, 30, 50, 60]) {
@@ -15,6 +15,14 @@ test("preview pacing follows deadlines and skips stalled frames", () => {
     assert.equal(due(3000), true);
     assert.equal(due(3001), false);
   }
+});
+test("only the page behind Spout is Selecta's own output", () => {
+  const own = (q) => ownOutput(new URLSearchParams(q));
+  assert.equal(own("live=orbit&host=spout&fps=60"), true);
+  assert.equal(own("live=simple&host=spout"), true);
+  // OBS paces its own browser source, whatever the address says.
+  assert.equal(own("live=orbit&fps=30"), false);
+  assert.equal(own("layout=orbit&host=spout&fps=30"), false);
 });
 test("live canvas follows 16:9 source dimensions within budget", () => {
   assert.deepEqual(liveSize(2560, 1440, 1280, 720), [2560, 1440]);

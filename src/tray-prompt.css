@@ -1,12 +1,10 @@
 .trayPrompt {
   display: grid;
   gap: 1.2rem;
-  max-width: 44rem;
   font-size: 1.4rem;
   line-height: 1.5;
 }
-.trayPrompt p,
-.trayPrompt ul {
+.trayPrompt p {
   margin: 0;
 }
 .trayPrompt [role="alert"] {

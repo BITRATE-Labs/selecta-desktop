@@ -18,6 +18,7 @@ test("Every setting has one stable key and a known section", () => {
 
 test("Search matches the start of words in label, words or section", () => {
   assert.ok(keys(search("font", settings)).includes("display.textSize"));
+  assert.ok(keys(search("tempo range", settings)).includes("analysis_bpm"));
   assert.ok(keys(search("wav", settings)).includes("record.format"));
   assert.deepEqual(keys(search("obs", settings)), ["obs.output"]);
   assert.ok(keys(search("eject", settings)).includes("live_eject"));

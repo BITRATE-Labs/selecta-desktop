@@ -1,0 +1,241 @@
+use super::*;
+
+struct Memory;
+impl Store for Memory {
+    fn changed(&self, _: &Saved) {}
+}
+
+fn migrated() -> Saved {
+    let mut saved = Saved::default();
+    saved
+        .first_reading(&json!({"first":{},"from":"0.8.0"}))
+        .unwrap();
+    saved
+}
+
+#[test]
+fn change_rows_cover_missing_automatic_and_chosen_values_exactly_once() {
+    for start in ["missing", "app", "chosen"] {
+        for who in ["untouched", "everyone"] {
+            // A chosen value cannot be missing.
+            for (value, after) in [
+                (None, "default"),
+                (None, "same"),
+                (Some(16), "default"),
+                (Some(16), "chosen"),
+                (Some(16), "same"),
+            ] {
+                check_change(start, who, value, after);
+            }
+        }
+    }
+}
+
+fn check_change(start: &str, who: &str, value: Option<i32>, after: &str) {
+    let mut f = migrated();
+    let key = "view.zoom@keyboard.stack";
+    if start != "missing" {
+        f.set(key, &json!(8), start == "app");
+    }
+    let mut row = json!({"id":"change","key":key,"for":who,"after":after});
+    if let Some(v) = value {
+        row["value"] = json!(v);
+    }
+    f.settle(&[row]);
+    let hit = who == "everyone" || start != "chosen";
+    let mark = !hit || after == "chosen" || (after == "same" && start == "chosen");
+    let expected = if !hit || (mark && value.is_none()) {
+        Some(8)
+    } else {
+        value
+    };
+    assert_eq!(f.chosen(key), mark, "{start} {who} {value:?} {after}");
+    assert_eq!(f.values.get(key).cloned(), expected.map(Value::from));
+    let once = f.clone();
+    f.settle(&[json!({"id":"change","key":key,"value":32,"for":"everyone"})]);
+    assert_eq!(once, f);
+}
+
+#[test]
+fn old_profiles_are_only_known_not_to_have_seen_newer_pages() {
+    let mut file = migrated();
+    let mut row = json!({"unseen":"layout.Waves"});
+    assert!(!file.unseen(&row));
+    row["since"] = json!("0.8.1");
+    assert!(file.unseen(&row));
+    file.apply(&json!({"seen":"layout.Waves"}), &Values::new())
+        .unwrap();
+    assert!(!file.unseen(&row));
+    row["since"] = json!("0.9.0");
+    assert!(file.unseen(&row));
+    let mut new = Saved::default();
+    new.first_reading(&json!({"first":{},"from":null})).unwrap();
+    assert!(new.unseen(&json!({"unseen":"layout.Waves"})));
+    assert_eq!(new.about.as_ref().unwrap().shown, VERSION);
+    assert!(new.about.as_ref().unwrap().told.is_empty());
+    assert_eq!(new.about.as_ref().unwrap().done.len(), CHANGES.len());
+}
+
+#[test]
+fn an_update_acts_on_each_view_and_saves_undo_values_until_a_later_edit() {
+    let mut f = migrated();
+    let a = "view.zoom@review.stack";
+    let b = "view.zoom@review.mix";
+    f.set(a, &json!(32), false);
+    f.set(b, &json!(4), true);
+    let mut other = f.clone();
+    f.settle(&[json!({"id":"zoom","key":"view.zoom","was":8,"tell":true})]);
+    assert_eq!(f.values[a], 32);
+    assert!(!f.values.contains_key(b));
+    other.settle(&[json!({"id":"zoom","key":"view.zoom","was":8,"tell":true,
+                         "for":"everyone","after":"default"})]);
+    assert!(!other.values.contains_key(a) && !other.values.contains_key(b));
+    let history = other.about.unwrap();
+    let old = &history.told.last().unwrap().old;
+    assert_eq!(old[a], 32);
+    assert_eq!(old[b], 4);
+    let mut file = Saved::default();
+    let col = "browse.columns@0";
+    let old = json!({"fields":["artist","key"], "numbers":false});
+    file.first_reading(&json!({"first":{(col):old},"from":"0.8.0"}))
+        .unwrap();
+    file.apply(&json!({"shown":true}), &Values::new()).unwrap();
+    assert_eq!(file.about.as_ref().unwrap().told[0].old[col], old);
+    assert!(!file.values.contains_key(col));
+    file.set(col, &old, false);
+    assert!(file.about.unwrap().told[0].changed);
+}
+
+#[test]
+fn a_new_sync_or_lock_rule_also_applies_to_remembered_decks() {
+    for key in ["sync", "lock"] {
+        let mut saved = migrated();
+        saved
+            .values
+            .insert("last".into(), json!([{"sync":true,"lock":true,"assign":1}]));
+        saved.settle(&[json!({"id":"new","key":key,"was":true})]);
+        let deck = &saved.values["last"][0];
+        assert!(deck.get(key).is_none());
+        assert_eq!(deck["assign"], 1);
+    }
+}
+
+#[test]
+fn the_window_cannot_bypass_audio_guards_or_reset_held_or_outside_values() {
+    let p = Profile::new(migrated(), Box::new(Memory));
+    p.change(Choice::ConfirmClose, false);
+    for bad in [
+        json!({"set":{"sync":true}}),
+        json!({"set":{"updates":false}}),
+        json!({"set":{"view.zoom@review.here":8}}),
+        json!({"set":{"view.zoom@review.stack":-999}}),
+        json!({"set":{"view.zoom":8}}),
+        json!({"set":{"deckPresentation@8":"deck"}}),
+        json!({"touch":"view.zoom"}),
+        json!({"clear":["output"]}),
+        json!({"clear":["stem_cache"]}),
+        json!({"clear":["room.listed"]}),
+        json!({"clear":["confirm_close"]}),
+        json!({"clear":["last"]}),
+        json!({"clear":["usage.selecta"]}),
+    ] {
+        assert!(p.request(&bad).is_err(), "{bad}");
+    }
+    assert!(!p.get().confirm_close);
+    p.change(Choice::ConfirmClose, true);
+    assert_eq!(
+        p.request(&json!({})).unwrap()["values"]["confirm_close"],
+        true
+    );
+    let reset = p.request(&json!({"clear":["confirm_close"]})).unwrap();
+    assert!(reset["values"].get("confirm_close").is_none());
+    p.touched("updates");
+    p.touched("updates");
+    assert_eq!(
+        p.request(&json!({})).unwrap()["about"]["touched"],
+        json!(["updates"])
+    );
+}
+
+#[test]
+fn old_floats_compare_after_decoding_and_one_invalid_field_does_not_erase_the_chain() {
+    let mut old = json!(Settings::default());
+    old["confirm_close"] = json!(false);
+    old["studio"] = json!("broken");
+    old["output"]["threshold"] = json!(-22.);
+    old["last"] = json!([{"sync":true,"lock":true},{},{},{}]);
+    let mut saved = Saved::parse(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(saved.values.len(), 3);
+    assert_eq!(saved.values["confirm_close"], false);
+    assert_eq!(saved.values["output"], old["output"]);
+    let expected: Settings = saved.section("");
+    assert!(expected.load(0).sync && expected.load(0).lock);
+    saved
+        .first_reading(&json!({"first":{"view.waveColor":"rgb"},"from":"0.8.0"}))
+        .unwrap();
+    saved
+        .first_reading(&json!({"first":{"view.waveColor":"deck"},"from":null}))
+        .unwrap();
+    assert_eq!(saved.values["view.waveColor"], "rgb");
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    // The previous reader deserialises just its own keys.
+    let rollback: Settings = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(rollback, expected);
+    assert_eq!(Saved::parse(&bytes).unwrap(), saved);
+    assert!(Saved::parse(b"not-json").is_err());
+}
+
+#[test]
+fn app_writes_neither_claim_nor_unchoose_a_setting() {
+    let mut f = migrated();
+    let k = "view.library@keyboard.mix";
+    f.set(k, &json!(true), true);
+    assert!(!f.chosen(k));
+    f.set(k, &json!(false), false);
+    f.set(k, &json!(true), true);
+    assert!(f.chosen(k));
+    assert_eq!(f.values[k], true);
+    assert!(f.about.unwrap().by.is_empty());
+}
+
+#[test]
+fn bad_window_edits_are_rejected_as_a_unit_and_damaged_fields_repair_alone() {
+    let p = Profile::new(migrated(), Box::new(Memory));
+    for (key, value) in [
+        ("voice.key", json!("ControlRight")),
+        ("room.startup", json!({"version":1,"listed":true})),
+        ("controller.custom", json!({"z.bad":"manual"})),
+        ("controller.custom", json!({"a.low":"no"})),
+        (
+            "browse.columns@0",
+            json!({"fields":["artist","artist"],"numbers":false}),
+        ),
+        (
+            "browse.columns@1",
+            json!({"fields":["invalid"],"numbers":true}),
+        ),
+        ("browse.pct@1", json!("-7")),
+        ("headset.pair", json!(1.5)),
+    ] {
+        let values = json!({key:value,"record.performance":true,"future.key":true});
+        let mut set = values.clone();
+        set.as_object_mut().unwrap().remove("future.key");
+        assert!(p.request(&json!({"set":set})).is_err(), "{key}");
+        assert!(
+            p.request(&json!({})).unwrap()["values"]
+                .get("record.performance")
+                .is_none()
+        );
+        let fixed = Saved::parse(&serde_json::to_vec(&values).unwrap()).unwrap();
+        assert!(!fixed.values.contains_key(key), "{key}");
+        assert_eq!(fixed.values["record.performance"], true);
+        assert_eq!(fixed.values["future.key"], true);
+    }
+    p.request(&json!({"set":{
+        "voice.key":"F13", "headset.pair":1,
+        "controller.custom":{"a.low":"manual","mix.cross":"assist"},
+        "browse.columns@0":{"fields":["artist","bpm"],"numbers":false},
+        "browse.pct@0":"20.5",
+        "room.startup":{"version":1,"listed":false,"requests":true,"reactions":true,"openControl":false,"autoApprove":true,"name":"Room","dj":"DJ"}
+    }})).unwrap();
+}

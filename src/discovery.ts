@@ -67,13 +67,13 @@ export function scopedSongs(catalog: Catalog, scope?: Scope) {
 
 export const badgeDetails = {
   delayed: "Matching bass delay",
-  debut: "No plays in saved performances",
-  livePair: "Played together in a saved performance",
-  practicedPair: "Practiced together, never paired in a saved performance",
-  marked: "Marked mix with a loaded track",
-  release: "Released in the last 7 days",
-  added: "Added in the last 30 days",
-  practice: "In a practice set, no saved performance yet",
+  debut: "Never played live",
+  livePair: "Played together live",
+  practicedPair: "Practiced together only",
+  marked: "Marked mix",
+  release: "New release",
+  added: "Recently added",
+  practice: "Practice set only",
 } as const;
 export type Badge = keyof typeof badgeDetails;
 export const historyFilters = {

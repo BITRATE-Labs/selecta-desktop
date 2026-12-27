@@ -245,7 +245,6 @@ dialog:has(.vrdexBox) .popHead {
   dialog:has(.vrdexBox) {
     width: min(92vw, max(720px, 54rem));
     padding: 12px 18px 14px;
-    max-height: 94vh;
   }
   dialog:has(.vrdexBox) .popHead {
     margin-bottom: 0.52em;
@@ -294,10 +293,7 @@ dialog:has(.vrdexBox) .popHead {
   gap: 0.85em;
   padding-top: 0.85em;
   align-items: center;
-  justify-content: space-between;
-}
-.vrdexSetHelp small {
-  color: var(--muted);
+  justify-content: flex-end;
 }
 @container vrdex (max-width:34rem) {
   .vrdexEvent li.vrdexSlot {

@@ -1,4 +1,10 @@
-import { useContext, useRef, useEffect } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   DisplayPreset,
   presetDefaults,
@@ -6,6 +12,29 @@ import {
   type Update,
   type View,
 } from "./layout";
+
+/** `shown` also while a closed library slides out. `away` is below the window. */
+export function useSlide(open: boolean) {
+  const [here, set] = useState(open);
+  useLayoutEffect(() => {
+    if (open) {
+      // The decks take their new size first. It moves when that is done.
+      let id = requestAnimationFrame(() => {
+        id = requestAnimationFrame(() => set(true));
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    let waiting = true;
+    const slides = document.querySelector(".crate")?.getAnimations() ?? [];
+    void Promise.allSettled(slides.map((a) => a.finished)).then(
+      () => waiting && set(false),
+    );
+    return () => {
+      waiting = false;
+    };
+  }, [open]);
+  return { shown: open || here, away: open !== here };
+}
 
 // Stored sizes are at the default text size.
 const scale = () =>
@@ -59,17 +88,19 @@ export function LibraryDivider({
       window.removeEventListener("blur", stop);
     };
   }, [layout.locked, stack]);
-  if (layout.locked) return <div aria-hidden className="divider fixed" />;
   const label = upper
     ? "Resize waveforms"
     : stack
       ? "Resize library and waveforms"
       : "Resize library and decks";
+  const name = upper ? "resize-waves" : "resize-library";
+  if (layout.locked)
+    return <div aria-hidden className="divider fixed" data-id={name} />;
   return (
     <div
       className="divider"
       role="separator"
-      data-id={upper ? "resize-waves" : "resize-library"}
+      data-id={name}
       aria-label={label}
       aria-orientation="horizontal"
       aria-valuenow={size}

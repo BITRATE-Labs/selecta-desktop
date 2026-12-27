@@ -91,6 +91,6 @@ export function cleanupMetadata(song: Song): Proposal {
   if (artist && artist !== originalArtist) result.artist = artist;
   if (title && title !== originalTitle) result.title = title;
   if (!result.reasons.length && (result.artist || result.title))
-    result.reasons.push("Extra spaces at the edges");
+    result.reasons.push("Extra spaces");
   return result;
 }

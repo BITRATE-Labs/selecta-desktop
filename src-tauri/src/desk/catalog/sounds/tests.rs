@@ -15,7 +15,7 @@ fn chunk(id: &[u8], body: &[u8], big: bool) -> Vec<u8> {
     };
     [id, &size, body, &[0][..body.len() % 2]].concat()
 }
-fn wav(pcm: &[i16], rate: u32, title: &str) -> Vec<u8> {
+pub(in crate::desk::catalog) fn wav(pcm: &[i16], rate: u32, title: &str) -> Vec<u8> {
     let mut fmt = [1u16, 1].map(u16::to_le_bytes).concat();
     fmt.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
     fmt.extend([2u16, 16].map(u16::to_le_bytes).concat());
@@ -45,13 +45,13 @@ fn aiff(pcm: &[i16], title: &str) -> Vec<u8> {
     chunk(b"FORM", &body.concat(), true)
 }
 
-struct Lab {
-    dir: tempfile::TempDir,
-    desk: Arc<Desk>,
-    listener: Listener,
+pub(in crate::desk::catalog) struct Lab {
+    pub(in crate::desk::catalog) dir: tempfile::TempDir,
+    pub(in crate::desk::catalog) desk: Arc<Desk>,
+    pub(in crate::desk::catalog) listener: Listener,
 }
 impl Lab {
-    fn new() -> Result<Self> {
+    pub(in crate::desk::catalog) fn new() -> Result<Self> {
         let dir = tempfile::tempdir()?;
         fs::create_dir(dir.path().join("Music"))?;
         let desk = Self::open(&dir)?;
@@ -62,13 +62,16 @@ impl Lab {
         })
     }
     fn open(dir: &tempfile::TempDir) -> Result<Arc<Desk>> {
-        Desk::new(
+        let desk = Desk::new(
             dir.path().join("Data"),
             dir.path().into(),
             "playlist-test".into(),
-        )
+        )?;
+        // Worker tests control when memory becomes available on their desk.
+        *desk.sounds.test_free_mib.lock() = Some(4096);
+        Ok(desk)
     }
-    fn reopen(self) -> Result<Self> {
+    pub(in crate::desk::catalog) fn reopen(self) -> Result<Self> {
         let Self { dir, desk, .. } = self;
         drop(desk);
         let desk = Self::open(&dir)?;
@@ -78,7 +81,7 @@ impl Lab {
             listener: Listener::default(),
         })
     }
-    fn path(&self, name: &str) -> PathBuf {
+    pub(in crate::desk::catalog) fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join("Music").join(name)
     }
     fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
@@ -89,13 +92,24 @@ impl Lab {
         self.desk
             .add_folder(&json!({"path":folder,"nested":true,"lists":false}))
     }
-    fn add(&self, name: &str, bytes: &[u8]) -> Result<Id> {
+    pub(in crate::desk::catalog) fn add(&self, name: &str, bytes: &[u8]) -> Result<Id> {
         self.write(name, bytes)?;
         self.import()?;
         Ok(scan(&self.path(name))?.id)
     }
-    fn listen(&mut self) {
+    pub(in crate::desk::catalog) fn listen(&mut self) {
         while self.listener.turn(&self.desk) {}
+    }
+    fn load(&self, id: Id) -> Result<()> {
+        let mut change = Change::new(0, Op::Select, 0.);
+        change.id = id;
+        self.desk.control(change)?;
+        let end = Instant::now() + Duration::from_secs(10);
+        while !self.desk.prepared(0).is_ok_and(|d| d.id == id) {
+            ensure!(Instant::now() < end, "Track not loaded");
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
     /// A playlist, two cues, a private mark, a Beatport choice and a play.
     fn work(&self, id: Id) -> Result<()> {
@@ -111,10 +125,6 @@ impl Lab {
             cat.local_cue(id, 4_800, Some(0), "Intro".into())?;
             cat.local_cue(id, 48_000, None, "Drop".into())?;
             cat.beatport.pinned.insert("501923".into(), Some(id));
-            data.links.push(Link {
-                ids: [id, Id::default()],
-                marks: Default::default(),
-            });
             Ok(())
         })?;
         self.play(id)
@@ -158,8 +168,65 @@ impl Lab {
         assert_eq!(self.shown(), HashSet::from([id]));
         let data = self.desk.data.lock();
         assert_eq!(data.catalog.beatport.pinned["501923"], Some(id));
-        assert!(data.links.iter().any(|l| l.ids[0] == id));
     }
+}
+
+#[test]
+fn a_folder_reimport_joins_both_notes_and_retries_the_current_file_without_losing_privacy()
+-> Result<()> {
+    let mut lab = Lab::new()?;
+    let pcm = tone(3);
+    let first = wav(&pcm, RATE, "One");
+    let other = wav(&pcm, RATE, "Two");
+    let old = lab.add("Sound.wav", &first)?;
+    lab.work(old)?;
+    lab.listen();
+    let sound = lab.desk.sound(old).unwrap();
+    lab.write("Sound.wav", &other)?;
+    let new = scan(&lab.path("Sound.wav"))?.id;
+    assert_ne!(old, new);
+    for (id, text) in [(old, "First"), (new, "Second")] {
+        lab.desk.library_request(
+            "cues",
+            &json!({"action":"note","id":id,"was":"","text":text}),
+        )?;
+    }
+    // A third exact id is missing, but the sender knows its sound.
+    let missing = Id([25; 32]);
+    lab.desk.library_request(
+        "cues",
+        &json!({"action":"note","id":missing,"was":"","text":"Waiting"}),
+    )?;
+    lab.desk
+        .data
+        .lock()
+        .catalog
+        .notes
+        .get_mut(&missing.to_string())
+        .unwrap()
+        .sound = sound;
+    lab.import()?;
+    {
+        let data = lab.desk.data.lock();
+        let text = &data.catalog.notes[&new.to_string()].track;
+        assert_eq!(text.lines().count(), 3);
+        for line in ["First", "Second", "Waiting"] {
+            assert!(text.lines().any(|s| s == line));
+        }
+        assert!(!data.catalog.notes.contains_key(&missing.to_string()));
+        assert!(data.catalog.protected(new));
+    }
+    // A playlist whose row still knows the old id only serves its current file.
+    let old_key = old.to_string();
+    assert_eq!(lab.desk.playlist_original(&old_key)?.entry.id, new);
+    lab.write("Sound.wav", &first)?;
+    assert!(lab.desk.playlist_original(&old_key).is_err());
+    lab.import()?;
+    let again = lab.reopen()?;
+    let data = again.desk.data.lock();
+    assert!(data.catalog.protected(old));
+    assert_eq!(data.catalog.notes[&old_key].track.lines().count(), 3);
+    Ok(())
 }
 
 #[test]
@@ -169,6 +236,11 @@ fn a_retagged_file_keeps_its_work_and_can_go_back() -> Result<()> {
     let first = wav(&pcm, RATE, "Rain");
     let old = lab.add("Artist - Rain.wav", &first)?;
     lab.work(old)?;
+    let retired = json!({"ids":[old, Id::default()], "marks":[Marks::default(), Marks::default()]});
+    lab.desk.change(|data| {
+        data.retired_pairs.push(retired.clone());
+        Ok(())
+    })?;
     lab.listen();
     let before = fs::read(lab.desk.root.join("collection.json"))?;
     assert!(!lab.desk.root.join(BEFORE).exists());
@@ -189,16 +261,21 @@ fn a_retagged_file_keeps_its_work_and_can_go_back() -> Result<()> {
     assert_eq!(lab.desk.plays.record.lock().recent[0], (new, 2));
     let mut lab = lab.reopen()?;
     lab.holds_work(new, 2);
+    assert_eq!(lab.desk.data.lock().retired_pairs, [retired]);
     lab.listen();
     assert_eq!(lab.import()?["kept"], Value::Null, "nothing left to move");
     lab.holds_work(new, 2);
 
+    restore_first(lab, old, new, &first)
+}
+
+fn restore_first(lab: Lab, old: Id, new: Id, first: &[u8]) -> Result<()> {
     // A new title, then the first file again from a backup.
     lab.desk.change(|data| {
         data.catalog
             .local_cue(new, 96_000, None, "Outro".to_owned())
     })?;
-    lab.write("Artist - Rain.wav", &first)?;
+    lab.write("Artist - Rain.wav", first)?;
     assert_eq!(lab.import()?["kept"], 1);
     assert_eq!(lab.cues(old), [4_800, 48_000, 96_000]);
     assert_eq!(lab.lists(), [[old.to_string()]]);
@@ -208,521 +285,8 @@ fn a_retagged_file_keeps_its_work_and_can_go_back() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn a_loaded_track_waits_until_it_leaves_the_deck() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    lab.listen();
-    let load = |id: Id| -> Result<()> {
-        let mut change = Change::new(0, Op::Select, 0.);
-        change.id = id;
-        lab.desk.control(change)?;
-        let end = Instant::now() + Duration::from_secs(10);
-        while !lab.desk.prepared(0).is_ok_and(|d| d.id == id) {
-            ensure!(Instant::now() < end, "Track not loaded");
-            thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
-    };
-    load(old)?;
-    let new = lab.add("Rain.wav", &wav(&pcm, RATE, "New title"))?;
-    assert!(lab.private(new) && lab.cues(new).is_empty());
-    // A cue set now belongs to the version on the deck, and still arrives.
-    lab.desk
-        .change(|data| data.catalog.local_cue(old, 96_000, None, "Late".into()))?;
-    load(new)?;
-    assert_eq!(lab.desk.follow_sounds(Arrival::default())?, 1);
-    assert_eq!(lab.cues(new), [4_800, 48_000, 96_000]);
-    assert_eq!(lab.lists(), [[new.to_string()]]);
-    Ok(())
-}
-
-#[test]
-fn a_grid_and_a_key_follow_but_new_names_win() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.desk.change(|data| {
-        let mut entries = lab.desk.lib.entries.write();
-        let e = entries.get_mut(&old).unwrap();
-        let before = e.clone();
-        e.artist = "My own name".into();
-        e.marks = Marks {
-            bpm: 174.,
-            grid: 1234.,
-            phrase_offset: 2,
-            ..Marks::default()
-        };
-        (e.tagged, e.has_grid, e.key) = (true, true, "8A".into());
-        e.meta.insert("DateAdded".into(), "2024-01-10".into());
-        let after = e.clone();
-        let notes = data.catalog.local.entry(old).or_default();
-        notes.remember(&before, &after);
-        notes.pinned.remove(&shared::Field::Key);
-        Ok(())
-    })?;
-    lab.listen();
-    lab.write("Rain.wav", &wav(&pcm, RATE, "Rain again"))?;
-    lab.import()?;
-    let e = lab.desk.lib.lookup(scan(&lab.path("Rain.wav"))?.id)?;
-    assert_ne!(e.id, old);
-    assert_eq!((&*e.title, &*e.artist), ("Rain again", "My own name"));
-    assert_eq!((e.marks.bpm, e.marks.grid), (174., 1234.));
-    assert_eq!((e.marks.phrase_offset, e.has_grid), (2, true));
-    assert_eq!((&*e.key, &*e.meta["DateAdded"]), ("8A", "2024-01-10"));
-    Ok(())
-}
-
-#[test]
-fn other_audio_never_takes_the_work() -> Result<()> {
-    let pcm = tone(3);
-    let mut one_sample = pcm.clone();
-    one_sample[70_000] ^= 1;
-    let mut quieter = pcm.clone();
-    quieter.iter_mut().for_each(|s| *s /= 2);
-    for (what, bytes) in [
-        ("one sample", wav(&one_sample, RATE, "Rain")),
-        ("trimmed", wav(&pcm[960..], RATE, "Rain")),
-        ("another speed", wav(&pcm, 47_999, "Rain")),
-        ("quieter", wav(&quieter, RATE, "Rain")),
-    ] {
-        let mut lab = Lab::new()?;
-        let old = lab.add("Artist - Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-        lab.work(old)?;
-        lab.listen();
-        let new = lab.add("Artist - Rain.wav", &bytes)?;
-        lab.listen();
-        assert_ne!(new, old, "{what}");
-        assert!(lab.cues(new).is_empty(), "{what}");
-        assert_eq!(lab.cues(old), [4_800, 48_000], "{what}");
-        assert_eq!(lab.lists(), [[old.to_string()]], "{what}");
-        assert!(lab.desk.data.lock().catalog.replaced.is_empty(), "{what}");
-        assert!(!lab.desk.root.join(BEFORE).exists(), "{what}");
-    }
-    Ok(())
-}
-
-#[test]
-fn two_mixes_with_one_name_stay_two_tracks() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let radio = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(radio)?;
-    lab.listen();
-    fs::create_dir(lab.path("Extended"))?;
-    let longer = [&pcm[..], &pcm[..48_000]].concat();
-    let extended = lab.add("Extended/Rain.wav", &wav(&longer, RATE, "Rain"))?;
-    fs::remove_file(lab.path("Rain.wav"))?;
-    lab.listen();
-    assert!(lab.cues(extended).is_empty() && !lab.private(extended));
-    assert_eq!(lab.lists(), [[radio.to_string()]]);
-    Ok(())
-}
-
-#[test]
-fn a_converted_copy_is_private_at_once_and_takes_over_when_the_original_goes() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    lab.listen();
-    fs::create_dir(lab.path("Converted"))?;
-    let new = lab.add("Converted/Other name.aiff", &aiff(&pcm, "Rain"))?;
-    assert!(lab.private(new), "before any quiet moment");
-    assert!(lab.cues(new).is_empty() && lab.shown().len() == 2);
-    // The DJ shares the copy. Nothing locks it again while both are here.
-    let lock = |id: Id, private: bool| {
-        lab.desk
-            .library_request("privacy", &json!({"id":id,"private":private}))
-    };
-    lock(new, false)?;
-    lab.import()?;
-    lab.listener.checked = None;
-    while lab.listener.turn(&lab.desk) {}
-    assert!(!lab.private(new) && lab.private(old));
-    // Locking either one locks both.
-    lock(old, false)?;
-    lock(new, true)?;
-    assert!(lab.private(old) && lab.private(new));
-
-    fs::remove_file(lab.path("Rain.wav"))?;
-    lab.listener.checked = None;
-    lab.listen();
-    lab.holds_work(new, 1);
-    let line = lab.desk.take_warning();
-    assert_eq!(line, "Kept your cues and playlists for 1 changed file.");
-    Ok(())
-}
-
-#[test]
-fn work_on_the_new_file_is_never_replaced() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    let new = lab.add("Rain 2.aiff", &aiff(&pcm, "Rain"))?;
-    lab.work(old)?;
-    lab.desk
-        .change(|data| data.catalog.local_cue(new, 777, None, "Mine".into()))?;
-    lab.listen();
-    fs::remove_file(lab.path("Rain.wav"))?;
-    lab.listener.checked = None;
-    lab.listen();
-    assert_eq!(lab.cues(new), [777]);
-    assert_eq!(lab.cues(old), [4_800, 48_000]);
-    assert_eq!(lab.lists(), [[new.to_string()]]);
-    Ok(())
-}
-
-/// The DJ had only nudged the new version's grid, or set its main cue.
-#[test]
-fn a_grid_or_main_cue_on_the_new_file_does_not_keep_the_cues_out() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    let new = lab.add("Rain 2.aiff", &aiff(&pcm, "Rain"))?;
-    lab.work(old)?;
-    let mark = |id: Id, bpm: f64, cue: f64, title: &str| {
-        lab.desk.change(|data| {
-            let mut entries = lab.desk.lib.entries.write();
-            let e = entries.get_mut(&id).unwrap();
-            let before = e.clone();
-            e.title = title.into();
-            (e.marks.bpm, e.marks.grid, e.marks.cue) = (bpm, 1234., cue);
-            (e.tagged, e.has_grid) = (true, true);
-            let notes = data.catalog.local.entry(id).or_default();
-            notes.remember(&before, e);
-            Ok(())
-        })
-    };
-    mark(old, 170., 0., "Old title")?;
-    mark(new, 174., 900., "Rain")?;
-    lab.listen();
-    fs::remove_file(lab.path("Rain.wav"))?;
-    lab.listener.checked = None;
-    lab.listen();
-    lab.holds_work(new, 1);
-    let e = lab.desk.lib.lookup(new)?;
-    assert_eq!((e.marks.bpm, e.marks.cue), (174., 900.));
-    assert_eq!(e.title, "Old title");
-    assert_eq!(
-        lab.desk.take_warning(),
-        "Kept your cues and playlists for 1 changed file."
-    );
-    Ok(())
-}
-
-#[test]
-fn an_old_file_that_comes_back_still_has_the_cues_left_on_it() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let first = wav(&pcm, RATE, "Rain");
-    let old = lab.add("Rain.wav", &first)?;
-    let new = lab.add("Rain 2.aiff", &aiff(&pcm, "Rain"))?;
-    lab.work(old)?;
-    lab.desk
-        .change(|data| data.catalog.local_cue(new, 777, None, "Mine".into()))?;
-    lab.listen();
-    lab.desk.take_warning();
-    fs::remove_file(lab.path("Rain.wav"))?;
-    lab.listener.checked = None;
-    lab.listen();
-    assert_eq!(lab.shown(), HashSet::from([new]));
-    assert_eq!(lab.desk.take_warning(), "", "the old cues didn't move");
-    let lab = lab.reopen()?;
-
-    fs::remove_file(lab.path("Rain 2.aiff"))?;
-    lab.write("Rain.wav", &first)?;
-    lab.import()?;
-    lab.holds_work(old, 1);
-    assert_eq!(lab.cues(new), [777], "nor are these lost");
-    // And the other way round.
-    fs::remove_file(lab.path("Rain.wav"))?;
-    lab.add("Rain 2.aiff", &aiff(&pcm, "Rain"))?;
-    assert_eq!(lab.cues(new), [777]);
-    assert_eq!(lab.cues(old), [4_800, 48_000]);
-    Ok(())
-}
-
-#[test]
-fn a_copy_is_locked_even_if_the_private_original_was_never_read() -> Result<()> {
-    let lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    // Read together with its copy, during the import.
-    let new = lab.add("Rain 2.aiff", &aiff(&pcm, "Rain"))?;
-    assert!(lab.private(new));
-
-    // Now the original is away until after the copy joined and was read.
-    let mut lab = Lab::new()?;
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    fs::rename(lab.path("Rain.wav"), lab.dir.path().join("away.wav"))?;
-    let new = lab.add("Rain 2.aiff", &aiff(&pcm, "Rain"))?;
-    lab.listen();
-    assert!(!lab.private(new));
-    let mut lab = lab.reopen()?;
-    lab.listen();
-    fs::rename(lab.dir.path().join("away.wav"), lab.path("Rain.wav"))?;
-    let mut lab = lab.reopen()?;
-    lab.listen();
-    assert!(lab.private(new) && lab.private(old));
-    Ok(())
-}
-
-/// Such as a track opened through Rekordbox, then a restart.
-#[test]
-fn a_copy_that_joined_without_an_import_is_locked_after_a_restart() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let shared = lab.add("Shared.wav", &wav(&tone(2), RATE, "Shared"))?;
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    lab.listen();
-    let join = |lab: &mut Lab, name: &str, bytes: &[u8]| -> Result<Id> {
-        let path = lab.dir.path().join(name);
-        fs::write(&path, bytes)?;
-        let entry = scan(&path)?;
-        let id = entry.id;
-        lab.desk.change(|_| {
-            lab.desk.lib.entries.write().insert(id, entry);
-            Ok(())
-        })?;
-        lab.desk.generation.fetch_add(1, Ordering::Relaxed);
-        Ok(id)
-    };
-    let new = join(&mut lab, "Rain.aiff", &aiff(&pcm, "Rain"))?;
-    let mut lab = lab.reopen()?;
-    assert!(!lab.private(new));
-    lab.listen();
-    assert!(lab.private(new));
-
-    // A track shared before never gets locked by a later private copy.
-    let copy = join(&mut lab, "Shared.aiff", &aiff(&tone(2), "Shared"))?;
-    lab.desk.change(|data| {
-        data.catalog.private_tracks.insert(copy.to_string());
-        Ok(())
-    })?;
-    lab.listen();
-    assert!(lab.private(copy) && !lab.private(shared));
-    // Nor does one the DJ unlocked.
-    lab.desk
-        .library_request("privacy", &json!({"id":new,"private":false}))?;
-    let mut lab = lab.reopen()?;
-    lab.listen();
-    assert!(!lab.private(new));
-    Ok(())
-}
-
-#[test]
-fn many_changed_files_need_one_save() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let sound = |n: usize| tone(2)[n * 100..].to_vec();
-    for n in 0..12 {
-        lab.write(&format!("{n}.wav"), &wav(&sound(n), RATE, "Before"))?;
-    }
-    lab.import()?;
-    lab.listen();
-    for n in 0..12 {
-        lab.write(&format!("{n}.wav"), &wav(&sound(n), RATE, "After"))?;
-    }
-    lab.import()?;
-    assert_eq!(lab.shown().len(), 24);
-    let before = lab.desk.generation.load(Ordering::Relaxed);
-    lab.listen();
-    assert_eq!(lab.shown().len(), 12);
-    assert_eq!(lab.desk.generation.load(Ordering::Relaxed), before + 1);
-    // Nothing left to do costs nothing.
-    lab.listener.checked = None;
-    lab.listen();
-    assert_eq!(lab.desk.generation.load(Ordering::Relaxed), before + 1);
-    Ok(())
-}
-
-#[test]
-fn an_import_reads_only_what_could_be_a_private_track() -> Result<()> {
-    let lab = Lab::new()?;
-    let pcm = tone(4);
-    let old = lab.add("Rain.wav", &wav(&pcm[..150_000], RATE, "Rain"))?;
-    lab.work(old)?;
-    // Half a second apart, and the same length with other audio.
-    lab.write("Longer.wav", &wav(&pcm[..174_000], RATE, "Longer"))?;
-    lab.write("Other.wav", &wav(&pcm[960..150_960], RATE, "Other"))?;
-    lab.import()?;
-    let other = scan(&lab.path("Other.wav"))?.id;
-    let known: HashSet<Id> = lab.desk.sounds.book.lock().known.keys().copied().collect();
-    assert_eq!(known, HashSet::from([old, other]));
-    assert!(!lab.private(other));
-    Ok(())
-}
-
-#[test]
-fn another_disk_under_the_same_letter_is_not_a_deleted_file() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    lab.listen();
-    let new = lab.add("Rain.aiff", &aiff(&pcm, "Rain"))?;
-    // The folder is there, but on another disk than the file was.
-    let disk = lab.desk.sounds.book.lock().volumes[&old];
-    let swap = |lab: &Lab, disk: Option<u64>| {
-        let mut book = lab.desk.sounds.book.lock();
-        book.volumes.remove(&old);
-        book.volumes.extend(disk.map(|d| (old, d)));
-    };
-    fs::remove_file(lab.path("Rain.wav"))?;
-    for other in [Some(disk + 1), None] {
-        swap(&lab, other);
-        lab.listener.checked = None;
-        lab.listen();
-        assert_eq!(lab.lists(), [[old.to_string()]]);
-        assert!(lab.cues(new).is_empty() && lab.shown().contains(&old));
-    }
-    swap(&lab, Some(disk));
-    lab.listener.checked = None;
-    lab.listen();
-    lab.holds_work(new, 1);
-    Ok(())
-}
-
-#[test]
-fn one_private_older_version_keeps_the_new_file_private() -> Result<()> {
-    for private in [0, 1] {
-        let mut lab = Lab::new()?;
-        let pcm = tone(3);
-        let ids = [
-            lab.add("A.wav", &wav(&pcm, RATE, "A"))?,
-            lab.add("B.aiff", &aiff(&pcm, "B"))?,
-        ];
-        lab.listen();
-        lab.desk.change(|data| {
-            let locked = &mut data.catalog.private_tracks;
-            locked.insert(ids[private].to_string());
-            Ok(())
-        })?;
-        fs::remove_file(lab.path("A.wav"))?;
-        fs::remove_file(lab.path("B.aiff"))?;
-        lab.write("C.wav", &wav(&pcm, RATE, "C"))?;
-        // As a watched folder adds it.
-        let entry = scan(&lab.path("C.wav"))?;
-        let new = entry.id;
-        lab.desk.change(|data| {
-            lab.desk.lib.entries.write().insert(new, entry.clone());
-            data.catalog.private_tracks.insert(new.to_string());
-            Ok(())
-        })?;
-        lab.desk.sounds.read(&entry, &|| true)?;
-        lab.desk.follow_sounds(Arrival {
-            files: vec![entry],
-            new: HashSet::from([new]),
-            unasked: true,
-        })?;
-        assert_eq!(lab.shown(), HashSet::from([new]));
-        assert!(lab.private(new), "{private}");
-    }
-    Ok(())
-}
-
-#[test]
-fn an_unplugged_drive_is_not_a_deleted_file() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.work(old)?;
-    lab.listen();
-    // The same row on a drive that isn't there, then on a network share.
-    let free = ('F'..='Z')
-        .map(|c| PathBuf::from(format!(r"{c}:\Sets\Rain.wav")))
-        .find(|p| !p.ancestors().last().unwrap().exists());
-    fs::remove_file(lab.path("Rain.wav"))?;
-    let away = free.into_iter().chain([r"\\nas\music\Rain.wav".into()]);
-    let mut n = 0;
-    for path in away {
-        lab.desk.lib.entries.write().get_mut(&old).unwrap().path = path;
-        n += 1;
-        let name = format!("Rain {n}.aiff");
-        let new = lab.add(&name, &aiff(&pcm, &name))?;
-        lab.listener.checked = None;
-        lab.listen();
-        assert!(lab.cues(new).is_empty(), "{n}");
-        assert!(lab.private(new), "a copy of a private track, {n}");
-        assert_eq!(lab.lists(), [[old.to_string()]], "{n}");
-    }
-    Ok(())
-}
-
-#[test]
-fn listening_waits_for_a_quiet_moment_and_survives_a_restart() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let plain = lab.add("Plain.wav", &wav(&tone(2), RATE, "Plain"))?;
-    let id = lab.add("Rain.wav", &wav(&tone(3), RATE, "Rain"))?;
-    lab.work(id)?;
-    let known = |lab: &Lab| lab.desk.sounds.book.lock().known.clone();
-    lab.desk.importing.lock().active = true;
-    lab.listen();
-    assert!(known(&lab).is_empty());
-    lab.desk.importing.lock().active = false;
-    // The track with something to lose comes first.
-    assert!(lab.listener.turn(&lab.desk));
-    assert_eq!(known(&lab).keys().collect::<Vec<_>>(), [&id]);
-    lab.listen();
-    assert!(known(&lab).contains_key(&plain));
-    let saved = known(&lab);
-    let lab = lab.reopen()?;
-    assert_eq!(known(&lab), saved);
-    // An older library has neither file nor field, and opens the same.
-    fs::remove_file(lab.desk.root.join(FILE))?;
-    let book = fs::read_to_string(lab.desk.root.join("collection.json"))?;
-    assert!(!book.contains("\"replaced\""));
-    let lab = lab.reopen()?;
-    assert!(known(&lab).is_empty() && lab.cues(id).len() == 2);
-    Ok(())
-}
-
-#[test]
-fn a_playlist_file_finds_the_track_after_a_change() -> Result<()> {
-    let mut lab = Lab::new()?;
-    let pcm = tone(3);
-    let old = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain"))?;
-    lab.listen();
-    let list = lab.path("Night.m3u8");
-    fs::write(&list, "Rain.wav\n")?;
-    let missing = |lab: &Lab| -> Result<Value> {
-        let review = lab.desk.preview_playlist(list.clone())?;
-        Ok(review["lists"][0]["missing"].clone())
-    };
-    let new = lab.add("Rain.wav", &wav(&pcm, RATE, "Rain, new title"))?;
-    lab.listen();
-    assert_eq!(missing(&lab)?, 0);
-    assert_eq!(lab.shown(), HashSet::from([new]));
-    // Other audio under the same name: the row that fits the file.
-    let edit = lab.add("Rain.wav", &wav(&pcm[960..], RATE, "Edit"))?;
-    assert_eq!(missing(&lab)?, 0);
-
-    let id = "ref:beatport:501923";
-    lab.desk.change(|data| {
-        let cat = &mut data.catalog;
-        cat.playlist_references
-            .insert(id.into(), Default::default());
-        cat.playlists.push(List {
-            key: "mine-1".into(),
-            name: "Refs".into(),
-            folder: vec![],
-            ids: vec![id.into()],
-        });
-        Ok(())
-    })?;
-    let link = || {
-        let path = lab.path("Rain.wav");
-        lab.desk.link_reference_file("mine-1", id, 0, &path, None)
-    };
-    assert_eq!(link()?, edit);
-    assert!(lab.desk.lib.lookup(old).is_ok());
-    Ok(())
-}
+mod imports;
+mod replacements;
 
 /// Real encoders: new tags, artwork, a new name, a new folder and a new
 /// format, then files that must stay apart.
@@ -797,7 +361,7 @@ fn every_format_keeps_its_work_through_real_tag_edits() -> Result<()> {
         Ok(kept)
     };
     let copy: &[&str] = &["-map_metadata", "0", "-c:a", "copy"];
-    for (ext, codec) in codecs {
+    let metadata = |ext: &str, codec: &[&str]| -> Result<()> {
         let same = format!("Artist - Rain.{ext}");
         // AAC is still known by its exact bytes: a rename keeps the work, a
         // tag edit doesn't yet.
@@ -825,6 +389,9 @@ fn every_format_keeps_its_work_through_real_tag_edits() -> Result<()> {
             };
             assert_eq!(change(ext, codec, &same, &picture)?, named, "{ext} art");
         }
+        Ok(())
+    };
+    let lossless = |ext: &str, codec: &[&str]| -> Result<()> {
         // The same samples in every lossless format.
         for (other, codec_to) in &codecs[..3] {
             if matches!(ext, "wav" | "flac" | "aiff") && *other != ext {
@@ -834,6 +401,9 @@ fn every_format_keeps_its_work_through_real_tag_edits() -> Result<()> {
                 assert!(change(ext, codec, &to, &convert)?, "{ext} to {other}");
             }
         }
+        Ok(())
+    };
+    let different = |ext: &str, codec: &[&str]| -> Result<()> {
         // Encoded again, cut, or without the header that says where it starts.
         let apart: [(&str, &[&str]); 3] = [
             ("again", &["-c:a", "libmp3lame", "-b:a", "192k"]),
@@ -855,6 +425,12 @@ fn every_format_keeps_its_work_through_real_tag_edits() -> Result<()> {
             let encode = |from: &str, out: &Path| ffmpeg(&[&["-i", from], args].concat(), out);
             assert!(!change(ext, codec, &to, &encode)?, "{ext} {what}");
         }
+        Ok(())
+    };
+    for (ext, codec) in codecs {
+        metadata(ext, codec)?;
+        lossless(ext, codec)?;
+        different(ext, codec)?;
     }
     let headless =
         |from: &str, to: &Path| ffmpeg(&["-i", from, "-c:a", "copy", "-write_xing", "0"], to);
@@ -983,18 +559,7 @@ fn a_new_title_on_a_loaded_shared_track_stays_shared() -> Result<()> {
                 .library_request("privacy", &json!({"id":old,"private":true}))?;
         }
         lab.listen();
-        let load = |id: Id| -> Result<()> {
-            let mut change = Change::new(0, Op::Select, 0.);
-            change.id = id;
-            lab.desk.control(change)?;
-            let end = Instant::now() + Duration::from_secs(10);
-            while !lab.desk.prepared(0).is_ok_and(|d| d.id == id) {
-                ensure!(Instant::now() < end, "Track not loaded");
-                thread::sleep(Duration::from_millis(5));
-            }
-            Ok(())
-        };
-        load(old)?;
+        lab.load(old)?;
         lab.write("Rain.wav", &wav(&pcm, RATE, "New title"))?;
         let entry = scan(&lab.path("Rain.wav"))?;
         let new = entry.id;
@@ -1012,11 +577,54 @@ fn a_new_title_on_a_loaded_shared_track_stays_shared() -> Result<()> {
         })?;
         assert_eq!(kept, 0, "the old one is still on the deck");
         assert_eq!((lab.private(old), lab.private(new)), (private, private));
-        load(new)?;
+        lab.load(new)?;
         assert_eq!(lab.desk.follow_sounds(Arrival::default())?, 1);
         assert_eq!(lab.cues(new), [4_800]);
         assert_eq!((lab.private(old), lab.private(new)), (private, private));
     }
+    Ok(())
+}
+
+#[test]
+fn a_tight_memory_budget_defers_both_sound_workers_without_losing_the_track() -> Result<()> {
+    let mut lab = Lab::new()?;
+    let mut comparer = alike::Comparer::default();
+    let id = lab.add("Rain.wav", &wav(&tone(6), RATE, "Rain"))?;
+    // Six seconds is just over half a MiB. The file and scratch copy need
+    // one more MiB than the background reserve alone.
+    let desk = &lab.desk;
+    *desk.sounds.test_free_mib.lock() = Some(1200);
+    assert!(!lab.listener.turn(desk));
+    assert!(!comparer.turn(desk));
+    assert!(desk.sound(id).is_none());
+    assert!(desk.alike(id).is_none());
+
+    *desk.sounds.test_free_mib.lock() = Some(1201);
+    assert!(lab.listener.turn(desk));
+    assert!(comparer.turn(desk));
+    while comparer.turn(desk) {}
+    assert!(desk.sound(id).is_some());
+    assert!(desk.alike(id).is_some());
+    Ok(())
+}
+
+#[test]
+fn both_sound_workers_notice_an_import_after_running_out_of_work() -> Result<()> {
+    let mut lab = Lab::new()?;
+    let mut comparer = alike::Comparer::default();
+    assert!(!lab.listener.turn(&lab.desk));
+    assert!(!comparer.turn(&lab.desk));
+
+    let id = lab.add("Rain.wav", &wav(&tone(3), RATE, "Rain"))?;
+    lab.desk.importing.lock().active = true;
+    assert!(!lab.listener.turn(&lab.desk));
+    assert!(!comparer.turn(&lab.desk));
+    lab.desk.importing.lock().active = false;
+
+    lab.listen();
+    while comparer.turn(&lab.desk) {}
+    assert!(lab.desk.sound(id).is_some());
+    assert!(lab.desk.alike(id).is_some());
     Ok(())
 }
 

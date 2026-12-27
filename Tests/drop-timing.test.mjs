@@ -300,7 +300,10 @@ test("Discover compares alternative drops by pair history without counting the s
 test("legacy delay caches can suggest an offset without making up a timestamp", async () => {
   const old = track("old", 8);
   const db = new Map([
-    ["selecta-drop-offsets-v2", JSON.stringify([[timingKey(old), [8]]])],
+    [
+      "selecta-drop-offsets-v2",
+      JSON.stringify([[timingKey(old) + "/3/0", [8]]]),
+    ],
   ]);
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {

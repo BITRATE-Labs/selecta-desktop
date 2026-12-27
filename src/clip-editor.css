@@ -118,10 +118,6 @@ dialog:has(.recordingClip) {
   overflow-wrap: anywhere;
   margin-top: 3px;
 }
-.clipActions small {
-  color: var(--muted);
-  font-size: 1.16rem;
-}
 .recordingClip .fadeEnvelope {
   position: absolute;
   inset: 2.2rem 0;
@@ -138,11 +134,6 @@ dialog:has(.recordingClip) {
 }
 .fadeEnvelope .end {
   stroke: #ffbb72;
-}
-@media (max-width: 1050px) {
-  .liveClip span {
-    display: none;
-  }
 }
 @media (max-width: 790px) {
   .recordingClip .cutLocations small {

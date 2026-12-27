@@ -9,5 +9,9 @@ export const scenes: Record<string, Scene> = Object.fromEntries(
     }),
   ).map(([path, scene]) => [/([^/]+)\.ts$/.exec(path)![1], scene]),
 );
-/** The ones the Director and Auto may choose. */
-export const rotation = Object.keys(scenes).filter((id) => !scenes[id].byHand);
+/** The ones the Director may choose. One is left at least. */
+export function enabled(uses: Record<string, boolean> = {}) {
+  const all = Object.keys(scenes);
+  const ids = all.filter((id) => uses[id] !== false);
+  return ids.length ? ids : all;
+}

@@ -5,16 +5,17 @@ import { renderToString } from "react-dom/server";
 import { runnerImport } from "vite";
 
 globalThis.window = new EventTarget();
-const { module: layout } = await runnerImport("./src/layout.tsx");
+const { module: layout } = await runnerImport("./Tests/settings-harness.ts");
 const { module: wave } = await runnerImport("./src/wave-painter.ts");
 
-function savedLayout(page) {
+async function savedLayout(page) {
   const saved = { mode: "stack", pages: { stack: page } };
   globalThis.localStorage = {
     getItem: (key) =>
       key === "selecta-desktop.desk.2" ? JSON.stringify(saved) : null,
     setItem() {},
   };
+  await layout.openSettings(async () => null);
   let result;
   renderToString(
     createElement(() => {
@@ -25,22 +26,22 @@ function savedLayout(page) {
   return result;
 }
 
-test("the old 3 bands choice becomes a waveform colour", () => {
-  const color = (page) => savedLayout(page).waveColor;
-  assert.equal(color({ frequency: false }), "deck");
-  assert.equal(color({ frequency: true }), "3band");
-  assert.equal(color({}), "3band");
-  assert.equal(color({ frequency: "no" }), "3band");
-  assert.equal(color({ waveColor: "rgb", frequency: false }), "rgb");
+test("the old 3 bands choice becomes a waveform colour", async () => {
+  const color = async (page) => (await savedLayout(page)).waveColor;
+  assert.equal(await color({ frequency: false }), "deck");
+  assert.equal(await color({ frequency: true }), "3band");
+  assert.equal(await color({}), "3band");
+  assert.equal(await color({ frequency: "no" }), "3band");
+  assert.equal(await color({ waveColor: "rgb", frequency: false }), "rgb");
   for (const waveColor of ["3band", "3band-classic", "rgb", "deck"])
-    assert.equal(color({ waveColor }), waveColor);
+    assert.equal(await color({ waveColor }), waveColor);
   for (const waveColor of ["blue", "toString", 4])
-    assert.equal(color({ waveColor }), "3band");
-  assert.equal("frequency" in savedLayout({ frequency: false }), false);
+    assert.equal(await color({ waveColor }), "3band");
+  assert.equal("frequency" in (await savedLayout({ frequency: false })), false);
 });
 
-test("3 bands off in any saved view means Deck colour in all of them", () => {
-  const layouts = (books, preset = null) => {
+test("3 bands off in any saved view means Deck colour in all of them", async () => {
+  const layouts = async (books, preset = null) => {
     globalThis.localStorage = {
       getItem: (key) =>
         key === "selecta-desktop.desk.2.preset"
@@ -50,6 +51,7 @@ test("3 bands off in any saved view means Deck colour in all of them", () => {
             : JSON.stringify(books[key.slice("selecta-desktop.desk.2".length)]),
       setItem() {},
     };
+    await layout.openSettings(async () => null);
     return [false, true].map((reviewing) => {
       let result;
       renderToString(
@@ -66,12 +68,12 @@ test("3 bands off in any saved view means Deck colour in all of them", () => {
   const off = { frequency: false };
   // Off in a view, or a preset, other than the one in use.
   assert.deepEqual(
-    layouts({ "": { mode: "stack", pages: { stack: on, mix: off } } }),
+    await layouts({ "": { mode: "stack", pages: { stack: on, mix: off } } }),
     deck,
   );
   for (const preset of [".controller", ".practice", ".review"])
     assert.deepEqual(
-      layouts({
+      await layouts({
         "": { mode: "stack", pages: { stack: on } },
         [preset]: { mode: "mix", pages: { stack: on, browse: off } },
       }),
@@ -79,7 +81,7 @@ test("3 bands off in any saved view means Deck colour in all of them", () => {
       preset,
     );
   assert.deepEqual(
-    layouts(
+    await layouts(
       {
         "": { mode: "stack", pages: { stack: off } },
         ".controller": { mode: "stack", pages: { stack: on } },
@@ -90,22 +92,49 @@ test("3 bands off in any saved view means Deck colour in all of them", () => {
   );
   // One damaged file does not hide the choice in another.
   assert.deepEqual(
-    layouts({ "": 4, ".review": { mode: "mix", pages: { mix: off } } }),
+    await layouts({ "": 4, ".review": { mode: "mix", pages: { mix: off } } }),
     deck,
   );
   // On everywhere, or a colour chosen since: that stays.
   assert.deepEqual(
-    layouts({ "": { mode: "stack", pages: { stack: on, mix: on } } }),
+    await layouts({ "": { mode: "stack", pages: { stack: on, mix: on } } }),
     ["3band", "3band"],
   );
   assert.deepEqual(
-    layouts({
+    await layouts({
       "": {
         mode: "stack",
         pages: { stack: { waveColor: "rgb" }, mix: { frequency: false } },
       },
     }),
     ["rgb", "rgb"],
+  );
+});
+
+test("Rekordbox's colour is copied once, over a colour nobody chose", () => {
+  const start = (found, now, saved = new Map()) => {
+    globalThis.localStorage = {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+    };
+    const patches = [];
+    layout.copyWaveColor(found, now, (patch) => patches.push(patch));
+    return { patches, saved };
+  };
+  const { patches, saved } = start("rgb", "3band");
+  assert.deepEqual(patches, [{ waveColor: "rgb" }]);
+  // The DJ went back to 3 Band: that stays.
+  assert.deepEqual(start("rgb", "3band", saved).patches, []);
+  for (const now of ["deck", "3band-classic"])
+    assert.deepEqual(start("rgb", now).patches, []);
+  // 3 Band there counts too. Without Rekordbox the copy waits for it.
+  assert.deepEqual(
+    start("rgb", "3band", start("3band", "3band").saved).patches,
+    [],
+  );
+  assert.equal(
+    start("rgb", "3band", start(null, "3band").saved).patches.length,
+    1,
   );
 });
 
@@ -340,9 +369,6 @@ test("changing the colour mode repaints a cached waveform", () => {
     color: "#39dce2",
     cue: 0,
     markers: false,
-    longBars: false,
-    barOffset: 0,
-    phraseOffset: 0,
     points: [],
     ruler: false,
     waveColor: "3band",

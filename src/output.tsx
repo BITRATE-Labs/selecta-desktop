@@ -44,7 +44,6 @@ type Range = {
   id: string;
   v: number;
   unit?: string;
-  hint?: string;
   group?: string;
   min: number;
   max: number;
@@ -57,7 +56,6 @@ function Strip({
   id,
   v,
   unit = " dB",
-  hint,
   group,
   min,
   max,
@@ -77,7 +75,7 @@ function Strip({
       ? clamp(Math.round((min * (max / min) ** position) / inc) * inc)
       : position;
   return (
-    <label className="stripControl" data-hint={hint}>
+    <label className="stripControl">
       <span>{label}</span>
       <input
         type="range"
@@ -125,21 +123,12 @@ export function riderStatus(levels: Levels, cap: number) {
     : "Waiting for audio";
 }
 
-export function AutoGainMeter({
-  reduction,
-  cap = 6,
-}: {
-  reduction: number;
-  cap?: number;
-}) {
+export function AutoGainMeter({ reduction }: { reduction: number }) {
   const gain = Math.abs(reduction) < 0.05 ? 0 : -reduction;
   const text = gain > 0 ? "+" + gain.toFixed(1) + " dB" : reduceText(-gain);
   return (
-    <div
-      className={"gainAmount autoGain" + (gain > 0 ? " lift" : "")}
-      data-hint={`Auto gain · Up to ${cap} dB of lift and 12 dB of cut. Change lift in Settings › Audio.`}
-    >
-      <span>Slow gain</span>
+    <div className={"gainAmount autoGain" + (gain > 0 ? " lift" : "")}>
+      <span>Gain</span>
       <i
         role="meter"
         aria-label="Auto gain adjustment"
@@ -194,7 +183,6 @@ function CompressorControls({
         max={lift ? 0 : -3}
         unit=" dBFS"
         home={lift ? -30 : -12}
-        hint={lift ? "Lift the mix below this average level" : undefined}
         v={lift ? m.lift_threshold : m.threshold}
         set={send(lift ? "lift_threshold" : "threshold")}
       />
@@ -205,9 +193,6 @@ function CompressorControls({
         max={12}
         home={2}
         unit="∶1"
-        hint={
-          lift ? "At 2∶1, lift half the distance to the threshold" : undefined
-        }
         v={lift ? m.lift_ratio : m.ratio}
         set={send(lift ? "lift_ratio" : "ratio")}
       />
@@ -218,9 +203,6 @@ function CompressorControls({
         max={lift ? 1000 : 100}
         home={lift ? 150 : 12}
         unit=" ms"
-        hint={
-          lift ? "How fast boost builds when the mix gets quieter" : undefined
-        }
         v={lift ? m.lift_attack_ms : m.attack_ms}
         set={send(lift ? "lift_attack" : "attack")}
       />
@@ -232,9 +214,6 @@ function CompressorControls({
         inc={lift ? 0.5 : 5}
         home={lift ? 4 : 160}
         unit=" ms"
-        hint={
-          lift ? "How fast boost falls when the mix gets loud again" : undefined
-        }
         v={lift ? m.lift_release_ms : m.release_ms}
         set={send(lift ? "lift_release" : "comp_release")}
       />
@@ -246,7 +225,6 @@ function CompressorControls({
           max={12}
           home={4}
           v={m.lift_max}
-          hint="Cap the automatic boost before makeup"
           set={send("lift_max")}
         />
       )}
@@ -256,11 +234,6 @@ function CompressorControls({
         min={lift ? -12 : 0}
         max={12}
         home={0}
-        hint={
-          lift
-            ? "Adjust the whole signal after lift, before compression"
-            : undefined
-        }
         v={lift ? m.lift_makeup : m.makeup}
         set={send(lift ? "lift_makeup" : "makeup")}
       />
@@ -291,24 +264,16 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
       className={"outputPanel" + (master && !legacy ? " fullBus" : "")}
     >
       {legacy ? (
-        <p>This recording predates the master effects.</p>
+        <p>No master effects in this recording</p>
       ) : (
         <>
-          <p>
-            {s.review
-              ? "Settings from this recording."
-              : master
-                ? blocked
-                  ? "Take a deck to adjust the room mix."
-                  : group
-                    ? "Everyone hears these changes."
-                    : "Changes also apply to your master recording."
-                : s.audio.separate
-                  ? "EQ affects your speakers and headphones. The master stays unchanged."
-                  : s.audio.choice.speaker_cue
-                    ? "Cue replaces the mix on your speakers. EQ stays local."
-                    : "EQ affects your speakers only. Choose a cue output in Audio."}
-          </p>
+          {master && !s.review && (blocked || group) && (
+            <p>
+              {blocked
+                ? "Take a deck to adjust the room mix."
+                : "Everyone hears these changes."}
+            </p>
+          )}
           <fieldset disabled={disabled} className="soundStrip">
             <div className="toneColumn">
               <Spectrum
@@ -521,10 +486,7 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
                     <strong>
                       Turn off peak limiting{group ? " for everyone" : ""}?
                     </strong>
-                    <p>
-                      Peaks above 0 dBFS can distort at the speakers. The float
-                      WAV keeps those peaks. Headphone protection stays on.
-                    </p>
+                    <p>Loud peaks can distort at the speakers.</p>
                     <div>
                       <button
                         data-id="limiter-cancel"
@@ -544,11 +506,7 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
                     </div>
                   </div>
                 )}
-                {m.limiter === false ? (
-                  <p className="bypassNote">
-                    Limiter off · Peaks above 0 dBFS can clip.
-                  </p>
-                ) : (
+                {m.limiter !== false && (
                   <>
                     <Amount
                       label={m.multiband ? "Final limit" : "Reduction"}
@@ -620,10 +578,7 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
                     </p>
                   ) : (
                     <>
-                      <AutoGainMeter
-                        reduction={levels.rider ?? 0}
-                        cap={m.rider_max}
-                      />
+                      <AutoGainMeter reduction={levels.rider ?? 0} />
                       <p className="bypassNote" data-id="rider-status">
                         {riderStatus(levels, m.rider_max)}
                       </p>
@@ -632,7 +587,6 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
               </div>
             )}
             <div className="outputReset">
-              <span>Double-click a slider to reset it.</span>
               <button
                 data-id="bus-reset"
                 onClick={() => {

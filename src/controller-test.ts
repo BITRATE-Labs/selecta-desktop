@@ -391,6 +391,39 @@ export async function controllerTest(
     () => document.querySelector(shelf + ".selected"),
     "mouse selection",
   );
+  // By #, four quick Load presses take four rows in order.
+  const heading = (id: string, pane = 0) =>
+    document
+      .querySelector<HTMLElement>(`[data-pane="${pane}"] [data-id="${id}"]`)!
+      .click();
+  heading("sort-order");
+  await sleep(150);
+  document.querySelector<HTMLElement>(shelf)!.click();
+  await sleep(150);
+  const numbered = rows();
+  await tx(sides.flatMap((i) => hit(0x96, 70 + i)));
+  await until("four loads by #", (s) =>
+    sides.every((i) => track(s, i).id === numbered[i] && track(s, i).length),
+  );
+  const chosen = (list: string) =>
+    Array.from(document.querySelectorAll(list)).findIndex((row) =>
+      row.matches(".selected"),
+    );
+  const fifth = Math.min(4, numbered.length - 1);
+  await wait(() => chosen(shelf) === fifth, "next row selected after loading");
+  const otherShelf = '[data-pane="1"] .song';
+  heading("sort-order", 1);
+  await sleep(150);
+  document.querySelector<HTMLElement>(otherShelf)!.click();
+  await sleep(150);
+  await press(0x96, 71);
+  await wait(() => chosen(otherShelf) === 1, "next row selected in pane 2");
+  check(chosen(shelf) === fifth, "Pane 1 moved with pane 2");
+  notes.numbered = numbered.slice(0, 4);
+  heading("sort-title");
+  await sleep(150);
+  document.querySelector<HTMLElement>(shelf)!.click();
+  await sleep(150);
   const picks = [1, 2, 3, 0];
   notes.picks = picks.map((n) => ids[n]);
   for (const i of sides) {

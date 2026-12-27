@@ -94,6 +94,56 @@ fn linked_playlist_additions_are_private_persistent_and_source_scoped() -> Resul
 }
 
 #[test]
+fn failed_private_source_copy_leaves_only_the_source_note_and_lock() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let source = fs::read(&db)?;
+    let key = "rk-list-1";
+    desk.library_request("privacy", &json!({"key":key,"private":true}))?;
+    desk.library_request(
+        "cues",
+        &json!({"action":"note","list":key,"row":"rb:2#1","was":"","text":"Last repeat"}),
+    )?;
+    desk.flush_library()?;
+    let book = desk.root.join("collection.json");
+    let bytes = fs::read(&book)?;
+    let snapshot = || {
+        let data = desk.data.lock();
+        let c = &data.catalog;
+        (
+            c.private_lists.clone(),
+            c.private_from.clone(),
+            c.unlocked_tracks.clone(),
+            c.last_marked.clone(),
+            c.last_paths.clone(),
+            c.copies.clone(),
+            c.shelf.clone(),
+            c.list_notes.clone(),
+            data.samples.clone(),
+        )
+    };
+    let before = snapshot();
+    let copy = json!({"epoch":1,"action":"duplicate","key":key,"name":"Local copy"});
+    let blocked = desk.root.join("collection.tmp");
+    fs::create_dir(&blocked)?;
+    assert!(desk.copy_playlist(&copy).is_err());
+    fs::remove_dir(blocked)?;
+    assert!(desk.lib.list().is_empty());
+    assert!(desk.data.lock().catalog.playlists.is_empty());
+    assert_eq!(snapshot(), before);
+    assert_eq!(fs::read(book)?, bytes);
+    assert_eq!(fs::read(db)?, source);
+    assert_eq!(desk.copy_playlist(&copy)?, json!({"copied":3,"skipped":1}));
+    let data = desk.data.lock();
+    let c = &data.catalog;
+    let local = &c.playlists[0];
+    assert!(c.is_private(&local.key));
+    assert_eq!(c.shelf[&local.key].rows[2].note, "Last repeat");
+    assert_eq!(c.shelf[&local.key].rows[0].note, "");
+    assert!(c.list_notes.is_none());
+    Ok(())
+}
+
+#[test]
 fn source_is_deferred_and_copy_prepares_occurrences_as_one_change() -> Result<()> {
     let (_root, desk, db) = profile()?;
     let bytes = fs::read(&db)?;
@@ -570,6 +620,7 @@ fn a_macs_leftover_files_are_not_tracks_and_leave_the_order_alone() -> Result<()
     desk.edit_additions(&json!({"key":"rk-list-1","source":db,"stamp":stamp,"rows":[
         row("rb:9", 0, false), row("rb:9", 1, true), row("rb:2", 1, true), row("rb:8", 0, true)
     ]}))?;
+    let before = desk.collection();
     let report = desk.read_native("refresh", &Value::Null)?;
     assert_eq!(
         (&report["items"], &report["missing"]),
@@ -582,16 +633,36 @@ fn a_macs_leftover_files_are_not_tracks_and_leave_the_order_alone() -> Result<()
         json!(["rb:2", "rb:1", "rb:3", "rb:2"])
     );
     assert!(index["items"].get("rb:9").is_none() && index["items"].get("rb:8").is_none());
-    let saved: Value = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
-    assert_eq!(
-        saved["catalog"]["additions"][0]["rows"],
+    check_saved_additions(
+        &desk,
+        &before["catalog"]["additions"][0]["rows"],
         json!([
             row("rb:2", 0, false),
             row("rb:2", 0, true),
             row("rb:2", 1, true),
             row("rb:2", 1, true)
-        ])
-    );
+        ]),
+    )
+}
+
+/// A source refresh can move an anchor without changing which occurrence
+/// a note belongs to, even for four consecutive copies of one track.
+fn check_saved_additions(desk: &Desk, before: &Value, mut expected: Value) -> Result<()> {
+    let rows = before.as_array().unwrap();
+    assert_eq!(rows.len(), expected.as_array().unwrap().len());
+    let mut keys = std::collections::HashSet::new();
+    for (index, row) in rows.iter().enumerate() {
+        let key = row["key"].as_str().unwrap();
+        assert_eq!(key.len(), 16);
+        assert!(
+            key.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        assert!(keys.insert(key));
+        expected[index]["key"] = row["key"].clone();
+    }
+    let saved: Value = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
+    assert_eq!(saved["catalog"]["additions"][0]["rows"], expected);
     Ok(())
 }
 

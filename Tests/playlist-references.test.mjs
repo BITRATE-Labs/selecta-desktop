@@ -2,17 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decorate } from "../src/music.ts";
 
-test("linking includes editable playlists regardless of privacy and excludes synced rows", async () => {
+test("linking includes every playlist, private or kept on Selecta", async () => {
   const { referenceRows } = await import("../src/reference-matches.ts");
   const id = "ref:beatport:456";
   const catalog = {
-    playlists: ["open", "private", "synced"].map((key) => ({
+    playlists: ["open", "private", "kept"].map((key) => ({
       key,
       name: key,
       ids: ["other", id, id],
     })),
     private_lists: ["private"],
-    selecta_links: { synced: {} },
+    selecta_links: { kept: {} },
   };
   assert.deepEqual(
     referenceRows(catalog, id).map((r) => [r.key, r.index]),
@@ -21,6 +21,8 @@ test("linking includes editable playlists regardless of privacy and excludes syn
       ["open", 2],
       ["private", 1],
       ["private", 2],
+      ["kept", 1],
+      ["kept", 2],
     ],
   );
 });
@@ -131,4 +133,44 @@ test("a track that only its private playlist covers has no lock to remove", () =
   });
   assert.equal(songs[0].privateList, true);
   assert.equal(songs[0].privateTrack, false);
+});
+
+test("a track of another DJ or computer keeps its details until its file is here", async () => {
+  const { canDragSong } = await import("../src/deck-drop.ts");
+  const ids = ["d".repeat(64), "pc:c1:rb:7"];
+  const label = { title: "Lent", artist: "DJ", bpm: "128", seconds: "301" };
+  const catalog = {
+    local: {},
+    playlists: [{ key: "mine", ids: [...ids, "pc:c1:unknown"] }],
+    playlist_references: {
+      [ids[0]]: { ...label, from: "device" },
+      [ids[1]]: { ...label, from: "pc:c1" },
+    },
+  };
+  const { songs } = decorate({ catalog, songs: [] });
+  assert.deepEqual(
+    songs.map((s) => [s.id, s.title, s.marks.bpm, s.meta.TotalTime]),
+    ids.map((id) => [id, "Lent", 128, "301"]),
+  );
+  // One kind of row, whoever has the file.
+  assert.deepEqual(
+    songs.map((s) => [s.unavailable, s.remote, s.away, s.from?.key]),
+    [
+      ["No local audio", undefined, "device", undefined],
+      ["No local audio", undefined, "pc:c1", "computers"],
+    ],
+  );
+  assert.ok(songs.every(canDragSong));
+  const own = { id: ids[0], title: "Mine", artist: "", path: "a.wav" };
+  const [found] = decorate({ catalog, songs: [own] }).songs;
+  assert.deepEqual(
+    [found.title, found.away, found.unavailable],
+    ["Mine", undefined, undefined],
+  );
+  // Its drive isn't connected, so its DJ can still supply it.
+  const { attachBeatport } = await import("../src/beatport-data.ts");
+  catalog.beatport = { pinned: {}, files: {}, sets: {}, unavailable: [ids[0]] };
+  const [offline] = attachBeatport(decorate({ catalog, songs: [own] })).songs;
+  assert.ok(offline.unavailable);
+  assert.equal(offline.away, "device");
 });

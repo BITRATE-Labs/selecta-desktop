@@ -36,7 +36,13 @@ const relay = spawn(
     "LOCAL_HTTP:1",
     "--show-interactive-dev-session=false",
   ],
-  { stdio: ["ignore", "inherit", "inherit"], shell: true, windowsHide: true },
+  {
+    stdio: ["ignore", "inherit", "inherit"],
+    // Its trace of every message holds up the relay for seconds.
+    env: { ...process.env, X_LOCAL_OBSERVABILITY: "false" },
+    shell: true,
+    windowsHide: true,
+  },
 );
 const stop = () => {
   if (process.platform === "win32")

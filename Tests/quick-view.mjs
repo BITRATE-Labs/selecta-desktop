@@ -2,43 +2,25 @@
 // where Enter lands, the same through the agent, and speed with 100,000
 // tracks. Run `npm run build` first.
 // Usage: node Tests/quick-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import {
+  viewFixture,
+  installDesk,
+  openWindow,
+  waitForDesk,
+} from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-quick-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve("dist"));
-let edge;
+const suite = viewFixture("quick", process.argv[2]);
+const session = await openWindow(suite);
 let checks = 0;
 const same = (...args) => (checks++, assert.deepEqual(...args));
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-    "--edge-skip-compat-layer-relaunch",
-  ]);
-  const { call, evaluate: e, shot } = edge.page;
-  await call("Page.enable");
-  await call("Page.addScriptToEvaluateOnNewDocument", { source: mock });
-  await call("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 900,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  const until = async (test) => {
-    for (let n = 0; n < 150; n++) {
-      if (await e(test)) return;
-      await delay(40);
-    }
-    await shot("search-timeout");
-    throw Error("Timed out: " + test);
-  };
+  const { server, edge, call, e, shot } = session;
+  await installDesk(call, mock);
+  const until = waitForDesk(edge, { attempts: 150, picture: "search-timeout" });
   const codes = {
     ArrowLeft: 37,
     ArrowUp: 38,
@@ -376,6 +358,8 @@ try {
   assert.ok(ids.length > 60, String(ids.length));
   await shut();
   for (const [id, label] of ids) {
+    // Settings itself opens on no row. window-view.mjs presses it.
+    if (id === "settings") continue;
     if (label.endsWith("…") && !panels.includes(id)) continue;
     await search("");
     await key("ArrowLeft");
@@ -499,8 +483,7 @@ try {
       ms(steps),
   );
   same(edge.logs, []);
-  console.log(checks + " Ctrl+K checks passed. Pictures: " + shots);
+  console.log(checks + " Ctrl+K checks passed. Pictures: " + suite.shots);
 } finally {
-  edge?.close();
-  server.close();
+  session.close();
 }

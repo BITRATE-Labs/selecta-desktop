@@ -2,11 +2,14 @@
 // piece of a recorded take, or plays one live with its sound. Never shipped.
 import { FlashLimiter } from "./limiter";
 import { Run, context, prepare, setMark } from "./engine";
-import { readMark, type Wear } from "./mark";
-import { director, fixed, GROW } from "./director";
+import { yawAt } from "./logo";
+import { readMark } from "./mark";
+import { director, fixed, POUR, usual } from "./director";
 import { Show, prepareMixer } from "./show";
 import { replay, type Slice } from "./replay";
-import { rotation, scenes } from "./scenes";
+import { enabled, scenes } from "./scenes";
+import { cornerMark } from "../stage-brand";
+import { music } from "../stage-music";
 import type { Feed } from "./signals";
 import { strip } from "./lab-strip";
 import { flashRate, look, score, H, W, type Frame, type Heard } from "./score";
@@ -17,14 +20,15 @@ type Job = {
   w: number;
   h: number;
   from: number;
-  /** Seconds before that in which the Director listens and nothing is drawn. */
-  lead: number;
   seconds: number;
   limit: boolean;
   intensity: number;
   seed: number;
-  /** The DJ's own logo is served next to the page when this is not "selecta". */
-  wear: Wear;
+  /** Bars from one change to the next. */
+  every: number;
+  /** The DJ's own logo is served next to the page. */
+  own: boolean;
+  size: number;
   strip?: boolean;
 };
 const canvas = document.querySelector("canvas")!;
@@ -52,6 +56,9 @@ function paint(
   );
   limiter?.limit(ctx, t, save);
 }
+/** Selecta's own mark, as src/stage.ts lays it over the finished picture. */
+const stamp = (w: number, h: number, t: number) =>
+  cornerMark(ctx, { w, h, zones: [] }, t, music);
 function sceneOf(id: string) {
   if (!Object.hasOwn(scenes, id))
     throw Error(`No scene ${id}. There are: ${Object.keys(scenes).join(", ")}`);
@@ -64,9 +71,9 @@ async function showOf(
   w: number,
   h: number,
   adapt: boolean,
-  seed = 1,
+  { seed = 1, every = usual.every, size = 1 } = {},
 ) {
-  const ids = rotation;
+  const ids = enabled();
   await prepareMixer();
   if (id !== "auto") await prepare(sceneOf(id));
   else for (const one of ids) await prepare(scenes[one]);
@@ -75,13 +82,14 @@ async function showOf(
   return {
     show,
     plan: undefined as ReturnType<typeof direct>,
-    listen(t: number, feed: Feed) {
-      this.plan = id === "auto" ? direct(feed.signal, ids) : fixed(id);
-      show.listen(t, feed, this.plan!);
+    listen({ signal }: Feed) {
+      this.plan =
+        id === "auto" ? direct(signal, ids, { every, asked: 0 }) : fixed(id);
     },
     render(t: number, feed: Feed) {
-      this.listen(t, feed);
-      return show.render(t, feed, this.plan!);
+      this.listen(feed);
+      const yaw = yawAt(feed.signal.turned);
+      return show.render(t, feed, this.plan!, { yaw, size });
     },
   };
 }
@@ -95,11 +103,8 @@ function gpu() {
 async function render(job: Job) {
   const slice = await load(job.slice);
   const sound = replay(slice);
-  setMark(
-    job.wear === "selecta" ? undefined : await readMark("lab/logo"),
-    job.wear,
-  );
-  const run = await showOf(job.scene, job.w, job.h, false, job.seed);
+  setMark(job.own ? await readMark("lab/logo") : undefined);
+  const run = await showOf(job.scene, job.w, job.h, false, job);
   run.show.intensity = job.intensity;
   resize(job.w, job.h);
   const limiter = job.limit ? new FlashLimiter() : undefined;
@@ -135,8 +140,8 @@ async function render(job: Job) {
     skip = Math.round(job.from * 60);
   // Feedback needs a moment to fill the picture before the first frame.
   const first = Math.max(0, skip - 120);
-  for (let i = Math.max(0, first - Math.round(job.lead * 60)); i < first; i++)
-    run.listen((i * 1000) / 60, sound.at((i * 1000) / 60));
+  // Listening from the start, any piece of a clip is a piece of the same show.
+  for (let i = 0; i < first; i++) run.listen(sound.at((i * 1000) / 60));
   for (let i = first; i < skip + count; i++) {
     const t = (i * 1000) / 60;
     const feed = sound.at(t);
@@ -146,6 +151,7 @@ async function render(job: Job) {
     if (cues.at(-1)?.scene !== scene)
       cues.push({ at: Math.round(t - skip / 0.06) / 1000, scene, kind });
     small.drawImage(canvas, 0, 0, W, H);
+    stamp(job.w, job.h, t);
     timeline?.(ctx, t, run.plan!, feed.signal.drops);
     if (i < skip) continue;
     const video = new VideoFrame(canvas, {
@@ -181,6 +187,32 @@ async function render(job: Job) {
     },
     calmTo: heard.find((h) => h.drop > 0.9)?.t,
   };
+}
+
+/** Pictures of a scene at moments of a slice, in seconds, as data URLs. */
+async function stills(id: string, name: string, at: number[]) {
+  const sound = replay(await load(name)),
+    [w, h] = [512, 288],
+    made: string[] = [];
+  setMark();
+  // Drawn at twice the size, or thin lines would break.
+  const run = await showOf(id, 2 * w, 2 * h, false);
+  resize(w, h);
+  ctx.imageSmoothingQuality = "high";
+  const frames = at.map((s) => Math.round(s * 60));
+  // Eight seconds before the first one settle the picture.
+  for (let i = Math.max(0, frames[0] - 480); i <= frames.at(-1)!; i++) {
+    run.render((i * 1000) / 60, sound.at((i * 1000) / 60));
+    if (i % 4 === 0) await new Promise((done) => setTimeout(done));
+    if (!frames.includes(i)) continue;
+    const from = run.show.present()!;
+    ctx.drawImage(
+      ...([from.canvas, 0, from.y, from.w, from.h, 0, 0, w, h] as const),
+    );
+    made.push(canvas.toDataURL("image/webp", 0.82));
+  }
+  run.show.dispose();
+  return made;
 }
 
 /** Strobes through the limiter. `fast` is the graphics card's version. */
@@ -257,7 +289,6 @@ function limits(fast: boolean) {
  * keeps up and on one that does not: which scenes are drawn, and how large. */
 async function windUp() {
   const { listener } = await import("./signals");
-  const { music } = await import("../stage-music");
   const ids = ["lens", "undertow"],
     out = [];
   await prepareMixer();
@@ -275,7 +306,7 @@ async function windUp() {
     const grow = {
       ...fixed(ids[0]),
       from: ids[1],
-      kind: GROW,
+      kind: POUR,
       mix: 0.2,
       opens: true,
     };
@@ -298,12 +329,12 @@ async function windUp() {
  * comes after a loud wind-up that used up its flashes. */
 async function drops(limited = false) {
   const { listener } = await import("./signals");
-  const { music } = await import("../stage-music");
   resize(320, 180);
   const jumps: Record<string, number> = {};
-  // The last second of a four bar build, then the drop, at 174 BPM.
+  // The last two seconds of a four bar build, then the drop, at 174 BPM. After
+  // only one, the scenes and the limiter have not settled yet.
   const at = Math.ceil((16 * 3600) / 174),
-    from = at - 60;
+    from = at - 120;
   const busy = (beat: number) => {
     const half = beat * 2,
       hit = Math.exp((-(half % 1) * 172) / 130);
@@ -353,10 +384,54 @@ async function drops(limited = false) {
   return jumps;
 }
 
+/** A logo over 200 changes of every kind: how much it differs from the picture
+ * without it, at the least. */
+async function stays() {
+  const { listener } = await import("./signals");
+  const plate = new OffscreenCanvas(200, 100),
+    pen = plate.getContext("2d")!;
+  pen.fillStyle = "#e33";
+  pen.fillRect(20, 20, 160, 60);
+  const url = URL.createObjectURL(await plate.convertToBlob());
+  setMark(await readMark(url));
+  await prepareMixer();
+  const ids = ["ink", "lens", "logo"],
+    kinds = [1, 2, 3, 6, 7, 8, 9, 10];
+  for (const id of ids) await prepare(scenes[id]);
+  const show = new Show(scenes, 160, 90, false),
+    ears = listener();
+  resize(160, 90);
+  const read = (logo: boolean) => {
+    const made = show.present(logo)!;
+    ctx.drawImage(
+      ...([made.canvas, 0, made.y, 160, 90, 0, 0, 160, 90] as const),
+    );
+    return ctx.getImageData(65, 35, 30, 20).data;
+  };
+  let least = Infinity;
+  for (let i = 0; i < 1200; i++) {
+    const n = Math.floor(i / 6),
+      t = (i * 1000) / 60;
+    const plan = {
+      ...fixed(ids[(n + 1) % 3]),
+      ...(i % 6 < 5 && {
+        ...{ from: ids[n % 3], kind: kinds[n % 8], mix: (i % 6) / 5 },
+      }),
+    };
+    show.render(t, ears.frame(t, music), plan, { yaw: 0, size: 1 });
+    const [a, b] = [read(true), read(false)];
+    let apart = 0;
+    for (let k = 0; k < a.length; k++) apart += Math.abs(a[k] - b[k]);
+    least = Math.min(least, apart / a.length);
+  }
+  show.dispose();
+  setMark();
+  return least;
+}
+
 /** Every scene runs, and without the limiter its picture is left alone. */
 async function untouched() {
   const { listener } = await import("./signals");
-  const { music } = await import("../stage-music");
   for (const [id, scene] of Object.entries(scenes)) {
     const run = new Run(scene, 160, 90, false),
       ears = listener();
@@ -382,8 +457,6 @@ async function play() {
   const name = q.get("slice") ?? "drop";
   const slice = await load(name);
   const run = await showOf(q.get("scene") ?? "auto", 1920, 1080, true);
-  const wear = (q.get("wear") ?? "selecta") as Wear;
-  if (wear !== "selecta") setMark(await readMark("lab/logo"), wear);
   const limiter = q.get("limit") === "1" ? new FlashLimiter() : undefined;
   resize(1920, 1080);
   canvas.style.cssText = "width:100vw;height:100vh;object-fit:contain";
@@ -402,6 +475,7 @@ async function play() {
     const feed = sound.at(t);
     run.render(t, feed);
     paint(run.show, limiter, t, feed.signal.due < 4);
+    stamp(1920, 1080, t);
     document.title = run.show.gpuMs.toFixed(1) + " ms";
   };
   frame();
@@ -410,10 +484,12 @@ async function play() {
 Object.assign(window, {
   lab: {
     render,
+    stills,
     limits,
     drops,
     windUp,
     untouched,
+    stays,
     gpu,
     scenes: () => Object.keys(scenes),
   },

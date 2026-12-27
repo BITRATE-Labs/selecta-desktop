@@ -1,6 +1,5 @@
-//! A deck load that first copies the track from the owner's other computer.
-//! A copy can take minutes, so only an empty deck waits for it. A deck with a
-//! track stays playable, and the load gives way if that deck changes.
+//! Reserve a deck only while the other computer opens the track. The room
+//! and offline practice both play from pages while the file arrives.
 use super::*;
 use std::sync::Weak;
 
@@ -13,7 +12,7 @@ pub(crate) struct Reservation {
     pub(super) side: usize,
     before: u64,
     ticket: u64,
-    session: Weak<Mutex<Live>>,
+    session: Weak<LiveMutex>,
 }
 
 impl Desk {
@@ -67,15 +66,37 @@ impl Desk {
         v: &Value,
         reservation: Reservation,
     ) -> Result<Value> {
-        let text = |name: &str| field::<String>(v, name);
+        let (id, key) = (field::<String>(v, "id")?, field::<String>(v, "key")?);
         self.load_copy(v, reservation, |current| {
-            self.job(&text("job")?, |step| {
-                let id = self.copy_from_computer(&text("id")?, &text("key")?, &|done, total| {
-                    step(done, total) && current()
-                })?;
-                // Cancel also counts while the copy is checked and saved.
-                ensure!(step(0, 0), "Stopped. The track is in your library now");
-                Ok(id)
+            if id == "*" {
+                // A synced row names the exact recording. Its most recent
+                // sender may be offline or still be waiting for the file.
+                ensure!(whole(&key).is_some(), "This row is waiting for a recording");
+                let mut peers: Vec<_> = self
+                    .computers
+                    .names
+                    .lock()
+                    .iter()
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                peers.sort_by_key(|id| !self.online(id));
+                let mut error = None;
+                for peer in peers {
+                    ensure!(current(), "The deck changed");
+                    match self.stream(&peer, &key, current) {
+                        Ok(track) => return Ok(track),
+                        Err(e) => error = Some(e),
+                    }
+                }
+                return Err(error.unwrap_or_else(|| {
+                    anyhow::anyhow!("No linked computer has this recording online")
+                }));
+            }
+            self.stream(&id, &key, current).or_else(|e| {
+                if e.is::<Cut>() && self.gone(&id) {
+                    bail!("{} is offline", self.computer(&id)?.name);
+                }
+                Err(e)
             })
         })
     }
@@ -112,34 +133,25 @@ impl Desk {
         let id = match copied {
             Ok(id) => id,
             Err(_) if ready.is_none() => {
-                bail!("The deck changed, so the copy stopped. Load the track again to finish it")
+                bail!("Copy stopped. Load it again")
             }
             Err(e) => return Err(e),
         };
-        (|| -> Result<()> {
-            let s = ready.context("The deck changed")?;
-            let d = s.planned().decks[side];
-            ensure!(
-                !d.playing && !d.holding && !d.jog.moving(),
-                "The deck changed"
-            );
-            let mut change = Change::new(side, Op::Select, 0.);
-            change.id = id;
-            change.marks = Some(self.lib.lookup(id)?.marks);
-            change.empty_only = v["emptyOnly"] == true;
-            change.smart_before = (v["smart"] == true).then_some(r.before);
-            change.mute_on_load = v["muteOnLoad"] == true;
-            // The DJ agreed to this row before its exact file was known.
-            let approval = v["allowRoom"].as_str().map(|room| (room, id));
-            self.smart_load(v, || self.submit_control(s, change, approval))
-        })()
-        .map_err(|e| {
-            let why = e.to_string();
-            anyhow!(
-                "{}. The track is in your library now",
-                why.trim_end_matches('.')
-            )
-        })?;
+        let s = ready.context("The deck changed")?;
+        let d = s.planned().decks[side];
+        ensure!(
+            !d.playing && !d.holding && !d.jog.moving(),
+            "The deck changed"
+        );
+        let mut change = Change::new(side, Op::Select, 0.);
+        change.id = id;
+        change.marks = Some(self.lib.lookup(id)?.marks);
+        change.empty_only = v["emptyOnly"] == true;
+        change.smart_before = (v["smart"] == true).then_some(r.before);
+        change.mute_on_load = v["muteOnLoad"] == true;
+        // The DJ agreed to this row before its exact file was known.
+        let approval = v["allowRoom"].as_str().map(|room| (room, id));
+        self.smart_load(v, || self.submit_control(s, change, approval))?;
         Ok(json!(id))
     }
 }

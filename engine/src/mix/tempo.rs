@@ -14,7 +14,19 @@ impl LoadOptions {
     }
 }
 
+/// 87 and 174 BPM are the same beat counted differently. How often the tempo
+/// doubles, when it is within 10%: a fader at 6% and tracks 4% apart. 105 under
+/// 174 is 21% away from half, so it is other music. src/smart-snap.ts repeats it.
+fn doubling(ratio: f64) -> Option<i8> {
+    let n = ratio.log2().round();
+    (n.abs() <= 2. && (ratio / 2_f64.powi(n as i32) - 1.).abs() <= 0.1).then_some(n as i8)
+}
+
 impl Deck {
+    /// Beats of this deck on one beat of its leader.
+    pub(super) fn count(&self) -> f64 {
+        2_f64.powi(self.doubling.into())
+    }
     // Compare the inputs to beat phase across an edit, regardless of which
     // control, linked deck or client produced it.
     pub(super) fn phase_state(&self, i: usize) -> (f64, f64, f64, Option<usize>, bool, bool) {
@@ -30,11 +42,11 @@ impl Deck {
     fn phase_ready(&self) -> bool {
         self.ready() && self.playing && !self.holding && !self.key_preview && !self.jog.moving()
     }
-    fn phase_unit(&self) -> f64 {
+    fn phase_unit(&self, beat: f64) -> f64 {
         // Half-beat and shorter pad loops legitimately wrap inside a beat.
         // On exit the full beat becomes the common unit again.
         if self.looping() {
-            let subdivisions = beat(self.marks.bpm) / (self.loop_out - self.loop_in);
+            let subdivisions = beat / (self.loop_out - self.loop_in);
             if subdivisions > 1. && (subdivisions - subdivisions.round()).abs() < 1e-6 {
                 return 1. / subdivisions.round();
             }
@@ -42,12 +54,24 @@ impl Deck {
         1.
     }
     pub(super) fn matched_position(&self, pos: f64, source: &Deck, before: bool) -> Option<f64> {
-        let unit = self.phase_unit().min(source.phase_unit());
-        let step = beat(self.marks.bpm) * unit;
-        let phase = (source.pos - source.marks.grid) / beat(source.marks.bpm);
+        // One beat of the slower track, in frames of each.
+        let count = self.count() / source.count();
+        let own = beat(self.marks.bpm) * count.max(1.);
+        let theirs = beat(source.marks.bpm) * (1. / count).max(1.);
+        let unit = self.phase_unit(own).min(source.phase_unit(theirs));
+        let step = own * unit;
+        let phase = (source.pos - source.marks.grid) / theirs;
         let delta = phase / unit - (pos - self.marks.grid) / step;
         // Exactly halfway between two valid beats, prefer the earlier one.
-        let correction = (delta - (delta + 0.5).floor()) * step;
+        let nearest = |x: f64| x - (x + 0.5).floor();
+        let mut correction = nearest(delta) * step;
+        // After a jump of one beat the faster track sits between two beats of
+        // the slower one. It is on the beat, so it stays there.
+        let faster = unit * count.max(1. / count);
+        let between = nearest(delta * faster) / faster * step;
+        if faster > 1. && between.abs() < 1. {
+            correction = between;
+        }
         let bounds = if self.looping() {
             self.loop_in..self.loop_out
         } else {
@@ -60,6 +84,23 @@ impl Deck {
         [target, target + step, target - step]
             .into_iter()
             .find(|p| bounds.contains(p) && (!before || *p <= pos))
+    }
+    /// This deck on the beat it keeps, even while a hand is on it.
+    fn on_beat(&self) -> Option<Deck> {
+        let mut d = *self;
+        if let Some(hand) = d.jog.hand {
+            d.pos = hand.home;
+            d.jog = Jog::default();
+        }
+        d.phase_ready().then_some(d)
+    }
+    /// Move a deck at rest, or the place a hand will let it return to.
+    fn place(&mut self, pos: f64) {
+        if let Some(hand) = &mut self.jog.hand {
+            hand.home = pos;
+        } else {
+            self.pos = pos;
+        }
     }
     fn release_sync(&mut self, tempo: f64) {
         self.hold(tempo);
@@ -78,12 +119,17 @@ impl Deck {
     }
     fn hold(&mut self, bpm: f64) {
         // Releasing sync or promoting a follower must never change the mix.
+        self.doubling = 0;
+        // The most a recording or a room accepts.
+        let bpm = bpm.min(720.);
         // A non-native tempo can no longer truthfully show a locked zero.
         if (bpm - self.marks.bpm).abs() > 1e-8 {
             self.tempo_lock = false;
         }
-        self.held_bpm =
-            ((self.marks.bpm * (1. + self.pitch / 100.) - bpm).abs() > 1e-8).then_some(bpm);
+        // Also when the fader already rests on this tempo: a controller's fader
+        // can be somewhere else and has to pick it up first.
+        let own = self.marks.bpm * (1. + self.pitch / 100.);
+        self.held_bpm = Some(if (own - bpm).abs() > 1e-8 { bpm } else { own });
     }
     pub(super) fn pitch_input(&mut self, value: f64) {
         if self.tempo_lock {
@@ -93,7 +139,13 @@ impl Deck {
         let target = self.effective_pitch();
         // Retain the accepted tempo across a handoff until the physical fader
         // catches up. A deliberate reset always returns to the original tempo.
-        if (next - target).abs() <= 0.01 || (next - target) * (self.pitch - target) <= 0. {
+        if !self.in_range(self.own_bpm()) {
+            // The fader has no place for this tempo. Shift it by the same move.
+            let bpm = self.marks.bpm * (1. + (target + next - self.pitch) / 100.);
+            self.held_bpm = Some(bpm.clamp(0., 720.));
+        } else if (next - target).abs() <= self.range / 100.
+            || (next - target) * (self.pitch - target) <= 0.
+        {
             self.held_bpm = None;
         }
         self.pitch = next;
@@ -139,7 +191,12 @@ impl Board {
     pub fn clock_deck(&self) -> Option<usize> {
         let active = |&i: &usize| {
             let d = &self.decks[i];
-            d.playing && d.ready() && !d.jog.moving() && !d.holding && self.speed(i) > 0.
+            d.playing
+                && d.ready()
+                && !d.no_tempo
+                && !d.jog.moving()
+                && !d.holding
+                && self.speed(i) > 0.
         };
         self.tempo_master
             .filter(active)
@@ -148,12 +205,16 @@ impl Board {
     }
     fn next_source(&self, old: usize, live_only: bool) -> Option<usize> {
         (0..DECKS)
-            .filter(|&i| i != old && self.decks[i].ready() && (!live_only || self.live_tempo(i)))
+            .filter(|&i| {
+                let d = &self.decks[i];
+                i != old && d.ready() && !d.no_tempo && (!live_only || self.live_tempo(i))
+            })
             .max_by_key(|&i| {
                 let d = &self.decks[i];
                 (
                     self.live_tempo(i),
                     d.sync && d.leader == old,
+                    !d.loose,
                     !d.jog.moving(),
                     !d.holding,
                     (self.channel_gain(i) * 1000.) as u16,
@@ -161,11 +222,23 @@ impl Board {
                 )
             })
     }
+    /// Decided when a deck joins or its clock or grid changes, never by a fader:
+    /// the first of these tempos at about half or double the leader's counts.
+    /// The tempo it plays at comes first where the mix must go on as it is.
+    /// Its own BPM comes first on Sync, so a deck left at double speed returns.
+    pub(super) fn recount(&mut self, i: usize, tempos: [f64; 2]) {
+        let d = &self.decks[i];
+        if d.follows(i) && !self.range_ends_sync {
+            let source = self.effect_bpm(d.leader);
+            self.decks[i].doubling = tempos
+                .into_iter()
+                .find_map(|tempo| doubling(tempo / source))
+                .unwrap_or(0);
+        }
+    }
     /// Grid provenance travels with the selected edit. Old events without
     /// provenance keep their original clock behavior during replay.
     fn check_sync(&self, i: usize, source: usize) -> Result<()> {
-        let d = &self.decks[i];
-        let reference = &self.decks[source];
         for j in [i, source] {
             ensure!(
                 self.decks[j].has_grid != Some(false),
@@ -173,14 +246,6 @@ impl Board {
                 j + 1
             );
         }
-        let target = reference.own_bpm();
-        ensure!(
-            i == source || d.has_grid.is_none() || d.in_range(target),
-            "Sync off. {:.2} BPM to {:.2} BPM exceeds ±{}%. Widen the tempo range first.",
-            d.marks.bpm,
-            target,
-            d.range
-        );
         Ok(())
     }
     /// Report a rejected automatic join through the same notice channel as
@@ -194,7 +259,7 @@ impl Board {
         let source = if old.explicit_sync {
             old.leader
         } else {
-            self.tempo_master?
+            self.tempo_master.unwrap_or(i)
         };
         self.check_sync(i, source).err().map(|e| e.to_string())
     }
@@ -204,7 +269,7 @@ impl Board {
             if d.follows(i)
                 && (d.has_grid == Some(false)
                     || self.decks[d.leader].has_grid == Some(false)
-                    || (d.has_grid.is_some() && !d.in_range(self.bpm(i))))
+                    || (self.range_ends_sync && d.has_grid.is_some() && !d.in_range(self.bpm(i))))
             {
                 self.decks[i].release_sync(tempo);
             }
@@ -220,12 +285,18 @@ impl Board {
         let bpm = self.bpm(next);
         let previous = std::array::from_fn::<_, DECKS, _>(|i| self.bpm(i));
         let new = &mut self.decks[next];
-        new.hold(bpm);
+        if new.follows(next) {
+            new.hold(bpm);
+        }
         new.leader = next;
         new.explicit_sync = false;
+        // Nothing moves when a loose deck becomes Master. The decks it leaves
+        // behind are the loose ones now.
+        let loose = std::mem::take(&mut new.loose);
         for (i, d) in self.decks.iter_mut().enumerate() {
             if i != next && d.sync && d.ready() && !d.explicit_sync {
                 d.leader = next;
+                d.loose |= loose;
             }
         }
         // A named source which now follows the master may not form a chain.
@@ -234,11 +305,20 @@ impl Board {
             if self.decks[i].follows(i) && self.decks[leader].follows(leader) {
                 self.decks[i].leader = next;
                 self.decks[i].explicit_sync = false;
+                self.decks[i].loose |= self.decks[leader].loose;
             }
+        }
+        for (i, tempo) in previous.into_iter().enumerate() {
+            self.recount(i, [tempo, self.decks[i].marks.bpm]);
         }
         self.release_incompatible(previous);
     }
     pub(super) fn loaded(&mut self, i: usize) {
+        if self.decks[i].no_tempo {
+            // It has no tempo to give, and none to match.
+            self.decks[i].sync = false;
+            return;
+        }
         let source = *self.tempo_master.get_or_insert(i);
         if self.decks[i].sync && self.check_sync(i, source).is_err() {
             self.decks[i].sync = false;
@@ -247,6 +327,7 @@ impl Board {
         if d.sync || source == i {
             d.leader = source;
         }
+        self.recount(i, [self.decks[i].marks.bpm; 2]);
     }
     pub(super) fn replacing(&mut self, i: usize) {
         // A source can be unloaded with parked followers. Protect those
@@ -261,15 +342,18 @@ impl Board {
         }
         for (j, d) in self.decks.iter_mut().enumerate() {
             if j != i && d.sync && d.leader == i {
-                d.hold(tempo);
-                d.sync = false;
-                d.explicit_sync = false;
+                d.release_sync(tempo * d.count());
                 d.leader = j ^ 1;
             }
         }
     }
     pub(super) fn choose_master(&mut self, i: usize, on: bool) -> Result<()> {
         if on {
+            ensure!(!self.decks[i].no_tempo, "Deck {} has no BPM yet", i + 1);
+            // Where it is now is the beat, also while a hand still holds it.
+            if std::mem::take(&mut self.decks[i].loose) {
+                self.decks[i].jog.hand = None;
+            }
             self.promote(i);
         } else if self.tempo_master == Some(i)
             && let Some(j) = self.next_source(i, false)
@@ -320,18 +404,42 @@ impl Board {
                 "This deck sets the tempo. Change Master first"
             );
         }
+        let tempo = self.bpm(i);
         if self.tempo_master.is_none() || master == i && source != i {
             self.promote(source);
         }
+        let beat = self.beat(source);
+        // Choose half or double time before moving the playhead. A correction
+        // in the old count can leave the deck a whole beat away.
         let d = &mut self.decks[i];
         d.sync = true;
         d.leader = source;
         d.explicit_sync = self.tempo_master != Some(source);
+        let own = d.marks.bpm;
+        self.recount(i, [own, tempo]);
+        let d = &mut self.decks[i];
+        if let (Some(beat), Some(at)) = (beat, d.on_beat())
+            && let Some(pos) = d.matched_position(at.pos, &beat, false)
+        {
+            d.place(pos);
+        }
+        // Under a hand it lands when the hand lets go.
+        if let Some(hand) = &mut d.jog.hand {
+            hand.snap = true;
+        }
+        d.loose = false;
         Ok(())
     }
     /// Align the nearest beat without moving a master, skipping a stopped
     /// deck's cue or causing a second Play. The loop interval is half-open.
-    pub(super) fn align_after(&mut self, changed: u8, marker: Option<usize>, exact: u8) {
+    /// `beat` is the shared beat from before this change, for a loose Master.
+    pub(super) fn align_after(
+        &mut self,
+        changed: u8,
+        marker: Option<usize>,
+        exact: u8,
+        beat: Option<Deck>,
+    ) {
         if changed == 0 {
             return;
         }
@@ -339,19 +447,21 @@ impl Board {
             let d = &self.decks[i];
             if self.tempo_master == Some(i)
                 || !d.follows(i)
+                || d.loose
                 || changed & ((1 << i) | (1 << d.leader)) == 0
             {
                 continue;
             }
-            let source = &self.decks[d.leader];
-            if !d.phase_ready() || !source.phase_ready() {
+            let loose = self.decks[d.leader].loose;
+            let source = beat.filter(|_| loose).or_else(|| self.beat(d.leader));
+            let (Some(source), Some(at)) = (source, d.on_beat()) else {
                 continue;
-            }
+            };
             let before = marker == Some(i);
-            let matched = d.matched_position(d.pos, source, before);
+            let matched = d.matched_position(at.pos, &source, before);
             let preserve = exact & ((1 << i) | (1 << d.leader)) != 0;
-            if let Some(pos) = matched.filter(|&p| !preserve || p == d.pos) {
-                self.decks[i].pos = pos;
+            if let Some(pos) = matched.filter(|&p| !preserve || p == at.pos) {
+                self.decks[i].place(pos);
             } else {
                 // An exact hand edit or a protected attack can leave no legal
                 // beat. Keep the tempo without claiming a phase lock.
@@ -363,7 +473,132 @@ impl Board {
             }
         }
     }
-    pub(super) fn auto_master(&mut self, was_live: u8) {
+    /// Playing decks held on this deck's beat.
+    pub(super) fn solid(&self, i: usize) -> u8 {
+        self.mask(|j, d| d.follows(j) && d.leader == i && !d.loose && d.playing && !d.holding)
+    }
+    /// The loudest of these decks the room can hear, preferably not in a loop.
+    pub(super) fn heard(&self, decks: u8) -> Option<Deck> {
+        (0..DECKS)
+            .filter(|&i| decks & (1 << i) != 0 && self.live_tempo(i))
+            .filter_map(|i| Some((self.channel_gain(i), self.decks[i].on_beat()?)))
+            .max_by(|(a, x), (b, y)| y.looping().cmp(&x.looping()).then(a.total_cmp(b)))
+            .map(|(_, d)| d)
+    }
+    /// The beat this deck gives. A loose Master left it with the others.
+    pub(super) fn beat(&self, i: usize) -> Option<Deck> {
+        if self.decks[i].loose {
+            self.heard(self.solid(i))
+        } else {
+            self.decks[i].on_beat()
+        }
+    }
+    /// A hand moved a deck on purpose. It lets go of the beat and keeps its
+    /// tempo. Nothing else moves. A Master nobody is heard with is the beat.
+    fn loosen(&mut self, nudged: u8) {
+        let moved = self.mask(|i, d| {
+            d.playing
+                && !d.holding
+                && (nudged & (1 << i) != 0 || d.jog.hand.is_some_and(Hand::on_purpose))
+        });
+        let leaders = moved & !self.mask(|i, d| d.follows(i));
+        for i in (0..DECKS).filter(|&i| leaders & (1 << i) != 0) {
+            let left = self.solid(i) & !moved & self.live_mask();
+            if self.tempo_master == Some(i) {
+                self.decks[i].loose |= left != 0;
+            } else {
+                // A pair beside the Master has no other place for its beat.
+                self.release_beat(left);
+            }
+        }
+        for i in (0..DECKS).filter(|&i| moved & (1 << i) != 0) {
+            let d = self.decks[i];
+            if d.follows(i) {
+                // Linked layers move together and stay together.
+                let lead = self.decks[d.leader];
+                let hand = |d: Deck| d.jog.hand.map(|h| (h.held, h.turn));
+                let linked = moved & (1 << d.leader) != 0 && hand(d) == hand(lead);
+                self.decks[i].loose |= !linked || lead.loose;
+            }
+        }
+    }
+    /// A touch ends a loop, also one shorter than a beat. The Master then
+    /// returns to the beat the others kept.
+    pub(super) fn touched(&mut self, i: usize) {
+        if !self.decks[i].loose
+            && self.decks[i].jog.hand.is_some()
+            && let (Some(others), Some(at)) = (self.heard(self.solid(i)), self.decks[i].on_beat())
+            && let Some(pos) = at.matched_position(at.pos, &others, false)
+        {
+            self.decks[i].place(pos);
+        }
+    }
+    fn release_beat(&mut self, decks: u8) {
+        for (i, d) in self.decks.iter_mut().enumerate() {
+            d.loose |= decks & (1 << i) != 0;
+        }
+    }
+    /// Let the remaining master carry the beat before testing its followers.
+    fn settle_master(&mut self, i: usize) {
+        let d = &self.decks[i];
+        if !d.loose {
+            return;
+        }
+        let lead = if d.follows(i) { d.leader } else { i };
+        if !d.playing || lead == i && self.tempo_master != Some(i) {
+            self.decks[i].loose = false;
+        } else if lead == i && self.heard(self.solid(i)).is_none() {
+            // The others stopped or closed. This Master is the beat.
+            let left = self.solid(i);
+            self.decks[i].loose = false;
+            self.release_beat(left);
+        }
+    }
+    /// Loose means off a beat that others keep. Nothing moves here.
+    pub(super) fn settle(&mut self) {
+        for i in 0..DECKS {
+            self.settle_master(i);
+        }
+        for i in 0..DECKS {
+            let d = &self.decks[i];
+            if d.loose
+                && d.phase_ready()
+                && let Some(beat) = self.beat(if d.follows(i) { d.leader } else { i })
+                && d.matched_position(d.pos, &beat, false) == Some(d.pos)
+            {
+                self.decks[i].loose = false;
+            }
+        }
+    }
+    /// Where a deck goes when the hand lets go. None leaves it there.
+    fn landing(&self, i: usize, hand: Hand) -> Option<f64> {
+        let d = &self.decks[i];
+        let others = self.heard(self.solid(i));
+        let lands = if hand.snap {
+            !d.loose && (d.follows(i) || others.is_some())
+        } else {
+            // The rim fine-tunes a loose deck.
+            !hand.on_purpose()
+                && !(d.loose && hand.held == 0)
+                && (d.follows(i)
+                    || self.mask(|j, f| f.follows(j) && f.leader == i && f.playing) != 0)
+        };
+        if !lands {
+            return None;
+        }
+        let home = Deck {
+            pos: hand.home,
+            ..*d
+        };
+        let from = if hand.snap || d.looping() {
+            d.pos
+        } else {
+            hand.home
+        };
+        let beat = others.filter(|_| !d.loose).unwrap_or(home);
+        d.matched_position(from, &beat, false)
+    }
+    pub(super) fn auto_master(&mut self, was_live: u8, beat: Option<Deck>) {
         let Some(old) = self.tempo_master else {
             return;
         };
@@ -374,29 +609,45 @@ impl Board {
             && let Some(next) = self.next_source(old, true)
         {
             self.promote(next);
-            self.align_after(1 << next, None, 0);
+            self.align_after(1 << next, None, 0, beat);
         }
     }
-    pub(super) fn complete_motion(&mut self, moving: u8, was_live: u8) {
-        self.auto_master(was_live);
-        if moving != 0 {
-            let released = moving & !self.jog_mask();
-            if released == 0 {
-                return;
-            }
-            // The hand may be on any deck. Resolve the clock first, then
-            // bring all playing followers back to that clock in one pass.
-            // An independent pair keeps its own explicitly chosen source.
-            let mut clocks = 0_u8;
-            for (i, d) in self.decks.iter().enumerate() {
-                if released & (1 << i) == 0 || !d.playing || d.holding || d.key_preview {
-                    continue;
-                }
-                let source = if d.follows(i) { d.leader } else { i };
-                clocks |= 1 << source;
-            }
-            self.align_after(clocks, None, 0);
+    /// `nudged` decks were moved by a key, `beat` as in `align_after`.
+    pub(super) fn complete_motion(
+        &mut self,
+        moving: u8,
+        was_live: u8,
+        nudged: u8,
+        beat: Option<Deck>,
+    ) {
+        self.loosen(nudged);
+        self.auto_master(was_live, beat);
+        self.settle();
+        if moving == 0 {
+            return;
         }
+        let released = moving & !self.jog_mask();
+        if released == 0 {
+            return;
+        }
+        // The hand may be on any deck. Resolve the clock first, then
+        // bring all playing followers back to that clock in one pass.
+        // An independent pair keeps its own explicitly chosen source.
+        let mut clocks = 0_u8;
+        for i in (0..DECKS).filter(|&i| released & (1 << i) != 0) {
+            let hand = self.decks[i].jog.hand.take();
+            let d = &self.decks[i];
+            if !d.playing || d.holding || d.key_preview {
+                continue;
+            }
+            if let Some(pos) = hand.and_then(|hand| self.landing(i, hand)) {
+                self.decks[i].pos = pos;
+            }
+            let d = &self.decks[i];
+            let source = if d.follows(i) { d.leader } else { i };
+            clocks |= 1 << source;
+        }
+        self.align_after(clocks, None, 0, beat);
     }
     /// An expired jog lease must land at the same frame whatever block size
     /// the audio driver, replay or room clock uses.
@@ -405,6 +656,9 @@ impl Board {
         for (i, d) in self.decks.iter().enumerate() {
             if d.jog.frames != 0 {
                 span = span.min(u64::from(d.jog.frames));
+            }
+            if let Some(left) = d.jog.hold_left() {
+                span = span.min(left);
             }
             if d.playing && !d.jog.moving() && !d.looping() && self.base_speed(i) > 0. {
                 span = span.min(

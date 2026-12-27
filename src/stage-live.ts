@@ -125,6 +125,69 @@ export function clipFrame(video: HTMLVideoElement, paint: number) {
   return ctx.canvas;
 }
 
+function masksFor(zones: Zone[]) {
+  const masks = zones
+    .filter((z) => z.mask)
+    .map((z) => ({
+      content: z.mask.endsWith(".webm") ? "clip" : "image",
+      src: z.mask,
+    }));
+  for (const z of zones)
+    if (z.content === "webcam" && z.shape === "logo")
+      masks.push({ content: "image", src: z.src });
+  return masks;
+}
+
+function loadImage(
+  src: string,
+  images: Map<string, HTMLImageElement>,
+  signal: AbortSignal,
+) {
+  const img = new Image();
+  images.set(src, img);
+  signal.addEventListener("abort", () => img.removeAttribute("src"), {
+    once: true,
+  });
+  img.src = "image/" + encodeURIComponent(src);
+  return img.decode().catch(() => {
+    throw Error("Cannot load " + src);
+  });
+}
+
+function loadVideo(
+  src: string,
+  url: string,
+  videos: Map<string, HTMLVideoElement>,
+  signal: AbortSignal,
+) {
+  const video = document.createElement("video");
+  videos.set(src, video);
+  video.muted = video.loop = video.playsInline = true;
+  signal.addEventListener(
+    "abort",
+    () => {
+      const picture = pictures.get(video);
+      if (picture) {
+        picture.ctx.canvas.width = 0;
+        pictures.delete(video);
+      }
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    },
+    { once: true },
+  );
+  video.src = url;
+  return video
+    .play()
+    .then(() => {
+      if (signal.aborted || !clipFrame(video, -1)) throw Error();
+    })
+    .catch(() => {
+      throw Error("Cannot play " + src);
+    });
+}
+
 export async function prepareScene(
   raw: unknown,
   signal: AbortSignal,
@@ -135,12 +198,7 @@ export async function prepareScene(
   const videos = new Map<string, HTMLVideoElement>();
   const loads: Promise<void>[] = [];
   const zones = calibration ? [] : layout.zones;
-  const masks = zones
-    .filter((z) => z.mask)
-    .map((z) => ({
-      content: z.mask.endsWith(".webm") ? "clip" : "image",
-      src: z.mask,
-    }));
+  const masks = masksFor(zones);
   const chrome = zones.some((z) => z.content === "chrome")
     ? await import("./stage-brand").then((m) => m.loadChrome())
     : undefined;
@@ -153,49 +211,10 @@ export async function prepareScene(
   }
   for (const { content, src } of [...zones, ...masks]) {
     const url = "media/" + encodeURIComponent(src);
-    if (content === "image" && !images.has(src)) {
-      const img = new Image();
-      images.set(src, img);
-      signal.addEventListener("abort", () => img.removeAttribute("src"), {
-        once: true,
-      });
-      img.src = "image/" + encodeURIComponent(src);
-      loads.push(
-        img.decode().catch(() => {
-          throw Error("Cannot load " + src);
-        }),
-      );
-    }
-    if (content === "clip" && !videos.has(src)) {
-      const video = document.createElement("video");
-      videos.set(src, video);
-      video.muted = video.loop = video.playsInline = true;
-      signal.addEventListener(
-        "abort",
-        () => {
-          const picture = pictures.get(video);
-          if (picture) {
-            picture.ctx.canvas.width = 0;
-            pictures.delete(video);
-          }
-          video.pause();
-          video.removeAttribute("src");
-          video.load();
-        },
-        { once: true },
-      );
-      video.src = url;
-      loads.push(
-        video
-          .play()
-          .then(() => {
-            if (signal.aborted || !clipFrame(video, -1)) throw Error();
-          })
-          .catch(() => {
-            throw Error("Cannot play " + src);
-          }),
-      );
-    }
+    if (content === "image" && !images.has(src))
+      loads.push(loadImage(src, images, signal));
+    if (content === "clip" && !videos.has(src))
+      loads.push(loadVideo(src, url, videos, signal));
   }
   if (loads.length) {
     let timeout: number | undefined;
@@ -221,11 +240,12 @@ export async function prepareScene(
   };
 }
 
-export function clockFor(m: Music, fresh: boolean) {
-  const lead = m.decks[m.lead];
-  const v = lead?.v;
-  const bpm = v?.bpm ?? 0;
-  const gridValid = !!(
+function hasGrid(
+  lead: Music["decks"][number] | undefined,
+  v: Music["decks"][number]["v"],
+  bpm: number,
+) {
+  return !!(
     lead?.on &&
     v?.id &&
     Number.isFinite(v.grid) &&
@@ -234,12 +254,20 @@ export function clockFor(m: Music, fresh: boolean) {
     Number.isFinite(bpm) &&
     bpm > 0
   );
+}
+
+export function clockFor(m: Music, fresh: boolean) {
+  const lead = m.decks[m.lead];
+  const v = lead?.v;
+  const bpm = v?.bpm ?? 0;
+  const gridValid = hasGrid(lead, v, bpm);
   const advancing = !!(fresh && lead?.advance > 0);
   return {
     deckId: v ? [m.lead, v.id, v.rev].join(":") : "",
     gridValid,
     advancing,
-    beat: lead ? lead.phrase * 64 + lead.p64 : 0,
+    beat: lead?.beats ?? 0,
+    p64: lead?.p64 ?? 0,
     bpm,
     energy: m.energy,
     build: m.tension,

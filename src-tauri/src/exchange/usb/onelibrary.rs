@@ -46,6 +46,9 @@ pub(super) fn load(
         ("djPlayCount", "PlayCount"),
         ("trackNo", "TrackNumber"),
         ("releaseDate", "ReleaseDate"),
+        ("samplingRate", "SampleRate"),
+        ("bitDepth", "BitsPerSample"),
+        ("color_id", "Colour"),
     ] {
         if columns.contains(column) {
             query.push_str(&format!(",c.{column}"));

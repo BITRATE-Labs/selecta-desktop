@@ -12,6 +12,8 @@ use std::{
     sync::OnceLock,
 };
 
+#[cfg(test)]
+mod bypass;
 mod grain;
 #[cfg(test)]
 mod listening;

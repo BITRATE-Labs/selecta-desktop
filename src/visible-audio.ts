@@ -91,6 +91,58 @@ export function windowDrag(
   };
 }
 
+// The start of the view once `at` was chosen. One in view leaves it alone, any
+// other is centred. A loop up to `end` comes whole if it fits.
+export function reveal(
+  { start, span }: AudioWindow,
+  at: number,
+  length: number,
+  end = at,
+) {
+  const last = end - at <= span ? Math.max(end, at + 1) : at + 1;
+  if (at >= start && last <= start + span) return start;
+  return clamp(Math.round((at + last - span) / 2), 0, length - span);
+}
+
+// The start of a view that moved only as far as `at` needs to be inside it.
+export function keepInView(
+  start: number,
+  span: number,
+  at: number,
+  length: number,
+  ahead = 0,
+) {
+  return Math.max(
+    0,
+    Math.min(length - span, clamp(start, at - span + 1 + ahead, at)),
+  );
+}
+
+// A selected time the view has left rides along on that edge.
+export const edgeOf = ({ start, span }: AudioWindow, at: number) =>
+  clamp(at, start, start + span - 1);
+
+// Whole pixels, so markers as far apart as the eye can tell are a tie. A tie
+// goes to the one not selected: a second click reaches the other marker.
+export function nearestMarker(
+  frames: number[],
+  at: number,
+  framesPerPixel: number,
+  reach: number,
+  selected: number,
+): number | undefined {
+  const far = (n: number) => Math.abs(n - at);
+  const pixels = (n: number) => Math.round(far(n) / framesPerPixel);
+  return frames
+    .filter((n) => pixels(n) <= reach)
+    .sort(
+      (a, b) =>
+        pixels(a) - pixels(b) ||
+        +(a === selected) - +(b === selected) ||
+        far(a) - far(b),
+    )[0];
+}
+
 export function visibleBeats(n: number) {
   return n < 10 ? String(Number(n.toFixed(1))) : String(Math.round(n));
 }

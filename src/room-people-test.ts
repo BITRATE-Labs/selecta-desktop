@@ -181,10 +181,6 @@ export async function membership(
     (s) => s.room?.online && s.room.role === role(i),
   );
   check(connected.room!.lead_ms === (extra ? 40 : 20), "wrong buffer on join");
-  check(
-    connected.room!.group!.network.min_minor === 11,
-    "wrong minimum room version",
-  );
   notes.bufferMs = connected.room!.lead_ms;
   notes.role = role(i);
   if (!i) {

@@ -1,4 +1,5 @@
 import type { Song } from "./api";
+import { audioFormat } from "./track-columns.ts";
 
 export const qualities = {
   any: "Any quality",
@@ -24,15 +25,10 @@ export function matchesAudio(
   )
     return false;
   if (quality === "any") return true;
-  const kind = song.meta?.Kind ?? "";
-  const lossless =
-    /\.(?:flac|aiff?|wav|alac|aifc|wave)$/i.test(song.path) ||
-    /\b(?:FLAC|ALAC|AIFF?|WAV|WAVE|Apple Lossless|PCM)\b/i.test(kind);
+  const { lossless, kbps } = audioFormat(song);
   if (lossless) return quality !== "low" && quality !== "unknown";
   if (quality === "lossless") return false;
-  const rate = Number.parseFloat(song.meta?.BitRate ?? "");
-  if (!Number.isFinite(rate) || rate <= 0) return quality === "unknown";
-  const kbps = rate > 10000 ? rate / 1000 : rate;
+  if (!kbps) return quality === "unknown";
   return quality === "low" ? kbps < 256 : kbps >= Number(quality);
 }
 

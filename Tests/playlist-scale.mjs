@@ -47,7 +47,6 @@ const ids = entries.map((t) => t.id);
 const nameOfTake = "take-1700000000000-synthetic";
 const collection = {
   entries,
-  links: [],
   catalog: { playlists: [] },
   favorites: { [nameOfTake]: 1024 },
   moments: {

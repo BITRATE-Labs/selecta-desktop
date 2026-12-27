@@ -86,10 +86,21 @@ export function coverTint(px: ArrayLike<number>): number[] | undefined {
     : [...colour(first), ...colour(first).map((x) => x * 0.4)];
 }
 
-/** The colours of a track beside another one, so that nobody takes the two for
- * one: from its cover, else its other colour, its key, or the worn logo. */
+/** A dull colour as a clear one of the same hue, and grey as it is. */
+const vivid = (two: ArrayLike<number>) =>
+  [0, 3].flatMap((i) => {
+    const c = [two[i], two[i + 1], two[i + 2]],
+      top = Math.max(...c),
+      span = top - Math.min(...c);
+    const by = span > 0.05 * top ? Math.max(1, (0.9 * top) / span) : 1;
+    return c.map((x) => top - (top - x) * by);
+  });
+
+/** The colours of a track beside others, so that nobody takes two for one: from
+ * its cover, else its other colour, its key, or the worn logo. Of the last four
+ * no more than one is ever close to a colour that is taken. */
 export function apart(
-  beside: ArrayLike<number>,
+  beside: ArrayLike<number>[],
   cover: number[] | undefined,
   deck: number,
   key = "",
@@ -98,18 +109,28 @@ export function apart(
     const top = Math.max(c[0], c[1], c[2], 1e-4);
     return [c[0] / top, c[1] / top, c[2] / top];
   };
-  const own = cover ?? keyTint(key) ?? half(deck);
+  const own = cover ? vivid(cover) : (keyTint(key) ?? half(deck));
   const list = [
     own,
     [...own.slice(3), ...own.slice(0, 3)],
     keyTint(key) ?? own,
-    ...[half(deck), half(deck + 1), hex(0xeee2cc, 0x9fe8ff)],
+    ...[half(deck), half(deck + 1), hex(0xff3022, 0xff8a3c)],
+    ...[hex(0x2fe05a, 0xc8ff4a), hex(0x2a48ff, 0x3fb0ff)],
+    hex(0xf2ede6, 0x9fe8ff),
   ];
-  const mine = pure(beside);
+  const taken = beside.map(pure);
+  const far = (c: number[]) =>
+    Math.min(
+      9,
+      ...taken.map((t) => {
+        const [r, g, b] = pure(c).map((x, i) => x - t[i]);
+        // Pink and violet are nearer to the eye than violet and ice.
+        return Math.hypot(r, g, b, 1.5 * (0.21 * r + 0.72 * g + 0.07 * b));
+      }),
+    );
   return (
-    list.find(
-      (c) => Math.hypot(...pure(c).map((x, i) => x - mine[i])) > 0.55,
-    ) ?? list[5]
+    list.find((c) => far(c) > 0.8) ??
+    list.reduce((a, b) => (far(b) > far(a) ? b : a))
   );
 }
 

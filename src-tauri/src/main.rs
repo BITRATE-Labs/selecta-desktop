@@ -2,6 +2,8 @@
 mod analytics;
 mod art;
 mod audio;
+#[cfg(windows)]
+pub mod broadcast;
 mod caption;
 mod clock_guard;
 mod desk;
@@ -19,6 +21,7 @@ mod oauth;
 mod protected;
 mod services;
 mod soundcloud;
+mod startup_window;
 mod tray;
 mod updates;
 mod usage;
@@ -26,8 +29,12 @@ mod voice_key;
 use desk::Desk;
 use selecta_room::logs;
 use serde_json::Value;
-use std::{env, fs, path::PathBuf, sync::Arc};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tauri::Manager;
 
 #[tauri::command]
 async fn library_index(
@@ -56,17 +63,6 @@ async fn waveform(
 }
 
 #[tauri::command]
-async fn wave_swings(
-    state: tauri::State<'_, Arc<Desk>>,
-    id: selecta_engine::Id,
-) -> Result<tauri::ipc::Response, String> {
-    let desk = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || tauri::ipc::Response::new(desk.wave_swings(id)))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 async fn part_window(
     state: tauri::State<'_, Arc<Desk>>,
     query: selecta_engine::detail::WaveRegion,
@@ -92,12 +88,44 @@ async fn transport_view(
     Ok(view)
 }
 
+/// One picture of the DJ's webcam from the window, as raw JPEG bytes.
+#[tauri::command]
+fn camera_frame(
+    state: tauri::State<'_, Arc<Desk>>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(jpeg) = request.body() else {
+        return Err("Send a camera picture".into());
+    };
+    state.camera_picture(jpeg).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn headset_pixels(
     state: tauri::State<'_, Arc<Desk>>,
     last: u64,
 ) -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(state.headset.pixels(last)))
+}
+
+#[tauri::command]
+async fn stage_shown(
+    state: tauri::State<'_, Arc<Desk>>,
+    window: tauri::WebviewWindow,
+    venue: String,
+    rate: u32,
+    first: bool,
+) -> Result<String, String> {
+    let said = state.stage_shown(&window, &venue, rate, first);
+    said.map_err(|e| e.to_string())
+}
+
+async fn blocking_request(
+    action: impl FnOnce() -> Result<Value, String> + Send + 'static,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -113,50 +141,40 @@ async fn request(
         }
         return logs::command(&req);
     }
+    // Input and readbacks only touch memory and nonblocking queues. Keep
+    // them out of the file/decode worker pool when other jobs are in flight.
+    if matches!(
+        req["cmd"].as_str(),
+        Some("control" | "phones" | "snapshot" | "shown" | "qa_arm" | "qa_read")
+    ) {
+        return state.dispatch(req).map_err(|e| format!("{e:#}"));
+    }
     let desk = state.inner().clone();
-    if req["cmd"] == "clip_copy" {
-        let window = app
-            .get_webview_window("main")
-            .ok_or("No clip window")?
-            .hwnd()
-            .map_err(|e| e.to_string())?
-            .0 as isize;
+    if req["cmd"] == "broadcast" {
+        // Native window only. Neither the agent dispatcher nor Stage handles keys.
         return tauri::async_runtime::spawn_blocking(move || {
-            desk.copy_excerpt(&req, window)
-                .map_err(|e| format!("{e:#}"))
+            desk.broadcast(req).map_err(|e| e.to_string())
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "The streaming request stopped.".to_owned())?;
     }
-    if req["cmd"] == "pick_native" {
-        let ticket = desk.reserve_native(&req).map_err(|e| e.to_string())?;
-        return tauri::async_runtime::spawn_blocking(move || {
-            desk.pick_native(&req, ticket).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-    if req["cmd"] == "pick_computer" {
-        let ticket = desk.reserve_computer(&req).map_err(|e| e.to_string())?;
-        return tauri::async_runtime::spawn_blocking(move || {
-            desk.pick_computer(&req, ticket).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+    if !desk.qa.is_empty()
+        && let Some(result) = trial_request(&desk, &req, &app)?
+    {
+        return Ok(result);
     }
     if req["cmd"] == "diagnostics" {
         let display = display::metrics(&app).ok();
-        return tauri::async_runtime::spawn_blocking(move || {
+        return blocking_request(move || {
             desk.diagnostics(&req, display).map_err(|e| e.to_string())
         })
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
     }
     if req["cmd"] == "display" {
         return display::metrics(&app).map_err(|e| format!("{e:#}"));
     }
     if req["cmd"] == "stage" {
-        // The stage page ships inside the app; serve it from the same assets.
+        // The stage page ships inside the app. Serve it from the same assets.
         let resolver = app.asset_resolver();
         let assets = Arc::new(move |path: &str| {
             let a = resolver.get(path.to_owned())?;
@@ -164,57 +182,102 @@ async fn request(
         });
         return desk.stage(&req, assets, app).map_err(|e| format!("{e:#}"));
     }
-    if matches!(
-        desk.qa.as_str(),
-        "displays-one"
-            | "beatport-one"
-            | "faders-one"
-            | "tools-one"
-            | "resize-one"
-            | "resize-review"
-            | "motion-one"
-            | "set-pass-one"
-            | "set-pass-review"
-            | "tempo-one"
-            | "tempo-art"
-            | "tempo-review"
-            | "tracklist-one"
-            | "mapping-one"
-            | "mapping-review"
-    ) && req["cmd"] == "qa_screen"
-    {
-        return display::preview(&app, &req).map_err(|e| format!("{e:#}"));
+    file_request(desk, req, app).await
+}
+
+async fn file_request(desk: Arc<Desk>, req: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    if req["cmd"] == "clip_copy" {
+        let window = app
+            .get_webview_window("main")
+            .ok_or("No clip window")?
+            .hwnd()
+            .map_err(|e| e.to_string())?
+            .0 as isize;
+        return blocking_request(move || {
+            desk.copy_excerpt(&req, window)
+                .map_err(|e| format!("{e:#}"))
+        })
+        .await;
     }
-    if !desk.qa.is_empty() {
-        match req["cmd"].as_str() {
-            Some("qa_guard") if desk.qa.starts_with("roles-") => {
-                return Ok(Value::Bool(selecta_room::stage::keeping_time_for_others()));
-            }
-            Some("qa_result") => {
-                let result =
-                    serde_json::to_vec_pretty(&req["result"]).map_err(|e| e.to_string())?;
-                fs::write(desk.root.join(format!("{}.json", desk.qa)), result)
-                    .map_err(|e| e.to_string())?;
-                return Ok(Value::Null);
-            }
-            Some("qa_exit") => {
-                app.exit(0);
-                return Ok(Value::Null);
-            }
-            _ => (),
+    if req["cmd"] == "pick_native" {
+        let ticket = desk.reserve_native(&req).map_err(|e| e.to_string())?;
+        return blocking_request(move || desk.pick_native(&req, ticket).map_err(|e| e.to_string()))
+            .await;
+    }
+    if req["cmd"] == "pick_computer" {
+        let ticket = desk.reserve_computer(&req).map_err(|e| e.to_string())?;
+        return blocking_request(move || {
+            desk.pick_computer(&req, ticket).map_err(|e| e.to_string())
+        })
+        .await;
+    }
+    blocking_request(move || desk.dispatch(req).map_err(|e| format!("{e:#}"))).await
+}
+
+fn trial_request(
+    desk: &Desk,
+    req: &Value,
+    app: &tauri::AppHandle,
+) -> Result<Option<Value>, String> {
+    if req["cmd"] == "qa_screen" && startup_window::display_trial(&desk.qa) {
+        return display::preview(app, req)
+            .map(Some)
+            .map_err(|e| format!("{e:#}"));
+    }
+    match req["cmd"].as_str() {
+        Some("qa_guard") if desk.qa.starts_with("roles-") => Ok(Some(Value::Bool(
+            selecta_room::stage::keeping_time_for_others(),
+        ))),
+        Some("qa_result") => {
+            let result = serde_json::to_vec_pretty(&req["result"]).map_err(|e| e.to_string())?;
+            fs::write(desk.root.join(format!("{}.json", desk.qa)), result)
+                .map_err(|e| e.to_string())?;
+            Ok(Some(Value::Null))
         }
+        Some("qa_exit") => {
+            app.exit(0);
+            Ok(Some(Value::Null))
+        }
+        _ => Ok(None),
     }
-    // Input and readbacks only touch memory and nonblocking queues. Keep
-    // them out of the file/decode worker pool when other jobs are in flight.
-    if matches!(
-        req["cmd"].as_str(),
-        Some("control" | "phones" | "snapshot" | "shown" | "qa_arm" | "qa_read")
-    ) {
-        return desk.dispatch(req).map_err(|e| format!("{e:#}"));
+}
+
+/// The programs every package has beside Selecta.exe.
+const HELPERS: [&str; 4] = [
+    "SelectaClock.exe",
+    "SelectaTool.exe",
+    "LibraryReader.exe",
+    "StemEngine/SelectaParts.exe",
+];
+/// Whether to go on. Selecta.exe copied out on its own stops here and leaves no
+/// Data folder. A copy with a library still opens, because most of it works.
+fn check_files() -> bool {
+    let Ok(exe) = env::current_exe() else {
+        return true;
+    };
+    let dir = exe.parent().unwrap();
+    if HELPERS.iter().all(|name| dir.join(name).is_file()) {
+        return true;
     }
-    tauri::async_runtime::spawn_blocking(move || desk.dispatch(req).map_err(|e| format!("{e:#}")))
-        .await
-        .map_err(|e| e.to_string())?
+    rfd::MessageDialog::new()
+        .set_title("Selecta")
+        .set_description(missing_files(dir))
+        .show();
+    selecta_room::version::data_dir(dir).exists()
+}
+#[test]
+fn every_package_has_the_helpers() {
+    let list = include_str!("../../Scripts/Verify.ps1");
+    for name in HELPERS {
+        assert!(list.contains(&format!("'{name}'")), "{name}");
+    }
+}
+pub(crate) fn missing_files(dir: &Path) -> &'static str {
+    if selecta_room::version::installed(dir) {
+        "Selecta is missing files. Run the installer again."
+    } else {
+        "Selecta is missing files. Unzip the whole folder and open it from there."
+    }
 }
 
 fn launch() -> anyhow::Result<()> {
@@ -239,6 +302,7 @@ fn launch() -> anyhow::Result<()> {
                     | "internet-one"
                     | "internet-two"
                     | "internet-voice"
+                    | "computers"
                     | "pointers-host"
                     | "pointers-friend"
                     | "resume"
@@ -392,28 +456,6 @@ fn launch() -> anyhow::Result<()> {
     let data = root.join("WebView");
     fs::create_dir_all(&data)?;
     let trial = !qa.is_empty();
-    let file_lab = qa == "drops-one";
-    let scrub_lab = qa == "replay-one";
-    let small = qa == "small";
-    let resize_lab = matches!(
-        qa.as_str(),
-        "displays-one"
-            | "beatport-one"
-            | "faders-one"
-            | "tools-one"
-            | "resize-one"
-            | "resize-review"
-            | "motion-one"
-            | "set-pass-one"
-            | "set-pass-review"
-            | "tempo-one"
-            | "tempo-art"
-            | "tempo-review"
-            | "tracklist-one"
-            | "mapping-one"
-            | "mapping-review"
-            | "look"
-    );
     let initial = invite::argument()?;
     let inbox = root.clone();
     // `--agent-access` sets the remembered agent level, also for a window
@@ -475,13 +517,14 @@ fn launch() -> anyhow::Result<()> {
         caption::caption,
         request,
         headset_pixels,
+        stage_shown,
         transport_view,
         library_index,
         waveform,
-        wave_swings,
-        part_window
+        part_window,
+        camera_frame
     ];
-    let builder=tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(desk)
         .invoke_handler(move |invoke| {
             // Beatport's sign-in page has a window too. Tauri already refuses
@@ -492,50 +535,14 @@ fn launch() -> anyhow::Result<()> {
             }
             commands(invoke)
         })
-        .setup(move |app|{
-            let frame=WebviewWindowBuilder::new(app,"main",WebviewUrl::default());
-            #[cfg(windows)]
-            let frame=frame.initialization_script(explorer::script(app));
-            let frame=if let Some(code)=initial.as_ref() {
-                frame.initialization_script(format!("if(window===window.top) history.replaceState(null,'','#join={code}')"))
-            } else { frame };
-            let frame=if trial {
-                frame.initialization_script(format!("{}({file_lab},{scrub_lab});", include_str!("lab-input.js")))
-                    .additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
-            }else{
-                frame.additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
-            };
-            let w=frame.data_directory(data)
-                .decorations(false)
-                .shadow(true)
-                .title(format!(concat!("Selecta ",env!("CARGO_PKG_VERSION"),"{}"),if trial{" | isolated rehearsal"}else{""}))
-                .inner_size(if small {1010.} else {1360.},if small {650.} else {900.})
-                .min_inner_size(if resize_lab {420.} else {930.},if resize_lab {300.} else {490.})
-                .background_color(tauri::window::Color(12,19,28,255))
-                .disable_drag_drop_handler()
-                .center()
-                .focused(!trial)
-                .build()?;
-            #[cfg(windows)]
-            caption::taskbar_icon(&w)?;
-            #[cfg(windows)]
-            explorer::attach(&w, app.state::<Arc<Desk>>().drops.clone())?;
-            #[cfg(windows)]
-            explorer::allow_microphone(&w)?;
-            #[cfg(windows)]
-            explorer::watch_processes(&w)?;
-            app.state::<Arc<Desk>>().beatport_window(app.handle());
-            if let Some(monitor)=w.current_monitor()?{
-                let area=monitor.work_area();
-                let dpi=monitor.scale_factor();
-                if !small && !resize_lab && (area.size.width as f64/dpi<1390. || area.size.height as f64/dpi<955.) {w.maximize()?}
-            }
-            #[cfg(windows)]
-            if trial {caption::behind_desktop_work(&w)?;}
+        .setup(move |app| {
+            let w = startup_window::open(app, data, initial)?;
             if !trial {
-                let closing=w.clone();
-                app.state::<Arc<Desk>>().on_quit(move || {let _=closing.close();});
-                invite::listen(w.clone(),inbox)?;
+                let closing = w.clone();
+                app.state::<Arc<Desk>>().on_quit(move || {
+                    let _ = closing.close();
+                });
+                invite::listen(w.clone(), inbox)?;
                 updates::started(&app_dir)?;
             }
             Ok(())
@@ -616,10 +623,13 @@ fn launch() -> anyhow::Result<()> {
                 // Tell a launch during the swap to wait for the tray.
                 tray_lock = tray::hold(&ending.root).ok();
             }
+            ending.leave_computers();
             ending.stop_beatport();
             ending.cancel_grids();
             ending.headset.stop();
+            ending.stop_stage();
             ending.midi.shutdown(&ending);
+            ending.leave_selecta();
             if let Err(e) = ending.finish() {
                 logs::line(&format!("Closing the session failed. {e:#}"));
             }
@@ -673,7 +683,13 @@ fn main() {
         }
         return;
     }
-    logs::start(tray::requested(&env::args_os().collect::<Vec<_>>()));
+    let args: Vec<_> = env::args_os().collect();
+    let tray = tray::requested(&args);
+    let lab = args.get(1).is_some_and(|a| a == "--lab");
+    if flags::release() && !tray && !lab && !check_files() {
+        return;
+    }
+    logs::start(tray);
     if let Err(e) = launch() {
         let msg = format!("Could not start Selecta. {e:#}");
         logs::line(&msg);

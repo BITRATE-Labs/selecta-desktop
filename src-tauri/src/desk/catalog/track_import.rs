@@ -6,7 +6,7 @@ use playlist_package::{Analysis, Row, apply_analysis, apply_verified};
 
 pub(super) struct Update {
     entry: Entry,
-    notes: Option<shared::Notes>,
+    notes: Option<shared::Edits>,
     prior: Option<Entry>,
     /// Put `notes` in place of the ones here. Only for notes without cues.
     fill: bool,
@@ -14,9 +14,12 @@ pub(super) struct Update {
 /// What `admit` changed besides the entries, to undo a failed save.
 pub(super) struct Admitted {
     prior: Vec<(Id, Option<Entry>, Marks)>,
-    notes: Vec<(Id, Option<shared::Notes>, shared::Notes)>,
+    notes: Vec<(Id, Option<shared::Edits>, shared::Edits)>,
     offline: Vec<Id>,
 }
+
+/// A track in the library before its file.
+pub(in crate::desk) struct Expected(Admitted);
 
 /// Check every update against the current library, then add them all.
 pub(super) fn admit(
@@ -38,9 +41,30 @@ pub(super) fn admit(
     };
     for update in updates {
         let id = update.entry.id;
-        if let Some(notes) = update.notes
-            && (update.fill || !c.local.contains_key(&id))
+        let synced = c
+            .notes
+            .get(&id.to_string())
+            .filter(|n| n.when.keys().any(|k| k != "track"));
+        if let Some(mut notes) = update.notes
+            && (update.fill
+                || !c.local.contains_key(&id)
+                || (synced.is_some() && update.prior.is_none()))
         {
+            if let Some(written) = synced {
+                let mine = c.local.get(&id).cloned().unwrap_or_default();
+                notes.cues.retain(|cue| {
+                    !written.when.contains_key(&cue.key)
+                        && !mine.cues.iter().any(|kept| {
+                            kept.key == cue.key || (cue.slot.is_some() && kept.slot == cue.slot)
+                        })
+                });
+                notes.cues.extend(mine.cues);
+                notes.cues.sort_by_key(|c| c.at);
+                notes.hidden.retain(|k| !written.when.contains_key(k));
+                notes.hidden.extend(mine.hidden);
+                notes.styles.retain(|k, _| !written.when.contains_key(k));
+                notes.styles.extend(mine.styles);
+            }
             let old = c.local.insert(id, notes.clone());
             admitted.notes.push((id, old, notes));
         }
@@ -82,32 +106,41 @@ impl Admitted {
             }
         }
     }
-    pub(super) fn ids(self) -> Vec<Id> {
-        self.prior.into_iter().map(|(id, ..)| id).collect()
-    }
-}
-/// A tempo from a tag alone says nothing about the first downbeat.
-fn has_grid(e: &Entry) -> bool {
-    e.has_grid || e.marks.grid != 0.
 }
 /// Whether the DJ or a linked library decided about cues here. An empty
 /// record counts: cues may have been deleted. An edit of only the grid or
 /// names doesn't.
 fn has_cues(c: &Catalog, e: &Entry) -> bool {
     use shared::Field::{Cue, Drop};
-    if e.marks.cue != 0. || e.marks.drop != 0. || c.imported(e.id).next().is_some() {
+    let when = c.notes.get(&e.id.to_string()).map(|n| &n.when);
+    let written = |key: &str| when.is_some_and(|w| w.contains_key(key));
+    if e.marks.cue != 0. || e.marks.drop != 0. || c.imported(e.id).any(|cue| !written(&cue.key)) {
         return true;
     }
     c.local.get(&e.id).is_some_and(|n| {
-        let other = !n.manual || n.pinned.is_empty() || n.keeps(Cue) || n.keeps(Drop);
+        let blank = (!n.manual || n.pinned.is_empty())
+            && !when.is_some_and(|w| w.keys().any(|k| k != "track"));
+        let other = blank || n.pinned.contains(&Cue) || n.pinned.contains(&Drop);
         other
-            || !n.cues.is_empty()
-            || !n.hidden.is_empty()
+            || n.cues.iter().any(|cue| !written(&cue.key))
+            || n.hidden.iter().any(|key| !written(key))
             || n.phrases.is_some()
             || n.primary_drop.is_some()
     })
 }
 impl Update {
+    pub(super) fn download(
+        entry: Entry,
+        prior: Option<Entry>,
+        notes: Option<shared::Edits>,
+    ) -> Self {
+        Self {
+            entry,
+            prior,
+            notes,
+            fill: false,
+        }
+    }
     pub(super) fn path(&self) -> &Path {
         &self.entry.path
     }
@@ -118,7 +151,7 @@ impl Update {
             return;
         };
         let (mine, kept) = (&mut self.entry, old.marks);
-        if has_grid(old) || (old.tagged && !mine.has_grid) {
+        if old.gridded() || (old.tagged && !mine.has_grid) {
             (mine.tagged, mine.has_grid) = (old.tagged, old.has_grid);
             mine.marks = Marks {
                 cue: mine.marks.cue,
@@ -141,6 +174,52 @@ impl Update {
 }
 
 impl Desk {
+    /// Persist the source lock before even a partial file can be played.
+    /// A failed or interrupted copy must still be private when it resumes.
+    pub(in crate::desk) fn protect_copy(&self, id: Id) -> Result<()> {
+        let _files = self.files.lock();
+        let mut data = self.data.lock();
+        let key = id.to_string();
+        if data.catalog.private_tracks.insert(key.clone()) {
+            if let Err(error) = self.store_collection(&mut data) {
+                data.catalog.private_tracks.remove(&key);
+                self.settle_privacy(&mut data);
+                return Err(error);
+            }
+            self.generation.fetch_add(1, Ordering::Relaxed);
+            drop(data);
+            drop(_files);
+            self.clear_previews();
+        }
+        Ok(())
+    }
+    fn refresh_existing(
+        &self,
+        row: &Row,
+        mut existing: Entry,
+        copy: Option<Entry>,
+        frames: Option<usize>,
+    ) -> Result<Option<Entry>> {
+        if let Some(copy) = copy {
+            if copy.path != existing.path {
+                fs::remove_file(copy.path)?;
+            } else {
+                // `expect_track` had no file to read tags from.
+                existing.meta.extend(copy.meta);
+            }
+        }
+        if row.analysis.is_none()
+            || (frames.is_none() && self.data.lock().catalog.local.contains_key(&existing.id))
+        {
+            return Ok(None);
+        }
+        match frames {
+            Some(frames) => apply_verified(&mut existing, row, frames)?,
+            None => apply_analysis(&mut existing, row)?,
+        }
+        Ok(Some(existing))
+    }
+
     /// `copy` is a verified file with the row's analysis applied. Returns
     /// `None` when the library already has all it can take from this row.
     /// `frames` is the decoded length if the caller fitted the analysis to it.
@@ -153,29 +232,14 @@ impl Desk {
     ) -> Result<Option<Update>> {
         let id = Id::try_from(row.id.clone())?;
         let current = self.lib.lookup(id).ok();
-        let usable = current.as_ref().is_some_and(|e| e.path.is_file());
-        let mut entry = match (usable, copy) {
-            (true, copy) => {
-                let existing = current.clone().unwrap();
-                if let Some(copy) = copy
-                    && copy.path != existing.path
-                {
-                    fs::remove_file(copy.path)?;
-                }
-                if row.analysis.is_none()
-                    || (frames.is_none() && self.data.lock().catalog.local.contains_key(&id))
-                {
-                    return Ok(None);
-                }
-                let mut existing = existing;
-                match frames {
-                    Some(frames) => apply_verified(&mut existing, row, frames)?,
-                    None => apply_analysis(&mut existing, row)?,
-                }
-                existing
+        let updated = match &current {
+            Some(existing) if existing.path.is_file() => {
+                self.refresh_existing(row, existing.clone(), copy, frames)?
             }
-            (false, Some(copy)) => copy,
-            (false, None) => return Ok(None),
+            _ => copy,
+        };
+        let Some(mut entry) = updated else {
+            return Ok(None);
         };
         if let Some(old) = &current {
             // A repaired path must not replace local names or manual edits.
@@ -192,21 +256,64 @@ impl Desk {
             fill: false,
         }))
     }
-    /// One recording from the owner's other computer. A new file stays out of
-    /// rooms until the owner shares it. Grids, cues and names already here win.
-    pub(in crate::desk) fn import_track(
-        self: &Arc<Self>,
-        row: &Row,
-        mut copy: Entry,
-    ) -> Result<Id> {
-        let (id, path) = (copy.id, copy.path.clone());
-        let frames = verified_frames_while(&copy, &|| true)?;
+    fn fit_track(&self, row: &Row, mut copy: Entry, frames: usize) -> Result<Option<Update>> {
         let mut row = row.clone();
         if let Some(analysis) = &mut row.analysis {
             analysis.fit(frames);
         }
         apply_verified(&mut copy, &row, frames)?;
-        let Some(mut update) = self.prepare_track(&row, Some(copy), Some(frames))? else {
+        self.prepare_track(&row, Some(copy), Some(frames))
+    }
+    /// Show a track whose file is still on its way, under the rules of
+    /// `import_track`. Returns what `withdraw_track` needs.
+    pub(in crate::desk) fn expect_track(
+        &self,
+        row: &Row,
+        copy: Entry,
+        frames: usize,
+    ) -> Result<Expected> {
+        let id = copy.id;
+        let mut update = self
+            .fit_track(row, copy, frames)?
+            .context("The track is here already")?;
+        let mut data = self.data.lock();
+        let c = &mut data.catalog;
+        update.keep_existing(c);
+        c.linked_only.remove(&id.to_string());
+        let admitted = admit(c, &mut self.lib.entries.write(), vec![update])?;
+        drop(data);
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        Ok(Expected(admitted))
+    }
+    /// The file never came.
+    pub(in crate::desk) fn withdraw_track(&self, Expected(admitted): Expected) {
+        let mut data = self.data.lock();
+        let c = &mut data.catalog;
+        let mut entries = self.lib.entries.write();
+        for (id, prior, _) in &admitted.prior {
+            if prior.is_none() {
+                entries.remove(id);
+            }
+        }
+        admitted.undo(c, &mut entries);
+        drop((entries, data));
+        self.save_soon();
+    }
+    /// One recording from the owner's other computer. Grids, cues and
+    /// names already here win. A public copy never clears a private mark.
+    /// `frames` is its length if the caller decoded it.
+    pub(in crate::desk) fn import_track(
+        self: &Arc<Self>,
+        row: &Row,
+        copy: Entry,
+        frames: Option<usize>,
+    ) -> Result<Id> {
+        let (id, path) = (copy.id, copy.path.clone());
+        let frames = match frames {
+            Some(frames) => frames,
+            None => playable_frames(&copy)?,
+        };
+        let Some(mut update) = self.fit_track(row, copy, frames)? else {
             return Ok(id);
         };
         let serialize = self.files.lock();
@@ -214,11 +321,10 @@ impl Desk {
         let c = &mut data.catalog;
         update.keep_existing(c);
         let key = id.to_string();
-        let copied =
-            update.path() == path && update.prior.as_ref().is_none_or(|old| old.path != path);
-        let marked = copied && c.private_tracks.insert(key.clone());
         // Its own file here makes it independent of an unlinked library.
-        let shown = copied && c.linked_only.remove(&key);
+        let shown = update.path() == path
+            && update.prior.as_ref().is_none_or(|old| old.path != path)
+            && c.linked_only.remove(&key);
         let admitted = admit(c, &mut self.lib.entries.write(), vec![update]);
         let result = admitted.and_then(|admitted| {
             let saved = self.store_collection(&mut data);
@@ -228,11 +334,8 @@ impl Desk {
             saved
         });
         if let Err(err) = result {
-            // A copy that stays for a newer mark must stay out of rooms too.
+            // The copy itself stays where a mark was set meanwhile.
             let stays = self.lib.lookup(id).is_ok_and(|e| e.path == path);
-            if marked && !stays {
-                data.catalog.private_tracks.remove(&key);
-            }
             if shown && !stays {
                 data.catalog.linked_only.insert(key);
             }
@@ -242,14 +345,13 @@ impl Desk {
         drop(serialize);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.clear_previews();
-        self.prepare_grids(vec![id]);
         Ok(id)
     }
     /// A track this library can already play with a grid and cues, so the
     /// other computer has nothing to add.
     pub(in crate::desk) fn complete_track(&self, id: Id) -> bool {
         self.lib.lookup(id).is_ok_and(|e| {
-            available_file(&e.path) && has_grid(&e) && has_cues(&self.data.lock().catalog, &e)
+            available_file(&e.path) && e.gridded() && has_cues(&self.data.lock().catalog, &e)
         })
     }
     /// Whether `theirs` has a grid or cues that `own` lacks here.
@@ -259,6 +361,6 @@ impl Desk {
             || n.phrases.is_some()
             || theirs.marks.cue != 0.
             || theirs.marks.drop != 0.;
-        (theirs.has_grid && !has_grid(own)) || (cued && !has_cues(&self.data.lock().catalog, own))
+        (theirs.has_grid && !own.gridded()) || (cued && !has_cues(&self.data.lock().catalog, own))
     }
 }

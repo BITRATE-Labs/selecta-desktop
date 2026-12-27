@@ -51,7 +51,6 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           onChange={(e) => change("remember", e.currentTarget.checked)}
         />
       </label>
-      <p>Each deck keeps its Sync, Key lock, pad page and crossfader side.</p>
       <label>
         Smart deck loading
         <input
@@ -61,44 +60,18 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           onChange={(e) => change("smart_load", e.currentTarget.checked)}
         />
       </label>
-      <p>
-        Double-click fills an empty deck first, then your quietest deck, and
-        lowers its fader to zero.
-      </p>
+      <p>Double-click loads the quietest deck, fader to zero.</p>
     </div>
   );
 }
-/** Advanced deck options: room seeks and live eject. */
+/** Ejecting a live deck always has its own control. */
 export function DeckAdvanced({ settings }: { settings: DeckSettings }) {
   const change = (setting: string, on: boolean) =>
     issue("deck_setting", { setting, on });
   return (
     <div className="deckDefaults">
       <label>
-        Wait for room audio
-        <select
-          value={settings.seek_timeout_ms ?? 2000}
-          onChange={(e) =>
-            void issue("deck_setting", {
-              setting: "seek_timeout_ms",
-              value: Number(e.currentTarget.value),
-            })
-          }
-        >
-          <option value={0}>Always confirm</option>
-          {[500, 1000, 2000, 3000, 5000].map((ms) => (
-            <option key={ms} value={ms}>
-              {ms / 1000} s
-            </option>
-          ))}
-        </select>
-      </label>
-      <p>
-        While playing, keep the current audio going. After this time, click the
-        marker to jump.
-      </p>
-      <label>
-        Skip confirmation when ejecting a playing track
+        Skip confirmation when ejecting a playing track (Solo)
         <input
           data-id="live-eject"
           type="checkbox"
@@ -106,7 +79,6 @@ export function DeckAdvanced({ settings }: { settings: DeckSettings }) {
           onChange={(e) => change("live_eject", e.currentTarget.checked)}
         />
       </label>
-      <p>Solo mode only. Paused tracks always eject immediately.</p>
     </div>
   );
 }
@@ -127,7 +99,6 @@ export function StemSettings({ settings }: { settings: DeckSettings }) {
           }
         />
       </label>
-      <p>Uses this computer as tracks load.</p>
     </div>
   );
 }
@@ -162,8 +133,7 @@ export function StemCache({ settings }: { settings: DeckSettings }) {
         </select>
       </label>
       <p>
-        {(cache / 2 ** 30).toFixed(1)} GB used. Sections used longest ago go
-        first. Tracks on a deck stay.{" "}
+        {(cache / 2 ** 30).toFixed(1)} GB used{" "}
         <button
           data-id="stem-cache-clear"
           onClick={() => stemCache({ clear: true }).catch(complain)}

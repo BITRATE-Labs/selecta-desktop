@@ -4,15 +4,13 @@ import {
   clock,
   complain,
   send,
-  hasInputs,
   listening,
+  wavOnly,
   type Snapshot,
 } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
-const storage = "selecta-desktop.recording-format";
-const liveMode = "selecta-desktop.performance";
-const autoKey = "selecta-desktop.auto-record";
+import { setSetting, useSetting } from "./settings-store";
 
 export function readRecordedSet(key: string, recover = true) {
   return send<SessionTake | null>("recordings", {
@@ -139,60 +137,15 @@ export function RecordStopped({ text }: { text: string }) {
   );
 }
 type Format = "both" | "audio" | "replay";
-function read(): Format {
-  try {
-    const value = localStorage.getItem(storage);
-    if (value === "audio" || value === "replay") return value;
-  } catch {
-    /* The default is always available offline. */
-  }
-  return "both";
-}
 export function useRecordingFormat() {
-  const [format, set] = useState(read);
-  const [automatic, enable] = useState(() => {
-    if (!("__TAURI_INTERNALS__" in window)) return false;
-    try {
-      return localStorage.getItem(autoKey) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  const [performance, switchMode] = useState(() => {
-    try {
-      return localStorage.getItem(liveMode) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const automatic = useSetting("record.auto");
   return {
-    format,
-    automatic,
-    setAutomatic(value: boolean) {
-      enable(value);
-      try {
-        localStorage.setItem(autoKey, value ? "1" : "0");
-      } catch {
-        complain("The recording preference could not be saved.");
-      }
-    },
-    performance,
-    setPerformance(value: boolean) {
-      switchMode(value);
-      try {
-        localStorage.setItem(liveMode, value ? "1" : "0");
-      } catch {
-        complain("The recording mode could not be saved.");
-      }
-    },
-    change(value: Format) {
-      set(value);
-      try {
-        localStorage.setItem(storage, value);
-      } catch {
-        complain("Recording preferences could not be saved.");
-      }
-    },
+    format: useSetting("record.format") as Format,
+    automatic: "__TAURI_INTERNALS__" in window && automatic,
+    setAutomatic: (value: boolean) => setSetting("record.auto", value),
+    performance: useSetting("record.performance"),
+    setPerformance: (value: boolean) => setSetting("record.performance", value),
+    change: (value: Format) => setSetting("record.format", value),
   };
 }
 export function useAutoRecording(
@@ -202,7 +155,7 @@ export function useAutoRecording(
   suspended: boolean,
 ) {
   const info = s?.recordings;
-  const inputs = !!s && hasInputs(s.audio);
+  const inputs = !!s && wavOnly(s);
   const replay = !inputs && format !== "audio";
   const wav = inputs || format !== "replay";
   const armed = info?.armed;
@@ -245,11 +198,7 @@ export function RecordingMode({
           data-id={prefix + "-" + name.toLowerCase()}
           aria-label={name}
           aria-pressed={performance === (i === 1)}
-          data-hint={
-            i === 1
-              ? "Performance · Count tracks toward your live set history."
-              : "Practice · Keep recording and saving Mark Mix without adding to live set history."
-          }
+          data-hint={i === 1 ? "In set history" : "Not in set history"}
           onClick={() => setPerformance(i === 1)}
         >
           <span>{name}</span>
@@ -283,16 +232,7 @@ export function RecordingSettings({
           performance={performance}
           setPerformance={setPerformance}
         />
-        <p>
-          {performance
-            ? "Performance replays count toward live history and teach Selecta your doubles. Make clips afterwards."
-            : "Practice stays out of live history. Mark Mix still counts."}
-        </p>
-        <p>
-          {open
-            ? "Changes apply to your next recording."
-            : "Record starts immediately when you press it. Choose what this computer saves."}
-        </p>
+        {open && <p>From the next recording</p>}
         <label className="check">
           <input
             data-id="wav"
@@ -303,10 +243,6 @@ export function RecordingSettings({
           />
           Stereo mix · WAV
         </label>
-        <p>
-          Save the master output without headphone cue. Listen later even if a
-          friend’s tracks are missing.
-        </p>
         <label className="check">
           <input
             data-id="replay"
@@ -317,18 +253,9 @@ export function RecordingSettings({
           />
           Replay
         </label>
-        <p>
-          Review timing, controls, measured levels and overlaps. To recreate the
-          audio, keep the original tracks.
-        </p>
-        {external && (
-          <p className="amber">
-            A line or microphone input is in use. Only the WAV can capture its
-            sound.
-          </p>
-        )}
+        {!wav && <p>Replay needs the original tracks.</p>}
+        {external && <p className="amber">Line and mic are only in the WAV.</p>}
         <div className="line">
-          <span className="grow" />
           <button className="primary" data-id="recording-done" onClick={close}>
             Done
           </button>

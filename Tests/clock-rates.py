@@ -76,7 +76,7 @@ def inspect(home, r, side, *, read_master=pcm, read_device=Path.read_bytes):
     assert (
         r["ok"]
         and r["starts"] == [1, 1]
-        and r["cues"] == [side == 0, side == 1, False, False]
+        and r["cues"] == [i == side for i in range(8)]
     )
     assert r["misses"] == r["late"] == r["duringPlay"] == 0 and r["bytes"] > 0, r
     assert (r["positions"][0] - r["positions"][1]) % 24000 == 0

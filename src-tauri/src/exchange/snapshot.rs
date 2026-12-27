@@ -40,15 +40,26 @@ pub fn standard() -> Option<PathBuf> {
     .map(|name| base.join(name))
     .find(|p| p.is_file())
 }
-/// Rekordbox's cache of the account's Beatport streaming playlists. It sits
-/// in the versioned settings folder next to the library folder.
+/// Rekordbox's versioned settings folders, next to the library folder.
+fn settings_folders() -> impl Iterator<Item = PathBuf> {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    base.into_iter().flat_map(|base| {
+        ["Pioneer", "AlphaTheta"]
+            .into_iter()
+            .flat_map(move |vendor| {
+                ["rekordbox7", "rekordbox6", "rekordbox"].map(|v| base.join(vendor).join(v))
+            })
+    })
+}
+/// Rekordbox's cache of the account's Beatport streaming playlists.
 pub fn beatport_cache() -> Option<PathBuf> {
-    let base = PathBuf::from(std::env::var_os("APPDATA")?);
-    ["Pioneer", "AlphaTheta"]
-        .into_iter()
-        .flat_map(|vendor| ["rekordbox7", "rekordbox6", "rekordbox"].map(|v| (vendor, v)))
-        .map(|(vendor, v)| base.join(vendor).join(v).join(".cache/.beatport"))
+    settings_folders()
+        .map(|dir| dir.join(".cache/.beatport"))
         .find(|dir| dir.join("upl").is_file())
+}
+/// Rekordbox's saved preferences, as text.
+pub fn settings() -> Option<String> {
+    settings_folders().find_map(|dir| fs::read_to_string(dir.join("rekordbox3.settings")).ok())
 }
 fn parts(path: &Path) -> [PathBuf; 3] {
     ["", "-wal", "-shm"].map(|tail| {
@@ -59,8 +70,9 @@ fn parts(path: &Path) -> [PathBuf; 3] {
 }
 pub fn fingerprint(db: &Path) -> Result<String> {
     let mut hash = Sha256::new();
-    // Preserve the on-disk v4 fingerprint across the desktop rename.
-    hash.update(b"second-rise-catalog-v4");
+    // A new number reads the library again, for fields the saved index lacks:
+    // the colour and bit depth since v5.
+    hash.update(b"second-rise-catalog-v5");
     hash.update(db.as_os_str().as_encoded_bytes());
     // Opening the application can change the shared-memory read marks.
     // Only a change to the database or its write-ahead log changes the index.
@@ -99,7 +111,7 @@ fn staged(
     }
     ensure!(
         fingerprint(db)? == expected,
-        "Rekordbox was saving changes. The previous collection is still available."
+        "Rekordbox was saving. Try again."
     );
     Ok(())
 }
@@ -109,10 +121,7 @@ fn reader(
     mut progress: impl FnMut(usize, usize) -> Result<()>,
 ) -> Result<()> {
     let exe = app.join("LibraryReader.exe");
-    ensure!(
-        exe.is_file(),
-        "The optional library reader is missing. Choose an XML export or restore the app files."
-    );
+    ensure!(exe.is_file(), crate::missing_files(app));
     let mut command = Command::new(exe);
     #[cfg(windows)]
     {
@@ -135,7 +144,7 @@ fn reader(
         if let Some(status) = child.try_wait()? {
             ensure!(
                 status.success(),
-                "Could not read this Rekordbox library. The previous collection is unchanged. You can also choose an XML export."
+                "Couldn’t read this Rekordbox library. Try an XML export."
             );
             break;
         }

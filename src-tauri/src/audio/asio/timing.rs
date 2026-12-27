@@ -48,7 +48,7 @@ fn paced(
     if parts {
         live.mix.board.beat_fx.parts = 2;
     }
-    let live = Arc::new(Mutex::new(live));
+    let live = Arc::new(LiveMutex::new(live));
     let route = Arc::new(Mutex::new(Source::Live(live.clone())));
     let p = Patch {
         device: Inventory {

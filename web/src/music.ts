@@ -9,7 +9,10 @@
 // Nothing decoded is stored; a track is decoded again from its file each
 // time it is loaded (about a second for seven minutes of FLAC).
 import { browserMusic } from "../../src/browser-music";
+import { periodicCheck } from "../../src/activity";
 import { coverCache } from "./cover";
+import { TemporaryFiles, type Source } from "./temporary-files";
+import { TrackLoads } from "./track-loads";
 import { load, keep } from "./saved.ts";
 import type { Done, Job } from "./decode-worker";
 import workerUrl from "./decode-worker.ts?worker&url";
@@ -40,8 +43,7 @@ export type Report = {
 };
 /** The library's folder for files dropped or picked one by one. */
 const ADDED = "Added files/";
-const DROP_AGAIN =
-  "This track was added for this visit only. Drop it on the page again, or import its folder.";
+const DROP_AGAIN = "Added for this visit only. Drop it again.";
 
 type Ask = <T>(req: Record<string, unknown>) => Promise<T>;
 type Deliver = (id: string, done: Done & { ok: true }) => Promise<void>;
@@ -50,10 +52,73 @@ let ask: Ask;
 let deliver: Deliver;
 let demos: string[] = [];
 const memory = new Map<string, Blob>();
-let cloud: Record<string, string> = {};
+const temporary = new TemporaryFiles((ids) => {
+  for (const id of ids) cover.forget(id);
+  void ask({ cmd: "desktop_closed", ids }).catch(() => {});
+});
+export const hasVaultTracks = () => temporary.hasVault;
+
+/** A selection is a library row for this visit. A selected load uses the
+ * normal desk command and can never replace a track on a busy deck. */
+export async function chooseVault(
+  original: File | undefined,
+  expected: string,
+  read: Source["read"],
+  side?: number,
+) {
+  const file = original ?? temporary.fromVault(expected) ?? (await read());
+  await chooseTemporary(file, expected, { kind: "vault", read }, side);
+}
+function chooseDesktop(
+  file: File,
+  expected: string,
+  read: Source["read"],
+  signal: AbortSignal,
+  side?: number,
+) {
+  return chooseTemporary(
+    file,
+    expected,
+    { kind: "desktop", read, signal },
+    side,
+  );
+}
+async function chooseTemporary(
+  file: File,
+  expected: string,
+  source: Source,
+  side?: number,
+) {
+  const desktop = source.kind === "desktop";
+  if (desktop) source.signal.throwIfAborted();
+  const name =
+    (desktop ? "Computer/" : "Vault/") + file.name.replace(/[\\/]/g, "_");
+  const row = (await job({ kind: "scan", file, name })).info as Row;
+  if (row.id !== expected)
+    throw Error(
+      desktop
+        ? "This file has changed. Search again."
+        : "This file has changed. Refresh your Vault.",
+    );
+  (row.meta ??= {}).DateAdded ??= localDay();
+  temporary.remember(row.id, source, file);
+  cover.forget(row.id);
+  await ask({ cmd: "add_rows", [source.kind]: true, rows: [row] });
+  if (desktop) source.signal.throwIfAborted();
+  try {
+    if (side !== undefined) {
+      await ask({ cmd: "load_empty", id: row.id, side });
+      // Start the deck's decode now. It also measures the grid.
+      await serve();
+    }
+  } finally {
+    void fillGrids();
+  }
+}
+
 let places: Record<string, Place> = {};
 let folders: FolderHandle[] = [];
-const busy = new Map<string, Promise<void>>();
+const loads = new TrackLoads(loadSource);
 let cancelled = false;
 /** For web/check-music.mjs: when each load was wanted, decoded and in. */
 export const timings: {
@@ -107,10 +172,11 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
     await ask({ cmd: "demos", rows });
     demos = rows.map((r) => r.id);
   }
-  cloud = (await load<Record<string, string>>("vault-sources")) ?? {};
   places = (await load<Record<string, Place>>("places")) ?? {};
   folders = (await load<FolderHandle[]>("folders")) ?? [];
-  setInterval(() => void serve(), 100);
+  // Keep the short path for controllers and rooms. A sleeping, unattended
+  // desk still notices a load from outside the page.
+  periodicCheck(100, () => void serve(), { idleMs: 1000 });
   void reconnect();
   addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
@@ -132,6 +198,8 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
   };
   document.body.append(input);
   browserMusic.selectaFiles = () => input.click();
+  browserMusic.selectaComputer = () =>
+    void import("./desktop").then((v) => v.openDesktop(module, chooseDesktop));
   if (import.meta.env.VAULT_ENABLED)
     browserMusic.selectaVault = () =>
       void import("./vault").then((v) => v.openVault());
@@ -139,14 +207,7 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
 
 async function serve() {
   const ids = await ask<string[]>({ cmd: "wanted" }).catch(() => []);
-  for (const id of ids) if (!busy.has(id)) void prepare(id).catch(() => {});
-}
-function prepare(id: string) {
-  const pending = busy.get(id);
-  if (pending) return pending;
-  const load = loadSource(id).finally(() => busy.delete(id));
-  busy.set(id, load);
-  return load;
+  for (const id of ids) loads.request(id);
 }
 
 /** Use the same worker and in-flight decode as deck loads. */
@@ -172,11 +233,12 @@ export async function openSample<T>(req: { file?: boolean; id?: string }) {
     (row.meta ??= {}).DateAdded ??= localDay();
     memory.set(row.id, file);
     cover.forget(row.id);
-    await ask({ cmd: "add_rows", rows: [row], analyze: false });
+    await ask({ cmd: "add_rows", rows: [row] });
     id = row.id;
   }
   if (!id) throw "Choose a sample source";
-  if (!(await ask<boolean>({ cmd: "sample_cached", id }))) await prepare(id);
+  if (!(await ask<boolean>({ cmd: "sample_cached", id })))
+    await loads.prepare(id);
   if (ticket !== editorRequest) return null;
   return ask<T>({ cmd: "sample_open", id });
 }
@@ -195,6 +257,7 @@ async function loadSource(id: string) {
       playableMs: performance.now() - began,
       frames: done.info.frames as number,
     });
+    return done.info.analysis;
   } catch (e) {
     console.warn("selecta: could not load", id, String(e));
     await ask({ cmd: "refuse", id, error: String(e) }).catch(() => {});
@@ -217,11 +280,8 @@ async function fileOf(id: string, allowDownload = true): Promise<Blob> {
   const kept = memory.get(id);
   if (kept) return kept;
   const place = places[id];
-  if (allowDownload && !place && cloud[id] && import.meta.env.VAULT_ENABLED) {
-    const file = await (await import("./vault")).download(cloud[id]);
-    memory.set(id, file);
-    return file;
-  }
+  const chosen = await temporary.file(id, allowDownload && !place);
+  if (chosen) return chosen;
   if (!place) throw DROP_AGAIN;
   if ("handle" in place) {
     if (!(await allowed(place.handle))) throw RECONNECT;
@@ -239,15 +299,15 @@ async function fillGrids() {
   filling = true;
   try {
     for (;;) {
-      const next = await ask<{ id: string; epoch: number } | null>({
-        cmd: "grid_next",
-      });
-      if (!next) break;
-      const analysis = await decode(next.id, true).then(
-        (d) => d.info.analysis,
-        () => null,
-      );
-      await ask({ cmd: "grid_done", ...next, analysis });
+      const id = await ask<string | null>({ cmd: "grid_next" });
+      if (!id) break;
+      const measured = await loads
+        .measure(id, async (track) => (await decode(track, true)).info.analysis)
+        .then(
+          (analysis) => ({ analysis }),
+          () => ({}),
+        );
+      await ask({ cmd: "grid_done", id, ...measured });
     }
   } finally {
     filling = false;
@@ -255,13 +315,12 @@ async function fillGrids() {
 }
 
 /** The `import` command: a folder, picked once and remembered. */
-export async function importFolder(o: { nested?: boolean; analyze?: boolean }) {
+export async function importFolder(o: { nested?: boolean }) {
   const pick = (
     window as {
       showDirectoryPicker?: (o: object) => Promise<FolderHandle>;
     }
   ).showDirectoryPicker;
-  const analyze = o.analyze !== false;
   if (!pick) {
     // Other browsers: the folder's files, for this visit.
     const files = await choose();
@@ -270,7 +329,6 @@ export async function importFolder(o: { nested?: boolean; analyze?: boolean }) {
       files
         .filter((f) => o.nested || f.webkitRelativePath.split("/").length <= 2)
         .map((file) => ({ file, path: file.webkitRelativePath || file.name })),
-      analyze,
     );
   }
   let dir;
@@ -280,7 +338,7 @@ export async function importFolder(o: { nested?: boolean; analyze?: boolean }) {
     if ((e as Error).name === "AbortError") return null;
     throw e;
   }
-  return added(await walk(dir, !!o.nested, await remember(dir)), analyze);
+  return added(await walk(dir, !!o.nested, await remember(dir)));
 }
 export const cancelImport = () => {
   cancelled = true;
@@ -346,11 +404,7 @@ async function tell(report: Promise<Report>) {
 }
 
 /** Read tags and edit IDs on Workers, then hand the rows to the desk. */
-export async function added(
-  found: Found[],
-  analyze = true,
-  entryId?: string,
-): Promise<Report> {
+export async function added(found: Found[]): Promise<Report> {
   cancelled = false;
   const tracks = found.filter((f) => AUDIO.test(f.path));
   const total = tracks.length;
@@ -376,8 +430,6 @@ export async function added(
           memory.set(row.id, f.file);
           cover.forget(row.id);
           if (f.place) places[row.id] = f.place;
-
-          if (entryId) cloud[row.id] = entryId;
         } catch (e) {
           errors.push(f.path + " · " + String(e));
         }
@@ -385,20 +437,18 @@ export async function added(
         if (completed % 4 === 0) await progress(true);
       }),
     );
-    if (cancelled) throw "Import stopped. Your library is unchanged";
+    if (cancelled) throw "Import stopped";
     await keep("places", places);
-    if (entryId) await keep("vault-sources", cloud);
     let fresh = 0;
     // A few hundred rows per request keeps each one short on the audio thread.
     for (let i = 0; i < rows.length || i === 0; i += 200) {
       const r = await ask<{ new: number }>({
         cmd: "add_rows",
         rows: rows.slice(i, i + 200),
-        analyze,
       });
       fresh += r.new;
     }
-    if (analyze) void fillGrids();
+    void fillGrids();
     return {
       count: rows.length,
       new: fresh,
@@ -434,9 +484,6 @@ async function reconnect() {
     bar?.remove();
     void reconnect();
   };
-  bar.append(
-    "Your library is here. To play its tracks, the browser needs your permission again.",
-    button,
-  );
+  bar.append("Allow access to play your tracks.", button);
   document.body.append(bar);
 }

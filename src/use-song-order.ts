@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { Song } from "./api";
 import type { Catalog } from "./music";
 import { field, type Sort } from "./crate";
+import { shownTitle } from "./track-columns";
 import { positions, retained, type OrderKeys } from "./track-order";
 
 const none: Song[] = [];
 type Sorted = { source: string; input: Song[]; result: Song[]; sort: string };
 function keys(rows: Song[], sort: Sort, camelot: boolean): OrderKeys {
   const { by, desc } = sort;
-  const titles = rows.map((t) => t.title);
+  const titles = rows.map(shownTitle);
   const values =
     by === "title" || by === "order"
       ? titles

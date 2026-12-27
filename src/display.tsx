@@ -1,3 +1,4 @@
+import { setSetting, useSetting } from "./settings-store";
 import {
   createContext,
   useCallback,
@@ -11,7 +12,7 @@ import { Pop } from "./widgets";
 
 export const TextScale = createContext(1);
 export const useTextScale = () => useContext(TextScale);
-const preference = "selecta.text.v1";
+
 const minimum = 80;
 const maximum = 225;
 type Metrics = {
@@ -20,16 +21,8 @@ type Metrics = {
   width: number;
   height: number;
 };
-function read() {
-  try {
-    const n = Number(localStorage.getItem(preference));
-    return n >= minimum && n <= maximum ? n : 0;
-  } catch {
-    return 0;
-  }
-}
 export function useTextSize() {
-  const [value, set] = useState(read);
+  const value = useSetting("display.textSize");
   const [host, report] = useState<Metrics>();
   const [ratio, measure] = useState(devicePixelRatio);
   useEffect(() => {
@@ -79,12 +72,7 @@ export function useTextSize() {
     root.dataset.textPercent = String(pct);
   }, [pct]);
   const choose = useCallback((next: number) => {
-    set(next);
-    try {
-      localStorage.setItem(preference, String(next));
-    } catch {
-      complain("Couldn’t save text size");
-    }
+    setSetting("display.textSize", next);
   }, []);
   useLayoutEffect(() => {
     const resize = (e: KeyboardEvent) => {
@@ -169,10 +157,6 @@ export function TextSize({
             </button>
           ))}
         </div>
-        <p>
-          Use Ctrl + or Ctrl − anywhere in the app. Ctrl 0 restores the Windows
-          setting.
-        </p>
         <div className="line">
           <button
             data-id="text-reset"

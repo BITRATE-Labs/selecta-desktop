@@ -11,6 +11,8 @@ import {useEffect,useState} from "react";
 import {Visuals} from "./src/visuals";
 import {appAction,runAgentRequest,registerPrefs} from "./src/agent-app";
 import {useLayout,prefRows} from "./src/layout";
+import {openSettings} from "./src/settings-store";
+import {fakeSettings} from "./Tests/fake-settings.mjs";
 // The window's preferences, wired as main.tsx wires them.
 function Prefs(){
  const {view,layout,preset,setPrefs}=useLayout(false);
@@ -63,12 +65,12 @@ window.__TAURI_INTERNALS__={invoke:async(command,{req})=>{
 window.run=runAgentRequest;
 window.act=appAction;
 window.count=0;
-createRoot(document.getElementById("app")).render(<><Visuals/><Prefs/><Fixture/>
+openSettings(async (op)=>fakeSettings(op)).then(()=>createRoot(document.getElementById("app")).render(<><Visuals/><Prefs/><Fixture/>
 <button data-agent="example" onClick={()=>window.count++}>Example</button>
 <button disabled data-agent="blocked">Disabled</button>
 <button hidden data-agent="hidden">Hidden</button>
 <button data-agent="duplicate"/><button data-agent="duplicate"/>
-</>);
+</>));
 """
 with TemporaryDirectory() as tmp, sync_playwright() as driver:
     path = Path(tmp)
@@ -76,11 +78,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as driver:
 require("esbuild").buildSync({stdin:{contents:require("node:fs").readFileSync(0,"utf8"),
 resolveDir:process.cwd(),loader:"tsx"},jsx:"automatic",define:{"import.meta.url":"location.href","import.meta.glob":"sceneFiles"},
 banner:{js:"window.sceneFiles=()=>({});"},
-loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:process.argv[1]});
+loader:{".png":"dataurl",".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:process.argv[1]});
 """,str(path/"test.js")],cwd=root,input=fixture,text=True,check=True)
     html=path/"index.html"
     html.write_text('<div id="app"></div><script src="test.js"></script>')
-    browser=driver.chromium.launch()
+    browser=driver.chromium.launch(args=["--disable-gpu","--mute-audio","--disable-features=msWindowTabManagerPublic"])
     page=browser.new_page()
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
@@ -158,10 +160,10 @@ loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:proc
     rows={r["key"]:r for r in act("prefs")["settings"]}
     assert rows["view.zoom"]["values"] and rows["view.deckCount"]["values"]==[2,4,6,8]
     assert rows["view.mode"]["type"]=="choice" and rows["view.agentMoves"]["type"]=="bool"
-    got=act("prefs",set={"view.zoom":16})
-    assert got["settings"]==[{**rows["view.zoom"],"value":16}], got
-    assert page.inner_text("#zoom")=="16"
-    page.wait_for_function("JSON.parse(localStorage.getItem('selecta-desktop.desk.2')).pages.stack.zoom===16")
+    got=act("prefs",set={"view.zoom":8})
+    assert got["settings"]==[{**rows["view.zoom"],"value":8}], got
+    assert page.inner_text("#zoom")=="8"
+    page.wait_for_function("JSON.parse(localStorage['test.settings']).values['view.zoom@keyboard.stack']===8")
     assert "error" in act("prefs",set={"view.zoom":16,"view.height":9999})
     assert "error" in act("prefs",set={"view.nope":1})
     assert act("prefs",set={"view.mode":"mix"})["settings"][0]["value"]=="mix"
@@ -169,15 +171,14 @@ loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:proc
     assert rows["view.agentMoves"]["level"]=="full" and rows["view.zoom"]["level"]=="play"
     assert "review" not in rows["view.preset"]["values"]
     assert "error" in act("prefs",set={"view.preset":"review"})
-    # The Layout panel's own rules: locked sizes, long bars need phrases.
-    assert "error" in act("prefs",set={"view.longBars":False})
+    # The Layout panel's own rules: locked sizes.
     act("prefs",set={"view.locked":True})
     assert "locked" in act("prefs",set={"view.height":300})["error"]
     act("prefs",set={"view.locked":False,"view.height":300})
     # A preset change and a value in one request land together.
     act("prefs",set={"view.preset":"controller","view.zoom":32})
-    page.wait_for_function("JSON.parse(localStorage.getItem('selecta-desktop.desk.2.controller')||'null')?.pages.stack.zoom===32")
-    assert page.evaluate("JSON.parse(localStorage.getItem('selecta-desktop.desk.2')).pages.mix.zoom")!=32
+    page.wait_for_function("JSON.parse(localStorage['test.settings']).values['view.zoom@controller.stack']===32")
+    assert page.evaluate("JSON.parse(localStorage['test.settings']).values['view.zoom@keyboard.mix']")!=32
     assert not errors,errors
     browser.close()
     print("App agent preview, take, readback, stale revision, scoped selectors, every-control names, set/choose/type/key/drag and window settings passed")

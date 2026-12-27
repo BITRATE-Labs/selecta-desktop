@@ -5,11 +5,11 @@ through [Agent control](Agent-control.md):
 
 - **route**: a dedicated endpoint does this, through the same command the app sends.
 - **selector**: a button with a `data-agent` name reaches it at Play (`GET /ui`, `POST /click`).
-- **full**: `POST /do` sends it as the app does, at Full. A request that deletes data, or ends or replaces something in use, needs `"confirm": true`: stop and disarm recording, OBS feed off, OBS forget or disconnect, controller off, `midi_patch`, `audio`, `review`, `retry`, `join`, `host`, room `transfer`, `revoke` or `propose`, `stem_cache` limits, playlist `replace`, `exclude` or `additions`, updates `restart`, and sharing `save`.
+- **full**: `POST /do` sends it as the app does, at Full. A request that deletes data, or ends or replaces something in use, needs `"confirm": true`: stop and disarm recording, OBS feed off, OBS forget, controller off, `midi_patch`, `audio`, `review`, `retry`, `join`, `host`, room `transfer`, `revoke` or `propose`, `stem_cache` limits, playlist `replace`, `exclude` or `additions`, updates `restart`, and sharing `save`.
   Dialogs, Windows' own included, are read with `GET /dialog` and answered with `POST /dialog`.
 - **ui**: the window answers it itself; the control that sends it is reachable through `POST /act` at Full.
 - **internal**: the window sends it to draw itself. Not an operation.
-- **refused**: agents cannot do this at any level, and the row says why. Only account sign-in, the agent's own access, the DJs' private voice chat, test hooks, and window-only commands that open a native dialog or feed what the screen draws.
+- **refused** means the command is unavailable to agents, even at Full. Each row explains why.
 
 `web/test/agent-coverage.test.ts` fails when a desktop command has no row
 here, a row names a command that no longer exists, a route is missing, or a
@@ -26,7 +26,10 @@ row to the agent's command check at Full and fails when the answer differs.
 | `snapshot` | route | `GET /state` reads the same desk without draining the screen's levels. `POST /do` is refused. |
 | `library` | route | `GET /library` searches it, without file paths. |
 | `analysis` | route | `GET /track/{id}?analysis=1` measures a loaded track and never saves. |
-| `visuals` | route | `GET /visuals` and `POST /scene`, through the window. `status` in `GET /visuals`, and `visuals` in `GET /state`, say whether they are on screen in OBS. |
+| `visuals` | route | `GET /visuals` and `POST /scene`, through the window. `status` in `GET /visuals`, and `visuals` in `GET /state`, say whether they are on screen in OBS. `output` there, and `visuals_output`, say who draws them. |
+| `broadcast` | refused | Only the DJ manages broadcast profiles and starts or stops a live stream. |
+| `camera` | refused | Only the DJ turns the webcam on, with a click in **Visuals**. A webcam layer also needs the DJ's own Take. |
+| `camera_frame` | internal | The window sends each webcam picture to Stage while the DJ has it on. |
 | `stage` | route | `POST /scene` starts local Stage through the window when needed. |
 | `room` | route | `POST /room/host` starts a room, private unless `public` names it (Full). |
 | `offline` | route | `POST /room/leave` leaves the room (Full), with its checks. `POST /do` is refused. |
@@ -34,6 +37,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `lead` | route | `POST /room/person` with `lead` offers the clock (Full). |
 | `sharing` | route | `GET /sharing` and `POST /sharing`: trust a DJ, sharing rules, whole library (Full). `POST /room/settings` `share_library` too. Voice chat messages (`action: voice`) are refused. |
 | `disarm_recording` | route | `POST /room/host` saves an open automatic recording, as the dialog does. |
+| `settings` | route | `GET /settings` and `POST /settings` for individual controls. The full preferences document stays in the window. |
 | `deck_setting` | route | `POST /settings` deck keys (Play). |
 | `takes` | selector | The `takes` button opens the takes list. Nothing is played or changed. |
 | `agent` | route | `POST /access` lowers the level. Raising it is refused at every level. |
@@ -46,7 +50,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `pointer` | full | `POST /do` at Full, as the app sends it. |
 | `public_rooms` | full | `POST /do` at Full, as the app sends it. |
 | `obs` | route | `POST /settings` `obs.output` turns the audio feed on and off (Full; off needs `confirm`). |
-| `obs_control` | full | `POST /do` at Full, as the app sends it. `watch` is the window's own poll: read `visuals` in `GET /state` instead. |
+| `obs_control` | full | `POST /do` at Full, as the app sends it. `watch` is the window's own poll: read `visuals` and `visuals_output` in `GET /state` instead. `output` with `way` (`spout` or `page`), `rate` (30 or 60) or `transparent` chooses who draws the picture. `always` with a `venue` sends it also without OBS. `plugin` opens the page of the OBS plugin. |
 | `audio` | route | `POST /settings` `audio_outputs` (Full), without a microphone. |
 | `voice_key` | refused | Only the DJ chooses how to talk in voice chat. |
 | `local_audio` | full | `POST /do` at Full, as the app sends it. Turning on `mic` or `miccue` is refused: only the DJ opens a microphone. |
@@ -68,6 +72,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `headset` | full | `POST /do` at Full, as the app sends it. |
 | `headset_state` | full | `POST /do` at Full, as the app sends it. |
 | `headset_pixels` | internal | Frames for the headset view. |
+| `stage_shown` | internal | Keeps the Spout output’s picture coming to its monitor. |
 | `stem_cache` | route | `POST /settings` `stem_cache` (Full; lowering needs `confirm`). Clearing: `POST /do` with `confirm`. |
 | `stems` | full | `POST /do` at Full, as the app sends it. |
 | `buffer_hints` | refused | The window sends it to draw itself. |
@@ -85,12 +90,10 @@ row to the agent's command check at Full and fails when the answer differs.
 | `cancel_xml` | full | `POST /do` at Full, as the app sends it. |
 | `import` | full | `POST /do` at Full. Send `path`, a folder on this PC; without it a folder dialog opens. |
 | `cancel_import` | full | `POST /do` at Full, as the app sends it. |
-| `computers` | full | `POST /do` at Full. List, browse and copy tracks; removing needs `confirm`. Pairing (`offer`, `join`, `decide`) is refused: it opens a whole library to another computer. |
-| `pick_computer` | ui | Loading a row of another computer's list, through `POST /act` at Full. Or copy it with `computers`, then `POST /load`. |
+| `computers` | full | `POST /do` at Full. List and browse tracks; removing needs `confirm`. Pairing (`offer`, `join`, `decide`) is refused: it opens a whole library to another computer. |
+| `pick_computer` | ui | Loading a row of another computer's list, through `POST /act` at Full. |
 | `prepare_local` | full | `POST /do` at Full, as the app sends it. |
 | `edit` | full | `POST /do` at Full, as the app sends it. |
-| `link` | full | `POST /do` at Full, as the app sends it. |
-| `recall` | full | `POST /do` at Full, as the app sends it. |
 | `reference_file` | full | `POST /do` at Full, as the app sends it. |
 | `drop_files` | full | `POST /do` at Full, as the app sends it. |
 | `record_phrases` | full | `POST /do` at Full, as the app sends it. |
@@ -117,6 +120,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `clip_open` | full | `POST /do` at Full, as the app sends it. |
 | `clip_close` | full | `POST /do` at Full, as the app sends it. |
 | `clip_preview` | full | `POST /do` at Full, as the app sends it. |
+| `clip_at` | full | `POST /do` at Full, as the app sends it. |
 | `clip_stop` | full | `POST /do` at Full, as the app sends it. |
 | `clip_wave` | full | `POST /do` at Full, as the app sends it. |
 | `clip_save` | full | `POST /do` at Full, as the app sends it. |
@@ -140,15 +144,16 @@ row to the agent's command check at Full and fails when the answer differs.
 | `library_index` | internal | The window reads the library index to draw. Use `GET /library`. |
 | `waveform` | internal | The window reads waveforms to draw. |
 | `part_window` | internal | The window reads stem waveforms to draw. |
-| `wave_swings` | internal | The window reads the sound’s own swing to draw. |
 | `log` | internal | The window writes its own log line. |
 | `pick_native` | ui | The file picker buttons, through `POST /act` at Full. |
 | `diagnostics` | ui | Help > Send diagnostics, through `POST /act` at Full. |
 | `display` | internal | The window reads its display layout to draw. |
-| `selecta` | full | `POST /do` at Full. Connect and disconnect are refused: they sign in. |
+| `selecta` | full | `POST /do` at Full. The DJ controls sign-in, account details and Friends. |
 | `selecta_apply` | full | `POST /do` at Full, as the app sends it. |
+| `selecta_send` | refused | Only the DJ chooses which playlists to send to the account. |
 | `selecta_download` | full | `POST /do` at Full, as the app sends it. |
-| `selecta_analytics` | full | `POST /do` at Full, as the app sends it. |
+| `selecta_vault` | refused | Only the DJ chooses which tracks to store in the Vault or download from it. |
+| `selecta_analytics` | full | The DJ alone can enable settings reports. Agents cannot send them. |
 | `vrdex` | full | `POST /do` at Full, as the app sends it. |
 | `vrdex_picture` | full | `POST /do` at Full, as the app sends it. |
 | `vrdex_sets` | full | `POST /do` at Full, as the app sends it. |

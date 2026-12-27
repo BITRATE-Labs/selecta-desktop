@@ -69,7 +69,7 @@ fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
         assert_eq!(told(&inbox), [""; 0], "one stall is not a slow connection");
         listen();
         for _ in 0..3 {
-            assert!(act(&mut c, source, 0, Op::Play, 0.).is_err());
+            assert!(act(&mut c, source, 0, Op::Scrub, 1.).is_err());
         }
         line("room: refused a move on deck 1: ");
         let refusals = LINES.with_borrow(|l| l.iter().filter(|x| x.contains("refused")).count());
@@ -81,7 +81,7 @@ fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
         );
         for _ in 0..4 {
             run(&mut c, 6, true)?;
-            assert!(act(&mut c, source, 0, Op::Play, 0.).is_err());
+            assert!(act(&mut c, source, 0, Op::Scrub, 1.).is_err());
         }
         run(&mut c, 3, true)?;
         assert_eq!(told(&inbox), [""; 0], "once every five minutes");
@@ -107,7 +107,7 @@ fn a_join_never_blames_a_connection() -> Result<()> {
         run(&mut c, 7, true)?;
         for _ in 0..3 {
             run(&mut c, 6, true)?;
-            assert!(act(&mut c, OWNER, 0, Op::Play, 0.).is_err());
+            assert!(act(&mut c, OWNER, 0, Op::Scrub, 1.).is_err());
         }
         line("room: paused deck 1: ");
         assert_eq!(told(&inbox), [""; 0]);
@@ -161,13 +161,10 @@ fn the_minute_report_times_only_queued_pages_in_both_directions() -> Result<()> 
     Ok(())
 }
 
-#[test]
-fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
-    const CY: Actor = Actor::Dj(3);
-    let (mut c, _, inbox) = settled(OWNER)?;
+fn add_supplier(c: &mut Clock, role: Actor) -> Result<Key> {
     let peer = Peer {
         person: Person {
-            role: CY,
+            role,
             name: "Cy".into(),
             live: true,
             connected: true,
@@ -175,34 +172,53 @@ fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
         },
         ..Default::default()
     };
-    c.participants.insert(CY, peer);
-    let key = select(&mut c, CY, 1, 8)?;
-    publish(&mut c, key, 0..5)?;
+    c.participants.insert(role, peer);
+    let key = select(c, role, 1, 8)?;
+    publish(c, key, 0..5)?;
+    Ok(key)
+}
+
+fn slow_supplier_tick(
+    c: &mut Clock,
+    supplier: Actor,
+    key: Key,
+    next: &mut u64,
+    mail: &mut Mail,
+) -> Result<()> {
+    c.distribute()?;
+    let page = |j| {
+        let b = media::pack(key, j, &vec![[0.125, -0.5]; PAGE]);
+        (media::digest(&b), b)
+    };
+    let first = c.participants[&supplier].issued.iter().map(|p| p.1).min();
+    if let Some(j) = first.filter(|_| c.now >= *next) {
+        *next = c.now + 21_600;
+        let (digest, b) = page(j);
+        c.upload(supplier, b, digest)?;
+    }
+    for (who, ms) in [(OWNER, 0), (FRIEND, 200)] {
+        let sent: Vec<_> = c.participants[&who].receiving.iter().copied().collect();
+        for (k, j) in sent.into_iter().filter(|p| p.0 == key) {
+            if c.now >= *mail.entry((who, k, j)).or_insert(c.now + ms * 48) {
+                c.ack(who, k, j, page(j).0)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
+    const CY: Actor = Actor::Dj(3);
+    let (mut c, _, inbox) = settled(OWNER)?;
+    let key = add_supplier(&mut c, CY)?;
     // Cy sends a page every 0.45 s. Bea confirms each one after 0.2 s.
     let (mut next, mut paused) = (c.now, 0);
     let mut mail = Mail::new();
     listen();
     c.ack(FRIEND, key, usize::MAX - 1, Id([8; 32]))?;
     for _ in 0..15 * 50 {
-        c.distribute()?;
-        let page = |j| {
-            let b = media::pack(key, j, &vec![[0.125, -0.5]; PAGE]);
-            (media::digest(&b), b)
-        };
-        let first = c.participants[&CY].issued.iter().map(|p| p.1).min();
-        if let Some(j) = first.filter(|_| c.now >= next) {
-            next = c.now + 21_600;
-            let (digest, b) = page(j);
-            c.upload(CY, b, digest)?;
-        }
-        for (who, ms) in [(OWNER, 0), (FRIEND, 200)] {
-            let sent: Vec<_> = c.participants[&who].receiving.iter().copied().collect();
-            for (k, j) in sent.into_iter().filter(|p| p.0 == key) {
-                if c.now >= *mail.entry((who, k, j)).or_insert(c.now + ms * 48) {
-                    c.ack(who, k, j, page(j).0)?;
-                }
-            }
-        }
+        slow_supplier_tick(&mut c, CY, key, &mut next, &mut mail)?;
         c.advance(c.now + 960)?;
         c.watch();
         let d = &c.board.decks[1];
@@ -272,7 +288,7 @@ fn a_new_clock_gives_everyone_time_to_settle() -> Result<()> {
             tickets: vec![],
             used: vec![],
         },
-        c.journal.clone(),
+        (c.journal.clone(), Default::default()),
     )?;
     assert!(c.participants.values().all(|p| p.live_at == at));
     // Everyone hears the name. The log has the role.

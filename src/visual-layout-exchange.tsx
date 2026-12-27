@@ -32,7 +32,7 @@ export function LayoutExchange({
         </button>
         <button
           type="button"
-          data-hint="Save geometry and effects. Media, custom text and window capture stay private."
+          data-hint="Without media, text and window capture"
           onClick={() =>
             void run(async () => {
               await send("visuals", {
@@ -74,7 +74,11 @@ export function LayoutExchange({
             const choices = media.filter(
               (name) =>
                 name.endsWith(".webm") === slot.endsWith(".webm") &&
-                (!pending.layout.zones.some((z) => z.mask === slot) ||
+                (!pending.layout.zones.some(
+                  (z) =>
+                    z.mask === slot ||
+                    (z.content === "webcam" && z.src === slot),
+                ) ||
                   !name.match(/\.jpe?g$/)),
             );
             return (

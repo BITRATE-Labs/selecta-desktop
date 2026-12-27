@@ -20,24 +20,21 @@ import {
 } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { checkUpdateChannel, releaseChannel } from "./update-channel.mjs";
-import { releaseNotes } from "./release-notes.mjs";
+import { assertApproved, verifyBuild } from "./notes.mjs";
 import "../Tests/versions.mjs";
-const [kind, source, output, description] = process.argv.slice(2);
+const [kind, source, output, ...extra] = process.argv.slice(2);
 assert(
-  ["--fixture", "--prepare"].includes(kind) && source && output,
-  "Choose --fixture or --prepare, a verified release directory, a destination and an optional one-line description.",
+  ["--fixture", "--prepare"].includes(kind) &&
+    source &&
+    output &&
+    !extra.length,
+  "Choose --fixture or --prepare, a verified release directory and a destination.",
 );
 const fixture = kind === "--fixture";
 const out = resolve(output);
+const review = fixture ? null : assertApproved();
 const notes =
-  description ??
-  (fixture
-    ? "Signed package test. Your library and takes stay in place."
-    : releaseNotes().line);
-assert(
-  notes.trim() && notes.length <= 500 && !/\p{Cc}/u.test(notes),
-  "Supply short release notes",
-);
+  review?.line ?? "Signed package test. Your library and takes stay in place.";
 const filename = "Selecta-win-x64.zip";
 const app = join(resolve(source), "Selecta");
 const read = (name) => readFileSync(join(app, name));
@@ -45,12 +42,14 @@ const hash = (data) => createHash("sha256").update(data).digest("hex");
 const index = read("SHA256SUMS.txt");
 const data = readFileSync(join(source, filename));
 assert(data.length > 0 && data.length <= 512 * 1024 * 1024);
+const archive = hash(data);
 assert.equal(
-  hash(data),
+  archive,
   readFileSync(join(source, "Selecta-win-x64.sha256"), "utf8")
     .slice(0, 64)
     .toLowerCase(),
 );
+if (review) verifyBuild(source, archive, review);
 const seen = new Set();
 for (const row of index.toString("ascii").trimEnd().split(/\r?\n/)) {
   const [, digest, path] =
@@ -91,7 +90,7 @@ const payload = JSON.stringify({
   target: "windows-x86_64",
   release: build,
   bytes: data.length,
-  archive: hash(data),
+  archive,
   index: hash(index),
   notes,
 });

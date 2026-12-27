@@ -23,8 +23,10 @@ impl Session {
             ensure!(
                 room != 0
                     && s.online
-                    && s.group.as_ref().is_some_and(|g| g.network.minor >= MINOR
-                        && g.people.iter().any(|p| p.role == s.role && p.can_share())),
+                    && s.group.as_ref().is_some_and(|g| g
+                        .people
+                        .iter()
+                        .any(|p| p.role == s.role && p.can_share())),
                 "Voice requires an active DJ"
             );
             s.role

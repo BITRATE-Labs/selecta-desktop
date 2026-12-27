@@ -23,8 +23,7 @@ export type Found = { file: Blob; path: string; place?: Place };
 
 /** WAV, FLAC and MP3, as the desktop reads them. */
 export const AUDIO = /\.(wav|wave|flac|mp3)$/i;
-export const RECONNECT =
-  "Reconnect your music folder (the button at the bottom of the page), then load the track again.";
+export const RECONNECT = "Reconnect your music folder, then load it again.";
 
 /**
  * Every audio file under `dir`. Paths start with the folder's own name, as

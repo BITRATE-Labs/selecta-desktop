@@ -1,6 +1,9 @@
 //! Local-only catalogue, native playlists, pad banks and play history.
 mod additions;
+pub(super) mod alike;
+mod analysis;
 pub(super) mod beatport;
+mod commands;
 mod external;
 mod folders;
 pub(super) mod grids;
@@ -9,17 +12,26 @@ pub(super) mod offer;
 pub(super) mod playlist_package;
 mod privacy;
 pub(crate) mod rekordbox;
+mod shelf;
 pub(super) mod single;
 pub(super) mod sounds;
+mod sources;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod track_import;
+mod unread;
+pub(super) mod vault;
 use super::*;
 use crate::exchange::{self, Cue, Linked, List, Prepared};
 use crossbeam_channel::{Sender, bounded};
-use selecta_desk::catalog::{self as shared, Local, cue_basis};
+use selecta_desk::catalog::{self as shared, Local, on_grid};
 #[cfg(test)]
-use selecta_desk::catalog::{CueBasis, CueStyle, Ink, Notes, Symbol, nearest_memory_beat};
+use selecta_desk::catalog::{CueStyle, Edits, Ink, Symbol, nearest_memory_beat};
+use selecta_desk::{
+    lists::Shelf,
+    written::{Era, Mark, Part, Writer},
+};
+use selecta_room::playlists::Labels;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     io::{BufRead, BufReader, Write},
@@ -42,13 +54,36 @@ pub(super) struct Catalog {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     removed_sources: BTreeSet<rekordbox::Kind>,
     pub local: Local,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(super) notes: HashMap<String, shared::Notes>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(super) heard: HashMap<String, Mark>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) eras: Vec<Era>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) shelf: BTreeMap<String, Shelf>,
+    #[serde(skip)]
+    pub(super) writer: Writer,
     pub(super) playlists: Vec<List>,
+    /// A duplicate or Undo carries its notes through the same save as the
+    /// rows. Only the row keys created by that command can receive them.
+    #[serde(skip)]
+    list_notes: Option<(String, HashMap<String, String>)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     additions: Vec<additions::Layer>,
     selecta_links: HashMap<String, external::ListSource>,
+    /// Member whose cached file IDs and Vault badges are stored below.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selecta_owner: Option<String>,
+    /// The website's file for an exact local edit, from the vault or a playlist.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    playlist_references: HashMap<String, HashMap<String, String>>,
-    private_lists: BTreeSet<String>,
+    selecta_files: HashMap<String, String>,
+    /// Exact edits in this member's own vault, as of the last look.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    selecta_vault: BTreeSet<String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(super) playlist_references: Labels,
+    pub(super) private_lists: BTreeSet<String>,
     private_tracks: BTreeSet<String>,
     /// Later versions of private files, and linked rows, each with the
     /// private track or playlist that covers it. See `privacy`.
@@ -94,9 +129,18 @@ impl Default for Catalog {
             source_paused: false,
             removed_sources: Default::default(),
             local: HashMap::new(),
+            notes: HashMap::new(),
+            heard: HashMap::new(),
+            eras: Vec::new(),
+            shelf: BTreeMap::new(),
+            writer: Writer::new(0),
             playlists: vec![],
+            list_notes: None,
             additions: vec![],
             selecta_links: HashMap::new(),
+            selecta_owner: None,
+            selecta_files: HashMap::new(),
+            selecta_vault: BTreeSet::new(),
             playlist_references: HashMap::new(),
             private_lists: BTreeSet::new(),
             private_tracks: BTreeSet::new(),
@@ -115,7 +159,85 @@ impl Default for Catalog {
         }
     }
 }
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+const MARKER_PARTS: [Part; 4] = [Part::Place, Part::Name, Part::Look, Part::Note];
 impl Catalog {
+    fn stamp_press(&mut self, d: &Deck, slot: Option<usize>) -> Result<()> {
+        let at = shared::nearest_memory_beat(d);
+        let cue = self.local[&d.id]
+            .cues
+            .iter()
+            .find(|c| c.slot == slot && (slot.is_some() || c.at == at))
+            .context("Missing saved cue")?;
+        let source = d.id.to_string();
+        let when = self
+            .notes
+            .entry(source.clone())
+            .or_default()
+            .when
+            .entry(cue.key.clone())
+            .or_default();
+        self.writer
+            .change(when, &source, MARKER_PARTS, now_ms(), &mut self.eras)?;
+        Ok(())
+    }
+    fn track_note(&mut self, v: &Value) -> Result<()> {
+        let (id, text) = shared::track_note(&self.notes, v)?;
+        let notes = self.notes.entry(id.clone()).or_default();
+        if notes.track != text {
+            self.writer.change(
+                notes.when.entry("track".into()).or_default(),
+                &id,
+                [Part::Note],
+                now_ms(),
+                &mut self.eras,
+            )?;
+            notes.track = text;
+        } else if notes.is_empty() {
+            self.notes.remove(&id);
+        }
+        Ok(())
+    }
+    fn put(&mut self, d: &Deck, v: &Value) -> Result<Value> {
+        let id = d.id.to_string();
+        let mut batch =
+            shared::Batch::prepare(&self.local, &self.notes, &self.imported_cues(d.id), d, v)?;
+        let now = now_ms();
+        for p in &batch.puts {
+            if p.was == p.now {
+                continue;
+            }
+            let when = batch.notes.when.entry(p.key.clone()).or_default();
+            let changed = |part: &Part| match (&p.was, &p.now) {
+                (Some(a), Some(b)) if a.hidden == b.hidden => match part {
+                    Part::Place => (a.at, a.end, a.pad, a.memory) != (b.at, b.end, b.pad, b.memory),
+                    Part::Name => a.name != b.name,
+                    Part::Look => a.art != b.art,
+                    Part::Note => (a.hover, &a.note) != (b.hover, &b.note),
+                    _ => false,
+                },
+                _ => true,
+            };
+            self.writer.change(
+                when,
+                &id,
+                MARKER_PARTS.into_iter().filter(changed),
+                now,
+                &mut self.eras,
+            )?;
+            when.was = if p.now.is_none() {
+                p.was.as_ref().and_then(|s| Some((s.at?, s.end, s.pad)))
+            } else {
+                None
+            };
+        }
+        Ok(batch.apply(&mut self.local, &mut self.notes, d.id))
+    }
     pub(super) fn jumps(&self) -> [[i16; 8]; 2] {
         [self.jumps, self.jumps2]
     }
@@ -138,7 +260,7 @@ impl Catalog {
             .chain(self.collections.values().map(|c| (&c.link, &c.ids)))
             .find(|(s, _)| s.lists.iter().any(|l| l.key == key))
     }
-    fn imported(&self, id: Id) -> impl Iterator<Item = &Cue> {
+    pub(super) fn imported(&self, id: Id) -> impl Iterator<Item = &Cue> {
         let key = id.to_string();
         self.sources()
             .filter_map(move |s| s.items.get(&key))
@@ -147,19 +269,12 @@ impl Catalog {
     pub(super) fn point(&self, id: Id, slot: usize) -> Option<&Cue> {
         shared::point(&self.local, self.imported(id), id, slot)
     }
+    pub(super) fn visible_cues(&self, id: Id) -> impl Iterator<Item = &Cue> {
+        shared::visible(self.local.get(&id), self.imported(id))
+    }
     #[cfg(test)]
     fn local_cue(&mut self, id: Id, at: u64, slot: Option<usize>, name: String) -> Result<()> {
         shared::add_cue(&mut self.local, id, at, slot, name)
-    }
-    #[cfg(test)]
-    fn style_cue(&mut self, id: Id, key: &str, style: Option<CueStyle>) -> Result<()> {
-        let external = self.imported(id).any(|c| c.key == key);
-        shared::style_cue(&mut self.local, external, id, key, style)
-    }
-    #[cfg(test)]
-    fn change_cue(&mut self, id: Id, key: &str, action: &str, name: &str) -> Result<()> {
-        let external = self.imported(id).any(|c| c.key == key);
-        shared::change_cue(&mut self.local, external, id, key, action, name)
     }
     /// Imported cues for one edit, apart from the notes they sit under.
     pub(super) fn imported_cues(&self, id: Id) -> Vec<Cue> {
@@ -213,6 +328,9 @@ impl Catalog {
     pub(super) fn is_private(&self, key: &str) -> bool {
         self.private_lists.contains(key)
     }
+    pub(super) fn forget_playlist_source(&mut self, key: &str) {
+        self.selecta_links.remove(key);
+    }
     /// Title and artist of a streaming row.
     pub(super) fn reference_label(&self, id: &str) -> (Option<String>, Option<String>) {
         let label = self.playlist_references.get(id);
@@ -240,25 +358,35 @@ impl Catalog {
         self.added_tracks()
             .any(|(k, track)| k == key && track == id)
     }
+    /// A row of a linked library that nobody has loaded has its key there.
     pub(super) fn shared_rows(&self, key: &str, native: &rekordbox::Source) -> Vec<String> {
         let Some(list) = self.public_lists().find(|l| l.key == key) else {
             return vec![];
         };
-        if self.added_tracks().any(|(k, _)| k == key)
-            && let Some((source, _)) = self.source_list(key)
-        {
-            // Native overlay IDs have already been resolved. Addition anchors
-            // refer to the original database rows, including unresolved ones.
-            let edition = source.native.then(|| native.originals(source)).flatten();
-            if source.native && edition.is_none() {
-                return list.ids.clone();
-            }
-            let rows = edition.as_ref().map_or(&source.lists, |e| &e.index.lists);
-            if let Some(merged) = self.copy_including_additions(key, rows) {
-                return merged.ids;
-            }
+        let Some((source, bound)) = self.source_list(key) else {
+            return list.ids.clone();
+        };
+        // Native overlay IDs have already been resolved. Addition anchors
+        // refer to the original database rows, including unresolved ones.
+        let edition = source.native.then(|| native.originals(source)).flatten();
+        if source.native && edition.is_none() {
+            return list.ids.clone();
         }
-        list.ids.clone()
+        let rows = edition.as_ref().map_or(&source.lists, |e| &e.index.lists);
+        if let Some(merged) = self.copy_including_additions(key, rows, true) {
+            return merged.ids;
+        }
+        let ids = rows
+            .iter()
+            .find(|l| l.key == key)
+            .map_or(&list.ids, |l| &l.ids);
+        ids.iter()
+            .map(|raw| {
+                bound
+                    .get(raw)
+                    .map_or_else(|| raw.clone(), |b| b.id.to_string())
+            })
+            .collect()
     }
     pub(super) fn visible_edit(&self, id: Id) -> bool {
         if self.beatport.unavailable.contains(&id) || self.protected(id) || self.retired(id) {
@@ -304,13 +432,23 @@ impl Catalog {
     }
     fn list(&mut self, v: &Value, lib: &Library, originals: Option<&[List]>) -> Result<String> {
         use selecta_room::playlists::Edit;
+        match v["action"].as_str() {
+            Some("folder_move") => return self.move_to_folder(v),
+            Some("merge") => return self.merge_lists(v),
+            _ => {}
+        }
         let edit: Edit = serde_json::from_value(v.clone())?;
         let merged = match &edit {
             Edit::Duplicate { key, .. } => self.source_list(key).and_then(|(s, _)| {
-                self.copy_including_additions(key, originals.unwrap_or(&s.lists))
+                self.copy_including_additions(key, originals.unwrap_or(&s.lists), false)
                     .or_else(|| s.lists.iter().find(|l| l.key == *key).cloned())
             }),
             _ => None,
+        };
+        let copy = self.copy_notes(v, &edit, merged.as_ref())?;
+        let labels = match &edit {
+            Edit::Create { labels, .. } | Edit::Insert { labels, .. } => labels.clone(),
+            _ => Labels::new(),
         };
         let key = edit.apply(
             &mut self.playlists,
@@ -318,8 +456,18 @@ impl Catalog {
             lib,
             format!("mine-{:016x}", rand::random::<u64>()),
         )?;
-        self.selecta_links
-            .retain(|key, _| self.playlists.iter().any(|l| l.key == *key));
+        if let Some(notes) = copy {
+            self.list_notes = Some((key.clone(), notes));
+        }
+        if v["action"] == "delete" {
+            self.private_lists.remove(&key);
+        }
+        if v["action"] == "duplicate" && v["key"].as_str().is_some_and(|k| self.is_private(k)) {
+            self.private_lists.insert(key.clone());
+        }
+        self.playlist_references.extend(labels);
+        // Keep the link when a playlist is deleted here. Sync can then
+        // distinguish a local deletion from a new playlist on the website.
         Ok(key)
     }
 }
@@ -418,6 +566,10 @@ impl Desk {
         if copying.contains(&true) {
             v["copying"] = json!(copying);
         }
+        let computers = self.linked_computers();
+        if !computers.is_empty() {
+            v["computers"] = json!(computers);
+        }
         v["importing"] = json!(*self.importing.lock());
         if let Some(progress) = self.grid_jobs.lock().status() {
             v["grids"] = progress;
@@ -446,23 +598,43 @@ impl Desk {
             return None;
         }
         let list = catalog.playlists.iter().find(|list| list.key == key)?;
-        Some(json!({"generation":generation,"placement":{"key":key,"ids":list.ids}}))
+        Some(
+            json!({"generation":generation,"placement":{"key":key,"ids":list.ids,"rows":list.rows}}),
+        )
     }
     pub(super) fn collection(&self) -> Value {
         let (mut view, mut songs) = {
-            let data = self.data.lock();
+            // An older editor may have written the last copy. The first
+            // view needs row keys too, before there has been another save.
+            let files = self.files.try_lock();
+            let mut data = self.data.lock();
+            if files.is_some()
+                && data
+                    .catalog
+                    .playlists
+                    .iter()
+                    .any(|l| l.key != "mine-queue" && l.rows.len() != l.ids.len())
+                && data.catalog.settle().is_ok()
+            {
+                self.save_soon();
+            }
+            drop(files);
             let catalog = &data.catalog;
             let mut songs = self.lib.list();
             let inactive = catalog.inactive_edits();
             if !inactive.is_empty() {
                 songs.retain(|row| !inactive.contains(&row.id.to_string()));
             }
-            let view = json!({"links":data.links,"catalog":catalog,"generation":self.generation.load(Ordering::Relaxed)});
+            let view =
+                json!({"catalog":catalog,"generation":self.generation.load(Ordering::Relaxed)});
             (view, songs)
         };
-        // Only the privacy rule needs these.
+        // File copies and the exchange cursors are internal to the desk.
         if let Some(catalog) = view["catalog"].as_object_mut() {
+            self.account_view(catalog);
             catalog.remove("copies");
+            catalog.remove("heard");
+            catalog.remove("eras");
         }
         if self.discovery.personal {
             // An older install may already have saved a practice take.
@@ -484,217 +656,6 @@ impl Desk {
             ));
         view
     }
-    pub(super) fn analyze_loaded(&self, v: &Value) -> Result<Value> {
-        let id: Id = field(v, "id")?;
-        let rev: u64 = field(v, "rev")?;
-        let side: usize = field(v, "side")?;
-        ensure!(side < DECKS, "Choose a deck");
-        let (clip, marks, shared_room) = {
-            let mode = self.mode.lock();
-            let s = mode.session()?;
-            let shared_room = s.status.lock().role != Actor::Solo;
-            let live = s.live.lock();
-            let d = live.mix.board.decks[side];
-            if d.id != id || d.rev != rev || !d.ready() {
-                return Ok(Value::Null);
-            }
-            (live.mix.clips[side].clone(), d.marks, shared_room)
-        };
-        // Never fetch audio or hold the live lock while measuring a track.
-        let Some(clip) = clip
-            .filter(|c| c.id == id && !c.data.is_empty())
-            .or_else(|| self.lib.cached(id).filter(|c| !c.data.is_empty()))
-        else {
-            return Ok(Value::Null);
-        };
-        if let Some(request) = v.get("phrase_preview") {
-            {
-                let mode = self.mode.lock();
-                let session = mode.session()?;
-                if !shared::supplies_phrases(&session.status.lock(), side, id) {
-                    return Ok(Value::Null);
-                }
-            }
-            let inputs = self.data.lock().catalog.phrase_inputs(id);
-            return shared::preview_phrases(&clip, request, inputs);
-        }
-        if shared_room {
-            // Read only the loaded audio. Never adopt a new grid or write
-            // library metadata for a room deck.
-            let basis = if marks.bar_offset != 0 || marks.phrase_offset != 0 {
-                shared::CueBasis::Phrases
-            } else {
-                shared::CueBasis::Grid
-            };
-            let supplied_here = {
-                let mode = self.mode.lock();
-                let status = mode.session()?.status.lock();
-                shared::supplies_phrases(&status, side, id)
-            };
-            if !supplied_here {
-                return Ok(Value::Null);
-            }
-            let draft = self.lib.measure(&clip);
-            let inputs = self.data.lock().catalog.phrase_inputs(id);
-            return Ok(shared::analysis(&clip, marks, basis, draft, inputs));
-        }
-        let draft = self.lib.measure(&clip);
-        let key = self
-            .lib
-            .lookup(id)
-            .ok()
-            .filter(grids::needs_key)
-            .map(|_| tonality::estimate(&clip.data, &|| true));
-        // The estimate belongs to the file. Two decks may use different
-        // downbeats or phrase offsets on that very same edit.
-        let (changed, basis, inputs) = {
-            let mode = self.mode.lock();
-            let s = mode.session()?;
-            let d = s.planned().decks[side];
-            if d.id != id || d.rev != rev || s.status.lock().role != Actor::Solo {
-                return Ok(Value::Null);
-            }
-            let data = self.data.lock();
-            let local = data.catalog.local.get(&id);
-            let linked = data
-                .catalog
-                .sources()
-                .find_map(|l| l.items.get(&id.to_string()));
-            let mut entries = self.lib.entries.write();
-            let Some(e) = entries.get_mut(&id) else {
-                return Ok(Value::Null);
-            };
-            let key_changed =
-                linked.is_none() && key.is_some_and(|value| grids::apply_key(e, value, local));
-            (
-                shared::adopt(draft.as_deref(), d.marks, marks, e, local, linked.is_some())
-                    || key_changed,
-                cue_basis(
-                    marks,
-                    e,
-                    local,
-                    linked.is_some_and(|l| !l.tempos.is_empty()),
-                ),
-                data.catalog.phrase_inputs(id),
-            )
-        };
-        if changed {
-            self.persist_library()?;
-        }
-        Ok(shared::analysis(&clip, marks, basis, draft, inputs))
-    }
-    fn persist_library(&self) -> Result<()> {
-        self.save()?;
-        self.generation.fetch_add(1, Ordering::Relaxed);
-        Ok(())
-    }
-    fn import_source(&self, v: &Value) -> Result<Value> {
-        // The local music index can rebind while the UI opens its sources.
-        // Serialize before reading the current edition so a queued connect
-        // can reuse the result. Manual imports still have the busy guard.
-        let _automatic = matches!(
-            v["method"].as_str(),
-            Some("connect" | "rebind" | "reopen" | "check" | "detected" | "refresh")
-        )
-        .then(|| self.native.automatic.lock());
-        self.mode.lock().session()?;
-        if v.get("provider").is_some() {
-            return self.other_library(v);
-        }
-        let method = field::<String>(v, "method")?;
-        if !matches!(method.as_str(), "pause" | "resume" | "rebind")
-            && !(method == "connect" && self.data.lock().catalog.source_paused)
-        {
-            self.sync_bp_cache();
-        }
-        if matches!(
-            method.as_str(),
-            "native" | "connect" | "pause" | "resume" | "database" | "restore"
-        ) || (matches!(method.as_str(), "refresh" | "rebind")
-            && self
-                .data
-                .lock()
-                .catalog
-                .linked
-                .as_ref()
-                .is_some_and(|l| l.native))
-        {
-            return self.read_native(&method, v);
-        }
-        let file = match method.as_str() {
-            "detected" => self
-                .discovery
-                .files
-                .get(field::<usize>(v, "index")?)
-                .context("Export not found")?
-                .clone(),
-            "refresh" | "rebind" => self
-                .data
-                .lock()
-                .catalog
-                .linked
-                .as_ref()
-                .context("Choose an export first")?
-                .file
-                .clone(),
-            "choose" if self.qa.is_empty() => {
-                let Some(file) = rfd::FileDialog::new()
-                    .set_title("Link a Rekordbox XML collection")
-                    .add_filter("XML collection", &["xml"])
-                    .pick_file()
-                else {
-                    return Ok(Value::Null);
-                };
-                file
-            }
-            "choose" => self.root.join("Imports/rekordbox.xml"),
-            _ => bail!("Select an XML export"),
-        };
-        self.import_job(false,||{
-            let mut import=exchange::prepare(&file,|i,n|self.advance_import(i,n))?;
-            let dropped=exchange::leftovers::drop_from(&mut import.source.items,&mut import.source.lists);
-            let choices=self.data.lock().catalog.beatport.clone();
-            let mut known=self.lib.list();
-            known.extend(import.audio.iter().cloned());
-            exchange::beatport::project(&mut import.source.items,&mut import.source.lists,&choices,&known,false);
-            import.source.missing=import.source.items.values().filter(|i|!i.issue.is_empty()).count();
-            let report = json!({"items":import.source.items.len(),"lists":import.source.lists.len(),"missing":import.source.missing,"skipped":import.source.skipped_refs});
-            let _guard=self.native.resolving.lock();
-            let saved=self.change(|data| {
-                data.catalog.merge(&self.lib, import);
-                data.catalog.keep_places(&file, &dropped);
-                // Keep the previous exact identities across an XML detour.
-                // A native reconnect rechecks path and stamp before reusing them.
-                if method!="refresh" && method!="rebind" { data.catalog.source_paused=false; }
-                Ok(())
-            });
-            self.native.clear();
-            saved?;
-            self.generation.fetch_add(1, Ordering::Relaxed);
-            Ok(report)
-        })
-    }
-    fn import_job(&self, folder: bool, work: impl FnOnce() -> Result<Value>) -> Result<Value> {
-        {
-            let mut job = self.importing.lock();
-            ensure!(!job.active, "A collection is already importing");
-            *job = Importing {
-                active: true,
-                folder,
-                ..Default::default()
-            };
-        }
-        let result = work();
-        *self.importing.lock() = Importing::default();
-        result
-    }
-    fn advance_import(&self, completed: usize, total: usize) -> Result<()> {
-        let mut state = self.importing.lock();
-        ensure!(!state.cancel, "Import stopped. Your library is unchanged");
-        state.completed = completed;
-        state.total = total;
-        Ok(())
-    }
     /// A hot cue pad: jump to its cue, or save one at the playhead.
     pub(super) fn hot_pad(
         &self,
@@ -706,7 +667,11 @@ impl Desk {
         let jump = {
             let mut data = self.data.lock();
             let imported = data.catalog.imported_cues(d.id);
-            shared::hot_pad(&mut data.catalog.local, &imported, i, d, pad, shift)?
+            let jump = shared::hot_pad(&mut data.catalog.local, &imported, i, d, pad, shift)?;
+            if jump.is_none() {
+                data.catalog.stamp_press(d, Some(pad))?;
+            }
+            jump
         };
         if jump.is_none() {
             self.save_soon();
@@ -715,9 +680,25 @@ impl Desk {
     }
     pub(super) fn adjacent_cue(&self, i: usize, forward: bool, hot_only: bool) -> Result<()> {
         let d = self.prepared(i)?;
+        self.walk(i, &d, forward, hot_only)
+    }
+    fn walk(&self, i: usize, d: &Deck, forward: bool, hot_only: bool) -> Result<()> {
+        let stops = self.preferences.get().stops;
         let data = self.data.lock();
         let cat = &data.catalog;
-        let m = shared::adjacent(&cat.local, cat.imported(d.id), i, &d, forward, hot_only)?;
+        let m = shared::adjacent(
+            &cat.local,
+            cat.imported(d.id),
+            i,
+            d,
+            forward,
+            hot_only,
+            shared::Walk {
+                stops,
+                notes: cat.notes.get(&d.id.to_string()),
+                phrases: Some(&self.phrase_lines.lock()[i]),
+            },
+        )?;
         drop(data);
         self.control(m)
     }
@@ -726,121 +707,18 @@ impl Desk {
         // press on this beat preserves the cue, including its name and color.
         let d = self.prepared(i)?;
         ensure!(d.id == id && d.rev == rev, "Track changed. Press again.");
-        if shared::memory_cue(&mut self.data.lock().catalog.local, &d)? {
+        let saved = {
+            let mut data = self.data.lock();
+            let imported = data.catalog.imported_cues(d.id);
+            let added = shared::memory_cue(&mut data.catalog.local, &imported, &d)?;
+            if added {
+                data.catalog.stamp_press(&d, None)?;
+            }
+            added
+        };
+        if saved {
             self.save_soon();
         }
         Ok(())
-    }
-    fn cue_action(&self, v: &Value) -> Result<()> {
-        let i = field::<usize>(v, "side")?;
-        if v["action"] == "memory" {
-            return self.remember_beat(i, field(v, "id")?, field(v, "rev")?);
-        }
-        let d = self.prepared(i)?;
-        ensure!(
-            d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
-            "The track changed. Reopen its cues"
-        );
-        if v["action"] == "phrases" {
-            return self.edit(v);
-        }
-        let mut data = self.data.lock();
-        let cat = &mut data.catalog;
-        let imported = cat.imported_cues(d.id);
-        let jump = shared::cue_edit(&mut cat.local, &imported, i, &d, v)?;
-        drop(data);
-        match jump {
-            Some(m) => self.control(m),
-            None => self.persist_library(),
-        }
-    }
-    pub(super) fn library_request(&self, cmd: &str, v: &Value) -> Result<Value> {
-        self.mode.lock().session()?;
-        match cmd {
-            "xml" => return self.import_source(v),
-            "cancel_xml" | "cancel_import" => self.importing.lock().cancel = true,
-            "privacy" | "previews" => {
-                // Locking a track locks every copy of its sound, those not read
-                // yet as soon as they are. Unlocking speaks for one file only.
-                let track = (cmd == "privacy")
-                    .then(|| field::<Id>(v, "id").ok())
-                    .flatten();
-                let copies = track
-                    .filter(|_| v["private"] == true)
-                    .map_or_else(Vec::new, |id| self.same_sound(id));
-                if let Some(id) = track.filter(|_| v["private"] == false) {
-                    self.sounds.settle(&[id]);
-                    // The background reader tries again if this fails.
-                    let _ = self.sounds.save(&self.root);
-                }
-                self.change(|data| {
-                    if cmd == "privacy" {
-                        data.catalog
-                            .privacy(v, &self.lib, &self.native.editions())?;
-                        let copies = copies.iter().map(Id::to_string);
-                        data.catalog.private_tracks.extend(copies);
-                    } else {
-                        data.catalog.previews_off = !field::<bool>(v, "enabled")?;
-                    }
-                    Ok(())
-                })?;
-                if let Some(id) = track.filter(|_| v["private"] == true) {
-                    self.compare_again(id);
-                    // The background reader tries again if this fails.
-                    let _ = self.sounds.save(&self.root);
-                }
-                self.generation.fetch_add(1, Ordering::Relaxed);
-                self.clear_previews();
-            }
-            "playlist" => {
-                if v["action"] == "additions" {
-                    return self.edit_additions(v);
-                }
-                if v["action"] == "duplicate" && v["epoch"].as_u64().is_some_and(|epoch| epoch > 0)
-                {
-                    return self.copy_playlist(v);
-                }
-                let key = self.change(|data| data.catalog.list(v, &self.lib, None))?;
-                if v["action"] == "place" {
-                    let mut last = self.last_placement.lock();
-                    let generation = self.generation.fetch_add(1, Ordering::Release) + 1;
-                    *last = Some((generation, key.clone()));
-                } else {
-                    self.generation.fetch_add(1, Ordering::Relaxed);
-                }
-                self.clear_previews();
-                if v["action"] == "create" {
-                    return Ok(json!({"created": key}));
-                }
-            }
-            "cues" => self.cue_action(v)?,
-            "pads" => {
-                {
-                    let mut data = self.data.lock();
-                    [data.catalog.jumps, data.catalog.jumps2] =
-                        shared::jumps(v, data.catalog.jumps())?;
-                }
-                self.persist_library()?;
-            }
-            "bank" => self.bank(
-                field(v, "side")?,
-                field(v, "bank")?,
-                field(v, "page").unwrap_or(0),
-            )?,
-            "pad" => self.pad(
-                field(v, "side")?,
-                field(v, "slot")?,
-                Some((
-                    field(v, "id")?,
-                    field(v, "rev")?,
-                    field(v, "bank")?,
-                    field(v, "page").unwrap_or(0),
-                )),
-                field(v, "down").unwrap_or(true),
-                field(v, "shift").unwrap_or(false),
-            )?,
-            _ => bail!("Unknown library command"),
-        }
-        Ok(Value::Null)
     }
 }

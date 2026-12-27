@@ -1,44 +1,22 @@
-import { useSyncExternalStore } from "react";
 import { Icon } from "./icons";
-import { buildKind } from "./flags";
-import {
-  labEnabled,
-  labFeatures,
-  labKey,
-  type LabFeature,
-} from "./lab-options";
+import { labAvailable, labFeatures, type LabFeature } from "./lab-options";
+import { setSetting, useSetting } from "./settings-store";
 
-const event = "selecta-labs-changed";
-function subscribe(refresh: () => void) {
-  window.addEventListener(event, refresh);
-  window.addEventListener("storage", refresh);
-  return () => {
-    window.removeEventListener(event, refresh);
-    window.removeEventListener("storage", refresh);
-  };
-}
 export function useLab(feature: LabFeature) {
-  return useSyncExternalStore(subscribe, () =>
-    labEnabled(
-      feature,
-      "__TAURI_INTERNALS__" in window,
-      undefined,
-      buildKind() === "testing",
-    ),
-  );
+  const value = useSetting(`labs.${feature}` as const);
+  return labAvailable(feature, "__TAURI_INTERNALS__" in window) && value;
 }
 export function setLab(feature: LabFeature, enabled: boolean) {
-  localStorage.setItem(labKey(feature), String(enabled));
-  window.dispatchEvent(new Event(event));
+  setSetting(`labs.${feature}`, enabled);
 }
 export function LabMark({ feature }: { feature: LabFeature }) {
-  const { tier, name } = labFeatures[feature];
+  const { tier } = labFeatures[feature];
   const candidate = tier === "Candidate";
   return (
     <span
       role="img"
       aria-label={tier}
-      data-hint={name + " · " + tier + " · Settings → Labs"}
+      data-hint={tier}
       style={{
         display: "inline-flex",
         verticalAlign: "middle",

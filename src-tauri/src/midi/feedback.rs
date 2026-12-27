@@ -20,11 +20,13 @@ pub struct Panel {
     pub lead: Option<usize>,
     pub flash: [u32; DECKS],
     pub camelot: bool,
+    pub guidance: bool,
     /// 0 in use. 1 to 5 pick a KEY_STEPS row for the jog key check.
     pub key_step: u8,
-    pub linked: [bool; DECKS],
     pub time: [Option<bool>; DECKS],
     pub bend_only: [bool; DECKS],
+    /// Dark half of a blinking lamp.
+    pub blink: bool,
 }
 /// Which of the three places that can carry the notation ask for Camelot.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -48,6 +50,11 @@ pub const KEY_STEPS: [Notation; 5] = [
     notation(true, true, false),
 ];
 impl Panel {
+    /// Lit with Sync on, blinking while a hand has the deck off the beat.
+    pub fn sync(&self, i: usize) -> bool {
+        let d = &self.board.decks[i];
+        if d.loose { !self.blink } else { d.sync }
+    }
     pub fn notation(&self) -> Notation {
         let on = self.camelot;
         KEY_STEPS
@@ -253,8 +260,8 @@ impl Driver {
                 (84, p.phones.cue[i]),
                 (57, d.part_eq),
                 (92, master),
-                (88, d.sync),
-                (120, d.sync),
+                (88, p.sync(i)),
+                (120, p.sync(i)),
                 (65, d.ready() && d.tempo_lock),
                 (96, d.ready() && d.tempo_lock),
                 (100, d.lock),
@@ -272,9 +279,9 @@ impl Driver {
                 (53, p.quant[i]),
                 (104, p.quant[i]),
                 (23, !p.bend_only[i]),
-                (74, p.linked[i]),
-                (67, p.linked[i]),
                 (72, d.holding),
+                (74, false), // Clear the unassigned Mix Point Link lamp on reconnect.
+                (67, p.guidance),
             ] {
                 self.send(note, n, light(on))
             }
@@ -292,11 +299,16 @@ impl Driver {
             if d.ready() {
                 self.wide(0x10 + idx, angle(d.pos));
                 self.wide(0x1c + idx, angle(d.marks.cue));
-                self.wide(0x14 + idx, (b.bpm(i) * 10.).round().clamp(0., 9999.) as u16);
-                // E1 specifies the end points as 0..9999 for -100..+100%.
+                self.wide(
+                    0x14 + idx,
+                    (b.tempo(i).unwrap_or(0.) * 10.).round().clamp(0., 9999.) as u16,
+                );
+                // Tenths of a percent from -100%, so 1000 is 0.0%, as in the
+                // community FLX10 mapping. E1 prints 9999 as +100%, but 5000
+                // wraps the screen's 16-bit hundredths to -255%.
                 self.wide(
                     0x18 + idx,
-                    (b.base_speed(i) * 4999.5).round().clamp(0., 9999.) as u16,
+                    (b.base_speed(i) * 1000.).round().clamp(0., 2000.) as u16,
                 );
                 let second = if remaining {
                     ((d.length as f64 - d.pos) / HZ).ceil()
@@ -313,7 +325,7 @@ impl Driver {
             }
             self.send(0x9f, 0x20 + idx, light(d.lock));
             self.send(0x9f, 0x18 + idx, light(master));
-            self.send(0x9f, 0x1c + idx, light(d.sync));
+            self.send(0x9f, 0x1c + idx, light(p.sync(i)));
             let mode = p.modes[i].min(7);
             let page = p.pages[i].min(1);
             for (m, n) in [27, 30, 32, 34, 105, 107, 109, 111].into_iter().enumerate() {

@@ -1,4 +1,5 @@
 mod ahead;
+use crate::stage::{self, Card};
 use anyhow::{Context, Result, ensure};
 use parking_lot::{Mutex, RwLock};
 use selecta_engine::*;
@@ -45,15 +46,25 @@ impl LoadJob {
     }
 }
 
-type Draft = Arc<std::sync::OnceLock<Option<Arc<rhythm::Analysis>>>>;
-type OwnRule = Box<dyn Fn(&Entry) -> bool + Send + Sync>;
+type Draft = Arc<std::sync::OnceLock<Option<rhythm::Measured>>>;
+type NameSound = dyn Fn(Id) -> Option<String> + Send + Sync;
+type FindFile = dyn Fn(&Card) -> Option<Entry> + Send + Sync;
+struct OwnFiles {
+    sound: Box<NameSound>,
+    find: Box<FindFile>,
+}
 #[derive(Default, Clone)]
 pub struct Library {
     drafts: Arc<Mutex<HashMap<Id, Draft>>>,
+    analysis_bpm: Arc<RwLock<rhythm::BpmRange>>,
     pub entries: Arc<RwLock<HashMap<Id, Entry>>>,
     cache: Arc<Mutex<ahead::Cache>>,
     decoding: Arc<Mutex<HashMap<Id, Weak<Mutex<()>>>>>,
-    own_copies: Arc<std::sync::OnceLock<OwnRule>>,
+    own_copies: Arc<std::sync::OnceLock<OwnFiles>>,
+    /// Tracks a deck may play while they still arrive. Never in the cache,
+    /// which tools read as whole tracks. Only an approved room load can
+    /// offer the arriving pages to other DJs.
+    arriving: Arc<Mutex<HashMap<Id, Arc<stage::Arriving>>>>,
 }
 impl Library {
     pub fn demos(&self, root: &Path) -> Result<Vec<Id>> {
@@ -105,30 +116,82 @@ impl Library {
             .context("Exact edit missing locally. Import the matching file")
     }
 
-    /// Which tracks a room may learn this computer already has. Without a
-    /// rule it learns of none. Set once, by the app that knows the private ones.
-    pub fn use_own_copies(&self, allow: impl Fn(&Entry) -> bool + Send + Sync + 'static) {
-        let _ = self.own_copies.set(Box::new(allow));
+    pub fn arriving(&self, id: Id) -> Option<Arc<stage::Arriving>> {
+        self.arriving.lock().get(&id).cloned()
     }
-    /// This computer's decode of a track another DJ supplies. It never enters
-    /// the cache, where it would push out this DJ's own loads.
-    pub(super) fn own_copy(&self, id: Id, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
-        let entry = self.lookup(id)?;
-        let allowed = || self.own_copies.get().is_some_and(|allow| allow(&entry));
-        ensure!(allowed(), "Keep this track to yourself");
-        let clip = match self.cached(id) {
+    /// Nothing if another link brings the same track already.
+    pub fn expect(&self, track: stage::Arriving) -> Option<Arc<stage::Arriving>> {
+        use std::collections::hash_map::Entry::Vacant;
+        let mut arriving = self.arriving.lock();
+        let Vacant(slot) = arriving.entry(track.clip.id) else {
+            return None;
+        };
+        Some(slot.insert(Arc::new(track)).clone())
+    }
+    /// The track is whole now, or nobody waits for it any more.
+    pub fn arrived(&self, id: Id, own: Option<Arc<Clip>>) {
+        if let Some(own) = own {
+            self.remember(own);
+        }
+        if let Some(track) = self.arriving.lock().remove(&id) {
+            track.finished();
+        }
+    }
+    /// A deck lacks audio that is on its way. Files wait for it.
+    pub fn starving(&self) -> bool {
+        self.arriving
+            .lock()
+            .values()
+            .any(|a| a.coming.load(Ordering::Relaxed) && !a.urgent().is_empty())
+    }
+
+    /// What the app knows of its files: the name of a track's sound, and the
+    /// file that may hold a room track, unless the room may not learn of it.
+    /// Set once. Without it the room learns of none.
+    pub fn use_own_copies(
+        &self,
+        sound: impl Fn(Id) -> Option<String> + Send + Sync + 'static,
+        find: impl Fn(&Card) -> Option<Entry> + Send + Sync + 'static,
+    ) {
+        let _ = self.own_copies.set(OwnFiles {
+            sound: Box::new(sound),
+            find: Box::new(find),
+        });
+    }
+    pub(super) fn sound(&self, id: Id) -> Option<String> {
+        (self.own_copies.get()?.sound)(id)
+    }
+    /// This computer's decode of the file that may hold a track another DJ
+    /// supplies. It never enters the cache, where it would push out this DJ's
+    /// own loads.
+    pub(super) fn own_copy(
+        &self,
+        card: &Card,
+        current: &dyn Fn() -> bool,
+        found: impl FnOnce(),
+    ) -> Result<Arc<Clip>> {
+        let find = || {
+            let own = self.own_copies.get();
+            own.and_then(|own| (own.find)(card))
+                .context("No file for the room")
+        };
+        let entry = find()?;
+        found();
+        let clip = match self.cached(entry.id) {
             Some(clip) => clip,
             None => decode_while(&entry, current)?,
         };
         // It may have become private meanwhile.
-        ensure!(allowed(), "Keep this track to yourself");
+        ensure!(find()?.id == entry.id, "Keep this track to yourself");
         Ok(clip)
     }
 
     /// Called only by a decode or analysis worker. Hold the map briefly,
     /// then let other edits, playback and selection changes run freely.
-    pub fn measure(&self, c: &Clip) -> Option<Arc<rhythm::Analysis>> {
-        if c.data.is_empty() {
+    pub fn measure(&self, c: &Clip) -> Option<rhythm::Measured> {
+        let (frames, stride) = (c.frames(), Clip::peak_stride(c.frames()));
+        // A room sends only an overview.
+        if frames == 0 || c.peaks.len() != frames.div_ceil(stride) {
             return None;
         }
         let slot = {
@@ -139,24 +202,27 @@ impl Library {
             drafts.entry(c.id).or_default().clone()
         };
         slot.get_or_init(|| {
-            rhythm::detect(&c.peaks, Clip::peak_stride(c.data.len()), c.data.len()).map(Arc::new)
+            let range = *self.analysis_bpm.read();
+            rhythm::detect(&c.peaks, stride, frames).and_then(|a| range.measured(a))
         })
         .clone()
+    }
+    /// Applies only to future measurements on this device.
+    pub fn set_analysis_bpm(&self, range: rhythm::BpmRange) {
+        *self.analysis_bpm.write() = range;
     }
     /// A measurement made where the clip was decoded (a browser Worker),
     /// as `measure` would have made it.
     pub fn measured(&self, id: Id, analysis: Option<rhythm::Analysis>) {
         let slot: Draft = Default::default();
-        let _ = slot.set(analysis.map(Arc::new));
+        let _ = slot.set(analysis.and_then(|a| self.analysis_bpm.read().measured(a)));
         self.drafts.lock().insert(id, slot);
     }
-    pub(super) fn draft_for(&self, d: Deck) -> Option<Marks> {
-        let slot = self.drafts.lock().get(&d.id)?.clone();
+    /// The grid measured while this track was decoded, if it had none.
+    pub(super) fn first_grid(&self, id: Id) -> Option<Marks> {
+        let slot = self.drafts.lock().get(&id)?.clone();
         let result = slot.get()?.as_ref()?;
-        let entries = self.entries.read();
-        let e = entries.get(&d.id)?;
-        (result.recommended && !e.tagged && e.marks == Marks::default() && e.marks == d.marks)
-            .then(|| result.grid_for(d.marks))
+        result.grid_on(self.entries.read().get(&id)?)
     }
     pub fn load(&self, id: Id) -> Result<Arc<Clip>> {
         self.load_while(id, &|| true)

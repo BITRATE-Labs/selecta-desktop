@@ -64,14 +64,12 @@ export function DiscoveryBar({
         <>
           <button
             aria-pressed={!discover}
-            data-hint="Favor marked mixes and past pairings"
             onClick={() => change(false, scopeKey)}
           >
             Recommended
           </button>
           <button
             aria-pressed={discover}
-            data-hint="Favor recent tracks and untried pairings. Hover ⇊ for matching bass delays."
             onClick={() => change(true, scopeKey)}
           >
             <LabMark feature="discover" /> Discover
@@ -94,7 +92,6 @@ export function DiscoveryBar({
       <select
         aria-label="Key preference"
         className={mode === "normal" ? "" : "historyActive"}
-        data-hint="Rank parallel keys such as 4A and 7B. A favors minor, B favors major. Key filters still apply."
         value={mode}
         onChange={(e) => setMode(keyMode(e.target.value))}
       >
@@ -106,7 +103,6 @@ export function DiscoveryBar({
       </select>
       <select
         aria-label="Performance history"
-        data-hint="Based on saved performances. Pairings compare with any loaded track."
         className={filter === "all" ? "" : "historyActive"}
         value={filter}
         onChange={(e) => setFilter(historyFilter(e.target.value))}

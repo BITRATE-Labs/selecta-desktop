@@ -1,24 +1,34 @@
 //! Browser pads persist exact frame ranges. The page supplies audio from
 //! its decoder worker, keeping only the editor source and assigned cuts.
 use super::*;
+pub(super) use selecta_desk::samples::Pad;
+use selecta_desk::samples::{self, Edit};
 use selecta_engine::take::Audition;
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Pad {
-    name: String,
-    cut: SampleCut,
-    #[serde(skip)]
-    prepared: Option<Arc<Clip>>,
-    #[serde(skip)]
-    failed: bool,
+impl Shelf {
+    pub(super) fn follow(&mut self) {
+        for pad in self
+            .samples
+            .iter_mut()
+            .flatten()
+            .filter(|p| p.saved.marker.is_some())
+        {
+            let id = pad.saved.cut.source;
+            let mut saved = pad.saved.clone();
+            if saved.follow(
+                self.local.get(&id),
+                std::iter::empty(),
+                self.notes.get(&id.to_string()),
+            ) {
+                pad.refresh(saved);
+            }
+        }
+    }
 }
 
 impl Desk {
     pub(super) fn sample_labels(&self) -> Value {
-        Value::Array(self.shelf.lock().samples.iter().enumerate().filter_map(|(index, p)| {
-            let p = p.as_ref()?;
-            Some(json!({"index":index,"name":p.name,"cut":p.cut,"ready":p.prepared.is_some(),"failed":p.failed}))
-        }).collect())
+        samples::labels(&self.shelf.lock().samples)
     }
 
     pub(super) fn sample_wanted(&self) -> Result<Vec<Id>> {
@@ -26,78 +36,44 @@ impl Desk {
             let mut ids = s.wanted();
             // Let deck loads go first, then restore a single source at a time.
             if ids.is_empty()
-                && s.status.lock().role == Actor::Solo
+                && samples::solo(s)
                 && let Some(pad) = self
                     .shelf
                     .lock()
                     .samples
                     .iter()
                     .flatten()
-                    .find(|p| !p.failed && p.prepared.is_none())
+                    .find(|p| p.waiting())
             {
-                ids.push(pad.cut.source);
+                ids.push(pad.saved.cut.source);
             }
             ids
         })
     }
 
     pub(super) fn restore_samples(&self, id: Id, clip: Option<&Clip>) {
+        let mut replaced = false;
         for p in self
             .shelf
             .lock()
             .samples
             .iter_mut()
             .flatten()
-            .filter(|p| p.cut.source == id && p.prepared.is_none())
+            .filter(|p| p.saved.cut.source == id)
         {
-            p.prepared = clip.and_then(|c| p.cut.extract(c).ok());
-            p.failed = p.prepared.is_none();
+            let cut = p.saved.cut;
+            replaced |= p.restore(cut, || clip.and_then(|c| cut.extract(c).ok()));
+        }
+        if replaced {
+            let _ =
+                self.session(|s| samples::trim(s, || samples::armed(&self.shelf.lock().samples)));
         }
     }
 
     pub(super) fn resolve_sample(&self, s: &Session, m: &mut Change) -> Result<()> {
-        m.cut = None;
-        if m.value <= 0. {
-            return Ok(());
-        }
-        ensure!(
-            (1.0..=16.).contains(&m.value) && m.value.fract() == 0.,
-            "Choose a pad"
-        );
-        let i = m.value as usize - 1;
-        {
-            let status = s.status.lock();
-            if let Some(group) = &status.group {
-                if let Some(pad) = group.samples.iter().find(|p| p.index == i) {
-                    ensure!(
-                        !pad.failed,
-                        "Choose this sample again. Its source is unavailable"
-                    );
-                    ensure!(
-                        pad.ready,
-                        "Sending the sample. Press the pad again when ready"
-                    );
-                    m.cut = Some(pad.cut);
-                }
-                return Ok(());
-            }
-            if status.role != Actor::Solo {
-                return Ok(());
-            }
-        }
-        if let Some(saved) = &self.shelf.lock().samples[i] {
-            ensure!(!saved.failed, "Reopen the original file in Sampler");
-            let audio = saved
-                .prepared
-                .clone()
-                .context("Sample is loading. Press the pad again when ready")?;
-            let mut live = s.live.lock();
-            if !live.mix.sample_ready(&saved.cut) {
-                live.mix.prepare_sample(saved.cut, audio)?;
-            }
-            m.cut = Some(saved.cut);
-        }
-        Ok(())
+        samples::resolve(s, m, |i| {
+            self.shelf.lock().samples[i].as_ref().map(Pad::sound)
+        })
     }
 
     fn source_clip(&self, id: Id) -> Option<Arc<Clip>> {
@@ -136,7 +112,7 @@ impl Desk {
             let frames = clip.frames();
             self.sample_source = Some(clip);
             return Ok(
-                json!({"id":id,"title":entry.title,"artist":entry.artist,"marks":entry.marks,"frames":frames,"limit":SampleCut::LIMIT,"private":self.private(id),"overview":overview}),
+                json!({"id":id,"title":entry.title,"artist":entry.artist,"marks":entry.marks,"has_grid":entry.gridded(),"frames":frames,"limit":SampleCut::LIMIT,"private":self.private(id),"overview":overview}),
             );
         }
         if cmd == "sample_wave" {
@@ -159,10 +135,10 @@ impl Desk {
             }
             return Ok(Value::Null);
         }
-        let source = |cut: SampleCut| {
+        let source = |id: Id| {
             self.sample_source
                 .as_ref()
-                .filter(|c| c.id == cut.source)
+                .filter(|c| c.id == id)
                 .cloned()
                 .context("Reopen the sample source")
         };
@@ -176,51 +152,28 @@ impl Desk {
                 separate || (solo && live.idle_for_preview()),
                 "Preview needs separate headphones while playing or in a room"
             );
-            live.audition = Some(Audition::new(source(cut)?, cut, separate)?);
+            live.audition = Some(Audition::new(source(cut.source)?, cut, separate)?);
             return Ok(json!(separate));
         }
-        let index: usize = field(v, "index")?;
-        ensure!(index < 16, "Choose one of the 16 sampler pads");
-        let sample = if v["clear"] == true {
-            None
+        let edit = if v.get("unlink").is_some() {
+            Edit::unlink(v, &self.shelf.lock().samples)?
         } else {
-            let cut: SampleCut = field(v, "cut")?;
-            let protected = self.private(cut.source);
-            if v["room"] == true && protected {
-                ensure!(
-                    v["confirm"] == true,
-                    "Confirm sharing this private cut with the room"
-                );
-            }
-            let clip = source(cut)?;
-            let audio = cut.extract(&clip)?;
-            let name = field::<String>(v, "name")?
-                .trim()
-                .chars()
-                .filter(|c| !c.is_control() && !matches!(c, '/' | '\\'))
-                .take(32)
-                .collect::<String>();
-            ensure!(!name.is_empty(), "Give this pad a name");
-            Some((cut, audio, name))
+            Edit::prepare(v, |id| self.private(id), source)?
         };
-
-        if v["room"] == true {
-            let previous: Option<u64> = field(v, "previous")?;
-            s.assign_sample(index, previous, sample)?;
-        } else {
-            ensure!(
-                s.status.lock().role == Actor::Solo,
-                "Use the room sampler when connected"
-            );
+        if let Some(mut edit) = edit.route(s, v)? {
             let mut shelf = self.shelf.lock();
-            shelf.samples[index] = sample.map(|(cut, audio, name)| Pad {
-                name,
-                cut,
-                prepared: Some(audio),
-                failed: false,
-            });
-            let armed: Vec<_> = shelf.samples.iter().flatten().map(|p| p.cut).collect();
-            s.live.lock().mix.keep_samples(&armed);
+            if let Some(pad) = &mut edit.pad {
+                let id = pad.saved.cut.source;
+                pad.saved.link(
+                    v,
+                    shelf.samples[edit.index].as_ref().map(|p| &p.saved),
+                    shelf.local.get(&id),
+                    std::iter::empty(),
+                    shelf.notes.get(&id.to_string()),
+                )?;
+            }
+            edit.install(&mut shelf.samples);
+            samples::trim(s, || samples::armed(&shelf.samples));
             self.dirty.set(true);
         }
         Ok(Value::Null)
@@ -230,6 +183,160 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn desk_with_range(id: Id) -> Result<(Desk, Arc<Clip>)> {
+        let signal = [[0.25; 2]; 512].into_iter().chain([[-0.25; 2]; 512]);
+        let clip = Arc::new(Clip::new(id, signal.collect()));
+        let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+        let row = demo_entry(0, "Range", id, 4096, 1024);
+        desk.request(json!({"cmd":"add_rows","rows":[row]}))?;
+        desk.core.lib.remember(clip.clone());
+        desk.session(|s| {
+            let mut live = s.live.lock();
+            live.mix.board.decks[3] = Deck {
+                id,
+                rev: 1,
+                length: 1024,
+                ..Default::default()
+            };
+            live.mix.clips[3] = Some(clip.clone());
+        })?;
+        Ok((desk, clip))
+    }
+
+    fn press(desk: &Desk) -> Result<SampleCut> {
+        desk.session(|s| -> Result<SampleCut> {
+            let mut m = s.change(0, Op::Sample, 16.);
+            desk.resolve_sample(s, &mut m)?;
+            s.request(m)?;
+            s.pump();
+            m.cut.context("Missing sampler assignment")
+        })?
+    }
+
+    fn render(desk: &Desk, n: usize, sign: f32) -> Result<()> {
+        let mut frames = vec![Output::default(); n];
+        desk.session(|s| {
+            s.live.lock().render(&mut frames);
+        })?;
+        assert!(frames.iter().all(|f| f.sampler[0] * sign > 0.));
+        Ok(())
+    }
+
+    fn finish_playing_cut(
+        desk: &mut Desk,
+        clip: &Clip,
+        old: SampleCut,
+        next: SampleCut,
+    ) -> Result<()> {
+        // The old pad is already sounding when the replacement audio arrives.
+        assert_eq!(press(desk)?, old);
+        render(desk, 64, 1.)?;
+        desk.clip_begin(clip.data.len())?;
+        desk.incoming
+            .as_mut()
+            .unwrap()
+            .extend_from_slice(&clip.data);
+        desk.clip_end(clip.id, &clip.wave(), b"null")?;
+        assert!(desk.sample_wanted()?.is_empty());
+        render(desk, 448, 1.)?;
+        assert_eq!(desk.session(|s| s.live.lock().mix.board.sampler.mask)?, 0);
+        assert_eq!(press(desk)?, next);
+        render(desk, 64, -1.)?;
+        Ok(())
+    }
+
+    fn unlink_range(desk: &mut Desk, old: SampleCut, next: SampleCut, key: &str) -> Result<()> {
+        let stale = json!({"cmd":"sample_edit","index":15,"unlink":key,"cut":old});
+        assert!(desk.request(stale).is_err());
+        desk.request(json!({"cmd":"sample_edit","index":15,"unlink":key,"cut":next}))?;
+        Ok(())
+    }
+
+    fn check_detached(desk: &mut Desk, next: SampleCut) -> Result<()> {
+        assert!(desk.sample_labels()[0].get("marker").is_none());
+        assert_eq!(desk.sample_labels()[0]["name"], "Last");
+        assert_eq!(press(desk)?, next);
+        let (_, bytes) = desk.store().unwrap();
+        let restored = Desk::open(b"", b"", &bytes, b"[]")?;
+        assert_eq!(restored.sample_labels()[0]["cut"], json!(next));
+        assert!(restored.sample_labels()[0].get("marker").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_playing_pad_finishes_its_cut_when_the_page_supplies_a_moved_range() -> Result<()> {
+        let id = Id([42; 32]);
+        let key = "mine-0123456789abcdef";
+        let (mut desk, clip) = desk_with_range(id)?;
+        let put = |desk: &mut Desk, was: Value, now: Value| {
+            desk.request(json!({
+            "cmd":"cues","side":3,"rev":1,"id":id,"action":"put","puts":[{"key":key,"was":was,"now":now}]
+        }))
+        };
+        let state = |at: usize, end: usize, name: &str| {
+            json!({"at":at,"end":end,"memory":false,
+            "pad":null,"name":name,"art":null,"note":"","hidden":false,"hover":false})
+        };
+        let first = state(0, 512, "First");
+        put(&mut desk, Value::Null, first.clone())?;
+        let old = SampleCut {
+            source: id,
+            start: 0,
+            end: 512,
+        };
+        let next = SampleCut {
+            source: id,
+            start: 512,
+            end: 1024,
+        };
+        desk.request(json!({"cmd":"sample_open","id":id}))?;
+        desk.request(
+            json!({"cmd":"sample_edit","cut":old,"index":15,"name":"First","marker":key}),
+        )?;
+        assert_eq!(desk.sample_labels()[0]["marker"], key);
+        let midway = state(12, 300, "Move");
+        let final_state = state(512, 1024, "Last");
+        put(&mut desk, first, midway.clone())?;
+        put(&mut desk, midway, final_state.clone())?;
+        assert_eq!(desk.sample_labels()[0]["name"], "Last");
+        assert_eq!(desk.sample_wanted()?, vec![id]);
+        finish_playing_cut(&mut desk, &clip, old, next)?;
+        unlink_range(&mut desk, old, next, key)?;
+        put(&mut desk, final_state, state(0, 512, "No longer followed"))?;
+        check_detached(&mut desk, next)
+    }
+
+    #[test]
+    fn browser_reopens_an_old_pad_and_follows_only_a_linked_cut() -> Result<()> {
+        let id = Id([3; 32]);
+        let old = json!({"name":"Sample", "cut":{"source":id,"start":42,"end":64}});
+        let mut shelf = Shelf::default();
+        assert!(json!(shelf).get("notes").is_none());
+        shelf.samples[0] = Some(serde_json::from_value(old.clone())?);
+        shelf.samples[1] = Some(serde_json::from_value(old.clone())?);
+        shelf.samples[1].as_mut().unwrap().saved.marker = Some("a".into());
+        shelf
+            .notes
+            .entry(id.to_string())
+            .or_default()
+            .places
+            .push(catalog::Cue {
+                key: "a".into(),
+                at: 12,
+                end: Some(47),
+                name: "Intro".into(),
+                ..Default::default()
+            });
+        let mut next: Shelf = serde_json::from_value(json!(shelf))?;
+        next.follow();
+        assert_eq!(json!(next.samples[0]), old);
+        assert_eq!(
+            json!(next.samples[1]),
+            json!({"name":"Intro", "cut":{"source":id,"start":12,"end":47}, "marker":"a"})
+        );
+        Ok(())
+    }
 
     #[test]
     fn cue_preview_checks_route_and_stays_out_of_master() -> Result<()> {
@@ -273,7 +380,7 @@ mod tests {
         let row = demo_entry(0, "Sample", id, 8192, 2048);
         let clip = Arc::new(Clip::new(id, vec![[0.3, 0.3]; 2048]));
         let mut desk = Desk::open(b"", b"", b"", b"[]")?;
-        desk.request(json!({"cmd":"add_rows","rows":[row],"analyze":false}))?;
+        desk.request(json!({"cmd":"add_rows","rows":[row]}))?;
         desk.core.lib.remember(clip.clone());
         assert_eq!(
             desk.request(json!({"cmd":"sample_open","id":id}))?["frames"],
@@ -326,7 +433,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .extend_from_slice(&clip.data);
-        desk.clip_end(id, clip.peaks.as_flattened(), b"null")?;
+        desk.clip_end(id, &clip.wave(), b"null")?;
         assert_eq!(desk.snapshot(false)["samples"][0]["ready"], true);
         desk.request(hit)?;
         desk.request(json!({"cmd":"sample_edit","index":8,"clear":true}))?;

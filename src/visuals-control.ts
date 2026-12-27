@@ -1,0 +1,671 @@
+import { useSetting, setSetting } from "./settings-store";
+import { registerVisualActions } from "./agent-app";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { send } from "./api";
+import type { PreviewStats } from "./stage-resolution";
+import { builtIn, destinationName as label } from "./destinations";
+import type { Told } from "./visual-outputs";
+import { usual } from "./shader/director";
+import { enabled } from "./shader/scenes";
+import { parseLayout } from "./stage-layout";
+import {
+  agentScene,
+  assign,
+  cueOf,
+  shaderId,
+  surfacesOf,
+  autoCue,
+  stillOnCue,
+  chooseClip,
+  hasWebcam,
+  loadVenue,
+  sceneTargets,
+  transitionMs,
+  validMedia,
+  type MusicCue,
+  type Inventory,
+  type Draft,
+  type Program,
+  type VisualScene,
+  type Venue,
+  type Tag,
+} from "./visual-show";
+import { useCameraNeed } from "./camera-controls";
+
+type DeskShow = Draft & { program?: Program };
+type Stage = { url?: string; clients?: number };
+const blank: Inventory = { media: [], layouts: {}, shows: {} };
+function privateDraft(s: DeskShow): Draft {
+  const { draft, selected, banks, tags, bank } = s;
+  return { draft, selected, banks, tags, bank };
+}
+
+function readShows(list: Inventory) {
+  return {
+    simple: loadVenue("simple", list, builtIn.simple),
+    orbit: loadVenue("orbit", list, builtIn.orbit),
+  };
+}
+
+function screenGroup({ group, id }: VisualScene["zones"][number]) {
+  if (typeof group === "string" && group) return group;
+  if (id === "tv-front") return "Front";
+  if (id.startsWith("tv-")) return "Pillars";
+  if (id.startsWith("deck-")) return "Decks";
+  if (id.startsWith("ring-")) return "Ring";
+  return id === "laptop" ? "Laptop" : "";
+}
+
+function groupScreens(draft: VisualScene) {
+  const groups = new Map<string, string[]>();
+  groups.set("Visuals", sceneTargets(draft));
+  for (const z of draft.zones) {
+    if (z.id === "dmx") continue;
+    const group = screenGroup(z);
+    if (group) groups.set(group, [...(groups.get(group) ?? []), z.id]);
+  }
+  return groups;
+}
+
+function matchingLayouts(layouts: Inventory["layouts"], venue: Venue) {
+  const choices: [string, VisualScene][] = [
+    [label[venue], builtIn[venue]],
+    ...Object.entries(layouts).filter(
+      ([, l]) => String(l?.size) === String(builtIn[venue].size),
+    ),
+  ];
+  return choices.map(([name, layout]) => ({
+    name,
+    layout,
+    signature: JSON.stringify(layout),
+  }));
+}
+
+function visibleScene(live: VisualScene, selected: string[], venue: Venue) {
+  const showing = surfacesOf(live, selected, venue).map(
+      (id) => cueOf(live.zones.find((z) => z.id === id)!) ?? "",
+    ),
+    pinned = showing.map(shaderId).find((id) => id && id !== "auto"),
+    follows = showing.includes("+auto"),
+    file = showing.find((cue) => cue && !shaderId(cue)),
+    laptop = live.zones.find((z) => z.id === "laptop");
+  return { showing, pinned, follows, file, laptop };
+}
+
+/** One controller for the deck monitor, the switcher and the private layout editor. */
+export function useVisuals() {
+  const dock = useSetting("visuals.dock");
+  const moveDock = (side: string) => setSetting("visuals.dock", side);
+  const [open, display] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [stage, setStage] = useState<Stage>({});
+  const [data, setData] = useState<Inventory>(blank);
+  const [venue, changeVenue] = useState<Venue>(() =>
+    localStorage.getItem("selecta-monitor-venue") === "orbit"
+      ? "orbit"
+      : "simple",
+  );
+  const [shows, setShows] = useState(() => readShows(blank));
+  const [auto, setAuto] = useState(false);
+  const [mode, setMode] = useState<"fade" | "cut">("fade");
+  const [pending, setPending] = useState(false);
+  const [measured, setMeasured] = useState<PreviewStats>();
+  const [told, tell] = useState<Told>({});
+  const [ready, setReady] = useState<string>();
+  const [retry, retryPreview] = useState(0);
+  const edits = useRef(0);
+  const agentEdit = useRef<number | undefined>(undefined);
+  const [error, warn] = useState("");
+  const [mediaError, badMedia] = useState("");
+  const [saved, setSaved] = useState(true);
+  const [history, remember] = useState<VisualScene[]>([]);
+  const [tab, browse] = useState<"bank" | "all" | "layouts" | "laptop">(
+    "layouts",
+  );
+  const view = tab === "laptop" && venue !== "orbit" ? "layouts" : tab,
+    all = view === "all",
+    clips = all || view === "bank";
+  const [relink, setRelink] = useState("");
+  const music = useRef<MusicCue | undefined>(undefined);
+  const queued = useRef<
+    { layout: VisualScene; clock: MusicCue; at: number } | undefined
+  >(undefined);
+  const starting = useRef(false);
+  const taking = useRef<Promise<unknown>>(Promise.resolve());
+  const last = useRef<VisualScene | undefined>(undefined);
+  const saving = useRef(false);
+  const state = shows[venue],
+    { draft, program, selected, banks, bank, tags } = state;
+  const current = banks[bank];
+  const rack = current.clips;
+  const base = stage.url ?? "";
+  const sharesWindow = (scene?: VisualScene) =>
+    scene?.zones.some((z) => z.id === "laptop" && z.content === "window");
+  // Showing the window or the DJ's face starts with the DJ's own Take.
+  const newWindow = (scene: VisualScene) =>
+      sharesWindow(scene) && !sharesWindow(program?.layout),
+    newWebcam = (scene: VisualScene) =>
+      hasWebcam(scene) && !hasWebcam(program?.layout),
+    needsOwnTake = (scene: VisualScene) => newWindow(scene) || newWebcam(scene);
+  useCameraNeed(loaded, shows);
+  const signature = useMemo(() => JSON.stringify(draft), [draft]);
+  const liveLayout = program?.layout;
+  const liveSignature = useMemo(() => JSON.stringify(liveLayout), [liveLayout]);
+  const active = ready === signature && !!base && !pending;
+  // Edited in Layout, or never sent: only then there is something to compare.
+  const edited = signature !== liveSignature;
+  const direction = data.director ?? usual;
+  const live = liveLayout ?? draft;
+  const { showing, pinned, follows, file, laptop } = useMemo(
+    () => visibleScene(live, selected, venue),
+    [live, selected, venue],
+  );
+  const screen = follows ? told.onScreen : { scene: pinned };
+  const groups = useMemo(() => groupScreens(draft), [draft]);
+  const whole =
+    venue === "simple" ||
+    groups.get("Visuals")!.every((id) => selected.includes(id));
+  const layouts = useMemo(
+    () => matchingLayouts(data.layouts, venue),
+    [data.layouts, venue],
+  );
+  const stopAuto = () => {
+    setAuto(false);
+    queued.current = undefined;
+  };
+
+  async function report(list: Inventory, initial: typeof shows) {
+    const link = await send<Stage>("stage");
+    return {
+      enabled: !!link.url,
+      clients: link.clients ?? 0,
+      media: list.media,
+      layouts: Object.entries(list.layouts).map(([name, layout]) => ({
+        name,
+        size: layout?.size,
+      })),
+      outputs: (["simple", "orbit"] as const).map((key) => ({
+        venue: key,
+        preview: initial[key].draft.name,
+        program: list.shows[key]?.layout.name,
+        revision: list.shows[key]?.revision ?? 0,
+      })),
+      saved,
+      auto,
+      monitor: dock,
+    };
+  }
+
+  function checkEdit(revision: number, expected: unknown, live?: Program) {
+    if (
+      pending ||
+      saving.current ||
+      starting.current ||
+      revision !== edits.current
+    )
+      throw Error("Visuals are being edited");
+    if (!saved && agentEdit.current !== revision)
+      throw Error("Save the current draft before replacing it");
+    if (expected !== undefined && expected !== (live?.revision ?? 0))
+      throw Error("Program changed. Read visuals again");
+  }
+
+  useEffect(() =>
+    registerVisualActions(async (input, agentRequest) => {
+      const revision = edits.current;
+      const list = await send<Inventory>("visuals", { action: "list" });
+      const initial = loaded ? shows : readShows(list);
+      if (!input) return report(list, initial);
+      const {
+        action,
+        venue: target,
+        name,
+        layout,
+        fadeMs,
+      } = agentScene(input, list);
+      checkEdit(revision, input.revision, list.shows[target]);
+      stopAuto();
+      setPending(true);
+      try {
+        const link = await send<Stage>("stage", { enable: true, agentRequest });
+        if (revision !== edits.current) throw Error("Draft changed");
+        const next =
+          action === "take"
+            ? {
+                ...(await send<Program>("visuals", {
+                  action: "take",
+                  venue: target,
+                  layout,
+                  fadeMs,
+                  agentRequest,
+                  expectedRevision: list.shows[target]?.revision ?? 0,
+                })),
+                layout,
+              }
+            : initial[target].program;
+        setStage(link);
+        setData(list);
+        setLoaded(true);
+        if (revision === edits.current) {
+          setShows({
+            ...initial,
+            [target]: {
+              ...initial[target],
+              draft: layout,
+              selected: sceneTargets(layout),
+              program: next,
+            },
+          });
+          setSaved(
+            JSON.stringify(list.library?.[target]?.draft) ===
+              JSON.stringify(layout),
+          );
+          agentEdit.current = ++edits.current;
+          remember([]);
+          setReady(undefined);
+          changeVenue(target);
+        } else if (action === "take") {
+          setShows((prev) => ({
+            ...prev,
+            [target]: { ...prev[target], program: next },
+          }));
+        }
+        return {
+          venue: target,
+          action,
+          name,
+          program: next?.layout.name,
+          revision: next?.revision ?? 0,
+        };
+      } finally {
+        setPending(false);
+      }
+    }),
+  );
+
+  const start = useCallback(async () => {
+    if (starting.current) return;
+    starting.current = true;
+    display(true);
+    warn("");
+    try {
+      const link = await send<Stage>("stage", { enable: true });
+      setStage(link);
+      if (!loaded) {
+        const list = await send<Inventory>("visuals", { action: "list" });
+        setData(list);
+        setShows(readShows(list));
+        setLoaded(true);
+      }
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      starting.current = false;
+    }
+  }, [loaded]);
+  useEffect(() => {
+    const show = () => void start();
+    window.addEventListener("open-visuals", show);
+    return () => window.removeEventListener("open-visuals", show);
+  }, [start]);
+  useEffect(() => {
+    if (!loaded && dock === "off") return;
+    let live = true;
+    const read = () =>
+      void send<Stage>("stage")
+        .then((s) => {
+          if (!live) return;
+          setStage((old) =>
+            old.url === s.url && old.clients === s.clients ? old : s,
+          );
+          if (!s.url) {
+            setAuto(false);
+            queued.current = undefined;
+            setReady(undefined);
+          }
+        })
+        .catch((e) => {
+          if (live) warn(String(e));
+        });
+    read();
+    const timer = setInterval(read, 2500);
+    window.addEventListener("stage-change", read);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("stage-change", read);
+    };
+  }, [loaded, dock]);
+  // The page behind the live picture says what it shows.
+  useEffect(() => {
+    const hear = (e: MessageEvent) => {
+      if (base && e.origin === new URL(base).origin && e.data?.stage)
+        tell(e.data.stage);
+    };
+    window.addEventListener("message", hear);
+    return () => window.removeEventListener("message", hear);
+  }, [base]);
+  function patch(update: Partial<Draft>, undo = true) {
+    if (update.draft && undo) remember((h) => [...h.slice(-29), draft]);
+    setShows((s) => ({ ...s, [venue]: { ...s[venue], ...update } }));
+    edits.current++;
+    setSaved(false);
+  }
+  function edit(update: Partial<Draft>) {
+    stopAuto();
+    patch(update);
+  }
+  async function save() {
+    if (saving.current) return;
+    saving.current = true;
+    const revision = edits.current;
+    try {
+      parseLayout(draft);
+      await send("visuals", {
+        action: "save",
+        library: {
+          simple: privateDraft(shows.simple),
+          orbit: privateDraft(shows.orbit),
+        },
+      });
+      if (revision === edits.current) setSaved(true);
+      warn("");
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      saving.current = false;
+    }
+  }
+  // What is live needs no saving by hand. A draft that differs is private.
+  useEffect(() => {
+    if (loaded && !saved && !edited && !pending) void save();
+  });
+  function selectScene(layout: VisualScene) {
+    go(() => layout);
+    patch({ selected: sceneTargets(layout) }, false);
+  }
+  const air = (to: Venue, program?: Program) =>
+    setShows((s) => ({ ...s, [to]: { ...s[to], program } }));
+  /** One after the other. A quick second click builds on the first, so it
+   * cannot bring back a webcam or window that is just leaving. */
+  function publish(layout: VisualScene, fade = mode, to = venue) {
+    const { program: before } = shows[to];
+    last.current = layout;
+    setPending(true);
+    air(to, { revision: 0, fadeMs: 0, ...before, layout });
+    const done = taking.current.then(() => put(layout, fade, to, before));
+    taking.current = done;
+    return done;
+  }
+  /** Every way to the screen but the Take button. */
+  function take(layout: VisualScene, fade = mode) {
+    if (base && !needsOwnTake(layout)) void publish(layout, fade);
+  }
+  async function put(
+    layout: VisualScene,
+    fade: typeof mode,
+    venue: Venue,
+    before?: Program,
+  ) {
+    warn("");
+    try {
+      parseLayout(layout);
+      const snapshot = await send<Program>("visuals", {
+        action: "take",
+        venue,
+        layout,
+        fadeMs: transitionMs(
+          fade,
+          music.current?.playing ? music.current.bpm : 0,
+        ),
+      });
+      // The desk answers in its own order. That is no edit.
+      if (last.current === layout) air(venue, { ...snapshot, layout });
+      return true;
+    } catch (e) {
+      air(venue, before);
+      stopAuto();
+      warn(String(e));
+      return false;
+    } finally {
+      if (last.current === layout) setPending(false);
+    }
+  }
+  /** On screen now. What is still being edited in Layout stays there. */
+  function go(change: (scene: VisualScene) => VisualScene, fade = mode) {
+    stopAuto();
+    warn("");
+    try {
+      const next = edited && program ? change(program.layout) : change(draft);
+      parseLayout(next);
+      patch({ draft: edited && program ? change(draft) : next });
+      take(next, fade);
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  const cue = (name: string) =>
+    go((s) => assign(s, surfacesOf(s, selected, venue), name));
+  function direct(change: Partial<typeof direction>) {
+    setData(({ director: d = usual, ...rest }) => ({
+      ...rest,
+      director: { ...d, ...change, uses: { ...d.uses, ...change.uses } },
+    }));
+    send("visuals", { action: "director", ...change }).catch((e) =>
+      warn(String(e)),
+    );
+  }
+  /** One screen of many keeps the visual it is given. Else the Director has it
+   * from here. */
+  function show(scene: string) {
+    if (!whole) return cue("+" + scene);
+    direct({ scene });
+    if (showing.some((cue) => cue !== "+auto")) cue("+auto");
+  }
+  function pace(every: number) {
+    const scene = screen?.scene,
+      starts = whole && !follows;
+    direct({ every, ...(whole && (!every || starts) && scene && { scene }) });
+    if (every && starts) cue("+auto");
+  }
+  function next(tag?: Tag) {
+    if (tag) {
+      const name = chooseClip(rack, file, tags, tag);
+      if (!name || !music.current) return;
+      const layout = assign(draft, selected, name);
+      queued.current = {
+        ...{ layout, clock: music.current, at: performance.now() },
+      };
+      patch({ draft: layout });
+      warn("");
+    } else if (file) {
+      const name = chooseClip(rack, file, tags);
+      if (name) cue(name);
+    } else {
+      const ids = enabled(direction.uses),
+        at = ids.indexOf(screen?.scene ?? "");
+      show(told.onScreen?.next || ids[(at + 1) % ids.length]);
+    }
+  }
+  function onMusic(m: MusicCue) {
+    const tag = autoCue(music.current, m);
+    music.current = m;
+    const pendingCue = queued.current;
+    if (pendingCue) {
+      if (!stillOnCue(pendingCue.clock, m, performance.now() - pendingCue.at))
+        queued.current = undefined;
+      else if (pendingCue.layout === draft && auto && active) {
+        queued.current = undefined;
+        take(draft);
+      }
+      return;
+    }
+    if (tag && auto && active && !needsOwnTake(draft)) next(tag);
+  }
+  function onReady(ok: boolean, message?: string) {
+    setReady(ok ? signature : undefined);
+    badMedia(message ?? "");
+    if (message) {
+      stopAuto();
+      return;
+    }
+  }
+  function setClips(clips: string[]) {
+    edit({ banks: banks.map((b, i) => (i === bank ? { ...b, clips } : b)) });
+  }
+  function changeLogo(change: Record<string, unknown>) {
+    send<Inventory["logo"]>("visuals", { action: "logo", ...change }).then(
+      (logo) => setData((d) => ({ ...d, logo })),
+      (e) => warn(String(e)),
+    );
+  }
+  async function addMedia() {
+    stopAuto();
+    warn("");
+    try {
+      const files = await send<string[]>("visuals", { action: "import" });
+      if (!files.length) return;
+      setData((d) => ({ ...d, media: [...new Set([...d.media, ...files])] }));
+      setClips([...new Set([...current.clips, ...files])]);
+      browse("bank");
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  function replace(old: string, value: string) {
+    if (!old || !validMedia(value)) return;
+    const layout = assign(
+      draft,
+      draft.zones.filter((z) => z.src === old).map((z) => z.id),
+      value,
+    );
+    edit({
+      draft: layout,
+      banks: banks.map((b) => ({
+        ...b,
+        clips: [...new Set(b.clips.map((c) => (c === old ? value : c)))],
+      })),
+    });
+    setRelink("");
+  }
+
+  function pickVenue(next: Venue) {
+    stopAuto();
+    music.current = undefined;
+    remember([]);
+    setReady(undefined);
+    setRelink("");
+    localStorage.setItem("selecta-monitor-venue", next);
+    changeVenue(next);
+  }
+
+  function stopSharing() {
+    const shared = shows.orbit.program;
+    if (!shared) return;
+    stopAuto();
+    const zones = shared.layout.zones.map((z) =>
+      z.id === "laptop"
+        ? { ...z, content: "mirror", split: "dj", display: "standard" }
+        : z,
+    );
+    void publish({ ...shared.layout, zones }, "cut", "orbit").then(
+      (stopped) => stopped || display(true),
+    );
+  }
+
+  function undo() {
+    stopAuto();
+    patch({ draft: history.at(-1)! }, false);
+    remember((h) => h.slice(0, -1));
+  }
+  function retryMedia() {
+    warn("");
+    badMedia("");
+    retryPreview((n) => n + 1);
+    void start();
+  }
+  function resizeLogo(size: number) {
+    setData((d) => ({ ...d, logo: { ...d.logo!, size } }));
+  }
+
+  return {
+    dock,
+    moveDock,
+    open,
+    display,
+    start,
+    loaded,
+    base,
+    venue,
+    pickVenue,
+    sharedWindow: sharesWindow(shows.orbit.program?.layout),
+    stopSharing,
+    saved,
+    save,
+    canUndo: history.length > 0,
+    undo,
+    error,
+    mediaError,
+    retryMedia,
+    program,
+    live,
+    draft,
+    signature,
+    liveSignature,
+    edited,
+    selected,
+    edit,
+    patch,
+    go,
+    take,
+    selectedFile: file,
+    selectScene,
+    cue,
+    auto,
+    stopAuto,
+    setAuto,
+    pending,
+    active,
+    needsOwnTake,
+    newWebcam,
+    newWindow,
+    publish,
+    warn,
+    next,
+    mode,
+    setMode,
+    ready,
+    retry,
+    onReady,
+    onMusic,
+    measured,
+    setMeasured,
+    tell,
+    told,
+    groups,
+    whole,
+    follows,
+    library: {
+      data,
+      view,
+      all,
+      clips,
+      banks,
+      bank,
+      current,
+      rack,
+      tags,
+      relink,
+      setRelink,
+      setClips,
+      browse,
+      addMedia,
+      replace,
+      laptop,
+      layouts,
+    },
+    director: { direction, screen, show, pace, direct, changeLogo, resizeLogo },
+  };
+}
+
+export type VisualDesk = ReturnType<typeof useVisuals>;

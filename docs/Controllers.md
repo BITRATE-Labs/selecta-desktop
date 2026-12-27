@@ -12,7 +12,7 @@ Use **Audio** to choose your sound device and output pairs. Connecting MIDI does
 
 Open **Check controls** and let Selecta stop your decks if it asks. You can see the incoming messages without moving a deck. In **Beat Jump**, tap and release each pad. Check that one press and one release register per pad. The light buttons address two decks on the FLX4 and four on the FLX6 and FLX10. Select **Clear** before finishing. A successful send cannot tell you whether a light came on.
 
-Turn Browse to select a track and press its deck's Load button. Use **MIDI Learn** for [a spare fader or another controller](MIDI%20Learn.md). The replacement takes over from the original. Fader start is off by default.
+Turn Browse to select a track and press its deck's Load button. In a list sorted by **#**, the next track is then selected. **Select the next track after loading** in Settings, Controller turns this off. Use **MIDI Learn** for [a spare fader or another controller](MIDI%20Learn.md). The replacement takes over from the original. Fader start is off by default.
 
 ## DDJ-FLX4
 

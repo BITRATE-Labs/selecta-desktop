@@ -1,34 +1,34 @@
-// Molten metal that folds into itself, black and bone, with one colour of the
-// logo in its cracks. The picture buffer holds liquid, not light: red and blue
+// Molten metal that folds into itself, black and bone, with one colour in
+// its cracks. The picture buffer holds liquid, not light: red and blue
 // are pigment phase, green the wet heat a hit leaves behind. The show pass cuts
 // the pigment into ropes, piles them on a big slow body and lights the lot, so
 // edges stay sharp however long it is stirred.
-// Kick: punches a ring, square, star or the logo's outline in, and a swell runs
-// out from it. Snare: tears the picture open on black, along the logo's slant
+// Kick: punches a ring, square, star or a wheel of bars in, and a swell runs
+// out from it. Snare: tears the picture open on black, along a slant
 // or across it, then it pours shut. Bass: thickness and bulge. Mids stir. Hats
 // run a glint along the ridges.
 // Every four bars is another picture: whirlpool, one giant fold, a pour, or the
-// logo pressed up from below, so the ropes run round it. A build winds up a
+// wheel pressed up from below, so the ropes run round it. A build winds up a
 // star, one ring closes on it, the drop fires it. Only then is it symmetrical.
 import type { Scene } from "../scene";
 
 const WHIRL = 0,
   FOLD = 1,
   POUR = 2,
-  LOGO = 4,
+  WHEEL = 4,
   STAR = 5;
 // Three orders for the four parts of a phrase.
 const parts = [
-  [LOGO, FOLD, POUR, WHIRL],
-  [WHIRL, POUR, LOGO, FOLD],
-  [POUR, FOLD, LOGO, WHIRL],
+  [WHEEL, FOLD, POUR, WHIRL],
+  [WHIRL, POUR, WHEEL, FOLD],
+  [POUR, FOLD, WHEEL, WHIRL],
 ];
 
 export default {
   name: "Liquid",
   simSize: [384, 216],
   common: `
-    const float WHIRL = 0., FOLD = 1., POUR = 2., LOGO = 4., STAR = 5.;
+    const float WHIRL = 0., FOLD = 1., POUR = 2., WHEEL = 4., STAR = 5.;
     #define risen own[0]
     #define look own[1]
     #define part own[2]
@@ -47,10 +47,9 @@ export default {
     // enough for smooth slopes. Stored small so that bloom only sees heat.
     const float T = .1;
     float pig(vec3 c) { return (c.r - c.b) / T; }
-    // The logo lies off to one side and runs out of the picture.
+    // The wheel lies off to one side and runs out of the picture.
     const vec2 LIES = vec2(.5, -.1);
-    vec3 markPaint(vec2 p) { float size = logoFit(2.25, 1.02); vec2 q = (p - LIES) / size; logoFlat(q); return logoPaint(q); }
-    float mark(vec2 p) { float size = logoFit(2.25, 1.02); return logoFlat((p - LIES) / size) * size; }
+    float mark(vec2 p) { return wheelFlat((p - LIES) / 1.02) * 1.02; }
     const vec2 EYE_ = vec2(-.62, .2); // where the whirlpool turns
     float front() { return .08 + 2.8 * (1. - exp(-kickAge * 3.4)); }
     // Distance from the kick in the shape it has this time.
@@ -58,7 +57,7 @@ export default {
       if (form < 1.) return length(q);
       if (form < 2.) { q = abs(turn(kicks) * q); return max(q.x, q.y); }
       if (form < 3.) return length(q) * (1. + .3 * sin(atan(q.y, q.x) * 5. + kicks));
-      { float size = logoFit(.75, .45); return max(logoFlat(q / size) * size + .12, 0.); }
+      return max(wheelFlat(q / .45) * .45 + .12, 0.);
     }
     // Rings bent into a star. twist winds its arms into a spiral.
     float star(vec2 p, float n, float twist, float a) {
@@ -125,7 +124,7 @@ export default {
       // Fresh pigment wells up so the folds never run out. A pour is fed from the top.
       float t = pig(c), r = length(p), well = 1.6 * snoise(vec3(p * (part == POUR ? vec2(1.5, .12) : vec2(.7)), time * .07));
       t = mix(t, well, mix(.012, .006, calm) + (part == POUR ? .06 * smoothstep(.6, 1., p.y) : 0.));
-      // Round the logo it runs along the bars.
+      // Round the wheel it runs along the bars.
       if (risen > .01) { float d = mark(p); t = mix(t, 5. * d - bassTime * .5, .14 * risen * exp(-abs(d) * 5.)); }
       // A kick drops fresh rings in.
       float R = punch(p - origin), size = reach * step(kickAge, .07) * loud * (burst ? 0. : 1.);
@@ -160,7 +159,7 @@ export default {
       // Highs cut shivering grooves along the ropes.
       return w * (1. - high * high * .5 * smoothstep(.034, .012, fine) * (.5 + .5 * cos(TAU * t * 7. + highTime * 7.)));
     }
-    // One colour of the logo a phrase, or the acid seam, and nothing else that
+    // One colour a phrase, or the acid seam, and nothing else that
     // is not black, steel or bone.
     vec3 third() { return look < 1. ? ACID : look < 2. ? uInk[2] : look < 3. ? ALARM : uInk[3] * 1.2; }
     vec3 metal(float t) {
@@ -179,7 +178,7 @@ export default {
         b = 1. - abs(q.y - .38 * sin(q.x * 1.5 - bassTime * .8)) / (.55 + .25 * bass);
       } else if (kind == POUR) b = .1 + 1.1 * snoise(vec2(p.x * 1.15 + .25 * sin(p.y * 1.3 + time * .6), p.y * .13 + time * .12)) + .3 * p.y;
       else if (kind == STAR) b = 14. * r - .7;
-      else if (kind == LOGO) b = mix(.1 + .8 * snoise(vec3(p * .8, time * .2)) + .5 * r, .5, risen);
+      else if (kind == WHEEL) b = mix(.1 + .8 * snoise(vec3(p * .8, time * .2)) + .5 * r, .5, risen);
       // A build closes a black eye.
       if (kind == WHIRL && wind > .02) b = min(b + 2. * wind, 5. * (r - mix(.3, .04, wind)));
       return mix(b, .25 + .9 * snoise(vec3(p * .55, time * .12)), calm * step(wind, .15) * (kind == WHIRL ? .3 : 1.));
@@ -200,7 +199,7 @@ export default {
       vec2 e = vec2(.03, 0);
       float b = body(p), over = min(b, .6);
       vec2 lean = vec2(min(body(p + e.xy), .6) - over, min(body(p + e.yx), .6) - over) / e.x;
-      // The logo pushes up from below: a plateau with sloping banks.
+      // The wheel pushes up from below: a plateau with sloping banks.
       float up_ = 0.;
       if (risen > .01) {
         float d = mark(p);
@@ -227,7 +226,7 @@ export default {
       vec3 tint = metal(floor(t + .5) * 1.7);
       // On top of it the ropes are pressed flat and bright.
       h = mix(h, .55 + .45 * h, up_ * .75);
-      if (up_ > .01) tint = mix(tint, markPaint(p) * 1.3, up_ * .85);
+      if (up_ > .01) { mark(p); tint = mix(tint, barColor(wheelBar) * 1.3, up_ * .85); }
       vec3 c = tint * h * h * (.03 * loud + .5 * pow(max(dot(n, normalize(vec3(-.4, .6, .7))), 0.), 5.));
       c += room(reflect(vec3(0, 0, -1), n), tint) * smoothstep(.02, .4, h) * (.7 + 1.2 * high) * mix(1., .5, calm);
       float heat = prev(uv).g + blur(uv).g * .25;
@@ -322,10 +321,10 @@ export default {
       [mem.x, mem.y] =
         part === STAR
           ? [0, 0]
-          : part === LOGO || first
+          : part === WHEEL || first
             ? [0.5, -0.1]
             : [side * (0.4 + 0.7 * dice(n + 0.1)), dice(n + 0.2) - 0.5];
-      if (part === LOGO) [mem.form, mem.reach] = [3, first ? 1.4 : 0.9];
+      if (part === WHEEL) [mem.form, mem.reach] = [3, first ? 1.4 : 0.9];
     }
     // Four beats from one picture, and one grain, to the next.
     const dt = Math.min(1, Math.max(0, s.beat - (mem.beat ?? s.beat - 9)));
@@ -338,8 +337,8 @@ export default {
     if (s.hats !== mem.hats) [mem.hats, mem.hatAt] = [s.hats, s.time];
     // The last beat before a drop.
     mem.dark = s.due < 1.05 && !star ? Math.min(1, (mem.dark ?? 0) + 0.05) : 0;
-    const logo = !s.quiet && (star ? s.dropAge >= 8 : part === LOGO);
-    ease("up", logo ? 1 : 0, logo ? 0.16 : 0.3);
+    const up = !s.quiet && (star ? s.dropAge >= 8 : part === WHEEL);
+    ease("up", up ? 1 : 0, up ? 0.16 : 0.3);
     return [
       mem.up,
       mem.look % 4,

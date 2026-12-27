@@ -1,7 +1,6 @@
 dialog:has(.bpStudio) {
   width: min(103rem, 95vw);
   height: min(68rem, 92vh);
-  max-height: 94vh;
   color: var(--ink);
   background: #141a22;
   border-color: #405063;
@@ -200,6 +199,8 @@ dialog .bpFilter button[aria-pressed="true"] {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* The list keeps its own place when tracks arrive (beatport-view.ts). */
+  overflow-anchor: none;
   scrollbar-gutter: stable;
 }
 .bpStudio .bpGrid {
@@ -498,6 +499,14 @@ dialog .bpPager button {
   display: block;
   margin-top: 0.9rem;
 }
+.bpPreferences h3,
+.bpPreferences code,
+.bpEmpty h3 {
+  margin-bottom: 0.9rem;
+}
+.bpPreferences code {
+  display: block;
+}
 .bpPreferences .check {
   margin-bottom: 1.2rem;
 }
@@ -760,4 +769,18 @@ dialog .bpFault button {
   align-items: center;
   gap: 6px;
   font-size: 1.15rem;
+}
+[data-bp-match]:empty {
+  display: none;
+}
+.bpReading {
+  flex: 1 1 14rem;
+  font-size: 1.2rem;
+  color: var(--muted);
+}
+dialog .bpHint {
+  flex-basis: 100%;
+  margin: 0.3rem 0 0;
+  font-size: 1.2rem;
+  color: var(--muted);
 }

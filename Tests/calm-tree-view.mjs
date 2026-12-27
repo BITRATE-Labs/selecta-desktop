@@ -2,38 +2,25 @@
 // 16,000 tracks in 700 folders, 600 playlists. Headless Edge, fake backend.
 // Run `npm run build` first.
 // Usage: node Tests/calm-tree-view.mjs [png folder] [site] [--shots]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { viewFixture, installDesk } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-calm-"));
 const args = process.argv.slice(2).filter((a) => a !== "--shots");
 const only = process.argv.includes("--shots");
-const shots = resolve(args[0] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve(args[1] ?? "dist"));
+const suite = viewFixture("calm", args[0]);
+const server = await suite.serve(args[1]);
 let edge;
 let checks = 0;
 const same = (...values) => (checks++, assert.deepEqual(...values));
 const stop = () => edge?.close();
 process.on("exit", stop);
 try {
-  edge = await browser(join(temp, "profile"), shots, [
-    "--mute-audio",
-    "--disable-gpu",
-  ]);
+  edge = await suite.open();
   const { call, evaluate: e, shot } = edge.page;
-  await call("Page.enable");
-  await call("Page.addScriptToEvaluateOnNewDocument", { source: mock });
-  await call("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 900,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await installDesk(call, mock);
   const until = async (test) => {
     for (let n = 0; n < 250; n++) {
       if (await e(test)) return;
@@ -63,8 +50,12 @@ try {
     await undo();
     await delay(600);
   };
+  // The rows from the heading in view on, without those under it.
+  const seen = `(()=>{const n=document.querySelector("#sources-0"),end=n.getBoundingClientRect().bottom;
+    return [...n.querySelectorAll(".sourceItem")].filter(r=>{const b=r.getBoundingClientRect(),y=b.y+b.height/2;
+      return y>=end||r.contains(document.elementFromPoint(b.x+b.width/2,y))})})()`;
   const rows = () =>
-    e(`[...document.querySelectorAll("#sources-0 .sourceItem")].map(r=>{
+    e(`${seen}.map(r=>{
       const f=r.querySelector("[aria-expanded]");
       return (f?f.getAttribute("aria-expanded")==="true"?"v ":"> ":"")+r.textContent})`);
   const fold = async (key) => {
@@ -77,7 +68,12 @@ try {
     await e(
       `document.querySelector('#sources-0 .sourceRow [data-pick="${key}"]').click()`,
     );
-    await delay(150);
+    // A source change animates the rows beneath the pinned source bar.
+    // Wait until hit testing sees their final positions.
+    await until(
+      `document.querySelector('#sources-0 [data-pick="${key}"][aria-pressed="true"]') &&
+        !document.querySelector("#sources-0 .sourcesWindow").parentElement.getAnimations().length`,
+    );
   };
   const branch = async (name) => {
     await e(
@@ -110,14 +106,12 @@ try {
     // A new profile: own playlists, one closed library, no foreign folders.
     await open("&clean");
     const closed = [
+      "v My playlists2",
       "Friday night",
       "Warm up",
-      "Rekordbox600",
+      "v Rekordbox600",
       "All Rekordbox",
-      "> Year 0",
-      "> Year 1",
-      "Folders",
-      "My tracks",
+      ...Array.from({ length: 10 }, (_, i) => "> Year " + i),
     ];
     same(await rows(), closed);
     await shot("new-profile");
@@ -134,20 +128,17 @@ try {
     await type("");
     same(await rows(), closed);
 
-    // On its own, its folders are closed. An open one is remembered.
+    // An open folder is remembered.
     await show("xml");
-    const opened = await rows();
-    same(opened.slice(0, 3), ["All Rekordbox", "> Year 0", "> Year 1"]);
-    same(opened.length, 11);
     await branch("Year 0");
-    same((await rows()).slice(1, 3), ["v Year 0", "> Month 0"]);
+    same((await rows()).slice(2, 4), ["v Year 0", "> Month 0"]);
     await delay(300);
     await open("&clean", "kept");
-    same((await rows()).slice(1, 3), ["v Year 0", "> Month 0"]);
+    same((await rows()).slice(5, 7), ["v Year 0", "> Month 0"]);
     await branch("Year 0");
     await delay(300);
     await open("&clean", "kept");
-    same(await rows(), opened);
+    same(await rows(), closed);
 
     // Ctrl+K opens the library and the folders around the playlist.
     const key = async (name, code, modifiers = 0) => {
@@ -172,10 +163,10 @@ try {
     await until(
       `document.querySelector('#sources-0 [data-source][aria-pressed="true"]')?.textContent==="Set 433"`,
     );
-    const around = (await rows()).filter((r) => r.startsWith("v "));
+    const around = (await rows()).filter((r) => /^v (Year|Month)/.test(r));
     same(around, ["v Year 7", "v Month 1"]);
 
-    // A controller's knob gets in too: a press opens a library or a folder.
+    // A controller's knob gets in too: a press opens a folder.
     await open("&clean");
     const knob = async (op, value = 1) => {
       await e(
@@ -191,9 +182,7 @@ try {
     await knob("backview");
     for (let i = 0; i < 3; i++) await knob("browse");
     same(await on(), "Warm up");
-    await knob("load");
-    same((await rows()).slice(0, 3), ["All Rekordbox", "> Year 0", "> Year 1"]);
-    await knob("browse", 2);
+    await knob("browse", 3);
     await knob("load");
     await knob("browse");
     await knob("load");
@@ -203,14 +192,16 @@ try {
     // The DJ's own folders are closed branches. Two with one name differ.
     await open("&own&clean");
     await show("paths");
-    same(await rows(), ["My tracks", "> Crates · Backup", "> Crates · D:"]);
+    same(await rows(), [
+      ...["v Folders", "My tracks", "> Crates · Backup", "> Crates · D:"],
+    ]);
     await fold("D:\\Crates");
-    same((await rows()).slice(2), [
+    same((await rows()).slice(3), [
       "v Crates · D:",
       ...[0, 1, 2, 3, 4, 5].map((n) => "> Style " + n),
     ]);
     await fold("D:\\Crates\\Style 2");
-    same((await rows()).slice(5, 11), [
+    same((await rows()).slice(6, 12), [
       "v Style 2",
       "Release 2",
       "Release 8",
@@ -242,11 +233,11 @@ try {
       window.old=JSON.stringify(v)})()`);
     const old = await e("window.old");
     const undo = await before(
-      `localStorage.setItem("selecta-desktop.browser.2",${JSON.stringify(old)})`,
+      `localStorage.removeItem("selecta-desktop.browser.2.state");localStorage.setItem("selecta-desktop.browser.2",${JSON.stringify(old)})`,
     );
     await open("&clean", "kept");
     await show("xml");
-    same((await rows()).slice(0, 4), [
+    same((await rows()).slice(1, 5), [
       "All Rekordbox",
       "v Year 0",
       "v Month 0",
@@ -260,7 +251,7 @@ try {
     edge.logs.filter((l) => /exception|Error:/.test(l)),
     [],
   );
-  console.log(checks + " checks passed. Pictures: " + shots);
+  console.log(checks + " checks passed. Pictures: " + suite.shots);
 } finally {
   stop();
   server.close();

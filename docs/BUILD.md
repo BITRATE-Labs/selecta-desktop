@@ -28,6 +28,7 @@ For a change to file matching, reuse the fast check’s build cache and run the 
 . ./init.ps1
 $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/verify'
 node Tests/beatport.mjs
+npm run build; node Tests/beatport-list-view.mjs
 cargo test --locked --offline -p selecta-desktop --bin selecta-desktop 'beatport::music::'
 ~~~
 
@@ -37,9 +38,15 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 The sound defaults of a new profile (headroom, compressor, limiter, soft clip and Auto gain) were chosen as a set on real tracks: each alone, then up to four synced with Key Lock at ±6%, a breakdown and its return. Change one only with the same cases. Git history keeps that probe up to 0.8.0 as `engine/tests/chain_probe.rs`.
 
+[Same recording](../Tests/same-recording/README.md) judges any method that says which files hold the same recording. Run it before a change to how tracks are linked without asking.
+
+## Check account and Vault integration locally
+
+In a prepared website checkout run `pnpm exec vitest run --config packages/schema/desktop-bridge/vitest.config.ts`. The bridge serves the website routes on loopback with disposable accounts and in-memory storage. In this checkout, set `SELECTA_BRIDGE` to its loopback HTTP origin and run `cargo test --locked -p selecta-desktop --bin selecta-desktop vault::tests::website -- --ignored --test-threads=1`. Stop the bridge after the tests. Browser approval pages and deployed storage limits still require separate verification.
+
 ## Leave nothing running
 
-A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running.
+A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running. It also needs `--disable-features=msWindowTabManagerPublic`: without it every tab stays in Alt+Tab after Edge is gone, headless or not.
 
 ## Check Explorer drops, channel meters and replay
 
@@ -60,16 +67,21 @@ The replay check records without a WAV, drives the slider in the isolated test w
 
 From the project root after building, use a new name for each trial.
 
+**Stage through Spout.** `python -B Tests/spout-output.py <desktop test program> <folder with SpoutDX.lib and SpoutDX.dll>` sends the built Stage page to a receiver in another process, linked to the [released Spout library](https://github.com/leadedge/Spout2/releases/tag/2.007.018). It measures rate, delay, colour and a clear background, then breaks the page, the browser, the graphics process and the device in turn. It draws on the graphics card and needs 12 GB of its memory free. Add `steady`, `pair` or `stirred` for a run of about three minutes that watches memory, handles and missed pictures. `python -B Tests/spout-app.py <selecta-desktop.exe> <the same folder>` runs Selecta itself from **Visuals** to a picture in another program, against a made-up OBS. Build the page with `npm run build` and the program with `cargo test -p selecta-desktop --bin selecta-desktop --no-run` first.
+
 **Upgrades.** Use `python -B Tests/profile-upgrade.py work/check-profiles <old-app-folder> <new-app-folder>` with two different packaged versions. The older executable creates disposable profiles. The newer one reopens them, checks preferences, controller routes and layout, and verifies original recordings by hash. For the signed updater, run `python -B Tests/updates.py work/check-updater <app-folder>` against an extracted package beside its ZIP. This uses a disposable signing key, runs offline and leaves the installed profile alone.
 
 **Release channel.** Every build checks the public feed and key in `src-tauri/update-channel.json`: the `channel.json` and `Selecta-win-x64.zip` assets of the latest GitHub release. To test against another HTTPS feed, set `SELECTA_DESKTOP_UPDATE_FEED` and `SELECTA_DESKTOP_UPDATE_KEY` before building. `node Scripts/check-feed.mjs [folder-or-url]` verifies a feed's signature and archive the way the app does. Without an argument it checks the published release.
 
 ## Publish a release
 
-1. Write **What's new in 0.8.0** in [Versions.md](Versions.md) and commit it. The app shows the first 500 characters, the release page shows every point.
-2. Run `node Scripts/release.mjs 0.8.0 --dry-run`. It lists every problem, or shows the plan.
-3. Run `node Scripts/release.mjs 0.8.0 --push`. It sets the version, commits on `release/0.8.0`, tags that commit, pushes the branch, waits for the checks and only then pushes the tag. Without `--push` everything stays on this PC and it prints the commands.
-4. Approve the **release** environment if GitHub asks. Try the draft, then publish it. Every copy sees the update on its next check. Run `node Scripts/check-feed.mjs` afterwards.
+1. Write `src/notes/0.8.1.md`. Start with up to 500 characters of plain text for the update notice. The app and the release page show the full Markdown. Use HTTPS for links. Put PNG, WebP or JPEG pictures in `src/notes/0.8.1/`. Two pictures in one paragraph appear side by side, with their alt text as captions. For example, `![Before](0.8.1/before.webp) ![After](0.8.1/after.webp)`. The build rejects raw HTML and missing pictures.
+2. Run `node Scripts/notes.mjs 0.8.1` to review the exact wording, including changed settings, interface labels and the usage notice. Open the listed pictures too. Only after the owner approves the exact text and pictures, run `node Scripts/notes.mjs 0.8.1 --approve <hash>` with that review’s hash. Commit the notes, pictures and `src/notes/approved.json`. A change invalidates the approval.
+3. Run `node Scripts/release.mjs 0.8.1 --dry-run`. It lists every problem, or shows the plan.
+4. Run `node Scripts/release.mjs 0.8.1 --push`. It sets the version, commits on `release/0.8.1`, tags that commit, pushes the branch, waits for the checks and only then pushes the tag. Without `--push` everything stays on this PC and it prints the commands.
+5. Approve the **release** environment if GitHub asks. Try the draft, then publish it. Every copy sees the update on its next check. Run `node Scripts/check-feed.mjs` afterwards.
+
+For a local trial before approval, use `./Scripts/stable.ps1 -Action Build -TestBuild`. Signing needs a fresh build after approval. Keep `build-notes.json` beside the ZIP until signing. The website checks the approval before publishing.
 
 | Workflow | Runs on | Result |
 | --- | --- | --- |
@@ -77,7 +89,7 @@ From the project root after building, use a new name for each trial.
 | [preview.yml](../.github/workflows/preview.yml) | A push to `preview/*`, or **Run workflow** | A portable test copy with updates off, kept two days. `gh run download <run>` fetches it. Unpack it into a new folder. |
 | [release.yml](../.github/workflows/release.yml) | A `v*` tag | Refuses a commit whose `release/*` checks did not pass. Signs the files that run built and makes a **draft**. |
 
-**If the checks fail,** the tag was not pushed. Commit the fix on `release/0.8.0`, run `git tag -d v0.8.0` and repeat step 3. The built files are kept three days. After that, re-run all jobs of the check first.
+**If the checks fail,** the tag was not pushed. Commit the fix on `release/0.8.1`, run `git tag -d v0.8.1` and repeat step 4. The built files are kept three days. After that, re-run all jobs of the check first.
 
 **Retried tests.** Only the timing tests named in [nextest.toml](../.config/nextest.toml) may run again, twice at most. The run page lists each one.
 
@@ -163,6 +175,6 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 **Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted. `node Tests/own-devices.mjs` uses the same kind of relay to pair two temporary libraries and copy tracks between them.
 
-## Optional analytics
+## Usage reporting
 
-Usage reporting is off by default. See [Usage analytics](Usage-analytics.md) for desktop and web configuration, consent, identity and verification.
+A build has it only with the two PostHog variables. See [Usage analytics](Usage-analytics.md) for desktop and web configuration, defaults, identity and verification.

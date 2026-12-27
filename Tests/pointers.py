@@ -8,4 +8,4 @@ root.mkdir(parents=True)
 reports=run_desktops(root, app, ["host","friend"], "pointers", {"cursor":"friend","settings":"friend"},timeout=55)
 assert all(row["connected"] for row in reports.values())
 assert reports["friend"]["received"][0]["role"] == "dj-1"
-print("PASS named click, translated fader, privacy, reverse direction and opt-out")
+print("PASS named click, translated fader, reverse direction and opt-out")

@@ -1,11 +1,13 @@
 //! Private rooms. Controls and clock fences share a reliable ordered lane.
 //! Seekable, verified audio pages travel on a different socket with credits.
+mod arriving;
+pub(crate) use arriving::Seat;
+pub use arriving::{Arriving, page};
 mod bridge;
 use bridge::{Bridge, Epoch};
 pub use bridge::{Lead, Leadership, Proposal, Step};
 mod client;
 mod clock;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod computers;
 mod edge;
 mod guest;
@@ -22,6 +24,7 @@ pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, Settings};
 mod socket;
 mod studio;
 mod timing;
+mod wait;
 use super::*;
 use crate::link::{private, random};
 use crate::version::{Build, Mismatch, Network, ROOM};
@@ -33,6 +36,7 @@ use std::{
     net::SocketAddrV4,
 };
 pub use studio::StudioReport;
+pub(crate) use wait::{Wait, Waiting};
 
 type Key = u64;
 type Cookie = [u8; 16];
@@ -89,6 +93,10 @@ pub struct Card {
     pub frames: usize,
     pub cue: usize,
     pub drop: usize,
+    /// The same for every file with exactly these samples. Unknown until the
+    /// supplier's library has read the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
 }
 impl Card {
     fn from_entry(e: Entry) -> Self {
@@ -105,6 +113,7 @@ impl Card {
                 .min(MAX_FRAMES),
             cue: e.marks.cue as usize,
             drop: e.marks.drop as usize,
+            sound: None,
         }
     }
     fn clean(&mut self) {
@@ -114,6 +123,7 @@ impl Card {
         self.frames = self.frames.min(MAX_FRAMES);
         self.cue = self.cue.min(MAX_FRAMES);
         self.drop = self.drop.min(MAX_FRAMES);
+        self.sound.take_if(|s| s.len() > 200);
     }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -124,14 +134,7 @@ pub struct PendingPosition {
     pub ready: bool,
 }
 // Only performance positions cross the wire. Library notes, IDs and paths stay local.
-use selecta_engine::phrases::{Kind as PhraseKind, Origin, PhraseMarker};
-use selecta_engine::rhythm::Kind as CueKind;
-const PHRASE_MINOR: u16 = 14;
-const FOUR_PART_MINOR: u16 = 15;
-const OWN_COPY_MINOR: u16 = 16;
-fn has_split_bass(board: &Board) -> bool {
-    board.beat_fx.parts > 7 || board.decks.iter().any(|d| d.parts > 7)
-}
+use selecta_engine::phrases::PhraseMarker;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GridOrigin {
@@ -147,42 +150,10 @@ pub struct DeckCues {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid_origin: Option<GridOrigin>,
     pub saved: Vec<(usize, Option<u8>, Option<usize>)>,
-    pub auto: Vec<(usize, CueKind, Option<usize>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrases: Option<Vec<PhraseMarker>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_drop: Option<u64>,
-}
-impl DeckCues {
-    // Only call on the outgoing copy for an older peer or incoming leader.
-    fn downgrade(&mut self) {
-        let Some(mut rows) = self.phrases.take() else {
-            return;
-        };
-        self.primary_drop = None;
-        if rows.len() > 128 {
-            rows.sort_by_key(|p| match (p.origin, p.kind) {
-                (Origin::Manual, _) => 0,
-                (_, PhraseKind::Drop) => 1,
-                (Origin::Estimated, _) => 3,
-                _ => 2,
-            });
-            rows.truncate(128);
-            rows.sort_by_key(|p| p.at);
-        }
-        self.auto = rows
-            .into_iter()
-            .map(|p| {
-                let kind = match p.kind {
-                    PhraseKind::Intro => CueKind::Intro,
-                    PhraseKind::Drop => CueKind::Drop,
-                    PhraseKind::Break => CueKind::Break,
-                    _ => CueKind::Change,
-                };
-                (p.at as usize, kind, p.bass_at.map(|at| at as usize))
-            })
-            .collect();
-    }
 }
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Loading {
@@ -194,8 +165,7 @@ pub struct Loading {
     pub deck_cues: Option<DeckCues>,
     #[serde(flatten)]
     pub card: Card,
-    /// Display name at selection time. Older clocks leave it unknown.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Display name at selection time.
     pub loaded_by: String,
     pub focus: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,8 +282,9 @@ pub struct View {
     pub buffer_ms: f64,
     pub correction: f64,
     pub prefetch: bool,
+    /// Every track the room has announced, also before its sound is here.
     #[serde(skip)]
-    pub previews: HashMap<Id, Arc<Vec<[u8; 4]>>>,
+    pub clips: HashMap<Id, Arc<Clip>>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -343,11 +314,14 @@ struct Spec {
     key: Key,
     id: Id,
     frames: usize,
+    /// An outline to draw until the sound is here (`Clip::picture`).
     peaks: Vec<[u8; 4]>,
-    /// `Clip::fingerprint` of the supplier's decode, once it is known. Older
-    /// peers ignore it.
+    /// `Clip::fingerprint` of the supplier's decode, once it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     audio: Option<Id>,
+    /// The supplier's measurement of a track that came without a grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grid: Option<Marks>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Move {
@@ -366,6 +340,8 @@ enum Msg {
         card: Box<Card>,
         marks: Box<Marks>,
         has_grid: bool,
+        #[serde(default)]
+        no_tempo: bool,
     },
     Studio(StudioReport),
     BufferHints {
@@ -432,15 +408,33 @@ enum Msg {
     Pull(Key, usize),
     Have(Key, usize, Id),
     /// The supplier's `Spec::audio`, sent on to everyone else. The same hash
-    /// back means "I have this whole track". Only between 2.16 peers.
+    /// back means "I have this whole track".
     Decoded(Key, Id),
+    /// This DJ has a file that may hold the track and is comparing it, or it
+    /// turned out not to.
+    Checking(Key, bool),
     Failed(Key, String),
     Commit(Box<Move>),
+    /// The audience mic: from its DJ to the clock in the frames of their mix,
+    /// and to everyone in room frames, before the report that confirms them.
+    Voice(Spoken),
     // A late joiner warms the same DSP from the active edits' event history.
     First(u64),
     History(Vec<Move>),
+    Spoken(Vec<Spoken>),
     CatchUp(u64),
+    /// Like CatchUp, with the older pages needed only for the exact replay.
+    Settle(u64, media::Backfill),
     Live(u64),
+    /// A live page asks for the moves before this one. A few come as `History`,
+    /// and an empty one once the clock has no more.
+    Older(u64),
+    /// A live page fetches the audience mic for its replay, in room frames.
+    /// The clock answers with a few pieces as `Spoken`, or none at the end.
+    PastVoice {
+        from: u64,
+        until: u64,
+    },
     Leave,
 }
 #[derive(Clone, Copy)]
@@ -671,29 +665,6 @@ impl Session {
         self.stage_action(Local::Lead(action))
     }
     pub fn manage(&self, action: Manage) -> Result<()> {
-        if matches!(action, Manage::CloseRoom { .. }) {
-            ensure!(
-                self.status
-                    .lock()
-                    .group
-                    .as_ref()
-                    .is_some_and(|g| g.settings.close_room),
-                "This room clock does not support closing the room"
-            );
-        }
-        if matches!(
-            action,
-            Manage::AutoApprove { .. } | Manage::ListenerCode { .. }
-        ) {
-            ensure!(
-                self.status
-                    .lock()
-                    .group
-                    .as_ref()
-                    .is_some_and(|g| g.settings.auto_approve.is_some()),
-                "This room clock does not support that setting"
-            );
-        }
         self.stage_action(Local::Manage(action))
     }
     pub fn offer_to(&self, side: usize, id: Id, rev: u64, target: Option<Actor>) -> Result<()> {
@@ -766,11 +737,6 @@ impl View {
                     cue: c.cue,
                     drop: c.drop,
                 });
-            }
-            if let Some(peaks) = self.previews.get(&c.id) {
-                rec.previews
-                    .entry(c.id)
-                    .or_insert_with(|| peaks.as_ref().clone());
             }
         }
     }

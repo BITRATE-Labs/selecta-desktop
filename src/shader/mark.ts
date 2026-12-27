@@ -1,26 +1,25 @@
-// The DJ's own logo as something scenes can hold: any picture becomes a
-// distance field with its colours, so the same GLSL that extrudes the Selecta
-// bars can extrude it. traceMark needs no browser: Tests/shader-mark.mjs runs
-// it directly.
-
-/** Which logo scenes wear. "both" takes turns, a phrase each. */
-export type Wear = "selecta" | "yours" | "both";
+// The logo as a solid: any picture becomes a distance field, its colours and
+// the line round it, which src/shader/chrome.ts makes into metal. traceMark
+// needs no browser: Tests/shader-mark.mjs runs it directly.
 export type Mark = {
   /** Texels. The first row is the bottom one, as the GPU counts. */
   w: number;
   h: number;
   /** Distance to the outline in logo units, below zero inside. */
   far: Float32Array;
-  /** Colours, carried on past the outline. The alpha is the piece, plus 128
-   * where a detail stands out in it, such as letters on a plate. */
+  /** Colours, carried on past the outline. The alpha is print: what must be
+   * dark on the metal, or letters on a plate could not be read. */
   paint: Uint8Array;
+  /** The outline in short lines: both ends, then which way is out at each. */
+  lines: Float32Array;
   /** Half the size of the textures, and of the logo in them, in logo units. */
   box: [number, number];
   half: [number, number];
-  /** How far its edges round off. Thin strokes get less. */
+  /** Half how thick it is, and how wide its bevel. Thin strokes get less. */
+  deep: number;
   bevel: number;
-  /** The middle of its widest part, for flying into. */
-  aim: [number, number];
+  /** A picture that is no logo on its own: a card that shows it as it is. */
+  card: boolean;
   /** Four colours of light from its own, most used first. Linear. */
   ink: number[][];
 };
@@ -58,6 +57,21 @@ export function backdropOf({ data, w, h }: Pixels): Backdrop {
 }
 const apart = (a: ArrayLike<number>, at: number, b: ArrayLike<number>) =>
   Math.hypot(a[at] - b[0], a[at + 1] - b[1], a[at + 2] - b[2]);
+
+/** A portrait cut to a circle and the like: no six colours make up half of it. */
+export function isPhoto({ data }: Pixels) {
+  const count = new Uint32Array(512);
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4)
+    if (data[i + 3] > 250) {
+      count[
+        ((data[i] >> 5) << 6) | ((data[i + 1] >> 5) << 3) | (data[i + 2] >> 5)
+      ]++;
+      n++;
+    }
+  const most = count.sort().subarray(-6);
+  return most.reduce((a, b) => a + b) < n / 2;
+}
 
 /** How much of each pixel is logo, 0 to 1. */
 export function coverage({ data, w, h }: Pixels, behind: Backdrop) {
@@ -136,22 +150,20 @@ function nearest(cost: Float64Array, w: number, h: number) {
   return from;
 }
 
-/** Joined-up parts, left to right. Dust of a few texels is wiped away. */
-function pieces(solid: Uint8Array, w: number, h: number) {
+/** Which joined-up part each texel is in. Those of fewer than `least` texels are
+ * wiped away: dust would stand out as needles. */
+function pieces(solid: Uint8Array, w: number, h: number, least: number) {
   const of = new Int32Array(w * h).fill(-1),
-    found: { x: number; size: number }[] = [],
     stack: number[] = [];
+  let id = 0;
   for (let i = 0; i < w * h; i++) {
     if (!solid[i] || of[i] >= 0) continue;
-    const id = found.length,
-      all = [i];
-    let x = 0;
+    const all = [i];
     of[i] = id;
     stack.push(i);
     while (stack.length) {
       const at = stack.pop()!,
         px = at % w;
-      x += px;
       for (const [to, ok] of [
         ...([[at - 1, px > 0]] as const),
         ...([[at + 1, px < w - 1]] as const),
@@ -164,17 +176,10 @@ function pieces(solid: Uint8Array, w: number, h: number) {
           all.push(to);
         }
     }
-    found.push({ x: x / all.length, size: all.length });
-    if (all.length < 12) {
-      for (const at of all) solid[at] = 0;
-      found[id].x = Infinity;
-    }
+    if (all.length < least) for (const at of all) solid[at] = 0;
+    id++;
   }
-  const order = found.map((_, i) => i).sort((a, b) => found[a].x - found[b].x);
-  return {
-    of,
-    rank: order.reduce((r, id, i) => ((r[id] = i), r), [] as number[]),
-  };
+  return of;
 }
 
 /**
@@ -202,30 +207,142 @@ function smooth(far: Float32Array, w: number, h: number, most: number) {
     far[i] = Math.min(was[i] + most, Math.max(was[i] - most, far[i]));
 }
 
-/** Marks what stands out inside a piece: far from its main colour, and less of it. */
-function details(paint: Uint8Array, lit: Uint8Array) {
-  const by = new Map<number, number[]>();
+function lightAt(paint: Uint8Array, i: number) {
+  const p = i * 4;
+  return Math.max(paint[p], paint[p + 1], paint[p + 2]);
+}
+
+function mainColour(paint: Uint8Array, all: number[]) {
+  // The colour most of this piece has, and what is far from it.
+  const seen = new Map<number, number>();
+  let most = 0,
+    main = 0;
+  for (const i of all) {
+    const p = i * 4,
+      r = paint[p],
+      g = paint[p + 1],
+      b = paint[p + 2],
+      key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5),
+      n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    if (n > most) [most, main] = [n, i];
+  }
+  return main;
+}
+
+function traceDetail(
+  paint: Uint8Array,
+  of: Int32Array,
+  lit: Uint8Array,
+  w: number,
+  out: Set<number>,
+) {
+  // A slow run of colour is no detail: its edge has to be an edge.
+  let step = 0,
+    edges = 0;
+  for (const i of out)
+    for (const to of [i - 3, i + 3, i - 3 * w, i + 3 * w])
+      if (of[to] === of[i] && lit[to] && !out.has(to)) {
+        step += apart(paint, i * 4, paint.subarray(to * 4, to * 4 + 3));
+        edges++;
+      }
+  if (step > edges * 75) for (const i of out) paint[i * 4 + 3] = 255;
+}
+
+/**
+ * What is printed dark on the metal, into the alpha. That is what is dark in the
+ * picture; and where a detail is as light as the plate it sits on, such as
+ * white letters on red, the detail.
+ */
+function print(paint: Uint8Array, of: Int32Array, lit: Uint8Array, w: number) {
+  const light = (i: number) => lightAt(paint, i),
+    count = new Uint32Array(256),
+    by = new Map<number, number[]>();
   lit.forEach((on, i) => {
-    const piece = paint[i * 4 + 3];
-    if (on) (by.get(piece) ?? by.set(piece, []).get(piece)!).push(i);
+    if (!on) return;
+    count[light(i)]++;
+    (by.get(of[i]) ?? by.set(of[i], []).get(of[i])!).push(i);
   });
+  // Measured against its own light parts, so a dim logo is still metal.
+  let top = 255;
+  for (let n = 0, all = count.reduce((a, b) => a + b); top > 1; top--)
+    if ((n += count[top]) > all * 0.02) break;
+  const dark = (i: number) => {
+    const t = Math.max(0, Math.min(1, (light(i) / top - 0.15) / 0.4));
+    return 1 - t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < of.length; i++) paint[i * 4 + 3] = 255 * dark(i);
   for (const all of by.values()) {
-    const seen = new Map<number, number>();
-    let most = 0,
-      main = 0;
-    for (const i of all) {
-      const [r, g, b] = paint.subarray(i * 4),
-        key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5),
-        n = (seen.get(key) ?? 0) + 1;
-      seen.set(key, n);
-      if (n > most) [most, main] = [n, i];
-    }
-    const colour = [...paint.subarray(main * 4, main * 4 + 3)];
-    const out = all.filter((i) => apart(paint, i * 4, colour) > 90);
-    if (out.length < all.length * 0.45)
-      for (const i of out) paint[i * 4 + 3] += 128;
+    const main = mainColour(paint, all);
+    const plate = [...paint.subarray(main * 4, main * 4 + 3)],
+      // A detail that is printed already needs no help.
+      out = new Set(
+        all.filter(
+          (i) => apart(paint, i * 4, plate) > 90 && dark(i) < dark(main) + 0.35,
+        ),
+      );
+    if (dark(main) > 0.5 || out.size > all.length * 0.45) continue;
+    traceDetail(paint, of, lit, w, out);
   }
 }
+
+function crossings(far: Float32Array, w: number, x: number, y: number) {
+  const i = y * w + x,
+    a = far[i],
+    b = far[i + 1],
+    c = far[i + w + 1],
+    d = far[i + w];
+  // Almost all texels are entirely inside or entirely outside.
+  if (a < 0 === b < 0 && a < 0 === c < 0 && a < 0 === d < 0) return;
+  const cuts: number[][] = [];
+  if (a < 0 !== b < 0) cuts.push([x + a / (a - b), y]);
+  if (b < 0 !== c < 0) cuts.push([x + 1, y + b / (b - c)]);
+  if (d < 0 !== c < 0) cuts.push([x + d / (d - c), y + 1]);
+  if (a < 0 !== d < 0) cuts.push([x, y + a / (a - d)]);
+  // Four cuts: two corners that only just touch. The middle says how.
+  if (cuts.length === 4 && a + b + c + d < 0 !== a < 0)
+    cuts.unshift(cuts.pop()!);
+  return cuts;
+}
+
+/** The line where the distance is zero, by marching squares. */
+function outline(far: Float32Array, w: number, h: number, unit: number) {
+  const lines: number[] = [];
+  const at = (x: number, y: number) => {
+    x = Math.max(0, Math.min(w - 1.001, x));
+    y = Math.max(0, Math.min(h - 1.001, y));
+    const i = (y | 0) * w + (x | 0),
+      [u, v] = [x % 1, y % 1];
+    return (
+      (far[i] * (1 - u) + far[i + 1] * u) * (1 - v) +
+      (far[i + w] * (1 - u) + far[i + w + 1] * u) * v
+    );
+  };
+  /** A point between two texels, and the way out there. */
+  const point = (x: number, y: number) => {
+    const nx = at(x + 1.5, y) - at(x - 1.5, y),
+      ny = at(x, y + 1.5) - at(x, y - 1.5),
+      n = Math.hypot(nx, ny) || 1;
+    return [
+      ...[(x + 0.5 - w / 2) * unit, (y + 0.5 - h / 2) * unit],
+      ...[nx / n, ny / n],
+    ];
+  };
+  for (let y = 0; y < h - 1; y++)
+    for (let x = 0; x < w - 1; x++) {
+      const cuts = crossings(far, w, x, y);
+      if (!cuts) continue;
+      for (let k = 0; k + 1 < cuts.length; k += 2) {
+        const [ax, ay, anx, any] = point(cuts[k][0], cuts[k][1]),
+          [bx, by, bnx, bny] = point(cuts[k + 1][0], cuts[k + 1][1]);
+        lines.push(ax, ay, bx, by, anx, any, bnx, bny);
+      }
+    }
+  return Float32Array.from(lines);
+}
+/** Thick for its height, but a wide word is no brick. */
+const thick = ([w, h]: number[]) =>
+  Math.min(0.2 * Math.min(w, h), 0.12 * Math.max(w, h));
 
 /** Four lights from the logo's own colours: the vivid ones first, by area. */
 function inks(paint: Uint8Array, solid: Uint8Array) {
@@ -292,6 +409,106 @@ function inks(paint: Uint8Array, solid: Uint8Array) {
   return used;
 }
 
+function outsideCost(a: number) {
+  if (a <= 0.02) return 1e20;
+  return a >= 0.98 ? 0 : Math.max(0, 0.5 - a) ** 2;
+}
+
+function insideCost(a: number) {
+  if (a >= 0.98) return 1e20;
+  return a <= 0.02 ? 0 : Math.max(0, a - 0.5) ** 2;
+}
+
+function distances(
+  solid: Uint8Array,
+  alpha: Float32Array,
+  w: number,
+  h: number,
+) {
+  const n = w * h;
+  // Half-covered texels say where in them the outline runs.
+  const out = new Float64Array(n),
+    in_ = new Float64Array(n),
+    full = new Float64Array(n);
+  let any = false;
+  for (let i = 0; i < n; i++) {
+    const a = solid[i] || alpha[i] < 0.5 ? alpha[i] : 0;
+    out[i] = outsideCost(a);
+    in_[i] = insideCost(a);
+    full[i] = solid[i] && a > 0.9 ? 0 : 1e20;
+    any ||= !full[i];
+  }
+  // Strokes so thin that nothing is fully covered keep the colour they have.
+  if (!any) keepStrokes(solid, full);
+  nearest(out, w, h);
+  nearest(in_, w, h);
+  const colour = nearest(full, w, h);
+  return { out, in_, colour };
+}
+
+function keepStrokes(solid: Uint8Array, full: Float64Array) {
+  for (let i = 0; i < solid.length; i++) if (solid[i]) full[i] = 0;
+}
+
+function relief(
+  picture: Pixels,
+  solid: Uint8Array,
+  alpha: Float32Array,
+  part: Int32Array,
+  unit: number,
+) {
+  const { w, h } = picture,
+    n = w * h;
+  const { out, in_, colour } = distances(solid, alpha, w, h);
+  const far = new Float32Array(n),
+    paint = new Uint8Array(n * 4),
+    of = new Int32Array(n);
+  let deep = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x,
+        to = (h - 1 - y) * w + x,
+        d = Math.sqrt(out[i]) - Math.sqrt(in_[i]);
+      far[to] = d * unit;
+      deep = Math.min(deep, d);
+      const c = colour[i];
+      for (let k = 0; k < 3; k++) paint[to * 4 + k] = picture.data[c * 4 + k];
+      of[to] = part[c];
+    }
+  smooth(far, w, h, 0.35 * unit);
+  // Dots and hairlines can vanish in the rounding.
+  if (!far.some((d) => d < 0))
+    throw Error("There is no logo to see in this picture.");
+  return { far, paint, of, deep };
+}
+
+function finishPrint(
+  far: Float32Array,
+  paint: Uint8Array,
+  of: Int32Array,
+  unit: number,
+  card: boolean,
+  w: number,
+) {
+  const n = far.length;
+  // A black logo on a black stage is no logo. Turn it over to bone white.
+  // Its edges do not count: what was behind it has rubbed off on them.
+  const lit = Uint8Array.from(far, (d) => +(d < 0)),
+    core = far.some((d) => d < -2.5 * unit) ? -2.5 * unit : 0;
+  let all = 0,
+    light = 0;
+  for (let i = 0; i < n; i++)
+    if (far[i] < core) {
+      all++;
+      light += +(lightAt(paint, i) >= 72);
+    }
+  if (light < all * 0.03 && !card)
+    for (let i = 0; i < n * 4; i++)
+      if (i % 4 < 3) paint[i] = [238, 234, 224][i % 4] - paint[i];
+  if (!card) print(paint, of, lit, w);
+  return lit;
+}
+
 /**
  * `picture` is the logo with `margin` empty texels round it, top row first.
  * Logo units are the ones the Selecta mark uses: it is 1 high from its middle.
@@ -300,9 +517,9 @@ export function traceMark(
   picture: Pixels,
   alpha: Float32Array,
   margin: number,
+  card = false,
 ): Mark {
-  const { w, h } = picture,
-    n = w * h;
+  const { w, h } = picture;
   // Wide logos get about as much area as the Selecta mark, within reason.
   const wide = (w - 2 * margin) / (h - 2 * margin),
     halfW = Math.min(
@@ -311,62 +528,24 @@ export function traceMark(
     ),
     unit = (2 * halfW) / (w - 2 * margin);
   const solid = Uint8Array.from(alpha, (a) => +(a >= 0.5));
-  const { of, rank } = pieces(solid, w, h);
-  // Half-covered texels say where in them the outline runs.
-  const out = new Float64Array(n),
-    in_ = new Float64Array(n),
-    full = new Float64Array(n);
-  let any = false;
-  for (let i = 0; i < n; i++) {
-    const a = solid[i] || alpha[i] < 0.5 ? alpha[i] : 0;
-    out[i] = a <= 0.02 ? 1e20 : a >= 0.98 ? 0 : Math.max(0, 0.5 - a) ** 2;
-    in_[i] = a >= 0.98 ? 1e20 : a <= 0.02 ? 0 : Math.max(0, a - 0.5) ** 2;
-    full[i] = solid[i] && a > 0.9 ? 0 : 1e20;
-    any ||= !full[i];
-  }
-  // Strokes so thin that nothing is fully covered keep the colour they have.
-  if (!any) for (let i = 0; i < n; i++) if (solid[i]) full[i] = 0;
-  nearest(out, w, h);
-  nearest(in_, w, h);
-  const colour = nearest(full, w, h);
-  const far = new Float32Array(n),
-    paint = new Uint8Array(n * 4);
-  let deep = 0,
-    at = 0;
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x,
-        to = (h - 1 - y) * w + x,
-        d = Math.sqrt(out[i]) - Math.sqrt(in_[i]);
-      far[to] = d * unit;
-      if (d < deep) [deep, at] = [d, i];
-      const c = colour[i];
-      for (let k = 0; k < 3; k++) paint[to * 4 + k] = picture.data[c * 4 + k];
-      paint[to * 4 + 3] = Math.min(127, rank[of[c]] ?? 0);
-    }
-  smooth(far, w, h, 0.35 * unit);
-  // Dots and hairlines can vanish in the rounding.
-  if (!far.some((d) => d < 0))
-    throw Error("There is no logo to see in this picture.");
-  // A black logo on a black stage is no logo. Turn it over to bone white.
-  let top = 0;
-  const lit = new Uint8Array(n);
-  for (let i = 0; i < n; i++) lit[i] = +(far[i] < 0);
-  for (let i = 0; i < n; i++)
-    if (lit[i]) top = Math.max(top, ...paint.subarray(i * 4, i * 4 + 3));
-  if (top < 72)
-    for (let i = 0; i < n * 4; i++)
-      if (i % 4 < 3) paint[i] = [238, 234, 224][i % 4] - paint[i];
-  details(paint, lit);
+  // A worn print is full of pinholes, and each would be a well with walls.
+  const dust = Math.max(12, solid.reduce((a, b) => a + b, 0) * 0.0002),
+    air = solid.map((on) => 1 - on);
+  pieces(air, w, h, dust);
+  alpha = alpha.map((a, i) => (solid[i] || air[i] ? a : (solid[i] = 1)));
+  const part = pieces(solid, w, h, dust);
+  const { far, paint, of, deep } = relief(picture, solid, alpha, part, unit);
+  const lit = finishPrint(far, paint, of, unit, card, w);
+  const half: [number, number] = [
+    (w / 2 - margin) * unit,
+    (h / 2 - margin) * unit,
+  ];
   return {
-    ...{ w, h, far, paint },
+    ...{ w, h, far, paint, half, card },
+    lines: outline(far, w, h, unit),
     box: [(w / 2) * unit, (h / 2) * unit],
-    half: [(w / 2 - margin) * unit, (h / 2 - margin) * unit],
-    bevel: Math.min(0.07, Math.max(0.012, -deep * unit * 0.45)),
-    aim: [
-      ((at % w) + 0.5 - w / 2) * unit,
-      (h / 2 - ((at / w) | 0) - 0.5) * unit,
-    ],
+    deep: thick(half) * (card ? 0.4 : 1),
+    bevel: Math.min(0.035, Math.max(0.006, -deep * unit * 0.45)),
     ink: inks(paint, lit),
   };
 }
@@ -375,7 +554,7 @@ const LONG = 1024,
   MARGIN = 24;
 type Traced = Mark | string;
 /** Traces in a worker, so the live picture goes on: it takes half a second. */
-function traceAside(picture: Pixels, alpha: Float32Array) {
+function traceAside(picture: Pixels, alpha: Float32Array, card: boolean) {
   return new Promise<Mark>((done, fail) => {
     const worker = new Worker(new URL("./mark-worker.ts", import.meta.url), {
       type: "module",
@@ -389,7 +568,7 @@ function traceAside(picture: Pixels, alpha: Float32Array) {
       worker.terminate();
       fail(Error("Your logo cannot be read. Try saving it as PNG."));
     };
-    worker.postMessage({ picture, alpha, margin: MARGIN }, [
+    worker.postMessage({ picture, alpha, margin: MARGIN, card }, [
       picture.data.buffer as ArrayBuffer,
       alpha.buffer as ArrayBuffer,
     ]);
@@ -432,7 +611,10 @@ export async function readMark(url: string): Promise<Mark> {
   const cw = Math.max(8, Math.round(found.w * s)),
     ch = Math.max(8, Math.round(found.h * s));
   const sharp = read(cw, ch, [-found.x * s, -found.y * s, w * s, h * s]);
-  return traceAside(...pad(sharp, coverage(sharp, behind), MARGIN));
+  return traceAside(
+    ...pad(sharp, coverage(sharp, behind), MARGIN),
+    behind === "card" || isPhoto(sharp),
+  );
 }
 /** Room round the logo, so that distances have somewhere to be. */
 export function pad(

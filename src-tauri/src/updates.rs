@@ -129,22 +129,70 @@ pub(crate) fn verify_online(full: bool) -> Result<Value> {
     }))
 }
 
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Policy {
     Auto,
     Notify,
-    #[default]
     Off,
 }
 struct Local {
     mode: Policy,
     available: Option<Release>,
+    /// Signed notice awaiting automatic download. No second channel request.
+    deferred: Option<Vec<u8>>,
+    /// The files are verified. Only pending selects them for the next launch.
+    downloaded: bool,
     pending: bool,
     checked: bool,
+    /// Per cent, while an update downloads.
+    progress: Option<u8>,
     generation: u64,
     restart: bool,
 }
+/// The release, signed notice and cancellation generation stay together from
+/// discovery to selection. Only a deferred transfer stores the notice for later.
+struct Notice {
+    release: Release,
+    receipt: Vec<u8>,
+    generation: u64,
+}
+
+impl Local {
+    /// Publish the offer immediately. Return the notice only when the caller
+    /// requested a transfer of this same release.
+    fn review(
+        &mut self,
+        notice: Notice,
+        newer: bool,
+        op: &str,
+        digest: Option<&str>,
+    ) -> Result<Option<Notice>> {
+        ensure!(self.generation == notice.generation, "Update canceled");
+        // Don't re-arm a canceled update at every automatic check.
+        self.downloaded = self.downloaded
+            && newer
+            && self
+                .available
+                .as_ref()
+                .is_some_and(|previous| previous.selection() == notice.release.selection());
+        self.available = newer.then(|| notice.release.clone());
+        self.checked = true;
+        if matches!(op, "startup" | "check") {
+            self.deferred =
+                (newer && self.mode == Policy::Auto && op == "startup" && !self.downloaded)
+                    .then_some(notice.receipt);
+            return Ok(None);
+        }
+        self.deferred = None;
+        ensure!(
+            newer && (op == "download" || digest == Some(notice.release.selection().as_str())),
+            "The release changed. Review the new version first."
+        );
+        Ok(Some(notice))
+    }
+}
+
 pub struct Updates {
     path: PathBuf,
     origin: Option<(Feed, Store)>,
@@ -182,13 +230,12 @@ impl Updates {
         let path = root.join("updates.json");
         let mode = if origin.is_none() {
             Policy::Off
-        } else if !isolated && matches!(path.try_exists(), Ok(false)) {
-            Policy::Auto
         } else {
+            // Only a DJ turns updates off. A missing or damaged file does not.
             read_small(&path, 128)
                 .ok()
                 .and_then(|data| serde_json::from_slice(&data).ok())
-                .unwrap_or_default()
+                .unwrap_or(if isolated { Policy::Off } else { Policy::Auto })
         };
         let available = origin
             .as_ref()
@@ -201,9 +248,12 @@ impl Updates {
             current,
             state: Mutex::new(Local {
                 mode,
+                deferred: None,
+                downloaded: available.is_some(),
                 pending: available.is_some(),
                 available,
                 checked: false,
+                progress: None,
                 generation: 0,
                 restart: false,
             }),
@@ -217,42 +267,26 @@ impl Updates {
             "build":r.release,"bytes":r.bytes,"notes":r.notes,"digest":r.selection(),"compatible":r.compatible(&self.current)
         }));
         json!({"current":self.current,"configured":self.origin.is_some(),"isolated":self.isolated,
-            "policy":state.mode,"update":update,"pending":state.pending,"checked":state.checked,"busy":busy})
+            "policy":state.mode,"update":update,"pending":state.pending,"checked":state.checked,"busy":busy,"progress":state.progress,
+            "deferred":state.deferred.is_some(),"downloaded":state.downloaded})
     }
     pub fn handle(&self, v: &Value, idle: impl Fn() -> bool) -> Result<Value> {
         let op = v["action"].as_str().unwrap_or("status");
         match op {
             "status" => {}
-            "policy" | "cancel" => {
-                let mut state = self.state.lock();
-                let (_, store) = self
-                    .origin
-                    .as_ref()
-                    .context("No update channel in this build")?;
-                if op == "policy" {
-                    let mode: Policy = serde_json::from_value(v["policy"].clone())?;
-                    if mode == Policy::Off {
-                        store.cancel()?;
-                        state.pending = false;
-                    }
-                    stage::write(&self.path, &serde_json::to_vec(&mode)?)?;
-                    state.mode = mode;
-                } else {
-                    store.cancel()?;
-                    state.pending = false;
-                }
-                state.generation += 1;
-            }
+            "policy" => self.change_policy(Some(&v["policy"]))?,
+            "cancel" => self.change_policy(None)?,
             "restart" => {
                 ensure!(
                     !self.isolated && self.origin.is_some(),
                     "Open Selecta again to finish updating"
                 );
+                ensure!(v["whenIdle"] != true || idle(), "Try again between sets.");
                 let mut state = self.state.lock();
                 ensure!(state.pending, "No update is ready");
                 state.restart = true;
             }
-            "check" | "prepare" | "startup" => {
+            "check" | "prepare" | "startup" | "download" => {
                 let _guard = self
                     .job
                     .try_lock()
@@ -262,6 +296,32 @@ impl Updates {
             _ => bail!("Unknown update option"),
         }
         Ok(self.settings())
+    }
+    /// Cancel interrupts a job without changing the saved preference. Policy
+    /// changes also interrupt a job, but only Off removes a pending selection.
+    fn change_policy(&self, value: Option<&Value>) -> Result<()> {
+        let mut state = self.state.lock();
+        let (_, store) = self
+            .origin
+            .as_ref()
+            .context("No update channel in this build")?;
+        let mode = value
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        if matches!(mode, None | Some(Policy::Off)) {
+            store.cancel()?;
+            state.pending = false;
+        }
+        if let Some(mode) = mode {
+            stage::write(&self.path, &serde_json::to_vec(&mode)?)?;
+            state.mode = mode;
+        }
+        if !state.pending {
+            state.restart = false;
+        }
+        state.deferred = None;
+        state.generation += 1;
+        Ok(())
     }
     pub fn restarting(&self) -> bool {
         self.state.lock().restart
@@ -287,8 +347,8 @@ impl Updates {
             let s = self.state.lock();
             (s.mode, s.generation, s.pending)
         };
-        let auto = op == "startup";
-        if auto && (self.isolated || mode == Policy::Off || pending || !idle()) {
+        let automatic = matches!(op, "startup" | "download");
+        if automatic && (self.isolated || mode == Policy::Off || pending) {
             return Ok(());
         }
         let (feed, store) = self
@@ -296,40 +356,94 @@ impl Updates {
             .as_ref()
             .context("No update channel in this build")?;
         ensure!(!pending, "An update is ready for the next launch");
-        ensure!(idle(), "Check for updates between sets, outside a room");
-        let receipt = feed.notice()?;
-        let r = Release::read(&store.key, &receipt)?;
-        let newer = r.version() > Version::parse(&self.current.app)?;
-        {
+        // Discovery returns immediately. The window can show the offer before
+        // the transfer starts, even on a slow connection.
+        let receipt = if op == "download" {
             let mut state = self.state.lock();
-            ensure!(state.generation == generation, "Update canceled");
-            state.available = newer.then(|| r.clone());
-            state.checked = true;
+            let Some(receipt) = state.deferred.take() else {
+                return Ok(());
+            };
+            receipt
+        } else {
+            feed.notice()?
+        };
+        let release = Release::read(&store.key, &receipt)?;
+        let newer = release.version() > Version::parse(&self.current.app)?;
+        let notice = Notice {
+            release,
+            receipt,
+            generation,
+        };
+        // Release the state lock before any transfer, including the idle check.
+        let transfer = self.state.lock().review(notice, newer, op, digest)?;
+        if let Some(notice) = transfer {
+            self.transfer(feed, store, notice, automatic, idle)?;
         }
-        let requested = op == "prepare";
-        if requested {
-            ensure!(
-                newer && digest == Some(r.selection().as_str()),
-                "The release changed. Review the new version first."
-            )
-        }
-        if requested || (newer && auto && mode == Policy::Auto && r.compatible(&self.current)) {
-            let permitted = || self.state.lock().generation == generation && idle();
-            ensure!(permitted(), "Update paused. Try again between sets.");
-            let ready = store.stage(&receipt, &self.current, |out| {
-                let mut download = Download {
-                    out,
-                    permitted: &permitted,
-                };
-                feed.download(&r, &mut download)
-            })?;
-            let mut state = self.state.lock();
-            if state.generation != generation || !idle() {
-                store.cancel()?;
-                bail!("Update canceled. Try again between sets.")
+        Ok(())
+    }
+
+    fn transfer(
+        &self,
+        feed: &Feed,
+        store: &Store,
+        notice: Notice,
+        automatic: bool,
+        idle: impl Fn() -> bool,
+    ) -> Result<()> {
+        let Notice {
+            release,
+            receipt,
+            generation,
+        } = notice;
+        let paused = std::cell::Cell::new(false);
+        let permitted = || {
+            if self.state.lock().generation != generation {
+                return false;
             }
+            if !idle() {
+                paused.set(true);
+                return false;
+            }
+            true
+        };
+        let checked = if permitted() {
+            store.stage(&receipt, &self.current, |out| {
+                self.state.lock().progress = Some(0);
+                let mut done = 0;
+                feed.download(
+                    &release,
+                    &mut Download {
+                        out,
+                        permitted: &permitted,
+                        wrote: &mut |bytes| {
+                            done += bytes;
+                            let share = (done * 100 / release.bytes).min(100) as u8;
+                            self.state.lock().progress = Some(share);
+                        },
+                    },
+                )
+            })
+        } else {
+            Err(anyhow::anyhow!("Update canceled"))
+        };
+        // A set might have started during unpacking. Check again before
+        // selecting the version, outside the state lock.
+        let busy = paused.get() || !idle();
+        let mut state = self.state.lock();
+        state.progress = None;
+        ensure!(state.generation == generation, "Update canceled");
+        if busy {
+            if automatic {
+                state.deferred = Some(receipt);
+                return Ok(());
+            }
+            bail!("Stop playback and recording and leave the room to update.");
+        }
+        let ready = checked?;
+        state.downloaded = true;
+        if !automatic || ready.compatible(&self.current) {
+            store.schedule(&receipt)?;
             state.pending = true;
-            state.available = Some(ready);
         }
         Ok(())
     }
@@ -337,6 +451,7 @@ impl Updates {
 struct Download<'a> {
     out: &'a mut fs::File,
     permitted: &'a dyn Fn() -> bool,
+    wrote: &'a mut dyn FnMut(usize),
 }
 impl Write for Download<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -345,7 +460,9 @@ impl Write for Download<'_> {
                 "Update canceled. Try again between sets.",
             ));
         }
-        self.out.write(bytes)
+        let n = self.out.write(bytes)?;
+        (self.wrote)(n);
+        Ok(n)
     }
     fn flush(&mut self) -> std::io::Result<()> {
         self.out.flush()

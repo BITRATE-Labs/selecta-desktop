@@ -145,7 +145,8 @@ export async function servicesTest(
   await restored();
   await click("selecta-done");
   await open("Library", "selecta");
-  await click("selecta-reopen");
+  await click("selecta-shared");
+  await click("selecta-open-0");
   await wait(
     () => el("selecta-name")?.value === "Practice pair",
     "reopen exact list",
@@ -273,7 +274,7 @@ export async function servicesTest(
     "version recommendation",
   );
   check(
-    failure.includes("newer app") && (await h.snap()).room?.role === "solo",
+    failure.includes("newer Selecta") && (await h.snap()).room?.role === "solo",
     "incompatible invite altered local set",
   );
   notes.incompatible = failure;

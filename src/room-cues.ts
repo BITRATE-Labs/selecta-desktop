@@ -1,4 +1,5 @@
 import type { Song, PhraseMarker } from "./api";
+import { ownFirst } from "./markers.ts";
 
 const origins = {
   rekordbox: "Rekordbox grid for this file",
@@ -17,14 +18,16 @@ export function gridOrigin(song: Song): GridOrigin | undefined {
   return song.source?.tempos?.length ? "linked" : undefined;
 }
 export function gridHint(song: Song | undefined, confirmed?: boolean) {
-  if (confirmed === false) return "Tempo only. No confirmed downbeat.";
+  if (confirmed === false)
+    return song?.tagged === false
+      ? "No BPM yet"
+      : "Tempo only. No confirmed downbeat.";
   const origin = song && gridOrigin(song);
   return origin ? origins[origin] : "Grid source unknown";
 }
 export type DeckCues = {
   grid_origin?: GridOrigin;
   saved: [number, number | null, number | null][];
-  auto: [number, "intro" | "drop" | "break" | "change", number | null][];
   phrases?: PhraseMarker[];
   primary_drop?: number;
 };
@@ -35,11 +38,11 @@ function priority(marker: PhraseMarker) {
   return marker.origin === "estimated" ? 3 : 2;
 }
 
-function limited(phrases: PhraseMarker[], count: number) {
-  if (phrases.length <= count) return phrases;
+function limited(phrases: PhraseMarker[]) {
+  if (phrases.length <= 1024) return phrases;
   return [...phrases]
     .sort((a, b) => priority(a) - priority(b))
-    .slice(0, count)
+    .slice(0, 1024)
     .sort((a, b) => a.at - b.at);
 }
 
@@ -54,13 +57,12 @@ export function roomCuesMatch(
   received?: DeckCues,
 ) {
   if (!received) return !outgoing;
-  const { grid_origin, saved, auto, phrases, primary_drop } = received;
+  const { grid_origin, saved, phrases, primary_drop } = received;
   return (
     outgoing ===
     JSON.stringify({
       grid_origin,
       saved,
-      auto,
       phrases: phrases?.map(marker),
       primary_drop,
     })
@@ -74,38 +76,27 @@ function primary(phrases: PhraseMarker[], selected?: number | null) {
   return drops.find((p) => p.at === selected)?.at ?? drops[0]?.at;
 }
 
-export function cueSnapshot(song: Song, minor = 14): DeckCues {
-  const phrases =
-    minor >= 14 && song.phrases
-      ? limited(song.phrases, 1024).map(marker)
-      : undefined;
+function savedCues(song: Song) {
+  // A dual cue has two jobs on the existing room wire. Only these three
+  // fields travel. The supplier's labels, looks and notes stay local.
+  const saved: DeckCues["saved"] = [];
+  for (const c of ownFirst(song)) {
+    const end = c.end != null && c.end > c.at ? c.end : null;
+    if (c.slot != null && c.slot >= 0 && c.slot < 8)
+      saved.push([c.at, c.slot, end]);
+    if (c.memory) saved.push([c.at, null, end]);
+    if (saved.length >= 128) break;
+  }
+  return saved.slice(0, 128);
+}
+
+export function cueSnapshot(song: Song): DeckCues {
+  const phrases = song.phrases && limited(song.phrases).map(marker);
   const primary_drop = phrases && primary(phrases, song.primary_drop);
-  const own = song.mine?.cues ?? [];
-  const hidden = new Set(song.mine?.hidden);
-  const slots = new Set(own.map((c) => c.slot));
-  const linked = (song.source?.cues ?? []).filter(
-    (c) => !hidden.has(c.key) && (c.slot == null || !slots.has(c.slot)),
-  );
+  const origin = gridOrigin(song);
   return {
-    ...(gridOrigin(song) && { grid_origin: gridOrigin(song) }),
-    saved: [...own, ...linked]
-      .filter((c) => c.slot == null || (c.slot >= 0 && c.slot < 8))
-      .slice(0, 128)
-      .map((c) => [
-        c.at,
-        c.slot ?? null,
-        c.end != null && c.end > c.at ? c.end : null,
-      ]),
-    auto:
-      minor >= 14
-        ? []
-        : limited(song.phrases ?? [], 128).map(({ at, kind, bass_at }) => [
-            at,
-            kind === "intro" || kind === "break" || kind === "drop"
-              ? kind
-              : "change",
-            bass_at ?? null,
-          ]),
+    ...(origin && { grid_origin: origin }),
+    saved: savedCues(song),
     ...(phrases && { phrases }),
     ...(primary_drop != null && { primary_drop }),
   };
@@ -113,17 +104,11 @@ export function cueSnapshot(song: Song, minor = 14): DeckCues {
 
 // Use a deck-only view. Never write another DJ's pins to the local library.
 export function withRoomCues(song: Song, points?: DeckCues): Song {
-  const phrases: PhraseMarker[] | undefined =
-    points?.phrases ??
-    points?.auto.map(([at, kind, bass]) => ({
-      at,
-      kind: kind === "change" ? "phrase" : kind,
-      ...(bass != null && { bass_at: bass }),
-      origin: "detected" as const,
-    }));
+  const phrases = points?.phrases;
   return {
     ...song,
     mine: undefined,
+    notes: undefined,
     roomGrid: points?.grid_origin,
     source: {
       fields: {},

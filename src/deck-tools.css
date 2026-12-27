@@ -65,7 +65,7 @@
 }
 .instruments:not(.withBank) .markPads {
   grid-column: 2/4;
-  justify-self: center;
+  justify-self: end;
   width: min(100%, 212px);
 }
 .noLabels .markPads span {
@@ -106,8 +106,10 @@
     display: none;
   }
 }
-.deck .instruments.byTime {
-  --tools: clamp(91px, 21cqw, 210px);
+/* Allow for Sync's source number and menu. When the jump pads sit above
+   Sync and Key lock, those two buttons share a row and need more room. */
+.deck .instruments:not(:has(.markPads)) {
+  --tools: clamp(76px, 21cqw, min(9.6rem, 156px));
 }
 .helpers {
   min-width: 0;
@@ -253,6 +255,13 @@
   background: var(--accent);
   box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 44%, transparent);
 }
+.helpers .loose {
+  border-style: dashed;
+}
+.loose .syncSwitch > span::before {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .follow:has(.syncSwitch:disabled) {
   border-color: #2a303b;
 }
@@ -260,9 +269,10 @@
   flex-direction: row;
   flex: 1;
 }
-@container assist (max-width:111px) {
+@container assist (max-width:86px) {
   .syncSwitch > span::before,
-  .lockSwitch span::before {
+  .lockSwitch span::before,
+  .tempoMaster span::before {
     display: none;
   }
 }
@@ -298,7 +308,10 @@
   grid-column: 2/4;
   grid-row: 1/4;
   width: min(100%, 280px);
-  justify-self: center;
+  justify-self: end;
+}
+.instruments:not(.withBank, :has(.markPads, .loopPads)) .helpers {
+  width: min(100%, var(--tools));
 }
 .instruments:not(.withBank):has(.markPads) .helpers {
   grid-row: 2/4;
@@ -448,11 +461,6 @@
   color: #ffd37b;
   background: #322715;
 }
-@container assist (max-width:111px) {
-  .tempoMaster span::before {
-    display: none;
-  }
-}
 .railBase .pickup {
   position: absolute;
   left: 0;
@@ -531,22 +539,9 @@
 .quickParts [data-stem="4"] {
   --part: #6ae6d8;
 }
-.quickParts [data-stem] span {
-  display: none;
-}
 .quickParts button[aria-pressed="true"]:enabled {
   color: var(--part);
   background: color-mix(in srgb, var(--part) 9%, transparent);
-}
-@container deck (min-width:770px) {
-  .quickParts [data-stem] span {
-    display: inline;
-    font-weight: 600;
-    font-size: 1.15rem;
-  }
-  .quickParts [data-stem] svg {
-    display: none;
-  }
 }
 .stemQuality {
   padding: 9px 0 8px;
@@ -911,4 +906,24 @@
   box-shadow: 0 -1px #210e26;
   border-radius: 1px;
   pointer-events: none;
+}
+
+/* Four decks and the mixer in half of a small screen: signs without words, and
+   the parts in their menu, so the title has some room. */
+@container deck (max-width: 235px) {
+  .deck .gridEdit.bare.gridLabel {
+    padding-inline: 0;
+    font-size: 0;
+  }
+  .deckNo {
+    flex: none;
+    width: 1.1em;
+  }
+  .trackStatus,
+  .quickParts > :not(.partKey) {
+    display: none;
+  }
+  .deck .instruments[class] {
+    --tools: 66px;
+  }
 }

@@ -21,7 +21,6 @@ test("closing the room requires a compatible clock and a live owner or current D
     group: {
       people: [person],
       timing: { leader: "dj-1" },
-      settings: { close_room: true },
     },
   };
   assert.equal(mayCloseRoom(room), false);
@@ -35,9 +34,6 @@ test("closing the room requires a compatible clock and a live owner or current D
   room.group.timing.proposal = { id: 1 };
   assert.equal(mayCloseRoom(room), false);
   room.group.timing.proposal = null;
-  room.group.settings = {};
-  assert.equal(mayCloseRoom(room), false);
-  room.group.settings.close_room = true;
   room.online = false;
   assert.equal(mayCloseRoom(room), false);
 });

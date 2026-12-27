@@ -2,7 +2,6 @@ import {
   createContext,
   useContext,
   useMemo,
-  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -11,34 +10,20 @@ import { targets as mappedTargets } from "./control-choices";
 import { useLab } from "./labs";
 import {
   deckPresentation,
-  readPresentation,
+  type Preference,
   type Presentation,
 } from "./deck-presentation-rule";
 
-const key = "selecta.deckPresentation";
-const changed = "selecta-deck-presentation-changed";
+import { getSetting, setSetting, subscribeSettings } from "./settings-store";
 const PresentationContext = createContext<Presentation[] | undefined>(
   undefined,
 );
 
-function subscribe(update: () => void) {
-  window.addEventListener(changed, update);
-  window.addEventListener("storage", update);
-  return () => {
-    window.removeEventListener(changed, update);
-    window.removeEventListener("storage", update);
-  };
-}
-function read() {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+const read = () =>
+  Array.from("01234567", (i) => getSetting("deckPresentation", i)).join(" ");
 function usePreferences() {
-  const raw = useSyncExternalStore(subscribe, read);
-  return useMemo(() => readPresentation(raw), [raw]);
+  const raw = useSyncExternalStore(subscribeSettings, read, read);
+  return useMemo(() => raw.split(" ") as Preference[], [raw]);
 }
 export function DeckPresentationProvider({
   s,
@@ -68,13 +53,8 @@ export function useDeckPresentation(i: number) {
 export function DeckPresentationSettings() {
   const preferences = usePreferences();
   const modes = useContext(PresentationContext);
-  const [error, warn] = useState(false);
   return (
     <>
-      <p>
-        Auto uses compact controls when the fader, trim, EQ and tempo are all
-        mapped.
-      </p>
       <div
         style={{
           display: "grid",
@@ -95,19 +75,9 @@ export function DeckPresentationSettings() {
             Deck {i + 1}
             <select
               value={mode}
-              onChange={(e) => {
-                const next = [...preferences];
-                const value = e.currentTarget.value;
-                next[i] =
-                  value === "full" || value === "compact" ? value : "auto";
-                try {
-                  localStorage.setItem(key, JSON.stringify(next));
-                  window.dispatchEvent(new Event(changed));
-                  warn(false);
-                } catch {
-                  warn(true);
-                }
-              }}
+              onChange={(e) =>
+                setSetting("deckPresentation", e.currentTarget.value, String(i))
+              }
             >
               <option value="auto">
                 Auto{mode === "auto" && modes ? " · " + modes[i] : ""}
@@ -118,7 +88,6 @@ export function DeckPresentationSettings() {
           </label>
         ))}
       </div>
-      {error && <p role="alert">Couldn’t save deck controls on this device.</p>}
     </>
   );
 }

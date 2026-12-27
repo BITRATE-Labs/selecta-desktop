@@ -70,7 +70,7 @@ impl Driver {
                 (0x4e, d.looping()),
                 (0x54, p.phones.cue[i]),
                 (0x68, p.quant[i]),
-                (0x58, d.sync),
+                (0x58, p.sync(i)),
                 (0x60, p.lead == Some(i)),
                 (0x17, !p.bend_only[i]),
             ] {

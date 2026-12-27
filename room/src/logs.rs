@@ -112,6 +112,9 @@ fn init(dir: PathBuf, keep: &[&Path]) {
     if DIR.set((dir, keep)).is_ok() {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            if selecta_engine::decoding() {
+                return;
+            }
             crash(info);
             previous(info);
         }));

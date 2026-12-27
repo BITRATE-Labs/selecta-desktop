@@ -257,6 +257,7 @@ fn playlists(
                     name,
                     folder: path,
                     ids: Vec::with_capacity(row.ids.len()),
+                    ..Default::default()
                 };
                 for raw in &row.ids {
                     if let Some(id) = ids.get(raw) {

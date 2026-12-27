@@ -121,12 +121,20 @@ mod tests {
         let p = Arc::new(Pulse::default());
         let mut sample = p.observer(RATE);
         // 7.5 ms of the 10 ms that 480 frames last.
-        let now = Instant::now();
-        sample(480, now - Duration::from_micros(7500));
-        sample(480, now);
-        let load = p.load.swap(0, Ordering::Relaxed);
-        assert!((750..800).contains(&load), "{load}");
-        assert!((7500..7600).contains(&p.gap_us.load(Ordering::Relaxed)));
+        let next = Instant::now();
+        let first = next - Duration::from_micros(7500);
+        // Each 10 us is one thousandth of the block. Bound the clock read
+        // inside the observer even if this thread was suspended mid-sample.
+        let earliest = first.elapsed().as_micros() / 10;
+        sample(480, first);
+        sample(480, next);
+        let latest = first.elapsed().as_micros() / 10;
+        let load = u128::from(p.load.swap(0, Ordering::Relaxed));
+        assert!(
+            (earliest..=latest).contains(&load),
+            "{load} outside {earliest}..={latest}"
+        );
+        assert_eq!(p.gap_us.load(Ordering::Relaxed), 7500);
         sample(96, Instant::now() - Duration::from_millis(3));
         assert!(p.load.load(Ordering::Relaxed) >= 1500);
         let mut sample = p.observer(44_100);

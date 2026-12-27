@@ -1,12 +1,13 @@
 import { isDrop } from "./drop-timing.ts";
-import { anatomy, phraseStart } from "./anatomy.ts";
+import { anatomy, phraseStart, sectionAt, sections } from "./anatomy.ts";
 import type { Group } from "./mix-marks";
 import type { Deck, Song, Side, Board, PhraseMarker } from "./api";
 import {
   busy,
   compatibleClock,
+  doubling,
+  effectiveBpm,
   landmarks,
-  preferEntry,
   smartSnap,
 } from "./smart-snap.ts";
 
@@ -64,49 +65,38 @@ export function preparedPosition(
   );
 }
 
+// Beats of music a load needs before it can start in time.
+const least = 1;
 type Match = {
   at: number;
   targetAt: number;
   destination: number;
-  phrase: boolean;
   saved: boolean;
   cost: number;
 };
-function bestMatch(
+// The leader and follower may count the same beat at different tempos.
+// Every proposed pair goes through the same timing and bounds checks.
+function searchMatches(
   a: Deck,
   b: Deck,
-  source: Song | undefined,
-  incoming: Song | undefined,
   tempo: number,
+  incomingTempo: number,
   hz: number,
-  groups: Group[],
-  start: Start,
-  rows: PhraseMarker[],
 ) {
-  if (
-    !a.playing ||
-    b.playing ||
-    busy(a) ||
-    busy(b) ||
-    source?.has_grid === false ||
-    incoming?.has_grid === false ||
-    !(tempo > 0 && a.marks.bpm > 0 && b.marks.bpm > 0) ||
-    Math.abs(tempo / b.marks.bpm - 1) * 100 > b.range + 1e-7
-  )
-    return;
+  // One beat of the playing track, in frames of each.
   const beat = (60 * hz) / a.marks.bpm,
-    step = (60 * hz) / b.marks.bpm;
+    step = (60 * hz * incomingTempo) / tempo / b.marks.bpm;
   const follower = { ...b, sync: true, pos: 0 };
+  const ahead = (at: number) => (at - a.pos) / beat;
   let best: Match | undefined;
-  function consider(
-    at: number,
-    target: number,
-    kind: "saved" | "drop" | "second" | "phrase",
-    preferred: number,
-    estimated = false,
-  ) {
-    const ahead = (at - a.pos) / beat;
-    if (ahead < 4 || at >= a.length || target <= 0 || target >= b.length)
+  function consider(at: number, target: number, cost: number, saved = false) {
+    if (
+      (best && cost >= best.cost) ||
+      ahead(at) < least ||
+      at >= a.length ||
+      target <= 0 ||
+      target >= b.length
+    )
       return;
     const point = (at: number) => ({ at, name: "Drop", role: "drop" });
     const pair = smartSnap(
@@ -114,110 +104,210 @@ function bestMatch(
       a,
       follower,
       tempo,
-      tempo,
+      incomingTempo,
       hz,
     );
     // A fresh load may be parked on or after the drop. Smart Snap already
     // checked that the projected start fits in the track.
-    if (!pair) return;
-    const saved = kind === "saved";
-    // A full build is worth waiting for. Prefer a real drop on close calls,
-    // then its next phrase, then an ordinary section boundary.
-    const cost = saved
-      ? ahead
-      : Math.abs(preferred - ahead) +
-        (estimated ? 2 : 0) +
-        (start === "drop" || kind === "drop" ? 0 : kind === "second" ? 12 : 40);
-    const earlier =
-      best && !saved
-        ? preferEntry(
-            pair.destination,
-            best.destination,
-            target - preferred * step,
-            step,
-          )
-        : undefined;
-    if (!best || (earlier ?? cost < best.cost))
+    if (pair)
       best = {
         at,
         targetAt: pair.targetAt,
         destination: pair.destination,
-        phrase: kind === "second" || kind === "phrase",
         saved,
         cost,
       };
   }
+  return {
+    a,
+    b,
+    ahead,
+    beat,
+    step,
+    consider,
+    get best() {
+      return best;
+    },
+  };
+}
+type Search = ReturnType<typeof searchMatches>;
+
+function savedMatches({ a, b, consider, ahead }: Search, groups: Group[]) {
   if (a.id !== b.id)
     for (const group of groups) {
       const from = group.filter((p) => p.id === a.id),
         to = group.filter((p) => p.id === b.id);
       if (from.length === 1 && to.length === 1)
-        consider(from[0].at, to[0].at, "saved", 0);
+        consider(from[0].at, to[0].at, ahead(from[0].at), true);
     }
-  if (best) return best;
+}
+
+function namedCues(
+  { a, b, consider, ahead, step }: Search,
+  source?: Song,
+  incoming?: Song,
+) {
+  const incomingCues = landmarks(b, incoming, true).filter(
+    (p) => p.key && p.label,
+  );
+  for (const from of landmarks(a, source, true)) {
+    if (!from.key || !from.label) continue;
+    for (const to of incomingCues)
+      if (from.label === to.label)
+        consider(
+          from.at,
+          to.at,
+          300 + Math.abs(Math.min(64, to.at / step) - ahead(from.at)),
+        );
+  }
+}
+
+function timeline(
+  { a, beat, ahead }: Search,
+  source: Song | undefined,
+  hz: number,
+) {
+  const marks = anatomy(source, a, hz);
+  const parts = sections(marks, a.length, beat);
+  const here = sectionAt(parts, a.pos + least * beat);
+  const coming = marks.find((p) => isDrop(p) && ahead(p.at) >= least);
+  return { here, coming, parts, marks };
+}
+type Timeline = ReturnType<typeof timeline>;
+
+// First come, first served: the coming drop, or the next phrase of the
+// running one. Then a half line, then where the running drop ends.
+function nearbyDrop(
+  { consider, ahead }: Search,
+  { here, coming }: Timeline,
+  target: PhraseMarker,
+) {
+  if (coming && ahead(coming.at) <= 64 + least)
+    consider(coming.at, target.at, ahead(coming.at));
+  if (here?.name === "Drop") {
+    for (const { at, half } of here.lines)
+      consider(at, target.at, ahead(at) + (half ? 100 : 0));
+    consider(here.end, target.at, 200 + ahead(here.end));
+  }
+}
+
+// One phrase or less before the other drop: both together is better, even
+// when that takes longer.
+function together(
+  search: Search,
+  { marks, parts }: Timeline,
+  target: PhraseMarker,
+) {
+  const { best, consider, beat } = search;
+  if (!best) return;
+  const at = best.at;
+  const drop =
+    sectionAt(parts, at)?.name !== "Drop" &&
+    marks.find((p) => isDrop(p) && p.at > at);
+  if (drop && (drop.at - at) / beat <= 68)
+    consider(drop.at, target.at, best.cost - 1);
+  return search.best;
+}
+
+// No drop in reach: phrase on phrase, near the preferred run-up. Lines in a
+// break that has not started yet do not count.
+function phraseMatches(
+  { a, consider, ahead, beat, step }: Search,
+  { parts, coming }: Timeline,
+  target: PhraseMarker,
+  start: Start,
+  position?: number,
+) {
+  const preferred = Math.max(0, (target.at - (position ?? 0)) / step);
+  const lines = parts.flatMap((s) =>
+    s.start > a.pos + least * beat && ["Break", "Outro"].includes(s.name)
+      ? []
+      : s.lines.filter((l) => !l.half && ahead(l.at) >= least),
+  );
+  for (const { at } of lines) {
+    if (ahead(at) > preferred + 33 && (start === "one" || start === "two"))
+      break;
+    const drop = start === "drop" || at === coming?.at;
+    consider(
+      at,
+      target.at,
+      300 + Math.abs(preferred - ahead(at)) + (drop ? 0 : 40),
+    );
+  }
+}
+
+// Short edits can run out of intro before the next full phrase.
+// Count back from that boundary, half a phrase before four bars, keeping at
+// least four bars of music available on the incoming track. Never guess a
+// drop from an unnamed cue.
+function shortIntro(
+  { a, ahead, step, beat, consider }: Search,
+  { here }: Timeline,
+  target: PhraseMarker,
+) {
+  const next =
+    here?.lines.find((l) => !l.half && ahead(l.at) >= least)?.at ?? here?.end;
+  if (
+    next &&
+    next < a.length &&
+    target.at >= 16 * step &&
+    target.at < ahead(next) * step
+  )
+    for (const [cost, beats] of [32, 16, 48].entries())
+      consider(next - beats * beat, target.at, 500 + cost);
+}
+
+function canAlign(
+  a: Deck,
+  b: Deck,
+  source: Song | undefined,
+  incoming: Song | undefined,
+  tempo: number,
+) {
+  return (
+    a.playing &&
+    !b.playing &&
+    !busy(a) &&
+    !busy(b) &&
+    source?.has_grid !== false &&
+    incoming?.has_grid !== false &&
+    tempo > 0 &&
+    a.marks.bpm > 0 &&
+    b.marks.bpm > 0
+  );
+}
+
+function bestMatch(
+  a: Deck,
+  b: Deck,
+  source: Song | undefined,
+  incoming: Song | undefined,
+  tempo: number,
+  incomingTempo: number,
+  hz: number,
+  groups: Group[],
+  start: Start,
+  rows: PhraseMarker[],
+) {
+  if (!canAlign(a, b, source, incoming, tempo)) return;
+  const search = searchMatches(a, b, tempo, incomingTempo, hz);
+  savedMatches(search, groups);
+  if (search.best) return search.best;
   const target = primaryDrop(incoming, rows);
   if (!target) {
-    const incomingCues = landmarks(b, incoming, true).filter(
-      (p) => p.key && p.label,
-    );
-    for (const from of landmarks(a, source, true)) {
-      if (!from.key || !from.label) continue;
-      for (const to of incomingCues)
-        if (from.label === to.label)
-          consider(from.at, to.at, "phrase", Math.min(64, to.at / step));
-    }
-    return best;
+    namedCues(search, source, incoming);
+    return search.best;
   }
-  const position = preparedPosition(b, incoming, start, hz, rows);
-  const preferred = Math.max(0, (target.at - (position ?? 0)) / step);
-  const marks = anatomy(source, a, hz);
-  for (const [i, p] of marks.entries()) {
-    if (!isDrop(p) && p.kind !== "phrase") continue;
-    const second = marks[i - 1]?.kind === "drop";
-    if (
-      p.kind === "phrase" &&
-      p.origin === "estimated" &&
-      ["break", "outro"].includes(marks[i - 1]?.kind)
-    )
-      continue;
-    if (
-      (p.at - a.pos) / beat > preferred + 33 &&
-      (start === "one" || start === "two")
-    )
-      continue;
-    consider(
-      p.at,
-      target.at,
-      p.kind === "drop" ? "drop" : second ? "second" : "phrase",
-      preferred,
-      p.origin === "estimated",
-    );
+  const running = timeline(search, source, hz);
+  nearbyDrop(search, running, target);
+  if (!search.best) {
+    const position = preparedPosition(b, incoming, start, hz, rows);
+    phraseMatches(search, running, target, start, position);
+    if (!search.best) shortIntro(search, running, target);
   }
-  // Short edits can run out of intro before the next full phrase.
-  // Count back from that boundary, keeping at least four bars of music
-  // available on the incoming track. Never guess a drop from an unnamed cue.
-  if (!best && target.at >= 16 * step) {
-    const index = marks.findIndex((p) => p.at > a.pos);
-    const next = marks[index];
-    if (
-      next &&
-      (isDrop(next) ||
-        (next.kind === "phrase" &&
-          !(
-            next.origin === "estimated" &&
-            ["break", "outro"].includes(marks[index - 1]?.kind)
-          )))
-    ) {
-      for (
-        let at = next.at - 16 * beat;
-        at >= a.pos + 4 * beat;
-        at -= 16 * beat
-      )
-        consider(at, target.at, "phrase", preferred);
-    }
-  }
-  return best;
+  return together(search, running, target);
 }
+
 export function planDrop(
   a: Deck,
   b: Deck,
@@ -234,11 +324,17 @@ export function planDrop(
     source,
     incoming,
     tempo,
+    tempo * 2 ** doubling(b.marks.bpm, tempo),
     hz,
     groups,
     start,
     anatomy(incoming, b, hz),
   );
+}
+
+function preferredMatch(best: Match | undefined, match: Match, cost: number) {
+  if (!best) return true;
+  return match.saved !== best.saved ? match.saved : cost < best.cost;
 }
 
 // Sync follows the tempo source. A different deck can supply the musical
@@ -256,7 +352,10 @@ export function choosePhrase(
 ) {
   const b = decks[side];
   const rows = anatomy(songs[side], b, hz);
-  const origin = preparedPosition(b, songs[side], start, hz, rows) ?? 0;
+  const mine =
+    b.sync && b.leader === leader
+      ? effectiveBpm(decks, side)
+      : tempo * 2 ** doubling(b.marks.bpm, tempo);
   let best: (Match & { side: Side }) | undefined;
   for (const [n, d] of decks.entries()) {
     const i = n as Side;
@@ -267,29 +366,26 @@ export function choosePhrase(
       b,
       songs[i],
       songs[side],
-      tempo,
+      effectiveBpm(decks, i),
+      mine,
       hz,
       groups,
       start,
       rows,
     );
     if (!match) continue;
+    // What nobody hears yet only counts when nothing else fits.
     const cost =
-      match.cost + (d.fader === 0 ? 16 : 0) + (i === leader ? 0 : 0.25);
-    const earlier =
-      best && !match.saved && !best.saved
-        ? preferEntry(
-            match.destination,
-            best.destination,
-            origin,
-            (60 * hz) / b.marks.bpm,
-          )
-        : undefined;
-    if (
-      !best ||
-      (match.saved !== best.saved ? match.saved : (earlier ?? cost < best.cost))
-    )
-      best = { ...match, cost, side: i };
+      match.cost + (d.fader === 0 ? 1000 : 0) + (i === leader ? 0 : 0.25);
+    if (preferredMatch(best, match, cost)) best = { ...match, cost, side: i };
   }
   return best;
+}
+
+// Why a load stays paused, in a few words.
+export function noMatch(a: Deck, b: Deck, song: Song | undefined) {
+  if ([a, b, song].some((x) => x?.has_grid === false)) return "No beat grid";
+  if (song?.phrases?.some(isDrop) === false) return "No drop marked";
+  if (a.loop_out > a.loop_in) return "The playing track is in a loop";
+  return "No matching phrase in range";
 }

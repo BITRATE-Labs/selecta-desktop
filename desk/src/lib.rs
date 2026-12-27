@@ -3,17 +3,23 @@
 //! browser (web/wasm) share it. Nothing here starts a thread, opens a file or
 //! touches a device; the host answers those questions through `Platform`.
 pub mod catalog;
+#[cfg(test)]
+mod control_tests;
+mod controls;
 pub mod grids;
 pub mod input;
+pub mod lists;
 pub mod motion;
 pub mod preferences;
+pub mod samples;
 pub mod session;
 pub mod sharing;
+pub mod written;
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use preferences::Profile;
 use selecta_engine::{take::*, *};
-use selecta_room::{Library, Session, Status};
+use selecta_room::{Library, Session, Status, stage::Access};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -211,6 +217,8 @@ pub struct Pads {
     #[serde(skip)]
     pub classic: bool,
     #[serde(skip)]
+    pub guidance: bool,
+    #[serde(skip)]
     pub beat_blocked: bool,
     #[serde(skip)]
     pub last_color_fx: ColorFx,
@@ -291,8 +299,6 @@ pub trait Platform {
     }
     /// Attach the assigned cut to a sampler pad, or refuse.
     fn sample(&self, s: &Session, m: &mut Change) -> Result<()>;
-    /// A loaded edit without a grid: analyse it when the desk is idle.
-    fn claim_grid(&self, _id: Id) {}
     /// Play was pressed (an input latency probe can listen for it).
     fn pressed(&self) {}
     /// Beat jump pad sizes, first and second page.
@@ -313,6 +319,27 @@ pub struct Core {
     pub error: Mutex<String>,
     pub demo_ids: Vec<Id>,
     pub practice_ids: Vec<Id>,
+    /// What a listener pressed. The window asks to join, then sends it again.
+    pub press: Mutex<Option<Change>>,
+}
+
+fn can_control(status: &Status, d: &Deck) -> bool {
+    d.owner.is_none() || d.owner == Some(status.role) || status.shared_control()
+}
+
+fn checked_edit(s: &Session, side: usize, d: &Deck, v: &Value) -> Result<catalog::TrackEdit> {
+    let status = s.status.lock().clone();
+    ensure!(
+        status.online && can_control(&status, d),
+        "Take ownership of the deck first"
+    );
+    let edit = catalog::TrackEdit::parse(v, d)?;
+    ensure!(
+        edit.phrases.is_none()
+            || (v["rev"].as_u64() == Some(d.rev) && catalog::supplies_phrases(&status, side, d.id)),
+        "Only the track supplier can edit phrase markers"
+    );
+    Ok(edit)
 }
 
 // A first beat at frame zero is valid. Editing a title, cue or BPM alone
@@ -321,11 +348,21 @@ fn sets_grid(before: Marks, marks: Marks, v: &Value) -> bool {
     before.grid != marks.grid || v.get("gridSet").and_then(Value::as_bool) == Some(true)
 }
 
+// A new title or cue says nothing about the tempo.
+fn sets_tempo(before: Marks, marks: Marks, v: &Value) -> bool {
+    before.bpm != marks.bpm || v.get("tempoSet").and_then(Value::as_bool) == Some(true)
+}
+
 /// Grid and track details from the editor, applied to a library row.
 pub fn edited(e: &mut Entry, marks: Marks, v: &Value) {
-    e.has_grid |= sets_grid(e.marks, marks, v);
+    let grid = sets_grid(e.marks, marks, v);
+    if sets_tempo(e.marks, marks, v) {
+        e.tagged = true;
+        e.meta.insert(Entry::GRID_TRIED.into(), "off".into());
+    }
+    e.has_grid |= grid;
+    e.tagged |= grid;
     e.marks = marks;
-    e.tagged = true;
     if let Ok(title) = field::<String>(v, "title") {
         e.title = title;
     }
@@ -375,6 +412,7 @@ impl Core {
         practice_ids: Vec<Id>,
         error: String,
     ) -> Self {
+        lib.set_analysis_bpm(preferences.get().analysis_bpm);
         Self {
             lib,
             mode: Mutex::new(Mode::Active(session)),
@@ -385,7 +423,16 @@ impl Core {
             error: Mutex::new(error),
             demo_ids,
             practice_ids,
+            press: Mutex::default(),
         }
+    }
+    pub fn deck_setting(&self, v: &Value) -> Result<()> {
+        self.preferences.deck_setting(v)?;
+        if v["setting"] == "analysis_bpm" {
+            self.lib
+                .set_analysis_bpm(self.preferences.get().analysis_bpm);
+        }
+        Ok(())
     }
     /// Switch to a new practice or room session, with fresh pads and screens.
     pub fn enter(&self, mode: &mut Mode, session: Session) {
@@ -592,295 +639,27 @@ impl Core {
         }
         self.submit_control(host, s, m, approval)
     }
-    pub fn submit_control(
-        &self,
-        host: &dyn Platform,
-        s: &Session,
-        mut m: Change,
-        approval: Option<(&str, Id)>,
-    ) -> Result<()> {
-        m = input::tag(m);
-        // Record the grid gesture in the command. Older takes used value zero
-        // for hand-timed edges and must keep their original timing on replay.
-        if matches!(m.op, Op::LoopIn | Op::LoopOut) {
-            m.value = 1.;
-        }
-        if m.op == Op::Seek {
-            m.seek_timeout_ms = Some(self.preferences.get().seek_timeout_ms);
-        }
-        ensure!(m.side < DECKS, "Unknown deck");
-        ensure!(
-            m.op != Op::DetailedParts,
-            "Change stem quality from the deck"
-        );
-        if m.op == Op::Unload {
-            ensure!(!host.checking(m.side), "Wait for this selection to finish");
-            // Permission is for this explicit eject only. Loads, doubles,
-            // MIDI and other peers still cannot replace a playing track.
-            let current = s.planned().decks[m.side];
-            if !self.preferences.get().live_eject && m.replace_before != Some(current.rev) {
-                m.value = 0.;
-            }
-            ensure!(
-                !current.playing || m.value == 1.,
-                "Pause this deck before ejecting"
-            );
-        }
-        let mut claim_grid = false;
-        if m.op == Op::Select {
-            // Browser rows can be one library refresh behind. Resolve the
-            // exact edit under the mode lock shared with the idle worker.
-            // A saved pair or an explicitly supplied grid is authoritative.
-            let entry = self.lib.lookup(m.id)?;
-            if m.marks.is_none() {
-                m.marks = Some(entry.marks);
-                claim_grid = !entry.tagged && s.status.lock().role == Actor::Solo;
-            }
-            let marks = m.marks.unwrap_or(entry.marks);
-            m.has_grid = Some(
-                marks.grid != 0.
-                    || (entry.has_grid
-                        && marks.grid == entry.marks.grid
-                        && marks.bpm == entry.marks.bpm),
-            );
-            if let Some(before) = m.smart_before {
-                let d = s.planned().decks[m.side];
-                ensure!(
-                    self.preferences.get().smart_load
-                        && d.rev == before
-                        && d.ready()
-                        && !d.holding
-                        && !d.offered
-                        && !d.jog.moving()
-                        && (!d.playing || d.fader == 0.),
-                    "The deck changed. Choose the track again"
-                );
-            }
-            if let Some(before) = m.replace_before {
-                let d = s.planned().decks[m.side];
-                let status = s.status.lock();
-                ensure!(
-                    status.online
-                        && d.rev == before
-                        && d.playing
-                        && d.ready()
-                        && !d.holding
-                        && !d.offered
-                        && !d.jog.moving()
-                        && !m.empty_only
-                        && m.smart_before.is_none()
-                        && (d.owner.is_none()
-                            || d.owner == Some(status.role)
-                            || status.shared_control()),
-                    "Deck changed. Choose the track again."
-                );
-            }
-            if m.empty_only
-                || m.smart_before.is_some()
-                || m.replace_before.is_some()
-                || m.mute_on_load
-            {
-                ensure!(
-                    (!host.checking(m.side) || (!m.empty_only && host.copying(m.side)))
-                        && !host.line(m.side),
-                    "This deck is occupied"
-                );
-            }
-            host.settle(m.side);
-            m.load = self.preferences.get().load(m.side);
-        }
-        if m.op == Op::Sample {
-            host.sample(s, &mut m)?;
-            // Only an assigned pad can start a new voice. Existing recordings
-            // can still render legacy events without a sample descriptor.
-            if m.value > 0. && m.cut.is_none() {
-                return Ok(());
-            }
-        }
-        // Channel controls persist across a load. A just-painted old track
-        // can still own the DOM callback when the new edit is already ready.
-        // Attach continuous channel gestures at input time, before issuing a
-        // ticket. Never rebind transport, another DJ's channel or a late packet.
-        if matches!(
-            m.op,
-            Op::Fader | Op::Trim | Op::High | Op::Mid | Op::Low | Op::Color
-        ) && !m.next_beat
-            && m.partner.is_none()
-        {
-            let current = s.planned().decks[m.side];
-            if current.rev > m.rev && current.owner == Some(s.status.lock().role) {
-                m = m.on(&current);
-            }
-        }
-        if m.op == Op::Select {
-            let status = s.status.lock();
-            if let Some((invite, id)) = approval {
-                ensure!(
-                    status.group.is_some() && invite == status.invite && id == m.id,
-                    "The room or track changed. Choose it again to share."
-                );
-            } else if status.group.is_some() {
-                drop(status);
-                ensure!(
-                    !host.private(m.id),
-                    "This edit is private. Choose it in the library and confirm before sharing"
-                );
-            }
-        }
-        if m.op == Op::BeatTarget && m.value == MIC as f64 {
-            ensure!(host.mic(), "Assign a local microphone in Audio first");
-        }
-        if m.side < 4 && m.op.linkable() && self.pads.lock().dual[m.side & 1] {
-            let board = s.planned();
-            let mut p = self.pads.lock();
-            if p.dual[m.side & 1] {
-                if [m.side, m.side ^ 2].iter().any(|&n| {
-                    let d = board.decks[n];
-                    (d.id, d.rev) != p.links[n] || !d.ready() || host.line(n)
-                }) {
-                    p.dual[m.side & 1] = false;
-                    p.repeats[m.side] = None;
-                    p.repeats[m.side ^ 2] = None;
-                    bail!(
-                        "Dual control released. Check both tracks and input switches before trying again"
-                    );
-                }
-                m = m.paired(&board.decks[m.side ^ 2]);
-            }
-        }
-        if matches!(
-            m.op,
-            Op::Play
-                | Op::Split
-                | Op::CopyDeck
-                | Op::CueOn
-                | Op::Seek
-                | Op::Jump
-                | Op::BeatJump
-                | Op::CueLoop
-                | Op::ReturnCue
-                | Op::Keyboard
-                | Op::Wheel
-                | Op::Scrub
-                | Op::ScrubTo
-                | Op::Touch
-        ) {
-            ensure!(
-                !host.checking(m.side) && (m.partner.is_none() || !host.checking(m.partner_side())),
-                "Checking the selected file. Press again when it is ready."
-            );
-            let sounding = s.live.lock().mix.board;
-            let current = sounding.decks[m.side];
-            if let Some(partner) = m.partner {
-                let j = m.partner_side();
-                let other = sounding.decks[j];
-                if m.replaces_partner() {
-                    for n in [m.side, j] {
-                        ensure!(
-                            !host.line(n),
-                            "Switch deck {} to a computer input first",
-                            n + 1
-                        );
-                    }
-                }
-                ensure!(
-                    other.rev == partner.rev
-                        && other.id == partner.id
-                        && (other.ready() || m.replaces_partner()),
-                    "Check the other layer and press again"
-                );
-            }
-            ensure!(
-                (current.ready()
-                    || (m.op == Op::Seek && !current.playing && s.status.lock().group.is_some()))
-                    && current.rev == m.rev
-                    && current.id == m.id,
-                "Edit not ready. Press again once loaded"
-            );
-            ensure!(host.running(), "Open a working audio output first");
-        }
-        if m.op.output_setting() {
-            let remember = {
-                let status = s.status.lock();
-                status.role == Actor::Solo
-                    || status.group.as_ref().is_some_and(|g| {
-                        g.people.iter().any(|p| {
-                            p.role == status.role && p.access == selecta_room::stage::Access::Owner
-                        })
-                    })
-            };
-            // A guest's settings stay in the room. Keep only the owner's
-            // own edits, never a whole board touched by another DJ.
-            let mut personal = Board {
-                output: self.preferences.get().output,
-                ..Default::default()
-            };
-            personal.apply(Actor::Solo, m)?;
-            s.request(m)?;
-            if remember {
-                self.preferences.output(personal.output);
-            }
-        } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
-            // Don't remember a stale press or a gesture on somebody else's deck.
-            let mut planned = s.planned();
-            let status = s.status.lock();
-            if status.shared_control() {
-                planned.apply_shared(status.role, m)?;
-            } else {
-                planned.apply(status.role, m)?;
-            }
-            drop(status);
-            s.request(m)?;
-            self.preferences.record(m);
+    /// Whether a listener touched a deck they could use as a DJ. Keeps a press
+    /// for the window. Letting go of it does nothing.
+    fn listener_touch(&self, s: &Session, m: Change, press: bool) -> bool {
+        let side = if m.op == Op::CopyDeck {
+            m.partner_side()
         } else {
-            // Older room clients understand ordered Pause, Fader and a revision-checked
-            // Select. Never change a live channel until file and privacy checks pass.
-            if m.op == Op::Select
-                && let Some(before) = m.replace_before
-                && s.status.lock().role != Actor::Solo
-            {
-                let d = s.planned().decks[m.side];
-                ensure!(
-                    d.rev == before && d.playing,
-                    "Deck changed. Choose the track again."
-                );
-                s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
-                if m.mute_on_load {
-                    s.request(Change::new(m.side, Op::Fader, 0.).on(&d))?;
-                }
-                m.smart_before = m.replace_before.take();
-                m.mute_on_load = false;
-            } else if m.op == Op::Select && m.mute_on_load {
-                let (role, shared) = {
-                    let status = s.status.lock();
-                    (status.role, status.shared_control())
-                };
-                if role.shared() {
-                    if let Some(mute) = room_load_mute(s.planned(), role, shared, m)? {
-                        s.request(mute)?;
-                    }
-                    m.mute_on_load = false;
-                }
-            }
-            s.request(m)?;
-            if claim_grid {
-                host.claim_grid(m.id);
-            }
-        }
-        host.noted(&m);
-        Ok(())
-    }
-    pub fn pair(v: &Value) -> Result<[usize; 2]> {
-        let pair = if v.get("pair").is_some() {
-            field(v, "pair")?
-        } else {
-            [0, 1]
+            m.side
         };
-        ensure!(
-            pair[0] != pair[1] && pair.iter().all(|&i| i < DECKS),
-            "Select two different decks"
-        );
-        Ok(pair)
+        let owner = s.planned().decks[side].owner;
+        let status = s.status.lock();
+        let could = status.group.as_ref().is_some_and(|g| {
+            owner != Some(status.role)
+                && (owner.is_none() || g.settings.open_control)
+                && g.people
+                    .iter()
+                    .any(|p| p.role == status.role && p.access == Access::Listener)
+        });
+        if could && press {
+            *self.press.lock() = Some(m);
+        }
+        could
     }
     /// The editor's new grid for a loaded edit, sent to the deck. The caller
     /// saves the row with `edited`.
@@ -895,26 +674,16 @@ impl Core {
             d.id == id && d.ready() && v.get("rev").is_none_or(|r| r.as_u64() == Some(d.rev)),
             "Load this edit first"
         );
-        let status = s.status.lock().clone();
-        ensure!(
-            status.online
-                && (d.owner.is_none() || d.owner == Some(status.role) || status.shared_control()),
-            "Take ownership of the deck first"
-        );
-        let edit = catalog::TrackEdit::parse(v, &d)?;
+        let edit = checked_edit(s, side, &d, v)?;
         let marks = edit.marks;
-        ensure!(
-            edit.phrases.is_none()
-                || (v["rev"].as_u64() == Some(d.rev)
-                    && catalog::supplies_phrases(&status, side, id)),
-            "Only the track supplier can edit phrase markers"
-        );
         if v["cmd"] == "cues" && marks == d.marks {
             return Ok(edit);
         }
         let mut change = Change::new(side, Op::Grid, 0.).on(&d);
         change.marks = Some(marks);
-        change.has_grid = Some(d.has_grid == Some(true) || sets_grid(d.marks, marks, v));
+        let grid = sets_grid(d.marks, marks, v);
+        change.has_grid = Some(d.has_grid == Some(true) || grid);
+        change.no_tempo = d.no_tempo && !grid && !sets_tempo(d.marks, marks, v);
         s.request(input::tag(change))?;
         Ok(edit)
     }
@@ -937,12 +706,15 @@ impl Core {
         }
         Ok(())
     }
-    /// Quantize and key display choices for the pads.
+    /// Mirror the deck display choices on the controller.
     pub fn pad_view(&self, v: &Value) -> Result<()> {
         self.mode.lock().session()?;
         let mut p = self.pads.lock();
         if let Some(classic) = v["classic"].as_bool() {
             p.classic = classic
+        }
+        if let Some(guidance) = v["guidance"].as_bool() {
+            p.guidance = guidance
         }
         if let Some(i) = v["side"].as_u64() {
             ensure!(i < DECKS as u64, "Unknown deck");
@@ -963,10 +735,7 @@ impl Core {
             d.ready() && status.online,
             "Wait for the selected edit to be ready"
         );
-        ensure!(
-            d.owner.is_none() || d.owner == Some(status.role) || status.shared_control(),
-            "Your friend owns this deck"
-        );
+        ensure!(can_control(&status, &d), "Your friend owns this deck");
         let next = s.planned().decks[i];
         ensure!(
             d.id == next.id && d.rev == next.rev,
@@ -983,6 +752,26 @@ impl Core {
         self.preferences.bank(i, bank, page);
         Ok(())
     }
+    // Sampler pads work on empty channels. The other banks act on a loaded
+    // track, so recheck the sounding deck and its planned replacement.
+    fn pad_deck(
+        &self,
+        i: usize,
+        bank: Bank,
+        page: u8,
+        expected: Option<(Id, u64, Bank, u8)>,
+    ) -> Result<Deck> {
+        let d = if bank == Bank::Sampler {
+            self.mode.lock().session()?.planned().decks[i]
+        } else {
+            self.prepared(i)?
+        };
+        ensure!(
+            expected.is_none_or(|t| t == (d.id, d.rev, bank, page)) && page < 2,
+            "Deck or pad mode changed. Press again"
+        );
+        Ok(d)
+    }
     pub fn pad(
         &self,
         host: &dyn Platform,
@@ -995,60 +784,23 @@ impl Core {
         ensure!(slot < 8 && i < DECKS, "Unknown pad");
         let (bank, page) = {
             let p = self.pads.lock();
-            (p.banks[i], p.pages[i])
-        };
-        let (bank, page) = if !down && let Some((_, _, bank, page)) = expected {
-            (bank, page)
-        } else {
-            (bank, page)
+            // A key-up releases the original effect even after a bank change.
+            match (down, expected) {
+                (false, Some((_, _, bank, page))) => (bank, page),
+                _ => (p.banks[i], p.pages[i]),
+            }
         };
         if !down && !matches!(bank, Bank::Fx | Bank::Fx2 | Bank::Keyboard) {
             return Ok(());
         }
-        let d = if bank == Bank::Sampler {
-            self.mode.lock().session()?.planned().decks[i]
-        } else {
-            self.prepared(i)?
-        };
-        ensure!(
-            expected.is_none_or(|t| t == (d.id, d.rev, bank, page)) && page < 2,
-            "Deck or pad mode changed. Press again"
-        );
+        let d = self.pad_deck(i, bank, page, expected)?;
         let pad = slot + page as usize * 8;
-        let signed = if down { 1. } else { -1. };
-        let action = match bank {
-            Bank::Jump => {
-                let beats = host.jumps()[page as usize][slot];
-                Some(
-                    Change::new(i, Op::BeatJump, (if shift { -beats } else { beats }) as f64)
-                        .on(&d),
-                )
-            }
-            Bank::Loop => {
-                let beats = (1u32 << slot) as f64 * if page == 0 { 1. } else { 1. / 16. };
-                let length = beats * beat(d.marks.bpm);
-                let active = d.looping() && ((d.loop_out - d.loop_in) - length).abs() < 0.5;
-                Some(Change::new(i, Op::Loop, if active || shift { 0. } else { beats / 4. }).on(&d))
-            }
-            Bank::Hot => host.hot_cue(i, &d, pad, shift)?,
-            Bank::Fx | Bank::Fx2 => {
-                let index = pad + 1 + if bank == Bank::Fx2 { 16 } else { 0 };
-                Some(Change::new(i, Op::PadFx, index as f64 * signed).on(&d))
-            }
-            Bank::Keyboard => Some(Change::new(i, Op::Keyboard, (pad + 1) as f64 * signed).on(&d)),
-            Bank::Key => Some(
-                Change::new(i, Op::Transpose, if shift { 0. } else { KEYS[pad] as f64 }).on(&d),
-            ),
-            Bank::Sampler => Some(
-                Change::new(
-                    i,
-                    Op::Sample,
-                    (pad + 1) as f64 * if shift { -1. } else { 1. },
-                )
-                .on(&d),
-            ),
-        };
+        let action = bank.action(host, i, &d, pad, down, shift)?;
         if let Some(m) = action {
+            // Only an assigned sampler pad counts, and `control` knows those.
+            if bank != Bank::Sampler && self.listener_touch(self.mode.lock().session()?, m, down) {
+                return Ok(());
+            }
             self.control(host, m)?
         }
         if down {
@@ -1058,6 +810,43 @@ impl Core {
         }
         Ok(())
     }
+}
+
+impl Bank {
+    fn action(
+        self,
+        host: &dyn Platform,
+        side: usize,
+        d: &Deck,
+        pad: usize,
+        down: bool,
+        shift: bool,
+    ) -> Result<Option<Change>> {
+        let signed = if down { 1. } else { -1. };
+        let (op, value) = match self {
+            Self::Jump => {
+                let beats = host.jumps()[pad / 8][pad % 8];
+                (Op::BeatJump, (if shift { -beats } else { beats }) as f64)
+            }
+            Self::Loop => (Op::Loop, loop_size(d, pad, shift)),
+            Self::Hot => return host.hot_cue(side, d, pad, shift),
+            Self::Fx | Self::Fx2 => {
+                let index = pad + 1 + if self == Self::Fx2 { 16 } else { 0 };
+                (Op::PadFx, index as f64 * signed)
+            }
+            Self::Keyboard => (Op::Keyboard, (pad + 1) as f64 * signed),
+            Self::Key => (Op::Transpose, if shift { 0. } else { KEYS[pad] as f64 }),
+            Self::Sampler => (Op::Sample, (pad + 1) as f64 * if shift { -1. } else { 1. }),
+        };
+        Ok(Some(Change::new(side, op, value).on(d)))
+    }
+}
+
+fn loop_size(d: &Deck, pad: usize, shift: bool) -> f64 {
+    let beats = (1u32 << (pad % 8)) as f64 * if pad < 8 { 1. } else { 1. / 16. };
+    let length = beats * beat(d.marks.bpm);
+    let active = d.looping() && ((d.loop_out - d.loop_in) - length).abs() < 0.5;
+    if active || shift { 0. } else { beats / 4. }
 }
 
 #[test]

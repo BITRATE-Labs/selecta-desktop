@@ -48,7 +48,7 @@ fn state(i: usize, b: &Board, key: u8, camelot: bool) -> Packet {
         p[32..35].copy_from_slice(&[0xad, 5, 0]);
         time(&mut p[5..9], d.pos.clamp(0., d.length as f64));
         time(&mut p[9..13], d.length as f64);
-        let bpm = (b.bpm(i) * 16.).round().clamp(0., 4095.) as u16;
+        let bpm = (b.tempo(i).unwrap_or(0.) * 16.).round().clamp(0., 4095.) as u16;
         p[13] = (bpm >> 4) as u8;
         p[14] = (bpm << 4) as u8;
         p[15] = 1;
@@ -214,16 +214,18 @@ impl DeckUpload {
         }
         self.track = track;
         self.sent = 0;
-        let peaks = id
+        let wave = id
             .and_then(|key| desk.waveform(key).ok())
             .unwrap_or_default();
+        // Four of the six bytes for each bin.
+        let peaks = &wave[..wave.len() / 6 * 4];
         let entry = id.and_then(|key| desk.lib.lookup(key).ok());
         self.key = entry.as_ref().map_or(0, |e| feedback::key(&e.key));
         let art = entry
             .and_then(|entry| embedded_cover(&entry.path))
             .and_then(|raw| thumbnail(&raw))
             .unwrap_or_default();
-        self.packets = encode(i, d.length, &peaks, &art);
+        self.packets = encode(i, d.length, peaks, &art);
         self.first_wave = self
             .packets
             .iter()
@@ -259,6 +261,42 @@ impl DeckUpload {
 fn check(decks: &mut [DeckUpload; 4], p: &feedback::Panel) -> [Packet; 4] {
     *decks = Default::default();
     std::array::from_fn(|i| state(i, &p.board, p.key[i], p.notation().hid))
+}
+fn slice(
+    desk: &Desk,
+    decks: &mut [DeckUpload; 4],
+    refresh: bool,
+    mut send: impl FnMut(&Packet) -> Result<()>,
+) -> Result<()> {
+    let camelot = !desk.pads.lock().classic;
+    let board = desk
+        .mode
+        .lock()
+        .session()
+        .ok()
+        .map(|s| s.live.lock().mix.board)
+        .unwrap_or_default();
+    for (i, deck) in decks.iter_mut().enumerate() {
+        deck.update(i, &board, desk, refresh);
+        send(&state(i, &board, deck.key, camelot))?;
+        if let Some(window) = deck.scroll(board.decks[i].pos) {
+            send(&window)?;
+        }
+    }
+    // Interleave the decks and return to current transport data each slice.
+    let end = Instant::now() + Duration::from_millis(20);
+    for _ in 0..32 {
+        for deck in &mut *decks {
+            if let Some(p) = deck.packets.get(deck.sent) {
+                send(p)?;
+                deck.sent += 1;
+            }
+        }
+        if Instant::now() >= end {
+            break;
+        }
+    }
+    Ok(())
 }
 fn enabled(desk: &Desk) -> bool {
     let prefs = desk.midi.prefs();
@@ -302,34 +340,7 @@ fn run(weak: &Weak<Desk>) -> Result<()> {
             thread::sleep(Duration::from_millis(32).saturating_sub(now.elapsed()));
             continue;
         }
-        let camelot = !desk.pads.lock().classic;
-        let board = desk
-            .mode
-            .lock()
-            .session()
-            .ok()
-            .map(|s| s.live.lock().mix.board)
-            .unwrap_or_default();
-        for (i, deck) in decks.iter_mut().enumerate() {
-            deck.update(i, &board, &desk, refresh);
-            write(&device, &state(i, &board, deck.key, camelot))?;
-            if let Some(window) = deck.scroll(board.decks[i].pos) {
-                write(&device, &window)?;
-            }
-        }
-        // Interleave the decks and return to current transport data each slice.
-        let end = Instant::now() + Duration::from_millis(20);
-        for _ in 0..32 {
-            for deck in &mut decks {
-                if let Some(p) = deck.packets.get(deck.sent) {
-                    write(&device, p)?;
-                    deck.sent += 1;
-                }
-            }
-            if Instant::now() >= end {
-                break;
-            }
-        }
+        slice(&desk, &mut decks, refresh, |p| write(&device, p))?;
         drop(desk);
         thread::sleep(Duration::from_millis(32).saturating_sub(now.elapsed()));
     }
@@ -362,6 +373,141 @@ pub(super) fn start(desk: &Arc<Desk>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use selecta_desk::Mode;
+    use selecta_engine::{Change, Entry, scan};
+    use selecta_room::{Faults, Session, stage::Relay};
+
+    fn tone(path: std::path::PathBuf, step: f64) -> Entry {
+        let mut wav = b"RIFF".to_vec();
+        let bytes = 48000 * 2 * 20u32;
+        wav.extend((36 + bytes).to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend(48000u32.to_le_bytes());
+        wav.extend(96000u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend(bytes.to_le_bytes());
+        wav.extend((0..bytes / 2).flat_map(|i| {
+            let v = (f64::from(i) * step).sin() * 20000.;
+            (v as i16).to_le_bytes()
+        }));
+        std::fs::write(&path, wav).unwrap();
+        let mut entry = scan(&path).unwrap();
+        entry.tagged = true;
+        entry
+    }
+    /// What the controller has after a second of the display loop: per deck
+    /// the announced waveform columns and how many of them have a height.
+    fn screens(desk: &Desk) -> [(u16, usize); 4] {
+        let mut decks: [DeckUpload; 4] = Default::default();
+        let mut shown = [(0, 0); 4];
+        for turn in 0..30 {
+            slice(desk, &mut decks, turn % 6 == 0, |p| {
+                let deck = &mut shown[(p[0] >> 4) as usize - 1];
+                match p[1] {
+                    0x35 => *deck = (u16::from_le_bytes([p[2], p[3]]), 0),
+                    // Bulk packets end past the entries. A playhead window is
+                    // sent only after them.
+                    0x36 => {
+                        deck.1 += p[14..52]
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .filter(|w| w[0] & 0x7c > 0)
+                            .count();
+                    }
+                    _ => (),
+                }
+                Ok(())
+            })
+            .unwrap();
+            thread::sleep(Duration::from_millis(10));
+        }
+        shown
+    }
+    #[test]
+    fn every_loaded_deck_gets_its_waveform_alone_and_from_a_friend() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let songs: Vec<_> = (0..4)
+            .map(|i| {
+                tone(
+                    dir.path().join(format!("{i}.wav")),
+                    0.02 + 0.01 * f64::from(i),
+                )
+            })
+            .collect();
+        let desk = |name: &str| Desk::new(dir.path().join(name), dir.path().into(), "jogs".into());
+        let turn = |desk: &Desk| {
+            let live = Arc::downgrade(&desk.mode.lock().session().unwrap().live);
+            thread::spawn(move || {
+                let mut block = [selecta_engine::Output::default(); 240];
+                let start = Instant::now();
+                let mut at = Duration::ZERO;
+                while let Some(l) = live.upgrade() {
+                    l.lock().render(&mut block);
+                    drop(l);
+                    at += Duration::from_millis(5);
+                    thread::sleep(at.saturating_sub(start.elapsed()));
+                }
+            });
+        };
+        let wait = |desk: &Desk, what: &str, ready: &dyn Fn(&Session) -> bool| {
+            let start = Instant::now();
+            while !ready(desk.mode.lock().session().unwrap()) {
+                assert!(start.elapsed().as_secs() < 60, "{what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let load = |desk: &Desk, side: usize| {
+            let e = &songs[side];
+            let mode = desk.mode.lock();
+            mode.session()
+                .unwrap()
+                .request(Change::select(side, e.id, e.marks, 0))
+        };
+        let loaded = |s: &Session| {
+            let b = s.live.lock().mix.board;
+            (0..4).all(|i| b.decks[i].ready() && b.decks[i].id == songs[i].id)
+        };
+        let full = |shown: [(u16, usize); 4]| {
+            for (count, drawn) in shown {
+                assert!(count == 3000 && drawn >= 2900, "{shown:?}");
+            }
+        };
+
+        let host = desk("host")?;
+        assert!(host.midi.prefs().jog_media, "a new computer sends pictures");
+        for e in &songs {
+            host.lib.entries.write().insert(e.id, e.clone());
+        }
+        for side in 0..4 {
+            load(&host, side)?;
+        }
+        wait(&host, "loaded alone", &loaded);
+        full(screens(&host));
+
+        let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)?;
+        let invite = relay.invite();
+        thread::spawn(move || relay.run(Duration::from_secs(1)));
+        let enter = |desk: &Desk, name: &str| -> Result<()> {
+            let session = Session::room(desk.lib.clone(), &invite, name, Faults::default())?;
+            *desk.mode.lock() = Mode::Active(session);
+            turn(desk);
+            wait(desk, "joined", &|s| s.status.lock().online);
+            Ok(())
+        };
+        enter(&host, "Host")?;
+        // Half of the tracks load before the friend comes, half after.
+        load(&host, 0)?;
+        load(&host, 1)?;
+        let guest = desk("guest")?;
+        enter(&guest, "Guest")?;
+        load(&host, 2)?;
+        load(&host, 3)?;
+        wait(&guest, "loaded by the friend", &loaded);
+        full(screens(&guest));
+        full(screens(&host));
+        Ok(())
+    }
     #[test]
     fn limited_peaks_keep_dynamics_and_match_the_desk_palette() {
         // Three similarly limited peaks, very different sustained energy.
@@ -413,6 +559,22 @@ mod tests {
             assert_eq!(state(i, &b, 0, true)[29], 0x80);
             b.decks[i].key_shift = -1;
             assert_eq!(state(i, &b, feedback::key("C"), true)[29], 0x97);
+        }
+    }
+    #[test]
+    fn tempo_is_signed_hundredths_of_a_percent() {
+        let mut b = Board::default();
+        b.decks[0].length = 48000;
+        // Serato's own captures carry 0xff70 for -1.44%.
+        for (percent, bytes) in [
+            (0., [0, 0]),
+            (-0.004, [0, 0]),
+            (-0.01, [0xff, 0xff]),
+            (-1.44, [0x70, 0xff]),
+            (0.56, [0x38, 0]),
+        ] {
+            b.decks[0].pitch = percent;
+            assert_eq!(state(0, &b, 0, true)[16..18], bytes, "{percent}");
         }
     }
     #[test]

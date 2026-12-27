@@ -70,15 +70,15 @@ function activity(s: MusicStatus) {
     case "comparing":
       return "Comparing recordings…";
     case "settling":
-      return "Waiting for files to finish saving";
+      return "Waiting for files";
     case "paused":
-      return "Checks resume when the decks are idle";
+      return "Paused while decks play";
     case "waiting":
-      return "Waiting to check folders…";
+      return "Waiting";
     case "error":
       return "Couldn’t finish checking folders";
     default:
-      if (!s.roots.length) return "No music folders yet";
+      if (!s.roots.length) return "";
       if (p.offline.length === s.roots.length) return "Waiting for a drive";
       if (!p.total) return "No music found";
       return (
@@ -147,15 +147,6 @@ export function MusicFolders({ back, once, disabled }: Props) {
         </div>
       )}
       <div className="musicIntro">
-        <div>
-          <strong>
-            {any ? "Check for new music" : "Find music on this computer"}
-          </strong>
-          <p>
-            Subfolders are included. New tracks appear automatically and start
-            private.
-          </p>
-        </div>
         <button
           className="primary"
           data-id="music-add"
@@ -239,31 +230,16 @@ export function MusicFolders({ back, once, disabled }: Props) {
             disabled={!state || pending}
             onChange={(e) => change("prefer", { enabled: e.target.checked })}
           />
-          <strong>Prefer the best local copy</strong>
+          <strong>Prefer lossless copies</strong>
         </label>
-        <p>
-          Use lossless audio for Beatport tracks when the recordings match
-          throughout. This includes Rekordbox playlists. A file you pick takes
-          priority.
-        </p>
         {state && state.matches > 0 && (
           <small data-id="music-matches">
-            {state.matches.toLocaleString()} automatic{" "}
+            {state.matches.toLocaleString()}{" "}
             {state.matches === 1 ? "match" : "matches"}
-            {state.compared > 0
-              ? " · " +
-                state.compared.toLocaleString() +
-                " checked against another recording"
-              : ""}
           </small>
         )}
       </div>
       <div className="musicEnd">
-        <small>
-          {any
-            ? "Stopping checks keeps your files, tracks and cues."
-            : "You can close this window while your library updates."}
-        </small>
         {once && (
           <button
             className="bare"

@@ -47,6 +47,11 @@ export async function browser(profile, shots, extra = [], gpu = false) {
     exe,
     [
       "--headless=new",
+      // Someone may be playing on this computer.
+      "--mute-audio",
+      // Edge lists its tabs in Alt+Tab even without a window, and Windows
+      // keeps them after Edge is gone.
+      "--disable-features=msWindowTabManagerPublic",
       // Only the shader lab needs the graphics card. Edge would otherwise start
       // itself again under another id, out of reach of close().
       ...(gpu ? [] : ["--disable-gpu"]),
@@ -269,8 +274,7 @@ export function controls({ call, evaluate }) {
     });
     await delay(400);
   }
-  // A real mouse click at the middle of the element.
-  async function click(selector, button = "left") {
+  async function hover(selector) {
     const box = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
@@ -279,29 +283,54 @@ export function controls({ call, evaluate }) {
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`);
     if (!box) throw Error("No " + selector);
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...box,
+      button: "none",
+      pointerType: "mouse",
+    });
+    return box;
+  }
+  // A real mouse click at the middle of the element.
+  async function click(selector, button = "left") {
+    const box = await hover(selector);
+    for (const type of ["mousePressed", "mouseReleased"])
       await call("Input.dispatchMouseEvent", {
         type,
         ...box,
-        button: type === "mouseMoved" ? "none" : button,
+        button,
         buttons: type === "mousePressed" ? (button === "left" ? 1 : 2) : 0,
         clickCount: 1,
         pointerType: "mouse",
       });
     await delay(150);
   }
-  const codes = { Home: 36, End: 35, Escape: 27, ArrowUp: 38, ArrowDown: 40 };
+  // Using character codes for [ and ] sends the Windows and Menu keys.
+  // In particular, 93 opens a track's context menu on keyup.
+  const codes = {
+    Home: 36,
+    End: 35,
+    Escape: 27,
+    ArrowUp: 38,
+    ArrowDown: 40,
+    BracketLeft: 219,
+    BracketRight: 221,
+  };
   async function key(k) {
-    const letter = k.length === 1;
+    const character = k.length === 1;
+    const code =
+      { "[": "BracketLeft", "]": "BracketRight" }[k] ??
+      (character ? (/\d/.test(k) ? "Digit" : "Key") + k.toUpperCase() : k);
     const base = {
       key: k,
-      code: letter ? (/\d/.test(k) ? "Digit" : "Key") + k.toUpperCase() : k,
-      windowsVirtualKeyCode: letter ? k.toUpperCase().charCodeAt(0) : codes[k],
+      code,
+      windowsVirtualKeyCode:
+        codes[code] ?? (character ? k.toUpperCase().charCodeAt(0) : undefined),
     };
     await call("Input.dispatchKeyEvent", {
       type: "keyDown",
       ...base,
-      ...(letter ? { text: k } : {}),
+      ...(character ? { text: k } : {}),
     });
     await call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
   }
@@ -319,5 +348,5 @@ export function controls({ call, evaluate }) {
       await delay(100);
     }
   }
-  return { size, click, key, read, motion, until };
+  return { size, hover, click, key, read, motion, until };
 }

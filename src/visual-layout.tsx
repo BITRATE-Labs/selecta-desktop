@@ -1,4 +1,5 @@
-import { scenes } from "./shader/scenes";
+import { useSetting, setSetting } from "./settings-store";
+import { LayerFields } from "./visual-layer-fields";
 import {
   useMemo,
   useRef,
@@ -8,17 +9,8 @@ import {
 } from "react";
 import { LayoutExchange } from "./visual-layout-exchange";
 import { StageMonitor } from "./stage-live-monitor";
-import {
-  passes,
-  opacityBands,
-  defaultOpacityDepth,
-  blends,
-  contents,
-  styles,
-  splits,
-  washBands,
-} from "./stage-layout";
 import type { VisualScene } from "./visual-show";
+import { camera } from "./webcam";
 import {
   assignContent,
   snapDrag,
@@ -26,20 +18,12 @@ import {
   editZones,
   isolate,
   pixels,
-  toUV,
 } from "./visual-geometry";
 import "./visual-layout.css";
 
-const bandLabels = {
-  off: "Off",
-  bass: "Bass",
-  mid: "Mids",
-  high: "Highs",
-  energy: "Full mix",
-};
-
 type Props = {
   effects: ReactNode;
+  take: ReactNode;
   layout: VisualScene;
   onChange: (layout: VisualScene) => void;
   selected: string[];
@@ -48,84 +32,135 @@ type Props = {
   base: string;
 };
 
-// Commit on blur, so typing a decimal or replacing a width is one undo step.
-function Field({
-  label,
-  value,
-  onCommit,
-  numeric = false,
-  maxLength,
+const kinds = [
+  "Logo",
+  "Clip",
+  "Webcam",
+  "Waveform",
+  "Track",
+  "Chrome",
+] as const;
+type LayerKind = (typeof kinds)[number];
+function layerRect(kind: LayerKind, w: number, h: number) {
+  switch (kind) {
+    case "Chrome":
+      return [w * 0.36, h * 0.405, w * 0.28, h * 0.19];
+    case "Logo":
+      return [w * 0.78, h * 0.05, w * 0.18, h * 0.16];
+    case "Track":
+      return [w * 0.04, h * 0.71, w * 0.44, h * 0.17];
+    case "Webcam":
+      return [w * 0.71, h * 0.05, w * 0.25, h * 0.25];
+    case "Waveform":
+      return [0, h * 0.9, w, h * 0.1];
+    case "Clip":
+      return [0, 0, w, h];
+  }
+}
+
+function newLayer(
+  kind: LayerKind,
+  id: string,
+  src: string | undefined,
+  w: number,
+  h: number,
+) {
+  const rect = layerRect(kind, w, h);
+  return {
+    id,
+    rect,
+    overlay: true,
+    inset: 0,
+    src,
+    content:
+      kind === "Logo"
+        ? "image"
+        : kind === "Track"
+          ? "deck"
+          : kind.toLowerCase(),
+    display: kind === "Track" ? "track" : "standard",
+    deck: "loudest",
+    titles: "audible",
+    blend: kind === "Clip" ? "screen" : "normal",
+  };
+}
+
+function LayerOrder({
+  zones,
+  primary,
+  moveLayer,
 }: {
-  label: string;
-  value: string | number;
-  onCommit: (value: string) => void;
-  numeric?: boolean;
-  maxLength?: number;
+  zones: VisualScene["zones"];
+  primary: VisualScene["zones"][number];
+  moveLayer: (delta: number) => void;
 }) {
-  const display =
-    typeof value === "number" ? String(+value.toFixed(10)) : value;
   return (
-    <label>
-      {label}
-      <input
-        key={display}
-        type={numeric ? "number" : "text"}
-        step={numeric ? "any" : undefined}
-        maxLength={maxLength}
-        defaultValue={display}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") e.currentTarget.value = display;
-          if (e.key === "Enter" || e.key === "Escape") {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-        }}
-        onBlur={(e) => {
-          const input = e.currentTarget;
-          if (
-            input.value !== display &&
-            (!numeric || Number.isFinite(input.valueAsNumber))
-          )
-            onCommit(input.value);
-          input.value = display;
-        }}
-      />
-    </label>
+    <div className="layerTools">
+      <button disabled={primary === zones[0]} onClick={() => moveLayer(-1)}>
+        Backward
+      </button>
+      <button
+        disabled={primary === zones[zones.length - 1]}
+        onClick={() => moveLayer(1)}
+      >
+        Forward
+      </button>
+      {primary.overlay === true && zones.length > 1 && (
+        <button onClick={() => moveLayer(0)}>Remove layer</button>
+      )}
+    </div>
   );
 }
 
-function Choice({
-  label,
-  value,
-  options,
-  onPick,
+function InspectorHeader({
+  count,
+  surface,
+  base,
+  test,
+  simple,
+  zones,
+  primary,
+  duplicate,
+  moveLayer,
 }: {
-  label: string;
-  value: string;
-  options: readonly string[];
-  onPick: (v: string) => void;
+  count: number;
+  surface: VisualScene;
+  base: string;
+  test: boolean;
+  simple: boolean;
+  zones: VisualScene["zones"];
+  primary: VisualScene["zones"][number];
+  duplicate: () => void;
+  moveLayer: (delta: number) => void;
 }) {
   return (
-    <label>
-      {label}
-      <select value={value} onChange={(e) => onPick(e.target.value)}>
-        {!options.includes(value) && (
-          <option disabled value={value}>
-            {value || "Mixed"}
-          </option>
-        )}
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    </label>
+    <>
+      <h3>{count === 1 ? primary.id : count + " surfaces"}</h3>
+      <div className="vlIsolated">
+        <StageMonitor layout={surface} base={base} test={test} />
+      </div>
+      {(count > 1 || surface.zones.length > 1) && (
+        <small>{surface.zones.length > 1 ? "Joined ring" : primary.id}</small>
+      )}
+      {simple && (
+        <button
+          className="vlDuplicate"
+          data-hint="Duplicate selected layers (Ctrl+D)"
+          onClick={duplicate}
+        >
+          Duplicate{count > 1 ? " " + count + " layers" : ""}
+        </button>
+      )}
+      {simple && count === 1 && (
+        <LayerOrder zones={zones} primary={primary} moveLayer={moveLayer} />
+      )}
+    </>
   );
 }
 
 export function VisualLayout({
   effects,
+  take,
   layout,
   onChange,
   selected,
@@ -137,13 +172,7 @@ export function VisualLayout({
   const [uv, setUV] = useState(false);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
-  const [snap, setSnap] = useState(() => {
-    try {
-      return localStorage.getItem("selecta-visual-snap") !== "off";
-    } catch {
-      return true;
-    }
-  });
+  const snap = useSetting("visuals.snap");
   const [preview, setGhost] = useState<ReturnType<typeof snapDrag>>();
   const ghost = preview?.layout;
   const drag = useRef<{
@@ -167,10 +196,6 @@ export function VisualLayout({
   const groups = [
     ...new Set(zones.map((z) => String(z.group ?? "")).filter(Boolean)),
   ];
-  const same = (key: string, fallback: string | number = "") => {
-    const values = picked.map((z) => String(z[key] ?? fallback));
-    return values.every((v) => v === values[0]) ? values[0] : "";
-  };
   function select(next: string[]) {
     setError("");
     onSelect(next);
@@ -243,10 +268,6 @@ export function VisualLayout({
       setError(String(err));
     }
   }
-  const rect = primary ? pixels(primary, layout.size) : [];
-  const coordinates =
-    primary && uv ? (primary.uv ?? toUV(rect, layout.size)) : rect;
-  const content = same("content");
   const files = (kind: string) =>
     media.filter((name) =>
       kind === "clip"
@@ -254,10 +275,7 @@ export function VisualLayout({
         : /\.(png|webp|jpe?g)$/i.test(name),
     );
   const simple = !layout.zones.some((z) => z.id === "dmx");
-  const stack = (primary?.stack ?? []) as string[];
-  function addLayer(
-    kind: "Logo" | "Waveform" | "Track" | "Clip" | "Badge" | "Chrome",
-  ) {
+  function addLayer(kind: LayerKind, click: Event) {
     const src =
       kind === "Logo"
         ? files("image")[0]
@@ -275,41 +293,14 @@ export function VisualLayout({
     let n = 1;
     while (zones.some((z) => z.id === kind + n)) n++;
     const id = kind + n;
-    const rect =
-      kind === "Badge"
-        ? [w * 0.79, h * 0.914, w * 0.19, h * 0.066]
-        : kind === "Chrome"
-          ? [w * 0.36, h * 0.405, w * 0.28, h * 0.19]
-          : kind === "Logo"
-            ? [w * 0.78, h * 0.05, w * 0.18, h * 0.16]
-            : kind === "Track"
-              ? [w * 0.04, h * 0.71, w * 0.44, h * 0.17]
-              : kind === "Waveform"
-                ? [0, h * 0.9, w, h * 0.1]
-                : [0, 0, w, h];
-    const layer = {
-      id,
-      rect,
-      overlay: true,
-      inset: 0,
-      src,
-      content:
-        kind === "Logo"
-          ? "image"
-          : kind === "Track"
-            ? "deck"
-            : kind.toLowerCase(),
-      display: kind === "Track" ? "track" : "standard",
-      deck: "loudest",
-      titles: "audible",
-      blend: kind === "Clip" ? "screen" : "normal",
-    };
+    const layer = newLayer(kind, id, src, w, h);
     if (zones.length >= 64) {
       setError("Remove a layer first.");
       return;
     }
     onChange({ ...layout, zones: [...layout.zones, layer] });
     select([id]);
+    if (kind === "Webcam") void camera.added(click);
   }
   function duplicate() {
     try {
@@ -328,27 +319,20 @@ export function VisualLayout({
     onChange({ ...layout, zones: next });
     if (!delta) select([next[0].id]);
   }
-  const option = (
-    label: string,
-    key: string,
-    options: readonly string[],
-    fallback: string,
-  ) => (
-    <Choice
-      label={label}
-      value={same(key, fallback)}
-      options={options}
-      onPick={(v) => patch({ [key]: v })}
-    />
-  );
-  const number = (label: string, key: string, fallback: number) => (
-    <Field
-      label={label}
-      numeric
-      value={same(key, fallback)}
-      onCommit={(v) => patch({ [key]: Number(v) })}
-    />
-  );
+  function selectContent(c: string, click: Event) {
+    const asset = c === "clip" || c === "image";
+    const src = asset ? files(c)[0] : undefined;
+    if (asset && !src) {
+      setError(
+        c === "clip"
+          ? "Import a WebM clip first."
+          : "Import a PNG or WebP image first.",
+      );
+      return;
+    }
+    commit(() => assignContent(layout, ids, c, src));
+    if (c === "webcam") void camera.added(click);
+  }
   return (
     <div
       className="visualLayout"
@@ -381,24 +365,14 @@ export function VisualLayout({
           <>
             <h3>Add layer</h3>
             <div className="layerTools">
-              {(
-                [
-                  "Logo",
-                  "Clip",
-                  "Waveform",
-                  "Track",
-                  "Badge",
-                  "Chrome",
-                ] as const
-              ).map((kind) =>
+              {kinds.map((kind) =>
                 kind === "Chrome" &&
                 !media.includes("chrome-logo.png") ? null : (
-                  <button key={kind} onClick={() => addLayer(kind)}>
-                    {kind === "Badge"
-                      ? "DJed with Selecta"
-                      : kind === "Chrome"
-                        ? "3D logo"
-                        : kind}
+                  <button
+                    key={kind}
+                    onClick={(e) => addLayer(kind, e.nativeEvent)}
+                  >
+                    {kind === "Chrome" ? "3D logo" : kind}
                   </button>
                 ),
               )}
@@ -444,24 +418,15 @@ export function VisualLayout({
           </small>
           <button
             aria-pressed={snap}
-            data-hint="Snap to edges and centers. Hold Alt to bypass."
-            onClick={() => {
-              setSnap(!snap);
-              try {
-                localStorage.setItem(
-                  "selecta-visual-snap",
-                  snap ? "off" : "on",
-                );
-              } catch {
-                /* This session only. */
-              }
-            }}
+            data-hint="Snap · Alt bypasses"
+            onClick={() => setSetting("visuals.snap", !snap)}
           >
             Snap
           </button>
           <button aria-pressed={test} onClick={() => setTest(!test)}>
             Calibration
           </button>
+          {take}
         </div>
         <div className="vlViewport">
           <div
@@ -542,350 +507,36 @@ export function VisualLayout({
             )}
           </div>
         </div>
-        <small>
-          Drag to move or use the corner to resize. Shift-click to select
-          several. {snap && "Hold Alt to move freely."}
-        </small>
         {previewError && <div role="alert">{previewError}</div>}
         {error && <div role="alert">{error}</div>}
       </div>
       <div className="vlInspector" key={ids.join(",")}>
         {primary && surface ? (
           <>
-            <h3>{ids.length === 1 ? primary.id : ids.length + " surfaces"}</h3>
-            <div className="vlIsolated">
-              <StageMonitor layout={surface} base={base} test={test} />
-            </div>
-            <small>
-              {surface.zones.length > 1 ? "Joined ring" : primary.id} · isolated
-              preview
-            </small>
-            {simple && (
-              <button
-                className="vlDuplicate"
-                data-hint="Duplicate selected layers (Ctrl+D)"
-                onClick={duplicate}
-              >
-                Duplicate{ids.length > 1 ? " " + ids.length + " layers" : ""}
-              </button>
-            )}
-            {simple && ids.length === 1 && (
-              <div className="layerTools">
-                <button
-                  disabled={primary === zones[0]}
-                  onClick={() => moveLayer(-1)}
-                >
-                  Backward
-                </button>
-                <button
-                  disabled={primary === zones[zones.length - 1]}
-                  onClick={() => moveLayer(1)}
-                >
-                  Forward
-                </button>
-                {primary.overlay === true && zones.length > 1 && (
-                  <button onClick={() => moveLayer(0)}>Remove layer</button>
-                )}
-              </div>
-            )}
-            <Field
-              label="Group"
-              value={same("group")}
-              maxLength={32}
-              onCommit={(v) => patch({ group: v.trim() || undefined })}
+            <InspectorHeader
+              count={ids.length}
+              surface={surface}
+              base={base}
+              test={test}
+              simple={simple}
+              zones={zones}
+              primary={primary}
+              duplicate={duplicate}
+              moveLayer={moveLayer}
             />
-            {ids.length === 1 && (
-              <>
-                <div className="vlRow">
-                  <button aria-pressed={!uv} onClick={() => setUV(false)}>
-                    Pixels
-                  </button>
-                  <button aria-pressed={uv} onClick={() => setUV(true)}>
-                    Unity UV
-                  </button>
-                </div>
-                <div className="vlPair">
-                  {(uv
-                    ? ["U min", "V min", "U max", "V max"]
-                    : ["X", "Y", "Width", "Height"]
-                  ).map((label, i) => (
-                    <Field
-                      key={label}
-                      label={label}
-                      numeric
-                      value={coordinates[i]}
-                      onCommit={(v) => {
-                        const next = coordinates.with(i, Number(v));
-                        patch(uv ? { uv: next } : { rect: next });
-                      }}
-                    />
-                  ))}
-                </div>
-              </>
-            )}
-            <div className="vlPair">
-              {number("Rotation °", "rotate", 0)}
-              {number("Inset px", "inset", 6)}
-            </div>
-            <div className="vlRow">
-              {["h", "v"].map((axis) => (
-                <button
-                  key={axis}
-                  aria-pressed={picked.every((z) =>
-                    String(z.flip ?? "").includes(axis),
-                  )}
-                  onClick={() =>
-                    patch((z) => {
-                      const flip = String(z.flip ?? "");
-                      return {
-                        flip: flip.includes(axis)
-                          ? flip.replace(axis, "")
-                          : (flip + axis).replace("vh", "hv"),
-                      };
-                    })
-                  }
-                >
-                  {axis === "h" ? "Flip horizontal" : "Flip vertical"}
-                </button>
-              ))}
-            </div>
-            <Choice
-              label="Content"
-              value={content}
-              options={contents.filter(
-                (c) =>
-                  c !== "video" &&
-                  (c !== "chrome" || media.includes("chrome-logo.png")) &&
-                  (c !== "window" ||
-                    (picked.length === 1 && primary.id === "laptop")),
-              )}
-              onPick={(c) => {
-                const asset = c === "clip" || c === "image";
-                const src = asset ? files(c)[0] : undefined;
-                if (asset && !src) {
-                  setError(
-                    c === "clip"
-                      ? "Import a WebM clip first."
-                      : "Import a PNG or WebP image first.",
-                  );
-                  return;
-                }
-                commit(() => assignContent(layout, ids, c, src));
-              }}
+            <LayerFields
+              picked={picked}
+              size={layout.size}
+              uv={uv}
+              setUV={setUV}
+              patch={patch}
+              effects={effects}
+              media={media}
+              files={files}
+              selectContent={selectContent}
             />
-            {(content === "image" || content === "clip") && (
-              <Choice
-                label="File"
-                value={same("src")}
-                options={files(content)}
-                onPick={(src) => patch({ src })}
-              />
-            )}
-            {picked.some(
-              (z) => z.content === "clip" || z.content === "image",
-            ) && effects}
-            {ids.length === 1 && (
-              <>
-                {option("Blend", "blend", blends, "normal")}
-                <label>
-                  Opacity
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={same("opacity", 1)}
-                    onChange={(e) =>
-                      patch({ opacity: e.currentTarget.valueAsNumber })
-                    }
-                  />
-                </label>
-                <label>
-                  Opacity follows
-                  <select
-                    value={same("opacityBand", "off")}
-                    onChange={(e) =>
-                      patch({ opacityBand: e.currentTarget.value })
-                    }
-                  >
-                    {opacityBands.map((band) => (
-                      <option key={band} value={band}>
-                        {bandLabels[band]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {same("opacityBand", "off") !== "off" && (
-                  <label>
-                    Depth ·{" "}
-                    {Math.round(
-                      Number(same("opacityDepth", defaultOpacityDepth)) * 100,
-                    )}
-                    %
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.01"
-                      value={same("opacityDepth", defaultOpacityDepth)}
-                      onChange={(e) =>
-                        patch({ opacityDepth: e.currentTarget.valueAsNumber })
-                      }
-                    />
-                  </label>
-                )}
-                <Choice
-                  label="Mask"
-                  options={[
-                    "None",
-                    ...files("clip"),
-                    ...files("image").filter((name) =>
-                      /\.(png|webp)$/i.test(name),
-                    ),
-                  ]}
-                  value={same("mask") || "None"}
-                  onPick={(v) => patch({ mask: v === "None" ? undefined : v })}
-                />
-                {same("mask").endsWith(".webm") && (
-                  <>
-                    {(["maskFeather", "maskBias"] as const).map((key) => {
-                      const value = same(key, 0);
-                      return (
-                        <label key={key}>
-                          {key === "maskFeather" ? "Feather" : "Reveal"} ·{" "}
-                          {value === ""
-                            ? "Mixed"
-                            : Math.round(Number(value) * 100) + "%"}
-                          <input
-                            type="range"
-                            min={key === "maskFeather" ? 0 : -1}
-                            max={1}
-                            step={0.01}
-                            value={value}
-                            onChange={(e) =>
-                              patch({ [key]: e.currentTarget.valueAsNumber })
-                            }
-                            onDoubleClick={() => patch({ [key]: 0 })}
-                          />
-                        </label>
-                      );
-                    })}
-                    <label>
-                      Invert mask
-                      <input
-                        type="checkbox"
-                        checked={primary.invertMask === true}
-                        onChange={(e) =>
-                          patch({ invertMask: e.currentTarget.checked })
-                        }
-                      />
-                    </label>
-                  </>
-                )}
-                <h3>Effects</h3>
-                {stack.map((pass, index) => (
-                  <div className="layerTools" key={index}>
-                    <span>{pass}</span>
-                    <button
-                      disabled={!index}
-                      aria-label={"Move " + pass + " earlier"}
-                      onClick={() => {
-                        const next = [...stack];
-                        next.splice(index, 1);
-                        next.splice(index - 1, 0, pass);
-                        patch({ stack: next });
-                      }}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      aria-label={"Remove " + pass}
-                      onClick={() =>
-                        patch({ stack: stack.filter((_, i) => i !== index) })
-                      }
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                {stack.length < 6 && (
-                  <Choice
-                    label="Add effect"
-                    value="Choose"
-                    options={["Choose", ...passes]}
-                    onPick={(pass) => {
-                      if (pass !== "Choose") patch({ stack: [...stack, pass] });
-                    }}
-                  />
-                )}
-              </>
-            )}
-            {["deck", "waveform", "ring", "wash"].includes(content) && (
-              <Choice
-                label="Deck"
-                value={same("deck", "loudest")}
-                options={[
-                  "loudest",
-                  "loudest2",
-                  ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
-                ]}
-                onPick={(v) => patch({ deck: Number(v) || v })}
-              />
-            )}
-            {(content === "deck" || content === "mirror") &&
-              option("Display", "display", ["standard", "track"], "standard")}
-            {(content === "deck" || content === "mirror") &&
-              option(
-                "Track titles",
-                "titles",
-                ["never", "audible", "always"],
-                "audible",
-              )}
-            {["deck", "waveform"].includes(content) &&
-              number("Beats", "beats", content === "deck" ? 8 : 16)}
-            {content === "waveform" &&
-              option("Scroll", "scroll", ["left", "down"], "left")}
-            {content === "mirror" && option("View", "split", splits, "dj|vj")}
-            {content === "shader" &&
-              option(
-                "Scene",
-                "scene",
-                ["auto", ...Object.keys(scenes)],
-                "auto",
-              )}
-            {content === "wash" && option("Band", "band", washBands, "low")}
-            {content === "spectrum" && number("Bars", "bands", 30)}
-            {content === "show" && (
-              <>
-                {option("Style", "style", styles, "simple")}
-                {number("Variant", "variant", 0)}
-              </>
-            )}
-            {content === "text" && (
-              <Field
-                label="Text"
-                value={same("text")}
-                maxLength={80}
-                onCommit={(text) => patch({ text })}
-              />
-            )}
-            {content === "blank" && (
-              <Field
-                label="Color or transparent"
-                value={same("color", "#000000")}
-                onCommit={(color) => patch({ color })}
-              />
-            )}
-            {content === "ring" && (
-              <div className="vlPair">
-                {number("Part (from 0)", "part", 0)}
-                {number("Parts", "parts", 2)}
-              </div>
-            )}
           </>
-        ) : (
-          <small>Select a surface to edit it.</small>
-        )}
+        ) : null}
       </div>
     </div>
   );

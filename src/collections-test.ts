@@ -1,5 +1,6 @@
 import { openLibraries } from "./tree-test";
 import { send } from "./api";
+import { showMissing } from "./missing-tracks";
 import type { harness } from "./trial";
 import type { Provider } from "./music";
 
@@ -12,6 +13,7 @@ export async function checkCollections(
   h: typeof harness,
 ) {
   const { lib, snap, until, click, loadRow, wait } = h;
+  showMissing(true);
   const notices: string[] = [];
   window.addEventListener("notice", (e) =>
     notices.push((e as CustomEvent).detail),

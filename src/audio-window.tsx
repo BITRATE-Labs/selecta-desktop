@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type PointerEvent } from "react";
 import { windowDrag, type AudioWindow, type WindowGrip } from "./visible-audio";
 import "./audio-window.css";
 
@@ -23,7 +23,7 @@ export function Navigator({
   length: number;
   minimum: number;
   onChange: (next: AudioWindow) => void;
-  onTap?: (at: number, altKey: boolean) => void;
+  onTap?: (at: number, e: PointerEvent, grip: WindowGrip) => void;
 }) {
   const grab = useRef<Grab | undefined>(undefined);
   const width = `min(100%, max(44px, ${(view.span / length) * 100}%))`;
@@ -45,8 +45,13 @@ export function Navigator({
         const rail = el.parentElement!;
         rail.focus({ preventScroll: true });
         el.setPointerCapture(e.pointerId);
+        // A finger's press is aimed at the nearest handle, also from the middle.
+        const under =
+          document
+            .elementsFromPoint(e.clientX, e.clientY)
+            .find((n) => el.contains(n)) ?? e.target;
         const grip =
-          ((e.target as HTMLElement).dataset.grip as WindowGrip) || "body";
+          ((under as HTMLElement).dataset.grip as WindowGrip) || "body";
         const box = rail.getBoundingClientRect(),
           framesPerPixel = length / box.width;
         // A minimum-size grip still represents exactly the zoomed interval.
@@ -72,20 +77,17 @@ export function Navigator({
         e.stopPropagation();
         const dx = e.clientX - g.x,
           dy = e.clientY - g.y;
-        if (Math.hypot(dx, dy) >= 2) g.moved = true;
+        // A click may shake a little. It must not slide the window.
+        if (!onTap || Math.hypot(dx, dy) >= 4) g.moved = true;
+        if (!g.moved) return;
         const next = g.drag(dx, dy);
         if (next.span !== view.span || next.start !== view.start)
           onChange(next);
       }}
       onPointerUp={(e) => {
         const g = grab.current;
-        if (
-          g?.pointer === e.pointerId &&
-          !g.moved &&
-          g.grip === "body" &&
-          Math.hypot(e.clientX - g.x, e.clientY - g.y) < 2
-        )
-          onTap?.(g.view.start + g.anchor * g.view.span, e.altKey);
+        if (g?.pointer === e.pointerId && !g.moved)
+          onTap?.(g.view.start + g.anchor * g.view.span, e, g.grip);
         grab.current = undefined;
       }}
       onLostPointerCapture={(e) => {

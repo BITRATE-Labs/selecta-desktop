@@ -40,7 +40,7 @@ impl Slot {
 impl Clock {
     pub(in crate::stage::clock) fn describe_audio(&self) -> Result<Vec<Edit>> {
         ensure!(
-            self.aims.iter().all(|a| a.seek.is_none()),
+            self.waits.iter().all(|w| self.now >= w.until),
             "Wait for your seek to finish"
         );
         let mut out = Vec::new();
@@ -66,6 +66,7 @@ impl Clock {
             out.push(Edit {
                 key,
                 source: s.source,
+                streaming: s.streaming,
                 card: s.card.clone(),
                 opened: s.opened,
                 covered,
@@ -93,6 +94,7 @@ impl Clock {
                 "The selected edit changed"
             );
             let mut slot = Slot::new(edit.card, edit.source, edit.opened, true);
+            slot.streaming = edit.streaming;
             slot.spec = Some(spec.clone());
             slot.ready_since = Some(edit.opened);
             slot.backing = Some(clip.clone());
@@ -107,7 +109,7 @@ impl Clock {
             for (&id, peer) in &mut self.participants {
                 peer.has.insert(
                     k,
-                    if id == edit.source {
+                    if id == edit.source && !edit.streaming {
                         vec![]
                     } else {
                         has.clone()
@@ -115,6 +117,7 @@ impl Clock {
                 );
             }
             slot.used = vec![false; has.len()];
+            slot.last_played = vec![0; has.len()];
             self.cache.insert(k, slot);
         }
         ensure!(
@@ -163,6 +166,9 @@ impl Clock {
                 .get_mut(&key)
                 .context("Missing edit in the clock change")?;
             slot.used = expand(&played, slot.pages.len())?;
+            // The old clock sent coverage, not times. Keep those pages in
+            // the preroll until it lies entirely after the handoff.
+            slot.last_played.fill(self.now);
         }
         Ok(())
     }

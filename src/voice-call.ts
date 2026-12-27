@@ -5,9 +5,7 @@ import type { VoiceAudio } from "./voice-audio";
 import { VoicePeer } from "./voice-peer";
 import {
   acceptableSignal,
-  CAPS,
   retryIn,
-  signalFor,
   voiceGone,
   voiceOver,
   voiceRoster,
@@ -32,7 +30,6 @@ export type Link = {
   session: string;
   peer?: VoicePeer;
   hello: number;
-  caps: number;
   muted: boolean;
   deaf: boolean;
   /** Connected at least once since the last failure. */
@@ -99,16 +96,14 @@ export class VoiceCall {
 
   private post(to: Role, signal: Signal) {
     if (!this.room || !this.current.has(to)) return;
-    const body = signalFor(this.links.get(to)?.caps ?? 0, signal);
     // The next poll finds out why. A lost offer is dialled again.
-    void voiceMail({ room: this.room, to, signal: body }).catch(() => {});
+    void voiceMail({ room: this.room, to, signal }).catch(() => {});
   }
   private hello(to: Role, target?: string, again?: boolean) {
     this.post(to, {
       kind: "hello",
       session: this.session,
       target,
-      caps: CAPS,
       ...this.flags,
       again,
     });
@@ -118,7 +113,7 @@ export class VoiceCall {
     if (muted === this.flags.muted && deaf === this.flags.deaf) return;
     this.flags = { muted, deaf };
     for (const [id, link] of this.links)
-      if (link.caps >= CAPS && link.peer) this.hello(id, link.session);
+      if (link.peer) this.hello(id, link.session);
   }
 
   private drop(link: Link) {
@@ -254,7 +249,6 @@ export class VoiceCall {
       link = {
         session: s.session,
         hello: now,
-        caps: 0,
         muted: false,
         deaf: false,
         met: false,
@@ -266,7 +260,6 @@ export class VoiceCall {
       this.on.refresh();
     }
     link.hello = now;
-    if (typeof s.caps === "number") link.caps = s.caps;
     const { muted, deaf } = link;
     if (s.target) {
       link.muted = s.muted === true;

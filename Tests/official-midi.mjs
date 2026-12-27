@@ -2,6 +2,8 @@
 // PDF. Only counts and exceptions go in the report. No build input is
 // generated from the PDF. The portable app never needs this tool.
 import { createHash } from "node:crypto";
+import process from "node:process";
+import console from "node:console";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -163,14 +165,14 @@ for (const direction of ["inputs", "outputs"]) {
     outsideTable,
   };
 }
-// Keep counts independent of the implementation. A missing, invented or
-// merely generic warning address is a failed protocol verification.
+// The four unshifted Mix Point Link addresses are intentionally free.
+// Check each exception by address so no other control can disappear.
 assert.equal(report.inputs.listed, 1611);
 assert.equal(report.outputs.listed, 1423);
-for (const row of [report.inputs, report.outputs]) {
-  assert.deepEqual(row.unavailable, []);
-  assert.deepEqual(row.outsideTable, []);
-}
+assert.deepEqual(report.inputs.unavailable, ["904A", "914A", "924A", "934A"]);
+assert.deepEqual(report.inputs.outsideTable, []);
+assert.deepEqual(report.outputs.unavailable, []);
+assert.deepEqual(report.outputs.outsideTable, []);
 assert(!Object.values(captured.inputs).some((n) => n.endsWith(".parts")));
 const routes = {};
 for (const n of Object.values(captured.inputs)) {
@@ -178,6 +180,7 @@ for (const n of Object.values(captured.inputs)) {
   routes[action] = (routes[action] || 0) + 1;
 }
 for (const key of [
+  "guidance",
   "drums",
   "inst",
   "vocal",

@@ -1,0 +1,185 @@
+[
+  {
+    "name": "an own key and pad cover imports, a hidden cue stays hidden",
+    "mine": {
+      "manual": false,
+      "cues": [
+        {
+          "key": "local",
+          "at": 20,
+          "slot": 0,
+          "end": null,
+          "kind": "cue",
+          "name": "",
+          "memory": true
+        },
+        {
+          "key": "copied",
+          "at": 50,
+          "slot": null,
+          "end": null,
+          "kind": "cue",
+          "name": ""
+        }
+      ],
+      "hidden": ["hidden"]
+    },
+    "imported": [
+      {
+        "key": "covered",
+        "at": 10,
+        "slot": 0,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      },
+      {
+        "key": "hidden",
+        "at": 20,
+        "slot": null,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      },
+      {
+        "key": "copied",
+        "at": 30,
+        "slot": 5,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      },
+      {
+        "key": "visible",
+        "at": 60,
+        "slot": 15,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      }
+    ],
+    "notes": {},
+    "visible": ["visible", "local", "copied"],
+    "pads": {
+      "0": "local",
+      "15": "visible"
+    }
+  },
+  {
+    "name": "the first imported cue wins the pad, even if two start together",
+    "mine": null,
+    "imported": [
+      {
+        "key": "first",
+        "at": 20,
+        "slot": 2,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      },
+      {
+        "key": "next",
+        "at": 20,
+        "slot": 2,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      },
+      {
+        "key": "memory",
+        "at": 20,
+        "slot": null,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      },
+      {
+        "key": "pad-loop",
+        "at": 40,
+        "slot": 3,
+        "end": 80,
+        "kind": "loop",
+        "name": ""
+      }
+    ],
+    "notes": {},
+    "visible": ["first", "next", "memory", "pad-loop"],
+    "pads": {
+      "2": "first",
+      "3": "pad-loop"
+    }
+  },
+  {
+    "name": "a note with an end and a missing import are not cues",
+    "mine": null,
+    "imported": [],
+    "notes": {
+      "track": "track text",
+      "places": [
+        {
+          "key": "place",
+          "at": 30,
+          "slot": null,
+          "end": 42,
+          "kind": "loop",
+          "name": "Drop"
+        }
+      ],
+      "on": {
+        "place": {
+          "text": "place text",
+          "hover": true
+        },
+        "absent": {
+          "text": "import text",
+          "cue": {
+            "key": "absent",
+            "at": 60,
+            "slot": 3,
+            "end": 70,
+            "kind": "loop",
+            "name": ""
+          }
+        }
+      }
+    },
+    "visible": [],
+    "pads": {}
+  },
+  {
+    "name": "a room deck carries two stops for a dual cue",
+    "room": true,
+    "mine": null,
+    "imported": [
+      {
+        "key": "room-0",
+        "at": 20,
+        "slot": 0,
+        "end": 32,
+        "kind": "loop",
+        "name": ""
+      },
+      {
+        "key": "room-1",
+        "at": 20,
+        "slot": null,
+        "end": 32,
+        "kind": "loop",
+        "name": ""
+      },
+      {
+        "key": "room-2",
+        "at": 60,
+        "slot": null,
+        "end": null,
+        "kind": "cue",
+        "name": ""
+      }
+    ],
+    "notes": {},
+    "visible": ["room-0", "room-1", "room-2"],
+    "pads": {
+      "0": "room-0"
+    }
+  }
+]

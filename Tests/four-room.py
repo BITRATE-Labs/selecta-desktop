@@ -27,6 +27,7 @@ finally:
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=10)
+checker = Path("target/release/replay-check.exe").resolve(strict=True)
 reports = {}
 for role in children:
     reports[role] = report = json.loads(
@@ -43,14 +44,15 @@ for role, r in reports.items():
     assert r["starts"] == [1, 1, 1, 1]
     assert r["before"] == ["host", "friend", "host", "friend"]
     assert r["after"] == ["host", "friend", "host", "host"]
-    assert r["cue"] == [False, False, role == "host", role == "friend"]
+    monitor = 2 if role == "host" else 3
+    assert r["cue"] == [i == monitor for i in range(8)]
     take = root / role / "Takes" / r["take"]
     subprocess.run(
         ["node", "Tests/four.mjs", str(app / "Crate"), str(take), role], check=True
     )
     subprocess.run(
         [
-            "target/release/replay-check.exe",
+            checker,
             str(app / "Crate"),
             str(take),
             str(take / "replayed.json"),
@@ -75,7 +77,7 @@ for role, r in reports.items():
     ]
     subprocess.run(
         [
-            "target/release/replay-check.exe",
+            checker,
             str(app / "Crate"),
             str(fx),
             str(fx / "replayed.json"),

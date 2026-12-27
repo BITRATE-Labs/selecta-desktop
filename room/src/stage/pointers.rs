@@ -1,22 +1,34 @@
-//! Best-effort room pointers. No transport events, screen coordinates or labels.
+//! Best-effort room pointers. No transport events or labels.
 use super::*;
 
-pub(super) const MINOR: u16 = 5;
+/// src/pointers.tsx sends no more.
+const PLACES: usize = 8;
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Pointer {
     // A stable control number resolved locally by the receiving interface.
-    // Zero means that the pointer has left the shared controls.
+    // This one is for the radio page. Zero is none of them.
     pub target: u32,
     pub x: u16,
     pub y: u16,
     pub click: bool,
+    // Everything the pointer is in, from the innermost control out to the
+    // window (number zero). The receiver takes the first it has. Empty once
+    // the pointer has left the window.
+    pub places: Vec<(u32, u16, u16)>,
 }
 
 impl Pointer {
-    pub(super) fn valid(self) -> bool {
-        self.x <= 1000 && self.y <= 1000 && (self.target != 0 || !self.click)
+    pub(super) fn valid(&self) -> bool {
+        self.x <= 1000
+            && self.y <= 1000
+            && (!self.gone() || !self.click)
+            && self.places.len() <= PLACES
+            && self.places.iter().all(|p| p.1 <= 1000 && p.2 <= 1000)
+    }
+    pub(super) fn gone(&self) -> bool {
+        self.places.is_empty()
     }
 }
 
@@ -55,7 +67,7 @@ impl Pending {
             if self.clicks.contains_key(id) {
                 return true;
             }
-            frame.push((*id, *point));
+            frame.push((*id, std::mem::take(point)));
             false
         });
         frame.extend(self.clicks.drain());
@@ -98,21 +110,21 @@ impl View {
             {
                 continue;
             }
-            if point.target == 0 {
+            if point.gone() {
                 self.pointers.retain(|p| p.role != role);
                 continue;
             }
             if let Some(entry) = self.pointers.iter_mut().find(|p| p.role == role) {
-                entry.point = point;
                 entry.seen_ms = now_ms;
                 entry.seq = entry.seq.wrapping_add(1);
                 entry.pulse = entry.pulse.wrapping_add(u32::from(point.click));
+                entry.point = point;
             } else {
                 self.pointers.push(Visible {
                     role,
-                    point,
                     seq: 1,
                     pulse: u32::from(point.click),
+                    point,
                     seen_ms: now_ms,
                 });
             }
@@ -130,7 +142,7 @@ mod tests {
             target: 1,
             x,
             y: 500,
-            click: false,
+            ..Default::default()
         };
         let me = Actor::Dj(1);
         for x in 0..500 {
@@ -138,13 +150,14 @@ mod tests {
         }
         let click = Pointer {
             click: true,
+            places: vec![(0, 500, 500)],
             ..p(500)
         };
-        queue.put(me, click);
+        queue.put(me, click.clone());
         for x in 501..=1001 {
             queue.put(me, p(x));
         }
-        assert_eq!(queue.take(1), Some(vec![(me, click)]));
+        assert_eq!(queue.take(1), Some(vec![(me, click.clone())]));
         assert_eq!(queue.take(1920), None);
         assert_eq!(queue.take(1921), Some(vec![(me, p(1000))]));
         assert_eq!(queue.take(4000), None);
@@ -176,15 +189,25 @@ mod tests {
             x: 15,
             y: 2,
             click: true,
+            places: vec![(7, 9, 9), (0, 40, 50)],
         };
-        v.receive_pointers(100., me, vec![(me, p), (Actor::Dj(3), p)]);
+        v.receive_pointers(100., me, vec![(me, p.clone()), (Actor::Dj(3), p.clone())]);
         assert!(v.pointers.is_empty());
-        v.receive_pointers(100., me, vec![(other, p)]);
-        v.receive_pointers(100., me, vec![(other, Pointer { click: false, ..p })]);
+        v.receive_pointers(100., me, vec![(other, p.clone())]);
+        // Between two controls there is no target, but the window is known.
+        let gap = Pointer {
+            places: vec![(0, 40, 50)],
+            ..Default::default()
+        };
+        v.receive_pointers(100., me, vec![(other, gap.clone())]);
         assert_eq!(v.pointers[0].pulse, 1);
         assert_eq!(v.pointers[0].seq, 2);
         let dump = |v: &View| serde_json::to_value(v).unwrap();
         assert_eq!(dump(&v)["pointers"][0]["role"], "dj-2");
+        assert_eq!(
+            dump(&v)["pointers"][0]["places"],
+            serde_json::json!([[0, 40, 50]])
+        );
         v.expire_pointers(1899.);
         assert_eq!(v.pointers.len(), 1);
         v.expire_pointers(1900.);
@@ -192,5 +215,10 @@ mod tests {
         v.receive_pointers(2000., me, vec![(other, p)]);
         v.receive_pointers(100., me, vec![(other, Pointer::default())]);
         assert!(v.pointers.is_empty());
+        let far = Pointer {
+            places: vec![(0, 0, 0); PLACES + 1],
+            ..gap
+        };
+        assert!(!far.valid());
     }
 }

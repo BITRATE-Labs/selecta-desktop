@@ -126,8 +126,9 @@ export async function tempoTest(
       await wait(() => magnification() === next, "text size " + next);
       check(
         zoom() === originalZoom &&
-          localStorage.getItem("selecta.text.v1") ===
-            String(key === "0" ? 0 : next),
+          (await send<{ values: Record<string, unknown> }>("settings")).values[
+            "display.textSize"
+          ] === (key === "0" ? 0 : next),
         "zoom affected waveform or was not saved",
       );
     };
@@ -263,10 +264,7 @@ export async function tempoTest(
     const library = await lib();
     const song = library.songs.find((t) => t.title.startsWith("Harbor"));
     check(
-      song?.tagged &&
-        song.marks.bpm === 174 &&
-        song.marks.bar_offset === 2 &&
-        song.marks.phrase_offset === 3,
+      song?.tagged && song.marks.bpm === 174,
       "saved grid must beat automatic analysis",
     );
     check(
@@ -302,9 +300,7 @@ export async function tempoTest(
         d.id === song.id &&
         board.tempo_master === 0 &&
         d.sync &&
-        !d.lock &&
-        d.marks.bar_offset === 2 &&
-        d.marks.phrase_offset === 3
+        !d.lock
       );
     });
     await select(library.songs.find((t) => t.id === library.demos[1])!);
@@ -393,10 +389,12 @@ export async function tempoTest(
   await click("import");
   const library = await wait(async () => {
     const l = await lib();
-    return l.songs.some((t) => t.title.startsWith("Harbor")) ? l : undefined;
-  }, "untagged file");
+    return l.songs.some((t) => t.title.startsWith("Harbor") && t.tagged)
+      ? l
+      : undefined;
+  }, "analyzed file");
   const fresh = library.songs.find((t) => t.title.startsWith("Harbor"))!;
-  await until("idle analysis finished", (s) => !s.grids && !s.importing.active);
+  await until("analysis finished", (s) => !s.grids && !s.importing.active);
   const scanned = await lib();
   check(
     scanned.songs.some(
@@ -408,7 +406,7 @@ export async function tempoTest(
     scanned.songs.some((t) => t.title.startsWith("Room tone") && !t.tagged),
     "assigned a tempo to silence",
   );
-  notes.idleAnalysis = true;
+  notes.analysis = true;
   const demos = library.demos.map((id) =>
     library.songs.find((x) => x.id === id)!,
   );
@@ -470,29 +468,28 @@ export async function tempoTest(
       !s.view.board.decks[0].lock &&
       s.pads.banks[0] === "loop",
   );
+  // Selecta suggests its own grid once the saved one differs.
+  const moveGrid = async (way: string) => {
+    await click("edit0");
+    for (let i = 0; i < 5; i++) await click("grid-" + way);
+    await mark("grid");
+    await click("saveEdit");
+    await wait(() => !document.querySelector(".editorWorkspace"), "saved grid");
+  };
+  await moveGrid("later");
   await click("edit0");
   await wait(
     () => document.querySelector('[data-id="grid-preview"]'),
     "grid suggestions",
   );
-  await click("bar_offset-2");
-  await click("phrase_offset-3");
   await click("grid-preview");
   check(
     byId("grid-preview").textContent?.includes("Undo"),
     "preview before applying",
   );
   await click("grid-preview");
-  check(
-    byId("bar_offset-2").getAttribute("aria-pressed") === "true",
-    "preview erased draft",
-  );
-  await mark("grid");
-  await click("saveEdit");
-  await until(
-    "phrase changes",
-    (s) => s.view.board.decks[0].marks.phrase_offset === 3,
-  );
+  await close();
+  await moveGrid("earlier");
   await click("edit0");
   await click("points0");
   await click("phrase-markers");
@@ -739,17 +736,6 @@ export async function tempoTest(
       });
     }
   }
-  await send("import", { analyze: true });
-  await until(
-    "background job paused",
-    (s) => s.grids?.paused && s.view.board.decks[0].playing,
-  );
-  await send("cancel_grids");
-  await until(
-    "stop background analysis",
-    (s) => !s.grids && s.view.board.decks[0].playing,
-  );
-  notes.heldWhilePlaying = true;
   notes.release = measured;
   await mark("mix");
   await click("master-deck1");

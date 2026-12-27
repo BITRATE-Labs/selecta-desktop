@@ -12,7 +12,7 @@ import {
   type Audio,
   type Choice,
 } from "./api";
-import { defaultPairs, windowsRoute } from "./asio-rules";
+import { defaultPairs, sounding, windowsRoute } from "./asio-rules";
 import { Icon } from "./icons";
 import { micFill } from "./mic-rules";
 import "./routing.css";
@@ -36,13 +36,6 @@ type Outputs = Pick<AsioPatch, "master" | "phones" | "booth" | "frames">;
 // Store no input names or assignments. Only an unchanged driver reuses them.
 const pairsKey = "selecta.asio.output.v1.";
 const outputKey = (d: AsioDevice) => pairsKey + d.driver;
-export function hasPairs(driver: string) {
-  try {
-    return !!localStorage.getItem(pairsKey + driver);
-  } catch {
-    return false;
-  }
-}
 const signature = (d: AsioDevice) =>
   JSON.stringify([d.driver, d.version, d.rate, d.outputs]);
 function recallOutputs(d: AsioDevice): Outputs | undefined {
@@ -204,9 +197,6 @@ export function LivePanel({ s, attempt }: { s: Snapshot; attempt: Attempt }) {
                 aria-pressed={l.mic === i}
                 data-id={"mic-" + i}
                 data-agent-secret={i ? true : undefined}
-                data-hint={
-                  i === 2 ? "Lowers the music while you talk" : undefined
-                }
                 onClick={mic("mic", i)}
               >
                 {name}
@@ -225,18 +215,16 @@ export function LivePanel({ s, attempt }: { s: Snapshot; attempt: Attempt }) {
               aria-pressed={cued}
               disabled={!a.separate && !a.choice.speaker_cue}
               data-hint={
-                a.separate
-                  ? "Hear exactly what the audience would"
-                  : a.choice.speaker_cue
-                    ? "Cue on speakers. Use headphones to avoid feedback."
-                    : "Choose a cue output first"
+                !a.separate && a.choice.speaker_cue
+                  ? "Speakers can feed back. Use headphones."
+                  : undefined
               }
               onClick={mic("miccue", l.mic_cue ? 0 : 1)}
             >
               <Icon name="phones" size={14} /> Listen in headphones
             </button>
             {!a.separate && !a.choice.speaker_cue && (
-              <small>Choose headphones in Audio first.</small>
+              <small>Choose headphones in Audio first</small>
             )}
           </div>
         </>
@@ -341,6 +329,157 @@ export async function openAsio(driver: string, from: Choice, unless?: Unless) {
   }
 }
 
+type PatchEditor = {
+  patch: AsioPatch;
+  set: (patch: AsioPatch) => void;
+};
+
+function patchWarnings(patch: AsioPatch, review: string, blocked: string) {
+  const used = [patch.master, patch.phones, patch.booth].filter(
+    (v) => v != null,
+  );
+  const duplicate = new Set(used).size !== used.length;
+  const inputPairs = patch.channels.filter((n) => n != null);
+  const doubled =
+    new Set(inputPairs).size !== inputPairs.length ||
+    (patch.mic != null && inputPairs.includes(Math.floor(patch.mic / 2)));
+  const armed = patch.mic != null || inputPairs.length > 0;
+  const issueText = duplicate
+    ? "Each output needs a separate pair."
+    : doubled
+      ? "Use each input once."
+      : (armed && review) || (inputPairs.length && blocked)
+        ? blocked + " Clear them to open the outputs."
+        : "";
+  return { armed, issueText };
+}
+
+function PatchOutputs({ patch, set }: PatchEditor) {
+  const d = patch.device;
+  const outs = pairs(d.outputs);
+  return (
+    <section className="patchBox">
+      <div className="patchHeading">
+        <strong>Outputs</strong>
+        <span>
+          {d.rate.toLocaleString()} Hz · {d.outputs.length} channels
+        </span>
+      </div>
+      <div className="patchGrid">
+        <Select
+          id="master"
+          name="Master"
+          values={outs}
+          value={patch.master}
+          off={false}
+          update={(v) => set({ ...patch, master: v! })}
+        />
+        <Select
+          id="phones"
+          name="Headphones"
+          values={outs}
+          value={patch.phones}
+          update={(phones) => set({ ...patch, phones })}
+        />
+        <Select
+          id="booth"
+          name="Booth"
+          values={outs}
+          value={patch.booth}
+          update={(booth) => set({ ...patch, booth })}
+        />
+        <label>
+          Buffer
+          <select
+            data-id="asio-buffer"
+            value={patch.frames}
+            onChange={(e) => set({ ...patch, frames: +e.target.value })}
+          >
+            {choices(d).map((n) => (
+              <option key={n} value={n}>
+                {n} frames {n === d.preferred ? "· driver default" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </section>
+  );
+}
+
+function PatchInputs({
+  s,
+  patch,
+  set,
+  armed,
+  review,
+  blocked,
+}: PatchEditor & {
+  s: Snapshot;
+  armed: boolean;
+  review: string;
+  blocked: string;
+}) {
+  const d = patch.device;
+  const ins = pairs(d.inputs);
+  return (
+    <details
+      className="patchBox"
+      data-id="asio-inputs"
+      open={armed || undefined}
+    >
+      <summary>
+        Local line and mic inputs{" "}
+        <span>
+          {armed ? "Selected" : d.inputs.length ? "Off" : "Unavailable"}
+        </span>
+      </summary>
+      <p>{blocked || "An input that carries the master feeds back."}</p>
+      {!blocked && s.record?.[1] && s.recordings?.automatic && (
+        <small>Connecting an input starts a new WAV-only recording.</small>
+      )}
+      <div className="patchGrid">
+        {sides.map((i) => (
+          <Select
+            key={i}
+            name={"Channel " + letter(i)}
+            id={"line-" + i}
+            values={ins}
+            value={patch.channels[i]}
+            disabled={!!blocked || !ins.length}
+            update={(v) => {
+              const next = structuredClone(patch);
+              next.channels[i] = v;
+              set(next);
+            }}
+          />
+        ))}
+        <Select
+          name="Microphone · mono"
+          id="mic"
+          disabled={!!review || !d.inputs.length}
+          values={d.inputs.map((x, i) => i + 1 + " · " + x)}
+          value={patch.mic}
+          update={(mic) => set({ ...patch, mic })}
+        />
+        <button
+          disabled={!armed}
+          data-id="asio-disarm"
+          onClick={() =>
+            set({
+              ...patch,
+              channels: [null, null, null, null],
+              mic: null,
+            })
+          }
+        >
+          Clear inputs
+        </button>
+      </div>
+    </details>
+  );
+}
+
 export function AsioSetup({
   s,
   current,
@@ -358,158 +497,35 @@ export function AsioSetup({
 }) {
   const a = s.audio;
   const [patch, set] = useState(current);
-  // Why line and mic inputs can't be connected now.
-  const blocked = s.review
+  // Why inputs can't be connected now. A room takes a mic, and no lines.
+  const review = s.review
     ? "Go back to the decks to connect line or mic inputs."
-    : s.room?.role !== "solo"
-      ? "Line and mic inputs can’t be used in a room."
-      : "";
+    : "";
+  const blocked =
+    review ||
+    (s.room?.role !== "solo" ? "Line inputs can’t be used in a room." : "");
   const d = patch.device;
-  const outs = pairs(d.outputs),
-    ins = pairs(d.inputs);
-  const used = [patch.master, patch.phones, patch.booth].filter(
-    (v) => v != null,
-  );
-  const duplicate = new Set(used).size !== used.length;
-  const inputPairs = patch.channels.filter((n) => n != null);
-  const doubled =
-    new Set(inputPairs).size !== inputPairs.length ||
-    (patch.mic != null && inputPairs.includes(Math.floor(patch.mic / 2)));
-  const armed = patch.mic != null || inputPairs.length > 0;
-  const issueText = duplicate
-    ? "Each output needs a separate pair."
-    : doubled
-      ? "Use each input once."
-      : armed && blocked
-        ? blocked + " Clear them to open the outputs."
-        : "";
+  const { armed, issueText } = patchWarnings(patch, review, blocked);
   return (
     <div className="asioPanel">
       <LivePanel s={s} attempt={attempt} />
-      <section className="patchBox">
-        <div className="patchHeading">
-          <strong>Outputs</strong>
-          <span>
-            {d.rate.toLocaleString()} Hz · {d.outputs.length} channels
-          </span>
-        </div>
-        <div className="patchGrid">
-          <Select
-            id="master"
-            name="Master"
-            values={outs}
-            value={patch.master}
-            off={false}
-            update={(v) => set({ ...patch, master: v! })}
-          />
-          <Select
-            id="phones"
-            name="Headphones"
-            values={outs}
-            value={patch.phones}
-            update={(phones) => set({ ...patch, phones })}
-          />
-          <Select
-            id="booth"
-            name="Booth"
-            values={outs}
-            value={patch.booth}
-            update={(booth) => set({ ...patch, booth })}
-          />
-          <label>
-            Buffer
-            <select
-              data-id="asio-buffer"
-              value={patch.frames}
-              onChange={(e) => set({ ...patch, frames: +e.target.value })}
-            >
-              {choices(d).map((n) => (
-                <option key={n} value={n}>
-                  {n} frames {n === d.preferred ? "· driver default" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
-      <details
-        className="patchBox"
-        data-id="asio-inputs"
-        open={armed || undefined}
-      >
-        <summary>
-          Local line and mic inputs{" "}
-          <span>
-            {armed ? "Selected" : d.inputs.length ? "Off" : "Unavailable"}
-          </span>
-        </summary>
-        <p>
-          {blocked ||
-            "Use isolated inputs. Avoid any master return or signal you already monitor through the hardware."}
-        </p>
-        {!blocked && s.record?.[1] && s.recordings?.automatic && (
-          <small>
-            Connecting one saves Selecta’s recording of your set so far. The
-            next one includes the input, as WAV only.
-          </small>
-        )}
-        <div className="patchGrid">
-          {sides.map((i) => (
-            <Select
-              key={i}
-              name={"Channel " + letter(i)}
-              id={"line-" + i}
-              values={ins}
-              value={patch.channels[i]}
-              disabled={!!blocked || !ins.length}
-              update={(v) => {
-                const next = structuredClone(patch);
-                next.channels[i] = v;
-                set(next);
-              }}
-            />
-          ))}
-          <Select
-            name="Microphone · mono"
-            id="mic"
-            disabled={!!blocked || !d.inputs.length}
-            values={d.inputs.map((x, i) => i + 1 + " · " + x)}
-            value={patch.mic}
-            update={(mic) => set({ ...patch, mic })}
-          />
-          <button
-            disabled={!armed}
-            data-id="asio-disarm"
-            onClick={() =>
-              set({
-                ...patch,
-                channels: [null, null, null, null],
-                mic: null,
-              })
-            }
-          >
-            Clear inputs
-          </button>
-        </div>
-        <small>
-          Changing these stops sound for a moment. Choose Line on the mixer to
-          hear a connected input. The mic opens muted. WAV recording includes
-          audible inputs. Replay requires disconnected inputs.
-        </small>
-      </details>
-      <p>
-        Opening interrupts sound. Test the headphone pair with the channel fader
-        closed before playing out.
-      </p>
+      <PatchOutputs patch={patch} set={set} />
+      <PatchInputs
+        s={s}
+        patch={patch}
+        set={set}
+        armed={armed}
+        review={review}
+        blocked={blocked}
+      />
+      {sounding(s) && <p>Cuts the sound for a moment.</p>}
       {(issueText || error || a.error) && (
         <p role="alert" className="bad">
           {issueText || error || a.error}
         </p>
       )}
       {a.overloads > 0 && (
-        <p className="bad">
-          The driver reported {a.overloads} overloads. Try a larger buffer.
-        </p>
+        <p className="bad">{a.overloads} overloads. Try a larger buffer.</p>
       )}
       <div className="updateActions">
         <button data-id="asio-reset" onClick={() => set(fresh(d))}>

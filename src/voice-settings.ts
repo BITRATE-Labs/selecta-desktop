@@ -1,5 +1,7 @@
 // Voice chat choices on this computer. Never sent to a room.
-import keys from "./voice-keys.json" with { type: "json" };
+import { rules } from "./settings-registry.ts";
+import { accepts, defaultValue } from "./settings-values.ts";
+import { getSetting, setSettings } from "./settings-store.ts";
 import type { GateSettings } from "./voice-gate";
 import type { TalkOptions } from "./voice-talk";
 
@@ -21,80 +23,81 @@ export type VoiceSettings = TalkOptions &
     volume: number;
     people: Record<string, { volume: number; muted: boolean }>;
   };
-const key = "selecta-voice";
-export const defaults: VoiceSettings = {
-  ready: false,
-  listen: false,
-  mode: "push",
-  style: "hold",
-  tail: 200,
-  // Not Ctrl, Shift or Alt: held, they change what the deck keys do.
-  key: "F8",
-  anywhere: true,
-  automatic: true,
-  threshold: -40,
-  hang: 400,
-  gain: 1,
-  noise: true,
-  speakers: false,
-  sounds: true,
-  volume: 0.8,
-  people: {},
-};
-const ranges: Partial<Record<keyof VoiceSettings, [number, number]>> = {
-  tail: [0, 1000],
-  threshold: [-70, -10],
-  hang: [100, 1000],
-  gain: [0, 2],
-  volume: [0, 2],
-};
-/** Whatever is stored, a whole and safe set comes back. */
+const deviceKey = "selecta-voice-devices";
+const fields = Object.keys(rules).filter(
+  (k) => k.startsWith("voice.") && Object.hasOwn(rules[k], "default"),
+);
+
+function withPreferences(
+  source: VoiceSettings,
+  read: (key: string) => unknown,
+) {
+  const result = { ...source };
+  for (const key of fields)
+    Object.assign(result, { [key.slice(6)]: read(key) });
+  // A temporary safety override must never replace the chosen input mode.
+  if (result.speakers) result.mode = "push";
+  return result;
+}
+export const currentVoice = (source: VoiceSettings) =>
+  withPreferences(source, getSetting);
+
+/** Equipment, setup and per-person levels never enter the settings file. */
 export function readVoice(stored: string | null): VoiceSettings {
-  const out: VoiceSettings = { ...defaults, people: {} };
-  let data: Record<string, unknown>;
+  let data: Record<string, unknown> = {};
   try {
     data = JSON.parse(stored ?? "{}") ?? {};
   } catch {
-    return out;
+    // Invalid preferences are treated as missing.
   }
-  for (const k of Object.keys(defaults) as (keyof VoiceSettings)[]) {
-    const v = data[k];
-    if (typeof v !== typeof defaults[k] || k === "people") continue;
-    const range = ranges[k];
-    if (range && !((v as number) >= range[0] && (v as number) <= range[1]))
-      continue;
-    Object.assign(out, { [k]: v });
-  }
-  if (!Object.hasOwn(keys, out.key)) out.key = defaults.key;
-  if (out.mode !== "voice") out.mode = "push";
-  if (out.style !== "toggle") out.style = "hold";
+  const out = withPreferences(
+    { ready: data.ready === true, people: {} } as VoiceSettings,
+    (key) => {
+      const v = data[key.slice(6)];
+      return accepts(key, v) ? v : defaultValue(key);
+    },
+  );
   for (const k of ["output", "mic"] as const) {
     const d = data[k] as Device | undefined;
     if (typeof d?.id === "string" && typeof d.label === "string")
       out[k] = { id: d.id, label: d.label };
   }
   for (const [who, p] of Object.entries(data.people ?? {}).slice(-200)) {
-    const { volume, muted } = p as { volume: number; muted: boolean };
-    if (volume >= 0 && volume <= 2)
+    const { volume, muted } = (p ?? {}) as { volume?: number; muted?: boolean };
+    if (typeof volume === "number" && volume >= 0 && volume <= 2)
       out.people[who] = { volume, muted: muted === true };
   }
-  // Voices from speakers would hold voice activity open.
-  if (out.speakers) out.mode = "push";
   return out;
 }
 export function loadVoice() {
+  let saved = null;
   try {
-    return readVoice(localStorage.getItem(key));
-  } catch {
-    return readVoice(null);
-  }
-}
-export function saveVoice(settings: VoiceSettings) {
-  try {
-    localStorage.setItem(key, JSON.stringify(settings));
+    saved =
+      localStorage.getItem(deviceKey) ?? localStorage.getItem("selecta-voice");
   } catch {
     /* Storage is optional. */
   }
+  return currentVoice(readVoice(saved));
+}
+export function saveVoice(next: VoiceSettings, patch: Partial<VoiceSettings>) {
+  if (["ready", "mic", "output", "people"].some((k) => k in patch)) {
+    try {
+      const { ready, mic, output, people } = next;
+      localStorage.setItem(
+        deviceKey,
+        JSON.stringify({ ready, mic, output, people }),
+      );
+    } catch {
+      /* Keep using the selected equipment during the session. */
+    }
+  }
+  setSettings(
+    Object.fromEntries(
+      Object.entries(patch)
+        .filter(([k]) => fields.includes("voice." + k))
+        .map(([k, v]) => ["voice." + k, v]),
+    ),
+  );
 }
 /** The same device after its ID changed, or nothing. Never "Default". */
 export const findDevice = (list: Device[], want?: Device) =>

@@ -2,26 +2,69 @@
 :root {
   --talk: #4fe08a;
 }
-[data-voice] {
+/* A picture lights at every size: a solid ring, and a glow that follows the
+   voice. The glow only scales, so nothing is laid out. */
+[data-voice]:has(> .djAvatar) {
+  position: relative;
   display: flex;
   border-radius: 50%;
   flex: none;
 }
-[data-voice] .djAvatar {
-  transition: box-shadow 0.08s linear;
+[data-voice]:has(> .djAvatar)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--talk);
+  opacity: 0;
+  transform: scale(calc(1.25 + 0.25 * var(--loud, 0)));
 }
-[data-voice][data-speaking] .djAvatar {
-  box-shadow:
-    0 0 0 2px #101820,
-    0 0 0 4px var(--talk);
+[data-voice][data-speaking]::before {
+  opacity: 0.5;
 }
-.roomFaces [data-speaking] {
+[data-voice] > .djAvatar {
+  position: relative;
+}
+[data-voice][data-speaking] {
   z-index: 2;
 }
-.roomFaces [data-speaking] .djAvatar {
-  box-shadow: 0 0 0 2px var(--talk);
+[data-voice][data-speaking] > .djAvatar {
+  box-shadow: 0 0 0 max(2px, 0.07em + 1.5px) var(--talk);
 }
-/* Four faces, fewer in a narrow window. A hidden friend who speaks takes the
+/* The library's rows cut off what does not fit. A light may stick out. */
+:is(.sourceList, .sourceMenu) [data-voice]:has(> .djAvatar),
+.sourceList .sourceRow button.bare:has([data-speaking]) {
+  overflow: visible;
+  opacity: 1;
+}
+/* Room for the glow beside the edge of the dialog. */
+.person > [data-voice],
+.voicePerson > [data-voice] {
+  margin-left: 9px;
+}
+/* A name on a deck. */
+.ownership [data-voice][data-speaking] {
+  border-radius: 3px;
+  background: var(--talk);
+  box-shadow: 0 0 0 2px var(--talk);
+  color: #06210f;
+}
+/* Muted is a small amber bar, never a ring. */
+[data-voice][data-muted]:has(> .djAvatar) {
+  z-index: 1;
+}
+[data-voice][data-muted]:has(> .djAvatar)::after {
+  content: "";
+  position: absolute;
+  right: -8%;
+  bottom: 4%;
+  width: 56%;
+  height: max(3px, 14%);
+  border-radius: 2px;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px #101820;
+}
+/* Four faces. A hidden friend who speaks takes the
    last place until they stop. */
 .roomFaces > span:nth-child(n + 5):not([data-speaking]),
 .roomFaces:has(> span:nth-child(n + 5)[data-speaking]) > span:nth-child(4),
@@ -284,75 +327,7 @@ dialog .voiceCheck input[type] {
   width: 2px;
   background: #fff;
 }
-/* Keep Talk or Mute, and the arrow. The rest is in its menu. */
-@container title (max-width: 148rem) {
-  .voiceBar > .voiceTalk ~ .voiceMute,
-  .voiceBar > .voiceTalk svg {
-    display: none;
-  }
-  .voiceBar > .voiceTalk span {
-    min-width: 4.4em;
-  }
-  .voiceBar button,
-  header .voiceJoin {
-    padding: 0 5px;
-  }
-}
-/* The icons on the right give up their words for the call. */
-@container title (max-width: 170rem) {
-  header:has(.voiceBar) nav span,
-  header:has(.voiceBar, .voiceJoin) .roomLeader span,
-  header:has(.captureButton.recording):has(.voiceJoin) nav span {
-    display: none;
-  }
-}
-@container title (max-width: 137.5rem) {
-  .voiceJoin span {
-    display: none;
-  }
-}
-/* A restart would stop the recording. Help has the update too. */
-@container title (max-width: 205rem) {
-  header:has(.captureButton.recording):has(.voiceBar, .voiceJoin)
-    .updateButton {
-    display: none;
-  }
-}
-/* A call, a recording and the state of the visuals together. */
-@container title (max-width: 205rem) {
-  header:has(.captureButton.recording):has(.voiceBar):has(.visualsWord)
-    nav
-    span {
-    display: none;
-  }
-}
-@container title (max-width: 175rem) {
-  header:has(.visualsWord) .voiceBar {
-    > .voiceTalk ~ .voiceMute,
-    > .voiceTalk svg {
-      display: none;
-    }
-    > .voiceTalk span {
-      min-width: 4.4em;
-    }
-  }
-}
-/* The sign keeps its shape and colour, and the hint has the words. */
-@container title (max-width: 108rem) {
-  header:has(.voiceBar) .visualsWord em {
-    display: none;
-  }
-  header:has(.voiceBar):has(.visualsWord) {
-    & nav button.bare[data-id] {
-      padding-inline: 2px;
-    }
-    & button:is([data-id="capture"], [data-id="record-flag"]) {
-      padding-inline: 5px;
-    }
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  [data-voice] .djAvatar,
   .voiceMeter i {
     transition: none;
   }

@@ -39,7 +39,6 @@ for i, (prediction, row, path) in enumerate(zip(detected, tracks, files, strict=
     target = (128 if i < 4 else 64) * 60 * 48000 / row["marks"]["bpm"]
     delta = abs(prediction["grid"]) / 48
     assert delta <= 10 and abs(prediction["bpm"] - row["marks"]["bpm"]) < .01
-    assert prediction["bar_offset"] == prediction["phrase_offset"] == 0
     cue = min(abs(c["at"]-target) for c in prediction["cues"] if c["kind"] == "drop")
     assert cue/48 <= 10, (row["title"], cue/48)
     assert all(c["at"] > 0 or c["kind"] == "intro" for c in prediction["cues"])

@@ -4,8 +4,16 @@ export function providerReference(id: string) {
   if (/^ref:soundcloud:[1-9]\d{0,18}$/.test(id)) return "SoundCloud";
   if (/^ref:beatport:[1-9]\d{0,9}$/.test(id)) return "Beatport";
 }
+/** A track of another DJ or computer, or the row a playlist keeps of one. */
+export const elsewhere = (song: Song) =>
+  !!song.remote || song.away !== undefined;
 export function canDragSong(song: Song) {
-  return !song.unavailable || !!song.beatport || !!providerReference(song.id);
+  return (
+    !song.unavailable ||
+    elsewhere(song) ||
+    !!song.beatport ||
+    !!providerReference(song.id)
+  );
 }
 
 export function recoveryDeck(

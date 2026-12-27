@@ -184,9 +184,7 @@ impl Desk {
             .map(drop)
     }
 
-    /// Send what differs, then wait for a later roster to show it.
-    /// Returns the fields the room has not confirmed yet.
-    fn apply_room(self: &Arc<Self>, w: &Wanted, tint: Option<&str>) -> Result<Vec<&'static str>> {
+    fn flash_room(&self, w: &Wanted, tint: Option<&str>) {
         // The room dialog's controls, flashed when on screen.
         for (asked, target) in [
             (w.open_control.is_some(), "open-control"),
@@ -200,6 +198,12 @@ impl Desk {
                 self.agent.flash(Some(target.into()), tint);
             }
         }
+    }
+
+    /// Send what differs, then wait for a later roster to show it.
+    /// Returns the fields the room has not confirmed yet.
+    fn apply_room(self: &Arc<Self>, w: &Wanted, tint: Option<&str>) -> Result<Vec<&'static str>> {
+        self.flash_room(w, tint);
         let (settings, generation, me) = {
             let mode = self.mode.lock();
             let s = mode.session()?;
@@ -211,10 +215,7 @@ impl Desk {
         if let Some(on) = differs(w.open_control, settings.open_control) {
             self.manage(json!({"action": "open_control", "enabled": on}))?;
         }
-        if let Some(on) = w
-            .auto_approve
-            .filter(|on| settings.auto_approve != Some(*on))
-        {
+        if let Some(on) = differs(w.auto_approve, settings.auto_approve) {
             self.manage(json!({"action": "auto_approve", "enabled": on}))?;
         }
         let requests = w.requests.unwrap_or(settings.requests);
@@ -234,6 +235,10 @@ impl Desk {
             // Sharing locks the mode itself: the lock above is released.
             self.sharing.lock().share_room(self, generation, on)?;
         }
+        self.unconfirmed_room(w, generation)
+    }
+
+    fn unconfirmed_room(&self, w: &Wanted, generation: u64) -> Result<Vec<&'static str>> {
         let check = |st: &Status| -> Vec<&'static str> {
             let Some(s) = st.group.as_ref().map(|g| &g.settings) else {
                 return vec!["room"];
@@ -250,7 +255,7 @@ impl Desk {
             );
             need(
                 "auto_approve",
-                w.auto_approve.is_none_or(|v| s.auto_approve == Some(v)),
+                w.auto_approve.is_none_or(|v| v == s.auto_approve),
             );
             need("requests", w.requests.is_none_or(|v| v == s.requests));
             need("reactions", w.reactions.is_none_or(|v| v == s.reactions));
@@ -330,6 +335,19 @@ impl Desk {
         Ok((self.room_answer(missing)?, "settings".into()))
     }
 
+    fn other_access(&self, target: Actor) -> Result<Access> {
+        let (me, found) = {
+            let mode = self.mode.lock();
+            let s = mode.session()?;
+            let st = s.status.lock();
+            let g = st.group.as_ref().context("Not in a room")?;
+            (st.role, person(g, target).map(|p| p.access))
+        };
+        let access = found.context("Nobody in the room has that role")?;
+        ensure!(target != me, "Choose someone else");
+        Ok(access)
+    }
+
     /// `POST /room/person {target, action}`.
     pub(super) fn agent_person(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
         let target: Actor = field(v, "target")?;
@@ -350,15 +368,7 @@ impl Desk {
             "action is one of {}",
             ACTIONS.join(", ")
         );
-        let (me, found) = {
-            let mode = self.mode.lock();
-            let s = mode.session()?;
-            let st = s.status.lock();
-            let g = st.group.as_ref().context("Not in a room")?;
-            (st.role, person(g, target).map(|p| p.access))
-        };
-        let access = found.context("Nobody in the room has that role")?;
-        ensure!(target != me, "Choose someone else");
+        let access = self.other_access(target)?;
         type Done = fn(&View, Actor) -> bool;
         let (cmd, change, done): (&str, Value, Done) = match action {
             "admit" | "deny" => (
@@ -371,23 +381,12 @@ impl Desk {
                 json!({"action": "deck_access", "target": target, "enabled": true}),
                 // Open control already gives every DJ every deck; the clock
                 // records no grant then.
-                |g, t| {
-                    g.settings.open_control
-                        || g.settings
-                            .deck_grants
-                            .as_ref()
-                            .is_some_and(|d| d.contains(&t))
-                },
+                |g, t| g.settings.controls_all(t),
             ),
             "decks_off" => (
                 "manage",
                 json!({"action": "deck_access", "target": target, "enabled": false}),
-                |g, t| {
-                    !g.settings
-                        .deck_grants
-                        .as_ref()
-                        .is_some_and(|d| d.contains(&t))
-                },
+                |g, t| !g.settings.deck_grants.contains(&t),
             ),
             "moderator" => (
                 "manage",

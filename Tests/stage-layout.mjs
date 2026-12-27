@@ -144,6 +144,17 @@ const logo = {
   opacity: 0.75,
   stack: ["bloom", "zoom", "radial"],
 };
+// The name plate of older layouts is left out, and the rest still opens.
+assert.equal(
+  parseLayout({
+    ...read("simple"),
+    zones: [
+      ...read("simple").zones,
+      { ...logo, id: "plate", content: "badge" },
+    ],
+  }).zones.length,
+  read("simple").zones.length,
+);
 const layers = { ...read("simple"), zones: [...read("simple").zones, logo] };
 const overlay = parseLayout(layers).zones[1];
 assert.deepEqual(overlay.stack, logo.stack);
@@ -191,3 +202,58 @@ for (const [field, value] of [
   ["blend", "unknown"],
 ])
   fails({ ...layers, zones: [{ ...logo, [field]: value }] }, field);
+
+// A webcam is a layer like the others, and a layout never says which camera.
+const webcam = (z) => zone({ content: "webcam", ...z });
+const plain = parseLayout(webcam({ camera: "abc", deviceId: "abc" })).zones[0];
+assert.deepEqual(
+  [plain.shape, plain.zoom, plain.panX, plain.panY, plain.mirror],
+  ["full", 1, 0, 0, false],
+);
+assert.deepEqual(
+  [plain.border, plain.borderColor, plain.glow, plain.key, plain.keyStrength],
+  [0, "selecta", 0, "", 0.4],
+);
+assert.ok(!JSON.stringify(plain).includes("abc"));
+const worn = parseLayout(
+  webcam({
+    shape: "logo",
+    src: "crew.png",
+    zoom: 2.5,
+    panX: -1,
+    panY: 0.5,
+    mirror: true,
+    border: 0.03,
+    borderColor: "#ff8800",
+    glow: 0.7,
+    key: "#00ff00",
+    keyStrength: 0.6,
+    opacityBand: "bass",
+    mask: "rings.webm",
+    stack: ["bloom"],
+  }),
+).zones[0];
+assert.deepEqual(
+  [worn.shape, worn.src, worn.zoom, worn.panX, worn.panY, worn.mirror],
+  ["logo", "crew.png", 2.5, -1, 0.5, true],
+);
+assert.deepEqual([worn.border, worn.glow, worn.key], [0.03, 0.7, "#00ff00"]);
+assert.deepEqual([worn.mask, worn.opacityBand], ["rings.webm", "bass"]);
+for (const [field, value] of [
+  ["shape", "star"],
+  ["zoom", 0.9],
+  ["zoom", 4.1],
+  ["zoom", "2"],
+  ["panX", -1.1],
+  ["panY", NaN],
+  ["mirror", "yes"],
+  ["border", 0.11],
+  ["borderColor", "red"],
+  ["glow", 1.1],
+  ["key", "green"],
+  ["keyStrength", -0.1],
+])
+  fails(webcam({ [field]: value }), field);
+fails(webcam({ shape: "logo" }), "logo");
+fails(webcam({ shape: "logo", src: "../crew.png" }), "logo");
+fails(webcam({ shape: "logo", src: "crew.jpg" }), "logo");

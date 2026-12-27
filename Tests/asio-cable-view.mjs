@@ -1,12 +1,11 @@
 // Pulls and returns a controller's cable in the real UI, with a scripted driver
 // and a held clock, in headless Edge. No sound device is opened.
 // Run `npm run build` first. Usage: node Tests/asio-cable-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { viewFixture, openWindow } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
 
 // Timers of a second or more only run in tick(). The rest keep real time.
@@ -29,23 +28,22 @@ window.tick=async(ms)=>{
 };
 const driver="DDJ-FLX10 ASIO",outputs=["1","2","3","4"];
 if(!localStorage.getItem("selecta.asio.output.v1."+driver))localStorage.setItem("selecta.asio.output.v1."+driver,JSON.stringify({device:JSON.stringify([driver,1,48000,outputs]),master:1,phones:0,booth:null,frames:128}));
-window.ready=true;window.tries=0;window.stumbles=0;window.opened=[];
+window.ready=true;window.tries=0;window.stumbles=0;window.brief=0;window.opened=[];
 const base=__TAURI_INTERNALS__.invoke,nothing={main:"",phones:"",pair:0};
 __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
  const req=a?.req;
+ if(req?.cmd==="asio_drivers"&&window.other)return [other];
  if(req?.cmd==="asio_inspect"){tries++;if(!ready)throw "Could not open "+driver;return {driver,version:1,rate:48000,preferred:256,min:64,max:1024,step:64,inputs:["1","2","3","4"],outputs};}
  if(req?.cmd==="audio"&&stumbles){stumbles--;snap.audio={...snap.audio,running:false,continuing:false,error:"",choice:nothing};await new Promise(r=>later(r,60));dies();throw "The ASIO driver requested a reset";}
+ if(req?.cmd==="audio"&&brief){brief--;opened.push(req.choice.asio);snap.audio={...snap.audio,running:false,continuing:false,error:"",choice:nothing};await new Promise(r=>later(r,200));dies();return null;}
  if(req?.cmd==="audio"){opened.push(req.choice.asio);snap.audio={...snap.audio,running:true,continuing:false,error:"",choice:req.choice};return null;}
  return base(cmd,a);
 };
 window.dies=()=>{snap.audio={...snap.audio,running:false,continuing:true,error:"The ASIO driver requested a reset. Cue muted. Retry in Audio.",choice:nothing}};
 window.midi=(on)=>{snap.controller=on?"FLX10":null};
 `;
-const temp = mkdtempSync(join(tmpdir(), "selecta-cable-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve("dist"));
-let edge;
+const suite = viewFixture("cable", process.argv[2]);
+const session = await openWindow(suite);
 const failed = [];
 const check = (name, found, expected) => {
   try {
@@ -57,8 +55,7 @@ const check = (name, found, expected) => {
   }
 };
 try {
-  edge = await browser(join(temp, "profile"), shots);
-  const { call, evaluate: e, shot } = edge.page;
+  const { server, edge, call, e, shot } = session;
   await call("Page.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", {
     source: mock + script,
@@ -191,8 +188,154 @@ try {
   await tick(60_000);
   check("stops trying", await e("tries"), tries);
 
+  // Use the same settings store that each new window opens.
+  const onNextStart = (choice) =>
+    e(
+      'window.__TAURI_INTERNALS__.invoke("request",{req:' +
+        JSON.stringify({
+          cmd: "settings",
+          ...(choice
+            ? { set: { "asio.connect@FLX10": choice } }
+            : { clear: ["asio.connect@FLX10"] }),
+        }) +
+        "})",
+    );
+
+  // Other orders, each from a new start with Always and the driver open.
+  const again = async () => {
+    await onNextStart("always");
+    await start();
+    check("opens at the start", [await title(), await count()], ["", 1]);
+    await play();
+  };
+  const dialog = (open) =>
+    e(
+      open
+        ? `document.body.append(window.box=document.createElement("dialog"));box.showModal()`
+        : `box.remove();document.body.tabIndex=-1;document.body.focus()`,
+    );
+  const speakers = () =>
+    e(
+      `snap.audio={...snap.audio,running:true,continuing:false,error:"",choice:{main:"Speakers",phones:"",pair:0}}`,
+    );
+
+  // It opens, but stops before one snapshot shows it open.
+  await again();
+  await pull("pull before a brief opening");
+  await e("brief=2;midi(true)");
+  await tick(20_000);
+  check(
+    "brief openings: one retry, then asks",
+    [await title(), await count()],
+    [reconnect, 3],
+  );
+  await tick(60_000);
+  check("brief openings, no loop", await count(), 3);
+
+  // Failures far apart, as after the PC slept, are not a loop.
+  await again();
+  for (let n = 2; n <= 4; n++) {
+    await tick(70_000);
+    await e("dies()");
+    await tick(5000);
+    check("failure " + n, [await title(), await count()], ["", n]);
+  }
+
+  // A dialog opens while Selecta waits for the driver.
+  await again();
+  await pull("pull before a dialog");
+  await e("ready=false;midi(true)");
+  await tick(3000);
+  await dialog(true);
+  await tick(5000);
+  await e("ready=true");
+  await dialog(false);
+  await tick(5000);
+  check("after a dialog", [await title(), await count()], ["", 2]);
+
+  // The DJ chose speakers in Audio after the driver stopped.
+  for (const waiting of [false, true]) {
+    await again();
+    if (waiting) {
+      await pull("pull before speakers");
+      await e("ready=false;midi(true)");
+      await tick(3000);
+    } else {
+      await e("dies()");
+      await tick(500);
+    }
+    await dialog(true);
+    await tick(5000);
+    await speakers();
+    await tick(500);
+    await e("ready=true");
+    await dialog(false);
+    await tick(10_000);
+    check(
+      "speakers chosen by hand, waiting " + waiting,
+      [await title(), await count()],
+      ["", 1],
+    );
+  }
+  // Plugging in asks before it cuts music on the speakers.
+  await e("midi(false)");
+  await tick(1000);
+  await e("midi(true)");
+  await tick(1000);
+  check(
+    "music on speakers",
+    [await title(), await count()],
+    ["Switch audio now?", 1],
+  );
+
+  // A loose cable: both flap, in either order.
+  await again();
+  for (let n = 0; n < 6; n++) {
+    if (n % 2) await e("dies()");
+    await e("midi(false)");
+    await tick(700);
+    check("loose cable, off " + n, await title(), "");
+    await e("midi(true)");
+    await tick(300);
+    if (!(n % 2)) await e("dies()");
+    check("loose cable, on " + n, await title(), "");
+    await tick(300);
+  }
+  await tick(5000);
+  check("loose cable settles", [await title()], [""]);
+  check("loose cable sounds", await e("snap.audio.running"), true);
+
+  // In a room and recording, with sound dead: nothing left to cut.
+  await again();
+  await e("joinRoom();snap.record=[480000,false,true,true,0]");
+  await pull("pull in a room");
+  await e("midi(true)");
+  await tick(4000);
+  check("room and recording", [await title(), await count()], ["", 2]);
+
+  // Changed to Ask while the cable is out.
+  await pull("pull before Ask");
+  await e('document.querySelector("[data-id=audio]").click()');
+  await tick(0);
+  await e(
+    '(() => {const choice=document.querySelector("[data-id=asio-connect-FLX10]"); choice.value="ask";choice.dispatchEvent(new Event("change",{bubbles:true}));})()',
+  );
+  await tick(0);
+  await e('document.querySelector("[data-id=bus-close]").click()');
+  await tick(0);
+  await e("midi(true)");
+  await tick(4000);
+  check("changed to Ask", [await title(), await count()], [reconnect, 2]);
+  // Another program holds the driver after Yes: ask again.
+  await e("ready=false");
+  await click("yes");
+  await tick(0);
+  check("closed after Yes", await title(), "");
+  await tick(30_000);
+  check("held elsewhere", [await title(), await count()], [reconnect, 2]);
+
   // Ask.
-  await e(`localStorage.removeItem("selecta.asio.connect.v1.FLX10")`);
+  await onNextStart();
   await start();
   await click("yes");
   await tick(0);
@@ -227,8 +370,8 @@ try {
   check("Ask after No and a pull", await title(), reconnect);
 
   // Selecta closed while opening this driver: ask even with Always, and say so.
-  await e(`localStorage.setItem("selecta.asio.connect.v1.FLX10","always");
-    localStorage.setItem("selecta.asio.opening.v1","DDJ-FLX10 ASIO")`);
+  await onNextStart("always");
+  await e(`localStorage.setItem("selecta.asio.opening.v1","DDJ-FLX10 ASIO")`);
   await start();
   check("asks after a crash", await count(), 0);
   check(
@@ -237,10 +380,21 @@ try {
     "Selecta closed while opening this driver last time.",
   );
   await shot("cable-crashed");
+
+  // The offer names both outputs and says nothing more.
+  await start();
+  await e(`other="DDJ-FLX4 ASIO";snap.controller="FLX4"`);
+  await tick(2000);
+  check(
+    "FLX4 offer",
+    await e(
+      `[...document.querySelectorAll(".audioNotice p")].map(p=>p.innerText)`,
+    ),
+    ["Speakers (Realtek(R) Audio) → DDJ-FLX4 ASIO"],
+  );
   check("page errors", edge.logs, []);
   assert.deepEqual(failed, []);
-  console.log("Cable checks passed. Pictures: " + shots);
+  console.log("Cable checks passed. Pictures: " + suite.shots);
 } finally {
-  edge?.close();
-  server.close();
+  session.close();
 }

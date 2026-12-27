@@ -1,0 +1,289 @@
+//! The renderer and the transport share only this bounded, one-way media
+//! path. A page receives its format, acknowledgements and keyframe requests.
+use super::*;
+use crate::broadcast::{Block, Broadcast, SERVER, Status};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use profiles::Profile;
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+const NO_ENCODER: &str =
+    "No working hardware H.264 encoder. Close other encoders or use Spout with OBS.";
+const LOST: &str = "The picture stopped. Check Visuals and start the stream again.";
+const MAX_MESSAGE: usize = 4 * 1024 * 1024;
+
+struct Waiting {
+    key: Zeroizing<String>,
+    audio: crossbeam_channel::Receiver<Block>,
+    #[cfg(test)]
+    local: Option<u16>,
+}
+impl Waiting {
+    fn publish(mut self, format: &Profile) -> Result<Broadcast> {
+        let (w, h) = crate::broadcast::video_size(format.kbps)
+            .context("Choose a supported stream format.")?;
+        // Never send audio that accumulated while the page was loading.
+        for _ in 0..self.audio.len() {
+            let _ = self.audio.try_recv();
+        }
+        let key = std::mem::take(&mut *self.key);
+        #[cfg(test)]
+        if let Some(port) = self.local {
+            return Broadcast::local(port, key, self.audio, w, h, format.kbps);
+        }
+        Broadcast::start(SERVER, key, self.audio, w, h, 30, format.kbps)
+    }
+}
+struct Pipeline {
+    waiting: Option<Waiting>,
+    sender: Option<Broadcast>,
+    last: Instant,
+    skipped: u64,
+    fault: Option<&'static str>,
+}
+impl Pipeline {
+    // Startup may have to load a cold driver. Once connected, allow the
+    // renderer to recover a lost page, but never publish sound indefinitely
+    // after the picture dies. This runs even if the UI has stopped polling.
+    fn expire(&mut self, now: Instant) {
+        let grace = if self.waiting.is_some() { 30 } else { 12 };
+        if (self.waiting.is_some() || self.sender.is_some())
+            && now.saturating_duration_since(self.last) > Duration::from_secs(grace)
+        {
+            let reason = self.sender.as_ref().and_then(|s| {
+                let status = s.status();
+                status.error.filter(|_| status.state == "failed")
+            });
+            self.stop(Some(reason.unwrap_or(LOST)));
+        }
+    }
+    fn stop(&mut self, fault: Option<&'static str>) {
+        self.waiting.take();
+        if let Some(sender) = self.sender.take() {
+            sender.stop();
+        }
+        self.fault = fault;
+    }
+    fn begin(&mut self, format: &Profile, description: &[u8]) {
+        if let Some(waiting) = self.waiting.take() {
+            self.sender = waiting.publish(format).ok();
+            self.last = Instant::now();
+        }
+        if !self
+            .sender
+            .as_ref()
+            .is_some_and(|s| s.video_config(description))
+        {
+            self.stop(Some(
+                "Can't start the video stream. Check your encoding settings.",
+            ));
+        }
+    }
+}
+
+/// Parse and decode outside the pipeline lock. Only the matching page may
+/// report skips or a failed encoder.
+struct Message<'a> {
+    kind: &'a str,
+    at: u64,
+    skipped: u32,
+    bytes: Vec<u8>,
+}
+impl<'a> Message<'a> {
+    fn read(text: &'a str, current: u64) -> Option<Self> {
+        if text.len() > MAX_MESSAGE {
+            return None;
+        }
+        let mut fields = text.strip_prefix("video ")?.splitn(5, ' ');
+        if fields.next()?.parse::<u64>().ok()? != current {
+            return None;
+        }
+        let kind = fields.next()?;
+        let at = fields.next()?.parse().ok()?;
+        let skipped = fields.next()?.parse().ok()?;
+        let bytes = match kind {
+            "error" => Vec::new(),
+            "config" | "key" | "delta" => STANDARD.decode(fields.next()?).ok()?,
+            _ => return None,
+        };
+        Some(Self {
+            kind,
+            at,
+            skipped,
+            bytes,
+        })
+    }
+}
+
+pub(in crate::desk) struct Picture {
+    format: Profile,
+    pub id: u64,
+    pub venue: usize,
+    missed: Arc<AtomicU64>,
+    pipeline: Mutex<Pipeline>,
+}
+impl Picture {
+    pub(super) fn new(format: Profile, key: String) -> (Arc<Self>, Box<MasterSend>) {
+        let (tx, audio) = crossbeam_channel::bounded(crate::broadcast::TAP_BLOCKS);
+        let missed = Arc::new(AtomicU64::default());
+        let tap = Box::new(MasterSend::new(tx, missed.clone()));
+        let picture = Self {
+            id: GENERATION.fetch_add(1, Ordering::Relaxed),
+            venue: usize::from(format.venue == "orbit"),
+            format,
+            missed,
+            pipeline: Mutex::new(Pipeline {
+                waiting: Some(Waiting {
+                    key: Zeroizing::new(key),
+                    audio,
+                    #[cfg(test)]
+                    local: None,
+                }),
+                sender: None,
+                last: Instant::now(),
+                skipped: 0,
+                fault: None,
+            }),
+        };
+        (Arc::new(picture), tap)
+    }
+    #[cfg(test)]
+    pub(in crate::desk) fn local(
+        venue: &str,
+        kbps: u32,
+        port: u16,
+    ) -> (Arc<Self>, Box<MasterSend>) {
+        let format =
+            serde_json::from_value(json!({"id":1,"name":"Rehearsal","venue":venue,"kbps":kbps}))
+                .unwrap();
+        let (picture, tap) = Self::new(format, "probe".into());
+        picture.pipeline.lock().waiting.as_mut().unwrap().local = Some(port);
+        (picture, tap)
+    }
+    pub(super) fn stop(&self) {
+        self.pipeline.lock().stop(None);
+    }
+    pub(super) fn check(&self) {
+        if let Some(mut pipe) = self.pipeline.try_lock() {
+            pipe.expire(Instant::now());
+        }
+    }
+    pub fn command(&self) -> String {
+        format!("cast {} {}", self.id, self.format.kbps)
+    }
+    /// Only accept messages from the current encoder. Never echo codec errors
+    /// or any user data. AVC and its configuration are validated by the sender.
+    pub fn receive(&self, text: &str) -> Option<String> {
+        let Message {
+            kind,
+            at,
+            skipped,
+            bytes,
+        } = Message::read(text, self.id)?;
+        let mut pipe = self.pipeline.lock();
+        pipe.expire(Instant::now());
+        if pipe.waiting.is_none() && pipe.sender.is_none() {
+            return None;
+        }
+        if kind == "error" {
+            pipe.stop(Some(NO_ENCODER));
+            return None;
+        }
+        pipe.skipped = pipe.skipped.saturating_add(skipped.into());
+        if kind == "config" {
+            if pipe.waiting.is_some() {
+                self.missed.store(0, Ordering::Relaxed);
+            }
+            pipe.begin(&self.format, &bytes);
+            return None;
+        }
+        let sender = pipe.sender.as_ref()?;
+        let accepted = sender.video(at as f64 / 1000., kind == "key", bytes);
+        let key = sender.need_keyframe();
+        if accepted {
+            pipe.last = Instant::now();
+        }
+        Some(format!("ack {} {} {}", self.id, at, u8::from(key)))
+    }
+    /// Before the encoder supplies its configuration, last is just the
+    /// startup deadline's anchor. It is not evidence the page drew a frame.
+    pub fn last_progress(&self) -> Option<Instant> {
+        let pipe = self.pipeline.lock();
+        pipe.sender.as_ref().map(|_| pipe.last)
+    }
+    pub(in crate::desk) fn report(&self) -> Value {
+        let mut pipe = self.pipeline.lock();
+        pipe.expire(Instant::now());
+        let mut status = pipe
+            .sender
+            .as_ref()
+            .map(Broadcast::status)
+            .unwrap_or(Status {
+                state: "starting",
+                ..Status::default()
+            });
+        if let Some(reason) = pipe.fault {
+            status.state = "failed";
+            status.error = Some(reason);
+        }
+        json!({"profile": self.format,"transport":status,"missed":self.missed.load(Ordering::Relaxed),
+            "skipped":pipe.skipped,"age":pipe.last.elapsed().as_millis() as u64})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_check_disarms_a_stalled_start_without_a_status_request() {
+        let (picture, _tap) = Picture::local("simple", 2500, 1);
+        picture.pipeline.lock().last -= Duration::from_secs(23);
+        picture.check();
+        assert!(picture.pipeline.lock().waiting.is_some());
+        assert_eq!(picture.last_progress(), None);
+        picture.pipeline.lock().last -= Duration::from_secs(10);
+        picture.check();
+        assert!(picture.pipeline.lock().waiting.is_none());
+        assert_eq!(picture.pipeline.lock().fault, Some(LOST));
+    }
+
+    #[test]
+    fn a_late_encoder_cannot_put_the_dj_on_air_after_startup_expired() {
+        let (picture, _tap) = Picture::local("simple", 3500, 1);
+        picture.pipeline.lock().last -= Duration::from_secs(32);
+        let _ = picture.receive(&format!("video {} config 0 0 ZmFrZQ==", picture.id));
+        let pipe = picture.pipeline.lock();
+        assert_eq!(pipe.fault, Some(LOST));
+        assert!(pipe.waiting.is_none() && pipe.sender.is_none());
+    }
+
+    #[test]
+    fn unknown_messages_do_not_count_as_dropped_frames_or_start_a_stream() {
+        let (picture, _tap) = Picture::local("simple", 2500, 1);
+        for body in [
+            "unknown 12 5 AQ==",
+            "delta 12 5 @",
+            "config 0 1",
+            "key -1 3 AQ==",
+        ] {
+            let text = format!("video {} {body}", picture.id);
+            assert!(picture.receive(&text).is_none());
+        }
+        let pipe = picture.pipeline.lock();
+        assert!(pipe.waiting.is_some() && pipe.sender.is_none());
+        assert_eq!(pipe.skipped, 0);
+    }
+
+    #[test]
+    fn an_old_page_cannot_kill_a_new_stream_or_change_its_counters() {
+        let (old, _prior) = Picture::local("simple", 3500, 1);
+        let (now, _current) = Picture::local("orbit", 5000, 1);
+        let _ = now.receive(&format!("video {} error 0 123 -", old.id));
+        let status = now.report();
+        assert_eq!(status["transport"]["state"], "starting");
+        assert_eq!(status["skipped"], 0);
+        assert!(now.pipeline.lock().waiting.is_some());
+    }
+}

@@ -42,22 +42,17 @@ pub(super) fn ticket() -> Cookie {
     (u128::from_be_bytes(random()) >> (128 - 5 * DIGITS)).to_be_bytes()
 }
 
-pub(super) fn code(admission: Cookie) -> String {
-    let bits = u128::from_be_bytes(admission);
-    let mut s = String::with_capacity(DIGITS + 4);
-    for i in 0..DIGITS {
-        if i != 0 && i % 4 == 0 {
-            s.push('-');
-        }
-        s.push(ALPHABET[((bits >> (5 * (DIGITS - i - 1))) & 31) as usize] as char);
-    }
-    s
+/// The lowest bits as characters of a code.
+pub(super) fn spell(bits: u128, digits: usize) -> String {
+    (0..digits)
+        .rev()
+        .map(|i| ALPHABET[((bits >> (5 * i)) & 31) as usize] as char)
+        .collect()
 }
-
-pub(super) fn route(text: &str) -> Result<Route> {
+/// A code as someone typed it. `None` if it can't be one of this length.
+pub(super) fn read(text: &str, digits: usize) -> Option<u128> {
     let mut bits = 0u128;
     let mut count = 0;
-    const PROMPT: &str = "Enter all 20 characters of the room code";
     for ch in text
         .bytes()
         .filter(|c| !c.is_ascii_whitespace() && *c != b'-')
@@ -67,16 +62,24 @@ pub(super) fn route(text: &str) -> Result<Route> {
             b'O' => b'0',
             ch => ch,
         };
-        let index = ALPHABET
-            .iter()
-            .position(|c| *c == canonical)
-            .context(PROMPT)?;
-        ensure!(count < DIGITS, PROMPT);
-        bits = bits << 5 | index as u128;
+        bits = bits << 5 | ALPHABET.iter().position(|c| *c == canonical)? as u128;
         count += 1;
     }
-    ensure!(count == DIGITS, PROMPT);
-    let admission = bits.to_be_bytes();
+    (count == digits).then_some(bits)
+}
+
+pub(super) fn code(admission: Cookie) -> String {
+    let mut s = spell(u128::from_be_bytes(admission), DIGITS);
+    for i in (4..DIGITS).step_by(4).rev() {
+        s.insert(i, '-');
+    }
+    s
+}
+
+pub(super) fn route(text: &str) -> Result<Route> {
+    let admission = read(text, DIGITS)
+        .context("Enter all 20 characters of the room code")?
+        .to_be_bytes();
     Ok(Route {
         coded: true,
         room: None,
@@ -331,7 +334,7 @@ impl Listing {
     }
 }
 pub(super) enum Door {
-    Rotate(Cookie),
+    Rotate(Cookie, Option<Instant>),
     List(Option<Listing>),
 }
 
@@ -343,6 +346,8 @@ pub(super) struct Listener {
     listing: Option<Listing>,
     shown: Option<Listing>,
     status: Arc<Mutex<String>>,
+    /// Runs when a door that was closed is open.
+    pub opened: Box<dyn Fn() + Send>,
 }
 
 pub(super) struct Registration {
@@ -380,9 +385,9 @@ impl Registration {
             reason => format!("Listener code failed: {reason}"),
         }
     }
-    pub(super) fn rotate(&self, admission: Cookie) {
+    pub(super) fn rotate(&self, admission: Cookie, until: Option<Instant>) {
         self.status.lock().clear();
-        let _ = self.change.send(Door::Rotate(admission));
+        let _ = self.change.send(Door::Rotate(admission, until));
     }
     pub(super) fn list(&self, listing: Option<Listing>) {
         let _ = self.change.send(Door::List(listing));
@@ -406,6 +411,7 @@ impl Listener {
             listing: None,
             shown: None,
             status: Default::default(),
+            opened: Box::new(|| ()),
         }
     }
     fn open(admission: Cookie, owner: &str) -> Result<Socket> {
@@ -432,82 +438,102 @@ impl Listener {
                 loop {
                     // A door that starts closed opens at once.
                     if self.socket.is_some() {
-                        let next = self.accept(&rx, &accept);
+                        let next = self.accept(&rx, &accept, None);
+                        if let Ok(Some((_, Some(until)))) = next {
+                            self.reconnects(accept.clone(), until);
+                        }
                         if let Some(mut socket) = self.socket.take() {
                             let _ = socket.close(None);
                         }
                         self.shown = None;
                         self.status.lock().clear();
-                        if let Ok(Some(next)) = next {
+                        if let Ok(Some((next, _))) = next {
                             self.admission = next;
                             self.owner = hex::encode(random::<32>());
                             backoff = Duration::ZERO;
                         } else if matches!(next, Ok(None)) {
                             break;
                         } else {
-                            backoff = (backoff * 2)
-                                .clamp(Duration::from_millis(800), Duration::from_secs(8));
+                            backoff = Self::retry(backoff);
                         }
                     }
-                    loop {
-                        match rx.recv_timeout(backoff) {
-                            Ok(Door::Rotate(id)) => {
-                                self.admission = id;
-                                self.owner = hex::encode(random::<32>());
-                            }
-                            Ok(Door::List(listing)) => self.listing = listing,
-                            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
-                            Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),
-                        }
-                        if let Ok(socket) = Self::open(self.admission, &self.owner) {
-                            self.socket = Some(socket);
-                            break;
-                        }
-                        backoff =
-                            (backoff * 2).clamp(Duration::from_millis(800), Duration::from_secs(8));
-                    }
+                    let Some(wait) = self.reopen(&rx, backoff) else {
+                        break;
+                    };
+                    backoff = wait;
                 }
             }))?;
         Ok(Registration { change, status })
+    }
+
+    fn retry(backoff: Duration) -> Duration {
+        (backoff * 2).clamp(Duration::from_millis(800), Duration::from_secs(8))
+    }
+
+    fn reopen(&mut self, rx: &Receiver<Door>, mut backoff: Duration) -> Option<Duration> {
+        loop {
+            match rx.recv_timeout(backoff) {
+                Ok(Door::Rotate(id, _)) => {
+                    self.admission = id;
+                    self.owner = hex::encode(random::<32>());
+                }
+                Ok(Door::List(listing)) => self.listing = listing,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return None,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),
+            }
+            if let Ok(socket) = Self::open(self.admission, &self.owner) {
+                self.socket = Some(socket);
+                (self.opened)();
+                return Some(backoff);
+            }
+            backoff = Self::retry(backoff);
+        }
+    }
+    /// Take the previous address off the list at once, but let the clock
+    /// recognize a returning listener for as long as it keeps their place.
+    /// The new address opens independently.
+    fn reconnects(
+        &mut self,
+        accept: impl Fn(Socket, Cookie) + Clone + Send + 'static,
+        until: Instant,
+    ) {
+        let mut old = Self::later(self.admission, self.owner.clone());
+        old.socket = self.socket.take();
+        old.shown = self.shown.take();
+        let _ = thread::Builder::new()
+            .name("room-reconnect".into())
+            .spawn(crate::tagged(move || {
+                let _ = old.accept(&crossbeam_channel::never(), &accept, Some(until));
+                if let Some(mut socket) = old.socket {
+                    let _ = socket.close(None);
+                }
+            }));
     }
     fn accept(
         &mut self,
         rx: &Receiver<Door>,
         accept: &(impl Fn(Socket, Cookie) + Clone + Send + 'static),
-    ) -> Result<Option<Cookie>> {
-        let socket = self.socket.as_mut().context(DOWN)?;
+        until: Option<Instant>,
+    ) -> Result<Option<(Cookie, Option<Instant>)>> {
+        ensure!(self.socket.is_some(), DOWN);
         let mut sent = Instant::now();
         let mut heard = sent;
         loop {
             match rx.try_recv() {
-                Ok(Door::Rotate(ticket)) => return Ok(Some(ticket)),
+                Ok(Door::Rotate(ticket, deadline)) => return Ok(Some((ticket, deadline))),
                 Ok(Door::List(listing)) => self.listing = listing,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => return Ok(None),
                 Err(crossbeam_channel::TryRecvError::Empty) => (),
             }
-            // A listing doubles as the keepalive. It expires from the
-            // directory 30 seconds after the last one.
-            let changed = self.listing != self.shown;
-            if changed || sent.elapsed() >= Duration::from_secs(10) {
-                if self.shown.as_ref().is_some_and(|l| !l.unlisted)
-                    && self.listing.as_ref().is_some_and(|l| l.unlisted)
-                {
-                    socket.send(Message::text("unlist"))?;
-                }
-                let text = match &self.listing {
-                    Some(l) => l.announce(self.admission),
-                    None if self.shown.is_some() => "unlist".into(),
-                    None => "ping".into(),
-                };
-                socket.send(Message::text(text))?;
-                self.shown = self.listing.clone();
-                sent = Instant::now();
+            if until.is_some_and(|t| Instant::now() >= t) {
+                return Ok(None);
             }
+            self.announce(&mut sent)?;
             ensure!(
                 heard.elapsed() < Duration::from_secs(30),
                 "Room service paused"
             );
-            let lane = match socket.read() {
+            let lane = match self.socket.as_mut().unwrap().read() {
                 Ok(Message::Text(msg)) => msg,
                 Err(Error::Io(e))
                     if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
@@ -517,31 +543,63 @@ impl Listener {
                 _ => bail!("Reopening room"),
             };
             heard = Instant::now();
-            if lane == "pong" {
-                continue;
-            }
-            if let Some(answer) = lane
-                .strip_prefix("refused ")
-                .or_else(|| (lane == "listed").then_some("Listed"))
-                .or_else(|| (lane == "shared").then_some("Listener code active"))
-                .or_else(|| (lane == "unlisted").then_some(""))
-            {
-                *self.status.lock() = answer.chars().take(120).collect();
-                continue;
-            }
-            ensure!(
-                lane.len() == 32 && lane.bytes().all(|x| x.is_ascii_hexdigit()),
-                "Invalid connection"
-            );
-            let (admission, owner, accept) = (self.admission, self.owner.clone(), accept.clone());
-            thread::Builder::new()
-                .name("room-return".into())
-                .spawn(crate::tagged(move || {
-                    if let Ok(ws) = tls("peer", &lookup(admission), Some(&owner), Some(&lane)) {
-                        accept(ws, admission);
-                    }
-                }))?;
+            self.incoming(lane, accept)?;
         }
+    }
+
+    fn announce(&mut self, sent: &mut Instant) -> Result<()> {
+        // A listing doubles as the keepalive. It expires from the
+        // directory 30 seconds after the last one.
+        let changed = self.listing != self.shown;
+        if changed || sent.elapsed() >= Duration::from_secs(10) {
+            let socket = self.socket.as_mut().unwrap();
+            if self.shown.as_ref().is_some_and(|l| !l.unlisted)
+                && self.listing.as_ref().is_some_and(|l| l.unlisted)
+            {
+                socket.send(Message::text("unlist"))?;
+            }
+            let text = match &self.listing {
+                Some(l) => l.announce(self.admission),
+                None if self.shown.is_some() => "unlist".into(),
+                None => "ping".into(),
+            };
+            socket.send(Message::text(text))?;
+            self.shown = self.listing.clone();
+            *sent = Instant::now();
+        }
+        Ok(())
+    }
+
+    fn incoming(
+        &self,
+        lane: tungstenite::Utf8Bytes,
+        accept: &(impl Fn(Socket, Cookie) + Clone + Send + 'static),
+    ) -> Result<()> {
+        if lane == "pong" {
+            return Ok(());
+        }
+        if let Some(answer) = lane
+            .strip_prefix("refused ")
+            .or_else(|| (lane == "listed").then_some("Listed"))
+            .or_else(|| (lane == "shared").then_some("Listener code active"))
+            .or_else(|| (lane == "unlisted").then_some(""))
+        {
+            *self.status.lock() = answer.chars().take(120).collect();
+            return Ok(());
+        }
+        ensure!(
+            lane.len() == 32 && lane.bytes().all(|x| x.is_ascii_hexdigit()),
+            "Invalid connection"
+        );
+        let (admission, owner, accept) = (self.admission, self.owner.clone(), accept.clone());
+        thread::Builder::new()
+            .name("room-return".into())
+            .spawn(crate::tagged(move || {
+                if let Ok(ws) = tls("peer", &lookup(admission), Some(&owner), Some(&lane)) {
+                    accept(ws, admission);
+                }
+            }))?;
+        Ok(())
     }
 }
 
@@ -717,8 +775,8 @@ mod tests {
             requests: true,
         };
         assert_eq!(room(&ROOM.stamp()).problem(), None);
-        assert!(room("3.0-0").problem().unwrap().contains("newer app"));
-        assert!(room("2.8-8").problem().unwrap().contains("older format"));
+        assert!(room("3.0-0").problem().unwrap().contains("newer Selecta"));
+        assert!(room("2.8-8").problem().unwrap().contains("older Selecta"));
         assert!(room("").problem().is_some());
     }
 }

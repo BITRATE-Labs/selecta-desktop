@@ -57,15 +57,12 @@ assert.deepEqual(
     ["Alpha", "From Rekordbox · cached 13 Sep 2026", "2 of 3 tracks cached"],
     ["Beta", "From Rekordbox · cached 13 Sep 2026", undefined],
     ["Zeta", undefined, undefined],
-    ["Aardvark", undefined, "Only the playlist name is cached."],
+    ["Aardvark", undefined, "Tracks not cached"],
   ],
 );
 assert.deepEqual(small.lists.map(notCached), [false, false, false, true]);
 // Rows without a local file are the existing missing markers.
-assert.equal(
-  small.byId.get("2").unavailable,
-  "Download or locate this Beatport track",
-);
+assert.equal(small.byId.get("2").unavailable, "No local file");
 
 // Switching from a cache record to the account copy must preserve the
 // selected list without guessing between identical names.

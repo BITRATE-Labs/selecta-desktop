@@ -1,0 +1,221 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { connectStream } from "../src/stage-broadcast.ts";
+
+function capture(t) {
+  const encoders = [],
+    messages = [],
+    frames = [];
+  let receive;
+  class Encoder {
+    constructor(init) {
+      Object.assign(this, init);
+      encoders.push(this);
+      this.encodeQueueSize = 0;
+      this.calls = [];
+    }
+    configure(config) {
+      this.config = config;
+      this.state = "configured";
+    }
+    close() {
+      this.state = "closed";
+    }
+    encode(frame, options) {
+      this.calls.push({ frame, options });
+    }
+    finish(index = this.calls.length - 1) {
+      const { frame, options } = this.calls[index];
+      this.output(
+        {
+          timestamp: frame.timestamp,
+          type: options.keyFrame ? "key" : "delta",
+          byteLength: 3,
+          copyTo: (dest) => dest.set([0, 128, 255]),
+        },
+        index === 0
+          ? { decoderConfig: { description: Uint8Array.of(1, 2, 3).buffer } }
+          : {},
+      );
+    }
+  }
+  class Frame {
+    constructor(_, init) {
+      this.timestamp = init.timestamp;
+      frames.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+  const old = [globalThis.VideoEncoder, globalThis.VideoFrame];
+  [globalThis.VideoEncoder, globalThis.VideoFrame] = [Encoder, Frame];
+  t.after(() => {
+    [globalThis.VideoEncoder, globalThis.VideoFrame] = old;
+  });
+  const drawing = [];
+  const paint = connectStream(
+    {
+      addEventListener(type, fn) {
+        assert.equal(type, "message");
+        receive = fn;
+      },
+      postMessage(text) {
+        messages.push(text);
+      },
+    },
+    60,
+    (rate, clear) => drawing.push([rate, clear]),
+  );
+  return {
+    drawing,
+    frames,
+    encoders,
+    messages,
+    paint: (now) => paint({}, now),
+    tell: (data) => receive({ data }),
+  };
+}
+
+test("the 3000 kbps profile sends 720p30 H.264 with a keyframe every second", (t) => {
+  const s = capture(t);
+  s.tell("cast 3 3000");
+  const keys = [];
+  for (let i = 0; i < 90; i++) {
+    s.paint((i * 1000) / 30);
+    const [encoder] = s.encoders;
+    assert.ok(encoder);
+    if (encoder.calls.at(-1).options.keyFrame) keys.push(i);
+    encoder.finish();
+    s.tell("ack 3 " + s.frames.at(-1).timestamp + " 0");
+  }
+  const [{ config }] = s.encoders;
+  assert.equal(config.width, 1280);
+  assert.equal(config.height, 720);
+  assert.equal(config.framerate, 30);
+  assert.equal(config.bitrate, 3000000);
+  assert.equal(config.bitrateMode, "constant");
+  assert.match(config.codec, /^avc1\./);
+  assert.equal(keys[0], 0);
+  assert.ok(keys.length >= 3);
+  for (let i = 1; i < keys.length; i++)
+    assert.ok([28, 29, 30].includes(keys[i] - keys[i - 1]));
+});
+
+test("changing Spout rate or background never restarts a live encoder", (t) => {
+  const s = capture(t);
+  s.tell("render 7 2");
+  s.tell("render 30 0");
+  s.tell("cast 4 3500");
+  function paint(t) {
+    const n = s.frames.length;
+    s.paint(t);
+    if (s.frames.length > n) {
+      s.encoders.at(-1).finish();
+      s.tell("ack 4 " + s.frames.at(-1).timestamp + " 0");
+    }
+  }
+  for (let i = 0; i < 30; i++) paint((i * 1000) / 30);
+  s.tell("render 60 1");
+  for (let i = 0; i < 60; i++) paint(1000 + (i * 1000) / 60);
+  s.tell("render 30 0");
+  for (let i = 0; i < 30; i++) paint(2000 + (i * 1000) / 30);
+  assert.deepEqual(s.drawing, [
+    [30, false],
+    [60, true],
+    [30, false],
+  ]);
+  assert.equal(s.frames.length, 90);
+  assert.equal(s.encoders.length, 1);
+  assert.equal(s.encoders[0].state, "configured");
+});
+
+test("Spout alone encodes nothing, dual output samples one picture at 30 fps", (t) => {
+  const s = capture(t);
+  s.paint(0);
+  assert.equal(s.encoders.length, 0);
+  s.tell("cast 8 3500");
+  for (let i = 0; i < 360; i++) {
+    const n = s.frames.length;
+    s.paint(5 + (i * 1000) / 60);
+    if (s.frames.length > n) {
+      s.encoders[0].finish();
+      s.tell("ack 8 " + s.frames.at(-1).timestamp + " 0");
+    }
+  }
+  const [encoder] = s.encoders;
+  assert.equal(s.encoders.length, 1);
+  assert.equal(encoder.config.width, 1280);
+  assert.equal(encoder.config.height, 720);
+  assert.equal(encoder.config.bitrate, 3500000);
+  assert.equal(encoder.config.hardwareAcceleration, "prefer-hardware");
+  assert.equal(encoder.config.avc.format, "avc");
+  assert.equal(encoder.config.latencyMode, "realtime");
+  assert.equal(s.frames.length, 180);
+  assert.ok(s.frames.every((f) => f.closed));
+  assert.deepEqual(s.messages.slice(0, 2), [
+    "video 8 config 0 0 AQID",
+    "video 8 key 5000 0 AID/",
+  ]);
+  const keys = encoder.calls
+    .filter((c) => c.options.keyFrame)
+    .map((c) => c.frame.timestamp);
+  assert.ok(keys.length >= 6 && keys.length <= 8);
+  assert.ok(keys.slice(1).every((k, i) => k - keys[i] <= 1000000));
+  s.tell("cast 0 0");
+  s.paint(7000);
+  assert.equal(encoder.state, "closed");
+  assert.equal(s.frames.length, 180);
+});
+
+test("a blocked bridge has bounded work, an old page cannot resume a new stream", (t) => {
+  const s = capture(t);
+  s.tell("cast 20 5000");
+  for (let i = 0; i < 20; i++) s.paint(100 + i * 34);
+  const [first] = s.encoders;
+  assert.equal(first.config.width, 1920);
+  assert.ok(first.calls.length > 0 && first.calls.length <= 3);
+  first.finish(0);
+  s.tell("ack 20 100000 1");
+  s.paint(800);
+  assert.equal(first.calls.at(-1).options.keyFrame, true);
+  s.tell("cast 21 2500");
+  assert.equal(first.state, "closed");
+  const count = s.messages.length;
+  first.finish();
+  assert.equal(s.messages.length, count);
+  s.paint(860);
+  assert.equal(s.encoders.at(-1).config.bitrate, 2500000);
+  assert.equal(s.encoders.at(-1).calls.length, 1);
+  assert.ok(s.encoders.at(-1).calls[0].options.keyFrame);
+  s.tell("ack 20 860000 1");
+  s.paint(895);
+  assert.equal(s.encoders.at(-1).calls[1].options.keyFrame, false);
+});
+
+test("a cold driver gets time to start without queuing the wait as video", (t) => {
+  const s = capture(t);
+  s.tell("cast 9 3500");
+  for (let i = 0; i < 210; i++) s.paint((i * 1000) / 30);
+  assert.equal(s.encoders.length, 1);
+  assert.equal(s.frames.length, 3);
+  s.encoders[0].finish(0);
+  assert.equal(s.messages[0], "video 9 config 0 0 AQID");
+});
+
+test("a stalled encoder is replaced with a fresh keyframe and a bad encoder ends cleanly", (t) => {
+  const s = capture(t);
+  s.tell("cast 2 3500");
+  s.paint(10);
+  s.encoders[0].finish();
+  s.tell("ack 2 10000 0");
+  s.paint(45);
+  s.paint(2100);
+  assert.equal(s.encoders.length, 2);
+  assert.equal(s.encoders[0].state, "closed");
+  assert.equal(s.encoders[1].calls[0].options.keyFrame, true);
+  s.encoders[1].error(new Error("internal input ignored"));
+  s.paint(2400);
+  assert.ok(s.messages.includes("video 2 error 0 0 -"));
+  assert.equal(s.frames.length, 3);
+});

@@ -156,6 +156,7 @@ fn read_set(
                 name: name.into(),
                 folder: vec![],
                 ids,
+                ..Default::default()
             }],
             labels,
         },

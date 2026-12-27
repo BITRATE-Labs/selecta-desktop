@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon, type Glyph } from "./icons";
+import { ariaKeys } from "./shortcuts";
 
 type Item = {
   id?: string;
@@ -20,29 +21,12 @@ const lacking = (item: Item) =>
 export function MenuBar({ items }: { items: Record<string, Item[]> }) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, pick] = useState("");
-  const [compact, setCompact] = useState(false);
   const [expanded, expand] = useState(false);
-  const bar = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
     pick("");
     expand(false);
   };
-  useLayoutEffect(() => {
-    const slot = root.current!,
-      row = bar.current!;
-    if (!slot.closest("header")?.querySelector(".captionSpace")) return;
-    const measure = () => {
-      const tight = row.offsetWidth > slot.clientWidth;
-      setCompact(tight);
-      if (!tight) expand(false);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(slot);
-    observer.observe(row);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   const all = Object.keys(items);
   const shown = (m: string) => items[m].filter((item) => !item.hidden);
   useEffect(() => {
@@ -56,29 +40,32 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
       window.removeEventListener("blur", close);
     };
   }, []);
-  function focus(last = false) {
-    requestAnimationFrame(() =>
-      Array.from(
-        root.current?.querySelectorAll<HTMLButtonElement>(
-          ".menuList button:not(:disabled)",
-        ) ?? [],
-      )
-        .at(last ? -1 : 0)
-        ?.focus(),
+  function enabledItems() {
+    return Array.from(
+      root.current?.querySelectorAll<HTMLButtonElement>(
+        ".menuList button:not(:disabled)",
+      ) ?? [],
     );
+  }
+  function focusFirst() {
+    requestAnimationFrame(() => enabledItems()[0]?.focus());
+  }
+  function moveFocus(down: boolean) {
+    const list = enabledItems();
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const next = i < 0 ? 0 : (i + (down ? 1 : -1) + list.length) % list.length;
+    list[next]?.focus();
   }
   return (
     <div
       ref={root}
-      className={
-        "menuSlot" + (compact ? " compact" : "") + (expanded ? " expanded" : "")
-      }
+      className={"menuSlot" + (expanded ? " expanded" : "")}
       onBlur={(e) => {
         if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
           close();
       }}
       onKeyDown={(e) => {
-        if (compact && expanded && e.key === "Escape") {
+        if (expanded && e.key === "Escape") {
           close();
           trigger.current?.focus();
           e.preventDefault();
@@ -100,44 +87,26 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
                 all.length
             ],
           );
-          focus();
+          focusFirst();
         } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          const list = Array.from(
-            root.current!.querySelectorAll<HTMLButtonElement>(
-              ".menuList button:not(:disabled)",
-            ),
-          );
-          const i = list.indexOf(document.activeElement as HTMLButtonElement);
-          list[
-            i === -1
-              ? 0
-              : (i + (e.key === "ArrowDown" ? 1 : -1) + list.length) %
-                list.length
-          ]?.focus();
+          moveFocus(e.key === "ArrowDown");
         } else return;
         e.preventDefault();
         e.stopPropagation();
       }}
     >
-      {compact && (
-        <button
-          ref={trigger}
-          className="bare menuTrigger"
-          aria-expanded={expanded}
-          onClick={() => {
-            if (expanded) close();
-            else expand(true);
-          }}
-        >
-          Menu
-        </button>
-      )}
-      <div
-        className="menuBar"
-        role="menubar"
-        aria-label="Application"
-        ref={bar}
+      <button
+        ref={trigger}
+        className="bare menuTrigger"
+        aria-expanded={expanded}
+        onClick={() => {
+          if (expanded) close();
+          else expand(true);
+        }}
       >
+        Menu
+      </button>
+      <div className="menuBar" role="menubar" aria-label="Application">
         {all.map((m) => (
           <div
             key={m}
@@ -156,7 +125,7 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
                 if (!menu && e.key === "ArrowDown") {
                   e.preventDefault();
                   pick(m);
-                  focus();
+                  focusFirst();
                 }
               }}
             >
@@ -174,6 +143,7 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
                     aria-checked={item.selected}
                     disabled={item.unavailable || !!lacking(item)}
                     data-hint={lacking(item)}
+                    aria-keyshortcuts={ariaKeys(item.key)}
                     onClick={() => {
                       close();
                       item.run();
@@ -187,7 +157,7 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
                       <i />
                     )}
                     {item.name}
-                    {item.key && <kbd>{item.key}</kbd>}
+                    {item.key && <kbd aria-hidden="true">{item.key}</kbd>}
                   </button>
                 ))}
               </div>

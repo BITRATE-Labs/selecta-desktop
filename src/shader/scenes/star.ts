@@ -1,6 +1,6 @@
 // Collapse: the life of a star in one phrase. It is cells and threads, never
 // fire. The star fills one side and its edge cuts the picture. Its cells are
-// black and one colour of the logo, each as bright as its own band is loud.
+// black and one of four colours, each as bright as its own band is loud.
 // Kick: a cell swells up from below. Hats: hairs along the edge. Snare: loops
 // of thread stand up on the edge, and old ones come apart. A breakdown goes nearly dark,
 // round a pair of sunspots. The build shrinks the cells and then the star, the
@@ -8,7 +8,66 @@
 // picture. Every kick after that sends light through the threads. Two bars on,
 // what is left is a pulsar, whose two beams sweep them twice a beat, and two
 // bars later the dust gathers into the next star.
-import type { Scene } from "../scene";
+import { elapsed, ease, type Scene } from "../scene.ts";
+import type { Signal } from "../signals";
+
+type Memory = Record<string, number>;
+
+function age(s: Signal, m: Memory, dt: number) {
+  // A breakdown ends it early, and the star is there again.
+  if (s.drops !== m.drops || s.dropAge < 1) m.over = 0;
+  else if (s.quiet) m.over = 1;
+  // It stands where it formed, and drifts. Only a drop, which leaves nothing
+  // of it, lets it form somewhere else.
+  if (s.drops !== m.drops) m.shot = s.drops % 4;
+  m.drops = s.drops;
+  m.age = (m.age ?? 0) + dt;
+}
+
+function collapse(
+  s: Signal,
+  m: Memory,
+  dt: number,
+  side: number,
+  nova: boolean,
+  rise: number,
+) {
+  const side0 = (m.x ?? side) < 0 ? -1 : 1;
+  m.flow =
+    (m.flow ?? 0) + dt * (0.5 + 1.6 * s.mid * (1 - s.calm) + 7 * rise ** 2);
+  // Off to one side, where the star was crushed. The next one forms there
+  // and moves to its own place while it grows.
+  if (m.nx === undefined || !nova || s.dropAge < 1) {
+    m.nx = Math.min(0.55, Math.max(0.3, Math.abs(m.x ?? 0))) * side0;
+    m.ny = Math.min(0.3, Math.max(-0.3, m.y ?? 0));
+  }
+  if (nova && s.dropAge < 16) m.size = 0;
+}
+
+function position(
+  m: Memory,
+  side: number,
+  grown: number,
+  nova: boolean,
+  calm: boolean,
+  rise: number,
+) {
+  const [px, py, full] = [
+    [side * 1.0, -0.35, 1.38],
+    [side * 0.55, -1.25, 1.55],
+    [side * 1.3, 0.25, 2.1],
+    [side * 0.85, 0.8, 1.3],
+  ][m.shot];
+  return nova
+    ? [m.nx + (px - m.nx) * grown, m.ny + (py - m.ny) * grown, full * grown]
+    : calm
+      ? [
+          side * (0.95 - 0.55 * rise),
+          -0.3 + 0.35 * rise,
+          1.55 - 1.05 * rise ** 1.5,
+        ]
+      : [px, py, full];
+}
 
 export default {
   name: "Collapse",
@@ -130,7 +189,7 @@ export default {
         float r = length(q), a = atan(q.y, q.x), high_ = (r - 1.) * SIZE;
         if (r < 1.) c = body(q, r);
         else {
-          // Hairs along the edge, all leaning the way the logo leans.
+          // Hairs along the edge, all leaning one way.
           float n = 900., lean = a + high_ * .9, no = floor(lean / TAU * n), x = abs(fract(lean / TAU * n) - .5);
           float die = rand(vec2(no, 2)), clump = smoothstep(.0, .9, snoise(vec2(lean * 7., FLOW * .1)));
           float tall = (.008 + .3 * clump * clump * past(die * .7 + .25, .02) * die + .14 * hat * step(.8, rand(vec2(no, hats)))) * min(SIZE, 1.) * (1. - .6 * calm);
@@ -177,64 +236,33 @@ export default {
   focus: ([x, y, size, , , , , , nova]) =>
     nova && size < 0.05 ? [x, y, 0.07] : [x, y, Math.max(0.05, size)],
   each: ({ signal: s }, m) => {
-    const dt = Math.min(0.1, Math.max(0, s.time - (m.t ?? s.time)));
-    m.t = s.time;
-    const ease = (key: string, to: number, ms: number) =>
-      (m[key] =
-        (m[key] ?? to) +
-        (to - (m[key] ?? to)) * (1 - Math.exp((-dt * 1000) / ms)));
-    // A breakdown ends it early, and the star is there again.
-    if (s.drops !== m.drops || s.dropAge < 1) m.over = 0;
-    else if (s.quiet) m.over = 1;
-    m.drops = s.drops;
+    const dt = elapsed(m, s.time);
+    age(s, m, dt);
     const calm = s.quiet && !(s.dropAge < 1),
       rise = calm ? Math.min(1, s.build / s.calm) : 0,
-      shot = Math.floor(s.beat / 16) % 4,
+      shot = m.shot,
+      drift = Math.sin(m.age * 0.09),
       // A shell for two bars, then a pulsar for two, then the dust falls in on
       // it and it is a star again.
       nova = !m.over && s.dropAge < 24,
       born = nova ? Math.max(0, (s.dropAge - 16) / 8) : 1,
-      // It keeps to its side through a breakdown.
-      side = (m.side =
-        calm && m.side
-          ? m.side
-          : (Math.floor(s.beat / 32) + s.drops) % 2
-            ? 1
-            : -1);
-    const side0 = (m.x ?? side) < 0 ? -1 : 1;
-    m.flow =
-      (m.flow ?? 0) + dt * (0.5 + 1.6 * s.mid * (1 - s.calm) + 7 * rise ** 2);
-    // Off to one side, where the star was crushed.
-    const nx = Math.min(0.55, Math.max(0.3, Math.abs(m.x ?? 0))) * side0,
-      ny = Math.min(0.3, Math.max(-0.3, m.y ?? 0));
-    if (nova && s.dropAge < 16) m.size = 0;
+      side = s.drops % 2 ? 1 : -1;
+    collapse(s, m, dt, side, nova, rise);
+    const grown = born * born * (3 - 2 * born);
     // Over the last beats before a drop it falls in on itself.
     const crush = s.due < 8 ? Math.max(0, s.due - 0.7) / 7.3 : 1;
-    const [x, y, size] = nova
-      ? [nx, ny, 0.5 * born ** 2]
-      : calm
-        ? [
-            side * (0.95 - 0.55 * rise),
-            -0.3 + 0.35 * rise,
-            1.55 - 1.05 * rise ** 1.5,
-          ]
-        : [
-            [side * 1.0, -0.35, 1.38],
-            [side * 0.55, -1.25, 1.55],
-            [side * 1.3, 0.25, 2.1],
-            [side * 0.85, 0.8, 1.3],
-          ][shot];
-    const cut = calm || nova ? 220 : 700;
+    const [x, y, size] = position(m, side, grown, nova, calm, rise);
+    const cut = nova ? 220 : 2500;
     const look = (s.phraseIndex + s.drops) % 4;
     return [
-      ease("x", x, cut),
-      ease("y", y, cut),
-      ease("size", size, cut) * crush ** 0.8 * (1 + 0.03 * s.kick),
+      ease(m, dt, "x", x, cut) + 0.07 * drift,
+      ease(m, dt, "y", y, cut) + 0.05 * Math.cos(m.age * 0.07),
+      ease(m, dt, "size", size, cut) * crush ** 0.8 * (1 + 0.03 * s.kick),
       look,
       (look + 1 + (s.drops % 2)) % 4,
-      ease("many", calm ? 13 + 17 * rise : [13, 16, 14, 18][shot], 700),
+      ease(m, dt, "many", calm ? 13 + 17 * rise : [13, 16, 14, 18][shot], 700),
       m.flow % 900,
-      ease("hot", s.due < 8 ? 1 : rise ** 3, 150),
+      ease(m, dt, "hot", s.due < 8 ? 1 : rise ** 3, 150),
       nova ? 1 : 0,
       nova ? Math.min(1, Math.max(0, (s.dropAge - 8) / 2)) : 0,
       born,

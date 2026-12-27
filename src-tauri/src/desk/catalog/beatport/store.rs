@@ -380,7 +380,7 @@ pub(super) fn read_tracks(get: &mut Get, base: &str) -> Result<Read> {
             break;
         }
     }
-    bail!("This playlist changed while it was read. It is read again at the next sync.")
+    bail!("Changed during sync")
 }
 /// Every playlist the account lists, in Beatport's order.
 pub(super) fn read_playlists(get: &mut Get) -> Result<(Vec<Remote>, usize)> {
@@ -415,7 +415,7 @@ pub(super) fn read_playlists(get: &mut Get) -> Result<(Vec<Remote>, usize)> {
             break;
         }
     }
-    bail!("Your playlists changed while they were read. They are read again at the next sync.")
+    bail!("Changed during sync")
 }
 
 pub(super) fn api_status(status: u32) -> Result<()> {
@@ -441,10 +441,27 @@ impl std::fmt::Display for Busy {
     }
 }
 impl std::error::Error for Busy {}
+/// No answer at all: the network, not Beatport's reply.
+#[derive(Debug)]
+pub(super) struct Offline;
+impl std::fmt::Display for Offline {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Can’t reach Beatport. Check your connection.")
+    }
+}
+impl std::error::Error for Offline {}
+fn offline(e: anyhow::Error) -> anyhow::Error {
+    if e.to_string() == crate::https::CONNECTION_ERROR {
+        e.context(Offline)
+    } else {
+        e
+    }
+}
 
 impl Desk {
     // Offline fixtures stand in for the service. A page or cursor picks the
-    // file suffix; `test_busy` answers 429 once; `test_status` always.
+    // file suffix; `test_busy` answers 429 once; `test_status` always;
+    // `test_offline` never answers.
     fn bp_fixture(&self, target: &Url) -> Result<(u32, Option<Value>, Option<u64>)> {
         let base = self.root.join("Fixtures/Beatport");
         let query: HashMap<String, String> = target.query_pairs().into_owned().collect();
@@ -487,6 +504,9 @@ impl Desk {
         {
             return Ok((429, None, Some(after)));
         }
+        if data["test_offline"] == true {
+            return Err(Offline.into());
+        }
         let status = data["test_status"].as_u64().map_or(200, |s| s as u32);
         Ok((status, Some(data), None))
     }
@@ -502,13 +522,13 @@ impl Desk {
         );
         let target = Url::parse(&format!("https://api.beatport.com/v4{path}"))?;
         for retry in [false, true] {
-            let token = self.bp_access(epoch, retry)?;
+            let token = self.bp_access(epoch, retry).map_err(offline)?;
             if self.bp_lab() {
                 return self.bp_fixture(&target);
             }
             ensure!(self.bp_available(), "This profile is offline.");
             let (status, body, after) =
-                crate::https::paced_get(&target, Some(&token), 8 * 1024 * 1024)?;
+                crate::https::paced_get(&target, Some(&token), 8 * 1024 * 1024).map_err(offline)?;
             ensure!(
                 self.bp_epoch() == epoch,
                 "The Beatport account changed. Try again."

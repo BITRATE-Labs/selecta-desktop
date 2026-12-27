@@ -59,9 +59,7 @@ export function LinkRecording({
       });
       if (result) {
         close();
-        complain(
-          "Linked in " + row.name + " · Double-click the track to load it.",
-        );
+        complain("Linked in " + row.name);
       }
     } catch (e) {
       warn(String(e));
@@ -81,9 +79,6 @@ export function LinkRecording({
           {song.title} · {song.artist}
         </strong>
         {provider === "SoundCloud" && <SoundCloudPlayer song={song} />}
-        {provider === "SoundCloud" && (
-          <p>Link a local file to play this track on a deck.</p>
-        )}
         {provider === "Beatport" &&
           song.beatport &&
           (matched && isReady(matched) && row ? (
@@ -164,9 +159,7 @@ export function LinkRecording({
                 ))}
               </div>
             )}
-            {text.trim() && !files.length && (
-              <p>No local matches. Choose a file from disk instead.</p>
-            )}
+            {text.trim() && !files.length && <p>No matches</p>}
           </>
         )}
         {error && (

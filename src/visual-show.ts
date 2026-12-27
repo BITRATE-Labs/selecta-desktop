@@ -1,3 +1,4 @@
+import type { Direction } from "./shader/director";
 import { parseLayout, type Zone } from "./stage-layout.ts";
 
 export type Venue = "simple" | "orbit";
@@ -17,6 +18,8 @@ export type Program = { revision: number; layout: VisualScene; fadeMs: number };
 export type MusicCue = {
   deckId?: string;
   beat: number;
+  /** Beats since the phrase started. */
+  p64: number;
   bpm: number;
   energy: number;
   build: number;
@@ -37,18 +40,20 @@ export type Inventory = {
   layouts: Record<string, VisualScene>;
   shows: Partial<Record<Venue, Program>>;
   library?: Partial<Record<Venue, Draft>>;
-  limitFlashing?: boolean;
-  logo?: { src: string | null; use: "selecta" | "yours" | "both" };
+  logo?: { src: string | null; on: boolean; size: number; mark?: boolean };
+  director?: Direction;
 };
 export const validMedia = (name: string) =>
   /^(?:[a-z0-9-]{1,40}\.(?:png|webp|jpe?g)|[A-Za-z0-9_-][A-Za-z0-9._-]{0,73}\.webm)$/.test(
     name,
   );
+export const hasWebcam = (s?: VisualScene) =>
+  !!s?.zones.some((z) => z.content === "webcam");
 export const sceneTargets = (s: VisualScene) =>
   s.zones
     .filter(
       (z) =>
-        !["deck", "mirror", "window", "blank", "badge", "chrome"].includes(
+        !["deck", "mirror", "window", "blank", "chrome", "webcam"].includes(
           z.content,
         ) &&
         !(z.overlay && z.content === "image") &&
@@ -62,15 +67,19 @@ export const shaderId = (name: string) =>
 export const cueOf = (z: VisualScene["zones"][number]) =>
   z.content === "shader"
     ? "+" + (typeof z.scene === "string" ? z.scene : "auto")
-    : typeof z.src === "string"
+    : typeof z.src === "string" && z.content !== "webcam"
       ? z.src
       : undefined;
-/** A venue layout with a shader scene on every generated picture. */
-export function withShader(s: VisualScene, scene: string): VisualScene {
-  const ids = s.zones
-    .filter((z) => z.content === "show" || z.content === "ring")
-    .map((z) => z.id);
-  return assign(s, ids, "+" + scene);
+/** The surfaces a tile goes to: the selected ones, but on a single screen the
+ * picture itself, never a layer over it. */
+export function surfacesOf(s: VisualScene, selected: string[], venue: Venue) {
+  const all = sceneTargets(s),
+    ids = all.filter((id) => selected.includes(id));
+  if (venue === "orbit") return ids;
+  const under = s.zones.filter((z) => all.includes(z.id) && !z.overlay),
+    drawn = under.filter((z) => z.content === "shader");
+  const list = drawn.length ? drawn : under;
+  return list.length ? list.map((z) => z.id) : ids;
 }
 export type EffectChange = Partial<
   Pick<Zone, "effects" | "intensity" | "flashes">
@@ -80,7 +89,7 @@ export function footage(scene: VisualScene, selected: string[]) {
     (z) =>
       z.id !== "dmx" &&
       selected.includes(z.id) &&
-      (z.content === "clip" || z.content === "image"),
+      ["clip", "image", "webcam"].includes(z.content),
   );
 }
 /** Everything the one Intensity control reaches. */
@@ -125,6 +134,10 @@ export function assign(
   ids: string[],
   file: string,
 ): VisualScene {
+  // A cue never takes the DJ's own place. Layout can still change it.
+  ids = ids.filter((id) =>
+    s.zones.some((z) => z.id === id && z.content !== "webcam"),
+  );
   const scene = shaderId(file);
   if (scene) {
     // Pillars side by side show one wide picture between them.
@@ -168,8 +181,6 @@ export function loadVenue(
   fallback: VisualScene,
 ): Draft & { program?: Program } {
   const stored = data.library?.[venue];
-  const saved =
-    data.layouts[venue === "simple" ? "eclipse-esrr" : "eclipse-orbit"];
   const program = data.shows[venue];
   const matches = (layout: VisualScene | undefined) => {
     if (!layout) return false;
@@ -204,9 +215,7 @@ export function loadVenue(
   const draft =
     stored && matches(stored.draft)
       ? stored.draft
-      : saved && matches(saved)
-        ? saved
-        : (program?.layout ?? fallback);
+      : (program?.layout ?? fallback);
   const banks =
     stored?.banks
       ?.filter((b) => typeof b.name === "string" && Array.isArray(b.clips))
@@ -236,7 +245,7 @@ export function autoCue(prev: MusicCue | undefined, m: MusicCue): Tag | null {
     !(m.bpm > 0) ||
     !(m.beat > prev.beat) ||
     m.beat - prev.beat > 4 ||
-    Math.floor(m.beat / 64) === Math.floor(prev.beat / 64)
+    !(m.p64 < prev.p64)
   )
     return null;
   return m.drop > 0.2
@@ -270,6 +279,35 @@ export function stillOnCue(start: MusicCue, now: MusicCue, elapsed: number) {
   );
 }
 
+function checkOutput(layout: VisualScene, venue: Venue) {
+  const parsed = parseLayout(layout);
+  if (
+    !layout.size ||
+    (venue === "simple"
+      ? parsed.w !== 1280 || parsed.h !== 720
+      : parsed.w !== 1920 || parsed.h !== 1080)
+  )
+    throw Error("Layout does not fit this output");
+}
+
+function checkSources(layout: VisualScene, inventory: Inventory) {
+  for (const zone of layout.zones) {
+    if (zone.content === "window")
+      throw Error("Window sharing requires a manual Take");
+    if (zone.content === "webcam")
+      throw Error("A webcam layer needs the DJ's own Take");
+    for (const file of [zone.src, zone.mask]) {
+      if (
+        file &&
+        (typeof file !== "string" ||
+          !validMedia(file) ||
+          !inventory.media.includes(file))
+      )
+        throw Error("Missing scene media");
+    }
+  }
+}
+
 // Resolve names from Stage inventory only. Never accept an agent-provided file
 // path, arbitrary layout, or a request to share a window.
 export function agentScene(
@@ -291,26 +329,7 @@ export function agentScene(
   )
     throw Error("Invalid fade duration");
   const layout = inventory.layouts[name];
-  const parsed = parseLayout(layout);
-  if (
-    !layout.size ||
-    (venue === "simple"
-      ? parsed.w !== 1280 || parsed.h !== 720
-      : parsed.w !== 1920 || parsed.h !== 1080)
-  )
-    throw Error("Layout does not fit this output");
-  for (const zone of layout.zones) {
-    if (zone.content === "window")
-      throw Error("Window sharing requires a manual Take");
-    for (const file of [zone.src, zone.mask]) {
-      if (
-        file &&
-        (typeof file !== "string" ||
-          !validMedia(file) ||
-          !inventory.media.includes(file))
-      )
-        throw Error("Missing scene media");
-    }
-  }
+  checkOutput(layout, venue);
+  checkSources(layout, inventory);
   return { venue, layout, fadeMs, action, name } as const;
 }

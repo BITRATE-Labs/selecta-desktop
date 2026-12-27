@@ -212,9 +212,14 @@ impl Live {
             // Nobody hears this. Keep it from what plays in real time: the
             // software output already had the silence.
             let clock = self.clock.take();
-            let local = (self.master_send.take(), self.audition.take());
+            let local = (
+                self.master_send.take(),
+                self.stream_send.take(),
+                self.audition.take(),
+                std::mem::take(&mut self.clip),
+            );
             self.render(&mut [Output::default(); 240][..n]);
-            (self.master_send, self.audition) = local;
+            (self.master_send, self.stream_send, self.audition, self.clip) = local;
             self.clock = clock;
             self.ramp = Ramp::from(self.ramp.last);
         }

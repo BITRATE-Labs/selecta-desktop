@@ -6,29 +6,30 @@ import {
   beside,
   fitRow,
   flat,
-  forget,
   listSources,
   personKey,
-  short,
-  whoLeft,
 } from "../src/source-sections.ts";
 
 const alex = { owner: "dj-2", name: "Alex", count: 3 };
 const mira = { owner: "dj-3", name: "Mira", count: 2 };
-const nobody = { own: 0, people: [], links: [], computers: 0, folders: false };
+const nobody = { own: 0, people: [], links: [], computers: [], folders: false };
+const laptop = { key: "pc:00ff", name: "Laptop", count: 4 };
 const keys = (rows) => rows.map((s) => s.key);
 const rekordbox = { key: "xml", name: "Rekordbox", count: 9 };
 const serato = { key: "serato", name: "Serato", count: 4 };
 
 test("Only sources that exist show, in one order", () => {
-  assert.deepEqual(listSources(nobody), []);
+  assert.deepEqual(keys(listSources(nobody)), []);
   assert.deepEqual(keys(listSources({ ...nobody, own: 2 })), ["you"]);
+  assert.deepEqual(listSources({ ...nobody, ownFolders: true }), [
+    { key: "you", name: "My playlists", count: 0 },
+  ]);
   const every = listSources({
     own: 2,
     people: [mira, alex],
     links: [rekordbox, serato],
     beatport: 0,
-    computers: 1,
+    computers: [laptop],
     folders: true,
   });
   assert.deepEqual(keys(every), [
@@ -38,7 +39,7 @@ test("Only sources that exist show, in one order", () => {
     "xml",
     "beatport",
     "serato",
-    "computers",
+    "pc:00ff",
     "paths",
   ]);
 });
@@ -64,17 +65,15 @@ const crowd = Array.from({ length: 8 }, (_, i) => ({
   name: "DJ " + i,
   count: 1,
 }));
-const row = (people) => [
-  { key: "", name: "All playlists" },
-  ...listSources({
+const row = (people) =>
+  listSources({
     own: 2,
     people,
     links: [rekordbox],
     beatport: 4,
-    computers: 0,
+    computers: [],
     folders: true,
-  }),
-];
+  });
 test("A narrow row folds people away first, never Rekordbox", () => {
   const sources = row(crowd);
   const wide = fitRow(sources, "", 400);
@@ -82,7 +81,7 @@ test("A narrow row folds people away first, never Rekordbox", () => {
   for (let space = 60; space < 400; space += 5)
     for (const { key: chosen } of sources) {
       const { shown, hidden, width } = fitRow(sources, chosen, space);
-      for (const key of ["", "you", "xml", chosen])
+      for (const key of ["you", "xml", chosen])
         assert.ok(keys(shown).includes(key), key + " at " + space);
       assert.equal(shown.length + hidden.length, sources.length);
       assert.ok(space < 125 || width <= space, "too wide at " + space);
@@ -95,28 +94,15 @@ test("A narrow row folds people away first, never Rekordbox", () => {
   assert.deepEqual([seen[0], seen.at(-1)], ["DJ 0", "DJ 7"]);
 });
 
-test("Someone who left is named once, everyone else is kept", () => {
-  const sources = row([alex]);
-  assert.equal(whoLeft(personKey(alex), sources), undefined);
-  assert.equal(whoLeft(personKey(mira), sources), "Mira");
-  // Somebody else with the same place in the room is not Alex.
-  const other = { ...alex, name: "Bea: B" };
-  assert.equal(whoLeft(personKey(other), sources), "Bea: B");
-  // A library that is still being read may come back.
-  assert.equal(whoLeft("serato", sources), undefined);
-  assert.equal(whoLeft("", sources), undefined);
-});
-test("A pane keeps its source, but no person for the next start", () => {
-  assert.equal(forget("xml"), "xml");
-  assert.equal(forget(personKey(alex)), "");
-  assert.equal(forget(undefined), "");
-  assert.equal(forget(7), "");
+test("A computer keeps its identity when renamed", () => {
+  assert.equal(personKey({ owner: "pc:00ff", name: "Laptop" }), "pc:00ff");
+  assert.equal(personKey({ owner: "pc:00ff", name: "Desk" }), "pc:00ff");
 });
 
 test("Left and right wrap at the ends, as in Ctrl+K", () => {
-  assert.equal(beside(["", "a", "b"], "", -1), "b");
-  assert.equal(beside(["", "a", "b"], "a", 1), "b");
-  assert.equal(beside(["", "a", "b"], "b", 1), "");
+  assert.equal(beside(["a", "b", "c"], "a", -1), "c");
+  assert.equal(beside(["a", "b", "c"], "a", 1), "b");
+  assert.equal(beside(["a", "b", "c"], "c", 1), "a");
 });
 
 // Folders as playlistRows makes them: what is in a closed one is not there.
@@ -161,20 +147,4 @@ test("A lonely wrapper folder costs no level, real folders do", () => {
   assert.deepEqual(drawn(flat(beside, new Map())), ["own0", "Rekordbox0"]);
   const empty = tree([["branch", "Empty", 0]]);
   assert.deepEqual(drawn(flat(empty, new Map())), ["Empty0"]);
-});
-test("Everything shows a few rows of each source, folders closed", () => {
-  const rows = [
-    { kind: "missing", key: "missing", depth: 0 },
-    { kind: "branch", key: "y", depth: 0, open: true },
-    { kind: "list", key: "a", depth: 1 },
-    ...["b", "c", "d"].map((key) => ({ kind: "list", key, depth: 0 })),
-  ];
-  assert.deepEqual(
-    short(rows).map((r) => [r.key, r.open]),
-    [
-      ["y", false],
-      ["b", undefined],
-      ["c", undefined],
-    ],
-  );
 });

@@ -176,25 +176,29 @@ fn long_recording_limits_match_for_deck_and_room() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn a_file_read_into_memory_is_the_same_edit() -> Result<()> {
+fn write_resampled_fixture(path: &Path) -> Result<Vec<u8>> {
     // 44.1 kHz, so the bytes path also goes through the resampler.
-    let name = format!("Test Press - Memory {}.wav", std::process::id());
-    let file = Scratch(std::env::temp_dir().join(&name));
     let spec = hound::WavSpec {
         channels: 2,
         sample_rate: 44100,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut w = hound::WavWriter::create(&file.0, spec)?;
+    let mut w = hound::WavWriter::create(path, spec)?;
     for i in 0..44100 * 3 {
         let v = ((i as f32 * 0.031).sin() * 9000.) as i16;
         w.write_sample(v)?;
         w.write_sample(-v / 2)?;
     }
     w.finalize()?;
-    let bytes = fs::read(&file.0)?;
+    Ok(fs::read(path)?)
+}
+
+#[test]
+fn a_file_read_into_memory_is_the_same_edit() -> Result<()> {
+    let name = format!("Test Press - Memory {}.wav", std::process::id());
+    let file = Scratch(std::env::temp_dir().join(&name));
+    let bytes = write_resampled_fixture(&file.0)?;
     let name = Path::new(&name);
     let mut on_disk = scan(&file.0)?;
     let in_memory = scan_bytes(name, bytes.clone())?;
@@ -206,12 +210,160 @@ fn a_file_read_into_memory_is_the_same_edit() -> Result<()> {
     let a = decode(&scan(&file.0)?)?;
     let b = decode_bytes(&in_memory, bytes.clone(), &|| true)?;
     assert!(a.frames() == 144000 && a.data == b.data && a.peaks == b.peaks);
-    let rebuilt = Clip::with_peaks(b.id, b.data.clone(), b.peaks.clone())?;
-    assert_eq!(rebuilt.peaks, a.peaks);
-    assert!(Clip::with_peaks(b.id, b.data.clone(), vec![]).is_err());
+    let rebuilt = Clip::with_wave(b.id, b.data.clone(), &b.wave())?;
+    assert!(rebuilt.peaks == a.peaks && rebuilt.swings == a.swings);
+    assert!(Clip::with_wave(b.id, b.data.clone(), &[]).is_err());
     let mut changed = bytes;
     changed[100] ^= 1;
     assert!(decode_bytes(&in_memory, changed, &|| true).is_err());
     assert!(scan_bytes(Path::new("x.aiff"), vec![]).is_err());
+    Ok(())
+}
+
+#[test]
+fn bitrate_leaves_the_cover_out() -> Result<()> {
+    // Silent 128 kbit/s frames behind a 100 KB picture.
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x00];
+    frame.resize(417, 0);
+    let mut picture = b"\0image/jpeg\0\x03\0".to_vec();
+    picture.resize(100_000, 0xaa);
+    let mut tag = b"APIC".to_vec();
+    tag.extend((picture.len() as u32).to_be_bytes());
+    tag.extend([0, 0]);
+    tag.extend(picture);
+    let size = tag.len();
+    let mut file = b"ID3\x03\0\0".to_vec();
+    file.extend([21, 14, 7, 0].map(|n| (size >> n) as u8 & 0x7f));
+    file.extend(tag);
+    file.extend(frame.repeat(400));
+    let entry = scan_bytes(Path::new("a.mp3"), file)?;
+    let rate: u32 = entry.meta["BitRate"].parse()?;
+    assert!((127..=129).contains(&rate), "{rate}");
+    Ok(())
+}
+
+/// MP3 frames of 1152 samples at 48 kHz. `parts` are the bits of both
+/// channels in both halves, filled with ones, which hold no sound.
+fn mp3_frame(kbps: u8, size: usize, parts: [u64; 4], big_values: u64) -> Vec<u8> {
+    let mut bits = vec![0u8; 20];
+    for part in parts {
+        for (value, width) in [(part, 12), (big_values, 9), (0, 37), (1, 1)] {
+            bits.extend((0..width).rev().map(|i| (value >> i) as u8 & 1));
+        }
+    }
+    let mut frame = vec![0xff, 0xfb, kbps << 4 | 4, 0];
+    frame.extend(
+        bits.chunks(8)
+            .map(|b| b.iter().fold(0, |n, bit| n << 1 | bit)),
+    );
+    frame.resize(size, 0xff);
+    frame
+}
+fn saved(name: &str, bytes: &[u8]) -> Result<(Scratch, Entry)> {
+    let file = Scratch(std::env::temp_dir().join(format!("selecta-{}-{name}", std::process::id())));
+    fs::write(&file.0, bytes)?;
+    let entry = scan(&file.0)?;
+    Ok((file, entry))
+}
+
+#[test]
+fn a_full_mp3_frame_may_end_in_an_empty_part() -> Result<()> {
+    // 960 bytes less the header and side information leave 7392 bits.
+    let full = mp3_frame(14, 960, [4092, 2620, 680, 0], 0);
+    let (_file, entry) = saved("full.mp3", &full.repeat(8))?;
+    let clip = decode(&entry)?;
+    assert_eq!((clip.frames(), clip.lost), (8 * 1152, 0));
+    assert_eq!(verified_frames_while(&entry, &|| true)?, 8 * 1152);
+    Ok(())
+}
+
+#[test]
+fn a_refused_mp3_packet_is_silence_of_its_own_length() -> Result<()> {
+    let good = mp3_frame(9, 384, [0; 4], 0);
+    let bad = mp3_frame(9, 384, [0; 4], 511);
+    // A UTF-16 tag looks like the start of a Layer I frame.
+    let mut tag = b"ID3\x03\0\0\0\0\x03\0\xff\xfe\x41\0".to_vec();
+    tag.resize(400, 0);
+    let bytes = [good.repeat(9), bad.repeat(3), tag, good.repeat(5)].concat();
+    let (file, entry) = saved("damaged.mp3", &bytes)?;
+    let clip = decode(&entry)?;
+    assert_eq!((clip.frames(), clip.lost), (17 * 1152, 3 * 1152));
+    let sound = audio_id::sound(&file.0, entry.id, &|| true)?;
+    assert!(sound.contains(&format!("/0/{}/", clip.frames())), "{sound}");
+    assert_eq!(playable_frames(&entry)?, clip.frames());
+    assert_eq!(
+        FileExcerpt::decode(&entry, 0, &|| true)?.frames(),
+        clip.frames()
+    );
+    assert!(verified_frames_while(&entry, &|| true).is_err());
+
+    // Music joined from stereo and mono files. One stray frame is no music.
+    let mut mono = good.clone();
+    mono[3] = 0xc0;
+    let bytes = [good.repeat(5), mono.repeat(4), good.repeat(2)].concat();
+    let (file, entry) = saved("joined.mp3", &bytes)?;
+    let clip = decode(&entry)?;
+    assert_eq!((clip.frames(), clip.lost), (10 * 1152, 3 * 1152));
+    let sound = audio_id::sound(&file.0, entry.id, &|| true)?;
+    assert!(sound.contains(&format!("/0/{}/", clip.frames())), "{sound}");
+
+    let (_file, entry) = saved("dead.mp3", &bad.repeat(9))?;
+    for error in [
+        decode(&entry).map(|_| ()),
+        saved("zeros.mp3", &[0; 9999]).map(|_| ()),
+        saved("cut.m4a", b"\0\0\0\x18ftypM4A ").map(|_| ()),
+    ] {
+        assert_eq!(error.unwrap_err().to_string(), "This file is damaged");
+    }
+    Ok(())
+}
+
+#[test]
+fn sound_after_a_damaged_flac_packet_keeps_its_place() -> Result<()> {
+    let crc = |bytes: &[u8], width: u32, poly: u32| {
+        bytes.iter().fold(0u32, |crc, b| {
+            (0..8).fold(crc ^ u32::from(*b) << (width - 8), |c, _| {
+                (c << 1 ^ if c >> (width - 1) & 1 == 1 { poly } else { 0 }) & ((1 << width) - 1)
+            })
+        })
+    };
+    const N: usize = 4096;
+    // Every packet holds one steady level, so a sample tells its packet.
+    let level = |i: usize| i as i16 * 1000 + 1000;
+    let packet = |i: usize| {
+        let mut p = vec![0xff, 0xf8, 0xca, 0x18, i as u8];
+        p.push(crc(&p, 8, 0x07) as u8);
+        for v in [level(i), -level(i)] {
+            p.push(0);
+            p.extend(v.to_be_bytes());
+        }
+        p.extend((crc(&p, 16, 0x8005) as u16).to_be_bytes());
+        p
+    };
+    let mut bytes = b"fLaC\x80\0\0\x22\x10\0\x10\0\0\0\0\0\0\0".to_vec();
+    // 48 kHz, stereo, 16 bits and 20 packets.
+    bytes.extend((48000u64 << 44 | 1 << 41 | 15 << 36 | (20 * N as u64)).to_be_bytes());
+    bytes.extend([0; 16]);
+    let start = bytes.len();
+    bytes.extend((0..20).flat_map(packet));
+    let (file, entry) = saved("whole.flac", &bytes)?;
+    let whole = decode(&entry)?;
+    assert_eq!((whole.frames(), whole.lost), (20 * N, 0));
+    assert!(audio_id::sound(&file.0, entry.id, &|| true).is_ok());
+
+    bytes[start + 7 * packet(0).len() + 8] ^= 0x55;
+    let (file, entry) = saved("damaged.flac", &bytes)?;
+    let clip = decode(&entry)?;
+    assert_eq!((clip.frames(), clip.lost), (20 * N, N));
+    for (i, (a, b)) in clip.data.chunks(N).zip(whole.data.chunks(N)).enumerate() {
+        assert!(if i == 7 { a == [[0.; 2]; N] } else { a == b }, "{i}");
+    }
+    // The name covers the master's samples, and these are not all of them.
+    assert!(audio_id::sound(&file.0, entry.id, &|| true).is_err());
+
+    // The last 13 of 20 packets are gone. That is more than a second.
+    let (_file, entry) = saved("cut.flac", &bytes[..start + 7 * packet(0).len()])?;
+    let clip = decode(&entry)?;
+    assert_eq!((clip.frames(), clip.lost), (7 * N, 13 * N));
     Ok(())
 }

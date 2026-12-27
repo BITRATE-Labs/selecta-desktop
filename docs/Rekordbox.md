@@ -35,7 +35,7 @@ Additions belong to that source file and playlist. A different database or expor
 
 The app reads a temporary copy of the database and saves a local index of names, playlists, paths, counts, tempo and cues. Browsing does not copy or decode every track. Loading an edit, preparing a sample or copying a whole list can require reading the corresponding files. A local copy of a playlist preserves its order and repeats. It still needs the original audio files.
 
-**Check for changes between mixes** looks for saved database changes on startup and about once a minute while the window is visible and the decks, recorder and review are idle. Turn it off to stay on your last snapshot. Use **Refresh** to read changes now, including after reconnecting a music drive. For XML, export again to the same file. **Check for a newer export on startup** follows that file.
+**Check for changes** looks for saved database changes on startup and about once a minute while the window is visible and the decks, recorder and review are idle. Turn it off to stay on your last snapshot. Use **Refresh** to read changes now, including after reconnecting a music drive. For XML, export again to the same file. **Check for changes** looks at that file on startup.
 
 Your changes stay in this app. If both libraries set the same pad, your cue wins here. Use the flag on the deck to see, hide or restore an imported mark. Removing your local pad reveals the source cue unless you hid it. See [how cues and plays combine](Library-and-pads.md#how-does-a-library-refresh-work).
 

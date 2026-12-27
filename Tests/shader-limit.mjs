@@ -55,6 +55,10 @@ try {
   // Too slow halfway: the new scene stays, and the old one stands still.
   assert.deepEqual(late.drawn, [160, 0], "an opening never goes back");
   assert.deepEqual(late.thrown, [160, 0]);
+  // The logo never goes away for a change of scene.
+  const least = await lab.run("lab.stays()");
+  console.log(`the logo, over 200 changes: ${least.toFixed(1)} at the least`);
+  assert.ok(least > 3, "the logo went away");
   // Off is off: every scene compiles, and the finished frames are identical
   // to the scene's own output.
   assert.equal(await lab.run("lab.untouched()"), true);

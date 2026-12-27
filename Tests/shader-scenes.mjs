@@ -35,18 +35,17 @@ for (const file of readdirSync(folder)) {
   const { default: scene } = await import(new URL(file, folder));
   count++;
   if (!scene.each) continue;
-  for (const own of [false, true])
-    for (let from = 0; from < 256; from += 3) {
-      const mem = {};
-      for (let i = 0; i < 90; i++) {
-        const beat = from + i * 0.25;
-        const given = scene.each({ signal: signal(beat), own }, mem);
-        assert.ok(given.length <= 16, file);
-        assert.ok(
-          given.every(Number.isFinite),
-          `${file} on at beat ${from}, at ${beat}: ${given}`,
-        );
-      }
+  for (let from = 0; from < 256; from += 3) {
+    const mem = {};
+    for (let i = 0; i < 90; i++) {
+      const beat = from + i * 0.25;
+      const given = scene.each({ signal: signal(beat) }, mem);
+      assert.ok(given.length <= 16, file);
+      assert.ok(
+        given.every(Number.isFinite),
+        `${file} on at beat ${from}, at ${beat}: ${given}`,
+      );
     }
+  }
 }
 console.log(count + " scenes: numbers stay numbers, whenever they come on");

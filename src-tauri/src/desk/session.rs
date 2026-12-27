@@ -57,7 +57,7 @@ impl Desk {
             .into_iter()
             .map(|p| self.app_dir.join(p))
             .find(|p| p.is_file())
-            .context("Keep SelectaClock.exe beside Selecta.exe")?;
+            .context(crate::missing_files(&self.app_dir))?;
         let mut cmd = Command::new(exe);
         #[cfg(windows)]
         {
@@ -205,9 +205,7 @@ impl Desk {
                     settings.listing.is_none()
                         && settings.listed == "Listener code off"
                         && policy["openControl"] == settings.open_control
-                        && settings
-                            .auto_approve
-                            .is_some_and(|a| policy["autoApprove"] == a)
+                        && policy["autoApprove"] == settings.auto_approve
                         && policy["requests"] == settings.requests
                         && policy["reactions"] == settings.reactions,
                     "Room permissions changed"

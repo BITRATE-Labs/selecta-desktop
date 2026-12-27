@@ -1,13 +1,8 @@
+import { WasmBuffers } from "./wasm-buffers.ts";
 // The practice desk compiled from web/wasm/src/desk.rs: the desktop's desk
 // rules, mixer and demo crate. Text crosses as UTF-8 bytes, because the
 // AudioWorklet that owns it has no TextEncoder/Decoder.
 type Exports = {
-  memory: WebAssembly.Memory;
-  alloc(n: number): number;
-  dealloc(p: number, n: number): void;
-  out_ptr(): number;
-  out_len(): number;
-  seed(p: number): void;
   desk_open(
     s: number,
     sl: number,
@@ -34,6 +29,8 @@ type Exports = {
   desk_part_window(p: number, n: number): number;
   desk_motion(): number;
   desk_render(frames: number, now: number): number;
+  desk_preview_level(phones: number): number;
+  desk_catch_up(): void;
   desk_net_receive(
     conn: number,
     lane: number,
@@ -59,28 +56,7 @@ export type Net =
   | { type: "send"; conn: number; lane: number; data: Uint8Array }
   | { type: "hangup"; conn: number };
 
-export class PracticeDesk {
-  private x: Exports;
-  constructor(module: WebAssembly.Module, seed: Uint8Array) {
-    this.x = new WebAssembly.Instance(module).exports as unknown as Exports;
-    this.call(seed, (p) => this.x.seed(p));
-  }
-  private call<T>(bytes: Uint8Array, f: (p: number, n: number) => T): T {
-    const p = this.x.alloc(bytes.length);
-    new Uint8Array(this.x.memory.buffer, p, bytes.length).set(bytes);
-    try {
-      return f(p, bytes.length);
-    } finally {
-      this.x.dealloc(p, bytes.length);
-    }
-  }
-  private out(): Uint8Array {
-    return new Uint8Array(
-      this.x.memory.buffer,
-      this.x.out_ptr(),
-      this.x.out_len(),
-    ).slice();
-  }
+export class PracticeDesk extends WasmBuffers<Exports> {
   private answer(code: number): Answer {
     return { ok: code === 0, data: this.out() };
   }
@@ -117,12 +93,12 @@ export class PracticeDesk {
     this.at = this.x.desk_clip_fill(slice.length / 2);
     return this.at !== 0;
   }
-  clipEnd(id: Uint8Array, peaks: Uint8Array, analysis: Uint8Array): Answer {
+  clipEnd(id: Uint8Array, wave: Uint8Array, analysis: Uint8Array): Answer {
     return this.answer(
       this.call(id, (ip, il) =>
-        this.call(peaks, (pp, pl) =>
+        this.call(wave, (wp, wl) =>
           this.call(analysis, (ap, al) =>
-            this.x.desk_clip_end(ip, il, pp, pl, ap, al),
+            this.x.desk_clip_end(ip, il, wp, wl, ap, al),
           ),
         ),
       ),
@@ -171,6 +147,13 @@ export class PracticeDesk {
     // Rendering can grow the memory, which detaches the old buffer.
     const p = this.x.desk_render(frames, now);
     return new Float32Array(this.x.memory.buffer, p, frames * 6);
+  }
+  previewLevel(phones: boolean) {
+    return this.x.desk_preview_level(Number(phones));
+  }
+  /** Spend spare time on the room's exact mix. */
+  catchUp() {
+    this.x.desk_catch_up();
   }
   /** One frame from a room socket. */
   netReceive(conn: number, lane: number, data: Uint8Array, now: number) {

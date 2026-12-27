@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { monitorSize, PreviewPerformance } from "../src/stage-resolution.ts";
+test("a direct stream at 30 after Spout at 60 retains full resolution", () => {
+  const p = new PreviewPerformance(60);
+  p.tick(0);
+  p.setRate(30);
+  for (let i = 1; i <= 360; i++) p.tick((i * 1000) / 30);
+  assert.equal(p.scale, 1);
+  p.setRate(60);
+  for (let i = 361; i <= 720; i++) p.tick((i * 1000) / 30);
+  assert.equal(p.scale, 0.5, "a genuine sustained slowdown can still adapt");
+  p.setRate(30);
+  assert.equal(p.scale, 1);
+});
 test("fit monitors without upscaling or distorting the packed output", () => {
   assert.deepEqual(monitorSize(1920, 1080, 320, 200, 1), [320, 180]);
   assert.deepEqual(monitorSize(1280, 720, 600, 180, 1), [320, 180]);

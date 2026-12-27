@@ -8,16 +8,7 @@ fn dpapi(input: &[u8], client: &str, seal: bool) -> Result<Zeroizing<Vec<u8>>> {
 }
 pub(super) fn save(file: &Path, client: &str, refresh: &str) -> Result<()> {
     let bytes = dpapi(refresh.as_bytes(), client, true)?;
-    write(file, &bytes)
-}
-pub(super) fn write(file: &Path, bytes: &[u8]) -> Result<()> {
-    let mut temp =
-        tempfile::NamedTempFile::new_in(file.parent().context("Missing connection folder")?)?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
-    temp.persist(file)
-        .context("Couldn’t save this connection. Check free space.")?;
-    Ok(())
+    crate::protected::write(file, &bytes)
 }
 pub(super) fn read(file: &Path, client: &str) -> Result<Zeroizing<String>> {
     ensure!(file.metadata()?.len() <= 32768, "Sign in again.");
@@ -30,11 +21,4 @@ pub(super) fn read(file: &Path, client: &str) -> Result<Zeroizing<String>> {
     })?;
     Ok(Zeroizing::new(std::str::from_utf8(&raw)?.to_owned()))
 }
-pub(super) fn forget(file: &Path) -> Result<()> {
-    match fs::remove_file(file) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(e).context("Windows couldn’t forget this sign-in. Check the profile folder.")
-        }
-        _ => Ok(()),
-    }
-}
+pub(super) use crate::protected::forget;

@@ -111,7 +111,7 @@ struct Plan {
     serial: u64,
     epochs: Vec<u64>,
     keys: Vec<String>,
-    session: Weak<Mutex<Live>>,
+    session: Weak<LiveMutex>,
 }
 #[derive(Default)]
 struct State {

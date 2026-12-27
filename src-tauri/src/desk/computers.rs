@@ -1,12 +1,16 @@
-//! The owner's other computers. Home shows a code once, then answers list,
-//! track and file requests from the computer it paired. The other computer
-//! copies the original file, checks it and plays only its own verified copy.
+//! The owner's other computers. One shows a code and the other types it. Then
+//! each answers list, track and file requests from the other. A deck plays the
+//! other one's decoded audio while the original file is copied and checked.
 use super::*;
-use catalog::offer::{Listed, Original};
+use catalog::offer::{Listed, Offered, Original, SharedList};
 use catalog::playlist_package::{Analysis, Row};
-use selecta_desk::catalog::Notes;
+use crossbeam_channel::{RecvTimeoutError, Sender};
+use selecta_desk::catalog::Edits;
 use selecta_room::stage::{
-    computers::{Answer, BLOCK, Cut, Link, Offer, Secret, Serving, WINDOW, pair, serve},
+    Arriving,
+    computers::{
+        Answer, BEAT, BLOCK, Cut, GONE, Link, Offer, Secret, Serving, WINDOW, pair, serve,
+    },
     keeping_time_for_others,
 };
 use std::{
@@ -16,19 +20,40 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+mod browse;
+mod browser;
+mod fetch;
+pub(super) mod lists;
 mod load;
+pub(super) mod notes;
+mod replies;
+mod requests;
+mod stream;
 #[cfg(test)]
 pub(super) mod tests;
 
+impl Catalog {
+    /// Both parts of a page share one cursor. A new start must follow every
+    /// item that survived the last save, including removed ones.
+    pub(super) fn start_writer(&mut self) {
+        let latest = notes::newest(self)
+            .max(lists::newest(self))
+            .max(self.eras.last().map_or(0, |era| era.1));
+        self.writer = selecta_desk::written::Writer::new(latest);
+    }
+}
+
 const FILE: &str = "computers.dpapi";
 const CONTEXT: &str = "selecta-desktop/my-computers/v1";
-const MAX_COMPUTERS: usize = 8;
 const FOLDER: &str = "Computer audio";
 const LISTS: &str = "Computer lists";
 const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 const PAGE: usize = 500;
+/// The relay passes on 2 MB at a time.
+const PAGE_BYTES: usize = 1024 * 1024;
 /// What this computer keeps of another one's list, in rows and bytes of text.
 const MAX_ROWS: usize = 500_000;
+const MAX_LISTS: usize = 20_000;
 const MAX_LIST: usize = 128 * 1024 * 1024;
 /// A transfer id dies this long after its last use, or with its connection.
 const TRANSFER: Duration = Duration::from_secs(120);
@@ -37,7 +62,7 @@ const REPLY: Duration = Duration::from_secs(90);
 /// Bytes a second while either computer plays, records or is in a room.
 /// ponytail: one fixed cap. Measure the upload if a slow line still suffers.
 const CAREFUL: f64 = 1024. * 1024.;
-const TRIES: u32 = 5;
+const REMOVED: &str = "That computer was removed";
 /// How often a copy looks at the free space again.
 const SPACE: Duration = Duration::from_secs(2);
 
@@ -46,16 +71,38 @@ const SPACE: Duration = Duration::from_secs(2);
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    Notes(notes::Page),
+    /// Opens every connection: whether the asking computer removed the link.
+    Link {
+        removed: bool,
+    },
     /// Offset 0 takes a fresh list. Later pages continue it.
     List {
         offset: usize,
     },
+    /// The playlists of that list, after its last page.
+    Lists {
+        offset: usize,
+    },
     Track {
         key: String,
+        /// Only a peer that understands the private flag may fetch a
+        /// recording outside the public browse list.
+        #[serde(default)]
+        playlist: bool,
     },
     Block {
         transfer: String,
         offset: u64,
+    },
+    /// Decode it. The waveform comes back.
+    Open {
+        transfer: String,
+    },
+    /// A quarter second of the decoded audio.
+    Page {
+        transfer: String,
+        page: usize,
     },
     #[serde(other)]
     Unknown,
@@ -63,17 +110,32 @@ enum Request {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Reply {
+    Notes(notes::Page),
+    Link {
+        removed: bool,
+    },
     List {
         rows: Vec<Listed>,
         total: usize,
         #[serde(default)]
         withheld: usize,
     },
+    Lists {
+        lists: Vec<SharedList>,
+        total: usize,
+    },
     Track(Box<Details>),
     /// The bytes follow the message.
     Block {
         offset: u64,
     },
+    /// Four bytes of waveform for each bin follow, then two of its shape.
+    Open {
+        frames: usize,
+        bins: usize,
+    },
+    /// The audio follows.
+    Page,
     Error {
         message: String,
     },
@@ -83,6 +145,11 @@ enum Reply {
 #[derive(Serialize, Deserialize)]
 struct Details {
     id: Id,
+    /// A playlist can still name the previous bytes of a retagged file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaced: Option<Id>,
+    #[serde(default)]
+    private: bool,
     transfer: String,
     size: u64,
     extension: String,
@@ -92,7 +159,7 @@ struct Details {
     marks: Marks,
     has_grid: bool,
     tagged: bool,
-    notes: Notes,
+    notes: Edits,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -100,13 +167,16 @@ struct Computer {
     id: String,
     name: String,
     secret: Secret,
-    /// This computer has the music and answers the other one.
-    serves: bool,
+    /// This computer showed the code. Each end has an address of its own.
+    showed: bool,
+    /// Removed here. Kept out of sight until the other computer knows.
+    removed: bool,
 }
 /// The other computer's library as it answered.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Listing {
     pub rows: Vec<Listed>,
+    pub lists: Vec<SharedList>,
     /// Tracks marked private there. They have no row.
     pub withheld: usize,
     /// When it answered, in milliseconds since 1970.
@@ -114,18 +184,69 @@ pub(super) struct Listing {
 }
 #[derive(Default)]
 pub(super) struct Computers {
+    sync: notes::Links,
+    waiting: Mutex<Option<(u64, notes::Waiting)>>,
     book: Mutex<()>,
     serving: Mutex<HashMap<String, Serving>>,
     offer: Mutex<Option<Offer>>,
-    /// One file at a time. A second load waits its turn.
-    copying: Mutex<()>,
-    /// Work a screen started, by the name it chose, to watch and stop.
-    jobs: Mutex<HashMap<String, Job>>,
+    browser: Mutex<Option<Offer>>,
+    /// When the next block of any file is due during a set.
+    due: Mutex<Option<Instant>>,
+    /// Work a screen started, by the name it chose, and whether it stopped it.
+    jobs: Mutex<HashMap<String, bool>>,
     coming: Mutex<[Option<load::Coming>; DECKS]>,
     /// Computers removed since Selecta opened. Ids are never used again.
     removed: Mutex<HashSet<String>>,
+    /// The linked computers by id and name, for the window.
+    names: Mutex<Vec<(String, String)>>,
+    /// How many links this computer has open to each.
+    here: Mutex<HashMap<String, usize>>,
+    /// An idle link to each, ready for the next request.
+    ready: Mutex<HashMap<String, Open>>,
+    /// Computers whose list is on screen.
+    shown: Mutex<HashSet<String>>,
+    /// Who else needs to know at once that a computer is gone. See `watch`.
+    watching: Mutex<HashMap<String, Arc<()>>>,
+    /// Asks for that link now.
+    wake: Mutex<HashMap<String, Sender<()>>>,
     #[cfg(test)]
     free: Mutex<Option<u64>>,
+    /// How often the others asked whether this computer is there.
+    #[cfg(test)]
+    asked: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    notes_asked: std::sync::atomic::AtomicUsize,
+}
+/// One link to a computer. It is online while there is one.
+struct Here(std::sync::Weak<Desk>, String);
+impl Here {
+    fn new(desk: std::sync::Weak<Desk>, id: &str) -> Self {
+        if let Some(desk) = desk.upgrade() {
+            let mut here = desk.computers.here.lock();
+            let links = here.entry(id.into()).or_default();
+            *links += 1;
+            if *links == 1 {
+                desk.computers.sync.wake();
+            }
+        }
+        Self(desk, id.into())
+    }
+}
+impl Drop for Here {
+    fn drop(&mut self) {
+        if let Some(desk) = self.0.upgrade()
+            && let Some(n) = desk.computers.here.lock().get_mut(&self.1)
+        {
+            *n -= 1;
+        }
+    }
+}
+/// A link this computer dialed.
+struct Open {
+    link: Link,
+    /// When the other computer last answered here.
+    asked: Instant,
+    here: Here,
 }
 /// The drive has no room for the copy and a recording. The part that arrived
 /// is deleted, so its space comes back at once.
@@ -133,9 +254,7 @@ pub(super) struct Computers {
 struct NoSpace;
 impl std::fmt::Display for NoSpace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "Not enough free space on this computer for that track. Free some space and load it again",
-        )
+        f.write_str("Not enough free space")
     }
 }
 impl std::error::Error for NoSpace {}
@@ -144,13 +263,6 @@ fn unsaved(e: std::io::Error) -> anyhow::Error {
         std::io::ErrorKind::StorageFull => NoSpace.into(),
         _ => anyhow!(e).context("Couldn’t save the copy on this computer"),
     }
-}
-#[derive(Clone, Copy, Default, Serialize)]
-struct Job {
-    done: u64,
-    total: u64,
-    #[serde(skip)]
-    stop: bool,
 }
 
 fn my_name() -> String {
@@ -181,47 +293,9 @@ fn store(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Another computer's text is limited like the text this one sends.
-fn clean(row: Listed) -> Listed {
-    use sharing::catalogue::label;
-    let positive = |n: &f64| n.is_finite() && *n > 0.;
-    Listed {
-        key: label(&row.key, 200),
-        id: row.id,
-        title: label(&row.title, 160),
-        artist: label(&row.artist, 160),
-        musical_key: label(&row.musical_key, 24),
-        bpm: row.bpm.filter(positive),
-        seconds: row.seconds.filter(positive),
-        unavailable: label(&row.unavailable, 200),
-    }
-}
-/// Add one page, or refuse a list no real library would send.
-fn add_page(
-    rows: &mut Vec<Listed>,
-    size: &mut usize,
-    page: Vec<Listed>,
-    total: usize,
-) -> Result<()> {
-    ensure!(
-        total <= MAX_ROWS && page.len() <= PAGE && rows.len() + page.len() <= total,
-        "The other computer sent an invalid list"
-    );
-    for row in page.into_iter().map(clean) {
-        *size += [
-            &row.key,
-            &row.title,
-            &row.artist,
-            &row.musical_key,
-            &row.unavailable,
-        ]
-        .iter()
-        .map(|s| s.len())
-        .sum::<usize>();
-        rows.push(row);
-    }
-    ensure!(*size <= MAX_LIST, "The other computer’s list is too long");
-    Ok(())
+/// About the most bytes it takes in a message.
+fn list_size(list: &SharedList) -> usize {
+    1000 + 480 * list.folder.len() + 8 * list.tracks.len()
 }
 
 fn listing_file(id: &str) -> String {
@@ -245,150 +319,87 @@ impl Pace {
 
 struct Transfer {
     key: String,
-    path: PathBuf,
-    id: Id,
+    playlist: bool,
+    private: bool,
+    entry: Entry,
     stamp: String,
     size: u64,
     used: Instant,
+    clip: Option<Arc<Clip>>,
+}
+impl Transfer {
+    fn check(&self, desk: &Desk) -> Result<()> {
+        ensure!(
+            (!self.playlist || desk.may_send_playlist(&self.key, &self.entry.path, self.entry.id))
+                && (self.private || desk.may_send(&self.key, &self.entry.path, self.entry.id)),
+            "That track is private"
+        );
+        if crate::exchange::stamp(&self.entry.path).ok().as_ref() != Some(&self.stamp) {
+            desk.forget_hash(&self.entry.path);
+            bail!("The file changed on that computer. Load the track again");
+        }
+        Ok(())
+    }
+    fn read_block(&self, desk: &Desk, offset: u64) -> Result<Vec<u8>> {
+        ensure!(
+            offset < self.size && offset.is_multiple_of(BLOCK as u64),
+            "Invalid position"
+        );
+        let mut bytes = vec![0; (self.size - offset).min(BLOCK as u64) as usize];
+        let mut file = fs::File::open(&self.entry.path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut bytes)?;
+        if offset + bytes.len() as u64 == self.size {
+            // A reader finding different bytes must get a fresh hash next time.
+            desk.forget_hash(&self.entry.path);
+        }
+        Ok(bytes)
+    }
+    fn clip(&mut self, desk: &Desk) -> Result<&Arc<Clip>> {
+        if self.clip.is_none() {
+            let loaded = desk.lib.cached(self.entry.id);
+            let clip = match loaded.filter(|c| !c.data.is_empty()) {
+                Some(clip) => clip,
+                None => decode_while(&self.entry, &|| true)?,
+            };
+            self.clip = Some(clip);
+        }
+        self.clip.as_ref().context("No audio")
+    }
 }
 /// One connection from a paired computer. Nothing here outlives it.
 struct Reader {
+    computer: String,
     desk: std::sync::Weak<Desk>,
-    list: Vec<Listed>,
-    withheld: usize,
+    offered: Offered,
     transfers: HashMap<String, Transfer>,
     pace: Pace,
 }
-impl Reader {
-    fn new(desk: std::sync::Weak<Desk>) -> Self {
-        Self {
-            desk,
-            list: vec![],
-            withheld: 0,
-            transfers: HashMap::new(),
-            pace: Pace(Instant::now()),
-        }
-    }
-    fn reply(&mut self, request: Value) -> (Reply, Vec<u8>) {
-        self.handle(request).unwrap_or_else(|e| {
-            // A system error can name a file. Only plain sentences leave.
-            let text = sharing::catalogue::label(&e.to_string(), 200);
-            let message = if text.is_empty() {
-                "That computer couldn’t read the track".into()
-            } else {
-                text
-            };
-            (Reply::Error { message }, vec![])
-        })
-    }
-    fn handle(&mut self, request: Value) -> Result<(Reply, Vec<u8>)> {
-        let desk = self.desk.upgrade().context("Selecta is closing")?;
-        let request = serde_json::from_value(request).context("Unknown request")?;
-        self.transfers.retain(|_, t| t.used.elapsed() < TRANSFER);
-        match request {
-            Request::List { offset } => {
-                if offset == 0 {
-                    (self.list, self.withheld) = desk.offered();
-                }
-                ensure!(offset <= self.list.len(), "Refresh the list");
-                let end = (offset + PAGE).min(self.list.len());
-                Ok((
-                    Reply::List {
-                        rows: self.list[offset..end].to_vec(),
-                        total: self.list.len(),
-                        withheld: self.withheld,
-                    },
-                    vec![],
-                ))
-            }
-            Request::Track { key } => {
-                ensure!(key.len() <= 200, "Unknown track");
-                let Original {
-                    entry,
-                    analysis,
-                    stamp,
-                } = desk.original(&key)?;
-                let size = entry.path.metadata()?.len();
-                ensure!(
-                    (1..=MAX_FILE).contains(&size),
-                    "Files over 4 GB can’t be copied"
-                );
-                let extension = entry
-                    .path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .context("Unsupported audio type")?
-                    .to_ascii_lowercase();
-                while self.transfers.len() >= WINDOW {
-                    let oldest = self.transfers.iter().min_by_key(|(_, t)| t.used);
-                    let oldest = oldest.map(|(k, _)| k.clone()).unwrap_or_default();
-                    self.transfers.remove(&oldest);
-                }
-                let transfer = format!("{:032x}", rand::random::<u128>());
-                self.transfers.insert(
-                    transfer.clone(),
-                    Transfer {
-                        key,
-                        path: entry.path,
-                        id: entry.id,
-                        stamp,
-                        size,
-                        used: Instant::now(),
-                    },
-                );
-                let details = Details {
-                    id: entry.id,
-                    transfer,
-                    size,
-                    extension,
-                    title: entry.title,
-                    artist: entry.artist,
-                    musical_key: entry.key,
-                    marks: analysis.marks,
-                    has_grid: analysis.has_grid,
-                    tagged: analysis.tagged,
-                    notes: analysis.notes,
-                };
-                Ok((Reply::Track(Box::new(details)), vec![]))
-            }
-            Request::Block { transfer, offset } => {
-                let t = self
-                    .transfers
-                    .get_mut(&transfer)
-                    .context("The copy waited too long. Load the track again")?;
-                ensure!(
-                    offset < t.size && offset.is_multiple_of(BLOCK as u64),
-                    "Invalid position"
-                );
-                ensure!(
-                    desk.may_send(&t.key, &t.path, t.id),
-                    "That track is private"
-                );
-                if crate::exchange::stamp(&t.path).ok().as_ref() != Some(&t.stamp) {
-                    desk.forget_hash(&t.path);
-                    bail!("The file changed on that computer. Load the track again");
-                }
-                t.used = Instant::now();
-                let mut bytes = vec![0; (t.size - offset).min(BLOCK as u64) as usize];
-                let mut file = fs::File::open(&t.path)?;
-                file.seek(SeekFrom::Start(offset))?;
-                file.read_exact(&mut bytes)?;
-                if offset + bytes.len() as u64 == t.size {
-                    // If the other computer finds these bytes differ, its
-                    // next try must read the file again.
-                    desk.forget_hash(&t.path);
-                }
-                self.pace.wait(desk.in_a_set(), bytes.len() as u64);
-                Ok((Reply::Block { offset }, bytes))
-            }
-            Request::Unknown => bail!("Update Selecta on that computer to use this"),
-        }
-    }
+/// The exact file a row names, unless it is a linked one.
+fn whole(key: &str) -> Option<Id> {
+    Id::try_from(key.to_owned()).ok()
 }
-
+enum Asked {
+    Here(Id),
+    Away(Box<Away>),
+}
+/// A track that isn't here.
+struct Away {
+    id: Id,
+    transfer: String,
+    size: u64,
+    row: Row,
+    /// The part of the file that is here, and its name once it is whole.
+    partial: PathBuf,
+    target: PathBuf,
+}
 /// Receive a reply, or the reason the other computer gave.
-fn reply(link: &mut Link, current: &dyn Fn() -> bool) -> Result<(Reply, Vec<u8>)> {
-    match link.receive(REPLY, current)? {
+fn within(
+    limit: Duration,
+    link: &mut Link,
+    current: &dyn Fn() -> bool,
+) -> Result<(Reply, Vec<u8>)> {
+    match link.receive(Some(limit), current)? {
         (Reply::Error { message }, _) => bail!("{}", sharing::catalogue::label(&message, 200)),
         found => Ok(found),
     }
@@ -412,10 +423,13 @@ impl Desk {
     fn computer(&self, id: &str) -> Result<Computer> {
         read_book(&self.root)?
             .into_iter()
-            .find(|c| c.id == id && !c.serves)
-            .context("That computer was removed. Add it again")
+            .find(|c| c.id == id && !c.removed)
+            .context(REMOVED)
     }
-    fn keep_computer(&self, name: &str, secret: &Secret, serves: bool) -> Result<Computer> {
+    /// A new link takes the place of an older one with that name.
+    /// ponytail: known by name. Exchange an id if two ever share one.
+    fn keep_computer(&self, name: &str, secret: &Secret, showed: bool) -> Result<Computer> {
+        let _ = self.drop_computer(|c| c.name == name, true);
         let _book = self.computers.book.lock();
         let path = self.root.join(FILE);
         let mut list = if path.try_exists()? {
@@ -435,150 +449,269 @@ impl Desk {
         } else {
             vec![]
         };
-        ensure!(list.len() < MAX_COMPUTERS, "Remove a computer first");
         let computer = Computer {
             id: format!("{:016x}", rand::random::<u64>()),
             name: name.to_owned(),
             secret: *secret,
-            serves,
+            showed,
+            removed: false,
         };
+        list.retain(|c| c.name != name);
         list.push(computer.clone());
-        write_book(&self.root, &list)?;
+        self.save_book(&list)?;
         Ok(computer)
     }
+    fn save_book(&self, list: &[Computer]) -> Result<()> {
+        write_book(&self.root, list)?;
+        self.name_computers(list);
+        Ok(())
+    }
+    fn name_computers(&self, list: &[Computer]) {
+        let shown = list.iter().filter(|c| !c.removed);
+        let names = shown.map(|c| (c.id.clone(), c.name.clone()));
+        *self.computers.names.lock() = names.collect();
+    }
+    /// The linked computers and whether each is online.
+    pub(super) fn linked_computers(&self) -> Vec<Value> {
+        let names = self.computers.names.lock();
+        names
+            .iter()
+            .map(|(id, name)| json!({"id":id,"name":name,"online":self.online(id),"synced":self.computers.sync.time(id)}))
+            .collect()
+    }
+    fn online(&self, id: &str) -> bool {
+        self.links(id) > 0
+    }
+    /// Whether a computer whose link just broke is offline. The kept link knows
+    /// soon.
+    fn gone(&self, id: &str) -> bool {
+        let lost = Instant::now();
+        while self.online(id) && lost.elapsed() < BEAT {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        !self.online(id)
+    }
+    fn links(&self, id: &str) -> usize {
+        self.computers.here.lock().get(id).copied().unwrap_or(0)
+    }
+    /// An answer that takes long, such as a decode. It is worth the wait while
+    /// another link still hears that computer.
+    fn reply(&self, open: &mut Open, current: &dyn Fn() -> bool) -> Result<(Reply, Vec<u8>)> {
+        const LOOK: Duration = Duration::from_millis(500);
+        let asked = Instant::now();
+        loop {
+            let since = Instant::now();
+            let found = within(LOOK, &mut open.link, current);
+            let waits = since.elapsed() >= LOOK && found.as_ref().is_err_and(|e| e.is::<Cut>());
+            let heard = asked.elapsed() < GONE || self.links(&open.here.1) > 1;
+            if !waits || !heard || asked.elapsed() >= REPLY {
+                return found;
+            }
+        }
+    }
+    fn link_computer(self: &Arc<Self>, name: &str, secret: &Secret, showed: bool) -> Result<()> {
+        self.serve_computer(&self.keep_computer(name, secret, showed)?)
+    }
     fn serve_computer(self: &Arc<Self>, computer: &Computer) -> Result<()> {
-        let weak = Arc::downgrade(self);
-        let serving = serve(&computer.secret, &my_name(), move || -> Answer {
-            let mut reader = Reader::new(weak.clone());
-            Box::new(move |request| {
-                let (reply, bytes) = reader.reply(request);
-                (json!(reply), bytes)
-            })
-        })?;
+        let wake = self.keep_link(computer)?;
+        let (weak, id) = (Arc::downgrade(self), computer.id.clone());
+        let (back, there) = (weak.clone(), id.clone());
+        let serving = serve(
+            &computer.secret,
+            computer.showed,
+            &my_name(),
+            move || -> Answer {
+                let mut reader = Reader::new(weak.clone(), &id);
+                Box::new(move |request| {
+                    let (reply, bytes) = reader.reply(request);
+                    (json!(reply), bytes)
+                })
+            },
+            // Whoever comes online second dials, and the other dials back.
+            move || {
+                if let Some(desk) = back.upgrade() {
+                    desk.computers.ready.lock().remove(&there);
+                }
+                let _ = wake.try_send(());
+            },
+        )?;
         self.computers
             .serving
             .lock()
             .insert(computer.id.clone(), serving);
+        if !computer.removed {
+            self.computer_links()?;
+        }
         Ok(())
     }
 
-    /// `{"cmd":"computers","action":...}`. `join`, `browse` and `copy` block
-    /// and take a `job` name of the caller's choice for `view` and `stop`.
-    pub(super) fn computers_request(self: &Arc<Self>, v: &Value) -> Result<Value> {
-        let text = |name: &str| field::<String>(v, name);
-        match v["action"].as_str() {
-            Some("view") => return self.computers_view(),
-            Some("offer") => self.offer_library()?,
-            Some("cancel_offer") => {
-                self.computers.offer.lock().take();
-            }
-            Some("decide") => self
-                .computers
-                .offer
-                .lock()
-                .as_ref()
-                .context("Make a new code")?
-                .decide(field(v, "accept")?)?,
-            Some("remove") => self.remove_computer(&text("id")?)?,
-            Some("stop") => {
-                if let Some(job) = self.computers.jobs.lock().get_mut(&text("job")?) {
-                    job.stop = true;
-                }
-            }
-            Some("saved") => {
-                let id = text("id")?;
-                self.computer(&id)?;
-                return Ok(json!({"list":self.saved_listing(&id),"busy":self.in_a_set()}));
-            }
-            Some(action @ ("join" | "browse" | "copy")) => {
-                return self.job(&text("job")?, |step| {
-                    Ok(match action {
-                        "join" => json!(self.join_library(&text("code")?, &|| step(0, 0))?),
-                        "browse" => json!(self.browse_computer(&text("id")?, &|| step(0, 0))?),
-                        _ => json!(self.copy_from_computer(&text("id")?, &text("key")?, step)?),
-                    })
-                });
-            }
-            _ => bail!("Unknown computers action"),
-        }
-        Ok(Value::Null)
-    }
-
-    /// Run blocking work that `view` reports and `stop` ends.
-    fn job<T>(
-        &self,
-        name: &str,
-        work: impl FnOnce(&dyn Fn(u64, u64) -> bool) -> Result<T>,
-    ) -> Result<T> {
+    /// The idle link, or a new one.
+    fn dial(self: &Arc<Self>, computer: &Computer, current: &dyn Fn() -> bool) -> Result<Open> {
+        let ready = self.computers.ready.lock().remove(&computer.id);
+        if let Some(mut open) = ready
+            && (open.asked.elapsed() < GONE
+                || self.greet(&mut open.link, computer, current).is_ok())
         {
-            let mut jobs = self.computers.jobs.lock();
-            ensure!(!jobs.contains_key(name), "Already started");
-            jobs.insert(name.into(), Job::default());
+            self.wake_link(&computer.id);
+            return Ok(open);
         }
-        let result = work(&|done, total| {
-            let mut jobs = self.computers.jobs.lock();
-            jobs.get_mut(name).is_some_and(|job| {
-                (job.done, job.total) = (done, total);
-                !job.stop
-            })
-        });
-        self.computers.jobs.lock().remove(name);
-        result
+        let mut link = Link::dial(
+            &computer.secret,
+            computer.showed,
+            &my_name(),
+            &computer.name,
+        )?;
+        self.greet(&mut link, computer, current)?;
+        self.wake_link(&computer.id);
+        Ok(Open {
+            link,
+            asked: Instant::now(),
+            here: Here::new(Arc::downgrade(self), &computer.id),
+        })
     }
-
+    /// Either side's removal ends the link on both, also when the other was
+    /// off at the time.
+    fn greet(
+        &self,
+        link: &mut Link,
+        computer: &Computer,
+        current: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        loop {
+            let removed = !self.paired(&computer.id);
+            link.send(&Request::Link { removed }, &[])?;
+            let (Reply::Link { removed: there }, _) = within(GONE, link, current)? else {
+                bail!("Update Selecta on both computers")
+            };
+            if removed {
+                self.drop_computer(|c| c.id == computer.id, true)?;
+                bail!(REMOVED);
+            }
+            if !there {
+                return Ok(());
+            }
+            self.drop_computer(|c| c.id == computer.id, false)?;
+        }
+    }
+    fn wake_link(&self, id: &str) {
+        if let Some(wake) = self.computers.wake.lock().get(id) {
+            let _ = wake.try_send(());
+        }
+    }
+    /// While this lasts, the other computer is asked every `BEAT`. Each
+    /// question keeps the relay awake, so nobody asks for longer than needed.
+    fn watch(&self, id: &str) -> Arc<()> {
+        let idle = !self.watched(id);
+        let watch = self
+            .computers
+            .watching
+            .lock()
+            .entry(id.into())
+            .or_default()
+            .clone();
+        if idle {
+            self.wake_link(id);
+        }
+        watch
+    }
+    fn watched(&self, id: &str) -> bool {
+        let watching = self.computers.watching.lock();
+        self.computers.shown.lock().contains(id)
+            || watching.get(id).is_some_and(|w| Arc::strong_count(w) > 1)
+    }
+    /// Keep an idle link to a computer while both are open. It ends when the
+    /// other one closes. While someone watches, it also tells within seconds
+    /// of a lost network.
+    fn keep_link(self: &Arc<Self>, computer: &Computer) -> Result<Sender<()>> {
+        let (wake, woken) = crossbeam_channel::bounded(1);
+        let (weak, computer) = (Arc::downgrade(self), computer.clone());
+        self.computers
+            .wake
+            .lock()
+            .insert(computer.id.clone(), wake.clone());
+        std::thread::Builder::new()
+            .name("computer-link".into())
+            .spawn(move || {
+                let id = &computer.id;
+                // A computer that isn't there dials when it is back.
+                let mut wait = Duration::MAX;
+                loop {
+                    let woken = woken.recv_timeout(wait);
+                    if woken == Err(RecvTimeoutError::Disconnected) {
+                        return;
+                    }
+                    let Some(desk) = weak.upgrade() else { return };
+                    let ask = woken.is_ok() || desk.watched(id);
+                    let ready = desk.computers.ready.lock().remove(id);
+                    // None yet, or it is in use, or the line broke.
+                    let same = ready.and_then(|mut open| {
+                        if ask {
+                            desk.greet(&mut open.link, &computer, &|| true).ok()?;
+                            open.asked = Instant::now();
+                        } else {
+                            open.link.idle().ok()?;
+                        }
+                        Some(open)
+                    });
+                    let open = same.map_or_else(|| desk.dial(&computer, &|| true), Ok);
+                    wait = match open {
+                        Ok(open) => {
+                            desk.keep_ready(id, open);
+                            BEAT
+                        }
+                        Err(e) if e.downcast_ref::<Cut>().is_some_and(|cut| !cut.1) => GONE,
+                        Err(_) => Duration::MAX,
+                    };
+                }
+            })?;
+        Ok(wake)
+    }
+    /// Unless the link ended meanwhile.
+    fn keep_ready(&self, id: &str, open: Open) {
+        let wake = self.computers.wake.lock();
+        if wake.contains_key(id) {
+            self.computers.ready.lock().insert(id.into(), open);
+        }
+    }
+    /// Say goodbye, so the other computers know at once.
+    pub(crate) fn leave_computers(&self) {
+        self.computers.browser.lock().take();
+        self.computers.sync.stop();
+        self.computers.wake.lock().clear();
+        self.computers.serving.lock().clear();
+        let ready = std::mem::take(&mut *self.computers.ready.lock());
+        drop(ready);
+    }
     /// Answer paired computers. Call once at startup; works offline.
     pub(super) fn start_computers(self: &Arc<Self>) -> Result<()> {
-        for computer in read_book(&self.root)?.iter().filter(|c| c.serves) {
+        let list = match read_book(&self.root) {
+            // Links that went one way.
+            Err(e) if e.is::<serde_json::Error>() => {
+                self.save_book(&[])?;
+                let _ = fs::remove_dir_all(self.root.join(LISTS));
+                bail!("Link your computers again in Settings → Library");
+            }
+            list => list?,
+        };
+        self.name_computers(&list);
+        // What was still arriving when Selecta closed.
+        let folder = self.root.join(FOLDER);
+        self.lib.entries.write().retain(|_, e| {
+            let name = e.path.file_name().unwrap_or_default().to_string_lossy();
+            !e.path.starts_with(&folder)
+                || e.path.is_file()
+                || !folder.join(format!("partial-{name}")).is_file()
+        });
+        for computer in &list {
+            if computer.removed {
+                self.computers.removed.lock().insert(computer.id.clone());
+            }
             self.serve_computer(computer)?;
         }
         Ok(())
     }
-    pub(super) fn computers_view(&self) -> Result<Value> {
-        let list: Vec<_> = read_book(&self.root)?
-            .iter()
-            .map(|c| json!({"id":c.id,"name":c.name,"serves":c.serves}))
-            .collect();
-        let offer = self
-            .computers
-            .offer
-            .lock()
-            .as_ref()
-            .map(|o| json!({"code":o.code,"seconds":o.seconds_left(),"pairing":o.state()}));
-        let jobs = self.computers.jobs.lock().clone();
-        Ok(json!({"computers":list,"offer":offer,"jobs":jobs}))
-    }
-    /// Home: show a new one-time code. An earlier one stops working.
-    pub(super) fn offer_library(self: &Arc<Self>) -> Result<()> {
-        ensure!(
-            read_book(&self.root).map_or(0, |l| l.len()) < MAX_COMPUTERS,
-            "Remove a computer first"
-        );
-        let weak = Arc::downgrade(self);
-        let offer = Offer::open(&my_name(), move |name, secret| {
-            let desk = weak.upgrade().context("Selecta is closing")?;
-            let computer = desk.keep_computer(name, secret, true)?;
-            desk.serve_computer(&computer)
-        })?;
-        *self.computers.offer.lock() = Some(offer);
-        Ok(())
-    }
-    /// Travel: type the code. Blocks until home answers. Returns the name.
-    pub(super) fn join_library(&self, code: &str, current: &dyn Fn() -> bool) -> Result<String> {
-        ensure!(
-            read_book(&self.root).map_or(0, |l| l.len()) < MAX_COMPUTERS,
-            "Remove a computer first"
-        );
-        pair(
-            code,
-            &my_name(),
-            &|name, secret| self.keep_computer(name, secret, false).map(drop),
-            &|secret| {
-                let _ = self.drop_computer(|c| c.secret == *secret);
-            },
-            current,
-        )
-    }
-    fn drop_computer(&self, gone: impl Fn(&Computer) -> bool) -> Result<()> {
+    /// Copied tracks stay. The secret goes once the other computer is `told`.
+    fn drop_computer(&self, gone: impl Fn(&Computer) -> bool, told: bool) -> Result<()> {
         let _book = self.computers.book.lock();
         let mut list = read_book(&self.root)?;
         let ids: Vec<_> = list
@@ -586,16 +719,24 @@ impl Desk {
             .filter(|c| gone(c))
             .map(|c| c.id.clone())
             .collect();
-        // Close first. A failed save must not leave the door open today.
+        // Refuse first. A failed save must not leave the door open today.
         self.computers.removed.lock().extend(ids.iter().cloned());
-        let mut serving = self.computers.serving.lock();
-        for id in &ids {
-            serving.remove(id);
+        self.forget_progress(&ids);
+        list.retain_mut(|c| {
+            let gone = ids.contains(&c.id);
+            c.removed |= gone;
+            !(gone && told)
+        });
+        self.save_book(&list)?;
+        if list.iter().all(|c| c.removed) {
+            self.computers.sync.stop();
         }
-        drop(serving);
-        list.retain(|c| !ids.contains(&c.id));
-        write_book(&self.root, &list)?;
         for id in &ids {
+            if told {
+                self.computers.serving.lock().remove(id);
+                self.computers.wake.lock().remove(id);
+                self.computers.ready.lock().remove(id);
+            }
             for name in [listing_file(id), copies_file(id)] {
                 match fs::remove_file(self.root.join(LISTS).join(name)) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -606,336 +747,27 @@ impl Desk {
         Ok(())
     }
 
-    /// The last answer of a paired computer, for when it is offline. The
-    /// caller has checked the id.
-    fn saved_listing(&self, id: &str) -> Option<Listing> {
-        let bytes = fs::read(self.root.join(LISTS).join(listing_file(id))).ok()?;
-        let mut listing: Listing = serde_json::from_slice(&bytes).ok()?;
-        self.know_copies(id, &mut listing);
-        Some(listing)
-    }
-    fn copies(&self, id: &str) -> HashMap<String, Id> {
-        fs::read(self.root.join(LISTS).join(copies_file(id)))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-    /// A linked row has no identity there until it is read. Fill in the ones
-    /// this computer learned by copying.
-    fn know_copies(&self, id: &str, listing: &mut Listing) {
-        let copies = self.copies(id);
-        for row in &mut listing.rows {
-            row.id = row.id.or_else(|| copies.get(&row.key).copied());
+    fn forget_progress(&self, ids: &[String]) {
+        if !ids.is_empty() {
+            let _files = self.files.lock();
+            let mut data = self.data.lock();
+            for id in ids {
+                self.computers.sync.remove(id);
+                if data.catalog.heard.remove(id).is_some() {
+                    self.save_soon();
+                }
+            }
         }
-    }
-    /// Save under the book's lock, so a removal can't leave a list behind.
-    fn keep_listing(&self, id: &str, listing: &mut Listing) -> Result<()> {
-        let _book = self.computers.book.lock();
-        self.computer(id)?;
-        let folder = self.root.join(LISTS);
-        fs::create_dir_all(&folder)?;
-        store(&folder, &listing_file(id), &serde_json::to_vec(listing)?)?;
-        self.know_copies(id, listing);
-        Ok(())
-    }
-    fn note_copy(&self, id: &str, key: &str, track: Id) -> Result<()> {
-        if Id::try_from(key.to_owned()).is_ok() {
-            return Ok(());
-        }
-        let _book = self.computers.book.lock();
-        self.computer(id)?;
-        let mut copies = self.copies(id);
-        if copies.insert(key.into(), track) == Some(track) {
-            return Ok(());
-        }
-        let folder = self.root.join(LISTS);
-        fs::create_dir_all(&folder)?;
-        store(&folder, &copies_file(id), &serde_json::to_vec(&copies)?)
     }
     /// False once the computer was removed, also for work already running.
     fn paired(&self, id: &str) -> bool {
         !self.computers.removed.lock().contains(id)
     }
-    /// Delete the secret and close the link. Copied tracks stay.
-    pub(super) fn remove_computer(&self, id: &str) -> Result<()> {
-        self.drop_computer(|c| c.id == id)
-    }
-
-    /// Travel: the whole list of the other computer.
-    pub(super) fn browse_computer(&self, id: &str, current: &dyn Fn() -> bool) -> Result<Listing> {
-        let mut link = Link::dial(&self.computer(id)?.secret, &my_name())?;
-        let mut listing = Listing::default();
-        let mut size = 0;
-        let current = &|| self.paired(id) && current();
-        loop {
-            let offset = listing.rows.len();
-            link.send(&Request::List { offset }, &[])?;
-            let (
-                Reply::List {
-                    rows,
-                    total,
-                    withheld,
-                },
-                _,
-            ) = reply(&mut link, current)?
-            else {
-                bail!("Update Selecta on both computers")
-            };
-            let end = rows.is_empty();
-            add_page(&mut listing.rows, &mut size, rows, total)?;
-            listing.withheld = withheld;
-            if end || listing.rows.len() >= total {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-                listing.saved = now.unwrap_or_default().as_millis() as u64;
-                self.keep_listing(id, &mut listing)?;
-                return Ok(listing);
-            }
-        }
-    }
-
-    /// Travel: copy one track, verify it and add it to this library. Returns
-    /// the id to load. `step` gets the bytes so far and the total (0 while
-    /// home prepares the file), several times a second; false stops the copy
-    /// and keeps what arrived for the next try.
-    pub(super) fn copy_from_computer(
-        self: &Arc<Self>,
-        id: &str,
-        key: &str,
-        step: &dyn Fn(u64, u64) -> bool,
-    ) -> Result<Id> {
-        let computer = self.computer(id)?;
-        let step = &|done, total| self.paired(id) && step(done, total);
-        let exact = Id::try_from(key.to_owned()).ok();
-        if let Some(id) = exact.filter(|id| self.complete_track(*id)) {
-            return Ok(id);
-        }
-        let _turn = loop {
-            if let Some(turn) = self
-                .computers
-                .copying
-                .try_lock_for(Duration::from_millis(200))
-            {
-                break turn;
-            }
-            ensure!(step(0, 0), "Stopped");
-        };
-        let done = Cell::new((0, 0));
-        let mut moved = false;
-        let mut tries = 0;
-        loop {
-            let before = done.get().0;
-            let error = match self.fetch(&computer, key, &done, step) {
-                Ok(track) => {
-                    if let Err(e) = self.note_copy(id, key, track) {
-                        crate::logs::line(&format!("copied track not noted. {e:#}"));
-                    }
-                    return Ok(track);
-                }
-                Err(e) => e,
-            };
-            if done.get().0 > before {
-                (moved, tries) = (true, 0);
-            }
-            ensure!(
-                self.paired(id),
-                "That computer was removed, so the copy stopped"
-            );
-            // Without the other computer, an earlier copy is the one to play.
-            // The same file here plays whatever the other computer answered.
-            if !moved
-                && (exact.is_some() || error.is::<Cut>())
-                && step(0, 0)
-                && let Some(track) = exact.or_else(|| self.copies(id).get(key).copied())
-                && let Ok(own) = self.lib.lookup(track)
-                && available_file(&own.path)
-            {
-                return Ok(track);
-            }
-            // Only a link that worked is worth waiting for.
-            if !moved || !error.is::<Cut>() || tries == TRIES {
-                return Err(error);
-            }
-            tries += 1;
-            let until = Instant::now() + Duration::from_millis(500 << tries);
-            while Instant::now() < until {
-                ensure!(step(done.get().0, done.get().1), "Stopped");
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-    }
-    fn fetch(
-        self: &Arc<Self>,
-        computer: &Computer,
-        key: &str,
-        done: &Cell<(u64, u64)>,
-        step: &dyn Fn(u64, u64) -> bool,
-    ) -> Result<Id> {
-        let current = || step(done.get().0, done.get().1);
-        let mut link = Link::dial(&computer.secret, &my_name())?;
-        link.send(&Request::Track { key: key.into() }, &[])?;
-        let (Reply::Track(track), _) = reply(&mut link, &current)? else {
-            bail!("Update Selecta on both computers")
-        };
-        let extension = track.extension.as_str();
-        ensure!(
-            track.id != Id::default()
-                && Id::try_from(key.to_owned()).map_or(true, |id| id == track.id)
-                && (1..=MAX_FILE).contains(&track.size)
-                && extension.len() <= 5
-                && extension.bytes().all(|c| c.is_ascii_alphanumeric())
-                && music_file(Path::new(&format!("track.{extension}"))),
-            "The other computer sent an unsupported track"
-        );
-        let mut row = Row {
-            id: track.id.to_string(),
-            title: sharing::catalogue::label(&track.title, 1000),
-            artist: sharing::catalogue::label(&track.artist, 1000),
-            key: sharing::catalogue::label(&track.musical_key, 100),
-            bpm: None,
-            audio: None,
-            analysis: None,
-        };
-        let analysis = Analysis {
-            marks: track.marks,
-            has_grid: track.has_grid,
-            tagged: track.tagged,
-            notes: track.notes,
-        };
-        // The file may be here already, without a grid or cues.
-        let own = self.lib.lookup(track.id).ok();
-        let own = own.filter(|own| available_file(&own.path));
-        if own
-            .as_ref()
-            .is_some_and(|own| !self.completes(own, &analysis))
-        {
-            return Ok(track.id);
-        }
-        row.analysis = Some(analysis);
-        let import = |entry| {
-            ensure!(current(), "Stopped");
-            self.import_track(&row, entry)
-        };
-        if let Some(own) = own {
-            return import(own);
-        }
-        let folder = self.root.join(FOLDER);
-        fs::create_dir_all(&folder)?;
-        ensure!(
-            available_folder(&folder),
-            "Invalid folder for copied tracks"
-        );
-        let target = folder.join(format!("{}.{extension}", track.id));
-        if let Ok(found) = scan(&target)
-            && found.id == track.id
-        {
-            return import(found);
-        }
-        let partial = folder.join(format!("partial-{}.{extension}", track.id));
-        // Copies someone stopped and never came back to.
-        for old in fs::read_dir(&folder)?.flatten() {
-            let stale = old.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
-                t.elapsed()
-                    .is_ok_and(|age| age > Duration::from_secs(7 * 24 * 3600))
-            });
-            if stale
-                && old.path() != partial
-                && old.file_name().to_string_lossy().starts_with("partial-")
-            {
-                let _ = fs::remove_file(old.path());
-            }
-        }
-        let received = self.receive(
-            &mut link,
-            &track.transfer,
-            track.size,
-            &partial,
-            done,
-            &current,
-        );
-        if received.as_ref().is_err_and(|e| e.is::<NoSpace>()) {
-            let _ = fs::remove_file(&partial);
-        }
-        received?;
-        drop(link);
-        let found = scan_while(&partial, &current);
-        ensure!(current(), "Stopped");
-        if !found.as_ref().is_ok_and(|e| e.id == track.id) {
-            fs::remove_file(&partial)?;
-            bail!("The copy doesn’t match the original, so it was discarded. Load it again");
-        }
-        fs::rename(&partial, &target)?;
-        let mut entry = found?;
-        entry.path = target;
-        import(entry)
-    }
-    /// A copy must leave a recording its space, on any drive they share.
-    fn check_space(&self, folder: &Path, bytes: u64) -> Result<()> {
-        let free = takes::free_bytes(folder);
-        #[cfg(test)]
-        let free = self.computers.free.lock().or(free);
-        ensure!(takes::leaves_room(free, bytes), NoSpace);
+    /// End the link on both computers.
+    pub(super) fn remove_computer(self: &Arc<Self>, id: &str) -> Result<()> {
+        self.computer(id)?;
+        self.drop_computer(|c| c.id == id, false)?;
+        self.wake_link(id);
         Ok(())
-    }
-    /// Fill `partial` from where an earlier try stopped. The caller checks
-    /// the whole file, so a damaged start can't survive.
-    fn receive(
-        &self,
-        link: &mut Link,
-        transfer: &str,
-        size: u64,
-        partial: &Path,
-        done: &Cell<(u64, u64)>,
-        current: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        const STEP: u64 = BLOCK as u64;
-        let folder = partial.parent().context("Invalid folder")?;
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(partial)?;
-        let had = file.metadata()?.len();
-        let mut have = if had > size { 0 } else { had - had % STEP };
-        if had == size {
-            have = size;
-        }
-        file.set_len(have)?;
-        file.seek(SeekFrom::Start(have))?;
-        done.set((have, size));
-        if have < size {
-            self.check_space(folder, size - have)?;
-        }
-        let mut checked = Instant::now();
-        let mut asked = have;
-        let mut pace = Pace(Instant::now());
-        while have < size {
-            let careful = self.in_a_set();
-            let window = if careful { 1 } else { WINDOW as u64 };
-            while asked < size && asked - have < window * STEP {
-                pace.wait(careful, STEP);
-                let request = Request::Block {
-                    transfer: transfer.into(),
-                    offset: asked,
-                };
-                link.send(&request, &[])?;
-                asked += STEP.min(size - asked);
-            }
-            let (Reply::Block { offset }, bytes) = reply(link, current)? else {
-                bail!("Update Selecta on both computers")
-            };
-            ensure!(
-                offset == have && bytes.len() as u64 == STEP.min(size - have),
-                "The other computer sent the wrong part of the file"
-            );
-            if checked.elapsed() >= SPACE {
-                self.check_space(folder, size - have)?;
-                checked = Instant::now();
-            }
-            file.write_all(&bytes).map_err(unsaved)?;
-            have += bytes.len() as u64;
-            done.set((have, size));
-            ensure!(current(), "Stopped");
-        }
-        file.sync_all().map_err(unsaved)
     }
 }

@@ -7,9 +7,9 @@ use url::Url;
 // web flow, has no account privileges, and is distinct from a client secret.
 pub(super) const PUBLIC_CLIENT: &str = "ryZ8LuyQVPqbK2mBX2Hwt4qSMtnWuTYSqBPO92yQ";
 
-const CLOSED: &str = "You closed the Beatport window. Sign in again when you’re ready.";
+const CLOSED: &str = "Sign-in cancelled";
 const DENIED: &str = "Beatport didn’t approve the sign-in. Try again.";
-const NO_ACCESS: &str = "Beatport doesn’t let this account connect to apps like Selecta. Music on this computer still works.";
+const NO_ACCESS: &str = "Beatport doesn’t let this account connect to apps like Selecta.";
 const NO_CODE: &str =
     "Beatport didn’t send Selecta a sign-in. Try again. Details are in Help → Diagnostics.";
 const OTHER: &str = "Beatport asked for something Selecta can’t open. Sign in at beatport.com in your browser, finish what it asks, then try again here.";
@@ -73,6 +73,15 @@ enum Step {
     Block,
 }
 
+fn secure_host(url: &Url) -> Option<&str> {
+    url.host_str().filter(|_| {
+        url.scheme() == "https"
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
 /// What to do with an address before the window opens it.
 fn step(url: &Url, state: &str, clicked: bool, redirected: bool) -> Step {
     // Selecta can't know which return address Beatport has on file. Only
@@ -85,12 +94,7 @@ fn step(url: &Url, state: &str, clicked: bool, redirected: bool) -> Step {
     {
         return answer(url, state);
     }
-    let Some(host) = url.host_str().filter(|_| {
-        url.scheme() == "https"
-            && url.port().is_none()
-            && url.username().is_empty()
-            && url.password().is_none()
-    }) else {
+    let Some(host) = secure_host(url) else {
         return if redirected {
             Step::Failed(OTHER)
         } else {
@@ -286,15 +290,12 @@ pub(super) fn sign_in(
 type Outcome = std::sync::mpsc::Sender<Result<Zeroizing<String>, &'static str>>;
 
 #[cfg(windows)]
-fn open(
+fn sign_in_window(
     app: &tauri::AppHandle,
     label: &str,
     data: &Path,
-    start: Url,
-    state: &str,
     stand_in: Option<u16>,
-    tx: Outcome,
-) -> Result<()> {
+) -> Result<tauri::WebviewWindow> {
     let main = app.get_webview_window("main").context("no main window")?;
     let scale = main.scale_factor()?;
     let (at, size) = (main.outer_position()?, main.outer_size()?);
@@ -330,6 +331,20 @@ fn open(
         middle(at.x, size.width, width),
         middle(at.y, size.height, height),
     ))?;
+    Ok(w)
+}
+
+#[cfg(windows)]
+fn open(
+    app: &tauri::AppHandle,
+    label: &str,
+    data: &Path,
+    start: Url,
+    state: &str,
+    stand_in: Option<u16>,
+    tx: Outcome,
+) -> Result<()> {
+    let w = sign_in_window(app, label, data, stand_in)?;
     let closed = tx.clone();
     w.on_window_event(move |e| {
         if matches!(e, tauri::WindowEvent::Destroyed) {
@@ -348,6 +363,9 @@ fn open(
         }
     })?;
     w.show()?;
+    if stand_in.is_some() {
+        crate::caption::behind_desktop_work(&w)?;
+    }
     Ok(())
 }
 

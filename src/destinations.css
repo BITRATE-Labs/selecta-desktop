@@ -1,0 +1,26 @@
+.destinations,
+.destinations > span,
+.destinations button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.destinations {
+  margin-right: 14px;
+}
+.destinations > span {
+  margin-left: 8px;
+}
+.destinations .vjLook {
+  width: 36px;
+}
+.destinations > span > img {
+  width: 30px;
+  height: 26px;
+  image-rendering: pixelated;
+}
+.destinations button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: #163b3b;
+  color: var(--accent);
+}

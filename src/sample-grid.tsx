@@ -176,22 +176,19 @@ const Bars = memo(function Bars({ bins }: { bins: Peak[] }) {
   return <canvas aria-hidden="true" ref={node} />;
 });
 
-export function SampleGrid({
-  track: t,
-  range: r,
-  update,
-  position,
-  fades,
-}: {
+type GridProps = {
   track: Sound;
   range: Range;
   update: (x: Range) => void;
   position?: number | null;
+  playFrom?: (frame: number) => void;
   fades?: { fade_in: number; fade_out: number; curve: string };
-}) {
-  const recording = !!fades;
-  const timeOnly = t.beatgrid === false;
-  const { start, end, width, step } = viewport(t, r);
+};
+
+type WindowBounds = ReturnType<typeof viewport>;
+type Ruler = { width: number; em: number };
+
+function useWave(t: Sound, { start, end }: WindowBounds, recording: boolean) {
   const [wave, paint] = useState<{
     id: string;
     from: number;
@@ -221,6 +218,172 @@ export function SampleGrid({
       keep = false;
     };
   }, [start, end, t.id, t.set, whole, recording]);
+  const detailed = wave?.id === t.id && wave.from === start && wave.to === end;
+  const fallback = useMemo(
+    () =>
+      whole
+        ? t.overview
+        : t.overview.slice(
+            Math.floor((t.overview.length * start) / t.frames),
+            Math.ceil((t.overview.length * end) / t.frames),
+          ),
+    [whole, t, start, end],
+  );
+  return detailed ? wave.bins : fallback;
+}
+
+// The playback cursor moves on every callback. Grid labels only move with
+// the viewport, the selection or a resize.
+function layoutTicks(
+  t: Sound,
+  r: Range,
+  { start, end, width, step }: WindowBounds,
+  ruler: Ruler,
+  recording: boolean,
+) {
+  const pct = (n: number) => (100 * (n - start)) / width;
+  const ticks = [];
+  const spacing = beat(t) * step;
+  const x = (frame: number) => (pct(frame) * ruler.width) / (100 * ruler.em);
+  const right = ruler.width / ruler.em;
+  const flag = x(r.start);
+  const flipStart = flag > right - 4;
+  const flipEnd = x(r.end) < 5;
+  const labelWidth = recording ? 8.6 : 5;
+  let last = -Infinity;
+  for (
+    let n = Math.ceil((start - t.marks.grid) / spacing);
+    n * spacing + t.marks.grid <= end;
+    n++
+  ) {
+    const frame = n * spacing + t.marks.grid;
+    const left = x(frame);
+    const clear =
+      flag < 0 ||
+      flag > right ||
+      left + labelWidth < flag - (flipStart ? 4 : 0) ||
+      left > flag + (flipStart ? 0 : 4);
+    const label =
+      clear && left + labelWidth <= right && left >= last + labelWidth;
+    if (label) last = left;
+    ticks.push(
+      <span className="cutTick" key={n} style={{ left: pct(frame) + "%" }}>
+        {label && <b>{readout(t, frame)}</b>}
+      </span>,
+    );
+  }
+  return { ticks, flipStart, flipEnd };
+}
+
+function GridBar({
+  track: t,
+  range: r,
+  update,
+  bounds: { step, width },
+  minimum,
+  setZoom,
+}: Pick<GridProps, "track" | "range" | "update"> & {
+  bounds: WindowBounds;
+  minimum: number;
+  setZoom: (factor: number) => void;
+}) {
+  const timeOnly = t.beatgrid === false;
+  const n = (r.end - r.start) / beat(t);
+  const aligned = Math.abs(n - Math.round(n)) < 0.0002;
+  return (
+    <div className="cutBar">
+      <button
+        aria-pressed={!r.free}
+        data-id="cut-snap"
+        onClick={() =>
+          update(
+            r.free
+              ? revise(t, { ...r, free: false }, r.edge, r[r.edge])
+              : { ...r, free: true },
+          )
+        }
+      >
+        <Icon name="snap" size={15} />
+        {r.free ? "Free" : "Snap"}
+      </button>
+      <div className="cutSteps" role="group" aria-label="Grid detail">
+        {steps.map((size, i) => (
+          <button
+            key={size}
+            data-id={"cut-step-" + size}
+            aria-pressed={step === size}
+            onClick={() =>
+              update({
+                ...r,
+                zoom: i,
+                width: preset(t, i),
+                center: r[r.edge],
+              })
+            }
+            data-hint={
+              timeOnly
+                ? size + " seconds per division"
+                : size + (size === 1 ? " beat" : " beats") + " per division"
+            }
+          >
+            {size}
+            {timeOnly ? "s" : ""}
+          </button>
+        ))}
+      </div>
+      <div className="zoom" role="group" aria-label="Waveform zoom">
+        <Icon name="waves" size={16} />
+        <button
+          data-id="cut-minus"
+          aria-label="Zoom out"
+          disabled={width >= t.frames}
+          onClick={() => setZoom(2)}
+        >
+          <Icon name="minus" size={14} />
+        </button>
+        <span
+          className="zoomCount"
+          data-hint={
+            timeOnly || width < beat(t) ? "Time visible" : "Beats visible"
+          }
+        >
+          {width < beat(t)
+            ? Math.round((width / HZ) * 1000) + " ms"
+            : timeOnly
+              ? Number((width / HZ).toFixed(1)) + "s"
+              : visibleBeats(width / beat(t))}
+        </span>
+        <button
+          data-id="cut-plus"
+          aria-label="Zoom in"
+          disabled={width <= minimum}
+          onClick={() => setZoom(0.5)}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+      <span className="cutDuration">
+        {aligned && !timeOnly
+          ? Math.round(n) + (Math.round(n) === 1 ? " beat" : " beats") + " · "
+          : ""}
+        {((r.end - r.start) / HZ).toFixed(2)} s
+      </span>
+    </div>
+  );
+}
+
+export function SampleGrid({
+  track: t,
+  range: r,
+  update,
+  position,
+  playFrom,
+  fades,
+}: GridProps) {
+  const recording = !!fades;
+  const bounds = useMemo(() => viewport(t, r), [t, r]);
+  const { start, width, step, end } = bounds;
+  const bins = useWave(t, bounds, recording);
   const pad = useRef<HTMLDivElement>(null);
   const [ruler, measure] = useState({ width: 900, em: 10 });
   useLayoutEffect(() => {
@@ -303,48 +466,9 @@ export function SampleGrid({
   function focus(edge: Edge) {
     update({ ...r, edge, center: r[edge] });
   }
-  const ticks = [];
-  const spacing = beat(t) * step;
-  const x = (frame: number) => (pct(frame) * ruler.width) / (100 * ruler.em);
-  const right = ruler.width / ruler.em;
-  const flag = x(r.start);
-  const flipStart = flag > right - 4;
-  const flipEnd = x(r.end) < 5;
-  const labelWidth = recording ? 8.6 : 5;
-  let last = -Infinity;
-  for (
-    let n = Math.ceil((start - t.marks.grid) / spacing);
-    n * spacing + t.marks.grid <= end;
-    n++
-  ) {
-    const frame = n * spacing + t.marks.grid;
-    const left = x(frame);
-    const clear =
-      flag < 0 ||
-      flag > right ||
-      left + labelWidth < flag - (flipStart ? 4 : 0) ||
-      left > flag + (flipStart ? 0 : 4);
-    const label =
-      clear && left + labelWidth <= right && left >= last + labelWidth;
-    if (label) last = left;
-    ticks.push(
-      <span className="cutTick" key={n} style={{ left: pct(frame) + "%" }}>
-        {label && <b>{readout(t, frame)}</b>}
-      </span>,
-    );
-  }
-  const n = (r.end - r.start) / beat(t);
-  const aligned = Math.abs(n - Math.round(n)) < 0.0002;
-  const detailed = wave?.id === t.id && wave.from === start && wave.to === end;
-  const fallback = useMemo(
-    () =>
-      whole
-        ? t.overview
-        : t.overview.slice(
-            Math.floor((t.overview.length * start) / t.frames),
-            Math.ceil((t.overview.length * end) / t.frames),
-          ),
-    [whole, t, start, end],
+  const { ticks, flipStart, flipEnd } = useMemo(
+    () => layoutTicks(t, r, bounds, ruler, recording),
+    [t, r, bounds, ruler, recording],
   );
   return (
     <div
@@ -358,84 +482,14 @@ export function SampleGrid({
       data-grid={t.marks.grid}
       data-beat={beat(t)}
     >
-      <div className="cutBar">
-        <button
-          aria-pressed={!r.free}
-          data-id="cut-snap"
-          onClick={() =>
-            update(
-              r.free
-                ? revise(t, { ...r, free: false }, r.edge, r[r.edge])
-                : { ...r, free: true },
-            )
-          }
-        >
-          <Icon name="snap" size={15} />
-          {r.free ? "Free" : "Snap"}
-        </button>
-        <div className="cutSteps" role="group" aria-label="Grid detail">
-          {steps.map((size, i) => (
-            <button
-              key={size}
-              data-id={"cut-step-" + size}
-              aria-pressed={step === size}
-              onClick={() =>
-                update({
-                  ...r,
-                  zoom: i,
-                  width: preset(t, i),
-                  center: r[r.edge],
-                })
-              }
-              data-hint={
-                timeOnly
-                  ? size + " seconds per division"
-                  : size + (size === 1 ? " beat" : " beats") + " per division"
-              }
-            >
-              {size}
-              {timeOnly ? "s" : ""}
-            </button>
-          ))}
-        </div>
-        <div className="zoom" role="group" aria-label="Waveform zoom">
-          <Icon name="waves" size={16} />
-          <button
-            data-id="cut-minus"
-            aria-label="Zoom out"
-            disabled={width >= t.frames}
-            onClick={() => setZoom(2)}
-          >
-            <Icon name="minus" size={14} />
-          </button>
-          <span
-            className="zoomCount"
-            data-hint={
-              timeOnly || width < beat(t) ? "Time visible" : "Beats visible"
-            }
-          >
-            {width < beat(t)
-              ? Math.round((width / HZ) * 1000) + " ms"
-              : timeOnly
-                ? Number((width / HZ).toFixed(1)) + "s"
-                : visibleBeats(width / beat(t))}
-          </span>
-          <button
-            data-id="cut-plus"
-            aria-label="Zoom in"
-            disabled={width <= minimum}
-            onClick={() => setZoom(0.5)}
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        </div>
-        <span className="cutDuration">
-          {aligned && !timeOnly
-            ? Math.round(n) + (Math.round(n) === 1 ? " beat" : " beats") + " · "
-            : ""}
-          {((r.end - r.start) / HZ).toFixed(2)} s
-        </span>
-      </div>
+      <GridBar
+        track={t}
+        range={r}
+        update={update}
+        bounds={bounds}
+        minimum={minimum}
+        setZoom={setZoom}
+      />
       <div
         ref={pad}
         className="cutWave"
@@ -484,7 +538,7 @@ export function SampleGrid({
         }}
       >
         <div className="cutSignal">
-          <Bars bins={detailed ? wave.bins : fallback} />
+          <Bars bins={bins} />
         </div>
         {ticks}
         <div
@@ -563,6 +617,27 @@ export function SampleGrid({
         {position != null && (
           <i className="cutCursor" style={{ left: pct(position) + "%" }} />
         )}
+        {playFrom && (
+          <div
+            className="cutPlay"
+            data-id="cut-play"
+            data-hint="Play from here"
+            style={{
+              left: `calc(${within(r.start)}% + ${pct(r.start) < 0 ? 0 : 4}rem)`,
+              right: `calc(${100 - within(r.end)}% + ${pct(r.end) > 100 ? 0 : 2}rem)`,
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0 || e.shiftKey) return;
+              e.stopPropagation();
+              const box = pad.current!.getBoundingClientRect();
+              playFrom(
+                Math.round(
+                  start + (width * (e.clientX - box.left)) / box.width,
+                ),
+              );
+            }}
+          />
+        )}
       </div>
       <div
         className="cutOverview"
@@ -614,6 +689,12 @@ export function SampleGrid({
             style={{ left: (100 * frame) / t.frames + "%" }}
           />
         ))}
+        {position != null && (
+          <span
+            className="cutCursor"
+            style={{ left: (100 * position) / t.frames + "%" }}
+          />
+        )}
         <Navigator
           view={view}
           length={t.frames}

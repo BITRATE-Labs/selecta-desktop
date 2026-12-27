@@ -1,55 +1,53 @@
 .obsConnect,
 .obsConnect form {
   display: grid;
-  gap: 0.9rem;
+  gap: 1rem;
   min-width: 0;
 }
 .obsConnect {
-  padding: 1.2rem 0;
-  font-size: 1.25rem;
+  max-width: 44rem;
+  font-size: 1.35rem;
   overflow-wrap: anywhere;
 }
-.obsConnect .obsConnectRow {
+.obsConnect :is(label, .obsRow) {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: row;
   align-items: center;
-  gap: 0.7rem 1.1rem;
-}
-.obsConnect .obsConnectRow > span,
-.obsConnect figcaption {
-  color: var(--muted);
-}
-.obsConnect .obsConnectRow label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
+  justify-content: space-between;
+  gap: 1rem;
   margin: 0;
-  min-width: 0;
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+  color: var(--ink);
 }
-.obsConnect input[type="number"] {
-  width: 8rem;
-}
-.obsConnect input[type="password"] {
+.obsConnect :is(select, input) {
   width: 16rem;
   min-width: 0;
+  max-width: none;
+}
+#obs-panel .obsConnect {
+  margin-block: 1.6rem;
+}
+.obsRow > span {
+  color: var(--muted);
+}
+.obsButtons {
+  display: flex;
+  gap: 0.8rem;
+}
+.obsButtons button:first-child,
+.obsConnect .primary {
+  flex: 1;
 }
 .obsConnect .obsOnline {
   color: var(--green);
 }
-.obsConnect .obsWarning,
-.obsConnect .obsWarning > span {
+.obsConnect .obsWarning {
   color: var(--amber);
 }
-.obsConnect p,
-.obsConnect figure {
+.obsConnect p {
   margin: 0;
-}
-.obsConnect img {
-  display: block;
-  width: min(100%, 640px);
-  aspect-ratio: 16/9;
-  background: black;
-  margin-bottom: 0.5rem;
 }
 .obsConnect .obsBad {
   color: var(--red);
@@ -115,25 +113,15 @@ footer:not(.browsing) {
   color: inherit;
   font: inherit;
 }
-.visualsNote {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem 1.1rem;
-  margin: 1.2rem 0 0;
-  padding: 0.8rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  font-size: 1.3rem;
-}
 .visualsNote strong {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  margin-right: 0.8rem;
 }
 .visualsNote:is(.in-obs, .on-air) strong {
   color: var(--green);
 }
-.visualsNote small {
-  color: var(--muted);
+.visualsNote button {
+  margin-left: 0.8rem;
 }

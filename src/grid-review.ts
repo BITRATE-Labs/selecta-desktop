@@ -2,13 +2,16 @@ import type { Marks, Song } from "./api";
 import { compareGrids } from "./editor-time.ts";
 import { gridOrigin } from "./room-cues.ts";
 
-type Timing = Pick<Marks, "grid" | "bpm" | "bar_offset" | "phrase_offset">;
+type Timing = Pick<Marks, "grid" | "bpm">;
+/** What a DJ refuses: this measured grid, whatever becomes of their own. */
+export const gridKey = ({ grid, bpm }: Timing) => grid + "/" + bpm;
+
 export function gridReview(song: Song, marks: Timing, hz: number) {
   const draft = song.analysis;
   if (!draft || song.remote || "roomGrid" in song) return;
   // Legacy manual edits protected every field before individual pins existed.
   const pins = song.mine?.pinned;
-  if ((song.mine?.manual && !pins?.length) || pins?.includes("phrases")) return;
+  if (song.mine?.manual && !pins?.length) return;
   const origin = gridOrigin(song);
   const imported =
     origin && ["rekordbox", "provider", "rebased", "linked"].includes(origin);
@@ -22,9 +25,7 @@ export function gridReview(song: Song, marks: Timing, hz: number) {
     !(multiple && song.tagged && !origin && !pins?.includes("bpm"))
   )
     return;
-  // Imported beat grids don't establish phrase groupings. The editor
-  // can still compare inferred groups without interrupting a load.
-  const comparison = compareGrids(marks, draft, hz, false);
+  const comparison = compareGrids(marks, draft, hz);
   if (!comparison) return;
   if (multiple) {
     comparison.label = marks.bpm + " → " + draft.bpm + " BPM";
@@ -42,15 +43,13 @@ export function gridReview(song: Song, marks: Timing, hz: number) {
     comparison.label =
       "MP3 beats " + Math.abs(comparison.value) + " ms earlier";
   }
-  const stamp = (m: Timing) =>
-    [m.grid, m.bpm, m.bar_offset ?? 0, m.phrase_offset ?? 0].join("/");
   return {
     ...comparison,
     source: origin ? undefined : "File BPM tag",
-    key: [origin ?? "tag", stamp(marks), stamp(draft)].join(":"),
+    key: gridKey(draft),
   };
 }
-type Review = NonNullable<ReturnType<typeof gridReview>>;
+type Review = { key: string };
 export function reviewStore(storage?: Pick<Storage, "getItem" | "setItem">) {
   const key = "selecta.gridReviews.v1";
   const listeners = new Set<() => void>();
@@ -60,12 +59,18 @@ export function reviewStore(storage?: Pick<Storage, "getItem" | "setItem">) {
     const saved = JSON.parse(storage.getItem(key) ?? "[]");
     if (Array.isArray(saved))
       rows = new Map(
-        saved.filter(
-          (r) =>
-            Array.isArray(r) &&
-            typeof r[0] === "string" &&
-            typeof r[1] === "string",
-        ),
+        saved
+          .filter(
+            (r) =>
+              Array.isArray(r) &&
+              typeof r[0] === "string" &&
+              typeof r[1] === "string",
+          )
+          // 0.8.0 also kept the DJ's own grid, and two phrase offsets.
+          .map(([id, key]) => [
+            id,
+            key.replace(/^(\?*).*:(.*)\/\d\/\d$/, "$1$2"),
+          ]),
       );
   } catch {
     /* In-memory decisions still work without storage. */
@@ -102,7 +107,10 @@ export function reviewStore(storage?: Pick<Storage, "getItem" | "setItem">) {
       return true;
     },
     keep: (id: string, r: Review) => change(id, r.key),
-    clear: (id: string) => change(id),
+    // A refusal stays.
+    clear(id: string) {
+      if (rows.get(id)?.startsWith("?")) change(id);
+    },
   };
 }
 export const reviews = reviewStore();
@@ -111,8 +119,7 @@ export function suggestedMarks(
   current: Marks,
   draft: NonNullable<Song["analysis"]>,
 ): Marks {
-  const { grid, bpm, bar_offset, phrase_offset } = draft;
-  return { ...current, grid, bpm, bar_offset, phrase_offset };
+  return { ...current, grid: draft.grid, bpm: draft.bpm };
 }
 export const gridChoices = ["accept", "compare", "later", "keep"] as const;
 export type GridChoice = (typeof gridChoices)[number];

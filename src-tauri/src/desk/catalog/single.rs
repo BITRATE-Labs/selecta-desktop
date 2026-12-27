@@ -6,7 +6,6 @@ use super::*;
 use folders::lookup_key;
 use std::io::Read;
 
-type Labels = HashMap<String, HashMap<String, String>>;
 pub(in crate::desk) struct Review {
     ticket: String,
     lists: Vec<List>,
@@ -127,6 +126,7 @@ fn read(file: &Path, index: &HashMap<String, String>) -> Result<Review> {
                 .into_owned(),
             folder: vec![],
             ids,
+            ..Default::default()
         }]
     };
     ensure!(!lists.is_empty(), "No playlists found in this file");
@@ -298,7 +298,6 @@ impl Desk {
         };
         self.import_job(true, || {
             let local = self.link_reference_file(&key, &id, index, &path, expected)?;
-            self.prepare_grids(vec![local]);
             Ok(json!({"id":local}))
         })
     }
@@ -326,9 +325,7 @@ impl Desk {
         let mut data = self.data.lock();
         let c = &mut data.catalog;
         ensure!(
-            id.starts_with("ref:")
-                && c.playlist_references.contains_key(id)
-                && !c.selecta_links.contains_key(key),
+            id.starts_with("ref:") && c.playlist_references.contains_key(id),
             "Choose a reference in an editable playlist"
         );
         let at = c

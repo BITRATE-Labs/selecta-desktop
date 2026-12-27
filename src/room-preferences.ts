@@ -1,3 +1,4 @@
+import { getSetting, setSettings } from "./settings-store.ts";
 export type Listing = {
   name: string;
   listed: boolean;
@@ -5,35 +6,37 @@ export type Listing = {
   reactions: boolean;
   openControl: boolean;
 };
-const key = "selecta-room-defaults";
-const defaults: Listing = {
-  name: "",
-  listed: false,
-  requests: true,
-  reactions: true,
-  openControl: true,
-};
+const title = "selecta-last-room-title-v2";
 export function roomDefaults(): Listing {
+  let name = "";
   try {
-    const data = JSON.parse(localStorage.getItem(key) ?? "{}");
-    const result = {
-      ...defaults,
-      name: (typeof data?.name === "string"
-        ? data.name
-        : (localStorage.getItem("selecta-last-room-title") ?? "")
-      ).slice(0, 40),
-    };
-    for (const k of ["listed", "requests", "reactions", "openControl"] as const)
-      if (typeof data?.[k] === "boolean") result[k] = data[k];
-    return result;
+    name =
+      localStorage.getItem(title) ??
+      JSON.parse(localStorage.getItem("selecta-room-defaults") ?? "{}")?.name ??
+      localStorage.getItem("selecta-last-room-title") ??
+      "";
   } catch {
-    return { ...defaults };
+    /* The room can still open without a saved name. */
   }
+  return {
+    name: typeof name === "string" ? name.slice(0, 40) : "",
+    listed: getSetting("room.listed"),
+    requests: getSetting("room.requests"),
+    reactions: getSetting("room.reactions"),
+    openControl: getSetting("room.openControl"),
+  };
 }
-export function rememberRoom(change: Partial<Listing>) {
-  try {
-    localStorage.setItem(key, JSON.stringify({ ...roomDefaults(), ...change }));
-  } catch {
-    /* Storage is optional. */
+export function rememberRoom({ name, ...change }: Partial<Listing>) {
+  if (name !== undefined) {
+    try {
+      localStorage.setItem(title, name);
+    } catch {
+      /* Storage is optional. */
+    }
   }
+  setSettings(
+    Object.fromEntries(
+      Object.entries(change).map(([k, v]) => ["room." + k, v]),
+    ),
+  );
 }

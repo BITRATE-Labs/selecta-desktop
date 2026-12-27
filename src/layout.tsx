@@ -1,59 +1,77 @@
 import { deckCounts } from "./deck-order";
-import { transportDefault, transports, transportValid } from "./control-stats";
+import { transportValid, type Transport } from "./control-stats";
 import { waveScales } from "./visible-audio";
 import {
   createContext,
   useContext,
   useEffect,
-  useMemo,
+  useSyncExternalStore,
   useState,
   type CSSProperties,
 } from "react";
 import { Icon, type Glyph } from "./icons";
 import { complain } from "./api";
 import { desktop } from "./computers";
-import { settings } from "./settings-registry";
+import { rules, rows } from "./settings-registry";
+import {
+  bookKey,
+  defaultValue,
+  layoutKey,
+  layoutPreset,
+  presets,
+  views,
+  type Defaults,
+} from "./settings-values";
+import {
+  getSetting,
+  seen,
+  setSettings,
+  subscribeSettings,
+} from "./settings-store";
+import { Reset, reset } from "./reset-setting";
+import { keys } from "./shortcuts";
 import type { WaveColor } from "./wave-painter";
 
-export const views = ["stack", "mix", "browse"] as const;
+export { views, presets };
 export type View = (typeof views)[number];
 export const viewName = { mix: "Split", stack: "Stacked", browse: "Browse" };
 export const columnName = {
   artist: "Artist",
-  key: "Key",
   bpm: "BPM",
-  plays: "Plays",
+  key: "Key",
   length: "Time",
-  album: "Album",
   genre: "Genre",
-  rating: "Rating",
-  date: "Date added",
-  last: "Last played",
   label: "Label",
-  mix: "Mix",
+  album: "Album",
   year: "Year",
-  comments: "Comments",
-  file: "File",
-  kind: "Format",
-  bitrate: "Bitrate",
-  sample: "Sample rate",
-  size: "Size",
-  composer: "Composer",
-  remixer: "Remixer",
-  grouping: "Grouping",
-  number: "Track no.",
-  disc: "Disc",
+  // Reuse the saved column key, width and sort order.
+  comments: "Note",
+  playlistNote: "Playlist note",
   colour: "Color",
-  cue: "Cue",
-  drop: "Drop",
-  edit: "Edit ID",
-  local: "Local plays",
-  source: "Source plays",
+  rating: "Rating",
+  plays: "Plays",
+  last: "Last played",
+  date: "Date added",
   count: "Cue count",
+  grouping: "Grouping",
+  // Not "source", which was Source plays in a saved pane.
+  from: "Source",
+  kind: "Format",
   info: "Location",
 };
 export type Column = keyof typeof columnName;
 export const columns = Object.keys(columnName) as Column[];
+export const columnGroups = {
+  Track: columns.slice(0, columns.indexOf("comments")),
+  "Your info": columns.slice(
+    columns.indexOf("comments"),
+    columns.indexOf("from"),
+  ),
+  File: columns.slice(columns.indexOf("from")),
+};
+export const defaultFields = (
+  defaultValue("browse.columns") as { fields: Column[] }
+).fields;
 
 export const hues = {
   Lagoon: "#39dce2",
@@ -72,108 +90,41 @@ const waveColors: Record<WaveColor, string> = {
   rgb: "RGB",
   deck: "Deck colour",
 };
-const defaults = {
-  agentMoves: true,
-  loadMeter: true,
-  height: 430,
-  locked: false,
-  mixerWidth: 390,
-  zoom: 8,
-  waveHeight: 194,
-  playhead: 50,
-  camelot: true,
-  values: false,
-  knobLabels: "shared",
-  pads: true,
-  parts: true,
-  detail: true,
-  overview: true,
-  waveColor: "3band" as WaveColor,
-  fitQuiet: true,
-  ruler: true,
-  trackPhrases: true,
-  longBars: true,
-  phrases: false,
-  half: false,
-  markers: true,
-  autoCues: true,
-  times: "both",
-  mirror: false,
-  flipRows: false,
-  alphabetical: false,
-  colorA: "Lagoon" as Hue,
-  colorB: "Tangerine" as Hue,
-  colorC: "Violet" as Hue,
-  colorD: "Jade" as Hue,
-  colorE: "Rose" as Hue,
-  colorF: "Gold" as Hue,
-  colorG: "Ice" as Hue,
-  colorH: "Orchid" as Hue,
-  deckCount: 4,
-  pitch: true,
-  loop: false,
-  jump: false,
-  sync: true,
-  keyLock: true,
-  marks: true,
-  markPosition: "time",
-  dropCount: true,
-  guidance: false,
-  link: true,
-  quantize: false,
-  swap: false,
-  mixer: true,
-  eq: true,
-  color: true,
-  beatFx: true,
-  knobs: true,
-  phones: true,
-  cross: true,
-  vu: true,
-  gain: true,
-  readAhead: true,
-  filters: true,
-  dense: true,
-  labels: true,
-  keys: false,
-  transport: transportDefault(),
-  library: true,
-  artist: true,
-  key: true,
-  bpm: true,
-  drop: true,
-  edit: false,
-  moves: true,
-  measurements: true,
+export type Layout = {
+  [
+    K in keyof Defaults as K extends `view.${infer Name}` ? Name : never
+  ]: K extends `view.color${"A" | "B" | "C" | "D" | "E" | "F" | "G" | "H"}`
+    ? Hue
+    : K extends "view.waveColor"
+      ? WaveColor
+      : K extends "view.transport"
+        ? Transport
+        : Defaults[K] extends { default: infer T }
+          ? T
+          : never;
 };
-export type Layout = typeof defaults;
+export const layoutKeys = Object.keys(rules)
+  .filter(
+    (key) => key.startsWith("view.") && Object.hasOwn(rules[key], "default"),
+  )
+  .map((key) => key.slice(5) as keyof Layout);
+
 /** What a saved or agent-set value may be, per key. */
 export type Rule =
   | { type: "bool" }
   | { type: "number"; min?: number; max?: number; values?: readonly number[] }
   | { type: "choice"; values: readonly string[] };
-const ranges: Partial<Record<keyof Layout, [number, number]>> = {
-  height: [266, 750],
-  mixerWidth: [325, 520],
-  playhead: [10, 90],
-  waveHeight: [84, 360],
-};
-const textChoices: Partial<Record<keyof Layout, readonly string[]>> = {
-  knobLabels: ["shared", "quiet", "full"],
-  transport: transports,
-  markPosition: ["time", "pads"],
-  times: ["both", "elapsed", "remaining"],
-  waveColor: Object.keys(waveColors),
-};
 export function layoutRule(k: keyof Layout): Rule {
-  if (/^color[A-H]$/.test(k))
-    return { type: "choice", values: Object.keys(hues) };
-  if (textChoices[k]) return { type: "choice", values: textChoices[k] };
-  if (k === "deckCount") return { type: "number", values: deckCounts };
-  if (k === "zoom") return { type: "number", values: waveScales };
-  if (typeof defaults[k] === "boolean") return { type: "bool" };
-  const [min, max] = ranges[k] ?? [];
-  return { type: "number", min, max };
+  const row = rules["view." + k];
+  if (typeof row.default === "boolean") return { type: "bool" };
+  if (typeof row.default === "string")
+    return { type: "choice", values: row.values as readonly string[] };
+  return {
+    type: "number",
+    min: row.min,
+    max: row.max,
+    values: row.values as readonly number[] | undefined,
+  };
 }
 export function fits(k: keyof Layout, v: unknown) {
   const rule = layoutRule(k);
@@ -183,34 +134,6 @@ export function fits(k: keyof Layout, v: unknown) {
   if (rule.values) return rule.values.includes(v);
   return !(v < (rule.min ?? -Infinity) || v > (rule.max ?? Infinity));
 }
-export const layoutKeys = Object.keys(defaults) as (keyof Layout)[];
-type Book = { mode: View; pages: Record<View, Layout> };
-export const initial: Record<View, Layout> = {
-  mix: defaults,
-  stack: {
-    ...defaults,
-    height: 330,
-    waveHeight: 144,
-    zoom: 16,
-    mixerWidth: 390,
-  },
-  browse: {
-    ...defaults,
-    height: 306,
-    detail: false,
-    marks: false,
-    jump: false,
-    dropCount: false,
-    eq: false,
-    color: false,
-    phones: false,
-    pitch: false,
-    labels: false,
-    dense: true,
-    edit: true,
-  },
-};
-const locationKey = "selecta-desktop.desk.2";
 export const presetNames = {
   keyboard: "Keyboard & Mouse",
   controller: "Controller",
@@ -218,209 +141,128 @@ export const presetNames = {
   review: "Review",
 };
 export type Preset = keyof typeof presetNames;
-export const presets = Object.keys(presetNames) as Preset[];
 export const DisplayPreset = createContext<Preset>("keyboard");
-const presetKey = locationKey + ".preset";
-const bookKey = (p: Preset) =>
-  p === "keyboard" ? locationKey : locationKey + "." + p;
-export function presetDefaults(preset: Preset, view: View): Layout {
-  const base = { ...initial[view] };
-  switch (preset) {
-    case "keyboard":
-      return base;
-    case "controller":
-      return {
-        ...base,
-        pads: true,
-        pitch: false,
-      };
-    case "practice":
-      return { ...base, keys: true, phrases: true, guidance: true };
-    case "review":
-      return {
-        ...base,
-        waveHeight: 238,
-        pads: false,
-        pitch: false,
-        moves: true,
-        measurements: true,
-        phrases: true,
-      };
-  }
-}
-function read(preset: Preset): Book {
-  const book: Book = {
-    mode: preset === "practice" ? "mix" : "stack",
-    pages: {
-      stack: presetDefaults(preset, "stack"),
-      mix: presetDefaults(preset, "mix"),
-      browse: presetDefaults(preset, "browse"),
-    },
-  };
-  try {
-    const saved = JSON.parse(localStorage.getItem(bookKey(preset)) || "null");
-    if (!saved || !views.includes(saved.mode)) return book;
-    book.mode = saved.mode;
-    for (const m of views) {
-      const savedPage = saved.pages?.[m];
-      if (!savedPage) continue;
-      const checked = { ...book.pages[m] };
-      for (const k of Object.keys(checked) as Array<keyof Layout>) {
-        const v = savedPage[k];
-        if (typeof v !== typeof checked[k] || !fits(k, v)) continue;
-        Object.assign(checked, { [k]: v });
-      }
-      // Early builds stored the stack and deck controls as a single height.
-      if (m === "stack" && typeof savedPage.locked !== "boolean") {
-        if (checked.height === 560 && checked.waveHeight === 194) {
-          checked.height = initial.stack.height;
-          checked.waveHeight = initial.stack.waveHeight;
-        } else if (checked.detail) {
-          checked.height = Math.max(
-            266,
-            checked.height - checked.waveHeight - 2,
-          );
-        }
-      }
-      // The first Controller preset saved hidden banks even when untouched.
-      if (preset === "controller" && !saved.padLayout) {
-        checked.pads = true;
-        if (m === "stack" && checked.height === 280)
-          checked.height = initial.stack.height;
-      }
-      book.pages[m] = checked;
-    }
-  } catch {
-    /* Use a working layout if the settings file is unreadable. */
-  }
-  return book;
-}
-/** Before RGB, each view had its own 3 bands checkbox. Off in any of them
- * means Deck colour in all, until a waveform colour is saved. */
-function bandsOff() {
-  const pages = presets.flatMap((p) => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(bookKey(p)) || "null");
-      return views.map((m) => saved?.pages?.[m]);
-    } catch {
-      return [];
-    }
-  });
-  return (
-    pages.some((page) => page?.frequency === false) &&
-    pages.every((page) => page?.waveColor === undefined)
+const readPage = (preset: Preset, view: View, read: (key: string) => unknown) =>
+  Object.fromEntries(
+    layoutKeys.map((k) => [k, read(layoutKey(k, preset, view))]),
+  ) as Layout;
+export const presetDefaults = (preset: Preset, view: View) =>
+  readPage(preset, view, defaultValue);
+export const initial = Object.fromEntries(
+  views.map((view) => [view, presetDefaults("keyboard", view)]),
+) as Record<View, Layout>;
+export function resetView(preset: Preset, view: View) {
+  reset(
+    layoutKeys
+      .filter((k) => rules["view." + k].per === "page")
+      .map((k) => layoutKey(k, preset, view)),
   );
 }
-export type Update = (patch: Partial<Layout>) => void;
+function lastView(preset: Preset): View {
+  try {
+    const current =
+      localStorage.getItem(bookKey(preset) + ".mode") ??
+      JSON.parse(localStorage.getItem(bookKey(preset)) ?? "null")?.mode;
+    if (views.includes(current)) return current;
+  } catch {
+    // Each preset can recover independently.
+  }
+  return preset === "practice" ? "mix" : "stack";
+}
+/** True once: before the first colour chosen here or copied from Rekordbox. */
+function firstWaveColor() {
+  try {
+    const first = !localStorage.getItem("selecta-wave-color");
+    localStorage.setItem("selecta-wave-color", "chosen");
+    return first;
+  } catch {
+    return false;
+  }
+}
+/** Rekordbox's waveform colour, taken over once. Up to 0.8.0 every layout
+ * saved "3band" by itself, so that alone was never a choice. */
+export function copyWaveColor(
+  found: string | null | undefined,
+  now: WaveColor,
+  patch: Update,
+) {
+  if (found && firstWaveColor() && now === "3band" && found === "rgb")
+    patch({ waveColor: found }, true);
+}
+export type Update = (patch: Partial<Layout>, app?: boolean) => void;
 // Sizes follow text size and the saved layout, never the window. A smaller
 // window takes room from the library first, then the lanes (style.css).
-const scaled = (px: number) => "calc(" + px + "px * var(--text-scale))";
+// Even, so that two rows of decks each start on a whole pixel.
+const scaled = (px: number) => `round(${px}px * var(--text-scale), 2px)`;
 function lastPreset(): Preset {
   try {
     return (
-      presets.find((p) => p === localStorage.getItem(presetKey)) ?? "keyboard"
+      presets.find((p) => p === localStorage.getItem(layoutPreset)) ??
+      "keyboard"
     );
   } catch {
     return "keyboard";
   }
 }
-/** Not layout: one value for every preset and view. */
-const sharedKeys = [
-  "deckCount",
-  "camelot",
-  "quantize",
-  "waveColor",
-  "readAhead",
-  "agentMoves",
-  "loadMeter",
-] as const;
+// The view in use is window state. Its controls belong to the shared profile.
+const pages = new Map<string, Layout>();
+subscribeSettings(() => pages.clear());
+function page(preset: Preset, view: View) {
+  const key = preset + "." + view;
+  let cached = pages.get(key);
+  if (!cached) {
+    cached = readPage(preset, view, getSetting);
+    pages.set(key, cached);
+  }
+  return cached;
+}
 export function useLayout(reviewing = false) {
-  const [chosen, selectPreset] = useState(lastPreset);
-  const preset = reviewing ? "review" : chosen;
-  const [books, write] = useState(() => {
-    const all = {
-      keyboard: read("keyboard"),
-      controller: read("controller"),
-      practice: read("practice"),
-      review: read("review"),
-    };
-    // Older builds kept some shared values per page: start every page from
-    // the page last in use, so a value turned off there stays off.
-    const last = all[lastPreset()];
-    const page = last.pages[last.mode];
-    const values = Object.fromEntries(sharedKeys.map((k) => [k, page[k]]));
-    if (bandsOff()) values.waveColor = "deck";
-    for (const p of presets)
-      for (const m of views) Object.assign(all[p].pages[m], values);
-    return all;
-  });
-  const book = books[preset];
+  const [selected, selectPreset] = useState(lastPreset);
+  const preset = reviewing ? "review" : selected;
+  const [modes, navigate] = useState(
+    () =>
+      Object.fromEntries(presets.map((p) => [p, lastView(p)])) as Record<
+        Preset,
+        View
+      >,
+  );
+  const view = modes[preset];
+  const read = () => page(preset, view);
+  const layout = useSyncExternalStore(subscribeSettings, read, read);
   useEffect(() => {
     try {
-      localStorage.setItem(presetKey, chosen);
+      localStorage.setItem(layoutPreset, selected);
       for (const p of presets)
-        localStorage.setItem(
-          bookKey(p),
-          JSON.stringify(
-            p === "controller" ? { ...books[p], padLayout: 1 } : books[p],
-          ),
-        );
+        localStorage.setItem(bookKey(p) + ".mode", modes[p]);
     } catch {
       complain("Window preferences could not be saved");
     }
-  }, [books, chosen]);
-  const view = book.mode;
-  // These follow the Keyboard & Mouse page across every preset and view.
-  const shared = books.keyboard.pages[books.keyboard.mode];
-  const layout = useMemo(
-    () => ({
-      ...book.pages[view],
-      ...Object.fromEntries(sharedKeys.map((k) => [k, shared[k]])),
-    }),
-    [book, view, shared],
-  );
-  // One write: the page shown in `at`, or `page` there, which becomes shown.
-  const patchAt = (
-    at: Preset,
-    page: View | undefined,
-    values: Partial<Layout>,
-  ) =>
-    write((previous) => {
-      const next = { ...previous };
-      const target = page ?? previous[at].mode;
-      for (const p of presets) {
-        const current = previous[p];
-        const pages = { ...current.pages };
-        for (const key of views) {
-          pages[key] = {
-            ...pages[key],
-            ...(p === at && key === target ? values : {}),
-            ...(p === at && values.locked !== undefined
-              ? { locked: values.locked }
-              : {}),
-            ...Object.fromEntries(
-              sharedKeys.flatMap((k) =>
-                values[k] === undefined ? [] : [[k, values[k]]],
-              ),
-            ),
-          };
-        }
-        next[p] = { ...current, pages, mode: p === at ? target : current.mode };
-      }
-      return next;
-    });
-  const patch: Update = (values) => patchAt(preset, undefined, values);
+  }, [selected, modes]);
   const selectView = (mode: View) =>
-    write((b) => ({ ...b, [preset]: { ...b[preset], mode } }));
-  /** An agent's `view.*` values, checked, then applied in one write to the
-   * preset and page they name, so a preset change and a zoom land together. */
+    navigate((current) => ({ ...current, [preset]: mode }));
+  const patchAt = (
+    p: Preset,
+    v: View,
+    values: Partial<Layout>,
+    app = false,
+  ) => {
+    if (values.waveColor && !app) firstWaveColor();
+    setSettings(
+      Object.fromEntries(
+        Object.entries(values).map(([k, x]) => [layoutKey(k, p, v), x]),
+      ),
+      app,
+    );
+  };
+  const patch: Update = (values, app) => patchAt(preset, view, values, app);
   const setPrefs = (values: Record<string, unknown>) => {
     const next = checkPrefs(values);
     const at = next.preset ?? preset;
-    const page = books[at].pages[next.mode ?? books[at].mode];
-    checkRules(next.layout, { ...page, ...shared });
-    if (next.preset) selectPreset(next.preset);
-    patchAt(at, next.mode, next.layout);
+    const target = next.mode ?? modes[at];
+    checkRules(next.layout, page(at, target));
+    if (next.preset) selectPreset(at);
+    if (next.mode) navigate((current) => ({ ...current, [at]: target }));
+    patchAt(at, target, next.layout);
   };
   const style = {
     "--a": hues[layout.colorA],
@@ -477,63 +319,14 @@ export type Pane = (typeof panes)[number];
 export type ToggleKey = {
   [K in keyof Layout]: Layout[K] extends boolean ? K : never;
 }[keyof Layout];
-export const choices: Record<Pane, Array<[ToggleKey, string]>> = {
-  Decks: [
-    ["pitch", "Tempo fader"],
-    ["sync", "Show Sync and Master"],
-    ["keyLock", "Show Key lock"],
-    ["pads", "Performance pads"],
-    ["parts", "Track parts and dual decks"],
-    ["loop", "Separate loop control"],
-    ["jump", "Separate phrase jump"],
-    ["marks", "Jump to cue and drop"],
-    ["dropCount", "Drop distance"],
-    ["guidance", "Double countdown"],
-    ["link", "Save a pair of marks"],
-    ["quantize", "Quantize button"],
-    ["keys", "Shortcut hints"],
-    ["labels", "Toolbar labels"],
-    ["loadMeter", "Sound load meter in the bottom bar"],
-    ["mirror", "Swap left and right decks"],
-    ["flipRows", "Swap top and bottom decks"],
-  ],
-  Waves: [
-    ["overview", "Whole track"],
-    ["detail", "Moving waveform"],
-    ["ruler", "Beatgrid"],
-    ["trackPhrases", "Phrase and drop numbers"],
-    ["half", "Upper half only"],
-    ["phrases", "Phrase lineup · 16 and 64 beats"],
-    ["longBars", "Highlight 64-beat phrases"],
-    ["markers", "Cue and memory markers"],
-    ["autoCues", "Phrase marker diamonds"],
-    ["fitQuiet", "Enlarge quieter waveforms"],
-  ],
-  Mixer: [
-    ["mixer", "Channel mixer"],
-    ["alphabetical", "Channels in 1 2 3 4 order"],
-    ["values", "Always show names and values"],
-    ["gain", "Trim control"],
-    ["eq", "Three-band EQ"],
-    ["color", "Color FX and channel knobs"],
-    ["beatFx", "Beat FX controls"],
-    ["knobs", "Rotary EQ"],
-    ["vu", "Channel meters"],
-    ["phones", "Headphone controls"],
-    ["cross", "Crossfader"],
-    ["swap", "Bass swap button"],
-  ],
-  Library: [
-    ["library", "Track browser"],
-    ["filters", "Key and BPM filters"],
-    ["dense", "Compact rows"],
-  ],
-  Review: [
-    ["measurements", "Measured sound"],
-    ["moves", "Control history"],
-  ],
-};
-const toggleLabels = new Map<string, string>(panes.flatMap((p) => choices[p]));
+export const choices = Object.fromEntries(
+  panes.map((pane) => [
+    pane,
+    rows.flatMap((row) =>
+      "pane" in row && row.pane === pane ? [[row.field, row.label]] : [],
+    ),
+  ]),
+) as Record<Pane, Array<[ToggleKey, string]>>;
 const tabs: Record<Pane, Glyph> = {
   Decks: "mix",
   Waves: "waves",
@@ -562,6 +355,7 @@ export function LayoutPanel({
 }) {
   const preset = useContext(DisplayPreset);
   const [left, dock] = useState(false);
+  useEffect(() => seen("layout." + tab), [tab]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -573,19 +367,22 @@ export function LayoutPanel({
   const accent = (side: (typeof letters)[number]) => {
     const key = `color${side}` as const;
     return (
-      <div key={side} className="swatches">
-        <span>Deck {letters.indexOf(side) + 1}</span>
-        {(Object.keys(hues) as Hue[]).map((c) => (
-          <button
-            key={c}
-            aria-label={"Deck " + (letters.indexOf(side) + 1) + " " + c}
-            aria-pressed={layout[key] === c}
-            onClick={() => patch({ [key]: c })}
-            style={{ background: hues[c] }}
-          >
-            {layout[key] === c && <Icon name="check" size={14} />}
-          </button>
-        ))}
+      <div key={side} className="prefChoice">
+        <div className="swatches">
+          <span>Deck {letters.indexOf(side) + 1}</span>
+          {(Object.keys(hues) as Hue[]).map((c) => (
+            <button
+              key={c}
+              aria-label={"Deck " + (letters.indexOf(side) + 1) + " " + c}
+              aria-pressed={layout[key] === c}
+              onClick={() => patch({ [key]: c })}
+              style={{ background: hues[c] }}
+            >
+              {layout[key] === c && <Icon name="check" size={14} />}
+            </button>
+          ))}
+        </div>
+        <Reset name={layoutKey(key, preset, view)} />
       </div>
     );
   };
@@ -595,7 +392,11 @@ export function LayoutPanel({
       aria-label="Customize layout"
     >
       <div className="line prefsHead">
-        <button data-id="all-settings" onClick={allSettings}>
+        <button
+          data-id="all-settings"
+          data-hint={"Settings · " + keys.settings}
+          onClick={allSettings}
+        >
           <Icon name="settings" size={16} />
           All settings
         </button>
@@ -633,185 +434,216 @@ export function LayoutPanel({
       <div className="prefBody">
         {tab === "Decks" && (
           <>
-            <div className="deckCounts" role="group" aria-label="Visible decks">
-              <span>Decks</span>
-              {deckCounts.map((deckCount) => (
-                <button
-                  key={deckCount}
-                  data-id={"deck-count-" + deckCount}
-                  type="button"
-                  aria-pressed={layout.deckCount === deckCount}
-                  onClick={() => patch({ deckCount })}
-                >
-                  {deckCount}
-                </button>
-              ))}
+            <div className="prefChoice">
+              <div
+                className="deckCounts"
+                role="group"
+                aria-label="Visible decks"
+              >
+                <span>Decks</span>
+                {deckCounts.map((deckCount) => (
+                  <button
+                    key={deckCount}
+                    data-id={"deck-count-" + deckCount}
+                    type="button"
+                    aria-pressed={layout.deckCount === deckCount}
+                    onClick={() => patch({ deckCount })}
+                  >
+                    {deckCount}
+                  </button>
+                ))}
+              </div>
+              <Reset name="view.deckCount" />
             </div>
-            <label>
-              Deck height{" "}
-              <input
-                type="range"
-                min={266}
-                max={750}
-                step={2}
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Deck height{" "}
+                <input
+                  type="range"
+                  min={266}
+                  max={750}
+                  step={2}
+                  disabled={layout.locked}
+                  value={layout.height}
+                  onChange={(e) => patch({ height: +e.target.value })}
+                />
+              </label>
+              <Reset
+                name={layoutKey("height", preset, view)}
                 disabled={layout.locked}
-                value={layout.height}
-                onChange={(e) => patch({ height: +e.target.value })}
               />
-            </label>
-            <label>
-              Play and Cue
-              <select
-                data-id="transport-style"
-                value={layout.transport}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (transportValid(v)) patch({ transport: v });
-                }}
-              >
-                <option value="wide">Wide Play and compact Cue</option>
-                <option value="snap">Smart Snap above Play</option>
-                <option value="minimal">Play only</option>
-                <option value="traditional">Traditional rings</option>
-              </select>
-            </label>
-            <label>
-              Time display
-              <select
-                value={layout.times}
-                onChange={(e) => patch({ times: e.target.value })}
-              >
-                <option value="both">Both</option>
-                <option value="elapsed">Elapsed</option>
-                <option value="remaining">Remaining</option>
-              </select>
-            </label>
-            <label>
-              Jump shortcuts
-              <select
-                data-id="mark-position"
-                value={layout.markPosition}
-                disabled={!layout.marks}
-                onChange={(e) => patch({ markPosition: e.target.value })}
-              >
-                <option value="time">Beside time</option>
-                <option value="pads">By pads</option>
-              </select>
-            </label>
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Play and Cue
+                <select
+                  data-id="transport-style"
+                  value={layout.transport}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (transportValid(v)) patch({ transport: v });
+                  }}
+                >
+                  <option value="wide">Wide Play and compact Cue</option>
+                  <option value="snap">Smart Snap above Play</option>
+                  <option value="minimal">Play only</option>
+                  <option value="traditional">Traditional rings</option>
+                </select>
+              </label>
+              <Reset name={layoutKey("transport", preset, view)} />
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Time display
+                <select
+                  value={layout.times}
+                  onChange={(e) => patch({ times: e.target.value })}
+                >
+                  <option value="both">Both</option>
+                  <option value="elapsed">Elapsed</option>
+                  <option value="remaining">Remaining</option>
+                </select>
+              </label>
+              <Reset name={layoutKey("times", preset, view)} />
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Jump shortcuts
+                <select
+                  data-id="mark-position"
+                  value={layout.markPosition}
+                  disabled={!layout.marks}
+                  onChange={(e) => patch({ markPosition: e.target.value })}
+                >
+                  <option value="time">Beside time</option>
+                  <option value="pads">By pads</option>
+                </select>
+              </label>
+              <Reset name={layoutKey("markPosition", preset, view)} />
+            </div>
             {letters.slice(0, layout.deckCount).map(accent)}
           </>
         )}
         {tab === "Mixer" && (
           <>
-            <label>
-              Mixer width
-              <input
-                type="range"
-                min={325}
-                max={520}
-                step={2}
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Mixer width
+                <input
+                  type="range"
+                  min={325}
+                  max={520}
+                  step={2}
+                  disabled={layout.locked}
+                  value={layout.mixerWidth}
+                  onChange={(e) => patch({ mixerWidth: +e.target.value })}
+                />
+              </label>
+              <Reset
+                name={layoutKey("mixerWidth", preset, view)}
                 disabled={layout.locked}
-                value={layout.mixerWidth}
-                onChange={(e) => patch({ mixerWidth: +e.target.value })}
               />
-            </label>
-            <label>
-              Channel labels
-              <select
-                aria-label="Channel labels"
-                data-id="channel-labels"
-                disabled={layout.values}
-                value={layout.values ? "full" : layout.knobLabels}
-                onChange={(e) => patch({ knobLabels: e.target.value })}
-              >
-                <option value="shared">Between channels</option>
-                <option value="quiet">On hover or focus</option>
-                <option value="full">Every channel</option>
-              </select>
-            </label>
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Channel labels
+                <select
+                  aria-label="Channel labels"
+                  data-id="channel-labels"
+                  disabled={layout.values}
+                  value={layout.values ? "full" : layout.knobLabels}
+                  onChange={(e) => patch({ knobLabels: e.target.value })}
+                >
+                  <option value="shared">Between channels</option>
+                  <option value="quiet">On hover or focus</option>
+                  <option value="full">Every channel</option>
+                </select>
+              </label>
+              <Reset name={layoutKey("knobLabels", preset, view)} />
+            </div>
           </>
         )}
         {tab === "Waves" && (
           <>
-            <label>
-              Stack height
-              <input
-                aria-label="Waveform height"
-                type="range"
-                min={84}
-                max={360}
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Stack height
+                <input
+                  aria-label="Waveform height"
+                  type="range"
+                  min={84}
+                  max={360}
+                  disabled={layout.locked}
+                  value={layout.waveHeight}
+                  onChange={(e) => patch({ waveHeight: +e.target.value })}
+                />
+              </label>
+              <Reset
+                name={layoutKey("waveHeight", preset, view)}
                 disabled={layout.locked}
-                value={layout.waveHeight}
-                onChange={(e) => patch({ waveHeight: +e.target.value })}
               />
-            </label>
-            <label>
-              Playhead {layout.playhead}%
-              <input
-                type="range"
-                aria-label="Playhead position"
-                min={10}
-                max={90}
-                value={layout.playhead}
-                onChange={(e) => patch({ playhead: +e.target.value })}
-                onDoubleClick={() => patch({ playhead: 50 })}
-              />
-            </label>
-            <label>
-              Visible beats{" "}
-              <select
-                value={layout.zoom}
-                onChange={(e) => patch({ zoom: +e.target.value })}
-              >
-                {waveScales.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Waveform colour
-              <select
-                data-id="wave-color"
-                value={layout.waveColor}
-                onChange={(e) =>
-                  patch({ waveColor: e.target.value as WaveColor })
-                }
-              >
-                {Object.entries(waveColors).map(([key, name]) => (
-                  <option key={key} value={key}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Playhead {layout.playhead}%
+                <input
+                  type="range"
+                  aria-label="Playhead position"
+                  min={10}
+                  max={90}
+                  value={layout.playhead}
+                  onChange={(e) => patch({ playhead: +e.target.value })}
+                  onDoubleClick={() => patch({ playhead: 50 })}
+                />
+              </label>
+              <Reset name={layoutKey("playhead", preset, view)} />
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Visible beats{" "}
+                <select
+                  value={layout.zoom}
+                  onChange={(e) => patch({ zoom: +e.target.value })}
+                >
+                  {waveScales.map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <Reset name={layoutKey("zoom", preset, view)} />
+            </div>
+            <div className="prefChoice">
+              {" "}
+              <label>
+                Waveform colour
+                <select
+                  data-id="wave-color"
+                  value={layout.waveColor}
+                  onChange={(e) =>
+                    patch({ waveColor: e.target.value as WaveColor })
+                  }
+                >
+                  {Object.entries(waveColors).map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Reset name={layoutKey("waveColor", preset, view)} />
+            </div>
           </>
         )}
-        {tab === "Library" && (
-          <>
-            <p>
-              Right-click any column header to choose fields for that pane.
-              Click the header to sort.
-            </p>
-          </>
-        )}
-
-        <Visibility tab={tab} layout={layout} patch={patch} />
-        {tab === "Decks" && (
-          <p>
-            Quantize waits for the next beat after a tap on Play, Pause, a fader
-            key or bass swap. Enable the button here, then turn it on at the
-            deck.
-          </p>
-        )}
-        {tab === "Mixer" && (
-          <p>
-            Bronze marks Trim. The three dark controls are High, Mid and Low.
-            Silver is Color. Turn on values to read levels as you mix.
-          </p>
-        )}
-        {tab === "Review" && (
-          <p>Open a recording to see this layout. Review stays read-only.</p>
-        )}
+        <Visibility tab={tab} view={view} layout={layout} patch={patch} />
       </div>
       <div className="line prefsEnd">
         <button
@@ -826,7 +658,7 @@ export function LayoutPanel({
           data-id="resetView"
           disabled={layout.locked}
           className="bare"
-          onClick={() => patch(presetDefaults(preset, view))}
+          onClick={() => resetView(preset, view)}
         >
           <Icon name="reset" />
           Reset {viewName[view]}
@@ -841,21 +673,27 @@ export function LayoutPanel({
 }
 
 export function Visibility({
+  view,
   tab,
   layout,
   patch,
 }: {
+  view: View;
   tab: Pane;
   layout: Layout;
   patch: Update;
 }) {
+  const preset = useContext(DisplayPreset);
   return (
     <>
       {choices[tab]
         // Only the desktop app measures its sound.
         .filter(([k]) => k !== "loadMeter" || desktop())
         .map(([k, label]) => (
-          <Toggle key={k} k={k} label={label} layout={layout} patch={patch} />
+          <div className="prefChoice" key={k}>
+            <Toggle k={k} label={label} layout={layout} patch={patch} />
+            <Reset name={layoutKey(k, preset, view)} />
+          </div>
         ))}
     </>
   );
@@ -882,7 +720,6 @@ export function Toggle({
         type="checkbox"
         data-id={"pref-" + k}
         checked={layout[k]}
-        disabled={k === "longBars" && !layout.phrases}
         onChange={() => patch({ [k]: !layout[k] })}
       />
     </label>
@@ -894,10 +731,10 @@ export function Toggle({
 export function prefRows(layout: Layout, view: View, preset: Preset) {
   // Labels and sections from the Settings registry or the Layout panel.
   const row = (key: string, rule: Rule, value: unknown) => {
-    const listed = settings.find((x) => x.key === "view." + key);
+    const listed = rules["view." + key];
     return {
       key: "view." + key,
-      label: listed?.label ?? toggleLabels.get(key),
+      label: listed?.label,
       section: listed?.section ?? "view",
       // The DJ's own view of agent moves: only Full may hide it.
       level: key === "agentMoves" ? ("full" as const) : ("play" as const),
@@ -937,6 +774,4 @@ export function checkRules(change: Partial<Layout>, page: Layout) {
   const after = { ...page, ...change };
   if (after.locked && sizes.some((k) => k in change && change[k] !== page[k]))
     throw Error("Sizes are locked. Send view.locked false first");
-  if (change.longBars !== undefined && !after.phrases)
-    throw Error("view.longBars needs view.phrases on");
 }

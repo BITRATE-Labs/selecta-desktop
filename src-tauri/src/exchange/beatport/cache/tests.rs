@@ -383,3 +383,31 @@ fn local_rekordbox_cache_totals() {
         lists.len() - cached.len(),
     );
 }
+
+#[test]
+fn only_one_read_account_list_can_replace_a_cache_key_by_title_and_length() {
+    let mut sets = BTreeMap::new();
+    let mut add = |key: &str, name: &str, listed: Option<u32>| {
+        let mut list = SavedList::unread(key, name.into());
+        list.key = key.into();
+        list.listed = listed;
+        sets.insert(key.to_owned(), list);
+    };
+    add("bp-playlist-1", "Set", Some(3));
+    add("bp-playlist-2", "SET", Some(3));
+    add("bp-playlist-3", "Set", Some(4));
+    add("bp-playlist-4", "Set", None);
+    add("bp-rekordbox-9", "Set", Some(3));
+    add("bp-rekordbox-8", "SET", Some(4));
+    add("bp-rekordbox-1", "Earlier title", Some(3));
+    add("bp-rekordbox-2", "Set", Some(8));
+    add("bp-rekordbox-3", "Another", Some(7));
+    add("bp-rekordbox-4", "Set", Some(5));
+    assert!(reconcile(&mut sets));
+    let remaining = sets
+        .keys()
+        .filter_map(|k| k.strip_prefix(PREFIX))
+        .collect::<Vec<_>>();
+    assert_eq!(remaining, ["3", "4", "9"]);
+    assert!(!reconcile(&mut sets));
+}

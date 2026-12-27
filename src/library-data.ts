@@ -1,0 +1,93 @@
+import type { Catalog, Edits, Fields, Notes, Imported } from "./music";
+
+export type Marks = {
+  bpm: number;
+  grid: number;
+  cue: number;
+  drop: number;
+};
+export type PhraseMarker = {
+  at: number;
+  kind: "phrase" | "intro" | "drop" | "break" | "hype" | "outro" | "build";
+  bass_at?: number;
+  origin: "estimated" | "detected" | "imported" | "manual";
+};
+export type PhraseAnchor = { at: number; kind?: PhraseMarker["kind"] };
+export type PhraseOverride = {
+  original?: PhraseAnchor;
+  replacement?: PhraseMarker;
+};
+
+export type Analysis = Pick<Marks, "bpm" | "grid"> & {
+  mp3_grid_shift_ms?: number;
+  recommended: boolean;
+  phrases: PhraseMarker[];
+};
+export type Song = {
+  roomGrid?: import("./room-cues").GridOrigin;
+  energy?: number;
+  beatport?: import("./beatport").Recording;
+  analysis?: Analysis | null;
+  phrases?: PhraseMarker[];
+  primary_drop?: number | null;
+  phrase_review?: PhraseAnchor[];
+  damaged_seconds?: number | null;
+  phraseReadOnly?: boolean;
+  onGrid?: boolean;
+  has_grid?: boolean;
+  id: string;
+  title: string;
+  artist: string;
+  key: string;
+  marks: Marks;
+  tagged: boolean;
+  path: string;
+  meta?: Fields;
+  source?: Imported;
+  mine?: Edits;
+  notes?: Notes;
+  /** This occurrence in a playlist, retained through filters and sorting. */
+  listRow?: import("./library-notes").ListRow;
+  unavailable?: string;
+  localPlays?: number;
+  sourcePlays?: number;
+  /** Where the list says it is from. */
+  from?: import("./source-sections").Source;
+  privateTrack?: boolean;
+  privateList?: boolean;
+  vaulted?: boolean;
+  remote?: boolean;
+  /** The DJ's device or the computer that has this track. It isn't here. */
+  away?: string;
+  nativeRow?: string;
+};
+export type SourceSummary = {
+  epoch: number;
+  records: number;
+  folders: number;
+  lists: number;
+  missing: number;
+  smart: number;
+  skipped?: number;
+};
+export type Library = {
+  collections?: Partial<Record<import("./music").Provider, SourceSummary>>;
+  beatport?: import("./beatport").View;
+  songs: Song[];
+  demos: string[];
+  practice?: string[];
+  root: string;
+  qa: string;
+  catalog?: Catalog;
+  discovery?: {
+    installed: boolean;
+    files: string[];
+    database?: boolean;
+    personal?: boolean;
+    waveform?: "rgb" | "3band" | null;
+  };
+  native?: SourceSummary | null;
+  changed?: boolean;
+  generation?: number;
+  totals?: Record<string, number>;
+};

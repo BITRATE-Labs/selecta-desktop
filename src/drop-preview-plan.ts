@@ -1,7 +1,7 @@
 import type { Deck, Song, Side, PhraseMarker } from "./api";
 import { isDrop } from "./drop-timing.ts";
-import { anatomy } from "./anatomy.ts";
-import { smartSnap } from "./smart-snap.ts";
+import { anatomy, nextLine } from "./anatomy.ts";
+import { doubling, smartSnap } from "./smart-snap.ts";
 import type { Tag } from "./mix-marks";
 
 export function savedPreviews(
@@ -61,13 +61,19 @@ export function previewIntent(song: Song) {
   return intent;
 }
 
-export function initialPoint(rows: PhraseMarker[], from: number, beat: number) {
+export function initialPoint(
+  rows: PhraseMarker[],
+  from: number,
+  beat: number,
+  length: number,
+) {
   if (from === 0 && rows[0]?.at === 0 && isDrop(rows[0])) return 0;
   const ahead = rows.filter((p) => p.at >= from + beat * 4);
-  const next = ahead.find((p) => isDrop(p) || p.kind === "phrase");
   const drop = ahead.find(isDrop);
   return (
-    (drop && (from === 0 || drop.at <= from + 64 * beat) ? drop : next)?.at ??
+    (drop && (from === 0 || drop.at <= from + 64 * beat)
+      ? drop.at
+      : nextLine(rows, from + beat * 4, length, beat)) ??
     ahead[0]?.at ??
     rows.at(-1)?.at ??
     0
@@ -107,7 +113,6 @@ export function previewMatch(
         !(d.marks.bpm > 0),
     ) ||
     !(tempo > 0) ||
-    Math.abs(tempo / target.marks.bpm - 1) * 100 > target.range + 1e-7 ||
     intent.targetAt <= 0 ||
     intent.targetAt >= target.length
   )
@@ -116,9 +121,7 @@ export function previewMatch(
   const min = ref.pos + 0.5 * beat;
   const advanced = intent.at < min;
   const at = advanced
-    ? anatomy(song, ref, hz).find(
-        (p) => p.at >= min && (isDrop(p) || p.kind === "phrase"),
-      )?.at
+    ? nextLine(anatomy(song, ref, hz), min, ref.length, beat)
     : intent.at;
   if (at == null || at >= ref.length) return;
   const pair = smartSnap(
@@ -126,7 +129,7 @@ export function previewMatch(
     ref,
     { ...target, sync: true, pos: 0 },
     tempo,
-    tempo,
+    tempo * 2 ** doubling(target.marks.bpm, tempo),
     hz,
   );
   if (!pair) return;

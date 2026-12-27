@@ -27,13 +27,7 @@ const storage = "selecta-drop-offsets-v3";
 const index = new Map<string, DropOffset[]>();
 export function timingKey(song: Song) {
   const m = song.marks;
-  return [
-    JSON.stringify(song.id),
-    m.bpm,
-    m.grid,
-    m.bar_offset ?? 0,
-    m.phrase_offset ?? 0,
-  ].join("/");
+  return [JSON.stringify(song.id), m.bpm, m.grid].join("/");
 }
 export function knownDrops() {
   initialize();
@@ -71,7 +65,8 @@ function initialize() {
                     (Number.isSafeInteger(p.start) && p.start >= 0)),
               )
             )
-              index.set(row[0], offsets);
+              // 0.8.0 ended each key with two phrase offsets.
+              index.set(row[0].replace(/\/\d\/\d$/, ""), offsets);
           }
         }
     } catch {

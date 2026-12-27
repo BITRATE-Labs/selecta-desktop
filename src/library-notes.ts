@@ -1,0 +1,108 @@
+import type { Deck, Song } from "./api";
+import type { Playlist } from "./music";
+
+/** The underlying position is for edits and numbering. The row key survives
+ * moves, including two copies of the same track trading places. */
+export type ListRow = {
+  key: string;
+  row: string;
+  index: number;
+  note?: string;
+};
+
+function occurrence(list: Playlist, index: number): ListRow | undefined {
+  const row = list.rows?.[index];
+  if (row) return { key: list.key, row, index, note: list.notes?.[row] };
+}
+
+export function fromList(song: Song, list: Playlist, index: number): Song {
+  const listRow = occurrence(list, index);
+  return listRow ? { ...song, listRow } : song;
+}
+
+export function playlistTracks(
+  list: Playlist,
+  items: ReadonlyMap<string, Song>,
+) {
+  const out: Song[] = [];
+  list.ids.forEach((id, i) => {
+    const song = items.get(id);
+    if (song) out.push(fromList(song, list, i));
+  });
+  return out;
+}
+
+export function noteText(song: Song, playlist: boolean) {
+  const track = song.notes?.track;
+  return playlist
+    ? song.listRow?.note || track || ""
+    : track || song.meta?.Comments || "";
+}
+
+/** Store only an address. Reloading even the same file loses the old context. */
+export function rememberRow(song: Song, id: string, before: number) {
+  if (!song.listRow) return;
+  const { key, row } = song.listRow;
+  return { key, row, id, rev: before + 1 };
+}
+export type LoadedRow = ReturnType<typeof rememberRow>;
+// Deck snapshots refresh every frame, but a playlist changes only when the
+// library is replaced. Find the occurrence once per load and list.
+const deckRows = new WeakMap<
+  NonNullable<LoadedRow>,
+  { list: Playlist; index: number }
+>();
+
+export function atDeck(
+  saved: LoadedRow,
+  deck: Pick<Deck, "id" | "rev">,
+  list?: Playlist,
+) {
+  if (
+    !saved ||
+    saved.id !== deck.id ||
+    saved.rev !== deck.rev ||
+    saved.key !== list?.key
+  )
+    return;
+  let slot = deckRows.get(saved);
+  if (slot?.list !== list) {
+    slot = { list, index: list.rows?.indexOf(saved.row) ?? -1 };
+    deckRows.set(saved, slot);
+  }
+  return occurrence(list, slot.index);
+}
+
+export function restoreRows(list: Playlist, removed: [number, string][]) {
+  const { key, ids: before, rows: keys, notes } = list;
+  const rows = removed.map(([i]) => i);
+  return {
+    action: "restore",
+    key,
+    before,
+    rows,
+    keys,
+    notes:
+      keys &&
+      notes &&
+      Object.fromEntries(
+        rows.flatMap((i) => {
+          const row = keys[i];
+          return notes[row] ? [[row, notes[row]]] : [];
+        }),
+      ),
+  };
+}
+
+export type PlaylistGroup = { key: string; name: string };
+
+/** A deleted folder releases its playlists to the top level. */
+export function ownGroups(lists: Playlist[], folders: PlaylistGroup[] = []) {
+  const loose: Playlist[] = [];
+  const groups = folders
+    .toSorted((a, b) => a.name.localeCompare(b.name))
+    .map((group) => ({ group, lists: [] as Playlist[] }));
+  const byKey = new Map(groups.map(({ group, lists }) => [group.key, lists]));
+  for (const list of lists) (byKey.get(list.group ?? "") ?? loose).push(list);
+  return [...groups, { group: undefined, lists: loose }];
+}

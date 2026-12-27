@@ -1,6 +1,9 @@
 //! Keep the audio producer independent of disk scheduling. Allocate reusable
 //! blocks before attach. Record every original callback boundary and partial
 //! block, but charge the queue for the number of frames they actually use.
+mod finish;
+mod writer;
+
 use super::*;
 use crate::mix::continuation::Span;
 use crossbeam_channel::{Receiver, TrySendError, bounded};
@@ -59,6 +62,7 @@ enum Note {
     /// An explicit clip request. Only the disk worker touches the WAV header.
     Snapshot(Sender<u64>),
     Screen(Screen),
+    Voice(Spoken),
     Audio(Batch),
     Readers(Pointer),
     Stall(Duration),
@@ -96,6 +100,8 @@ pub struct Recorder {
     /// last hold: a hold that goes on past it is still the same one.
     unheard: u64,
     written: u64,
+    /// The room's voice is written up to here, in room frames.
+    voiced: u64,
     /// A microphone or line input is open in the next block.
     pub(super) open_input: bool,
     /// Frames since anything played, and since the last sound. Time spent
@@ -114,113 +120,6 @@ pub struct Recorder {
     idle: bool,
     shown: Option<Screen>,
     started: Arc<AtomicU64>,
-}
-/// The stereo WAV files. Automatic takes keep back trailing silence until
-/// there is sound after it.
-struct Master {
-    wav: hound::WavWriter<BufWriter<sparse::Sparse>>,
-    part: u32,
-    directory: PathBuf,
-    keep_back: bool,
-    held: u64,
-    /// Only on a drive that stores silence.
-    ahead: Option<sparse::Ahead>,
-}
-type Wav = hound::WavWriter<BufWriter<sparse::Sparse>>;
-impl Master {
-    fn open(path: PathBuf) -> Result<(Wav, Option<sparse::Ahead>)> {
-        let (file, ahead) = sparse::Sparse::new(File::create(path)?)?;
-        let wav = hound::WavWriter::new(
-            BufWriter::with_capacity(IO_BUFFER, file),
-            hound::WavSpec {
-                channels: 2,
-                sample_rate: RATE,
-                bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
-            },
-        )?;
-        Ok((wav, ahead))
-    }
-    fn new(directory: PathBuf, keep_back: bool) -> Result<Self> {
-        let (wav, ahead) = Self::open(directory.join("master.wav"))?;
-        Ok(Self {
-            wav,
-            ahead,
-            part: 1,
-            directory,
-            keep_back,
-            held: 0,
-        })
-    }
-    fn write(&mut self, samples: &[Stereo]) -> Result<()> {
-        let sound = if self.keep_back {
-            samples.iter().rposition(|s| *s != [0.; 2]).map(|i| i + 1)
-        } else {
-            Some(samples.len())
-        };
-        if let Some(n) = sound {
-            self.release(0)?;
-            self.put(&samples[..n])?;
-        }
-        self.held += (samples.len() - sound.unwrap_or(0)) as u64;
-        self.prepare(0);
-        Ok(())
-    }
-    /// Let a drive that stores silence write what is kept back, and `more`
-    /// frames after it, now rather than all at once when the sound returns.
-    // ponytail: only up to the end of this file. Silence across the 4 GB
-    // limit is written when the sound returns; open the next file early if
-    // that ever fills the queue.
-    fn prepare(&mut self, more: u64) {
-        if let Some(ahead) = &mut self.ahead {
-            let frames = u64::from(self.wav.duration()) + self.held + more;
-            // Only a head start. A real fault shows when the sound is written.
-            let _ = ahead.fill(frames.min(PIECE_FRAMES) * 8);
-        }
-    }
-    fn silence(&mut self, n: u64) -> Result<()> {
-        self.held += n;
-        if !self.keep_back {
-            self.release(0)?;
-        }
-        Ok(())
-    }
-    /// Write the silence kept back, except for the last `drop` frames.
-    fn release(&mut self, drop: u64) -> Result<()> {
-        let mut left = self.held.saturating_sub(drop);
-        self.held = 0;
-        while left > 0 {
-            let n = left.min(FRAMES as u64);
-            self.put(&[[0.; 2]; FRAMES][..n as usize])?;
-            left -= n;
-        }
-        Ok(())
-    }
-    fn put(&mut self, samples: &[Stereo]) -> Result<()> {
-        // Keep every RIFF header below its 32-bit byte limit.
-        if u64::from(self.wav.duration()) + samples.len() as u64 > PIECE_FRAMES {
-            self.part += 1;
-            let path = self.directory.join(format!("master-{}.wav", self.part));
-            let (wav, ahead) = Self::open(path)?;
-            self.ahead = ahead;
-            std::mem::replace(&mut self.wav, wav).finalize()?;
-        }
-        for s in samples {
-            // Negative zero is silence too. Adding zero clears its sign bit.
-            self.wav.write_sample(s[0] + 0.)?;
-            self.wav.write_sample(s[1] + 0.)?;
-        }
-        Ok(())
-    }
-}
-fn line(file: &mut BufWriter<File>, value: &impl Serialize) -> Result<()> {
-    serde_json::to_writer(&mut *file, value)?;
-    file.write_all(b"\n")?;
-    Ok(())
-}
-fn flush_size(file: &mut BufWriter<File>) -> Result<u64> {
-    file.flush()?;
-    Ok(file.get_ref().metadata()?.len())
 }
 
 /// A screen that only shows the decks playing on from the last one, soon
@@ -247,34 +146,6 @@ fn repeats(last: &Screen, s: &Screen) -> bool {
     }
     b.beat_fx.elapsed = s.board.beat_fx.elapsed;
     b == s.board && last.phones == s.phones
-}
-
-// Keep checkpoints small even after a long set. Only the disk worker owns
-// this temporary log. A failed metadata write must not stop the master WAV.
-struct PhraseJournal {
-    pending: Option<Receiver<PhraseSnapshot>>,
-    bytes: u64,
-}
-impl PhraseJournal {
-    fn checkpoint(&mut self, directory: &Path) -> u64 {
-        if let Some(rx) = &self.pending
-            && !rx.is_empty()
-        {
-            match Self::append(&directory.join("phrases.jsonl"), rx) {
-                Ok(bytes) => self.bytes = bytes,
-                // Never commit a prefix containing a partially written line.
-                Err(_) => self.pending = None,
-            }
-        }
-        self.bytes
-    }
-    fn append(path: &Path, rx: &Receiver<PhraseSnapshot>) -> Result<u64> {
-        let mut file = BufWriter::new(File::options().create(true).append(true).open(path)?);
-        for p in rx.try_iter().take(rx.len()) {
-            line(&mut file, &p)?;
-        }
-        flush_size(&mut file)
-    }
 }
 
 impl Recorder {
@@ -307,197 +178,12 @@ impl Recorder {
                 "Could not initialize recording buffers"
             );
         }
-        let drained = Arc::new(AtomicU64::new(0));
-        let progress = drained.clone();
-        let mut files = if replay {
-            let open = |name: &str| {
-                File::create(root.join(name)).map(|f| BufWriter::with_capacity(IO_BUFFER, f))
-            };
-            Some((
-                open("moves.jsonl")?,
-                open("levels.jsonl")?,
-                open("display.jsonl")?,
-            ))
-        } else {
-            None
-        };
-        let mut master = wav
-            .then(|| Master::new(root.clone(), automatic))
-            .transpose()?;
-        let started = Arc::new(AtomicU64::new(0));
-        let began = started.clone();
-        let addresses = root.join("readers.jsonl");
-        let directory = root.clone();
+        let writer = writer::Writer::open(&root, replay, wav, actor, automatic, pending)?;
+        let drained = writer.drained.clone();
+        let started = writer.started.clone();
         let worker = thread::Builder::new()
             .name("take-writer".into())
-            .spawn(move || {
-                let started = || Some(began.load(Ordering::Relaxed)).filter(|ms| *ms != 0);
-                let mut frames = 0;
-                let mut end = None;
-                // The level row still growing, until one that can't join it.
-                let mut open: Option<Row> = None;
-                let level = |f: &mut BufWriter<File>, open: &mut Option<Row>, row: Row| {
-                    if !open.as_mut().is_some_and(|last| last.absorb(&row))
-                        && let Some(last) = open.replace(row)
-                    {
-                        line(f, &last)?
-                    }
-                    Ok::<_, anyhow::Error>(())
-                };
-                let mut next_checkpoint = RATE as u64 * 2;
-                let mut readers = None;
-                let mut journal = PhraseJournal {
-                    pending: Some(pending),
-                    bytes: 0,
-                };
-                while let Ok(p) = rx.recv() {
-                    match p {
-                        Note::Readers(p) => {
-                            if readers.is_none() {
-                                readers = Some(BufWriter::with_capacity(
-                                    IO_BUFFER,
-                                    File::create(&addresses)?,
-                                ));
-                            }
-                            if let Some(file) = &mut readers {
-                                line(file, &p)?
-                            }
-                        }
-                        Note::Change(e) => {
-                            if let Some((f, levels, _)) = &mut files {
-                                line(f, &e)?;
-                                // The same sequence can go on after a dropout.
-                                if e.change.op == Op::Resume
-                                    && let Some(row) = open.take()
-                                {
-                                    line(levels, &row)?
-                                }
-                            }
-                        }
-                        Note::Screen(s) => {
-                            if let Some((_, _, f)) = &mut files {
-                                line(f, &s)?
-                            }
-                        }
-                        Note::Stall(d) => thread::sleep(d),
-                        Note::Snapshot(reply) => {
-                            if let Some(w) = &mut master {
-                                w.wav.flush()?;
-                                let _ = reply.try_send(frames);
-                            }
-                        }
-                        Note::Gap(row) => {
-                            ensure!(frames == row.at, "Writer lost audio at {frames}");
-                            if let Some((_, f, _)) = &mut files {
-                                level(f, &mut open, row)?;
-                            }
-                            if let Some(w) = &mut master {
-                                w.silence(row.n.into())?;
-                            }
-                            frames += u64::from(row.n);
-                            progress.store(frames, Ordering::Relaxed);
-                        }
-                        Note::Away(n) => {
-                            if let Some(w) = &mut master {
-                                w.prepare(n)
-                            }
-                        }
-                        Note::End(at) => end = Some(at),
-                        Note::Audio(mut batch) => {
-                            ensure!(frames == batch.first, "Writer lost audio at {frames}");
-                            if let Some((_, f, _)) = &mut files {
-                                for r in &batch.levels {
-                                    level(f, &mut open, *r)?;
-                                }
-                            }
-                            if let Some(w) = &mut master {
-                                w.write(&batch.master)?;
-                            }
-                            frames += batch.frames as u64;
-                            if frames >= next_checkpoint {
-                                let mut bytes = [0; 4];
-                                if let Some((a, b, c)) = &mut files {
-                                    bytes = [flush_size(a)?, flush_size(b)?, flush_size(c)?, 0];
-                                }
-                                if let Some(file) = &mut readers {
-                                    bytes[3] = flush_size(file)?;
-                                }
-                                if let Some(w) = &mut master {
-                                    w.wav.flush()?;
-                                }
-                                let snapshot = Checkpoint {
-                                    info: Info {
-                                        version: REPLAY_VERSION,
-                                        frames,
-                                        replay,
-                                        wav,
-                                        actor,
-                                        room_frame: None,
-                                        started: started(),
-                                    },
-                                    bytes,
-                                    tail: open,
-                                    phrase_bytes: Some(journal.checkpoint(&directory)),
-                                };
-                                let tmp = directory.join("checkpoint.tmp");
-                                fs::write(&tmp, serde_json::to_vec(&snapshot)?)?;
-                                fs::rename(tmp, directory.join("checkpoint.json"))?;
-                                next_checkpoint = frames + RATE as u64 * 2;
-                            }
-                            batch.clear();
-                            progress.store(frames, Ordering::Relaxed);
-                            // The producer may have shut down while we drain.
-                            let _ = reuse.try_send(batch);
-                        }
-                    }
-                }
-                if let Some(mut r) = readers {
-                    r.flush()?
-                }
-                let written = frames;
-                frames = end.unwrap_or(written);
-                let mut parts = 1;
-                if let Some(mut w) = master {
-                    w.release(written - frames)?;
-                    parts = w.part;
-                    w.wav.finalize()?
-                }
-                if let Some((mut a, mut b, mut c)) = files {
-                    if let Some(mut row) = open.filter(|r| r.at < frames) {
-                        row.n = row.n.min((frames - row.at).min(u32::MAX.into()) as u32);
-                        line(&mut b, &row)?;
-                    }
-                    a.flush()?;
-                    b.flush()?;
-                    c.flush()?
-                }
-                if automatic && frames == 0 && !directory.join("take.json").exists() {
-                    for name in [
-                        "master.wav",
-                        "moves.jsonl",
-                        "levels.jsonl",
-                        "display.jsonl",
-                        "readers.jsonl",
-                        "phrases.jsonl",
-                        "checkpoint.json",
-                    ] {
-                        let _ = fs::remove_file(directory.join(name));
-                    }
-                    for part in 2..=parts {
-                        let _ = fs::remove_file(directory.join(format!("master-{part}.wav")));
-                    }
-                    let _ = fs::remove_dir(&directory);
-                }
-                Ok(Info {
-                    version: super::REPLAY_VERSION,
-                    frames,
-                    replay,
-                    wav,
-                    actor,
-                    room_frame: None,
-                    started: started(),
-                })
-            })?;
+            .spawn(move || writer.run(rx, reuse))?;
         Ok(Self {
             automatic,
             notes: RoomNotes::default(),
@@ -521,6 +207,7 @@ impl Recorder {
             recovered: Vec::with_capacity(GAPS),
             unheard: 0,
             written: 0,
+            voiced: 0,
             open_input: false,
             still: 0,
             silent: 0,
@@ -554,6 +241,16 @@ impl Recorder {
             change: Change::new(0, Op::Resume, 0.),
             board: m.board,
         });
+        m.waiting_voice().for_each(|s| self.voice(s));
+    }
+    /// A room's voice, so that the replay can speak too. After a dropout the
+    /// room sends the end of what is here once more.
+    pub(super) fn voice(&mut self, s: &Spoken) {
+        if self.replay && s.at >= self.origin.max(self.voiced) {
+            self.voiced = s.end();
+            let at = s.at - self.origin;
+            self.send(Note::Voice(Spoken { at, ..s.clone() }));
+        }
     }
     /// The room connection came back with a new mixer. The time it was away
     /// stays on this recording's clock as silence, so its frames still line up
@@ -569,6 +266,7 @@ impl Recorder {
         }
         self.flush_batch();
         let mut board = old.board;
+        board.mic = None;
         for d in &mut board.decks {
             d.playing = false;
             d.holding = false;
@@ -594,6 +292,7 @@ impl Recorder {
             self.unheard = 0;
         }
         self.event(event(new.frame, new.seq, new.board));
+        new.waiting_voice().for_each(|s| self.voice(s));
         self.next_mark = new.frame;
         self.idle = false;
         !self.failed
@@ -760,22 +459,27 @@ impl Recorder {
             }
         }
     }
-    pub fn block(&mut self, mut row: Row, samples: &[Output]) {
+    fn reserve_block(&mut self, row: &Row, n: usize) -> bool {
         if self.failed {
-            return;
+            return false;
         }
-        let n = samples.len();
         if row.at.checked_sub(self.origin) != Some(self.written)
             || n == 0
             || n > BLOCK
             || row.n as usize != n
         {
             self.fail("Non-contiguous audio input");
-            return;
+            return false;
         }
-        if (self.batch.frames + n > FRAMES || self.batch.levels.len() == ROWS)
-            && !self.flush_batch()
-        {
+        if self.batch.frames + n > FRAMES || self.batch.levels.len() == ROWS {
+            return self.flush_batch();
+        }
+        true
+    }
+
+    pub fn block(&mut self, mut row: Row, samples: &[Output]) {
+        let n = samples.len();
+        if !self.reserve_block(&row, n) {
             return;
         }
         let loud = row.levels.master > AUDIBLE;
@@ -856,95 +560,6 @@ impl Recorder {
     }
     pub fn stall_writer(&mut self, d: Duration) {
         self.send(Note::Stall(d))
-    }
-    /// Finish the files. An automatic recording without a sound or a flag is
-    /// not kept, and reports no frames.
-    pub fn close(mut self) -> Result<Info> {
-        let end = self.end();
-        // The last partial batch may wait only on close, after detaching
-        // the recorder from the mixer. Always drain before finalizing.
-        if self.batch.frames > 0 {
-            let _ = self.tx.send(Note::Audio(self.batch));
-        }
-        if end != self.written {
-            let _ = self.tx.send(Note::End(end));
-        }
-        drop(self.tx);
-        let result = self
-            .worker
-            .join()
-            .map_err(|_| anyhow!("Writer stopped unexpectedly"))
-            .and_then(|v| v);
-        let drained = self.drained.load(Ordering::Relaxed);
-        let fault = match &result {
-            Err(e) => Some((e.to_string(), drained)),
-            _ if self.fault.is_some() => self.fault.map(|(reason, at)| (reason.to_string(), at)),
-            Ok(info) if info.frames != end => {
-                Some(("Audio frame count mismatch".to_owned(), drained))
-            }
-            _ => None,
-        };
-        if let Some((why, at)) = fault {
-            let detail = serde_json::json!({
-              "reason":why, "at":at, "written_frames":drained,
-              "peak_pending_frames":self.peak_backlog, "peak_notes":self.peak_notes
-            });
-            // Disk-full failures can prevent even the diagnostic write.
-            // Never publish take.json if there was a gap.
-            let _ = fs::write(self.root.join("incomplete.json"), detail.to_string());
-            return Err(anyhow!(
-                "Recording incomplete at {:.1} seconds. {why}",
-                at as f64 / HZ
-            ));
-        }
-        let mut info = result?;
-        if self.automatic && info.frames == 0 {
-            return Ok(info);
-        }
-        self.notes.phrases.retain(|p| p.at <= end);
-        self.notes.leaders.retain(|l| l.0 <= end);
-        if matches!(info.actor, Actor::Dj(_)) {
-            info.room_frame = Some(self.origin);
-        }
-        if self.replay {
-            fs::write(
-                self.root.join("writer.json"),
-                serde_json::to_vec_pretty(&serde_json::json!({
-                    "frames": info.frames, "peak_pending_frames": self.peak_backlog,
-                    "peak_notes":self.peak_notes, "batch_frames":FRAMES, "batches":BATCHES, "row_limit":ROWS,
-                    "note_limit":NOTES
-                }))?,
-            )?;
-        }
-        ensure!(info.frames > 0, "No audio clock was running");
-        if self.replay && (!self.notes.people.is_empty() || !self.notes.phrases.is_empty()) {
-            fs::write(
-                self.root.join("room.json"),
-                serde_json::to_vec_pretty(&self.notes)?,
-            )?;
-            fs::write(
-                self.root.join("overviews.json"),
-                serde_json::to_vec(&self.previews)?,
-            )?;
-        }
-        if !self.holds.is_empty() {
-            fs::write(
-                self.root.join("output-holds.json"),
-                serde_json::to_vec(&self.holds)?,
-            )?;
-        }
-        if !self.recovered.is_empty() {
-            fs::write(
-                self.root.join("output-recovery.json"),
-                serde_json::to_vec(&self.recovered)?,
-            )?;
-        }
-        let tmp = self.root.join("take.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&info)?)?;
-        fs::rename(tmp, self.root.join("take.json"))?;
-        let _ = fs::remove_file(self.root.join("checkpoint.json"));
-        let _ = fs::remove_file(self.root.join("phrases.jsonl"));
-        Ok(info)
     }
 }
 

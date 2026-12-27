@@ -1,0 +1,127 @@
+.castButton[data-state] {
+  color: var(--amber);
+  border-color: currentColor;
+  white-space: nowrap;
+}
+.castButton[data-state="live"],
+.castPanel .castStop {
+  color: #ff9994;
+  border-color: #a64e4e;
+}
+.castButton[data-state="live"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.58em;
+  height: 0.58em;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 0.38em;
+}
+dialog:has(.castPanel) {
+  width: min(43rem, 95vw);
+}
+/* Keep the title and Stop in reach while health details scroll. */
+dialog[open]:has(.castStop) {
+  display: flex;
+  flex-direction: column;
+}
+.castPanel:has(.castStop) > * {
+  flex-shrink: 0;
+}
+.castPanel .castStop {
+  position: sticky;
+  inset-block: 0;
+  z-index: 1;
+}
+.castPanel,
+.castPanel form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.castPanel {
+  padding: 2px 0;
+  color: var(--ink);
+  overflow: auto;
+}
+.castPanel h3,
+.castPanel p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dialog .castPanel label:not(.check) {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.castPanel input:not([type="checkbox"]),
+.castPanel select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.castPanel input[type="password"]::-ms-reveal {
+  display: none;
+}
+.castPanel p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.castPanel .castProgram {
+  color: var(--ink);
+  background: rgba(0, 0, 0, 0.22);
+  padding: 10px 12px;
+  border-radius: 5px;
+}
+.castPanel [role="alert"] {
+  color: var(--amber);
+}
+.castPanel .castPrimary {
+  background: var(--accent);
+  color: #0a1420;
+  font-weight: 650;
+}
+.castPanel button {
+  min-height: 32px;
+}
+.castActions,
+.castMeter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.castActions {
+  justify-content: flex-end;
+}
+.castMeter {
+  font-variant-numeric: tabular-nums;
+}
+.castMeter strong {
+  flex: 1;
+}
+.castMeter details {
+  width: 100%;
+}
+.castMeter summary {
+  cursor: pointer;
+}
+.castSpout {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+dialog .castSpout .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 5px;
+}
+@media (max-width: 475px) {
+  dialog .castPanel label:not(.check) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

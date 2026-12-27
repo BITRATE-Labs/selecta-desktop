@@ -15,36 +15,35 @@ export type Stream = {
   /** Only with "lost": Selecta is trying to connect again by itself. */
   retrying?: boolean;
 };
-type Problem = { short: string; help: string; bad?: boolean };
+type Problem = { short: string; help?: string; bad?: boolean };
 const problems: Partial<Record<Stream["state"], Problem>> = {
   dropping: {
     short: "Stream dropping frames",
-    help: "The connection can't keep up. Check the network, or lower the bitrate in OBS.",
+    help: "Check the network, or lower the bitrate in OBS.",
   },
   stalled: {
     short: "Stream not sending",
-    help: "OBS is live but no data is going out. Check the network.",
+    help: "Check the network.",
     bad: true,
   },
   reconnecting: {
     short: "Stream reconnecting",
-    help: "OBS lost the streaming service and is trying again.",
     bad: true,
   },
   stopped: {
     short: "Stream stopped",
-    help: "If you didn't stop it, start it again in OBS.",
+    help: "Start it again in OBS.",
     bad: true,
   },
   lost: {
     short: "OBS not responding",
-    help: "The stream was live when Selecta lost contact. Selecta keeps trying to reconnect.",
+    help: "Reconnecting.",
     bad: true,
   },
 };
 const unwatched: Problem = {
   short: "Stream warnings off",
-  help: "Selecta lost OBS while the stream was live. Connect again in Visuals > OBS.",
+  help: "Connect again in Visuals > OBS.",
   bad: true,
 };
 export const streamProblem = (s?: Stream | null) =>

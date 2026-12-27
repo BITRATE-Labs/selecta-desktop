@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   computerOrigin,
   computerSong,
-  copyProgress,
   isComputer,
   timeLeft,
   withLocal,
@@ -64,17 +63,34 @@ test("the local copy stands in for the same file", () => {
   assert.equal(show(exact, { ...own, mine: pinned }, true), false);
   const cued = { ...pinned, cues: [{ at: 1 }] };
   assert.equal(show(exact, { ...own, mine: cued }, true), true);
+  const synced = {
+    ...mine,
+    cues: [{ key: "mine-1", at: 2 }],
+    hidden: ["gone"],
+  };
+  const notes = { when: { "mine-1": {}, gone: {} } };
+  assert.equal(show(exact, { ...own, mine: synced, notes }, true), false);
+  assert.equal(
+    show(
+      exact,
+      { ...own, mine: synced, notes, source: { cues: [{ key: "local" }] } },
+      true,
+    ),
+    true,
+  );
   assert.equal(
     show(exact, { ...own, ...bare, mine, has_grid: false }, true),
     false,
   );
   assert.equal(show(exact, { ...own, unavailable: "Gone" }, true), false);
   assert.equal(show(exact, undefined, false), false);
+  // One marked private here shows its mark, so a room still asks for it.
+  for (const mark of ["privateTrack", "privateList"]) {
+    assert.equal(show(linked, { ...own, [mark]: true }, true), true);
+    assert.equal(show(exact, { ...bare, [mark]: true }, true), true);
+  }
 });
 
-test("progress reads in megabytes", () => {
-  assert.equal(copyProgress(0, 0), "Getting ready…");
-  assert.equal(copyProgress(2_500_000, 10_000_000), "25% · 2.5 of 10 MB");
-  assert.equal(copyProgress(10_000_000, 10_000_000), "100% · 10 of 10 MB");
+test("time left reads in minutes", () => {
   assert.equal(timeLeft(65), "1:05");
 });

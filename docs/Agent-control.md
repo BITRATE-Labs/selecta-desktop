@@ -16,11 +16,11 @@ Available in desktop builds. Open **Settings → Privacy → Agent control**
 and pick an access level. Selecta remembers it in your profile and restores
 it at the next start. A new profile starts Off; nothing turns it on for you.
 
-| Level | What an agent can do |
-| ----- | -------------------- |
-| Off   | Nothing. No port is open. |
-| Watch | Read state, controls, library, visuals, settings, visible controls and events. |
-| Play  | Watch, plus load tracks, move controls, switch visuals, change the view (`view.*` settings, deck preferences) and press tagged buttons. |
+| Level | What an agent can do                                                                                                                                                                                                                                                |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Off   | Nothing. No port is open.                                                                                                                                                                                                                                           |
+| Watch | Read state, controls, library, visuals, settings, visible controls and events.                                                                                                                                                                                      |
+| Play  | Watch, plus load tracks, move controls, switch visuals, change the view (`view.*` settings, deck preferences) and press tagged buttons.                                                                                                                             |
 | Full  | Anything you can do in the app: rooms (host, settings, people, public listing by name, leave), sharing and trusting DJs, every setting including devices, recording, stems, updates, analytics consent and feature flags, library edits, and every visible control. |
 
 Refused at every level: account sign-in and tokens, and an agent raising
@@ -158,8 +158,8 @@ Below, `$A` is the copied address, for example
 ### `GET $A/state` (Watch)
 
 Frame and time, then per deck: track (id, title, artist, key, private),
-ready, playing, position, bar/beat/phrase from the grid, BPM, speed, sync,
-leader and master, key lock, loop, mixer (trim, EQ, colour, fader, assign,
+ready, playing, position, bar and beat from the grid, phrase from the phrase markers, BPM, speed, sync,
+loose (moved off the beat by hand), leader and master, key lock, loop, mixer (trim, EQ, colour, fader, assign,
 part EQ, headphone cue), stems, time and bars to the drop, level. Then the
 crossfader, master, Color FX, Beat FX, output stage, headphones, levels,
 recording, microphone (`on_air`, `in_headphones`), room and the agent's own
@@ -194,10 +194,26 @@ Reading this leaves the visual workspace closed and does not start Stage.
 is in `GET /state` as `visuals`. It cannot tell if something covers the
 visuals in OBS. It never holds the Stage address or names from OBS.
 
+`output` says who draws the picture OBS gets: `way` is `spout` when Selecta
+draws and sends it, or `page` when OBS draws the web page. `senders` lists
+each picture that is sent, with its `name`, `size`, `rate`, `sending`,
+`frames` and any `fault`. `plugin` is false when OBS has no Spout plugin,
+`always` lists the venues that are sent also while OBS has no source for them,
+`offer` is true while the DJ is being asked, and `note` says why Selecta went
+to the web page by itself (`card` or `stopped`). The same is in `GET /state`
+as `visuals_output`. To change it, at Full:
+
+    curl "$A/do" -d '{"actions":[{"cmd":"obs_control","action":"output","way":"spout","venue":"orbit"}]}'
+    curl "$A/do" -d '{"actions":[{"cmd":"obs_control","action":"output","rate":60,"transparent":true}]}'
+
+    curl "$A/do" -d '{"actions":[{"cmd":"obs_control","action":"output","always":true,"venue":"orbit"}]}'
+
+Selecta refuses this while OBS is live. `always` works at any time.
+
 ### `POST $A/scene` (Play)
 
 Use a saved layout name from the inventory. The venue is `simple` for Full
-frame or `orbit` for Orbit UVs. Preview prepares the draft without changing
+frame or `orbit` for Orbit. Preview prepares the draft without changing
 Program. Take publishes the named layout and persists Program. Both start
 local Stage if needed and stop automatic switching. They leave the editor
 closed if it was closed. Window capture requires a manual Take.
@@ -268,8 +284,8 @@ Send `ArrowDown`, `Enter` or `Escape` to the field, or click a row.
     curl "$A/act" -d '{"selector":"list-search-0","action":"set","value":"openers"}'
     curl "$A/act" -d '{"selector":"list-search-0","action":"key","value":"Enter"}'
 
-To show one source of playlists in pane 1, click its button at Play:
-`library.1.source.all`, `.mine`, `.rekordbox`, `.beatport`, `.folders` or a
+To scroll pane 1 to a source of playlists, click its button at Play:
+`library.1.source.mine`, `.rekordbox`, `.beatport`, `.folders` or a
 person by role, such as `.dj-2`. If it did not fit, click
 `library.1.source.more` first.
 
@@ -373,7 +389,7 @@ screen follows at once.
 - `remove`: `key`, `rows` as `[{"position": 3, "id": "..."}]`, `confirm`.
 - `delete`: `key`, `confirm`.
 
-    curl $A/playlists -d '{"action":"import","path":"C:\\Sets\\Friday.m3u8"}'
+  curl $A/playlists -d '{"action":"import","path":"C:\\Sets\\Friday.m3u8"}'
 
 ### `POST $A/record` (Full)
 
@@ -398,7 +414,7 @@ pickers and other Windows dialogs, `app` for Selecta's own), `title`,
 `{"button": "Cancel", "title"?, "confirm"?}` presses the button with that
 label. Any answer that goes ahead (not Cancel, Close, No, Back, Later, Keep
 or Stay) needs `"confirm": true`. So do the few that sound harmless but
-change something: **Keep BPM** and **Keep imported grid** in the track editor,
+change something: **Keep BPM** and **Keep grid** in the track editor,
 **Cancel** while a room code is being created, and **Keep in tray**. The
 answer comes once a Windows dialog has closed. If it stays open, the request
 fails and says so. With `title`, a different dialog is
@@ -427,8 +443,8 @@ that. Off ends this address.
 Every preference by stable key: `key`, `label`, `section`, `type` (`bool`,
 `integer`, `number`, `choice`, `object`), `min`/`max` or `values`, the
 `level` it needs and its `value`. Desk keys: deck preferences (`sync`,
-`lock`, `remember`, `smart_load`, `studio`; Play), the live-set safety
-rails `live_eject`, `confirm_close` and `seek_timeout_ms`, `keep_in_tray`,
+`lock`, `remember`, `smart_load`, `studio`, `analysis_bpm` at Play), the live-set safety
+rails `live_eject` and `confirm_close`, `keep_in_tray`,
 `tray_ask`, `start_with_windows`, `stem_cache`,
 `speakers`, `audio_outputs`, `obs.output`, `previews`, `updates`, `usage_analytics` and,
 in testing builds, `feature.<name>` (Full). Window keys, `view.mode`,
@@ -440,6 +456,10 @@ and its search use (`src/settings-registry.json`); `note` appears only where
 an agent needs more than the label. `refused` names keys that are never
 offered and why.
 
+`analysis_bpm` sets the range for new measurements. Send both `min` and `max`
+as whole numbers from 30 to 360. Set either field to `null` to remove that
+limit. Existing grids and playing decks stay as they are.
+
     curl $A/settings
 
 ### `POST $A/settings` (Play or Full by key)
@@ -448,7 +468,7 @@ offered and why.
 checked first; one refused or invalid key changes nothing. Window keys apply
 together, in one step, to the preset and page named in the same request,
 through the same state as the menus, with the Layout panel's rules (locked
-sizes stay put; `longBars` needs `phrases`). Desk keys then go one by one
+sizes stay put). Desk keys then go one by one
 through the command the app's control sends, so its rules hold; if one still
 fails (a device that will not open), the error names the keys already
 changed. Lowering `stem_cache` deletes prepared stems, and `audio_outputs`
@@ -465,6 +485,7 @@ screen flashes.
 ### `GET $A/library?q=&limit=` (Watch)
 
 Matching tracks with id, title, artist, key, BPM, `has_grid` and `private`.
+A BPM of `null`, here and in `GET /state`, means nobody knows it yet.
 Never file paths. `limit` defaults to 25, at most 200.
 
     curl "$A/library?q=sunrise&limit=5"

@@ -75,6 +75,10 @@ dialog .quickFind label:not(.check) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.quickFind [role="option"] kbd {
+  grid-column: 2 / -1;
+  justify-self: end;
+}
 .quickFind [role="option"] small:nth-last-child(2) {
   grid-column: 3;
 }

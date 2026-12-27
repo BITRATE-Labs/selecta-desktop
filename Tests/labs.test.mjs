@@ -1,41 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { labEnabled, labFeatures, labKey } from "../src/lab-options.ts";
+import { labAvailable, labFeatures } from "../src/lab-options.ts";
+import { rules } from "../src/settings-registry.ts";
+import { defaultValue, firstReading } from "../src/settings-values.ts";
 
 test("Labs are device-local opt-ins and unsupported capabilities stay off", () => {
   const db = new Map();
   const storage = { getItem: (key) => db.get(key) ?? null };
   for (const feature of Object.keys(labFeatures)) {
-    assert.equal(labEnabled(feature, true, storage), false);
-    db.set(labKey(feature), "true");
-    assert.equal(labEnabled(feature, true, storage), true);
+    const key = "labs." + feature;
+    assert.equal(defaultValue(key), false);
+    db.set("selecta." + key, "true");
+    assert.equal(firstReading(storage).first[key], true);
   }
-  assert.equal(labEnabled("dropPreview", false, storage), false);
-  assert.equal(labEnabled("discover", false, storage), true);
+  assert.equal(labAvailable("dropPreview", false), false);
+  assert.equal(labAvailable("discover", false), true);
   assert.equal(labFeatures.deckPresentation.tier, "Candidate");
-  db.set(labKey("discover"), "broken");
-  assert.equal(labEnabled("discover", true, storage), false);
+  db.set("selecta.labs.discover", "broken");
   assert.equal(
-    labEnabled("discover", true, {
-      getItem() {
-        throw Error();
-      },
-    }),
+    Object.hasOwn(firstReading(storage).first, "labs.discover"),
     false,
   );
 });
 
-test("desktop testing builds default experiments on and preserve overrides", () => {
-  const storage = { getItem: () => null };
+test("testing builds preserve overrides and keep the controller's Back gesture by default", () => {
+  assert.equal(defaultValue("labs.controllerBack", true, true), false);
+  assert.equal(labAvailable("controllerBack", false), false);
   for (const feature of Object.keys(labFeatures)) {
-    assert.equal(
-      labEnabled(feature, true, storage, true),
-      labFeatures[feature].tier === "Experimental",
-    );
-    assert.equal(labEnabled(feature, false, storage, true), false);
-    assert.equal(
-      labEnabled(feature, true, { getItem: () => "false" }, true),
-      false,
-    );
+    const key = "labs." + feature;
+    const storage = {
+      getItem: (k) => (k === "selecta." + key ? "false" : null),
+    };
+    assert.equal(defaultValue(key, true, true), rules[key].testing === true);
+    if (feature === "discover")
+      assert.equal(defaultValue(key, true, true), true);
+    assert.equal(defaultValue(key, false, true), false);
+    assert.equal(firstReading(storage, true, true).first[key], false);
   }
 });

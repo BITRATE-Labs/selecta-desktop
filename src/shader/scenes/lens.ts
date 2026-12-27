@@ -6,7 +6,27 @@
 // light round the shadow flashes. Hats: grains fall in. A breakdown starves the
 // disc until one star crosses behind, doubles and closes to a ring. The build
 // feeds it and tips it edge-on. Before a drop we fall in. The drop is a jet.
-import type { Scene } from "../scene";
+import { elapsed, ease, type Scene } from "../scene.ts";
+import type { Signal } from "../signals";
+
+function tiltAt(
+  s: Signal,
+  m: Record<string, number>,
+  dt: number,
+  rise: number,
+  shot: number,
+) {
+  const calm = s.quiet;
+  // Four views, four bars each; a build tips it from above to edge-on.
+  const high = calm
+    ? 1.25 - 1.17 * rise ** 1.5
+    : [0.16, 0.5, 0.07, 0.26][shot % 4];
+  return ease(m, dt, "tilt", high, s.dropAge < 1 ? 1 : calm ? 500 : 60);
+}
+
+function feedAt(s: Signal, window: boolean, rise: number) {
+  return window ? 1.5 : s.quiet ? 0.04 + 1.3 * rise ** 2 : 1.1 + 0.8 * s.drop;
+}
 
 export default {
   name: "Lens",
@@ -57,7 +77,7 @@ export default {
       return c;
     }
     vec4 draw(vec2 uv, vec2 p) {
-      // It stands on one side of the picture and leans like the logo.
+      // It stands on one side of the picture and leans.
       // Four pictures share the samples, so the finest rings do not crawl.
       float turnNo = mod(floor(time * 60.), 4.);
       p += (vec2(mod(turnNo, 2.), floor(turnNo * .5)) - .5) * vec2(1, turnNo < 2. ? 1. : -1.) / res.y;
@@ -120,12 +140,7 @@ export default {
     (4.4 * zoom) / Math.max(1.5, Math.hypot(x, y, z)),
   ],
   each: ({ signal: s }, m) => {
-    const dt = Math.min(0.1, Math.max(0, s.time - (m.t ?? s.time)));
-    m.t = s.time;
-    const ease = (key: string, to: number, ms: number) =>
-      (m[key] =
-        (m[key] ?? to) +
-        (to - (m[key] ?? to)) * (1 - Math.exp((-dt * 1000) / ms)));
+    const dt = elapsed(m, s.time);
     const calm = s.quiet,
       loud = 1 - s.calm,
       shot = Math.floor(s.beat / 16),
@@ -133,33 +148,25 @@ export default {
       rise = calm ? Math.min(1, s.build / s.calm) : 0;
     m.spots =
       (m.spots ?? 0) + dt * (0.5 + loud * (0.9 + 2 * s.bass) + 3 * rise);
-    // Four views, four bars each; a build tips it from above to edge-on.
-    const high = calm
-      ? 1.25 - 1.17 * rise ** 1.5
-      : [0.16, 0.5, 0.07, 0.26][shot % 4];
-    const tilt = ease("tilt", high, s.dropAge < 1 ? 1 : calm ? 500 : 60);
+    const tilt = tiltAt(s, m, dt, rise, shot);
     // The last eight beats fall towards it.
-    // Seen through the logo its bright disc has to stay in the window.
+    // Seen through a small opening its bright disc has to stay in it.
     const window = s.grow > 0;
     const fall =
       (s.due < 8 ? (1 - Math.max(0, s.due) / 8) ** 2.2 : 0) *
       (window ? 0.35 : 1);
     const far = [12, 9.5, 8, 13][shot % 4] * (1 - 0.86 * fall);
-    const away = s.dropAge < 16 ? 11 : ease("far", far, 90);
+    const away = s.dropAge < 16 ? 11 : ease(m, dt, "far", far, 90);
     const a = 0.6 * s.phraseIndex + 0.02 * s.beat;
     return [
       Math.cos(a) * Math.cos(tilt) * away,
       Math.sin(tilt) * away,
       Math.sin(a) * Math.cos(tilt) * away,
-      ease("roll", s.dropAge < 16 ? 0.28 : 0.28 * side, 90),
-      ease("x", (s.dropAge < 16 ? 0.35 : 0.5 * side) * (1 - fall), 160),
+      ease(m, dt, "roll", s.dropAge < 16 ? 0.28 : 0.28 * side, 90),
+      ease(m, dt, "x", (s.dropAge < 16 ? 0.35 : 0.5 * side) * (1 - fall), 160),
       0.08 * (1 - fall),
       1 + 0.05 * s.kick * loud,
-      ease(
-        "fed",
-        window ? 1.5 : calm ? 0.04 + 1.3 * rise ** 2 : 1.1 + 0.8 * s.drop,
-        calm ? 700 : 60,
-      ),
+      ease(m, dt, "fed", feedAt(s, window, rise), calm ? 700 : 60),
       calm ? 0 : s.drop > 0.02 ? Math.min(1, s.drop * 1.6) : 0,
       m.spots % 1000,
       calm ? (((s.beat % 64) / 64) * 2 - 1) * 14 : 99,

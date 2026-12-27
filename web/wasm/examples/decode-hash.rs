@@ -1,6 +1,6 @@
 //! What the desktop reads from each file, for `web/check-music.mjs` to compare
 //! with the browser: the row (`scan`) and, per decoded clip, its frame count
-//! and SHA-256 digests of the samples (f32, little-endian) and the peaks.
+//! and SHA-256 digests of the samples (f32, little-endian) and the waveform.
 //! With an output directory, also the samples themselves, to measure any
 //! difference.
 //!
@@ -51,7 +51,7 @@ fn main() -> Result<()> {
                 "row": row,
                 "frames": clip.data.len(),
                 "samples": hex(&raw),
-                "peaks": hex(clip.peaks.as_flattened()),
+                "wave": hex(&clip.wave()),
             }),
         );
     }

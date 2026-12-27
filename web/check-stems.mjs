@@ -25,8 +25,8 @@ const samples = new Float32Array(
   worker.work_samples(),
   frames * 2,
 ).slice();
-worker.work_peaks();
-const peaks = bytes();
+worker.work_wave();
+const wave = bytes();
 const ok = (r) => {
   assert.ok(r.ok, text(r.data));
   return r.data;
@@ -61,7 +61,7 @@ function change(op, value, rev = deck().rev) {
 change("select", 0, 0);
 assert.ok(desk.clipBegin(frames));
 assert.ok(desk.clipFill(samples));
-ok(desk.clipEnd(encode(row.id), peaks, json(analysis)));
+ok(desk.clipEnd(encode(row.id), wave, json(analysis)));
 render(100);
 assert.equal(deck().id, row.id);
 change("fader", 1);

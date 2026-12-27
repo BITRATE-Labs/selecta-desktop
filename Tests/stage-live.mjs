@@ -187,7 +187,7 @@ test("bad media paths fail before any network request", async () => {
 
 test("clock follows lineup and holds with stale or stationary transport", () => {
   const deck = {
-    phrase: 2,
+    beats: 140.5,
     p64: 12.5,
     on: true,
     advance: 0.08,
@@ -206,6 +206,7 @@ test("clock follows lineup and holds with stale or stationary transport", () => 
     gridValid: true,
     advancing: true,
     beat: 140.5,
+    p64: 12.5,
     bpm: 174,
     energy: 0.5,
     build: 0.4,

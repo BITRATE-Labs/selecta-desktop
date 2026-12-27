@@ -36,7 +36,7 @@ export function BeatportLists({
     const q = text.trim().toLowerCase();
     return lists.filter(
       (l) =>
-        (!need || l.ready < l.entries) &&
+        (!need || l.unread || l.ready < l.entries) &&
         (!q || (l.name + " " + l.path).toLowerCase().includes(q)),
     );
   }, [text, need, lists]);
@@ -83,7 +83,6 @@ export function BeatportLists({
       <div className="bpLists bpSaved" key={text + "/" + need}>
         <div className="bpSavedHead">
           <h3>On this computer</h3>
-          <span>Beatport entries on disk</span>
         </div>
         {matches.slice(0, limit).map((list) => {
           const complete = list.ready === list.entries && list.entries > 0;
@@ -115,11 +114,7 @@ export function BeatportLists({
           );
         })}
         {!matches.length && (
-          <p>
-            {lists.length
-              ? "No playlists match these filters."
-              : "Your saved Beatport playlists and local playlists with Beatport tracks will appear here."}
-          </p>
+          <p>{lists.length ? "No matches" : "No playlists"}</p>
         )}
         {matches.length > limit && (
           <button className="bare" onClick={() => show(limit + 48)}>

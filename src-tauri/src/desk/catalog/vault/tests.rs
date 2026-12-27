@@ -1,0 +1,369 @@
+mod website;
+use super::*;
+use crate::services::{
+    NEXT,
+    fake::{Fake, song},
+};
+
+fn desk(fake: &Fake) -> (tempfile::TempDir, Arc<Desk>) {
+    let root = tempfile::tempdir().unwrap();
+    NEXT.set(Some(fake.services()));
+    let desk = Desk::new(
+        root.path().join("Data"),
+        root.path().to_owned(),
+        "vault-test".into(),
+    )
+    .unwrap();
+    (root, desk)
+}
+fn add(desk: &Desk, path: &Path, seconds: u32, seed: u32) -> Id {
+    song(path, seconds, seed);
+    let row = scan(path).unwrap();
+    let id = row.id;
+    desk.lib.entries.write().insert(id, row);
+    id
+}
+fn ask(desk: &Arc<Desk>, mut v: Value) -> Value {
+    v["cmd"] = json!("selecta_vault");
+    desk.dispatch(v).unwrap()
+}
+fn steps(v: &Value) -> Vec<&str> {
+    v["transfers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["step"].as_str().unwrap())
+        .collect()
+}
+fn until(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !what() {
+        assert!(Instant::now() < end, "nothing happened");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_playlist_goes_up_without_its_private_track_and_arrives_with_cues() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let a = add(&one, &home.path().join("Ana - Rain.wav"), 3, 1);
+    let b = add(&one, &home.path().join("Ben - Fog.wav"), 1, 2);
+    let c = add(&one, &home.path().join("Own - Demo.wav"), 1, 3);
+    one.data.lock().catalog.private_tracks.insert(c.to_string());
+    // Opening the panel or looking at a selection sends nothing.
+    let ids = json!([a, b, a, c, Id([9; 32])]);
+    let review = ask(&one, json!({"op":"review","ids":ids}));
+    assert_eq!(review["ready"].as_array().unwrap().len(), 2);
+    let reasons: Vec<_> = review["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["private", "missing"]);
+    assert!(
+        fake.held
+            .lock()
+            .log
+            .iter()
+            .all(|(path, ..)| path == "/api/vault/list")
+    );
+    let state = ask(&one, json!({"op":"keep","ids":[a, b, c]}));
+    assert_eq!(steps(&state), ["done", "done"]);
+    assert_eq!(state["running"], false);
+    let view = one.collection();
+    let marks = view["catalog"]["selecta_vault"].as_array().unwrap();
+    assert!(marks.len() == 2 && !marks.contains(&json!(c)));
+    // The marks were saved with the library.
+    let saved: Value =
+        serde_json::from_slice(&fs::read(one.root.join("collection.json")).unwrap()).unwrap();
+    assert_eq!(saved["catalog"]["selecta_vault"], json!(marks));
+    // A playlist can name them there from now on.
+    let known = saved["catalog"]["selecta_files"].as_object().unwrap();
+    assert!(known.len() == 2 && known.contains_key(&a.to_string()));
+    // Again: nothing is sent twice. The private one goes only by itself.
+    let review = ask(&one, json!({"op":"review","ids":[a, b]}));
+    assert_eq!(review["ready"], json!([]));
+    assert!(
+        one.vault_request(&json!({"op":"keep","ids":[a, c],"alone":true}))
+            .is_err()
+    );
+    assert_eq!(
+        steps(&ask(&one, json!({"op":"keep","ids":[c],"alone":true}))),
+        ["done"]
+    );
+    assert_eq!(fake.held.lock().entries.len(), 3);
+    // Sharing the folder of everything else can't share the private track.
+    let folders: Vec<_> = (fake.held.lock().log.iter())
+        .filter(|(_, _, body)| body["operation"] == "ensureFolder")
+        .map(|(_, _, body)| body["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(folders, ["Selecta", "Selecta", "Selecta private"]);
+
+    fake.held.lock().detail = json!({
+        "grids":[{"contributorId":"other","markers":[
+            {"positionMs":10,"bpm":174,"beatsPerBar":4,"isDownbeat":false},
+            {"positionMs":250,"bpm":174,"beatsPerBar":4,"isDownbeat":true}]}],
+        "cueSets":[{"contributorId":"me","items":[
+            {"kind":"hotcue","positionMs":500,"slot":2,"label":"Drop"},
+            {"kind":"loop","positionMs":1000,"endMs":1500},
+            {"kind":"hotcue","positionMs":700,"slot":2}]}],
+    });
+    let (_travel, two) = desk(&fake);
+    let shelf = ask(&two, json!({"op":"list"}));
+    assert_eq!(shelf["folders"][0]["name"], "Selecta");
+    assert_eq!(shelf["folders"][2]["owner"], "Ana");
+    let entry = &shelf["folders"][0]["entries"][0];
+    assert_eq!((&entry["here"], &entry["id"]), (&json!(false), &json!(a)));
+    let state = ask(&two, json!({"op":"get","entries":[entry["entry"]]}));
+    assert_eq!(steps(&state), ["done"]);
+    let row = two.lib.lookup(a).unwrap();
+    assert_eq!(
+        fs::read(&row.path).unwrap(),
+        fs::read(home.path().join("Ana - Rain.wav")).unwrap()
+    );
+    assert_eq!((row.artist.as_str(), row.title.as_str()), ("Ana", "Rain"));
+    assert_eq!(
+        (row.marks.bpm, row.marks.grid, row.has_grid),
+        (174., 12000., true)
+    );
+    let data = two.data.lock();
+    // It wasn't private there, and a private one stays private.
+    assert!(!data.catalog.protected(a));
+    let notes = &data.catalog.local[&a];
+    assert_eq!(notes.cues.len(), 2);
+    assert_eq!((notes.cues[0].slot, notes.cues[0].at), (Some(2), 24000));
+    assert_eq!(notes.cues[1].end, Some(72000));
+    assert!(notes.keeps(shared::Field::Grid));
+    drop(data);
+    let hidden = &shelf["folders"][1]["entries"][0];
+    ask(&two, json!({"op":"get","entries":[hidden["entry"]]}));
+    assert!(two.data.lock().catalog.protected(c));
+    // Another member's cues are left alone.
+    let other = json!({"grid":null,"cues":null});
+    assert!(adopt(&mut row.clone(), &other).cues.is_empty());
+
+    // Signing out forgets whose vault this was.
+    two.dispatch(json!({"cmd":"selecta","op":"disconnect"}))
+        .unwrap();
+    assert!(two.collection()["catalog"].get("selecta_vault").is_none());
+}
+#[test]
+fn a_playing_deck_holds_the_queue_and_stopping_can_be_undone() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let a = add(&one, &home.path().join("One.wav"), 12, 1);
+    let b = add(&one, &home.path().join("Two.wav"), 1, 2);
+    ask(&one, json!({"op":"review","ids":[a]}));
+    fake.held.lock().slow = 40;
+    let play = |on: bool| {
+        let mode = one.mode.lock();
+        let mut live = mode.session().unwrap().live.lock();
+        let deck = &mut live.mix.board.decks[0];
+        deck.length = if on { usize::MAX >> 16 } else { 0 };
+        deck.playing = on;
+    };
+    let working = one.clone();
+    let job = thread::spawn(move || ask(&working, json!({"op":"keep","ids":[a, b]})));
+    let status = || ask(&one, json!({"op":"status"}));
+    until(|| {
+        status()["transfers"][0]["done"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    });
+    play(true);
+    until(|| status()["paused"] == true);
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(status()["paused"], true);
+    assert!(fake.held.lock().entries.is_empty());
+    // A room holds it too.
+    play(false);
+    let room = |role| {
+        let mode = one.mode.lock();
+        mode.session().unwrap().status.lock().role = role;
+    };
+    room(Actor::Host);
+    assert!(!one.quiet());
+    // Stop everything while it waits, then change your mind.
+    ask(&one, json!({"op":"stop"}));
+    let state = job.join().unwrap();
+    assert_eq!(steps(&state), ["stopped", "stopped"]);
+    assert!(fake.held.lock().objects.is_empty());
+    room(Actor::Solo);
+    fake.held.lock().slow = 0;
+    let state = ask(&one, json!({"op":"retry"}));
+    assert_eq!(steps(&state), ["done", "done"]);
+    assert_eq!(fake.held.lock().objects.len(), 2);
+}
+#[test]
+fn a_track_whose_file_is_gone_comes_back_and_keeps_its_own_details() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let path = home.path().join("Ana - Rain.wav");
+    let a = add(&one, &path, 1, 1);
+    ask(&one, json!({"op":"keep","ids":[a]}));
+    if let Some(row) = one.lib.entries.write().get_mut(&a) {
+        row.title = "My name for it".into();
+        row.marks.bpm = 171.;
+    }
+    fs::rename(&path, home.path().join("unplugged")).unwrap();
+    let shelf = ask(&one, json!({"op":"list"}));
+    let entry = &shelf["folders"][0]["entries"][0];
+    assert_eq!(entry["here"], false);
+    let get = json!({"op":"get","entries":[entry["entry"]]});
+    assert_eq!(steps(&ask(&one, get.clone())), ["done"]);
+    let row = one.lib.lookup(a).unwrap();
+    assert!(row.path.is_file() && row.path != path);
+    assert_eq!(
+        (row.title.as_str(), row.marks.bpm),
+        ("My name for it", 171.)
+    );
+    // It was not private before, and getting it back doesn't change that.
+    let data = one.data.lock();
+    assert!(!data.catalog.protected(a) && !data.catalog.local.contains_key(&a));
+    drop(data);
+    let state = ask(&one, get);
+    assert_eq!(state["transfers"][0]["note"], "Already on this computer");
+}
+#[test]
+fn a_lost_connection_holds_the_queue_until_it_is_back() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let ids: Vec<_> = (0..2)
+        .map(|n| add(&one, &home.path().join(format!("{n}.wav")), 1, n))
+        .collect();
+    fake.held.lock().down = true;
+    let working = one.clone();
+    let job = thread::spawn(move || ask(&working, json!({"op":"keep","ids":ids})));
+    let status = || ask(&one, json!({"op":"status"}));
+    until(|| {
+        status()["transfers"][0]["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("Can’t reach Selecta"))
+    });
+    assert_eq!(steps(&status()), ["working", "waiting"]);
+    fake.held.lock().down = false;
+    let state = job.join().unwrap();
+    assert_eq!(steps(&state), ["done", "done"]);
+    assert_eq!(state["transfers"][0]["note"], "");
+}
+#[test]
+fn one_dropped_connection_does_not_fail_a_file() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let id = add(&one, &home.path().join("Long.wav"), 20, 1);
+    fake.held.lock().cut = Some(1_000_000);
+    let state = ask(&one, json!({"op":"keep","ids":[id]}));
+    assert_eq!(steps(&state), ["done"], "{state}");
+    let (_away, two) = desk(&fake);
+    let shelf = ask(&two, json!({"op":"list"}));
+    let entry = &shelf["folders"][0]["entries"][0]["entry"];
+    fake.held.lock().cut = Some(1_000_000);
+    let state = ask(&two, json!({"op":"get","entries":[entry]}));
+    assert_eq!(steps(&state), ["done"], "{state}");
+}
+#[test]
+fn a_shared_folder_is_refused_once_for_the_whole_queue() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let ids: Vec<_> = (0..3)
+        .map(|n| add(&one, &home.path().join(format!("{n}.wav")), 1, n))
+        .collect();
+    fake.held.lock().shared = vec!["folder-own"];
+    let state = ask(&one, json!({"op":"keep","ids":ids}));
+    assert_eq!(steps(&state), ["failed"; 3]);
+    let starts = |fake: &Fake| {
+        let held = fake.held.lock();
+        let starts = held.log.iter().filter(|r| r.2["operation"] == "start");
+        starts.count()
+    };
+    assert_eq!(starts(&fake), 1);
+    fake.held.lock().shared.clear();
+    assert_eq!(steps(&ask(&one, json!({"op":"retry"}))), ["done"; 3]);
+}
+
+#[test]
+fn an_unfinished_transfer_cannot_switch_to_another_account() {
+    let fake = Fake::start();
+    let (home, desk) = desk(&fake);
+    let id = add(&desk, &home.path().join("Tone.wav"), 1, 17);
+    let wrong =
+        desk.dispatch(json!({"cmd":"selecta_vault","op":"keep","ids":[id],"member":"other"}));
+    assert!(wrong.is_err());
+    assert!(fake.held.lock().log.is_empty());
+    let guard = desk.account_work.read();
+    let switch = desk.dispatch(json!({"cmd":"selecta","op":"sign_in"}));
+    assert!(switch.unwrap_err().to_string().contains("finishing"));
+    drop(guard);
+    let state = ask(&desk, json!({"op":"keep","ids":[id,id]}));
+    assert_eq!(steps(&state), ["done"]);
+    assert!(
+        desk.collection()["catalog"]["selecta_files"]
+            .get(id.to_string())
+            .is_some()
+    );
+    desk.dispatch(json!({"cmd":"selecta","op":"disconnect"}))
+        .unwrap();
+    let catalog = &desk.collection()["catalog"];
+    assert!(catalog.get("selecta_vault").is_none());
+    assert!(catalog.get("selecta_files").is_none());
+    assert!(desk.vault.lock().shelf.is_empty());
+    assert!(desk.vault.lock().list.is_empty());
+    assert!(desk.lib.lookup(id).is_ok());
+}
+
+#[test]
+fn a_failed_save_at_sign_out_cannot_reveal_file_ids_to_the_next_member() -> Result<()> {
+    let fake = Fake::start();
+    let root = tempfile::tempdir()?;
+    let data = root.path().join("Data");
+    let open = |member: &str| {
+        NEXT.set(Some(fake.member(member)));
+        Desk::open(data.clone(), root.path().into(), "vault-test".into(), true)
+    };
+    let original = open("me")?;
+    let id = add(&original, &root.path().join("Tone.wav"), 1, 23);
+    assert_eq!(
+        steps(&ask(&original, json!({"op":"keep","ids":[id]}))),
+        ["done"]
+    );
+    let file = id.to_string();
+    let catalog = &original.collection()["catalog"];
+    assert!(catalog["selecta_files"][&file].is_string());
+    assert_eq!(catalog["selecta_vault"], json!([id]));
+    assert!(catalog["selecta_owner"].is_null());
+
+    // Block the library save. The old file must still be safe to open under
+    // a different local sign-in, even if the app closes before a retry.
+    let blocked = data.join("collection.tmp");
+    fs::create_dir(&blocked)?;
+    original.dispatch(json!({"cmd":"selecta","op":"disconnect"}))?;
+    {
+        let data = original.data.lock();
+        assert!(data.catalog.selecta_files.is_empty());
+        assert!(data.catalog.selecta_vault.is_empty());
+    }
+    drop(original);
+    fs::remove_dir(&blocked)?;
+    let saved: Value = serde_json::from_slice(&fs::read(data.join("collection.json"))?)?;
+    assert!(saved["catalog"]["selecta_files"][&file].is_string());
+
+    let other = open("other")?;
+    let opened = &other.collection()["catalog"];
+    assert!(opened["selecta_files"].is_null() && opened["selecta_vault"].is_null());
+    assert!(other.lib.lookup(id).is_ok());
+    let second = add(&other, &root.path().join("New.wav"), 1, 24);
+    other.dispatch(
+        json!({"cmd":"selecta_apply", "name":"New", "source":"other","revision":1,
+        "ids":[second],"rows":[["new",second]],"files":{(second.to_string()):"next"}}),
+    )?;
+    let updated = &other.collection()["catalog"];
+    assert_eq!(
+        updated["selecta_files"],
+        json!({(second.to_string()):"next"})
+    );
+    assert!(updated["selecta_vault"].is_null());
+    assert!(updated["selecta_owner"].is_null());
+    Ok(())
+}

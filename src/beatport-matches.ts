@@ -52,37 +52,25 @@ export function reviewWarning(track: SourceTrack, file: Proposal) {
   const differences: string[] = [];
   if (file.tag && file.prefix && file.tag !== file.prefix) {
     differences.push(
-      "The file name says #" +
-        file.prefix +
-        " and the tag says #" +
-        file.tag +
-        ". You selected #" +
-        track.id +
-        ".",
+      `File #${file.prefix}, tag #${file.tag}, selected #${track.id}`,
     );
   } else if (file.catalog && file.catalog !== track.id) {
-    differences.push(
-      "This file is marked #" +
-        file.catalog +
-        ". You selected #" +
-        track.id +
-        ".",
-    );
+    differences.push(`Tagged #${file.catalog}, selected #${track.id}`);
   }
   if (track.isrc && file.isrc && words(file.isrc) !== words(track.isrc))
-    differences.push("The recording codes (ISRC) differ.");
+    differences.push("ISRC differs");
   if (
     track.artist &&
     file.artist &&
     credits(track.artist) !== credits(file.artist)
   )
-    differences.push("The artist credits differ.");
+    differences.push("Artist differs");
   const seconds = Number(file.duration);
   if (seconds > 0 && track.seconds > 0 && Math.abs(seconds - track.seconds) > 2)
-    differences.push("The recording is a different length.");
+    differences.push("Length differs");
   if (track.title && file.title && title(file.title) !== title(track.title))
-    differences.push("The title or mix name differs.");
-  return differences.join(" ");
+    differences.push("Title or mix differs");
+  return differences.join(" · ");
 }
 function numbers(song: Song) {
   const file = song.path.split(/[\\/]/).pop() ?? "";
@@ -91,9 +79,34 @@ function numbers(song: Song) {
   const number = prefix?.[1] || prefix?.[2];
   return { tag, number };
 }
+export const fileNumber = (song: Song) => numbers(song).number;
 export function fileNumberAgrees(song: Song, id: string) {
   const { tag, number } = numbers(song);
   return (!tag || tag === id) && (!number || number === id);
+}
+// Rekordbox shows an untagged file under its file name: "Artist - Title" or
+// "1234567_Title". Read those parts only to suggest a copy.
+function described(song: Song) {
+  if (song.artist) return song;
+  const { number } = numbers(song);
+  const name = number
+    ? song.title.replace(new RegExp("^\\[?" + number + "[\\]_ -]+"), "")
+    : song.title;
+  const cut = name.indexOf(" - ");
+  return cut < 0
+    ? { ...song, title: name }
+    : { ...song, artist: name.slice(0, cut), title: name.slice(cut + 3) };
+}
+// "Ann & Bo", "Ann, Bo" and "Ann" can credit one recording. One whole name
+// has to be the same.
+function shareArtist(a?: string, b?: string) {
+  const names = (s?: string) =>
+    (s ?? "")
+      .split(/[,;&+/]| (?:feat|ft|featuring|vs|x|and)\.? /i)
+      .map(words)
+      .filter(Boolean);
+  const other = new Set(names(b));
+  return names(a).some((n) => other.has(n));
 }
 function catalog(song: Song) {
   const { tag, number } = numbers(song);
@@ -116,13 +129,13 @@ export function localOptions(
   songs: Song[],
   pinned: Record<string, string | null> = {},
 ) {
-  // A title is a weak signal, especially for remixes. Require artist and
-  // duration as well. Keep version words and don't equate two artist names
+  // A title is a weak signal, especially for remixes. Require an artist and
+  // the duration as well. Keep version words and don't equate two artist names
   // just because one is part of the other.
   const eligible = songs.filter((s) => s.path && !s.unavailable && !s.remote);
   const byNumber = index(eligible, catalog);
   const byCode = index(eligible, (s) => words(s.meta?.ISRC));
-  const byName = index(eligible, (s) => title(s.title, s.meta?.Mix));
+  const byName = index(eligible, (s) => title(described(s).title, s.meta?.Mix));
   const held = new Map(
     Object.entries(pinned).map(([number, edit]) => [edit, number]),
   );
@@ -156,12 +169,11 @@ export function localOptions(
         for (const row of byCode.get(code) ?? [])
           if (close(row)) add(row, "Recording code");
       }
-      const artist = credits(track.artist);
-      if (artist) {
+      if (track.artist) {
         for (const row of byName.get(title(track.title)) ?? []) {
           const other = words(row.meta?.ISRC);
           if (code && other && other !== code) continue;
-          if (artist === credits(row.artist) && close(row))
+          if (shareArtist(described(row).artist, track.artist) && close(row))
             add(row, "Track details");
         }
       }

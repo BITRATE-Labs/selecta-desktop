@@ -6,24 +6,14 @@ use crate::{Marks, beat};
 pub type Hints = [Option<usize>; 8];
 
 /// The client can see saved mixes, edited sections and personal cues. A
-/// clock without those hints still knows the accepted grid and drop.
+/// clock without those hints still knows the drop, and one phrase before it.
 pub fn landmarks(marks: Marks, frames: usize, hints: Hints) -> impl Iterator<Item = usize> {
     let drop = (marks.drop > 0. && marks.drop < frames as f64).then_some(marks.drop as usize);
     let approach = drop.and_then(|at| {
-        if !(30.0..=360.).contains(&marks.bpm) || !marks.grid.is_finite() {
+        if !(30.0..=360.).contains(&marks.bpm) {
             return None;
         }
-        let step = beat(marks.bpm);
-        let origin =
-            marks.grid + (4. * marks.bar_offset as f64 + 16. * marks.phrase_offset as f64) * step;
-        let partial = ((at as f64 - origin) / step).rem_euclid(64.);
-        // Match Track Anatomy's 32-beat hype before the first drop.
-        let lead = if (partial - 32.).abs() <= 4. {
-            64. + partial
-        } else {
-            64.
-        };
-        let start = (at as f64 - lead * step).round();
+        let start = (at as f64 - 64. * beat(marks.bpm)).round();
         (start >= 0.).then_some(start as usize)
     });
     let mut seen = [usize::MAX; 12];

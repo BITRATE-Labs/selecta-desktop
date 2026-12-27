@@ -256,7 +256,7 @@ fn discover(
     candidates.into_iter().find(|p| available_file(p))
 }
 
-const NOT_FOUND: &str = "No library was found on this computer. If it is on another drive, connect it and try again, or choose it yourself.";
+const NOT_FOUND: &str = "No library found. Connect its drive or choose it.";
 
 #[cfg(windows)]
 fn removable(kind: Kind) -> Option<PathBuf> {
@@ -419,11 +419,12 @@ impl Desk {
                     .remove(&kind)
                     .context("Already disconnected")?;
                 let newly_removed = data.catalog.removed_sources.insert(kind);
-                if let Err(e) = self.store_collection(&mut data) {
+                if let Err(e) = self.store_with_samples(&mut data) {
                     if newly_removed {
                         data.catalog.removed_sources.remove(&kind);
                     }
                     data.catalog.collections.insert(kind, old);
+                    self.follow_samples(&mut data);
                     return Err(e);
                 }
                 self.native.others.lock().remove(&kind);

@@ -30,7 +30,7 @@ export function mayCloseRoom(room: Room) {
   const group = room.group;
   return !!(
     room.online &&
-    group?.settings?.close_room &&
+    group &&
     !group.ended &&
     !group.timing.proposal &&
     room.role.startsWith("dj-") &&

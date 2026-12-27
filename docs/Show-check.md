@@ -4,15 +4,17 @@
 
 1. Start Selecta. Use the DDJ-FLX10 for MIDI only. Keep **Audio outputs → Devices** on WASAPI with your headphones. Use FLX10 ASIO only if you have tested it on this PC.
 2. Check trims, deck faders and crossfader before pressing Play. Selecta reads the controller’s physical positions on connection. Start with the master low.
-3. In **Audio outputs → OBS**, press **Start output**. In OBS, open the scene you stream. Check that **Selecta** is connected and unmuted. Mute every microphone and interface source you are not using. Play one track briefly and check that only one mix reaches the recording.
-4. On a build with **Stage page for OBS**, press **Start stage**, select the matching layout and **Copy stage address**. Use one Browser source below. If it’s missing, add it with the copied URL, custom 30 fps and **Shutdown source when not visible** off. The Stage address is separate from the audio address.
+3. For direct streaming, open **Visuals → VRCDN** and check the selected profile, picture and master mix. Check every window capture for private text. Wait until you intend to broadcast before confirming **Go live**. Skip the OBS steps if you only use VRCDN.
+4. If you use OBS, choose **Visuals → OBS → Add to OBS** or **Repair**. For both outputs, check **Also send via Spout** in the VRCDN panel.
+5. In **Audio outputs → OBS**, press **Start output**. In OBS, open the scene you stream. Check that **Selecta Sound** is connected and unmuted. Mute every microphone and interface source you are not using. Play one track briefly and check that only one mix reaches the recording.
+6. For a manual OBS web page source, press **Start stage**, select the matching layout and **Copy stage address**. Use one Browser source below. If it’s missing, add it with the copied URL, custom 30 fps and **Shutdown source when not visible** off. The Stage address is separate from the audio address.
 
 | Show | Browser source | Picture check |
 | --- | --- | --- |
-| ESRR | Selecta Stage - Simple, 1280 × 720, copied URL unchanged | One full-screen picture on the 16:9 screen. |
+| Full frame | Selecta Stage, 1280 × 720, copied URL unchanged | One full-screen picture on the 16:9 screen. |
 | Orbit | Selecta Stage - Orbit, 1920 × 1080, choose Orbit before copying | Enable **ADVANCED UV** on the upper-deck Googie board. Check each deck and the laptop. For an optional muted loop, put the file at `Stage/media/laptop.webm` in the Selecta profile. |
 
-Make a short **local** OBS recording. Play it back for sound, picture and timing. Verify space on both recording drives. On a stack, brief limiter activity is fine. Auto gain shows cuts left of center and lift to the right. For slow lift alone, keep Upward compression off. With both on, check **Max boost** in Audio settings. If the limiter stays busy, lower the channel trims. Auto gain can hold through a quiet break and should ease back after the cut.
+If you use OBS, make a short **local** recording and play it back for sound, picture and timing. Check the space on each recording drive. On a stack, brief limiter activity is fine. Auto gain shows cuts left of center and lift to the right. For slow lift alone, keep Upward compression off. With both on, check **Max boost** in Audio settings. If the limiter stays busy, lower the channel trims. Auto gain can hold through a quiet break and should ease back after the cut.
 
 ## Two minutes on the controller
 

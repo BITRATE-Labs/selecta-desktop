@@ -36,6 +36,9 @@ pub(crate) struct Runtime {
     sync: Mutex<sync::Sync>,
     // One reader or writer of an account playlist at a time.
     lists: Mutex<()>,
+    // How many of the DJ's own requests wait for it. The background read
+    // lets them in.
+    lists_wanted: AtomicU64,
     // Offline fixtures that already answered 429 once.
     lab_busy: Mutex<std::collections::HashSet<String>>,
     // The last connection check, for Diagnostics.
@@ -62,6 +65,16 @@ impl Desk {
         match op {
             "music_status" | "music_add" | "music_remove" | "music_check" | "music_prefer"
             | "music_focus" => self.music_request(op, v),
+            "status" | "folder" | "scan" | "scan_folder" | "cancel_scan" | "download"
+            | "cancel" | "pause" | "resume" | "save_playlist" | "forget_playlist" => {
+                self.transfer(op, v)
+            }
+            _ => self.bp_local(op, v),
+        }
+    }
+
+    fn bp_local(&self, op: &str, v: &Value) -> Result<Value> {
+        match op {
             "preview" => self.propose_file(v),
             "purchases_folder" => self.set_purchases(field(v, "enabled")?),
             "purchases_open" => self.open_purchases(),
@@ -71,10 +84,12 @@ impl Desk {
             "preview_play" => self.compare_recording(v),
             "preview_position" => self.compare_position(field(v, "ticket")?),
             "link" | "unlink" | "auto" => self.choose_copy(op, v),
-            "status" | "folder" | "scan" | "scan_folder" | "cancel_scan" | "download"
-            | "cancel" | "pause" | "resume" | "save_playlist" | "forget_playlist" => {
-                self.transfer(op, v)
-            }
+            _ => self.bp_service(op, v),
+        }
+    }
+
+    fn bp_service(&self, op: &str, v: &Value) -> Result<Value> {
+        match op {
             "signin" | "cancel_signin" | "disconnect" => self.connect_beatport(op, v),
             "sync_now" => {
                 ensure!(
@@ -84,27 +99,34 @@ impl Desk {
                 self.wake_bp_sync(true);
                 Ok(Value::Null)
             }
+            "read_first" => {
+                self.bp_read_first(track_id(v)?);
+                Ok(Value::Null)
+            }
             "check" => self.bp_check(),
             "search" | "playlists" | "tracks" | "track" => self.browse_beatport(op, v),
             "parse" => Ok(json!(
                 StoreLink::parse(v["text"].as_str().unwrap_or_default())
                     .context("Paste a Beatport track, release, playlist or chart link")?
             )),
-            "open" => {
-                let target = match v["page"].as_str() {
-                    Some("store") => StoreLink::track(track_id(v)?).unwrap().url,
-                    Some("downloads") => "https://www.beatport.com/library/downloads".into(),
-                    Some("collection") => "https://www.beatport.com/library/collection".into(),
-                    _ => bail!("Choose a Beatport page"),
-                };
-                if self.qa.is_empty() {
-                    account::open(&target)?;
-                }
-                Ok(json!(target))
-            }
+            "open" => self.bp_open_page(v),
             _ => bail!("Unknown Beatport action"),
         }
     }
+
+    fn bp_open_page(&self, v: &Value) -> Result<Value> {
+        let target = match v["page"].as_str() {
+            Some("store") => StoreLink::track(track_id(v)?).unwrap().url,
+            Some("downloads") => "https://www.beatport.com/library/downloads".into(),
+            Some("collection") => "https://www.beatport.com/library/collection".into(),
+            _ => bail!("Choose a Beatport page"),
+        };
+        if self.qa.is_empty() {
+            account::open(&target)?;
+        }
+        Ok(json!(target))
+    }
+
     fn propose_file(&self, v: &Value) -> Result<Value> {
         let source = track_id(v)?.to_owned();
         let path = if let Some(key) = v["key"].as_str() {

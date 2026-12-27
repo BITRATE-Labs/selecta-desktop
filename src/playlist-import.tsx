@@ -57,13 +57,9 @@ export function PlaylistSource({
           disabled={!!busy}
           onClick={() => void load("Choosing a file…", () => pick())}
         >
-          Choose a Selecta, XML, M3U or M3U8 file
+          Choose file…
         </button>
         <strong>SoundCloud</strong>
-        <p>
-          Import the track list in order. Link local audio to play these tracks
-          on a deck.
-        </p>
         <div className="line">
           <button
             disabled={!!busy}
@@ -102,7 +98,7 @@ export function PlaylistSource({
               ))}
             </div>
           ) : (
-            <p>No playlists on this account.</p>
+            <p>No playlists</p>
           ))}
         <form
           className="line"
@@ -203,13 +199,10 @@ export function PlaylistImport({
         </div>
         {review.package && (
           <p>
-            {review.package.files} bundled files · {review.package.analysis}{" "}
-            tracks with analysis.
+            {review.package.files} files · {review.package.analysis} with
+            analysis
             {review.package.offline > 0 &&
-              " " +
-                review.package.offline +
-                " tracks need local audio. Add the same files to your library to reconnect them."}{" "}
-            Existing edits on this computer take priority.
+              " · " + review.package.offline + " without audio"}
           </p>
         )}
         {review.tracks && (
@@ -224,25 +217,14 @@ export function PlaylistImport({
             ))}
           </ol>
         )}
-        {list.references > 0 && (
-          <p>
-            Link local audio to play references on a deck.
-            {review.tracks &&
-              " Listen in the SoundCloud player where available."}
-          </p>
-        )}
         {list.missing > 0 ? (
           <p role="alert">
-            Check the file paths and add missing music folders to Selecta, then
-            reopen this file. Unsupported links also count as unresolved.
+            Add the missing music folders, then open this file again.
           </p>
         ) : !list.local && !list.references && !review.package?.offline ? (
-          <p>This playlist is empty.</p>
+          <p>Empty</p>
         ) : (
-          <p>
-            Tracks in this private playlist stay out of automatic room sharing.
-            An identical private playlist opens as it is.
-          </p>
+          <p>Private</p>
         )}
         {error && (
           <p className="bad" role="alert">

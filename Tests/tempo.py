@@ -38,7 +38,7 @@ assert after["restart"]["saved"] == [
     {"at":cue["phrase"],"name":"Drop phrase"},
     {"at":cue["bass"],"name":"Bass"}
 ]
-assert first["idleAnalysis"] and first["heldWhilePlaying"] and after["minimized"]
+assert first["analysis"] and after["minimized"]
 folder=root/"one"/"Takes"/after["recording"]
 manifest=read(folder/"take.json")
 assert manifest["wav"] and manifest["replay"]
@@ -63,7 +63,7 @@ summary={
     "cueTiming":cue,"saved":after["restart"]["saved"],"recordedPreviewPeak":preview_peak,"previewRange":[p0,p1],
     "master":after["restart"]["master"],"headphones":after["restart"]["phones"],
     "storedTab":after["restart"]["tab"],"frames":manifest["frames"],"keyHint":first["key"],
-    "idleFolderAnalysis":first["idleAnalysis"],"heldWhilePlaying":first["heldWhilePlaying"],
+    "folderAnalysis":first["analysis"],
     "minimized":after["minimized"],"wroteBoth":True,"recording":after["recording"],
 }
 (root/"results.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf8")

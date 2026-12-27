@@ -104,7 +104,7 @@ def prepare(profile):
             elif i == 5:
                 media["test_status"] = 403
             elif i == 7:
-                media["stream_only"] = True
+                media["location"] = None
             elif i == 9:
                 write(dest, f"track-{n}", tracks[1])
             elif i == 10:
@@ -120,13 +120,6 @@ def prepare(profile):
                 media["track_id"]=100001
                 render(dest / f"{n}.wav",n)
             write(dest, f"download-{n}", media)
-    if profile.name == "fault":
-        # Same catalog number, format, duration and track name. Only the
-        # embedded credits or edit differ from the requested recording.
-        for n, artist, title in [(100021, "River Island", "Dawn"), (100022, "River", "Dawn (Radio Edit)")]:
-            write(dest, f"track-{n}", {"id": n, "name": "Dawn", "mix_name":"Original Mix", "artists":[{"name":"River"}], "length_ms":24000})
-            write(dest, f"download-{n}", {"track_id":n, "stream_quality":".flac", "location":"https://media.beatport.com/check"})
-            encoded(dest,n,"flac",artist=artist,title=title)
     ids = [1, 2, 3, 2, 4]
     lists = [{"key": "rk-list-1", "name": "After hours", "folder": [], "ids": ["rb:" + str(n) for n in ids]}]
     (imports / "master.db").write_text(json.dumps({"schema": 1, "folders": 0, "skipped_refs": 0, "items": items, "lists": lists}), encoding="utf-8")
@@ -217,8 +210,9 @@ def account(profile, playlists, slots):
             (cache / f"plt{i}").write_text("<rekordbox>" + "".join(
                 f'<Tracks track_id="{7100000 + k}" title="Tone {k}" artist="Lab" duration="200000" key="F Minor" bpm="140"/>'
                 for k in range(n)) + "</rekordbox>", encoding="utf-8")
-    expected = {f"bp-playlist-{m['id']}": min(s, 5000) - (2 if p == 1 else 0)
-                for p, (m, s) in enumerate(zip(meta, sizes)) if p != 4}
+    # 4 stays a name without tracks.
+    expected = {f"bp-playlist-{m['id']}": 0 if p == 4 else min(s, 5000) - (2 if p == 1 else 0)
+                for p, (m, s) in enumerate(zip(meta, sizes))}
     expected[f"bp-rekordbox-{meta[9]['id']}"] = sizes[9] + 3
     expected["bp-rekordbox-8800099"] = 3
 
@@ -289,10 +283,8 @@ def verify(root, app):
     ids = again["playlist"]
     assert ids[1:4] == [expected["100002"], expected["100003"], expected["100002"]]
     assert again["played"] == [expected["100002"], expected["100001"], expected["100003"]]
-    assert len(fault["errors"]) == 9 and fault["cancelled"]
-    errors = {e["id"]: e["message"] for e in fault["errors"]}
-    assert "different artist" in errors["100021"] and "title or mix" in errors["100022"]
-    assert fault["recovered"] == expected["manual"] and fault["retried"] == 8
+    assert len(fault["errors"]) == 7 and fault["cancelled"]
+    assert fault["recovered"] == expected["manual"] and fault["retried"] == 6
     assert fault["paused"] and fault["continued"] == expected["100003"]
     assert [digest(f.read_bytes()) for f in (root / "fault" / "Music" / "Beatport").iterdir()] == [expected["100003"]]
     assert sorted(digest(f.read_bytes()) for f in (root / "one" / "Music" / "Beatport").iterdir()) == sorted(ids[1:3])

@@ -403,7 +403,7 @@ try {
     );
     const w = await begin();
     await fill(w, "made-up-right");
-    await signedIn("Signed in on this computer");
+    await signedIn("Signed in\n");
     await gone();
     assert.deepEqual(ran(), []);
     const saved = readFileSync(join(root, "Beatport.signin"), "latin1");
@@ -424,7 +424,10 @@ try {
     end = "post";
     await begin();
     native("Sign in to Beatport", "close");
-    await shows("You closed the Beatport window.");
+    await until(
+      () => main.eval("!!document.querySelector('[data-id=bp-connect]')"),
+      "the sign-in button again",
+    );
     if (pictures) await main.shot(join(pictures, "4-closed.png"));
     await gone();
     assert.equal(child.exitCode, null);

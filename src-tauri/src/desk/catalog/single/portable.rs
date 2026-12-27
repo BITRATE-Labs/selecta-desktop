@@ -43,6 +43,7 @@ impl Desk {
             name: manifest.name.clone(),
             folder: vec![],
             ids: manifest.rows.iter().map(|row| row.id.clone()).collect(),
+            ..Default::default()
         };
         let local = list.ids.len() - offline - references;
         let mut result = self.stage_review(Review {
@@ -156,7 +157,6 @@ impl Desk {
         drop(serialize);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.clear_previews();
-        self.prepare_grids(admitted.ids());
         Ok(result)
     }
 }

@@ -1,19 +1,20 @@
 import { useVisibleSides } from "./deck-count";
-import { mayEditMixer } from "./room-control";
-import { PhysicalRange } from "./physical";
+import {
+  selectedPad,
+  SampleActions,
+  SampleRack,
+  type PadAction,
+} from "./sample-rack";
 import { exactId } from "./rekordbox";
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  act,
   cssSide,
-  hasInputs,
-  issue,
   send,
-  slide,
   letter,
   type Snapshot,
   type Library,
   type SamplePad,
+  type SampleCut,
   type Side,
 } from "./api";
 import { Pop } from "./widgets";
@@ -31,11 +32,19 @@ export type SampleStart = {
   id?: string;
   at?: number;
   pad?: number;
+  range?: Pick<Range, "start" | "end">;
+  name?: string;
+  marker?: string;
 };
 export const OpenSampler = createContext<
   ((intent: SampleStart) => void) | null
 >(null);
-type Draft = { track: Sound; range: Range; fromDeck?: Side };
+type Draft = {
+  track: Sound;
+  range: Range;
+  fromDeck?: Side;
+  link?: { marker: string; name: string; start: number; end: number };
+};
 type Props = {
   s: Snapshot;
   lib: Library;
@@ -120,17 +129,114 @@ function Search({
   );
 }
 
+function sourceDraft(
+  track: Sound,
+  at?: number,
+  saved?: SamplePad,
+  fromDeck?: Side,
+  start?: SampleStart,
+) {
+  const range = saved?.cut ?? start?.range;
+  const key = saved?.marker ?? start?.marker;
+  const label = Array.from(
+    saved?.name ||
+      start?.name?.trim() ||
+      track.title.substring(0, 24) ||
+      "Sample",
+  )
+    .slice(0, 32)
+    .join("");
+  const draft: Draft = {
+    track,
+    fromDeck,
+    range: initialRange(track, at, range),
+    link: key && range ? { marker: key, name: label, ...range } : undefined,
+  };
+  return { draft, label };
+}
+
+function currentCut(draft: Draft | undefined, name: string, room: boolean) {
+  const length = draft ? draft.range.end - draft.range.start : 0;
+  const tooLong = !!draft && length > draft.track.limit;
+  const cut = draft
+    ? { source: draft.track.id, start: draft.range.start, end: draft.range.end }
+    : undefined;
+  const marker =
+    !room &&
+    draft?.link &&
+    draft.link.name === name.trim() &&
+    draft.link.start === cut?.start &&
+    draft.link.end === cut.end
+      ? draft.link.marker
+      : undefined;
+  return { cut, marker, tooLong };
+}
+
+function confirmed(
+  next: SamplePad | undefined,
+  clear: boolean,
+  name: string,
+  cut?: SampleCut,
+) {
+  if (clear) return !next;
+  return (
+    !!next &&
+    next.name === name.trim() &&
+    next.cut.source === cut?.source &&
+    next.cut.start === cut.start &&
+    next.cut.end === cut.end
+  );
+}
+
+function CutPanel({
+  draft,
+  id,
+  position,
+  change,
+}: {
+  draft: Draft;
+  id: number;
+  position?: number | null;
+  change: (to: Range) => void;
+}) {
+  return (
+    <section className="cutPanel">
+      <header>
+        <div>
+          {draft.fromDeck != null && (
+            <span className={"cutOrigin " + cssSide(draft.fromDeck)}>
+              Deck {letter(draft.fromDeck)}
+            </span>
+          )}
+          <strong data-id="cut-title">{draft.track.title}</strong>
+          <span>{draft.track.artist}</span>
+        </div>
+        {draft.track.private && (
+          <span className="privateSample">
+            <Icon name="lock" size={13} /> Private
+          </span>
+        )}
+        {draft.track.beatgrid !== false && (
+          <span>{Number(draft.track.marks.bpm.toFixed(2))} BPM</span>
+        )}
+      </header>
+      <SampleGrid
+        key={id}
+        track={draft.track}
+        range={draft.range}
+        update={change}
+        position={position}
+      />
+    </section>
+  );
+}
+
 export function SampleEditor({ s, lib, initial, close }: Props) {
   const sides = useVisibleSides();
-  const group = s.room?.group;
-  const room = !!group;
-  const shared = s.room?.role !== "solo" && !room;
-  const slots = group?.samples ?? s.samples ?? [];
   const deck = initial.deck ?? 0;
-  const channel = s.view.board.decks[deck];
   const [index, select] = useState(initial.pad ?? s.pads.pages[deck] * 8);
-  const page = index >> 3;
-  const assigned = slots.find((slot) => slot.index === index);
+  const target = selectedPad(s, index);
+  const { slots, room, page, assigned, preview } = target;
   const [draft, edit] = useState<Draft>();
   const [name, rename] = useState("");
   const [loading, wait] = useState(false);
@@ -140,22 +246,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
   const [pending, submit] = useState(false);
   const [feedback, report] = useState("");
   const ticket = useRef(0);
-  const preview = s.audition != null;
-  const playing = !!(
-    s.view.board.sampler?.mask && s.view.board.sampler.mask & (1 << index)
-  );
-  const idle =
-    !hasInputs(s.audio) &&
-    !room &&
-    !shared &&
-    !s.view.board.sampler?.mask &&
-    !s.view.board.decks.some((d) => d.playing);
-  const listen = s.audio.running && (s.audio.separate || idle);
-  const length = draft ? draft.range.end - draft.range.start : 0;
-  const tooLong = !!draft && length > draft.track.limit;
-  const cut = draft
-    ? { source: draft.track.id, start: draft.range.start, end: draft.range.end }
-    : undefined;
+  const { cut, marker, tooLong } = currentCut(draft, name, room);
   const status = useRef({ slots, room });
   status.current = { slots, room };
   const source = useRef(0);
@@ -174,6 +265,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     at?: number,
     saved?: SamplePad,
     fromDeck?: Side,
+    start?: SampleStart,
   ) => {
     const current = ++ticket.current;
     readDeck(fromDeck);
@@ -183,14 +275,16 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     stop();
     approve(false);
     try {
-      const track = await send<Sound | null>(
+      const sound = await send<(Sound & { has_grid: boolean }) | null>(
         "sample_open",
         id ? { id: await exactId(id) } : { file: true },
       );
-      if (current !== ticket.current || !track) return;
+      if (current !== ticket.current || !sound) return;
+      const track = sound.has_grid ? sound : { ...sound, beatgrid: false };
       source.current++;
-      edit({ track, fromDeck, range: initialRange(track, at, saved?.cut) });
-      rename(saved?.name || track.title.substring(0, 24) || "Sample");
+      const { draft, label } = sourceDraft(track, at, saved, fromDeck, start);
+      edit(draft);
+      rename(label);
     } catch (e) {
       if (current === ticket.current) {
         warn(String(e));
@@ -209,10 +303,12 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
       initial.pad != null
         ? status.current.slots.find((p) => p.index === initial.pad)
         : undefined;
-    if (saved && sourceTitles.has(saved.cut.source))
+    if (initial.range && initial.id)
+      void open(initial.id, initial.at, undefined, initial.deck, initial);
+    else if (saved && sourceTitles.has(saved.cut.source))
       void open(saved.cut.source, undefined, saved);
     else if (initial.id && sourceTitles.has(initial.id))
-      void open(initial.id, initial.at, undefined, initial.deck);
+      void open(initial.id, initial.at, undefined, initial.deck, initial);
     return invalidate;
     // Opening here follows the track under the pointer once. Movement on
     // a deck never changes an edit that is already in progress.
@@ -245,72 +341,80 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
       warn(String(e));
     }
   };
-  const save = async (clear = false) => {
-    if (!clear && !cut) return;
+
+  async function unlink() {
+    if (!assigned?.marker || room) return;
+    await send("sample_edit", {
+      index,
+      cut: assigned.cut,
+      unlink: assigned.marker,
+    });
+    edit((current) =>
+      current?.link?.marker === assigned.marker &&
+      current?.track.id === assigned.cut.source
+        ? { ...current, link: undefined }
+        : current,
+    );
+    report("Pad unlinked");
+  }
+
+  async function write(clear: boolean, tag: number) {
+    await send("sample_edit", {
+      index,
+      cut,
+      name,
+      marker,
+      room,
+      clear,
+      previous: assigned?.key ?? null,
+      confirm,
+    });
+    if (room) {
+      // Acknowledgement of a local button press says nothing about
+      // the shared pad. Wait for this exact assignment in room state.
+      const since = Date.now();
+      for (;;) {
+        if (ticket.current !== tag) return;
+        const next = status.current.slots.find((p) => p.index === index);
+        if (confirmed(next, clear, name, cut)) break;
+        if (!status.current.room || Date.now() - since > 4500)
+          throw Error(
+            "The room hasn’t confirmed that change. Check the pad and your deck before trying again.",
+          );
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+    }
+    await send("bank", { side: deck, bank: "sampler", page });
+    report(
+      clear
+        ? "Pad cleared"
+        : (room ? "Shared on pad " : "Saved to pad ") + (index + 1),
+    );
+    approve(false);
+  }
+
+  const save = async (action: PadAction = "save") => {
+    const clear = action === "clear";
+    if (action === "save" && !cut) return;
+    // An earlier save or error must not hide what the next press will share.
+    warn("");
+    report("");
     if (room && !clear && draft?.track.private && !confirm) {
       approve(true);
       return;
     }
     submit(true);
-    warn("");
-    report("");
     stop();
     const tag = ticket.current;
     try {
-      await send("sample_edit", {
-        index,
-        cut,
-        name,
-        room,
-        clear,
-        previous: assigned?.key ?? null,
-        confirm,
-      });
-      if (room) {
-        // Acknowledgement of a local button press says nothing about
-        // the shared pad. Wait for this exact assignment in room state.
-        const since = Date.now();
-        for (;;) {
-          if (ticket.current !== tag) return;
-          const next = status.current.slots.find((p) => p.index === index);
-          if (
-            clear
-              ? !next
-              : next &&
-                next.name === name.trim() &&
-                next.cut.source === cut?.source &&
-                next.cut.start === cut.start &&
-                next.cut.end === cut.end
-          )
-            break;
-          if (!status.current.room || Date.now() - since > 4500)
-            throw Error(
-              "The room hasn’t confirmed that change. Check the pad and your deck before trying again.",
-            );
-          await new Promise((resolve) => setTimeout(resolve, 60));
-        }
-      }
-      await send("bank", { side: deck, bank: "sampler", page });
-      report(
-        clear
-          ? "Pad cleared"
-          : (room ? "Shared on pad " : "Saved to pad ") + (index + 1),
-      );
-      approve(false);
+      if (action === "unlink") await unlink();
+      else await write(clear, tag);
     } catch (e) {
       warn(String(e));
     } finally {
       submit(false);
     }
   };
-  const monitor = s.view.phones.sampler;
-  const sub = room ? "Room pads" : shared ? "Pads unavailable" : "My pads";
-  const shareText = confirm
-    ? "Share private cut"
-    : room
-      ? "Share on pad"
-      : "Save to pad";
-  const hasPermission = !shared && mayEditMixer(s);
   return (
     <Pop
       title="Sampler"
@@ -361,221 +465,45 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
           })}
         </div>
         {draft && !loading ? (
-          <section className="cutPanel">
-            <header>
-              <div>
-                {draft.fromDeck != null && (
-                  <span className={"cutOrigin " + cssSide(draft.fromDeck)}>
-                    Deck {letter(draft.fromDeck)}
-                  </span>
-                )}
-                <strong data-id="cut-title">{draft.track.title}</strong>
-                <span>{draft.track.artist}</span>
-              </div>
-              {draft.track.private && (
-                <span className="privateSample">
-                  <Icon name="lock" size={13} /> Private
-                </span>
-              )}
-              <span>{Number(draft.track.marks.bpm.toFixed(2))} BPM</span>
-            </header>
-            <SampleGrid
-              key={source.current}
-              track={draft.track}
-              range={draft.range}
-              update={change}
-              position={s.audition}
-            />
-          </section>
+          <CutPanel
+            draft={draft}
+            id={source.current}
+            position={s.audition}
+            change={change}
+          />
         ) : (
           <div className="cutEmpty">
             <Icon name={loading ? "waves" : "cut"} size={34} />
             <h3>{loading ? "Reading the waveform…" : "Choose a sound"}</h3>
-            <p>
-              {loading
-                ? ""
-                : "Open an audio file, search your library or pick a loaded deck."}
-            </p>
           </div>
         )}
-        <div className="cutEditLine">
-          <button
-            data-id="sample-preview"
-            className={preview ? "on" : ""}
-            disabled={!draft || tooLong || loading || (!listen && !preview)}
-            onClick={() => void play()}
-            data-hint={
-              s.audio.separate
-                ? "Listen in headphones"
-                : "Listen on the idle stereo output"
-            }
-          >
-            <Icon
-              name={preview ? "stop" : s.audio.separate ? "phones" : "play"}
-              size={15}
-            />
-            {preview ? "Stop" : s.audio.separate ? "Preview in cue" : "Preview"}
-          </button>
-          <input
-            aria-label="Sample name"
-            data-id="cut-name"
-            maxLength={32}
-            placeholder="Pad name"
-            disabled={!draft || loading}
-            value={name}
-            onChange={(e) => {
-              rename(e.target.value);
-              report("");
-            }}
-          />
-          <button
-            data-id="sample-save"
-            className="primary"
-            disabled={
-              !draft ||
-              tooLong ||
-              !name.trim() ||
-              loading ||
-              pending ||
-              !hasPermission ||
-              !!(room && playing)
-            }
-            onClick={() => void save()}
-          >
-            {pending ? "Saving…" : shareText + " " + (index + 1)}
-          </button>
-        </div>
-        <div className="cutNotice" role="status">
-          {error ? (
-            <span className="bad">{error}</span>
-          ) : tooLong ? (
-            "Choose up to 2 min 8 s. Use In and Out to shorten the selection."
-          ) : feedback ? (
-            <span className="good">{feedback}</span>
-          ) : !hasPermission ? (
-            shared ? (
-              "Custom pads work in practice and private rooms."
-            ) : (
-              "Take a deck to change room pads."
-            )
-          ) : room && playing ? (
-            "Stop this pad before changing its sound."
-          ) : confirm ? (
-            "This track is private. Only the selected audio and pad name will be shared."
-          ) : !listen ? (
-            "Separate headphones are needed to preview during a mix."
-          ) : room ? (
-            "Everyone in the room can play the selected cut."
-          ) : (
-            "Choose a pad below. Your original file stays untouched."
-          )}
-        </div>
-        <div className="cutBottom">
-          <section className="cutRack">
-            <div className="cutBar">
-              <h3>{sub}</h3>
-              <div className="cutSteps">
-                {[0, 1].map((k) => (
-                  <button
-                    key={k}
-                    data-id={"sample-page-" + k}
-                    disabled={pending}
-                    aria-pressed={k === page}
-                    onClick={() => pick(k * 8)}
-                  >
-                    {k === 0 ? "1–8" : "9–16"}
-                  </button>
-                ))}
-              </div>
-              {assigned && sourceTitles.has(assigned.cut.source) && (
-                <button
-                  data-id="sample-reopen"
-                  className="bare"
-                  onClick={() =>
-                    void open(assigned.cut.source, undefined, assigned)
-                  }
-                >
-                  <Icon name="cut" size={14} />
-                  Edit cut
-                </button>
-              )}
-              {assigned && hasPermission && (
-                <button
-                  data-id="sample-reset"
-                  className="bare"
-                  disabled={pending || !!(room && playing)}
-                  onClick={() => void save(true)}
-                >
-                  <Icon name="reset" size={14} />
-                  Clear pad
-                </button>
-              )}
-            </div>
-            <div className="targetPads">
-              {Array.from({ length: 8 }, (_, n) => {
-                const slot = page * 8 + n,
-                  pad = slots.find((p) => p.index === slot),
-                  label = pad?.name ?? "Empty";
-                return (
-                  <button
-                    data-id={"target-" + slot}
-                    key={slot}
-                    disabled={pending}
-                    aria-pressed={index === slot}
-                    onClick={() => pick(slot)}
-                    className={pad ? "customHit" : ""}
-                  >
-                    <small>{slot + 1}</small>
-                    <strong>
-                      {pad?.failed
-                        ? "Missing"
-                        : pad && !pad.ready
-                          ? room
-                            ? "Sending…"
-                            : "Loading…"
-                          : label}
-                    </strong>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-          <section className="cutOutput">
-            <h3>Sampler mix</h3>
-            <label>
-              Level
-              <PhysicalRange
-                target="mix.samplelevel"
-                aria-label="Sampler level"
-                type="range"
-                min="0"
-                max="1"
-                step=".001"
-                value={s.view.board.sampler?.level ?? 0.55}
-                onChange={(e) =>
-                  slide(deck, channel, "sample_level", +e.target.value)
-                }
-              />
-            </label>
-            <div>
-              <button
-                aria-label="Sampler headphone cue"
-                aria-pressed={!!monitor}
-                onClick={() => issue("phones", { op: "sample" })}
-              >
-                <Icon name="phones" size={15} />
-                Cue
-              </button>
-              <button
-                data-id="stop-samples"
-                onClick={() => act(deck, channel, "sample", 0)}
-              >
-                <Icon name="stop" size={12} />
-                Stop all
-              </button>
-            </div>
-          </section>
-        </div>
+        <SampleActions
+          target={target}
+          name={name}
+          unavailable={!draft || loading}
+          tooLong={tooLong}
+          pending={pending}
+          confirm={confirm}
+          play={play}
+          save={save}
+          rename={(value) => {
+            rename(value);
+            report("");
+          }}
+          error={error}
+          feedback={feedback}
+          marker={marker}
+        />
+        <SampleRack
+          s={s}
+          deck={deck}
+          target={target}
+          pending={pending}
+          save={save}
+          sourceTitles={sourceTitles}
+          pick={pick}
+          reopen={(pad) => void open(pad.cut.source, undefined, pad)}
+        />
       </div>
     </Pop>
   );

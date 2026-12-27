@@ -67,11 +67,7 @@ export function MidiPorts({ m, onApply }: { m: Midi; onApply: () => void }) {
       await send("midi_patch", { patch });
       show({ ...choices, selected: patch });
       onApply();
-      say(
-        patch.input
-          ? "Saved this input and light setting."
-          : "Automatic port selection restored.",
-      );
+      say("Saved");
     } catch (e) {
       fail(String(e));
     } finally {
@@ -88,10 +84,6 @@ export function MidiPorts({ m, onApply }: { m: Midi; onApply: () => void }) {
       <summary data-id="midi-ports">
         MIDI ports{m.pinned ? " · Custom" : ""}
       </summary>
-      <p>
-        Auto-connect looks for one DDJ-FLX4, FLX6, FLX6-GT or FLX10. Choose a
-        port if you have more than one. Other controllers can use MIDI Learn.
-      </p>
       {choices && (
         <>
           <div className="portPair">
@@ -169,16 +161,10 @@ export function MidiPorts({ m, onApply }: { m: Midi; onApply: () => void }) {
             </label>
           </div>
           {!m.settings.automatic ? (
-            <p>Turn on Auto-connect to use this profile.</p>
-          ) : output >= 0 && !m.settings.feedback ? (
-            <p>Turn on controller lights to send feedback.</p>
+            <p>Auto-connect is off</p>
           ) : (
-            output >= 0 && (
-              <p>
-                Feedback sends MIDI messages. Check the destination before
-                applying.
-              </p>
-            )
+            output >= 0 &&
+            !m.settings.feedback && <p>Controller lights are off</p>
           )}
         </>
       )}

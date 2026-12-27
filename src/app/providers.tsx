@@ -1,0 +1,66 @@
+import { Suspense, lazy } from "react";
+import { type Song, type Side, type Snapshot, type Library } from "../api";
+import { type EntryPoint } from "../beatport";
+import { Selecta } from "../selecta";
+import { firstFreeDeck } from "../panels";
+
+import type { Panel } from "./panels";
+
+const Beatport = lazy(() =>
+  import("../beatport-panel").then((m) => ({ default: m.Beatport })),
+);
+
+export function ProviderDialogs({
+  s,
+  modal,
+  close,
+  entryPoint,
+  loadFromBeatport,
+  shown,
+  lib,
+  reload,
+  openNative,
+  sourceError,
+  camelot,
+}: {
+  s: Snapshot;
+  modal: Panel;
+  close: () => void;
+  entryPoint: EntryPoint;
+  loadFromBeatport: (song: Song) => void;
+  shown: Side[];
+  lib: Library;
+  reload: () => Promise<void>;
+  openNative?: boolean;
+  sourceError: boolean;
+  camelot: boolean;
+}) {
+  const review = s.review;
+  const beatportPanel = (initial: EntryPoint, back: () => void) => (
+    <Suspense fallback={null}>
+      <Beatport
+        close={back}
+        onLoad={modal === "beatport" ? loadFromBeatport : undefined}
+        nextDeck={firstFreeDeck(s, shown)}
+        inRoom={!!s.room?.group}
+        initial={initial}
+        reload={reload}
+        lib={lib}
+        checking={
+          lib.generation == null ||
+          (!!openNative && !lib.native && !sourceError)
+        }
+        linkedFailed={!!openNative && !lib.native && sourceError}
+        camelot={camelot}
+      />
+    </Suspense>
+  );
+  return (
+    <>
+      {modal === "beatport" && !review && beatportPanel(entryPoint, close)}
+      {modal === "selecta" && !review && (
+        <Selecta close={close} reload={reload} recording={beatportPanel} />
+      )}
+    </>
+  );
+}

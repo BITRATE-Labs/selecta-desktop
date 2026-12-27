@@ -84,7 +84,6 @@ impl Flow {
     pub fn contains(&self, page: &(Key, usize)) -> bool {
         self.pages.contains_key(page)
     }
-    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = &(Key, usize)> {
         self.pages.keys()
     }
@@ -155,6 +154,44 @@ struct Blame {
     late: Vec<Actor>,
 }
 
+#[derive(Default)]
+struct Missing {
+    asked: bool,
+    receivers: HashSet<Actor>,
+    fresh: Option<(usize, u64, u64)>,
+    text: Vec<String>,
+    late: Vec<Actor>,
+}
+
+impl Missing {
+    fn stuck(&mut self, key: Key, now: u64, role: &str, who: Actor, page: usize, flow: &Flow) {
+        let Self { text, late, .. } = self;
+        text.push(match flow.pages.get(&(key, page)) {
+            Some((at, _)) => format!(
+                "page {page} is stuck {} the {role} {who:?} for {:.1} s, {} waiting",
+                if role == "supplier" {
+                    "at"
+                } else {
+                    "on the way to"
+                },
+                secs(now - at),
+                flow.len()
+            ),
+            None => format!(
+                "page {page} has not been {} the {role} {who:?} yet, {} waiting",
+                if role == "supplier" {
+                    "requested from"
+                } else {
+                    "sent to"
+                },
+                flow.len()
+            ),
+        });
+        if flow.oldest(now).is_some_and(|age| age >= LATE) && !late.contains(&who) {
+            late.push(who);
+        }
+    }
+}
 impl Clock {
     /// Advance in real time. A jump means this computer or program froze.
     pub(super) fn tick(&mut self, at: u64) -> Result<()> {
@@ -234,59 +271,54 @@ impl Clock {
     /// page on its way to a receiver can be held up at either end.
     fn blame(&self, key: Key, pages: impl IntoIterator<Item = usize>) -> Blame {
         let s = &self.cache[&key];
-        let (mut text, mut late) = (Vec::new(), Vec::new());
+        let mut missing = Missing::default();
         let supplier = self.participants.get(&s.source);
         let supplier = supplier.filter(|p| p.person.connected);
-        let mut stuck = |role: &str, who: Actor, page: usize, flow: &Flow| {
-            text.push(match flow.pages.get(&(key, page)) {
-                Some((at, _)) => format!(
-                    "page {page} is stuck {} the {role} {who:?} for {:.1} s, {} waiting",
-                    if role == "supplier" {
-                        "at"
-                    } else {
-                        "on the way to"
-                    },
-                    secs(self.now - at),
-                    flow.len()
-                ),
-                None => format!(
-                    "page {page} has not been {} the {role} {who:?} yet, {} waiting",
-                    if role == "supplier" {
-                        "requested from"
-                    } else {
-                        "sent to"
-                    },
-                    flow.len()
-                ),
-            });
-            if flow.oldest(self.now).is_some_and(|age| age >= LATE) && !late.contains(&who) {
-                late.push(who);
-            }
-        };
-        let (mut asked, mut seen, mut fresh) = (false, HashSet::new(), None);
         if s.spec.is_some() {
             for j in pages {
-                if !s.loaded(j) {
-                    if let Some(p) = supplier
-                        && !asked
-                    {
-                        stuck("supplier", s.source, j, &p.issued);
-                    }
-                    asked = true;
+                if self.all_have(key, j, false) {
                     continue;
                 }
-                for (&who, p) in &self.participants {
-                    if p.active()
-                        && p.person.access != Access::Listener
-                        && !self.cached_by(who, key, j)
-                        && seen.insert(who)
+                if !s.loaded(j) {
+                    if let Some(p) = supplier
+                        && !missing.asked
                     {
-                        stuck("receiver", who, j, &p.receiving);
-                        fresh = fresh.or(s.came.get(&j).map(|&(at, took)| (j, at, took)));
+                        missing.stuck(key, self.now, "supplier", s.source, j, &p.issued);
                     }
+                    missing.asked = true;
+                    continue;
                 }
+                self.check_receivers(key, j, &mut missing);
             }
         }
+        self.describe_delay(key, supplier.is_some(), missing)
+    }
+
+    fn check_receivers(&self, key: Key, j: usize, missing: &mut Missing) {
+        for (&who, p) in &self.participants {
+            if p.active()
+                && p.person.access != Access::Listener
+                && !self.cached_by(who, key, j)
+                && missing.receivers.insert(who)
+            {
+                missing.stuck(key, self.now, "receiver", who, j, &p.receiving);
+                missing.fresh = missing.fresh.or(self.cache[&key]
+                    .came
+                    .get(&j)
+                    .map(|&(at, took)| (j, at, took)));
+            }
+        }
+    }
+
+    fn describe_delay(&self, key: Key, online: bool, missing: Missing) -> Blame {
+        let s = &self.cache[&key];
+        let Missing {
+            asked,
+            fresh,
+            mut text,
+            mut late,
+            ..
+        } = missing;
         // A receiver can't have confirmed what the clock only just got.
         if let Some((page, at, took)) = fresh
             && self.now < at + LATE
@@ -298,11 +330,11 @@ impl Clock {
                 s.source
             ));
             // A playing deck asks for a page little over a second ahead.
-            if took >= LATE / 2 && supplier.is_some() && !late.contains(&s.source) {
+            if took >= LATE / 2 && online && !late.contains(&s.source) {
                 late.push(s.source);
             }
         }
-        if supplier.is_none() && (asked || s.spec.is_none()) {
+        if !online && (asked || s.spec.is_none()) {
             text.push(format!("the supplier {:?} is not connected", s.source));
         } else if s.spec.is_none() {
             text.push(format!(
@@ -351,20 +383,14 @@ impl Clock {
         self.people(deck);
         self.slow(&blame.late);
     }
-    pub(super) fn refused(&mut self, side: usize, at: usize) {
-        if let Some(key) = self.tracks[side] {
-            let range = self.cache[&key].range(at);
-            self.trouble("refused a move on deck", side + 1, Some(side), key, range);
-        }
-    }
     /// Follow waiting decks, log everyone once a minute, tell the leader.
     pub(super) fn watch(&mut self) {
         for side in 0..DECKS {
             let d = &self.board.decks[side];
-            let aim = &self.aims[side];
-            let at = match aim.pending.filter(|p| self.now < p.until) {
-                Some(p) => Some(p.at as usize),
-                None => (!d.ready() || aim.seek.is_some()).then(|| self.focus(side)),
+            let w = self.waiting(side).filter(|w| self.now < w.until);
+            let at = match w.and_then(|w| w.on(side)) {
+                Some(to) => Some(to.pos as usize),
+                None => (!d.ready()).then(|| self.focus(side)),
             };
             let wait = self.tracks[side]
                 .zip(at)

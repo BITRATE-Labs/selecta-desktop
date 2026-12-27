@@ -2,7 +2,7 @@ import { attachBeatport } from "./beatport";
 import { invoke } from "@tauri-apps/api/core";
 import { send, type Library, type Song } from "./api";
 import type { Playlist, SourceFolder } from "./music";
-import { decorate, links, providers, type Provider } from "./music";
+import { decorate, links, linkSource, providers, type Provider } from "./music";
 type Shelf = { rows: Song[]; lists: Playlist[]; outline?: SourceFolder[] };
 type SourceName = Provider | "xml";
 const active = new Map<
@@ -88,6 +88,7 @@ export async function browse(raw: Library) {
       active.set(name, shelf);
     }
     const original = await shelf.pending;
+    const from = linkSource(name);
     if (name !== "xml")
       Object.assign(bindings, catalog.collections?.[name]?.ids);
     const rebound = (key: string) => bindings[key]?.id ?? key;
@@ -103,6 +104,7 @@ export async function browse(raw: Library) {
       if (have.has(id)) continue;
       lib.songs.push({
         ...song,
+        from,
         privateList: privateRows.has(song.id),
         // The file changed since it was marked, or moved.
         privateTrack: song.id in (catalog.private_from ?? {}),

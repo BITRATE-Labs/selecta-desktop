@@ -2,18 +2,18 @@
 //! No files, profile names or transport commands are served.
 use super::*;
 use std::{
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
+    io::Write,
+    net::TcpStream,
     path::Path,
     sync::{Weak, atomic::AtomicBool},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const POLL: Duration = Duration::from_millis(25);
 #[derive(Default)]
 struct State {
-    live: Mutex<Weak<Mutex<Live>>>,
+    live: Mutex<Weak<LiveMutex>>,
     stop: AtomicBool,
     reading: AtomicBool,
     missed: Arc<AtomicU64>,
@@ -31,40 +31,13 @@ pub(super) struct Link {
 }
 impl Drop for Link {
     fn drop(&mut self) {
-        self.state.stop.store(true, Ordering::Release);
-        if let Some(t) = self.task.take() {
-            let _ = t.join();
-        }
+        stop_worker(&self.state.stop, &mut self.task);
     }
 }
 
 fn request(stream: &mut TcpStream, resource: &str) -> Result<bool> {
-    let mut buf = [0; 8192];
-    let until = Instant::now() + Duration::from_millis(450);
-    let mut used = 0;
-    while used < buf.len() && Instant::now() < until {
-        let read = stream.read(&mut buf[used..])?;
-        if read == 0 {
-            break;
-        }
-        used += read;
-        if buf[..used].windows(4).any(|s| s == b"\r\n\r\n") {
-            let header = std::str::from_utf8(&buf[..used])?;
-            let mut lines = header.lines();
-            let Some(first) = lines.next() else {
-                return Ok(false);
-            };
-            let check = first == format!("GET {resource} HTTP/1.1")
-                || first == format!("GET {resource} HTTP/1.0");
-            let host = stream.local_addr()?.to_string();
-            let valid_host = lines.any(|s| {
-                s.split_once(':')
-                    .is_some_and(|(k, v)| k.eq_ignore_ascii_case("host") && v.trim() == host)
-            });
-            return Ok(check && valid_host);
-        }
-    }
-    Ok(false)
+    Ok(loopback::get(stream, &mut [0; loopback::HEADER_LIMIT])?
+        .is_some_and(|get| get.path == resource))
 }
 fn header(stream: &mut TcpStream) -> Result<()> {
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nCache-Control: no-store\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\nRIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x03\0\x02\0")?;
@@ -123,7 +96,7 @@ fn pump(mut stream: TcpStream, resource: &str, state: &State) -> Result<()> {
 impl Link {
     // Serialize handoff with reader attach/detach. Moving the sender keeps
     // the socket, queued audio and any partially filled packet intact.
-    pub(super) fn follow(&self, next: &Arc<Mutex<Live>>) {
+    pub(super) fn follow(&self, next: &Arc<LiveMutex>) {
         let mut route = self.state.live.lock();
         if let Some(previous) = route.upgrade() {
             let sender = previous.lock().master_send.take();
@@ -135,25 +108,8 @@ impl Link {
     pub(super) fn status(&self) -> Value {
         json!({"connected":self.state.reading.load(Ordering::Acquire),"missed":self.state.missed.load(Ordering::Relaxed)})
     }
-    fn start(root: &Path, live: Weak<Mutex<Live>>) -> Result<Self> {
-        let file = root.join("obs-local.json");
-        let saved = fs::read(&file)
-            .ok()
-            .and_then(|data| serde_json::from_slice::<(u16, String)>(&data).ok())
-            .filter(|(port, token)| {
-                *port >= 1024 && token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())
-            });
-        let (port, token) =
-            saved.unwrap_or_else(|| (0, format!("{:032x}", rand::random::<u128>())));
-        let socket = TcpListener::bind(("127.0.0.1", port))
-            .context("The local OBS address is busy. Close the other output and try again.")?;
-        let addr = socket.local_addr()?;
-        if port == 0 {
-            let mut temp = tempfile::NamedTempFile::new_in(root)?;
-            serde_json::to_writer(&mut temp, &(addr.port(), &token))?;
-            temp.persist(&file)?;
-        }
-        socket.set_nonblocking(true)?;
+    fn start(root: &Path, live: Weak<LiveMutex>) -> Result<Self> {
+        let (socket, addr, token) = loopback::bind(root, loopback::Service::Obs)?;
         let resource = format!("/{token}/master.wav");
         let addr = format!("http://{addr}{resource}");
         let state = Arc::new(State {
@@ -204,10 +160,14 @@ impl Desk {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use std::process::{Command, Stdio};
-    fn deck(l: &mut Live, side: usize, signal: Stereo) {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        time::Instant,
+    };
+    pub(in crate::desk) fn deck(l: &mut Live, side: usize, signal: Stereo) {
         let m = &mut l.mix;
         let clip = Arc::new(Clip::new(
             Id([20 + side as u8; 32]),
@@ -246,8 +206,8 @@ mod tests {
     #[test]
     fn one_reader_follows_solo_room_and_solo_without_losing_a_partial_packet() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let mut live = Arc::new(Mutex::new(Live::default()));
-        let initial = Arc::new(Mutex::new(Live::default()));
+        let mut live = Arc::new(LiveMutex::new(Live::default()));
+        let initial = Arc::new(LiveMutex::new(Live::default()));
         let link = Link::start(dir.path(), Arc::downgrade(&initial))?;
         link.follow(&live);
         drop(initial);
@@ -276,7 +236,7 @@ mod tests {
         for (i, frames) in [BLOCK / 2, BLOCK, BLOCK / 2].into_iter().enumerate() {
             if i > 0 {
                 let prior = Arc::downgrade(&live);
-                let next = Arc::new(Mutex::new(Live::default()));
+                let next = Arc::new(LiveMutex::new(Live::default()));
                 link.follow(&next);
                 assert!(live.lock().master_send.is_none());
                 live = next;
@@ -300,6 +260,34 @@ mod tests {
         drop(link);
         assert!(live.lock().master_send.is_none());
         Ok(())
+    }
+    #[test]
+    fn either_stream_can_fall_behind_without_delaying_the_other() {
+        for slow_obs in [false, true] {
+            let mut live = Live::default();
+            deck(&mut live, 0, [0.25, -0.5]);
+            deck(&mut live, 1, [0.75, 0.75]);
+            let (a, b) = if slow_obs { (1, 6) } else { (6, 1) };
+            let (obs_tx, obs_rx) = crossbeam_channel::bounded(a);
+            let (live_tx, live_rx) = crossbeam_channel::bounded(b);
+            let obs_missed = Arc::new(AtomicU64::new(0));
+            let live_missed = Arc::new(AtomicU64::new(0));
+            live.master_send = Some(MasterSend::new(obs_tx, obs_missed.clone()));
+            live.stream_send = Some(Box::new(MasterSend::new(live_tx, live_missed.clone())));
+            let mut out = vec![Output::default(); BLOCK * 6];
+            for part in out.chunks_mut(129) {
+                live.render(part);
+            }
+            assert!(out.iter().any(|o| o.phones != o.master));
+            let master: Vec<_> = out.iter().map(|o| o.master).collect();
+            for (rx, missed, n) in [(obs_rx, obs_missed, a), (live_rx, live_missed, b)] {
+                assert_eq!(missed.load(Ordering::Relaxed), (6 - n) as u64);
+                assert_eq!(
+                    rx.try_iter().flatten().collect::<Vec<_>>(),
+                    master[..BLOCK * n]
+                );
+            }
+        }
     }
     #[test]
     fn stalled_consumer_and_non_block_sized_callbacks() {
@@ -333,7 +321,7 @@ mod tests {
     }
     fn verify_output(obs: bool) {
         let dir = tempfile::tempdir().unwrap();
-        let live = Arc::new(Mutex::new(Live::default()));
+        let live = Arc::new(LiveMutex::new(Live::default()));
         deck(&mut live.lock(), 0, [0.25, -0.5]);
         deck(&mut live.lock(), 1, [0.75, 0.75]);
         let link = Link::start(dir.path(), Arc::downgrade(&live)).unwrap();

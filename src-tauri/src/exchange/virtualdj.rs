@@ -581,6 +581,7 @@ fn read_all(
             name,
             folder,
             ids,
+            ..Default::default()
         });
     }
     index.unread.part = before.passed || !before.unread.is_empty();
@@ -593,6 +594,7 @@ fn read_all(
             name: format!("VirtualDJ on {} (could not be read)", root.display()),
             folder: Vec::new(),
             ids: Vec::new(),
+            ..Default::default()
         });
     }
     index.folders = index.outline.len();

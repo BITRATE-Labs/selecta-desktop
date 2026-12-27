@@ -1,18 +1,28 @@
 use super::*;
 mod aiff;
 mod convert;
+mod decoder;
+use decoder::{decode_frames, decode_into, decode_probe};
 /// Maximum decoded duration at the shared room sample rate.
 pub const MAX_FRAMES: usize = 90 * 60 * RATE as usize;
 mod edit_list;
 mod folders;
 mod mp3;
+pub(crate) mod packets;
+pub use packets::decoding;
 mod padding;
 pub mod recording;
+mod tags;
+use tags::read_entry;
+mod ufid;
 use anyhow::{Result, anyhow, bail, ensure};
 pub use folders::{Folder, available_file, available_folder, music_folder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::LazyLock;
 use std::{
+    borrow::Cow,
     fs::File,
     io::{Cursor, Read, Seek},
     ops::Range,
@@ -20,13 +30,12 @@ use std::{
     sync::Arc,
 };
 use symphonia::core::{
-    audio::SampleBuffer,
     codecs::{CODEC_TYPE_ALAC, CODEC_TYPE_OPUS, CodecParameters, DecoderOptions},
     errors::Error,
     formats::FormatOptions,
     formats::{FormatReader, Track},
     io::{MediaSource, MediaSourceStream},
-    meta::{MetadataOptions, StandardTagKey},
+    meta::MetadataOptions,
     probe::Hint,
 };
 
@@ -54,23 +63,14 @@ impl std::fmt::Display for Id {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct Marks {
-    #[serde(default, skip_serializing_if = "zero_offset")]
-    pub bar_offset: u8,
-    #[serde(default, skip_serializing_if = "zero_offset")]
-    pub phrase_offset: u8,
     pub bpm: f64,
     pub grid: f64,
     pub cue: f64,
     pub drop: f64,
 }
-fn zero_offset(n: &u8) -> bool {
-    *n == 0
-}
 impl Default for Marks {
     fn default() -> Self {
         Self {
-            bar_offset: 0,
-            phrase_offset: 0,
             bpm: 120.,
             grid: 0.,
             cue: 0.,
@@ -83,26 +83,7 @@ impl Marks {
     /// that virtual beat for counting, clipping only its playable position.
     pub(crate) const OPENING_SLACK: f64 = 0.008 * HZ;
 
-    /// On grids without a chosen phrase origin, the first stored downbeat
-    /// can be bar two because bar one fell just before the file. Rewind one
-    /// bar modulo the 16-bar phrase without moving any later grid lines.
-    pub fn for_phrase_analysis(mut self) -> Self {
-        let opening = self.grid - 4. * beat(self.bpm);
-        if self.bar_offset == 0
-            && self.phrase_offset == 0
-            && (-Self::OPENING_SLACK..0.).contains(&opening)
-        {
-            self.bar_offset = 3;
-            self.phrase_offset = 3;
-        }
-        self
-    }
-
     pub fn validate(&self, len: usize) -> Result<()> {
-        ensure!(
-            self.bar_offset < 4 && self.phrase_offset < 4,
-            "Phrase offsets must be 0 to 3"
-        );
         ensure!((30.0..=360.).contains(&self.bpm), "BPM must be 30 to 360");
         ensure!(
             [self.cue, self.drop, self.grid]
@@ -143,6 +124,40 @@ impl Entry {
     pub fn label(&self) -> String {
         format!("{} / {}", self.artist, self.title)
     }
+    /// The first beat is known: measured, linked or chosen.
+    pub fn gridded(&self) -> bool {
+        self.has_grid || self.marks.grid != 0.
+    }
+    /// Without one the BPM in `marks` is only the default.
+    pub fn has_tempo(&self) -> bool {
+        self.tagged || self.gridded()
+    }
+    /// A measured grid may go here. A tempo the DJ typed stays as it is.
+    pub fn takes_grid(&self) -> bool {
+        !self.gridded()
+            && self
+                .meta
+                .get(Self::GRID_TRIED)
+                .is_none_or(|how| how != "off")
+    }
+    /// Nobody has tried to find the grid yet.
+    pub fn wants_grid(&self) -> bool {
+        !self.gridded() && !self.meta.contains_key(Self::GRID_TRIED) && self.measurable()
+    }
+    /// Nobody has tried to find the key yet.
+    pub fn wants_key(&self) -> bool {
+        self.key.trim().is_empty() && !self.meta.contains_key(Self::KEY_TRIED) && self.measurable()
+    }
+    pub const GRID_TRIED: &str = "GridAnalysis";
+    pub const KEY_TRIED: &str = "KeyAnalysis";
+    /// Seconds: no jingle, and no recording of a whole night.
+    pub const MEASURED: (f64, f64) = (24., 1600.);
+    fn measurable(&self) -> bool {
+        self.meta
+            .get("TotalTime")
+            .and_then(|v| v.parse::<f64>().ok())
+            .is_none_or(|n| n == 0. || (Self::MEASURED.0..=Self::MEASURED.1).contains(&n))
+    }
 }
 #[derive(Debug)]
 pub struct Clip {
@@ -153,29 +168,61 @@ pub struct Clip {
     /// Bytes are peak, bass, body and treble with square-root compression.
     pub peaks: Vec<[u8; 4]>,
     /// Highest and lowest point of the sound in the middle of each of those
-    /// bins, as signed square roots around 128. Empty when this computer did
-    /// not measure the audio.
+    /// bins, as signed square roots around 128.
     pub swings: Vec<[u8; 2]>,
+    /// Frames that are silent or missing because the file is damaged.
+    pub lost: usize,
     pages: Option<RoomPages>,
     pub(crate) detail: detail::Store,
+}
+#[cfg(not(target_arch = "wasm32"))]
+type Sound = (Vec<Stereo>, Option<RoomPages>, detail::Store);
+/// Windows needs 1 to 3 ms for every minute of a track to take its memory
+/// back, and the last to hold one is often the sound thread.
+#[cfg(not(target_arch = "wasm32"))]
+static FREE: LazyLock<crossbeam_channel::Sender<Sound>> = LazyLock::new(|| {
+    let (tx, rx) = crossbeam_channel::bounded(64);
+    // Without this thread a track is freed where it was dropped.
+    let _ = std::thread::Builder::new()
+        .name("track-free".into())
+        .spawn(move || rx.into_iter().for_each(drop));
+    tx
+});
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Clip {
+    fn drop(&mut self) {
+        use std::mem::take;
+        let _ = FREE.try_send((
+            take(&mut self.data),
+            self.pages.take(),
+            take(&mut self.detail),
+        ));
+    }
+}
+/// What there is to draw of a `Clip`: its `peaks` and `swings`.
+pub struct Picture<'a> {
+    pub peaks: Cow<'a, [[u8; 4]]>,
+    pub swings: Cow<'a, [[u8; 2]]>,
+    /// No sound of a room track is missing any more.
+    pub whole: bool,
 }
 impl Clip {
     pub fn new(id: Id, data: Vec<Stereo>) -> Self {
         Self::analyze(id, data, None, &|| true).expect("uninterrupted analysis")
     }
-    /// A decoded clip with the peaks measured where it was decoded (the
+    /// A decoded clip with its `wave` measured where it was decoded (the
     /// browser decodes in a Worker and hands both to the audio thread).
-    pub fn with_peaks(id: Id, data: Vec<Stereo>, peaks: Vec<[u8; 4]>) -> Result<Self> {
-        ensure!(
-            peaks.len() == data.len().div_ceil(Self::peak_stride(data.len())),
-            "Waveform does not match the audio"
-        );
+    pub fn with_wave(id: Id, data: Vec<Stereo>, wave: &[u8]) -> Result<Self> {
+        let bins = data.len().div_ceil(Self::peak_stride(data.len()));
+        ensure!(wave.len() == 6 * bins, "Waveform does not match the audio");
+        let (peaks, swings) = wave.split_at(4 * bins);
         Ok(Self {
             id,
             data,
-            peaks,
-            swings: Vec::new(),
+            peaks: peaks.as_chunks().0.to_vec(),
+            swings: swings.as_chunks().0.to_vec(),
             mp3_trim: None,
+            lost: 0,
             pages: None,
             detail: Default::default(),
         })
@@ -189,6 +236,9 @@ impl Clip {
         mp3_trim: Option<mp3::Trim>,
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
+        // Start the thread here, never on the sound thread.
+        #[cfg(not(target_arch = "wasm32"))]
+        LazyLock::force(&FREE);
         let stride = Self::peak_stride(data.len());
         let peaks = Self::bands(&data, stride, current)?;
         let swings = Self::swings(&data, stride);
@@ -198,9 +248,66 @@ impl Clip {
             peaks,
             swings,
             mp3_trim,
+            lost: 0,
             pages: None,
             detail: Default::default(),
         })
+    }
+    /// A room track shows its supplier's outline where the sound is not here yet.
+    pub fn picture(&self) -> Picture<'_> {
+        let Some(p) = &self.pages else {
+            return Picture {
+                peaks: (&self.peaks).into(),
+                swings: (&self.swings).into(),
+                whole: true,
+            };
+        };
+        if let Some(own) = p.own.get() {
+            return own.picture();
+        }
+        let stride = Self::peak_stride(p.frames);
+        let n = p.frames.div_ceil(stride);
+        // Another computer of this DJ sends the whole picture before the sound.
+        if self.peaks.len() == n && self.swings.len() == n {
+            return Picture {
+                peaks: (&self.peaks).into(),
+                swings: (&self.swings).into(),
+                whole: true,
+            };
+        }
+        let mut peaks: Vec<_> = (0..n)
+            .map(|i| self.peaks.get(i * self.peaks.len() / n).copied())
+            .map(Option::unwrap_or_default)
+            .collect();
+        let mut swings = Self::even_swings(&peaks);
+        for (i, page) in p.bins.iter().enumerate() {
+            if let Some((a, b)) = page.get() {
+                let first = (i * PAGE).div_ceil(stride);
+                peaks[first..first + a.len()].copy_from_slice(a);
+                swings[first..first + b.len()].copy_from_slice(b);
+            }
+        }
+        Picture {
+            peaks: peaks.into(),
+            swings: swings.into(),
+            whole: p.bins.iter().all(|b| b.get().is_some()),
+        }
+    }
+    /// `picture` as the window reads it: four bytes for each bin, then two for
+    /// each bin, and one more at the end while sound is still on its way.
+    pub fn wave(&self) -> Vec<u8> {
+        let p = self.picture();
+        let mut out = [p.peaks.as_flattened(), p.swings.as_flattened()].concat();
+        out.extend((!p.whole).then_some(0));
+        out
+    }
+    /// As far up as down, for an outline without the sound.
+    pub fn even_swings(peaks: &[[u8; 4]]) -> Vec<[u8; 2]> {
+        peaks
+            .iter()
+            .map(|p| (u16::from(p[0]) * 127 / 255) as u8)
+            .map(|reach| [128 + reach, 128 - reach])
+            .collect()
     }
     /// Re-analyze only the visible part of a long file for close editing.
     pub fn window_peaks(&self, start: usize, end: usize) -> Result<Vec<[u8; 4]>> {
@@ -319,8 +426,17 @@ pub(crate) fn probe_source(
             limit_visual_bytes: symphonia::core::meta::Limit::Maximum(2_000_000),
             ..Default::default()
         },
-    )?;
-    Ok(probe)
+    );
+    probe.map_err(|e| match e {
+        // Nothing in the file looks like audio, or it stops in its header.
+        Error::Unsupported("core (probe): no suitable format reader found") => {
+            anyhow!(packets::DAMAGED)
+        }
+        Error::IoError(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            anyhow!(packets::DAMAGED)
+        }
+        e => e.into(),
+    })
 }
 
 /// Read the local tag only on a deck's request. Pictures never go into
@@ -578,196 +694,7 @@ pub fn decode_bytes(
         convert::Convert::bounded(MAX_FRAMES),
         current,
     )?;
-    Ok(Arc::new(Clip::analyze(
-        entry.id,
-        full.data,
-        full.mp3_trim,
-        current,
-    )?))
-}
-fn read_entry(
-    path: &Path,
-    id: Id,
-    mut probe: symphonia::core::probe::ProbeResult,
-    size: Option<u64>,
-) -> Result<Entry> {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let (artist, title) = stem.split_once(" - ").unwrap_or(("", &stem));
-    let mut entry = Entry {
-        id,
-        path: path.into(),
-        title: title.into(),
-        artist: artist.into(),
-        key: String::new(),
-        marks: Marks::default(),
-        tagged: false,
-        has_grid: false,
-        meta: Default::default(),
-    };
-    let form = aiff::Form::read(path, true)?;
-    if let Some(name) = form.name {
-        entry.title = name;
-    }
-    if let Some(artist) = form.author {
-        entry.artist = artist;
-    }
-    let fields = &mut entry.meta;
-    {
-        let t = audio_track(&*probe.format)?;
-        let cp = &t.codec_params;
-        if let Some(codec) = symphonia::default::get_codecs().get_codec(cp.codec) {
-            fields.insert("AudioCodec".into(), codec.short_name.into());
-        } else if cp.codec == CODEC_TYPE_OPUS {
-            fields.insert("AudioCodec".into(), "opus".into());
-        }
-        let (channels, bits) = stream_layout(cp);
-        if let Some(bits) = bits {
-            fields.insert("BitsPerSample".into(), bits.to_string());
-        }
-        if let Some(ch) = channels {
-            fields.insert("Channels".into(), ch.to_string());
-        }
-        if let Some(rate) = cp.sample_rate {
-            fields.insert("SampleRate".into(), rate.to_string());
-            if let Some(n) = form.frames.or(cp.n_frames).filter(|_| rate > 0) {
-                let seconds = n as f64 / rate as f64;
-                fields.insert("TotalTime".into(), seconds.to_string());
-                if let Some(bytes) = size
-                    && seconds > 0.
-                {
-                    fields.insert(
-                        "BitRate".into(),
-                        ((bytes as f64 * 0.008 / seconds).round() as u64).to_string(),
-                    );
-                }
-            }
-        }
-    }
-    if let Some(bytes) = size {
-        fields.insert("Size".into(), bytes.to_string());
-    }
-    if let Some(ext) = path.extension() {
-        fields.insert("Kind".into(), ext.to_string_lossy().to_uppercase());
-    }
-    let mut apply = |tags: &[symphonia::core::meta::Tag]| {
-        for tag in tags {
-            let s = tag.value.to_string().trim_matches('\0').trim().to_owned();
-            if s.is_empty() {
-                continue;
-            }
-            let key = tag.key.to_ascii_lowercase();
-            let key = key.strip_prefix("txxx:").unwrap_or(&key).trim();
-            use StandardTagKey as Tag;
-            match key {
-                "isrc" | "tsrc" => {
-                    fields.insert("ISRC".into(), s.clone());
-                }
-                "beatport_track_id" | "beatporttrackid" | "beatport_trackid" | "beatport id"
-                | "beatport track id" | "beatport_id" | "beatportid" => {
-                    if (1..=10).contains(&s.len())
-                        && !s.starts_with('0')
-                        && s.bytes().all(|b| b.is_ascii_digit())
-                    {
-                        fields.insert("BeatportTag".into(), s.clone());
-                    }
-                }
-                "url" | "www" | "woas" | "woaf" | "track_url" | "beatport_url"
-                | "beatport_track_url"
-                    if s.starts_with("https://www.beatport.com/track/")
-                        || s.starts_with("https://beatport.com/track/") =>
-                {
-                    // Drop any query or fragment before saving public track metadata.
-                    if let Some(id) = s
-                        .split(['?', '#'])
-                        .next()
-                        .and_then(|v| v.trim_end_matches('/').rsplit('/').next())
-                        && (1..=10).contains(&id.len())
-                        && !id.starts_with('0')
-                        && id.bytes().all(|b| b.is_ascii_digit())
-                    {
-                        fields.insert("BeatportTag".into(), id.into());
-                    }
-                }
-                _ => (),
-            }
-            let field = match tag.std_key {
-                Some(Tag::Album) => "Album",
-                Some(Tag::Genre) => "Genre",
-                Some(Tag::Label) => "Label",
-                Some(Tag::Comment) => "Comments",
-                Some(Tag::TrackNumber) => "TrackNumber",
-                Some(Tag::DiscNumber) => "DiscNumber",
-                Some(Tag::Composer) => "Composer",
-                Some(Tag::Remixer) => "Remixer",
-                Some(Tag::ContentGroup) => "Grouping",
-                Some(Tag::Rating) => "Rating",
-                Some(Tag::ReleaseDate) => {
-                    // Keep the release day for library filters, independently
-                    // of the recording year or a partial year-only tag.
-                    if let Some(day) = s.get(..10)
-                        && day.bytes().enumerate().all(|(i, b)| match i {
-                            4 | 7 => b == b'-',
-                            _ => b.is_ascii_digit(),
-                        })
-                    {
-                        fields.insert("ReleaseDate".into(), day.to_owned());
-                    }
-                    "Year"
-                }
-                Some(Tag::Date) => "Year",
-                _ => "",
-            };
-            if !field.is_empty() {
-                fields.insert(
-                    field.into(),
-                    if field == "Year" {
-                        s.chars().take(4).collect()
-                    } else {
-                        s
-                    },
-                );
-                continue;
-            }
-            match tag.std_key {
-                Some(StandardTagKey::Artist) => entry.artist = s,
-                Some(StandardTagKey::TrackTitle) => entry.title = s,
-                Some(StandardTagKey::Bpm) => {
-                    if let Ok(n) = s.parse::<f64>()
-                        && (30.0..=360.).contains(&n)
-                    {
-                        entry.marks.bpm = n;
-                        entry.tagged = true
-                    }
-                }
-                _ => match key {
-                    "bpm" | "tbpm" | "tempo" => {
-                        if let Ok(n) = s.parse::<f64>()
-                            && (30.0..=360.).contains(&n)
-                        {
-                            entry.marks.bpm = n;
-                            entry.tagged = true
-                        }
-                    }
-                    "artist" | "tpe1" => entry.artist = s,
-                    "title" | "tit2" => entry.title = s,
-                    "initialkey" | "tkey" | "key" | "initial key" => entry.key = s,
-                    _ => (),
-                },
-            }
-        }
-    };
-    if let Some(meta) = probe.metadata.get()
-        && let Some(r) = meta.current()
-    {
-        apply(r.tags())
-    }
-    if let Some(r) = probe.format.metadata().current() {
-        apply(r.tags())
-    }
-    if let Some(r) = form.id3 {
-        apply(r.tags())
-    }
-    Ok(entry)
+    full.clip(entry.id, current)
 }
 
 /// Decode and hash the local edit before publishing it. Remote clients can
@@ -788,19 +715,21 @@ pub fn decode_bounded_while(
     current: &dyn Fn() -> bool,
 ) -> Result<Arc<Clip>> {
     ensure!((1..=MAX_FRAMES).contains(&limit), "Invalid preload budget");
-    let full = decode_into(entry, convert::Convert::bounded(limit), current)?;
-    Ok(Arc::new(Clip::analyze(
-        entry.id,
-        full.data,
-        full.mp3_trim,
-        current,
-    )?))
+    decode_into(entry, convert::Convert::bounded(limit), current)?.clip(entry.id, current)
 }
 
 /// Check the hash, packet stream, duration and marks without retaining a copy
-/// of the recording in memory or generating waveforms.
+/// of the recording in memory or generating waveforms. A damaged file fails:
+/// a download can be fetched again.
 pub fn verified_frames_while(entry: &Entry, current: &dyn Fn() -> bool) -> Result<usize> {
-    Ok(decode_frames(entry, 0..0, current)?.frames)
+    let audio = decode_frames(entry, 0..0, current)?;
+    ensure!(audio.lost == 0, packets::DAMAGED);
+    Ok(audio.frames)
+}
+
+/// The same check for the owner's own copy, which plays as it is.
+pub fn playable_frames(entry: &Entry) -> Result<usize> {
+    Ok(decode_frames(entry, 0..0, &|| true)?.frames)
 }
 
 /// Short audio for a private comparison. The caller cannot submit it as
@@ -838,6 +767,7 @@ impl FileExcerpt {
                 data: audio.data,
                 peaks: Vec::new(),
                 swings: Vec::new(),
+                lost: 0,
                 pages: None,
                 detail: Default::default(),
             }),
@@ -859,115 +789,14 @@ struct Decoded {
     mp3_trim: Option<mp3::Trim>,
     pub data: Vec<Stereo>,
     pub frames: usize,
+    lost: usize,
 }
-
-fn decode_frames(entry: &Entry, keep: Range<usize>, current: &dyn Fn() -> bool) -> Result<Decoded> {
-    decode_into(entry, convert::Convert::new(keep), current)
-}
-
-fn decode_into(
-    entry: &Entry,
-    raw: convert::Convert<'_>,
-    current: &dyn Fn() -> bool,
-) -> Result<Decoded> {
-    ensure!(current(), "Selection changed");
-    let (id, probe) = source(&entry.path, current)?;
-    decode_probe(entry, id, probe, raw, current)
-}
-
-fn decode_probe(
-    entry: &Entry,
-    id: Id,
-    probe: symphonia::core::probe::ProbeResult,
-    mut raw: convert::Convert<'_>,
-    current: &dyn Fn() -> bool,
-) -> Result<Decoded> {
-    ensure!(
-        id == entry.id,
-        "File changed. Re-import this folder to select the new edit"
-    );
-    let mut format = probe.format;
-    let track = audio_track(&*format)?;
-    let track_id = track.id;
-    let is_mp3 = track.codec_params.codec == symphonia::core::codecs::CODEC_TYPE_MP3;
-    let mut mp3_trim = None;
-    if track.codec_params.codec == CODEC_TYPE_OPUS {
-        let params = track.codec_params.clone();
-        return decode_opus(entry, format, track_id, &params, raw, current);
+impl Decoded {
+    fn clip(self, id: Id, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
+        let mut clip = Clip::analyze(id, self.data, self.mp3_trim, current)?;
+        clip.lost = self.lost;
+        Ok(Arc::new(clip))
     }
-    let edit = track.codec_params.codec == symphonia::core::codecs::CODEC_TYPE_AAC
-        && entry.path.extension().is_some_and(|s| {
-            matches!(
-                s.to_string_lossy().to_ascii_lowercase().as_str(),
-                "m4a" | "mp4" | "m4b"
-            )
-        });
-    let mut codec =
-        symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
-    let declared = aiff::Form::read(&entry.path, false)?
-        .frames
-        .map(|n| n as usize);
-    let expected = declared
-        .or(track.codec_params.n_frames.map(|n| n as usize))
-        .unwrap_or(0);
-    let mut rate = 0;
-    let mut consumed = 0usize;
-    let mut window = 0..declared.unwrap_or(usize::MAX);
-    let mut packet_pcm = Vec::new();
-    loop {
-        ensure!(current(), "Selection changed");
-        if consumed >= window.end {
-            break;
-        }
-        let packet = match format.next_packet() {
-            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            x => x?,
-        };
-        if packet.track_id() != track_id {
-            continue;
-        }
-        let buf = codec.decode(&packet)?;
-        let spec = *buf.spec();
-        let channels = spec.channels.count();
-        ensure!(matches!(channels, 1 | 2), "Use mono or stereo audio");
-        ensure!(
-            spec.rate >= 8000 && (rate == 0 || rate == spec.rate),
-            "Unsupported sample-rate change"
-        );
-        if rate == 0 {
-            rate = spec.rate;
-            if is_mp3 {
-                mp3_trim = mp3::Trim::new(packet.trim_start(), packet.block_dur(), rate);
-            }
-            if edit && let Some(range) = edit_list::range(&entry.path, rate, usize::MAX) {
-                window = range;
-            }
-            raw.reserve(rate, expected.min(window.len()))?;
-        }
-        let mut samples = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-        samples.copy_interleaved_ref(buf);
-        let count = (samples.samples().len() / channels).min(window.end.saturating_sub(consumed));
-        let skip = window.start.saturating_sub(consumed).min(count);
-        consumed += count;
-        packet_pcm.clear();
-        for x in samples.samples()[skip * channels..count * channels].chunks_exact(channels) {
-            let s = [x[0], x[channels - 1]];
-            if !s[0].is_finite() || !s[1].is_finite() {
-                bail!("Invalid sample")
-            }
-            packet_pcm.push(s);
-        }
-        raw.append(&packet_pcm)?;
-    }
-    ensure!(
-        declared.is_none_or(|n| n == consumed),
-        "Incomplete AIFF audio"
-    );
-    let mut audio = raw.finish()?;
-    audio.mp3_trim = mp3_trim;
-    entry.marks.validate(audio.frames)?;
-    ensure!(current(), "Selection changed");
-    Ok(audio)
 }
 
 #[inline]
@@ -986,23 +815,29 @@ pub fn sample(raw: &[Stereo], pos: f64) -> Stereo {
 // true duration even when only the pages surrounding the playhead have arrived.
 // Once published, samples never move or change beneath a running DSP reader.
 pub const PAGE: usize = RATE as usize / 4;
+type PageBins = (Vec<[u8; 4]>, Vec<[u8; 2]>);
 #[derive(Debug)]
 struct RoomPages {
     frames: usize,
     pages: Vec<std::sync::OnceLock<Box<[Stereo]>>>,
     /// This computer's own decode of the same audio. See `adopt`.
     own: std::sync::OnceLock<Arc<Clip>>,
+    /// `peaks` and `swings` of the bins that start in each page.
+    bins: Vec<std::sync::OnceLock<PageBins>>,
     misses: std::sync::atomic::AtomicU64,
 }
 impl Clip {
     pub fn paged(id: Id, frames: usize, peaks: Vec<[u8; 4]>) -> Result<Self> {
         ensure!((1..=MAX_FRAMES).contains(&frames), "Invalid room duration");
+        #[cfg(not(target_arch = "wasm32"))]
+        LazyLock::force(&FREE);
         Ok(Self {
             id,
             data: vec![],
             mp3_trim: None,
             peaks,
             swings: Vec::new(),
+            lost: 0,
             detail: Default::default(),
             pages: Some(RoomPages {
                 frames,
@@ -1010,6 +845,9 @@ impl Clip {
                     .map(|_| Default::default())
                     .collect(),
                 own: Default::default(),
+                bins: (0..frames.div_ceil(PAGE))
+                    .map(|_| Default::default())
+                    .collect(),
                 misses: Default::default(),
             }),
         })
@@ -1019,6 +857,10 @@ impl Clip {
     }
     pub fn remote(&self) -> bool {
         self.pages.is_some()
+    }
+    /// Some of its audio may still be missing.
+    pub fn arriving(&self) -> bool {
+        self.pages.as_ref().is_some_and(|p| p.own.get().is_none())
     }
     pub fn page(&self, i: usize) -> Option<&[Stereo]> {
         if let Some(p) = &self.pages {
@@ -1043,15 +885,54 @@ impl Clip {
             .set(data)
             .map_err(|_| anyhow!("Page already installed"))
     }
+    /// Whether every page that arrived has the same samples in `own`, to the
+    /// bit.
+    pub fn agrees(&self, own: &Clip) -> bool {
+        self.pages.as_ref().is_some_and(|p| {
+            p.pages.iter().enumerate().all(|(i, sent)| {
+                let (Some(sent), Some(own)) = (sent.get(), own.page(i)) else {
+                    return sent.get().is_none();
+                };
+                let same = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits();
+                sent.len() == own.len() && sent.iter().flatten().zip(own.iter().flatten()).all(same)
+            })
+        })
+    }
+    /// Page `i` has arrived: measure what `picture` can now draw. Listeners
+    /// only draw the outline and skip this.
+    pub fn measure(&self, i: usize) {
+        let Some(p) = &self.pages else { return };
+        for near in i.saturating_sub(1)..=(i + 1).min(p.pages.len() - 1) {
+            self.measure_page(p, near);
+        }
+    }
+    /// Once a page and its neighbours are here, its bins come out exactly as
+    /// from the whole file: the band filters forget sound older than the run-up.
+    fn measure_page(&self, p: &RoomPages, i: usize) {
+        const RUN_UP: usize = 2048;
+        let around = i.saturating_sub(1)..=(i + 1).min(p.pages.len() - 1);
+        if p.bins[i].get().is_some() || around.into_iter().any(|n| self.page(n).is_none()) {
+            return;
+        }
+        let stride = Self::peak_stride(p.frames);
+        let bin = |page: usize| (page * PAGE).div_ceil(stride);
+        let skip = RUN_UP.div_ceil(stride).min(bin(i));
+        let sound: Vec<_> = ((bin(i) - skip) * stride..(bin(i + 1) * stride).min(p.frames))
+            .map(|n| self.frame(n))
+            .collect();
+        let peaks = Self::bands(&sound, stride, &|| true).expect("uninterrupted analysis");
+        let swings = Self::swings(&sound, stride);
+        let _ = p.bins[i].set((peaks[skip..].to_vec(), swings[skip..].to_vec()));
+    }
     /// Fill every page still missing from a local decode. The caller has
-    /// proved with `fingerprint` that both hold the same samples.
+    /// proved with `fingerprint` or `agrees` that both hold the same samples.
     pub fn adopt(&self, own: Arc<Clip>) -> Result<()> {
         let p = self
             .pages
             .as_ref()
             .ok_or_else(|| anyhow!("Cannot change a local track"))?;
         ensure!(
-            !own.remote() && own.id == self.id && own.data.len() == p.frames,
+            !own.remote() && own.data.len() == p.frames,
             "Not the same track"
         );
         p.own.set(own).map_err(|_| anyhow!("Already installed"))
@@ -1112,73 +993,4 @@ impl Clip {
         let b = self.frame(index + 1);
         [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]
     }
-}
-
-// Symphonia demuxes the audio track even when the first stream is video.
-// Honor the container trim or the identification header's pre-skip once.
-fn decode_opus(
-    entry: &Entry,
-    mut format: Box<dyn FormatReader>,
-    track_id: u32,
-    cp: &CodecParameters,
-    mut raw: convert::Convert<'_>,
-    current: &dyn Fn() -> bool,
-) -> Result<Decoded> {
-    let head = cp
-        .extra_data
-        .as_deref()
-        .filter(|b| b.starts_with(b"OpusHead") && b.len() >= 19);
-    let channels = head.map_or_else(|| cp.channels.map_or(0, |c| c.count()), |h| h[9] as usize);
-    ensure!(
-        matches!(channels, 1 | 2) && head.is_none_or(|h| h[18] == 0),
-        "Use a mono or stereo Opus stream"
-    );
-    let mut skip = head.map_or_else(
-        || cp.delay.unwrap_or_default() as usize,
-        |h| u16::from_le_bytes([h[10], h[11]]) as usize,
-    );
-    let gain = head.map_or(1., |h| {
-        10f32.powf(i16::from_le_bytes([h[16], h[17]]) as f32 / (20. * 256.))
-    });
-    let mut decoder =
-        opus_decoder::OpusDecoder::new(RATE, channels).map_err(|e| anyhow!("Opus setup: {e:?}"))?;
-    let mut buffer = vec![0.; decoder.max_frame_size_per_channel() * channels];
-    let start = raw.start();
-    raw.reserve(RATE, 0)?;
-    let mut packet_pcm = Vec::new();
-    let mut final_trim = 0;
-    loop {
-        ensure!(current(), "Selection changed");
-        let packet = match format.next_packet() {
-            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            x => x?,
-        };
-        if packet.track_id() != track_id {
-            continue;
-        }
-        let n = decoder
-            .decode_float(packet.buf(), &mut buffer, false)
-            .map_err(|e| anyhow!("Invalid Opus packet: {e:?}"))?;
-        let lo = skip.max(packet.trim_start() as usize).min(n);
-        skip = skip.saturating_sub(lo);
-        final_trim = packet.trim_end();
-        let hi = n.saturating_sub(final_trim as usize).max(lo);
-        packet_pcm.clear();
-        for x in buffer[lo * channels..hi * channels].chunks_exact(channels) {
-            let v = [x[0] * gain, x[channels - 1] * gain];
-            ensure!(v.iter().all(|x| x.is_finite()), "Invalid Opus sample");
-            packet_pcm.push(v)
-        }
-        raw.append(&packet_pcm)?;
-    }
-    let mut audio = raw.finish()?;
-    if final_trim == 0
-        && let Some(trim) = padding::tail(&entry.path, track_id)
-    {
-        audio.frames = audio.frames.saturating_sub(trim);
-        audio.data.truncate(audio.frames.saturating_sub(start));
-    }
-    entry.marks.validate(audio.frames)?;
-    ensure!(current(), "Selection changed");
-    Ok(audio)
 }

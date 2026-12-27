@@ -271,7 +271,7 @@ function EventCard({
         </ol>
       ) : (
         <p className="vrdexHint" data-id="vrdex-lineup">
-          The organizer hasn’t posted a lineup.
+          No lineup yet
         </p>
       )}
     </section>
@@ -469,12 +469,6 @@ export function Vrdex({ close }: { close: () => void }) {
                 changed={fail}
               />
             )}
-            {!profile && !result && !error && (
-              <p className="vrdexHint">
-                Look up a public lineup and copy existing player links. This
-                won’t start a broadcast.
-              </p>
-            )}
             {person && (
               <section className="vrdexIdentity" data-id="vrdex-result">
                 <div className="vrdexImage">
@@ -505,11 +499,6 @@ export function Vrdex({ close }: { close: () => void }) {
             )}
             {profile && (
               <>
-                <p className="vrdexHint">
-                  Choose your own public profile. Links are unverified. Changes
-                  apply the next time you join a room. Uncheck Share when
-                  joining to keep your link private.
-                </p>
                 {saved && !selected && (
                   <div className="vrdexSaved" data-id="vrdex-saved">
                     <div>
@@ -526,13 +515,7 @@ export function Vrdex({ close }: { close: () => void }) {
                     checked={pictures}
                     onChange={(e) => show(e.target.checked)}
                   />
-                  <span>
-                    <strong>Show profile pictures</strong>
-                    <small>
-                      Load public pictures from VRDex here and in rooms. Leave
-                      off for initials.
-                    </small>
-                  </span>
+                  Show profile pictures
                 </label>
               </>
             )}

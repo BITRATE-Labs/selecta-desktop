@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { browserMusic } from "../../src/browser-music";
 import { Icon } from "../../src/icons";
 import {
@@ -11,6 +17,8 @@ import {
 } from "./record-store";
 import recorderUrl from "./record-worklet.ts?worker&url";
 import "./recorder.css";
+import type { BrowserOutputs } from "./browser-outputs";
+import type { Monitor } from "./record-monitor";
 
 function time(seconds: number) {
   const whole = Math.floor(seconds);
@@ -23,16 +31,119 @@ const leave = (event: BeforeUnloadEvent) => {
 
 export let recordingActive = false;
 
+// Only attach the URL once Web Audio has taken ownership. A failed or
+// disconnected monitor must never send a recording to the browser default.
+function recordingMonitor(ctx: AudioContext, desk: AudioWorkletNode) {
+  const sources = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
+  let ticket = 0;
+  let stop: (() => void) | undefined;
+  let play: ((expected: { separate: boolean }) => void) | undefined;
+  const monitor = {
+    output: { separate: false },
+    stop: () => stop?.(),
+    attach(player: HTMLAudioElement, url: string, fail: (why: string) => void) {
+      let input: MediaElementAudioSourceNode;
+      try {
+        input = sources.get(player) ?? ctx.createMediaElementSource(player);
+        sources.set(player, input);
+      } catch {
+        fail("Preview unavailable. You can still download this recording.");
+        return;
+      }
+      let active = 0;
+      function pause() {
+        if (active) {
+          active = 0;
+          input.disconnect();
+          desk.port.postMessage({
+            type: "monitor",
+            ticket: 0,
+            phones: false,
+          } satisfies Monitor);
+        }
+        player.pause();
+      }
+      function blocked({ data }: MessageEvent) {
+        if (data.type === "monitor-stop" && active && data.ticket === active) {
+          pause();
+          fail(
+            "Use separate headphones or stop the mix and leave the room to preview.",
+          );
+        }
+      }
+      stop = pause;
+      desk.port.addEventListener("message", blocked);
+      desk.port.start();
+      player.addEventListener("pause", pause);
+      player.disableRemotePlayback = true;
+      player.src = url;
+      play = (expected) => {
+        if (player.paused || active) return;
+        if (
+          expected !== monitor.output ||
+          (recordingActive && !expected.separate)
+        ) {
+          pause();
+          fail("Check the preview output and press Play again.");
+          return;
+        }
+        fail("");
+        const request = ++ticket;
+        active = request;
+        try {
+          input.connect(desk);
+          desk.port.postMessage({
+            type: "monitor",
+            ticket: active,
+            phones: expected.separate,
+          } satisfies Monitor);
+          void ctx.resume().catch(() => {
+            if (active === request) pause();
+          });
+        } catch {
+          pause();
+          fail("Could not open the preview output.");
+        }
+      };
+      return () => {
+        pause();
+        stop = undefined;
+        play = undefined;
+        desk.port.removeEventListener("message", blocked);
+        player.removeEventListener("pause", pause);
+        player.removeAttribute("src");
+        player.load();
+      };
+    },
+    play: (expected: { separate: boolean }) => play?.(expected),
+  };
+  return monitor;
+}
+
 export function installRecorder(
   ctx: AudioContext,
   source: AudioWorkletNode,
   stopPreviews: () => Promise<void>,
+  routes: Pick<BrowserOutputs, "onMonitorChange">,
 ) {
   let db: IDBDatabase | undefined;
   const store = async () => (db ??= await openTakes());
   let module: Promise<void> | undefined;
   let sink: AudioWorkletNode | undefined;
-  let status = { busy: false, active: false, seconds: 0, flags: 0, error: "" };
+  const monitor = recordingMonitor(ctx, source);
+  let status = {
+    busy: false,
+    active: false,
+    seconds: 0,
+    flags: 0,
+    error: "",
+    output: monitor.output,
+  };
+  routes.onMonitorChange = (separate) => {
+    monitor.stop();
+    monitor.output = { separate };
+    update({ output: monitor.output });
+  };
   const listeners = new Set<() => void>();
   const subscribe = (notify: () => void) => {
     listeners.add(notify);
@@ -64,6 +175,7 @@ export function installRecorder(
   }
   async function start() {
     if (status.busy || status.active) return;
+    if (!monitor.output.separate) monitor.stop();
     update({ busy: true, error: "" });
     try {
       await ctx.resume();
@@ -142,7 +254,6 @@ export function installRecorder(
           className={"captureButton" + (state.active ? " recording" : "")}
           data-id="web-record"
           disabled={state.busy}
-          aria-description="Record the master mix in this browser."
           onClick={state.active ? stop : start}
         >
           <Icon name={state.active ? "stop" : "rec"} size={14} fill />{" "}
@@ -166,7 +277,14 @@ export function installRecorder(
             <Icon name="folder" />
           </button>
         )}
-        {open && <Review store={store} close={() => show(false)} />}
+        {open && (
+          <Review
+            store={store}
+            close={() => show(false)}
+            monitor={monitor}
+            output={state.output}
+          />
+        )}
         {state.error && (
           <button
             role="alert"
@@ -186,9 +304,13 @@ export function installRecorder(
 function Review({
   store,
   close,
+  monitor,
+  output,
 }: {
   store: () => Promise<IDBDatabase>;
   close: () => void;
+  monitor: ReturnType<typeof recordingMonitor>;
+  output: { separate: boolean };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -197,6 +319,9 @@ function Review({
   const [url, play] = useState("");
   const [error, fail] = useState("");
   const current = takes.find((t) => t.id === id);
+  useLayoutEffect(() => {
+    if (audio.current && url) return monitor.attach(audio.current, url, fail);
+  }, [monitor, url]);
   useEffect(() => {
     const modal = dialog.current!;
     modal.showModal();
@@ -267,10 +392,7 @@ function Review({
       </header>
       {error && <p role="alert">{error}</p>}
       {!takes.length ? (
-        <p>
-          Record the master mix to listen here. Clearing site data removes saved
-          recordings.
-        </p>
+        <p>No recordings</p>
       ) : (
         <>
           <select
@@ -286,11 +408,20 @@ function Review({
               </option>
             ))}
           </select>
+          <small>Clearing site data deletes these recordings.</small>
           {url && current && (
             <>
+              <span data-id="record-output" id="record-output" role="status">
+                {output.separate
+                  ? "Preview on headphones"
+                  : "Preview on main output when idle"}
+              </span>
               <audio
                 controls
-                src={url}
+                aria-label="Recording preview"
+                aria-describedby="record-output"
+                controlsList="noremoteplayback"
+                onPlay={() => monitor.play(output)}
                 ref={audio}
                 onError={() =>
                   fail("Could not play this recording. Try downloading it.")

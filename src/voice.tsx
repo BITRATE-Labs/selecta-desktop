@@ -53,7 +53,7 @@ const go = (work: Promise<unknown>) => void work.catch(complain);
 
 function TalkButton() {
   useVoice();
-  const label = blocked ? "You’re muted" : "Talk";
+  const label = talk.onAir ? "On air" : blocked ? "You’re muted" : "Talk";
   const toggle = settings.style === "toggle";
   // A dialog that closes takes the button away before the finger lifts.
   useEffect(() => () => letGo("button"), []);
@@ -62,13 +62,14 @@ function TalkButton() {
       type="button"
       className="voiceTalk"
       data-id="voice-talk"
+      aria-disabled={talk.onAir || undefined}
       data-agent-secret
       data-voice-self
       aria-pressed={toggle ? talk.allow(0) === "talk" : undefined}
       data-hint={
-        (toggle ? "Press to talk, press again to stop" : "Hold to talk") +
-        ". Only DJs in this room hear you. Key: " +
-        keyName(settings.key)
+        talk.onAir
+          ? "Voice chat mic paused"
+          : (toggle ? "Press · " : "Hold · ") + keyName(settings.key)
       }
       onPointerDown={(e) => {
         if (e.button !== 0 || !e.isPrimary || !byHand(e)) return;
@@ -109,13 +110,6 @@ function MuteButton() {
       data-id={off ? "voice-unmute" : "voice-mute"}
       // An agent may mute, never unmute.
       data-agent-secret={off ? true : undefined}
-      data-hint={
-        !mic
-          ? "Your mic is off. Turn it on to talk"
-          : off
-            ? "Your friends can’t hear you"
-            : "Stop your friends from hearing you"
-      }
       onClick={(e) => {
         if (off && !byHand(e)) return;
         go(setMuted(!off));
@@ -132,7 +126,7 @@ function DeafenButton() {
       className={talk.deaf ? "voiceOff" : undefined}
       data-id={talk.deaf ? "voice-undeafen" : "voice-deafen"}
       data-agent-secret={talk.deaf || undefined}
-      data-hint="Silence everyone, and your own mic"
+      data-hint="Mutes you too"
       onClick={(e) => {
         if (!talk.deaf || byHand(e)) setDeaf(!talk.deaf);
       }}
@@ -150,7 +144,6 @@ function JoinButton({ className }: { className?: string }) {
       data-id="voice-join"
       aria-label={count ? `Join voice chat, ${count} there` : "Voice chat"}
       data-agent-secret
-      data-hint="Talk with the DJs in this room. The audience never hears it"
       onClick={(e) => {
         if (byHand(e)) go(join());
       }}
@@ -201,7 +194,7 @@ export function VoiceBar({ s }: { s: Snapshot }) {
         role="group"
         aria-label="Voice chat options"
       >
-        <b>Voice chat · only DJs in this room hear this</b>
+        <b>Voice chat · DJs only</b>
         {problem && (
           <p className="amber" role="status">
             {problem}
@@ -257,7 +250,9 @@ function PersonVoice({
 }) {
   const link = call?.links.get(p.role);
   const state = me ? "in" : call?.stateOf(p.role);
-  const muted = me ? talk.muted || !heardSound()?.track : link?.muted;
+  const muted = me
+    ? talk.muted || talk.onAir || !heardSound()?.track
+    : link?.muted;
   const deaf = me ? talk.deaf : link?.deaf;
   const level = levelOf(p);
   return (
@@ -269,9 +264,7 @@ function PersonVoice({
         <b data-hint-clip>{name}</b>
         <small className={state === "failed" ? "amber" : undefined}>
           {state === "failed"
-            ? link!.caps
-              ? `Can’t reach ${name} directly. Their network or yours blocks direct calls.`
-              : `${name} needs the newest Selecta for voice over the internet.`
+            ? `Can’t reach ${name}. A network blocks the call.`
             : state === "connecting"
               ? link?.tries
                 ? "Trying again…"
@@ -336,7 +329,6 @@ export function VoicePanel({ s }: { s: Snapshot }) {
     <section className="voicePanel">
       <div className="voiceRow">
         <h3>Voice chat</h3>
-        <small>Only DJs in this room hear this</small>
       </div>
       {!voiceSupported ? (
         <small>This browser can’t do voice chat.</small>
@@ -350,9 +342,6 @@ export function VoicePanel({ s }: { s: Snapshot }) {
               me={p.role === s.room!.role}
             />
           ))}
-          {call && here.length < 2 && (
-            <small>Waiting for another DJ to join voice chat.</small>
-          )}
           {problem && (
             <p className="amber" role="status">
               {problem}
@@ -646,15 +635,15 @@ function VoiceSheet({ s }: { s: Snapshot }) {
     openSheet("");
   };
   return (
-    <Pop title="Voice chat · only DJs in this room hear this" close={close}>
+    <Pop title="Voice chat · DJs only" close={close}>
       <div className="voiceSheet" data-agent-secret>
         <div className="voiceWays" role="radiogroup" aria-label="How to join">
           {(
             [
-              [false, "Talk and listen", "Uses your microphone"],
-              [true, "Just listen", "Never opens a microphone"],
+              [false, "Talk and listen"],
+              [true, "Just listen"],
             ] as const
-          ).map(([listen, title, text]) => (
+          ).map(([listen, title]) => (
             <button
               key={title}
               type="button"
@@ -666,7 +655,6 @@ function VoiceSheet({ s }: { s: Snapshot }) {
               }}
             >
               <b>{title}</b>
-              <small>{text}</small>
             </button>
           ))}
         </div>
@@ -695,9 +683,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                 Play test sound
               </button>
             </div>
-          ) : (
-            <p>This browser plays friends through its main output.</p>
-          )}
+          ) : null}
           {(nameless || (pickOutput && !outputs.length)) && (
             <div className="voiceRow">
               <button
@@ -715,20 +701,16 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                       );
                 }}
               >
-                Show my headphones
+                Show device names
               </button>
-              <small>
-                The browser hides their names until your microphone was on for a
-                moment.
-              </small>
             </div>
           )}
           {crowd && (
             <div className="voiceRow">
               <p className="amber" role="alert">
                 {audio?.barred
-                  ? "This is also your main output, so your friends are silent."
-                  : "This is also your main output. The crowd would hear your friends."}
+                  ? "This is your main output. Voice is silent."
+                  : "This is your main output. The crowd would hear your friends."}
               </p>
               {audio?.barred && (
                 <button
@@ -745,9 +727,8 @@ function VoiceSheet({ s }: { s: Snapshot }) {
           )}
           {unreachable && (
             <p>
-              Your cue headphones are on the same device as the main mix. Pick a
-              spare Windows device here, then choose it in Audio under Computer
-              audio in headphones.
+              Cue shares the main device. Pick another here, then choose it in
+              Audio › Computer audio in headphones.
             </p>
           )}
           <Check
@@ -755,11 +736,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
             checked={settings.speakers}
             onChange={(speakers) => change({ speakers })}
           />
-          {settings.speakers && (
-            <small>
-              Uses push to talk. Friends may hear your music while you talk.
-            </small>
-          )}
+          {settings.speakers && <small>Uses push to talk</small>}
         </fieldset>
         {chosen && !settings.listen && (
           <>
@@ -799,14 +776,8 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                 </p>
               )}
               <VoiceMeter />
-              {playing && (
-                <small>
-                  Talk now. You hear yourself two seconds later. Friends don’t.
-                </small>
-              )}
-              {!playing && call && talk.silent && (
-                <small>You’re muted, so the meter rests.</small>
-              )}
+              {playing && <small>Plays back after 2 s</small>}
+              {!playing && call && talk.silent && <small>Muted</small>}
               <details>
                 <summary>More mic options</summary>{" "}
                 <Range
@@ -828,10 +799,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                 />
               </details>{" "}
               {/hands-free|headset \(/i.test(audio?.mic?.label ?? "") && (
-                <small>
-                  A Bluetooth headset’s mic can turn your headphones into
-                  low-quality call audio.
-                </small>
+                <small>This mic can lower your headphone quality</small>
               )}
             </fieldset>
 
@@ -840,14 +808,10 @@ function VoiceSheet({ s }: { s: Snapshot }) {
               <div className="voiceWays" role="radiogroup">
                 {(
                   [
-                    [
-                      "push",
-                      "Push to talk",
-                      "Friends hear you while you press",
-                    ],
-                    ["voice", "Voice activity", "Opens when you speak"],
+                    ["push", "Push to talk"],
+                    ["voice", "Voice activity"],
                   ] as const
-                ).map(([mode, title, text]) => (
+                ).map(([mode, title]) => (
                   <button
                     key={mode}
                     type="button"
@@ -862,7 +826,6 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                     }}
                   >
                     <b>{title}</b>
-                    <small>{text}</small>
                   </button>
                 ))}
               </div>
@@ -887,7 +850,6 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                         {title}
                       </label>
                     ))}
-                    <small>Works for the key and the Talk button.</small>
                   </div>
                   <details>
                     <summary>More key options</summary>{" "}
@@ -909,20 +871,17 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                           checked={settings.anywhere}
                           onChange={(anywhere) => change({ anywhere })}
                         />
-                        <small>
-                          It may not work while an app running as administrator
-                          is in front.
-                        </small>
+                        <small>Not over apps run as administrator</small>
                       </>
                     ) : (
-                      <small>The key works while this page is in front.</small>
+                      <small>Only with this page in front</small>
                     )}
                   </details>{" "}
                 </>
               ) : (
                 <>
                   <Check
-                    label="Set the opening level for me"
+                    label="Automatic level"
                     checked={settings.automatic}
                     onChange={(automatic) => change({ automatic })}
                   />
@@ -938,7 +897,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                     />
                   )}
                   <Range
-                    label="Stay open after you stop"
+                    label="Hold open"
                     min={100}
                     max={1000}
                     step={50}
@@ -946,10 +905,6 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                     value={settings.hang}
                     onChange={(hang) => change({ hang })}
                   />
-                  <small>
-                    The mark on the meter is where it opens. Loud music or
-                    typing beside the mic can still open it. You join muted.
-                  </small>
                 </>
               )}
             </fieldset>
@@ -957,7 +912,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
         )}
         {!joining && (
           <Check
-            label="Play a quiet sound when someone joins, leaves or you mute"
+            label="Join, leave and mute sounds"
             checked={settings.sounds}
             onChange={(sounds) => change({ sounds })}
           />
@@ -975,15 +930,14 @@ function VoiceSheet({ s }: { s: Snapshot }) {
         <div className="voiceRow voiceEnd">
           {(joining || !settings.ready) && (
             <p>
-              Direct calls show your network address to the other DJs
-              {isPublic() ? " in this public room" : ""}. Use headphones. OBS
-              desktop capture can pick up voices.
+              The other DJs{isPublic() ? " in this public room" : ""} can see
+              your network address. OBS desktop capture can pick up voices.
             </p>
           )}
           {joining && captures.length > 0 && (
             <p className="amber" role="alert">
-              OBS may be recording this sound ({captures.join(", ")}). Your
-              stream could hear voice chat.
+              OBS may capture this output ({captures.join(", ")}). Your stream
+              could hear voice chat.
             </p>
           )}
           {joining ? (

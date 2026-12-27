@@ -1,12 +1,9 @@
-import type { Place } from "./body";
-import type { Feed, Signal } from "./signals";
+import type { Feed } from "./signals";
 
 /** One scene is one file in src/shader/scenes. docs/Shaders.md explains. */
 export type Scene = {
   /** Shown in the scene menu. */
   name: string;
-  /** Only shown when someone picks it: never by the Director or Auto. */
-  byHand?: true;
   /** Shared GLSL for the functions below. */
   common?: string;
   /**
@@ -45,6 +42,25 @@ export type Scene = {
    * Changes of scene fly into it, or grow out of it.
    */
   focus?: (own: number[], aspect: number) => [number, number, number];
-  /** Where this scene wants the logo, if it is a scene about the logo. */
-  place?: (s: Signal) => Place;
 };
+
+type Motion = Record<string, number>;
+
+/** Time since this scene's last frame, capped after pauses. */
+export function elapsed(m: Motion, time: number) {
+  const dt = Math.min(0.1, Math.max(0, time - (m.t ?? time)));
+  m.t = time;
+  return dt;
+}
+
+/** Start at the target on the first frame, then approach it in scene time. */
+export function ease(
+  m: Motion,
+  dt: number,
+  key: string,
+  to: number,
+  ms: number,
+) {
+  const from = m[key] ?? to;
+  return (m[key] = from + (to - from) * (1 - Math.exp((-dt * 1000) / ms)));
+}

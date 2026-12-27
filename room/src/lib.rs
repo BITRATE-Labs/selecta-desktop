@@ -5,6 +5,7 @@ mod link;
 pub mod logs;
 pub mod playlists;
 pub mod scheduler;
+mod session;
 pub mod stage;
 pub mod version;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -13,8 +14,10 @@ pub use library::Library;
 use library::{Interest, LoadJob};
 use link::{Incoming, Pipe, Wire};
 use parking_lot::Mutex;
+pub use scheduler::LiveMutex;
 use selecta_engine::{take::Live, *};
 use serde::Serialize;
+use stage::{Seat, Wait, Waiting};
 use std::{
     net::Ipv4Addr,
     sync::{
@@ -93,12 +96,17 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<stage::View>,
     pub loading_error: [Option<(Id, u64, String)>; DECKS],
+    /// Tracks that play here while they arrive, outside a room.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub arriving: Vec<Option<stage::Loading>>,
 }
 #[derive(Clone)]
 struct Request {
     m: Change,
     at: Option<u64>,
     retry: bool,
+    // Local only. Release on commit, rejection or a full input queue.
+    _sample: Option<Arc<()>>,
 }
 impl Status {
     /// Another DJ shares this mix. Listeners never count. Before the first
@@ -130,7 +138,7 @@ impl Status {
 pub struct Session {
     library_mail: Arc<Mutex<stage::LibraryMail>>,
     library_generation: u64,
-    pub live: Arc<Mutex<Live>>,
+    pub live: Arc<LiveMutex>,
     pub status: Arc<Mutex<Status>>,
     tx: Sender<Request>,
     stop: Arc<AtomicBool>,
@@ -181,46 +189,8 @@ impl Session {
             let now = room.now();
             return room.tick(now);
         }
-        let Some(polled) = &self.polled else { return };
-        let Polled {
-            worker,
-            work,
-            waiting,
-            refused,
-        } = &mut *polled.lock();
-        while let Ok(job) = work.try_recv() {
-            waiting.push(job);
-        }
-        let mut i = 0;
-        while i < waiting.len() {
-            let (_, d, job) = &waiting[i];
-            let refusal = refused.iter().find(|(id, _)| *id == d.id);
-            if job.current() && refusal.is_none() && worker.lib.cached(d.id).is_none() {
-                i += 1;
-                continue;
-            }
-            let (side, d, job) = waiting.swap_remove(i);
-            let result = match refusal {
-                Some((_, why)) if job.current() => Err(anyhow!("{why}")),
-                _ => job.prepare(&worker.lib),
-            };
-            if let Err(e) = worker.complete((side, d, job, result)) {
-                worker.notice(e.to_string());
-            }
-        }
-        refused.clear();
-        loop {
-            let result = if let Ok(r) = worker.rx.try_recv() {
-                worker.request(r)
-            } else if let Ok((side, d, job)) = work.try_recv() {
-                waiting.push((side, d, job));
-                continue;
-            } else {
-                break;
-            };
-            if let Err(e) = result {
-                worker.notice(e.to_string());
-            }
+        if let Some(polled) = &self.polled {
+            polled.lock().pump();
         }
     }
     /// Edits a polled session is waiting for, once each.
@@ -279,7 +249,7 @@ impl Session {
         threads: bool,
     ) -> Self {
         let (tx, rx) = bounded(1024);
-        let live = Arc::new(Mutex::new(live));
+        let live = Arc::new(LiveMutex::new(live));
         let status = Arc::new(Mutex::new(Status {
             role,
             online: role == Actor::Solo,
@@ -330,6 +300,9 @@ impl Session {
             lead: 8640,
             window: LeadWindow::default(),
             offset: 0,
+            waits: vec![],
+            followed: 0,
+            streaming: false,
         };
         let polled = if threads {
             thread::Builder::new()
@@ -384,22 +357,20 @@ impl Session {
                 status.online,
                 "Waiting for the room to catch up. Press again when live"
             );
-            if matches!(
-                m.op,
-                Op::Play | Op::CueOn | Op::Keyboard | Op::Scrub | Op::ScrubTo
-            ) && status
-                .group
-                .as_ref()
-                .is_some_and(|g| g.decks[m.side].as_ref().is_some_and(|d| d.waiting))
-            {
-                bail!("Preparing the selected beat. Press again once ready")
-            }
             return group
                 .try_send(stage::Local::Change(Box::new(m), retry))
                 .map_err(|_| anyhow!("Room input queue full"));
         }
+        let sample = m
+            .cut
+            .and_then(|cut| self.live.lock().mix.retain_sample(&cut));
         self.tx
-            .try_send(Request { m, at, retry })
+            .try_send(Request {
+                m,
+                at,
+                retry,
+                _sample: sample,
+            })
             .map_err(|_| anyhow!("Input queue full"))
     }
     pub fn interrupt(&self) {
@@ -443,6 +414,7 @@ fn aligned_frame(base: u64, local: &Board, event: &Event) -> u64 {
                     | Op::EndScrub
                     | Op::Touch
                     | Op::LetGo
+                    | Op::Nudge
                     | Op::Grid
                     | Op::CueLoop
                     | Op::TempoMaster
@@ -546,7 +518,7 @@ fn number_selection(m: &mut Change, issued: &mut [u64; DECKS], board: &Board) ->
 
 type Completed = (usize, Deck, LoadJob, Result<Arc<Clip>>);
 struct Coordinator {
-    live: Arc<Mutex<Live>>,
+    live: Arc<LiveMutex>,
     lib: Library,
     pipe: Option<Pipe>,
     role: Actor,
@@ -566,464 +538,10 @@ struct Coordinator {
     lead: u64,
     window: LeadWindow,
     offset: i64,
-}
-impl Coordinator {
-    fn run(&mut self) {
-        self.status.lock().control_scheduled = scheduler::playback();
-        let mut ping = Instant::now();
-        let inbox = self
-            .pipe
-            .as_ref()
-            .map(|p| p.inbox.clone())
-            .unwrap_or_else(crossbeam_channel::never);
-        while !self.stop.load(Ordering::Acquire) {
-            let result = crossbeam_channel::select! {
-                recv(self.rx)->x=>match x{Ok(r)=>self.request(r),Err(_)=>break},
-                recv(inbox)->x=>match x{Ok(msg)=>self.incoming(msg),Err(_)=>break},
-                recv(self.results)->x=>match x{Ok(outcome)=>self.complete(outcome),Err(_)=>break},
-                default(Duration::from_millis(20))=>Ok(())
-            };
-            if let Err(e) = result {
-                self.notice(e.to_string());
-            }
-            if self.role != Actor::Solo
-                && self.online
-                && ping.elapsed() >= Duration::from_millis(600)
-            {
-                let frame = self.live.lock().mix.frame;
-                let _ = self.send(Wire::Clock(frame));
-                ping = Instant::now();
-            }
-        }
-    }
-    fn notice(&self, text: String) {
-        if self.faults.scripted {
-            eprintln!(
-                "notice {:?} frame {}: {text}",
-                self.role,
-                self.live.lock().mix.frame
-            );
-        }
-        let mut s = self.status.lock();
-        s.notice += 1;
-        s.message = text;
-        s.blocked += 1;
-    }
-    fn send(&self, w: Wire) -> Result<()> {
-        self.pipe
-            .as_ref()
-            .context("Offline")?
-            .out
-            .try_send(w)
-            .map_err(|_| anyhow!("Connection queue full"))
-    }
-    fn planned(&self) -> Board {
-        self.live.lock().mix.forecast().2
-    }
-    fn request(&mut self, mut r: Request) -> Result<()> {
-        ensure!(
-            self.online,
-            "Waiting for your friend to reconnect. Press again after reconnecting"
-        );
-        if r.m.op == Op::Select {
-            let board = self.planned();
-            number_selection(&mut r.m, &mut self.issued, &board)?;
-        }
-        if self.role == Actor::Friend {
-            self.ticket += 1;
-            self.send(Wire::Request {
-                ticket: self.ticket,
-                change: r.m,
-                at: r.at,
-            })?;
-            if r.retry {
-                self.send(Wire::Request {
-                    ticket: self.ticket,
-                    change: r.m,
-                    at: r.at,
-                })?;
-            }
-            Ok(())
-        } else {
-            self.commit(self.role, r.m, r.at)
-        }
-    }
-    fn commit(&mut self, who: Actor, m: Change, target: Option<u64>) -> Result<()> {
-        ensure!(
-            m.side < DECKS
-                && (!matches!(m.op, Op::Ready | Op::Retry | Op::Resume) || who == Actor::System),
-            "Invalid control"
-        );
-        ensure!(
-            self.faults.scripted || target.is_none(),
-            "Scheduling disabled"
-        );
-        let mut live = self.live.lock();
-        let mix = &mut live.mix;
-        let (base, seq, mut board, mut clips) = mix.forecast();
-        let m = m.resolve(&board);
-        let lead = if self.role == Actor::Solo || self.faults.scripted {
-            0
-        } else {
-            // A quantized tap already waits for a grid line. Reserve about
-            // one outbound leg for the commit instead of another full RTT.
-            if m.next_beat && board.decks.iter().any(|d| d.playing) {
-                (self.lead / 2 + 240).min(self.lead)
-            } else {
-                self.lead
-            }
-        };
-        let mut at = target.unwrap_or((mix.frame + lead).max(base));
-        ensure!(
-            at >= base,
-            "Missed the scheduled beat by {} frames",
-            base.saturating_sub(at)
-        );
-        board.advance(at - base);
-        if m.next_beat {
-            ensure!(
-                target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
-                "Only transport and mixer buttons can snap to the beat"
-            );
-            let wait = board.button_delay()?;
-            at += wait;
-            board.advance(wait);
-        }
-        let previous = board;
-        board.apply(who, m)?;
-        let side = m.side;
-        if matches!(m.op, Op::Select | Op::Unload) {
-            clips[side] = None;
-        }
-        if m.op == Op::Ready {
-            clips[side] = self.local[side].clone();
-        }
-        if m.replaces_partner() {
-            clips[m.partner_side()] = clips[side].clone();
-        }
-        let event = Event {
-            at,
-            seq: seq + 1,
-            who,
-            change: m,
-            board,
-        };
-        mix.queue(Prepared { event, clips })?;
-        drop(live);
-        self.notify_sync(&previous, &board);
-        if m.replaces_partner() {
-            let dest = m.partner_side();
-            self.interest[dest] = Interest::default();
-            self.local[dest] = self.local[side].clone();
-            self.peer_len[dest] = Some(board.decks[side].length);
-            self.status.lock().loading_error[dest] = None;
-        }
-        if self.role == Actor::Host && self.online {
-            self.send(Wire::Commit(event))?;
-        }
-        if matches!(m.op, Op::Select | Op::Unload) {
-            self.peer_len[side] = None;
-            self.local[side] = None;
-            self.begin(side, board.decks[side])?;
-        }
-        Ok(())
-    }
-    fn notify_sync(&self, before: &Board, after: &Board) {
-        for (i, deck) in after.decks.iter().enumerate() {
-            if deck.owner == Some(self.role)
-                && let Some(text) = after.sync_notice(before, i)
-            {
-                self.notice(text);
-            }
-        }
-    }
-    fn load_error(&self, i: usize, d: Deck, message: String) {
-        self.status.lock().loading_error[i] = Some((d.id, d.rev, message.clone()));
-        self.notice(message);
-    }
-    fn begin(&mut self, i: usize, d: Deck) -> Result<()> {
-        self.interest[i] = Interest::default();
-        self.status.lock().loading_error[i] = None;
-        if d.id == Id::default() {
-            return Ok(());
-        }
-        if self.lib.lookup(d.id).is_err() {
-            if self.role != Actor::Solo {
-                self.send(Wire::Ready {
-                    side: i,
-                    id: d.id,
-                    rev: d.rev,
-                    len: 0,
-                })?;
-            }
-            // Ready(len=0) already told the other side that this copy is missing.
-            // Keep the local explanation here even when a friend selected the edit.
-            self.load_error(i,d,format!(
-                "Deck {} needs the exact edit {} on this computer. Match the file, then load again",
-                NAMES[i],
-                &d.id.to_string()[..10]
-            ));
-            return Ok(());
-        }
-        if let Some(c) = self.lib.cached(d.id) {
-            return self.completed_side(i, d, Ok(c));
-        }
-        self.jobs
-            .try_send((i, d, self.interest[i].job(d.id)))
-            .map_err(|_| anyhow!("Loading queue full. Select again"))
-    }
-    fn complete(&mut self, (i, d, job, res): Completed) -> Result<()> {
-        // Two decks can have the same edit and revision. A cancelled worker
-        // belongs only to the deck which requested it.
-        let current = self.planned().decks[i];
-        if job.current() && d.id == current.id && d.rev == current.rev && !current.ready() {
-            return self.completed_side(i, d, res);
-        }
-        self.status.lock().stale += 1;
-        Ok(())
-    }
-    fn completed_side(&mut self, i: usize, d: Deck, res: Result<Arc<Clip>>) -> Result<()> {
-        let len = res.as_ref().map_or(0, |c| c.data.len());
-        if self.role == Actor::Friend || (self.role == Actor::Host && len == 0) {
-            self.send(Wire::Ready {
-                side: i,
-                id: d.id,
-                rev: d.rev,
-                len,
-            })?;
-        }
-        match res {
-            Ok(clip) => self.local[i] = Some(clip),
-            Err(error) => {
-                self.load_error(i, d, format!("Could not prepare this edit. {error}"));
-                return Ok(());
-            }
-        }
-        self.ready(i)
-    }
-    fn ready(&mut self, i: usize) -> Result<()> {
-        if self.role == Actor::Friend || !self.online {
-            return Ok(());
-        }
-        let d = self.planned().decks[i];
-        if d.ready() {
-            return Ok(());
-        }
-        if let Some(c) = &self.local[i]
-            && d.id == c.id
-        {
-            let len = c.data.len();
-            if self.role == Actor::Host {
-                let Some(other) = self.peer_len[i] else {
-                    return Ok(());
-                };
-                if other != len {
-                    self.load_error(
-                        i,
-                        d,
-                        "Playable ranges differ. Both DJs need the same edit".into(),
-                    );
-                    self.send(Wire::Ready {
-                        side: i,
-                        id: d.id,
-                        rev: d.rev,
-                        len: 0,
-                    })?;
-                    return Ok(());
-                }
-            }
-            let mut ready = Change::new(i, Op::Ready, len as f64).on(&d);
-            // Only an untouched local edit gets a first grid automatically.
-            // A room uses the one grid explicitly sent with the selected edit.
-            if self.role == Actor::Solo {
-                ready.marks = self.lib.draft_for(d);
-            }
-            self.commit(Actor::System, ready, None)?;
-        }
-        Ok(())
-    }
-    fn online(&mut self) {
-        self.online = true;
-        let mut s = self.status.lock();
-        s.online = true;
-        if self.ever {
-            s.reconnects += 1
-        }
-        self.ever = true;
-    }
-    fn incoming(&mut self, input: Incoming) -> Result<()> {
-        let host = self.role == Actor::Host;
-        match input {
-            Incoming::Connected(class) if host => {
-                self.status.lock().socket_scheduled = class;
-                let (now, pending) = {
-                    let m = &self.live.lock().mix;
-                    (
-                        Event {
-                            at: m.frame,
-                            seq: m.seq,
-                            who: Actor::System,
-                            change: Change::new(0, Op::Resume, 0.),
-                            board: m.board,
-                        },
-                        m.pending().collect(),
-                    )
-                };
-                self.send(Wire::State {
-                    now,
-                    pending,
-                    ticket: self.ticket,
-                })?;
-                self.online();
-                self.peer_len = [None; DECKS];
-            }
-            Incoming::Connected(class) => self.status.lock().socket_scheduled = class,
-            Incoming::Lost => {
-                self.online = false;
-                self.status.lock().online = false;
-            }
-            Incoming::Fault(e) => bail!("Link interrupted. Retrying automatically ({e})"),
-            Incoming::Packet(w) => match *w {
-                Wire::State {
-                    now,
-                    pending,
-                    ticket,
-                } if !host => {
-                    self.ticket = self.ticket.max(ticket);
-                    let local = self.live.lock().mix.frame;
-                    self.offset = if self.faults.scripted {
-                        0
-                    } else {
-                        local as i64 - now.at as i64
-                    };
-                    let (_, seq, _, _) = self.live.lock().mix.forecast();
-                    if now.seq > seq {
-                        self.receive(now)?;
-                    }
-                    for e in pending {
-                        if e.seq > seq {
-                            self.receive(e)?;
-                        }
-                    }
-                    self.online();
-                    for (i, d) in self.planned().decks.into_iter().enumerate() {
-                        if d.id != Id::default() && !d.ready() {
-                            self.begin(i, d)?
-                        }
-                    }
-                    self.send(Wire::Clock(local))?;
-                }
-                Wire::Request { ticket, change, at } if host => {
-                    if ticket <= self.ticket {
-                        self.status.lock().stale += 1;
-                        return Ok(());
-                    }
-                    self.ticket = ticket;
-                    if let Err(e) = self.commit(Actor::Friend, change, at) {
-                        self.send(Wire::Error(e.to_string()))?;
-                    }
-                }
-                Wire::Commit(e) if !host => self.receive(e)?,
-                Wire::Ready { side, id, rev, len } => {
-                    ensure!(side < DECKS, "Invalid deck");
-                    let d = self.planned().decks[side];
-                    if d.rev != rev || d.id != id || d.ready() {
-                        self.status.lock().stale += 1;
-                        return Ok(());
-                    }
-                    if len == 0 {
-                        self.load_error(side,d,format!(
-                            "Deck {} blocked. The other computer needs the exact edit {} in its crate",
-                            NAMES[side],
-                            &id.to_string()[..10]
-                        ));
-                        return Ok(());
-                    }
-                    if host {
-                        self.peer_len[side] = Some(len);
-                        self.ready(side)?;
-                    }
-                }
-                Wire::Clock(t) => {
-                    self.send(Wire::Echo(t, self.live.lock().mix.frame, self.lead))?
-                }
-                Wire::Echo(t, there, peer_lead) => {
-                    let here = self.live.lock().mix.frame;
-                    let rtt = here.saturating_sub(t);
-                    if !host && !self.faults.scripted && rtt < 24000 {
-                        let candidate = (here - rtt / 2) as i64 - there as i64;
-                        self.offset = (self.offset * 3 + candidate) / 4;
-                    }
-                    let mut s = self.status.lock();
-                    s.rtt_ms = rtt as f64 / 48.;
-                    self.lead = if host {
-                        self.window.observe(rtt, self.lead)
-                    } else {
-                        peer_lead.clamp(768, 14400)
-                    };
-                    s.lead_ms = self.lead as f64 / 48.;
-                    s.offset = self.offset;
-                }
-                Wire::Error(e) => self.notice(e),
-                _ => bail!("Unexpected room packet"),
-            },
-        }
-        Ok(())
-    }
-    fn receive(&mut self, mut e: Event) -> Result<()> {
-        ensure!(e.change.side < DECKS, "Invalid deck");
-        let (base, seq, board, mut clips) = self.live.lock().mix.forecast();
-        if e.seq <= seq {
-            self.status.lock().stale += 1;
-            return Ok(());
-        }
-        if e.change.op != Op::Resume && e.seq != seq + 1 {
-            self.status.lock().missed += 1;
-            if let Some(pipe) = &self.pipe {
-                pipe.cut.store(true, Ordering::Release);
-            }
-            bail!("Control gap. Reconnecting to restore state")
-        }
-        e.at = e.at.saturating_add_signed(self.offset);
-        if !self.faults.scripted && e.change.op != Op::Resume {
-            e.at = aligned_frame(base, &board, &e);
-        }
-        if base > self.live.lock().mix.frame {
-            e.at = e.at.max(base)
-        }
-        if e.change.replaces_partner() {
-            let side = e.change.side;
-            let dest = e.change.partner_side();
-            clips[dest] = clips[side].clone();
-            self.interest[dest] = Interest::default();
-            self.local[dest] = clips[side].clone();
-            self.status.lock().loading_error[dest] = None;
-        }
-        for (i, d) in e.board.decks.iter().enumerate() {
-            if !d.ready() {
-                clips[i] = None;
-                continue;
-            }
-            if clips[i].as_ref().is_none_or(|c| c.id != d.id) {
-                clips[i] = self.local[i]
-                    .as_ref()
-                    .filter(|c| c.id == d.id)
-                    .cloned()
-                    .or_else(|| self.lib.cached(d.id));
-            }
-        }
-        let p = Prepared { event: e, clips };
-        self.live.lock().mix.queue(p)?;
-        self.notify_sync(&board, &e.board);
-        self.status.lock().deltas += 1;
-        for (i, d) in e.board.decks.iter().enumerate() {
-            if d.rev != board.decks[i].rev && !d.ready() {
-                self.local[i] = None;
-                self.begin(i, *d)?;
-            }
-        }
-        Ok(())
-    }
+    waits: Vec<Wait>,
+    /// Where the waiting places stand.
+    followed: u64,
+    streaming: bool,
 }
 #[cfg(test)]
 mod timing_tests {

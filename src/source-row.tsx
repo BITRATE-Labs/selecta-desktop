@@ -1,4 +1,4 @@
-// The row that chooses whose playlists the library tree shows.
+// The row that scrolls the library tree to a source of playlists.
 import {
   createContext,
   useContext,
@@ -12,6 +12,8 @@ import {
 import type { Person, Role } from "./api";
 import { Icon, type Glyph } from "./icons";
 import { Avatar } from "./room-people";
+import { isMark, SourceMark } from "./source-marks";
+import { isComputer } from "./computer-rows";
 import { fitRow, type Source } from "./source-sections";
 import "./source-row.css";
 
@@ -32,42 +34,31 @@ export function RoomProfiles({
   return <Profiles.Provider value={value}>{children}</Profiles.Provider>;
 }
 
-const badges: Record<string, string> = {
-  xml: "RB",
-  beatport: "BP",
-  serato: "SE",
-  virtualdj: "VD",
-  traktor: "TR",
-  engine: "EN",
-  usb: "USB",
-  mixxx: "MX",
-  djay: "DJ",
-  itunes: "AM",
-  musicbee: "MB",
-  mediamonkey: "MM",
+// Plain pictures: what has no mark of its own, or none that can be shown here.
+const icons: Record<string, Glyph> = {
+  paths: "folder",
+  computers: "computer",
+  usb: "usb",
+  itunes: "song",
+  musicbee: "bee",
+  mediamonkey: "monkey",
 };
-const icons: Record<string, Glyph> = { paths: "folder", computers: "library" };
 export function SourcePicture({ source }: { source: Source }) {
   const profiles = useContext(Profiles);
   const { key, owner, name } = source;
   // A picture the People panel has fetched. Being here never fetches one.
   if (owner)
     return (
-      <Avatar
-        cachedOnly
-        person={{ role: owner, name, profile: profiles[owner] }}
-      />
+      <span data-voice={owner}>
+        <Avatar
+          cachedOnly
+          person={{ role: owner, name, profile: profiles[owner] }}
+        />
+      </span>
     );
-  if (badges[key])
-    return (
-      <i
-        className="providerBadge"
-        data-provider={badges[key]}
-        aria-hidden="true"
-      />
-    );
-  if (!key) return <i className="allBadge">All</i>;
-  return <Icon name={icons[key] ?? "playlist"} size={14} />;
+  if (isMark(key)) return <SourceMark name={key} />;
+  const icon = isComputer(key) ? "computer" : (icons[key] ?? "playlist");
+  return <Icon name={icon} size={15} />;
 }
 
 /** Left and right step along the sources, as in Ctrl+K. */
@@ -79,11 +70,10 @@ export function stepKeys(e: KeyboardEvent, step: (by: number) => void) {
   step(e.key === "ArrowRight" ? 1 : -1);
   return true;
 }
+const called = (s: Source) => s.name + (s.offline ? " · Offline" : "");
 /** What an agent calls a source. A person by their place in the room. */
 const agentName = ({ key, owner }: Source) =>
-  owner ??
-  { "": "all", you: "mine", xml: "rekordbox", paths: "folders" }[key] ??
-  key;
+  owner ?? { you: "mine", xml: "rekordbox", paths: "folders" }[key] ?? key;
 
 export function SourceRow({
   pane,
@@ -128,6 +118,7 @@ export function SourceRow({
       aria-haspopup="dialog"
       aria-label={count + " more playlist sources"}
       data-hint={hidden.map((s) => s.name).join(", ")}
+      data-hint-soon
       onClick={(e) => more(e.currentTarget, hidden)}
     >
       +{count}
@@ -140,14 +131,15 @@ export function SourceRow({
     <button
       key={s.key}
       type="button"
-      className="bare"
+      className={"bare" + (s.offline ? " offline" : "")}
       data-pick={s.key}
       data-agent={agent + agentName(s)}
-      style={{ width: s.key ? size : size + 5 }}
-      tabIndex={s.key === chosen ? 0 : -1}
+      style={{ width: size }}
+      tabIndex={s.key === (chosen || sources[0].key) ? 0 : -1}
       aria-pressed={s.key === chosen}
-      aria-label={s.name}
-      data-hint={s.name}
+      aria-label={called(s)}
+      data-hint={called(s)}
+      data-hint-soon
       onClick={() => choose(s.key)}
     >
       <SourcePicture source={s} />
@@ -207,7 +199,7 @@ export function SourceMenu({
         <button
           key={s.key}
           type="button"
-          className="bare"
+          className={"bare" + (s.offline ? " offline" : "")}
           data-pick={s.key}
           data-agent={`library.${pane + 1}.source.${agentName(s)}`}
           autoFocus={!i}
@@ -217,7 +209,7 @@ export function SourceMenu({
             <SourcePicture source={s} />
           </span>
           <b>{s.name}</b>
-          <small>{s.count?.toLocaleString()}</small>
+          <small>{s.offline ? "Offline" : s.count?.toLocaleString()}</small>
         </button>
       ))}
     </div>

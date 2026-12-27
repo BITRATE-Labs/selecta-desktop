@@ -168,7 +168,10 @@ fn main() -> Result<()> {
         "actor":history.info.actor,
         "duration_frames":history.info.frames,
         "B_jumps":jumps[1],
-        "entry_jumps_ABCD":jumps,
+        // Four-deck fixtures compare this field with a four-element score.
+        // Keep the complete counts for recordings that also use E through H.
+        "entry_jumps_ABCD":&jumps[..4],
+        "entry_jumps":jumps,
         "stereo_frames_compared":compared,
         "interior_effect_seeks":interior,
         "worst_absolute_sample_difference":worst,

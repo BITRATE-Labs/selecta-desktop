@@ -6,7 +6,9 @@ dialog {
   color: inherit;
   box-shadow: 0 20px 90px #0009;
   padding: 22px 25px 26px;
-  max-height: 90vh;
+  /* Never under the window buttons. */
+  top: var(--bar);
+  max-height: calc(100vh - var(--bar) - 8px);
 }
 dialog::backdrop {
   background: #030912ba;
@@ -112,6 +114,9 @@ dialog .capture label {
   width: 100%;
   height: 36px;
 }
+.capture > .line {
+  margin-top: 18px;
+}
 .saved > div:first-child {
   min-width: 0;
 }
@@ -124,7 +129,7 @@ dialog .capture label {
 .preferences {
   position: fixed;
   z-index: 12;
-  top: 48px;
+  top: calc(var(--bar) + 5px);
   bottom: 31px;
   right: 7px;
   width: 351px;
@@ -200,6 +205,22 @@ dialog .capture label {
   flex: 1;
   overflow: auto;
   padding: 8px 15px;
+}
+.prefChoice {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.prefChoice > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.prefChoice :is(input[type="range"], select) {
+  min-width: 0;
+  max-width: 62%;
+}
+.prefBody .prefChoice .swatches {
+  gap: 4px;
 }
 .prefBody label,
 .prefBody .swatches {
@@ -512,7 +533,6 @@ dialog .capture label {
 }
 @media (max-height: 780px) {
   .preferences {
-    top: 39px;
     bottom: 26px;
   }
 }
@@ -585,21 +605,6 @@ dialog .capture label {
 .usage .check strong {
   font-size: 1.5rem;
 }
-.usageInfo {
-  display: flex;
-  gap: 12px;
-  border-radius: 4px;
-  padding: 14px 16px;
-  background: #10171f;
-  margin: 14px 0;
-}
-.usageInfo > svg {
-  flex-shrink: 0;
-  color: var(--accent);
-}
-.usageInfo p:last-child {
-  margin-bottom: 0;
-}
 .usageProject summary {
   display: flex;
   align-items: center;
@@ -646,12 +651,6 @@ dialog .capture label {
   border-radius: 3px;
   background: #111721;
 }
-.practiceHints {
-  border-top: 1px solid #37414f;
-  padding: 9px 0;
-}
-.practiceHints summary {
-  cursor: pointer;
-  color: #bbd2e4;
-  font-weight: 600;
+.bindingsHead {
+  margin-top: 1.4rem;
 }

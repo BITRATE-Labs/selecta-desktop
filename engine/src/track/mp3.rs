@@ -58,12 +58,10 @@ mod tests {
             bpm: 174.,
             grid: 0,
             recommended: true,
-            bar_offset: 0,
-            phrase_offset: 0,
             pulse: 0.,
             downbeat: 0.,
-            phrasing: 0.,
             cues: vec![],
+            odd: false,
         };
         let trim = Trim::new(1105, 1152, 44100).unwrap();
         let at = |ms: f64| (marks.grid + 4. * beat(marks.bpm) + ms * HZ / 1000.).round() as u64;

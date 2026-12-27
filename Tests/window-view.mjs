@@ -1,0 +1,360 @@
+// Shortcuts in the menus, the Settings key, the four stem buttons, Stop all
+// and Unload all, and the library sliding in and out, in the real UI with a
+// fake desk in headless Edge. Run `npm run build` first.
+// Usage: node Tests/window-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { viewFixture, openWindow } from "./view-fixture.mjs";
+import { mock } from "./fake-desk.mjs";
+const suite = viewFixture("window", process.argv[2]);
+// Playing decks with a waveform, and a count of what the lanes draw.
+const moving = `
+const plain=__TAURI_INTERNALS__.invoke;
+const bars=()=>{const out=new Uint8Array(45000*6);for(let i=0;i<45000;i++){const beat=(i/150*2.9)%1,hit=Math.exp(-5*beat);out.set([240,240*(.35+.6*hit),180*hit+40,120*hit+30],i*4);out.set([128+119*hit,128-119*hit],45000*4+i*2)}return out.buffer};
+__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+  if(cmd==="waveform")return bars();
+  if(cmd!=="transport_view")return plain(cmd,a);
+  const at=Math.round(performance.now()*48);
+  return {at,load:[12,31],levels:snap.view.levels,decks:snap.view.board.decks.map(d=>({id:d.id,rev:1,pos:d.pos+(d.playing?at:0),speed:d.playing?1:0,remaining:0,loop_in:0,loop_out:0,starts:1}))};
+};
+// The lanes are drawn in a worker: it says when it did.
+const lanes=window.lanes=[];new BroadcastChannel("lanes").onmessage=e=>lanes.push(e.data);
+const Plain=Worker;window.Worker=class extends Plain{constructor(url,options){
+  super(URL.createObjectURL(new Blob(['import "'+new URL(url,location)+'";const c=new BroadcastChannel("lanes"),p=OffscreenCanvasRenderingContext2D.prototype,d=p.drawImage;let last=0;p.drawImage=function(...a){const at=performance.timeOrigin+performance.now();if(at-last>4)c.postMessage(last=at);return d.apply(this,a)}'],{type:"text/javascript"})),options)}};
+// Every frame of one slide, and when the lanes were drawn in that time.
+window.slide=async()=>{
+  const start=performance.now(),rows=[];lanes.length=0;
+  let ended;const end=e=>{if(e.target.matches(".crate"))ended=true};addEventListener("transitionend",end);
+  document.querySelector("[data-id=toggleLibrary]").click();
+  await new Promise(ok=>{const step=()=>{const now=performance.now()-start,c=document.querySelector(".crate"),t=c&&getComputedStyle(c).transform;
+    rows.push([Math.round(now),c?t==="none"?0:Math.round(+t.split(",")[5].slice(0,-1)):null,document.querySelector(".stacked").offsetHeight]);
+    ended||now>30000?ok():requestAnimationFrame(step)};requestAnimationFrame(step)});
+  await new Promise(ok=>setTimeout(ok,300));
+  removeEventListener("transitionend",end);
+  return {ended,rows,lanes:lanes.map(t=>Math.round(t-performance.timeOrigin-start))}};`;
+const session = await openWindow(suite);
+try {
+  const { server, edge, call, e, shot, size } = session;
+  const until = async (test) => {
+    for (let n = 0; n < 150; n++) {
+      if (await e(test)) return delay(100);
+      await delay(50);
+    }
+    await shot("window-timeout");
+    throw Error("Timed out: " + test);
+  };
+  const open = async (query) => {
+    await call("Page.navigate", {
+      url: `http://127.0.0.1:${server.address().port}/index.html${query}`,
+    });
+    await until(
+      `!!document.querySelector(".mixer")&&document.querySelectorAll("[data-track]").length>3`,
+    );
+    await delay(500);
+  };
+  const key = async (name, code, modifiers = 0) => {
+    const press = { key: name, code, modifiers };
+    await call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...press });
+    await call("Input.dispatchKeyEvent", { type: "keyUp", ...press });
+    await delay(150);
+  };
+  const click = (id) =>
+    e(`document.querySelector('[data-id="${id}"]').click()`);
+  const settings = `!!document.querySelector(".settingsPage")`;
+  await call("Page.enable");
+  await call("Page.addScriptToEvaluateOnNewDocument", {
+    source: mock + moving,
+  });
+  await size(1440, 900);
+  await open("?library=60&playing");
+
+  // Ctrl and the comma, wherever that key is on the keyboard.
+  await key(",", "Comma", 2);
+  assert.ok(await e(settings), "opens");
+  await key(",", "KeyM", 2);
+  assert.ok(!(await e(settings)), "closes");
+  await e(`document.querySelector("input[aria-label=Search]").focus()`);
+  await key(",", "Comma", 2);
+  assert.ok(await e(settings), "opens from a text field");
+  assert.ok(
+    await e(`document.activeElement.closest(".settingsPage,dialog")!=null`),
+  );
+  await key(",", "Comma", 2);
+  await key("k", "KeyK", 2);
+  await until(`!!document.querySelector(".quickFind")`);
+  await key(",", "Comma", 2);
+  assert.ok(!(await e(settings)), "not over another window");
+  await call("Input.insertText", { text: "settings" });
+  await delay(200);
+  await shot("window-search-settings");
+  assert.equal(
+    await e(
+      `document.querySelector('[data-id="quick-setting-settings"] kbd').textContent`,
+    ),
+    "Ctrl+,",
+  );
+  await click("quick-setting-settings");
+  await until(settings);
+  await key(",", "Comma", 2);
+  // Not while a deck's Cue is held.
+  const hold = (type) =>
+    call("Input.dispatchKeyEvent", { type, key: "s", code: "KeyS" });
+  await e("document.activeElement.blur()");
+  await hold("rawKeyDown");
+  await key(",", "Comma", 2);
+  assert.ok(!(await e(settings)), "not while Cue is held");
+  await hold("keyUp");
+
+  // Keyboard navigation skips disabled items and wraps in both directions.
+  await e(`document.querySelector('[data-id="menu-File"]').focus()`);
+  for (const [name, menu, index] of [
+    ["ArrowDown", "File", 0],
+    ["ArrowUp", "File", -1],
+    ["ArrowDown", "File", 0],
+    ["ArrowLeft", "Help", 0],
+    ["ArrowRight", "File", 0],
+  ]) {
+    await key(name, name);
+    await until(
+      `document.querySelector('[data-id="menu-${menu}"]').ariaExpanded === "true" &&
+        document.activeElement === Array.from(document.querySelectorAll(".menuList button:enabled")).at(${index})`,
+    );
+  }
+  await key("Escape", "Escape");
+  await until(
+    `!document.querySelector(".menuList") && document.activeElement.dataset.id === "menu-File"`,
+  );
+
+  // The menus name the same keys, in one column at the right.
+  for (const [menu, wanted] of [
+    ["File", { "Settings…": ["Ctrl+,", "Control+,"] }],
+    ["Decks", { "Load selection on 1": ["1", "1"] }],
+    [
+      "Library",
+      { "Search…": ["Ctrl+K", "Control+K"], "Find track": ["F", "F"] },
+    ],
+    ["Help", { "Keyboard shortcuts": ["?", "?"] }],
+  ]) {
+    await click("menu-" + menu);
+    await until(`!!document.querySelector(".menuList")`);
+    const rows = await e(
+      `[...document.querySelectorAll(".menuList button")].flatMap(b=>{const k=b.querySelector("kbd");return k?[[[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.data).join(""),k.textContent,b.getAttribute("aria-keyshortcuts"),Math.round(k.getBoundingClientRect().right)]]:[]})`,
+    );
+    for (const [name, [shown, spoken]] of Object.entries(wanted))
+      assert.deepEqual(
+        rows.find((r) => r[0] === name)?.slice(1, 3),
+        [shown, spoken],
+        name,
+      );
+    assert.equal(new Set(rows.map((r) => r[3])).size, 1, menu + " column");
+    await shot("window-menu-" + menu.toLowerCase());
+    await click("menu-" + menu);
+  }
+  await key("?", "Slash", 8);
+  await until(`!!document.querySelector(".keyNotes")`);
+  const list = await e(`document.querySelector(".keyNotes").innerText`);
+  for (const k of ["Ctrl+K", "Ctrl+,", "F", "?"])
+    assert.ok(list.includes(k), k + " in " + list);
+  await shot("window-shortcuts");
+  await key("Escape", "Escape");
+  await e(`document.querySelector("dialog[open] [aria-label=Close]")?.click()`);
+
+  // The four stem buttons keep their place and size. Bass waits for Studio.
+  const row = (i) =>
+    e(
+      `[...document.querySelectorAll('.quickParts [data-stem]')].filter(b=>b.dataset.id.startsWith("part-${i}-")).map(b=>[b.ariaLabel.split(" ")[0],b.disabled,b.innerText,b.getAttribute("aria-description")])`,
+    );
+  const places = (i) =>
+    e(
+      `[...document.querySelectorAll('.quickParts [data-stem]')].filter(b=>b.dataset.id.startsWith("part-${i}-")).map(b=>{const r=b.getBoundingClientRect();return [r.left,r.width]})`,
+    );
+  const names = ["Drums", "Vocal", "Instruments", "Bass"];
+  const instant = (why) =>
+    names.map((n) => [n, n === "Bass", "", n === "Bass" ? why : null]);
+  assert.deepEqual(await row(0), instant("Studio unavailable"));
+  const still = await places(0);
+  await e(
+    `void (snap.stems={available:true,decks:n8(i=>({id:id(i),rev:1,ready:[],preparing:i===0}))},snap.token++)`,
+  );
+  await delay(400);
+  assert.deepEqual(await row(0), instant("Preparing"));
+  assert.deepEqual(await row(2), instant("Not prepared"));
+  await shot("window-stems-instant");
+  await e(
+    `void (snap.view.board.decks[0].detail={from:0,until:999},snap.token++)`,
+  );
+  await delay(400);
+  assert.deepEqual(
+    await row(0),
+    names.map((n) => [n, false, "", null]),
+  );
+  assert.deepEqual(await places(0), still, "nothing moves");
+  // Each button still sends the part it stood for: Inst without the bass.
+  await e("void (sent.length=0)");
+  for (const bit of [1, 2, 16, 8]) await click("part-0-" + bit);
+  await click("part-2-4");
+  await delay(300);
+  assert.deepEqual(
+    await e(`sent.map(r=>[r.change.side,r.change.op,r.change.value])`),
+    [
+      [0, "toggle_part", 1],
+      [0, "toggle_part", 2],
+      [0, "toggle_part", 16],
+      [0, "toggle_part", 8],
+      [2, "toggle_part", 4],
+    ],
+  );
+  await e(
+    `void (snap.view.board.decks[0].parts=19,snap.view.board.decks[0].detail=undefined,snap.token++)`,
+  );
+  await click("parts-0");
+  await delay(400);
+  const tools = await e(
+    `document.querySelector(".partTools:popover-open").innerText`,
+  );
+  assert.ok(tools.includes("Bass is in Inst here"), tools);
+  assert.ok(!/\bOther\b/.test(tools), tools);
+  await shot("window-stems-panel");
+  await key("Escape", "Escape");
+  for (const [w, h] of [
+    [1100, 720],
+    [1920, 1080],
+    [3840, 2090],
+  ]) {
+    await size(w, h);
+    await delay(400);
+    assert.deepEqual(
+      (await row(1)).map((r) => [r[0], r[2]]),
+      names.map((n) => [n, ""]),
+    );
+    await shot("window-" + w);
+  }
+  await size(1440, 900);
+
+  // Only in Practice, and only decks this DJ holds, also when everyone may
+  // use every deck.
+  const moves = `sent.map(r=>[r.change.side,r.change.op])`;
+  await open("?library=60&playing");
+  await e(
+    `void (snap.view.board.decks.forEach(d=>d.owner="solo"),snap.view.board.sampler={mask:1,level:1},snap.token++)`,
+  );
+  await delay(400);
+  await click("stop-all");
+  await delay(300);
+  assert.deepEqual(await e(moves), [
+    [0, "sample"],
+    ...[0, 1, 2, 3].map((i) => [i, "pause"]),
+  ]);
+  await e("joinRoom()");
+  await e(
+    "void (snap.room.group.settings.open_control=true,snap.view.board.decks[0].playing=true,snap.view.board.decks[1].playing=true,snap.view.board.decks[2].owner='dj-1',snap.token++,sent.length=0)",
+  );
+  await delay(400);
+  await shot("window-practice");
+  assert.equal(
+    await e(`document.querySelector(".roomLeader").ariaLabel`),
+    "Hosted by Selecta",
+  );
+  await click("unload-all");
+  await delay(400);
+  // All pauses first: linked decks still pause together then.
+  assert.deepEqual(await e(moves), [
+    [0, "pause"],
+    [2, "pause"],
+    [0, "unload"],
+    [2, "unload"],
+  ]);
+  // The room may not have answered the pause yet. Only this gets past that.
+  assert.ok(
+    await e(
+      `sent.slice(2).every(({change:c})=>c.value===1&&c.replace_before===c.rev)`,
+    ),
+  );
+  await click("toolbar-performance");
+  await until(`!document.querySelector("[data-id=stop-all]")`);
+  assert.ok(!(await e(`!!document.querySelector("[data-id=unload-all]")`)));
+  await click("toolbar-practice");
+
+  // The lanes keep running while the library slides, also on a slow PC with a
+  // 4K window. The decks take their new size before or after, not during.
+  await size(3840, 2090);
+  await open("?library=2000&playing");
+  await call("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await delay(1500);
+  for (const way of ["out", "in", "out", "in"]) {
+    const { ended, rows, lanes } = await e("slide()");
+    assert.ok(ended, "it slides " + way);
+    const below = Math.max(...rows.map(([, y]) => y ?? 0));
+    const moving = rows.filter(([, y]) => y > 0 && y < below);
+    // On a busy PC one frame can last the whole slide. So only print the gap.
+    if (!moving.length) continue;
+    assert.equal(
+      new Set(moving.map((r) => r[2])).size,
+      1,
+      "the decks keep their size while it slides " + way,
+    );
+    const [from, to] = [moving[0][0], moving.at(-1)[0]];
+    const drawn = lanes.filter((t) => t >= from - 20 && t <= to + 20);
+    const gap = Math.max(...drawn.slice(1).map((t, n) => t - drawn[n]));
+    console.log(
+      `Library ${way}, processor slowed 4 times: moves from ${from} to ${to} ms after the press, lanes drawn ${drawn.length} times, at most ${gap} ms apart`,
+    );
+  }
+  await call("Emulation.setCPUThrottlingRate", { rate: 1 });
+  // Halfway, and pressed again halfway: it turns round where it is.
+  await size(1440, 900);
+  await delay(500);
+  for (const way of ["out", "in"]) {
+    await e(
+      `new Promise(ok=>{document.querySelector("[data-id=toggleLibrary]").click();const look=()=>{const a=document.querySelector(".crate")?.getAnimations()[0];if(!a)return requestAnimationFrame(look);a.pause();a.currentTime=60;requestAnimationFrame(()=>requestAnimationFrame(ok))};look()})`,
+    );
+    await shot("window-library-" + way);
+    assert.deepEqual(
+      await e(
+        "document.getAnimations().map(a=>a.transitionProperty??a.animationName)",
+      ),
+      ["transform"],
+    );
+    await e(`document.querySelector(".crate").getAnimations()[0].play()`);
+    await until(
+      way === "in"
+        ? `!document.querySelector(".crate").getAnimations().length`
+        : `!document.querySelector(".crate")`,
+    );
+  }
+  await click("toggleLibrary");
+  await delay(60);
+  await click("toggleLibrary");
+  await until(
+    `getComputedStyle(document.querySelector(".crate")).transform==="none"`,
+  );
+  // F opens a closed library with its search ready, and shifts nothing.
+  await click("toggleLibrary");
+  await until(`!document.querySelector(".crate")`);
+  await key("f", "KeyF");
+  await delay(500);
+  assert.deepEqual(
+    await e(
+      `[document.activeElement.ariaLabel,document.querySelector("main").scrollTop,document.scrollingElement.scrollTop,Math.round(document.querySelector("footer").getBoundingClientRect().bottom)]`,
+    ),
+    ["Search", 0, 0, 900],
+  );
+  await e("document.activeElement.blur()");
+  // Without motion it is simply there or not.
+  await call("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  await click("toggleLibrary");
+  assert.equal(
+    await e(
+      `new Promise(ok=>requestAnimationFrame(()=>ok(!!document.querySelector(".crate"))))`,
+    ),
+    false,
+  );
+  assert.deepEqual(edge.logs, []);
+  console.log("Window checks passed. Pictures: " + suite.shots);
+} finally {
+  session.close();
+}

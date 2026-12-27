@@ -10,6 +10,7 @@ pub mod phrases;
 pub mod predict;
 pub mod rate;
 pub mod rhythm;
+pub mod same;
 pub mod spectrum;
 pub mod take;
 pub mod tonality;

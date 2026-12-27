@@ -1,16 +1,20 @@
 use crate::*;
 
 pub(crate) mod continuation;
+mod controls;
 pub mod detail;
 mod drop_preview;
 pub use drop_preview::{DropPlan, DropPoint, DropPreview, DropRequest};
 mod external;
+mod mic;
 mod paired;
 pub mod parts;
 mod performance;
 pub use external::{ExternalFrame, LineFeed, LocalControls};
+pub use mic::{Coder, MicSend, OnAir, SPOKEN, Spoken};
 pub use paired::Partner;
 mod output;
+mod render;
 mod resample;
 mod sampler;
 mod stretch;
@@ -18,9 +22,9 @@ mod tempo;
 mod transport;
 pub use output::{MasterBus, MonitorEq, Point as EqPoint, Shape as EqShape, Tone};
 pub use performance::{KEYS, PADS};
-pub use sampler::{HITS, SAMPLER, SampleCut, Sampler};
+pub use sampler::{SAMPLER, SampleCut, Sampler};
 pub use tempo::LoadOptions;
-pub use transport::Jog;
+pub use transport::{Hand, Jog};
 
 pub const DECKS: usize = 8;
 pub const MIC: usize = SAMPLER + 1;
@@ -181,6 +185,8 @@ pub enum Op {
     Clip,
     Rider,
     RiderMax,
+    /// A room's audience mic: 0 = off, 1 = on, 2 = talkover.
+    Mic,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Alignment {
@@ -188,6 +194,13 @@ pub struct Alignment {
     pub id: Id,
     pub rev: u64,
     pub at: f64,
+}
+/// Where a deck goes on after a move that waited for its audio.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Place {
+    pub pos: f64,
+    pub loop_in: f64,
+    pub loop_out: f64,
 }
 /// How a performance gesture originated. Independent of the DJ who sent it.
 /// This field is descriptive only and must never affect control permissions.
@@ -251,6 +264,9 @@ pub struct Change {
     /// None preserves recordings made before selections carried grid provenance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_grid: Option<bool>,
+    /// The BPM in `marks` is only the default. Nobody knows the tempo yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_tempo: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty_only: bool,
     /// Automatic replacement is bound to the exact deck the DJ saw.
@@ -265,9 +281,9 @@ pub struct Change {
     pub start_at_zero: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_rev: Option<u64>,
-    /// Auto-apply window for a playing seek waiting on room audio.
+    /// This deck and its partner, as if the move had happened at the press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seek_timeout_ms: Option<u32>,
+    pub place: Option<[Place; 2]>,
     /// Chosen point on the clock deck, in its own source frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<Alignment>,
@@ -353,13 +369,14 @@ impl Change {
             pass_id: 0,
             load: LoadOptions::default(),
             has_grid: None,
+            no_tempo: false,
             empty_only: false,
             smart_before: None,
             replace_before: None,
             mute_on_load: false,
             start_at_zero: false,
             source_rev: None,
-            seek_timeout_ms: None,
+            place: None,
             align: None,
         }
     }
@@ -390,6 +407,9 @@ pub struct Deck {
     /// None preserves recordings made before selections carried grid provenance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_grid: Option<bool>,
+    /// The BPM in `marks` is only the default. Nobody knows the tempo yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_tempo: bool,
     pub pos: f64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start_at_zero: bool,
@@ -401,6 +421,12 @@ pub struct Deck {
     pub leader: usize,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit_sync: bool,
+    /// Follows its leader at 2^doubling: -1 for 87 BPM under 174.
+    #[serde(default, skip_serializing_if = "performance::zero")]
+    pub doubling: i8,
+    /// Sync still holds the tempo, but a hand moved this deck off the beat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loose: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_bpm: Option<f64>,
     pub assign: i8,
@@ -450,6 +476,7 @@ impl Default for Deck {
             length: 0,
             marks: Marks::default(),
             has_grid: None,
+            no_tempo: false,
             pos: 0.,
             start_at_zero: false,
             playing: false,
@@ -459,6 +486,8 @@ impl Default for Deck {
             sync: false,
             leader: 0,
             explicit_sync: false,
+            doubling: 0,
+            loose: false,
             held_bpm: None,
             assign: 0,
             lock: false,
@@ -498,6 +527,16 @@ impl Deck {
     pub fn looping(&self) -> bool {
         self.loop_out > self.loop_in
     }
+    /// The grid measured while this track loaded. One it came with stays.
+    pub fn first_grid(&self, found: Option<Marks>) -> Option<Marks> {
+        found
+            .filter(|_| self.has_grid == Some(false))
+            .map(|m| Marks {
+                cue: self.marks.cue,
+                drop: self.marks.drop,
+                ..m
+            })
+    }
     fn seek(&mut self, p: f64) -> Result<()> {
         ensure!(
             (0.0..self.length as f64).contains(&p),
@@ -508,7 +547,20 @@ impl Deck {
         self.loop_out = 0.;
         Ok(())
     }
-    fn advance(&mut self, delta: f64) {
+    /// Take this deck's place after a move that waited for its audio.
+    pub fn land(&mut self, to: Place) -> Result<()> {
+        let end = self.length as f64;
+        ensure!(
+            (0.0..end).contains(&to.pos)
+                && (to.loop_out <= to.loop_in || to.loop_in >= 0. && to.loop_out <= end),
+            "Outside the track"
+        );
+        self.pos = to.pos;
+        self.loop_in = to.loop_in;
+        self.loop_out = to.loop_out;
+        Ok(())
+    }
+    pub fn advance(&mut self, delta: f64) {
         if !self.playing {
             return;
         }
@@ -537,6 +589,12 @@ pub struct Board {
     #[serde(default = "MasterBus::legacy")]
     pub output: MasterBus,
     pub master: f32,
+    /// A recording from before 0.8.1: Sync ended outside the fader's range.
+    #[serde(skip)]
+    pub range_ends_sync: bool,
+    /// Who speaks to the audience of a room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mic: Option<OnAir>,
 }
 impl Default for Board {
     fn default() -> Self {
@@ -555,6 +613,8 @@ impl Default for Board {
             sampler: Sampler::default(),
             master: 0.8,
             output: MasterBus::default(),
+            range_ends_sync: false,
+            mic: None,
         }
     }
 }
@@ -566,13 +626,25 @@ impl Board {
             i
         }]
         .own_bpm()
+            * self.decks[i].count()
+    }
+    /// What to show as the BPM: nothing until the track's tempo is known.
+    pub fn tempo(&self, i: usize) -> Option<f64> {
+        let d = &self.decks[i];
+        (d.ready() && !d.no_tempo).then(|| self.bpm(i))
     }
     pub fn base_speed(&self, i: usize) -> f64 {
         self.bpm(i) / self.decks[i].marks.bpm
     }
     // Wide can park the transport at zero. Delays and scratch effects
     // still need a finite beat interval while the platter is stopped.
+    // A track without a tempo takes the beat of the deck that sets it.
     fn effect_bpm(&self, i: usize) -> f64 {
+        let i = if self.decks[i].no_tempo {
+            self.clock_deck().unwrap_or(i)
+        } else {
+            i
+        };
         let bpm = self.bpm(i);
         if bpm > 0. {
             bpm
@@ -593,7 +665,7 @@ impl Board {
             for (d, speed) in self.decks.iter_mut().zip(base) {
                 d.travel_span(speed, span);
             }
-            self.complete_motion(moving, live);
+            self.complete_motion(moving, live, 0, None);
             left -= span;
         }
         self.beat_fx.tick(frames);
@@ -614,7 +686,7 @@ impl Board {
     pub fn wait_bars(&self, leader: usize) -> Option<f64> {
         Some(
             (self.until_drop(leader)? - self.until_drop(leader ^ 1)?)
-                / (4. * beat(self.bpm(leader))),
+                / (4. * beat(self.tempo(leader)?)),
         )
     }
 
@@ -688,566 +760,6 @@ impl Board {
             }
         }
         *self = trial;
-        Ok(())
-    }
-    pub fn apply(&mut self, who: Actor, m: Change) -> Result<()> {
-        ensure!(
-            m.destination.is_none_or(|j| m.replaces_partner()
-                && m.partner.is_some()
-                && j < DECKS
-                && j != m.side),
-            "Choose another destination deck"
-        );
-        let live = self.live_mask();
-        let moving = self.jog_mask();
-        let prior_tempo = matches!(
-            m.op,
-            Op::Pitch | Op::Range | Op::ResetPitch | Op::TempoLock | Op::Grid
-        )
-        .then(|| std::array::from_fn(|i| self.bpm(i)));
-        let phases = std::array::from_fn::<_, DECKS, _>(|i| self.decks[i].phase_state(i));
-        // A deliberate replay includes the first sample, even on a follower.
-        let replay = if m.op == Op::Play {
-            self.mask(|_, d| d.ready() && d.pos >= d.length as f64)
-        } else {
-            0
-        };
-        if let Some(other) = m.partner {
-            let mut both = *self;
-            both.apply_pair(who, m, other)?;
-            *self = both;
-        } else {
-            self.apply_one(who, m)?;
-        }
-        if let Some(previous) = prior_tempo {
-            self.release_incompatible(previous);
-        }
-        // Align preserves the chosen clock even when it starts a muted deck.
-        if m.op != Op::AlignPoint {
-            self.complete_motion(moving, live);
-        }
-        let mut changed = self.mask(|i, d| d.phase_state(i) != phases[i]);
-        if m.op == Op::Sync && m.value != 0. {
-            changed |= 1 << m.side;
-        }
-        let mark = m.op == Op::Seek && {
-            let marks = self.decks[m.side].marks;
-            (marks.cue - m.value).abs() < 0.5 || (marks.drop - m.value).abs() < 0.5
-        };
-        let exact = if m.op == Op::Nudge { changed } else { replay };
-        self.align_after(changed, mark.then_some(m.side), exact);
-        Ok(())
-    }
-    fn apply_one(&mut self, who: Actor, m: Change) -> Result<()> {
-        use Op::*;
-        let m = m.resolve(self);
-        let i = m.side;
-        ensure!(i < DECKS && m.value.is_finite(), "Invalid control");
-        ensure!(
-            m.cut.is_none() || m.op == Sample,
-            "Unexpected sampler source"
-        );
-        let mut reference_playing = false;
-        let x = if m.op == AlignPoint {
-            // The first clicked cue is the fixed reference. Tempo leadership
-            // is independent of the order of this one-shot position edit.
-            let point = m.align.context("Choose a reference cue")?;
-            let lead = point.leader;
-            let reference = self.decks.get(lead).context("Invalid reference deck")?;
-            let target = &self.decks[i];
-            ensure!(
-                i != lead
-                    && reference.ready()
-                    && reference.rev == point.rev
-                    && reference.id == point.id
-                    && target.ready(),
-                "A track changed. Pick the cues again"
-            );
-            ensure!(
-                !reference.looping()
-                    && !target.looping()
-                    && !reference.jog.moving()
-                    && !target.jog.moving()
-                    && !reference.holding
-                    && !target.holding,
-                "Release Cue, scratching and loops before aligning"
-            );
-            reference_playing = reference.playing;
-            let at = point.at;
-            // A newly loaded track can be parked at a cue just past its
-            // beat-corrected drop. Its unused intro is still available.
-            let earliest =
-                if !target.playing && target.starts == 0 && target.pos == target.marks.cue {
-                    0.
-                } else {
-                    target.pos
-                };
-            ensure!(
-                (reference.pos..reference.length as f64).contains(&at)
-                    && (earliest..target.length as f64).contains(&m.value),
-                "Choose upcoming cues on both decks"
-            );
-            ensure!(
-                self.base_speed(lead) > 0. && self.base_speed(i) > 0.,
-                "Raise both tempo faders above -100% to align"
-            );
-            let mut pos =
-                m.value - (at - reference.pos) * self.base_speed(i) / self.base_speed(lead);
-            // The first click stays fixed even when the second is the clock.
-            // Correct the target before reconciling its other followers.
-            if (reference.follows(lead) && reference.leader == i)
-                || (target.follows(i) && target.leader == lead)
-            {
-                pos = target
-                    .matched_position(pos, reference, false)
-                    .context("No matching beat on this deck")?;
-            }
-            ensure!(pos >= 0., "Choose a later point on this deck");
-            pos
-        } else {
-            m.value
-        };
-        if m.op.output_setting() {
-            if m.op == Op::Equalizer {
-                ensure!(
-                    (0. ..8.).contains(&x) && x.fract() == 0.,
-                    "Choose an equalizer point"
-                );
-                self.output
-                    .eq
-                    .set_point(x as usize, m.point.context("Missing equalizer point")?)?;
-                self.output.legacy = false;
-                return Ok(());
-            }
-            return self.output.set(m.op, x);
-        }
-        let snap = m.op == LoopOut && self.holds_phase(i);
-        let d = &mut self.decks[i];
-        match m.op {
-            Sample => return self.sampler.hit(x, m.cut),
-            SampleLevel => {
-                self.sampler.set_level(x);
-                return Ok(());
-            }
-            BeatSelect | BeatTime | BeatDepth | BeatOn | BeatTarget | FxParts => {
-                ensure!(
-                    !(m.op == FxParts
-                        && who.shared()
-                        && self.decks.iter().any(|q| q.playing
-                            && (q.color != 0. || q.pad_fx != 0)
-                            && who.owns_elsewhere(q))),
-                    "Your friend is using a channel effect. Ask before changing FX parts"
-                );
-                let mut fx = self.beat_fx;
-                fx.apply(m.op, x)?;
-                if who.shared() {
-                    ensure!(
-                        fx.target != MIC,
-                        "Mic effects are local to offline practice"
-                    );
-                    for target in [
-                        if self.beat_fx.on {
-                            self.beat_fx.target
-                        } else {
-                            DECKS
-                        },
-                        fx.target,
-                    ] {
-                        ensure!(
-                            target >= DECKS || !who.owns_elsewhere(&self.decks[target]),
-                            "Your friend owns that Beat FX channel"
-                        );
-                    }
-                }
-                self.beat_fx = fx;
-                return Ok(());
-            }
-            SelectFx => {
-                let fx = ColorFx::select(x).context("Choose a channel effect")?;
-                if fx != self.fx && who.shared() {
-                    ensure!(
-                        !self
-                            .decks
-                            .iter()
-                            .any(|q| q.playing && q.color != 0. && who.owns_elsewhere(q)),
-                        "Your friend has a live Color knob turned. Ask them to center it before switching effects"
-                    );
-                }
-                self.fx = fx;
-                return Ok(());
-            }
-            Cross => {
-                self.cross = x.clamp(-1., 1.) as f32;
-                return Ok(());
-            }
-            Master => {
-                self.master = x.clamp(0., 1.5) as f32;
-                return Ok(());
-            }
-            Unload => {
-                // In a room the clock decides: only the DJ who holds the deck.
-                ensure!(
-                    d.owner == Some(who),
-                    "Only the DJ who holds this deck can eject it"
-                );
-                ensure!(
-                    d.id != Id::default() && d.id == m.id && d.rev == m.rev,
-                    "Track changed. Check this deck again"
-                );
-                ensure!(
-                    !d.holding && !d.jog.moving(),
-                    "Release Cue and the waveform first"
-                );
-                ensure!(
-                    !d.playing || (x == 1. && who == Actor::Solo),
-                    "Pause this deck before ejecting"
-                );
-                let rev = d.rev.checked_add(1).context("Deck revision exhausted")?;
-                self.replacing(i);
-                let d = &mut self.decks[i];
-                *d = Deck {
-                    rev,
-                    assign: d.assign,
-                    tempo_lock: d.tempo_lock,
-                    fader: d.fader,
-                    trim: d.trim,
-                    low: d.low,
-                    mid: d.mid,
-                    high: d.high,
-                    color: d.color,
-                    part_eq: d.part_eq,
-                    ..Default::default()
-                };
-                return Ok(());
-            }
-            Select => {
-                if let Some(before) = m.replace_before {
-                    ensure!(
-                        who == Actor::Solo
-                            && before == d.rev
-                            && d.ready()
-                            && d.playing
-                            && !d.holding
-                            && !d.offered
-                            && !m.empty_only
-                            && m.smart_before.is_none(),
-                        "Deck changed. Choose the track again."
-                    );
-                }
-                ensure!(
-                    !d.jog.moving()
-                        && (!d.playing
-                            || m.replace_before.is_some()
-                            || (m.smart_before.is_some() && d.fader == 0.)),
-                    "Pause the live deck before loading"
-                );
-                ensure!(
-                    d.owner.is_none() || d.owner == Some(who),
-                    "Take the deck first"
-                );
-                ensure!(
-                    m.smart_before.is_none_or(|before| before == d.rev
-                        && d.ready()
-                        && !d.holding
-                        && !d.offered),
-                    "The deck changed. Choose the track again"
-                );
-                ensure!(
-                    m.rev > d.rev && m.id != Id::default(),
-                    "Superseded selection"
-                );
-                ensure!(
-                    !m.empty_only || d.id == Id::default(),
-                    "This deck is already occupied"
-                );
-                let marks = m.marks.context("Missing beatgrid")?;
-                marks.validate(MAX_FRAMES)?;
-                self.replacing(i);
-                let d = &mut self.decks[i];
-                *d = Deck {
-                    id: m.id,
-                    rev: m.rev,
-                    marks,
-                    owner: Some(who),
-                    assign: d.assign,
-                    tempo_lock: d.tempo_lock,
-                    lock: m.load.lock,
-                    has_grid: m.has_grid,
-                    sync: m.load.sync,
-                    leader: if m.load.sync { i } else { i ^ 1 },
-                    fader: if m.mute_on_load { 0. } else { d.fader },
-                    start_at_zero: who == Actor::Solo && m.start_at_zero,
-                    trim: d.trim,
-                    low: d.low,
-                    mid: d.mid,
-                    high: d.high,
-                    color: d.color,
-                    part_eq: d.part_eq,
-                    ..Default::default()
-                };
-                return Ok(());
-            }
-            Retry | Resume => bail!("Reserved transition"),
-            _ => ensure!(
-                m.id == d.id && m.rev == d.rev,
-                "Edit changed. Check the selected track and press again"
-            ),
-        }
-        if matches!(m.op, Offer | Claim | Release | Decline) {
-            ensure!(
-                d.pass_id == m.pass_id,
-                "Deck control changed. Check who has it now."
-            );
-        }
-        match m.op {
-            Ready => {
-                ensure!(
-                    who == Actor::System && !d.ready() && d.id != Id::default(),
-                    "Obsolete ready message"
-                );
-                ensure!(
-                    (1.0..=MAX_FRAMES as f64).contains(&x),
-                    "Invalid playable range"
-                );
-                let grid = m.marks.unwrap_or(d.marks);
-                grid.validate(x as usize)?;
-                d.marks = grid;
-                if m.marks.is_some() && d.has_grid.is_some() {
-                    d.has_grid = Some(true);
-                }
-                d.length = x as usize;
-                d.pos = if std::mem::take(&mut d.start_at_zero) {
-                    0.
-                } else {
-                    d.marks.cue
-                };
-                self.loaded(i);
-                return Ok(());
-            }
-            DetailedParts if who == Actor::System => {
-                // A quality gate belongs to the clock, never to a deck owner.
-                ensure!(
-                    d.ready() && m.detail.is_none_or(|s| s.valid(d.length)),
-                    "Invalid Studio region"
-                );
-                d.detail = m.detail;
-                return Ok(());
-            }
-            Decline => {
-                ensure!(
-                    d.offered && d.recipient == Some(who),
-                    "That handoff is no longer available"
-                );
-                d.offered = false;
-                d.recipient = None;
-                d.pass_id = d.pass_id.wrapping_add(1);
-                return Ok(());
-            }
-            Claim => {
-                ensure!(
-                    d.owner.is_none() || d.owner == Some(who) || d.offered,
-                    "The owner needs to offer this deck"
-                );
-                ensure!(
-                    d.recipient.is_none_or(|a| a == who),
-                    "This handoff is for another DJ"
-                );
-                d.owner = Some(who);
-                d.offered = false;
-                d.recipient = None;
-                d.pass_id = d.pass_id.wrapping_add(1);
-                return Ok(());
-            }
-            _ => {}
-        }
-        if matches!(m.op, Offer | Release) {
-            ensure!(
-                d.owner == Some(who),
-                "Only the DJ in control can pass this deck"
-            );
-            ensure!(m.recipient != Some(who), "Choose another DJ");
-        }
-        if d.owner.is_none() {
-            d.owner = Some(who);
-        }
-        ensure!(d.owner == Some(who), "Your friend owns this deck");
-        match m.op {
-            Offer => {
-                d.offered = x != 0.;
-                d.recipient = if d.offered { m.recipient } else { None };
-                d.pass_id = d.pass_id.wrapping_add(1);
-                return Ok(());
-            }
-            Release => {
-                ensure!(
-                    !d.playing && !d.jog.moving(),
-                    "Offer a live deck for handoff"
-                );
-                d.owner = None;
-                d.offered = false;
-                d.recipient = None;
-                d.pass_id = d.pass_id.wrapping_add(1);
-                return Ok(());
-            }
-            Assign => {
-                ensure!(matches!(x, -1. | 0. | 1.), "Invalid crossfader assignment");
-                d.assign = x as i8;
-            }
-            PartEq => d.part_eq = x != 0.,
-            Color => d.color = x.clamp(-1., 1.) as f32,
-            Trim => d.trim = x.clamp(0., 2.) as f32,
-            Low => d.low = x.clamp(0., 2.) as f32,
-            Mid => d.mid = x.clamp(0., 2.) as f32,
-            High => d.high = x.clamp(0., 2.) as f32,
-            Fader => d.fader = x.clamp(0., 1.) as f32,
-            _ => {
-                ensure!(
-                    d.ready(),
-                    "Audio isn't ready for this edit. Wait for Ready and press again"
-                );
-                match m.op {
-                    DetailedParts => {
-                        ensure!(
-                            who == Actor::Solo && m.detail.is_none_or(|s| s.valid(d.length)),
-                            "Detailed stems require an offline deck"
-                        );
-                        d.detail = m.detail;
-                    }
-                    Parts => {
-                        ensure!(
-                            x == f64::from(x as u8) && parts::valid(x as u8),
-                            "Invalid active parts"
-                        );
-                        d.parts = x as u8;
-                    }
-                    Play => {
-                        ensure!(!d.playing || d.holding, "Already playing");
-                        if d.pos >= d.length as f64 {
-                            d.seek(0.)?;
-                        }
-                        d.reset_motion();
-                        if !d.holding {
-                            d.starts += 1;
-                        }
-                        d.playing = true;
-                        d.holding = false;
-                        d.key_preview = false;
-                    }
-                    Pause => {
-                        d.reset_motion();
-                        d.playing = false;
-                        d.holding = false
-                    }
-                    CueOn => {
-                        ensure!(!d.playing, "Pause before previewing a cue");
-                        d.seek(d.marks.cue)?;
-                        d.playing = true;
-                        d.holding = true;
-                        d.starts += 1
-                    }
-                    CueOff | ReturnCue => {
-                        if d.holding || m.op == ReturnCue {
-                            d.playing = false;
-                            d.holding = false;
-                            d.seek(d.marks.cue)?;
-                        }
-                    }
-                    Transpose | Keyboard | PadFx => d.note(m.op, x)?,
-                    EndScrub => {
-                        if d.jog.pointer {
-                            d.wheel(LetGo, 0.)?;
-                        }
-                    }
-                    ScrubTo => {
-                        ensure!(
-                            d.jog.pointer || !d.jog.moving(),
-                            "Release the jog wheel first"
-                        );
-                        ensure!((0.0..d.length as f64).contains(&x), "Outside the track");
-                        let speed = if d.jog.pointer && x < d.pos { -1. } else { 1. };
-                        d.wheel(Scrub, speed)?;
-                        d.pos = x;
-                    }
-                    Wheel | Scrub | Touch | Reverse | Slip | LetGo => d.wheel(m.op, x)?,
-                    LoopIn | LoopOut | ResizeLoop => d.loop_edge(m.op, x, snap)?,
-                    Seek => d.seek(x)?,
-                    AlignPoint => {
-                        d.seek(x)?;
-                        if reference_playing && !d.playing {
-                            d.starts += 1;
-                        }
-                        d.playing = reference_playing;
-                        d.key_preview = false;
-                    }
-                    Nudge => d.seek(
-                        (d.pos + x.clamp(-0.25, 0.25) * beat(d.marks.bpm))
-                            .clamp(0., (d.length - 1) as f64),
-                    )?,
-                    Jump => d.seek((d.pos + x * 4. * beat(d.marks.bpm)).max(0.))?,
-                    BeatJump => {
-                        ensure!(
-                            x.abs() <= 512. && x != 0. && x.fract() == 0.,
-                            "Choose a whole number of beats"
-                        );
-                        d.seek((d.pos + x * beat(d.marks.bpm)).max(0.))?
-                    }
-                    CueLoop => {
-                        let end = m.loop_end.context("Missing loop end")? as f64;
-                        ensure!(
-                            x + 1. <= end && end <= d.length as f64,
-                            "Cue loop is outside this edit"
-                        );
-                        d.seek(x)?;
-                        d.loop_in = x;
-                        d.loop_out = end;
-                    }
-                    Loop => {
-                        if x <= 0. {
-                            d.exit_loop();
-                        } else {
-                            let b = beat(d.marks.bpm);
-                            let len = x.clamp(1. / 64., 32.) * 4. * b;
-                            let align = b.min(len);
-                            let start = (d.marks.grid
-                                + ((d.pos - d.marks.grid) / align).floor() * align)
-                                .max(0.);
-                            d.set_loop(start, start + len)?;
-                        }
-                    }
-                    Grid => {
-                        let marks = m.marks.context("No grid")?;
-                        marks.validate(d.length)?;
-                        d.marks = marks;
-                        d.has_grid = m.has_grid.or(Some(true));
-                    }
-                    Sync => return self.set_sync(m),
-                    TempoMaster => return self.choose_master(i, x != 0.),
-                    Lock => {
-                        d.lock = x != 0.;
-                        if !d.lock {
-                            d.key_shift = 0;
-                        }
-                    }
-                    Pitch => d.pitch_input(x),
-                    TempoLock => {
-                        d.tempo_lock = x != 0.;
-                        if d.tempo_lock {
-                            d.pitch = 0.;
-                            d.held_bpm = None;
-                        }
-                    }
-                    ResetPitch => {
-                        d.held_bpm = None;
-                        d.pitch = 0.;
-                    }
-                    Range => {
-                        d.range = x.clamp(1., 100.);
-                        d.pitch = d.pitch.clamp(-d.range, d.range)
-                    }
-                    _ => bail!("Unexpected action"),
-                }
-            }
-        }
         Ok(())
     }
 }
@@ -1409,6 +921,8 @@ pub struct Output {
     pub sampler: Stereo,
     /// Independent, pre-master-knob feed. Never contains private cue.
     pub booth: Stereo,
+    /// This computer's own mic after its level and filter, for the room.
+    pub mic: f32,
 }
 impl Output {
     /// Mix in `old` at this weight, on every bus.
@@ -1454,21 +968,19 @@ pub struct Prepared {
     pub event: Event,
     pub clips: [Option<Arc<Clip>>; DECKS],
 }
-impl Prepared {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(self.event.board.sampler.valid(), "Invalid sampler state");
-        let b = &self.event.board;
-        ensure!(b.output.valid(), "Invalid master controls");
+impl Board {
+    fn validate_tempo(&self) -> Result<()> {
         ensure!(
-            b.tempo_master
-                .is_none_or(|i| i < DECKS && b.decks[i].ready() && !b.decks[i].follows(i)),
+            self.tempo_master
+                .is_none_or(|i| i < DECKS && self.decks[i].ready() && !self.decks[i].follows(i)),
             "Invalid tempo master"
         );
-        for (i, d) in b.decks.iter().enumerate() {
+        for (i, d) in self.decks.iter().enumerate() {
             ensure!(
                 // A promoted follower keeps the master's effective tempo.
                 // At Wide a validated 30..360 BPM edit can run at 0..720.
                 d.held_bpm.is_none_or(|bpm| (0.0..=720.).contains(&bpm))
+                    && (-2..=2).contains(&d.doubling)
                     && (1.0..=100.).contains(&d.range)
                     && (-100.0..=100.).contains(&d.pitch),
                 "Invalid tempo"
@@ -1476,12 +988,21 @@ impl Prepared {
             if d.follows(i) {
                 ensure!(
                     d.leader < DECKS
-                        && b.decks[d.leader].ready()
-                        && !b.decks[d.leader].follows(d.leader),
+                        && self.decks[d.leader].ready()
+                        && !self.decks[d.leader].follows(d.leader),
                     "Invalid sync source"
                 );
             }
         }
+        Ok(())
+    }
+}
+impl Prepared {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.event.board.sampler.valid(), "Invalid sampler state");
+        let b = &self.event.board;
+        ensure!(b.output.valid(), "Invalid master controls");
+        b.validate_tempo()?;
         ensure!(self.event.board.beat_fx.valid(), "Invalid Beat FX settings");
         for (d, c) in self.event.board.decks.iter().zip(self.clips.iter()) {
             ensure!(
@@ -1823,6 +1344,7 @@ pub struct Mixer {
     readers: [stretch::Bank; DECKS],
     line_eq: [Equalizer; DECKS],
     mic: external::LiveMic,
+    room_mic: mic::RoomMic,
     processors: output::Processors,
     line_on: [bool; DECKS],
     routes: [Option<(u8, u8, bool)>; DECKS],
@@ -1882,6 +1404,7 @@ impl Mixer {
     /// Forget the moves still waiting. A room sends them again on a rejoin.
     pub fn clear_queue(&mut self) {
         self.pending.clear();
+        self.forget_voice();
     }
     /// Go on as `next`, which mixed the same moves up to the same frame.
     /// Queued moves, the headphones, meters and the local microphone stay.
@@ -1897,6 +1420,9 @@ impl Mixer {
         next.levels = self.levels;
         next.late = self.late;
         std::mem::swap(&mut next.mic, &mut self.mic);
+        // It heard all that has begun. What has not may only wait here.
+        std::mem::swap(&mut next.room_mic.next, &mut self.room_mic.next);
+        next.room_mic.end = self.room_mic.end;
         Ok(std::mem::replace(self, next))
     }
     pub fn install(&mut self, p: Prepared) {
@@ -1937,6 +1463,7 @@ impl Mixer {
         self.routes = Default::default();
         self.line_on = Default::default();
         self.mic.clear();
+        self.room_mic = Default::default();
         self.processors = Default::default();
         self.pending.clear();
         self.late = 0;
@@ -1981,6 +1508,9 @@ impl Mixer {
             n = n.min(p.event.at.saturating_sub(self.frame) as usize)
         }
         for (i, d) in self.board.decks.iter().enumerate() {
+            if let Some(left) = d.jog.hold_left() {
+                n = n.min(left as usize);
+            }
             if d.jog.frames != 0 {
                 n = n.min(d.jog.frames as usize);
             }
@@ -2008,256 +1538,5 @@ impl Mixer {
     }
     pub(crate) fn mic_wanted(&self, input: &LineFeed<'_>) -> bool {
         self.mic.wanted(input)
-    }
-    pub fn render_local(&mut self, out: &mut [Output], mut input: LineFeed<'_>) -> Levels {
-        if out.len() > BLOCK {
-            let mut peak = Levels::default();
-            for frames in out.chunks_mut(BLOCK) {
-                peak.merge(self.render_local(frames, input));
-                input = input.offset(frames.len());
-            }
-            return peak;
-        }
-        if let Some(split) = self
-            .board
-            .decks
-            .iter()
-            .enumerate()
-            .filter_map(|(i, d)| {
-                if d.jog.frames > 0 {
-                    Some(d.jog.frames as usize)
-                } else if d.playing
-                    && !d.jog.moving()
-                    && !d.looping()
-                    && self.board.base_speed(i) > 0.
-                {
-                    Some(
-                        ((d.length as f64 - d.pos) / self.board.base_speed(i))
-                            .ceil()
-                            .max(1.) as usize,
-                    )
-                } else {
-                    None
-                }
-            })
-            .filter(|&n| n < out.len())
-            .min()
-        {
-            let (first, rest) = out.split_at_mut(split);
-            let mut peak = self.render_local(first, input);
-            peak.merge(self.render_local(rest, input.offset(split)));
-            return peak;
-        }
-        if out.is_empty() {
-            return Levels::default();
-        }
-        let fx_parts = self.board.beat_fx.parts;
-        let mut analog = self.board.decks;
-        for (i, d) in analog.iter_mut().enumerate() {
-            let on = input.replacing(i);
-            if self.line_on[i] != on {
-                self.line_on[i] = on;
-                self.routes[i] = None;
-                self.line_eq[i] = Equalizer::default();
-                self.voices[i].active = false;
-                self.tails[i].clear();
-            }
-            if on {
-                d.playing = true;
-                d.jog = Jog::default();
-                d.pos = self.frame as f64;
-                d.parts = parts::ALL;
-                d.part_eq = false;
-                d.pad_fx = 0;
-            }
-            self.route(i, d, if on { parts::ALL } else { fx_parts });
-        }
-        self.mic.prepare(&input, self.board.beat_fx);
-        let b = &mut self.board;
-        let moving = b.jog_mask();
-        let live = b.live_mask();
-        let base = std::array::from_fn::<_, DECKS, _>(|i| b.base_speed(i));
-        let rates = std::array::from_fn::<_, DECKS, _>(|i| b.decks[i].velocity(base[i]));
-        let source = if b.beat_fx.target < DECKS {
-            b.beat_fx.target
-        } else {
-            b.clock_deck().unwrap_or(0)
-        };
-        let fx_bpm = b.effect_bpm(source);
-        let gains = std::array::from_fn::<_, DECKS, _>(|i| b.channel_gain(i));
-        let fx = b.fx;
-        let enabled = std::array::from_fn::<_, DECKS, _>(|i| {
-            let line = self.line_on[i];
-            if !line {
-                self.tails[i].supply(b, i, out.len(), &self.voices[i], &self.strips[i]);
-            }
-            let d = &analog[i];
-            if b.beat_fx.applies(i) && d.sounding() && (line || parts::overlaps(d.parts, fx_parts))
-            {
-                self.beat_delays[i].prepare(d.id, d.rev, d.starts, b.beat_fx.elapsed);
-            } else {
-                self.beat_delays[i].clear()
-            }
-            let active = fx.active(d)
-                && (line || self.clips[i].is_some() && parts::overlaps(d.parts, fx_parts));
-            if active {
-                self.strips[i].prepare(fx, d, b.effect_bpm(i));
-            } else {
-                self.strips[i].clear();
-            }
-            active
-        });
-        let h = self.phones;
-        let mut bus = output::Block::new(b, &h);
-        self.processors.prepare(b, &h);
-        let mut peak = Levels::default();
-        let mut inputs = [0_f32; DECKS];
-        let mut energy = [0_f32; DECKS];
-        // A block ends at the next control change. Stopped, stationary
-        // digital decks need no per-sample processing until that boundary.
-        let mut active = [0; DECKS];
-        let mut count = 0;
-        for (i, d) in b.decks.iter().enumerate() {
-            if self.line_on[i] || d.playing || !d.jog.empty() {
-                active[count] = i;
-                count += 1;
-            } else {
-                self.voices[i].active = false;
-            }
-        }
-        for (index, frame) in out.iter_mut().enumerate() {
-            let external = input.frames.get(index);
-            let mut sum = [0.; 2];
-            let mut cue = [0.; 2];
-            let mut channels = [[0.; 2]; DECKS];
-            for &i in &active[..count] {
-                let line = self.line_on[i];
-                let d = if line { &analog[i] } else { &b.decks[i] };
-                let mut feed = if line {
-                    let s = external.map_or([0.; 2], |v| external::clean(v.channels[i]));
-                    Routed {
-                        wet: self.line_eq[i].filter(d, s),
-                        ..Default::default()
-                    }
-                } else {
-                    self.voices[i].process(
-                        d,
-                        &self.clips[i],
-                        rates[i],
-                        &mut self.readers[i],
-                        fx_parts,
-                        b.follower_loop(i).unwrap_or(false),
-                    )
-                };
-                let routed = line || d.sounding() && parts::overlaps(d.parts, fx_parts);
-                if routed {
-                    feed.effects(&mut self.strips[i], fx, d, i, enabled[i]);
-                }
-                let mut sample = feed.combined();
-                let processed = if b.beat_fx.applies(i) && routed {
-                    let gain = if b.beat_fx.target == DECKS {
-                        gains[i]
-                    } else {
-                        1.
-                    };
-                    let input = feed.wet.map(|x| x * gain);
-                    let wet = self.beat_delays[i].process(input, b.beat_fx, fx_bpm);
-                    std::array::from_fn(|k| wet[k] + feed.bypass[k] * gain)
-                } else {
-                    sample
-                };
-                if b.beat_fx.target == i {
-                    sample = processed
-                }
-                let scratch_gain = if d.jog.pointer { 0.25 } else { 1. };
-                if d.jog.pointer {
-                    sample = sample.map(|x| x * scratch_gain);
-                }
-                inputs[i] = inputs[i].max(sample[0].abs().max(sample[1].abs()));
-                energy[i] += sample[0] * sample[0] + sample[1] * sample[1];
-                for k in 0..2 {
-                    channels[i][k] = sample[k] * gains[i];
-                    // The master effect processes each open contribution independently.
-                    // Private monitoring and the exported channel levels remain pre-master.
-                    sum[k] +=
-                        if b.beat_fx.on && b.beat_fx.target == DECKS && gains[i] > 0. && routed {
-                            processed[k] * scratch_gain
-                        } else {
-                            channels[i][k]
-                        };
-                    if h.cue[i] {
-                        cue[k] += sample[k];
-                    }
-                }
-                if line {
-                    analog[i].pos += 1.;
-                }
-                b.decks[i].travel(rates[i], base[i], 1);
-            }
-            frame.sampler = [0.; 2];
-            if b.sampler.mask != 0 {
-                let (preview, post, contribution) = b.sampler.mix(&self.kit, b.beat_fx, fx_bpm);
-                frame.sampler = post;
-                for k in 0..2 {
-                    if h.sampler {
-                        cue[k] += preview[k]
-                    }
-                    sum[k] += contribution[k]
-                }
-            }
-            if self.mic.on {
-                self.mic.mix(
-                    &mut sum,
-                    &mut cue,
-                    external.filter(|_| input.mic).map(|v| v.mic),
-                    input.controls,
-                    b.beat_fx,
-                    fx_bpm,
-                );
-            }
-            b.beat_fx.tick(1);
-            [
-                frame.a, frame.b, frame.c, frame.d, frame.e, frame.f, frame.g, frame.h,
-            ] = channels;
-            let gain = bus.headroom * self.processors.rider(sum, &b.output);
-            let sum = sum.map(|x| x * gain);
-            frame.master = self.processors.master(sum, &mut bus);
-            frame.booth = sum.map(|x| (x * input.controls.booth).clamp(-1., 1.));
-            let monitor = std::array::from_fn(|k| {
-                let cue = if h.master {
-                    frame.master[k] * h.blend + cue[k] * (1. - h.blend)
-                } else {
-                    cue[k]
-                };
-                h.level * cue
-            });
-            frame.phones = self.processors.phones(monitor, &bus);
-            peak.merge(frame.peaks());
-            self.frame += 1;
-        }
-        b.complete_motion(moving, live);
-        // Hardware feedback and the display drain their peaks independently.
-        for (light, value) in self.pre_fader.iter_mut().zip(inputs) {
-            *light = light.max(value);
-        }
-        // Integrate squared samples on the audio clock. A short transient
-        // should move the peak marker without filling the entire column.
-        if !out.is_empty() {
-            let frames = out.len() as f32;
-            let weight = -(-frames / (0.080 * RATE as f32)).exp_m1();
-            peak.pre_rms = Some(std::array::from_fn(|i| {
-                let power = &mut self.meter_power[i];
-                *power += (energy[i] / (2. * frames) - *power) * weight;
-                if *power < 1e-12 || (inputs[i] == 0. && !b.decks[i].playing) {
-                    *power = 0.;
-                }
-                power.sqrt()
-            }));
-        }
-        peak.pre_fader = Some(inputs);
-        peak.rider_state = self.processors.rider_state(&bus);
-        bus.meter(&mut peak);
-        self.levels.merge(peak);
-        peak
     }
 }

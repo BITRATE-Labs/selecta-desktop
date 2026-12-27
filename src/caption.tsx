@@ -1,23 +1,26 @@
 import { Friends } from "./friends";
 import { version as appVersion } from "../package.json";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Avatar } from "./room-people";
 import { getVrdexProfile, showVrdexPictures } from "./vrdex-data";
 import { savedName, saveName } from "./name-step";
-import { djName, nameLimit } from "./shell-rules";
-import { complain, send, type Room, type Snapshot } from "./api";
-import { Logo, Pop } from "./widgets";
-import { restartWarning, updateButton } from "./shell-rules";
-import type { UpdateState } from "./updates";
+import { djName, nameLimit, updateButton } from "./shell-rules";
+import { complain, type Room, type Snapshot } from "./api";
+import { Icon } from "./icons";
+import { Logo } from "./widgets";
+import { request } from "./window-tools";
+import { useUpdates } from "./updates";
 import { PlayRequests } from "./audience";
+import { keys } from "./shortcuts";
 import "./caption.css";
-
-type WindowAction =
-  "drag" | "minimize" | "toggle" | "menu" | "contextMenu" | "close";
-function request(action: WindowAction) {
-  void invoke("caption", { action }).catch(complain);
-}
 
 function isBar(e: MouseEvent) {
   const t = e.target;
@@ -27,91 +30,78 @@ function isBar(e: MouseEvent) {
   );
 }
 
+// What the bar does without when it is full, first to last. caption.css says
+// what each one is. The window buttons do not depend on this.
+const spare =
+  "names words menus clip panels visuals modes clock labels signs icons".split(
+    " ",
+  );
+// All that is left over goes to the profile's drag area, so its width alone
+// tells whether the rest fits.
+function useFit() {
+  const header = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const bar = header.current!;
+    const space = bar.querySelector(".captionSpace")!;
+    let n = 0;
+    let frame = 0;
+    const fits = (without: number) => {
+      n = without;
+      bar.dataset.without = spare.slice(0, n).join(" ");
+      return space.clientWidth >= 56;
+    };
+    const fit = () => {
+      while (n && fits(n - 1));
+      while (!fits(n) && n < spare.length) n++;
+    };
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    observer.observe(space);
+    fit();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return header;
+}
+
 // Renders nothing until a newer version is known. Never forces a restart.
-function UpdateButton({
-  s,
-  state,
-  open,
-}: {
-  s: Snapshot;
-  state?: UpdateState;
-  open: () => void;
-}) {
-  const [restarting, setRestarting] = useState(false);
-  const [asking, ask] = useState("");
+function UpdateButton({ open }: { open: () => void }) {
+  const { state, restarting } = useUpdates();
   const button = updateButton(state, restarting);
   if (!button) return null;
-  const room = s.room?.role !== "solo" && !s.review ? s.room : undefined;
-  const g = room?.group;
-  const warning = restartWarning(
-    s.view.board.decks.some((d) => d.playing),
-    !!s.record && !s.recordings?.automatic,
-    !room
-      ? "solo"
-      : g?.timing.leader === room.role && g.people.length > 1
-        ? "keeper"
-        : "member",
-  );
-  async function restart() {
-    ask("");
-    setRestarting(true);
-    try {
-      await send("updates", { action: "restart" });
-      // The usual close path: the room clock guard and recording flush.
-      await invoke("caption", { action: "close" });
-    } catch (e) {
-      complain(e);
-    }
-    // Still here: the close guard kept the window open, or the restart failed.
-    window.setTimeout(() => setRestarting(false), 4000);
-  }
+  const hint = button.label.includes(button.version)
+    ? button.label
+    : "Selecta " + button.version + " · " + button.label;
   return (
-    <>
-      <button
-        type="button"
-        className={"updateButton" + (button.restart ? " bare" : "")}
-        data-id="title-update"
-        disabled={restarting}
-        onClick={() =>
-          !button.restart ? open() : warning ? ask(warning) : void restart()
-        }
-      >
-        {button.label}
-        {button.restart && <span>{button.version}</span>}
-      </button>
-      {asking && (
-        <Pop title="Restart to update?" close={() => ask("")}>
-          <div className="updatePanel">
-            <p>{asking}</p>
-            <div className="updateActions">
-              <button className="bare" onClick={() => ask("")}>
-                Not now
-              </button>
-              <button
-                className="primary"
-                data-id="title-update-confirm"
-                onClick={() => void restart()}
-              >
-                Restart
-              </button>
-            </div>
-          </div>
-        </Pop>
-      )}
-    </>
+    <button
+      type="button"
+      className={"updateButton" + (button.ready ? " bare" : "")}
+      data-id="title-update"
+      aria-label={hint}
+      aria-haspopup="dialog"
+      data-hint={hint}
+      disabled={restarting}
+      onClick={open}
+    >
+      <Icon name="update" size={15} />
+      {button.label}
+      {button.ready && <span>{button.version}</span>}
+    </button>
   );
 }
 
 export function Caption({
   children,
   s,
-  update,
-  openUpdates,
+  openUpdate,
 }: {
   children: ReactNode;
   s: Snapshot;
-  update?: UpdateState;
-  openUpdates: () => void;
+  openUpdate: () => void;
 }) {
   const group = s.room?.group;
   const title =
@@ -131,15 +121,8 @@ export function Caption({
         void invoke("caption", { action: { roomTitle: "" } }).catch(complain);
     };
   }, [title]);
-  const [maximized, setMaximized] = useState(false);
+  const header = useFit();
   useEffect(() => {
-    let query = 0;
-    const refresh = () => {
-      const mark = ++query;
-      void invoke<boolean>("caption", { action: "maximized" }).then((value) => {
-        if (mark === query) setMaximized(value);
-      }, complain);
-    };
     const altSpace = (e: KeyboardEvent) => {
       // The desktop title bar has its own menu. Keep left Alt from
       // activating the host menu, leaving AltGr and chord events alone.
@@ -161,17 +144,13 @@ export function Caption({
         if (!e.repeat) request("menu");
       }
     };
-    refresh();
-    window.addEventListener("resize", refresh);
     window.addEventListener("keydown", altSpace, true);
-    return () => {
-      ++query;
-      window.removeEventListener("resize", refresh);
-      window.removeEventListener("keydown", altSpace, true);
-    };
+    return () => window.removeEventListener("keydown", altSpace, true);
   }, []);
   return (
     <header
+      data-point="title"
+      ref={header}
       onMouseDown={(e) => {
         if (e.button !== 0 || !isBar(e)) return;
         e.preventDefault();
@@ -194,7 +173,7 @@ export function Caption({
             request("contextMenu");
           }}
         >
-          <Logo levels={s.view.levels} />
+          <Logo live />
         </button>
         <strong data-drag>
           Selecta
@@ -203,45 +182,7 @@ export function Caption({
       </div>
       {children}
       <PlayRequests />
-      <UpdateButton s={s} state={update} open={openUpdates} />
-      <div role="group" className="windowTools" aria-label="Window controls">
-        <button
-          type="button"
-          aria-label="Minimize"
-          data-id="window-minimize"
-          onClick={() => request("minimize")}
-        >
-          <svg viewBox="0 0 12 12" aria-hidden>
-            <path d="M1 6.5h10" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          aria-label={maximized ? "Restore down" : "Maximize"}
-          data-id="window-maximize"
-          onClick={() => request("toggle")}
-        >
-          <svg viewBox="0 0 12 12" aria-hidden>
-            <path
-              d={
-                maximized
-                  ? "M1.5 3.5h7v7h-7zM3.5 3.5v-2h7v7h-2"
-                  : "M1.5 1.5h9v9h-9z"
-              }
-            />
-          </svg>
-        </button>
-        <button
-          type="button"
-          aria-label="Close"
-          data-id="window-close"
-          onClick={() => request("close")}
-        >
-          <svg viewBox="0 0 12 12" aria-hidden>
-            <path d="M1.5 1.5l9 9m-9 0 9-9" />
-          </svg>
-        </button>
-      </div>
+      <UpdateButton open={openUpdate} />
     </header>
   );
 }
@@ -360,6 +301,7 @@ export function ProfileControl({
         )}
         <button
           className="bare"
+          data-hint={"Settings · " + keys.settings}
           onClick={() => {
             close();
             openSettings();

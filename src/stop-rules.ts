@@ -17,31 +17,26 @@ export const agentGo = (need: Need | "decks") =>
     ? undefined
     : (need === "recording" ? "host." : "") + "stop-decks.go";
 
-// `task` completes "Go back to the decks to …", such as "connect an input".
+// `task` completes "Go back to the decks to …", such as "connect an input". `why` is for
+// a consequence the title and buttons do not name.
 export function question(need: Need, task: string) {
   if (need === "recording")
     return {
       title: "Finish the recording you started?",
-      why: [
-        "It will be saved in Recordings. You can start a new one after you " +
-          task +
-          ".",
-      ],
+      why: [] as string[],
       keep: "Keep recording",
       go: "Finish and continue",
     };
   if (need === "review")
     return {
       title: "Go back to the decks to " + task + "?",
-      why: ["The recording stays saved."],
+      why: [],
       keep: "Stay in review",
       go: "Back to decks and continue",
     };
   return {
     title: "Turn off your live inputs to " + task + "?",
-    why: [
-      "Your microphone or a line input is on. It goes silent and stays off until you turn it back on.",
-    ],
+    why: [],
     keep: "Keep them on",
     go: "Turn off and continue",
   };

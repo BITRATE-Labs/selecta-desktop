@@ -87,7 +87,7 @@ impl Drops {
     }
 }
 
-fn local(source: &str) -> bool {
+pub(crate) fn local(source: &str) -> bool {
     let Ok(url) = url::Url::parse(source) else {
         return false;
     };

@@ -1,11 +1,10 @@
-// Broken mirror: the logo as one solid that music breaks. A snare strikes it
+// Broken mirror: a leaning slab of glass that music breaks. A snare strikes it
 // off-centre and it bursts along its own slant. The pieces hang where they are
 // for a bar, and the next snare plays it backwards. The room is black, with
-// bone-white slats. The logo's colours are only inside the glass, where it
-// bends the light. Phrases move between three acts: glass, steel, and black
-// stone with light in the cracks. In a breakdown the shards hang at many depths
-// and only line up as the logo from one spot, which the camera reaches as the
-// build ends.
+// bone-white slats. Colour is only inside the glass, where it bends the light.
+// Phrases move between three acts: glass, steel, and black stone with light in
+// the cracks. In a breakdown the shards hang at many depths and only line up as
+// the slab from one spot, which the camera reaches as the build ends.
 import type { Scene } from "../scene";
 
 const common = `
@@ -27,30 +26,28 @@ const float FLOOR = -1.45;
 #define BLOW floor(own[14])
 #define OUT fract(own[14])
 #define BLACK own[15]
-// Where the scattered shards of a breakdown line up as the logo.
+// Where the scattered shards of a breakdown line up as the slab.
 const vec3 SPOT = vec3(0, -.3, 3.7);
-#define APART vec2(logoHalf.x * 2. + 1.7, 4.6) // between the logos of the army
+#define APART vec2(3.9, 4.6) // between the slabs of the army
 
-// The room has light and no colour. Colour belongs to the logo.
+// The room has light and no colour. Colour belongs to the glass.
 vec3 ink(float t) { return BONE * (.75 + .25 * sin(t * TAU)); }
 vec3 blaze() { return BONE * 1.3; }
 vec4 cell(int id, int row) { return texelFetch(uSim, ivec2(id, row), 0); }
 float band(int b) { return b == 0 ? bass : b == 1 ? spec(.35) : b == 2 ? mid : high; }
-float barHalf(int b) { return OWN ? logoHalf.y + .03 : uBars[b] / 12. * (.9 + .25 * band(b)); }
-// The DJ's logo is cut from one sheet, so its columns touch.
-float barWide() { return OWN ? (logoHalf.x + LEAN * logoHalf.y) * .25 : .1667; }
-float barX(int b) { return OWN ? (float(b) * 2. - 3.) * barWide() : float(b) * .5833 - .875; }
-float barDeep() { return OWN ? .25 : .2083; }
+// Four columns that touch: whole, it is one slab.
+const float TALL = 1.05, WIDE = .235, DEEP = .2;
+float columnX(int b) { return (float(b) * 2. - 3.) * WIDE; }
 // How far out the pieces are in the four slow beats after a drop.
 float dropBurst(float b) {
   float g = clamp((b - 3.45) / .55, 0., 1.);
   return (.55 * (1. - exp(-b * 9.)) + .17 * b) * (1. - g * g * g);
 }
-// Middle of a shard in the whole logo.
+// Middle of a shard in the whole slab.
 vec3 home(int id) {
   int b = id / 12, j = (id % 12) / 2;
-  float y = ((float(j) + .5) / float(SEGS) * 2. - 1.) * barHalf(b);
-  return vec3(barX(b) + LEAN * y, y, 0);
+  float y = ((float(j) + .5) / float(SEGS) * 2. - 1.) * TALL;
+  return vec3(columnX(b) + LEAN * y, y, 0);
 }
 mat3 spinBy(vec3 v) {
   float a = length(v);
@@ -64,18 +61,18 @@ mat3 spinBy(vec3 v) {
 // The seven faces of a shard: inside is dot(n, p) < w. Neighbours share their
 // cuts, so at rest the pieces fit without a gap.
 vec4 cut(int b, int j, float side) {
-  float h = barHalf(b), y = (float(j) / float(SEGS) * 2. - 1.) * h;
+  float h = TALL, y = (float(j) / float(SEGS) * 2. - 1.) * h;
   vec3 r = rand3(vec3(b, j, 2)) - .5;
   vec3 n = j == 0 || j == SEGS ? vec3(0, 1, 0) : normalize(vec3(r.x * .8, 1, r.y * .5));
-  return side * vec4(n, dot(n, vec3(LEAN * y + barX(b), y, 0)));
+  return side * vec4(n, dot(n, vec3(LEAN * y + columnX(b), y, 0)));
 }
 vec4 face(int id, int k) {
   int b = id / 12, j = (id % 12) / 2;
-  float side = float(id % 2) * 2. - 1., x = barX(b);
+  float side = float(id % 2) * 2. - 1., x = columnX(b);
   vec3 n = normalize(vec3(1, -LEAN, 0));
-  if (k == 0) return vec4(n, n.x * (x + barWide()));
-  if (k == 1) return vec4(-n, -n.x * (x - barWide()));
-  if (k < 4) return vec4(0, 0, k == 2 ? 1 : -1, barDeep());
+  if (k == 0) return vec4(n, n.x * (x + WIDE));
+  if (k == 1) return vec4(-n, -n.x * (x - WIDE));
+  if (k < 4) return vec4(0, 0, k == 2 ? 1 : -1, DEEP);
   if (k == 4) return cut(b, j + 1, 1.);
   if (k == 5) return cut(b, j, -1.);
   vec3 r = rand3(vec3(b, j, 9)) - .5;
@@ -85,7 +82,7 @@ vec4 face(int id, int k) {
 float wet = 0.; // 1 while drawing the floor, 2 for what it mirrors
 float shutter; // where in the frame's open shutter this pixel looks
 struct Hit { float t, near; int id; vec3 n, nFar, p; float edge, broken, row; };
-// Exact ray against every shard of one logo, by clipping it to their faces.
+// Exact ray against every shard of one slab, by clipping it to their faces.
 void scan(vec3 ro, vec3 rd, int skip, float row, inout Hit hit) {
   float whole = cell(62, 0).x < 1. ? 3. : cell(62, 0).x, mid_ = dot(ro, rd) / dot(rd, rd);
   float outside = length(ro - rd * mid_) - whole;
@@ -111,15 +108,6 @@ void scan(vec3 ro, vec3 rd, int skip, float row, inout Hit hit) {
       if (down < 0.) { if (t > a) { a = t; na = f.xyz; } }
       else if (t < b) { b = t; nb = f.xyz; }
     }
-    if (OWN && a < b && b > 0.) {
-      // The piece is what is left of the DJ's logo inside these faces.
-      a = max(a, 0.);
-      bool cutFace = true;
-      float d = logoSdf(lo + ld * a);
-      for (int i = 0; i < 28 && d > .003 && a < b; i++) { a += max(d, .004) * place.w; cutFace = false; d = logoSdf(lo + ld * a); }
-      if (a >= b) continue;
-      if (!cutFace) na = vec3(0);
-    }
     if (a < b && a > 0. && a < hit.t) {
       hit = Hit(a, near, id, na, nb, lo + ld * a, 0., cell(id, 2).w, row);
       found = id;
@@ -129,11 +117,8 @@ void scan(vec3 ro, vec3 rd, int skip, float row, inout Hit hit) {
   if (found < 0) return;
   mat3 m = spinBy(cell(found, 2).xyz);
   int j = (found % 12) / 2;
-  if (OWN) {
-    if (dot(hit.n, hit.n) < .5) hit.n = logoNormal(hit.p);
-    hit.nFar = normalize(vec3(rand3(vec3(found, 1, 1)).xy * .5 - .25, -1));
-  } else if (hit.broken < .02) {
-    // A whole bar is one lump of glass: leave by its outside, not by a cut.
+  if (hit.broken < .02) {
+    // A whole column is one lump of glass: leave by its outside, not by a cut.
     vec3 ld = rd * m;
     float b = 1e3;
     for (int k = 0; k < 6; k++) {
@@ -143,24 +128,24 @@ void scan(vec3 ro, vec3 rd, int skip, float row, inout Hit hit) {
     }
   }
   // Round the edges a little: that is where metal catches light. Cuts only
-  // show once the pieces have parted, so the logo heals to one solid.
-  float edge = OWN ? max(-ownFlat(hit.p.xy), abs(.2 - abs(hit.p.z))) : 1.;
+  // show once the pieces have parted, so it heals to one solid.
+  float edge = 1.;
   vec3 lean = hit.n;
   for (int k = 0; k < 7; k++) {
     vec4 f = cell(found, 5 + k);
-    bool inner = k == 6 || (OWN && k < 2) || (k == 4 && j < SEGS - 1) || (k == 5 && j > 0);
+    bool inner = k == 6 || (k == 0 && found < 36) || (k == 1 && found > 11) || (k == 4 && j < SEGS - 1) || (k == 5 && j > 0);
     float d = f.w - dot(f.xyz, hit.p) + (inner ? .05 * smoothstep(.12, .03, hit.broken) : 0.);
-    if (dot(f.xyz, hit.n) < .999 && d < edge && !(OWN && (k == 2 || k == 3))) { edge = d; lean = f.xyz; }
+    if (dot(f.xyz, hit.n) < .999 && d < edge) { edge = d; lean = f.xyz; }
   }
   hit.edge = edge;
   hit.n = m * normalize(mix(hit.n, lean, .5 * smoothstep(.035, 0., edge)));
   hit.nFar = m * hit.nFar;
 }
-// Into the logo's space, which spins and sways with the bass.
+// Into the slab's space, which spins and sways with the bass.
 vec3 inside(vec3 v) { v = v * turnY(SPIN); v.x -= SHEAR * v.y; return v; }
 vec3 facing(vec3 n) { return normalize(turnY(SPIN) * vec3(n.x, n.y - SHEAR * n.x, n.z)); }
 
-// One logo, or rows of them to the horizon. Rays are in the world.
+// One slab, or rows of them to the horizon. Rays are in the world.
 Hit trace(vec3 ro, vec3 rd, int skip) {
   Hit hit = Hit(1e3, 9., -1, vec3(0), vec3(0), vec3(0), 0., 0., 0.);
   vec3 d = inside(rd);
@@ -178,8 +163,8 @@ Hit trace(vec3 ro, vec3 rd, int skip) {
   return hit;
 }
 
-// The room: a wet black floor, a horizon, and slanted lamps like the logo's
-// own bars. Dark between hits. Kicks take turns with the lamps; the snare
+// The room: a wet black floor, a horizon, and lamps that lean as it
+// does. Dark between hits. Kicks take turns with the lamps; the snare
 // lights the whole back wall.
 float flare() { return .8 * snare * snare * snare * (1. - calm) * step(4., dropAge); }
 vec3 sky(vec3 rd) {
@@ -243,13 +228,13 @@ export default {
       vec3 move = vec3(0), spin = vec3(0);
       float loud = 1. - calm, size = 1., broken = 0.;
 
-      // A kick punches one bar at the camera. They take turns.
+      // A kick punches one column at the camera. They take turns.
       if (float(b) == mod(kicks, 4.)) move.z += 1.2 * exp(-kickAge * 8.) * loud;
 
       // The blow lands off-centre and runs along the slant. Every fourth takes
       // the whole thing down.
       bool all_ = mod(BLOW, 4.) == 3. && ARMY <= 0.;
-      vec3 spot = vec3((mod(BLOW, 2.) < 1. ? -.55 : .5) * logoHalf.x, (rand(BLOW + 50.) - .5) * logoHalf.y, 0);
+      vec3 spot = vec3((mod(BLOW, 2.) < 1. ? -.55 : .5) * 1.2, (rand(BLOW + 50.) - .5) * 1.1, 0);
       spot.x += LEAN * spot.y;
       vec3 from = c - spot;
       float across = abs(from.x - LEAN * from.y), near = all_ ? 1. : smoothstep(.95, .45, across);
@@ -269,7 +254,7 @@ export default {
       }
 
       // Breakdown: each piece slides along its own line of sight from SPOT and
-      // grows to match, so from there, and only there, it is still the logo.
+      // grows to match, so from there, and only there, it is still whole.
       if (calm > .01) {
         float formed = smoothstep(.2, .82, build), s = mix(1., exp2(mix(-1.5, .9, fract(r.x * 7. + r.y))), calm);
         move += SPOT + (c - SPOT) * s - c;
@@ -282,12 +267,12 @@ export default {
         broken = max(broken, calm);
       }
 
-      // One bar is torn out, flies through the lens and slams back in.
+      // One column is torn out, flies through the lens and slams back in.
       if (FLING >= 0. && b == int(FLING)) {
         float f = fract(FLING) * 2.; // beats: wind up, throw, return
         float go = smoothstep(.3, 1.15, f), back = clamp((f - 1.55) / .45, 0., 1.);
-        vec3 arm = c - vec3(barX(b), 0, 0), turned = vec3(1.9, .4, -2.6) * go * go;
-        vec3 path = vec3(0, 0, -.5 * smoothstep(0., .3, f)) * (1. - go) + (inside(EYE) * 1.25 - vec3(barX(b) - .45, 0, 0)) * go * go;
+        vec3 arm = c - vec3(columnX(b), 0, 0), turned = vec3(1.9, .4, -2.6) * go * go;
+        vec3 path = vec3(0, 0, -.5 * smoothstep(0., .3, f)) * (1. - go) + (inside(EYE) * 1.25 - vec3(columnX(b) - .45, 0, 0)) * go * go;
         if (f > 1.4) { back *= back; path = vec3(0, 5, 0) * (1. - back); turned = vec3(0); }
         move = path + spinBy(turned) * arm - arm;
         spin = turned;
@@ -297,7 +282,7 @@ export default {
       vec3 speed = move - cell(id, 0).xyz;
       speed *= min(1., .2 / max(length(speed), 1e-3));
       if (at.y == 1) return vec4(speed, 0);
-      if (at.y == 3) return vec4(c + move, (OWN ? length(vec3(barWide() + .12 * barHalf(b), barHalf(b) * .3, .25)) : .34 + .17 * barHalf(b)) * size + .5 * length(speed));
+      if (at.y == 3) return vec4(c + move, .56 * size + .5 * length(speed));
       return vec4(spin, broken);
     }`,
   warp: `vec3 warp(vec2 uv, vec2 p) { return prev(uv); }`,
@@ -309,7 +294,7 @@ export default {
     // The light a ray brings back from where it met a piece. other is what the
     // mirror there shows: a second piece, if its id is not below zero.
     vec3 shade(vec3 ro, vec3 rd, Hit h, Hit other) {
-      vec3 paint = OWN ? logoPaint(h.p.xy) : logoColor(float(h.id / 12)), at = ro + rd * h.t, n = facing(h.n), way;
+      vec3 paint = barColor(float(h.id / 12)), at = ro + rd * h.t, n = facing(h.n), way;
       float face = max(dot(n, -rd), 0.), rim = pow(1. - face, 5.), light = band(h.id / 12);
       vec3 seen = metal(at, rd, n, way);
       if (other.id >= 0) seen = seen * .15 + (studio(reflect(way, facing(other.n))) + BONE * .1) * .8;
@@ -356,7 +341,7 @@ export default {
       vec3 z = normalize(AIM - EYE), x = normalize(cross(z, vec3(0, 1, 0))), y = cross(x, z);
       vec3 dir = normalize(p.x * x + p.y * y + z * LENS);
       // What the eye meets, and then one more look: what is mirrored there, or
-      // the logo upside down in the wet floor. trace costs most of the time to
+      // the slab upside down in the wet floor. trace costs most of the time to
       // compile, so it is called in one place, in a loop nobody can unroll.
       vec3 c = vec3(0), from = EYE, way = dir, ro = EYE, rd = dir;
       Hit h, other;
@@ -463,7 +448,7 @@ export default {
     const army = !calm && !falling && (shot === 4 || shot === 5);
     const loud = 1 - s.calm;
 
-    // The last two beats of bars 4 and 12 throw a bar through the lens.
+    // The last two beats of bars 4 and 12 throw a column through the lens.
     const left = beats % 32;
     const throwing = !calm && !falling && left >= 14 && left < 16;
     const fling = throwing

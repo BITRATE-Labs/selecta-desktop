@@ -11,7 +11,6 @@ import { Pop } from "./widgets";
 import { buildKind } from "./flags";
 import { Icon } from "./icons";
 import { Performance } from "./health";
-import { ControlMap, type Counts, type CountAction } from "./control-map";
 import "./diagnostics.css";
 type Packet = {
   input: number;
@@ -54,7 +53,6 @@ export type Report = {
   };
   health: Health;
   usage_enabled: boolean;
-  controls: Counts;
 };
 export type ReportPreview = { text: string; id: string };
 const ask = (action: string) => send<Report>("diagnostics", { action });
@@ -73,21 +71,26 @@ function description(row: Packet) {
     return kind + " " + ((row.value ?? 0) * 128 + row.number - 8192);
   return kind + " " + row.number + (row.value == null ? "" : " · " + row.value);
 }
-function Activity({ report: s }: { report: Report }) {
+
+function activityProblems(s: Report) {
   const a = s.audio;
   const live = s.session;
-  const problems = [
+  return [
     a.error || !a.running ? "Check the selected output in Audio." : null,
-    live.writer_failed
-      ? "The last recording write failed. Check disk space."
-      : null,
+    live.writer_failed ? "Recording failed. Check disk space." : null,
     live.clock?.held_while_playing_frames
-      ? "The room waited for audio during playback. Check connection details."
+      ? "Room audio stalled. Check your connection."
       : null,
     s.midi.delayed_resets
       ? "Some controls arrived late and were released. Press again."
       : null,
   ].filter(Boolean);
+}
+
+function Activity({ report: s }: { report: Report }) {
+  const a = s.audio;
+  const live = s.session;
+  const problems = activityProblems(s);
   return (
     <>
       <div className="diagSignals">
@@ -102,11 +105,7 @@ function Activity({ report: s }: { report: Report }) {
             {a.output_hz ? a.output_hz / 1000 + " kHz" : "Output unavailable"}
             {a.last_block_frames ? " · " + a.last_block_frames + " frames" : ""}
           </span>
-          <small>
-            {a.cue_isolated
-              ? "Separate cue active"
-              : "Separate cue unavailable"}
-          </small>
+          {a.cue_isolated && <small>Separate cue</small>}
         </section>
         <section>
           <div>
@@ -118,21 +117,21 @@ function Activity({ report: s }: { report: Report }) {
                   : "Reconnecting"
                 : live.kind === "review"
                   ? "Review"
-                  : "Offline practice"}
+                  : "Solo"}
             </strong>
           </div>
-          <span>
-            {live.kind === "room"
-              ? live.rtt_ms + " ms round trip"
-              : live.kind === "review"
-                ? "Read-only playback"
+          {live.kind !== "review" && (
+            <span>
+              {live.kind === "room"
+                ? live.rtt_ms + " ms round trip"
                 : !live.playing
                   ? "Decks paused"
                   : live.playing + " playing"}
-          </span>
+            </span>
+          )}
           <small>
-            Selecta {s.build.app} {buildKind()} · Room {s.build.network.major}.
-            {s.build.network.minor}
+            Selecta {s.build.app}
+            {buildKind() === "testing" && " testing"}
           </small>
         </section>
       </div>
@@ -190,9 +189,7 @@ export function Diagnostics({
       window.clearTimeout(timer);
     };
   }, [busy, preview]);
-  async function act(
-    action: CountAction | "listen" | "stop" | "clear" | "preview" | "save",
-  ) {
+  async function act(action: "listen" | "stop" | "clear" | "preview" | "save") {
     warn("");
     save("");
     working(true);
@@ -218,33 +215,23 @@ export function Diagnostics({
     <Pop title={preview ? "Review diagnostics" : "Diagnostics"} close={close}>
       {state?.midi.listening && (
         <LiveStrip s={s} title={title}>
-          Your controller can’t move the mix while Selecta listens.
+          Your controller can’t move the mix.
         </LiveStrip>
       )}
       <section className="diagPanel">
         {preview ? (
           <>
-            <p>
-              Only the text below goes into the local file. It includes the last
-              128 controller messages from your check, if any, and recent logs.
-            </p>
             <textarea
               readOnly
               aria-label="Report contents"
               data-id="diagnostic-json"
               value={preview.text}
             />
-            {saved ? (
+            {saved && (
               <div className="diagSaved" data-id="diagnostic-saved">
-                <strong>Saved on this computer</strong>
+                <strong>Saved</strong>
                 <span>{saved}</span>
               </div>
-            ) : (
-              <p>
-                {state?.usage_enabled
-                  ? "Usage sharing counts the save. The report stays on this computer."
-                  : "Nothing is sent."}
-              </p>
             )}
             <div className="diagButtons">
               <button
@@ -282,7 +269,6 @@ export function Diagnostics({
           <>
             <Activity report={state} />
             <Performance health={state.health} />
-            <ControlMap counts={state.controls} act={act} busy={busy} />
             <section className="diagInput">
               <div className="diagTitle">
                 <div>
@@ -311,15 +297,9 @@ export function Diagnostics({
                   </button>
                 )}
               </div>
-              <p>
-                {m.listening
-                  ? "Move one control at a time. MIDI stays out of the mix until you stop."
-                  : !m.inputs
-                    ? "Open MIDI Learn and choose Connect / rescan MIDI."
-                    : count
-                      ? "Listening stopped. Controller input goes to the decks again."
-                      : "Test a pad or fader without moving the decks. Any connected MIDI input works."}
-              </p>
+              {!m.listening && !m.inputs && (
+                <p>Connect a controller in MIDI Learn.</p>
+              )}
               {m.listening || count ? (
                 <div className="diagEvents" data-id="diagnostic-events">
                   {!count ? (
@@ -347,17 +327,9 @@ export function Diagnostics({
                 </div>
               ) : null}
               {!!count && (
-                <small data-id="diagnostic-count">
-                  {count} messages · {m.events.length} in report
-                </small>
+                <small data-id="diagnostic-count">{count} messages</small>
               )}
             </section>
-            <p>
-              Review audio timing, room health, controller messages, recent logs
-              and crash reports before saving. Track names, file paths, room
-              codes and invites stay out. Logs may name your audio driver or
-              controller.
-            </p>
             <div className="diagButtons">
               {!!count && (
                 <button

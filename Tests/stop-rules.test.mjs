@@ -30,7 +30,6 @@ test("the desk's refusals each open their own prompt", () => {
 test("the prompt says what happens and never sounds like losing anything", () => {
   const recording = question("recording", "connect a microphone");
   assert.match(recording.title, /the recording you started/);
-  assert.match(recording.why[0], /saved in Recordings/);
   for (const need of ["recording", "review", "inputs"]) {
     const q = question(need, "connect an input");
     assert.doesNotMatch(

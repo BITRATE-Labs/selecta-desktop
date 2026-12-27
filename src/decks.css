@@ -85,7 +85,7 @@
   transform: translateY(-50%);
   left: 7px;
   border-radius: 3px;
-  padding: 1px 5px;
+  padding: 1px 5px calc(1px + var(--even));
   font-size: min(1.3rem, 60cqh);
   line-height: 1.16;
   color: var(--color);
@@ -288,6 +288,8 @@ footer .zoom button {
 .trackInfo h2 {
   font-size: calc(clamp(13px, 8.8cqh, 17px) * var(--text-scale));
   font-weight: 650;
+  /* The room above the capitals is not part of the block. */
+  margin-top: -0.1em;
   color: #f5f7fc;
   letter-spacing: 0.02px;
 }
@@ -296,6 +298,10 @@ footer .zoom button {
   font-weight: 500;
   color: var(--muted);
   font-size: 1.2rem;
+}
+.trackInfo .vacant {
+  display: block;
+  padding-bottom: var(--even);
 }
 .trackInfo .emptyLoad {
   max-width: 100%;
@@ -315,6 +321,7 @@ footer .zoom button {
   display: none;
 }
 .trackInfo > div {
+  overflow-x: clip;
   gap: 8px;
   color: #acb8c7;
   font-size: calc(clamp(11px, 6.7cqh, 13px) * var(--text-scale));
@@ -322,6 +329,13 @@ footer .zoom button {
 .trackInfo .originalBpm {
   flex: none;
   font-variant-numeric: tabular-nums;
+}
+.trackInfo .damaged {
+  flex: none;
+  color: #ffcf7d;
+}
+.trackInfo > div:has(.damaged) > :is(.comment, .originalBpm) {
+  display: none;
 }
 /* Shares the artist row, so the deck keeps its height. */
 .trackInfo .comment {
@@ -343,6 +357,7 @@ footer .zoom button {
   font-weight: 650;
   letter-spacing: -0.65px;
   line-height: 1.28;
+  padding-bottom: var(--even);
   color: var(--ink);
 }
 .tempo.unset {
@@ -669,7 +684,16 @@ footer .zoom button {
   grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
   gap: var(--pad-gap);
   min-width: 0;
+  max-width: 52rem;
   container: bank/inline-size;
+}
+/* Beats, lengths and keys need less room than names. The tabs keep one width,
+   so they stay in place when the pad type changes. */
+.bank:not(.hot, .sampler) {
+  max-width: 33rem;
+}
+.bankModes {
+  max-width: calc(33rem - 4px);
 }
 .bankModes,
 .bankKeys {
@@ -781,6 +805,7 @@ footer .zoom button {
 .loopPads {
   gap: var(--pad-gap);
   min-width: 0;
+  max-width: 52rem;
   min-height: 0;
   align-items: stretch;
   align-self: stretch;
@@ -1053,7 +1078,7 @@ main:not(.values) .tempoRail .rail output {
 }
 
 .deckHead button.deckNo {
-  padding: 0;
+  padding: 0 0 var(--even);
   border: 0;
   opacity: 1;
 }

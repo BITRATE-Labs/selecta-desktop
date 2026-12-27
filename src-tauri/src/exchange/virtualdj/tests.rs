@@ -42,7 +42,7 @@ fn library() -> Result<(tempfile::TempDir, PathBuf, PathBuf, PathBuf)> {
             <Tags Author="Hill &amp; Tide" Title="Same title" Key="Cm" Bpm="0.4" Album="Low cloud"
                   Year="2026" Genre="Breaks" Remix="Morning" Stars="3" Label="Glass" Grouping="Pair"
                   BeatportID="999999" Location="x" User1="not metadata for this app"/>
-            <Infos SongLength="8" PlayCount="12" Bitrate="128"/>
+            <Infos SongLength="8" PlayCount="12" Bitrate="128" UserColor="4294901760"/>
             <Scan Bpm="0.5" Key="F"/>
             <Comment>Keep &amp; trim &#x2192; <![CDATA[< and >]]></Comment>
             <Poi Type="beatgrid" Pos="0.125"/>
@@ -92,6 +92,7 @@ fn database_to_engine_keeps_seconds_pads_tags_and_edit_identity() -> Result<()> 
     assert_eq!(f["AverageBpm"], "120");
     assert_eq!(f["PlayCount"], "12");
     assert_eq!(f["BitRate"], "128");
+    assert_eq!(f["Colour"], "0xFF0000");
     assert_eq!(f["Location"], a.to_string_lossy());
     let serialized = serde_json::to_string(item)?;
     for forbidden in ["BeatportID", "User1", "never copy", "automix"] {

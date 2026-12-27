@@ -42,12 +42,13 @@ export async function rateTest(
       s.room?.online &&
       s.room?.group?.people.filter((p) => p.live).length === 2,
   );
+  const marks = { bpm: 120, grid: 0, cue: 0, drop: 192000 };
   await send("control", {
     change: {
       side: me,
       id: local.id,
       rev: 1,
-      marks: { bpm: 120, grid: 0, cue: 0, drop: 192000 },
+      marks,
       op: "select",
     },
   });
@@ -71,6 +72,29 @@ export async function rateTest(
   notes.edits = pair.map((d) => d.id);
   if (pair[me].id !== local.id || pair[1 - me].id === local.id)
     throw Error("Wrong source");
+  // The 16-second calibration files are too short for automatic analysis.
+  // Confirm their authored beat at frame zero, even though the placeholder
+  // for a track with no tempo also reads 120 BPM.
+  await send("edit", {
+    side: me,
+    id: local.id,
+    rev: pair[me].rev,
+    marks,
+    gridSet: true,
+    tempoSet: true,
+  });
+  await until("calibration grids on both decks", (s) =>
+    s.view.board.decks
+      .slice(0, 2)
+      .every(
+        (d) =>
+          d.has_grid &&
+          !d.no_tempo &&
+          d.marks.bpm === 120 &&
+          d.marks.grid === 0,
+      ),
+  );
+  await h.referenceMix(host);
   await send("phones", { op: "cue", side: me });
   await send("phones", { op: "level", value: 0.8 });
   await live(me, "fader", host ? 1 : 0);

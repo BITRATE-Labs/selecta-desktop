@@ -1,0 +1,116 @@
+import {
+  act,
+  blank,
+  incoming,
+  letter,
+  mayAsk,
+  mayUse,
+  type Deck,
+  type Snapshot,
+  type Side,
+  type Song,
+} from "./api";
+import type { Layout } from "./layout";
+import { jogLayer } from "./deck-order";
+import { roomInterruption } from "./room-control";
+
+export type StripProps = {
+  s: Snapshot;
+  i: Side;
+  song?: Song;
+  songs: (Song | undefined)[];
+  edit: () => void;
+  cue: (i: Side) => void;
+  layout: Layout;
+  stacked: boolean;
+  load: (i: Side, id?: string, align?: boolean, drag?: DataTransfer) => void;
+  trackActions: (song: Song, at: { x: number; y: number }) => void;
+  dropFiles: (
+    i: Side,
+    data: DataTransfer,
+    available: boolean,
+    align: boolean,
+  ) => void;
+  quant: boolean;
+  setQuant: () => void;
+  canLoad: boolean;
+  replacement?: {
+    title: string;
+    cancel: () => void;
+    confirm: (mute: boolean) => void;
+  };
+  jumps: number[];
+  settings: (page: number) => void;
+  cues: () => void;
+};
+
+export function loadError(s: Snapshot, i: Side) {
+  const d = s.view.board.decks[i],
+    note = s.room?.loading_error[i];
+  return note && note[0] === d.id && note[1] === d.rev ? note[2] : undefined;
+}
+export function owned(s: Snapshot, i: Side) {
+  const d = s.view.board.decks[i];
+  return !s.review && mayUse(d, s);
+}
+
+function controls(s: Snapshot, i: Side, d: Deck, ready: boolean) {
+  const { room } = s;
+  const mine = owned(s, i);
+  const asks = !s.review && mayAsk(d, s);
+  const locked = !!room && room.role !== "solo" && !mayUse(d, s) && !asks;
+  const interruption = roomInterruption(room);
+  const unavailable = !ready || !!s.checking?.[i] || !!interruption;
+  // Play and Cue also take a press that first asks to join.
+  const mayStart = mine || (asks && !d.playing);
+  return {
+    mine,
+    locked,
+    interruption,
+    readOnly: unavailable || !mine,
+    noStart: unavailable || !mayStart,
+  };
+}
+
+// Each strip uses one snapshot for the deck, its controls and the revision
+// sent by a gesture. Keep the original props and audio data by reference.
+export function deckState(props: StripProps) {
+  const { s, i, layout, stacked, quant } = props;
+  const d = s.view.board.decks[i];
+  const ready = !!d.length;
+  const transfer = incoming(s.room, i);
+  const { mine, locked, interruption, readOnly, noStart } = controls(
+    s,
+    i,
+    d,
+    ready,
+  );
+  const forecast = s.plan?.decks[i],
+    pending =
+      forecast && forecast.id === d.id && forecast.playing !== d.playing;
+  const go = (op: string, v = 0) =>
+    act(i, d, op, v, quant && ["play", "pause"].includes(op));
+  return {
+    props,
+    d,
+    name: letter(i),
+    jog: jogLayer(i, s.pads.layer, !!s.review),
+    ready,
+    empty: d.id === blank,
+    mine,
+    locked,
+    readOnly,
+    noStart,
+    interruption,
+    running: d.playing && !interruption,
+    pending,
+    transfer,
+    waiting: transfer?.id === d.id && transfer.waiting,
+    noWave: stacked || !layout.detail,
+    jumpsByTime: layout.markPosition === "time",
+    error: loadError(s, i),
+    go,
+  };
+}
+
+export type DeckState = ReturnType<typeof deckState>;

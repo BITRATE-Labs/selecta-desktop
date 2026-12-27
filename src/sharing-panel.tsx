@@ -181,11 +181,7 @@ export function SharingPanel({
             ))}
           </select>
         </label>
-        <p>
-          Playlist rules apply first. Even if you hide a playlist, people can
-          still access songs you share through All tracks. Private locks always
-          apply.
-        </p>
+        <p>Hidden playlists still share their songs through All tracks.</p>
         <div className="sharingScroll">
           <table aria-label="Sharing permissions">
             <thead>
@@ -201,11 +197,7 @@ export function SharingPanel({
             </thead>
             <tbody>
               {row("Trusted devices", ["trusted", "friends", "room"])}
-              {row(
-                "All saved devices",
-                ["friends", "room"],
-                "Includes trusted devices",
-              )}
+              {row("All saved devices", ["friends", "room"])}
               {row("All room DJs", ["room"], "Includes future rooms")}
             </tbody>
             {!!state.people.length && (
@@ -228,45 +220,30 @@ export function SharingPanel({
                 )}
               </tbody>
             )}
-            <tbody>
-              <tr>
-                <th colSpan={visible.length + 2}>
-                  Saved devices · Applies across your library
-                </th>
-              </tr>
-              {!devices.size && (
+            {!!devices.size && (
+              <tbody>
                 <tr>
-                  <td colSpan={visible.length + 2}>
-                    Connect with someone in a room to add a verified device.
-                  </td>
+                  <th colSpan={visible.length + 2}>Saved devices</th>
                 </tr>
-              )}
-              {Array.from(devices, ([key, name]) =>
-                row(
-                  name,
-                  ["device:" + key, ...groups(key)],
-                  fingerprint(key),
-                  key,
-                ),
-              )}
-            </tbody>
+                {Array.from(devices, ([key, name]) =>
+                  row(
+                    name,
+                    ["device:" + key, ...groups(key)],
+                    fingerprint(key),
+                    key,
+                  ),
+                )}
+              </tbody>
+            )}
           </table>
         </div>
         <p>
-          Compare fingerprints before trusting a device. Your fingerprint is{" "}
+          Compare fingerprints before you trust a device. Yours:{" "}
           <small data-hint={state.device}>
             {state.device ? fingerprint(state.device) : "unavailable"}
           </small>
-          .
         </p>
-        <p>
-          Default follows the first matching rule for the session, device,
-          trusted devices, saved devices or room. Clearing Browse blocks access.
-        </p>
-        <p className="sharingNotice">
-          DJ playback shares audio with the room. Add tracks uses matching files
-          already in your library. Downloaded copies are permanent.
-        </p>
+        <p className="sharingNotice">Downloads can’t be taken back.</p>
         {error && <p role="alert">{error}</p>}
         <div className="sharingActions">
           <button onClick={close}>Cancel</button>

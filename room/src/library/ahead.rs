@@ -132,7 +132,15 @@ impl Library {
     ) -> Result<Arc<Clip>> {
         ensure!(current(), "Selection changed");
         let id = entry.id;
-        if let Some(c) = self.cached(id) {
+        // Whatever put the clip in the cache may not have measured it.
+        let cached = || {
+            self.cached(id).inspect(|c| {
+                if entry.takes_grid() {
+                    self.measure(c);
+                }
+            })
+        };
+        if let Some(c) = cached() {
             return Ok(c);
         }
         let gate = self.gate(id);
@@ -143,7 +151,7 @@ impl Library {
             }
         };
         ensure!(current(), "Selection changed");
-        if let Some(c) = self.cached(id) {
+        if let Some(c) = cached() {
             return Ok(c);
         }
         let needed = || current() || Arc::strong_count(&gate) > 1;
@@ -178,7 +186,7 @@ impl Library {
             clip
         };
         ensure!(needed(), "Selection changed");
-        if !entry.tagged && entry.marks == Marks::default() {
+        if entry.takes_grid() {
             self.measure(&clip);
             ensure!(needed(), "Selection changed");
         }
@@ -222,6 +230,61 @@ mod tests {
         entry.tagged = true;
         Ok(entry)
     }
+    #[test]
+    fn a_clip_nobody_measured_gets_its_grid_on_the_way_to_a_deck() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let song = make_song(&dir.path().join("song.wav"), 40 * RATE)?;
+        let lib = Library::default();
+        lib.entries.write().insert(song.id, song.clone());
+        // As the sampler leaves it.
+        lib.remember(decode_while(&song, &|| true)?);
+        assert!(lib.first_grid(song.id).is_none());
+        lib.load(song.id)?;
+        let found = lib.first_grid(song.id).unwrap();
+        assert_eq!(found.bpm, 174.);
+        // One that still arrives from another computer has its whole waveform.
+        let clip = lib.cached(song.id).unwrap();
+        let lib = Library::default();
+        lib.entries.write().insert(song.id, song.clone());
+        let part = |bins: usize| Clip::paged(song.id, clip.frames(), clip.peaks[..bins].to_vec());
+        assert!(lib.measure(&part(8192)?).is_none());
+        lib.measure(&part(clip.peaks.len())?);
+        assert_eq!(lib.first_grid(song.id), Some(found));
+        Ok(())
+    }
+
+    #[test]
+    fn analysis_limits_apply_to_new_results_without_reinterpreting_cached_grids() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut song = make_song(&dir.path().join("measured.wav"), RATE)?;
+        let lib = Library::default();
+        let id = song.id;
+        song.marks.bpm = 87.;
+        lib.entries.write().insert(id, song);
+        let result = rhythm::Analysis {
+            bpm: 174.,
+            grid: 960,
+            recommended: true,
+            pulse: 1.,
+            downbeat: 1.,
+            cues: vec![],
+            odd: true,
+        };
+        lib.measured(id, Some(result.clone()));
+        let fast = lib.first_grid(id).unwrap();
+        assert_eq!((fast.bpm, fast.grid), (174., 960.));
+        lib.set_analysis_bpm(serde_json::from_str(r#"{"min":null,"max":120}"#)?);
+        assert_eq!(lib.first_grid(id), Some(fast));
+        lib.measured(id, Some(result));
+        let slow = lib.first_grid(id).unwrap();
+        assert_eq!(slow.bpm, 87.);
+        assert!((slow.grid - fast.grid - 4. * beat(174.)).abs() < 0.01);
+        // Once a real grid has arrived, the suggestion can no longer displace it.
+        lib.entries.write().get_mut(&id).unwrap().has_grid = true;
+        assert!(lib.first_grid(id).is_none());
+        Ok(())
+    }
+
     #[test]
     fn background_is_private_and_rechecks_the_file_before_promotion() -> Result<()> {
         let dir = tempfile::tempdir()?;

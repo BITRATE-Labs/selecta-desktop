@@ -1,0 +1,362 @@
+//! Decide which deck a gesture targets before asking the session to apply it.
+//! Snapshot a board before checking its controls. The session takes its own
+//! locks when queuing requests, so release the pad and status guards first.
+use super::*;
+
+impl Core {
+    pub fn submit_control(
+        &self,
+        host: &dyn Platform,
+        s: &Session,
+        m: Change,
+        approval: Option<(&str, Id)>,
+    ) -> Result<()> {
+        let Some(mut m) = self.prepare_input(host, s, m)? else {
+            return Ok(());
+        };
+        follow_channel(s, &mut m);
+        check_access(host, s, &m, approval)?;
+        self.link_layers(host, s, &mut m)?;
+        check_playback(host, s, &m)?;
+        if self.keep_listener_press(s, m) {
+            return Ok(());
+        }
+        if m.op.output_setting() {
+            self.request_output(s, m)?;
+        } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
+            self.request_deck_setting(s, m)?;
+        } else {
+            if m.op == Op::Select {
+                prepare_room_load(s, &mut m)?;
+            }
+            s.request(m)?;
+        }
+        host.noted(&m);
+        Ok(())
+    }
+
+    fn prepare_input(&self, host: &dyn Platform, s: &Session, m: Change) -> Result<Option<Change>> {
+        let mut m = input::tag(m);
+        // Record the grid gesture in the command. Older takes used value zero
+        // for hand-timed edges and must keep their original timing on replay.
+        if matches!(m.op, Op::LoopIn | Op::LoopOut) {
+            m.value = 1.;
+        }
+        ensure!(m.side < DECKS, "Unknown deck");
+        ensure!(
+            m.op != Op::DetailedParts,
+            "Change stem quality from the deck"
+        );
+        match m.op {
+            Op::Unload => self.prepare_eject(host, s, &mut m)?,
+            Op::Select => self.prepare_load(host, s, &mut m)?,
+            Op::Sample => {
+                host.sample(s, &mut m)?;
+                // Only an assigned pad can start a new voice. Existing recordings
+                // can still render legacy events without a sample descriptor.
+                if m.value > 0. && m.cut.is_none() {
+                    return Ok(None);
+                }
+            }
+            _ => {}
+        }
+        Ok(Some(m))
+    }
+
+    fn prepare_eject(&self, host: &dyn Platform, s: &Session, m: &mut Change) -> Result<()> {
+        ensure!(!host.checking(m.side), "Wait for this selection to finish");
+        // Permission is for this explicit eject only. Loads, doubles,
+        // MIDI and other peers still cannot replace a playing track.
+        let current = s.planned().decks[m.side];
+        if !self.preferences.get().live_eject && m.replace_before != Some(current.rev) {
+            m.value = 0.;
+        }
+        ensure!(
+            !current.playing || m.value == 1.,
+            "Pause this deck before ejecting"
+        );
+        Ok(())
+    }
+
+    fn prepare_load(&self, host: &dyn Platform, s: &Session, m: &mut Change) -> Result<()> {
+        self.selection_marks(m)?;
+        if let Some(before) = m.smart_before {
+            self.check_smart_load(s, m, before)?;
+        }
+        if let Some(before) = m.replace_before {
+            check_replacement(s, m, before)?;
+        }
+        if m.empty_only || m.smart_before.is_some() || m.replace_before.is_some() || m.mute_on_load
+        {
+            ensure!(
+                (!host.checking(m.side) || (!m.empty_only && host.copying(m.side)))
+                    && !host.line(m.side),
+                "This deck is occupied"
+            );
+        }
+        host.settle(m.side);
+        m.load = self.preferences.get().load(m.side);
+        Ok(())
+    }
+
+    fn selection_marks(&self, m: &mut Change) -> Result<()> {
+        // Browser rows can be one library refresh behind. Prefer an explicit grid.
+        let entry = self.lib.lookup(m.id)?;
+        let marks = m.marks.get_or_insert(entry.marks);
+        // A selection made before analysis may still have the default grid.
+        if marks.bpm == Marks::default().bpm && marks.grid == 0. && entry.gridded() {
+            *marks = Marks {
+                cue: marks.cue,
+                drop: marks.drop,
+                ..entry.marks
+            };
+        }
+        let marks = *marks;
+        let same_grid = marks.grid == entry.marks.grid && marks.bpm == entry.marks.bpm;
+        m.has_grid = Some(marks.grid != 0. || (entry.has_grid && same_grid));
+        m.no_tempo = !entry.has_tempo() && same_grid;
+        Ok(())
+    }
+
+    fn check_smart_load(&self, s: &Session, m: &Change, before: u64) -> Result<()> {
+        let d = s.planned().decks[m.side];
+        ensure!(
+            self.preferences.get().smart_load
+                && d.rev == before
+                && can_replace(&d)
+                && (!d.playing || d.fader == 0.),
+            "The deck changed. Choose the track again"
+        );
+        Ok(())
+    }
+
+    fn link_layers(&self, host: &dyn Platform, s: &Session, m: &mut Change) -> Result<()> {
+        if m.side >= 4 || !m.op.linkable() || !self.pads.lock().dual[m.side & 1] {
+            return Ok(());
+        }
+        // Drop the pad guard before taking the live lock, then recheck the link.
+        let board = s.planned();
+        let mut p = self.pads.lock();
+        if !p.dual[m.side & 1] {
+            return Ok(());
+        }
+        if [m.side, m.side ^ 2].iter().any(|&n| {
+            let d = board.decks[n];
+            (d.id, d.rev) != p.links[n] || !d.ready() || host.line(n)
+        }) {
+            p.dual[m.side & 1] = false;
+            p.repeats[m.side] = None;
+            p.repeats[m.side ^ 2] = None;
+            bail!(
+                "Dual control released. Check both tracks and input switches before trying again"
+            );
+        }
+        *m = m.paired(&board.decks[m.side ^ 2]);
+        Ok(())
+    }
+
+    fn keep_listener_press(&self, s: &Session, m: Change) -> bool {
+        // A knob or fader goes on, and the room refuses it.
+        let press = matches!(m.op, Op::Select | Op::Play | Op::CueOn | Op::CopyDeck)
+            || (m.op == Op::Sample && m.value > 0.);
+        (press || m.op == Op::CueOff) && self.listener_touch(s, m, press)
+    }
+
+    fn request_output(&self, s: &Session, m: Change) -> Result<()> {
+        let remember = {
+            let status = s.status.lock();
+            status.role == Actor::Solo
+                || status.group.as_ref().is_some_and(|g| {
+                    g.people
+                        .iter()
+                        .any(|p| p.role == status.role && p.access == Access::Owner)
+                })
+        };
+        // A guest's settings stay in the room. Keep only the owner's
+        // own edits, never a whole board touched by another DJ.
+        let mut personal = Board {
+            output: self.preferences.get().output,
+            ..Default::default()
+        };
+        personal.apply(Actor::Solo, m)?;
+        s.request(m)?;
+        if remember {
+            self.preferences.output(personal.output);
+        }
+        Ok(())
+    }
+
+    fn request_deck_setting(&self, s: &Session, m: Change) -> Result<()> {
+        // Don't remember a stale press or a gesture on somebody else's deck.
+        let mut planned = s.planned();
+        let status = s.status.lock();
+        if status.shared_control() {
+            planned.apply_shared(status.role, m)?;
+        } else {
+            planned.apply(status.role, m)?;
+        }
+        drop(status);
+        s.request(m)?;
+        self.preferences.record(m);
+        Ok(())
+    }
+}
+
+fn can_replace(d: &Deck) -> bool {
+    d.ready() && !d.holding && !d.offered && !d.jog.moving()
+}
+
+fn check_replacement(s: &Session, m: &Change, before: u64) -> Result<()> {
+    let d = s.planned().decks[m.side];
+    let status = s.status.lock();
+    ensure!(
+        status.online
+            && d.rev == before
+            && d.playing
+            && can_replace(&d)
+            && !m.empty_only
+            && m.smart_before.is_none()
+            && can_control(&status, &d),
+        "Deck changed. Choose the track again."
+    );
+    Ok(())
+}
+
+// Channel controls persist across a load. A just-painted old track
+// can still own the DOM callback when the new edit is already ready.
+// Attach continuous channel gestures at input time, before issuing a
+// ticket. Never rebind transport, another DJ's channel or a late packet.
+fn follow_channel(s: &Session, m: &mut Change) {
+    if matches!(
+        m.op,
+        Op::Fader | Op::Trim | Op::High | Op::Mid | Op::Low | Op::Color
+    ) && !m.next_beat
+        && m.partner.is_none()
+    {
+        let current = s.planned().decks[m.side];
+        if current.rev > m.rev && current.owner == Some(s.status.lock().role) {
+            *m = m.on(&current);
+        }
+    }
+}
+
+fn check_access(
+    host: &dyn Platform,
+    s: &Session,
+    m: &Change,
+    approval: Option<(&str, Id)>,
+) -> Result<()> {
+    if m.op == Op::Select {
+        let status = s.status.lock();
+        if let Some((invite, id)) = approval {
+            ensure!(
+                status.group.is_some() && invite == status.invite && id == m.id,
+                "The room or track changed. Choose it again to share."
+            );
+        } else if status.group.is_some() {
+            drop(status);
+            ensure!(
+                !host.private(m.id),
+                "This edit is private. Choose it in the library and confirm before sharing"
+            );
+        }
+    }
+    if m.op == Op::BeatTarget && m.value == MIC as f64 {
+        ensure!(host.mic(), "Assign a local microphone in Audio first");
+    }
+    Ok(())
+}
+
+fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<()> {
+    if !matches!(
+        m.op,
+        Op::Play
+            | Op::Split
+            | Op::CopyDeck
+            | Op::CueOn
+            | Op::Seek
+            | Op::Jump
+            | Op::BeatJump
+            | Op::CueLoop
+            | Op::ReturnCue
+            | Op::Keyboard
+            | Op::Wheel
+            | Op::Scrub
+            | Op::ScrubTo
+            | Op::Touch
+    ) {
+        return Ok(());
+    }
+    ensure!(
+        !host.checking(m.side) && (m.partner.is_none() || !host.checking(m.partner_side())),
+        "Checking the selected file. Press again when it is ready."
+    );
+    let sounding = s.live.lock().mix.board;
+    let current = sounding.decks[m.side];
+    check_partner(host, &sounding, m)?;
+    ensure!(
+        (current.ready()
+            || (m.op == Op::Seek && !current.playing && s.status.lock().group.is_some()))
+            && current.rev == m.rev
+            && current.id == m.id,
+        "Edit not ready. Press again once loaded"
+    );
+    ensure!(host.running(), "Open a working audio output first");
+    Ok(())
+}
+
+fn check_partner(host: &dyn Platform, sounding: &Board, m: &Change) -> Result<()> {
+    let Some(partner) = m.partner else {
+        return Ok(());
+    };
+    let j = m.partner_side();
+    let other = sounding.decks[j];
+    if m.replaces_partner() {
+        for n in [m.side, j] {
+            ensure!(
+                !host.line(n),
+                "Switch deck {} to a computer input first",
+                n + 1
+            );
+        }
+    }
+    ensure!(
+        other.rev == partner.rev
+            && other.id == partner.id
+            && (other.ready() || m.replaces_partner()),
+        "Check the other layer and press again"
+    );
+    Ok(())
+}
+
+// Older room clients understand ordered Pause, Fader and a revision-checked
+// Select. Never change a live channel until file and privacy checks pass.
+fn prepare_room_load(s: &Session, m: &mut Change) -> Result<()> {
+    if let Some(before) = m.replace_before
+        && s.status.lock().role != Actor::Solo
+    {
+        let d = s.planned().decks[m.side];
+        ensure!(
+            d.rev == before && d.playing,
+            "Deck changed. Choose the track again."
+        );
+        s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
+        if m.mute_on_load {
+            s.request(Change::new(m.side, Op::Fader, 0.).on(&d))?;
+        }
+        m.smart_before = m.replace_before.take();
+        m.mute_on_load = false;
+    } else if m.mute_on_load {
+        let (role, shared) = {
+            let status = s.status.lock();
+            (status.role, status.shared_control())
+        };
+        if role.shared() {
+            if let Some(mute) = room_load_mute(s.planned(), role, shared, *m)? {
+                s.request(mute)?;
+            }
+            m.mute_on_load = false;
+        }
+    }
+    Ok(())
+}

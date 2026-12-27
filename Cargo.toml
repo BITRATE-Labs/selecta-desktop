@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-exclude = ["vendor/maolan-asio"]
+exclude = ["vendor/maolan-asio", "vendor/symphonia-bundle-mp3"]
 members = ["engine", "room", "desk", "src-tauri", "web/wasm"]
 default-members = ["engine", "room", "desk"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 
 [workspace.dependencies]
@@ -22,6 +22,11 @@ hound = "3.5"
 selecta-engine = { path = "engine" }
 selecta-room = { path = "room" }
 selecta-desk = { path = "desk" }
+
+# 0.5.5 refuses full MP3 frames that end in an empty part. One comparison in
+# src/layer3/mod.rs differs. Drop this copy once a release accepts them.
+[patch.crates-io]
+symphonia-bundle-mp3 = { path = "vendor/symphonia-bundle-mp3" }
 
 [profile.dev]
 debug = 0

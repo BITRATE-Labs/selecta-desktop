@@ -49,10 +49,6 @@ function Preview({ data, zero }: { data: PublicTracklist; zero: number }) {
   });
   return (
     <>
-      <p>
-        Copy these labels and times to paste into VRDex, or save a file. Your
-        recording stays on this computer.
-      </p>
       <div className="tlRange">
         <span>
           00:00{" "}
@@ -281,11 +277,6 @@ export const Tracklist = memo(function Tracklist({
       <div className="tracklist">
         {path ? (
           <div className="tlSaved">
-            <p>
-              {description
-                ? "Master.wav and Description.txt are in this folder. Nothing was uploaded."
-                : "This JSON file is ready to attach to a recording on VRDex. Nothing was uploaded."}
-            </p>
             <input
               readOnly
               data-id="tracklist-path"
@@ -355,8 +346,8 @@ export const Tracklist = memo(function Tracklist({
                   </pre>
                   <p>
                     {meta.info.wav
-                      ? "The WAV includes the entire mix, even tracks you hide from the description."
-                      : "Only the description is available. This replay has no recorded WAV."}
+                      ? "The WAV still includes tracks you hide here."
+                      : "No WAV in this recording"}
                   </p>
                 </>
               ) : (
@@ -386,17 +377,6 @@ export const Tracklist = memo(function Tracklist({
                     </button>
                   ))}
                 </div>
-                {description ? (
-                  <p>
-                    Check the credits in play order. Choose ID for a private
-                    version or skip the track.
-                  </p>
-                ) : (
-                  <p>
-                    Type a public label for each track you want to share. Leave
-                    a label blank to skip that track.
-                  </p>
-                )}
                 <div className="tlRange">
                   <label className="check">
                     <input
@@ -432,10 +412,6 @@ export const Tracklist = memo(function Tracklist({
                         onChange={(e) => setLast(e.target.value)}
                       />
                     </label>
-                    <small>
-                      Enter minutes and seconds or a frame number like 48000f.
-                      The start becomes 00:00.
-                    </small>
                   </div>
                 )}
                 {!!draftRows.length && (
@@ -549,10 +525,7 @@ export const Tracklist = memo(function Tracklist({
                     })}
                   </div>
                 )}
-                <small>
-                  Only passages heard on the master appear here. Private tracks
-                  and playlists stay hidden.
-                </small>
+                <small>Private tracks are hidden</small>
               </>
             )}
             <div className="tlActions">

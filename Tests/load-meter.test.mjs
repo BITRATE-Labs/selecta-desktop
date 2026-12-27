@@ -25,11 +25,10 @@ assert.deepEqual([0, 69, 70, 99, 100, 340].map(loadTone), [
 assert.equal(loadLine([0, 50, 200], 3, 100, 40), "0,40 50,20 100,0");
 assert.equal(loadLine([50], 3, 100, 40), "100,20");
 assert.equal(loadLine([9, 0, 50, 100], 3, 100, 40), "0,40 50,20 100,0");
-assert.deepEqual([9, 60, 200, 9000].map(timeLeft), [
+assert.deepEqual([9, 60, 80].map(timeLeft), [
   "9 min",
   "1 h 0 min",
-  "3 h 20 min",
-  "over 100 h",
+  "1 h 20 min",
 ]);
 assert.deepEqual([412, 1024, 32560].map(memorySize), [
   "412 MB",

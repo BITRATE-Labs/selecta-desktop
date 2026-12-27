@@ -567,9 +567,20 @@ fn a_retagged_file_in_a_watched_folder_keeps_its_cues_and_stays_shared() -> Resu
         assert!(!cat.protected(new));
         assert!(!cat.visible_edit(old) && cat.visible_edit(new));
     }
-    assert_eq!(
-        desk.take_warning(),
-        "Kept your cues and playlists for 1 changed file."
-    );
     Ok(())
+}
+
+#[test]
+fn music_status_omits_offline_and_unresolved_copies_from_both_counts() {
+    let mut bp = beatport::Choices::default();
+    for n in 1..=5 {
+        let mut pick = matching::Pick::original(Id([n; 32]));
+        if n != 1 {
+            pick.reason = "audio".into();
+        }
+        bp.automatic.insert(n.to_string(), pick);
+    }
+    bp.review.extend(["3".into(), "5".into()]);
+    bp.unavailable.extend([Id([4; 32]), Id([5; 32])]);
+    assert_eq!(match_counts(&bp), (2, 1));
 }

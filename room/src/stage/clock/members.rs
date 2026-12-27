@@ -9,6 +9,7 @@ const MAX_ASKS: usize = 8;
 #[derive(Default)]
 pub(super) struct Membership {
     pub admission: Cookie,
+    pub previous: Option<(Cookie, Instant)>,
     blocked: HashSet<Cookie>,
     pub poll: Option<Poll>,
     pub next_poll: u64,
@@ -127,8 +128,8 @@ impl Clock {
     }
     pub(super) fn clear_owner_permissions(&mut self) {
         self.listener_name = None;
-        self.settings.auto_approve = Some(false);
-        self.settings.deck_grants = Some(Vec::new());
+        self.settings.auto_approve = false;
+        self.settings.deck_grants.clear();
     }
     fn owner(&mut self, who: Actor) {
         self.clear_owner_permissions();
@@ -364,7 +365,7 @@ impl Clock {
                     !enabled || self.settings.requests,
                     "Turn on requests to play first"
                 );
-                self.settings.auto_approve = Some(enabled);
+                self.settings.auto_approve = enabled;
                 self.roster_changed = true;
             }
             Manage::DeckCues {
@@ -389,12 +390,9 @@ impl Clock {
                     .frames;
                 ensure!(
                     points.saved.len() <= 128
-                        && points.auto.len() <= 128
                         && points.saved.iter().all(|&(at, slot, end)| at < frames
                             && slot.is_none_or(|s| s < 8)
-                            && end.is_none_or(|e| e <= frames && e > at))
-                        && points.auto.iter().all(|&(at, kind, bass)| at < frames
-                            && bass.is_none_or(|b| kind == CueKind::Drop && b > at && b < frames)),
+                            && end.is_none_or(|e| e <= frames && e > at)),
                     "Invalid cue positions"
                 );
                 if let Some(at) = points.primary_drop {
@@ -407,10 +405,7 @@ impl Clock {
                 }
                 if let Some(rows) = &points.phrases {
                     ensure!(
-                        self.participants[&who].person.build.network.minor >= PHRASE_MINOR
-                            && points.auto.is_empty()
-                            && rows.len() <= 1024
-                            && rows.is_sorted_by_key(|p| p.at),
+                        rows.len() <= 1024 && rows.is_sorted_by_key(|p| p.at),
                         "Invalid phrase snapshot"
                     );
                     for marker in rows {
@@ -436,7 +431,7 @@ impl Clock {
                     self.asks.retain(|a| *a != target);
                     self.accept_listener(target);
                 }
-                let ids = self.settings.deck_grants.get_or_insert_default();
+                let ids = &mut self.settings.deck_grants;
                 ids.retain(|a| *a != target);
                 if enabled && !self.settings.open_control {
                     ids.push(target);
@@ -449,7 +444,7 @@ impl Clock {
                     "Only the owner can change deck access"
                 );
                 if self.settings.open_control != enabled {
-                    self.settings.deck_grants = Some(Vec::new());
+                    self.settings.deck_grants.clear();
                 }
                 self.settings.open_control = enabled;
                 self.roster_changed = true;
@@ -466,7 +461,7 @@ impl Clock {
                 self.settings.reactions = reactions;
                 if !requests {
                     self.asks.clear();
-                    self.settings.auto_approve = Some(false);
+                    self.settings.auto_approve = false;
                 }
                 self.roster_changed = true;
             }
@@ -492,7 +487,7 @@ impl Clock {
                     self.asks.len() < MAX_ASKS,
                     "The host has several requests already. Try again later"
                 );
-                if self.settings.auto_approve == Some(true) {
+                if self.settings.auto_approve {
                     self.accept_listener(who);
                 } else {
                     self.asks.push(who);
@@ -543,7 +538,7 @@ impl Clock {
             self.depart(target)
         }
         if listener {
-            // A listener never had the code. Keep it.
+            // Removing a listener keeps the DJ invitation in place.
             self.named(target, &name, "{} was removed.");
             return Ok(());
         }
@@ -551,7 +546,13 @@ impl Clock {
         // A brief outage still lets an existing member resume their slot.
         self.members.admission = if let Some(link) = &self.registration {
             let ticket = edge::ticket();
-            link.rotate(ticket);
+            let until = self
+                .participants
+                .values()
+                .any(|p| p.coded)
+                .then(|| Instant::now() + RECONNECT);
+            self.members.previous = until.map(|t| (self.members.admission, t));
+            link.rotate(ticket, until);
             ticket
         } else {
             random()

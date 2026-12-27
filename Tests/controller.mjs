@@ -78,7 +78,7 @@ export function controllerEvidence(root) {
   assert.equal(get(0x9f, 91), 127, "Camelot format");
   for (let i = 0; i < 4; i++) {
     assert.equal(wide(0x14 + i), 1740, "BPM");
-    assert.equal(wide(0x18 + i), 5000, "speed");
+    assert.equal(wide(0x18 + i), 1000, "speed");
     assert(wide(0x10 + i) < 360 && wide(0x1c + i) < 360);
     assert.equal(get(0x9f, 0x14 + i), 127, "remaining time");
     assert(get(0xbf, 0x42 + 2 * i) <= 99 && get(0xbf, 0x43 + 2 * i) < 60);

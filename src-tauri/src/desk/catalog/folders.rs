@@ -216,6 +216,7 @@ impl Batch {
                         name: candidate,
                         ids,
                         folder: vec![],
+                        ..Default::default()
                     });
                     added += 1;
                     break;
@@ -251,7 +252,7 @@ impl Desk {
         } else {
             self.root.join("Input")
         };
-        self.import_music(private, v["analyze"] == true, false, || {
+        self.import_music(private, false, || {
             Batch::collect(&path, nested, lists, |i, n| self.advance_import(i, n))
         })
     }
@@ -275,42 +276,24 @@ impl Desk {
                 "Only the file-drop exercise may use its test files"
             );
         }
-        self.import_music(false, true, true, || {
+        self.import_music(false, true, || {
             Batch::dropped(paths, |i, n| self.advance_import(i, n))
         })
     }
     fn import_music(
-        self: &Arc<Self>,
+        &self,
         private: bool,
-        analyze: bool,
         dropped: bool,
         collect: impl FnOnce() -> Result<Batch>,
     ) -> Result<Value> {
         let mut can_match = false;
         let report = self.import_job(true, || {
-            let mut batch = collect()?;
-            if !analyze {
-                for e in &mut batch.entries {
-                    if grids::needs_key(e) {
-                        e.meta.insert("KeyAnalysis".into(), "off".into());
-                    }
-                }
-            }
+            let batch = collect()?;
             can_match = batch
                 .entries
                 .iter()
                 .any(|e| exchange::beatport::file_id(e).is_some());
             self.mode.lock().session()?;
-            let untagged = if analyze {
-                batch
-                    .entries
-                    .iter()
-                    .filter(|e| !e.tagged || grids::needs_key(e))
-                    .map(|e| e.id)
-                    .collect()
-            } else {
-                Vec::new()
-            };
             let ids = dropped.then(|| batch.entries.iter().map(|e| e.id).collect::<Vec<_>>());
             // Decks may be playing.
             thread::scope(|s| {
@@ -343,9 +326,10 @@ impl Desk {
                         &mut self.lib.entries.write(),
                         &plan,
                         &self.native.editions(),
-                    );
+                    )?;
                     result["kept"] = json!(kept);
                 }
+                self.follow_notes(data)?;
                 Ok(result)
             })?;
             self.sounds.settle(&plan.settled);
@@ -363,7 +347,6 @@ impl Desk {
             if private {
                 self.clear_previews();
             }
-            self.prepare_grids(untagged);
             Ok(result)
         })?;
         let refresh = can_match && self.data.lock().catalog.linked.is_some();

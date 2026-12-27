@@ -51,6 +51,22 @@ impl Agent {
     }
 }
 
+fn confirm_deletion(v: &Value, what: &str) -> Result<()> {
+    ensure!(
+        v["confirm"] == true,
+        "{what} deletes data. Send \"confirm\": true, as the app asks first"
+    );
+    Ok(())
+}
+
+fn position(v: &Value, key: &str, most: usize) -> Result<usize> {
+    v[key]
+        .as_u64()
+        .filter(|n| (1..=most as u64).contains(n))
+        .map(|n| n as usize)
+        .with_context(|| format!("{key} is a position from 1 to {most}"))
+}
+
 impl Desk {
     pub(crate) fn on_quit(&self, close: impl Fn() + Send + Sync + 'static) {
         self.agent.closes_with(close);
@@ -162,7 +178,9 @@ impl Desk {
                     _ => Err(anyhow!("{key} is true or false")),
                 };
                 // As the Record button: outside inputs exist only in the WAV.
-                let inputs = self.audio.armed();
+                // A room's replay has its mic.
+                let solo = self.mode.lock().session()?.status.lock().role == Actor::Solo;
+                let inputs = solo && self.audio.armed();
                 let (replay, wav) = (flag("replay")? && !inputs, flag("wav")? || inputs);
                 let name = self.agent_act(json!({"cmd": "start", "replay": replay, "wav": wav}))?;
                 Ok((
@@ -281,54 +299,8 @@ impl Desk {
     /// track at a position, so a playlist that changed is never edited blind.
     pub(super) fn agent_lists_edit(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
         let action = v["action"].as_str().unwrap_or_default();
-        let confirm = |what: &str| {
-            ensure!(
-                v["confirm"] == true,
-                "{what} deletes data. Send \"confirm\": true, as the app asks first"
-            );
-            Ok(())
-        };
-        let ids_at = |key: &str| -> Result<Vec<String>> {
-            Ok(self.agent_lists(Some(key))?["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|r| r["id"].as_str().map(str::to_owned))
-                .collect())
-        };
-        let position = |v: &Value, key: &str, most: usize| {
-            v[key]
-                .as_u64()
-                .filter(|n| (1..=most as u64).contains(n))
-                .map(|n| n as usize)
-                .with_context(|| format!("{key} is a position from 1 to {most}"))
-        };
         let key = match action {
-            "import" => {
-                only(v, &["action", "path", "name"])?;
-                let review = self.preview_playlist(local_path(v)?)?;
-                let lists = review["lists"].as_array().cloned().unwrap_or_default();
-                let names: Vec<&str> = lists.iter().filter_map(|l| l["name"].as_str()).collect();
-                let index = match v["name"].as_str() {
-                    Some(name) => names.iter().position(|n| *n == name),
-                    None => (names.len() == 1).then_some(0),
-                }
-                .with_context(|| {
-                    format!(
-                        "Send name: one of the playlists in this file: {}",
-                        names.join(", ")
-                    )
-                })?;
-                let missing = lists[index]["missing"].as_u64().unwrap_or(0);
-                ensure!(
-                    missing == 0,
-                    "{missing} tracks in this playlist are not in the library. Add their folder first: POST /do {{\"cmd\": \"import\", \"path\": ...}}"
-                );
-                self.agent_act(
-                    json!({"cmd": "playlist_accept", "ticket": review["ticket"], "index": index}),
-                )?["key"]
-                    .clone()
-            }
+            "import" => self.agent_import_list(v)?,
             "create" => {
                 only(v, &["action", "name", "ids"])?;
                 let ids = v.get("ids").cloned().unwrap_or(json!([]));
@@ -339,73 +311,7 @@ impl Desk {
             }
             "rename" | "delete" | "add" | "remove" | "move" => {
                 let key: String = field(v, "key")?;
-                let mut edit = json!({"cmd": "playlist", "action": action, "key": key});
-                match action {
-                    "rename" => {
-                        only(v, &["action", "key", "name"])?;
-                        edit["name"] = v["name"].clone();
-                    }
-                    "delete" => {
-                        only(v, &["action", "key", "confirm"])?;
-                        confirm("Deleting a playlist")?;
-                    }
-                    "add" => {
-                        only(v, &["action", "key", "ids", "position", "allow_duplicates"])?;
-                        edit["action"] = json!("insert");
-                        edit["ids"] = v["ids"].clone();
-                        edit["allow_duplicates"] = json!(v["allow_duplicates"] == true);
-                        edit["anchor"] = Value::Null;
-                        let now = ids_at(&key)?;
-                        if !v["position"].is_null() {
-                            let at = position(v, "position", now.len() + 1)? - 1;
-                            // Anchored to a neighbour that is a local track.
-                            let local = |i: usize| {
-                                now.get(i).filter(|id| Id::try_from((*id).clone()).is_ok())
-                            };
-                            edit["anchor"] = if at == now.len() {
-                                Value::Null
-                            } else if let Some(id) = local(at) {
-                                json!({"index": at, "id": id, "after": false})
-                            } else if let Some((i, id)) =
-                                at.checked_sub(1).and_then(|i| Some((i, local(i)?)))
-                            {
-                                json!({"index": i, "id": id, "after": true})
-                            } else {
-                                bail!(
-                                    "Add at the end, then move it here: the rows beside this position are streaming links"
-                                )
-                            };
-                        }
-                    }
-                    "remove" => {
-                        only(v, &["action", "key", "rows", "confirm"])?;
-                        confirm("Removing tracks from a playlist")?;
-                        let most = ids_at(&key)?.len();
-                        let rows = v["rows"]
-                            .as_array()
-                            .filter(|r| !r.is_empty())
-                            .context("Send rows: [{\"position\": 3, \"id\": \"...\"}]")?
-                            .iter()
-                            .map(|r| {
-                                let id: String = field(r, "id")?;
-                                Ok(json!([position(r, "position", most)? - 1, id]))
-                            })
-                            .collect::<Result<Vec<_>>>()?;
-                        edit["action"] = json!("remove_rows");
-                        edit["rows"] = json!(rows);
-                    }
-                    _ => {
-                        only(v, &["action", "key", "id", "from", "to"])?;
-                        let now = ids_at(&key)?;
-                        let from = position(v, "from", now.len())?;
-                        ensure!(
-                            v["id"] == now[from - 1].as_str(),
-                            "The playlist changed. Read it again: that id is not at position {from}"
-                        );
-                        edit["from"] = json!(from);
-                        edit["to"] = json!(position(v, "to", now.len())?);
-                    }
-                }
+                let edit = self.agent_list_change(action, &key, v)?;
                 self.agent_act(edit)?;
                 if action == "delete" {
                     return Ok((json!({"deleted": key}), "delete".into()));
@@ -418,5 +324,108 @@ impl Desk {
             self.agent_lists(Some(key.as_str().context("No playlist came back")?))?,
             action.to_owned(),
         ))
+    }
+
+    fn agent_import_list(self: &Arc<Self>, v: &Value) -> Result<Value> {
+        only(v, &["action", "path", "name"])?;
+        let review = self.preview_playlist(local_path(v)?)?;
+        let lists = review["lists"].as_array().cloned().unwrap_or_default();
+        let names: Vec<&str> = lists.iter().filter_map(|l| l["name"].as_str()).collect();
+        let index = match v["name"].as_str() {
+            Some(name) => names.iter().position(|n| *n == name),
+            None => (names.len() == 1).then_some(0),
+        }
+        .with_context(|| {
+            format!(
+                "Send name: one of the playlists in this file: {}",
+                names.join(", ")
+            )
+        })?;
+        let missing = lists[index]["missing"].as_u64().unwrap_or(0);
+        ensure!(
+            missing == 0,
+            "{missing} tracks in this playlist are not in the library. Add their folder first: POST /do {{\"cmd\": \"import\", \"path\": ...}}"
+        );
+        Ok(self.agent_act(
+            json!({"cmd": "playlist_accept", "ticket": review["ticket"], "index": index}),
+        )?["key"]
+            .clone())
+    }
+
+    fn agent_list_ids(&self, key: &str) -> Result<Vec<String>> {
+        Ok(self.agent_lists(Some(key))?["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r["id"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    fn agent_list_change(&self, action: &str, key: &str, v: &Value) -> Result<Value> {
+        let mut edit = json!({"cmd": "playlist", "action": action, "key": key});
+        match action {
+            "rename" => {
+                only(v, &["action", "key", "name"])?;
+                edit["name"] = v["name"].clone();
+            }
+            "delete" => {
+                only(v, &["action", "key", "confirm"])?;
+                confirm_deletion(v, "Deleting a playlist")?;
+            }
+            "add" => self.agent_add_rows(key, v, &mut edit)?,
+            "remove" => self.agent_remove_rows(key, v, &mut edit)?,
+            "move" => self.agent_move_row(key, v, &mut edit)?,
+            _ => unreachable!(),
+        }
+        Ok(edit)
+    }
+
+    fn agent_add_rows(&self, key: &str, v: &Value, edit: &mut Value) -> Result<()> {
+        only(v, &["action", "key", "ids", "position", "allow_duplicates"])?;
+        edit["action"] = json!("insert");
+        edit["ids"] = v["ids"].clone();
+        edit["allow_duplicates"] = json!(v["allow_duplicates"] == true);
+        edit["anchor"] = Value::Null;
+        let now = self.agent_list_ids(key)?;
+        if !v["position"].is_null() {
+            let at = position(v, "position", now.len() + 1)? - 1;
+            edit["anchor"] = json!(
+                now.get(at)
+                    .map(|id| json!({"index": at, "id": id, "after": false}))
+            );
+        }
+        Ok(())
+    }
+
+    fn agent_remove_rows(&self, key: &str, v: &Value, edit: &mut Value) -> Result<()> {
+        only(v, &["action", "key", "rows", "confirm"])?;
+        confirm_deletion(v, "Removing tracks from a playlist")?;
+        let most = self.agent_list_ids(key)?.len();
+        let rows = v["rows"]
+            .as_array()
+            .filter(|r| !r.is_empty())
+            .context("Send rows: [{\"position\": 3, \"id\": \"...\"}]")?
+            .iter()
+            .map(|r| {
+                let id: String = field(r, "id")?;
+                Ok(json!([position(r, "position", most)? - 1, id]))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        edit["action"] = json!("remove_rows");
+        edit["rows"] = json!(rows);
+        Ok(())
+    }
+
+    fn agent_move_row(&self, key: &str, v: &Value, edit: &mut Value) -> Result<()> {
+        only(v, &["action", "key", "id", "from", "to"])?;
+        let now = self.agent_list_ids(key)?;
+        let from = position(v, "from", now.len())?;
+        ensure!(
+            v["id"] == now[from - 1].as_str(),
+            "The playlist changed. Read it again: that id is not at position {from}"
+        );
+        edit["from"] = json!(from);
+        edit["to"] = json!(position(v, "to", now.len())?);
+        Ok(())
     }
 }

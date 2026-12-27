@@ -150,7 +150,8 @@ pub fn run(songs: &[Entry]) -> Result<()> {
     d.room.lead(Lead::Accept { id: refused })?;
     for dj in all {
         dj.wait("failed handoff recovery", |x| {
-            x.metrics().timing.proposal.is_none() && x.room.status.lock().message.contains("stayed")
+            x.metrics().timing.proposal.is_none()
+                && x.room.status.lock().message.contains("connect everyone")
         })?;
         ensure!(
             invite(dj) == code

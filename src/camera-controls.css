@@ -1,0 +1,50 @@
+.cameraButton.on,
+.cameraButton.on:hover {
+  background: #4a1620;
+  border-color: var(--red);
+  color: #ffd9de;
+  font-weight: 700;
+}
+@container title (max-width: 1375px) {
+  header .cameraButton {
+    max-width: 10rem;
+    white-space: normal;
+    line-height: 1.05;
+  }
+}
+.cameraFields,
+.cameraFields [data-agent-secret] {
+  display: grid;
+  gap: 1rem;
+}
+.cameraFields [data-agent-secret] {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.cameraFields label > span {
+  display: flex;
+  justify-content: space-between;
+}
+.cameraFields output {
+  font-variant-numeric: tabular-nums;
+}
+.cameraFields [role="status"] {
+  color: var(--amber);
+}
+.cameraFields [role="status"].good {
+  color: var(--accent);
+}
+.cameraFields [role="alert"] {
+  color: var(--amber);
+}
+.vlInspector .cameraCheck {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.vlInspector .cameraCheck input {
+  width: auto;
+}
+.cameraFields input[type="range"] {
+  accent-color: var(--accent);
+}

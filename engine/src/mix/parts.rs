@@ -54,6 +54,8 @@ const N: usize = 2048;
 const HOP: usize = N / 4;
 const HALF: usize = N / 2;
 const BINS: usize = HALF + 1;
+const RADIUS: usize = 3;
+const BAND: usize = 2 * RADIUS + 1;
 const NEAR: [i64; 7] = [-9, -5, -2, 0, 2, 5, 9];
 // Two overlapping time-stretch read heads can be several hops apart.
 const SPECTRA: usize = 41;
@@ -63,6 +65,7 @@ struct Plan {
     forward: Arc<dyn Fft<f32>>,
     inverse: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
+    register: Vec<f32>,
 }
 impl Plan {
     fn get() -> &'static Self {
@@ -75,6 +78,13 @@ impl Plan {
                 window: (0..N)
                     .map(|n| (PI * (n as f32 + 0.5) / N as f32).sin().powi(2))
                     .collect(),
+                // Every analysis frame uses the same vocal frequency range.
+                register: (0..BINS)
+                    .map(|k| {
+                        let hz = k as f32 * (RATE as f32 / N as f32);
+                        ((hz - 83.) / 105.).clamp(0., 1.) * ((9200. - hz) / 5000.).clamp(0., 1.)
+                    })
+                    .collect(),
             }
         })
     }
@@ -86,6 +96,8 @@ impl Plan {
 struct Spectrum {
     number: i64,
     bins: Vec<C>,
+    // Duplicate edge bins once per spectrum so each seven-bin median
+    // reads a contiguous window, including at DC and the Nyquist limit.
     power: Vec<f32>,
 }
 impl Default for Spectrum {
@@ -93,7 +105,7 @@ impl Default for Spectrum {
         Self {
             number: i64::MIN,
             bins: vec![C::default(); N],
-            power: vec![0.; BINS],
+            power: vec![0.; BINS + 2 * RADIUS],
         }
     }
 }
@@ -109,9 +121,13 @@ impl Spectrum {
             *z = C::new(l, r) * plan.window[j];
         }
         plan.forward.process_with_scratch(&mut self.bins, scratch);
-        for (k, p) in self.power.iter_mut().enumerate() {
+        let (low, rest) = self.power.split_at_mut(RADIUS);
+        let (power, high) = rest.split_at_mut(BINS);
+        for (k, p) in power.iter_mut().enumerate() {
             *p = self.bins[k].norm_sqr() + self.bins[(N - k) % N].norm_sqr();
         }
+        low.fill(power[0]);
+        high.fill(power[HALF]);
     }
 }
 
@@ -221,17 +237,25 @@ impl Default for Reader {
     }
 }
 
-// Small fixed sorting networks avoid allocating or dispatching a comparator.
-fn median(mut v: [f32; 7]) -> f32 {
+fn median(power: [f32; 7]) -> f32 {
+    // FFT power is nonnegative, so unsigned IEEE bits have exactly the
+    // same order. Compare ranks without a floating-point NaN check at
+    // every step. Keep float min/max behavior for nonnumeric input.
+    let ranks = power.map(f32::to_bits);
+    if ranks.iter().any(|&rank| rank > f32::INFINITY.to_bits()) {
+        return middle(power, |a, b| (a.min(b), a.max(b)));
+    }
+    f32::from_bits(middle(ranks, |a, b| (a.min(b), a.max(b))))
+}
+
+#[inline]
+fn middle<T: Copy>(mut values: [T; 7], ordered: impl Fn(T, T) -> (T, T)) -> T {
     for i in 1..7 {
         for j in (1..=i).rev() {
-            let a = v[j - 1];
-            let b = v[j];
-            v[j - 1] = a.min(b);
-            v[j] = a.max(b);
+            (values[j - 1], values[j]) = ordered(values[j - 1], values[j]);
         }
     }
-    v[3]
+    values[3]
 }
 
 impl Reader {
@@ -248,18 +272,16 @@ impl Reader {
             i
         });
         let mid = &self.bins[ids[3]];
-        for k in 0..BINS {
+        let near = ids.map(|i| &self.bins[i].power[RADIUS..RADIUS + BINS]);
+        for (k, &band) in mid.power.array_windows::<BAND>().enumerate() {
             let mirror = (N - k) % N;
             let a = mid.bins[k];
             let b = mid.bins[mirror];
-            let power = mid.power[k];
+            let power = band[RADIUS];
             // Time-stable narrow peaks are harmonic. Broadband vertical
             // ridges with a sudden rise in energy belong to percussion.
-            let steady = median(ids.map(|i| self.bins[i].power[k]));
-            let wide = median(
-                [-3, -2, -1, 0, 1, 2, 3]
-                    .map(|j: i32| mid.power[(k as i32 + j).clamp(0, HALF as i32) as usize]),
-            );
+            let steady = median(near.map(|power| power[k]));
+            let wide = median(band);
             let transient = ((power - steady * 1.18) / (power + 1e-12)).clamp(0., 1.);
             let broadband = wide / (wide + steady * 1.6 + 1e-12);
             let drum = (transient * (0.42 + 0.58 * broadband) + 0.28 * broadband).clamp(0., 1.);
@@ -270,9 +292,7 @@ impl Reader {
             let common = (left + right).norm_sqr();
             let side = (left - right).norm_sqr();
             let centre = common / (common + 6. * side + 1e-12);
-            let hz = k as f32 * (RATE as f32 / N as f32);
-            let register = ((hz - 83.) / 105.).clamp(0., 1.) * ((9200. - hz) / 5000.).clamp(0., 1.);
-            let voice = (1. - drum) * centre * register * (1. - 0.58 * broadband);
+            let voice = (1. - drum) * centre * self.plan.register[k] * (1. - 0.58 * broadband);
             self.drums[k] = a * drum;
             self.drums[mirror] = b * drum;
             self.vocal[k] = a * voice;
@@ -380,4 +400,54 @@ impl Reader {
         }
         a.blend(self.chunk[n + 1], (p - frame as f64) as f32)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn spectral_windows_replicate_both_edges_when_a_slot_is_reused() {
+    let samples = (0..N + HOP)
+        .map(|i| {
+            let ramp = i as f32 / N as f32;
+            [ramp, if i % 2 == 0 { ramp } else { -ramp }]
+        })
+        .collect();
+    let clip = Clip::new(Id([4; 32]), samples);
+    let plan = Plan::get();
+    let mut spectrum = Spectrum::default();
+    let mut scratch = vec![C::default(); plan.forward.get_inplace_scratch_len()];
+    for number in [0, 1] {
+        spectrum.fill(plan, number, &clip, &mut scratch);
+        let windows = spectrum.power.array_windows::<BAND>();
+        assert_eq!(windows.len(), BINS);
+        for (k, band) in windows.enumerate() {
+            let expected = std::array::from_fn(|j| {
+                let i = (k + j).saturating_sub(RADIUS).min(HALF);
+                spectrum.bins[i].norm_sqr() + spectrum.bins[(N - i) % N].norm_sqr()
+            });
+            assert_eq!(*band, expected);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ordered_power_ranks_keep_the_float_median_on_ties_and_unusual_inputs() {
+    let levels = [
+        0.,
+        f32::MIN_POSITIVE,
+        0.25,
+        1.,
+        100.,
+        f32::MAX,
+        f32::INFINITY,
+    ];
+    // Every location may switch between low and high power independently.
+    for i in 0..levels.len() - 1 {
+        for mask in 0..128u8 {
+            let powers = std::array::from_fn(|j| levels[i + usize::from(mask & (1 << j) != 0)]);
+            let majority = usize::from(mask.count_ones() >= 4);
+            assert_eq!(median(powers), levels[i + majority]);
+        }
+    }
+    assert_eq!(median([f32::NAN, 1., 2., 3., 4., 5., 6.]), 3.);
 }

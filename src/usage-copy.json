@@ -1,0 +1,6 @@
+{
+  "windows": "Sends playback, clicks, room joins and errors to PostHog with your DJ name, account and network address.",
+  "web": "Sends playback, clicks, room joins and errors to PostHog with your network address. Linked to your account when signed in.",
+  "settings": "Include the names of settings I changed",
+  "detail": "The list leaves out setting values and which Settings pages you opened."
+}

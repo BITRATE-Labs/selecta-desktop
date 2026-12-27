@@ -96,7 +96,7 @@ function mix(beats, given, moves = () => {}, { seed = 1, deaf = false } = {}) {
             beat: d.gridless ? 0 : beat,
             drop: d.drop * beat,
           },
-          ...{ level: smooth[i], heard: true, barOffset: 0, phraseOffset: 0 },
+          ...{ level: smooth[i], heard: true },
           ...{
             speed: d.speed * tempo,
             fader: d.fader,
@@ -109,6 +109,7 @@ function mix(beats, given, moves = () => {}, { seed = 1, deaf = false } = {}) {
           },
           ...{ bins: d.blind ? undefined : d.track.bins, key: d.key ?? "" },
           hasGrid: d.hasGrid,
+          tints: d.tints,
         };
       },
     });
@@ -116,7 +117,7 @@ function mix(beats, given, moves = () => {}, { seed = 1, deaf = false } = {}) {
       plan = direct(feed.signal, ids);
     log.push({
       ...{ now, s: { ...feed.signal }, plan, music: music.playing },
-      ...{ tints: [...feed.tints], sides: [...feed.sides] },
+      ...{ tints: [...feed.tints], cells: cellsOf(feed) },
       decks: decks.map((d, i) => ({
         ...{ at: d.at, low: d.low, playing: d.playing, track: d.track },
         audible: music.decks[i].audible,
@@ -138,9 +139,60 @@ function mix(beats, given, moves = () => {}, { seed = 1, deaf = false } = {}) {
   check(log);
   return read(log);
 }
+/** The cells by track: their size, colours and place. */
+const cellsOf = ({ cells: { decks, at, inks, meet } }) => ({
+  meet: [...meet],
+  /** How they were at the last drop. */
+  then: at.slice(12).join(),
+  list: decks.map((deck, i) => ({
+    ...{ deck, from: at[i * 3], lit: at[i * 3 + 1], size: at[i * 3 + 2] },
+    ink: [...inks.slice(i * 6, i * 6 + 6)],
+  })),
+});
+/** Two colours nobody takes for one. */
+const differ = (a, b) => {
+  const [x, y] = [a, b].map((c) =>
+    c.slice(0, 3).map((v) => v / Math.max(...c.slice(0, 3))),
+  );
+  return Math.hypot(...x.map((v, i) => v - y[i])) > 0.5;
+};
 /** True of any mix at all. */
 function check(log) {
   let changed = -99;
+  // Cells grow and shrink. None is ever there or gone from one picture to the
+  // next, none changes its colour, and the logo never covers where they meet.
+  log.forEach(({ cells: { list, meet } }, i) => {
+    assert.ok(list.length <= 4);
+    assert.ok(
+      !list.length || Math.abs(list.reduce((a, c) => a + c.size, 0) - 1) < 1e-5,
+    );
+    assert.ok(meet[3] === 0 || meet[1] < -0.55, "the point is behind the logo");
+    list.forEach((c, n) => {
+      assert.ok(!n || c.from >= list[n - 1].from);
+      for (const o of list.slice(0, n))
+        assert.ok(differ(c.ink, o.ink), "alike");
+    });
+    if (!i) return;
+    const was = log[i - 1].cells.list;
+    for (const c of list) {
+      const old = was.filter((o) => o.deck === c.deck);
+      const near = Math.min(...old.map((o) => Math.abs(o.size - c.size)));
+      if (was.length)
+        assert.ok(near < 0.1 || c.size < 0.1, `jumps to ${c.size}`);
+      if (
+        old.length === 1 &&
+        list.filter((o) => o.deck === c.deck).length === 1
+      )
+        assert.ok(
+          c.size < 0.1 ||
+            c.ink.every((x, k) => Math.abs(x - old[0].ink[k]) < 1e-4),
+          "another colour",
+        );
+    }
+    for (const o of was)
+      if (!list.some((c) => c.deck === o.deck))
+        assert.ok(o.size < 0.01 || !list.length, `gone at ${o.size}`);
+  });
   log.forEach(({ s, plan, now }, i) => {
     assert.ok(plan.mix >= 0 && plan.mix <= 1);
     assert.notEqual(plan.from, plan.scene);
@@ -213,6 +265,7 @@ const dim = (s) => s.punch <= 0.5;
 /** Pictures that are fully black, the way show.ts decides it. */
 const black = (m) => m.log.filter(({ s }) => s.due < 0.4 && !dim(s)).length;
 const ms = (beats) => (beats * 60000) / bpm;
+const size = (x, deck) => x.cells.list.find((c) => c.deck === deck)?.size ?? 0;
 const hold = (from, to, act) => (b, decks) =>
   b >= from && b < to && act(decks[1]);
 
@@ -223,9 +276,7 @@ const hold = (from, to, act) => (b, decks) =>
     m.list("drop", "double", "grow", "swap", "cut", "gone").length,
     0,
   );
-  assert.ok(
-    m.log.every(({ s }) => s.share === 0 && s.into < 0 && s.due === 99),
-  );
+  assert.ok(m.log.every(({ s }) => s.cells < 2 && s.into < 0 && s.due === 99));
 }
 // --- The build comes in and its drop is heard.
 {
@@ -239,12 +290,11 @@ const hold = (from, to, act) => (b, decks) =>
   assert.equal(open.now, drop.now, "opens on the hit");
   assert.equal(m.list("shut").length, 0);
   assert.equal(drop.deck, 1);
-  // Its colours seep in first and take over on the hit.
-  const [before, after] = [m.at(L - 4), m.at(L + 1)];
-  assert.ok(before.s.into === 1 && before.s.share > 0.2, "" + before.s.share);
-  assert.ok(m.at(20).s.share === 0);
-  assert.deepEqual(after.tints.slice(0, 6), before.tints.slice(6));
-  assert.equal(after.s.share, 0);
+  // Its cell opens with the fader and grows as its bass comes in.
+  const [before, after] = [m.at(L - 4), m.at(L + 6)].map((x) => size(x, 1));
+  assert.ok(m.at(L - 4).s.into === 1 && before > 0.01, "" + before);
+  assert.equal(m.at(20).s.cells, 1);
+  assert.ok(after > before + 0.2, `${before} to ${after}`);
   // Limit flashing saves up for it, and scenes wind up.
   assert.ok(
     m.log.every(({ now, s }) => now < L - 4 || now > L - 0.1 || s.due < 4.1),
@@ -495,8 +545,8 @@ for (const [name, second] of [
   const m = blend(undefined, second);
   assert.equal(m.list("grow", "drop", "double").length, 0, name + kinds(m));
   assert.ok(
-    m.at(60).s.share > 0.1 && m.at(60).s.into === 1,
-    name + ": still seeps",
+    size(m.at(60), 1) > 0.01 && m.at(60).s.into === 1,
+    name + ": still has a cell",
   );
 }
 // --- A drop mark in the wrong place: the waveform is right.
@@ -538,21 +588,15 @@ for (const apart of [0, 2]) {
   if (!apart) {
     const { plan, s } = m.at(L + 0.3);
     assert.ok(
-      plan.flew >= 0 ||
-        (plan.stamp >= 0 && (plan.force > 0 || plan.scene === "glitch")),
-      "the halves slam shut, or the logo and a full break",
+      plan.flew >= 0 || plan.force > 0 || plan.scene === "glitch",
+      "the halves slam shut, or a full break",
     );
-    // Each track keeps its own side and colours, before the hit and after.
+    // Each track keeps its own cell, before the hit and after.
     const hit = m.list("double")[0].frame;
-    for (let f = hit - 60; f < hit + 480; f++) {
-      const { s, sides } = m.log[f];
-      assert.equal(s.pair, f < hit ? 0 : 1, "both stay, " + (f - hit));
-      assert.equal(s.share, f < hit ? s.share : 0, "and do not mix");
-      sides.forEach((x, i) =>
-        assert.ok(Math.abs(x - m.log[hit].sides[i]) < 0.01, "a side turned"),
-      );
-      assert.ok(Math.abs(s.lean) <= 1);
-    }
+    for (let f = hit - 60; f < hit + 480; f++)
+      assert.equal(m.log[f].s.cells, 2, "both stay, " + (f - hit));
+    assert.ok(Math.abs(size(m.at(L + 8), 0) - 0.5) < 0.1);
+    assert.equal(s.broke, 0, "two are not broken into shards");
     assert.ok(s.drops === 1);
   }
 }
@@ -603,30 +647,8 @@ for (const byCross of [false, true]) {
     const line = Math.min(now % 32, 32 - (now % 32));
     assert.ok(line < 5, "changed at " + now);
   }
-  // The colours go over without a step.
-  m.log.slice(1).forEach((x, i) => {
-    const seen = ({ tints, s }) =>
-      [0, 1, 2].map((k) => tints[k] + (tints[k + 6] - tints[k]) * s.share);
-    const [a, b] = [seen(m.log[i]), seen(x)];
-    assert.ok(Math.max(...a.map((v, k) => Math.abs(v - b[k]))) < 0.06);
-  });
-}
-// --- The logo lands on the bar after a track has left.
-{
-  const m = mix(
-    60,
-    [
-      { track: long(), at: 8, fader: 1 },
-      { track: long(), at: 8, fader: 1 },
-    ],
-    (b, d) => (d[0].fader = Math.max(0, Math.min(1, (24 - b) / 8))),
-    // An order that is not on one of the logo's own scenes just then.
-    { seed: 3 },
-  );
-  const [gone] = m.list("gone"),
-    stamp = m.log.find((x) => x.plan.stamp >= 0);
-  assert.ok(stamp && stamp.now - gone.now < 4.1, kinds(m));
-  assert.ok(stamp.now % 4 < 0.1, "" + stamp.now);
+  // The cell goes over from one side to the other.
+  assert.ok(size(m.at(50), 1) < 0.3 && size(m.at(130), 1) > 0.7);
 }
 // --- A fader that is only tapped changes no colours for good.
 {
@@ -636,7 +658,7 @@ for (const byCross of [false, true]) {
     0,
     kinds(m),
   );
-  assert.ok(m.at(50).s.share < 0.01);
+  assert.equal(m.at(50).s.cells, 1);
 }
 // --- Three decks at once: nobody can say whose drop it will be.
 {
@@ -648,6 +670,131 @@ for (const byCross of [false, true]) {
   assert.equal(m.list("grow").length, 0, kinds(m));
   assert.equal(m.list("drop").length, 1, "it still lands: " + kinds(m));
   assert.equal(m.list("drop")[0].deck, 2);
+}
+// --- Two, three and four tracks, each with a cell as large as it is heard. They
+// come in one by one, all with the same cover, and leave one by one.
+for (const count of [2, 3, 4]) {
+  const same = [0.6, 0.05, 0.9, 0.3, 0.02, 0.5];
+  const m = mix(
+    count * 32 + 40,
+    Array.from({ length: count }, (_, i) => ({
+      ...{ track: long(), at: 40, fader: +!i, tints: same },
+    })),
+    (b, d) =>
+      d.forEach((x, i) => {
+        const out = b - count * 32 - 8 * i;
+        x.fader = b < i * 16 ? 0 : i < count - 1 && out > 0 ? 0 : 1;
+      }),
+  );
+  for (let n = 0; n < count; n++) {
+    const { list } = m.at(n * 16 + 14).cells;
+    assert.equal(list.length, n + 1);
+    for (const c of list)
+      assert.ok(Math.abs(c.size - 1 / (n + 1)) < 0.06, "" + c.size);
+  }
+  // The part of the picture is the size it was given.
+  const { list, meet } = m.at(count * 16 + 10).cells,
+    seen = list.map(() => 0);
+  for (let i = 0; i < 40000; i++) {
+    const [x, y] = [
+      ((i % 200) + 0.5) / 100 - 1,
+      (Math.floor(i / 200) + 0.5) / 100 - 1,
+    ];
+    const turn = Math.atan2(x - meet[0], y - meet[1]) / (2 * Math.PI) - meet[2];
+    seen[list.findLastIndex((c) => c.from <= turn - Math.floor(turn))] +=
+      1 / 40000;
+  }
+  list.forEach((c, i) =>
+    assert.ok(Math.abs(seen[i] - c.size) < 0.015, `${seen[i]} for ${c.size}`),
+  );
+  // Each one out: squeezed to nothing within four beats, and only one is left.
+  for (let n = 0; n < count - 1; n++)
+    assert.equal(size(m.at(count * 32 + 8 * n + 6), n), 0);
+  assert.equal(m.log.at(-1).cells.list.length, 1);
+  assert.equal(
+    m.log.at(-1).cells.list[0].lit,
+    0,
+    "alone it has no colour of its own",
+  );
+}
+// --- A cell follows the fader, the crossfader and the bass.
+for (const [name, act] of [
+  ["fader", (d) => (d[1].fader = 0.4)],
+  ["crossfader", (_, desk) => (desk.cross = -0.6)],
+  ["bass", (d) => (d[1].low = 0)],
+]) {
+  const m = mix(
+    64,
+    [
+      { track: long(), at: 40, fader: 1 },
+      { track: long(), at: 40, fader: 1, assign: 1 },
+      { track: long(), at: 40, fader: 1 },
+    ],
+    (b, d, desk) => b > 32 && act(d, desk),
+  );
+  assert.ok(
+    size(m.at(30), 1) > 0.28 && size(m.at(60), 1) < 0.22,
+    name + size(m.at(60), 1),
+  );
+}
+// --- Four that stop together make room for the next one.
+{
+  const m = mix(
+    112,
+    Array.from({ length: 4 }, () => ({ track: long(), at: 40, fader: 1 })),
+    (b, d) => {
+      if (b >= 32 && b < 40) d.forEach((x) => (x.playing = false));
+      if (b >= 40 && !d[0].playing)
+        Object.assign(d[0], {
+          ...{ id: "next", track: long(), at: 40, playing: true },
+        });
+    },
+  );
+  assert.equal(m.at(30).s.cells, 4);
+  assert.equal(m.log.at(-1).s.cells, 1, "the old ones are still there");
+}
+// --- Two even tracks: the music in them moves no border.
+{
+  const m = mix(96, [
+    { track: long(), at: 40, fader: 1 },
+    { track: long(), at: 40.5, fader: 1 },
+  ]);
+  const sizes = m.log.filter((x) => x.now > 16).map((x) => size(x, 0));
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) < 0.02);
+}
+// --- A level that hovers around audible opens no cell again and again.
+for (const [low, high] of [
+  [0.01, 0.045],
+  [0.02, 0.09],
+]) {
+  const m = mix(
+    96,
+    [
+      { track: long(), at: 40, fader: 1 },
+      { track: long(), at: 40 },
+    ],
+    (b, d) => (d[1].fader = b % 1.4 < 0.7 ? high : low),
+  );
+  let turns = 0;
+  m.log.forEach(
+    ({ s }, i) => (turns += +(i > 0 && s.cells !== m.log[i - 1].s.cells)),
+  );
+  assert.ok(turns <= 2, `${high}: ${turns} times`);
+}
+// --- A drop on top of two or three others breaks the cells into shards.
+for (const count of [2, 3]) {
+  const m = mix(112, [
+    ...Array.from({ length: count }, () => ({
+      track: long(),
+      at: 40,
+      fader: 1,
+    })),
+    { track: riser(), at: -16, fader: 1 },
+  ]);
+  assert.equal(m.at(L + 0.3).s.broke, 1, "" + count);
+  // Whatever the borders do from there, a shard is still the same track's.
+  assert.equal(m.at(L + 0.3).cells.then, m.at(L + 8).cells.then);
+  assert.notEqual(m.at(L - 1).cells.then, m.at(L + 8).cells.then);
 }
 // --- A third deck that is quiet, has no bass or comes in late takes nothing
 // from the drop of the second.

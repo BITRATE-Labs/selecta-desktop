@@ -1,5 +1,8 @@
 //! Optional reads. A lab profile can use only its own generated fixtures.
 mod selecta;
+#[cfg(test)]
+pub(crate) use selecta::fake;
+pub(crate) use selecta::{Listing, Partial, Refusal, Stored};
 mod vrdex;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -17,8 +20,19 @@ enum Mode {
     Offline,
     Lab(PathBuf),
 }
+#[cfg(test)]
+thread_local! {
+    /// The connection a desk made next on this thread uses.
+    pub(crate) static NEXT: std::cell::RefCell<Option<Services>> = const { std::cell::RefCell::new(None) };
+}
 impl Services {
-    pub fn new(root: &Path, scenario: &str) -> Self {
+    /// `keep` allows a saved sign-in. Portable and rehearsal copies never
+    /// leave one behind.
+    pub fn new(root: &Path, scenario: &str, keep: bool) -> Self {
+        #[cfg(test)]
+        if let Some(prepared) = NEXT.take() {
+            return prepared;
+        }
         let mode = match scenario {
             "" => Mode::Online,
             "group-one" | "group-review" | "group-damaged" | "group-revoked"
@@ -26,7 +40,10 @@ impl Services {
             _ => Mode::Offline,
         };
         Self {
-            selecta: selecta::Session::new(matches!(mode, Mode::Lab(_))),
+            selecta: selecta::Session::new(
+                matches!(mode, Mode::Lab(_)),
+                (keep && matches!(mode, Mode::Online)).then(|| root.join("Selecta.signin")),
+            ),
             mode,
         }
     }
@@ -43,8 +60,24 @@ impl Services {
             _ => bail!("Unknown connection"),
         }
     }
+    /// The account this app is signed in to, as the service names it.
+    pub fn selecta_member(&self) -> Option<String> {
+        self.selecta.member()
+    }
+    pub fn selecta_fixture(&self) -> bool {
+        matches!(self.mode, Mode::Lab(_)) && self.selecta.active()
+    }
     pub fn selecta_ready(&self) -> bool {
         self.selecta.active()
+    }
+    /// A member request for the rest of the desk. A refusal downcasts to
+    /// `Refusal`.
+    pub fn selecta_post(&self, path: &str, body: &Value) -> Result<Value> {
+        self.selecta.post(path, body)
+    }
+    /// Quit without a saved sign-in: give its key back.
+    pub fn close(&self) {
+        self.selecta.close();
     }
 }
 fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {

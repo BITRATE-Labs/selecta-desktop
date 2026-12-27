@@ -30,16 +30,9 @@ export function TrayPrompt() {
         {active.length > 0 && (
           <p role="alert">Active now: {active.join(", ")}.</p>
         )}
-        <p>These turn off until you open Selecta again:</p>
-        <ul>
-          <li>Sound and microphone</li>
-          <li>Controllers</li>
-          <li>Rooms</li>
-          <li>OBS audio and visuals</li>
-          <li>Agent control</li>
-        </ul>
         <p>
-          Any recording will stop and be saved. Loaded decks will be cleared.
+          In the tray, sound, recording, rooms and OBS stop. Loaded decks are
+          cleared.
         </p>
         {!active.length && (
           <label className="check">

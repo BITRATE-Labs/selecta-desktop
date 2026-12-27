@@ -1,7 +1,9 @@
 //! Straight 4/4 analysis from the editor's bounded stereo energy envelope.
 //! Run only on a worker. Detection uses no tags, cues or library identity.
 //! Suggestions may also be measured against a DJ's chosen straight grid.
+mod bounds;
 use crate::{HZ, beat};
+pub use bounds::{BpmRange, Measured};
 use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::array::from_fn;
@@ -28,12 +30,12 @@ pub struct Analysis {
     pub grid: u64,
     /// Cross-checked across independent stretches of this exact edit.
     pub recommended: bool,
-    pub bar_offset: u8,
-    pub phrase_offset: u8,
     pub pulse: f32,
     pub downbeat: f32,
-    pub phrasing: f32,
     pub cues: Vec<Suggestion>,
+    /// The phrases start an odd number of bars after the grid line.
+    #[serde(default)]
+    pub odd: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -350,7 +352,7 @@ fn phrases(
     grid: f64,
     step: f64,
     pinned_phase: Option<usize>,
-) -> (u8, u8, f32, Vec<Suggestion>) {
+) -> (usize, Vec<Suggestion>) {
     let bars = beats.len() / 4;
     let mut strength = vec![0.; bars];
     for (i, v) in strength.iter_mut().enumerate() {
@@ -379,7 +381,7 @@ fn phrases(
     if phase <= 2 && votes[0] > votes[phase] * 0.58 {
         phase = 0;
     }
-    // A deliberate phrase origin has the same weight for every bar.
+    // A chosen first phrase has the same weight for every bar.
     // A change just off that line is still eligible as a separate cue.
     let (phase, confidence) = pinned_phase.map_or((phase, confidence), |p| (p, 1.));
     let energy = |from: usize, to: usize| {
@@ -468,12 +470,7 @@ fn phrases(
         }
     }
     chosen.sort_by_key(|p| p.0);
-    (
-        (phase % 4) as u8,
-        (phase / 4) as u8,
-        confidence,
-        chosen.into_iter().map(|p| p.1).collect(),
-    )
+    (phase, chosen.into_iter().map(|p| p.1).collect())
 }
 
 fn envelope(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<(Vec<Band>, f32)> {
@@ -490,14 +487,13 @@ fn envelope(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<(Vec<Band
 
 /// Keep the independent estimate for comparison in the editor, but listen
 /// for changes on the deck's accepted grid when it has one. An arbitrary
-/// downbeat can be the anchor. Include earlier bars without shifting the
-/// DJ's 4-bar and 16-bar offsets.
+/// downbeat can be the anchor. With `phrase`, a phrase starts there.
 pub fn cues_for_grid(
     peaks: &[[u8; 4]],
     stride: usize,
     frames: usize,
     marks: crate::Marks,
-    pin_phase: bool,
+    phrase: bool,
 ) -> Option<Vec<Suggestion>> {
     marks.validate(frames).ok()?;
     let (data, _) = envelope(peaks, stride, frames)?;
@@ -506,11 +502,9 @@ pub fn cues_for_grid(
     // Aggregate the partial first beat too, without shifting later pulses.
     let bars = ((marks.grid + crate::Marks::OPENING_SLACK) / bar).floor() as usize;
     let origin = marks.grid - bars as f64 * bar;
-    let phase = pin_phase.then_some(
-        (bars + usize::from(marks.bar_offset) + 4 * usize::from(marks.phrase_offset)) % 16,
-    );
+    let phase = phrase.then_some(bars % 16);
     let pulses = aggregate(&data, origin / stride as f64, step / stride as f64);
-    Some(phrases(&pulses, origin, step, phase).3)
+    Some(phrases(&pulses, origin, step, phase).1)
 }
 
 /// Return no grid when a file has no usable pulse, or its waveform is too
@@ -536,7 +530,7 @@ pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysi
         grid = 0.;
     }
     let agg = aggregate(&data, grid / stride as f64, period);
-    let (bar_offset, phrase_offset, phrasing, cues) = phrases(&agg, grid, step, None);
+    let (phase, cues) = phrases(&agg, grid, step, None);
     // Agreement matters more than a single very strong snare or bass hit.
     // Compare beat phase across thirds, making the offset local to each
     // window. A loose intro may abstain. Never fit a live edit to this result.
@@ -555,12 +549,10 @@ pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysi
         bpm,
         grid: grid.round() as u64,
         recommended,
-        bar_offset,
-        phrase_offset,
         pulse,
         downbeat,
-        phrasing,
         cues,
+        odd: phase % 2 == 1,
     })
 }
 
@@ -568,9 +560,42 @@ impl Analysis {
     pub fn grid_for(&self, mut marks: crate::Marks) -> crate::Marks {
         marks.bpm = self.bpm;
         marks.grid = self.grid as f64;
-        marks.bar_offset = self.bar_offset;
-        marks.phrase_offset = self.phrase_offset;
         marks
+    }
+    /// The grid for a track that has none, if it is sure. 87 and 174 count
+    /// the same music: a tag keeps its count, and its number unless that
+    /// drifts away from the beat. A tag in a simple ratio to the measured
+    /// tempo leaves the question open: no grid. Any other tag is wrong.
+    pub fn grid_on(&self, e: &crate::Entry) -> Option<crate::Marks> {
+        if !self.recommended || !e.takes_grid() {
+            return None;
+        }
+        let mut found = self.grid_for(e.marks);
+        if !e.tagged {
+            return Some(found);
+        }
+        let tag = e.marks.bpm;
+        let counts = |r: &f64| (self.bpm * r - tag).abs() <= 1.;
+        if [2. / 3., 1.5, 0.75, 4. / 3., 0.8, 1.25].iter().any(counts) {
+            return None;
+        }
+        let Some(ratio) = [1., 0.5, 2.].into_iter().find(counts) else {
+            return Some(found);
+        };
+        found.bpm = self.bpm * ratio;
+        if (found.bpm - tag).abs() < 0.031 {
+            found.bpm = tag;
+        }
+        found.grid = self.downbeat_for(found.bpm);
+        Some(found)
+    }
+    fn downbeat_for(&self, bpm: f64) -> f64 {
+        // One slow bar is two fast ones. Start with the one the phrases do.
+        if bpm < self.bpm * 0.75 && self.odd {
+            self.grid as f64 + 4. * beat(self.bpm)
+        } else {
+            self.grid as f64
+        }
     }
 }
 

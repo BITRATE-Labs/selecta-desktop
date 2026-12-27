@@ -137,7 +137,6 @@ impl Study {
             cue: 0.,
             grid: 0.,
             drop: (64. * beat(f64::from(self.bpm))).round(),
-            ..Default::default()
         };
         e.tagged = true;
         e.has_grid = true;

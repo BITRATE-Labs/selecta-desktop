@@ -1,3 +1,4 @@
+import { WasmBuffers } from "./wasm-buffers.ts";
 // The room listener compiled from room/src/stage/listen.rs. All protocol,
 // encryption, version checks and mixing happen inside the wasm module.
 // Text crosses as UTF-8 bytes: AudioWorklets have no TextEncoder/Decoder.
@@ -7,12 +8,6 @@ export type Outcome =
   { ok: true } | { ok: false; ended: boolean; reason: Uint8Array };
 
 type Exports = {
-  memory: WebAssembly.Memory;
-  alloc(n: number): number;
-  dealloc(p: number, n: number): void;
-  out_ptr(): number;
-  out_len(): number;
-  seed(p: number): void;
   open(c: number, cl: number, n: number, nl: number, rate: number): number;
   restart(now: number): void;
   receive(lane: number, p: number, n: number, now: number): number;
@@ -31,28 +26,7 @@ type Exports = {
   problem(p: number, n: number): void;
 };
 
-export class Ear {
-  private x: Exports;
-  constructor(module: WebAssembly.Module, seed: Uint8Array) {
-    this.x = new WebAssembly.Instance(module).exports as unknown as Exports;
-    this.call(seed, (p) => this.x.seed(p));
-  }
-  private call<T>(bytes: Uint8Array, f: (p: number, n: number) => T): T {
-    const p = this.x.alloc(bytes.length);
-    new Uint8Array(this.x.memory.buffer, p, bytes.length).set(bytes);
-    try {
-      return f(p, bytes.length);
-    } finally {
-      this.x.dealloc(p, bytes.length);
-    }
-  }
-  private out(): Uint8Array {
-    return new Uint8Array(
-      this.x.memory.buffer,
-      this.x.out_ptr(),
-      this.x.out_len(),
-    ).slice();
-  }
+export class Ear extends WasmBuffers<Exports> {
   private outcome(code: number): Outcome {
     if (code === 0) return { ok: true };
     return { ok: false, ended: code === 2, reason: this.out() };

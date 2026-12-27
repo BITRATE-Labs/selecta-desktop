@@ -88,19 +88,12 @@ export function FirstRun({
     return (
       <Pop title="Welcome to Selecta" close={finish}>
         <NameStep
-          optional
-          hint="Optional. Other DJs see this name in rooms."
-          action="Open decks"
           done={finish}
-          skipAction="Customize"
-          skip={(name) => {
+          customize={(name) => {
             saveName(name);
             customize(true);
           }}
         />
-        <p className="setupNote">
-          Your sessions are recorded on this computer by default.
-        </p>
       </Pop>
     );
   const row = (
@@ -112,7 +105,7 @@ export function FirstRun({
     <button type="button" className="setupRow" onClick={() => open(tool)}>
       <span>
         <strong>{label}</strong>
-        <small>{status}</small>
+        {status && <small>{status}</small>}
       </span>
       <span>{action} ›</span>
     </button>
@@ -130,7 +123,7 @@ export function FirstRun({
       <div className="firstRun">
         {step === 1 ? (
           <>
-            <LoadOptions wizard smart={s.deck_settings.smart_load} />
+            <LoadOptions wizard />
             <label className="check">
               <input
                 type="checkbox"
@@ -145,12 +138,12 @@ export function FirstRun({
               <span>
                 <strong>Smart Load</strong>
                 <small>
-                  Double-click to pick a deck automatically and lower its fader
-                  to zero. Audible decks stay protected.
+                  Double-click loads the quietest deck, fader to zero.
                 </small>
               </span>
             </label>
             <PickupSettings wizard />
+            <AnalyticsPreferences expanded />
           </>
         ) : (
           <>
@@ -168,7 +161,7 @@ export function FirstRun({
               "Music folders",
               lib.songs.length
                 ? lib.songs.length.toLocaleString() + " tracks in your library"
-                : "Add tracks from this computer",
+                : "",
               "Add music",
             )}
             {row(
@@ -178,24 +171,21 @@ export function FirstRun({
                 ? "Linked"
                 : lib.discovery?.database || lib.discovery?.files.length
                   ? "Library detected"
-                  : "Choose a library or XML file",
+                  : "",
               "Open",
             )}
             {row(
               "linked-libraries",
               "Music libraries",
-              collections.length
-                ? collections.join(", ") + " linked"
-                : "Import crates or playlists",
+              collections.length ? collections.join(", ") + " linked" : "",
               "Open",
             )}
             {row(
               "beatport",
               "Beatport",
-              signed ? "Signed in" : "Connect your Beatport account",
+              signed ? "Signed in" : "",
               signed ? "Open" : "Connect",
             )}
-            <AnalyticsPreferences expanded />
           </>
         )}
         <div className="setupControls">

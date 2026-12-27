@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { coverCache, embeddedCover } from "../src/cover.ts";
+import { TemporaryFiles } from "../src/temporary-files.ts";
 import { music, page } from "../src/commands.ts";
 
 const be = (n: number) => [
@@ -43,6 +44,10 @@ test("browser cover request prefers the front over fallback and rejects non-imag
   assert.equal(
     await embeddedCover(new Blob([tag(4, picture(3)).subarray(0, -1)])),
     null,
+  );
+  assert.equal(
+    await embeddedCover(new Blob([tag(3, picture(18), picture(3, [0]))])),
+    expected,
   );
 });
 test("FLAC picture block and WAV ID3 after audio", async () => {
@@ -106,6 +111,12 @@ test("oversized tags do not trigger full reads, misses are bounded and concurren
   assert.deepEqual(await Promise.all([read("a"), read("a")]), [null, null]);
   assert.equal(reads, 1);
   assert.ok(bytes > 0 && bytes <= 65536);
+  const before = bytes;
+  assert.equal(await embeddedCover(new Sample([tag(2, picture(3))])), null);
+  const unsynced = tag(4, picture(3));
+  unsynced[5] = 128;
+  assert.equal(await embeddedCover(new Sample([unsynced])), null);
+  assert.equal(bytes - before, 24);
   for (let i = 0; i < 100; i++) await read(String(i));
   await read("a");
   assert.equal(reads, 102);
@@ -124,4 +135,48 @@ test("a denied file can reconnect and retagged files invalidate the cover", asyn
   read.forget("deck");
   assert.equal(await read("deck"), null);
   assert.equal(calls, 3);
+});
+
+test("disconnect during artwork decoding cannot show that cover on the next visit", async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  class Slow extends File {
+    override slice(from: number, to: number) {
+      const part = super.slice(from, to);
+      const read = part.arrayBuffer.bind(part);
+      part.arrayBuffer = async () => {
+        started.resolve();
+        await resume.promise;
+        return read();
+      };
+      return part;
+    }
+  }
+  const files = new TemporaryFiles((ids) => ids.forEach(cover.forget));
+  const cover = coverCache(async (id) => {
+    const file = await files.file(id, false);
+    assert(file);
+    return file;
+  });
+  const visit = (file: File) => {
+    const controller = new AbortController();
+    const source = {
+      kind: "desktop" as const,
+      signal: controller.signal,
+      read: async () => file,
+    };
+    files.remember("deck", source, file);
+    return controller;
+  };
+  const first = visit(new Slow([tag(3, picture(3))], "song.mp3"));
+  const old = cover("deck");
+  await started.promise;
+  first.abort();
+  const second = visit(new File([tag(3, picture(3))], "song.mp3"));
+  assert.equal(await cover("deck"), expected);
+  resume.resolve();
+  assert.equal(await old, null);
+  assert.equal(await cover("deck"), expected);
+  second.abort();
+  assert.equal(await cover("deck"), null);
 });

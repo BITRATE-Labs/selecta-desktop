@@ -235,7 +235,7 @@ impl Usage {
         };
         json!({"enabled":st.config.enabled,"configured":!st.config.project_token.is_empty(),"region":st.config.region,"status":status})
     }
-    pub fn configure(&self, choice: Choice) -> Result<()> {
+    pub fn configure(&self, choice: Choice) -> Result<bool> {
         let mut state = self.state.lock();
         let config = Config {
             enabled: choice.enabled,
@@ -246,8 +246,9 @@ impl Usage {
                 .unwrap_or_else(|| state.config.project_token.clone()),
         };
         config.valid()?;
-        if config == state.config && (!config.enabled || state.stream.is_some()) {
-            return Ok(());
+        let changed = config != state.config;
+        if !changed && (!config.enabled || state.stream.is_some()) {
+            return Ok(false);
         }
         if !config.enabled {
             state.stream = None;
@@ -259,7 +260,7 @@ impl Usage {
         state.config = config;
         state.stream = next;
         state.capture(Metric::UsageEnabled);
-        Ok(())
+        Ok(changed)
     }
     pub fn capture(&self, event: Metric) {
         if let Some(st) = self.state.try_lock() {

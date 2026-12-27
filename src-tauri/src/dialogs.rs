@@ -235,7 +235,7 @@ mod tests {
                 });
                 let d = first("Cancel");
                 assert_eq!(d.title, "Selecta");
-                assert!(d.text.contains("recording is saved"), "{d:?}");
+                assert!(d.text.contains("decks are cleared"), "{d:?}");
                 assert_eq!(d.labels().len(), 2, "{d:?}");
                 assert!(d.answer("Nothing", SOON).is_err());
                 d.answer(press, SOON).unwrap();

@@ -38,8 +38,8 @@ def hit_count(cues, marks, tolerance):
     return total
 
 
-def grid_marks(grid, beat, offset, span, frames):
-    beat_index = offset % span
+def grid_marks(grid, beat, span, frames):
+    beat_index = 0
     while grid + beat_index * beat < frames:
         yield round(grid + beat_index * beat)
         beat_index += span
@@ -66,7 +66,7 @@ def metrics(scores):
         "abs_offset_p90": pct([abs(s["median"]) for s in valid], .90),
         "memoryPoints": len(cues),
         **{key: sum(s[key] for s in scores)
-           for key in ("at64", "at16", "atPip", "nearPip")},
+           for key in ("atPip", "nearPip")},
         "marks": sum(s["marks"] for s in scores),
         "late_bass": sum(s["late"] for s in scores),
     }
@@ -77,7 +77,7 @@ def compare(r, result):
            "answered":bool(result),"bpm":r["bpm"],"tempo":False,"beat":False,
            "down":False,"auto":False,"cues":[None]*len(r["cues"]),
            "pred":[None]*len(r["cues"]),"marks":0,"late":0,
-           "at64":0,"at16":0,"atPip":0,"nearPip":0}
+           "atPip":0,"nearPip":0}
     if result is None:
         return row
     step=2880000/result["bpm"]
@@ -87,7 +87,6 @@ def compare(r, result):
     tempo=abs(result["bpm"]-r["bpm"])<=.050001
     beat=tempo and covered(delay)
     down=beat and covered([x*step/48 for x in bars])
-    off=result["bar_offset"]*4+result["phrase_offset"]*16
     predictions=[m["at"] for m in result["cues"]]
     row.update(tempo=tempo,beat=beat,down=down,
                guess=result["bpm"],median=round(statistics.median(delay),2),
@@ -95,18 +94,15 @@ def compare(r, result):
                bar=round(statistics.median(bars),3),marks=len(predictions),
                late=sum("bass_at" in m for m in result["cues"]),
                pulse=round(result["pulse"],4),downbeat=round(result["downbeat"],4),
-               phrase=round(result["phrasing"],4),auto=result.get("recommended",False))
+               auto=result.get("recommended",False))
     if tempo:
         cues = r["cues"]
         assert sorted(set(cues)) == cues and sorted(set(predictions)) == predictions
         reference_beat = 2880000 / r["bpm"]
-        for span in (16, 64):
-            marks = grid_marks(start, step, off, span, r["frames"])
-            row[f"at{span}"] = hit_count(cues, marks, reference_beat / 2)
         row["atPip"] = hit_count(cues, predictions, reference_beat / 2)
         row["nearPip"] = hit_count(cues, predictions, 8.5 * reference_beat)
         # Rounded distances below are only diagnostic, never used for counts.
-        row["cues"]=[round(phase((c-start)/step-off,64),2) for c in cues]
+        row["cues"]=[round(phase((c-start)/step,64),2) for c in cues]
         if predictions:
             row["pred"]=[round(min(abs(c-p)/step for p in predictions),2) for c in r["cues"]]
     return row
@@ -131,7 +127,7 @@ def run(args):
     groups["steady"]=metrics([r for r in scores if r["stable"]])
     for name,v in groups.items():
         print(name,*(str(k)+"="+str(v[k]) for k in
-            ["n","answered","bpm","beat","down","auto","autoDown","offset_ms_median","abs_offset_p90","memoryPoints","at64","atPip","nearPip"]))
+            ["n","answered","bpm","beat","down","auto","autoDown","offset_ms_median","abs_offset_p90","memoryPoints","atPip","nearPip"]))
     print("Seconds",round(elapsed,2),"set",args.part)
     verdict={"groups":groups,"seconds":round(elapsed,3),"part":args.part,
        "criteria":{"tempo_bpm":.05,"grid_ms":30,"grid_coverage":.9,"cue_beats":.5,

@@ -89,7 +89,7 @@ impl Midi {
                 let inputs: Vec<_> = self.ports.lock().iter().map(|p| p.id.clone()).collect();
                 ensure!(
                     !inputs.is_empty(),
-                    "Open MIDI Learn and choose Connect / rescan MIDI first."
+                    "Connect a controller in MIDI Learn first."
                 );
                 self.set_aside(desk);
                 let now = Instant::now();

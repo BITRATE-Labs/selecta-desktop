@@ -1,10 +1,11 @@
 //! Map physical gestures to the exact same checked session requests as the UI.
 //! No paths, headphone controls or controller preferences travel over a room.
 use super::*;
-use crate::midi::{
-    self,
-    feedback::{self, Panel},
-};
+use crate::midi;
+mod holds;
+mod local;
+mod pads;
+mod panel;
 use std::time::{Duration, Instant};
 const PREVIEW: u8 = 1;
 const TOUCH: u8 = 2;
@@ -241,15 +242,103 @@ fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_ze
     assert!(waiting());
 }
 
+#[test]
+fn a_listeners_press_waits_for_the_window_and_a_knob_does_not() {
+    use selecta_room::stage::{Access, Person, View};
+    let (_root, desk) = super::agent::tests::desk("listener");
+    desk.midi.test_ports();
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    desk.dispatch(json!({"cmd":"control","change":{"op":"select","side":0,"id":id}}))
+        .unwrap();
+    until("never loaded", &|| {
+        deck().id == id && desk.prepared(0).is_ok()
+    });
+    let (live, status) = {
+        let mode = desk.mode.lock();
+        let s = mode.session().unwrap();
+        (s.live.clone(), s.status.clone())
+    };
+    let room = |access, open| {
+        let mut view = View {
+            people: vec![Person {
+                role: Actor::Solo,
+                access,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        view.settings.open_control = open;
+        status.lock().group = Some(view);
+    };
+    let midi_on = |target: &str, value: f64, down: bool| {
+        let g = Gesture {
+            target: target.into(),
+            value,
+            down,
+            bank: None,
+            fine: false,
+        };
+        desk.midi_gesture("lab-flx", g).unwrap();
+        desk.snapshot(true)["press"].clone()
+    };
+    let midi = |name: &str, value, down| midi_on(&format!("a.{name}"), value, down);
+    // A move still on its way to the mixer brings the old owner back.
+    let owner = |who| {
+        until("the owner stayed", &|| {
+            live.lock().mix.board.decks[0].owner = who;
+            deck().owner == who
+        });
+    };
+    owner(None);
+    room(Access::Listener, false);
+    let press = midi("play", 1., true);
+    assert_eq!((&press["op"], &press["id"]), (&json!("play"), &json!(id)));
+    assert_eq!(desk.snapshot(true)["press"], Value::Null, "It comes once");
+    assert_eq!(midi("hold", 1., true)["op"], "cue_on");
+    assert_eq!(midi("hold", 0., false), Value::Null);
+    assert_eq!(midi("pad3", 1., true)["side"], 0);
+    // Knobs, faders and wheels, also those that move the track.
+    for (name, value) in [
+        ("high", 0.2),
+        ("fader", 0.4),
+        ("scan", 3.),
+        ("beatwheel", 1.),
+    ] {
+        assert_eq!(midi(name, value, true), Value::Null, "{name}");
+    }
+    assert!(!deck().playing && !deck().holding);
+    // Asking to join gives no right to a deck that another DJ holds.
+    owner(Some(Actor::Dj(2)));
+    assert_eq!(midi("play", 1., true), Value::Null);
+    // A copy only reads that deck. The free deck beside it takes the copy.
+    assert_eq!(midi_on("b.copydeck", 1., true)["op"], "copy_deck");
+    // A sampler pad without a sample plays nothing.
+    desk.dispatch(json!({"cmd":"bank","side":0,"bank":"sampler","page":0}))
+        .unwrap();
+    assert_eq!(midi("pad3", 1., true), Value::Null);
+    room(Access::Listener, true);
+    assert_eq!(midi("play", 1., true)["op"], "play");
+    owner(None);
+    // The window sends the same press once the room has made them a DJ.
+    room(Access::Member, false);
+    let press = json!({"op":"play","side":0,"id":id,"rev":deck().rev});
+    desk.dispatch(json!({"cmd":"control","change":press}))
+        .unwrap();
+    assert_eq!(desk.snapshot(true)["press"], Value::Null);
+    until("never played", &|| deck().playing);
+}
+
 thread_local! {
     // Set only while this thread submits a smart double-click load.
     static SMART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn silent(live: &Live) -> bool {
-    let idle =
-        |b: &Board| b.decks.iter().all(|d| !d.playing && !d.jog.moving()) && b.sampler.mask == 0;
-    idle(&live.mix.board) && idle(&live.mix.forecast().2)
 }
 
 #[test]
@@ -324,302 +413,8 @@ impl Desk {
             _ => {}
         }
     }
-    pub(super) fn dual(&self, i: usize) -> Result<()> {
-        ensure!(i < 4, "Dual control requires a hardware deck");
-        let l = i & 1;
-        let owners = {
-            let mode = self.mode.lock();
-            let s = mode.session()?;
-            let board = s.planned();
-            let (me, shared) = {
-                let status = s.status.lock();
-                (status.role, status.shared_control())
-            };
-            let mut p = self.pads.lock();
-            if !p.dual[l] {
-                for n in [l, l + 2] {
-                    let d = board.decks[n];
-                    ensure!(
-                        !self.audio.input_enabled(n) || self.audio.local.lock().input[n] != 1,
-                        "Switch deck {} to a computer input first",
-                        n + 1
-                    );
-                    ensure!(
-                        d.ready(),
-                        "Load decks {} and {} for dual control",
-                        l + 1,
-                        l + 3
-                    );
-                    ensure!(
-                        shared || d.owner.is_none() || d.owner == Some(me),
-                        "Your friend owns deck {}",
-                        n + 1
-                    );
-                    p.links[n] = (d.id, d.rev);
-                }
-            }
-            let mut owners = [0; DECKS];
-            for n in [l, l + 2] {
-                p.repeats[n] = None;
-                owners[n] = std::mem::take(&mut p.owners[n]);
-            }
-            p.dual[l] = !p.dual[l];
-            owners
-        };
-        self.release_holds(owners);
-        Ok(())
-    }
-
-    /// Repeat only the held four-beat command, never a pending play/load.
-    /// Late timer ticks are discarded instead of catching up in a burst.
-    pub fn repeat_jumps(&self, now: Instant) {
-        let due = {
-            let mut p = self.pads.lock();
-            if p.repeats.iter().all(Option::is_none) {
-                return;
-            }
-            let mut due = [None; DECKS];
-            for (i, slot) in p.repeats.iter_mut().enumerate() {
-                let Some(repeat) = slot else { continue };
-                if now >= repeat.until
-                    || now.saturating_duration_since(repeat.next) > Duration::from_millis(300)
-                {
-                    *slot = None;
-                } else if now >= repeat.next {
-                    due[i] = Some(repeat.change);
-                    repeat.next = now + Duration::from_millis(168);
-                }
-            }
-            due
-        };
-        for m in due.into_iter().flatten() {
-            let valid = {
-                let mode = self.mode.lock();
-                mode.session().is_ok_and(|s| {
-                    let board = s.planned();
-                    let d = board.decks[m.side];
-                    let limit = d.pos + m.value * beat(d.marks.bpm);
-                    d.ready()
-                        && (d.id, d.rev) == (m.id, m.rev)
-                        && (0.0..d.length as f64).contains(&limit)
-                        && s.status.lock().online
-                })
-            };
-            if !valid || self.control(m).is_err() {
-                self.pads.lock().repeats[m.side] = None;
-            }
-        }
-    }
-    pub fn jump_pages(&self) -> [[i16; 8]; 2] {
-        self.data.lock().catalog.jumps()
-    }
-    /// Whether a jump from the controller would be heard now.
-    pub(crate) fn on_air(&self) -> bool {
-        let mode = self.mode.lock();
-        mode.session().is_ok_and(|s| {
-            self.audio.input_live() || s.status.lock().with_djs() || !silent(&s.live.lock())
-        })
-    }
-    /// An audio switch nobody confirmed must not cut sound. `strict` also
-    /// protects a room or a recording the DJ started. An automatic one carries
-    /// on through a switch. An output that already stopped loses nothing.
-    pub(super) fn interruptible(&self, s: &Session, strict: bool) -> Result<()> {
-        if !self.audio.status.lock().running {
-            return Ok(());
-        }
-        let solo = s.status.lock().role == Actor::Solo;
-        let input = self.audio.input_live();
-        let live = s.live.lock();
-        // The interface looks for this sentence to ask the DJ.
-        ensure!(
-            !input
-                && silent(&live)
-                && (!strict || (solo && live.recorder.as_ref().is_none_or(|r| r.automatic))),
-            "Something started playing or recording. Audio unchanged."
-        );
-        Ok(())
-    }
-    pub(crate) fn external_channels(&self) -> [bool; DECKS] {
-        let local = self.audio.local.lock();
-        std::array::from_fn(|i| i < 4 && local.input[i] == 1)
-    }
-    pub fn feedback_panel(&self) -> Option<Panel> {
-        let mut external = self.external_channels();
-        if let Some(panel) = self.midi.test_lights(&mut external) {
-            return Some(panel);
-        }
-        let (b, h, level) = {
-            let mode = self.mode.lock();
-            let session = mode.session().ok()?;
-            let mut live = session.live.lock();
-            (
-                live.mix.board,
-                live.mix.phones,
-                std::mem::take(&mut live.mix.pre_fader),
-            )
-        };
-        let key = {
-            let entries = self.lib.entries.read();
-            b.decks.map(|d| {
-                entries
-                    .get(&d.id)
-                    .map(|e| feedback::key(&e.key))
-                    .unwrap_or(0)
-            })
-        };
-        let (cue_bits, linked, jumps) = {
-            let data = self.data.lock();
-            let linked = std::array::from_fn(|i| {
-                data.links.iter().any(|pair| {
-                    (0..2).any(|k| {
-                        b.decks[i].ready()
-                            && b.decks[i].id == pair.ids[k]
-                            && b.decks[i].marks == pair.marks[k]
-                            && b.decks.iter().enumerate().any(|(j, d)| {
-                                i != j
-                                    && d.ready()
-                                    && d.id == pair.ids[k ^ 1]
-                                    && d.marks == pair.marks[k ^ 1]
-                            })
-                    })
-                })
-            });
-            let bits = b.decks.map(|d| {
-                if !d.ready() {
-                    0
-                } else {
-                    (0..16).fold(0u16, |bits, n| {
-                        bits | (u16::from(data.catalog.point(d.id, n).is_some()) << n)
-                    })
-                }
-            });
-            (bits, linked, data.catalog.jumps())
-        };
-        let p = self.pads.lock();
-        Some(Panel {
-            board: b,
-            phones: h,
-            level,
-            external,
-            key,
-            cue_bits,
-            modes: p.banks.map(Bank::code),
-            pages: p.pages,
-            flash: p.flash,
-            jumps,
-            shift: p.shift,
-            quant: p.quant,
-            lead: b.tempo_master,
-            camelot: !p.classic,
-            key_step: 0,
-            linked,
-            bend_only: p.bend_only,
-            time: p.time,
-        })
-    }
-    fn owned_hold(&self, i: usize, mask: u8, down: bool) {
-        let mut p = self.pads.lock();
-        let paired = i < 4 && p.dual[i & 1] && mask & (PREVIEW | MOTION) != 0;
-        for j in [i, i ^ 2] {
-            if j == i || paired {
-                if down {
-                    p.owners[j] |= mask
-                } else {
-                    p.owners[j] &= !mask
-                }
-            }
-        }
-    }
-    /// The controller is gone.
-    pub fn release_hardware(&self) {
-        self.midi.clear_positions();
-        // A missing controller cannot send the OFF edge of the mic switch.
-        self.audio.mic_off();
-        self.let_go();
-        let mut p = self.pads.lock();
-        p.layer = [false; DECKS];
-        p.dual = [false; 2];
-    }
-    /// End everything the controller holds down.
-    pub(crate) fn let_go(&self) {
-        self.voice_keys.talk(false);
-        let owners = {
-            let mut p = self.pads.lock();
-            p.repeats = [None; DECKS];
-            p.layer_key = [false; 2];
-            p.shift = [false; DECKS];
-            std::mem::take(&mut p.owners)
-        };
-        self.release_holds(owners)
-    }
-    fn release_holds(&self, owners: [u8; DECKS]) {
-        let mode = self.mode.lock();
-        let Ok(s) = mode.session() else { return };
-        let board = s.planned();
-        for (i, bits) in owners.into_iter().enumerate() {
-            let d = &board.decks[i];
-            if !d.ready() {
-                continue;
-            }
-            for (flag, op) in [
-                (PREVIEW, Op::CueOff),
-                (MOTION, Op::LetGo),
-                (PAD_FX, Op::PadFx),
-                (PIANO, Op::Keyboard),
-            ] {
-                if bits & flag != 0 {
-                    let _ = s.request(Change::new(i, op, 0.).on(d));
-                }
-            }
-        }
-    }
-    fn match_key(&self, board: &Board, i: usize, other: usize) -> Result<f64> {
-        ensure!(
-            i != other && board.decks[other].ready(),
-            "Choose a loaded tempo source first"
-        );
-        let entries = self.lib.entries.read();
-        let code = |side: usize| {
-            entries
-                .get(&board.decks[side].id)
-                .map(|e| feedback::key(&e.key))
-                .unwrap_or(0)
-        };
-        let (from, to) = (code(i), code(other));
-        ensure!(from > 0 && to > 0, "Enter keys for both edits first");
-        // Major and relative minor share a circle position. Move by the
-        // shortest signed interval to the other deck's current position.
-        let delta = ((to - 1) / 2) as i8 + board.decks[other].semitones() - ((from - 1) / 2) as i8;
-        Ok(((delta + 6).rem_euclid(12) - 6) as f64)
-    }
-    /// Where the desk has a switch or selector that stays where it is put, in
-    /// the controller's own numbers. None if moving it to `x` does nothing.
-    pub(crate) fn switch(&self, target: &str, x: f64) -> Option<f64> {
-        let (side, name) = target.split_once('.')?;
-        let i = midi::deck_side(side).unwrap_or(0);
-        let board = self.mode.lock().session().ok()?.planned();
-        let local = *self.audio.local.lock();
-        Some(match name {
-            "mic" if x == 0. || self.audio.mic_enabled() => f64::from(local.mic),
-            "input" => f64::from(local.input[i]),
-            "line" => f64::from(u8::from(local.line[i])),
-            "assign" => f64::from(board.decks[i].assign),
-            "beatselect" => f64::from(board.beat_fx.effect),
-            // The same place on the selector, whatever the desk calls it.
-            "beattarget" if beat_target(x) == board.beat_fx.target as f64 => x,
-            "beattarget" => f64::NAN,
-            _ => return None,
-        })
-    }
     pub fn midi_gesture(&self, port: &str, g: Gesture) -> Result<()> {
-        let hit = self.activity.enabled().then(|| (g.target.clone(), g.down));
-        let result = input::from(InputSource::Midi, || self.perform_midi(port, g));
-        if result.is_ok()
-            && let Some((target, down)) = hit
-        {
-            self.activity.note(&target, InputSource::Midi, down);
-        }
-        result
+        input::from(InputSource::Midi, || self.perform_midi(port, g))
     }
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
@@ -654,34 +449,12 @@ impl Desk {
                 _ => None,
             };
             if let Some(action) = local {
-                let mut live = s.live.lock();
-                let phones = &mut live.mix.phones;
-                let level = match name {
-                    "phones" => Some(phones.level),
-                    "blend" => Some(phones.blend),
-                    _ => None,
-                };
-                if let Some(target) = level
-                    && !self.midi.take_axis(port, &g, f64::from(target), false)
-                {
-                    return Ok(());
-                }
-                return action.apply(phones);
+                return self.midi_monitor(s, port, &g, action);
             }
             s.planned()
         };
         let d = board.decks[i];
-        let target = match name {
-            "booth" | "miclow" | "michigh" | "miclevel" => {
-                midi::local_axis(name, &self.audio.local.lock())
-            }
-            _ => midi::board_axis(name, i, &board),
-        };
-        if let Some(target) = target
-            && !self
-                .midi
-                .take_axis(port, &g, target, name == "pitch" && d.held_bpm.is_some())
-        {
+        if !self.midi_axis(port, &g, name, i, &board) {
             return Ok(());
         }
         if let Some(which) = name.strip_prefix("fx") {
@@ -699,76 +472,14 @@ impl Desk {
             return self.control(Change::new(0, Op::SelectFx, f64::from(selected.index())));
         }
         if let Some(kind) = name.strip_prefix("bank") {
-            let bank = match kind {
-                "jump" => Bank::Jump,
-                "loop" => Bank::Loop,
-                "hot" => Bank::Hot,
-                "fx" => Bank::Fx,
-                "fx2" => Bank::Fx2,
-                "keyboard" => Bank::Keyboard,
-                "key" => Bank::Key,
-                "sampler" => Bank::Sampler,
-                _ => bail!("Unknown pad bank"),
-            };
-            return self.bank(i, bank, 0);
+            return self.midi_bank(i, kind);
         }
         if let Some(num) = name
             .strip_prefix("padhold")
             .or_else(|| name.strip_prefix("pad"))
             .or_else(|| name.strip_prefix("shiftpad"))
         {
-            let slot = num.parse::<usize>()?;
-            ensure!((1..=8).contains(&slot), "Unknown pad");
-            let (bank, page) = if let Some((mode, page)) = g.bank {
-                let bank = Bank::from_mode(mode)?;
-                if g.down {
-                    self.bank(i, bank, page)?
-                }
-                (bank, page)
-            } else {
-                let p = self.pads.lock();
-                (p.banks[i], p.pages[i])
-            };
-            if !g.down && !matches!(bank, Bank::Fx | Bank::Fx2 | Bank::Keyboard) {
-                return Ok(());
-            }
-            if g.bank.is_none()
-                && matches!(bank, Bank::Fx | Bank::Fx2 | Bank::Keyboard)
-                && !name.starts_with("padhold")
-            {
-                bail!("Learn a held pad for this mode")
-            }
-            if bank == Bank::Sampler && g.down {
-                let code = f64::from(page) * 8. + slot as f64;
-                return self.control(
-                    Change::new(
-                        i,
-                        Op::Sample,
-                        if name.starts_with("shift") {
-                            -code
-                        } else {
-                            code
-                        },
-                    )
-                    .on(&d),
-                );
-            }
-            self.pad(
-                i,
-                slot - 1,
-                Some((d.id, d.rev, bank, page)),
-                g.down,
-                name.starts_with("shift"),
-            )?;
-            if g.down {
-                if bank == Bank::Keyboard {
-                    self.owned_hold(i, PIANO, true)
-                }
-                if matches!(bank, Bank::Fx | Bank::Fx2) {
-                    self.owned_hold(i, PAD_FX, true)
-                }
-            }
-            return Ok(());
+            return self.midi_pad(i, &d, &g, name, num);
         }
         let center = if g.fine {
             midi::flx10::bipolar(x)
@@ -787,10 +498,6 @@ impl Desk {
                     (p.banks[i], p.pages[i])
                 };
                 return self.bank(i, bank, page ^ 1);
-            }
-            "link" if side == "mix" => {
-                self.midi.navigate("linkmarks", i, 0);
-                return Ok(());
             }
             "swap" => {
                 self.midi.navigate("swap", i, 0);
@@ -821,32 +528,11 @@ impl Desk {
                 );
             }
             "layerkey" => {
-                let mut p = self.pads.lock();
-                p.layer_key[i & 1] = g.down;
-                if g.down {
-                    p.repeats[i] = None;
-                    p.repeats[i ^ 2] = None;
-                }
+                self.set_layer_key(i, g.down);
                 return Ok(());
             }
             "layer" | "leave" => {
-                let mut releases = [0; DECKS];
-                {
-                    let mut p = self.pads.lock();
-                    let old = if name == "leave" { i } else { i ^ 2 };
-                    p.layer[old] = false;
-                    p.repeats[old] = None;
-                    if i < 4 && p.dual[i & 1] {
-                        p.repeats[old ^ 2] = None;
-                        releases[old ^ 2] = std::mem::take(&mut p.owners[old ^ 2]);
-                    }
-                    p.shift[old] = false;
-                    releases[old] = std::mem::take(&mut p.owners[old]);
-                    if name == "layer" {
-                        p.layer[i] = true
-                    }
-                }
-                self.release_holds(releases);
+                self.change_layer(i, name == "layer");
                 return Ok(());
             }
             "elapsed" | "remaining" => {
@@ -864,17 +550,8 @@ impl Desk {
                 return Ok(());
             }
             "touch" if self.pads.lock().bend_only[i] => return Ok(()),
-            // Same as the footer's button, on air the way it last was.
-            "micbutton" => {
-                if !self.audio.mic_enabled() {
-                    self.warn("Choose a microphone in Audio first.".into());
-                    return Ok(());
-                }
-                let on = self.audio.local.lock().mic > 0;
-                let mode = f64::from(self.audio.saved_mic().mode);
-                return self.mic_switch(if on { 0. } else { mode });
-            }
-            "browse" | "zoom" | "view" | "backview" | "fullview" | "load" | "link" | "prevpane"
+            "micbutton" => return self.midi_mic_button(),
+            "browse" | "zoom" | "view" | "backview" | "fullview" | "load" | "prevpane"
             | "nextpane" | "guidance" => {
                 self.midi.navigate(name, i, x as i32);
                 return Ok(());
@@ -885,30 +562,7 @@ impl Desk {
                 return Ok(());
             }
             "input" | "line" | "michigh" | "miclow" | "mic" | "booth" => {
-                if name == "input" && x == 1. && !self.audio.input_enabled(i) {
-                    self.warn(format!(
-                        "No ASIO input assigned to deck {}. It keeps playing from the app.",
-                        i + 1
-                    ));
-                }
-                if name == "mic" && x != 0. && !self.audio.mic_enabled() {
-                    self.warn(
-                        "Mic switch moved. Choose a microphone in Audio to use it here.".into(),
-                    );
-                    return Ok(());
-                }
-                if name == "mic" {
-                    return self.mic_switch(x);
-                }
-                return self.audio.local_control(
-                    name,
-                    i,
-                    if matches!(name, "miclow" | "michigh") {
-                        1. + center
-                    } else {
-                        x
-                    },
-                );
+                return self.midi_local(name, i, x, center);
             }
             "parteq" => (Op::TogglePartEq, 0.),
             "drums" | "vocal" | "inst" | "splitdrums" | "splitvocal" | "splitinst"
@@ -951,22 +605,7 @@ impl Desk {
             }
             "repeatleft" | "repeatright" => {
                 let by = if name == "repeatleft" { -4. } else { 4. };
-                if !g.down {
-                    let mut p = self.pads.lock();
-                    if p.repeats[i].is_some_and(|r| r.change.value == by) {
-                        p.repeats[i] = None
-                    }
-                    return Ok(());
-                }
-                let change = input::tag(Change::new(i, Op::BeatJump, by).on(&d));
-                self.control(change)?;
-                let now = Instant::now();
-                self.pads.lock().repeats[i] = Some(selecta_desk::Repeat {
-                    change,
-                    next: now + Duration::from_millis(215),
-                    until: now + Duration::from_secs(10),
-                });
-                return Ok(());
+                return self.handle_repeat(i, &d, by, g.down);
             }
             "memory" => return self.remember_beat(i, d.id, d.rev),
             "prev" | "next" | "prevhot" | "nexthot" => {
@@ -1016,15 +655,16 @@ impl Desk {
             // The same selection as clicking Master on the desk. A second
             // press must not promote a different (possibly silent) deck.
             "syncmaster" => (Op::TempoMaster, 1.),
-            "realign" => (
+            "sync" | "realign" => (
                 Op::Sync,
-                if d.follows(i) {
+                if name == "sync" && d.sync && !d.loose {
+                    0.
+                } else if d.follows(i) {
                     (d.leader + 2) as f64
                 } else {
                     1.
                 },
             ),
-            "sync" => (Op::Sync, if d.sync { 0. } else { 1. }),
             "lock" => (Op::Lock, if d.lock { 0. } else { 1. }),
             "keysync" => (
                 Op::Transpose,
@@ -1098,9 +738,7 @@ impl Desk {
                     if board.beat_fx.on {
                         self.control(Change::new(0, Op::BeatOn, 0.))?;
                     }
-                    bail!(
-                        "Assign a mic in Audio before sending it to Beat FX. The previous effect is off."
-                    )
+                    bail!("Assign a mic in Audio before sending it to Beat FX")
                 }
                 (Op::BeatTarget, beat_target(x))
             }

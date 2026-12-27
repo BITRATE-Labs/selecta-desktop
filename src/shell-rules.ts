@@ -4,25 +4,32 @@
 export type UpdateView = {
   policy: string;
   pending: boolean;
+  downloaded?: boolean;
+  progress?: number | null;
   update: { build: { app: string } } | null;
 };
 
-// null renders nothing. A staged version restarts; a known one opens the dialog.
+// null renders nothing.
 export function updateButton(s: UpdateView | undefined, restarting: boolean) {
   if (!s?.update) return null;
   const version = s.update.build.app;
-  if (s.pending)
+  if (s.pending || (s.downloaded && s.policy !== "off"))
     return {
-      label: restarting ? "Restarting…" : "Restart to update",
+      label: restarting ? "Restarting…" : "Update ready",
       version,
-      restart: true,
+      ready: true,
+    };
+  if (s.progress != null)
+    return {
+      label:
+        s.progress === 100
+          ? "Checking update…"
+          : "Downloading " + s.progress + "%",
+      version,
+      ready: false,
     };
   if (s.policy === "off") return null;
-  return {
-    label: "Update to v" + version,
-    version,
-    restart: false,
-  };
+  return { label: "Update " + version, version, ready: false };
 }
 
 // What a restart would stop, as one sentence. Empty means restart right away.

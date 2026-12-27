@@ -14,20 +14,27 @@ export function readTable(markdown: string) {
   return rows;
 }
 
-/** Every command the desktop answers, from the sources of `desk.rs` and `main.rs`. */
-export function desktopCommands(desk: string, main: string) {
+// A rustfmt block ends at its matching indentation. Read the outer arms
+// only, including patterns wrapped onto several lines before a guard.
+function deskCommands(source: string) {
   const names = new Set<string>();
-  // Desk::command's match arms: `"a" | "b" if guard =>`, over several lines.
-  const body = desk.slice(
-    desk.indexOf("match cmd {"),
-    desk.indexOf('_ => return Err(anyhow!("Unknown operation"))'),
-  );
-  for (const m of body.matchAll(
-    /^\s+\|?\s*("[a-z_]+"(?:\s*\|\s*"[a-z_]+")*)\s*(?:\||if\b|=>)/gm,
-  ))
-    for (const n of m[1].matchAll(/"([a-z_]+)"/g)) names.add(n[1]);
-  // A guard such as `if self.qa == "friend"` is not a command.
-  names.delete("friend");
+  const block =
+    /^([ \t]*)(?:let \w+ = )?match cmd \{[ \t]*\r?\n([\s\S]*?)^\1\}/gm;
+  const arm =
+    /^([ \t]*)\|?[ \t]*("[a-z_][a-z0-9_]*"(?:\s*\|\s*"[a-z_][a-z0-9_]*")*)\s*(?=if\b|=>)/gm;
+  for (const [, , body] of source.matchAll(block)) {
+    const indent = body.match(/^([ \t]+)\S/m)?.[1];
+    for (const [, space, pattern] of body.matchAll(arm)) {
+      if (space !== indent) continue;
+      for (const [, name] of pattern.matchAll(/"([a-z_][a-z0-9_]*)"/g))
+        names.add(name);
+    }
+  }
+  return names;
+}
+
+export function desktopCommands(desk: string, main: string) {
+  const names = deskCommands(desk);
   // main.rs: direct Tauri commands and the requests it answers itself.
   const handler = /generate_handler!\[([^\]]+)\]/.exec(main)![1];
   for (const n of handler.split(","))
@@ -60,7 +67,7 @@ export const outputs: {
 } = {};
 export const music: {
   cover?: (id: string) => Promise<string | null>;
-  import?: (o: { nested?: boolean; analyze?: boolean }) => Promise<unknown>;
+  import?: (o: { nested?: boolean }) => Promise<unknown>;
   cancel?: () => void;
 } = {};
 

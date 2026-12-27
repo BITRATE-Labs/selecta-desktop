@@ -8,8 +8,15 @@ dialog:has(.editorHeading) {
   padding: var(--edge);
   width: min(1120px, max(870px, 74vw), 96vw);
   max-width: 96vw;
-  max-height: 96vh;
+  /* Keep the waveform under the pointer when its marker opens a taller card. */
+  margin-block: max(4px, (100vh - var(--bar) - 900px) / 2) auto;
+  scrollbar-gutter: stable;
   font-size: 1.3rem;
+  /* Held at the top. Centred, every line that comes or goes below would move
+     the waveform under the pointer. */
+  --top: max(0px, 50vh - 38rem);
+  margin-top: var(--top);
+  max-height: calc(100vh - var(--bar) - var(--top) - 8px);
 }
 dialog:has(.editorHeading) .popHead {
   margin: 0 0 var(--space);
@@ -18,8 +25,7 @@ dialog:has(.editorHeading) .popHead {
 .editorRail,
 .editorRail > div,
 .editorTarget,
-.editorActions,
-.editorRename {
+.editorActions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -131,6 +137,13 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   border-right: 1px solid currentColor;
   pointer-events: none;
 }
+.editorPin[data-loop]::before {
+  pointer-events: auto;
+}
+.editorStrip[data-hit],
+.editorStrip[data-hit] :is(.audioWindow, [data-grip]) {
+  cursor: pointer;
+}
 .editorPin.memory {
   color: var(--red);
 }
@@ -228,13 +241,11 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   text-align: center;
 }
 .editorRail {
-  display: grid;
-  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  flex-wrap: wrap;
+  gap: 6px 14px;
   padding: 6px 8px;
   background: #131923;
   border-top: 1px solid #303b4a;
-  justify-content: space-between;
-  flex-wrap: wrap;
 }
 .editorRail > div {
   gap: 5px;
@@ -251,140 +262,39 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorRail > div:nth-child(2) button:nth-child(2) {
   order: 1;
 }
-.editorRail > div:last-child {
-  justify-self: end;
+.editorRail > button {
+  margin-left: auto;
 }
-.editorRail button[aria-pressed="true"],
-.editorOffset button[aria-pressed="true"] {
+.editorRail > small {
+  white-space: nowrap;
+}
+.editorRail button[aria-pressed="true"] {
   color: var(--accent);
   border-color: #327c78;
   background: #193432;
 }
-.editorControls {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: clamp(20px, 3.2vw, 42px);
-}
-.editorTargets,
-.editorTempo {
-  display: grid;
-  gap: 5px;
-}
-.editorTargets {
-  position: relative;
-}
-.editorTargets::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: clamp(-21px, -1.6vw, -10px);
-  width: 1px;
-  background: #37404d;
-}
-.editorTarget.grid svg {
-  color: var(--accent);
-}
-.editorTarget.cue svg {
+.editorTarget svg {
   color: var(--amber);
 }
-.editorTarget.drop svg {
-  color: #df9bff;
-}
 .editorTarget .editorFind {
-  flex: 1;
   color: var(--ink);
-  justify-content: flex-start;
   gap: 9px;
 }
 .editorFind time {
-  margin-left: auto;
   color: #bacade;
 }
-.gridNudges {
-  display: flex;
-  gap: 3px;
-}
-dialog:has(.editorHeading) .gridNudges button {
-  padding-inline: 0.48em;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 .gridShift {
-  font-size: 0.92em;
-  color: var(--accent);
+  min-width: 3.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
-.gridShift span {
-  color: var(--muted);
-}
-.editorTargets {
-  container: editorTargets / inline-size;
-}
-@container editorTargets (width < 27em) {
-  .editorTarget.grid {
-    flex-wrap: wrap;
-    row-gap: 3px;
-  }
-  .editorTarget.grid .gridNudges {
-    order: 1;
-    flex-basis: 100%;
-    justify-content: end;
-  }
-}
-.editorTempo > div {
-  display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, 1.5fr) 6.4em;
-  align-items: center;
-  gap: 8px;
-}
-dialog .editorTempo label:not(.check) {
-  display: block;
-  margin: 0;
-  color: inherit;
-  font-weight: 650;
-}
-.editorTempo > div.tempoScale {
-  grid-template-columns: auto minmax(5em, 1fr) auto auto auto;
-  gap: 5px;
-}
-.editorTempo .tempoScale button {
-  padding-inline: 0.55em;
-}
-.editorTempo input {
+dialog .editorRail .tempoScale input {
+  width: 5.5em;
+  height: var(--control);
+  font-size: inherit;
+  padding-block: 2px;
   text-align: center;
   font-weight: 650;
-}
-.editorTempo span {
-  color: #b4c5d6;
-  font-size: 0.9em;
-}
-.editorOffset [role="group"] {
-  display: flex;
-}
-dialog:has(.editorHeading) .editorOffset button {
-  flex: 1;
-  padding-inline: 1px;
-  border-radius: 0;
-  box-shadow: none;
-  margin-left: -1px;
-}
-.editorOffset button[aria-pressed="true"] {
-  z-index: 1;
-}
-dialog:has(.editorHeading) .editorOffset button:first-child {
-  border-radius: 4px 0 0 4px;
-  margin-left: 0;
-}
-dialog:has(.editorHeading) .editorOffset button:last-child {
-  border-radius: 0 4px 4px 0;
-}
-.editorOffset strong {
-  border-left: 2px solid #ffd794;
-  padding-left: 7px;
-}
-.editorOffset.phrase_offset strong {
-  border-color: #79f2df;
 }
 .editorPrecision > div {
   display: grid;
@@ -407,16 +317,6 @@ dialog .editorPrecision label:not(.check) {
   padding-top: var(--space);
   border-top: 1px solid #38424f;
   flex-wrap: wrap;
-}
-.editorAdd {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(12em, 0.5fr) auto;
-  gap: 8px;
-}
-.editorCues .editorEntries {
-  max-height: min(33vh, 360px);
-  overflow: auto;
-  overscroll-behavior: contain;
 }
 .editorEmpty {
   padding: var(--space) 0;
@@ -456,9 +356,6 @@ dialog .editorPrecision label:not(.check) {
 .editorEntry.mutedCue :is(.editorShow, .editorName) {
   opacity: 0.65;
 }
-.editorRename {
-  flex: 1;
-}
 @media (max-height: 600px) {
   dialog:has(.editorHeading) {
     --edge: 10px;
@@ -474,168 +371,57 @@ dialog .editorPrecision label:not(.check) {
   .editorPrecision > div {
     margin-bottom: 4px;
   }
-  .editorCues .editorEntries {
-    max-height: 30vh;
-  }
 }
 @media (max-width: 1020px) {
   dialog:has(.editorHeading) button {
     padding-inline: 7px;
     gap: 4px;
   }
-  .editorControls {
-    gap: 22px;
-  }
-  .editorTargets::after {
-    right: -11px;
-  }
-  .editorTarget .editorFind {
-    gap: 5px;
-  }
-  .editorTempo > div {
-    gap: 5px;
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, 1.4fr) 6.3em;
-  }
-}
-@media (max-width: 760px) {
   .editorRail {
-    display: flex;
-  }
-  .editorControls {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .editorTargets::after {
-    display: none;
-  }
-  .editorAdd {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .editorAdd input {
-    grid-column: 1 / -1;
+    column-gap: 8px;
   }
 }
-
-.cueEntry button.cueColorButton {
-  padding: 0;
-  width: var(--control);
-  min-width: var(--control);
-  background: #121922;
-  border-color: currentColor;
-}
-.cueEntry button.cueColorButton:hover {
-  background: #2a3846;
-}
-.cueStyleCard {
-  position: fixed;
-  margin: 0;
-  inset: auto;
-  padding: 12px;
-  max-width: calc(100vw - 20px);
-  color: var(--ink);
-  background: #191f29;
-  border: 1px solid #435264;
-  border-radius: 4px;
-  box-shadow: 0 9px 24px #000b;
-}
-.cueStyleCard:empty {
-  visibility: hidden;
-}
-.cueStyleCaption,
-.cueStyleActions {
+.editorTag {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-.cueStyleCaption {
-  margin-bottom: 10px;
-}
-.cueStyleCaption strong {
-  color: var(--ink);
-  max-width: 22rem;
-  text-overflow: ellipsis;
+  gap: 6px;
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: 0;
+  height: 18px;
+  pointer-events: auto;
+  overflow: hidden;
   white-space: nowrap;
+  font:
+    500 15px/18px "Segoe UI",
+    sans-serif;
+  background: #09121bef;
+  color: #f0f4fc;
+}
+.editorTag i {
+  display: inline-flex;
+  flex: none;
+  height: 100%;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+  font-weight: 700;
+  font-style: normal;
+  color: #09121b;
   overflow: hidden;
 }
-.cueStyleCard [role="group"] {
-  display: grid;
-  grid-template-columns: repeat(8, max(28px, 2.6rem));
-  gap: 3px;
-  margin-top: 4px;
+.editorTag svg {
+  flex: none;
 }
-.cueStyleCard [role="group"] button {
-  background: transparent;
-  border: 1px solid transparent;
-  min-width: 0;
-  min-height: 0;
-  height: max(28px, 2.6rem);
-  padding: 0;
-  color: inherit;
+.editorPin[data-selected] {
+  box-shadow: -2px 0 white;
 }
-.cueStyleCard [role="group"] button:hover {
-  background: #323e4e;
+.editorPin.place[data-loop] {
+  background: #efeefe15;
 }
-.cueStyleCard [role="group"] button[aria-pressed="true"] {
-  border-color: #d3dfed;
-  background: #283445;
-}
-.cueStyleCard [role="group"] button span {
-  display: grid;
-  place-items: center;
-  width: 74%;
-  aspect-ratio: 1;
-  color: #10141c;
-  border-radius: 2px;
-}
-.cueStyleActions {
-  margin-top: 10px;
-}
-.editorPin svg {
-  position: absolute;
-  top: 1px;
-  left: 9px;
-  background: #080d13ec;
-  pointer-events: none;
-}
-.editorPin.hot svg {
-  top: auto;
-  bottom: 1px;
-}
-.editorOverview .editorPin svg {
+.editorOverview .editorPin.place::before {
   display: none;
-}
-
-.phraseTools,
-.phraseRow {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.phraseTools button:nth-last-of-type(2) {
-  margin-left: auto;
-}
-.phraseRow {
-  padding: 4px 0;
-  border-top: 1px solid #344353;
-}
-.phraseRow .editorShow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
-}
-.phraseRow[data-bass="true"] .editorShow {
-  margin-left: 16px;
-}
-.phraseRow strong {
-  min-width: 3em;
-  text-align: left;
-  color: #aee6f0;
-}
-.phraseRow small {
-  color: #b6c9de;
-  margin-right: auto;
 }
 .phraseRow[data-drop="true"] strong,
 .editorStrip .sectionPin[data-drop="true"] {
@@ -680,23 +466,6 @@ dialog .editorPrecision label:not(.check) {
   background: #08101aeb;
 }
 
-.editorTempo .downbeatTools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
-.downbeatTools legend {
-  float: left;
-  font-weight: 650;
-  padding: 0;
-  margin-right: auto;
-}
-
 .gridMarkerChoice {
   display: flex;
   align-items: center;
@@ -718,36 +487,6 @@ dialog .editorPrecision label:not(.check) {
   flex-basis: 100%;
   color: var(--amber);
 }
-.gridPhrases {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  min-width: 0;
-  border: 1px solid #344353;
-  border-radius: 4px;
-  padding: 6px 8px 8px;
-}
-.gridPhrases legend {
-  color: var(--accent);
-  padding: 0 5px;
-  font-weight: 600;
-}
-dialog .editorGrid .gridPhrases select,
-dialog
-  :is(.editorGrid, .editorCues)
-  :is(.phraseTools, .phraseRow, .cueListenRoute)
-  select {
-  width: auto;
-  max-width: 100%;
-}
-.gridPhrases button:last-child {
-  margin-left: auto;
-}
-.editorRail small {
-  color: #b9ccde;
-}
 .editorStrip .sectionPin[data-selected]::before {
   background: currentColor;
   box-shadow:
@@ -756,7 +495,6 @@ dialog
 }
 .editorWorkspace .sectionPin strong {
   pointer-events: auto;
-  cursor: pointer;
 }
 
 .editorPreviewNeedle {

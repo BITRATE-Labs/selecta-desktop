@@ -21,7 +21,7 @@ impl World {
                 pages: vec![page("orbit", Some(true))],
                 obs: Some(Obs {
                     sources: vec![source(Some(1), true)],
-                    recording: false,
+                    ..Obs::default()
                 }),
                 stream: "idle".into(),
                 shows: [None, Some(3)],
@@ -68,7 +68,7 @@ fn source(venue: Venue, active: bool) -> Source {
         current: true,
         active,
         showing: active,
-        hidden: false,
+        ..Source::default()
     }
 }
 #[track_caller]
@@ -134,6 +134,7 @@ fn every_fault_has_its_words_and_waits_its_turn() {
         w.n.pages.clear();
         w.source().current = false;
     });
+    faults("old-look", w, |w| w.source().fixed = true);
     faults("layout", w, |w| w.n.pages[0].picture = Picture::Error);
     faults("no-data", w, |w| w.n.pages[0].picture = Picture::NoData);
     faults("nothing-taken", w, |w| {
@@ -147,6 +148,40 @@ fn every_fault_has_its_words_and_waits_its_turn() {
         w.source().hidden = true;
         w.n.pages[0].active = Some(false);
     });
+}
+/// The same as `World::new`, with Selecta's own picture instead of a page.
+fn sent() -> World {
+    let mut w = World::new();
+    w.n.pages[0].obs = false;
+    w.n.pages[0].spout = true;
+    w.n.pages[0].active = None;
+    w.source().spout = true;
+    w.n.sending = [None, Some(true)];
+    w.run(30);
+    w
+}
+#[test]
+fn a_picture_through_spout_is_judged_by_its_sender() {
+    let w = &mut sent();
+    check("in-obs", &w.run(1));
+    w.live();
+    check("on-air", &w.run(1));
+    faults("sender-live", w, |w| w.n.sending[1] = Some(false));
+    faults("sender-live", w, |w| w.n.sending[1] = None);
+    faults("card-live", w, |w| w.n.blank[1] = true);
+    faults("nothing-taken", w, |w| {
+        w.n.pages[0].picture = Picture::Nothing;
+        w.n.shows[1] = None;
+    });
+    w.source().showing = false;
+    w.source().active = false;
+    check("other-scene", &w.run(3));
+    w.n.obs.as_mut().unwrap().sources.clear();
+    check("not-added", &w.run(3));
+    w.n.obs = None;
+    w.n.stream.clear();
+    check("sending", &w.run(3));
+    assert_eq!(json!(w.run(1))["pages"]["browser"], 0);
 }
 #[test]
 fn a_frozen_page_is_told_from_a_working_one() {
@@ -424,6 +459,12 @@ fn reports_take_only_known_words() {
     // The same line Tests/stage-report.mjs gets from the real page.
     let good = "page=0123456789abcdef&picture=scene&take=3&paints=60&visible=1&active=1&streaming=0&recording=0";
     assert!(p.report(good).is_some());
+    assert_eq!(p.leads(), None);
+    assert!(p.report(&format!("{good}&scene=lens&next=ink")).is_some());
+    assert_eq!(p.leads(), Some(json!({"scene":"lens","next":"ink"})));
+    p.painted = Instant::now() - seconds(STILL);
+    assert_eq!(p.leads(), None, "it stands still");
+    assert!(p.report(&format!("{good}&scene=../x")).is_none());
     assert_eq!((p.picture, p.take), (Picture::Scene, 3));
     assert_eq!((p.active, p.streaming), (Some(true), Some(false)));
     let before = format!("{p:?}");

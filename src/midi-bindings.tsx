@@ -191,9 +191,7 @@ export function Bindings({
         ))}
         {!byName.length && (
           <div className="noneFound">
-            {needle
-              ? "No controls match this search."
-              : "No bindings in this view."}{" "}
+            {needle ? "No matches" : "No bindings"}{" "}
             <button
               className="bare"
               onClick={() => {

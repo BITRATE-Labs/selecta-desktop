@@ -217,14 +217,23 @@ pub fn apply(sets: &mut BTreeMap<String, SavedList>, lists: Vec<Playlist>) -> bo
 /// same playlist. Rekordbox's playlist IDs are not documented as account
 /// IDs, so an equal ID counts only when the name or the track count agrees
 /// too. A different ID counts when exactly one account list has the same
-/// name and track count. Anything else stays as a separate list.
+/// name and track count. Anything else stays as a separate list. A playlist
+/// known by name only replaces nothing.
 pub fn reconcile(sets: &mut BTreeMap<String, SavedList>) -> bool {
     let count = |l: &SavedList| l.listed.unwrap_or(l.items.len() as u32);
-    let account: Vec<_> = sets
-        .iter()
-        .filter(|(k, _)| k.starts_with("bp-playlist-"))
-        .map(|(_, l)| (l.name.to_lowercase(), count(l)))
-        .collect();
+    if !sets.keys().any(|k| k.starts_with(PREFIX)) {
+        return false;
+    }
+    // Multiple account lists can share a title and length. Only a unique
+    // match can replace a cache entry with a different ID.
+    let mut account = HashMap::new();
+    for (key, list) in sets.iter() {
+        if key.starts_with("bp-playlist-") && !list.is_unread() {
+            *account
+                .entry((list.name.to_lowercase(), count(list)))
+                .or_insert(0usize) += 1;
+        }
+    }
     let drop: Vec<String> = sets
         .iter()
         .filter_map(|(k, cached)| {
@@ -232,12 +241,11 @@ pub fn reconcile(sets: &mut BTreeMap<String, SavedList>) -> bool {
             let name = cached.name.to_lowercase();
             let same_id = sets
                 .get(&format!("bp-playlist-{id}"))
+                .filter(|a| !a.is_unread())
                 .is_some_and(|a| a.name.to_lowercase() == name || cached.listed == Some(count(a)));
-            let by_name = account
-                .iter()
-                .filter(|(n, c)| *n == name && cached.listed == Some(*c))
-                .count()
-                == 1;
+            let by_name = cached
+                .listed
+                .is_some_and(|n| account.get(&(name, n)) == Some(&1));
             (same_id || by_name).then(|| k.clone())
         })
         .collect();

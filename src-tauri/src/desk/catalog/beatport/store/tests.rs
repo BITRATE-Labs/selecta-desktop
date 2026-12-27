@@ -237,3 +237,10 @@ fn playlists_listing_pages_and_versions() -> Result<()> {
     assert_eq!(lists[2].version, None);
     Ok(())
 }
+
+#[test]
+fn a_sign_in_that_cannot_be_renewed_offline_is_a_lost_connection() {
+    let lost = offline(anyhow::anyhow!(crate::https::CONNECTION_ERROR));
+    assert!(lost.is::<Offline>());
+    assert!(!offline(anyhow::anyhow!("Sign in to Beatport to continue.")).is::<Offline>());
+}

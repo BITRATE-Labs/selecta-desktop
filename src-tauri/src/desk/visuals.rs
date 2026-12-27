@@ -11,9 +11,10 @@ pub(super) struct Store {
     writer: Mutex<()>,
     limit: std::sync::atomic::AtomicBool,
     logo: Mutex<Arc<Value>>,
+    director: Mutex<Arc<Value>>,
 }
 
-fn read(root: &Path, name: &str) -> Result<Value> {
+pub(super) fn read(root: &Path, name: &str) -> Result<Value> {
     let bytes = match fs::read(root.join(name)) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
@@ -27,7 +28,7 @@ fn read(root: &Path, name: &str) -> Result<Value> {
     Ok(envelope["data"].clone())
 }
 
-fn save(root: &Path, name: &str, data: &Value) -> Result<()> {
+pub(super) fn save(root: &Path, name: &str, data: &Value) -> Result<()> {
     let mut file = NamedTempFile::new_in(root)?;
     serde_json::to_writer(&mut file, &json!({"version":1,"data":data}))?;
     file.as_file().sync_all()?;
@@ -38,23 +39,90 @@ fn save(root: &Path, name: &str, data: &Value) -> Result<()> {
 const LIBRARY: &str = "visuals-library.json";
 const PROGRAM: &str = "visuals-program.json";
 const OUTPUT: &str = "visuals-output.json";
+const LIMIT: &str = "limitFlashes";
 
-/// The logo shader scenes wear: the DJ's own picture, if any, and `use`,
-/// which is `selecta`, `yours` or `both`. Anything odd is the Selecta mark.
+/// The DJ's logo over shader scenes: the picture, if any, whether it is there
+/// and its size. Until 0.8.1 it could also come and go: that is on. `mark` is
+/// Selecta's own in the corner.
 fn logo_of(root: &Path) -> Value {
-    let v = read(root, OUTPUT).unwrap_or_default();
-    match (v["logo"]["src"].as_str(), v["logo"]["use"].as_str()) {
-        (Some(src), Some(r#use @ ("selecta" | "yours" | "both"))) if stage::logo_name(src) => {
-            json!({"src":src,"use":r#use})
+    let logo = &read(root, OUTPUT).unwrap_or_default()["logo"];
+    json!({
+        "src": logo["src"].as_str().filter(|s| stage::logo_name(s)),
+        "on": logo["on"].as_bool().unwrap_or(logo["use"] != "off"),
+        "size": logo["size"].as_f64().map_or(1., logo_size),
+        "mark": logo["mark"] != false,
+    })
+}
+fn logo_size(size: f64) -> f64 {
+    size.clamp(0.5, 1.3)
+}
+
+/// Bars from one scene to the next. 0 is Off.
+const PACES: [u64; 5] = [0, 8, 16, 32, 64];
+/// What the Director does: how often it changes the scene, which ones a person
+/// switched on or off, and the one asked for last.
+fn director_of(root: &Path) -> Value {
+    let saved = &read(root, OUTPUT).unwrap_or_default()["director"];
+    let uses: serde_json::Map<_, _> = saved["uses"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, on)| stage::layout_name(id) && on.is_boolean())
+        .map(|(id, on)| (id.clone(), on.clone()))
+        .collect();
+    json!({
+        "every": saved["every"].as_u64().filter(|n| PACES.contains(n)).unwrap_or(8),
+        "uses": uses,
+        "scene": saved["scene"].as_str().filter(|s| stage::layout_name(s)),
+        "asked": 0,
+    })
+}
+
+/// Who draws the picture that OBS and others show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Way {
+    /// Selecta, once, and sends it through Spout.
+    Spout,
+    /// OBS's own browser, from the web page.
+    Page,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Choice {
+    /// None until the DJ chooses. Then Selecta goes by what OBS has.
+    pub way: Option<Way>,
+    pub rate: u32,
+    pub clear: bool,
+    /// Sent also while OBS has no source for it, by venue.
+    pub always: [bool; 2],
+}
+impl Default for Choice {
+    fn default() -> Self {
+        Self {
+            way: None,
+            rate: 30,
+            clear: false,
+            always: [false; 2],
         }
-        _ => json!({"src":null,"use":"selecta"}),
     }
 }
 
 impl Store {
+    pub(super) fn output(&self, root: &Path) -> Choice {
+        let saved = read(root, OUTPUT).unwrap_or_default()["output"].take();
+        serde_json::from_value(saved)
+            .ok()
+            .filter(|c: &Choice| matches!(c.rate, 30 | 60))
+            .unwrap_or_default()
+    }
+    pub(super) fn set_output(&self, root: &Path, choice: &Choice) -> Result<()> {
+        self.keep(root, "output", json!(choice))
+    }
     pub(super) fn open(root: &Path) -> Self {
         Self {
             logo: Mutex::new(Arc::new(logo_of(root))),
+            director: Mutex::new(Arc::new(director_of(root))),
             published: read(root, PROGRAM)
                 .map(|mut shows| {
                     // Window sharing lasts only for this app session. Keep
@@ -71,9 +139,10 @@ impl Store {
                 })
                 .map_err(|e| format!("Cannot read {PROGRAM} ({e}). Restore the file or move it aside in your profile, then restart Selecta.")),
             writer: Mutex::default(),
-            // A missing or damaged file must never turn the limit off.
+            // Off until asked for. A damaged file must not turn it off. 0.8.0
+            // saved it as `limitFlashing`, which was on for everyone.
             limit: std::sync::atomic::AtomicBool::new(
-                read(root, OUTPUT).map_or(true, |v| v["limitFlashing"] != false),
+                read(root, OUTPUT).map_or(true, |v| v[LIMIT] == true),
             ),
         }
     }
@@ -82,6 +151,9 @@ impl Store {
     }
     pub(super) fn logo(&self) -> Arc<Value> {
         self.logo.lock().clone()
+    }
+    pub(super) fn director(&self) -> Arc<Value> {
+        self.director.lock().clone()
     }
     /// One output setting. The others stay as they are.
     fn keep(&self, root: &Path, key: &str, value: Value) -> Result<()> {
@@ -95,90 +167,13 @@ impl Store {
     }
 
     pub(super) fn command(&self, root: &Path, v: &Value) -> Result<Value> {
-        let published = || {
-            self.published
-                .as_ref()
-                .map_err(|message| anyhow!("{message}"))
-        };
         let stage = root.join("Stage");
         let media = stage.join("media");
         fs::create_dir_all(&media)?;
         match v["action"].as_str() {
-            Some("list") => {
-                let shows = published()?.lock().clone();
-                let mut files = Vec::new();
-                let mut layouts = json!({});
-                for dir in [&stage, &media] {
-                    for entry in fs::read_dir(dir)? {
-                        let entry = entry?;
-                        if !entry.file_type()?.is_file() {
-                            continue;
-                        }
-                        let Ok(name) = entry.file_name().into_string() else {
-                            continue;
-                        };
-                        if stage::image_name(&name) || (dir == &media && webm(&name)) {
-                            files.push(name);
-                        } else if dir == &stage
-                            && let Some(key) = name.strip_suffix(".json")
-                            && stage::layout_name(key)
-                            && let Ok(bytes) = fs::read(entry.path())
-                            && let Ok(layout) = serde_json::from_slice::<Value>(&bytes)
-                        {
-                            layouts[key] = layout;
-                        }
-                    }
-                }
-                files.sort();
-                files.dedup();
-                Ok(
-                    json!({"media":files,"layouts":layouts,"shows":&*shows,"library":read(root,LIBRARY)?,"limitFlashing":self.limit_flashing(),"logo":&*self.logo()}),
-                )
-            }
-            Some("import") => {
-                let paths: Vec<PathBuf> = if v.get("paths").is_some() {
-                    field(v, "paths")?
-                } else {
-                    rfd::FileDialog::new()
-                        .add_filter("Stage media", &["webm", "png", "webp"])
-                        .pick_files()
-                        .unwrap_or_default()
-                };
-                let names = paths
-                    .iter()
-                    .map(|p| import(&media, p, &["webm", "png", "webp"]))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(json!(names))
-            }
-            Some("export_layout") => {
-                let data = &v["data"];
-                ensure!(
-                    data["format"] == "selecta-layout"
-                        && data["version"] == 1
-                        && data["layout"]["zones"].is_array(),
-                    "Invalid layout"
-                );
-                let bytes = serde_json::to_vec_pretty(data)?;
-                ensure!(bytes.len() <= 262144, "Layout exceeds 256 KiB");
-                let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Selecta layout", &["json"])
-                    .set_file_name("Selecta-layout.json")
-                    .save_file()
-                else {
-                    return Ok(Value::Null);
-                };
-                ensure!(
-                    path.extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case(std::ffi::OsStr::new("json"))),
-                    "Save layouts as JSON."
-                );
-                let file =
-                    NamedTempFile::new_in(path.parent().context("Missing layout directory")?)?;
-                std::io::Write::write_all(&mut file.as_file(), &bytes)?;
-                file.as_file().sync_all()?;
-                file.persist(path)?;
-                Ok(Value::Null)
-            }
+            Some("list") => self.list(root, &stage, &media),
+            Some("import") => import_media(v, &media),
+            Some("export_layout") => export_layout(v),
             Some("save") => {
                 ensure!(v["library"].is_object(), "Missing visuals library");
                 let _writer = self.writer.lock();
@@ -186,110 +181,228 @@ impl Store {
                 Ok(Value::Null)
             }
             Some("limit") => {
-                let on = v["on"].as_bool().context("Missing on")?;
-                self.keep(root, "limitFlashing", json!(on))?;
-                self.limit.store(on, Ordering::Relaxed);
-                Ok(json!(on))
+                if let Some(on) = v["on"].as_bool() {
+                    self.keep(root, LIMIT, json!(on))?;
+                    self.limit.store(on, Ordering::Relaxed);
+                }
+                Ok(json!(self.limit_flashing()))
             }
-            Some("logo") => {
-                let mut logo = (*self.logo()).clone();
-                if v["remove"] == true {
-                    logo = json!({"src":null,"use":"selecta"});
-                } else if v["pick"] == true {
-                    let path: Option<PathBuf> = if v.get("path").is_some() {
-                        Some(field(v, "path")?)
-                    } else {
-                        rfd::FileDialog::new()
-                            .add_filter("Your logo", &["png", "webp", "svg"])
-                            .pick_file()
-                    };
-                    let Some(path) = path else { return Ok(logo) };
-                    check_logo(&path)?;
-                    logo["src"] = json!(import(&media, &path, &["png", "webp", "svg"])?);
-                    if logo["use"] == "selecta" {
-                        logo["use"] = json!("yours");
-                    }
-                }
-                if let Some(which) = v["use"].as_str() {
-                    ensure!(
-                        matches!(which, "selecta" | "yours" | "both"),
-                        "Unknown logo choice"
-                    );
-                    ensure!(
-                        which == "selecta" || logo["src"].is_string(),
-                        "Choose your logo first"
-                    );
-                    logo["use"] = json!(which);
-                }
-                self.keep(root, "logo", logo.clone())?;
-                *self.logo.lock() = Arc::new(logo.clone());
-                Ok(logo)
-            }
-            Some("take") => {
-                let published = published()?;
-                let venue = v["venue"].as_str().context("Missing venue")?;
-                let layout = &v["layout"];
-                let size = match venue {
-                    "simple" => json!([1280, 720]),
-                    "orbit" => json!([1920, 1080]),
-                    _ => bail!("Unknown venue"),
-                };
-                ensure!(layout["size"] == size, "Wrong venue resolution");
-                let zones = layout["zones"]
-                    .as_array()
-                    .filter(|a| !a.is_empty())
-                    .context("Missing zones")?;
-                for zone in zones {
-                    let name = zone["src"].as_str().unwrap_or_default();
-                    if let Some(mask) = zone["mask"].as_str().filter(|s| !s.is_empty()) {
-                        ensure!(
-                            (stage::image_name(mask)
-                                && (stage.join(mask).is_file() || media.join(mask).is_file()))
-                                || (webm(mask) && media.join(mask).is_file()),
-                            "Missing Stage mask"
-                        );
-                    }
-                    match zone["content"].as_str() {
-                        Some("chrome") => ensure!(
-                            stage.join("chrome-logo.bin").is_file()
-                                && stage.join("chrome-logo.png").is_file(),
-                            "Missing 3D logo mesh or artwork"
-                        ),
-                        Some("image") => ensure!(
-                            stage::image_name(name)
-                                && (stage.join(name).is_file() || media.join(name).is_file()),
-                            "Missing Stage image"
-                        ),
-                        Some("clip") => ensure!(
-                            webm(name) && media.join(name).is_file(),
-                            "Missing Stage clip"
-                        ),
-                        _ => {}
-                    }
-                }
-                let fade: u32 = field(v, "fadeMs")?;
-                let _writer = self.writer.lock();
-                let mut shows = (**published.lock()).clone();
-                if let Some(expected) = v.get("expectedRevision") {
-                    ensure!(
-                        expected.as_u64() == Some(shows[venue]["revision"].as_u64().unwrap_or(0)),
-                        "Program changed. Read visuals again"
-                    );
-                }
-                let revision = shows[venue]["revision"]
-                    .as_u64()
-                    .unwrap_or(0)
-                    .checked_add(1)
-                    .context("Invalid revision")?;
-                let snapshot = json!({"revision":revision,"layout":layout,"fadeMs":fade});
-                shows[venue] = snapshot.clone();
-                save(root, PROGRAM, &shows)?;
-                *published.lock() = Arc::new(shows);
-                Ok(snapshot)
-            }
+            Some("logo") => self.change_logo(root, &media, v),
+            Some("director") => self.change_director(root, v),
+            Some("take") => self.take(root, &stage, &media, v),
             _ => bail!("Unknown visuals action"),
         }
     }
+
+    fn published(&self) -> Result<&Mutex<Arc<Value>>> {
+        self.published
+            .as_ref()
+            .map_err(|message| anyhow!("{message}"))
+    }
+
+    fn list(&self, root: &Path, stage: &Path, media: &Path) -> Result<Value> {
+        let shows = self.published()?.lock().clone();
+        let mut files = Vec::new();
+        let mut layouts = json!({});
+        list_media(stage, false, &mut files, &mut layouts)?;
+        list_media(media, true, &mut files, &mut layouts)?;
+        files.sort();
+        files.dedup();
+        Ok(
+            json!({"media":files,"layouts":layouts,"shows":&*shows,"library":read(root,LIBRARY)?,"logo":&*self.logo(),"director":&*self.director()}),
+        )
+    }
+
+    fn change_logo(&self, root: &Path, media: &Path, v: &Value) -> Result<Value> {
+        let mut logo = (*self.logo()).clone();
+        if v["remove"] == true {
+            logo["src"] = Value::Null;
+        } else if v["pick"] == true {
+            let path: Option<PathBuf> = if v.get("path").is_some() {
+                Some(field(v, "path")?)
+            } else {
+                rfd::FileDialog::new()
+                    .add_filter("Your logo", &["png", "webp", "svg"])
+                    .pick_file()
+            };
+            let Some(path) = path else { return Ok(logo) };
+            check_logo(&path)?;
+            logo["src"] = json!(import(media, &path, &["png", "webp", "svg"])?);
+        }
+        for key in ["on", "mark"] {
+            if let Some(on) = v[key].as_bool() {
+                logo[key] = json!(on);
+            }
+        }
+        if let Some(size) = v["size"].as_f64() {
+            logo["size"] = json!(logo_size(size));
+        }
+        self.keep(root, "logo", logo.clone())?;
+        *self.logo.lock() = Arc::new(logo.clone());
+        Ok(logo)
+    }
+    fn change_director(&self, root: &Path, v: &Value) -> Result<Value> {
+        let mut held = self.director.lock();
+        let mut next = (**held).clone();
+        if let Some(every) = v.get("every") {
+            ensure!(
+                every.as_u64().is_some_and(|n| PACES.contains(&n)),
+                "Unknown pace"
+            );
+            next["every"] = every.clone();
+        }
+        if let Some(uses) = v["uses"].as_object() {
+            for (id, on) in uses {
+                ensure!(stage::layout_name(id) && on.is_boolean(), "Unknown visual");
+                next["uses"][id] = on.clone();
+            }
+        }
+        if let Some(scene) = v["scene"].as_str() {
+            ensure!(stage::layout_name(scene), "Unknown visual");
+            next["scene"] = json!(scene);
+            // Asking for the same one again counts too.
+            next["asked"] = json!(next["asked"].as_u64().unwrap_or(0) + 1);
+        }
+        self.keep(root, "director", next.clone())?;
+        *held = Arc::new(next.clone());
+        Ok(next)
+    }
+
+    fn take(&self, root: &Path, stage: &Path, media: &Path, v: &Value) -> Result<Value> {
+        let published = self.published()?;
+        let venue = v["venue"].as_str().context("Missing venue")?;
+        let layout = &v["layout"];
+        check_layout(stage, media, venue, layout)?;
+        let fade: u32 = field(v, "fadeMs")?;
+        let _writer = self.writer.lock();
+        let mut shows = (**published.lock()).clone();
+        if let Some(expected) = v.get("expectedRevision") {
+            ensure!(
+                expected.as_u64() == Some(shows[venue]["revision"].as_u64().unwrap_or(0)),
+                "Program changed. Read visuals again"
+            );
+        }
+        let revision = shows[venue]["revision"]
+            .as_u64()
+            .unwrap_or(0)
+            .checked_add(1)
+            .context("Invalid revision")?;
+        let snapshot = json!({"revision":revision,"layout":layout,"fadeMs":fade});
+        shows[venue] = snapshot.clone();
+        save(root, PROGRAM, &shows)?;
+        *published.lock() = Arc::new(shows);
+        Ok(snapshot)
+    }
+}
+
+fn list_media(dir: &Path, media: bool, files: &mut Vec<String>, layouts: &mut Value) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if stage::image_name(&name) || (media && webm(&name)) {
+            files.push(name);
+        } else if !media
+            && let Some(key) = name.strip_suffix(".json")
+            && stage::layout_name(key)
+            && let Ok(bytes) = fs::read(entry.path())
+            && let Ok(layout) = serde_json::from_slice::<Value>(&bytes)
+        {
+            layouts[key] = layout;
+        }
+    }
+    Ok(())
+}
+
+fn import_media(v: &Value, media: &Path) -> Result<Value> {
+    let paths: Vec<PathBuf> = if v.get("paths").is_some() {
+        field(v, "paths")?
+    } else {
+        rfd::FileDialog::new()
+            .add_filter("Stage media", &["webm", "png", "webp"])
+            .pick_files()
+            .unwrap_or_default()
+    };
+    let names = paths
+        .iter()
+        .map(|p| import(media, p, &["webm", "png", "webp"]))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!(names))
+}
+
+fn export_layout(v: &Value) -> Result<Value> {
+    let data = &v["data"];
+    ensure!(
+        data["format"] == "selecta-layout"
+            && data["version"] == 1
+            && data["layout"]["zones"].is_array(),
+        "Invalid layout"
+    );
+    let bytes = serde_json::to_vec_pretty(data)?;
+    ensure!(bytes.len() <= 262144, "Layout exceeds 256 KiB");
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Selecta layout", &["json"])
+        .set_file_name("Selecta-layout.json")
+        .save_file()
+    else {
+        return Ok(Value::Null);
+    };
+    ensure!(
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(std::ffi::OsStr::new("json"))),
+        "Save layouts as JSON."
+    );
+    let file = NamedTempFile::new_in(path.parent().context("Missing layout directory")?)?;
+    std::io::Write::write_all(&mut file.as_file(), &bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(Value::Null)
+}
+
+fn check_layout(stage: &Path, media: &Path, venue: &str, layout: &Value) -> Result<()> {
+    let size = match venue {
+        "simple" => json!([1280, 720]),
+        "orbit" => json!([1920, 1080]),
+        _ => bail!("Unknown venue"),
+    };
+    ensure!(layout["size"] == size, "Wrong venue resolution");
+    let zones = layout["zones"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .context("Missing zones")?;
+    for zone in zones {
+        check_zone(stage, media, zone)?;
+    }
+    Ok(())
+}
+
+fn check_zone(stage: &Path, media: &Path, zone: &Value) -> Result<()> {
+    let image = |name: &str| {
+        stage::image_name(name) && (stage.join(name).is_file() || media.join(name).is_file())
+    };
+    let clip = |name: &str| webm(name) && media.join(name).is_file();
+    let name = zone["src"].as_str().unwrap_or_default();
+    if let Some(mask) = zone["mask"].as_str().filter(|s| !s.is_empty()) {
+        ensure!(image(mask) || clip(mask), "Missing Stage mask");
+    }
+    match zone["content"].as_str() {
+        Some("chrome") => ensure!(
+            stage.join("chrome-logo.bin").is_file() && stage.join("chrome-logo.png").is_file(),
+            "Missing 3D logo mesh or artwork"
+        ),
+        Some("image") => ensure!(image(name), "Missing Stage image"),
+        Some("webcam") => ensure!(
+            zone["shape"] != "logo" || image(name),
+            "Missing webcam logo"
+        ),
+        Some("clip") => ensure!(clip(name), "Missing Stage clip"),
+        _ => {}
+    }
+    Ok(())
 }
 
 fn webm(name: &str) -> bool {
@@ -336,6 +449,25 @@ fn check_logo(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn check_media(source: &mut fs::File, ext: &str) -> Result<()> {
+    let mut header = [0; 12];
+    source
+        .read_exact(&mut header)
+        .context("Incomplete media file")?;
+    ensure!(
+        match ext {
+            "png" => header.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "webp" => header.starts_with(b"RIFF") && &header[8..] == b"WEBP",
+            "webm" => header.starts_with(b"\x1a\x45\xdf\xa3"),
+            // check_logo has read it.
+            "svg" => true,
+            _ => false,
+        },
+        "Choose a WebM, PNG or WebP file"
+    );
+    Ok(())
+}
+
 fn import(media: &Path, path: &Path, kinds: &[&str]) -> Result<String> {
     let mut source = fs::File::open(path)?;
     ensure!(source.metadata()?.is_file(), "Choose a media file");
@@ -349,21 +481,7 @@ fn import(media: &Path, path: &Path, kinds: &[&str]) -> Result<String> {
         "Choose a {} file",
         kinds.join(", ")
     );
-    let mut header = [0; 12];
-    source
-        .read_exact(&mut header)
-        .context("Incomplete media file")?;
-    ensure!(
-        match ext.as_str() {
-            "png" => header.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "webp" => header.starts_with(b"RIFF") && &header[8..] == b"WEBP",
-            "webm" => header.starts_with(b"\x1a\x45\xdf\xa3"),
-            // check_logo has read it.
-            "svg" => true,
-            _ => false,
-        },
-        "Choose a WebM, PNG or WebP file"
-    );
+    check_media(&mut source, &ext)?;
     let stem = path
         .file_stem()
         .unwrap_or_default()
@@ -435,34 +553,25 @@ mod tests {
     }
 
     #[test]
-    fn flashing_is_limited_until_turned_off_and_that_is_remembered() -> Result<()> {
+    fn flashing_is_limited_once_turned_on_and_that_is_remembered() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
+        // 0.8.0 had it on for everyone. That choice was not the DJ's.
+        save(root, OUTPUT, &json!({"limitFlashing":true}))?;
         let store = Store::open(root);
-        assert!(store.limit_flashing());
+        assert!(!store.limit_flashing());
+        store.command(root, &json!({"action":"limit","on":true}))?;
+        assert!(store.limit_flashing() && Store::open(root).limit_flashing());
+        let asked = store.command(root, &json!({"action":"limit"}))?;
+        assert_eq!(asked, true);
         store.command(root, &json!({"action":"limit","on":false}))?;
         assert!(!store.limit_flashing() && !Store::open(root).limit_flashing());
-        assert!(store.command(root, &json!({"action":"limit"})).is_err());
         fs::write(root.join(OUTPUT), "{")?;
         assert!(Store::open(root).limit_flashing());
         Ok(())
     }
 
-    #[test]
-    fn a_logo_is_checked_kept_and_leaves_the_limit_alone() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        let store = Store::open(root);
-        let logo = |v: Value| store.command(root, &v);
-        assert_eq!(*store.logo(), json!({"src":null,"use":"selecta"}));
-        assert!(logo(json!({"action":"logo","use":"yours"})).is_err());
-        store.command(root, &json!({"action":"limit","on":false}))?;
-        let png = root.join("My Logo.png");
-        image::RgbaImage::new(64, 20).save(&png)?;
-        let pick = |path: &Path| logo(json!({"action":"logo","pick":true,"path":path}));
-        assert_eq!(pick(&png)?, json!({"src":"my-logo.png","use":"yours"}));
-        logo(json!({"action":"logo","use":"both"}))?;
-        assert!(logo(json!({"action":"logo","use":"mine"})).is_err());
+    fn reject_invalid_logos(root: &Path, pick: impl Fn(&Path) -> Result<Value>) -> Result<()> {
         let bad = [
             ("tiny.png", None),
             ("fake.png", Some("GIF89a and then some more")),
@@ -481,28 +590,90 @@ mod tests {
             }
             assert!(pick(&path).is_err(), "{name}");
         }
-        let both = json!({"src":"my-logo.png","use":"both"});
-        assert_eq!(*store.logo(), both);
+        Ok(())
+    }
+
+    #[test]
+    fn a_logo_is_checked_kept_and_leaves_the_limit_alone() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        let logo = |v: Value| store.command(root, &v);
+        let none = json!({"src":null,"on":true,"size":1.,"mark":true});
+        assert_eq!(*store.logo(), none);
+        store.command(root, &json!({"action":"limit","on":true}))?;
+        let png = root.join("My Logo.png");
+        image::RgbaImage::new(64, 20).save(&png)?;
+        let pick = |path: &Path| logo(json!({"action":"logo","pick":true,"path":path}));
+        assert_eq!(
+            pick(&png)?,
+            json!({"src":"my-logo.png","on":true,"size":1.,"mark":true})
+        );
+        logo(json!({"action":"logo","on":false,"size":9}))?;
+        logo(json!({"action":"logo","mark":false}))?;
+        reject_invalid_logos(root, pick)?;
+        let kept = json!({"src":"my-logo.png","on":false,"size":1.3,"mark":false});
+        assert_eq!(*store.logo(), kept);
         let again = Store::open(root);
-        assert_eq!(*again.logo(), both);
-        assert!(!again.limit_flashing());
+        assert_eq!(*again.logo(), kept);
+        assert!(again.limit_flashing());
         let svg = root.join("flat.svg");
         fs::write(&svg, "<svg viewBox='0 0 2 1'><path d='M0 0h2v1z'/></svg>")?;
-        assert_eq!(pick(&svg)?, json!({"src":"flat.svg","use":"both"}));
+        assert_eq!(
+            pick(&svg)?,
+            json!({"src":"flat.svg","on":false,"size":1.3,"mark":false})
+        );
         // Layouts cannot show an SVG, so it stays out of the media list.
         let list = store.command(root, &json!({"action":"list"}))?;
         assert_eq!(list["media"], json!(["my-logo.png"]));
         assert_eq!(list["logo"]["src"], "flat.svg");
         logo(json!({"action":"logo","remove":true}))?;
-        assert_eq!(*store.logo(), json!({"src":null,"use":"selecta"}));
-        fs::write(
-            root.join(OUTPUT),
-            r#"{"version":1,"data":{"logo":{"src":"../a.png","use":"yours"}}}"#,
-        )?;
         assert_eq!(
-            *Store::open(root).logo(),
-            json!({"src":null,"use":"selecta"})
+            *store.logo(),
+            json!({"src":null,"on":false,"size":1.3,"mark":false})
         );
+        // From before it was on or off.
+        for (was, on) in [("now", true), ("always", true), ("off", false)] {
+            let data = json!({"version":1,"data":{"logo":{"src":"../a.png","use":was}}});
+            fs::write(root.join(OUTPUT), data.to_string())?;
+            assert_eq!(
+                *Store::open(root).logo(),
+                json!({"src":null,"on":on,"size":1.,"mark":true})
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_director_remembers_its_pace_and_its_scenes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        let ask = |mut v: Value| {
+            v["action"] = json!("director");
+            store.command(root, &v)
+        };
+        let new = json!({"every":8,"uses":{},"scene":null,"asked":0});
+        assert_eq!(*store.director(), new);
+        store.command(root, &json!({"action":"logo","size":0.7}))?;
+        ask(json!({"every":0,"scene":"lens"}))?;
+        ask(json!({"uses":{"ink":false}}))?;
+        ask(json!({"uses":{"logo":true}, "scene":"lens"}))?;
+        for bad in [
+            json!({"every":7}),
+            json!({"scene":"../x"}),
+            json!({"uses":{"ink":3}}),
+        ] {
+            assert!(ask(bad).is_err());
+        }
+        let mut kept = json!({"every":0,"uses":{"ink":false,"logo":true},"scene":"lens","asked":2});
+        assert_eq!(*store.director(), kept);
+        let again = Store::open(root);
+        kept["asked"] = json!(0);
+        assert_eq!(*again.director(), kept);
+        assert_eq!(again.logo()["size"], 0.7);
+        fs::write(root.join(OUTPUT), r#"{"version":1,"data":{"director":3}}"#)?;
+        assert_eq!(*Store::open(root).director(), new);
         Ok(())
     }
 

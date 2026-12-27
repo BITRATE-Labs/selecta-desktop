@@ -1,261 +1,174 @@
-//! Local folder imports return as soon as the rows are searchable. This
-//! single worker fills missing keys and tempos between sets (the queue is shared
-//! with the browser, in selecta-desk). It never prepares room
-//! pages, moves a deck, writes a source file or evicts the live clip cache.
+//! Every track gets its key, BPM and grid by itself, however it was added,
+//! also in a room and while music plays: one at a time, behind everything
+//! else this computer does. It never moves a deck, writes a music file or
+//! touches the live clip cache.
 use super::*;
+use selecta_desk::grids::{fill, wanted};
+use selecta_engine::rhythm::Measured;
 use std::{
     cell::Cell,
-    sync::Weak,
     time::{Duration, Instant},
 };
 
 pub(in crate::desk) use selecta_desk::grids::Queue;
-use selecta_desk::grids::missing;
 
-pub(super) fn needs_key(e: &Entry) -> bool {
-    e.key.trim().is_empty()
-        && !e.meta.contains_key("KeyAnalysis")
-        && e.meta
-            .get("TotalTime")
-            .and_then(|v| v.parse::<f64>().ok())
-            .is_none_or(|n| n == 0. || (24.0..=1600.0).contains(&n))
-}
-pub(super) fn apply_key(
-    e: &mut Entry,
-    estimate: Option<&str>,
-    local: Option<&shared::Notes>,
-) -> bool {
-    if !needs_key(e) || local.is_some_and(|n| n.keeps(shared::Field::Key)) {
-        return false;
-    }
-    if let Some(k) = estimate {
-        e.key = k.to_owned();
-    }
-    e.meta.insert(
-        "KeyAnalysis".into(),
-        if estimate.is_some() {
-            "estimated"
-        } else {
-            "uncertain"
+/// Percent of a block's own time. Above it the sound needs the processor.
+const LOAD: u16 = 55;
+/// Each save makes the window read the whole library again.
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+const PAUSE: Duration = Duration::from_millis(500);
+
+impl Catalog {
+    /// Up to 0.8.0 any saved edit made the tempo the DJ's own, also the
+    /// default 120 of a track nobody had measured.
+    pub(in crate::desk) fn settle_tempos(&mut self, entries: &mut HashMap<Id, Entry>) {
+        for (id, notes) in &mut self.local {
+            let Some(e) = entries.get_mut(id).filter(|e| e.wants_grid()) else {
+                continue;
+            };
+            if !notes.pinned.contains(&shared::Field::Grid) {
+                continue;
+            }
+            if e.marks.bpm == Marks::default().bpm {
+                e.tagged = false;
+                notes.pinned.remove(&shared::Field::Grid);
+                notes.manual = !notes.pinned.is_empty();
+            } else {
+                e.meta.insert(Entry::GRID_TRIED.into(), "off".into());
+            }
         }
-        .into(),
-    );
-    true
+    }
+    /// Linked libraries keep their own grids and keys.
+    fn linked_row(&self, id: Id) -> bool {
+        let key = id.to_string();
+        self.sources().any(|s| s.items.contains_key(&key))
+    }
 }
 impl Desk {
-    pub(in crate::desk) fn resume_keys(self: &Arc<Self>) {
-        let ids = self
-            .lib
-            .entries
-            .read()
+    /// Still to be analysed, read from the library itself.
+    pub(super) fn unmeasured(&self) -> Vec<Id> {
+        let data = self.data.lock();
+        let catalog = &data.catalog;
+        let entries = self.lib.entries.read();
+        entries
             .values()
-            .filter(|e| e.meta.contains_key("DateAdded") && needs_key(e))
+            .filter(|e| wanted(e, catalog.local.get(&e.id)).contains(&true))
             .map(|e| e.id)
-            .collect();
-        self.prepare_grids(ids);
+            .filter(|id| !catalog.linked_row(*id))
+            .collect()
     }
-
+    pub(in crate::desk) fn analyze_tracks(self: &Arc<Self>) -> Result<()> {
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("track-analysis".into())
+            .spawn(move || {
+                let mut read = None;
+                let mut unsaved: Option<Instant> = None;
+                while let Some(desk) = weak.upgrade() {
+                    let generation = desk.generation.load(Ordering::Acquire);
+                    if read.replace(generation) != Some(generation) {
+                        let ids = desk.unmeasured();
+                        desk.grid_jobs.lock().add(ids);
+                    }
+                    let next = desk.grid_jobs.lock().up_next();
+                    if unsaved.is_some_and(|t| next.is_none() || t.elapsed() > SAVE_EVERY) {
+                        unsaved = None;
+                        desk.save_soon();
+                    }
+                    let changed = next.and_then(|id| desk.analyze(id, preload::headroom));
+                    if next.is_some() {
+                        desk.grid_jobs.lock().paused = changed.is_none();
+                    }
+                    if changed == Some(true) {
+                        unsaved.get_or_insert_with(Instant::now);
+                    }
+                    drop(desk);
+                    if changed.is_none() {
+                        thread::sleep(PAUSE);
+                    }
+                }
+            })?;
+        Ok(())
+    }
     pub fn cancel_grids(&self) {
         self.grid_jobs.lock().cancel();
     }
-    pub(super) fn prepare_grids(self: &Arc<Self>, ids: Vec<Id>) {
-        if !self.grid_jobs.lock().enqueue(ids) {
-            return;
-        }
-        let weak = Arc::downgrade(self);
-        if thread::Builder::new()
-            .name("folder-grid".into())
-            .spawn(move || worker(weak))
-            .is_err()
-        {
-            *self.grid_jobs.lock() = Queue::default();
-            self.warn(
-                "Folder added. Missing tempos and keys will be checked when you load a track."
-                    .into(),
-            );
-        }
-    }
-    fn idle_for_grid(&self, epoch: u64) -> bool {
-        if self.grid_jobs.lock().epoch != epoch
-            || self.importing.lock().active
-            || self.preload.busy()
-            || !preload::headroom(800)
-        {
-            return false;
-        }
-        let mode = self.mode.lock();
-        let Mode::Active(s) = &*mode else {
-            return false;
-        };
-        if s.status.lock().role != Actor::Solo {
-            return false;
-        }
-        let live = s.live.lock();
-        let b = &live.mix.board;
-        b.sampler.mask == 0
-            && b.decks
-                .iter()
-                .all(|d| !d.playing && !d.jog.moving() && (d.id == Id::default() || d.ready()))
-    }
-    fn analyze_idle(&self, id: Id, epoch: u64) -> Option<bool> {
-        let Some(entry) = self
-            .lib
-            .lookup(id)
-            .ok()
-            .filter(|e| missing(e) || needs_key(e))
-        else {
+    /// True when the row changed. None while there is no room for the work:
+    /// the same track comes again.
+    pub(super) fn analyze(&self, id: Id, headroom: impl Fn(u64) -> bool) -> Option<bool> {
+        // Browsing must not wake a network drive or fetch from a cloud folder.
+        let entry = self.lib.lookup(id).ok();
+        let Some(entry) = entry.filter(|e| preload::local_file(&e.path)) else {
+            self.grid_jobs.lock().done(id);
             return Some(false);
         };
-        let interrupted = Cell::new(false);
+        let seconds: f64 = entry
+            .meta
+            .get("TotalTime")
+            .and_then(|v| v.parse().ok())
+            .filter(|s| *s > 0.)
+            .unwrap_or(Entry::MEASURED.1);
+        let size = (seconds * HZ) as usize * size_of::<Stereo>();
+        if self.importing.lock().active
+            || self.preload.busy()
+            || !headroom(800 + (size >> 20) as u64)
+        {
+            return None;
+        }
+        // Take no lock in here. Behind everything else, this thread could
+        // hold it for long.
+        let short = Cell::new(false);
         let checked = Cell::new(Instant::now());
         let current = || {
-            if checked.get().elapsed() >= Duration::from_millis(16) {
+            if checked.get().elapsed() > Duration::from_millis(20) {
+                let room = || headroom(650);
+                while room() && self.sound_load().is_some_and(|[now, _]| now > LOAD) {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                short.set(!room());
                 checked.set(Instant::now());
-                if !self.idle_for_grid(epoch) {
-                    interrupted.set(true);
-                }
             }
-            !interrupted.get()
+            !short.get()
         };
-        let Ok(clip) = decode_while(&entry, &current) else {
-            return (!interrupted.get()).then_some(false);
-        };
-        if !self.idle_for_grid(epoch) {
+        let range = self.preferences.get().analysis_bpm;
+        let measured = selecta_room::scheduler::behind(|| {
+            // Many files do not say how long they are.
+            let limit = (Entry::MEASURED.1 * HZ) as usize;
+            let clip = decode_bounded_while(&entry, limit, &current)?;
+            let grid = rhythm::detect(&clip.peaks, Clip::peak_stride(clip.frames()), clip.frames());
+            let key = entry
+                .wants_key()
+                .then(|| tonality::estimate(&clip.data, &current));
+            if current() && self.music_idle() {
+                let idle = beatport::music::polled(|| self.music_idle());
+                self.alike.offer(id, &clip, &idle);
+            }
+            anyhow::Ok((grid.and_then(|a| range.measured(a)), key))
+        });
+        if short.get() {
             return None;
         }
-        let key = needs_key(&entry).then(|| tonality::estimate(&clip.data, &current));
-        if interrupted.get() {
-            return None;
-        }
-        let measured = if missing(&entry) {
-            self.lib.measure(&clip).filter(|a| a.recommended)
-        } else {
-            None
-        };
-        if !self.idle_for_grid(epoch) {
-            return None;
-        }
-        // A manual edit, linked source, selected track or replacement while
-        // analyzing wins. Never address a file by title, path or list row.
-        let mode = self.mode.lock();
-        let Mode::Active(s) = &*mode else { return None };
-        if s.status.lock().role != Actor::Solo {
-            return None;
-        }
-        if s.planned().decks.iter().any(|d| d.id == id) {
-            return Some(false);
-        }
+        let (grid, key) = measured.unwrap_or((None, Some(None)));
+        Some(self.grid_jobs.lock().done(id) && self.keep_measured(id, grid.as_ref(), key))
+    }
+    /// Values the DJ or a linked library set meanwhile win.
+    pub(super) fn keep_measured(
+        &self,
+        id: Id,
+        grid: Option<&Measured>,
+        key: Option<Option<&str>>,
+    ) -> bool {
         let data = self.data.lock();
-        let local = data.catalog.local.get(&id);
-        if data
-            .catalog
-            .sources()
-            .any(|l| l.items.contains_key(&id.to_string()))
-        {
-            return Some(false);
+        let changed = !data.catalog.linked_row(id)
+            && self
+                .lib
+                .entries
+                .write()
+                .get_mut(&id)
+                .is_some_and(|e| fill(e, data.catalog.local.get(&id), grid, key));
+        if changed {
+            self.unsaved.store(true, Ordering::Release);
         }
-        let mut entries = self.lib.entries.write();
-        let Some(e) = entries.get_mut(&id) else {
-            return Some(false);
-        };
-        if entry.path != e.path || !self.grid_jobs.lock().current(id, epoch) {
-            return Some(false);
-        }
-        let changed = key.is_some_and(|value| apply_key(e, value, local));
-        if let Some(grid) = measured
-            && missing(e)
-            && !local.is_some_and(|n| n.manual)
-        {
-            e.marks = grid.grid_for(e.marks);
-            e.tagged = true;
-            e.has_grid = true;
-            e.meta.insert("SelectaGridSource".into(), "selecta".into());
-            return Some(true);
-        }
-        Some(changed)
-    }
-}
-
-fn worker(weak: Weak<Desk>) {
-    let mut saved = Instant::now();
-    let mut dirty = false;
-    while let Some(desk) = weak.upgrade() {
-        let next = {
-            let mut q = desk.grid_jobs.lock();
-            match q.pending.front().copied() {
-                Some(id) => Some((id, q.epoch)),
-                None => {
-                    *q = Queue {
-                        epoch: q.epoch,
-                        ..Default::default()
-                    };
-                    None
-                }
-            }
-        };
-        if dirty && (next.is_none() || saved.elapsed() > Duration::from_secs(6)) {
-            if let Err(e) = desk.persist_library() {
-                desk.warn(format!("Could not save track analysis. {e}"));
-                desk.cancel_grids();
-            }
-            dirty = false;
-            saved = Instant::now();
-        }
-        let Some((id, epoch)) = next else {
-            break;
-        };
-        let update = if desk.idle_for_grid(epoch) {
-            desk.analyze_idle(id, epoch)
-        } else {
-            None
-        };
-        {
-            let mut q = desk.grid_jobs.lock();
-            if q.current(id, epoch) {
-                q.paused = update.is_none();
-                if let Some(found) = update {
-                    q.pending.pop_front();
-                    q.found += usize::from(found);
-                }
-            }
-        }
-        dirty |= update == Some(true);
-        drop(desk);
-        if update.is_none() {
-            thread::sleep(Duration::from_millis(500));
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn tempo_tag_does_not_prevent_key_analysis_and_edits_win() {
-        let mut e = Entry {
-            id: Id::default(),
-            path: Default::default(),
-            artist: String::new(),
-            title: String::new(),
-            key: String::new(),
-            marks: Marks::default(),
-            tagged: true,
-            has_grid: true,
-            meta: Default::default(),
-        };
-        assert!(!missing(&e) && needs_key(&e));
-        let notes = shared::Notes {
-            manual: true,
-            ..Default::default()
-        };
-        assert!(!apply_key(&mut e, Some("4A"), Some(&notes)));
-        assert!(apply_key(&mut e, Some("4A"), None));
-        assert!(!apply_key(&mut e, Some("7B"), None));
-        assert_eq!(e.key, "4A");
-        e.meta.clear();
-        assert!(!apply_key(&mut e, Some("7B"), None));
-        e.key.clear();
-        assert!(apply_key(&mut e, None, None));
-        assert!(!needs_key(&e) && e.key.is_empty());
+        changed
     }
 }

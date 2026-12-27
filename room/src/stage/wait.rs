@@ -1,0 +1,290 @@
+//! A move whose audio is not here yet. The room's clock waits this way for
+//! every DJ, and a computer outside a room for a track that still arrives.
+use super::*;
+use selecta_engine::mix;
+
+/// What plays goes on until the move happens.
+#[derive(Clone)]
+pub(crate) struct Wait {
+    pub who: Actor,
+    m: Change,
+    /// Its decks as if it had happened at the press.
+    to: Vec<(usize, Deck)>,
+    /// The press, or the beat it snaps to.
+    from: u64,
+    /// From here on it needs another press. It never happens late.
+    pub until: u64,
+}
+impl Wait {
+    pub fn on(&self, side: usize) -> Option<&Deck> {
+        self.to.iter().find(|(i, _)| *i == side).map(|(_, d)| d)
+    }
+    pub fn sides(&self) -> impl Iterator<Item = usize> + '_ {
+        self.to.iter().map(|(i, _)| *i)
+    }
+    /// The move as it happens now, with the place its decks have reached.
+    fn landing(&self) -> Change {
+        let mut m = self.m;
+        let place = |d: &Deck| mix::Place {
+            pos: d.pos,
+            loop_in: d.loop_in,
+            loop_out: d.loop_out,
+        };
+        m.place = Some([place(&self.to[0].1), place(&self.to[self.to.len() - 1].1)]);
+        // Jumps that added up are one move to a place.
+        if matches!(m.op, Op::Seek | Op::Jump | Op::BeatJump) && m.partner.is_none() {
+            m.op = Op::Seek;
+            m.value = self.to[0].1.pos;
+        }
+        m
+    }
+    fn released_cue(&self, m: &Change) -> bool {
+        self.to[0].1.holding
+            && (m.op == Op::CueOff
+                || m.op == Op::Keyboard && (m.value == 0. || m.value == -self.m.value))
+    }
+
+    // Another jump goes on from the waiting place. On a stopped deck
+    // Play, a loop and a copy do too.
+    fn chain(&self, side: usize, deck: &mut Deck, m: &Change, now: u64) -> bool {
+        let jumps = matches!(m.op, Op::Jump | Op::BeatJump);
+        let stays = matches!(m.op, Op::Play | Op::Loop) || m.replaces_partner();
+        if (jumps && (!deck.playing || now < self.until) || stays && !deck.playing)
+            && let Some(to) = self.on(side)
+        {
+            (deck.pos, deck.loop_in, deck.loop_out) = (to.pos, to.loop_in, to.loop_out);
+            return true;
+        }
+        false
+    }
+}
+
+fn needs_audio(before: &Deck, after: &Deck, replaced: bool) -> bool {
+    after.ready()
+        && (after.pos != before.pos
+            || after.loop_in != before.loop_in
+            || !before.sounding() && after.sounding()
+            || replaced)
+}
+
+fn ends_wait(prior: &Deck, next: &Deck, moved: bool, replaces: bool) -> bool {
+    next.rev != prior.rev
+        || next.id != prior.id
+        || next.owner != prior.owner
+        || next.playing != prior.playing
+        || next.pass_id != prior.pass_id
+        || next.holding != prior.holding
+        || moved
+            && (replaces
+                || next.pos != prior.pos
+                || next.jog.moving() != prior.jog.moving()
+                || next.loop_in != prior.loop_in
+                || next.loop_out != prior.loop_out)
+}
+
+/// Decks whose moves can wait for their audio.
+pub(crate) trait Waiting {
+    fn waits(&self) -> &Vec<Wait>;
+    fn waits_mut(&mut self) -> &mut Vec<Wait>;
+    fn now(&self) -> u64;
+    fn board(&self) -> &Board;
+    fn try_on(&self, board: Board, who: Actor, m: Change) -> Result<Board>;
+    fn happen(&mut self, who: Actor, m: Change) -> Result<()>;
+    /// The length of a track that may still be on its way to this deck.
+    fn coming(&self, side: usize) -> Option<usize>;
+    /// Whether audio at this place of a deck's track is still missing.
+    fn lacking(&mut self, side: usize, at: usize) -> Result<bool>;
+    /// A place that a press or a wait did not reach.
+    fn refused(&mut self, _side: usize, _at: usize) {}
+    /// The waits are not what they were.
+    fn changed(&mut self) {}
+    /// A press took the place of what this deck was going to do.
+    fn pressed(&mut self, _side: usize) {}
+
+    fn waiting(&self, side: usize) -> Option<&Wait> {
+        self.waits().iter().find(|w| w.on(side).is_some())
+    }
+    /// Where a deck needs its audio first.
+    fn focus(&self, side: usize) -> usize {
+        let d = &self.board().decks[side];
+        let waits = self.waiting(side).and_then(|w| w.on(side));
+        waits
+            .filter(|_| !d.playing)
+            .map_or(if d.ready() { d.pos } else { d.marks.cue }, |to| to.pos) as usize
+    }
+    /// Take the waiting places along to `at`, before the decks go there.
+    /// Freeze the marker at expiry. A late transfer must never move audio.
+    fn follow(&mut self, at: u64) -> Vec<(usize, usize)> {
+        let (now, board) = (self.now(), *self.board());
+        let mut late = vec![];
+        for w in self.waits_mut() {
+            let since = now.max(w.from);
+            if since >= w.until || at <= since {
+                continue;
+            }
+            // Without Sync a chosen spot stays put. Everything else keeps
+            // the beat it was pressed on.
+            let chosen = matches!(w.m.op, Op::Seek | Op::CueLoop | Op::Play) && !w.m.next_beat;
+            let span = (at.min(w.until) - since) as f64;
+            for (i, d) in &mut w.to {
+                if !d.holding && (d.sync || !chosen) {
+                    d.advance(span * board.base_speed(*i));
+                }
+            }
+            if at >= w.until {
+                late.push((w.m.side, w.to[0].1.pos as usize));
+            }
+        }
+        late
+    }
+    /// A press happens now if its audio is here, else as soon as it comes.
+    fn press(&mut self, who: Actor, mut m: Change) -> Result<()> {
+        let i = m.side;
+        m.place = None;
+        // A preview let go while it waited stays silent, at its cue.
+        if self.waiting(i).is_some_and(|w| w.released_cue(&m)) {
+            m.op = Op::ReturnCue;
+        }
+        let partner = (m.partner.is_some() && !m.replaces_partner()).then(|| m.partner_side());
+        let sides = std::iter::once(i).chain(partner);
+        let now = self.now();
+        let mut from = *self.board();
+        let mut chained = false;
+        for k in sides.clone() {
+            if let Some(w) = self.waiting(k) {
+                chained |= w.chain(k, &mut from.decks[k], &m, now);
+            }
+        }
+        // The beat can be chosen while the track is still on its way.
+        let coming = self
+            .coming(i)
+            .filter(|_| m.op == Op::Seek && !from.decks[i].ready());
+        if let Some(frames) = coming {
+            from.decks[i].length = frames;
+        }
+        let b = self.try_on(from, who, m)?;
+        let ready = !self.lacks(&b, m)? && coming.is_none();
+        if ready && !chained {
+            return self.happen(who, m);
+        }
+        let w = Wait {
+            who,
+            m,
+            to: sides.map(|k| (k, b.decks[k])).collect(),
+            from: now,
+            until: u64::MAX,
+        };
+        if ready {
+            return self.happen(who, w.landing());
+        }
+        self.queue_move(w, &b)
+    }
+
+    fn queue_move(&mut self, mut w: Wait, b: &Board) -> Result<()> {
+        let m = w.m;
+        if matches!(m.op, Op::Scrub | Op::ScrubTo | Op::Wheel) {
+            self.refused(m.side, b.decks[m.side].pos as usize);
+            bail!("Preparing audio. Press again when ready")
+        }
+        let plays = |board: &Board, k: usize| board.decks[k].playing;
+        if w.sides().any(|k| plays(self.board(), k) && !plays(b, k)) {
+            // The sound stops at the press. Only the place waits.
+            self.happen(w.who, Change { op: Op::Pause, ..m })?;
+        }
+        // A silent deck can take its time, and a hand let go must let go.
+        let released = matches!(m.op, Op::Touch | Op::LetGo | Op::EndScrub | Op::Reverse)
+            || m.op == Op::Loop && m.value <= 0.;
+        if !released && w.sides().any(|k| plays(b, k)) {
+            w.until = w.from + 2 * u64::from(RATE);
+        }
+        for k in w.sides() {
+            self.waits_mut().retain(|w| w.on(k).is_none());
+            self.pressed(k);
+        }
+        self.waits_mut().push(w);
+        self.changed();
+        Ok(())
+    }
+    /// Whether this move needs audio that someone does not have yet.
+    fn lacks(&mut self, b: &Board, m: Change) -> Result<bool> {
+        // A master scrub can also move its playing followers on release.
+        for (side, after) in b.decks.iter().enumerate() {
+            let before = &self.board().decks[side];
+            let replaced = m.replaces_partner() && side == m.partner_side();
+            if !needs_audio(before, after, replaced) {
+                continue;
+            }
+            let from = if replaced { m.side } else { side };
+            for at in [Some(after.pos), after.looping().then_some(after.loop_in)]
+                .into_iter()
+                .flatten()
+                .filter(|&at| at < after.length as f64)
+            {
+                if self.lacking(from, at as usize)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+    /// Each move whose audio has come happens now, on all its decks. Returns
+    /// what went wrong, and for whom.
+    fn land(&mut self) -> Vec<(Actor, anyhow::Error)> {
+        let mut wrong = vec![];
+        let mut n = 0;
+        while let Some(w) = self.waits().get(n).cloned() {
+            let i = w.m.side;
+            let now = self.now();
+            let outside = |(k, d): &(usize, Deck)| {
+                let length = self.coming(*k);
+                length.is_some_and(|length| d.pos >= length as f64)
+            };
+            let m = w.landing();
+            let done = if w.to.iter().any(outside) {
+                Err(anyhow!("Position outside the track"))
+            } else if now < w.from || now >= w.until || !self.board().decks[i].ready() {
+                Ok(false)
+            } else {
+                self.try_on(*self.board(), w.who, m)
+                    .and_then(|b| self.lacks(&b, m))
+                    .map(|lacks| !lacks)
+            };
+            if matches!(done, Ok(false)) {
+                n += 1;
+                continue;
+            }
+            self.waits_mut().remove(n);
+            self.changed();
+            if let Err(e) = done.and_then(|_| self.happen(w.who, m)) {
+                wrong.push((w.who, e))
+            }
+        }
+        wrong
+    }
+    /// End the waits of every deck that does something else on board `b`.
+    fn replace(&mut self, m: Change, b: &Board) {
+        // These end a wait even if they change nothing.
+        let replaces = matches!(
+            m.op,
+            Op::Pause
+                | Op::Seek
+                | Op::Jump
+                | Op::BeatJump
+                | Op::CueLoop
+                | Op::ReturnCue
+                | Op::Touch
+                | Op::Scrub
+                | Op::ScrubTo
+        );
+        for side in (0..DECKS).filter(|_| m.op != Op::Ready) {
+            let prior = &self.board().decks[side];
+            let next = &b.decks[side];
+            // A move of another deck may shift this one to its beat. The
+            // waiting place finds the beat again when it lands.
+            let moved = side == m.side || m.partner.is_some() && side == m.partner_side();
+            if ends_wait(prior, next, moved, replaces) {
+                self.waits_mut().retain(|w| w.on(side).is_none());
+            }
+        }
+    }
+}

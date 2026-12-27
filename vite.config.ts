@@ -2,12 +2,15 @@
 // serves to an OBS Browser Source under /<token>/ (src-tauri/src/desk/stage.rs).
 import { join } from "node:path";
 import { defineConfig } from "vite";
+import { notePages } from "./Scripts/note-pages.mjs";
 
 export default defineConfig({
   experimental: {
-    // The stage page starts this one from below its token path as well.
+    // Stage loads its workers beside the script under the same token path.
     renderBuiltUrl: (file) =>
-      file.includes("mark-worker") ? { relative: true } : undefined,
+      /(?:mark|stage-camera)-worker/.test(file)
+        ? { relative: true }
+        : undefined,
   },
   build: {
     rollupOptions: {
@@ -18,6 +21,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    notePages,
     {
       // The stage page lives below a token path, so its asset links must be
       // relative. The main window keeps Vite's default absolute links.

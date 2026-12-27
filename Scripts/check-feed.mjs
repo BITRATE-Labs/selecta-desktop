@@ -54,6 +54,10 @@ export async function checkFeed(source, key = releaseChannel().key) {
   const chunks = [];
   for await (const b of await open(source, "channel.json")) chunks.push(b);
   const p = inspect(Buffer.concat(chunks).toString("utf8"), key);
+  return checkArchive(source, p);
+}
+
+export async function checkArchive(source, p) {
   const hash = createHash("sha256");
   let n = 0;
   for await (const b of await open(source, zip)) {

@@ -1,6 +1,18 @@
 import { parseLayout } from "./stage-layout.ts";
 import { validMedia, type VisualScene } from "./visual-show.ts";
 
+type Layer = VisualScene["zones"][number];
+
+function copyMedia(z: Layer, zone: Layer, media: (name: string) => string) {
+  if (z.content === "clip" && !String(z.src).endsWith(".webm"))
+    throw Error("Clip layers require WebM media.");
+  if (z.content === "clip" || z.content === "image")
+    zone.src = media(String(z.src));
+  if (z.content === "webcam" && z.shape === "logo")
+    zone.src = media(String(z.src));
+  if (z.mask) zone.mask = media(String(z.mask));
+}
+
 function clean(
   scene: VisualScene,
   media: (name: string) => string,
@@ -24,11 +36,7 @@ function clean(
     if (z.content === "window")
       Object.assign(zone, { content: "mirror", split: "dj" });
     if (z.content === "text") zone.text = "Text";
-    if (z.content === "clip" && !String(z.src).endsWith(".webm"))
-      throw Error("Clip layers require WebM media.");
-    if (z.content === "clip" || z.content === "image")
-      zone.src = media(String(z.src));
-    if (z.mask) zone.mask = media(String(z.mask));
+    copyMedia(z, zone, media);
     return zone;
   });
   return {

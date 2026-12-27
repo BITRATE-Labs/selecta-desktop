@@ -9,7 +9,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { releaseNotes, repository } from "./release-notes.mjs";
+import { repository } from "./release-notes.mjs";
+import { approvalReview, assertApproved } from "./notes.mjs";
 import { assertPassed, checkProtected, findRun, gh } from "./release-gate.mjs";
 
 const three = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -118,11 +119,7 @@ async function main() {
 
   let notes;
   try {
-    notes = releaseNotes(version);
-    if (notes.shown < notes.total)
-      warnings.push(
-        `The app shows ${notes.shown} of ${notes.total} changes (500 characters). The release page shows all.`,
-      );
+    notes = assertApproved(approvalReview(version));
   } catch (e) {
     problems.push(e.message.split("\n")[0] + ".");
   }

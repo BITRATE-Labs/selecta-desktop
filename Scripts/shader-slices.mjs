@@ -144,7 +144,8 @@ const facts = (d) => {
 /** The tempo in the room, as the page gets it: a synced deck has its leader's. */
 const tempo = (board, d) => {
   const own = d.sync ? (board.decks[d.leader] ?? d) : d;
-  return own.held_bpm ?? own.marks.bpm * (1 + own.pitch / 100);
+  const bpm = own.held_bpm ?? own.marks.bpm * (1 + own.pitch / 100);
+  return bpm * 2 ** (d.doubling ?? 0);
 };
 const bins = {};
 const short = (id) => (/^0+$/.test(id) ? "" : id.slice(0, 8));
@@ -169,8 +170,6 @@ const packets = sounds.map(({ at, spectrum, sound }) => {
         ...{ key: about?.key, tints: about?.tints },
         hasGrid: d.has_grid !== false,
         ...{ grid: d.marks.grid, cue: d.marks.cue, drop: d.marks.drop },
-        barOffset: d.marks.bar_offset ?? 0,
-        phraseOffset: d.marks.phrase_offset ?? 0,
         ...{ loop_in: d.loop_in, loop_out: d.loop_out },
         ...{ fader: d.fader, low: d.low, parts: d.parts },
       };

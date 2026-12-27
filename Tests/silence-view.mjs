@@ -1,35 +1,17 @@
 // The muted-deck notice in the real UI with a fake backend, in headless Edge.
 // Run `npm run build` first. Usage: node Tests/silence-view.mjs [png folder]
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { viewFixture, openWindow, waitForPaint } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const temp = mkdtempSync(join(tmpdir(), "selecta-silence-"));
-const shots = resolve(process.argv[2] ?? temp);
-mkdirSync(shots, { recursive: true });
-const server = await serve(resolve("dist"));
-let edge;
+const suite = viewFixture("silence", process.argv[2]);
+const session = await openWindow(suite);
 try {
-  edge = await browser(join(temp, "profile"), shots, ["--mute-audio"]);
-  const { call, evaluate: e, shot } = edge.page;
-  const size = (width, height) =>
-    call("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+  const { server, edge, call, e, shot, size } = session;
   // The machine may be busy, so wait for what should appear.
-  const until = async (test) => {
-    for (let n = 0; n < 100; n++) {
-      if (await e(test)) return delay(300);
-      await delay(100);
-    }
-    throw Error("Timed out: " + test);
-  };
+  const until = waitForPaint(e, 100, 300);
   const shown = () => until(`!!document.querySelector(".deckSilence")`);
   const open = async (query = "") => {
     await call("Page.navigate", {
@@ -164,8 +146,9 @@ try {
   for (const [name, query] of [
     ["2deck", "?decks=2"],
     ["8deck", "?decks=8"],
-    ["text150", "?text=150"],
-    ["text200", "?text=200"],
+    // The eight-deck choice persists on reload.
+    ["text150", "?text=150&decks=4"],
+    ["text200", "?text=200&decks=4"],
   ]) {
     await size(1440, 900);
     await open(query);
@@ -181,6 +164,8 @@ try {
   }
 
   // The crossfader is left to the controller. The warning keeps its strength.
+  // Let the locked fixture supply the controller preset on first read.
+  await e('localStorage.removeItem("test.settings")');
   await open("?locked");
   await play(0);
   await shown();
@@ -190,8 +175,7 @@ try {
     assert.equal(all[0].opacity, "1");
   });
   assert.deepEqual(edge.logs, []);
-  console.log("Muted-deck notice checks passed. Pictures: " + shots);
+  console.log("Muted-deck notice checks passed. Pictures: " + suite.shots);
 } finally {
-  edge?.close();
-  server.close();
+  session.close();
 }

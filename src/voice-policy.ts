@@ -2,9 +2,7 @@
 // Tests/voice.test.mjs runs this in Node.
 import type { Person, Room } from "./api";
 
-const dj = (p: Person) =>
-  p.live && p.access !== "listener" && p.build.network.minor >= 12;
-const allowed = (p: Person) => p.connected && dj(p);
+const allowed = (p: Person) => p.connected && p.live && p.access !== "listener";
 
 /** The other DJs who could be in voice chat now. Undefined when you cannot. */
 export function voiceRoster(room?: Room) {
@@ -12,7 +10,6 @@ export function voiceRoster(room?: Room) {
     !room?.online ||
     !room.group ||
     room.group.ended ||
-    room.group.network.minor < 12 ||
     !room.group.people.some((p) => p.role === room.role && allowed(p))
   )
     return;
@@ -40,19 +37,11 @@ export type Signal = {
   session: string;
   target?: string;
   sdp?: string;
-  /** 2 or more reads the fields below. Selecta 0.7.12 sends none of them. */
-  caps?: number;
   muted?: boolean;
   deaf?: boolean;
   /** `bye`: this call failed and another follows. `hello`: Retry was pressed. */
   again?: boolean;
 };
-export const CAPS = 2;
-/** Only what this peer understands. */
-export function signalFor(caps: number, signal: Signal): Signal {
-  const { muted, deaf, again, ...plain } = signal;
-  return caps >= CAPS ? { ...plain, muted, deaf, again } : plain;
-}
 export function acceptableSignal(
   value: unknown,
   session: string,
@@ -77,6 +66,9 @@ export function acceptableSignal(
     media[0].startsWith("m=audio ")
   );
 }
+/** How far the glow round a speaker reaches: -45 dB is 0, -10 dB is 1. */
+export const ringSize = (db: number) =>
+  Math.max(0, Math.min(1, (db + 45) / 35));
 /** Seconds before each new try. After the last, the DJ decides. */
 const waits = [2, 5, 10];
 export const retryIn = (tries: number): number | undefined => waits[tries - 1];

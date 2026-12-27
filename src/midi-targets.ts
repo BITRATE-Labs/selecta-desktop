@@ -54,7 +54,6 @@ export const midiNames: Record<string, string> = {
   prevpane: "Previous library pane",
   nextpane: "Next library pane",
   next: "Next cue",
-  link: "Link marks",
   return: "Go to cue",
   start: "Go to start",
   drop: "Go to drop",

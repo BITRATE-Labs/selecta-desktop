@@ -1,6 +1,6 @@
 //! A browser joins as a session-only peer. No file paths or device grants.
 use super::*;
-use selecta_desk::sharing::{Item, Message};
+use selecta_desk::sharing::{Item, Message, Track, valid_page};
 
 #[derive(Default)]
 pub(super) struct BrowserCrates {
@@ -16,11 +16,39 @@ struct Peer {
     fetching: HashMap<String, usize>,
     preview: Option<Id>,
 }
-fn clean(text: &str, max: usize) -> bool {
-    text.chars().count() <= max && !text.chars().any(char::is_control)
+
+struct Delivery<'a> {
+    owner: Actor,
+    events: &'a mut Vec<Value>,
 }
 
 impl Peer {
+    fn command(&mut self, s: &Session, owner: Actor, action: &str, v: &Value) -> Result<()> {
+        match action {
+            "fetch" => send(
+                s,
+                owner,
+                self.fetch(v["key"].as_str().context("Choose a playlist")?)?,
+            ),
+            "load" => s.request_library_load(owner, field(v, "side")?, field(v, "id")?),
+            "preview" => {
+                let id = field(v, "id")?;
+                send(s, owner, Message::Listen { id })?;
+                self.preview = Some(id);
+                Ok(())
+            }
+            "add" => send(
+                s,
+                owner,
+                Message::Add {
+                    key: field(v, "key")?,
+                    ids: field(v, "ids")?,
+                },
+            ),
+            _ => bail!("Choose a shared playlist"),
+        }
+    }
+
     fn fetch(&mut self, key: &str) -> Result<Message> {
         ensure!(self.keys.contains(key), "Refresh shared playlists");
         self.fetching.insert(key.to_owned(), 0);
@@ -29,6 +57,74 @@ impl Peer {
             key: key.to_owned(),
             offset: 0,
         })
+    }
+    fn index(
+        &mut self,
+        delivery: Delivery<'_>,
+        revision: u64,
+        offset: usize,
+        mut lists: Vec<Item>,
+        more: bool,
+    ) -> Result<Option<Message>> {
+        let Delivery { owner, events } = delivery;
+        ensure!(
+            lists.len() <= 40 && offset < 20000 && lists.iter().all(Item::valid),
+            "Invalid shared playlist"
+        );
+        if offset == 0 {
+            *self = Self {
+                revision,
+                preview: self.preview,
+                ..Default::default()
+            };
+        }
+        ensure!(
+            revision == self.revision && offset == self.index,
+            "Unexpected playlist index"
+        );
+        for item in &mut lists {
+            item.rights.download = false;
+            self.keys.insert(item.key.clone());
+        }
+        self.index += lists.len();
+        events.push(json!({"op":"index","owner":owner,"revision":revision,"offset":offset,"lists":lists,"more":more}));
+        if more && !lists.is_empty() {
+            return Ok(Some(Message::More {
+                revision,
+                offset: self.index,
+            }));
+        }
+        Ok(None)
+    }
+    fn page(
+        &mut self,
+        delivery: Delivery<'_>,
+        revision: u64,
+        key: String,
+        offset: usize,
+        tracks: Vec<Track>,
+        next: Option<usize>,
+    ) -> Result<Option<Message>> {
+        let Delivery { owner, events } = delivery;
+        ensure!(
+            revision == self.revision
+                && self.fetching.get(&key) == Some(&offset)
+                && valid_page(offset, &tracks, next),
+            "Unexpected track page"
+        );
+        events.push(
+            json!({"op":"page","owner":owner,"key":key,"tracks":tracks,"more":next.is_some()}),
+        );
+        if let Some(offset) = next {
+            self.fetching.insert(key.clone(), offset);
+            return Ok(Some(Message::Fetch {
+                revision,
+                key,
+                offset,
+            }));
+        }
+        self.fetching.remove(&key);
+        Ok(None)
     }
     fn receive(
         &mut self,
@@ -40,36 +136,9 @@ impl Peer {
             Message::Index {
                 revision,
                 offset,
-                mut lists,
+                lists,
                 more,
-            } => {
-                ensure!(
-                    lists.len() <= 40 && offset < 20000 && lists.iter().all(Item::valid),
-                    "Invalid shared playlist"
-                );
-                if offset == 0 {
-                    *self = Self {
-                        revision,
-                        ..Default::default()
-                    };
-                }
-                ensure!(
-                    revision == self.revision && offset == self.index,
-                    "Unexpected playlist index"
-                );
-                for item in &mut lists {
-                    item.rights.download = false;
-                    self.keys.insert(item.key.clone());
-                }
-                self.index += lists.len();
-                events.push(json!({"op":"index","owner":owner,"revision":revision,"offset":offset,"lists":lists,"more":more}));
-                if more && !lists.is_empty() {
-                    return Ok(Some(Message::More {
-                        revision,
-                        offset: self.index,
-                    }));
-                }
-            }
+            } => return self.index(Delivery { owner, events }, revision, offset, lists, more),
             Message::Page {
                 revision,
                 key,
@@ -77,31 +146,14 @@ impl Peer {
                 tracks,
                 next,
             } => {
-                ensure!(
-                    revision == self.revision
-                        && self.fetching.get(&key) == Some(&offset)
-                        && offset < 200000
-                        && tracks.len() <= 24
-                        && next.is_none_or(|n| n == offset + 24),
-                    "Unexpected track page"
+                return self.page(
+                    Delivery { owner, events },
+                    revision,
+                    key,
+                    offset,
+                    tracks,
+                    next,
                 );
-                ensure!(
-                    tracks.iter().all(|t| clean(&t.title, 160)
-                        && clean(&t.artist, 160)
-                        && clean(&t.key, 32)
-                        && t.marks.validate(MAX_FRAMES).is_ok()),
-                    "Invalid track metadata"
-                );
-                events.push(json!({"op":"page","owner":owner,"key":key,"tracks":tracks,"more":next.is_some()}));
-                if let Some(offset) = next {
-                    self.fetching.insert(key.clone(), offset);
-                    return Ok(Some(Message::Fetch {
-                        revision,
-                        key,
-                        offset,
-                    }));
-                }
-                self.fetching.remove(&key);
             }
             Message::Sound { id, data } => {
                 ensure!(
@@ -117,8 +169,18 @@ impl Peer {
                 events.push(json!({"op":"sound","owner":owner,"data":data}));
             }
             Message::Done => events.push(json!({"op":"added"})),
+            Message::Opened { id, file } => {
+                let listen = self.preview.take_if(|now| *now == id).is_some();
+                events.push(match file {
+                    Some(file) => json!({"op":"opened","id":id,"file":file}),
+                    None => json!({"op":"refused"}),
+                });
+                if listen && let Some(id) = file {
+                    self.preview = Some(id);
+                    return Ok(Some(Message::Listen { id }));
+                }
+            }
             Message::Denied => {
-                self.preview = None;
                 self.fetching.clear();
                 events.push(json!({"op":"denied","owner":owner}));
             }
@@ -127,12 +189,11 @@ impl Peer {
         Ok(None)
     }
 }
+fn send(s: &Session, owner: Actor, msg: Message) -> Result<()> {
+    s.send_library(owner, serde_json::to_value(msg)?)
+}
 impl BrowserCrates {
-    pub(super) fn request(&mut self, s: &Session, v: &Value) -> Result<Value> {
-        if v["action"] == "voice" {
-            return s.voice_request(v);
-        }
-        let room = s.library_generation();
+    fn membership(&mut self, s: &Session, room: u64) -> (Vec<Actor>, Vec<Value>) {
         if room != self.room {
             self.room = room;
             self.peers.clear();
@@ -148,59 +209,57 @@ impl BrowserCrates {
             .filter(|p| roles.contains(&p.role))
             .map(|p| json!({"role":p.role,"name":p.name}))
             .collect::<Vec<_>>();
+        (roles, people)
+    }
+    fn drain(&mut self, s: &Session) -> Vec<Value> {
         let mut events = vec![];
-        let send = |owner, msg| s.send_library(owner, serde_json::to_value(msg)?);
         for (owner, body) in s.drain_library() {
             let Ok(msg) = serde_json::from_value(body) else {
                 continue;
             };
+            if let Message::Opened { id, file } = msg {
+                let _ = s.library_opened(owner, id, file);
+            }
             let peer = self.peers.entry(owner).or_default();
             if let Ok(Some(reply)) = peer.receive(owner, msg, &mut events)
-                && send(owner, reply).is_err()
+                && send(s, owner, reply).is_err()
             {
                 peer.fetching.clear();
                 events.push(json!({"op":"denied","owner":owner}));
             }
         }
+        events
+    }
+    fn refresh(&mut self, s: &Session, roles: Vec<Actor>, events: &[Value], refresh: bool) {
         // Admission may complete before the other DJ is live. Ask once
         // when they become eligible, including after a local reconnect.
         for owner in roles {
             let peer = self.peers.entry(owner).or_default();
-            if !peer.requested || v["refresh"] == true {
+            if !peer.requested || refresh {
                 peer.requested = events
                     .iter()
                     .any(|e| e["op"] == "index" && e["owner"] == json!(owner))
-                    || send(owner, Message::Refresh).is_ok();
+                    || send(s, owner, Message::Refresh).is_ok();
             }
         }
-        for (owner, _, _) in s.drain_library_loads() {
-            let _ = send(owner, Message::Denied);
+    }
+    pub(super) fn request(&mut self, s: &Session, v: &Value) -> Result<Value> {
+        if v["action"] == "voice" {
+            return s.voice_request(v);
+        }
+        let room = s.library_generation();
+        let (roles, people) = self.membership(s, room);
+        let events = self.drain(s);
+        self.refresh(s, roles, &events, v["refresh"] == true);
+        for (owner, _, id) in s.drain_library_loads() {
+            let _ = send(s, owner, Message::Opened { id, file: None });
         }
         let action = v["action"].as_str().context("Choose a sharing action")?;
         if action != "poll" {
-            ensure!(v["room"] == room, "Room changed");
+            ensure!(v["room"] == self.room, "Room changed");
             let owner = field(v, "owner")?;
             let peer = self.peers.get_mut(&owner).context("DJ disconnected")?;
-            match action {
-                "fetch" => send(
-                    owner,
-                    peer.fetch(v["key"].as_str().context("Choose a playlist")?)?,
-                )?,
-                "load" => s.request_library_load(owner, field(v, "side")?, field(v, "id")?)?,
-                "preview" => {
-                    let id = field(v, "id")?;
-                    send(owner, Message::Listen { id })?;
-                    peer.preview = Some(id);
-                }
-                "add" => send(
-                    owner,
-                    Message::Add {
-                        key: field(v, "key")?,
-                        ids: field(v, "ids")?,
-                    },
-                )?,
-                _ => bail!("Choose a shared playlist"),
-            }
+            peer.command(s, owner, action, v)?;
         }
         Ok(json!({"events":events,"room":room,"people":people,"active":!events.is_empty()}))
     }
@@ -252,6 +311,26 @@ mod tests {
             .is_err()
         );
         assert_eq!(events.len(), 2);
+    }
+    #[test]
+    fn a_preview_waits_until_its_owner_has_read_the_file() {
+        let (row, file) = (Id([1; 32]), Id([2; 32]));
+        let mut peer = Peer {
+            preview: Some(row),
+            ..Default::default()
+        };
+        let mut events = vec![];
+        let mut get = |msg| peer.receive(Actor::Host, msg, &mut events).unwrap();
+        let opened = |file| Message::Opened { id: row, file };
+        let again = get(opened(Some(file)));
+        assert!(matches!(again, Some(Message::Listen { id }) if id == file));
+        // The owner's library has one more track now, so a new index follows.
+        get(index(5));
+        let data = "abcd".into();
+        get(Message::Sound { id: file, data });
+        get(opened(None));
+        let ops: Vec<_> = events.iter().map(|e| &e["op"]).collect();
+        assert_eq!(ops, ["opened", "index", "sound", "refused"]);
     }
     #[test]
     fn unrequested_pages_and_previews_are_ignored() {

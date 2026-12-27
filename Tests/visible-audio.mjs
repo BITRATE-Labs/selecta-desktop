@@ -7,8 +7,7 @@ import {
 } from "../src/editor-time.ts";
 const beat = (48000 * 60) / 175;
 const grid = 33456;
-const base = { grid, bar_offset: 0, phrase_offset: 0 };
-const deck = { ...base, bpm: 175 };
+const deck = { grid, bpm: 175 };
 const compare = (patch) => gridDifference(deck, { ...deck, ...patch }, 48000);
 assert.equal(
   compare({ grid: 16800 }),
@@ -17,31 +16,16 @@ assert.equal(
 assert.equal(compare({ grid: grid + 240 }), undefined);
 assert.equal(compare({ grid: grid + 2400 }), "Beat timing 50 ms later");
 assert.equal(compare({ grid: Math.round(grid + 64 * beat) }), undefined);
-assert.equal(
-  compare({
-    grid: Math.round(grid + 4 * beat),
-    bar_offset: 3,
-    phrase_offset: 3,
-  }),
-  undefined,
-);
-assert.equal(compare({ bar_offset: 1 }), "16-beat groups start 1 bar later");
-assert.equal(
-  compare({ phrase_offset: 3 }),
-  "64-beat groups start 4 bars earlier",
-);
+assert.equal(compare({ grid: Math.round(grid + 4 * beat) }), undefined);
 assert.equal(compare({ bpm: 174 }), "Tempo 1 BPM slower");
 assert.equal(compare({ bpm: 0 }), undefined);
 assert.equal(
   compare({ grid: Math.round(grid + 2 * beat) }),
   "Beat 1 of the bar falls 2 beats away",
 );
-assert.equal(compare({ phrase_offset: 2 }), "64-beat groups differ by 8 bars");
-assert.equal(cueShift(base, { ...base, grid: grid + 48 }, beat), 48);
-assert.equal(cueShift(base, { ...base, grid: 16800 }, beat), undefined);
-assert.equal(cueShift(base, { ...base, bar_offset: 1 }, beat), undefined);
-const early = { ...base, grid: 20 };
-assert.equal(cueShift(early, shiftGrid(early, -48, beat, 480000), beat), -48);
+assert.equal(cueShift(grid, grid + 48, beat), 48);
+assert.equal(cueShift(grid, 16800, beat), undefined);
+assert.equal(cueShift(20, shiftGrid(20, -48, beat, 480000), beat), -48);
 assert.equal(barBeat(grid - 1, grid, beat), "");
 assert.equal(barBeat(grid, grid, beat), "1.1");
 assert.equal(barBeat(Math.round(grid + 254 * beat), grid, beat), "64.3");
@@ -97,3 +81,58 @@ assert.ok(fullDrag(0, 899).span < 10000);
 const pan = windowDrag(box, 10000, 200, "body", 1, 0.5);
 assert.equal(pan(10000, 0).start, 8000);
 assert.equal(pan(9999, 0).start, 7999);
+
+import {
+  edgeOf,
+  keepInView,
+  nearestMarker,
+  reveal,
+} from "../src/visible-audio.ts";
+// The view moves only as far as the selected time needs.
+assert.equal(keepInView(2000, 1000, 2500, 10000), 2000);
+assert.equal(keepInView(2000, 1000, 2000, 10000), 2000);
+assert.equal(keepInView(2000, 1000, 2999, 10000), 2000);
+assert.equal(keepInView(2000, 1000, 3000, 10000), 2001);
+assert.equal(keepInView(2000, 1000, 1500, 10000), 1500);
+assert.equal(keepInView(9500, 1000, 9999, 10000), 9000);
+assert.equal(keepInView(0, 1, 0, 0), 0);
+// A playing deck keeps half a view ahead of it, except at the end.
+assert.equal(keepInView(2000, 1000, 2400, 10000, 500), 2000);
+assert.equal(keepInView(2000, 1000, 2900, 10000, 500), 2401);
+assert.equal(keepInView(2000, 1000, 9900, 10000, 500), 9000);
+// A time chosen outside the view comes to its middle, a loop whole if it fits.
+const seen = { start: 2000, span: 1000 };
+for (const [at, end, start] of [
+  [2000, undefined, 2000],
+  [2999, undefined, 2000],
+  [5000, undefined, 4501],
+  [100, undefined, 0],
+  [9900, undefined, 9000],
+  [2100, 3000, 2000],
+  [2100, 3001, 2051],
+  [5000, 5600, 4800],
+  [5000, 6000, 5000],
+  [5000, 9000, 4501],
+])
+  assert.equal(reveal(seen, at, 10000, end), start, at + " to " + end);
+assert.equal(reveal({ start: 0, span: 1 }, 0, 0), 0);
+// The selected time stays until the view leaves it, then rides the edge.
+const views = [2000, 2400, 2700, 3500, 2000].map((start) => ({
+  start,
+  span: 1000,
+}));
+let selected = 2600;
+assert.deepEqual(
+  views.map((view) => (selected = edgeOf(view, selected))),
+  [2600, 2600, 2700, 3500, 2999],
+);
+// Ten frames to a pixel, five pixels of reach.
+const near = (at, chosen = -1) =>
+  nearestMarker([1000, 1080], at, 10, 5, chosen);
+assert.equal(near(1030), 1000);
+assert.equal(near(1050), 1080);
+assert.equal(near(1040, 1000), 1080);
+assert.equal(near(1040, 1080), 1000);
+assert.equal(near(1030, 1000), 1000);
+assert.equal(near(940), undefined);
+assert.equal(near(950), 1000);

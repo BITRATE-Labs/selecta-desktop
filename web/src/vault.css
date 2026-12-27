@@ -3,7 +3,7 @@ dialog.vault[open] {
   flex-direction: column;
   gap: 10px;
   padding: 20px;
-  width: min(460px, 92vw);
+  width: min(540px, 92vw);
   max-height: 80vh;
   overflow: auto;
 }
@@ -32,4 +32,34 @@ dialog.vault p {
 }
 dialog.vault a {
   color: var(--accent);
+}
+
+dialog.vault section {
+  display: grid;
+  gap: 12px;
+}
+dialog.vault output {
+  font: bold 2rem monospace;
+  text-align: center;
+  letter-spacing: 0.09em;
+}
+dialog.vault div {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+dialog.vault strong,
+dialog.vault span,
+dialog.vault p {
+  overflow-wrap: anywhere;
+}
+dialog.vault .vaultTrack span {
+  flex: 1 1 140px;
+}
+dialog.vault input[type="file"] {
+  max-width: 100%;
+  width: 100%;
+}
+dialog.vault label.vaultWrite {
+  display: flex;
+  align-items: center;
 }

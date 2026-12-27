@@ -1,4 +1,12 @@
 export type Surface = "desk" | "radio" | "download";
+export type UsageKey = "usage.selecta" | "usage.named" | "usage.settings";
+export type UsageSettings = {
+  registry: Readonly<
+    Record<string, { usage?: boolean; hold?: boolean; external?: boolean }>
+  >;
+  chosen: () => string[];
+  touch: (key: UsageKey) => void;
+};
 export type Capture = {
   event: string;
   distinct_id: string;
@@ -152,6 +160,21 @@ export function reporter(
       emit("download_clicked", {
         target: portable ? "windows_zip" : "windows_setup",
       });
+    },
+    settings({ registry, chosen }: UsageSettings) {
+      if (!user || surface !== "desk") return;
+      // Iterate the shipped names. Never send a stored key, its suffix, or the
+      // order in which the DJ made changes.
+      const keys = new Set(chosen());
+      const names = Object.keys(registry)
+        .filter((key) => {
+          const row = registry[key];
+          return (
+            row.usage === true && !row.hold && !row.external && keys.has(key)
+          );
+        })
+        .sort();
+      if (names.length) emit("settings_changed", { names });
     },
     layout(next: string, now: number) {
       if (!user || layout === next) return;

@@ -91,9 +91,7 @@ test("a public listing dials its published room; a listener can't act before it 
 
 test("a listed room from another protocol version says why", () => {
   const e = ear();
-  assert.equal(text(e.problem(bytes("2.13-13"))), "");
-  assert.match(text(e.problem(bytes("2.12-11"))), /older format/);
-  assert.match(text(e.problem(bytes("2.10-10"))), /older format/);
+  assert.match(text(e.problem(bytes("2.16-13"))), /older Selecta/);
   assert.equal(
     text(e.problem(bytes("3.0-0"))),
     "This page is out of date. Reload to update.",

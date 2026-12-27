@@ -36,6 +36,7 @@ fn cue(row: &[String], rate: f64) -> Option<Cue> {
             .filter(|n| *n < 8 && matches!(kind, "cue" | "loop")),
         kind: kind.into(),
         art: None,
+        ..Default::default()
     })
 }
 
@@ -92,6 +93,7 @@ pub fn read(
         ("grouping", "Grouping"),
         ("album_artist", "AlbumArtist"),
         ("samplerate", "SampleRate"),
+        ("color", "Colour"),
     ];
     let select = tags
         .iter()
@@ -118,8 +120,12 @@ pub fn read(
             let key = format!("mixxx:{}", row[0].parse::<i64>()?);
             let mut item = Exported::default();
             for ((_, dest), v) in tags.iter().zip(&row[4..]) {
-                if !v.is_empty() {
-                    item.fields.insert((*dest).into(), v.clone());
+                let value = match *dest {
+                    "Colour" => color(v),
+                    _ => (!v.is_empty()).then(|| v.clone()),
+                };
+                if let Some(value) = value {
+                    item.fields.insert((*dest).into(), value);
                 }
             }
             if row[3].parse::<u64>().is_ok_and(|n| n > 0) {
@@ -235,8 +241,8 @@ mod tests {
         sqlite::synthetic(
             &path,
             r"
-            CREATE TABLE library(id INTEGER PRIMARY KEY,location,title,artist,samplerate,bpm,duration,key,mixxx_deleted);
-            INSERT INTO library VALUES(1,8,'Test','DJ',44100,174,22,'Am',0),(2,9,'Lost','DJ',48000,NULL,NULL,NULL,0),(3,10,'Hidden',NULL,NULL,NULL,NULL,NULL,1);
+            CREATE TABLE library(id INTEGER PRIMARY KEY,location,title,artist,samplerate,bpm,duration,key,mixxx_deleted,color);
+            INSERT INTO library VALUES(1,8,'Test','DJ',44100,174,22,'Am',0,16746547),(2,9,'Lost','DJ',48000,NULL,NULL,NULL,0,NULL),(3,10,'Hidden',NULL,NULL,NULL,NULL,NULL,1,NULL);
             CREATE TABLE track_locations(id INTEGER PRIMARY KEY,location,fs_deleted,filesize);
             INSERT INTO track_locations VALUES(8,'C:/Test.mp3',0,123),(9,'C:/Gone.mp3',1,321);
             CREATE TABLE cues(id,track_id,type,position,length,hotcue,label);
@@ -269,6 +275,8 @@ mod tests {
         let track = &index.items["mixxx:1"];
         assert_eq!(track.fields["Location"], "C:/Test.mp3");
         assert_eq!(track.fields["AverageBpm"], "174");
+        assert_eq!(track.fields["Colour"], "0xFF8833");
+        assert!(!index.items["mixxx:2"].fields.contains_key("Colour"));
         assert_eq!(track.cues.len(), 2);
         assert_eq!(track.cues[0].at, HZ as u64);
         assert_eq!(track.cues[1].end, Some((2.5 * HZ) as u64));

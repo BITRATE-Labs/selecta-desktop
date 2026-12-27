@@ -151,7 +151,7 @@ fn queued_master_handoff_preserves_both_wide_endpoints() {
     for percent in [-100., 100.] {
         let mut board = Board::default();
         load(&mut board, 2, 360., true);
-        load(&mut board, 0, 174., true);
+        load(&mut board, 0, 240., true);
         act(&mut board, 2, Op::Range, 100.);
         act(&mut board, 2, Op::Pitch, percent);
         act(&mut board, 2, Op::Play, 1.);
@@ -227,84 +227,72 @@ fn synced_pointer_release_chooses_the_nearest_phase_on_either_side_of_the_beat()
 }
 
 #[test]
-fn either_waveform_realignment_moves_only_the_playing_follower() {
+fn a_drag_moves_only_its_own_deck_and_a_seek_never_the_master() {
     for side in [1, 2] {
-        for op in [Op::Scrub, Op::ScrubTo, Op::Wheel, Op::Seek] {
+        for op in [Op::Scrub, Op::ScrubTo, Op::Seek] {
             let mut b = pair();
-            if op == Op::Wheel {
-                act(&mut b, side, Op::Touch, 1.);
-            }
-            let target = if op == Op::Scrub {
-                -1.5
-            } else if op == Op::Wheel {
-                2031.
-            } else {
-                73070.
-            };
+            let target = if op == Op::Scrub { -1.5 } else { 73070. };
             act(&mut b, side, op, target);
             b.advance(719);
-            let master = b.decks[2].pos;
+            let other = if op == Op::Seek { 2 } else { 3 - side };
+            let still = b.decks[other].pos;
             if op != Op::Seek {
-                act(
-                    &mut b,
-                    side,
-                    if op == Op::Wheel {
-                        Op::LetGo
-                    } else {
-                        Op::EndScrub
-                    },
-                    0.,
-                );
+                act(&mut b, side, Op::EndScrub, 0.);
             }
-            assert_eq!(b.decks[2].pos, master);
+            assert_eq!(b.decks[other].pos, still);
             aligned(&b);
             b.advance(85005);
             aligned(&b);
         }
     }
 }
+fn check_waveform_release(master: usize, grabbed: usize, end: Op) {
+    let mut b = Board::default();
+    load(&mut b, master, 174., false);
+    act(&mut b, master, Op::Fader, 1.);
+    act(&mut b, master, Op::Play, 1.);
+    for i in (0..DECKS).filter(|&i| i != master) {
+        load(&mut b, i, 159. + i as f64, true);
+        act(&mut b, i, Op::Fader, 0.);
+        b.advance(1103);
+        act(&mut b, i, Op::Play, 1.);
+    }
+    let start = b.decks[master].pos;
+    act(&mut b, grabbed, Op::ScrubTo, 77777.);
+    b.advance(723);
+    act(&mut b, grabbed, Op::Scrub, -1.);
+    b.advance(333);
+    let destination = if grabbed != master {
+        start + 1056.
+    } else if end == Op::Seek {
+        90123.
+    } else {
+        77777. + 723. - 333.
+    };
+    act(
+        &mut b,
+        grabbed,
+        end,
+        if end == Op::Seek { 90123. } else { 0. },
+    );
+    assert_eq!(b.tempo_master, Some(master));
+    assert_eq!(b.decks[master].pos, destination);
+    for i in 0..DECKS {
+        let offset = phase(&b, i) - phase(&b, master);
+        assert!(
+            (offset - offset.round()).abs() < 1e-7,
+            "master {master}, dragged {grabbed}, {end:?}, deck {i} missed by {offset} beats"
+        );
+        assert_eq!(b.decks[i].starts, 1);
+    }
+}
+
 #[test]
-fn releasing_any_waveform_aligns_the_whole_group_to_the_running_master() {
+fn releasing_any_waveform_aligns_silent_decks_to_the_running_master() {
     for master in 0..DECKS {
         for grabbed in 0..DECKS {
             for end in [Op::EndScrub, Op::Seek] {
-                let mut b = Board::default();
-                load(&mut b, master, 174., false);
-                act(&mut b, master, Op::Fader, 1.);
-                act(&mut b, master, Op::Play, 1.);
-                for i in (0..DECKS).filter(|&i| i != master) {
-                    load(&mut b, i, 159. + i as f64, true);
-                    b.advance(1103);
-                    act(&mut b, i, Op::Play, 1.);
-                }
-                let start = b.decks[master].pos;
-                act(&mut b, grabbed, Op::ScrubTo, 77777.);
-                b.advance(723);
-                act(&mut b, grabbed, Op::Scrub, -1.);
-                b.advance(333);
-                let destination = if grabbed != master {
-                    start + 1056.
-                } else if end == Op::Seek {
-                    90123.
-                } else {
-                    77777. + 723. - 333.
-                };
-                act(
-                    &mut b,
-                    grabbed,
-                    end,
-                    if end == Op::Seek { 90123. } else { 0. },
-                );
-                assert_eq!(b.tempo_master, Some(master));
-                assert_eq!(b.decks[master].pos, destination);
-                for i in 0..DECKS {
-                    let offset = phase(&b, i) - phase(&b, master);
-                    assert!(
-                        (offset - offset.round()).abs() < 1e-7,
-                        "master {master}, dragged {grabbed}, {end:?}, deck {i} missed by {offset} beats"
-                    );
-                    assert_eq!(b.decks[i].starts, 1);
-                }
+                check_waveform_release(master, grabbed, end);
             }
         }
     }
@@ -408,8 +396,9 @@ fn master_handoff_never_adopts_the_followers_parked_fader() {
         assert_eq!(b.decks[2].leader, 1);
         act(&mut b, 1, Op::Sync, 0.);
         assert_eq!(b.bpm(2), bpm);
-        act(&mut b, 1, Op::Pitch, 3.);
-        assert_eq!(b.bpm(2), bpm);
+        // Beyond this fader's range. It starts from the playing tempo.
+        act(&mut b, 1, Op::Pitch, -4.);
+        assert!((b.bpm(2) - bpm).abs() < 1e-9);
         act(&mut b, 1, Op::Range, 16.);
         act(&mut b, 1, Op::Pitch, 15.);
         assert_eq!(b.bpm(2), 160. * 1.15);

@@ -24,6 +24,7 @@ struct Room {
     ms: u64,
     base: u64,
     history: Vec<Move>,
+    spoken: VecDeque<Spoken>,
     board: Board,
     slots: [Option<Key>; DECKS],
     wire: VecDeque<(u64, Wire)>,
@@ -59,6 +60,7 @@ impl Room {
             ms: 0,
             base: 48_000,
             history: vec![],
+            spoken: VecDeque::new(),
             board: Board::default(),
             slots: [None; DECKS],
             wire: VecDeque::new(),
@@ -75,13 +77,35 @@ impl Room {
         Ok(r)
     }
     fn join(&mut self) -> Result<()> {
+        self.join_with(vec![])
+    }
+    fn join_with(&mut self, backfill: media::Backfill) -> Result<()> {
         self.wire.clear();
         self.c.welcomed = true;
         let t = self.host();
         self.c.message(&self.link, Msg::First(t))?;
-        let history = self.history.clone();
+        let before = |m: &Move| m.event.at + PAGE as u64 <= t;
+        let from = self.history.iter().rposition(before).unwrap_or(0);
+        let history = self.history[if self.c.polled { from } else { 0 }..].to_vec();
         self.c.message(&self.link, Msg::History(history))?;
-        self.c.message(&self.link, Msg::CatchUp(t))?;
+        let since = if self.c.polled {
+            t.saturating_sub(PAGE as u64)
+        } else {
+            0
+        };
+        let spoken = self
+            .spoken
+            .iter()
+            .filter(|s| s.end() > since)
+            .cloned()
+            .collect();
+        self.c.message(&self.link, Msg::Spoken(spoken))?;
+        let finish = if backfill.is_empty() {
+            Msg::CatchUp(t)
+        } else {
+            Msg::Settle(t, backfill)
+        };
+        self.c.message(&self.link, finish)?;
         for _ in 0..1000 {
             self.c.chase(&self.link)?;
         }
@@ -148,6 +172,7 @@ impl Room {
                 frames: clip.frames(),
                 peaks: media::overview(&clip),
                 audio: None,
+                grid: None,
             })),
         ));
         for i in 0..clip.frames().div_ceil(PAGE) {
@@ -171,28 +196,16 @@ impl Room {
                 self.wire
                     .push_back((self.ms, Wire::msg(Msg::Pulse(self.host()))));
             }
-            // The desktop's loop reads one message per turn.
-            loop {
-                let due = |w: &(u64, Wire)| w.0 + RTT / 2 <= self.ms;
-                if link(t) && self.wire.front().is_some_and(due) {
-                    match self.wire.pop_front().unwrap().1 {
-                        Wire::Msg(m) => self.c.message(&self.link, *m)?,
-                        Wire::Page(b) => {
-                            let digest = media::digest(&b);
-                            self.c.receive_page(&self.link, b, digest)?
-                        }
-                    }
-                    if self.wire.front().is_some_and(due) {
-                        continue;
-                    }
-                }
-                break;
-            }
+            self.deliver_messages(t, &link)?;
             while let Ok(done) = self.c.results.try_recv() {
                 self.c.complete(&self.link, done)?;
             }
             self.c.periodic()?;
-            self.sent.try_iter().for_each(drop);
+            // A page has an audio callback every 2.7 ms.
+            if self.c.polled && self.ms.is_multiple_of(3) {
+                self.c.replay_step(&self.link)?;
+            }
+            self.reply_to_replay_requests();
             if self.ms.is_multiple_of(5) && device(t) {
                 let mut out = [Output::default(); 240];
                 self.c.live.lock().render(&mut out);
@@ -200,6 +213,45 @@ impl Room {
             }
         }
         Ok(())
+    }
+    fn deliver_messages(&mut self, t: u64, link: &impl Fn(u64) -> bool) -> Result<()> {
+        // The desktop's loop reads one message per turn.
+        loop {
+            let due = |w: &(u64, Wire)| w.0 + RTT / 2 <= self.ms;
+            if link(t) && self.wire.front().is_some_and(due) {
+                match self.wire.pop_front().unwrap().1 {
+                    Wire::Msg(m) => self.c.message(&self.link, *m)?,
+                    Wire::Page(b) => {
+                        let digest = media::digest(&b);
+                        self.c.receive_page(&self.link, b, digest)?
+                    }
+                }
+                if self.wire.front().is_some_and(due) {
+                    continue;
+                }
+            }
+            break;
+        }
+        Ok(())
+    }
+    fn reply_to_replay_requests(&mut self) {
+        for m in self.sent.try_iter() {
+            let reply = match serde_json::from_slice(&m) {
+                Ok(Msg::Older(seq)) => {
+                    let end = self.history.partition_point(|m| m.event.seq < seq);
+                    Msg::History(self.history[end.saturating_sub(8)..end].to_vec())
+                }
+                Ok(Msg::PastVoice { from, until }) => {
+                    let voice = self
+                        .spoken
+                        .iter()
+                        .filter(|s| s.end() > from && s.at < until);
+                    Msg::Spoken(voice.take(48).cloned().collect())
+                }
+                _ => continue,
+            };
+            self.wire.push_back((self.ms, Wire::msg(reply)));
+        }
     }
     fn hear(&mut self, out: &[Output]) {
         for s in out {
@@ -226,6 +278,7 @@ impl Room {
         assert_eq!(l.mix.late, 0);
         let at = l.mix.frame;
         let mut host = rejoin::Warm::new(self.history.clone(), at);
+        self.spoken.iter().for_each(|s| host.mix.hear(s.clone()));
         ensure!(host.step(u64::MAX, &self.c.clips)?);
         l.clock.as_mut().unwrap().through = at + 48_000;
         let (mut a, mut b) = ([Output::default(); 96], [Output::default(); 96]);
@@ -455,7 +508,11 @@ fn a_recording_across_a_stall_keeps_the_rooms_time_and_marks_the_gap() -> Result
         holds[0].1.abs_diff(unheard[0].1) < 1000,
         "{holds:?} {unheard:?}"
     );
-    // The WAV is the host's mix from the first frame to the last.
+    check_recorded_mix(&r, &root, start, end)
+}
+
+// The WAV is the host's mix from the first frame to the last.
+fn check_recorded_mix(r: &Room, root: &std::path::Path, start: u64, end: u64) -> Result<()> {
     let mut host = rejoin::Warm::new(r.history.clone(), start);
     ensure!(host.step(u64::MAX, &r.c.clips)?);
     host.target = end;
@@ -592,16 +649,21 @@ fn stretched(r: &mut Room) {
     r.commit(Change::new(0, Op::Lock, 1.), at);
 }
 impl Room {
-    /// Run until the guest has the room's exact mix.
+    /// Run until the guest has the room's exact mix, however long this
+    /// computer takes for each step of it.
     fn settle(&mut self) -> Result<()> {
-        for _ in 0..500 {
-            if self.c.live.lock().exact.is_some() {
-                return Ok(());
+        while self.c.live.lock().exact.is_none() {
+            let on = self.c.replay.is_some() || self.c.older.is_some();
+            ensure!(on, "gave up on the room's exact mix");
+            if self.c.polled {
+                self.run(10, |_| true, |_| true)?;
+                continue;
             }
+            let step = self.c.results.recv_timeout(Duration::from_secs(60))?;
+            self.c.complete(&self.link, step)?;
             self.run(10, |_| true, |_| true)?;
-            thread::sleep(Duration::from_millis(5));
         }
-        bail!("never had the room's exact mix")
+        Ok(())
     }
 }
 
@@ -624,6 +686,167 @@ fn a_join_long_into_the_set_gets_the_hosts_exact_mix() -> Result<()> {
     r.settle()?;
     r.run(200, |_| true, |_| true)?;
     assert!(r.step < CLICK, "{}", r.step);
+    r.matches()
+}
+
+// A desktop can play on the preroll while older audio arrives out of order.
+// Wait for the last gap in that audio, but not for the unused end of the file.
+#[test]
+fn a_desktop_plays_before_its_earlier_audio_arrives_and_then_matches_the_host() -> Result<()> {
+    let mut r = Room::playing()?;
+    stretched(&mut r);
+    r.ms = 25_000;
+    r.c.given = 25_000.;
+    let full = r.c.clips[&1].clone();
+    let part = Arc::new(Clip::paged(full.id, full.frames(), media::overview(&full))?);
+    r.c.clips.insert(1, part.clone());
+    let bring = |i: usize| part.publish(i, full.page(i).unwrap().into());
+    (17..145).try_for_each(bring)?;
+    r.join_with(vec![(1, vec![[0, 17]])])?;
+    r.run(300, |_| true, |_| true)?;
+    r.fader(0.35);
+    (0..17).rev().filter(|&i| i != 4).try_for_each(bring)?;
+    r.run(300, |_| true, |_| true)?;
+    assert!(r.c.live.lock().exact.is_none());
+    assert!(
+        r.c.replay.as_ref().unwrap().first.is_some(),
+        "awaits page 4"
+    );
+    assert_eq!(part.misses(), 0);
+    r.gaps.clear();
+    r.step = 0.;
+    bring(4)?;
+    r.run(150, |_| true, |_| true)?;
+    r.settle()?;
+    r.run(200, |_| true, |_| true)?;
+    assert!(r.gaps.is_empty() && r.step < CLICK);
+    assert_eq!(part.misses(), 0, "neither mixer read a missing page");
+    assert!(part.page(145).is_none());
+    r.c.clips.insert(1, full);
+    r.matches()
+}
+
+// A web page joins with only the audio around the playhead. It takes over the
+// room's exact mix once the rest is here, and goes on from it after a drop.
+#[test]
+fn a_page_gets_the_hosts_exact_mix_once_it_has_the_track() -> Result<()> {
+    let mut r = Room::playing()?;
+    stretched(&mut r);
+    r.c.polled = true;
+    r.ms = 25_000;
+    r.c.given = 25_000.;
+    let full = r.c.clips[&1].clone();
+    let part = Arc::new(Clip::paged(full.id, full.frames(), media::overview(&full))?);
+    r.c.clips.insert(1, part.clone());
+    let here = 95..115;
+    let bring = |i: usize| part.publish(i, full.page(i).unwrap().into());
+    here.clone().try_for_each(bring)?;
+    r.join()?;
+    r.fader(0.35);
+    r.run(500, |_| true, |_| true)?;
+    r.gaps.clear();
+    r.step = 0.;
+    assert!(r.c.live.lock().exact.is_none(), "live before it is exact");
+    let pages = full.frames().div_ceil(PAGE);
+    (0..pages)
+        .filter(|i| !here.contains(i))
+        .try_for_each(bring)?;
+    r.settle()?;
+    r.run(200, |_| true, |_| true)?;
+    assert!(
+        r.step < CLICK && r.gaps.is_empty(),
+        "{} {:?}",
+        r.step,
+        r.gaps
+    );
+    r.matches()?;
+
+    r.c.closed(Err(anyhow::anyhow!("Connection lost")), &mut 0.);
+    r.c.linked();
+    r.ms += 4000;
+    r.c.given = r.ms as f64;
+    r.join()?;
+    let since = r.ms;
+    r.settle()?;
+    assert!(r.ms - since < 4000, "it mixed the whole set again");
+    r.run(200, |_| true, |_| true)?;
+    r.matches()
+}
+
+// A browser goes live with only the voice around its playhead. Earlier
+// talkover changed the host's Auto gain, so its replay needs that voice too.
+#[test]
+fn a_page_replays_the_audience_mic_from_before_it_joined() -> Result<()> {
+    let mut r = Room::playing()?;
+    stretched(&mut r);
+    r.c.polled = true;
+    r.ms = 500;
+    let start = r.host();
+    r.advance(start);
+    r.board.mic = Some(OnAir {
+        who: Actor::Dj(1),
+        mode: 2,
+    });
+    r.commit(Change::new(0, Op::Mic, 2.), start);
+    let mut coder = Coder::default();
+    let voice = std::array::from_fn(|i| if i % 160 < 80 { 17000 } else { -17000 });
+    for n in 0..125 {
+        r.spoken
+            .push_back(Spoken::new(start + n * SPOKEN as u64, &voice, &mut coder));
+    }
+    r.ms = 3_000;
+    let end = r.host();
+    r.advance(end);
+    r.board.mic = None;
+    r.commit(Change::new(0, Op::Mic, 0.), end);
+    r.c.given = r.ms as f64;
+    r.join()?;
+    assert!(r.c.transfer.spoken.len() < r.spoken.len());
+    r.settle()?;
+    r.run(200, |_| true, |_| true)?;
+    r.matches()
+}
+
+// A track can leave before the page has all of it. The exact mix then begins
+// with the oldest track still here, as for a DJ who joins at that moment.
+#[test]
+fn a_page_gets_the_exact_mix_after_a_track_left_half_downloaded() -> Result<()> {
+    track_left_during_join(true)
+}
+
+#[test]
+fn a_desktop_gets_the_exact_mix_after_a_track_left_half_downloaded() -> Result<()> {
+    track_left_during_join(false)
+}
+
+fn track_left_during_join(page: bool) -> Result<()> {
+    let mut r = Room::playing()?;
+    stretched(&mut r);
+    r.c.polled = page;
+    r.ms = 10_000;
+    r.track(1, 2);
+    r.c.clips.insert(2, tone(2, 97.));
+    r.ms = if page { 15_000 } else { 25_000 };
+    r.c.given = r.ms as f64;
+    let full = r.c.clips[&1].clone();
+    let part = Arc::new(Clip::paged(full.id, full.frames(), media::overview(&full))?);
+    let mut here = if page { 55..85 } else { 17..145 };
+    here.try_for_each(|i| part.publish(i, full.page(i).unwrap().into()))?;
+    r.c.clips.insert(1, part);
+    if page {
+        r.join()?;
+    } else {
+        r.join_with(vec![(1, vec![[0, 17]])])?;
+    }
+    r.run(500, |_| true, |_| true)?;
+    assert!(r.c.replay.is_some(), "waits for the track");
+    r.track(0, 3);
+    r.wire.push_back((r.ms, Wire::msg(Msg::Forget(1))));
+    r.run(200, |_| true, |_| true)?;
+    r.settle()?;
+    // Auto gain has the other track's level out of its measure.
+    r.run(20_000, |_| true, |_| true)?;
+    r.c.clips.insert(1, full);
     r.matches()
 }
 

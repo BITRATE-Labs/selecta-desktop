@@ -437,6 +437,59 @@ fn clip_crosses_master_parts_without_repeating_or_skipping_a_frame() {
     drop(audio);
     fs::remove_dir_all(root).unwrap();
 }
+/// An older engine let go of Sync when the tempo left the fader's range, also
+/// between two recorded moves. Its recordings must go on doing so.
+#[test]
+fn only_an_older_recording_lets_go_of_sync_beyond_the_range() {
+    let root = scratch("sync-range");
+    let mut live = Live::default();
+    let n = RATE as usize;
+    for (i, bpm) in [174., 170., 128.].into_iter().enumerate() {
+        let id = Id([i as u8 + 1; 32]);
+        live.mix.clips[i] = Some(Arc::new(Clip::new(id, vec![[0.2; 2]; n * 5])));
+        live.mix.board.decks[i] = Deck {
+            id,
+            length: n * 5,
+            has_grid: Some(true),
+            marks: Marks {
+                bpm,
+                ..Default::default()
+            },
+            playing: true,
+            ..Default::default()
+        };
+    }
+    // The master ends after one second. Deck 2 follows it unheard, so the
+    // audible deck 3 takes over at 128 BPM.
+    live.mix.board.tempo_master = Some(0);
+    live.mix.board.decks[0].pos = (n * 4) as f64;
+    live.mix.board.decks[1].sync = true;
+    live.mix.board.decks[1].leader = 0;
+    live.mix.board.decks[1].fader = 0.;
+    live.recorder =
+        Some(Recorder::start(root.clone(), true, false, Actor::Solo, &live.mix).unwrap());
+    let mut buf = [Output::default(); BLOCK];
+    for _ in 0..2 * n / BLOCK {
+        live.render(&mut buf);
+    }
+    live.recorder.take().unwrap().close().unwrap();
+    let late = (n + n / 2) as u64;
+    let bpm = || {
+        let h = History::open(&root).unwrap();
+        (h.info.version, h.inspect(late).sound.bpm(1))
+    };
+    assert_eq!(bpm(), (8, 128.));
+    let info = root.join("take.json");
+    let text = fs::read_to_string(&info).unwrap();
+    fs::write(
+        &info,
+        text.replacen(": 8", ": 7", 1).replacen(":8", ":7", 1),
+    )
+    .unwrap();
+    assert_eq!(bpm(), (7, 174.));
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn scratch(case: &str) -> std::path::PathBuf {
     let path = std::env::current_dir()
         .unwrap()

@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { bpm, complain, type Board, type Song, type Side } from "./api";
+import { complain, knownBpm, type Board, type Song, type Side } from "./api";
 import { masterFilters } from "./master-filters";
 import { dropPairs } from "./drop-timing";
 import { upcomingDrops } from "./discovery";
@@ -53,41 +53,15 @@ export function MarkMix({ playing }: { playing: boolean }) {
     <button
       className="bare"
       data-id="mark-mix"
+      aria-label="Mark mix"
       disabled={!playing}
       onClick={mark}
-      data-hint="Link the preceding cues on all playing decks, including muted decks"
     >
-      <span aria-hidden="true" style={{ color: "var(--accent)" }}>
-        ◆
-      </span>{" "}
-      Mark mix
+      <i style={{ color: "var(--accent)" }}>◆</i> <span>Mark mix</span>
     </button>
   );
 }
-export function MixProvider({
-  board,
-  songs,
-  played,
-  children,
-}: {
-  board: Board;
-  songs: (Song | undefined)[];
-  played: ReadonlySet<string>;
-  children: ReactNode;
-}) {
-  const [groups, setGroups] = useState<Group[]>(() => {
-    try {
-      return read();
-    } catch {
-      return [];
-    }
-  });
-  const ids = JSON.stringify(
-    board.decks.filter((d) => d.length).map((d) => d.id),
-  );
-  const playing = JSON.stringify(
-    board.decks.filter((d) => d.length && d.playing).map((d) => d.id),
-  );
+function mixSource(board: Board, songs: (Song | undefined)[]) {
   const master = board.tempo_master ?? board.decks.findIndex((d) => d.playing);
   const index = (
     master >= 0 && board.decks[master]?.length
@@ -103,7 +77,29 @@ export function MixProvider({
         d.key_pad ? keyboardNotes[d.key_pad - 1] : d.key_shift,
       )
     : "";
-  const exactTempo = d ? bpm(board, index) : 0;
+  const exactTempo = d ? (knownBpm(board, index) ?? 0) : 0;
+  return { song, key, exactTempo };
+}
+
+export function MixProvider({
+  board,
+  songs,
+  played,
+  children,
+}: {
+  board: Board;
+  songs: (Song | undefined)[];
+  played: ReadonlySet<string>;
+  children: ReactNode;
+}) {
+  const [groups, setGroups] = useState<Group[]>(savedMixes);
+  const ids = JSON.stringify(
+    board.decks.filter((d) => d.length).map((d) => d.id),
+  );
+  const playing = JSON.stringify(
+    board.decks.filter((d) => d.length && d.playing).map((d) => d.id),
+  );
+  const { song, key, exactTempo } = mixSource(board, songs);
   const filters = masterFilters(board, songs, exactTempo);
   const { key: masterKey, tempo: masterTempo } = filters;
   const masterValue = useMemo(

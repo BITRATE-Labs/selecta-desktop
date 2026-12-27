@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { send, complain, type Library } from "./api";
-import { keptNote } from "./explorer";
 import { type Progress } from "./music";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
@@ -116,20 +115,11 @@ export function SourceSetup({
                 disabled={busy}
                 onChange={(e) => start(e.target.checked ? "resume" : "pause")}
               />
-              {linked.native
-                ? "Check for changes between mixes"
-                : "Check for a newer export on startup"}
+              Check for changes
             </label>
           )}
-          {!linked && !progress.active && (
-            <p>
-              {db
-                ? "Use the music, playlists and cues already on this computer."
-                : "Open a local library or a collection exported as XML. You can also add music folders from the Library menu."}
-            </p>
-          )}
           {ready && !!lib.native?.smart && (
-            <p>Smart playlists show saved entries only.</p>
+            <p>Smart playlists: saved entries only</p>
           )}
           {progress.active && !progress.folder && (
             <div className="line" role="status">
@@ -172,10 +162,7 @@ export function SourceSetup({
         {(!linked || change) && (
           <div className="sourceChoices">
             {linked && (
-              <p>
-                Switching replaces the Rekordbox playlists and imported cues.
-                Your own playlists and cues stay here.
-              </p>
+              <p>Replaces the Rekordbox playlists and imported cues.</p>
             )}
             {db && (
               <button
@@ -220,10 +207,6 @@ export function SourceSetup({
             </div>
           </div>
         )}
-        <p>
-          Rekordbox stays read-only. Your cues take priority on shared pads. Use
-          the deck’s flag to hide or restore imported cues.
-        </p>
       </div>
     </Pop>
   );
@@ -242,11 +225,9 @@ export async function readFolder(
     nested?: boolean;
     lists?: boolean;
     private?: boolean;
-    analyze?: boolean;
   } = {},
 ) {
   const r = await send<ImportReport | null>("import", {
-    analyze: true,
     ...options,
   });
   if (r && !document.querySelector("dialog[open] .folderSetup"))
@@ -261,7 +242,6 @@ function folderSummary(r: ImportReport) {
       ? r.lists.toLocaleString() +
         (r.lists === 1 ? " new playlist" : " new playlists")
       : "",
-    keptNote(r.kept),
     r.missing
       ? r.missing.toLocaleString() +
         (r.missing === 1 ? " unmatched entry" : " unmatched entries")
@@ -283,7 +263,6 @@ export function FolderSetup({
   const [nested, recurse] = useState(true);
   const [lists, copy] = useState(true);
   const [locked, protect] = useState(false);
-  const [analyze, prepare] = useState(true);
   const [result, report] = useState<ImportReport | null>(null);
   const [pending, wait] = useState(false);
   const [error, warn] = useState("");
@@ -293,7 +272,7 @@ export function FolderSetup({
     warn("");
     report(null);
     try {
-      report(await readFolder({ nested, lists, private: locked, analyze }));
+      report(await readFolder({ nested, lists, private: locked }));
     } catch (e) {
       warn(String(e));
     } finally {
@@ -303,9 +282,6 @@ export function FolderSetup({
   return (
     <Pop title="Add folders & playlists" close={close}>
       <div className="xmlSetup folderSetup">
-        <p>
-          Files stay in place. Large folders may take a few minutes to check.
-        </p>
         <fieldset disabled={busy}>
           <label className="check">
             <input
@@ -325,21 +301,6 @@ export function FolderSetup({
             />
             Copy M3U and M3U8 playlists
           </label>
-          {lists && (
-            <p>
-              Only tracks in the selected folders are included. If a list
-              changes, it gets a new copy.
-            </p>
-          )}
-          <label className="check">
-            <input
-              type="checkbox"
-              data-id="prepare-grids"
-              checked={analyze}
-              onChange={(e) => prepare(e.target.checked)}
-            />
-            Find missing keys and tempos while the decks are idle
-          </label>
           <label className="check">
             <input
               type="checkbox"
@@ -349,11 +310,7 @@ export function FolderSetup({
             />
             Keep these tracks private
           </label>
-          <p>
-            {locked
-              ? "Includes matching tracks already in your library. You'll be asked before sharing them. Music already sent stays in the room."
-              : "In a room, previews can send audio while you browse. Private tracks stay private."}
-          </p>
+          {!locked && <p>Room previews can send these tracks.</p>}
         </fieldset>
         <div className="line">
           {progress.active && progress.folder ? (

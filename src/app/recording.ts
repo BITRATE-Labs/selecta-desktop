@@ -1,0 +1,124 @@
+import { applyPendingLabel } from "../session-label";
+import { usePerformanceTimer } from "../performance-clock";
+import {
+  wavOnly,
+  timeLabel,
+  type Snapshot,
+  type Review,
+  type Library,
+  send,
+  complain,
+} from "../api";
+import { minutesLeft } from "../recording-space";
+import {
+  useRecordingFormat,
+  useAutoRecording,
+  useSessionLabels,
+} from "../recordings";
+
+import type { Panel } from "./panels";
+
+export function useRecording(
+  s: Snapshot | undefined,
+  lib: Library,
+  modal: Panel,
+  busy: string,
+) {
+  const recording = useRecordingFormat();
+  const performanceTimer = usePerformanceTimer(recording.performance, s);
+  const automatic = recording.automatic && !lib.qa;
+  useSessionLabels(lib.qa ? undefined : s, recording.performance);
+  useAutoRecording(
+    s,
+    automatic,
+    recording.format,
+    busy === "Opening replay" || (modal === "room" && s?.room?.role === "solo"),
+  );
+  return { recording, performanceTimer, automatic };
+}
+
+export function recordingCommands(
+  s: Snapshot | undefined,
+  recording: ReturnType<typeof useRecordingFormat>,
+  busy: string,
+  doing: (text: string) => void,
+  say: (text: string) => void,
+  history: (review?: Review) => void,
+  close: () => void,
+) {
+  async function run(label: string, work: () => Promise<unknown>) {
+    if (busy) return;
+    doing(label);
+    try {
+      await work();
+    } catch (e) {
+      complain(e);
+    } finally {
+      doing("");
+    }
+  }
+  async function capture() {
+    if (!s) return;
+    await run(
+      s.record ? "Saving recording" : "Starting recording",
+      async () => {
+        if (s.record) {
+          const began = s.recordings?.started;
+          const name = await send<string | null>("stop");
+          // Null when the recording already stopped by itself.
+          if (name) complain("Recording saved · " + timeLabel(name, began));
+        } else {
+          const inputs = wavOnly(s);
+          const replay = recording.format !== "audio" && !inputs;
+          const wav = recording.format !== "replay" || inputs;
+          await send("start", { replay, wav });
+          const left = minutesLeft(s.recordings?.free, replay, wav, false);
+          const space =
+            left != null && left < 60 ? left + " min of space left" : "";
+          const note = [
+            inputs && "Recording WAV only · External input connected",
+            space,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          if (note) complain(note);
+        }
+      },
+    );
+  }
+  async function open(key: string, confirmed?: Snapshot) {
+    if (busy) return;
+    say("");
+    doing("Opening replay");
+    try {
+      const consent = confirmed
+        ? {
+            shared: !!confirmed.room && confirmed.room.role !== "solo",
+            decks: confirmed.view.board.decks.map((d) => [
+              d.id,
+              d.rev,
+              d.starts,
+            ]),
+          }
+        : undefined;
+      // The desk saves an open recording once it is sure the review opens.
+      const result = await send<Review>("review", { key, consent });
+      try {
+        applyPendingLabel(localStorage, result);
+      } catch {
+        complain("Couldn’t save the set range. Check Edit set.");
+      }
+      history(result);
+      close();
+    } finally {
+      doing("");
+    }
+  }
+  async function retry() {
+    await run("Restoring cues", async () => {
+      await send("retry", { wav: false });
+      history(undefined);
+    });
+  }
+  return { capture, open, retry };
+}
