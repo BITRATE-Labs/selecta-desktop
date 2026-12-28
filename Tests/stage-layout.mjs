@@ -167,6 +167,24 @@ assert.equal(
 );
 fails(zone({ content: "clip", src: "fill.webm", mask: "../bad.webm" }), "mask");
 assert.equal(overlay.opacity, 0.75);
+const hidden = { ...logo, bypassed: true };
+const bypass = parseLayout({ ...layers, zones: [hidden] }).zones[0];
+assert.equal(bypass.opacity, 0);
+assert.equal(bypass.bypassed, true);
+assert.equal(hidden.opacity, 0.75);
+fails(zone({ bypassed: "true" }), "bypassed");
+fails(zone({ id: "dmx", bypassed: true }), "DMX");
+const mix = { transitions: [1, 8], glitches: [2], beats: 2, takeBeats: 0.5 };
+assert.deepEqual(parseLayout({ ...zone({}), sceneMix: mix }).sceneMix, mix);
+for (const sceneMix of [
+  false,
+  { transitions: [5] },
+  { glitches: [3, 3] },
+  { beats: 0 },
+  { takeBeats: 15 },
+  { glitches: "off" },
+])
+  fails({ ...zone({}), sceneMix }, "timing");
 assert.equal(overlay.opacityBand, "off");
 assert.equal(overlay.opacityDepth, 0.75);
 assert.equal(overlay.maskFeather, 0);

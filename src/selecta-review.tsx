@@ -3,6 +3,7 @@ import { Sharing } from "./selecta-share";
 import { size, type Moves } from "./selecta-vault";
 import type { Row, Preview, Stored, downloads } from "./selecta-data";
 type Review = {
+  inLibrary?: () => void;
   member?: string | null;
   preview: Preview;
   files: ReturnType<typeof downloads>;
@@ -128,6 +129,17 @@ export function PlaylistReview(props: Review) {
       />
       <div className="selLine selTitle">
         <h3>{preview.playlist.name}</h3>
+        {props.inLibrary && (
+          <button
+            type="button"
+            data-id="selecta-in-library"
+            onClick={props.inLibrary}
+            disabled={!!job}
+          >
+            <Icon name="library" />
+            Show in library
+          </button>
+        )}
         <button
           className="bare"
           data-id="selecta-refresh"

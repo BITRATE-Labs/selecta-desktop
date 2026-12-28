@@ -10,7 +10,7 @@
 }
 .sourceList[data-ends] {
   padding-bottom: 0;
-  scroll-padding-bottom: 20px;
+  --edge-size: clamp(20px, 2rem, 22px);
 }
 /* Padding on the entire scrollport moves the sticky search box on focus. */
 .sourceList .sourceItem button {
@@ -19,36 +19,60 @@
 .sourceList[data-ends] .sourcesWindow {
   margin-bottom: var(--clear);
 }
+/* Both buttons float inside the scrollport. The sticky heading anchors
+   the first, and this zero-height footer anchors the other. */
+.sourceFoot {
+  position: sticky;
+  bottom: 0;
+  height: 0;
+  z-index: 2;
+}
 .sourceList button.sourceEdge {
+  position: absolute;
+  right: 2px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
+  width: var(--edge-size);
   padding: 0;
-  height: 20px;
+  height: var(--edge-size);
+  min-width: 0;
   min-height: 0;
-  border: 0;
-  border-block: 1px solid #303947;
-  border-radius: 0;
-  background: #1c242e;
-  color: #abc0d0;
+  border: 1px solid #47566a;
+  border-radius: 50%;
+  background: #202b38;
+  box-shadow: 0 1px 4px #0006;
+  color: #c8d6e6;
   overflow-anchor: none;
 }
 .sourceList button.sourceEdge:disabled {
-  opacity: 1;
-  color: #566476;
+  visibility: hidden;
 }
 .sourceList button.sourceEdge:enabled:is(:hover, :focus-visible) {
   color: var(--accent);
+  border-color: currentColor;
   background: #22323c;
 }
+.sourceEdge.top {
+  top: calc(100% + 2px);
+}
 .sourceEdge.bottom {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
+  bottom: 2px;
 }
 .sourceEdge.bottom svg {
   transform: rotate(180deg);
+}
+.sourceList[data-ends] .sectionHead.bare {
+  padding-right: calc(var(--edge-size) + 4px);
+}
+@container sources (max-width: 14rem) {
+  .sourceList[data-ends] .sectionHead.bare {
+    padding-left: 3px;
+    gap: 2px;
+  }
+  .sourceList .listHeading > span {
+    display: none;
+  }
 }
 .sourceList .sourceBar > .listHeading {
   margin-top: 0;

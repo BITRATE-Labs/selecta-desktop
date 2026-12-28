@@ -36,7 +36,7 @@ export function AccountTabs({
           onClick={() => browse("owned")}
         >
           <Icon name="playlist" />
-          Playlists
+          Cloud playlists
         </button>
         <button
           data-id="selecta-shared"

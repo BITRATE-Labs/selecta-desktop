@@ -1,7 +1,8 @@
-import { browserVisualMedia } from "./visual-media";
+import { browserVisualMedia, validMedia } from "./visual-media";
 // The inspector edits the selection. The layout keeps the drag, undo and
 // camera activation decisions, including the original click.
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { Icon } from "./icons";
 import { scenes } from "./shader/scenes";
 import {
   passes,
@@ -278,29 +279,97 @@ function Source({
   );
 }
 
-function Compositing({
-  editor,
-  files,
+/** The eye shows the current state. It never changes the selection or fader. */
+export function LayerVisibility({
+  layer,
+  change,
 }: {
-  editor: Editors;
-  files: Fields["files"];
+  layer: VisualScene["zones"][number];
+  change: (patch: { bypassed?: boolean }) => void;
 }) {
-  const { primary, option, patch, same } = editor;
-  const stack = (primary.stack ?? []) as string[];
+  const hidden = layer.bypassed === true;
+  const action = (hidden ? "Show" : "Hide") + " layer " + layer.id;
+  return (
+    <button
+      type="button"
+      className="layerEye"
+      aria-label={action}
+      data-hint={action + " in Preview"}
+      data-hidden={hidden}
+      onClick={() => change({ bypassed: hidden ? undefined : true })}
+    >
+      <Icon name={hidden ? "hide" : "unhide"} size={19} />
+    </button>
+  );
+}
+
+/** Direct controls shared by the switcher and the layout inspector. */
+export function LayerMixFields({
+  layer,
+  media,
+  patch,
+}: {
+  layer: VisualScene["zones"][number];
+  media: string[];
+  patch: (
+    change: Partial<VisualScene["zones"][number]>,
+    undo?: boolean,
+  ) => void;
+}) {
+  const dragging = useRef(false);
+  const end = () => {
+    dragging.current = false;
+  };
+  const opacity = Number(layer.opacity ?? 1);
   return (
     <>
-      {option("Blend", "blend", blends, "normal")}
+      <Choice
+        label="Blend"
+        value={String(layer.blend ?? "normal")}
+        options={blends}
+        onPick={(blend) => patch({ blend })}
+      />
       <label>
-        Opacity
+        Opacity · {Math.round(opacity * 100)}%
         <input
           type="range"
           min="0"
           max="1"
           step="0.01"
-          value={same("opacity", 1)}
-          onChange={(e) => patch({ opacity: e.currentTarget.valueAsNumber })}
+          value={opacity}
+          onChange={(e) => {
+            patch(
+              { opacity: e.currentTarget.valueAsNumber },
+              !dragging.current,
+            );
+            dragging.current = e.currentTarget.matches(":active");
+          }}
+          onPointerUp={end}
+          onPointerCancel={end}
+          onBlur={end}
         />
       </label>
+      <Choice
+        label="Mask"
+        options={[
+          "None",
+          ...media.filter(
+            (name) => validMedia(name) && /\.(webm|png|webp)$/.test(name),
+          ),
+        ]}
+        value={String(layer.mask || "None")}
+        onPick={(v) => patch({ mask: v === "None" ? undefined : v })}
+      />
+    </>
+  );
+}
+
+function Compositing({ editor, media }: { editor: Editors; media: string[] }) {
+  const { primary, patch, same } = editor;
+  const stack = (primary.stack ?? []) as string[];
+  return (
+    <>
+      <LayerMixFields layer={primary} media={media} patch={patch} />
       <label>
         Opacity follows
         <select
@@ -331,16 +400,6 @@ function Compositing({
           />
         </label>
       )}
-      <Choice
-        label="Mask"
-        options={[
-          "None",
-          ...files("clip").filter((name) => name.endsWith(".webm")),
-          ...files("image").filter((name) => /\.(png|webp)$/i.test(name)),
-        ]}
-        value={same("mask") || "None"}
-        onPick={(v) => patch({ mask: v === "None" ? undefined : v })}
-      />
       {same("mask").endsWith(".webm") && (
         <>
           {(["maskFeather", "maskBias"] as const).map((key) => {
@@ -413,23 +472,82 @@ function Compositing({
   );
 }
 
-function DeckOptions({ content, option, same, patch, number }: Editors) {
+function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
+  const style = same("waveStyle", "standard");
+  const titles = same("titles", "audible");
   return (
     <>
-      {["deck", "waveform", "ring", "wash"].includes(content) && (
-        <Choice
-          label="Deck"
-          value={same("deck", "loudest")}
-          options={[
-            "loudest",
-            "loudest2",
-            ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
-          ]}
-          onPick={(v) => patch({ deck: Number(v) || v })}
-        />
+      <label>
+        Display
+        <select
+          value={style}
+          onChange={(e) => patch({ waveStyle: e.target.value })}
+        >
+          {!style && (
+            <option disabled value="">
+              Mixed
+            </option>
+          )}
+          <option value="standard">Standard</option>
+          <option value="stream">Stream · one deck</option>
+          <option value="mix">Stream · mix</option>
+        </select>
+      </label>
+      {(style === "stream" || style === "mix") && (
+        <>
+          <small>
+            {style === "mix"
+              ? "Follows the two loudest audible decks."
+              : "Shows the selected deck while audible."}{" "}
+            Private tracks stay hidden.
+          </small>
+          <Choice
+            label="Track titles"
+            value={titles === "always" ? "audible" : titles}
+            options={["never", "audible"]}
+            onPick={(titles) => patch({ titles })}
+          />
+        </>
       )}
+    </>
+  );
+}
+
+function DeckOptions({ content, option, same, patch, number }: Editors) {
+  const playing = content === "deck" && same("display") === "playing";
+  const mix = content === "waveform" && same("waveStyle") === "mix";
+  return (
+    <>
+      {content === "waveform" && <WaveOptions same={same} patch={patch} />}
+      {!playing &&
+        !mix &&
+        ["deck", "waveform", "ring", "wash"].includes(content) && (
+          <Choice
+            label="Deck"
+            value={same("deck", "loudest")}
+            options={[
+              "loudest",
+              "loudest2",
+              ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
+            ]}
+            onPick={(v) => patch({ deck: Number(v) || v })}
+          />
+        )}
       {(content === "deck" || content === "mirror") &&
-        option("Display", "display", ["standard", "track"], "standard")}
+        option(
+          "Display",
+          "display",
+          content === "deck"
+            ? ["standard", "track", "playing"]
+            : ["standard", "track"],
+          "standard",
+        )}
+      {playing && (
+        <small>
+          Playing decks show the current DJ, or the DJ who loaded the track.
+          Private tracks stay hidden.
+        </small>
+      )}
       {(content === "deck" || content === "mirror") &&
         option(
           "Track titles",
@@ -437,7 +555,8 @@ function DeckOptions({ content, option, same, patch, number }: Editors) {
           ["never", "audible", "always"],
           "audible",
         )}
-      {["deck", "waveform"].includes(content) &&
+      {!playing &&
+        ["deck", "waveform"].includes(content) &&
         number("Beats", "beats", content === "deck" ? 8 : 16)}
       {content === "waveform" &&
         option("Scroll", "scroll", ["left", "down"], "left")}
@@ -505,8 +624,9 @@ export function LayerFields(props: Fields) {
         files={files}
         selectContent={selectContent}
       />
-      {picked.length === 1 && <Compositing editor={editor} files={files} />}
-      <DeckOptions {...editor} />
+      {editor.content === "waveform" && <DeckOptions {...editor} />}
+      {picked.length === 1 && <Compositing editor={editor} media={media} />}
+      {editor.content !== "waveform" && <DeckOptions {...editor} />}
       <SceneOptions {...editor} />
     </>
   );

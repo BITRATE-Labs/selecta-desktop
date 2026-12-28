@@ -592,6 +592,7 @@ const PERIOD: Duration = Duration::from_secs(30);
 /// folders' low-priority thread.
 #[derive(Default)]
 pub(super) struct Listener {
+    waiting: rekordbox::Waiting,
     queue: VecDeque<Id>,
     generation: Option<u64>,
     failed: HashSet<Id>,
@@ -662,6 +663,9 @@ impl Listener {
             }
             self.save(desk, 1);
             return false;
+        }
+        if self.waiting.turn(desk) {
+            return true;
         }
         self.plan(desk);
         while let Some(id) = self.queue.pop_front() {

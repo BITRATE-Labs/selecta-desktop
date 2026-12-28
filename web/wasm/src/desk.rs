@@ -421,9 +421,7 @@ impl Desk {
             r["samples"] = self.sample_labels();
         }
         r["importing"] = self.importing.clone();
-        if let Some(progress) = self.grids.lock().status() {
-            r["grids"] = progress;
-        }
+        self.grids.lock().snapshot(&mut r);
         r["generation"] = json!(self.generation);
         // Use the same audible-start signal as desktop. Counts last for this tab.
         for id in self.play_rx.try_iter() {

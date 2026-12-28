@@ -108,6 +108,7 @@ test("settings history follows the copy without consent, activation or listening
     copySettings(
       encode({
         sync: true,
+        output: { multiband: true, upward: true, lift_max: 1 },
         "display.theme": "light",
         "pickup.mode": "catch",
         last: [{ lock: true, history: "previous" }],
@@ -119,7 +120,7 @@ test("settings history follows the copy without consent, activation or listening
         history: ["previous"],
         about: {
           shown: "0.8.2",
-          done: ["update"],
+          done: ["update", "master-dynamics-v1"],
           by: { sync: "app", "account.selecta": "app" },
           told: [
             { id: "update", old: { sync: false, "stream.token": "private" } },
@@ -130,12 +131,13 @@ test("settings history follows the copy without consent, activation or listening
   );
   assert.deepEqual(settings, {
     sync: true,
+    output: { multiband: true, upward: true, lift_max: 1 },
     "display.theme": "light",
     "pickup.mode": "catch",
     last: [{ lock: true }],
     about: {
       shown: "0.8.2",
-      done: ["update"],
+      done: ["update", "master-dynamics-v1"],
       by: { sync: "app" },
       seen: {},
       touched: [],

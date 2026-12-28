@@ -35,6 +35,7 @@ import {
   wearLogo,
 } from "./shader/stage";
 import { cornerMark } from "./stage-brand";
+import { drawListenerLink } from "./stream-layout";
 import { FlashLimiter } from "./shader/limiter";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
@@ -328,6 +329,15 @@ function paint() {
   if (drawPicture(t)) {
     if (clear) limitClear(t);
     else limitFlashing(t);
+    // Draw after the limiter so no earlier frame can retain a revoked code.
+    if (
+      venue === "simple" &&
+      program.current?.layout.streamPreset &&
+      packet?.listenerCode &&
+      !packet.review &&
+      t - heardAt < 250
+    )
+      drawListenerLink(ctx, packet.listenerCode);
     if (!test && packet?.logo?.mark !== false)
       cornerMark(ctx, program.current?.layout ?? layout!, t, music);
     encode?.(canvas, t - performance.timeOrigin);

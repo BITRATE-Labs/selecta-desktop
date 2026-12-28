@@ -29,15 +29,7 @@ export async function updateTest(
     "Lab made a request",
   );
   await click("menu-Help");
-  (
-    await wait(
-      () =>
-        Array.from(
-          document.querySelectorAll<HTMLButtonElement>(".menuList button"),
-        ).find((b) => b.innerText.includes("Version and updates")),
-      "Help update item",
-    )
-  ).click();
+  await click("about-selecta");
   const choice = await wait(() => el("policy") as HTMLSelectElement, "policy");
   async function select(mode: UpdateState["policy"]) {
     choice.value = mode;

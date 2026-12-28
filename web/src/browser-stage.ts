@@ -1,7 +1,8 @@
 import type { Library, Snapshot } from "../../src/api";
 import type { Venue } from "../../src/visual-show";
 import type { Motion } from "../../src/transport-view";
-import { setBrowserStage } from "../../src/stage-live-adapter.ts";
+import { browserStage, setBrowserStage } from "../../src/stage-live-adapter.ts";
+import { publicListenerRoom } from "../../src/stream-layout.ts";
 import type { OutputOptions } from "./browser-stage-output.ts";
 
 // The desk already reads these. Until someone opens a monitor or starts a
@@ -18,6 +19,11 @@ export function stageLibrary(library: Library) {
   feed.library = library;
 }
 export function stageSnapshot(snapshot: Snapshot) {
+  if (
+    browserStage?.listenerRoom &&
+    browserStage.listenerRoom !== publicListenerRoom(snapshot)
+  )
+    browserStage.listenerRoom = undefined;
   feed.snapshot = snapshot;
   feed.snapshotAt = performance.now();
 }

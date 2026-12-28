@@ -668,8 +668,9 @@ impl Desk {
             v["computers"] = json!(computers);
         }
         v["importing"] = json!(*self.importing.lock());
-        if let Some(progress) = self.grid_jobs.lock().status() {
-            v["grids"] = progress;
+        self.grid_jobs.lock().snapshot(v);
+        if self.scanning_music() {
+            v["library_scanning"] = true.into();
         }
         v["generation"] = json!(self.generation.load(Ordering::Relaxed));
         let mut tally = self.plays.record.lock();

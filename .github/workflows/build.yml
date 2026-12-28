@@ -15,6 +15,9 @@ jobs:
     name: Build ${{ inputs.kind }}
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # A fresh runner will never reuse the compiler's incremental files.
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -25,11 +28,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           save-cache: ${{ inputs.kind == 'testing' }}
-      - name: Prepare the packaged runtimes
+      # package.ps1 builds the reader and prepares the stem runtime during
+      # compilation. Install OpenVR first because it lives in the source tree.
+      - name: Prepare OpenVR and locate the output folder
         shell: pwsh
         run: |
-          ./Scripts/build-reader.ps1 -Restore
-          ./Scripts/stem-runtime.ps1 -Fetch
           ./Scripts/openvr-runtime.ps1
           "REL=$(./Scripts/release-path.ps1)" >> $env:GITHUB_ENV
 

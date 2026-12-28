@@ -1,6 +1,7 @@
 import { deckCounts, validSlots } from "./deck-order";
 import { DockControls, ScreenOrder } from "./screen-order";
 import { useVisibleSides } from "./deck-count";
+import { PadTabsEditor } from "./pad-tabs";
 import { localStorage } from "./window-storage.ts";
 import { hues, letters, vocalHues } from "./room-colors";
 import { chooseTheme, useDeckInks } from "./theme-session";
@@ -749,6 +750,7 @@ export function Visibility({
   patch: Update;
 }) {
   const preset = useContext(DisplayPreset);
+  const [editTabs, edit] = useState(false);
   return (
     <>
       {choices[tab]
@@ -767,9 +769,19 @@ export function Visibility({
         .map(([k, label]) => (
           <div className="prefChoice" key={k}>
             <Toggle k={k} label={label} layout={layout} patch={patch} />
+            {k === "widePads" && (
+              <button
+                className="bare padOrderLink"
+                data-id="edit-wide-pad-tabs"
+                onClick={() => edit(true)}
+              >
+                Edit tabs…
+              </button>
+            )}
             <Reset name={layoutKey(k, preset, view)} />
           </div>
         ))}
+      {editTabs && <PadTabsEditor close={() => edit(false)} />}
     </>
   );
 }
@@ -843,7 +855,15 @@ export function checkPrefs(values: Record<string, unknown>) {
 }
 /** Review opens with a recording, never by choice. */
 const chosenPresets = presets.filter((p) => p !== "review");
-const sizes = ["height", "mixerWidth", "waveHeight", "overviewHeight"] as const;
+const sizes = [
+  "height",
+  "mixerWidth",
+  "waveHeight",
+  "overviewHeight",
+  "masterMonitorWidth",
+  "visualsMonitorWidth",
+  "monitorColumnWidth",
+] as const;
 /** What the Layout panel enforces by disabling its controls. */
 export function checkRules(change: Partial<Layout>, page: Layout) {
   const after = { ...page, ...change };

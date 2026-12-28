@@ -13,7 +13,7 @@ import { meterHeight, peakColor, meterBands } from "./level-scale";
 import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
 import { listen, watchMeter, type Bus } from "./motion";
 
-import { bars, logoPulse } from "./logo-bars";
+import { drawLogoBars, logoPulse, stillBars } from "./logo-bars";
 import { fitCanvas } from "./fit-canvas";
 export { Pop } from "./pop";
 export function Logo({ live = false }: { live?: boolean }) {
@@ -22,14 +22,8 @@ export function Logo({ live = false }: { live?: boolean }) {
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    let state = bars.map(([x, height, color]) => ({
-      x,
-      color,
-      height: height as number,
-      y: 12 - height / 2,
-      glow: 0,
-    }));
-    const still = state;
+    const still = stillBars;
+    let state = still;
     const key = () =>
       state.map((b) => b.height.toFixed(2) + "," + b.glow.toFixed(2)).join();
     const resting = key();
@@ -41,30 +35,7 @@ export function Logo({ live = false }: { live?: boolean }) {
       ctx.reset();
       ctx.translate(width / 2, height / 2);
       ctx.scale(scale, scale);
-      ctx.translate(3.8 - 16.5, -12);
-      ctx.transform(1, 0, Math.tan((-16 * Math.PI) / 180), 1, 0, 0);
-      const light = state[0].glow;
-      const row = () => {
-        for (const bar of state) {
-          ctx.fillStyle = bar.color;
-          ctx.beginPath();
-          ctx.roundRect(bar.x, bar.y, 4, bar.height, 0.85);
-          ctx.fill();
-        }
-      };
-      if (light > 0.01) {
-        ctx.shadowColor = "rgba(150,120,255," + light + ")";
-        ctx.shadowBlur = 4 * scale;
-        row();
-        ctx.shadowColor = "transparent";
-      }
-      row();
-      if (light > 0.01) {
-        // Adding the bars to themselves brightens them, as a filter would.
-        ctx.globalCompositeOperation = "lighter";
-        ctx.globalAlpha = light;
-        row();
-      }
+      drawLogoBars(ctx, state, scale);
     };
     const unfit = fitCanvas(canvas, draw);
     if (!live) return unfit;

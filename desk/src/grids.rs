@@ -13,7 +13,10 @@ pub struct Queue {
     seen: HashSet<Id>,
     now: Option<Id>,
     done: usize,
+    /// The host can defer the current track while waiting for resources.
     pub paused: bool,
+    /// A separate, session-only choice. Keep it even when the queue is empty.
+    pub user_paused: bool,
 }
 impl Queue {
     /// New arrivals go before the backlog.
@@ -26,6 +29,9 @@ impl Queue {
     }
     /// The same track until it is done.
     pub fn up_next(&mut self) -> Option<Id> {
+        if self.user_paused {
+            return None;
+        }
         self.now = self.now.take().or_else(|| self.pending.pop_front());
         if self.now.is_none() {
             self.done = 0;
@@ -49,10 +55,18 @@ impl Queue {
     pub fn status(&self) -> Option<Value> {
         let left = self.pending.len() + usize::from(self.now.is_some());
         (left > 0).then(|| {
+            // An in-flight measurement can still finish and be kept.
+            let paused = self.paused || (self.user_paused && self.now.is_none());
             json!({
-              "done":self.done,"total":self.done+left,"paused":self.paused,"now":self.now
+              "done":self.done,"total":self.done+left,"paused":paused,"now":self.now
             })
         })
+    }
+    pub fn snapshot(&self, view: &mut Value) {
+        view["library_paused"] = self.user_paused.into();
+        if let Some(progress) = self.status() {
+            view["grids"] = progress;
+        }
     }
 }
 
@@ -219,6 +233,37 @@ mod tests {
         assert!(e.has_tempo());
         assert!(!fill(&mut e, None, Some(&sure(174.)), None));
         assert_eq!(e.marks, Marks::default());
+    }
+
+    #[test]
+    fn a_pause_keeps_the_current_result_the_backlog_and_new_arrivals() {
+        let [a, b, c] = [1, 2, 3].map(|n| Id([n; 32]));
+        let mut q = Queue::default();
+        q.add(vec![a, b]);
+        assert_eq!(q.up_next(), Some(b));
+        q.user_paused = true;
+        assert_eq!(q.up_next(), None);
+        assert_eq!(q.status().unwrap()["paused"], false);
+        assert!(q.done(b));
+        q.add(vec![c, b]);
+        assert_eq!(q.up_next(), None);
+        assert_eq!(
+            q.status().unwrap(),
+            json!({"done":1,"total":3,"paused":true,"now":null})
+        );
+        q.user_paused = false;
+        assert_eq!(q.up_next(), Some(c));
+        assert!(q.done(c));
+        assert_eq!(q.up_next(), Some(a));
+        // A host deferral survives a manual pause and resume too.
+        q.paused = true;
+        q.user_paused = true;
+        assert_eq!(q.up_next(), None);
+        q.user_paused = false;
+        assert_eq!(q.status().unwrap()["paused"], true);
+        assert_eq!(q.up_next(), Some(a));
+        assert!(q.done(a));
+        assert!(q.status().is_none());
     }
 
     #[test]

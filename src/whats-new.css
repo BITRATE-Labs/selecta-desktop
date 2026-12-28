@@ -30,6 +30,29 @@ dialog:has(.updateNotes) .popHead {
 .updateNotes > * + * {
   border-top: 1px solid var(--line);
 }
+.noteMaster {
+  color: var(--muted);
+}
+.noteMaster p {
+  margin: 5px 0;
+}
+.noteMaster details > summary {
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: 500;
+}
+.noteMaster > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.noteMaster button {
+  white-space: normal;
+}
+.noteMaster [role="alert"] {
+  color: var(--warn);
+}
 .noteSetup {
   display: flex;
   flex: none;

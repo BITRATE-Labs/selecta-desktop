@@ -25,6 +25,7 @@ const fixture =
    const wave=document.querySelector('[data-point="desk"]').getBoundingClientRect();
    const controls=[...f.children].map(el=>el.getBoundingClientRect()).filter(r=>r.width>0);
    return {
+     padded:!btn||getComputedStyle(statusButton()).paddingLeft===getComputedStyle(statusButton()).paddingRight,
      inWindow:box.bottom<=innerHeight+.5 && !controls.some(r=>r.right>innerWidth+.5),
      last:!btn || (btn.width>30&&innerWidth-btn.right<14&&statusButton().innerText.length>5),
      stacked:!b || (Math.abs(b.top-h.getBoundingClientRect().bottom)<1&&b.width===innerWidth&&b.height>14&&wave.top>=b.bottom),
@@ -40,6 +41,7 @@ async function open(mode) {
 }
 async function check() {
   assert.deepEqual(await e("fits()"), {
+    padded: true,
     inWindow: true,
     last: true,
     stacked: true,

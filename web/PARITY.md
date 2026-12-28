@@ -148,6 +148,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `selecta_analytics` | never | The browser sends opt-in events from the page. |
 | `open_friends` | never | The browser opens account links directly. |
 | `privacy_page` | page | Opens the privacy page in a new tab. |
+| `repository_page` | page | Opens the Selecta repository on GitHub in a new tab. |
 | `caption` | page | Direct command. A tab has no window: the window buttons are hidden and dragging the title bar does nothing. |
 | `import` | page | A folder you pick, remembered where the browser can (Chromium), or its files for this visit. Read on this computer on Workers, never uploaded or changed. |
 | `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
@@ -319,7 +320,6 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `Recordings` | `takes` |
 | `Diagnostics…` | `diagnostics` |
 | `Open logs folder` | `diagnostics` |
-| `Version and updates…` | `updates` |
 | `start-room` | `room` |
 
 ## Commands by area
@@ -335,7 +335,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Audio devices and video | `audio` `audio_devices` `desktop_cue` `desktop_cue_level` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` `stage_shown` | The page supports authorized stereo sinks or separate pairs. ASIO, line inputs, OpenVR and OBS need the desktop. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `selecta_send` `selecta_vault` `vrdex` `vrdex_picture` `vrdex_sets` | Desktop account commands stay on Windows. A browser build with the [Vault worker](README.md#optional-browser-vault) uses its own approval and transfer controls for the DJ’s personal music. A separately approved read-only browser visit to a computer works without Vault or permanent pairing. |
 | Stems | `stems` `stem_cache`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
-| App shell | `updates` `usage_settings` `usage_set` `features` `feature_set` `build` `privacy_page` `log` `diagnostics` `display` `pick_native`, direct `caption` | Mostly drop: the site updates itself and has no window chrome. `features` and `build` come from the wasm build. Diagnostics become an in-page report. |
+| App shell | `updates` `usage_settings` `usage_set` `features` `feature_set` `build` `privacy_page` `repository_page` `log` `diagnostics` `display` `pick_native`, direct `caption` | About Selecta shows the version and links to release notes and GitHub. The site updates itself. Diagnostics are available on Windows. |
 
 ## Parity table
 

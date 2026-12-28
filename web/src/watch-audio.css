@@ -1,0 +1,22 @@
+button[data-id="enable-sound"] {
+  position: fixed;
+  left: 50%;
+  bottom: calc(42px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 50;
+  padding: 9px 18px;
+  border: 1px solid #b2f8ed;
+  border-radius: 5px;
+  background: #78eade;
+  box-shadow: 0 3px 18px #0008;
+  color: #090b0f;
+  font:
+    600 14px/1.3 "Segoe UI",
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+body:has(.reconnect) button[data-id="enable-sound"] {
+  bottom: calc(86px + env(safe-area-inset-bottom));
+}

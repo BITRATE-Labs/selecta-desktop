@@ -6,11 +6,21 @@ use other::Reader;
 pub(in crate::desk) use other::{Collection, Kind};
 use std::collections::BTreeMap;
 mod resolve;
+mod waiting;
+pub(super) use waiting::Waiting;
 #[cfg(test)]
 mod tests;
 use super::*;
 use crate::exchange::snapshot::{self, Index};
 use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+enum Install<'a> {
+    Source { explicit: bool },
+    Copy(&'a Value),
+    Track { for_room: bool },
+    Recover { id: Id, generation: u64 },
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Binding {

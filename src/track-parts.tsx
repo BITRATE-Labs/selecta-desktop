@@ -35,6 +35,7 @@ function bassState(s: Snapshot, i: Side) {
   const page = Math.floor(s.view.board.decks[i].pos / stemFrames);
   const ready = p?.ready.some((r) => r.from <= page && page < r.until);
   if (s.room?.group && ready) return "Waiting for the room";
+  if (!ready && s.stems.paused && p?.preparing) return "Stem generation paused";
   return ready || p?.preparing ? "Preparing" : "Not prepared";
 }
 function activePart(mask: number, bit: number) {
@@ -144,6 +145,23 @@ export function StemCoverage({
   );
 }
 
+function preparationStatus(
+  p: StemProgress | null,
+  paused: boolean,
+  done: boolean,
+  range: (start: number, end: number) => string,
+) {
+  if (paused && p?.preparing)
+    return p.active != null ? "Finishing current section" : "Queued";
+  if (p?.waiting_audio) return "Waiting for audio";
+  if (p?.waiting) return "Waiting for free memory";
+  if (p?.preparing && p.active != null)
+    return "Preparing " + range(p.active, p.active + 1);
+  if (done) return "Ready";
+  if (!p?.preparing) return "";
+  return p.paused ? "Paused · sound load high" : "Queued";
+}
+
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const d = s.view.board.decks[i];
   if (!d.length || s.review) return null;
@@ -157,6 +175,16 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
     spans[0].from === 0 &&
     spans[0].until * stemFrames >= d.length;
   const working = p?.preparing;
+  const paused = !!s.stems.paused;
+  const action = paused
+    ? working
+      ? "Remove from queue"
+      : "Queue track"
+    : working
+      ? "Pause"
+      : spans.length
+        ? "Resume"
+        : "Prepare track";
   const position = Math.floor(d.pos / stemFrames);
   const detail =
     d.detail && d.detail.from <= position && position < d.detail.until;
@@ -181,9 +209,11 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
           <small>
             {!s.stems.available
               ? "Selecta is missing files"
-              : working
-                ? "Preparing"
-                : ""}
+              : paused
+                ? "Stem generation paused"
+                : working
+                  ? "Preparing"
+                  : ""}
           </small>
           {s.stems.available && (
             <button
@@ -192,7 +222,7 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
               data-id={"stem-prepare-" + i}
               onClick={() => send(working ? "pause" : "prepare")}
             >
-              {working ? "Pause" : spans.length ? "Resume" : "Prepare track"}
+              {action}
             </button>
           )}
         </div>
@@ -203,19 +233,7 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
           <small>The bar above the waveform shows likely vocals.</small>
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
-            {p?.waiting_audio
-              ? "Waiting for audio"
-              : p?.waiting
-                ? "Waiting for free memory"
-                : working && p?.active != null
-                  ? "Preparing " + range(p.active, p.active + 1)
-                  : done
-                    ? "Ready"
-                    : working
-                      ? p.paused
-                        ? "Paused · sound load high"
-                        : "Queued"
-                      : ""}
+            {preparationStatus(p, paused, done, range)}
           </small>
           {!done && spans.length > 0 && (
             <small>

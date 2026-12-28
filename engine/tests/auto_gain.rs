@@ -84,11 +84,16 @@ fn an_isolated_hit_never_ducks_the_preceding_music() {
 }
 
 #[test]
-fn performance_preserves_saved_dynamics_and_allows_lift_by_choice() {
+fn performance_uses_gentle_three_band_lift_and_preserves_saved_dynamics() {
     let mut full = MasterBus::performance();
     assert!(full.valid() && full.compressor && full.limiter && full.clip && full.rider);
-    assert!(!full.multiband && !full.upward);
-    assert_eq!((full.rider_max, full.makeup), (0., 0.));
+    assert!(full.multiband && full.upward);
+    assert_eq!((full.rider_max, full.lift_max, full.makeup), (1., 1., 0.));
+    assert_eq!((full.lift_threshold, full.lift_ratio), (-36., 1.5));
+    assert_eq!(
+        (full.lift_attack_ms, full.lift_release_ms, full.lift_makeup),
+        (300., 4., 0.)
+    );
     assert_eq!(full.threshold - 3., -full.headroom);
     assert!(!MasterBus::default().upward && !MasterBus::default().multiband);
     for enabled in [true, false] {
@@ -133,6 +138,10 @@ fn audition(levels: &[f32], master: f32) -> Mixer {
 fn full_scale_solo_and_quiet_pairs_keep_their_original_dynamics() {
     for (gains, master) in [(&[1.][..], 1.), (&[1.], 0.8), (&[0.4, 0.55], 1.)] {
         let mut m = audition(gains, master);
+        // A saved full-mix strip with no boost must still pass this unchanged.
+        m.board.output.multiband = false;
+        m.board.output.upward = false;
+        m.board.output.rider_max = 0.;
         let fixed = 10f32.powf(-m.board.output.headroom / 20.) * master;
         let mut block = [Output::default(); STEP];
         for _ in 0..600 {
@@ -571,6 +580,7 @@ fn saved_lift() -> MasterBus {
         threshold: -12.,
         attack_ms: 8.,
         rider_max: 6.,
+        lift_max: 2.,
         ..MasterBus::performance()
     }
 }
@@ -677,11 +687,17 @@ fn rider_cap_round_trips_and_drop_sheds_maximum_lift() {
     assert_eq!(m.board.output.rider_max, 0.);
     m.board.output.set(Op::RiderMax, 2.).unwrap();
     m.board.output.set(Op::ResetOutput, 0.).unwrap();
-    assert_eq!(m.board.output.rider_max, 0.);
+    assert_eq!(m.board.output, MasterBus::performance());
 }
 
 #[test]
 fn performance_lift_enters_gradually_and_backs_off_on_a_loud_return() {
+    for output in [MasterBus::performance(), saved_lift()] {
+        check_lift_envelope(output);
+    }
+}
+
+fn check_lift_envelope(output: MasterBus) {
     let mut m = playing(96001, |i| {
         let a = if i < 9600 {
             0.
@@ -692,11 +708,11 @@ fn performance_lift_enters_gradually_and_backs_off_on_a_loud_return() {
         };
         [a; 2]
     });
-    m.board.output = saved_lift();
+    m.board.output = output;
     let mut buf = [Output::default(); 480];
     for i in 0..200 {
         let l = m.render(&mut buf);
-        assert!(l.boost <= 2.001);
+        assert!(l.boost <= output.lift_max + 0.001);
         if i < 20 {
             assert_eq!(l.boost, 0.);
         }
@@ -704,7 +720,7 @@ fn performance_lift_enters_gradually_and_backs_off_on_a_loud_return() {
             assert!(l.boost < 0.4);
         }
         if i == 149 {
-            assert!(l.bands.unwrap()[0][0] > 1.8);
+            assert!(l.bands.unwrap()[0][0] > output.lift_max * 0.9);
         }
         if i == 160 {
             assert!(l.bands.unwrap()[0][0] < 0.01);

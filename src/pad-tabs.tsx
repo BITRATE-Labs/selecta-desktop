@@ -2,14 +2,14 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import type { PadBank } from "./music";
-import { moreBanks, moveBank, padNames } from "./pad-banks";
+import { extraBanks, moreBanks, moveBank, padNames } from "./pad-banks";
 import {
   defaultFor,
   setSetting,
   settingsSaved,
   useSetting,
 } from "./settings-store";
-import { Pop } from "./widgets";
+import { Pop } from "./pop";
 import "./pad-tabs.css";
 
 const key = "decks.padTabs";
@@ -24,6 +24,7 @@ export function PadTabsEditor({ close }: { close: () => void }) {
   const [saving, busy] = useState(false);
   const [error, fail] = useState(false);
   const more = moreBanks(draft);
+  const extra = extraBanks(draft);
 
   async function save() {
     busy(true);
@@ -41,10 +42,7 @@ export function PadTabsEditor({ close }: { close: () => void }) {
   return createPortal(
     <Pop title="Pad tabs" close={close}>
       <div className="padTabEditor">
-        <p>
-          Choose the tabs shown on every deck. Other modes appear while you use
-          them.
-        </p>
+        <p>Choose tabs for every deck. Other modes appear when selected.</p>
         <div className="bankLists">
           <section>
             <h3>On deck</h3>
@@ -98,6 +96,18 @@ export function PadTabsEditor({ close }: { close: () => void }) {
             ))}
           </section>
         </div>
+        <section className="widePadOrder">
+          <h3>Extra pads on wide decks</h3>
+          <p>
+            Turn them on or off in Layout → Decks. The active mode stays by
+            Play. Up to three others appear in this order.
+          </p>
+          <p role="status">
+            {extra.length
+              ? extra.map((mode) => padNames[mode]).join(" → ")
+              : "Add Beat jump, Hot cue, Loop or Key shift to show extra pads."}
+          </p>
+        </section>
         {error && <p role="alert">Couldn’t save pad tabs. Try again.</p>}
         <div className="savePadTabs">
           <button

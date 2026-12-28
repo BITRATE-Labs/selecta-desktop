@@ -211,13 +211,23 @@ try {
   await step(
     "a public link opens anonymous listening without a DJ code",
     async () => {
-      const hash = await A.evaluate(
-        `document.querySelector('li[data-room="Web check"] a[href*="#listen="]').hash`,
+      const link = await A.evaluate(
+        `document.querySelector('li[data-room="Web check"] a[aria-label^="Listener link"]').href`,
       );
-      if (!/^#listen=[A-Z0-9]{6}$/.test(hash))
+      const short = new URL(link).pathname.slice(3);
+      if (!/^[A-Z0-9]{6}$/.test(short) || link !== origin + "/l/" + short)
         throw Error("Invalid spectator link");
-      // It starts by itself.
-      await load(A, hash);
+      await A.call("Page.navigate", { url: link });
+      await until(
+        A,
+        "document.querySelector('.room.simple .start')?.textContent === 'Start listening'",
+      );
+      await click(A, ".start");
+      await live(A, 30000);
+      await click(A, ".room header button");
+      await until(A, "!!document.querySelector('.home')");
+      // Previously shared radio fragments still start by themselves.
+      await load(A, "#listen=" + short);
       await live(A, 30000);
       await click(A, ".room header button");
       await until(A, "!!document.querySelector('.home')");

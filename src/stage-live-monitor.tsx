@@ -15,6 +15,7 @@ import {
   type ProgramMonitor,
 } from "./stage-live-adapter";
 import type { VisualDesk } from "./visuals-control";
+import { ListenerPreview } from "./visual-stream";
 import type { clockFor } from "./stage-live";
 
 type Props = PreviewEvents & {
@@ -193,18 +194,23 @@ export function DraftMonitor({
   prepared?: () => void;
 }) {
   return (
-    <StageMonitor
-      key={desk.venue + desk.retry}
-      clockOnly={follow && !desk.edited}
-      base={desk.base}
-      layout={desk.draft}
-      onRate={desk.setMeasured}
-      onReady={(ok, error) => {
-        desk.onReady(ok, error);
-        if (ok || error) prepared?.();
-      }}
-      onMusic={desk.onMusic}
-    />
+    <>
+      <StageMonitor
+        key={desk.venue + desk.retry}
+        clockOnly={follow && !desk.edited}
+        base={desk.base}
+        layout={desk.draft}
+        onRate={desk.setMeasured}
+        onReady={(ok, error) => {
+          desk.onReady(ok, error);
+          if (ok || error) prepared?.();
+        }}
+        onMusic={desk.onMusic}
+      />
+      {desk.draft.streamPreset && desk.listener.code && (
+        <ListenerPreview code={desk.listener.code} />
+      )}
+    </>
   );
 }
 

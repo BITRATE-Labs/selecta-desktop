@@ -1,4 +1,5 @@
 use super::*;
+use crate::desk::catalog::tests::folder_check_playback;
 use std::io::Write;
 use std::time::SystemTime;
 
@@ -91,6 +92,41 @@ fn wait(desk: &Desk) -> Result<Value> {
 fn trigger(desk: &Desk, op: &str, request: Value) -> Result<Value> {
     desk.music_request(op, &request)?;
     wait(desk)
+}
+
+#[test]
+fn library_pause_holds_the_watched_folder_and_respects_playback_on_resume() -> Result<()> {
+    let (dir, desk, _) = lab()?;
+    let root = desk.root.clone();
+    let song = signal(&root.join("LibraryOne/Tracks/Still.wav"), 24, false)?;
+    let pause =
+        |paused| desk.dispatch(json!({"cmd":"analysis","action":"pause_work","paused":paused}));
+    pause(true)?;
+    desk.music_request("music_add", &Value::Null)?;
+    let turn = || desk.beatport.music.stepped.lock().turn(&desk);
+    assert!(!turn());
+    assert_eq!(desk.music_status()["progress"]["phase"], "paused");
+    assert!(desk.lib.lookup(song).is_err());
+
+    folder_check_playback(&desk, true)?;
+    pause(false)?;
+    assert!(!turn());
+    assert!(desk.lib.lookup(song).is_err());
+    folder_check_playback(&desk, false)?;
+    assert_eq!(wait(&desk)?["progress"]["checked"], 1);
+    assert!(desk.lib.lookup(song).is_ok());
+    pause(true)?;
+    desk.music_request("music_check", &Value::Null)?;
+    assert!(!turn());
+    assert!(desk.lib.lookup(song).is_ok());
+    drop(desk);
+    let again = Desk::new(root, dir.path().into(), "beatport-folders".into())?;
+    assert_eq!(
+        again.dispatch(json!({"cmd":"snapshot"}))?["library_paused"],
+        false
+    );
+    assert_eq!(wait(&again)?["progress"]["reused"], 1);
+    Ok(())
 }
 
 #[test]

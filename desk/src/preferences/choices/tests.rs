@@ -73,7 +73,104 @@ fn old_profiles_are_only_known_not_to_have_seen_newer_pages() {
     assert!(new.unseen(&json!({"unseen":"layout.Waves"})));
     assert_eq!(new.about.as_ref().unwrap().shown, VERSION);
     assert!(new.about.as_ref().unwrap().told.is_empty());
-    assert_eq!(new.about.as_ref().unwrap().done.len(), CHANGES.len());
+    let done = &new.about.as_ref().unwrap().done;
+    assert!(done.contains(master::CHOICE));
+    assert!(
+        CHANGES
+            .iter()
+            .all(|row| done.contains(row["id"].as_str().unwrap()))
+    );
+}
+
+#[test]
+fn each_sparse_profile_keeps_the_sound_it_last_used_even_if_notes_were_skipped() -> Result<()> {
+    for (done, shown, full_mix) in [
+        (vec!["0.8.1-columns"], "0.8.1", false),
+        (vec!["0.8.2-playhead"], "0.8.0", true),
+        (vec![], "0.8.2", true),
+    ] {
+        let prior = json!({"about":{"done":done,"shown":shown}});
+        let file = Saved::parse(&serde_json::to_vec(&prior)?)?;
+        let p = Profile::new(file, Box::new(Memory));
+        let old = p.get().output;
+        assert_eq!((old.upward, old.multiband), (!full_mix, !full_mix));
+        assert_eq!(old.lift_max, 2.);
+        assert_eq!(
+            (
+                old.threshold,
+                old.ratio,
+                old.attack_ms,
+                old.makeup,
+                old.headroom,
+                old.rider_max
+            ),
+            if full_mix {
+                (-1., 4., 1.5, 0., 4., 0.)
+            } else {
+                (-12., 2., 8., 2.5, 5., 6.)
+            }
+        );
+        let snapshot = p.request(&json!({"shown":true}))?;
+        assert_eq!(
+            snapshot["defaults"]["output"],
+            json!(MasterBus::performance())
+        );
+        assert_eq!(snapshot["values"]["output"], json!(old));
+        assert!(
+            !p.current
+                .lock()
+                .saved
+                .about
+                .as_ref()
+                .unwrap()
+                .done
+                .contains(master::CHOICE)
+        );
+        let bytes = serde_json::to_vec(&p.current.lock().saved)?;
+        assert_eq!(Settings::parse(&bytes)?.output, old);
+    }
+    Ok(())
+}
+
+#[test]
+fn window_import_distinguishes_a_legacy_setup_from_a_new_native_save() -> Result<()> {
+    let initial = Saved::parse(br#"{"sync":true}"#)?;
+    for from in [Some("0.8.0"), None] {
+        let mut profile = initial.clone();
+        profile.first_reading(&json!({"first":{},"from":from}))?;
+        let settings = profile.section::<Settings>("");
+        assert!(settings.sync);
+        assert_eq!(
+            settings.output.headroom,
+            if from.is_some() { 5. } else { 4. }
+        );
+        assert_eq!(
+            profile.about.unwrap().done.contains(master::CHOICE),
+            from.is_none()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn opening_a_new_profile_twice_never_offers_an_upgrade() -> Result<()> {
+    let mut file = Saved::default();
+    file.first_reading(&json!({"first":{},"from":null}))?;
+    let reopened = Saved::parse(&serde_json::to_vec(&file)?)?;
+    assert_eq!(reopened, file);
+    assert!(
+        reopened
+            .about
+            .as_ref()
+            .unwrap()
+            .done
+            .contains(master::CHOICE)
+    );
+    assert!(!reopened.values.contains_key("output"));
+    let profile = Profile::new(reopened, Box::new(Memory));
+    assert_eq!(profile.get().output, MasterBus::performance());
+    assert!(profile.request(&json!({"master":"keep"})).is_err());
+    Ok(())
 }
 
 #[test]

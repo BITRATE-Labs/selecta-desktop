@@ -4,8 +4,10 @@ import { exactId } from "./rekordbox";
 import { readVault } from "./selecta-data";
 import type { Status } from "./selecta-account";
 import type { Moves } from "./selecta-vault";
-import { readLibrary, shareable, sync } from "./selecta-sync";
+import { readLibrary, resetSync, shareable, sync } from "./selecta-sync";
+import { pauseChecks, syncTransfer } from "./sync-pause";
 import {
+  checking,
   emptyPlan,
   pending,
   reconcile,
@@ -34,6 +36,7 @@ type Cloud = {
   problem: string;
   note: string;
   working: boolean;
+  sessionPaused: boolean;
   fetching: number;
 };
 const initial: Cloud = {
@@ -46,9 +49,11 @@ const initial: Cloud = {
   problem: "",
   note: "",
   working: false,
+  sessionPaused: false,
   fetching: 0,
 };
 let cloud = initial,
+  suspended = false,
   generation = 0;
 const observers = new Set<() => void>();
 function subscribe(fn: () => void) {
@@ -59,10 +64,11 @@ function publish(next: Partial<Cloud>) {
   cloud = { ...cloud, ...next };
   for (const fn of observers) fn();
 }
-export const useVault = () => useSyncExternalStore(subscribe, () => cloud);
+const visible = () => (suspended ? initial : cloud);
+export const useVault = () => useSyncExternalStore(subscribe, visible);
 // Only mounted panes showing the Vault need to repaint for a listing change.
 export const useShelf = (active: boolean) =>
-  useSyncExternalStore(subscribe, () => (active ? cloud.shelf : undefined));
+  useSyncExternalStore(subscribe, () => (active ? visible().shelf : undefined));
 async function request<T>(member: string, op: string, body: object = {}) {
   const current = generation;
   try {
@@ -87,7 +93,13 @@ let listing: Promise<Shelf> | undefined;
 let again = false;
 let editing = 0;
 function schedule(delay = 0) {
-  if (editing || !cloud.member || !pending(cloud.plan) || cloud.plan.paused)
+  if (
+    editing ||
+    !cloud.member ||
+    cloud.sessionPaused ||
+    !pending(cloud.plan) ||
+    cloud.plan.paused
+  )
     return;
   if (trial) {
     if (delay === 0) again = true;
@@ -105,19 +117,74 @@ export function libraryForVaultChanged() {
 
 function reset() {
   generation++;
+  suspended = false;
   editing = 0;
   clearTimeout(clock);
   trial?.abort();
+  if (cloud.member) resetSync();
+  pauseChecks(false);
   trial = undefined;
   again = false;
   listing = undefined;
   publish(initial);
 }
 
+// Keep fast toggles in order. Resume can only release our temporary hold,
+// never the separate, saved pause in Vault settings.
+let toggling = Promise.resolve();
+export function setVaultPaused(paused: boolean) {
+  const current = generation;
+  const ticket = toggling.then(async () => {
+    const { member, sessionPaused } = cloud;
+    if (
+      suspended ||
+      current !== generation ||
+      !member ||
+      paused === sessionPaused
+    )
+      return;
+    if (paused) pauseChecks(true);
+    try {
+      await request(member, "hold_sync", { paused });
+      if (current === generation) {
+        if (suspended && !paused) reset();
+        else {
+          publish({ sessionPaused: paused });
+          if (paused) clearTimeout(clock);
+          else if (!trial) schedule();
+        }
+      } else if (paused)
+        await send("selecta_vault", {
+          member,
+          op: "hold_sync",
+          paused: false,
+        }).catch(() => {});
+    } finally {
+      if (current === generation) pauseChecks(cloud.sessionPaused);
+    }
+  });
+  toggling = ticket.catch(() => {});
+  return ticket;
+}
+
+// Vault's own Pause remains durable. When background work is on hold,
+// either Vault view can release that hold without editing saved choices.
+export function toggleVaultPause() {
+  return cloud.sessionPaused && !cloud.plan.paused
+    ? setVaultPaused(false)
+    : chooseVault({ paused: !cloud.plan.paused });
+}
+
 export function vaultAccount(info: Status) {
   const member =
     (info.configured && info.vault && !info.lab && info.member) || undefined;
-  if (member === cloud.member && cloud.ready) return;
+  if (member === cloud.member && cloud.ready) {
+    if (suspended) {
+      suspended = false;
+      publish({});
+    }
+    return;
+  }
   reset();
   publish({ member, ready: true });
   loadVaultPlan();
@@ -151,7 +218,12 @@ export function startVault() {
   window.addEventListener("online", checkVault);
   return () => {
     window.removeEventListener("online", checkVault);
-    reset();
+    // Recording review temporarily unmounts the live desk. Keep paused
+    // callers and their queue parked until the same account returns.
+    if (cloud.sessionPaused) {
+      suspended = true;
+      publish({});
+    } else reset();
   };
 }
 
@@ -226,28 +298,37 @@ export function refreshVault() {
 
 async function run() {
   const { plan, member } = cloud;
-  if (editing || !member || trial || plan.paused || !pending(plan)) return;
+  if (
+    editing ||
+    !member ||
+    trial ||
+    cloud.sessionPaused ||
+    plan.paused ||
+    !pending(plan)
+  )
+    return;
   const token = (trial = new AbortController());
   const { signal } = token;
   let retry = 15 * 60_000;
-  publish({ working: true, problem: "", note: "Checking Vault…" });
+  const message = (note: string) => {
+    if (!signal.aborted && note !== cloud.note) publish({ note });
+  };
+  publish({ working: true, problem: "", note: checking(plan) });
   try {
     await reconcile(plan, {
       signal,
-      message: (note) => {
-        if (!signal.aborted) publish({ note });
-      },
+      message,
       list: refreshVault,
       read: readLibrary,
       resolve: exactId,
       change: (edit) => changePlan(member, edit),
       transfer: async (job) => {
-        let moves = await request<Moves>(member, job.op, job);
-        while (moves.running) {
-          signal.throwIfAborted();
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          moves = await request<Moves>(member, "status");
-        }
+        const moves = await syncTransfer(
+          signal,
+          job,
+          (body) => request<Moves>(member, body.op, body),
+          message,
+        );
         if (!signal.aborted) libraryChanged();
         return moves;
       },

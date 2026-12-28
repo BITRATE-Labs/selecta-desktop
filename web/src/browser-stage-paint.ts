@@ -10,6 +10,7 @@ import {
   wearLogo,
 } from "../../src/shader/stage";
 import { cornerMark } from "../../src/stage-brand";
+import { drawListenerLink } from "../../src/stream-layout";
 import { drawScene } from "../../src/stage-draw";
 import { prepareScene, type LiveProgram } from "../../src/stage-live";
 import { music } from "../../src/stage-music";
@@ -216,6 +217,13 @@ export class Surface {
       drawScene(ctx, layout, { ...state, ...active, ...source });
     }
     this.limit(ctx, frame.t, settings.limitFlashes);
+    if (
+      !blocked &&
+      target.venue === "simple" &&
+      layout.streamPreset &&
+      frame.listenerCode
+    )
+      drawListenerLink(ctx, frame.listenerCode);
     if (!target.test && !blocked && settings.logo.mark !== false)
       cornerMark(ctx, layout, frame.t, music);
     return this.report(layout, frame.t, preview);

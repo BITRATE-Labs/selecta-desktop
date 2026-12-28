@@ -54,6 +54,15 @@ export async function controllerTest(
   const cc = async (s: number, n: number, value: number) =>
     tx(pair(s, n, value));
   const track = (s: Snapshot, i: Side = 0) => s.view.board.decks[i];
+  const openReplay = async (key: string) => {
+    await click("takes");
+    await click("open-" + key);
+    // A stereo master opens with empty decks until its control history arrives.
+    return until(
+      "read-only replay timeline",
+      (s) => s.review?.key === key && !s.review.timeline_loading,
+    );
+  };
   const rows = () =>
     Array.from(
       document.querySelectorAll<HTMLElement>('[data-pane="0"] .song'),
@@ -349,6 +358,7 @@ export async function controllerTest(
       track,
       el,
       tag,
+      openReplay,
     });
     notes.packets = trace.reduce((sum, row) => sum + row.packets.length, 0);
     return;
@@ -366,9 +376,7 @@ export async function controllerTest(
     );
     check((await lib()).catalog?.jumps2?.[1] === 3, "Custom second page lost");
     notes.restored = true;
-    await click("takes");
-    await click("open-" + take.name);
-    const prior = await until("read-only replay", (s) => s.review);
+    const prior = await openReplay(take.name);
     await tx([
       ...hit(0x90, 11),
       ...hit(0x91, 84),

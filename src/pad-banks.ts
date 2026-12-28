@@ -32,6 +32,17 @@ export function visibleBanks(tabs: readonly PadBank[], active: PadBank) {
   return tabs.includes(active) ? tabs : [...tabs, active];
 }
 
+// The active mode already has a grid next to Play. Only pinned modes
+// with a shortcut action can fill the remaining space, in tab order.
+export function extraBanks(tabs: readonly PadBank[], active?: PadBank) {
+  return tabs
+    .filter(
+      (bank) =>
+        bank === "jump" || bank === "hot" || bank === "loop" || bank === "key",
+    )
+    .filter((bank) => bank !== active);
+}
+
 export function moveBank(tabs: readonly PadBank[], from: number, to: number) {
   const next = [...tabs];
   if (from >= 0 && from < tabs.length && to >= 0 && to < tabs.length) {

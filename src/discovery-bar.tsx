@@ -1,6 +1,7 @@
 import type { PaneView } from "./library-pane-model";
 import type { PlaylistChoice } from "./playlist-target";
-import { memo } from "react";
+import { Icon } from "./icons";
+import { RecommendationSource } from "./recommendation-source";
 import {
   RecommendationTarget,
   type RecommendationPin,
@@ -15,29 +16,6 @@ import {
   type Scope,
 } from "./discovery";
 import "./discovery.css";
-
-// The catalog can contain hundreds of playlists. Keep their option nodes
-// stable while the deck and track selection change.
-const ScopeOptions = memo(function ScopeOptions({
-  scopes,
-}: {
-  scopes: Scope[];
-}) {
-  return (["Playlists", "Playlist folders", "Music folders"] as const).map(
-    (group) => {
-      const options = scopes.filter((s) => s.group === group);
-      return options.length ? (
-        <optgroup label={group} key={group}>
-          {options.map((s) => (
-            <option value={s.key} key={s.key}>
-              {s.name}
-            </option>
-          ))}
-        </optgroup>
-      ) : null;
-    },
-  );
-});
 
 export function DiscoveryBar({
   showModes,
@@ -69,31 +47,37 @@ export function DiscoveryBar({
       />
       {showModes && (
         <>
-          <button
-            aria-pressed={!discover}
-            onClick={() => change(false, scopeKey)}
+          <div
+            className="joined recommendationModes"
+            role="group"
+            aria-label="Ranking"
           >
-            Recommended
-          </button>
-          <button
-            aria-pressed={discover}
-            onClick={() => change(true, scopeKey)}
-          >
-            <LabMark feature="discover" /> Discover
-          </button>
-          <select
-            aria-label="Recommendation source"
-            value={scopeKey}
-            onChange={(e) => change(discover, e.target.value)}
-          >
-            <option value="">All tracks</option>
-            {scopeKey && !scopes.some((s) => s.key === scopeKey) && (
-              <option value={scopeKey} disabled>
-                Unavailable
-              </option>
-            )}
-            <ScopeOptions scopes={scopes} />
-          </select>
+            <button
+              type="button"
+              aria-label="Recommended"
+              data-hint="Recommended"
+              aria-pressed={!discover}
+              onClick={() => change(false, scopeKey)}
+            >
+              <Icon name="smartSnap" size={15} />
+              <span className="modeName">Recommended</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Discover"
+              data-hint="Discover"
+              aria-pressed={discover}
+              onClick={() => change(true, scopeKey)}
+            >
+              <LabMark feature="discover" />
+              <span className="modeName">Discover</span>
+            </button>
+          </div>
+          <RecommendationSource
+            scopeKey={scopeKey}
+            scopes={scopes}
+            choose={(key) => change(discover, key)}
+          />
         </>
       )}
       {reason && !showModes && !playlist.active && (

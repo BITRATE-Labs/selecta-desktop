@@ -1,5 +1,6 @@
-// The deck panels, track cards and waveform strips share one painter cache.
+// Deck panels, track cards and waveform strips use the same scrolling painter.
 import { drawPlayer } from "./stage-booth";
+import { nowPlaying } from "./stage-now-playing";
 import {
   centred,
   colorOf,
@@ -16,10 +17,10 @@ import {
 } from "./stage-canvas";
 import type { DeckView, Scene } from "./stage-draw";
 import type { Layout, Zone } from "./stage-layout";
-import { Painter, type Lane } from "./wave-painter";
+import { DeckWave } from "./stage-wave";
+import { inlineDecks, streamWave } from "./stage-stream-wave";
 
-const painters = new Map<string, { canvas: OffscreenCanvas; p: Painter }>();
-const silent = new Uint8Array();
+const painters = new Map<string, DeckWave>();
 /** A scrolling strip `beats` long with a thick white playhead at its centre. */
 export function wave(
   ctx: Ctx,
@@ -38,41 +39,13 @@ export function wave(
   if (w < 8 || h < 8) return;
   let slot = painters.get(key);
   if (!slot) {
-    const canvas = new OffscreenCanvas(w, h);
-    slot = { canvas, p: new Painter(canvas) };
+    slot = new DeckWave();
     painters.set(key, slot);
   }
-  const beat = d.beat > 0 ? d.beat : 48000 / 2;
-  const lane: Lane = {
-    side: d.index,
-    id: d.id,
-    rev: d.rev,
-    length: d.length,
-    pos: d.pos,
-    fixed: false,
-    w,
-    h,
-    scale: 1,
-    text: 1,
-    beat,
-    span: beat * beats,
-    grid: d.grid,
-    color,
-    cue: d.cue,
-    markers: false,
-    points: [],
-    ruler: false,
-    waveColor: "3band",
-    fitQuiet: true,
-    loop_in: d.loop_in,
-    loop_out: d.loop_out,
-    overview: false,
-  };
-  slot.p.setup(lane, d.bins ?? silent);
-  slot.p.draw(s.frame, s.t);
+  const canvas = slot.draw(d, s, w, h, beats, color);
   ctx.fillStyle = "#0b1118";
   ctx.fillRect(x, y, w, h);
-  ctx.drawImage(slot.canvas, x, y, w, h);
+  ctx.drawImage(canvas, x, y, w, h);
   // Dark keylines keep the playhead apart from bright music.
   const bar = Math.max(6, Math.round(w / 160));
   ctx.fillStyle = dark;
@@ -181,6 +154,27 @@ export function drawDeck(
   h: number,
   layout: Layout,
 ) {
+  if (zone.display === "playing") {
+    if (zone.titles === "never") return;
+    const inline = zone.id === "Playing1" ? inlineDecks(layout, s) : [];
+    const tracks: DeckView[] = [];
+    const query = { ...zone };
+    for (let i = 0; i < s.count; i++) {
+      query.deck = i;
+      const d = s.deck(query);
+      if (
+        d?.playing &&
+        d.id &&
+        d.length > 0 &&
+        d.privateTrack === false &&
+        !inline.some((track) => track.index === i) &&
+        d.title?.trim() &&
+        (zone.titles === "always" || (d.heard && d.onAir))
+      )
+        tracks.push(d);
+    }
+    return nowPlaying(ctx, tracks, w, h, layout);
+  }
   const ref = zone.deck;
   const d = s.deck(zone);
   const index = d?.index ?? (typeof ref === "number" ? ref : 0);
@@ -482,6 +476,8 @@ export function drawWaveform(
   h: number,
   layout: Layout,
 ) {
+  if (zone.waveStyle === "mix" || zone.waveStyle === "stream")
+    return streamWave(ctx, zone, s, w, h, layout);
   const d = s.deck(zone);
   if (zone.overlay && !d?.id) return;
   ctx.fillStyle = "#0b1118";

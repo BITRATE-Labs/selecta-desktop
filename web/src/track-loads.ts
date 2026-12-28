@@ -23,3 +23,30 @@ export class TrackLoads {
     return this.pending.get(id) ?? measure(id);
   }
 }
+
+/** A pause makes the desk return no track. A resume or import can arrive
+ * while that reply is in flight, so remember to ask once more in that case. */
+export function gridFiller(
+  next: () => Promise<string | null>,
+  measure: (id: string) => Promise<void>,
+) {
+  let filling = false;
+  let recheck = false;
+  return async () => {
+    if (filling) {
+      recheck = true;
+      return;
+    }
+    filling = true;
+    try {
+      for (;;) {
+        recheck = false;
+        const id = await next();
+        if (id) await measure(id);
+        else if (!recheck) break;
+      }
+    } finally {
+      filling = false;
+    }
+  };
+}

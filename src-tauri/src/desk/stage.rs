@@ -381,7 +381,7 @@ pub(super) fn for_test(root: &Path) -> (Arc<dyn std::any::Any>, Link) {
     (desk, link)
 }
 type RoomTitles = Vec<Option<Song>>;
-/// Track metadata and the original room selection for one deck.
+/// Track metadata, original room selection and current DJ for one deck.
 #[derive(Clone, Default)]
 struct Song {
     id: Id,
@@ -389,8 +389,21 @@ struct Song {
     artist: String,
     key: String,
     loaded_by: String,
+    dj: String,
     private: bool,
 }
+
+fn deck_dj(group: &selecta_room::stage::View, owner: Option<Actor>) -> String {
+    group
+        .people
+        .iter()
+        .find(|p| {
+            Some(p.role) == owner && p.live && p.access != selecta_room::stage::Access::Listener
+        })
+        .map(|p| p.name.clone())
+        .unwrap_or_default()
+}
+
 /// The page's view of every deck. Arrays follow the deck count.
 fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs: &[Song]) -> Value {
     let decks: Vec<Value> = board
@@ -423,6 +436,9 @@ fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs:
             v["shift"] = json!(d.semitones());
             v["private"] = json!(song.private);
             v["loaded_by"] = json!(if song.private { "" } else { &song.loaded_by });
+            if d.playing && !song.private && !song.dj.is_empty() {
+                v["dj"] = json!(song.dj);
+            }
             // Show inputs: drop mark (frames), the channel's
             // fader, EQ (1 = flat, 0 = kill), stems mask and crossfader side.
             v["drop"] = json!(if ready { d.marks.drop } else { 0. });
@@ -454,7 +470,10 @@ fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs:
 impl Desk {
     /// Board, post-fader levels and room titles, or None while the engine
     /// is busy. Same rule as the headset: audio never waits for drawing.
-    fn stage_board(&self) -> Option<(Board, Levels, RoomTitles)> {
+    fn stage_board(
+        &self,
+        listener: &mut Option<String>,
+    ) -> Option<(Board, Levels, RoomTitles, bool)> {
         let mode = self.mode.try_lock()?;
         match &*mode {
             Mode::Active(s) => {
@@ -464,6 +483,17 @@ impl Desk {
                 };
                 let mut room = vec![None; board.decks.len()];
                 let status = s.status.try_lock()?;
+                *listener = self.visuals.listener_code(|| {
+                    let group = status.group.as_ref()?;
+                    if !status.online
+                        || group.ended.is_some()
+                        || group.settings.listing.as_ref()?.trim().is_empty()
+                        || group.settings.listed != "Listed"
+                    {
+                        return None;
+                    }
+                    selecta_room::stage::public_id(&status.invite)
+                });
                 if let Some(g) = &status.group {
                     for (i, d) in g.decks.iter().enumerate() {
                         if let Some(row) = d
@@ -476,14 +506,17 @@ impl Desk {
                                 artist: c.artist.clone(),
                                 key: c.key.clone(),
                                 loaded_by: row.loaded_by.clone(),
+                                dj: deck_dj(g, board.decks[i].owner),
                                 private: c.masked,
                             });
                         }
                     }
                 }
-                Some((board, levels, room))
+                let solo = status.group.is_none() && status.role == Actor::Solo;
+                Some((board, levels, room, solo))
             }
             Mode::Review(_, p) => {
+                self.visuals.listener_code(|| None);
                 let (history, cursor) = {
                     let p = p.try_lock()?;
                     (p.history.clone(), p.cursor)
@@ -509,7 +542,7 @@ impl Desk {
                         })
                     })
                     .collect();
-                Some((heard.sound, heard.row.levels, titles))
+                Some((heard.sound, heard.row.levels, titles, false))
             }
         }
     }
@@ -588,11 +621,21 @@ impl Source for Desk {
         self.visuals.shows()
     }
     fn state(&self, prev: &mut Value) {
+        // A busy engine may repeat titles. A listener code needs a fresh listing.
+        if let Some(state) = prev.as_object_mut() {
+            state.remove("listenerCode");
+        }
         let Some(motion) = self.motion().and_then(|m| serde_json::to_value(m).ok()) else {
             return;
         };
-        let Some((board, levels, mut room)) = self.stage_board() else {
+        let mut listener = None;
+        let Some((board, levels, mut room, solo)) = self.stage_board(&mut listener) else {
             return;
+        };
+        let solo_dj = if solo {
+            self.visuals.solo_dj()
+        } else {
+            String::new()
         };
         // Keep the last titles for an unchanged deck when a lock is busy.
         let old = |i: usize, d: &Deck| {
@@ -603,6 +646,7 @@ impl Source for Desk {
                 artist: p["artist"].as_str().unwrap_or_default().into(),
                 key: p["key"].as_str().unwrap_or_default().into(),
                 loaded_by: String::new(),
+                dj: String::new(),
                 private: p["private"] != false,
             })
         };
@@ -631,6 +675,7 @@ impl Source for Desk {
                         title: e.title.clone(),
                         artist: e.artist.clone(),
                         key: e.key.clone(),
+                        dj: shared.as_ref().map_or(&solo_dj, |s| &s.dj).clone(),
                         loaded_by: shared.map(|s| s.loaded_by).unwrap_or_default(),
                         private,
                     }
@@ -651,6 +696,9 @@ impl Source for Desk {
             .try_lock()
             .map_or(prev["camelot"] != false, |p| !p.classic);
         *prev = state_json(&motion, &board, &levels.channels(), levels.master, &songs);
+        if let Some(code) = listener {
+            prev["listenerCode"] = json!(code);
+        }
         prev["camelot"] = json!(camelot);
         for (i, p) in self.phrase_lines.lock().iter().enumerate() {
             if p.id == board.decks[i].id {

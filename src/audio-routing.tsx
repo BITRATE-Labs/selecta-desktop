@@ -519,7 +519,7 @@ export function AsioSetup({
         review={review}
         blocked={blocked}
       />
-      {sounding(s) && <p>Cuts the sound for a moment.</p>}
+      {sounding(s) && <p>Opening ASIO will briefly interrupt audio.</p>}
       {(issueText || error || a.error) && (
         <p role="alert" className="bad">
           {issueText || error || a.error}

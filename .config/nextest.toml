@@ -22,3 +22,14 @@ or (package(selecta-desktop) and test(/^(desk::(agent|computers|sharing|catalog:
 '''
 threads-required = "num-test-threads"
 retries = 2
+# Run the isolated tests first. Interleaving them with long parallel
+# tests leaves workers idle while they wait for exclusive access.
+priority = 2
+
+# Start the two longest parallel tests while there is still other work.
+[[profile.ci.overrides]]
+filter = '''
+(package(selecta-desktop) and test(=desk::session::the_separate_clock_writes_joins_and_drops_to_the_app_log))
+or (package(selecta-web) and test(=desk::tests::browser_demo_crate_matches_the_generated_files))
+'''
+priority = 1

@@ -31,6 +31,7 @@ type Deck = {
   shift?: number;
   title: string;
   loaded_by?: string;
+  dj?: string;
   artist?: string;
   playing: boolean;
   private: boolean;
@@ -41,6 +42,7 @@ type Deck = {
   has_grid?: boolean;
 };
 export type Packet = {
+  listenerCode?: string;
   shows?: Partial<Record<"simple" | "orbit", Show | null>>;
   at: number;
   review?: boolean;
@@ -216,9 +218,15 @@ export function stageTracks(
       title: d.title,
       artist: d.artist,
       loadedBy: d.loaded_by,
+      dj: d.dj,
       playing: d.playing,
       privateTrack: d.private,
       heard: heard.has(d.id),
+      onAir:
+        d.playing &&
+        (d.fader ?? 1) > 0 &&
+        (p.master ?? 1) > 0.0001 &&
+        d.level > 0.0001,
       glow: glow[i] ?? 0,
       level: level[i] ?? 0,
       raw: d.level,

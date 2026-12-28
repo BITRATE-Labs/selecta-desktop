@@ -230,7 +230,9 @@ export async function prepareScene(
   const images = new Map<string, HTMLImageElement>();
   const videos = new Map<string, HTMLVideoElement>();
   const loads: Promise<void>[] = [];
-  const zones = calibration ? [] : layout.zones;
+  // Keep hidden layers in the layout for editing and paired surface geometry.
+  // Their footage, masks and shaders need no decoder or GPU pass.
+  const zones = calibration ? [] : layout.zones.filter((z) => !z.bypassed);
   if (local && zones.some((z) => z.content === "chrome"))
     throw Error("This 3D logo layer needs the desktop app.");
   const masks = masksFor(zones);

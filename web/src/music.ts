@@ -12,7 +12,7 @@ import { browserMusic } from "../../src/browser-music";
 import { periodicCheck } from "../../src/activity";
 import { coverCache } from "./cover";
 import { TemporaryFiles, type Source } from "./temporary-files";
-import { TrackLoads } from "./track-loads";
+import { gridFiller, TrackLoads } from "./track-loads";
 import { load } from "./saved.ts";
 import { savedTransaction } from "./profile-db.ts";
 import type { Done, Job } from "./decode-worker";
@@ -310,26 +310,18 @@ async function fileOf(id: string, allowDownload = true): Promise<Blob> {
 }
 
 /** Missing tempos, one track at a time on a Worker, as the desktop does. */
-let filling = false;
-async function fillGrids() {
-  if (filling) return;
-  filling = true;
-  try {
-    for (;;) {
-      const id = await ask<string | null>({ cmd: "grid_next" });
-      if (!id) break;
-      const measured = await loads
-        .measure(id, async (track) => (await decode(track, true)).info.analysis)
-        .then(
-          (analysis) => ({ analysis }),
-          () => ({}),
-        );
-      await ask({ cmd: "grid_done", id, ...measured });
-    }
-  } finally {
-    filling = false;
-  }
-}
+export const fillGrids = gridFiller(
+  () => ask<string | null>({ cmd: "grid_next" }),
+  async (id) => {
+    const measured = await loads
+      .measure(id, async (track) => (await decode(track, true)).info.analysis)
+      .then(
+        (analysis) => ({ analysis }),
+        () => ({}),
+      );
+    await ask({ cmd: "grid_done", id, ...measured });
+  },
+);
 
 /** The `import` command: a folder, picked once and remembered. */
 export async function importFolder(o: { nested?: boolean }) {

@@ -304,7 +304,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
 
     start("audio")
     page.locator("[data-id=audio-driver]").select_option("Virtual ASIO")
-    assert "Sound cuts for a moment." in prompt("Switch audio now?", "asio-playing")
+    assert "This will briefly interrupt audio." in prompt("Switch audio now?", "asio-playing")
     assert listed("play") == ["stop-decks.keep", "stop-decks.go"]
     page.keyboard.press("Enter")
     page.wait_for_selector("[data-id=stop-first]", state="detached")
@@ -312,6 +312,7 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     page.locator("[data-id=audio-driver]").select_option("Virtual ASIO")
     page.locator("[data-id=stop-go]").click()
     page.wait_for_selector("[data-id=asio-apply]")
+    page.get_by_text("Opening ASIO will briefly interrupt audio.").wait_for()
     assert not paused()
     # The popup when a controller connects asks the same way.
     page.evaluate("setSetting('asio.connect','always','FLX4')")
@@ -320,6 +321,8 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
                        ({"record": "auto"}, ["stop-decks.keep", "stop-decks.go"])]:
         start("popup", **x)
         page.locator('.audioNotice[aria-label="Switch audio now?"]').wait_for()
+        text = page.locator("[data-id=stop-first]").inner_text()
+        assert ("turn off your microphone" in text) == bool(x.get("mic")), text
         assert listed() == answers, x
     shot("popup-playing")
     agent("click", selector="stop-decks.go", level="play")

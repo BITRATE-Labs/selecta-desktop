@@ -1,6 +1,6 @@
 # Playing together across versions
 
-Open **Help → Version and updates**. The app number tells you which fixes you have. **B2B → Connection details** has the room number, which tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
+Open **Help → About Selecta**. The app number tells you which fixes you have. **B2B → Connection details** has the room number, which tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
 With automatic updates on, Selecta checks at launch. If it finds an update, the window opens while Selecta downloads it. Starting with 0.8.2, this window includes the release summary. An update found later appears in the top right. Click it to see progress and choose when to restart. Selecta waits to start an automatic download while you play, record, stream directly or use a room.
 
@@ -90,7 +90,7 @@ For 0.8.0 and later, open **Help → What’s new** in Selecta. It shows every u
 flowchart TD
     A[Paste a room code] --> B{Does the room version work here?}
     B -->|Yes| C[Join with the features both sides support]
-    B -->|I need a newer app| D[Help → Version and updates]
+    B -->|I need a newer app| D[Help → About Selecta]
     B -->|Older room or missing version| E[Ask the leader for a code from an updated app]
     D --> F[Open the updated app between sets]
     F --> A
@@ -114,7 +114,7 @@ Selecta checks for updates when it opens and every 30 minutes while it runs. If 
 
 An update found later appears only in the top right. The same goes for a first run, starting a room, playing music or recording. The button shows the version, download progress and when the update is ready. It always opens the update window. Press **Restart** there to use a ready update now.
 
-Choose your policy in **Help → Version and updates**.
+Choose your policy in **Help → About Selecta**.
 
 - **Automatic** is the default on builds with a signed update channel. Downloads wait until playback and recording have stopped and you’re outside a room. Compatible updates take effect on the next launch. If an update changes which rooms you can join, Selecta downloads it but waits for you to choose **Update**.
 - **Notify me** checks for updates and leaves the download to you.

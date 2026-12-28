@@ -16,16 +16,39 @@ New-Item -ItemType Directory -Path 'work' -Force | Out-Null
 if (!$Prepared) {
     # Vite and Cargo both read these two from the environment.
     if ($env:SELECTA_BUILD -eq 'release') { & "$PSScriptRoot/usage-values.ps1" -Optional:$WithoutUsageReporting }
-    npm run build
-    if ($LASTEXITCODE -ne 0) {throw 'React build failed'}
-    # Rust writes source paths into programs, dependencies' too. Leave out the
-    # folders of whoever builds. The last prefix that fits counts.
+    $targets = @()
+    $runtimes = $null
     $flags = $env:CARGO_ENCODED_RUSTFLAGS
     try {
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            # Keep workspace features, but link only the programs we ship.
+            $targets = '--bin','selecta-desktop','--bin','selecta-tool','--bin','selecta-clock','--bin','selecta-parts'
+            # Both scripts write under work/. Only packaging needs their output.
+            $runtimes = Start-Job -WorkingDirectory $PWD {
+                $ErrorActionPreference = 'Stop'
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                ./Scripts/build-reader.ps1 -Restore 2>&1
+                ./Scripts/stem-runtime.ps1 -Fetch 2>&1
+                "Prepared the reader and stem runtime in $($timer.Elapsed.TotalSeconds.ToString('F1'))s"
+            }
+        }
+        npm run build
+        if ($LASTEXITCODE -ne 0) {throw 'React build failed'}
+        # Rust writes source paths into programs, dependencies' too. Leave out the
+        # folders of whoever builds. The last prefix that fits counts.
         $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$HOME=~", "--remap-path-prefix=$PWD=selecta" -join [char]0x1f
-        cargo build --locked --release --offline --workspace
-    } finally { $env:CARGO_ENCODED_RUSTFLAGS = $flags }
-    if ($LASTEXITCODE -ne 0) {throw 'Windows build failed'}
+        cargo build --locked --release --offline --workspace @targets
+        if ($LASTEXITCODE -ne 0) {throw 'Windows build failed'}
+        if ($runtimes) {
+            $wait = [Diagnostics.Stopwatch]::StartNew()
+            Receive-Job -Job $runtimes -Wait -ErrorAction Stop
+            if ($runtimes.State -ne 'Completed') { throw 'Runtime setup was interrupted' }
+            "Waited $($wait.Elapsed.TotalSeconds.ToString('F1'))s for runtimes after compilation"
+        }
+    } finally {
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags
+        if ($runtimes) { Remove-Job -Job $runtimes -Force }
+    }
     Copy-Item -LiteralPath target/release/selecta-desktop.exe -Destination "$out/Selecta.exe"
     Copy-Item -LiteralPath target/release/selecta-tool.exe -Destination "$out/SelectaTool.exe"
     Copy-Item -LiteralPath target/release/selecta-clock.exe -Destination "$out/SelectaClock.exe"

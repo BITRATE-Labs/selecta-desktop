@@ -11,11 +11,11 @@ import type { DeckState } from "./deck-state";
 import { useTextScale } from "./display";
 import { Icon } from "./icons";
 import { padPayload, type PadBank } from "./music";
-import { padNames } from "./pad-banks";
-import { shortcutFace, type ExtraBank } from "./pad-face";
+import { extraBanks, padNames } from "./pad-banks";
+import { shortcutFace } from "./pad-face";
+import { usePadTabs } from "./pad-tabs";
 import "./wide-pads.css";
 
-const order: ExtraBank[] = ["hot", "jump", "loop", "key"];
 const units = { hot: "", jump: "beats", loop: "beats", key: "semitones" };
 type Props = {
   i: Side;
@@ -53,17 +53,20 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
   } = props;
   const host = useRef<HTMLDivElement>(null);
   const scale = useTextScale();
+  const order = extraBanks(usePadTabs(), main);
+  const enabled = order.length > 0;
   const [count, setCount] = useState(0);
   useLayoutEffect(() => {
-    const element = host.current;
-    if (!element) return;
+    if (!enabled) return;
+    const element = host.current!;
     const observer = new ResizeObserver(([{ contentRect }]) => {
       const width = contentRect.width / scale;
       setCount(width >= 715 ? 3 : width >= 475 ? 2 : width > 0 ? 1 : 0);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [scale]);
+  }, [scale, enabled]);
+  if (!enabled) return null;
   const d = {
     id,
     rev,
@@ -74,85 +77,82 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
   };
   return (
     <div className="widePads" ref={host}>
-      {order
-        .filter((bank) => bank !== main)
-        .slice(0, count)
-        .map((bank) => (
-          <div
-            key={bank}
-            className={"quickBank " + bank}
-            data-pointer-group={"quick-" + bank}
-            role="group"
-            aria-label={padNames[bank] + " on deck " + letter(i)}
-          >
-            <div className="bankCaption">
-              {padNames[bank]}
-              <small>{units[bank]}</small>
-            </div>
-            <div className="bankKeys">
-              {jumps.map((value, index) => {
-                const { selected, hot, short, hint } = shortcutFace(
-                  bank,
-                  d,
-                  song,
-                  value,
-                  index,
-                  page,
-                  shifted,
-                );
-                const art = hot?.look;
-                const press = (shift: boolean) => {
-                  if (!disabled)
-                    issue("pad", {
-                      ...padPayload(i, d, bank, index, page),
-                      shortcut: true,
-                      shift: shift || shifted,
-                    });
-                };
-                return (
-                  <button
-                    key={index}
-                    type="button"
-                    className={hot || selected ? "assigned" : ""}
-                    style={
-                      art
-                        ? ({
-                            "--color": cueColor(art.ink),
-                            "--color-ink": cueText(art.ink),
-                          } as CSSProperties)
-                        : undefined
-                    }
-                    aria-label={"Deck " + letter(i) + " · " + hint}
-                    aria-pressed={
-                      bank === "loop" || bank === "key" ? selected : undefined
-                    }
-                    data-hint={hint}
-                    data-id={"quick-" + bank + "-" + i + "-" + index}
-                    disabled={disabled}
-                    onPointerDown={(e) => {
-                      if (e.button === 0 && e.isPrimary) press(e.shiftKey);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.repeat && (e.key === "Enter" || e.key === " "))
-                        e.preventDefault();
-                    }}
-                    onClick={(e) => {
-                      if (!e.detail) press(e.shiftKey);
-                    }}
-                  >
-                    {bank === "hot" && <small>{index + page * 8 + 1}</small>}
-                    {art && <Icon name={art.icon} size={13} />}
-                    {short === "+" ? (
-                      <Icon name="plus" size={11} />
-                    ) : (
-                      <span>{short}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+      {order.slice(0, count).map((bank) => (
+        <div
+          key={bank}
+          className={"quickBank " + bank}
+          data-pointer-group={"quick-" + bank}
+          role="group"
+          aria-label={padNames[bank] + " on deck " + letter(i)}
+        >
+          <div className="bankCaption">
+            {padNames[bank]}
+            <small>{units[bank]}</small>
           </div>
-        ))}
+          <div className="bankKeys">
+            {jumps.map((value, index) => {
+              const { selected, hot, short, hint } = shortcutFace(
+                bank,
+                d,
+                song,
+                value,
+                index,
+                page,
+                shifted,
+              );
+              const art = hot?.look;
+              const press = (shift: boolean) => {
+                if (!disabled)
+                  issue("pad", {
+                    ...padPayload(i, d, bank, index, page),
+                    shortcut: true,
+                    shift: shift || shifted,
+                  });
+              };
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  className={hot || selected ? "assigned" : ""}
+                  style={
+                    art
+                      ? ({
+                          "--color": cueColor(art.ink),
+                          "--color-ink": cueText(art.ink),
+                        } as CSSProperties)
+                      : undefined
+                  }
+                  aria-label={"Deck " + letter(i) + " · " + hint}
+                  aria-pressed={
+                    bank === "loop" || bank === "key" ? selected : undefined
+                  }
+                  data-hint={hint}
+                  data-id={"quick-" + bank + "-" + i + "-" + index}
+                  disabled={disabled}
+                  onPointerDown={(e) => {
+                    if (e.button === 0 && e.isPrimary) press(e.shiftKey);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.repeat && (e.key === "Enter" || e.key === " "))
+                      e.preventDefault();
+                  }}
+                  onClick={(e) => {
+                    if (!e.detail) press(e.shiftKey);
+                  }}
+                >
+                  {bank === "hot" && <small>{index + page * 8 + 1}</small>}
+                  {art && <Icon name={art.icon} size={13} />}
+                  {short === "+" ? (
+                    <Icon name="plus" size={11} />
+                  ) : (
+                    <span>{short}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 });

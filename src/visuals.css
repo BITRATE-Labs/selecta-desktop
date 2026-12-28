@@ -305,6 +305,24 @@
   min-height: 0;
   min-width: 0;
 }
+.streamPreview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.vjDesk label.streamListener {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.streamListener small {
+  color: var(--muted);
+}
 .vjBank {
   overflow: auto;
   display: grid;
@@ -446,30 +464,63 @@ button.vjStopWindow {
   border-color: #ef7896;
   white-space: nowrap;
 }
+/* Empty columns collapse. A vertical pair shares the track next to the waves. */
 .stacked:has(> .deckProgram) {
-  grid-template-columns: minmax(0, 1fr) min(23%, 420px);
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  column-gap: 0;
 }
-.stacked:has(> .deckProgram.left) {
-  grid-template-columns: min(23%, 420px) minmax(0, 1fr);
+.stacked:has(> .deckProgram) > :not(.deckProgram, .waveMonitorGrip) {
+  grid-column: 3;
 }
 .stacked > .deckProgram {
-  grid-area: 1 / 2 / -1 / 3;
+  grid-row: 1 / -1;
   min-width: 0;
   overflow: hidden;
   background: black;
+  container: monitor / size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
 }
 .stacked > .deckProgram.left {
-  grid-column: 1 / 2;
+  grid-column: 1;
+}
+.stacked > .deckProgram.left:is([data-monitor="master"], [data-monitor-row]),
+.stacked > .waveMonitorGrip[data-side="left"] {
+  grid-column: 2;
+}
+.stacked > .deckProgram.right:is([data-monitor="master"], [data-monitor-row]),
+.stacked > .waveMonitorGrip[data-side="right"] {
+  grid-column: 4;
+}
+.stacked > .deckProgram.right {
+  grid-column: 5;
+}
+.stacked > .deckProgram[data-monitor-row] {
+  height: calc(50% - 0.5px);
+  align-self: start;
+}
+.stacked > .deckProgram[data-monitor-row="bottom"] {
+  align-self: end;
+}
+/* Fit the Stage viewport itself. object-fit alone does not size an iframe. */
+.deckProgram > .monitorPicture {
+  position: relative;
+  width: min(100cqw, 100cqh * 16 / 9);
+  height: min(100cqh, 100cqw * 9 / 16);
 }
 .deckProgram > .monitorTools {
   position: absolute;
-  right: 5px;
+  right: 8px;
   top: 5px;
   display: flex;
   opacity: 0;
   gap: 4px;
+  z-index: 3;
 }
-.deckProgram:is(:hover, :focus-within) > .monitorTools {
+.deckProgram:hover:not(:has(> .waveMonitorGrip:hover)) > .monitorTools,
+.deckProgram > .monitorTools:focus-within {
   opacity: 1;
 }
 .deckProgram .monitorTools button {
@@ -480,80 +531,136 @@ button.vjStopWindow {
   width: 100%;
   height: 100%;
 }
-.monitorPicker {
-  display: flex;
-  flex: none;
+.waveMonitorGrip {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 4;
 }
-footer .monitorPicker button.bare {
+.deckProgram.right .waveMonitorGrip {
+  left: 0;
+  right: auto;
+}
+.stacked > .waveMonitorGrip {
+  position: relative;
+  inset: auto;
+  grid-row: 1 / -1;
+  justify-self: end;
+}
+.stacked > .waveMonitorGrip[data-side="right"] {
+  justify-self: start;
+}
+.waveMonitorGrip::after {
+  content: "";
+  background: #52657b;
+  border-radius: 2px;
+  width: 2px;
+  height: min(32px, 45%);
+}
+.waveMonitorGrip:is(:hover, :active, :focus-visible)::after {
+  background: var(--accent);
+  width: 3px;
+}
+button.bare.monitorPicker {
+  flex: none;
   gap: 4px;
   border-color: var(--line);
   background: #101720;
-  border-radius: 0;
 }
-footer .monitorPicker button + button.bare {
-  margin-left: -1px;
+.monitorPicker i {
+  display: flex;
 }
-footer .monitorPicker button:first-child {
-  border-radius: 3px 0 0 3px;
+.monitorPicker i.active {
+  color: var(--accent);
 }
-footer .monitorPicker button:last-child {
-  border-radius: 0 3px 3px 0;
+.monitorOptions {
+  position: fixed;
+  inset: auto;
+  position-area: top;
+  position-try-fallbacks: flip-block;
+  margin: 6px;
+  padding: 10px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid #46556b;
+  border-radius: 5px;
+  box-shadow: 0 6px 20px #000a;
+  font-size: 1.2rem;
 }
-footer .monitorPicker button.bare[aria-pressed="true"] {
+.monitorOptions > :is(div, label) {
+  margin-top: 7px;
+  display: grid;
+  grid-template-columns: 7em repeat(3, 4em);
+  align-items: center;
+  gap: 2px;
+}
+.monitorOptions select {
+  grid-column: 2 / -1;
+  min-height: 28px;
+  font: inherit;
+  color: var(--ink);
+}
+.monitorOptions button {
+  padding-inline: 4px;
+}
+.monitorOptions button[aria-pressed="true"] {
   color: var(--accent);
   background: #193635;
   border-color: #35716d;
-  z-index: 1;
 }
-footer .monitorPicker button.bare:hover {
-  color: var(--ink);
-  background: #2b3640;
-}
-@media (max-width: 1300px) {
-  .monitorPicker span {
-    display: none;
-  }
-}
-@media (min-width: 1301px) {
-  .monitorPicker button:first-child svg {
-    display: none;
-  }
-}
-.masterBars {
+.deckProgram .busSpectrum {
   display: flex;
   flex-direction: column;
   margin: 0;
-  padding: 6px 8px;
-  gap: 4px;
+  padding: 5px 8px;
+  width: 100%;
   height: 100%;
   background: #0d131c;
   font-size: clamp(10px, 1.1rem, 14px);
   font-variant-numeric: tabular-nums;
 }
-.masterBars svg {
-  display: block;
-  min-height: 0;
-  width: 100%;
+.deckProgram .spectrumCurve {
   flex: 1;
+  min-height: 0;
 }
-.masterBars :is(figcaption, span) {
-  display: flex;
+.deckProgram .busSpectrum figcaption {
+  flex-wrap: nowrap;
+  white-space: nowrap;
   justify-content: space-between;
-  align-items: center;
+  gap: 4px;
 }
-.masterBars figcaption {
-  font-weight: 700;
-  color: #bccee0;
+.deckProgram .busSpectrum figcaption output {
+  font-size: inherit;
 }
-.masterBars output:not(.bad) {
-  color: var(--accent);
+.deckProgram .spectrumLegend {
+  font-size: 10px;
 }
-.masterBars span {
-  color: #9cb1c7;
-  font-size: 0.92em;
+@container monitor (max-width: 195px) {
+  .deckProgram .busSpectrum figcaption > span:last-child {
+    display: none;
+  }
 }
-.masterBars i {
-  font-style: normal;
+@container monitor (max-width: 155px) {
+  .deckProgram .busSpectrum {
+    font-size: 10px;
+  }
+}
+@container monitor (max-height: 80px) {
+  .deckProgram .busSpectrum {
+    padding-block: 2px;
+  }
+  .deckProgram .busSpectrum figcaption {
+    margin-bottom: 2px;
+    font-size: clamp(10px, 16cqh, 12px);
+    line-height: 1.1;
+  }
+  .deckProgram .spectrumLegend {
+    display: none;
+  }
 }
 .vjLogo {
   max-width: 120px;

@@ -6,6 +6,8 @@ import {
   djInvite,
   deskInvite,
   roomLink,
+  roomPath,
+  deskTarget,
   pastedCode,
   publicCode,
   findPublic,
@@ -73,7 +75,22 @@ test("the room link opens the desk with listener access and radio stays separate
   const id = "42".repeat(32);
   const code = publicCode(id)!;
   const link = roomLink(id);
-  assert.equal(link, "https://selecta.basicbit.net/#" + code);
+  assert.equal(link, "https://selecta.basicbit.net/" + code);
+  assert.equal(roomPath(new URL(link).pathname)?.code, code);
+  assert.equal(roomPath("/" + code.toLowerCase() + "/")?.code, code);
+  assert.equal(pastedCode(link + "/"), code);
+  assert.equal(pastedCode(link + "#join=" + "A".repeat(20)), code);
+  assert.equal(pastedCode("https://selecta.basicbit.net/#" + code), code);
+  for (const path of [
+    "/app",
+    "/download",
+    "/assets/name.js",
+    "/" + "A".repeat(20),
+    "/../" + code,
+    "/" + code + "/more",
+    "/" + code + "!",
+  ])
+    assert.equal(roomPath(path), undefined);
   assert.equal(deskInvite("#" + code.toLowerCase()), code);
   assert.equal(deskInvite("#join=" + code), code);
   assert.equal(pastedCode(link), code);
@@ -82,6 +99,31 @@ test("the room link opens the desk with listener access and radio stays separate
   assert.equal(linkedRoom("#" + code), undefined);
   assert.equal(deskInvite("#listen=" + code), undefined);
   assert.equal(deskInvite("#join=1234567"), undefined);
+  assert.equal(deskInvite("#open=" + code), code);
+  assert.equal(deskInvite("#open=" + "A".repeat(20)), undefined);
+  for (const [view, prefix] of [
+    ["watch", ""],
+    ["compact", "d/"],
+    ["listen", "l/"],
+    ["join", "j/"],
+  ] as const) {
+    const path = "/" + prefix + code;
+    const url = roomLink(id, undefined, view);
+    assert.equal(new URL(url).pathname, path);
+    assert.equal(pastedCode(url), code);
+    assert.deepEqual(roomPath(path.toLowerCase()), { view, code });
+    assert.equal(
+      deskTarget(path, "#join=" + "A".repeat(20)),
+      view === "watch"
+        ? "/app#join=" + code
+        : view === "join"
+          ? "/app#open=" + code
+          : undefined,
+    );
+    assert.equal(roomPath("/" + prefix + "A".repeat(20)), undefined);
+  }
+  assert.equal(deskTarget("/", "#" + code), "/app#join=" + code);
+  assert.equal(deskTarget("/", "#listen=" + code), undefined);
   assert.equal(
     deskInvite("#join=ABCD-1234-EFGH-5678-WXYZ"),
     "ABCD-1234-EFGH-5678-WXYZ",

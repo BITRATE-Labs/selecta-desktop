@@ -26,6 +26,20 @@ const setup =
     const q=a.req; padActions.push(q);switchMode(q.side,q.bank,q.page);
   };
   window.modeRow=i=>document.querySelector('[data-id="pad-mode-'+i+'"]').closest(".bankModes");
+  window.pref=id=>document.querySelector('[data-id="'+id+'"]');
+  window.preset=value=>{
+    const select=pref("display-preset");
+    select.value=value;select.dispatchEvent(new Event("change",{bubbles:true}));
+  };
+  // Read from Play outward on both sides of the mixer.
+  window.padOrder=i=>{
+    const deck=modeRow(i).closest(".instruments");
+    const x=deck.querySelector(".play").getBoundingClientRect().left;
+    const distance=el=>Math.abs(el.getBoundingClientRect().left-x);
+    return [...deck.querySelectorAll(".bank,.quickBank")].filter(el=>el.offsetWidth)
+      .sort((a,b)=>distance(a)-distance(b))
+      .map(el=>el.classList.contains("bank")?"main":el.dataset.pointerGroup.slice(6));
+  };
   window.tabsOn=i=>[...modeRow(i).querySelectorAll(".bankTab")].filter(x=>x.offsetWidth).map(x=>x.dataset.bank);
   window.selectMode=k=>{
     const select=modeRow(0).querySelector("select");
@@ -72,6 +86,72 @@ const check = async (mode, tabs) => {
   assert.deepEqual(stats.bad, [], JSON.stringify(stats));
   return stats;
 };
+async function widePads() {
+  const press = async (id) => {
+    const button = 'pref("' + id + '")';
+    await until("!!" + button);
+    await e(button + ".click()");
+  };
+  await size(3840, 2160);
+  await until("modeRow(0).closest('.deck').offsetWidth>1200");
+  assert.equal(await e("!!document.querySelector('.widePads')"), false);
+  await press("viewPrefs");
+  await press("options-Decks");
+  await press("pref-widePads");
+  await until(
+    "padOrder(0).join()==='main,hot,loop' && padOrder(1).join()==='main,hot,loop'",
+  );
+  await press("edit-wide-pad-tabs");
+  await click("Move Loop up");
+  await click("Add Key shift to tabs");
+  await shot("extra-pad-order");
+  await save();
+  await until("padOrder(0).join()==='main,loop,hot,key'");
+  await press("doneView");
+  await size(2900, 1600);
+  await until("padOrder(0).join()==='main,loop,hot'");
+  await size(2300, 1300);
+  await until("padOrder(0).join()==='main,loop'");
+  await size(3840, 2160);
+  await until("padOrder(0).join()==='main,loop,hot,key'");
+  await e('switchMode(0,"loop",1)');
+  await until(
+    "padOrder(0).join()==='main,jump,hot,key' && padOrder(1).join()==='main,loop,hot,key'",
+  );
+  await shot("wide-pads");
+  await size(1366, 768);
+  await until("padOrder(0).join()==='main'");
+  await size(3840, 2160);
+  await until("padOrder(0).join()==='main,jump,hot,key'");
+  await e('preset("controller")');
+  await until("!document.querySelector('.widePads')");
+  await e('preset("keyboard")');
+  await until("padOrder(0).join()==='main,jump,hot,key'");
+  await press("viewPrefs");
+  await press("view-mix");
+  await until("!document.querySelector('.widePads')");
+  await press("view-stack");
+  await until("padOrder(0).join()==='main,jump,hot,key'");
+  await press("doneView");
+  await navigate("library=18&wide");
+  await until(
+    "!!document.querySelector('.quickBank') && padOrder(0).join()==='main,loop,hot,key'",
+  );
+  await open();
+  for (const mode of ["Loop", "Hot cue", "Key shift"])
+    await click("Move " + mode + " to menu");
+  await save();
+  await until("!document.querySelector('.widePads')");
+  await e('switchMode(0,"keyboard",1)');
+  await until("padOrder(0).join()==='main,jump'");
+  assert.equal(await e("snap.pads.pages[0]"), 1);
+  await press("viewPrefs");
+  await press("options-Decks");
+  await press("pref-widePads");
+  await until("!document.querySelector('.widePads')");
+  await press("doneView");
+  assert.deepEqual(await e("padActions"), []);
+}
 try {
   await install(setup);
   await size(1920, 1080);
@@ -133,10 +213,17 @@ try {
     console.log("all", w, await check("jump", all));
   }
   await open();
+  assert.ok(
+    await e(
+      'document.querySelector(".savePadTabs .primary").getBoundingClientRect().bottom <= innerHeight',
+    ),
+    "Keep Save visible when editing all tabs in a short window",
+  );
   await e('document.querySelector(".savePadTabs .bare").click()');
   await save();
   await check("jump", pins);
-  console.log("Pad tabs passed");
+  await widePads();
+  console.log("Pad tabs, wide deck opt-in and extra pad priority passed");
 } finally {
   await dispose();
 }

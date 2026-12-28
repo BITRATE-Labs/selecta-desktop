@@ -14,6 +14,10 @@ pub(super) struct Store {
     limit: std::sync::atomic::AtomicBool,
     logo: Mutex<Arc<Value>>,
     director: Mutex<Arc<Value>>,
+    // Present only while the desk requests DJ credits. Never save this in a layout.
+    solo_dj: Mutex<String>,
+    // A single confirmed public listing. Never store the grant in Program.
+    listener: Mutex<Option<(String, String)>>,
 }
 
 pub(super) fn read(root: &Path, name: &str) -> Result<Value> {
@@ -144,6 +148,8 @@ impl Store {
         Self {
             logo: Mutex::new(Arc::new(logo_of(root))),
             director: Mutex::new(Arc::new(director_of(root))),
+            solo_dj: Mutex::default(),
+            listener: Mutex::default(),
             published: read(root, PROGRAM)
                 .map(|mut shows| {
                     // Window sharing lasts only for this app session. Keep
@@ -176,6 +182,21 @@ impl Store {
     pub(super) fn director(&self) -> Arc<Value> {
         self.director.lock().clone()
     }
+    pub(super) fn solo_dj(&self) -> String {
+        self.solo_dj
+            .try_lock()
+            .map(|name| name.clone())
+            .unwrap_or_default()
+    }
+    pub(super) fn listener_code(&self, listed: impl FnOnce() -> Option<String>) -> Option<String> {
+        let mut grant = self.listener.try_lock()?;
+        let (room, code) = grant.as_ref()?;
+        if listed().as_ref() == Some(room) {
+            return Some(code.clone());
+        }
+        *grant = None;
+        None
+    }
     /// One output setting. The others stay as they are.
     fn keep(&self, root: &Path, key: &str, value: Value) -> Result<()> {
         let _writer = self.writer.lock();
@@ -188,6 +209,39 @@ impl Store {
     }
 
     pub(super) fn command(&self, root: &Path, v: &Value) -> Result<Value> {
+        if v["action"] == "listener_link" {
+            let room = v["room"].as_str().unwrap_or_default();
+            let mut grant = self.listener.lock();
+            *grant = None;
+            if !room.is_empty() {
+                let code = v["code"].as_str().unwrap_or_default();
+                ensure!(
+                    self.published()?.lock()["simple"]["layout"]["streamPreset"] == true
+                        && room.len() == 64
+                        && room
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                        && code.len() == 6
+                        && code
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+                        && u64::from_str_radix(&room[..10], 16)? % 36u64.pow(6)
+                            == u64::from_str_radix(code, 36)?,
+                    "Invalid public listener code"
+                );
+                *grant = Some((room.to_owned(), code.to_owned()));
+            }
+            return Ok(Value::Null);
+        }
+        if v["action"] == "solo_dj" {
+            let name = v["name"].as_str().unwrap_or_default().trim();
+            ensure!(
+                name.chars().count() <= 28 && !name.chars().any(char::is_control),
+                "Invalid DJ name"
+            );
+            *self.solo_dj.lock() = name.to_owned();
+            return Ok(Value::Null);
+        }
         let stage = root.join("Stage");
         let media = stage.join("media");
         fs::create_dir_all(&media)?;
@@ -322,6 +376,9 @@ impl Store {
         shows[venue] = snapshot.clone();
         save(root, PROGRAM, &shows)?;
         *published.lock() = Arc::new(shows);
+        if venue == "simple" && layout["streamPreset"] != true {
+            *self.listener.lock() = None;
+        }
         Ok(snapshot)
     }
 }
@@ -556,6 +613,44 @@ fn import(media: &Path, path: &Path, kinds: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_chosen_public_room_can_keep_the_listener_link() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        let room = "0".repeat(64);
+        let code = "0".repeat(6);
+        let enable = json!({"action":"listener_link","room":room,"code":code});
+        assert!(store.command(root, &enable).is_err());
+        let mut take = json!({
+            "action":"take","venue":"simple","fadeMs":0,
+            "layout":{"size":[1280,720],"streamPreset":true,
+                "zones":[{"id":"field","content":"blank","rect":[0,0,1280,720]}]}
+        });
+        store.command(root, &take)?;
+        let read = || store.listener_code(|| Some(room.clone()));
+        assert_eq!(read(), None);
+        store.command(root, &enable)?;
+        assert_eq!(read(), Some(code.clone()));
+        assert_eq!(Store::open(root).listener_code(|| Some(room.clone())), None);
+        assert!(!super::read(root, PROGRAM)?.to_string().contains(&room));
+        for changed in [None, Some("1".repeat(64))] {
+            store.command(root, &enable)?;
+            assert_eq!(store.listener_code(|| changed), None);
+            assert_eq!(read(), None);
+        }
+        store.command(root, &enable)?;
+        let mut invalid = enable.clone();
+        invalid["code"] = json!("x".repeat(6));
+        assert!(store.command(root, &invalid).is_err());
+        assert_eq!(read(), None);
+        store.command(root, &enable)?;
+        take["layout"]["streamPreset"] = json!(false);
+        store.command(root, &take)?;
+        assert_eq!(read(), None);
+        Ok(())
+    }
 
     #[test]
     fn private_edits_never_replace_either_program() -> Result<()> {

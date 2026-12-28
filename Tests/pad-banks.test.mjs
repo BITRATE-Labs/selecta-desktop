@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  extraBanks,
   moreBanks,
   moveBank,
   padNames,
@@ -10,6 +11,22 @@ import { accepts, defaultValue } from "../src/settings-values.ts";
 
 const key = "decks.padTabs";
 const tabs = defaultValue(key);
+test("extra pad grids are opt-in and follow pinned shortcuts other than the active bank", () => {
+  for (const page of [
+    "keyboard.stack",
+    "keyboard.mix",
+    "practice.mix",
+    "controller.stack",
+  ]) {
+    assert.equal(defaultValue("view.widePads@" + page), false);
+  }
+  assert.deepEqual(extraBanks(tabs, "jump"), ["hot", "loop"]);
+  const custom = ["key", "fx", "loop", "sampler", "hot", "keyboard", "fx2"];
+  assert.deepEqual(extraBanks(custom, "loop"), ["key", "hot"]);
+  assert.deepEqual(extraBanks(custom, "jump"), ["key", "loop", "hot"]);
+  assert.deepEqual(extraBanks(["hot", "sampler"], "hot"), []);
+  assert.deepEqual(extraBanks([], "loop"), []);
+});
 test("a temporary pad mode keeps the pinned row and its menu intact", () => {
   assert.deepEqual(tabs, ["jump", "hot", "loop", "sampler"]);
   for (const k of Object.keys(padNames)) {

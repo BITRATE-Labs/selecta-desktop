@@ -158,11 +158,52 @@ async function pickTrack({ select, evaluate, wait, shot, call }) {
   await delay(100);
   assert.ok(await evaluate("!document.querySelector('dialog')"));
 }
-async function pickPlaylist({ wait, select, evaluate }) {
+async function listMenu({ wait, evaluate }) {
   await wait("!!document.querySelector('[data-list=mine-test]')");
   await evaluate(
     "document.querySelector('[data-list=mine-test]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:70,clientY:90}))",
   );
+}
+async function visitLibrary(ui) {
+  const { select, wait, shot, call, evaluate } = ui;
+  await select("cloud-playlists");
+  await select("selecta-open-0");
+  await wait("!!document.querySelector('[data-id=selecta-in-library]')");
+  for (const [width, height] of [
+    [1280, 800],
+    [600, 610],
+    [1280, 800],
+  ]) {
+    await call("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await wait(
+      "document.querySelector('dialog').clientHeight >= innerHeight * .7 && document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth",
+    );
+    await shot("cloud-" + width);
+  }
+  await select("selecta-in-library");
+  await wait(
+    "!document.querySelector('dialog') && proof.openedPlaylist==='mine-test'",
+  );
+  await listMenu(ui);
+  await select("review-cloud-playlist");
+  await wait(
+    "document.querySelector('.selTitle')?.textContent.includes('My playlist')",
+  );
+  assert.deepEqual(await evaluate("proof.grants"), []);
+  assert.equal(await evaluate("proof.kept.length"), 1);
+  await evaluate(
+    "document.querySelector('dialog').dispatchEvent(new Event('cancel',{cancelable:true}))",
+  );
+  await wait("!document.querySelector('dialog')");
+}
+async function pickPlaylist(ui) {
+  const { wait, select, evaluate } = ui;
+  await listMenu(ui);
   await select("keep-list");
   await wait(
     "document.body.innerText.includes('Example set') && document.body.innerText.includes('Sync keeps the playlist order')",
@@ -232,6 +273,7 @@ try {
   });
   const ui = drive(edge);
   await pickTrack(ui);
+  await visitLibrary(ui);
   await pickPlaylist(ui);
   await share(ui);
   assert.deepEqual(

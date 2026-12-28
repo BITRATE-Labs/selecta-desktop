@@ -23,6 +23,9 @@ import { connectLibrary } from "./profile-client";
 import parity from "../PARITY.md?raw";
 import { installRecorder, playingRecording, recordingActive } from "./recorder";
 import { BrowserOutputs } from "./browser-outputs";
+import { deskInvite } from "../../src/room-link";
+import { watchAudio } from "./watch-audio";
+import "./watch-audio.css";
 import {
   outputs,
   music,
@@ -37,6 +40,7 @@ import {
   cancelImport,
   closeSample,
   cover,
+  fillGrids,
   importFolder,
   openSample,
   prepareEditor,
@@ -239,6 +243,12 @@ async function deskRequest<T>(
   }
 
   const result = await ask<T>(req);
+  if (
+    name === "analysis" &&
+    req.action === "pause_work" &&
+    req.paused === false
+  )
+    void fillGrids();
   if (name === "snapshot") {
     routing?.describe((result as Snapshot).audio);
     stageSnapshot(result as Snapshot);
@@ -317,7 +327,9 @@ export async function start(onLoad?: (l: Load) => void) {
     load<PickupPreferences>("midi_pickup"),
     ctx.audioWorklet.addModule(workletUrl),
   ]);
-  if (location.hash.startsWith("#join=")) {
+  const invitation = deskInvite(location.hash);
+  const watchPreview = invitation?.length === 6;
+  if (invitation) {
     const unlock = () => {
       void ctx.resume();
     };
@@ -346,6 +358,7 @@ export async function start(onLoad?: (l: Load) => void) {
       edits: edits ?? none,
       catalog: library.initial ?? none,
       demos: bytes("[]"),
+      watchPreview,
     },
   });
   worklet.connect(ctx.destination);
@@ -448,6 +461,7 @@ export async function start(onLoad?: (l: Load) => void) {
       }
     };
   });
+  if (watchPreview) outputsToClose.push(watchAudio(ctx, worklet.port));
   outputsToClose.push(
     installRecorder(
       ctx,

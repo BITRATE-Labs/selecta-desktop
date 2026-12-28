@@ -89,8 +89,16 @@ impl Desk {
         Ok(())
     }
 
+    pub(in crate::desk::catalog) fn scanning_music(&self) -> bool {
+        matches!(
+            self.beatport.music.progress.lock().phase,
+            "finding" | "indexing" | "comparing"
+        )
+    }
+
     pub(in crate::desk::catalog) fn music_idle(&self) -> bool {
-        if self.importing.lock().active
+        if self.grid_jobs.lock().user_paused
+            || self.importing.lock().active
             || self.beatport.task.lock().active
             || self.beatport.preview.lock().is_some()
             || self.audio.armed()

@@ -82,7 +82,7 @@ test("performance, remote control, and a transfer started while idle", async (t)
     await import("../src/activity.ts?live");
   let scans = 0;
   const off = onIdleChange(() => {
-    if (mayScan()) scans++;
+    if (mayScan(desk)) scans++;
   });
   for (const patch of [
     { view: { board: playing } },
@@ -125,6 +125,51 @@ test("performance, remote control, and a transfer started while idle", async (t)
     assert.equal(slowReads(), false, JSON.stringify(patch));
     deskActivity({ ...desk, ...patch, navigation: [{ op: "load" }] });
     assert.equal(idle(), false);
+  }
+  off();
+});
+
+test("linked sources honor a library pause and keep the usual checks on resume", async (t) => {
+  const { advance, input, hide } = clock(t);
+  const { onIdleChange, deskActivity, mayScan, slowReads } =
+    await import("../src/activity.ts?library");
+  const off = onIdleChange(() => {});
+  deskActivity(desk);
+  assert.equal(mayScan(undefined), false);
+  assert.equal(mayScan(desk), true);
+  for (const patch of [
+    { library_paused: true },
+    { view: { board: playing } },
+    { review: { playing: false } },
+    { importing: { active: true } },
+  ])
+    assert.equal(mayScan({ ...desk, ...patch }), false);
+  deskActivity({ ...desk, library_paused: true });
+  advance(120000);
+  assert.equal(slowReads(), true);
+  assert.equal(mayScan(desk), false);
+  input("pointerdown");
+  assert.equal(mayScan(desk), true);
+  hide(true);
+  assert.equal(mayScan(desk), false);
+  off();
+});
+
+test("pausing queued stems allows slow reads as soon as the current section finishes", async (t) => {
+  const { advance } = clock(t);
+  const { onIdleChange, deskActivity, slowReads } =
+    await import("../src/activity.ts?stems");
+  const off = onIdleChange(() => {});
+  const decks = [{ preparing: true }];
+  for (const [paused, activity, slow] of [
+    [false, null, false],
+    [true, {}, false],
+    [true, null, true],
+    [false, null, false],
+  ]) {
+    deskActivity({ ...desk, stems: { paused, activity, decks } });
+    advance(120000);
+    assert.equal(slowReads(), slow);
   }
   off();
 });

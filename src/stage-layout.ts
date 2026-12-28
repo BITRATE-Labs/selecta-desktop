@@ -1,5 +1,6 @@
-// Stage layout files (<profile>/Stage/<name>.json). No imports, so
+// Stage layout files (<profile>/Stage/<name>.json). Keep browser APIs out so
 // Tests/stage-layout.mjs can run this file directly under Node.
+import { validSceneMix, type SceneMix } from "./shader/scene-mix.ts";
 export const contents = [
   "deck",
   "waveform",
@@ -47,6 +48,7 @@ export const opacityBands = ["off", "bass", "mid", "high", "energy"] as const;
 export const defaultOpacityDepth = 0.75;
 export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
+  bypassed?: boolean;
   blend: (typeof blends)[number];
   stack: (typeof passes)[number][];
   mask: string;
@@ -73,11 +75,13 @@ export type Zone = {
   beats: number;
   /** waveform: "left" (default) or "down", drawn upright in the zone. */
   scroll: "left" | "down";
+  /** Stream a selected deck or follow the two loudest decks in the mix. */
+  waveStyle: "standard" | "stream" | "mix";
   /** ring: which piece of the strip this zone shows, left to right. */
   part: number;
   parts: number;
   titles: "audible" | "always" | "never";
-  display: "standard" | "track";
+  display: "standard" | "track" | "playing";
   text: string;
   src: string;
   effects: VisualEffect;
@@ -115,6 +119,8 @@ export type Zone = {
 };
 export type Layout = {
   name: string;
+  streamPreset?: boolean;
+  sceneMix?: SceneMix;
   w: number;
   h: number;
   background: string;
@@ -212,10 +218,14 @@ function waveform(z: RawZone, content: Content, at: Report) {
   const scroll = z.scroll ?? "left";
   if (scroll !== "left" && scroll !== "down")
     at('scroll must be "left" or "down".');
+  const waveStyle = z.waveStyle ?? "standard";
+  if (waveStyle !== "standard" && waveStyle !== "stream" && waveStyle !== "mix")
+    at('waveStyle must be "standard", "stream" or "mix".');
   return {
     deck,
     beats: finite(beats) ? beats : 16,
     scroll: scroll === "down" ? "down" : "left",
+    waveStyle: waveStyle as Zone["waveStyle"],
   } as const;
 }
 
@@ -233,8 +243,8 @@ function strip(z: RawZone, content: Content, at: Report) {
 function captions(z: RawZone, content: Content, at: Report) {
   const titles = z.titles ?? "audible";
   const display = z.display ?? "standard";
-  if (display !== "standard" && display !== "track")
-    at('display must be "standard" or "track".');
+  if (display !== "standard" && display !== "track" && display !== "playing")
+    at('display must be "standard", "track" or "playing".');
   if (!["audible", "always", "never"].includes(titles as string))
     at('titles must be "audible", "always" or "never".');
   const text = z.text ?? "";
@@ -341,6 +351,10 @@ function layer(z: RawZone, at: Report) {
     opacity = z.opacity ?? 1,
     opacityBand = z.opacityBand ?? "off",
     opacityDepth = z.opacityDepth ?? defaultOpacityDepth;
+  if (z.bypassed !== undefined && typeof z.bypassed !== "boolean")
+    at("bypassed must be true or false.");
+  if (z.id === "dmx" && z.bypassed === true)
+    at("The reserved DMX strip cannot be hidden.");
   if (!blends.includes(blend as Zone["blend"]))
     at("blend must be normal, screen, add or multiply.");
   if (!finite(opacity) || opacity < 0 || opacity > 1)
@@ -350,8 +364,10 @@ function layer(z: RawZone, at: Report) {
   if (!finite(opacityDepth) || opacityDepth < 0 || opacityDepth > 1)
     at("opacityDepth must be between 0 and 1.");
   return {
+    ...(z.bypassed === true && { bypassed: true }),
     blend: blend as Zone["blend"],
-    opacity: opacity as number,
+    // The draft keeps the fader position while the layer is hidden.
+    opacity: z.bypassed ? 0 : (opacity as number),
     opacityBand: opacityBand as Zone["opacityBand"],
     opacityDepth: opacityDepth as number,
   };
@@ -575,6 +591,9 @@ export function parseLayout(input: unknown): Layout {
   const o = input as Record<string, unknown>;
   const { w, h } = layoutSize(o, bad);
   const { background, deckColors } = palette(o, bad);
+  const sceneMix = o.sceneMix;
+  if (sceneMix !== undefined && !validSceneMix(sceneMix))
+    bad("Unknown scene transitions, glitches or timing.");
   const zones: Zone[] = [];
   const ids = new Set<string>();
   if (!Array.isArray(o.zones) || !o.zones.length || o.zones.length > 64)
@@ -599,6 +618,10 @@ export function parseLayout(input: unknown): Layout {
   if (problems.length) throw Error(problems.join("\n"));
   return {
     name: typeof o.name === "string" ? o.name : "layout",
+    ...(w === 1280 &&
+      h === 720 &&
+      o.streamPreset === true && { streamPreset: true }),
+    ...(sceneMix !== undefined && { sceneMix: sceneMix as SceneMix }),
     w,
     h,
     background: background as string,

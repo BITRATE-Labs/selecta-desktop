@@ -23,6 +23,7 @@ type Surface = {
   track: (s: Snapshot, i?: Side) => Deck;
   el: (id: string) => HTMLElement;
   tag: (label: string) => Promise<void>;
+  openReplay: (key: string) => Promise<Snapshot>;
 };
 function check(condition: unknown, name: string): asserts condition {
   if (!condition) throw Error(name);
@@ -124,9 +125,7 @@ export async function controllerPlus(
       (t) => t.info.replay && t.name !== "example",
     )!;
     notes.original = take.name;
-    await click("takes");
-    await click("open-" + take.name);
-    const before = await until("replay", (s) => s.review);
+    const before = await k.openReplay(take.name);
     await tx([
       [0x90, 13, 127],
       [0x96, 36, 127],

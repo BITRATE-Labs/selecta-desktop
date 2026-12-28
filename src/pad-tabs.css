@@ -66,9 +66,27 @@
     line-height: 1;
   }
 }
-dialog:has(> .padTabEditor) {
+.prefChoice:has(.padOrderLink) {
+  flex-wrap: wrap;
+}
+.prefChoice:has(.padOrderLink) > label {
+  flex-basis: 15rem;
+}
+.prefChoice button.padOrderLink {
+  color: var(--accent);
+  padding-inline: 3px;
+  font-size: 1.2rem;
+}
+dialog[open]:has(> .padTabEditor) {
+  display: flex;
+  flex-direction: column;
   width: min(48rem, 96vw);
   padding: 1.8rem;
+}
+.padTabEditor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 .padTabEditor p {
   margin: 0;
@@ -77,14 +95,26 @@ dialog:has(> .padTabEditor) {
 }
 .bankLists {
   display: grid;
+  overflow: auto;
+  min-height: 8rem;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 2rem;
   margin: 1.6rem 0 2rem;
 }
-.bankLists h3 {
+.bankLists h3,
+.widePadOrder h3 {
   margin: 0 0 0.8rem;
   font-size: 1.35rem;
   color: var(--ink);
+}
+.widePadOrder {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+  margin-bottom: 1.5rem;
+}
+.widePadOrder p[role="status"] {
+  color: var(--accent);
+  margin-top: 0.5rem;
 }
 .pinnedMode,
 .pinMode {
@@ -130,9 +160,13 @@ dialog:has(> .padTabEditor) {
   }
 }
 @media (max-height: 530px) {
+  dialog[open]:has(> .padTabEditor) {
+    padding-block: 1rem;
+  }
+  dialog:has(> .padTabEditor) .popHead {
+    margin-bottom: 8px;
+  }
   .bankLists {
-    max-height: 39vh;
-    overflow: auto;
     padding-right: 0.7rem;
     margin: 1rem 0;
   }

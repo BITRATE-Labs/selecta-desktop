@@ -14,12 +14,11 @@ import {
 } from "../../src/shell-rules";
 import "../../src/welcome.css";
 import {
-  deskInvite,
+  roomPath,
   roomLink,
   pastedCode,
   linkedRoom,
   resolvePublic,
-  listenerLink,
 } from "../../src/room-link";
 import { Cursors } from "./spectator";
 import { Ear } from "./ear";
@@ -73,9 +72,12 @@ const problems = (rooms: PublicRoom[]) =>
 type Listed = PublicRoom & { problem: string };
 function Home({ join }: { join: (code: string, name?: string) => void }) {
   const [code, setCode] = useState("");
-  const [target, select] = useState(() => linkedRoom(location.hash));
+  const [target, select] = useState(
+    () => roomPath(location.pathname)?.code ?? linkedRoom(location.hash),
+  );
   useEffect(() => {
-    const changed = () => select(linkedRoom(location.hash));
+    const changed = () =>
+      select(roomPath(location.pathname)?.code ?? linkedRoom(location.hash));
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
@@ -115,7 +117,7 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
       : resolvePublic(rooms ?? [], target);
   if (target) {
     const back = () => {
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", "/");
       choose(undefined);
       select(undefined);
     };
@@ -152,9 +154,13 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
         onSubmit={(e) => {
           e.preventDefault();
           const entry = pastedCode(code).trim();
-          if (/^[a-z0-9]{6}$/i.test(entry))
-            location.hash = "listen=" + entry.toUpperCase();
-          else if (entry) join(entry);
+          if (/^[a-z0-9]{6}$/i.test(entry)) {
+            const path = code
+              .trim()
+              .replace(/^https:\/\/selecta\.basicbit\.net/, "")
+              .split(/[?#]/)[0];
+            location.assign(roomPath(path) ? path : "/" + entry.toUpperCase());
+          } else if (entry) join(entry);
         }}
       >
         <input
@@ -201,11 +207,11 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
                   Decks
                 </a>
                 <a
-                  href={listenerLink(r.room, location.origin)}
+                  href={roomLink(r.room, location.origin, "listen")}
                   aria-label={"Listener link for " + r.name}
                   title="Copy or share this listener link"
                 >
-                  Radio link
+                  Listener link
                 </a>
                 <button
                   disabled={!!r.problem}
@@ -277,7 +283,10 @@ function Room({
   const [status, setStatus] = useState<Status | null>(null);
   const [frame, setFrame] = useState<RadioFrame>();
   const mix = useRef<Mix>(undefined);
-  const [simple, setSimple] = useState(() => simpleWanted());
+  const [simple, setSimple] = useState(() => {
+    const view = roomPath(location.pathname)?.view;
+    return view ? view === "listen" : simpleWanted();
+  });
   const [volume, setVolume] = useState(1);
   const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
@@ -388,7 +397,7 @@ function Room({
 
   const launch = useRef(start);
   useEffect(() => {
-    if (!linkedRoom(location.hash)) return;
+    if (roomPath(location.pathname) || !linkedRoom(location.hash)) return;
     const timer = setTimeout(() => launch.current(), 0);
     return () => clearTimeout(timer);
   }, []);
@@ -694,8 +703,6 @@ function App() {
   );
 }
 
-const invitation = deskInvite(location.hash);
-if (invitation) location.replace("/app#join=" + invitation);
 const root = createRoot(document.getElementById("root")!);
 root.render(
   <StrictMode>

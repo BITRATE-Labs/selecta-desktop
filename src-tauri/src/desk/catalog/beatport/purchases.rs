@@ -204,6 +204,7 @@ impl Desk {
 
     fn can_check_purchases(&self, ticket: u64) -> bool {
         if !self.beatport.purchases.current(ticket)
+            || self.grid_jobs.lock().user_paused
             || self.importing.lock().active
             || self.beatport.task.lock().active
             || self.beatport.preview.lock().is_some()

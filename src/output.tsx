@@ -14,7 +14,7 @@ export type Bus = "master" | "phones";
 const bands = ["low", "mid", "high"] as const;
 const flat: Tone = { low: 0, mid: 0, high: 0 };
 export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
-  const { board, phones, levels } = s.view;
+  const { board, phones } = s.view;
 
   const m = board.output;
   const master = tab === "master";
@@ -53,9 +53,8 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
             <fieldset disabled={disabled} className="toneColumn">
               <Spectrum
                 key={tab + String(cueActive)}
-                dynamics={master && m?.multiband ? levels.bands : undefined}
-                phones={!master && cueActive}
-                speakers={!master && !cueActive}
+                view={s.view}
+                bus={master ? "master" : cueActive ? "phones" : "speakers"}
               />
               <div className="eqHeader">
                 <h3>Equalizer</h3>

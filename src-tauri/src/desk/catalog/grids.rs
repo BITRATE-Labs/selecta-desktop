@@ -75,9 +75,10 @@ impl Desk {
                 let mut unsaved: Option<Instant> = None;
                 while let Some(desk) = weak.upgrade() {
                     let generation = desk.generation.load(Ordering::Acquire);
-                    if read.replace(generation) != Some(generation) {
+                    if read != Some(generation) && !desk.grid_jobs.lock().user_paused {
                         let ids = desk.unmeasured();
                         desk.grid_jobs.lock().add(ids);
+                        read = Some(generation);
                     }
                     let next = desk.grid_jobs.lock().up_next();
                     if unsaved.is_some_and(|t| next.is_none() || t.elapsed() > SAVE_EVERY) {
@@ -120,7 +121,8 @@ impl Desk {
             .filter(|s| *s > 0.)
             .unwrap_or(Entry::MEASURED.1);
         let size = (seconds * HZ) as usize * size_of::<Stereo>();
-        if self.importing.lock().active
+        if self.grid_jobs.lock().user_paused
+            || self.importing.lock().active
             || self.preload.busy()
             || !headroom(800 + (size >> 20) as u64)
         {

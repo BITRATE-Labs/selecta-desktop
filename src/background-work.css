@@ -1,0 +1,86 @@
+footer .stemSlot .workButton {
+  width: 22px;
+  padding: 0;
+  color: var(--muted);
+}
+.stemSlot:has(.stemActivity) .workButton {
+  display: none;
+}
+footer .stemSlot .workButton[data-state] {
+  color: var(--accent);
+}
+.workPanel {
+  --width: min(34rem, 94vw);
+  position: fixed;
+  inset: auto auto 33px;
+  left: clamp(
+    calc(var(--width) / 2 + 6px),
+    var(--work-center),
+    calc(100vw - var(--width) / 2 - 6px)
+  );
+  translate: -50% 0;
+  margin: 0;
+  width: var(--width);
+  max-height: calc(100vh - 46px);
+  padding: 0 13px;
+  border: 1px solid #46556b;
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 1.25rem;
+  white-space: normal;
+  box-shadow: 0 6px 20px #000a;
+}
+.workPanel:focus {
+  outline: none;
+}
+.workPanel:is(:popover-open) {
+  display: block;
+}
+.workHeading,
+.workRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid #384150;
+}
+.workHeading {
+  font-size: 1.45rem;
+}
+.workHeading button,
+.workRow > button {
+  min-width: 6.2em;
+  font-size: 1.2rem;
+  min-height: 27px;
+}
+.workRow > div {
+  min-width: 0;
+}
+.workRow span,
+.workPanel p {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 1.15rem;
+  line-height: 1.4;
+}
+.workRow span {
+  margin-top: 2px;
+}
+.workRow span.bad {
+  color: var(--amber);
+}
+.workPanel .workLink {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  min-height: 0;
+  font: inherit;
+  font-weight: 600;
+}
+.workLink:hover {
+  text-decoration: underline;
+}

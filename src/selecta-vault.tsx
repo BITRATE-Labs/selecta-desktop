@@ -15,6 +15,7 @@ export type Keep = {
 };
 export type Moves = {
   running: boolean;
+  held?: boolean;
   background: boolean;
   transfers: {
     number: number;
@@ -52,7 +53,7 @@ function reasonsFor(rows: Moves["transfers"]) {
   // One reason often holds for the whole queue. Say it once.
   const reasons = new Map<string, string[]>();
   for (const t of rows)
-    if (t.note || t.step !== "done") {
+    if (t.note || t.step === "failed" || t.step === "stopped") {
       const note = t.note || "Stopped";
       reasons.set(note, [...(reasons.get(note) ?? []), t.name]);
     }
@@ -65,17 +66,19 @@ function transferProgress(moves: Moves) {
   const done = rows.filter((t) => t.step === "done");
   const left = rows.filter((t) => t.step === "failed" || t.step === "stopped");
   const reasons = reasonsFor(rows);
-  const label = !moves.running
-    ? done.length +
-      " of " +
-      files(rows.length) +
-      (left.length ? " done" : rows[0].up ? " kept" : " saved")
-    : now?.note ||
-      (now?.up === false ? "Getting " : "Keeping ") +
-        Math.min(done.length + 1, rows.length) +
+  const label = moves.held
+    ? "Sync paused · " + done.length + " of " + files(rows.length) + " complete"
+    : !moves.running
+      ? done.length +
         " of " +
-        rows.length +
-        (now ? " · " + now.name : "");
+        files(rows.length) +
+        (left.length ? " done" : rows[0].up ? " kept" : " saved")
+      : now?.note ||
+        (now?.up === false ? "Getting " : "Keeping ") +
+          Math.min(done.length + 1, rows.length) +
+          " of " +
+          rows.length +
+          (now ? " · " + now.name : "");
   return { left, reasons, label };
 }
 
@@ -102,12 +105,12 @@ export function Transfers({
       <div className="selLine">
         <b role="status">{label}</b>
         <span className="grow" />
-        {moves.running ? (
+        {moves.running || moves.held ? (
           <>
             <small>
               {size(moved)} of {size(total(rows))}
             </small>
-            {!syncing && (
+            {!syncing && !moves.held && (
               <button data-id="vault-stop" onClick={() => act({ op: "stop" })}>
                 Stop
               </button>
@@ -124,7 +127,7 @@ export function Transfers({
           )
         )}
       </div>
-      {moves.running && (
+      {(moves.running || moves.held) && (
         <progress
           aria-label="Transfer progress"
           value={moved}
@@ -168,10 +171,8 @@ function singlePrivate(keep: Keep, skipped: Review["skipped"]) {
 function VaultNotice() {
   return (
     <small>
-      Files you keep are private, even if you share the folder. Sharing audio
-      requires adding it to a Group on the website. Selecta holds the encryption
-      keys, so its operator could open your files. Cues and grids you made here
-      aren’t included.
+      Sharing a folder doesn’t share the audio. To share audio, add tracks to a
+      Group on the website. Your cues and beatgrids stay on this computer.
     </small>
   );
 }

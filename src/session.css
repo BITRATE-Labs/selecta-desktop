@@ -214,19 +214,21 @@ dialog:has(.inRoom) {
   background: #293745;
   color: var(--accent);
 }
-.roomInvite .listenerInvite {
-  margin-left: auto;
-  background: transparent;
-  color: #c4d1de;
+.roomLinkPicker {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
 }
-.roomInvite .listenerInvite code {
-  letter-spacing: 0.06em;
-  color: var(--accent);
+.roomLinkPicker select {
+  min-width: 0;
+  padding-inline: 8px;
+  border-radius: 4px 0 0 4px;
 }
-@media (max-width: 720px) {
-  .roomInvite .listenerInvite {
-    margin-left: 0;
-  }
+.roomInvite .roomLinkPicker button.inviteButton {
+  border-radius: 0 4px 4px 0;
+}
+.roomLinkPicker:focus-within select {
+  position: relative;
 }
 .roomInvite .manualInvite {
   position: absolute;
@@ -930,6 +932,11 @@ dialog:has(.invitePreview)::backdrop {
 }
 .invitePreview button {
   justify-content: center;
+}
+.invitePreview .watchAsGuest {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--muted);
 }
 .roomEnded p:empty {
   display: none;

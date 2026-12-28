@@ -7,6 +7,7 @@ import { size } from "./selecta-vault";
 import {
   chooseVault,
   refreshVault,
+  toggleVaultPause,
   useShelf,
   useVault,
   vaultProgress,
@@ -40,6 +41,7 @@ function vaultStatus(
   {
     problem,
     plan,
+    sessionPaused,
     fetching,
     working,
     note,
@@ -48,8 +50,8 @@ function vaultStatus(
   count: number,
 ) {
   if (problem) return problem;
-  if (plan.paused) return "Sync paused";
   if (fetching) return "Downloading track…";
+  if (plan.paused || sessionPaused) return "Sync paused";
   if (working) return note;
   return listing ? "Refreshing…" : count.toLocaleString() + " tracks";
 }
@@ -115,13 +117,15 @@ function useVaultProgress(
 
 export function VaultBar({ source }: { source: Source }) {
   const vault = useVault();
-  const { member, working, fetching, listing, plan, problem } = vault;
+  const { member, working, fetching, listing, plan, problem, sessionPaused } =
+    vault;
   const [confirm, request] = useState<typeof source.entries>();
-  const busy = working || !!fetching;
+  const busy = working || !!fetching || sessionPaused;
+  const paused = plan.paused || sessionPaused;
   useEffect(() => {
     if (member) void refreshVault().catch(() => {});
   }, [member]);
-  const reading = useVaultProgress(member, busy);
+  const reading = useVaultProgress(member, !!fetching || (working && !paused));
   const { entries, tracks } = source;
   const bytes = useMemo(
     () => size(entries.reduce((n, t) => n + t.size, 0)),
@@ -190,13 +194,9 @@ export function VaultBar({ source }: { source: Source }) {
               </div>
             </Pop>
           )}
-          {(busy || plan.paused) && (
-            <button
-              onClick={() =>
-                void chooseVault({ paused: !plan.paused }).catch(complain)
-              }
-            >
-              {plan.paused ? "Resume" : "Pause"}
+          {(busy || paused) && (
+            <button onClick={() => void toggleVaultPause().catch(complain)}>
+              {paused ? "Resume" : "Pause"}
             </button>
           )}
         </>

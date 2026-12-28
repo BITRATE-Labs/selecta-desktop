@@ -158,7 +158,7 @@ impl Scan<'_> {
         let at = focus(d);
         let (auto, enabled) = self.desk.stem_defaults(c, self.solo);
         let mut st = self.desk.stems.state.lock();
-        let busy = st.busy;
+        let busy = st.busy || st.paused;
         let job = &mut st.tracks[i];
         job.update(d, c, auto, enabled);
         let area = job.refresh(c, at, disk, ready, self.strained, busy);
@@ -192,7 +192,7 @@ impl Scan<'_> {
         let target = if worker { plan.target(c) } else { None };
         let mut st = self.desk.stems.state.lock();
         let turn = st.turn;
-        let busy = st.busy;
+        let busy = st.busy || st.paused;
         let job = &mut st.tracks[i];
         let can_compute = worker && job.wants_worker(busy);
         let Some((page, compute)) = job.next_page(focus(d), &plan, target, can_compute) else {
@@ -270,6 +270,9 @@ impl Desk {
             return None;
         }
         let mut state = self.stems.state.lock();
+        if state.paused {
+            return None;
+        }
         let job = &mut state.tracks[t.side];
         if !job.matches(board.decks[t.side], &t.clip) || !job.progress.preparing {
             return None;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { pauseChecks, syncTransfer } from "../src/sync-pause.ts";
 import { emptyPlan, reconcile } from "../src/vault-work.ts";
 import { readVault } from "../src/selecta-data.ts";
 import { vaultRows } from "../src/vault-rows.ts";
@@ -114,6 +116,56 @@ test("whole library does not claim success for files omitted by the queue", asyn
     /2 unavailable/,
   );
   assert.deepEqual(x.edits, []);
+});
+
+test("a session pause holds checks between files and preserves the next file", async (t) => {
+  t.after(() => pauseChecks(false));
+  const x = dry([{ id: "rb:1" }, { id: "rb:2" }]);
+  const seen = [];
+  x.work.resolve = async (id) => {
+    seen.push(id);
+    if (seen.length === 1) pauseChecks(true);
+    return hash(seen.length);
+  };
+  const pending = reconcile({ ...emptyPlan, whole: true }, x.work);
+  await nextTurn();
+  assert.deepEqual(seen, ["rb:1"]);
+  assert.deepEqual(x.jobs, []);
+  pauseChecks(false);
+  await pending;
+  assert.deepEqual(seen, ["rb:1", "rb:2"]);
+  assert.deepEqual(x.jobs, [{ op: "keep", ids: [hash(1), hash(2)] }]);
+});
+
+test("a held queue resumes once, and Stop releases a paused caller without resuming", async (t) => {
+  t.after(() => pauseChecks(false));
+  const seen = [];
+  const job = { op: "get", entries: ["entry"] };
+  const send = async (request) => {
+    seen.push(request);
+    if (request.op === "get") {
+      pauseChecks(true);
+      return { held: true, running: false, transfers: [{ step: "waiting" }] };
+    }
+    return { held: false, running: false, transfers: [{ step: "done" }] };
+  };
+  const controller = new globalThis.AbortController();
+  const run = () => syncTransfer(controller.signal, job, send, () => {});
+  const pending = run();
+  await nextTurn();
+  assert.deepEqual(seen, [{ ...job, sync: true }]);
+  pauseChecks(false);
+  assert.deepEqual((await pending).transfers, [{ step: "done" }]);
+  assert.deepEqual(seen[1], { op: "continue_sync" });
+  const stopped = run();
+  await nextTurn();
+  controller.abort();
+  await assert.rejects(stopped, { name: "AbortError" });
+  pauseChecks(false);
+  assert.deepEqual(
+    seen.map((r) => r.op),
+    ["get", "continue_sync", "get"],
+  );
 });
 test("folders overlap without collapsing different files, the local edit takes precedence and credits parse before download", () => {
   const rows = [

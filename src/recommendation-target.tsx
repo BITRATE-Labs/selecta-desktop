@@ -11,6 +11,7 @@ import { useVisibleSides } from "./deck-count";
 import { upcomingDrops } from "./discovery";
 import { dropPairs } from "./drop-timing";
 import { displayKey, keyboardNotes } from "./music";
+import { Icon } from "./icons";
 
 type Track = { id: string; title: string };
 export function deckKey(board: Board, side: Side, song?: Song) {
@@ -158,9 +159,11 @@ export function RecommendationTarget({ pinned, choose, playlist }: Target) {
         <span
           className={"heldTarget " + cssSide(pinned.side)}
           role="status"
+          data-agent-secret
           data-hint={"Pinned · " + pinned.title}
         >
-          Pinned · {pinned.title}
+          <Icon name="pin" size={14} />
+          <span>Pinned · {pinned.title}</span>
         </span>
       )}
     </div>

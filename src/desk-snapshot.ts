@@ -560,6 +560,8 @@ export type Snapshot = {
   obs?: { connected: boolean; missed: number };
   stems?: {
     available: boolean;
+    /** The session is holding new Studio calculations across all decks. */
+    paused?: boolean;
     decks: DeckSlots<StemProgress | null>;
     activity?: { cpu?: number | null } | null;
   };
@@ -600,6 +602,8 @@ export type Snapshot = {
   copying?: DeckSlots<boolean>;
   importing: Progress;
   computers?: { id: string; name: string; online: boolean }[];
+  library_paused?: boolean;
+  library_scanning?: boolean;
   grids?: { done: number; total: number; paused: boolean; now?: string };
   late?: number;
   view: Frame;

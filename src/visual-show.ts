@@ -1,4 +1,5 @@
 import type { Direction } from "./shader/director";
+import type { SceneMix } from "./shader/scene-mix";
 import { parseLayout, uprightPillars, type Zone } from "./stage-layout.ts";
 import { isVisualClip, validMedia } from "./visual-media.ts";
 export { validMedia };
@@ -6,6 +7,8 @@ export { validMedia };
 export type Venue = "simple" | "orbit";
 export type VisualScene = {
   name: string;
+  streamPreset?: boolean;
+  sceneMix?: SceneMix;
   size: [number, number];
   zones: Array<{
     id: string;
@@ -56,6 +59,17 @@ export type Inventory = {
 };
 export const hasWebcam = (s?: VisualScene) =>
   !!s?.zones.some((z) => z.content === "webcam");
+/** Starting capture and revealing a hidden capture both need the DJ's Take. */
+export function introducesCapture(
+  next: VisualScene,
+  live: VisualScene | undefined,
+  kind: "webcam" | "window",
+) {
+  const incoming = next.zones.filter((z) => z.content === kind);
+  const current = live?.zones.filter((z) => z.content === kind);
+  if (!current?.length) return incoming.length > 0;
+  return incoming.some((z) => !z.bypassed) && current.every((z) => z.bypassed);
+}
 /** A reserved strip and old name plates are not editable picture layers. */
 export const layersOf = (s: VisualScene) =>
   s.zones.filter((z) => z.id !== "dmx" && z.content !== "badge");
@@ -63,9 +77,11 @@ export const sceneTargets = (s: VisualScene) =>
   layersOf(s)
     .filter(
       (z) =>
+        !(s.streamPreset && z.overlay && z.content === "waveform") &&
         !["deck", "mirror", "window", "blank", "chrome", "webcam"].includes(
           z.content,
-        ) && !(z.overlay && z.content === "image"),
+        ) &&
+        !(z.overlay && z.content === "image"),
     )
     .map((z) => z.id);
 /** Shader scenes are cued like clips, under the name "+" and their id. */
@@ -251,8 +267,10 @@ export function loadVenue(
     selected: selected?.length ? selected : sceneTargets(draft),
   };
 }
-export function transitionMs(mode: "fade" | "cut", bpm: number) {
-  return mode === "cut" ? 0 : bpm > 0 ? Math.round(60000 / bpm) : 500;
+export type TakeMode = "fade" | "cut" | number;
+export function transitionMs(mode: TakeMode, bpm: number) {
+  const beats = mode === "cut" ? 0 : mode === "fade" ? 1 : mode;
+  return Math.min(10000, Math.round(beats * (bpm > 0 ? 60000 / bpm : 500)));
 }
 export function autoCue(prev: MusicCue | undefined, m: MusicCue): Tag | null {
   if (

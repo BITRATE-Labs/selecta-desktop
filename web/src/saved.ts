@@ -133,7 +133,16 @@ export function mergeSettings(
     b = old.about,
     c = update.about;
   defaultHistory(a);
-  const keys = changes(old, update).filter((k) => k !== "about");
+  // A tab that opened a sparse profile materializes its previous master.
+  // Its first save must not undo the choice already saved in another tab.
+  const master = "master-dynamics-v1";
+  const staleMaster =
+    a.done.includes(master) &&
+    !b?.done?.includes(master) &&
+    (!old.output || c.done.includes(master));
+  const keys = changes(old, update).filter(
+    (k) => k !== "about" && !(staleMaster && k === "output"),
+  );
   copy(file, update, keys);
   copy(a.by, c.by, [...keys, ...changes(b?.by ?? {}, c.by)]);
   copy(a.seen, c.seen, changes(b?.seen ?? {}, c.seen));

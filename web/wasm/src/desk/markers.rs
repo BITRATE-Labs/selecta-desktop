@@ -16,6 +16,10 @@ impl Desk {
             }
             "playlist" => return self.playlist(v),
             "track_tags" => return self.track_tags(v),
+            "analysis" if v["action"] == "pause_work" => {
+                self.grids.lock().user_paused = field(v, "paused")?;
+                Value::Null
+            }
             "analysis" => self.analysis(v)?,
             "record_phrases" => return self.record_phrases(v),
             "cancel_grids" => {

@@ -181,7 +181,7 @@ function Timing({ m, send }: Chain) {
         id="bus-rider-max"
         min={0}
         max={12}
-        home={0}
+        home={1}
         v={m.rider_max}
         set={send("rider_max")}
       />
@@ -232,7 +232,7 @@ function CompressorControls({
           label="Max boost"
           min={0}
           max={12}
-          home={2}
+          home={1}
           v={m.lift_max}
           set={send("lift_max")}
         />

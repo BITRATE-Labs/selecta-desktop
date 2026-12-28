@@ -25,16 +25,28 @@ function useHandoff(running: boolean, queued: boolean) {
 export function StemActivity({
   activity,
   decks,
+  paused,
+  onOpen,
 }: {
   activity?: Stems["activity"];
   decks?: Stems["decks"];
+  paused?: boolean;
+  onOpen?: () => void;
 }) {
-  const queued = decks?.some(
-    (p) => p?.preparing && !p.paused && !p.waiting && !p.waiting_audio,
-  );
+  const queued =
+    !paused &&
+    decks?.some(
+      (p) => p?.preparing && !p.paused && !p.waiting && !p.waiting_audio,
+    );
   const handoff = useHandoff(!!activity, !!queued);
-  if (!activity && !handoff) return null;
-  const label = activity ? "Generating stems" : "Stems queued";
+  if (!activity && !handoff && !paused) return null;
+  const label = paused
+    ? activity
+      ? "Finishing current stem section"
+      : "Stem generation paused"
+    : activity
+      ? "Generating stems"
+      : "Stems queued";
   const cpu = activity?.cpu;
   const detail = !activity
     ? undefined
@@ -43,13 +55,17 @@ export function StemActivity({
       : cpu === null
         ? "CPU usage unavailable"
         : `Using ${cpu}% of total CPU`;
+  const Badge = onOpen ? "button" : "span";
   return (
-    <span
+    <Badge
+      type={onOpen ? "button" : undefined}
+      onClick={onOpen}
       className="stemActivity"
       data-id="stem-activity"
       data-queued={!activity || undefined}
-      role="img"
-      tabIndex={0}
+      data-paused={paused || undefined}
+      role={onOpen ? undefined : "img"}
+      tabIndex={onOpen ? undefined : 0}
       aria-label={label}
       {...hint(label, detail)}
     >
@@ -61,6 +77,12 @@ export function StemActivity({
         </g>
       </svg>
       <span className="stemRibbon" aria-hidden="true" />
-    </span>
+      {paused && (
+        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+          <circle cx="17.5" cy="17.5" r="4.5" fill="currentColor" />
+          <path d="M16 15v5m3-5v5" stroke="#191e26" strokeWidth="1.6" />
+        </svg>
+      )}
+    </Badge>
   );
 }

@@ -1,5 +1,5 @@
 mod playlist_sync;
-use super::super::tests::original;
+use super::super::tests::{folder_check_playback, original};
 use super::*;
 use std::time::{Duration, Instant};
 fn fresh() -> Result<(tempfile::TempDir, Arc<Desk>)> {
@@ -512,10 +512,15 @@ fn browser_purchases_are_opt_in_local_stable_and_cancel_on_close() -> Result<()>
     assert_eq!(tick(first)?["paused"], true);
     let current = open()?.as_u64().unwrap();
     close(first)?; // late cleanup from an old panel must leave this one intact
-    let live = desk.mode.lock().session()?.live.clone();
-    live.lock().mix.board.decks[0].playing = true;
+    let pause =
+        |paused| desk.dispatch(json!({"cmd":"analysis","action":"pause_work","paused":paused}));
+    pause(true)?;
     assert_eq!(tick(current)?["paused"], true);
-    live.lock().mix.board.decks[0].playing = false;
+    assert!(desk.lib.list().is_empty());
+    folder_check_playback(&desk, true)?;
+    pause(false)?;
+    assert_eq!(tick(current)?["paused"], true);
+    folder_check_playback(&desk, false)?;
     assert_eq!(tick(current)?["added"], 1);
     assert_eq!(tick(current)?["added"], 0);
     let edit = scan(&file)?.id;
@@ -528,7 +533,6 @@ fn browser_purchases_are_opt_in_local_stable_and_cancel_on_close() -> Result<()>
         Id::default()
     );
     assert!(desk.bp_account()["signed"] == false);
-    drop(live);
     drop(desk);
     let again = Desk::new(root, dir.path().to_owned(), "beatport-review".into())?;
     let ticket = again.open_purchases()?.as_u64().unwrap();

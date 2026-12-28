@@ -5,6 +5,44 @@ export const bars = [
   [18, 15, "#e28bff"],
   [25, 23, "#538bff"],
 ] as const;
+export const stillBars = bars.map(([x, height, color]) => ({
+  x,
+  color,
+  height: height as number,
+  y: 12 - height / 2,
+  glow: 0,
+}));
+/** The shared four bars, centred at the origin. Shadow blur uses canvas pixels. */
+export function drawLogoBars(
+  ctx: CanvasRenderingContext2D,
+  state: typeof stillBars,
+  scale: number,
+) {
+  ctx.translate(3.8 - 16.5, -12);
+  ctx.transform(1, 0, Math.tan((-16 * Math.PI) / 180), 1, 0, 0);
+  const light = state[0].glow;
+  const row = () => {
+    for (const bar of state) {
+      ctx.fillStyle = bar.color;
+      ctx.beginPath();
+      ctx.roundRect(bar.x, bar.y, 4, bar.height, 0.85);
+      ctx.fill();
+    }
+  };
+  if (light > 0.01) {
+    ctx.shadowColor = "rgba(150,120,255," + light + ")";
+    ctx.shadowBlur = 4 * scale;
+    row();
+    ctx.shadowColor = "transparent";
+  }
+  row();
+  if (light > 0.01) {
+    // Adding the bars to themselves brightens them, as a filter would.
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = light;
+    row();
+  }
+}
 export function logoPulse(surface: "header" | "stage") {
   const stage = surface === "stage";
   const values = [0, 0, 0, 0],

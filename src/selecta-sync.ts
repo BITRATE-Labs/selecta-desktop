@@ -24,6 +24,7 @@ import {
   survivors,
 } from "./selecta-data";
 import { candidates } from "./vault-work";
+import { checkpoint, syncTransfer, type FileBatch } from "./sync-pause";
 import type { Moves } from "./selecta-vault";
 
 type State = { running: boolean; text: string; problems: string[] };
@@ -82,9 +83,12 @@ const linkOf = (lib: Library, key: string): Link | undefined =>
 const same = (a: string[], b: string[]) =>
   a.length === b.length && a.every((id, i) => id === b[i]);
 // A row whose file can't be read now is left out and stays in the list here.
-async function exact(list: List) {
+async function exact(list: List, signal: AbortSignal) {
   const ids: string[] = [];
-  for (const id of list.ids) ids.push(await exactId(id).catch(() => id));
+  for (const id of list.ids) {
+    await checkpoint(signal);
+    ids.push(await exactId(id).catch(() => id));
+  }
   return ids;
 }
 const quoted = (name: string) => "“" + name + "”";
@@ -239,12 +243,13 @@ async function exchange(
   let eligible = new Set<string>();
   const free = (id: string) => eligible.has(id);
   const reread = async () => {
+    await checkpoint(signal);
     lib = await readLibrary();
     eligible = new Set(candidates(lib).map((s) => s.id));
     signal.throwIfAborted();
   };
   async function ask<T>(cmd: string, request: object) {
-    signal.throwIfAborted();
+    await checkpoint(signal);
     const answer = await send<T>(cmd, { ...request, member });
     signal.throwIfAborted();
     return answer;
@@ -253,12 +258,21 @@ async function exchange(
     ({ folders } = readVault(await ask("selecta_vault", { op: "list" })));
   };
   /** Ends with the queue, whoever started it. */
-  async function transfer(request: object) {
-    let moves = await ask<Moves>("selecta_vault", request);
-    while (moves.running) {
-      await new Promise((done) => setTimeout(done, 500));
-      moves = await ask("selecta_vault", { op: "status" });
-    }
+  async function transfer(request: FileBatch) {
+    const checking = state.text;
+    const update = (text: string) => {
+      if (text !== state.text) tell({ text });
+    };
+    update(
+      request.op === "keep" ? "Uploading to Vault…" : "Downloading from Vault…",
+    );
+    const moves = await syncTransfer(
+      signal,
+      request,
+      (body) => ask<Moves>("selecta_vault", body),
+      update,
+    );
+    if (state.text !== checking) tell({ text: checking });
     if (moves.transfers.some((t) => t.step === "stopped")) controller.abort();
     signal.throwIfAborted();
     // The next playlist's queue replaces this one.
@@ -363,7 +377,7 @@ async function exchange(
     changed();
   }
   async function push(list: List, playlist?: Playlist, link?: Link) {
-    let ids = await exact(list);
+    let ids = await exact(list, signal);
     let rows = rowsOf(list);
     if (link && playlist && list.own)
       ({ ids, rows } = survivors(ids, playlist, link, rows));
@@ -389,14 +403,14 @@ async function exchange(
     const raw = await get(id);
     if (raw === null || !mayEdit(raw)) return false;
     const playlist = readPlaylist(raw, id);
-    const plan = planSend(await exact(list), known(), playlist);
+    const plan = planSend(await exact(list, signal), known(), playlist);
     if (!plan.same || plan.kept || plan.unknown.some(free)) return false;
     await push(list, playlist);
     return true;
   }
   /** False when the playlist is gone from Selecta. */
   async function both(list: List, link: Link, head?: Summary) {
-    const moved = localChange(list, link, await exact(list), free);
+    const moved = localChange(list, link, await exact(list, signal), free);
     if (
       head &&
       !moved &&
@@ -501,11 +515,15 @@ async function exchange(
     }
     return { jobs, choose };
   }
-  tell({ running: true, text: "Looking at Selecta…", problems });
+  tell({ running: true, text: "Checking playlists…", problems });
   try {
     const { jobs, choose } = await jobsForSelection();
     for (const [i, [name, run]] of jobs.entries()) {
-      tell({ text: i + 1 + " of " + jobs.length + " · " + name });
+      await checkpoint(signal);
+      tell({
+        text:
+          "Checking playlist " + (i + 1) + " of " + jobs.length + " · " + name,
+      });
       try {
         await run();
       } catch (error) {

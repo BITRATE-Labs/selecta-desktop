@@ -58,6 +58,7 @@ function clean(
   return {
     name: "Shared layout",
     size: scene.size,
+    ...(parsed.streamPreset && { streamPreset: true }),
     background: scene.background,
     deck_colors: scene.deck_colors,
     zones,

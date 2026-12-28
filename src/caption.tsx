@@ -92,7 +92,7 @@ export function Caption({
         void invoke("caption", { action: { roomTitle: "" } }).catch(complain);
     };
   }, [title]);
-  const header = useBarFit(".captionSpace", 56, spare);
+  const header = useBarFit(".captionSpace", s?.review ? 56 : 96, spare);
   useEffect(() => {
     const altSpace = (e: KeyboardEvent) => {
       // The desktop title bar has its own menu. Keep left Alt from
@@ -177,10 +177,12 @@ export function ProfileControl({
   room,
   openProfile,
   openSettings,
+  children,
 }: {
   room?: Room;
   openProfile: () => void;
   openSettings: () => void;
+  children?: ReactNode;
 }) {
   const [local, refresh] = useState(identity);
   const [draft, edit] = useState(local.name);
@@ -197,7 +199,15 @@ export function ProfileControl({
   const close = () => document.getElementById("dj-profile")?.hidePopover();
   return (
     <div className="grow captionSpace">
-      <span className="profileDrag" data-drag />
+      {children ? (
+        <div className="captionLookup">
+          <span className="profileDrag" data-drag />
+          {children}
+          <span className="profileDrag" data-drag />
+        </div>
+      ) : (
+        <span className="profileDrag" data-drag />
+      )}
       <button
         className="bare profileButton"
         aria-label={"DJ profile, " + name}

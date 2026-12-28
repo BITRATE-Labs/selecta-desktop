@@ -11,6 +11,7 @@ use std::{
 
 type Values = Map<String, Value>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+mod master;
 static REGISTRY: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../src/settings-registry.json")).unwrap()
 });
@@ -271,6 +272,11 @@ impl Saved {
         file.drop_invalid::<Settings>("");
         let settings = file.section::<Settings>("").repaired();
         file.normalise("", &settings, &Settings::default());
+        // The desk can save native preferences before a new window opens.
+        // Only an existing history or the window import identifies an upgrade.
+        if !file.first() {
+            file.preserve_master();
+        }
         Ok(file)
     }
 
@@ -327,7 +333,7 @@ impl Saved {
                 .find(|r| r["key"] == key && r.get("was").is_some())
                 .and_then(|r| r.get("was"))
                 .unwrap_or(&defaults[name]);
-            if self.first() && name != "last" && value == was {
+            if self.first() && !matches!(name.as_str(), "last" | "output") && value == was {
                 self.values.remove(&key);
             } else {
                 self.values.insert(key, value.clone());
@@ -506,6 +512,11 @@ impl Saved {
             history
                 .done
                 .extend(CHANGES.iter().map(|r| r["id"].as_str().unwrap().into()));
+            if !self.values.contains_key("output") {
+                history.done.insert(master::CHOICE.into());
+            }
+        } else {
+            self.preserve_master();
         }
         self.about = Some(history);
         self.settle(&CHANGES);
@@ -633,17 +644,35 @@ impl Profile {
         }
     }
     pub fn request(&self, v: &Value) -> Result<Value> {
+        self.request_in(v, None)
+    }
+
+    fn request_in(&self, v: &Value, mode: Option<&Mode>) -> Result<Value> {
         let mut s = self.current.lock();
-        if ["set", "clear", "seen", "touch", "shown", "first"]
+        if ["set", "clear", "seen", "touch", "shown", "first", "master"]
             .iter()
             .any(|k| v.get(k).is_some())
         {
             let mut next = s.saved.clone();
-            next.apply(v, &s.defaults)?;
-            if s.saved != next {
-                if v.get("first").is_some() {
-                    s.settings = next.section::<Settings>("").repaired();
+            if let Some(choice) = v.get("master") {
+                s.settings.output = next.choose_master(
+                    choice,
+                    s.settings.output,
+                    mode.context("Open the decks first")?,
+                )?;
+            } else {
+                next.apply(v, &s.defaults)?;
+                if v.get("first").is_some() && s.saved.first() {
+                    let settings = next.section::<Settings>("").repaired();
+                    if let Some(mode) = mode
+                        && settings.output != s.settings.output
+                    {
+                        master::install(mode, s.settings.output, settings.output)?;
+                    }
+                    s.settings = settings;
                 }
+            }
+            if s.saved != next {
                 s.saved = next;
                 self.store.changed(&s.saved);
             }

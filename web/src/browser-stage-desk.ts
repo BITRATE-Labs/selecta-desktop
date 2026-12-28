@@ -6,6 +6,9 @@ import {
   type Snapshot,
 } from "../../src/api";
 import { clockFor } from "../../src/stage-live";
+import { browserStage } from "../../src/stage-live-adapter";
+import { publicListenerRoom } from "../../src/stream-layout";
+import { publicCode } from "../../src/room-link";
 import { analyse, music } from "../../src/stage-music";
 import { stageTracks, type Packet } from "../../src/stage-tracks";
 import {
@@ -101,6 +104,7 @@ export class StageDesk {
       id: this.track(i, id, !!row),
       title: row?.title ?? "",
       artist: row?.artist ?? "",
+      dj: row && !snapshot.review ? browserStage?.soloDj : undefined,
       key: row?.key ?? "",
       private: !row,
     };
@@ -205,6 +209,14 @@ export class StageDesk {
 
   read(feed: DeskFeed, t: number) {
     const packet = this.packet(feed, t);
+    const listener = browserStage?.listenerRoom;
+    const listenerCode =
+      listener &&
+      feed.snapshot &&
+      t - feed.snapshotAt < 500 &&
+      publicListenerRoom(feed.snapshot) === listener
+        ? publicCode(listener)
+        : undefined;
     this.tracks.rank(packet, t);
     const deck = this.tracks.deckViews(packet, t, this.frame);
     analyse(music, {
@@ -216,6 +228,7 @@ export class StageDesk {
     });
     return {
       t,
+      listenerCode,
       deck,
       count: packet.count,
       frame: this.frame,

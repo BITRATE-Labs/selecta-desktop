@@ -6,9 +6,11 @@
   flex: none;
   align-items: center;
 }
-.discoveryBar button,
-.discoveryBar select {
+.discoveryBar > button,
+.discoveryBar .recommendationModes button,
+.recommendFor button {
   height: 24px;
+  min-height: 0;
   padding: 0 6px;
   font-size: 12px;
 }
@@ -17,13 +19,17 @@
   color: var(--accent);
   border-color: #347878;
 }
-.discoveryBar select {
-  flex: 1;
-  min-width: 0;
-  max-width: 350px;
-  text-overflow: ellipsis;
+.recommendationModes {
+  flex: none;
+}
+.recommendationModes button {
+  gap: 3px;
+}
+.recommendationModes button > svg {
+  display: none;
 }
 .recommendFor {
+  --target-width: 27px;
   flex: none;
   display: flex;
   align-items: center;
@@ -37,7 +43,7 @@
   font-weight: 700;
   padding: 0;
   height: 24px;
-  width: 27px;
+  width: var(--target-width);
   color: var(--color);
   border: 1px solid color-mix(in srgb, var(--color) 35%, transparent);
   background: color-mix(in srgb, var(--color) 7%, #161d26);
@@ -73,41 +79,117 @@
   outline-offset: 1px;
 }
 .heldTarget {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
   color: var(--color);
   font-size: 12px;
+}
+.heldTarget span {
+  max-width: min(140px, 18cqi);
+}
+.heldTarget span,
+.sourceTrigger span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: min(140px, 18cqi);
-  margin-left: 4px;
 }
-@container shelf (width < 680px) {
-  .discoveryBar:has(.heldTarget),
-  .discoveryBar:has(select[aria-label="Recommendation source"]) {
-    flex-wrap: wrap;
-  }
-  .discoveryBar:has(.heldTarget) .recommendFor,
-  .discoveryBar:has(select[aria-label="Recommendation source"]) .recommendFor {
-    flex-basis: 100%;
+.discoveryBar > .sourceTrigger {
+  flex: 0 1 132px;
+  gap: 5px;
+  padding: 0 5px;
+  background: #0d1016;
+  border-color: #39424f;
+  font-weight: 500;
+}
+.sourceTrigger svg {
+  flex: none;
+  color: var(--muted);
+}
+.sourceTrigger span {
+  flex: 1;
+  text-align: start;
+}
+.sourceTrigger[data-filtered],
+.sourceTrigger[data-filtered] > svg:first-child,
+.sourceTrigger[aria-expanded="true"] {
+  border-color: #347878;
+  color: var(--accent);
+}
+.sourceTrigger[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.recommendationSources {
+  margin: 0;
+  position: fixed;
+  inset: auto;
+  padding: 6px;
+  width: min(30rem, 360px, calc(100vw - 20px));
+  background: #141b24;
+  color: var(--ink);
+  border: 1px solid #465568;
+  border-radius: 7px;
+  box-shadow: 0 10px 34px #0009;
+}
+.recommendationSources .playlistChoices {
+  width: auto;
+  min-width: 0;
+  gap: 4px;
+}
+.recommendationSources label svg {
+  z-index: 6;
+}
+.recommendationSources .playlistChoices [role="listbox"] {
+  max-height: 40vh;
+}
+.recommendationSources p {
+  text-align: center;
+}
+@container shelf (width < 620px) {
+  .discoveryBar:has(.recommendationModes) .heldTarget span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
   }
 }
-@container shelf (width < 480px) {
-  .recommendFor {
-    grid-column: 1/-1;
-  }
-  .heldTarget {
-    max-width: none;
-  }
+@container shelf (width < 535px) {
   .discoveryBar {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-inline: 4px;
   }
-  .discoveryBar select {
-    max-width: none;
-    width: 100%;
+  .recommendFor {
+    --target-width: 24px;
+    margin-right: 0;
   }
-  .discoveryBar select:only-child {
-    grid-column: 1 / -1;
+  .recommendFor > .playlistTarget {
+    width: var(--target-width);
+  }
+  .discoveryBar .recommendationModes button {
+    padding-inline: 4px;
+  }
+}
+@container shelf (width < 475px) {
+  .recommendationModes button > svg {
+    display: block;
+  }
+  .recommendationModes .modeName {
+    display: none;
+  }
+  .discoveryBar .recommendationModes button {
+    width: 26px;
+  }
+}
+@container shelf (width < 375px) {
+  .discoveryBar > .sourceTrigger {
+    flex-basis: 42px;
+    gap: 2px;
+  }
+  .sourceTrigger span {
+    display: none;
+  }
+  .recommendFor {
+    --target-width: min(24px, 7cqi);
   }
 }
 .recommendBadge {
@@ -153,10 +235,4 @@
   border-color: var(--accent);
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-}
-@container shelf (width < 480px) {
-  .recommendationReason,
-  .discoveryBar > select {
-    grid-column: 1 / -1;
-  }
 }

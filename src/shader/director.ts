@@ -2,6 +2,18 @@
 // signals only, so a take always plays the same, and it uses no browser APIs:
 // Tests/shader-director.mjs runs it directly.
 import type { Signal } from "./signals";
+import {
+  MELT,
+  TEAR,
+  DISSOLVE,
+  THROUGH,
+  POUR,
+  SHATTER,
+  MOSH,
+  TWIN,
+  type SceneMix,
+} from "./scene-mix.ts";
+export { MELT, TEAR, DISSOLVE, THROUGH, POUR, SHATTER, MOSH, TWIN };
 
 /** Parts of a track, named like the clip cues in Visuals. */
 export type Part = "breakdown" | "build" | "drop" | "steady";
@@ -19,19 +31,6 @@ export const suits: Record<string, Part[]> = {
   star: ["drop", "steady", "breakdown"],
 };
 
-export const MELT = 1,
-  TEAR = 2,
-  DISSOLVE = 3,
-  /** The camera flies into something round in the old picture. */
-  THROUGH = 6,
-  /** The old picture is liquid and drains into a point of the new one. */
-  POUR = 7,
-  /** The old picture is a pane of glass. */
-  SHATTER = 8,
-  /** Broken video: the old blocks move as the new picture does. */
-  MOSH = 9,
-  /** A double: the new picture closes in from the outside of every cell. */
-  TWIN = 10;
 /** What has a hole to fly into. */
 const holes = ["tunnel", "lens", "star", "orrery", "terrain"];
 /** The changes that suit a pair of scenes, the best one first. */
@@ -77,6 +76,8 @@ export type Plan = {
   /** The scene on its way out, and how far the change is, 0 to 1. */
   from?: string;
   kind: number;
+  /** A slower card can freeze the old scene but must respect disabled moves. */
+  keepKind?: boolean;
   mix: number;
   /** It opens for a drop that can still be called off. */
   opens: boolean;
@@ -99,6 +100,9 @@ export const fixed = (scene: string): Plan => ({
 /** The same order on every page that is open today, another one tomorrow. */
 const today = () => Math.floor(Date.now() / 864e5);
 export function director(seed = today()) {
+  let mix: SceneMix | undefined;
+  const allows = (k: number) =>
+    !mix?.transitions || mix.transitions.includes(k);
   const off = new Map<string, number>();
   /** When each kind of change was used last, so that all get their turn. */
   const used: number[] = [];
@@ -176,11 +180,27 @@ export function director(seed = today()) {
     if (!next) return;
     // Of what suits, the one nobody has seen for longest. New ones take turns
     // by the day's seed.
-    const list = how ?? between(scene, next, s.quiet, by === "wind"),
+    const preferred = (
+      how ?? between(scene, next, s.quiet, by === "wind")
+    ).filter(allows);
+    // Twin is a two-deck move. Ordinary changes cut if only Twin is on.
+    const list = preferred.length
+        ? preferred
+        : (mix?.transitions?.filter((k) => k !== TWIN) ?? []),
       last = (k: number) =>
         used[k] ?? -1 - (((k + 3) * ((seed % 96) + 5)) % 101);
     const as =
-      by && s.twin ? TWIN : list.reduce((a, b) => (last(b) < last(a) ? b : a));
+      by && s.twin && allows(TWIN)
+        ? TWIN
+        : list.length
+          ? list.reduce((a, b) => (last(b) < last(a) ? b : a))
+          : 0;
+    if (
+      !as ||
+      (mix?.beats && as !== TWIN) ||
+      (by === "wind" && ![THROUGH, SHATTER, POUR, TWIN].includes(as))
+    )
+      by = "";
     const was = { scene, kind, began, beganAt, changes, seen: off.get(scene) },
       turn = used[as];
     held =
@@ -194,13 +214,13 @@ export function director(seed = today()) {
           }
         : undefined;
     off.set(scene, ++changes);
-    from = scene;
+    from = as ? scene : undefined;
     scene = next;
     kind = as;
     used[as] = changes;
     began = s.beat;
     beganAt = s.time;
-    lasts = beats;
+    lasts = mix?.beats ?? beats;
     steer = by;
     far = hurry = 0;
     flewAt = NaN;
@@ -214,8 +234,10 @@ export function director(seed = today()) {
     ids: string[],
     { every, scene: ask, asked: asks }: Omit<Direction, "uses"> = usual,
     ready = ids,
+    choices?: SceneMix,
   ): Plan | undefined => {
     if (!ready.length) return;
+    mix = choices;
     const part = s.quiet ? "breakdown" : "steady";
     if (asked !== asks) wanted = ask ?? "";
     asked = asks;
@@ -234,7 +256,7 @@ export function director(seed = today()) {
     // Beats, or the clock where there is no grid to count.
     const passed = Math.max(0, Math.min(1, s.beat - beatWas));
     beatWas = s.beat;
-    if (from && landed) {
+    if (from && landed && (!mix?.beats || kind === TWIN)) {
       // The hit throws it open, and what is left of the old picture flies.
       held = undefined;
       steer = "";
@@ -246,7 +268,7 @@ export function director(seed = today()) {
     const stay = !every || (!!held && wanted === from);
     if (held && far < 0.04 && (!s.grow || stay)) held();
     // The second track came up when this had hardly begun.
-    if (from && steer && s.twin && far < 0.1) kind = TWIN;
+    if (from && steer && s.twin && far < 0.1 && allows(TWIN)) kind = TWIN;
     if (from && !Number.isNaN(flewAt)) {
       const left = 1 - Math.min(1, (s.beat - flewAt) / 2);
       far = 1 - (1 - thrown) * left * left;
@@ -289,11 +311,12 @@ export function director(seed = today()) {
           : s.beat - twinAt < 0.6
             ? close
             : 0;
-    close = landed
-      ? 0
-      : close +
-        (Math.max(0, Math.min(1, inward)) - close) *
-          (1 - Math.exp(Math.min(0, before - s.time) / 0.1));
+    close =
+      landed || !allows(TWIN)
+        ? 0
+        : close +
+          (Math.max(0, Math.min(1, inward)) - close) *
+            (1 - Math.exp(Math.min(0, before - s.time) / 0.1));
     const at = s.phrase * 64;
     const news = moments >= 0 && s.moments > moments ? s.moment : "";
     moments = s.moments;
@@ -314,8 +337,10 @@ export function director(seed = today()) {
         // and it is as far gone at once as if it had been opening all along.
         if (!coming && free) {
           change(s, ids, "drop", { how: [SHATTER, TEAR, MOSH] });
-          flewAt = s.beat;
-          far = thrown = 0.6;
+          if (!mix?.beats) {
+            flewAt = s.beat;
+            far = thrown = 0.6;
+          }
         }
       } else if (news === "cut" && free) {
         // As quick as the fader was, and it starts on this very picture.
@@ -363,7 +388,10 @@ export function director(seed = today()) {
       const rested =
         s.beat - glitchBeat > 16 || (close && s.beat - glitchBeat > 1.5);
       if ((fill || close) && rested && s.calm < 0.3 && !from) {
-        glitch = (glitch % 4) + 1;
+        const options = mix?.glitches;
+        glitch = options
+          ? (options[options.indexOf(glitch) + 1] ?? options[0] ?? 0)
+          : (glitch % 4) + 1;
         glitchAt = s.time;
         glitchBeat = s.beat;
       }
@@ -379,13 +407,23 @@ export function director(seed = today()) {
       news === "double"
     ) {
       torn = false;
-      glitch = news === "double" ? 2 : 1;
+      const preferred = news === "double" ? 2 : 1;
+      glitch =
+        !mix?.glitches || mix.glitches.includes(preferred)
+          ? preferred
+          : (mix.glitches[0] ?? 0);
       glitchAt = s.time;
       glitchBeat = s.beat;
     }
     const age = s.time - glitchAt;
     const force =
-      scene !== "glitch" && !from && age < 0.3 ? Math.max(0, 1 - age / 0.3) : 0;
+      glitch &&
+      (!mix?.glitches || mix.glitches.includes(glitch)) &&
+      scene !== "glitch" &&
+      !from &&
+      age < 0.3
+        ? Math.max(0, 1 - age / 0.3)
+        : 0;
 
     const soon = s.due < 8 || s.grow > 0;
     before = s.time;
@@ -393,6 +431,7 @@ export function director(seed = today()) {
     grown = s.grow;
     return {
       ...{ scene, from, kind: from ? kind : 0 },
+      ...(!allows(MELT) && { keepKind: true }),
       next: every ? pick(ids, soon ? "drop" : part, soon) : undefined,
       mix: from ? Math.max(0, Math.min(1, far)) : 1,
       opens: !!held,

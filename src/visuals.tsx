@@ -9,7 +9,7 @@ import { browserStage } from "./stage-live-adapter";
 import { Destinations } from "./destinations";
 import { VisualsWord } from "./visuals-status";
 import { visualsName } from "./visuals-text";
-import { showsProgram, WaveMonitor } from "./desk-monitor";
+import { MonitorPicker, showsProgram, WaveMonitor } from "./desk-monitor";
 import { ProgramMonitor } from "./visual-outputs";
 import { validMedia } from "./visual-show";
 import { CameraButton, CameraProblem } from "./camera-controls";
@@ -20,8 +20,8 @@ import { VisualEffects } from "./visuals-effects";
 import { VisualRecovery } from "./visual-recovery";
 import "./visuals.css";
 
-function useWorkspace() {
-  const desk = useVisuals();
+function useWorkspace(listenerRoom?: string) {
+  const desk = useVisuals(listenerRoom);
   const previewRate = useMonitorRate();
   const [page, setPage] = useState<"switch" | "layout">("switch");
   const [obs, showObs] = useState(false);
@@ -109,6 +109,7 @@ function Take({ desk }: { desk: VisualDesk }) {
     <button
       type="button"
       className="vjTake"
+      data-agent-secret={desk.listener.pending || undefined}
       disabled={!active}
       onClick={(e) => {
         stopAuto();
@@ -161,8 +162,6 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
     pending,
     stopAuto,
     pickVenue,
-    dock,
-    moveDock,
     canUndo,
     undo,
     saved,
@@ -171,7 +170,12 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
   return (
     <div className="vjBar">
       <strong>Visuals</strong>
-      <Destinations value={venue} disabled={pending} pick={pickVenue} />
+      <Destinations
+        value={venue}
+        disabled={pending}
+        pick={pickVenue}
+        library={desk.library}
+      />
       {(["switch", "layout"] as const).map((p, i) => (
         <button
           key={p}
@@ -203,17 +207,7 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
           )}
         </div>
       )}
-      <select
-        aria-label="Program beside stacked waveforms"
-        value={dock}
-        onChange={(e) => moveDock(e.target.value)}
-      >
-        <option value="off">Deck monitor off</option>
-        <option value="left">Monitor left</option>
-        <option value="right">Monitor right</option>
-        <option value="bars-left">Master bars left</option>
-        <option value="bars">Master bars right</option>
-      </select>
+      <MonitorPicker inVisuals />
       <select
         aria-label="Preview frame rate"
         value={previewRate}
@@ -326,6 +320,7 @@ function WorkspacePanel({
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
+          if ((e.target as HTMLElement).closest("dialog")) return;
           if (obs) showObs(false);
           else display(false);
         }
@@ -407,10 +402,12 @@ function DeckMonitor({
 
 export function Visuals({
   monitorHost,
+  listenerRoom,
 }: {
   monitorHost?: HTMLDivElement | null;
+  listenerRoom?: string;
 }) {
-  const workspace = useWorkspace();
+  const workspace = useWorkspace(listenerRoom);
   const { desk, previewRate, streaming, stream, showStream } = workspace;
   const { open, loaded, base, program, venue, tell } = desk;
   const output = base && (program || !loaded) && (

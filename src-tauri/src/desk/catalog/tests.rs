@@ -13,6 +13,27 @@ pub(super) fn original(path: &Path) {
     fixtures::wav(path, 200);
 }
 
+// The session clock stops an empty deck on its next frame. Give the playing
+// deck real length so the clock can keep running during a folder check.
+pub(super) fn folder_check_playback(desk: &Desk, playing: bool) -> Result<()> {
+    let mode = desk.mode.lock();
+    let mut live = mode.session()?.live.lock();
+    if playing {
+        let length = 480_000;
+        let id = Id([42; 32]);
+        live.mix.clips[1] = Some(Arc::new(Clip::new(id, vec![[0.; 2]; length])));
+        let deck = &mut live.mix.board.decks[1];
+        deck.id = id;
+        deck.rev = 1;
+        deck.length = length;
+        deck.playing = true;
+    } else {
+        live.mix.board.decks[1] = Default::default();
+        live.mix.clips[1] = None;
+    }
+    Ok(())
+}
+
 // Exercise the E1 decoder, catalogue settings, session queue and render clock
 // as a single path. The four paused decks share one in-memory test edit.
 // No WebView, controller, audio device or user's collection is opened.

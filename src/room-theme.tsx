@@ -118,14 +118,14 @@ export function RoomThemeChoice() {
 
 // A palette is a snapshot, not a remote control. Don't interrupt a mix or
 // reopen the invitation on a reconnect, a host edit or a permissions change.
-type PromptProps = { s: Snapshot; busy: boolean };
+type PromptProps = { s: Snapshot; busy: boolean; watching?: boolean };
 export function RoomPrompts({
   joined,
   ...props
 }: PromptProps & { joined: boolean }) {
   return joined ? <GuestPrompts {...props} /> : null;
 }
-function GuestPrompts({ s, busy }: PromptProps) {
+function GuestPrompts({ s, busy, watching }: PromptProps) {
   const { access, live, settings } = useRoomFeed();
   const [invitation, show] = useState<Scheme>();
   const joined = useRef(false);
@@ -142,8 +142,9 @@ function GuestPrompts({ s, busy }: PromptProps) {
     if (!ready || !theme || playing || access === "owner") show(undefined);
     if (!ready || joined.current || !settings) return;
     joined.current = true;
+    if (watching && access === "listener") return;
     if (!playing && access !== "owner") show(decodeScheme(theme));
-  }, [ready, theme, playing, access, settings]);
+  }, [ready, theme, playing, access, settings, watching]);
   const preview =
     ready && !playing && !!theme && access !== "owner" && invitation;
   return (

@@ -190,7 +190,7 @@ export function StackedWaves({
         },
         (_, children) => children,
       )}
-      <WaveMonitor />
+      <WaveMonitor view={s.view} />
     </div>
   );
 }

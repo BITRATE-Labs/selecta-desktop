@@ -10,8 +10,12 @@ import {
 } from "./visual-show";
 import type { VisualDesk } from "./visuals-control";
 import { VisualEffects } from "./visuals-effects";
+import { TransitionControls } from "./visual-transitions";
+import { LayerMixer, hasMix } from "./visual-mixer";
 import { browserVisualMedia } from "./visual-media";
 import { browserCapture } from "./visual-capture";
+import { ListenerOption } from "./visual-stream";
+import { streamLayout } from "./stream-layout";
 
 type Props = { desk: VisualDesk };
 
@@ -93,15 +97,8 @@ function Laptop({ desk }: Props) {
 }
 
 function LayoutTiles({ desk }: Props) {
-  const { view, layouts, named, chosenLayout, recall } = desk.library;
-  const { base, told, liveSignature, selectScene, signature, edited } = desk;
-  const active = useMemo(
-    () =>
-      chosenLayout && JSON.stringify(chosenLayout.layout) === signature
-        ? chosenLayout.id
-        : undefined,
-    [chosenLayout, signature],
-  );
+  const { view, layouts, named, activeLayout: active, recall } = desk.library;
+  const { base, told, liveSignature, selectScene, edited } = desk;
   if (view !== "layouts") return null;
   return (
     <>
@@ -120,6 +117,24 @@ function LayoutTiles({ desk }: Props) {
           </button>
         </div>
       ))}
+      {desk.venue === "simple" && (
+        <div className="vjTile">
+          <button
+            type="button"
+            disabled={desk.pending}
+            aria-pressed={!!desk.draft.streamPreset}
+            data-id="stream-tile"
+            data-hint="Load Stream into Preview"
+            onClick={() => selectScene(streamLayout)}
+          >
+            <LayoutPicture layout={streamLayout} base={base} />
+            <span>Stream</span>
+            <small>
+              {desk.draft.streamPreset && !edited ? "Live" : "Preview"}
+            </small>
+          </button>
+        </div>
+      )}
       {named.length > 0 && (
         <strong className="vjSavedHeading">
           Saved layouts · Load into Preview
@@ -431,7 +446,12 @@ function DirectorPanel({ desk }: Props) {
   const { data } = desk.library;
   return (
     <div className="vjRight">
+      <ListenerOption desk={desk} />
+      {venue === "simple" && hasMix(draft) && (
+        <LayerMixer desk={desk} key={draft.name} />
+      )}
       <Director
+        layered={venue === "simple" && hasMix(desk.live)}
         direction={direction}
         every={whole && !follows ? 0 : direction.every}
         screen={screen}
@@ -463,7 +483,7 @@ function DirectorPanel({ desk }: Props) {
 }
 
 function Targets({ desk, controls }: Props & { controls: ReactNode }) {
-  const { groups, selected, patch, whole, follows, cue, mode, setMode } = desk;
+  const { groups, selected, patch, whole, follows, cue } = desk;
   return (
     <div className="vjBar">
       {groups.size > 1 &&
@@ -487,14 +507,7 @@ function Targets({ desk, controls }: Props & { controls: ReactNode }) {
       )}
       {controls}
       <span className="vjStatus" />
-      <select
-        aria-label="Transition"
-        value={mode}
-        onChange={(e) => setMode(e.target.value === "cut" ? "cut" : "fade")}
-      >
-        <option value="cut">Cut</option>
-        <option value="fade">Fade · 1 beat</option>
-      </select>
+      <TransitionControls desk={desk} />
     </div>
   );
 }

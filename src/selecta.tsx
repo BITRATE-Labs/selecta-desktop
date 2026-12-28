@@ -83,10 +83,14 @@ export function Selecta({
   close,
   reload,
   recording,
+  catalog,
+  openPlaylist,
 }: {
   close: () => void;
   reload: () => void;
   recording: (entry: EntryPoint, back: () => void) => ReactNode;
+  catalog: Library["catalog"];
+  openPlaylist: (key: string) => void;
 }) {
   const selection = useAccountSelection();
   const [reviewWhole, review] = useState(!!selection?.whole);
@@ -150,6 +154,19 @@ export function Selecta({
   }, []);
   // The queue belongs to the app and goes on without this window.
   const online = !!state?.configured && !state.lab;
+  // Enter through the library at the exact linked playlist. The desktop
+  // exposes only links belonging to the signed-in account.
+  const connected = useRef(false);
+  useEffect(() => {
+    const signedIn = !!state?.configured;
+    if (connected.current === signedIn) return;
+    connected.current = signedIn;
+    if (!signedIn || kind) return;
+    const key = selection?.playlistKey;
+    const source = key && catalog?.selecta_links?.[key]?.source;
+    if (source) open(source);
+    else browse("owned");
+  });
   const finished = useRef<() => void>(() => {});
   finished.current = () => {
     reload();
@@ -159,8 +176,9 @@ export function Selecta({
   const running = useRef(false);
   const landing = (next: Moves) => {
     watch(next);
-    if (running.current && !next.running) finished.current();
-    running.current = next.running;
+    const pending = next.running || !!next.held;
+    if (running.current && !pending) finished.current();
+    running.current = pending;
   };
   const settle = useRef(landing);
   settle.current = landing;
@@ -399,6 +417,12 @@ export function Selecta({
     show({ preview, lists });
   }
   const preview = view?.preview;
+  const linked =
+    preview &&
+    catalog?.playlists?.find(
+      (list) =>
+        catalog.selecta_links?.[list.key]?.source === preview.playlist.id,
+    );
   const existing = view && findLocal(view.lists, name);
   const difference = preview && existing && changes(existing, preview.ids);
   const files = preview && state?.vault ? downloads(preview) : [];
@@ -514,6 +538,7 @@ export function Selecta({
     if (preview)
       return (
         <PlaylistReview
+          inLibrary={linked ? () => openPlaylist(linked.key) : undefined}
           {...{
             preview,
             files,

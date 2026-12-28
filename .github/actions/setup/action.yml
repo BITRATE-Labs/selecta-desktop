@@ -22,9 +22,6 @@ runs:
         # Outside the project: rust-cache takes every package inside it for
         # ours and deletes it before it saves.
         "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo')" >> $env:GITHUB_ENV
-        rustup component add rustfmt clippy
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        rustup target add wasm32-unknown-unknown
     # Other branches can read what main saved, never each other's. Nothing on
     # release/* uses a cache: every job of that run could reach its files.
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -33,12 +30,24 @@ runs:
         workspaces: . -> ${{ inputs.target }}
         cache-bin: 'false'
         save-if: ${{ github.ref == 'refs/heads/main' || inputs.save-cache == 'true' }}
-    - if: inputs.npm == 'true'
+    - name: Fetch Cargo and npm packages in parallel
       shell: pwsh
+      env:
+        INSTALL_NPM: ${{ inputs.npm }}
       run: |
         . ./init.ps1
-        npm ci --ignore-scripts
-    - shell: pwsh
-      run: |
-        . ./init.ps1
-        cargo fetch --locked --target x86_64-pc-windows-msvc
+        $packages = Start-Job -WorkingDirectory $PWD {
+          $ErrorActionPreference = 'Stop'
+          cargo fetch --locked --target x86_64-pc-windows-msvc 2>&1
+          if ($LASTEXITCODE) { throw 'Cargo fetch failed' }
+        }
+        try {
+          if ($env:INSTALL_NPM -eq 'true') {
+            npm ci --ignore-scripts
+            if ($LASTEXITCODE) { throw 'npm ci failed' }
+          }
+          Receive-Job -Job $packages -Wait -ErrorAction Stop
+          if ($packages.State -ne 'Completed') { throw 'Cargo fetch was interrupted' }
+        } finally {
+          Remove-Job -Job $packages -Force
+        }

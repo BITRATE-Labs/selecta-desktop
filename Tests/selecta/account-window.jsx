@@ -52,6 +52,11 @@ function App() {
       )}
       {show && (
         <Selecta
+          catalog={library.catalog}
+          openPlaylist={(key) => {
+            globalThis.proof.openedPlaylist = key;
+            open(false);
+          }}
           close={() => open(false)}
           reload={nothing}
           recording={() => null}

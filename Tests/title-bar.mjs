@@ -113,6 +113,14 @@ window.look=(must)=>{
   if(!learn&&!all.some(x=>x.matches(".brand strong")&&x.innerText.startsWith("Selecta")))bad.push("Selecta is hidden");
   const end=tools[0]?.getBoundingClientRect().left??0;
   const boxes=all.map((x)=>[x,x.getBoundingClientRect()]);
+  const search=head.querySelector(".captionLookup .deskSearch");
+  if(search&&shown(search)){
+    const space=search.parentElement.getBoundingClientRect(),field=search.getBoundingClientRect();
+    if(space.width>350&&parseFloat(getComputedStyle(search.parentElement).fontSize)<18){
+      if(field.width<160||!shown(search.querySelector("span")))bad.push("Search stays compact with space to spare");
+      if(Math.abs(field.left+field.width/2-space.left-space.width/2)>2)bad.push("Search is off center");
+    }
+  }
   for(const [x,r] of boxes){
     if(r.left<-.5||r.right>end+.5||r.top<bar.top-.5||r.bottom>bar.bottom+.5)bad.push(name(x)+" is cut");
     if(x.matches("button")&&!x.querySelector("[data-hint-clip]")&&x.scrollWidth>x.clientWidth+1)bad.push(name(x)+" is half cut");

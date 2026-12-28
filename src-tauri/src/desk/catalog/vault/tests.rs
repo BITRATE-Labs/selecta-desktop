@@ -43,6 +43,148 @@ fn until(what: impl Fn() -> bool) {
     }
 }
 
+fn hold(desk: &Arc<Desk>, paused: bool) {
+    let member = desk.services.selecta_member().unwrap();
+    ask(
+        desk,
+        json!({"op":"hold_sync","member":member,"paused":paused}),
+    );
+}
+fn resume(desk: &Arc<Desk>) -> Value {
+    let member = desk.services.selecta_member().unwrap();
+    hold(desk, false);
+    ask(desk, json!({"op":"continue_sync","member":member}))
+}
+
+#[test]
+fn sync_pause_yields_a_transfer_without_losing_its_queue() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let first = add(&one, &home.path().join("First.wav"), 1, 101);
+    let long = add(&one, &home.path().join("Long.wav"), 12, 102);
+    let last = add(&one, &home.path().join("Last.wav"), 1, 103);
+    let playing = |on: bool| {
+        let mode = one.mode.lock();
+        let mut live = mode.session().unwrap().live.lock();
+        let deck = &mut live.mix.board.decks[0];
+        deck.length = if on { usize::MAX >> 16 } else { 0 };
+        deck.playing = on;
+    };
+    playing(true);
+    let working = one.clone();
+    let job = thread::spawn(move || {
+        ask(
+            &working,
+            json!({"op":"keep","sync":true,"ids":[first,long,last]}),
+        )
+    });
+    until(|| {
+        ask(&one, json!({"op":"status"}))["transfers"][1]["done"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    });
+    hold(&one, true);
+    until(|| job.is_finished());
+    let yielded = job.join().unwrap();
+    assert_eq!(steps(&yielded), ["done", "waiting", "waiting"]);
+    assert_eq!(yielded["running"], false);
+    assert_eq!(yielded["held"], true);
+    assert_eq!(yielded["transfers"][1]["done"], 0);
+    assert!(one.account_work.try_write().is_some());
+    assert_eq!(fake.held.lock().entries.len(), 1);
+    playing(false);
+    let finished = resume(&one);
+    assert_eq!(steps(&finished), ["done"; 3]);
+    assert_eq!(finished["held"], false);
+    assert_eq!(fake.held.lock().entries.len(), 3);
+
+    // An explicit load is still allowed. Another paused download keeps
+    // its partial file and its position when a foreground load joins.
+    let (_away, two) = desk(&fake);
+    let shelf = ask(&two, json!({"op":"list"}));
+    let key = |id: Id| {
+        shelf["folders"][0]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == json!(id))
+            .unwrap()["entry"]
+            .clone()
+    };
+    let entries = [key(long), key(last), key(first)];
+    fake.held.lock().slow = 30;
+    let working = two.clone();
+    let job =
+        thread::spawn(move || ask(&working, json!({"op":"get","sync":true,"entries":entries})));
+    until(|| {
+        ask(&two, json!({"op":"status"}))["transfers"][0]["done"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    });
+    hold(&two, true);
+    until(|| job.is_finished());
+    let yielded = job.join().unwrap();
+    assert_eq!(steps(&yielded), ["waiting"; 3]);
+    let retained = two.vault.lock().list[0].partial.bytes();
+    assert!(retained > 0);
+    fake.held.lock().slow = 0;
+    let owner = two.services.selecta_member().unwrap();
+    ask(
+        &two,
+        json!({"op":"fetch","member":owner,"id":last,"entry":key(last)}),
+    );
+    assert!(two.has(last) && !two.has(first) && !two.has(long));
+    assert_eq!(two.vault.lock().list[1].partial.bytes(), retained);
+    assert_eq!(steps(&resume(&two)), ["done"; 3]);
+    assert!(two.has(first) && two.has(long));
+}
+
+#[test]
+fn sync_pause_releases_offline_retries_and_respects_stop_and_sign_out() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let id = add(&one, &home.path().join("Audio.wav"), 1, 107);
+    let owner = one.services.selecta_member().unwrap();
+    let plan = json!({"op":"plan","member":owner,"edit":{"uploads":[id],"paused":true}});
+    let saved = ask(&one, plan);
+    fake.held.lock().down = true;
+    let working = one.clone();
+    let job = thread::spawn(move || ask(&working, json!({"op":"keep","sync":true,"ids":[id]})));
+    until(|| {
+        ask(&one, json!({"op":"status"}))["transfers"][0]["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("Can’t reach Selecta"))
+    });
+    hold(&one, true);
+    until(|| job.is_finished());
+    assert_eq!(steps(&job.join().unwrap()), ["waiting"]);
+    assert!(one.account_work.try_write().is_some());
+    ask(&one, json!({"op":"stop"}));
+    fake.held.lock().down = false;
+    assert_eq!(steps(&resume(&one)), ["stopped"]);
+    assert_eq!(ask(&one, json!({"op":"plan","member":owner})), saved);
+    assert!(fake.held.lock().entries.is_empty());
+    fake.held.lock().shared = vec!["folder-own"];
+    let failed = ask(&one, json!({"op":"keep","sync":true,"ids":[id]}));
+    assert_eq!(steps(&failed), ["failed"]);
+    fake.held.lock().shared.clear();
+    hold(&one, true);
+    assert_eq!(steps(&resume(&one)), ["failed"]);
+    assert!(one.account_work.try_write().is_some());
+    hold(&one, true);
+    let queued = ask(&one, json!({"op":"keep","sync":true,"ids":[id]}));
+    assert_eq!(steps(&queued), ["waiting"]);
+    one.dispatch(json!({"cmd":"selecta","op":"disconnect"}))
+        .unwrap();
+    assert!(!one.vault.lock().sync_paused);
+    assert!(one.vault.lock().list.is_empty());
+    assert!(
+        one.dispatch(json!({"cmd":"selecta_vault","op":"continue_sync","member":owner}))
+            .is_err()
+    );
+    assert!(fake.held.lock().entries.is_empty());
+}
+
 #[test]
 fn vault_transfers_preserve_the_recording_reserve_even_for_an_idle_deck() {
     let fake = Fake::start();

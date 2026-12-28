@@ -3,11 +3,18 @@
 // and website.rs runs the last test here with two real desks.
 import { build } from "esbuild";
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import process from "node:process";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 const stub = (code) => ({ contents: code, loader: "js", resolveDir: "src" });
 const { outputFiles } = await build({
-  entryPoints: ["src/selecta-sync.ts"],
+  stdin: {
+    resolveDir: import.meta.dirname,
+    contents: `export * from "../src/selecta-sync";
+               export * as vault from "../src/vault-state";`,
+  },
   bundle: true,
   write: false,
   format: "esm",
@@ -24,18 +31,22 @@ const { outputFiles } = await build({
         b.onResolve({ filter: /^react$/ }, ({ importer }) =>
           importer.endsWith("selecta-sync.ts")
             ? { path: "state", namespace: "stub" }
-            : undefined,
+            : importer.endsWith("vault-state.ts")
+              ? { path: "vault", namespace: "stub" }
+              : undefined,
         );
-        b.onLoad({ filter: /./, namespace: "stub" }, () =>
+        b.onLoad({ filter: /./, namespace: "stub" }, ({ path }) =>
           stub(
-            "export const useSyncExternalStore = (_, read) => (globalThis.said = read)()",
+            path === "vault"
+              ? "export const useSyncExternalStore = (_, read) => read()"
+              : "export const useSyncExternalStore = (_, read) => (globalThis.said = read)()",
           ),
         );
       },
     },
   ],
 });
-const { sync, useSync } = await import(
+const { sync, useSync, vault } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
@@ -222,7 +233,7 @@ function computer(web, songs) {
       globalThis.desk = async (cmd, req = {}) => {
         const key = req.op ? cmd + "/" + req.op : cmd;
         assert.ok(answers[key], key);
-        return structuredClone(answers[key](req));
+        return globalThis.structuredClone(answers[key](req));
       };
       await sync(() => {}, first, follow);
       const { text, problems } = globalThis.said();
@@ -456,7 +467,7 @@ test("following playlists never publishes to a different account or recreates a 
     pc = computer(web, "abc");
   pc.make("k1", "One", "ab");
   pc.make("k2", "Two", "ca");
-  const controller = new AbortController();
+  const controller = new globalThis.AbortController();
   const follow = {
     member: pc.answers["selecta/session"]().member,
     signal: controller.signal,
@@ -529,6 +540,74 @@ test("a pending selection belongs only to the account that queued it", async () 
   pc.answers["selecta/session"] = () => ({ ...account(), member: "first" });
   await pc.sync();
   assert.deepEqual(there(web), ["ab"]);
+});
+
+test("a temporary pause survives recording review but never follows a different account", async (t) => {
+  const pc = computer(website(), "ab");
+  pc.make("one", "Opening", "a");
+  pc.make("two", "Closing", "b");
+  const session = pc.answers["selecta/session"]();
+  pc.answers["selecta/session"] = () => ({
+    ...session,
+    configured: true,
+    vault: true,
+    member: "session-test",
+  });
+  let refused = false;
+  const holds = [];
+  pc.answers["selecta_vault/plan"] = ({ edit }) => {
+    assert.equal(edit, undefined);
+    return {
+      paused: true,
+      whole: true,
+      uploads: [],
+      downloads: [],
+      playlists: [],
+    };
+  };
+  pc.answers["selecta_vault/hold_sync"] = ({ paused }) => {
+    if (refused) throw Error("Hold refused");
+    holds.push(paused);
+  };
+  pc.answers["selecta_vault/stop"] = () => {};
+  globalThis.window = new globalThis.EventTarget();
+  await pc.sync();
+  let close = vault.startVault();
+  t.after(() => {
+    close();
+    delete globalThis.window;
+  });
+  await nextTurn();
+  refused = true;
+  await assert.rejects(vault.setVaultPaused(true), /Hold refused/);
+  assert.equal(vault.useVault().sessionPaused, false);
+  refused = false;
+  await vault.setVaultPaused(true);
+  const sending = pc.sync(["one"]);
+  await nextTurn();
+  assert.deepEqual(pc.writes, []);
+  close();
+  assert.equal(vault.useVault().member, undefined);
+  close = vault.startVault();
+  await nextTurn();
+  assert.equal(vault.useVault().sessionPaused, true);
+  refused = true;
+  await assert.rejects(vault.setVaultPaused(false), /Hold refused/);
+  assert.equal(vault.useVault().sessionPaused, true);
+  assert.deepEqual(pc.writes, []);
+  refused = false;
+  await vault.setVaultPaused(false);
+  await sending;
+  assert.deepEqual(pc.writes, ["keep a", "send Opening"]);
+  assert.equal(vault.useVault().plan.paused, true);
+  await vault.setVaultPaused(true);
+  const pending = pc.sync(["two"]);
+  await nextTurn();
+  vault.vaultAccount({ ...pc.answers["selecta/session"](), member: "other" });
+  await pending;
+  assert.deepEqual(pc.writes, []);
+  assert.equal(vault.useVault().sessionPaused, false);
+  assert.deepEqual(holds, [true, false, true]);
 });
 
 const desks = process.env.SELECTA_DESKS;

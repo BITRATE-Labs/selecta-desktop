@@ -21,6 +21,7 @@ type Notice = { id: string; old: Values; changed?: boolean };
 export type History = {
   from: string | null;
   shown: string;
+  done?: string[];
   told: Notice[];
   by: Record<string, string>;
   seen: Record<string, string>;
@@ -33,6 +34,7 @@ type Snapshot = {
   version: string;
 };
 type Operation = {
+  master?: "keep" | "use";
   set?: Values;
   app?: boolean;
   clear?: string[];
@@ -272,6 +274,9 @@ export function touchSetting(key: string) {
 }
 export function markNotesShown() {
   return write({ shown: true });
+}
+export function chooseMasterSettings(master: "keep" | "use") {
+  return write({ master });
 }
 export function setSettings(values: Values, app = false) {
   const set = Object.fromEntries(

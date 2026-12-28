@@ -15,6 +15,15 @@ impl Desk {
         Ok(Value::Null)
     }
 
+    pub(super) fn open_repository(&self) -> Result<Value> {
+        if self.qa.is_empty() {
+            crate::https::open_in_browser(&url::Url::parse(
+                "https://github.com/BITRATE-Labs/selecta-desktop",
+            )?)?;
+        }
+        Ok(Value::Null)
+    }
+
     pub(super) fn open_upload(self: &Arc<Self>) -> Result<Value> {
         if self.qa.is_empty() {
             crate::https::open_in_browser(&url::Url::parse(crate::https::SOUNDCLOUD_UPLOAD)?)?;

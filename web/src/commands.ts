@@ -92,7 +92,12 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
       url: new URL("/browser-stage/", location.href).href,
       clients: 0,
     }),
-    visuals: (args) => video.edit!(args.req as Record<string, unknown>),
+    visuals: (args) => {
+      const request = args.req as Record<string, unknown>;
+      if (request.action === "listener_link")
+        throw Error("The listener link belongs to this tab’s live output.");
+      return video.edit!(request);
+    },
     broadcast: (args) => video.stream!(args.req as Record<string, unknown>),
     audio_devices: (args) =>
       outputs.refresh!((args.req as { choose?: boolean }).choose === true),
@@ -126,6 +131,12 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
         "https://github.com/BITRATE-Labs/selecta-desktop/blob/main/docs/Privacy.md",
         "_blank",
         "noopener",
+      ),
+    repository_page: () =>
+      void window.open(
+        "https://github.com/BITRATE-Labs/selecta-desktop",
+        "_blank",
+        "noopener,noreferrer",
       ),
     // A tab has no window to drag, maximize or close. Its buttons are hidden.
     caption: (args) => {

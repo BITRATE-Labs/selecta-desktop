@@ -98,6 +98,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
     const list = byList.get(key);
     if (!list) return null;
     const local = !list.overlay;
+    const cloud = !!lib.catalog?.selecta_links?.[list.key];
     const locked = lib.catalog?.private_lists?.includes(list.key);
     const actions = (at: Point) => {
       if (kind === "bpSet") openBeatport?.({ playlist: key });
@@ -170,8 +171,13 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         {item(
           list.key,
           list.name,
-          locked ? "lock" : local ? "playlist" : "linkedList",
-          [list.note, list.warning, locked && "Private"]
+          locked ? "lock" : cloud ? "cloud" : local ? "playlist" : "linkedList",
+          [
+            list.note,
+            list.warning,
+            locked && "Private",
+            cloud && "Linked to a cloud playlist",
+          ]
             .filter(Boolean)
             .join(" · "),
           !!list.overlay?.placed.size,

@@ -182,8 +182,11 @@ footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
 /* Without the library this space belongs to the warning, even while
    it is empty. A warning can never resize a control under the pointer. */
 footer[data-inline-health] {
-  > .grow {
+  > .grow:not(.stemSlot) {
     display: none;
+  }
+  > .stemSlot {
+    flex: none;
   }
   .healthNote {
     display: flex;

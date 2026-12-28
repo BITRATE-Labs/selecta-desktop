@@ -530,16 +530,55 @@ fn state_events_are_json_with_one_entry_per_deck() {
     drop(link);
 }
 #[test]
+fn stage_dj_follows_the_live_deck_owner() {
+    use selecta_room::stage::{Access, Person, View};
+    let mut group = View::default();
+    let first = Actor::Dj(1);
+    let next = Actor::Dj(2);
+    for (role, name) in [(first, "One"), (next, "Two")] {
+        group.people.push(Person {
+            role,
+            name: name.into(),
+            live: true,
+            ..Person::default()
+        });
+    }
+    assert_eq!(deck_dj(&group, Some(first)), "One");
+    assert_eq!(deck_dj(&group, Some(next)), "Two");
+    assert_eq!(deck_dj(&group, None), "");
+    group.people[0].live = false;
+    group.people[1].access = Access::Listener;
+    assert_eq!(deck_dj(&group, Some(first)), "");
+    assert_eq!(deck_dj(&group, Some(next)), "");
+}
+#[test]
+fn solo_dj_is_scoped_to_this_session_and_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = visuals::Store::open(dir.path());
+    let set = |name: &str| store.command(dir.path(), &json!({"action":"solo_dj","name":name}));
+    assert_eq!(store.solo_dj(), "");
+    set("Solo").unwrap();
+    assert_eq!(store.solo_dj(), "Solo");
+    assert_eq!(visuals::Store::open(dir.path()).solo_dj(), "");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    set("").unwrap();
+    assert_eq!(store.solo_dj(), "");
+}
+#[test]
 fn loader_is_visible_only_for_the_matching_public_track() {
     let mut board = Board::default();
     let id = Id([7; 32]);
     board.decks[0].id = id;
     board.decks[1].id = id;
     board.decks[2].id = Id([8; 32]);
+    for deck in &mut board.decks[..3] {
+        deck.playing = true;
+    }
     let motion = json!({"decks": vec![json!({}); board.decks.len()]});
     let song = Song {
         id,
         loaded_by: "Ada".into(),
+        dj: "Two".into(),
         ..Song::default()
     };
     let mut hidden = song.clone();
@@ -554,6 +593,12 @@ fn loader_is_visible_only_for_the_matching_public_track() {
     assert_eq!(state["decks"][0]["shift"], -2);
     assert_eq!(state["decks"][1]["loaded_by"], "");
     assert_eq!(state["decks"][2]["loaded_by"], "");
+    assert_eq!(state["decks"][0]["dj"], "Two");
+    assert!(state["decks"][1].get("dj").is_none());
+    assert!(state["decks"][2].get("dj").is_none());
+    board.decks[0].playing = false;
+    let paused = state_json(&motion, &board, &board_levels(), 0., &songs);
+    assert!(paused["decks"][0].get("dj").is_none());
 }
 #[test]
 fn state_arrays_follow_the_board() {

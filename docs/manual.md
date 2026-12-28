@@ -439,9 +439,9 @@ Open **Audio → Master EQ & gain** or click **Master** in the mixer. The master
 
 Choose **Gentle** for slower changes, **Balanced** for the default response or **Fast** for quicker cuts and recovery. In **Advanced**, adjust **Attack**, **Recovery** and **Quiet hold** separately. The response then reads **Custom**. Quiet hold keeps a reduction through a breakdown so the returning beat doesn’t hit the limiter as hard. Choose a preset again to reset those three values together.
 
-New profiles use **Full mix**, 4 dB of headroom and no automatic boost. The compressor starts responding near the top of a full-scale channel at unity trim. The sum of two tracks can cross that level. There’s no makeup gain by default. Saved settings stay as you left them.
+New profiles use **3 bands**, 4 dB of headroom and up to 1 dB of lift. The compressor responds to bass, mids and highs separately. There’s no makeup gain by default. Existing profiles keep their settings. To try the new sound, stop playback and choose **Use new defaults** in **Help → What’s new**.
 
-**Boost limit** starts at 0 dB. Raise it to let Auto gain bring up quieter music. **Upward compression** is optional and shares that allowance while Auto gain is active. In **3 bands** mode, the table shows lift, compression and limiting for each band. See [how the meters work](Performance.md).
+**Boost limit** starts at 1 dB. **Upward compression** and Auto gain share that allowance. Set it to 0 dB to prevent automatic boosts while Auto gain is active. In **3 bands** mode, the table shows lift, compression and limiting for each band. See [how the meters work](Performance.md).
 
 **Peak limiter** and **Soft clip** start on with a −1.5 dBFS sample ceiling. Turning off Auto gain leaves peak limiting on. Bypassing the limiter requires confirmation and pauses Auto gain. Encoding or resampling can produce higher peaks.
 
@@ -465,6 +465,10 @@ Open **FX** beside the crossfader. Hover over an effect or use the arrow keys to
 The effect follows the EQ. You can preview it privately with the fader closed. **Pitch** changes the sound while the beat counter continues at the same speed. See **Layout** > **Mixer** to switch to sliders, hide controls or keep readouts visible.
 
 **Beat FX** beside the crossfader opens a second, independent effect. Select a channel, the master, the sampler or an assigned mic. Set the beat length and depth, then click the **Off** button to switch it on. Click again to bypass. The **Pads & FX** filter under Moves helps find these changes during review.
+
+## Background work
+
+Open **Background work** in the bottom bar to pause Vault sync, folder scans, track analysis or Studio stems. A job can finish the section it has started. **Pause all** leaves playback running. **Resume** restarts just the jobs that button paused. Closing the app ends the temporary pause.
 
 ## Parts and layers
 
@@ -493,7 +497,11 @@ When a layout needs new effects, **Preparing visuals** shows how many are ready.
 
 In Stacked view, use the switch beside **Mark mix**. **Bars** shows the master spectrum next to the waveforms. **Visuals** shows the live picture before any overlays OBS adds. **Off** returns the width to the waveforms. The monitor starts on the right and can move to the left. Showing it does not start a broadcast.
 
-To watch the live picture while mixing, choose **Monitor left** or **Monitor right** in Visuals, click a tile and return to Stacked. Hover over the monitor to swap sides or hide it. This shows the Selecta picture before OBS adds its own sources. With **Spout** it is the same picture OBS gets. Window capture can slow the interface and is omitted from the monitor to avoid capturing itself.
+In the Stacked view, open **Monitors** in the bottom bar. Set **Master** and **Live visuals** to **Left**, **Right** or **Off** independently. When both are on the same side, choose **Side by side**, **Master above** or **Live visuals above**. Unlock the layout and drag a divider to resize a monitor. The picture keeps its aspect ratio.
+
+In **Visuals**, choose **Full frame** and preview **Stream**. Waveforms, track names and DJ names follow up to two audible decks. Private tracks stay off the overlay. In a publicly listed room, enable **Show listener link** to display the short address. Use **Take** to send the layout to the audience. In **Layout**, click the eye beside a layer to hide it without deleting it. Use the switcher to preview transitions and glitches and choose the ones the Director can use.
+
+The **Live visuals** monitor shows the Selecta picture before OBS adds its own sources. With **Spout** it is the same picture OBS gets. Window capture can slow the interface and is omitted from the monitor to avoid capturing itself.
 
 Selecta connects by itself whenever OBS is open. It reads the port and password from OBS’s own settings each time and keeps no copy. For a portable OBS, or one started with another password, enter them in **Visuals → OBS**. Selecta remembers those until it closes. OBS has to run on this computer. The first connection turns the outputs you added to that scene collection back on. After an upgrade Selecta updates its picture in OBS by itself if OBS is idle. If OBS is live, choose **Repair** when it suits you. Manual source addresses are under **Audio → OBS → Advanced**.
 
@@ -516,7 +524,7 @@ Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The built-in
 
 ## A private set with a friend
 
-1. Open **B2B → Start a room**. Use **Copy link** to share the decks or **Radio link** to share the player. Guests can also enter the six-character code under **Join with a code**. For an unlisted room, choose **Create room code** first. Guests start as listeners. The owner can approve requests individually or enable **Automatically approve new DJ requests** for this session. **Direct DJ access** skips approval for anyone holding that private link. In a browser, listeners see only the songs they can hear, with **Show DJ view** for the decks. A DJ who joins mid-set in a browser hears a close mix at first, and the room's exact mix once the tracks on the decks are downloaded, usually within two minutes. The first computer keeps time until you pass leadership.
+1. Open **B2B → Start a room**. For an unlisted room, choose **Create room code** first. Pick a view and use **Copy link**. **Watch full decks** shows the live app without asking for a name. Press Escape to watch silently or enable sound to listen. **Compact decks** opens a smaller deck view. **Listen only** opens the player. Guests can also enter the six-character code under **Join with a code**. With **Allow requests to play** on, **Open Decks** lets a DJ enter a name and ask to play. The owner can approve requests individually or enable **Automatically approve new DJ requests** for this session. **Copy private DJ invite** gives anyone with that invite access as a DJ without approval. A DJ who joins mid-set in a browser hears a close mix at first, and the room's exact mix once the tracks on the decks are downloaded, usually within two minutes. The first computer keeps time until you pass leadership.
 2. Bring your own tracks. Selecting one for a deck shares audio with the room. Previews can send sections on hover or from the next playlist row. Turn them off in **Settings → Rooms → Share previews in B2B** or use the lock on private tracks and playlists. When you allow a locked track once, the other DJs see **Private track** unless you choose **Show title and artist for this load**. They can still hear the music and see timing, key and waveform. Anyone who receives the audio can identify or record it.
 3. Load a free deck, wait for **Ready** and press **Play**. All admitted DJs can control every deck by default. The room owner can turn off **Let all DJs control every deck** in the audience settings. With it off, open **Pass deck** and choose a friend. You keep control until they press **Accept deck**. Use **Release** to free a stopped deck. Each person starts and stops their own recording.
 4. Use **B2B → People** to pass leadership, manage access or start a vote. Before quitting as leader, wait for the next DJ to accept and get the **Leader** badge. If your connection drops, keep the window open for automatic recovery. Start a new recording after reconnecting. The [room guide](Rooms.md) covers handoffs, partial tracks, shared audio and privacy.

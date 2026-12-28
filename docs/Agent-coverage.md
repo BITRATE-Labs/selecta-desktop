@@ -168,6 +168,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `soundcloud_upload_page` | full | `POST /do` at Full, as the app sends it. |
 | `open_friends` | full | `POST /do` at Full, as the app sends it. |
 | `privacy_page` | full | `POST /do` at Full, as the app sends it. |
+| `repository_page` | full | `POST /do` at Full opens the Selecta repository on GitHub. |
 | `usage_settings` | full | `POST /do` at Full, as the app sends it. |
 | `usage_set` | route | `POST /settings` `usage_analytics` (Full). The project token is refused. |
 | `features` | full | `POST /do` at Full, as the app sends it. |

@@ -6,6 +6,7 @@ import { songMap, send, complain } from "./api";
 import { browserMusic } from "./browser-music";
 import { newPlaylist } from "./track-drag";
 import { SourceMenu } from "./source-row";
+import { openCloudPlaylists } from "./selecta-account";
 import { selectedEpoch } from "./rekordbox";
 import { Icon } from "./icons";
 import { type EditList, Flyout } from "./library-menus";
@@ -151,6 +152,19 @@ function playlistSharing(
         >
           <Icon name="cloud" size={14} />
           Keep in my vault…
+        </button>
+      )}
+      {keepInVault && lib.catalog?.selecta_links?.[menu.list.key] && (
+        <button
+          className="bare"
+          data-id="review-cloud-playlist"
+          onClick={() => {
+            menuAt(undefined);
+            openCloudPlaylists(menu.list.key);
+          }}
+        >
+          <Icon name="cloud" size={14} />
+          Review cloud playlist…
         </button>
       )}
       {openBeatport &&
@@ -356,6 +370,19 @@ export function SourceMenus({
               New playlist…
             </button>
             {newFolder}
+            {tree.keepInVault && (
+              <button
+                className="bare"
+                data-id="cloud-playlists"
+                onClick={() => {
+                  showAdd(undefined);
+                  openCloudPlaylists();
+                }}
+              >
+                <Icon name="cloud" size={14} />
+                Cloud playlists…
+              </button>
+            )}
             <button
               className="bare"
               data-id="import-list"

@@ -1,5 +1,5 @@
 import { localStorage } from "./window-storage.ts";
-import { useSetting, setSetting } from "./settings-store";
+import { useSetting } from "./settings-store";
 import { showsProgram } from "./desk-monitor";
 import { registerVisualActions } from "./agent-app";
 import { onProfileStorageFlush } from "./profile-storage";
@@ -12,12 +12,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import { send } from "./api";
+import { savedName } from "./name-step";
+import { djName } from "./shell-rules";
 import type { PreviewStats } from "./stage-resolution";
 import { builtIn, destinationName as label } from "./destinations";
 import type { Told } from "./visual-outputs";
 import { usual } from "./shader/director";
 import { enabled } from "./shader/scenes";
 import { parseLayout } from "./stage-layout";
+import { streamLayout } from "./stream-layout";
+import { useListenerLink } from "./visual-stream";
 import {
   mutateLayouts,
   noLayouts,
@@ -36,11 +40,12 @@ import {
   autoCue,
   stillOnCue,
   chooseClip,
-  hasWebcam,
+  introducesCapture,
   layersOf,
   loadVenue,
   sceneTargets,
   transitionMs,
+  type TakeMode,
   validMedia,
   type MusicCue,
   type Inventory,
@@ -136,10 +141,59 @@ function visibleScene(live: VisualScene, selected: string[], venue: Venue) {
   return { showing, pinned, follows, file, laptop };
 }
 
+function showsCredits(layout?: VisualScene) {
+  return layout?.zones.some(
+    (z) =>
+      z.content === "deck" &&
+      z.display === "playing" &&
+      !z.bypassed &&
+      z.titles !== "never" &&
+      z.opacity !== 0,
+  );
+}
+
+// A restored Program can start from the broadcast controls before Visuals opens.
+function useSoloCredit(loaded: boolean, base: string, requested: boolean) {
+  const [restored, setRestored] = useState("");
+  useEffect(() => {
+    if (loaded || !base) return;
+    let current = true;
+    void send<Inventory>("visuals", { action: "list" })
+      .then(({ shows }) => {
+        if (
+          current &&
+          Object.values(shows).some((p) => showsCredits(p?.layout))
+        )
+          setRestored(base);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [loaded, base]);
+
+  // A credit belongs to this DJ, never to a saved or exported scene.
+  const enabled = !!base && (loaded ? requested : restored === base);
+  useEffect(() => {
+    if (!enabled) return;
+    const credit = (name: string) => {
+      if (browserStage) browserStage.soloDj = name;
+      else void send("visuals", { action: "solo_dj", name }).catch(() => {});
+    };
+    const refresh = () => credit(djName(savedName()));
+    refresh();
+    window.addEventListener("selecta-profile", refresh);
+    return () => {
+      window.removeEventListener("selecta-profile", refresh);
+      credit("");
+    };
+  }, [enabled]);
+}
+
 /** One controller for the deck monitor, the switcher and the private layout editor. */
-export function useVisuals() {
+export function useVisuals(listenerRoom?: string) {
   const dock = useSetting("visuals.dock");
-  const moveDock = (side: string) => setSetting("visuals.dock", side);
+  const monitor = showsProgram(dock);
   const [open, display] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [stage, setStage] = useState<Stage>({});
@@ -151,7 +205,6 @@ export function useVisuals() {
   );
   const [shows, setShows] = useState(() => readShows(blank));
   const [auto, setAuto] = useState(false);
-  const [mode, setMode] = useState<"fade" | "cut">("fade");
   const [pending, setPending] = useState(false);
   const [measured, setMeasured] = useState<PreviewStats>();
   const [told, tell] = useState<Told>({});
@@ -185,25 +238,44 @@ export function useVisuals() {
   const state = shows[venue],
     { draft, program, selected, banks, bank, tags } = state;
   const current = banks[bank];
+  const mode: TakeMode = draft.sceneMix?.takeBeats ?? "fade";
   const rack = current.clips;
   const base = stage.url ?? "";
   const capture = useCaptureState(open, venue, draft, program);
+  const listener = useListenerLink(
+    listenerRoom,
+    !loaded || !!shows.simple.draft.streamPreset,
+    !loaded || !!shows.simple.program?.layout.streamPreset,
+    warn,
+  );
+  useSoloCredit(
+    loaded,
+    base,
+    !!(open && showsCredits(draft)) ||
+      Object.values(shows).some(({ program }) => showsCredits(program?.layout)),
+  );
   const sharesWindow = (scene?: VisualScene) =>
     scene?.zones.some((z) => z.id === "laptop" && z.content === "window");
   // Showing the window or the DJ's face starts with the DJ's own Take.
   const newWindow = (scene: VisualScene) =>
-      sharesWindow(scene) && !sharesWindow(program?.layout),
+      introducesCapture(scene, program?.layout, "window"),
     newWebcam = (scene: VisualScene) =>
-      hasWebcam(scene) && !hasWebcam(program?.layout),
+      introducesCapture(scene, program?.layout, "webcam"),
     needsOwnTake = (scene: VisualScene) =>
-      capture.host ? hasCapture(scene) : newWindow(scene) || newWebcam(scene);
+      (venue === "simple" &&
+        (listener.pending ||
+          (!!scene.streamPreset && !program?.layout.streamPreset))) ||
+      (capture.host ? hasCapture(scene) : newWindow(scene) || newWebcam(scene));
   useCameraNeed(loaded, shows);
   const signature = useMemo(() => JSON.stringify(draft), [draft]);
   const liveLayout = program?.layout;
   const liveSignature = useMemo(() => JSON.stringify(liveLayout), [liveLayout]);
   const active = ready === signature && !!base && !pending && capture.ready;
   // Edited in Layout, or never sent: only then there is something to compare.
-  const edited = signature !== liveSignature || capture.pending;
+  const edited =
+    signature !== liveSignature ||
+    capture.pending ||
+    (venue === "simple" && listener.pending);
   const direction = data.director ?? usual;
   const live = liveLayout ?? draft;
   const { showing, pinned, follows, file, laptop } = useMemo(
@@ -232,6 +304,14 @@ export function useVisuals() {
   const named = useMemo(
     () => savedLayouts.items.filter((item) => item.venue === venue),
     [savedLayouts.items, venue],
+  );
+  const chosenLayout = named.find((item) => item.id === pickedLayout[venue]);
+  const activeLayout = useMemo(
+    () =>
+      chosenLayout && JSON.stringify(chosenLayout.layout) === signature
+        ? chosenLayout.id
+        : undefined,
+    [chosenLayout, signature],
   );
   const stopAuto = () => {
     setAuto(false);
@@ -401,7 +481,7 @@ export function useVisuals() {
     return () => window.removeEventListener("open-visuals", show);
   }, [start]);
   useEffect(() => {
-    if (!loaded && !showsProgram(dock)) return;
+    const watching = loaded || monitor;
     let live = true;
     const read = () =>
       void send<Stage>("stage")
@@ -419,19 +499,22 @@ export function useVisuals() {
         .catch((e) => {
           if (live) warn(String(e));
         });
-    read();
-    const timer = browserStage ? undefined : setInterval(read, 2500);
+    if (watching) read();
+    const timer =
+      browserStage || !watching ? undefined : setInterval(read, 2500);
     window.addEventListener("stage-change", read);
     return () => {
       live = false;
       clearInterval(timer);
       window.removeEventListener("stage-change", read);
     };
-  }, [loaded, dock]);
-  function patch(update: Partial<Draft>, undo = true) {
-    if (update.draft && undo)
+  }, [loaded, monitor]);
+  function patch(update: Partial<Draft>, undo = true, to = venue) {
+    if (update.draft && undo) {
+      const { draft, selected } = shows[to];
       remember((h) => [...h.slice(-29), { draft, selected }]);
-    setShows((s) => ({ ...s, [venue]: { ...s[venue], ...update } }));
+    }
+    setShows((s) => ({ ...s, [to]: { ...s[to], ...update } }));
     edits.current++;
     setSaved(false);
   }
@@ -474,17 +557,19 @@ export function useVisuals() {
   useEffect(() => {
     if (loaded && !saved && !edited && !pending) void save();
   });
-  function chooseLayout(id: string) {
-    pickLayout((choices) => ({ ...choices, [venue]: id }));
+  function chooseLayout(id: string, to = venue) {
+    pickLayout((choices) => ({ ...choices, [to]: id }));
   }
 
   function recall(item: SavedLayout) {
-    if (pending || !named.includes(item)) return;
+    if (pending || !savedLayouts.items.includes(item)) return;
     try {
-      const preview = recallLayout(item, venue);
+      const preview = recallLayout(item, item.venue);
       warn("");
-      chooseLayout(item.id);
-      edit(preview);
+      if (item.venue !== venue) pickVenue(item.venue);
+      else stopAuto();
+      chooseLayout(item.id, item.venue);
+      patch(preview, true, item.venue);
     } catch (e) {
       warn(e instanceof Error ? e.message : String(e));
     }
@@ -519,6 +604,19 @@ export function useVisuals() {
   }
 
   function selectScene(layout: VisualScene) {
+    if (layout === streamLayout) {
+      if (pending || venue !== "simple") return;
+      chooseLayout("");
+      edit({
+        draft: {
+          ...layout,
+          sceneMix: draft.sceneMix,
+          deck_colors: draft.deck_colors,
+        },
+        selected: [layout.zones[0].id],
+      });
+      return;
+    }
     go(() => layout);
     patch({ selected: sceneTargets(layout) }, false);
   }
@@ -528,7 +626,7 @@ export function useVisuals() {
    * cannot bring back a webcam or window that is just leaving. */
   function publish(
     layout: VisualScene,
-    fade = mode,
+    fade: TakeMode = mode,
     to = venue,
     captureTake?: object,
   ) {
@@ -543,12 +641,23 @@ export function useVisuals() {
     return done;
   }
   /** Every way to the screen but the Take button. */
-  function take(layout: VisualScene, fade = mode) {
+  function take(layout: VisualScene, fade: TakeMode = mode) {
     if (base && !needsOwnTake(layout)) void publish(layout, fade);
+  }
+  async function takePreview(
+    layout: VisualScene,
+    fade: TakeMode = mode,
+    to = venue,
+    grant?: object,
+  ) {
+    const applied = await publish(layout, fade, to, grant);
+    if (applied && to === "simple" && last.current === layout)
+      listener.commit();
+    return applied;
   }
   async function put(
     layout: VisualScene,
-    fade: typeof mode,
+    fade: TakeMode,
     venue: Venue,
     before?: Program,
     captureTake?: object,
@@ -579,7 +688,12 @@ export function useVisuals() {
     }
   }
   /** On screen now. What is still being edited in Layout stays there. */
-  function go(change: (scene: VisualScene) => VisualScene, fade = mode) {
+  function go(
+    change: (scene: VisualScene) => VisualScene,
+    fade: TakeMode = program
+      ? (program.layout.sceneMix?.takeBeats ?? "fade")
+      : mode,
+  ) {
     stopAuto();
     warn("");
     try {
@@ -697,6 +811,12 @@ export function useVisuals() {
   }
 
   function pickVenue(next: Venue) {
+    if (next === venue) {
+      // A named layout is selected. Return to its template in Preview.
+      if (activeLayout)
+        edit({ draft: builtIn[next], selected: sceneTargets(builtIn[next]) });
+      return;
+    }
     stopAuto();
     music.current = undefined;
     remember([]);
@@ -737,7 +857,6 @@ export function useVisuals() {
 
   return {
     dock,
-    moveDock,
     open,
     display,
     start,
@@ -776,11 +895,10 @@ export function useVisuals() {
     needsOwnTake,
     newWebcam,
     newWindow,
-    publish,
+    listener,
+    publish: takePreview,
     warn,
     next,
-    mode,
-    setMode,
     ready,
     retry,
     onReady,
@@ -813,7 +931,9 @@ export function useVisuals() {
       named,
       layoutRevision: savedLayouts.revision,
       layoutError: savedLayouts.error,
-      chosenLayout: named.find((item) => item.id === pickedLayout[venue]),
+      chosenLayout,
+      activeLayout,
+      saved: savedLayouts.items,
       chooseLayout,
       recall,
       changeLayout,

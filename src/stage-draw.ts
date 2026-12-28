@@ -45,10 +45,14 @@ export type DeckView = {
   title: string;
   artist?: string;
   loadedBy?: string;
+  /** Current deck owner, or a public solo name when the layer is in use. */
+  dj?: string;
   playing: boolean;
   privateTrack: boolean;
   /** Audible at some point since it loaded. */
   heard: boolean;
+  /** Currently playing through both the channel and master. */
+  onAir?: boolean;
   /** Halo, smoothed 0..1 with a slow release. */
   glow: number;
   /** Post-fader level, smoothed (attack ~60 ms, release ~350 ms). */
@@ -187,6 +191,7 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
   if (s.clear) ctx.clearRect(0, 0, layout.w, layout.h);
   else ctx.fillRect(0, 0, layout.w, layout.h);
   layout.zones.forEach((zone, i) => {
+    if (zone.bypassed) return;
     ctx.save();
     // A turned surface cannot paint into neighbouring packed UVs or gutters.
     ctx.beginPath();
@@ -356,6 +361,7 @@ function shader(
     ...([zone.scene, wide * size, h * size, s.t, music] as const),
     zone.intensity,
     s.shaderScope,
+    layout.sceneMix,
   );
   if (!made)
     return zone.id.startsWith("ring-")

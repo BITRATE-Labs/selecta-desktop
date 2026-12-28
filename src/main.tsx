@@ -454,13 +454,14 @@ function helpMenu(show: ShowPanel, stepSetup: (step: 1 | 2) => void): Items {
       separate: true,
       find: "changes release notes changelog change log",
       id: "whats-new",
-      icon: "info",
+      icon: "clock",
       run: () => show("whats-new"),
     },
     {
-      name: "Version and updates…",
-      find: "about check update",
-      icon: "update",
+      name: "About Selecta…",
+      id: "about-selecta",
+      find: "version check updates github source code",
+      icon: "info",
       run: () => show("updates"),
     },
     ...(desktopSetup || analyticsConfigured

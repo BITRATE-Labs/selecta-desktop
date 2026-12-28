@@ -13,7 +13,7 @@ import {
 import { send, complain, type Library } from "./api";
 import { browserMusic } from "./browser-music";
 import { OpenBeatport } from "./beatport";
-import { useVaultPicker } from "./selecta-account";
+import { openCloudPlaylists, useVaultPicker } from "./selecta-account";
 import type { Point } from "./crate";
 import { acceptPlaylistCopy, holds, newPlaylist } from "./track-drag";
 import type { PlaylistGroup } from "./library-notes";
@@ -241,10 +241,9 @@ function listEdge({ view, id }: SourceTreeModel, end = false) {
   if (view.edges === "short") return null;
   const position = end ? "bottom" : "top";
   const label = "Scroll to " + position + " of playlists";
-  return (
+  const button = (
     <button
       type="button"
-      ref={end ? view.bottomButton : view.topButton}
       aria-label={label}
       aria-controls={id}
       disabled={view.edges === (end ? "end" : "start")}
@@ -253,9 +252,10 @@ function listEdge({ view, id }: SourceTreeModel, end = false) {
       data-hint={label}
       onClick={() => view.jumpTo(end)}
     >
-      <Icon name="toTop" size={16} />
+      <Icon name="toTop" size={14} />
     </button>
   );
+  return end ? <div className="sourceFoot">{button}</div> : button;
 }
 
 function sourceBar(tree: SourceTreeModel, newFolder: ReactNode) {
@@ -311,6 +311,18 @@ function sourceBar(tree: SourceTreeModel, newFolder: ReactNode) {
   const heading = (
     <div className="listHeading">
       <span>Playlists</span>
+      {tree.keepInVault && (
+        <button
+          type="button"
+          className="bare"
+          aria-label="Cloud playlists"
+          data-hint="Cloud playlists"
+          data-id="cloud-playlists"
+          onClick={() => openCloudPlaylists()}
+        >
+          <Icon name="cloud" size={14} />
+        </button>
+      )}
       {!browserMusic.selectaFiles && (
         <button
           className="bare importLists"

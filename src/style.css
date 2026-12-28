@@ -872,22 +872,72 @@ footer select {
 }
 footer .liveLoadControls {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex: none;
-  gap: 3px;
 }
-footer button.liveEntry {
-  width: 7.7em;
-  flex: none;
+footer .liveLoadControls .liveLoadToggle[aria-pressed="true"] {
+  border-radius: 3px 0 0 3px;
+  border-right: 0;
+  padding-right: 6px;
+}
+footer .liveEntry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40% 60%;
+  width: 12.5em;
+  border: 1px solid var(--accent);
+  border-radius: 0 3px 3px 0;
+  background: #101c22;
+}
+footer .liveEntry::before {
+  content: "";
+  position: absolute;
+  inset: 2px calc(60% + 1px) 2px 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+footer .liveEntry[data-early="true"]::before {
+  left: calc(40% + 1px);
+  right: 2px;
+}
+footer .liveEntry button.bare {
+  position: relative;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
   white-space: nowrap;
-  color: var(--accent);
-  background: #132a2d;
-  border-color: #295152;
+  background: transparent;
 }
-footer button.liveEntry[aria-pressed="true"] {
-  color: var(--amber);
-  background: #32291b;
-  border-color: #75562e;
+footer .liveEntry button[aria-pressed="true"] {
+  color: #082524;
+  font-weight: 750;
+}
+footer .liveEntry button[aria-pressed="false"]:enabled:hover {
+  color: var(--accent);
+}
+footer .liveEntry:has(:disabled)::before {
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: no-preference) {
+  footer .liveEntry::before {
+    transition:
+      left 145ms ease-out,
+      right 145ms ease-out;
+  }
+  footer .liveEntry button.bare {
+    transition: color 120ms ease-out;
+  }
+}
+footer .liveEntry button span:last-child,
+footer[data-without~="timing"] .liveEntry button span:first-child {
+  display: none;
+}
+footer[data-without~="timing"] .liveEntry button span:last-child {
+  display: inline;
+}
+footer[data-without~="timing"] .liveEntry {
+  width: 9em;
 }
 footer button.liveLoadToggle {
   flex: none;
@@ -941,15 +991,12 @@ footer .guide.bare {
   color: #ffda8c;
 }
 /* Keep the whole pair and mic state readable ahead of optional labels. */
-footer[data-without~="help"] > button:last-child span,
+footer[data-without~="help"] > .shortcutGuide span,
 footer[data-without~="monitor"] .monitorPicker span,
 footer[data-without~="monitor"] .speakerLevel button span,
 footer[data-without~="mark"] > [data-id="mark-mix"] span,
 footer[data-without~="library"] > [data-id="toggleLibrary"] span {
   display: none;
-}
-footer[data-without~="monitor"] .monitorPicker button:first-child svg {
-  display: block;
 }
 footer[data-without~="gaps"] {
   gap: 6px;

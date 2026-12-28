@@ -15,8 +15,6 @@ const source = `{
   window.failures=0;
   window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
     const q=a?.req;
-    if(q?.cmd==="obs_control"&&q.action==="startup")
-      return {stage:false,sound:false};
     if(q?.cmd==="visuals"&&q.action==="list")
       return structuredClone({media:[],layouts:{},shows:{simple:{revision:1,layout:draft}},library:{simple:saved},director:{every:8,uses:{}}});
     if(q?.cmd==="visuals"&&q.action==="take")takes++;

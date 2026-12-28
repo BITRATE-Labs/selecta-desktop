@@ -1,5 +1,6 @@
 import { useSetting, setSetting } from "./settings-store";
-import { LayerFields } from "./visual-layer-fields";
+import { LayerFields, LayerVisibility } from "./visual-layer-fields";
+import { Icon } from "./icons";
 import {
   useMemo,
   useRef,
@@ -9,6 +10,8 @@ import {
 } from "react";
 import { LayoutExchange } from "./visual-layout-exchange";
 import { LayoutLibrary } from "./visual-layout-library";
+import { ListenerOption } from "./visual-stream";
+import { streamLayout } from "./stream-layout";
 import type { VisualDesk } from "./visuals-control";
 import {
   browserVisualMedia,
@@ -52,6 +55,7 @@ const kinds = [
   "Webcam",
   "Waveform",
   "Track",
+  "Playing",
   "Chrome",
 ] as const;
 type LayerKind = (typeof kinds)[number];
@@ -63,6 +67,8 @@ function layerRect(kind: LayerKind, w: number, h: number) {
       return [w * 0.78, h * 0.05, w * 0.18, h * 0.16];
     case "Track":
       return [w * 0.04, h * 0.71, w * 0.44, h * 0.17];
+    case "Playing":
+      return [w * 0.035, h * 0.41, w * 0.26, h * 0.36];
     case "Webcam":
       return [w * 0.71, h * 0.05, w * 0.25, h * 0.25];
     case "Waveform":
@@ -89,10 +95,11 @@ function newLayer(
     content:
       kind === "Logo"
         ? "image"
-        : kind === "Track"
+        : kind === "Track" || kind === "Playing"
           ? "deck"
           : kind.toLowerCase(),
-    display: kind === "Track" ? "track" : "standard",
+    display:
+      kind === "Playing" ? "playing" : kind === "Track" ? "track" : "standard",
     deck: "loudest",
     titles: "audible",
     blend: kind === "Clip" ? "screen" : "normal",
@@ -126,6 +133,61 @@ function LayerOrder({
   );
 }
 
+function LayerList({
+  zones,
+  ids,
+  simple,
+  select,
+  toggle,
+  change,
+}: {
+  zones: VisualScene["zones"];
+  ids: string[];
+  simple: boolean;
+  select: (ids: string[]) => void;
+  toggle: (id: string) => void;
+  change: (id: string, patch: { bypassed?: boolean }) => void;
+}) {
+  const [multiple, setMultiple] = useState(false);
+  const many = multiple && zones.length > 1;
+  return (
+    <div className="vlLayers">
+      <h3>{simple ? "Layers · back to front" : "Surfaces"}</h3>
+      {zones.length > 1 && (
+        <button
+          className="vlMultiple"
+          type="button"
+          aria-pressed={many}
+          data-hint="Click rows to add or remove them from the selection. Shift-click also works."
+          onClick={() => setMultiple(!many)}
+        >
+          Select multiple
+        </button>
+      )}
+      {zones.map((z) => (
+        <div key={z.id} className="vlItem">
+          <button
+            type="button"
+            className="vlPick"
+            aria-pressed={ids.includes(z.id)}
+            data-hint={[z.id, z.src, z.mask && "Mask · " + z.mask]
+              .filter(Boolean)
+              .join(" · ")}
+            onClick={(e) => {
+              if (many || e.shiftKey || e.ctrlKey || e.metaKey) toggle(z.id);
+              else select([z.id]);
+            }}
+          >
+            <span>{z.id}</span>
+            <small>{z.bypassed ? "Hidden" : z.content}</small>
+          </button>
+          <LayerVisibility layer={z} change={(patch) => change(z.id, patch)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function InspectorHeader({
   count,
   surface,
@@ -151,9 +213,16 @@ function InspectorHeader({
 }) {
   return (
     <>
-      <h3>{count === 1 ? primary.id : count + " surfaces"}</h3>
+      <h3>
+        {count === 1 ? primary.id : count + (simple ? " layers" : " surfaces")}
+      </h3>
       <div className="vlIsolated">
-        {defer && !test ? (
+        {primary.bypassed ? (
+          <div className="vlHiddenLayer">
+            <Icon name="hide" size={24} />
+            <span>{primary.id} hidden in Preview</span>
+          </div>
+        ) : defer && !test ? (
           <VisualLoading />
         ) : (
           <StageMonitor layout={surface} base={base} test={test} />
@@ -372,12 +441,27 @@ export function VisualLayout({
       }}
     >
       <div className="vlList">
-        <LayoutLibrary key={desk.venue} desk={desk} />
-        <LayoutExchange
-          key={w}
-          layout={layout}
-          media={media}
-          apply={(scene) => commit(() => scene)}
+        {simple && (
+          <button
+            type="button"
+            className="vlGroup"
+            data-id="stream-layout"
+            aria-pressed={!!layout.streamPreset}
+            disabled={desk.pending}
+            data-hint="Preview a visual with Now playing credits and waveforms"
+            onClick={() => desk.selectScene(streamLayout)}
+          >
+            Stream layout
+          </button>
+        )}
+        <LayerList
+          key={"layers-" + desk.venue}
+          zones={zones}
+          ids={ids}
+          simple={simple}
+          select={select}
+          toggle={toggle}
+          change={(id, change) => commit(() => editZones(layout, [id], change))}
         />
         {simple && (
           <>
@@ -389,33 +473,24 @@ export function VisualLayout({
                   !media.includes("chrome-logo.png")) ? null : (
                   <button
                     key={kind}
+                    data-hint={
+                      kind === "Playing"
+                        ? "Show playing tracks and DJ names in deck colors"
+                        : undefined
+                    }
                     onClick={(e) => addLayer(kind, e.nativeEvent)}
                   >
-                    {kind === "Chrome" ? "3D logo" : kind}
+                    {kind === "Chrome"
+                      ? "3D logo"
+                      : kind === "Playing"
+                        ? "Now playing"
+                        : kind}
                   </button>
                 ),
               )}
             </div>
           </>
         )}
-        <h3>{simple ? "Layers · back to front" : "Surfaces"}</h3>
-        {zones.map((z) => (
-          <div key={z.id} className="vlItem">
-            <input
-              aria-label={"Include " + z.id}
-              type="checkbox"
-              checked={ids.includes(z.id)}
-              onChange={() => toggle(z.id)}
-            />
-            <button
-              aria-pressed={ids.includes(z.id)}
-              onClick={(e) => (e.shiftKey ? toggle(z.id) : select([z.id]))}
-            >
-              <span>{z.id}</span>
-              <small>{z.content}</small>
-            </button>
-          </div>
-        ))}
         {groups.length > 0 && <h3>Groups</h3>}
         {groups.map((group) => (
           <button
@@ -428,6 +503,13 @@ export function VisualLayout({
             {group}
           </button>
         ))}
+        <LayoutLibrary key={desk.venue} desk={desk} />
+        <LayoutExchange
+          key={w}
+          layout={layout}
+          media={media}
+          apply={(scene) => commit(() => scene)}
+        />
       </div>
       <div className="vlWork">
         <div className="vlRow">
@@ -460,7 +542,7 @@ export function VisualLayout({
             </div>
             {test && <StageMonitor layout={layout} base={base} test />}
             {(ghost ?? layout).zones.map((z) => {
-              if (z.content === "badge") return null;
+              if (z.content === "badge" || z.bypassed) return null;
               const [x, y, rw, rh] = pixels(z, layout.size);
               const style = {
                 left: (x / w) * 100 + "%",
@@ -525,6 +607,7 @@ export function VisualLayout({
             )}
           </div>
         </div>
+        <ListenerOption desk={desk} />
         {error && <div role="alert">{error}</div>}
       </div>
       <div className="vlInspector" key={ids.join(",")}>

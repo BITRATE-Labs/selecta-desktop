@@ -93,3 +93,31 @@ test("older partial history can still merge an independent choice", () => {
   assert.equal(saved.about.shown, "0.8.1");
   assert.deepEqual(saved.about.done, ["first"]);
 });
+
+test("reading notes in a second tab cannot undo a master choice", () => {
+  const before = encode({ about: base });
+  const output = { multiband: true, upward: true, lift_max: 1 };
+  const done = [...base.done, "master-dynamics-v1"];
+  const latest = encode({ output, about: { ...base, done } });
+  // An older profile had no output entry. Both tabs restored the old
+  // default when they opened. Only the first tab adopted the new sound.
+  const next = encode({
+    output: { multiband: false, upward: false, lift_max: 2 },
+    about: { ...base, shown: "0.8.2" },
+  });
+  const saved = decode(mergeSettings(latest, before, next));
+  assert.deepEqual(saved.output, output);
+  assert.deepEqual(saved.about.done, done);
+  assert.equal(saved.about.shown, "0.8.2");
+});
+
+test("the first master choice wins across tabs and later edits still save", () => {
+  const output = { multiband: false, upward: false, headroom: 6 };
+  const before = encode({ output, about: base });
+  const about = { ...base, done: [...base.done, "master-dynamics-v1"] };
+  const kept = encode({ output, about });
+  const edited = { ...output, multiband: true, upward: true };
+  const next = encode({ output: edited, about });
+  assert.deepEqual(decode(mergeSettings(kept, before, next)).output, output);
+  assert.deepEqual(decode(mergeSettings(kept, kept, next)).output, edited);
+});

@@ -183,7 +183,21 @@ header .playRequest > b {
   white-space: nowrap;
 }
 
+.captionLookup {
+  flex: 1 0 46px;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  container: lookup / inline-size;
+}
+.captionLookup ~ .profileDrag {
+  flex: 0 0 6px;
+}
 header .deskSearch {
+  width: min(32rem, 76%);
+  min-width: 32px;
+  padding-inline: 7px;
+  justify-content: flex-start;
   gap: 6px;
   height: 28px;
   border-color: #373d48;
@@ -191,9 +205,24 @@ header .deskSearch {
   color: var(--ink);
 }
 header .deskSearch kbd {
+  margin-left: auto;
   background: transparent;
   padding: 0 3px;
   color: var(--muted);
+}
+@container lookup (max-width: 17em) {
+  header .deskSearch kbd {
+    display: none;
+  }
+}
+@container lookup (max-width: 10em) {
+  header .deskSearch {
+    width: 32px;
+    justify-content: center;
+  }
+  header .deskSearch span {
+    display: none;
+  }
 }
 .presetPicker {
   position: relative;
@@ -229,7 +258,7 @@ header .deskSearch kbd {
 /* What gives way when the bar is full. Caption adds these one by one, in this
    order, until the rest fits. */
 header[data-without~="names"] {
-  & :is(.roomLeader, .updateButton, .voiceJoin, .deskSearch) > span,
+  & :is(.roomLeader, .updateButton, .voiceJoin) > span,
   & .recordModes span {
     display: none;
   }
@@ -304,12 +333,11 @@ header[data-without~="menus"] {
 }
 header[data-without~="clip"] .liveClip,
 header[data-without~="panels"] nav [data-panel],
-header[data-without~="visuals"] .deskSearch kbd,
 header[data-without~="visuals"] .vjQuick,
 header[data-without~="modes"]
   :is(.recordModes, .practiceTools, .presetPicker, .roomLeader, .reactButton),
 header[data-without~="clock"] .performanceClock,
-header[data-without~="clock"] .deskSearch {
+header[data-without~="clock"] .captionLookup {
   display: none;
 }
 /* The words left stop growing with the text size. */
@@ -484,8 +512,11 @@ header .roomCaption {
   header button.profileButton {
     max-width: 90%;
   }
+  .captionLookup ~ button.profileButton {
+    max-width: calc(100% - 54px);
+  }
 }
-@container identity (max-width: 105px) {
+@container identity (max-width: 140px) {
   .profileName {
     display: none;
   }

@@ -6,8 +6,8 @@ import {
   desktopInvite,
   djLink,
   deskInvite,
-  listenerLink,
   roomLink,
+  type RoomSurface,
   pastedCode,
   publicCode,
   resolvePublic,
@@ -22,6 +22,7 @@ import { getVrdexProfile } from "./vrdex-data";
 import { djName, nameLimit } from "./shell-rules";
 import {
   joinedWith,
+  request as askToPlay,
   listPublicRooms,
   startWith,
   type Listing,
@@ -48,6 +49,7 @@ export function useCopied() {
 }
 function Invite({ room }: { room: Room }) {
   const [copied, copy] = useCopied();
+  const [surface, chooseSurface] = useState<RoomSurface>("watch");
   const [manual, show] = useState("");
   const [failedCopy, copyFailed] = useState(false);
   async function share(value: string) {
@@ -77,8 +79,9 @@ function Invite({ room }: { room: Room }) {
     owner && settings?.listing === null && status === "Listener code off";
   const id = !pending && !failed && room.public_id;
   const code = id && publicCode(id);
-  const link = id && roomLink(id);
-  const radio = id && listenerLink(id);
+  const selected =
+    surface === "join" && !settings?.requests ? "watch" : surface;
+  const link = id && roomLink(id, undefined, selected);
   const changeCode = (enabled: boolean) =>
     void issue("manage", {
       change: {
@@ -124,26 +127,37 @@ function Invite({ room }: { room: Room }) {
       )}
       {pending && <span role="status">Creating room code…</span>}
       {failed && <span role="alert">{status}</span>}
-      {link && code && radio && (
+      {link && code && (
         <>
-          {button(
-            "Copy link",
-            link,
-            "copy-link",
-            "Opens as a listener",
-            "primaryLink",
-          )}
+          <div className="roomLinkPicker">
+            <select
+              aria-label="Open link in"
+              value={selected}
+              data-id="link-view"
+              onChange={(e) => {
+                chooseSurface(e.target.value as RoomSurface);
+                show("");
+              }}
+            >
+              <option value="watch">Watch full decks</option>
+              <option value="compact">Compact decks</option>
+              <option value="listen">Listen only</option>
+              {settings?.requests && <option value="join">Open Decks</option>}
+            </select>
+            {button(
+              "Copy link",
+              link,
+              "copy-link",
+              selected === "join"
+                ? "Enter a DJ name and ask to play"
+                : "Opens as a listener",
+              "primaryLink",
+            )}
+          </div>
           <div className="codeGroup">
             <code className="roomCode">{code}</code>
             {button("Copy code", code, "copy-invite", undefined)}
           </div>
-          {button(
-            "Radio link",
-            radio,
-            "copy-listener",
-            "Listen only",
-            "listenerInvite",
-          )}
         </>
       )}
       {owner && (hidden || pending || failed) && (
@@ -159,7 +173,7 @@ function Invite({ room }: { room: Room }) {
       )}
       {invitation &&
         button(
-          "Copy DJ link",
+          "Copy private DJ invite",
           invitation,
           "copy-dj-link",
           "Anyone with this link can join as a DJ without approval.",
@@ -205,6 +219,12 @@ function InvitePreview({
   s: Snapshot;
   close: () => void;
 }) {
+  const watching = code.length === 6;
+  const [openDecks] = useState(
+    () => watching && location.hash.startsWith("#open="),
+  );
+  const aim = useRef<"watch" | "play">("watch");
+  const submitted = useRef(false);
   const [nickname, rename] = useState("");
   const [volume, level] = useState(initialRoomVolume(s.audio.local.speakers));
   const [error, warn] = useState("");
@@ -257,9 +277,21 @@ function InvitePreview({
   }, []);
   useEffect(() => {
     if (cancelled.current || !requested || connection !== 2) return;
-    const chosen = djName(nickname) || guest;
+    const chosen =
+      watching && aim.current === "watch" ? guest : djName(nickname) || guest;
     if (chosen === connected.current) {
+      if (submitted.current) return;
+      if (aim.current === "play") {
+        // A request can only be sent as the named listener on the new
+        // connection. The host's normal approval rules still apply.
+        const me = room?.people.find((p) => p.role === s.room?.role);
+        if (!s.room?.online || !me || me.name !== chosen) return;
+        if (me.access === "listener" && room?.settings?.requests)
+          void askToPlay();
+      }
+      submitted.current = true;
       if (chosen !== guest) saveName(chosen);
+      if (watching) window.dispatchEvent(new Event("selecta-watch-ready"));
       close();
     } else void enter(chosen);
   });
@@ -268,6 +300,7 @@ function InvitePreview({
     cancelled.current = true;
     try {
       await preview.cancel();
+      if (watching) window.dispatchEvent(new Event("selecta-watch-ready"));
       close();
     } catch (err) {
       cancelled.current = false;
@@ -275,16 +308,36 @@ function InvitePreview({
       warn(String(err));
     }
   };
+  const watch = () => {
+    aim.current = "watch";
+    request(true);
+    if (connection === 0)
+      void enter(watching ? guest : djName(nickname) || guest);
+  };
+  const offer = openDecks && room?.settings?.requests;
   return (
-    <Pop title={title} close={leave}>
+    <Pop title={title} close={watching && !error ? watch : leave}>
       <form
         className="invitePreview"
         onSubmit={(e) => {
           e.preventDefault();
-          request(true);
-          if (connection === 0) void enter(djName(nickname) || guest);
+          if (offer && !error) {
+            aim.current = "play";
+            request(true);
+          } else watch();
         }}
       >
+        {watching && (
+          <p className="watchAsGuest">
+            {openDecks
+              ? offer
+                ? "Enter your DJ name to ask for a deck."
+                : room
+                  ? "Requests are closed. You can still watch the set."
+                  : "Connecting to Open Decks…"
+              : "Watch the decks and hear the set as a listener."}
+          </p>
+        )}
         <label>
           Volume{" "}
           <input
@@ -302,32 +355,55 @@ function InvitePreview({
             }}
           />
         </label>
-        <input
-          type="text"
-          aria-label="Nickname"
-          autoComplete="off"
-          placeholder="Nickname (optional)"
-          maxLength={nameLimit}
-          value={nickname}
-          onChange={(e) => rename(e.target.value)}
-        />
+        {(!watching || offer) && (
+          <input
+            type="text"
+            aria-label={offer ? "DJ name" : "Nickname"}
+            autoComplete="off"
+            placeholder={offer ? "Your DJ name" : "Nickname (optional)"}
+            disabled={requested}
+            maxLength={nameLimit}
+            value={nickname}
+            onChange={(e) => rename(e.target.value)}
+          />
+        )}
         {error && <p role="alert">{error}</p>}
         <button
           type="submit"
           data-id="watch-live"
           className="primary"
-          disabled={requested}
+          disabled={requested || (!!offer && !error && !djName(nickname))}
         >
-          {requested ? "Joining…" : error ? "Try again" : "Join room"}
+          {requested
+            ? "Joining…"
+            : error
+              ? "Try again"
+              : offer
+                ? "Request to play"
+                : watching
+                  ? "Watch live"
+                  : "Join room"}
         </button>
-        {desktopInvite(code) && (
+        {offer && !requested && !error && (
+          <button type="button" className="bare" onClick={watch}>
+            Watch instead
+          </button>
+        )}
+        {watching && (error || requested) && (
+          <button type="button" className="bare" onClick={leave}>
+            Leave
+          </button>
+        )}
+        {!watching && desktopInvite(code) && (
           <a className="openDesktop" href={desktopInvite(code)}>
             Open in Selecta for Windows
           </a>
         )}
-        <a href="/download" target="_blank" rel="noreferrer">
-          Download for Windows
-        </a>
+        {!watching && (
+          <a href="/download" target="_blank" rel="noreferrer">
+            Download for Windows
+          </a>
+        )}
       </form>
     </Pop>
   );

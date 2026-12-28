@@ -133,7 +133,13 @@ impl Desk {
     pub(super) fn preferences(&mut self, cmd: &str, v: &Value) -> Result<Value> {
         let core = &self.core;
         Ok(match cmd {
-            "settings" => core.preferences.request(v)?,
+            "settings" => {
+                ensure!(
+                    v["master"] != "use" || self.joining.is_none(),
+                    "Finish joining the room first"
+                );
+                return core.settings_request(v);
+            }
             "midi_pickup" => {
                 let before = core.preferences.section::<Pickup>("pickup.");
                 let next: Pickup = serde_json::from_value(v.clone())?;

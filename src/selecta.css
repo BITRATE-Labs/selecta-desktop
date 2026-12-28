@@ -1,5 +1,6 @@
 dialog:has(.selPanes) {
-  width: min(91rem, 94vw);
+  width: min(98rem, 94vw);
+  height: min(82vh, 75rem);
 }
 dialog:has(.selecta) {
   padding: clamp(14px, 2.5vmin, 26px);
@@ -54,6 +55,10 @@ dialog:has(.selConnect) .popHead {
   overflow-wrap: anywhere;
   min-height: 0;
 }
+.selecta:has(.selPanes) {
+  flex: 1;
+  overflow: auto;
+}
 .selecta > :not(.selPanes) {
   flex: none;
 }
@@ -89,7 +94,9 @@ dialog:has(.selConnect) .popHead {
 }
 .selPanes {
   display: grid;
+  flex: 1;
   grid-template-columns: minmax(0, 31%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   border: 1px solid var(--line);
   border-radius: 7px;
   background: #11161f;
@@ -139,14 +146,13 @@ dialog:has(.selConnect) .popHead {
 }
 .selPages,
 .selTracks {
-  max-height: clamp(9em, 38vh, 25em);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0;
   margin: 0;
 }
 .selPages {
-  max-height: clamp(8em, 32vh, 20em);
+  flex: 1;
   min-height: 2.5em;
 }
 .selPages .selMore {
@@ -341,10 +347,6 @@ dialog .selecta .selConnect .selContinue {
     align-items: center;
     gap: 0.65em;
   }
-  .selPages,
-  .selTracks {
-    max-height: max(8em, 33vh);
-  }
   .selLists,
   .selReview {
     padding: 0.6em;
@@ -364,13 +366,15 @@ dialog .selecta .selConnect .selContinue {
 @media (max-width: 680px) {
   .selPanes {
     grid-template-columns: 100%;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .selPanes:has(.selLists:not(:empty)) {
+    grid-template-rows: minmax(7em, 34%) minmax(9em, 1fr);
+    min-height: 16em;
   }
   .selLists {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-  }
-  .selPages {
-    max-height: 8em;
   }
 }
 

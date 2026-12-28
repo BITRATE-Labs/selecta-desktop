@@ -18,6 +18,8 @@ pub(in crate::desk) struct Vault {
     list: Vec<Transfer>,
     running: bool,
     background: bool,
+    /// Session-only hold for automated checks and playlist sync.
+    sync_paused: bool,
     count: u64,
     /// What the window last saw, so it can only ask for an entry by name.
     shelf: Vec<Stored>,
@@ -44,6 +46,8 @@ struct Transfer {
     what: What,
     #[serde(skip)]
     partial: Partial,
+    #[serde(skip)]
+    sync: bool,
 }
 #[derive(Clone)]
 enum What {
@@ -78,7 +82,7 @@ impl Vault {
                 .any(|t| matches!(t.step, Step::Waiting | Step::Working))
     }
 
-    fn add(&mut self, name: String, size: u64, what: What) {
+    fn add(&mut self, name: String, size: u64, what: What, sync: bool) {
         self.count += 1;
         self.list.push(Transfer {
             number: self.count,
@@ -90,12 +94,25 @@ impl Vault {
             up: matches!(what, What::Keep { .. }),
             what,
             partial: Partial::default(),
+            sync,
         });
     }
     fn working(&mut self, number: u64) -> Option<&mut Transfer> {
         self.list
             .iter_mut()
             .find(|t| t.number == number && t.step == Step::Working)
+    }
+    // Yield at a chunk boundary. Never sleep here, since the caller holds
+    // the account read lock until its request returns to the window.
+    fn advance(&mut self, number: u64) -> Option<&mut Transfer> {
+        let paused = self.sync_paused;
+        let t = self.working(number)?;
+        if paused && t.sync {
+            t.step = Step::Waiting;
+            t.note.clear();
+            return None;
+        }
+        Some(t)
     }
     fn stop(&mut self) {
         for t in &mut self.list {
@@ -128,7 +145,8 @@ impl Vault {
         json!({"running":self.running,"background":self.background,"bytes":bytes,"total":total,"count":self.list.len(),"complete":complete,"failed":failed,"current":current})
     }
     fn status(&self) -> Value {
-        json!({"running":self.running,"background":self.background,"transfers":self.list})
+        let held = !self.running && self.list.iter().any(|t| t.sync && t.step == Step::Waiting);
+        json!({"running":self.running,"held":held,"background":self.background,"transfers":self.list})
     }
 }
 /// One transfer's way to report progress and to learn that it has to end.
@@ -147,7 +165,7 @@ impl<'a> Gate<'a> {
         let background = !desk.quiet();
         let size = {
             let mut q = desk.vault.lock();
-            let t = q.working(number)?;
+            let t = q.advance(number)?;
             t.done = bytes;
             let size = t.size;
             q.background = background;
@@ -175,7 +193,7 @@ impl<'a> Gate<'a> {
         self.done.set(self.done.get().saturating_add(bytes as u64));
         {
             let mut q = self.desk.vault.lock();
-            let Some(t) = q.working(self.number) else {
+            let Some(t) = q.advance(self.number) else {
                 return false;
             };
             t.done = self.done.get().min(t.size);
@@ -195,7 +213,7 @@ impl<'a> Gate<'a> {
         self.due.set(due);
         while let Some(left) = due.checked_duration_since(Instant::now()) {
             thread::sleep(left.min(Duration::from_millis(40)));
-            if self.desk.vault.lock().working(self.number).is_none() {
+            if self.desk.vault.lock().advance(self.number).is_none() {
                 return false;
             }
         }
@@ -311,6 +329,19 @@ impl Desk {
         match op {
             "status" => {}
             "stop" => self.vault.lock().stop(),
+            "hold_sync" | "continue_sync" => {
+                let owner: String = field(v, "member")?;
+                ensure!(
+                    self.services.selecta_member().as_ref() == Some(&owner),
+                    "Selecta account changed."
+                );
+                if op == "hold_sync" {
+                    self.vault.lock().sync_paused = field(v, "paused")?;
+                    return Ok(Value::Null);
+                }
+                ensure!(!self.vault.lock().sync_paused, "Sync is paused.");
+                self.vault_run();
+            }
             "keep" => self.queue_selected(v)?,
             "get" => self.queue_downloads(v)?,
             "retry" => self.retry_vault()?,
@@ -363,7 +394,7 @@ impl Desk {
                 rows.push((vault_name(&entry), size, What::Keep { id, alone }));
             }
         }
-        self.vault_queue(rows);
+        self.vault_queue(rows, v["sync"] == true && !alone);
         Ok(())
     }
     fn queue_downloads(&self, v: &Value) -> Result<()> {
@@ -380,23 +411,24 @@ impl Desk {
                 Ok((item.name.clone(), item.size, What::Get(item.clone())))
             })
             .collect::<Result<_>>()?;
-        self.vault_queue(rows);
+        self.vault_queue(rows, v["sync"] == true);
         Ok(())
     }
     fn prioritize_download(&self, item: Stored) -> u64 {
         let id = item.id;
         let mut q = self.vault.lock();
-        if !q.running {
+        if !q.unfinished() {
             q.list.clear();
         }
         let found = q.list.iter().position(|t| {
             t.what.target() == (false, id) && matches!(t.step, Step::Waiting | Step::Working)
         });
         let pos = found.unwrap_or_else(|| {
-            q.add(item.name.clone(), item.size, What::Get(item));
+            q.add(item.name.clone(), item.size, What::Get(item), false);
             q.list.len() - 1
         });
-        let t = q.list.remove(pos);
+        let mut t = q.list.remove(pos);
+        t.sync = false;
         let number = t.number;
         q.list.insert(0, t);
         number
@@ -462,6 +494,7 @@ impl Desk {
             let mut q = self.vault.lock();
             q.list.clear();
             q.shelf.clear();
+            q.sync_paused = false;
         }
         // A failed write must never put a signed-out member's cache back.
         let cleared = {
@@ -542,10 +575,10 @@ impl Desk {
         }
         Ok(json!({"ready":ready,"skipped":skipped}))
     }
-    fn vault_queue(&self, rows: Vec<(String, u64, What)>) {
+    fn vault_queue(&self, rows: Vec<(String, u64, What)>, sync: bool) {
         {
             let mut q = self.vault.lock();
-            if !q.running {
+            if !q.unfinished() {
                 q.list.clear();
             }
             let mut targets: std::collections::HashSet<_> = q
@@ -556,7 +589,7 @@ impl Desk {
                 .collect();
             for (name, size, what) in rows {
                 if targets.insert(what.target()) {
-                    q.add(name, size, what);
+                    q.add(name, size, what, sync);
                 }
             }
         }
@@ -576,7 +609,11 @@ impl Desk {
         loop {
             let next = {
                 let mut q = self.vault.lock();
-                let next = q.list.iter_mut().find(|t| t.step == Step::Waiting);
+                let paused = q.sync_paused;
+                let next = q
+                    .list
+                    .iter_mut()
+                    .find(|t| t.step == Step::Waiting && !(paused && t.sync));
                 if let Some(t) = next {
                     t.step = Step::Working;
                     Some((t.number, t.what.clone(), std::mem::take(&mut t.partial)))
@@ -592,7 +629,9 @@ impl Desk {
                 // Learn the website's files for them, then save once. The next
                 // look at the vault repairs a failure.
                 kept = false;
-                let _ = self.vault_refresh();
+                if !self.vault.lock().sync_paused {
+                    let _ = self.vault_refresh();
+                }
                 let _ = self.keep_selecta(|_| Ok(()));
                 continue;
             };
@@ -604,6 +643,11 @@ impl Desk {
                 .iter_mut()
                 .find(|t| t.number == number)
             {
+                if t.step == Step::Waiting {
+                    // A download retains its partial file. An interrupted
+                    // single-request upload restarts only the current file.
+                    t.done = partial.bytes();
+                }
                 t.partial = partial;
             }
         }
@@ -694,6 +738,7 @@ impl Desk {
     fn vault_offline(&self, number: u64) -> bool {
         let mut lost = false;
         while self.services.selecta_ready()
+            && self.vault.lock().advance(number).is_some()
             && self
                 .services
                 .selecta_post("api/vault/list", &json!({}))
@@ -702,7 +747,7 @@ impl Desk {
             lost = true;
             let end = Instant::now() + RETRY;
             while Instant::now() < end {
-                match self.vault.lock().working(number) {
+                match self.vault.lock().advance(number) {
                     Some(t) => t.note = "Can’t reach Selecta. Trying again.".into(),
                     None => return true,
                 }

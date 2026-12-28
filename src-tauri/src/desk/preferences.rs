@@ -174,7 +174,9 @@ mod tests {
         let p = open(root)?;
         let midi = Midi::using(root.join("midi.json"), p.clone());
         let current = p.request(&json!({"first":{},"from":"0.8.0"}))?;
-        assert_eq!(current["values"].as_object().unwrap().len(), 3);
+        assert_eq!(current["values"].as_object().unwrap().len(), 4);
+        let output = json!(p.get().output);
+        assert_eq!(current["values"]["output"], output);
         assert_eq!(current["values"]["midi.feedback"], false);
         assert_eq!(current["values"]["pickup.mode"], "catch");
         assert_eq!(current["values"]["pickup.overrides"]["a.low"], "instant");
@@ -194,7 +196,10 @@ mod tests {
         assert_eq!(fs::read(root.join("controller.json"))?, controller);
         assert_eq!(fs::read(root.join("midi-pickup.json"))?, pickup);
         let after = open(root)?.request(&json!({}))?;
-        assert_eq!(after["values"], json!({"midi.feedback":false}));
+        assert_eq!(
+            after["values"],
+            json!({"midi.feedback":false,"output":output})
+        );
         Ok(())
     }
 
@@ -205,15 +210,146 @@ mod tests {
         let out = p.get().offline().mix.board.output;
         assert!(out.compressor && out.ceiling <= -1.);
         assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -1.));
-        assert!(!out.upward && !out.multiband && out.rider && out.rider_max == 0.);
+        assert!(out.upward && out.multiband && out.rider);
+        assert_eq!((out.rider_max, out.lift_max), (1., 1.));
         p.output(MasterBus {
             compressor: false,
+            upward: false,
+            multiband: false,
+            rider_max: 0.,
             ..out
         });
         p.flush();
         drop(p);
         let p = open(root.path()).unwrap();
-        assert!(!p.get().offline().mix.board.output.compressor);
+        let opted_out = p.get().offline().mix.board.output;
+        assert!(!opted_out.compressor && !opted_out.upward && !opted_out.multiband);
+        assert_eq!(opted_out.rider_max, 0.);
+    }
+
+    #[test]
+    fn the_master_choice_updates_the_idle_mixer_and_survives_restart() -> Result<()> {
+        for choice in ["keep", "use"] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().join("Data");
+            fs::create_dir(&root)?;
+            let mut old = MasterBus {
+                multiband: false,
+                upward: false,
+                lift_threshold: -20.,
+                lift_max: 7.,
+                lift_attack_ms: 75.,
+                lift_release_ms: 10.,
+                lift_makeup: 4.,
+                lift_ratio: 4.,
+                rider_max: 5.,
+                headroom: 7.,
+                ceiling: -3.,
+                compressor: false,
+                threshold: -18.,
+                limiter: false,
+                rider: false,
+                ..MasterBus::performance()
+            };
+            old.eq.points[3].gain = 3.;
+            old.response.hold_s = 9.;
+            let document = json!({"about":{"shown":"0.8.2"},"output":old,"speakers":0.5});
+            fs::write(root.join("decks.json"), serde_json::to_vec(&document)?)?;
+            let desk = Desk::open(root.clone(), dir.path().into(), "choices".into(), true)?;
+            let live = desk.mode.lock().session()?.live.clone();
+            assert_eq!(live.lock().mix.board.output, old);
+            let settings = |choice| desk.dispatch(json!({"cmd":"settings","master":choice}));
+            assert!(settings("invalid").is_err());
+            let reply = settings(choice)?;
+            let wanted = if choice == "keep" {
+                old
+            } else {
+                MasterBus {
+                    eq: old.eq,
+                    response: old.response,
+                    threshold: old.threshold,
+                    headroom: old.headroom,
+                    ceiling: old.ceiling,
+                    compressor: false,
+                    limiter: false,
+                    rider: false,
+                    ..MasterBus::performance()
+                }
+            };
+            assert_eq!(reply["values"]["output"], json!(wanted));
+            assert_eq!(reply["values"]["speakers"], 0.5);
+            assert_eq!(live.lock().mix.board.output, wanted);
+            assert_eq!(desk.preferences.get().output, wanted);
+            assert!(settings("use").is_err());
+            let copy = dir.path().join("Duplicate");
+            fs::create_dir(&copy)?;
+            desk.copy_setup(&copy)?;
+            drop(desk);
+            for folder in [&root, &copy] {
+                let reopened = open(folder)?;
+                assert_eq!(reopened.get().output, wanted);
+                let saved = reopened.request(&json!({}))?;
+                assert!(
+                    saved["about"]["done"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("master-dynamics-v1"))
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refusing_a_master_change_never_spends_the_choice_or_changes_the_sound() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("Data");
+        fs::create_dir(&root)?;
+        fs::write(root.join("decks.json"), br#"{"about":{"shown":"0.8.2"}}"#)?;
+        let desk = Desk::open(root, dir.path().into(), "choices".into(), true)?;
+        let (live, status) = {
+            let mode = desk.mode.lock();
+            let session = mode.session()?;
+            (session.live.clone(), session.status.clone())
+        };
+        let original = desk.preferences.request(&json!({}))?;
+        let refused = || {
+            assert!(
+                desk.dispatch(json!({"cmd":"settings","master":"use"}))
+                    .is_err()
+            );
+            assert_eq!(desk.preferences.request(&json!({})).unwrap(), original);
+            assert_eq!(
+                json!(live.lock().mix.board.output),
+                original["values"]["output"]
+            );
+        };
+        desk.room_attempt.store(1, Ordering::Release);
+        refused();
+        desk.room_attempt.store(0, Ordering::Release);
+        status.lock().role = Actor::Host;
+        refused();
+        status.lock().role = Actor::Solo;
+        status.lock().group = Some(Default::default());
+        refused();
+        status.lock().group = None;
+        live.lock().mix.board.decks[0].playing = true;
+        refused();
+        live.lock().mix.board.decks[0].playing = false;
+        let (tx, _rx) = bounded(1);
+        live.lock().stream_send = Some(Box::new(MasterSend::new(tx, Default::default())));
+        refused();
+        live.lock().stream_send = None;
+        let take = dir.path().join("take");
+        let recorder = Recorder::start(take.clone(), true, false, Actor::Solo, &live.lock().mix)?;
+        live.lock().recorder = Some(recorder);
+        live.lock().render(&mut [Output::default(); BLOCK]);
+        refused();
+        desk.finish()?;
+        let replay = Player::new(Arc::new(History::open(&take)?), HashMap::new());
+        *desk.mode.lock() = Mode::Review("take".into(), Arc::new(Mutex::new(replay)));
+        refused();
+        Ok(())
     }
     #[test]
     fn studio_stems_default_on_for_new_and_existing_profiles_and_a_saved_off_wins() {

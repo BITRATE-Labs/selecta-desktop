@@ -211,6 +211,7 @@ export function SelectaSignIn({
 }
 
 type Selection = {
+  playlistKey?: string;
   keep?: Keep;
   friends?: boolean;
   vault?: boolean;
@@ -271,6 +272,9 @@ export function useSelectaAccount(open: () => void, available: boolean) {
 }
 export function openVault({ whole = false }: { whole?: boolean } = {}) {
   select?.({ vault: true, whole });
+}
+export function openCloudPlaylists(playlistKey?: string) {
+  select?.({ playlistKey });
 }
 export function useVaultPicker() {
   const launch = useSyncExternalStore(subscribe, () => select);

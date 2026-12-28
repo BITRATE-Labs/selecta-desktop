@@ -12,13 +12,13 @@ const setup =
 {
  const raw=__TAURI_INTERNALS__.invoke;
  const balanced={attack_ms:750,recovery_db_s:0.5,hold_s:20};
- const fresh=()=>({eq:{low:0,mid:0,high:0},multiband:false,
-  upward:false,lift_threshold:-36,lift_max:2,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
+ const fresh=()=>({eq:{low:0,mid:0,high:0},multiband:true,
+  upward:true,lift_threshold:-36,lift_max:1,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
   compressor:true,threshold:-1,ratio:4,attack_ms:1.5,release_ms:160,makeup:0,
-  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:0,response:{...balanced}});
+  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:1,response:{...balanced}});
  const board=snap.view.board;
  board.output=fresh();
- Object.assign(snap.view.levels,{rider:1.25,limiting:0.5,compression:1.1});
+ Object.assign(snap.view.levels,{rider:1.25,rider_state:"cutting",limiting:0.5,compression:1.1});
  window.find=id=>document.querySelector('[data-id="'+id+'"]');
  window.commands=[];
  __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
@@ -87,6 +87,14 @@ try {
   assert.equal(await e("snap.view.board.output.limiter"), true);
   await click("bus-reset");
   await until('!!find("response-1")');
+  await until(
+    'find("bus-lift-max")?.value==="1" && find("bus-rider-max")?.value==="1" && !!document.querySelector(".splitReadings")',
+  );
+  await click("bus-upward");
+  await click("bus-full");
+  await until(
+    '!find("bus-lift-threshold")&&!document.querySelector(".splitReadings")',
+  );
   await click("bus-upward");
   await click("bus-split");
   await until(

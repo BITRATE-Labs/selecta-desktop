@@ -66,6 +66,9 @@ fn live_input(cmd: &str, v: &Value) -> Option<&'static str> {
     Some(match cmd {
         "broadcast" => "only the DJ manages broadcast profiles and output",
         "camera" => "only the DJ turns the webcam on, with a click in Visuals",
+        "visuals" if v["action"] == "listener_link" => {
+            "only the DJ can show the public listener code on stream"
+        }
         "visuals" if v["action"] == "take" && camera::in_layout(&v["layout"]) => {
             "a webcam layer needs the DJ's own Take"
         }

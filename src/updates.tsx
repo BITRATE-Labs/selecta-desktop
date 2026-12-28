@@ -1,4 +1,6 @@
 import { DataLocation } from "./build-status";
+import { version } from "../package.json";
+import { SelectaMark } from "./selecta-mark";
 import { localStorage } from "./window-storage.ts";
 import { touchSetting } from "./settings-store";
 import { invoke } from "@tauri-apps/api/core";
@@ -482,65 +484,106 @@ function UpdateOptions({
   );
 }
 
-export function Updates({
+export function AboutSelecta({
   close,
   notes,
+  diagnostics,
   installed,
   dataFolder,
 }: {
   close: () => void;
   notes: () => void;
+  diagnostics: () => void;
   installed: boolean;
   dataFolder?: string;
 }) {
+  const desktop = "__TAURI_INTERNALS__" in window;
   const { state } = useUpdates();
   const streaming = useBroadcastActive();
   const [action, working] = useState("");
   const [error, warn] = useState("");
+  const [linkError, setLinkError] = useState("");
   useEffect(() => {
-    void refresh().catch((e) => warn(String(e)));
-  }, []);
+    if (desktop) void refresh().catch((e) => warn(String(e)));
+  }, [desktop]);
   async function start(op: string, fields?: object) {
     warn("");
     working(op);
     await run(op, fields).catch((e) => warn(String(e)));
     working("");
   }
+  async function openRepository() {
+    setLinkError("");
+    await send("repository_page").catch((e) => setLinkError(String(e)));
+  }
   return (
-    <Pop title="Version and updates" close={close}>
+    <Pop title="About Selecta" close={close} closeId="about-close">
       <section className="updatePanel">
-        <DataLocation path={dataFolder} />
-        {state && (
-          <>
-            <div className="updateBuilds" data-id="update-build">
-              <span>Selecta</span>
-              <strong>{state.current.app}</strong>
-              <button type="button" className="bare" onClick={notes}>
-                What’s new
-              </button>
-            </div>
-            {state.configured ? (
-              <UpdateOptions
-                state={state}
-                streaming={streaming}
-                action={action}
-                start={start}
-              />
-            ) : (
-              <div className="updateDetail" data-id="update-offline">
-                <div className="updateHeadline">
-                  <Icon name="shield" />
-                  <strong>Manual updates only</strong>
-                </div>
-                <p>
-                  {installed
-                    ? "Run the newer installer"
-                    : "Keep the Data folder. It holds your library and recordings."}
-                </p>
-              </div>
-            )}
-          </>
+        <div className="updateBuilds" data-id="update-build">
+          <SelectaMark className="aboutMark" />
+          <div>
+            <span>
+              {desktop ? "Selecta for Windows" : "Selecta for the web"}
+            </span>
+            <strong>Version {state?.current?.app ?? version}</strong>
+          </div>
+          <button
+            type="button"
+            data-id="about-notes"
+            className="bare"
+            onClick={notes}
+          >
+            What’s new
+          </button>
+        </div>
+        <div className="aboutLinks">
+          <button
+            type="button"
+            data-id="about-repository"
+            className="bare"
+            onClick={openRepository}
+          >
+            Selecta on GitHub <Icon name="outbound" size={15} />
+          </button>
+          {desktop && (
+            <button
+              type="button"
+              data-id="about-diagnostics"
+              className="bare"
+              onClick={diagnostics}
+            >
+              <Icon name="waves" size={16} /> Diagnostics…
+            </button>
+          )}
+        </div>
+        {linkError && (
+          <p role="alert" className="amber">
+            {linkError}
+          </p>
         )}
+        <DataLocation path={dataFolder} />
+        {desktop &&
+          state &&
+          (state.configured ? (
+            <UpdateOptions
+              state={state}
+              streaming={streaming}
+              action={action}
+              start={start}
+            />
+          ) : (
+            <div className="updateDetail" data-id="update-offline">
+              <div className="updateHeadline">
+                <Icon name="shield" />
+                <strong>Manual updates only</strong>
+              </div>
+              <p>
+                {installed
+                  ? "Run the newer installer"
+                  : "Keep the Data folder. It holds your library and recordings."}
+              </p>
+            </div>
+          ))}
         {error && (
           <p role="alert" className="amber">
             {error}

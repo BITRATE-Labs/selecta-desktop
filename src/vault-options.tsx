@@ -5,6 +5,7 @@ import { readLibrary, shareable } from "./selecta-sync";
 import {
   checkVault,
   chooseVault,
+  toggleVaultPause,
   useVault,
   loadVaultPlan,
 } from "./vault-state";
@@ -150,10 +151,7 @@ function Choices({
           </small>
         </>
       )}
-      <small>
-        Vault copies are private. Selecta holds the encryption keys, so its
-        operator can open your files.
-      </small>
+      <small>Syncing doesn’t share your music with other DJs.</small>
       {error && (
         <span role="alert" className="selBad">
           {error}
@@ -181,24 +179,27 @@ function Choices({
   );
 }
 
-function planButtons({ plan, working }: ReturnType<typeof useVault>) {
+function planButtons({
+  plan,
+  working,
+  sessionPaused,
+}: ReturnType<typeof useVault>) {
   const active = pending(plan);
+  const paused = plan.paused || sessionPaused;
   return (
     <>
-      {active && !working && !plan.paused && (
+      {active && !working && !paused && (
         <button className="bare" onClick={checkVault}>
           Sync now
         </button>
       )}
-      {active && (
+      {(active || sessionPaused) && (
         <button
           className="bare"
           data-id="vault-pause-sync"
-          onClick={() =>
-            void chooseVault({ paused: !plan.paused }).catch(complain)
-          }
+          onClick={() => void toggleVaultPause().catch(complain)}
         >
-          {plan.paused ? "Resume" : "Pause"}
+          {paused ? "Resume" : "Pause"}
         </button>
       )}
     </>
@@ -207,13 +208,14 @@ function planButtons({ plan, working }: ReturnType<typeof useVault>) {
 
 function transferStatus({
   plan,
+  sessionPaused,
   working,
   note,
   problem,
 }: ReturnType<typeof useVault>) {
-  const status =
-    problem || (plan.paused ? "Paused" : working ? note : note || "Ready");
-  return status;
+  if (problem) return problem;
+  if (plan.paused || sessionPaused) return "Paused";
+  return working ? note : note || "Ready";
 }
 
 export function VaultOptions({

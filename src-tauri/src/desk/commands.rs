@@ -99,6 +99,10 @@ impl Desk {
     fn collection_command(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
         match cmd {
             "library" => self.library_view(v),
+            "analysis" if v["action"] == "pause_work" => {
+                self.grid_jobs.lock().user_paused = field(v, "paused")?;
+                Ok(Value::Null)
+            }
             "analysis" => self.analyze_loaded(v),
             "cancel_grids" => {
                 self.cancel_grids();
@@ -120,7 +124,16 @@ impl Desk {
 
     fn settings_command(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
         match cmd {
-            "settings" => self.preferences.request(v),
+            "settings" => {
+                if v["master"] == "use" {
+                    ensure!(
+                        self.room_attempt.load(Ordering::Acquire) == 0,
+                        "Finish joining the room first"
+                    );
+                    ensure!(!self.audio.input_live(), "Turn off live inputs first");
+                }
+                self.core.settings_request(v)
+            }
             "deck_setting" if v["setting"] == "start_with_windows" => self.set_windows_start(v),
             "deck_setting" => done(self.deck_setting(v)),
             "updates" => self.update_request(v),
@@ -143,6 +156,7 @@ impl Desk {
             // Help menu privacy link. A fixed page; the guide isn't shipped because
             // older updaters accept only the existing guide names.
             "privacy_page" => self.open_privacy(),
+            "repository_page" => self.open_repository(),
             "soundcloud_upload_page" => self.open_upload(),
             "beatport" => self.beatport_request(v),
             "soundcloud_playlists" => self.soundcloud_lists(v),

@@ -69,7 +69,9 @@ A read-only browser visit is separate from Vault and from pairing computers. Onc
 
 You can play music and join rooms without an account. If you choose to sign in, the website asks you to approve this computer. The app keeps a copy of the sign-in protected by your Windows account. A portable copy signs out when you quit. **Sign out** clears this computer’s access and asks the website to remove the sign-in. If that request fails, remove it under **Keys** on the website.
 
-**Keep in my vault** uploads the selected files after review. The app encrypts them before upload. Selecta holds the keys and its operator could open them. A playlist skips private tracks. You can keep a single private track by confirming that choice. Audio stays private in Vault even if you share a playlist. The desktop checks a track’s lock again before saving a queued upload. A private track can be saved only when you choose it individually for your private Vault folder.
+**Keep in my vault** lets you review the files before uploading. The app encrypts each file on your computer. The Selecta team manages the keys and can decrypt your uploads.
+
+Sharing a playlist or folder doesn’t give other DJs access to the audio you upload this way. Selecta skips private tracks and checks each track’s lock again before uploading. To keep a private track in Vault, select it on its own and confirm the upload.
 
 **Sync** can transfer music added to a linked playlist. It sends the playlist name, order and website track references. Local comments, cues, grids and folder names stay here. The app remembers which local playlists you chose for each account, including interrupted transfers. Signing out leaves any music and playlists already saved on this computer.
 
@@ -93,7 +95,7 @@ Selecta’s log notes which Beatport pages the window went through: the site, th
 
 ## Update checks
 
-Selecta checks for updates on GitHub, at the project's [releases page](https://github.com/BITRATE-Labs/selecta-desktop/releases). GitHub sees your network address when it does. It checks each time it opens, and later at most every 30 minutes. You can turn automatic checks off in **Help → Version and updates**.
+Selecta checks for updates on GitHub, at the project's [releases page](https://github.com/BITRATE-Labs/selecta-desktop/releases). GitHub sees your network address when it does. It checks each time it opens, and later at most every 30 minutes. You can turn automatic checks off in **Help → About Selecta**.
 
 ## Usage reporting
 

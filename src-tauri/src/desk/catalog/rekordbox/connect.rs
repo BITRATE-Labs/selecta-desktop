@@ -287,8 +287,14 @@ impl Desk {
             edition.stamp.clone(),
             edition.missing,
         );
-        self.commit_index(edition, bindings, linked, entries, explicit, None)
-            .map(drop)
+        self.commit_index(
+            edition,
+            bindings,
+            linked,
+            entries,
+            Install::Source { explicit },
+        )
+        .map(drop)
     }
 
     fn replace_source_entries(
@@ -296,6 +302,7 @@ impl Desk {
         catalog: &mut Catalog,
         edition: &Edition,
         entries: Vec<Entry>,
+        restored: Option<Id>,
     ) -> Vec<(Id, Option<Entry>)> {
         let mut undo = vec![];
         let mut library = self.lib.entries.write();
@@ -307,7 +314,11 @@ impl Desk {
                 && catalog.earlier_than(kind, id)
                 && let Some(old) = library.get(&id)
             {
+                let path = row.path;
                 row = old.clone();
+                if restored == Some(id) {
+                    row.path = path;
+                }
             }
             if let (Some(old), Some(local)) = (library.get(&id), catalog.local.get(&id)) {
                 local.apply(old, &mut row)
@@ -341,13 +352,21 @@ impl Desk {
         bindings: HashMap<String, Binding>,
         mut linked: Linked,
         entries: Vec<Entry>,
-        explicit: bool,
-        copy: Option<&Value>,
+        install: Install<'_>,
     ) -> Result<usize> {
         let _writer = self.files.lock();
         let mut data = self.data.lock();
+        let restored = if let Install::Recover { id, generation } = install {
+            ensure!(
+                generation == self.generation.load(Ordering::Acquire),
+                "Playlist changed"
+            );
+            data.catalog.beatport.unavailable.remove(&id).then_some(id)
+        } else {
+            None
+        };
         let mut copied = None;
-        let undo = self.replace_source_entries(&mut data.catalog, &edition, entries);
+        let undo = self.replace_source_entries(&mut data.catalog, &edition, entries, restored);
         if matches!(&edition.reader, Reader::Rekordbox) {
             align_cues(&data.catalog, &mut linked);
         }
@@ -369,12 +388,12 @@ impl Desk {
             .filter(|k| data.catalog.removed_sources.remove(k));
         data.catalog.keep_places(&edition.file, &edition.dropped);
         let paused = data.catalog.source_paused;
-        if explicit {
+        if matches!(install, Install::Source { explicit: true }) {
             data.catalog.source_paused = false
         }
         let mut count = 0;
         let result = (|| {
-            if let Some(edit) = copy {
+            if let Install::Copy(edit) = install {
                 let key = data
                     .catalog
                     .list(edit, &self.lib, Some(&edition.index.lists))?;
@@ -398,6 +417,7 @@ impl Desk {
             self.store_with_samples(&mut data)
         })();
         if let Err(e) = result {
+            data.catalog.beatport.unavailable.extend(restored);
             data.catalog.beatport.stamps = previous_stamps;
             data.catalog.additions = previous_additions;
             data.catalog.beatport.automatic = previous_automatic;
@@ -422,18 +442,30 @@ impl Desk {
             self.follow_samples(&mut data);
             return Err(e);
         }
-        let known = copy.is_none() && self.native.by_epoch(edition.epoch).is_ok();
+        self.publish_index(&mut data, edition, install, &undo);
+        Ok(count)
+    }
+
+    // Expose the new edition and its privacy rules together, after the save.
+    fn publish_index(
+        &self,
+        data: &mut Data,
+        edition: Arc<Edition>,
+        install: Install<'_>,
+        changed: &[(Id, Option<Entry>)],
+    ) {
+        let known =
+            !matches!(install, Install::Copy(_)) && self.native.by_epoch(edition.epoch).is_ok();
         if let Some(kind) = edition.reader.kind() {
             self.native.others.lock().insert(kind, edition);
         } else {
             *self.native.state.lock() = Some(edition);
         }
         // Private playlists of a library that just opened cover its files.
-        self.settle_privacy(&mut data);
+        self.settle_privacy(data);
         self.generation.fetch_add(1, Ordering::Release);
-        if known && !undo.iter().any(|(id, _)| data.catalog.protected(*id)) {
+        if known && !changed.iter().any(|(id, _)| data.catalog.protected(*id)) {
             self.opened.fetch_add(1, Ordering::Release);
         }
-        Ok(count)
     }
 }

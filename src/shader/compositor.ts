@@ -50,10 +50,20 @@ export function warmTransition() {
   return true;
 }
 
+const changePass = (kind: number) =>
+  kind === DISSOLVE || kind === MOSH ? "trails" : "transition";
+
+/** A sample needs only its own pass. No logo or other transitions. */
+export async function prepareSample(kind: number) {
+  const gl = context()?.gl;
+  if (!gl) return;
+  await load(gl, "base").done;
+  if (kind && kind !== TWIN) await load(gl, changePass(kind)).done;
+}
+
 export function compositor(gl: WebGL2RenderingContext, kind: number) {
   const base = load(gl, "base").program;
   if (!kind || kind === TWIN) return base;
-  const key = kind === DISSOLVE || kind === MOSH ? "trails" : "transition";
-  const pass = built.get(key);
+  const pass = built.get(changePass(kind));
   return pass?.ready ? pass.program : base;
 }

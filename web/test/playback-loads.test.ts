@@ -1,7 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { arrive, type Clip } from "../src/clip-arrival.ts";
-import { TrackLoads } from "../src/track-loads.ts";
+import { gridFiller, TrackLoads } from "../src/track-loads.ts";
+
+test("resuming while a paused reply is in flight runs just one grid worker", async () => {
+  const waiting = ["a", "b"];
+  const measured: string[] = [];
+  let paused = true;
+  let requests = 0;
+  const run = gridFiller(
+    async () => {
+      requests++;
+      return paused ? null : (waiting.shift() ?? null);
+    },
+    async (id) => {
+      measured.push(id);
+      paused = true;
+    },
+  );
+  const first = run();
+  paused = false;
+  await Promise.all([first, run(), run()]);
+  assert.deepEqual(measured, ["a"]);
+  assert.deepEqual(waiting, ["b"]);
+  assert.equal(requests, 3);
+  paused = false;
+  await run();
+  assert.deepEqual(measured, ["a", "b"]);
+  assert.equal(requests, 5);
+});
 
 function clip(id: number): Clip {
   return {

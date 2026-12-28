@@ -1,6 +1,7 @@
 // The Visuals window with a made-up set, a stand-in desk and the real Stage
 // page: the tiles, the Director's pace, the logo and the sizes of screen. Run
-// `npm run build` first. With --gpu the live picture is a real one.
+// `npm run build` first. The layer checks generate two silent WebMs with ffmpeg.
+// With --gpu the live picture is a real one.
 // Usage: node Tests/visuals-window.mjs [png folder] [--gpu]
 import { Buffer } from "node:buffer";
 import console from "node:console";
@@ -15,6 +16,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { made } from "../Scripts/visual-pictures.mjs";
 import { controls } from "../web/cdp.mjs";
 import { visualDesk } from "./visuals-harness.mjs";
+import { checkLayerMixer, mixerMedia } from "./visual-mixer.mjs";
+import { checkVisibility } from "./visual-visibility.mjs";
+import { checkPlaying } from "./visual-playing.mjs";
+import { checkStream } from "./visual-stream.mjs";
+import { checkTransitions } from "./visual-transitions.mjs";
+import { checkMonitors } from "./wave-monitors.mjs";
 import { fakeBroadcast, streamingUI } from "./streaming-ui.mjs";
 
 const args = process.argv.slice(2),
@@ -61,10 +68,20 @@ const ordered = (v) =>
       : v;
 const asked = [];
 let slow = 0;
+let soloDj = "";
+let listenerCode;
 function command(v) {
   asked.push(v);
   const { action, ...rest } = v;
   if (action === "list") return desk;
+  if (action === "listener_link") {
+    listenerCode = v.code;
+    return null;
+  }
+  if (action === "solo_dj") {
+    soloDj = v.name;
+    return null;
+  }
   if (action === "logo") return Object.assign(desk.logo, rest);
   if (action === "director") {
     const { uses, ...other } = rest;
@@ -91,10 +108,12 @@ function packet() {
     ...d,
     ...{ pos: d.id ? at * 48 : 0, speed: +!!d.id, remaining: 0, starts: 1 },
     ...{ key: "8A", title: d.id && "Made up", private: false, has_grid: true },
+    ...(d.id && soloDj ? { dj: soloDj } : {}),
   }));
   return {
     ...{ ...p, at: t * 48, count: 2, decks, shows: desk.shows, leader },
     ...{ logo: desk.logo, director: desk.director },
+    listenerCode,
   };
 }
 const types = {
@@ -122,6 +141,7 @@ const server = createServer((req, res) => {
     return res.on("close", () => clearInterval(timer));
   }
   if (stage && name === "wave/made") return res.end(bins);
+  if (stage && mixerMedia(name, res)) return;
   if (name === "image/made-up.svg") {
     res.writeHead(200, { "content-type": types[".svg"] });
     return createReadStream("src/selecta.svg").pipe(res);
@@ -139,6 +159,7 @@ const bridge = `{
   window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
     if(cmd==="request"&&a.req.cmd==="spectrum"&&a.req.phones===false&&a.req.speakers===false){
       window.readBands++;
+      if(window.holdBands)await window.holdBands;
       return {rms:-14,peak:-2.6,bands:Array.from({length:30},(_,i)=>-8-i*1.1-14*Math.sin(.3*i)**2)};
     }
     if(cmd==="request"&&a.req.cmd==="stage"&&a.req.enable)window.startedStage++;
@@ -179,51 +200,7 @@ try {
   };
   const scenes = readdirSync("src/shader/scenes").map((f) => f.slice(0, -3));
 
-  await suite.open(1366, 768);
-  const monitor = (mode) =>
-    e(`document.querySelector('[data-id="monitor-${mode}"]').click()`);
-  await until('!!document.querySelector("[data-id=monitor-bars]")');
-  await monitor("bars");
-  await until(
-    'window.readBands>2 && document.querySelector(".deckProgram .masterBars path[fill]")?.getAttribute("d")?.split("M").length===31',
-  );
-  same(await e("window.startedStage"), 0);
-  for (const width of [1366, 1024, 1920]) {
-    await suite.resize(width, 800);
-    await delay(200);
-    ok(
-      await e(`(()=>{
-      const rect=q=>document.querySelector(q).getBoundingClientRect();
-      const m=rect(".deckProgram"),w=rect(".stacked > :first-child"),f=document.querySelector("footer");
-      return m.width>140 && m.x>w.x && m.x>=w.right-.5 && w.width>innerWidth*.7 && f.scrollWidth<=f.clientWidth+1
-    })()`),
-      "Monitor and footer at " + width,
-    );
-    if (width === 1366) await shot("visuals-bars");
-  }
-  await monitor("visuals");
-  await until(
-    `!!document.querySelector('.deckProgram iframe[aria-label="Program output"]')`,
-  );
-  const stopped = await e("window.readBands");
-  await delay(220);
-  same(await e("window.readBands"), stopped);
-  await e(
-    "document.querySelector('[aria-label=\"Swap monitor side\"]').click()",
-  );
-  await until('!!document.querySelector(".deckProgram.left")');
-  ok(
-    await e(`(() => {
-    const box=q=>document.querySelector(q).getBoundingClientRect();
-    const grip=box(".stacked .playheadGrip"), lane=box(".stacked > :first-child"), panel=box(".deckProgram.left");
-    return panel.right<=lane.left && Math.abs((grip.left+grip.right-lane.left-lane.right)/2)<2;
-  })()`),
-    "The playhead stays centred in the remaining lane",
-  );
-  await monitor("bars");
-  await until('!!document.querySelector(".deckProgram.left .masterBars")');
-  await monitor("off");
-  await until('!document.querySelector(".deckProgram")');
+  await checkMonitors(suite);
   await open(1440, 900);
   await streamingUI(suite);
   // Every visual starts enabled and has a picture.
@@ -302,7 +279,9 @@ try {
   );
   same(taken.layout.name, "with-waveform");
   same(
-    await e(`document.querySelectorAll(".vjSwitch .vjLeft select").length`),
+    await e(
+      `document.querySelectorAll('.vjSwitch .vjLeft [data-agent="visuals.transitions"]').length`,
+    ),
     1,
   );
 
@@ -395,10 +374,20 @@ try {
   await lit("8");
 
   // On Orbit the Director has every screen, or one screen keeps its own.
-  await until(
-    `!document.querySelector('[data-agent="visuals.venue-orbit"]').disabled`,
-  );
-  await press("venue-orbit");
+  const venue = `document.querySelector('select[data-agent="visuals.venue"]')`;
+  const pickVenue = async (value) => {
+    await until(`!${venue}.disabled`);
+    await e(
+      `{const s=${venue};s.value="${value}";s.dispatchEvent(new Event("change",{bubbles:true}))}`,
+    );
+    await until(`${venue}.value==="${value}"`);
+  };
+  same(await e(`[...${venue}.options].map(o=>o.textContent)`), [
+    "Full frame",
+    "Orbit",
+  ]);
+  same(await e(`${venue}.querySelector("optgroup").label`), "BITRATE");
+  await pickVenue("orbit");
   const zones = async (act) =>
     Object.fromEntries(
       (await says("take", act)).layout.zones.map((z) => [z.id, z]),
@@ -425,7 +414,7 @@ try {
   );
   await delay(gpu ? 12000 : 3000);
   await shot("visuals-window-orbit");
-  await press("venue-simple");
+  await pickVenue("simple");
 
   desk.logo.src = "made-up.svg";
   // The live picture is the largest thing, all of it fits, and the space
@@ -470,6 +459,11 @@ try {
        &&document.querySelector('[data-agent="visuals.show-lens"]').textContent.includes("Next")`,
     );
   }
+  await checkLayerMixer({ suite, desk, open, asked });
+  await checkTransitions({ suite, desk, open, asked, gpu });
+  await checkVisibility({ suite, desk, open, asked });
+  await checkPlaying({ suite, desk, open, asked, says });
+  await checkStream({ suite, desk, open, asked, says, token });
   suite.finish();
 } finally {
   suite.close();

@@ -450,6 +450,26 @@ fn the_meter_starts_over_once_when_a_review_opens() -> Result<()> {
     Ok(())
 }
 
+/// Let the real watcher run. Four quarter-second sleeps plus its work can
+/// take longer than a second, especially while it scans the process list.
+fn wait_for_sample(desk: &Desk, what: &str, ready: impl Fn(&Shown) -> bool) {
+    let start = Instant::now();
+    loop {
+        let state = desk.health.0.lock();
+        if ready(&state) {
+            return;
+        }
+        assert!(
+            start.elapsed() < WINDOW_AGE,
+            "Timed out waiting for {what} at check {}. Last report: {}",
+            state.memories.second,
+            Health::snapshot(&state)
+        );
+        drop(state);
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// The real desk, mixer and one-second check, on a virtual output.
 #[test]
 fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
@@ -479,7 +499,8 @@ fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
             ..Default::default()
         };
     }
-    thread::sleep(Duration::from_secs(4));
+    // Include a playing sample after the two startup checks.
+    wait_for_sample(&desk, "the mixer to settle", |s| s.memories.played >= 3);
     let v = desk.health.report()["numbers"].clone();
     println!("healthy: {v}");
     assert_eq!(v["sound_load"], desk.sound_load().unwrap()[0]);
@@ -525,13 +546,19 @@ fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
     // The window reports late frames through the same command as its log.
     desk.window_frames(&json!({"late": 80, "worst": 120}));
     desk.window_frames(&json!({"late": 80, "worst": 120}));
-    thread::sleep(Duration::from_millis(1100));
+    // A check between the two reports would see 80 late frames but only
+    // one slow report. Require a check after both before testing the result.
+    let before = desk.health.0.lock().memories.second;
+    wait_for_sample(&desk, "both window reports", |s| s.memories.second > before);
     let report = desk.health.report();
     assert_eq!(report["numbers"]["window_late"], 80);
     assert!(report["earlier"].to_string().contains("Window is slow"));
     assert!(desk.agent_state()?["health"]["items"].is_array());
-    // Selecta's own use is measured only once somebody looks.
-    thread::sleep(Duration::from_millis(2300));
+    // Require a new check after the agent asks. CPU needs two recent scans.
+    let asked = desk.health.0.lock().memories.second;
+    wait_for_sample(&desk, "a fresh process reading", |s| {
+        s.memories.second > asked && s.usage.reading(Instant::now()).cpu.is_some()
+    });
     let v = desk.health.report()["numbers"].clone();
     println!("looking: {v}");
     assert!(v["selecta_mb"].as_u64().is_some_and(|m| m > 5));

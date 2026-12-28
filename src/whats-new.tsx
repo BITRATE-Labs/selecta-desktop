@@ -7,6 +7,7 @@ import { desktopSetup } from "./first-run";
 import { pendingFeatureTitle } from "./feature-steps";
 import {
   canUndoSettingsChange,
+  chooseMasterSettings,
   markNotesShown,
   undoSettingsChange,
   useSettingsHistory,
@@ -44,6 +45,85 @@ function missed({ shown, told }: History) {
 export function useUnseenNotes() {
   const history = useSettingsHistory();
   return useMemo(() => missed(history).length > 0, [history]);
+}
+
+// Closing the notes leaves the choice available in Help without reopening
+// the dialog at every launch. Only a button press changes the profile.
+function MasterChoice({ quiet }: { quiet: boolean }) {
+  const { done } = useSettingsHistory();
+  const [answer, setAnswer] = useState<"keep" | "use">();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function choose(action: "keep" | "use") {
+    setSaving(true);
+    setFailed(false);
+    try {
+      await chooseMasterSettings(action);
+      setAnswer(action);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (answer)
+    return (
+      <div role="status" className="noteMaster">
+        {answer === "keep"
+          ? "You kept your Master settings."
+          : "Master now uses three bands and upward compression."}
+      </div>
+    );
+  if (!done || done.includes("master-dynamics-v1")) return null;
+  return (
+    <section className="noteMaster" data-id="notes-master">
+      <h3>Master dynamics</h3>
+      <p>
+        New profiles process bass, mids and highs separately. Upward compression
+        can bring quiet passages up by 1 dB. Your settings stay as they are
+        unless you choose the new defaults.
+      </p>
+      <details>
+        <summary>What changes</summary>
+        <p>
+          Three bands and upward compression turn on. Upward compression and
+          Auto gain share a 1 dB boost limit. The upward compressor uses a −36
+          dBFS threshold, a 1.5∶1 ratio, 300 ms attack, 4 ms release and no
+          makeup gain. Your EQ, downward compressor settings, limiter and
+          headroom stay as you set them.
+        </p>
+      </details>
+      <div>
+        <button
+          type="button"
+          data-id="master-keep"
+          disabled={saving}
+          onClick={() => void choose("keep")}
+        >
+          Keep my settings
+        </button>
+        <button
+          type="button"
+          data-id="master-use"
+          disabled={saving || !quiet}
+          onClick={() => void choose("use")}
+        >
+          Use new defaults
+        </button>
+      </div>
+      {!quiet && (
+        <p role="status">
+          Leave the room and stop playback, recording and streaming before
+          changing Master settings.
+        </p>
+      )}
+      {failed && (
+        <p role="alert">
+          Couldn’t save your choice. Try again when the decks are idle.
+        </p>
+      )}
+    </section>
+  );
 }
 
 function SettingChange({ row }: { row: (typeof rows)[number] }) {
@@ -89,9 +169,11 @@ function SettingChange({ row }: { row: (typeof rows)[number] }) {
 export const WhatsNew = memo(function WhatsNew({
   close,
   setup,
+  quiet,
 }: {
   close: () => void;
   setup: () => void;
+  quiet: boolean;
 }) {
   const history = useSettingsHistory();
   const [feature] = useState(() => desktopSetup && pendingFeatureTitle());
@@ -108,6 +190,7 @@ export const WhatsNew = memo(function WhatsNew({
   return (
     <Pop title={labels.title} close={close} closeId="notes-close">
       <div className="updateNotes" data-id="update-notes" tabIndex={0}>
+        <MasterChoice quiet={quiet} />
         {changed.length > 0 && (
           <details className="noteSettings" open={fresh.length > 0}>
             <summary>{labels.changed}</summary>

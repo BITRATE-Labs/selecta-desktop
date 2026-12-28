@@ -3,6 +3,7 @@
 import type { Library, Song } from "./api";
 import type { Folder, Stored } from "./selecta-data";
 import type { Moves } from "./selecta-vault";
+import { checkpoint, type FileBatch } from "./sync-pause.ts";
 
 export type Plan = {
   whole: boolean;
@@ -26,6 +27,15 @@ export const emptyPlan: Plan = {
 };
 export const pending = (p: Plan) =>
   p.whole || !!(p.uploads.length + p.downloads.length + p.playlists.length);
+
+export function checking(plan: Plan) {
+  if (plan.whole) return "Checking whole library…";
+  const count = plan.playlists.length;
+  if (!count) return "Checking Vault…";
+  return count === 1
+    ? "Checking playlist…"
+    : "Checking " + count + " playlists…";
+}
 
 export type Shelf = { folders: Folder[]; complete: boolean };
 
@@ -51,9 +61,7 @@ type Work = {
   list: () => Promise<Shelf>;
   resolve: (id: string) => Promise<string>;
   change: (edit: PlanEdit) => Promise<void>;
-  transfer: (
-    job: { op: "get"; entries: string[] } | { op: "keep"; ids: string[] },
-  ) => Promise<Moves>;
+  transfer: (job: FileBatch) => Promise<Moves>;
   lists: (lib: Library) => { key: string; ids: string[] }[];
   follow: (keys: string[]) => Promise<void>;
 };
@@ -78,11 +86,13 @@ async function resolveUploads(
   const ids = new Set<string>();
   for (const [i, t] of tracks.entries()) {
     work.signal.throwIfAborted();
-    if (!exact.test(t.id) && i % 10 === 0)
-      message("Checking files · " + (i + 1) + " of " + tracks.length);
-    const id = exact.test(t.id)
-      ? t.id
-      : await work.resolve(t.id).catch(() => "");
+    let id = t.id;
+    if (!exact.test(id)) {
+      await checkpoint(work.signal);
+      if (i % 10 === 0)
+        message("Checking files · " + (i + 1) + " of " + tracks.length);
+      id = await work.resolve(id).catch(() => "");
+    }
     if (!exact.test(id)) {
       missing++;
       continue;
@@ -122,22 +132,22 @@ function reportProblems(failed: number, missing: number, shelf: Shelf) {
 export async function reconcile(plan: Plan, work: Work) {
   if (plan.paused || !pending(plan)) return;
   const { signal, message } = work;
-  const check = () => signal.throwIfAborted();
-  check();
-  message("Checking Vault…");
+  await checkpoint(signal);
+  message(checking(plan));
   let shelf = await work.list();
-  check();
+  await checkpoint(signal);
   let failed = 0,
     missing = 0;
-  const transfer = async (job: Parameters<Work["transfer"]>[0]) => {
-    check();
+  const transfer = async (job: FileBatch) => {
+    await checkpoint(signal);
     const state = await work.transfer(job);
-    check();
+    await checkpoint(signal);
     if (state.transfers.some((t) => t.step === "stopped"))
       throw new Error("Sync stopped");
     failed += state.transfers.filter((t) => t.step === "failed").length;
+    message("Checking Vault…");
     shelf = await work.list();
-    check();
+    await checkpoint(signal);
   };
   async function downloadFiles() {
     const byEntry = new Map<string, Stored>();
@@ -165,6 +175,7 @@ export async function reconcile(plan: Plan, work: Work) {
       wanted,
       missing: unresolved,
     } = await resolveUploads(plan, work, lib, shelf);
+    await checkpoint(signal);
     missing += unresolved;
     const send = [...ids];
     // Bound the queue and its progress reports for a large collection.
@@ -179,14 +190,14 @@ export async function reconcile(plan: Plan, work: Work) {
     for (const id of ids) if (!wanted.has(id) && !present.has(id)) missing++;
   }
   if (plan.downloads.length) await downloadFiles();
-  check();
+  await checkpoint(signal);
   if (plan.whole || plan.uploads.length || plan.playlists.length) {
     const lib = await work.read();
-    check();
+    await checkpoint(signal);
     if (plan.whole || plan.uploads.length) await uploadFiles(lib);
-    check();
+    await checkpoint(signal);
     await syncPlaylists(plan, work, lib);
   }
-  check();
+  await checkpoint(signal);
   reportProblems(failed, missing, shelf);
 }

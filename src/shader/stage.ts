@@ -2,6 +2,7 @@
 // per scene and size, drawn once per picture however many screens use it.
 import type { Music } from "../stage-music";
 import { director, fixed, usual, type Direction, type Plan } from "./director";
+import type { SceneMix } from "./scene-mix";
 import {
   capable,
   contextAge,
@@ -18,8 +19,14 @@ import { prepareMixer, warmTransition } from "./compositor";
 import { warmScenes } from "./warmup";
 import { listener, type Feed, type Sound } from "./signals";
 
-const ears = listener(),
-  direct = director();
+const ears = listener();
+// Web previews can share a page with Program. Keep each layout's timing and
+// filter choices private while all its screens share one decision per frame.
+const page = {};
+const directors = new WeakMap<
+  object,
+  { direct: ReturnType<typeof director>; at?: number; plan?: Plan }
+>();
 let feed: Feed | undefined,
   plan: Plan | undefined,
   heard = NaN;
@@ -28,6 +35,7 @@ const shows = new Set<Slot>();
 
 /** A private preview and a live picture can share a GPU, never feedback textures. */
 export function releaseShaders(scope: object) {
+  directors.delete(scope);
   for (const slot of shows)
     if (slot.scope === scope) {
       slot.show.dispose();
@@ -190,20 +198,30 @@ function listen(t: number, music: Music) {
   return feed;
 }
 
-function sceneReady(id: string, feed: Feed) {
+function sceneReady(id: string, feed: Feed, scope = page, choices?: SceneMix) {
   if (id === "auto") {
     askNext();
     const ready = (id: string) => isReady(scenes[id]);
-    plan ??= direct(
-      feed.signal,
-      ids.filter(ready),
-      {
-        every: leads ? 0 : direction.every,
-        scene: leads ? leads.scene : direction.scene,
-        asked: direction.asked * 1000 + follows,
-      },
-      Object.keys(scenes).filter(ready),
-    );
+    let view = directors.get(scope);
+    if (!view) {
+      view = { direct: director() };
+      directors.set(scope, view);
+    }
+    if (view.at !== heard) {
+      view.at = heard;
+      view.plan = view.direct(
+        feed.signal,
+        ids.filter(ready),
+        {
+          every: leads ? 0 : direction.every,
+          scene: leads ? leads.scene : direction.scene,
+          asked: direction.asked * 1000 + follows,
+        },
+        Object.keys(scenes).filter(ready),
+        choices,
+      );
+    }
+    plan = view.plan;
     return !!plan;
   }
   if (isReady(scenes[id])) return true;
@@ -286,12 +304,13 @@ export function shaderPicture(
   music: Music,
   intensity = 1,
   scope?: object,
+  choices?: SceneMix,
 ): Picture | undefined {
   standing = !capable();
   if (standing) return;
   const id = known(name);
   const current = listen(t, music);
-  if (!sceneReady(id, current)) return;
+  if (!sceneReady(id, current, scope, choices)) return;
   w = Math.round(w);
   h = Math.round(h);
   const ring = w > h * 6;

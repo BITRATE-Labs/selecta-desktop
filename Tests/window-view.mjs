@@ -101,9 +101,13 @@ try {
   await open("?library=60&playing");
 
   const early = 'document.querySelector("[data-id=live-entry]")';
+  const drop = 'document.querySelector("[data-id=live-entry-drop]")';
   assert.equal(await e(early + '.getAttribute("aria-pressed")'), "false");
+  assert.equal(await e(drop + '.getAttribute("aria-pressed")'), "true");
   await click("live-entry");
-  await until(early + '.textContent==="1 phrase early"');
+  await until(early + '.getAttribute("aria-pressed")==="true"');
+  await click("live-entry");
+  assert.equal(await e(drop + '.getAttribute("aria-pressed")'), "false");
   for (const [w, h] of [
     [1024, 720],
     [1280, 720],
@@ -113,7 +117,14 @@ try {
     await delay(130);
     assert.ok(
       await e(
-        `(()=>{const r=${early}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.height>0&&r.bottom<=innerHeight})()`,
+        `(()=>{
+          const d=${drop},e=${early},l=document.querySelector('[data-id=live-load]');
+          const left=d.getBoundingClientRect(),right=e.getBoundingClientRect();
+          return Math.abs(l.getBoundingClientRect().right-left.left)<=1.1
+            &&Math.abs(left.right-right.left)<1&&left.top===right.top
+            &&right.right<=innerWidth&&right.height>0&&right.bottom<=innerHeight
+            &&[d,e].every(b=>b.scrollWidth<=b.clientWidth+1);
+        })()`,
       ),
     );
   }
@@ -121,7 +132,8 @@ try {
   await until("!" + early);
   await click("live-load");
   await until(early + '?.getAttribute("aria-pressed")==="true"');
-  await click("live-entry");
+  await click("live-entry-drop");
+  await until(drop + '.getAttribute("aria-pressed")==="true"');
 
   await key("f", "KeyF", 2);
   await until("document.activeElement?.dataset.id==='quick-find'");
@@ -314,8 +326,8 @@ try {
   }
   await size(1440, 900);
 
-  // Only in Practice, and only decks this DJ holds, also when everyone may
-  // use every deck.
+  // Play all works in both modes. Stop and Unload are Practice only.
+  // All three affect only this DJ's decks, even with open control.
   const moves = `sent.map(r=>[r.change.side,r.change.op])`;
   await open("?library=60&playing");
   await e(
@@ -347,12 +359,12 @@ try {
     snap.token++)`);
   await delay(300);
   await click("play-all");
-  await delay(300);
-  assert.deepEqual(await e(moves), [
-    [2, "play"],
-    [7, "play"],
-  ]);
-  assert.ok(await e("sent.every(({change:c})=>c.id===id(c.side)&&c.rev===1)"));
+  await until("window.lastStart?.decks.length===2");
+  assert.deepEqual(
+    await e("lastStart.decks"),
+    await e("[[2,id(2),1],[7,id(7),1]]"),
+  );
+  assert.deepEqual(await e(moves), [], "one coordinated start");
   await e(
     "void (snap.view.board.decks[4].id=blank,snap.view.board.decks[7].id=blank,snap.token++,sent.length=0)",
   );
@@ -378,7 +390,7 @@ try {
   );
   await click("toolbar-performance");
   await until(`!document.querySelector("[data-id=stop-all]")`);
-  assert.ok(!(await e(`!!document.querySelector("[data-id=play-all]")`)));
+  assert.ok(await e(`!!document.querySelector("[data-id=play-all]:enabled")`));
   assert.ok(!(await e(`!!document.querySelector("[data-id=unload-all]")`)));
   await click("play-all");
   await until("window.lastStart?.decks.length===1");

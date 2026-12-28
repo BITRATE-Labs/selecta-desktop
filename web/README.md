@@ -1,6 +1,8 @@
 # Selecta on the web
 
-A static site for listening to a Selecta room in a desktop browser, and for playing in one. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the same page becomes Selecta's desk, in the room, without a reload: take a free deck and play your own track or a demo. From **Practice**, **B2B** opens the desktop's own room dialog: join with a code or from the public list. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
+Watch a live room in a desktop browser or take a deck as a DJ. The six-character address opens the full desk. Viewers can dismiss the welcome screen to watch silently and enable sound when ready. They can see the decks and mixer without entering a name or asking to play.
+
+From B2B, use **Compact decks** for a smaller view or **Listen only** for the player. **Open Decks** invites someone to enter a DJ name and ask to play. The host controls admission. Private DJ invitations still grant immediate access. From **Practice**, use **B2B** to join with a code or pick a public room. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
 
 ## Windows download
 
@@ -97,6 +99,8 @@ The GitHub environment `selecta-web` allows only the main branch. It supplies th
 After publishing, the job compares the live home page, `/app`, `/download` and `/listener.wasm` with the uploaded files. A failed comparison flags the release for investigation. It does not roll back the Worker. The relay and desktop have separate release processes.
 
 ## Manual deployment and live room tests
+
+If the deployment credential is unavailable, use the website artifact from a successful main push. Confirm that main still points at the run’s commit and that the desktop downloads are public. Verify the artifact digest, extract it into an empty `web/dist` at that commit and run `node Scripts/notes.mjs --check-web`. If Vault is enabled, check `vault-transfer.js` against the pinned digest and pass that same value with `--var "SELECTA_VAULT_SHA256:<digest>"` to Wrangler. Deploy using an authorized local sign-in. Compare the live pages and binaries with the artifact as in the workflow. Never copy a personal sign-in into CI.
 
 The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `selecta-web`, custom domain `selecta.basicbit.net`).
 

@@ -88,7 +88,7 @@ export default defineConfig(({ mode, command }) => {
               (ctx.path === "/app.html" ? notes : "") + "</head>",
             )
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.8.3"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.8.4"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
@@ -150,15 +150,17 @@ export default defineConfig(({ mode, command }) => {
             type: "asset",
             fileName: "_headers",
             source: [
-              "/",
-              "  Cache-Control: no-store",
-              "/app",
-              "  Cache-Control: no-store",
-              "/download",
-              "  Cache-Control: no-store",
+              // Do not let the edge inject a script into HTML. A single
+              // segment covers room codes, /app and /download. Keep large
+              // binaries compressible and revalidate the WASM at launch.
+              ...["/", "/:room", "/:room/", "/d/*", "/l/*", "/j/*"].flatMap(
+                (path) => [path, "  Cache-Control: no-store, no-transform"],
+              ),
               "/vault-transfer.js",
+              "  ! Cache-Control",
               "  Cache-Control: no-store",
               "/listener.wasm",
+              "  ! Cache-Control",
               "  Cache-Control: no-cache",
               "/*",
               `  Content-Security-Policy: ${csp}; frame-ancestors 'none'`,

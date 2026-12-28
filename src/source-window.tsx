@@ -114,8 +114,6 @@ export function useSources(
   const [wanted, want] = useState<string>();
   const viewport = useRef<HTMLElement>(null),
     body = useRef<HTMLDivElement>(null),
-    topButton = useRef<HTMLButtonElement>(null),
-    bottomButton = useRef<HTMLButtonElement>(null),
     header = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLDivElement>(null);
   const [offset, scroll] = useState(0),
@@ -161,15 +159,12 @@ export function useSources(
     if (!el) return;
     // The bar stays in view, over the rows scrolled under it.
     const covered = heightOf(bar.current);
-    const top = heightOf(topButton.current);
-    const bottom = heightOf(bottomButton.current);
-    const height = el.clientHeight - covered - bottom;
+    const height = el.clientHeight - covered;
     // The last source has extra space for pinning its heading. Stop at
     // the last actual playlist, before that empty tail.
     const end = heightOf(header.current) + length.current * row - height;
     lastPosition.current = Math.max(0, end);
-    const short =
-      end <= top + bottom + 1 || height + top + bottom < row * 2 + 40;
+    const short = end <= 1 || height < Math.max(52, row * 2);
     showEdges(
       short
         ? "short"
@@ -208,9 +203,8 @@ export function useSources(
       if (follow && !query)
         followHeading(el, index, heads, header.current, row);
       if (top < el.scrollTop) el.scrollTop = top;
-      const free = el.clientHeight - heightOf(bottomButton.current);
-      if (y + covered + row > el.scrollTop + free)
-        el.scrollTop = y + covered + row - free;
+      if (y + covered + row > el.scrollTop + el.clientHeight)
+        el.scrollTop = y + covered + row - el.clientHeight;
       onScroll();
     },
     [row, onScroll, entries, query, heads],
@@ -390,8 +384,6 @@ export function useSources(
     viewport,
     body,
     edges,
-    topButton,
-    bottomButton,
     jumpTo: (end: boolean) => {
       const el = viewport.current!;
       aim("");

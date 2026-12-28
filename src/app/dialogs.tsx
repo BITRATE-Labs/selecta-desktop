@@ -12,7 +12,7 @@ import { RoomSetup } from "../session";
 import { ConfirmShare } from "../confirm-share";
 import { Usage, UsageChoice } from "../usage";
 import { Diagnostics } from "../diagnostics";
-import { Updates, UpdateOffer } from "../updates";
+import { AboutSelecta, UpdateOffer } from "../updates";
 import { WhatsNew } from "../whats-new";
 import { Vrdex } from "../vrdex";
 import { Headset } from "../headset";
@@ -135,9 +135,10 @@ export function HelpDialogs({
       {modal === "text" && <TextSize size={textSize} close={close} />}
       {modal === "headset" && <Headset close={close} />}
       {modal === "updates" && (
-        <Updates
+        <AboutSelecta
           close={close}
           notes={() => show("whats-new")}
+          diagnostics={() => show("diagnostics")}
           installed={!!hasProfile}
           dataFolder={dataFolder}
         />
@@ -146,7 +147,7 @@ export function HelpDialogs({
         <UpdateOffer s={s} quiet={quiet} close={close} />
       )}
       {modal === "whats-new" && (
-        <WhatsNew close={close} setup={() => show("features")} />
+        <WhatsNew close={close} setup={() => show("features")} quiet={quiet} />
       )}
       {modal === "diagnostics" && (
         <Diagnostics s={s} title={titleOf} close={close} />

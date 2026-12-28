@@ -86,7 +86,7 @@ export function LayoutPicture({
   return (
     <span className="vjLook" style={{ aspectRatio: w + "/" + h }}>
       {layout.zones.map((z) => {
-        if (z.content === "badge") return null;
+        if (z.content === "badge" || z.bypassed) return null;
         const [x, y, zw, zh] = pixels(z, layout.size);
         const cue = cueOf(z),
           id = z.content === "shader" ? cue!.slice(1) : "show";
@@ -124,6 +124,7 @@ export function Director({
   direction,
   every,
   screen,
+  layered,
   disabled,
   pace,
   show,
@@ -133,6 +134,7 @@ export function Director({
   /** What it does now: a visual or a clip put there by hand never changes. */
   every: number;
   screen?: Partial<OnScreen>;
+  layered?: boolean;
   disabled: boolean;
   pace: (every: number) => void;
   show: (id: string) => void;
@@ -165,7 +167,9 @@ export function Director({
             { name } = scenes[id],
             state =
               id === screen?.scene
-                ? "On screen"
+                ? layered
+                  ? "Source"
+                  : "On screen"
                 : id === screen?.next && every
                   ? "Next"
                   : "";

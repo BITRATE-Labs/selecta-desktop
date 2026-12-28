@@ -442,7 +442,10 @@ mod tests {
             )?)?;
             let profile = Profile::new(saved, Box::new(Memory));
             let snapshot = profile.request(&json!({"first":{}, "from":"0.8.0"}))?;
-            assert_eq!(snapshot["values"], json!({"sync":true}));
+            assert_eq!(
+                snapshot["values"],
+                json!({"sync":true,"output":profile.get().output})
+            );
             assert!(snapshot["defaults"].get("seek_timeout_ms").is_none());
             assert!(
                 profile

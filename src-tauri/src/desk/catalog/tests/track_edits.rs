@@ -539,6 +539,44 @@ fn a_saved_xml_collection_loses_a_macs_leftover_files() {
 }
 
 #[test]
+fn library_pause_keeps_analysis_queued_and_the_editor_available() -> Result<()> {
+    let (root, desk) = crate::desk::agent::tests::desk("analysis-pause");
+    let pause =
+        |paused| desk.dispatch(json!({"cmd":"analysis","action":"pause_work","paused":paused}));
+    let state = || desk.dispatch(json!({"cmd":"snapshot"}));
+    assert_eq!(state()?["library_paused"], false);
+    pause(true)?;
+    assert!(
+        desk.dispatch(json!({"cmd":"analysis","action":"pause_work"}))
+            .is_err()
+    );
+    assert_eq!(state()?["library_paused"], true);
+    assert!(state()?.get("grids").is_none());
+
+    let row = drums(&root.path().join("Queued.wav"));
+    let id = row.id;
+    desk.lib.entries.write().insert(id, row);
+    desk.grid_jobs.lock().add(vec![id]);
+    assert_eq!(desk.grid_jobs.lock().up_next(), None);
+    assert_eq!(state()?["grids"]["paused"], true);
+    assert_eq!(
+        desk.analyze(id, |_| panic!("Paused analysis tried to start")),
+        None
+    );
+    let editor = desk.dispatch(json!({"cmd":"analysis","library":true,"id":id}))?;
+    assert_eq!(editor["deck"]["id"], json!(id));
+    assert_eq!(state()?["grids"]["done"], 0);
+    pause(false)?;
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(desk.analyze(id, |_| false), None);
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(desk.analyze(id, |_| true), Some(true));
+    assert!(desk.lib.lookup(id)?.has_grid);
+    assert!(state()?.get("grids").is_none());
+    Ok(())
+}
+
+#[test]
 fn queued_analysis_skips_tracks_completed_or_linked_before_their_turn() -> Result<()> {
     let (root, desk) = crate::desk::agent::tests::desk("analysis-current");
     let song = drums(&root.path().join("Queued.wav"));

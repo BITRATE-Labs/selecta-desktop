@@ -1,8 +1,6 @@
-import type { Venue, VisualScene } from "./visual-show";
-import { LayoutPicture } from "./visual-tiles";
+import type { SavedLayout, Venue, VisualScene } from "./visual-show";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
-import heart from "./bitrate.png";
 import "./destinations.css";
 
 export const builtIn = { simple, orbit } as unknown as Record<
@@ -14,36 +12,69 @@ export const destinationName = {
   orbit: "Orbit",
 } satisfies Record<Venue, string>;
 
-/** Where the visuals go: any screen, or a world with its own layout. */
+const destinations: { group?: string; venue: Venue }[] = [
+  { venue: "simple" },
+  { group: "BITRATE", venue: "orbit" },
+];
+
+/** Changing the output layout recalls its own draft and live picture. */
 export function Destinations({
   value,
   disabled,
   pick,
+  library,
 }: {
   value: Venue;
   disabled?: boolean;
   pick: (venue: Venue) => void;
+  library?: {
+    saved: SavedLayout[];
+    activeLayout?: string;
+    recall: (layout: SavedLayout) => void;
+  };
 }) {
-  const button = (venue: Venue) => (
-    <button
-      type="button"
-      data-agent={"visuals.venue-" + venue}
-      disabled={disabled}
-      aria-pressed={value === venue}
-      onClick={() => {
-        if (value !== venue) pick(venue);
-      }}
-    >
-      <LayoutPicture layout={builtIn[venue]} base="" />
+  const option = (venue: Venue) => (
+    <option key={venue} value={venue}>
       {destinationName[venue]}
-    </button>
+    </option>
   );
   return (
-    <div className="destinations" role="group" aria-label="Destination">
-      {button("simple")}
-      <span role="group" aria-label="BITRATE">
-        <img src={heart} alt="" /> BITRATE {button("orbit")}
-      </span>
-    </div>
+    <select
+      className="destinations"
+      aria-label="Output layout"
+      data-agent="visuals.venue"
+      value={library?.activeLayout ?? value}
+      disabled={disabled}
+      onChange={(e) => {
+        const choice = e.currentTarget.value;
+        if (choice === "simple" || choice === "orbit") return pick(choice);
+        const saved = library?.saved.find((item) => item.id === choice);
+        if (saved) library?.recall(saved);
+      }}
+    >
+      {destinations.map(({ group, venue }) =>
+        group ? (
+          <optgroup key={group} label={group}>
+            {option(venue)}
+          </optgroup>
+        ) : (
+          option(venue)
+        ),
+      )}
+      {library &&
+        destinations.map(({ venue }) => {
+          const items = library.saved.filter((item) => item.venue === venue);
+          if (!items.length) return null;
+          return (
+            <optgroup key={venue} label={destinationName[venue] + " · Preview"}>
+              {items.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </optgroup>
+          );
+        })}
+    </select>
   );
 }

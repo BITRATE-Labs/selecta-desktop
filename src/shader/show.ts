@@ -345,7 +345,7 @@ export class Show {
     const old = still?.picture ?? from?.picture;
     if (still?.melts)
       plan = {
-        ...{ ...plan, kind: MELT },
+        ...{ ...plan, kind: plan.keepKind ? plan.kind : MELT },
         mix: Math.max(0, (plan.mix - still.from) / (1 - still.from)),
       };
     draw.plan = plan;

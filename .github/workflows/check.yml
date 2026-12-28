@@ -29,9 +29,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: Install the formatter and browser target
+        shell: pwsh
+        run: |
+          rustup component add rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup target add wasm32-unknown-unknown
       - run: npm run check -- web
       - name: Fetch the approved browser Vault worker
-        if: inputs.deploy_website && github.ref == 'refs/heads/main' && vars.SELECTA_VAULT_SHA256 != ''
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_website) && vars.SELECTA_VAULT_SHA256 != ''
         shell: pwsh
         env:
           SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
@@ -48,8 +54,10 @@ jobs:
           npm run web:build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run web:check
+      # A main push also stages the website for a manual Wrangler deploy.
+      # Publishing still requires a separate operator action.
       - name: Save the tested website
-        if: inputs.deploy_website && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_website)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: selecta-web-${{ github.run_id }}
@@ -80,12 +88,15 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           target: target/verify
+      - run: rustup component add clippy
       - run: npm run check -- lint
 
   test:
     name: Rust tests
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

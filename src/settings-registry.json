@@ -666,6 +666,27 @@
       "review": 238
     }
   },
+  "view.masterMonitorWidth": {
+    "label": "Master monitor width",
+    "default": 0,
+    "per": "page",
+    "min": 0,
+    "max": 4096
+  },
+  "view.visualsMonitorWidth": {
+    "label": "Visuals monitor width",
+    "default": 0,
+    "per": "page",
+    "min": 0,
+    "max": 4096
+  },
+  "view.monitorColumnWidth": {
+    "label": "Stacked monitor width",
+    "default": 0,
+    "per": "page",
+    "min": 0,
+    "max": 4096
+  },
   "view.playhead": {
     "words": "waveform position location left right move percentage line",
     "section": "general",
@@ -711,14 +732,14 @@
   },
   "view.widePads": {
     "label": "Extra pads on wide decks",
-    "default": true,
+    "default": false,
     "page": "layout.Decks",
     "usage": true,
     "per": "page",
     "section": "general",
     "pane": "Decks",
     "field": "widePads",
-    "words": "Additional hot cues beat jumps loops key shift"
+    "words": "Additional hot cues beat jumps loops key shift grids banks tabs order priority 4K"
   },
   "view.playPulse": {
     "label": "Pulse around Play during playback",
@@ -2130,7 +2151,22 @@
     "label": "Deck monitor",
     "default": "off",
     "usage": true,
-    "values": ["off", "left", "right", "bars", "bars-left"]
+    "values": [
+      "off",
+      "left",
+      "right",
+      "bars",
+      "bars-left",
+      "both-left",
+      "both-right",
+      "master-left-visuals-right",
+      "visuals-left-master-right"
+    ]
+  },
+  "visuals.monitorLayout": {
+    "label": "Waveform monitor layout",
+    "default": "side-by-side",
+    "values": ["side-by-side", "master-above", "visuals-above"]
   },
   "visuals.snap": {
     "label": "Snap",

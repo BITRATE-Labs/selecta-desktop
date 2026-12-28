@@ -31,6 +31,7 @@ const state = window.noteFixture = {
     "display.textSize":Number(ask.get("text") || 100)
   }, defaults: {"midi.jog_media":true},
   about: {
+    done:ask.has("master")?[]:["master-dynamics-v1"],
     from: ask.has("new") ? null : skipped,
     shown: ask.has("seen") || ask.has("new") ? version : skipped,
     told: ask.has("new") ? [] : [
@@ -41,6 +42,8 @@ const state = window.noteFixture = {
   }
 };
 window.acks=0;
+window.masterChoices=[];
+let failOnce=ask.has("failMaster");
 if(ask.has("inroom")) joinRoom();
 if(ask.has("recording")) snap.record=[48000,true,true,false,0];
 if(ask.has("hideOffer")) localStorage.setItem("selecta-update-ask","off");
@@ -49,6 +52,11 @@ const original = window.__TAURI_INTERNALS__.invoke;
 window.__TAURI_INTERNALS__.invoke=async (cmd,a)=>{
   const op=a?.req;
   if(op?.cmd==="settings"){
+    if(op.master){
+      if(failOnce){failOnce=false;throw new Error("busy")}
+      window.masterChoices.push(op.master);
+      state.about.done.push("master-dynamics-v1");
+    }
     if(op.shown){state.about.shown=version;window.acks++}
     if(op.set)Object.assign(state.values,op.set);
     return structuredClone(state);
@@ -115,6 +123,7 @@ try {
   await size(1280, 800);
   await open("skipped");
   await wait(hasNotes + " && acks===1");
+  assert.equal(await e('!!document.querySelector(".noteMaster")'), false);
   assert.deepEqual(
     await e(
       '[...document.querySelectorAll(".noteVersion > h3")].map(x=>x.textContent).slice(-2)',
@@ -190,6 +199,50 @@ try {
   await click("[data-id=feature-later]");
 
   await size(768, 680);
+  await open("master&text=125");
+  await wait(hasNotes + " && acks===1");
+  await click(".noteMaster summary");
+  assert.equal(
+    await e(
+      'document.querySelector(".noteMaster").scrollWidth<=document.querySelector(".noteMaster").clientWidth',
+    ),
+    true,
+  );
+  await shot("master-offer");
+  await click("[data-id=notes-close]");
+  assert.deepEqual(await e("masterChoices"), []);
+  await click("[data-id=title-version]");
+  await click("[data-id=master-keep]");
+  await wait(
+    'document.querySelector(".noteMaster")?.innerText.includes("kept")',
+  );
+  assert.deepEqual(await e("masterChoices"), ["keep"]);
+  await click("[data-id=notes-close]");
+  await click("[data-id=title-version]");
+  await wait(hasNotes);
+  assert.equal(await e('!!document.querySelector(".noteMaster")'), false);
+
+  // Reading and applying are separate. A dismissed offer is still in Help,
+  // but it doesn't ask again on every launch.
+  await open("master&seen&failMaster");
+  assert.equal(await e(hasNotes), false);
+  await click("[data-id=title-version]");
+  await click("[data-id=master-use]");
+  await wait('!!document.querySelector(".noteMaster [role=alert]")');
+  assert.deepEqual(await e("masterChoices"), []);
+  await click("[data-id=master-use]");
+  await wait(
+    'document.querySelector(".noteMaster")?.innerText.includes("now uses")',
+  );
+  assert.deepEqual(await e("masterChoices"), ["use"]);
+  for (const mode of ["inroom", "recording", "update=41&stream&later"]) {
+    await open("master&" + mode);
+    assert.equal(await e(hasNotes), false, mode);
+    await click("[data-id=title-version]");
+    await wait('document.querySelector("[data-id=master-use]")?.disabled');
+    await click("[data-id=master-use]");
+    assert.deepEqual(await e("masterChoices"), [], mode);
+  }
   await open("changed&text=125");
   await wait(hasNotes);
   assert.equal(

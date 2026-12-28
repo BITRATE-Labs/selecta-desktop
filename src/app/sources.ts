@@ -22,16 +22,6 @@ function firstSource(lib: Library, openNative: boolean | undefined) {
     return readSource("detected", 0);
 }
 
-function canCheck(state: Snapshot | undefined) {
-  return (
-    mayScan() &&
-    state &&
-    !state.importing.active &&
-    !state.review &&
-    !state.view.board.decks.some((d) => d.playing)
-  );
-}
-
 export function useSources(
   lib: Library,
   latest: RefObject<Snapshot | undefined>,
@@ -97,8 +87,7 @@ export function useSources(
       checking = true;
       try {
         for (const key of providers) {
-          const state = latest.current;
-          if (stopped || !canCheck(state)) break;
+          if (stopped || !mayScan(latest.current)) break;
           const linked = lib.catalog?.collections?.[key];
           if (!linked && key !== "usb" && key !== "engine") continue;
           try {
@@ -131,16 +120,7 @@ export function useSources(
     if (!nativeSource || pausedSource || lib.qa) return;
     let checking = false;
     const check = () => {
-      const x = latest.current;
-      if (
-        checking ||
-        !x ||
-        x.importing.active ||
-        x.review ||
-        x.view.board.decks.some((d) => d.playing) ||
-        !mayScan()
-      )
-        return;
+      if (checking || !mayScan(latest.current)) return;
       checking = true;
       readSource("connect")
         .catch(() => {

@@ -14,6 +14,7 @@ export function ProviderDialogs({
   s,
   modal,
   close,
+  openPlaylist,
   entryPoint,
   loadFromBeatport,
   shown,
@@ -26,6 +27,7 @@ export function ProviderDialogs({
   s: Snapshot;
   modal: Panel;
   close: () => void;
+  openPlaylist: (key: string) => void;
   entryPoint: EntryPoint;
   loadFromBeatport: (song: Song) => void;
   shown: Side[];
@@ -59,7 +61,13 @@ export function ProviderDialogs({
     <>
       {modal === "beatport" && !review && beatportPanel(entryPoint, close)}
       {modal === "selecta" && !review && (
-        <Selecta close={close} reload={reload} recording={beatportPanel} />
+        <Selecta
+          close={close}
+          reload={reload}
+          recording={beatportPanel}
+          catalog={lib.catalog}
+          openPlaylist={openPlaylist}
+        />
       )}
     </>
   );

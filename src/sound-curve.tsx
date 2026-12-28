@@ -1,6 +1,6 @@
-import { bandChange } from "./dynamics-curve";
+import { bandChange, masterDynamics } from "./dynamics-curve";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
-import { send, HZ, type EqPoint } from "./api";
+import { send, HZ, type EqPoint, type Frame } from "./api";
 export const basePoints: EqPoint[] = [
   63, 125, 250, 500, 1000, 2000, 4000, 8000,
 ].map((hz, i) => ({
@@ -32,17 +32,141 @@ function trace(height: (i: number) => number) {
   path += " Q295 " + height(29).toFixed(2) + " 300 " + height(29).toFixed(2);
   return path;
 }
+const busName = {
+  master: "Master",
+  phones: "Headphones",
+  speakers: "Speakers",
+};
+type Bus = keyof typeof busName;
+type Target = {
+  display: (levels: Levels | undefined) => void;
+  dynamics: () => number[][] | undefined;
+  draw: (path: string, up: string, down: string) => void;
+};
+
+// The Master panel and the waveform monitor can be open together. Read the
+// bus and smooth its curves once, then paint the same paths in both places.
+const spectra = new Map<Bus, { targets: Set<Target>; stop: () => void }>();
+function subscribe(bus: Bus, target: Target) {
+  let spectrum = spectra.get(bus);
+  if (!spectrum) {
+    const targets = new Set<Target>();
+    spectrum = { targets, stop: runSpectrum(bus, targets) };
+    spectra.set(bus, spectrum);
+  }
+  spectrum.targets.add(target);
+  return () => {
+    spectrum.targets.delete(target);
+    if (!spectrum.targets.size) {
+      spectrum.stop();
+      spectra.delete(bus);
+    }
+  };
+}
+
+function runSpectrum(bus: Bus, targets: Set<Target>) {
+  let active = true;
+  let timer: number;
+  const lift = new Float32Array(30),
+    cut = new Float32Array(30);
+  const values = new Float32Array(30);
+  let frame = 0,
+    last = performance.now();
+  let target: number[] = [];
+  const height = (i: number) => 100 * (1 - values[i]);
+  function advanceLevels(dt: number) {
+    const attack = 1 - Math.exp(-dt / 55),
+      release = 1 - Math.exp(-dt / 240);
+    let moving = false;
+    for (let i = 0; i < values.length; i++) {
+      const v = clamp(1 + (target[i] ?? -120) / 72, 0, 1);
+      const diff = v - values[i];
+      if (Math.abs(diff) < 0.001) values[i] = v;
+      else {
+        values[i] += diff * (diff > 0 ? attack : release);
+        moving = true;
+      }
+    }
+    return moving;
+  }
+  function paintCurve(dt: number) {
+    let moving = false;
+    const path = trace(height);
+    let upPath = "",
+      downPath = "";
+    const dynamics = targets.values().next().value?.dynamics();
+    if (dynamics) {
+      const blend = 1 - Math.exp(-dt / 85);
+      function adjust(buffer: Float32Array, i: number, targetDb: number) {
+        const delta = targetDb - buffer[i];
+        if (Math.abs(delta) < 0.01) buffer[i] = targetDb;
+        else {
+          buffer[i] += delta * blend;
+          moving = true;
+        }
+      }
+      for (let i = 0; i < 30; i++) {
+        const [up, down] = bandChange(dynamics, i);
+        adjust(lift, i, up);
+        adjust(cut, i, down);
+      }
+      upPath = trace((i) => Math.max(0, height(i) - lift[i] * 3.5));
+      downPath = trace((i) => Math.min(100, height(i) + cut[i] * 3.5));
+    } else {
+      lift.fill(0);
+      cut.fill(0);
+    }
+    targets.forEach((target) => target.draw(path, upPath, downPath));
+    return moving;
+  }
+  function paint(now: number) {
+    const dt = Math.max(0, now - last);
+    last = now;
+    const moving = advanceLevels(dt);
+    const settling = paintCurve(dt);
+    frame = moving || settling ? requestAnimationFrame(paint) : 0;
+  }
+  async function read() {
+    try {
+      const next = await send<Levels>("spectrum", {
+        phones: bus === "phones",
+        speakers: bus === "speakers",
+      });
+      if (!active) return;
+      targets.forEach((target) => target.display(next));
+      target = next.bands;
+    } catch {
+      if (!active) return;
+      targets.forEach((target) => target.display(undefined));
+      target = [];
+    }
+    if (!frame) {
+      last = performance.now();
+      frame = requestAnimationFrame(paint);
+    }
+    if (active) timer = window.setTimeout(read, 60);
+  }
+  void read();
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+  };
+}
+
 export function Spectrum({
-  dynamics,
-  phones,
-  speakers = false,
-  bars = false,
+  view,
+  bus,
+  compact = false,
 }: {
-  dynamics?: number[][];
-  phones: boolean;
-  speakers?: boolean;
-  bars?: boolean;
+  view: Frame;
+  bus: Bus;
+  compact?: boolean;
 }) {
+  const dynamics =
+    bus === "master"
+      ? masterDynamics(view.board.output, view.levels)
+      : undefined;
   const [meter, display] = useState<Levels>();
   const latest = useRef(dynamics);
   useEffect(() => {
@@ -53,173 +177,26 @@ export function Spectrum({
   const line = useRef<SVGPathElement>(null);
   const fill = useRef<SVGPathElement>(null);
   const gradient = useId();
-  useEffect(() => {
-    let active = true;
-    let timer: number;
-    const lift = new Float32Array(30),
-      cut = new Float32Array(30);
-    const values = new Float32Array(30),
-      peaks = new Float32Array(30);
-    let frame = 0,
-      last = performance.now();
-    let target: number[] = [];
-    const height = (i: number) => 100 * (1 - values[i]);
-    function advanceLevels(dt: number) {
-      const attack = 1 - Math.exp(-dt / 55),
-        release = 1 - Math.exp(-dt / 240);
-      let moving = false;
-      for (let i = 0; i < values.length; i++) {
-        const v = clamp(1 + (target[i] ?? -120) / 72, 0, 1);
-        const diff = v - values[i];
-        if (Math.abs(diff) < 0.001) values[i] = v;
-        else {
-          values[i] += diff * (diff > 0 ? attack : release);
-          moving = true;
-        }
-      }
-      return moving;
-    }
-    function paintBars(dt: number) {
-      let moving = false;
-      let blocks = "",
-        caps = "";
-      for (let i = 0; i < values.length; i++) {
-        const x = i * 10 + 1,
-          y = height(i);
-        peaks[i] = Math.max(values[i], peaks[i] - 0.00042 * dt);
-        if (peaks[i] > values[i]) moving = true;
-        blocks += "M" + x + " 100V" + y.toFixed(2) + "h8V100Z";
-        if (peaks[i] > 0.002)
-          caps += "M" + x + " " + (100 - peaks[i] * 100).toFixed(2) + "h8";
-      }
-      fill.current?.setAttribute("d", blocks);
-      line.current?.setAttribute("d", caps);
-      return moving;
-    }
-    function paintCurve(dt: number) {
-      let moving = false;
-      const path = trace(height);
-      if (latest.current) {
-        const blend = 1 - Math.exp(-dt / 85);
-        function adjust(buffer: Float32Array, i: number, targetDb: number) {
-          const delta = targetDb - buffer[i];
-          if (Math.abs(delta) < 0.01) buffer[i] = targetDb;
-          else {
-            buffer[i] += delta * blend;
-            moving = true;
-          }
-        }
-        for (let i = 0; i < 30; i++) {
-          const [up, down] = bandChange(latest.current, i);
-          adjust(lift, i, up);
-          adjust(cut, i, down);
-        }
-        higher.current?.setAttribute(
-          "d",
-          trace((i) => Math.max(0, height(i) - lift[i] * 3.5)),
-        );
-        lower.current?.setAttribute(
-          "d",
-          trace((i) => Math.min(100, height(i) + cut[i] * 3.5)),
-        );
-      } else {
-        lift.fill(0);
-        cut.fill(0);
-      }
-      line.current?.setAttribute("d", path);
-      fill.current?.setAttribute("d", path + " V100 H0 Z");
-      return moving;
-    }
-    function paint(now: number) {
-      const dt = Math.max(0, now - last);
-      last = now;
-      const moving = advanceLevels(dt);
-      const settling = bars ? paintBars(dt) : paintCurve(dt);
-      frame = moving || settling ? requestAnimationFrame(paint) : 0;
-    }
-    async function read() {
-      try {
-        const next = await send<Levels>("spectrum", { phones, speakers });
-        if (!active) return;
-        display(next);
-        target = next.bands;
-      } catch {
-        if (!active) return;
-        display(undefined);
-        target = [];
-      }
-      if (!frame) {
-        last = performance.now();
-        frame = requestAnimationFrame(paint);
-      }
-      if (active) timer = window.setTimeout(read, 60);
-    }
-    void read();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
-    };
-  }, [phones, speakers, bars]);
-  function masterBars() {
-    return (
-      <figure className="masterBars" aria-label="Master spectrum">
-        <figcaption>
-          Master{" "}
-          <output className={meter && meter.peak > 0 ? "bad" : ""}>
-            {label(meter?.peak ?? -120)} dBFS
-          </output>
-        </figcaption>
-        <svg
-          role="img"
-          aria-label="Master spectrum from 20 Hz to 20 kHz"
-          viewBox="0 0 300 100"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient
-              id={gradient}
-              gradientUnits="userSpaceOnUse"
-              x1="0"
-              y1="100"
-              x2="0"
-              y2="0"
-            >
-              <stop stopColor="#1d728a" />
-              <stop offset=".64" stopColor="#49d8bb" />
-              <stop offset=".86" stopColor="#88efca" />
-              <stop offset=".94" stopColor="#ffbc5b" />
-              <stop offset="1" stopColor="#ff637b" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M0 25H300M0 50H300M0 75H300"
-            stroke="#203342"
-            vectorEffect="non-scaling-stroke"
-          />
-          <path ref={fill} fill={"url(#" + gradient + ")"} />
-          <path
-            ref={line}
-            fill="none"
-            stroke="#d9fff6"
-            strokeWidth="1.25"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
-        <span aria-hidden="true">
-          <i>20 Hz</i>
-          <i>200</i>
-          <i>2k</i>
-          <i>20k</i>
-        </span>
-      </figure>
-    );
-  }
+  useEffect(
+    () =>
+      subscribe(bus, {
+        display,
+        dynamics: () => latest.current,
+        draw(path, up, down) {
+          line.current?.setAttribute("d", path);
+          fill.current?.setAttribute("d", path + " V100 H0 Z");
+          higher.current?.setAttribute("d", up);
+          lower.current?.setAttribute("d", down);
+        },
+      }),
+    [bus],
+  );
   function caption() {
     return (
       <figcaption>
         <b>
-          {phones ? "Headphones" : speakers ? "Speakers" : "Master"} spectrum
+          {busName[bus]}
+          {!compact && " spectrum"}
         </b>
         {dynamics && (
           <span>
@@ -227,11 +204,13 @@ export function Spectrum({
             <span style={{ color: "#ffb260" }}>Cut</span>
           </span>
         )}
+        {!compact && (
+          <span>
+            RMS <output>{label(meter?.rms ?? -120)}</output>
+          </span>
+        )}
         <span>
-          RMS <output>{label(meter?.rms ?? -120)}</output>
-        </span>
-        <span>
-          Peak{" "}
+          {!compact && "Peak "}
           <output className={(meter?.peak ?? -120) > 0 ? "bad" : ""}>
             {label(meter?.peak ?? -120)}
           </output>{" "}
@@ -241,9 +220,12 @@ export function Spectrum({
     );
   }
 
-  if (bars) return masterBars();
   return (
-    <figure className="busSpectrum" data-id="spectrum">
+    <figure
+      className="busSpectrum"
+      data-id={compact ? "monitor-spectrum" : "spectrum"}
+      aria-label={compact ? "Master spectrum" : undefined}
+    >
       {caption()}
       <div
         className="spectrumCurve"
@@ -292,7 +274,10 @@ export function Spectrum({
         })}
       </div>
       <div className="spectrumLegend">
-        {[20, 100, 500, 2000, 10000, 20000].map((hz) => (
+        {(compact
+          ? [20, 200, 2000, 20000]
+          : [20, 100, 500, 2000, 10000, 20000]
+        ).map((hz) => (
           <span key={hz} style={{ left: x(hz) + "%" }}>
             {hz >= 1000 ? hz / 1000 + "k" : hz}
           </span>

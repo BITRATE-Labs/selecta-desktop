@@ -477,6 +477,13 @@ fn an_agent_hosts_a_private_room_end_to_end() {
     level(&home, json!({"level": "off"}));
 }
 #[test]
+fn an_agent_cannot_enable_the_stream_listener_link() {
+    let request = json!({"action":"listener_link","confirm":true});
+    for level in [Level::Watch, Level::Play, Level::Full] {
+        assert!(named("visuals", &request, level).is_err());
+    }
+}
+#[test]
 fn an_agent_never_turns_the_webcam_on_or_takes_its_layer_live() {
     for level in [Level::Watch, Level::Play, Level::Full] {
         for action in ["open", "start", "status", "close", "settings"] {

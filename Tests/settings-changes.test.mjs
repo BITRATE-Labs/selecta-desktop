@@ -103,6 +103,13 @@ function legacy(entries) {
   return { getItem: (k) => data.get(k) ?? null };
 }
 
+test("all five saved waveform monitor positions survive the first reading", () => {
+  for (const dock of ["off", "bars", "bars-left", "left", "right"]) {
+    const { first } = firstReading(legacy({ "selecta-program-dock": dock }));
+    assert.equal(first["visuals.dock"], dock);
+  }
+});
+
 test("a first reading distinguishes explicit defaults, per-pane choices and the last layout in use", () => {
   const controls = {
     policy: "assist",

@@ -362,7 +362,14 @@ export function App({
   const { live, listener, joined } = roomState(s);
 
   const songs = deckSongs(s, analyzed, byId, meta);
-  const roomPrompts = <RoomPrompts s={s} joined={!!joined} busy={!!modal} />;
+  const roomPrompts = (
+    <RoomPrompts
+      s={s}
+      joined={!!joined}
+      busy={!!modal}
+      watching={listenerView.invited}
+    />
+  );
   if (simpleView)
     return (
       <>
@@ -461,12 +468,13 @@ export function App({
         openNotes={() => show("whats-new")}
       >
         <MenuBar items={menuItems} />
-        {!review && <DeskSearch show={show} />}
         <ProfileControl
           room={live ? room : undefined}
           openProfile={() => show("vrdex")}
           openSettings={openSettings}
-        />
+        >
+          {!review && <DeskSearch show={show} />}
+        </ProfileControl>
         <Reactions />
         {review ? (
           <ReviewControls
@@ -762,6 +770,7 @@ export function App({
                   s={s}
                   modal={modal}
                   close={close}
+                  openPlaylist={openPlaylist}
                   entryPoint={entryPoint}
                   loadFromBeatport={loadFromBeatport}
                   shown={shown}

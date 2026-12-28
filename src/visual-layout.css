@@ -40,12 +40,47 @@
 .vlGroup {
   margin: 0.4rem 0;
 }
-.vlItem button,
+.vlPick,
 .vlGroup {
   flex: 1;
   min-width: 0;
   justify-content: space-between;
   padding: 0.6rem;
+}
+.vlMultiple {
+  width: 100%;
+  padding-inline: 4px;
+  font-size: 1.2rem;
+  white-space: normal;
+  margin-bottom: 0.3rem;
+}
+.vlLayers {
+  container-type: inline-size;
+}
+.vjDesk .layerEye {
+  flex: 0 0 3.2rem;
+  min-width: 30px;
+  align-self: stretch;
+  padding: 0;
+}
+.vjDesk .layerEye[data-hidden="true"] {
+  color: var(--amber);
+  background: #181c22;
+}
+.vlPick small {
+  text-transform: capitalize;
+}
+.vlPick[aria-pressed="true"] small {
+  color: inherit;
+}
+@container (max-width: 17rem) {
+  .vlPick {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    text-align: left;
+    padding: 0.3rem 0.5rem;
+    gap: 0;
+  }
 }
 .vlItem span,
 .vlItem small,
@@ -164,6 +199,18 @@
   background: black;
   height: clamp(12rem, 20vh, 22rem);
 }
+.vlHiddenLayer {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  height: 100%;
+  color: var(--muted);
+  padding: 0.8rem;
+  overflow-wrap: anywhere;
+}
 .vlInspector label {
   color: var(--muted);
   font-size: 1.2rem;
@@ -226,6 +273,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
+  margin-top: 1.6rem;
   padding-bottom: 1rem;
   margin-bottom: 1rem;
   border-bottom: 1px solid var(--line);

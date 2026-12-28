@@ -130,9 +130,8 @@ impl MasterBus {
     /// analytical renders and tests which explicitly request a bare mixer.
     pub fn performance() -> Self {
         Self {
-            // At unity trim, a full-scale track reaches the bottom of the
-            // compressor's 6 dB knee. The detector responds to the sum,
-            // regardless of how many decks are running.
+            // A full-scale band at unity trim reaches the bottom of the
+            // compressor's 6 dB knee, regardless of the number of decks.
             compressor: true,
             threshold: -1.,
             ratio: 4.,
@@ -140,13 +139,23 @@ impl MasterBus {
             headroom: 4.,
             clip: true,
             rider: true,
-            rider_max: 0.,
-            // Available when a DJ explicitly enables lift.
+            ..Self::default()
+        }
+        .with_gentle_lift()
+    }
+    /// The upgrade and a fresh setup share just the routing and lift controls.
+    pub fn with_gentle_lift(self) -> Self {
+        Self {
+            multiband: true,
+            upward: true,
+            rider_max: 1.,
             lift_threshold: -36.,
-            lift_max: 2.,
+            lift_max: 1.,
             lift_ratio: 1.5,
             lift_attack_ms: 300.,
-            ..Self::default()
+            lift_release_ms: 4.,
+            lift_makeup: 0.,
+            ..self
         }
     }
     pub(super) fn legacy() -> Self {

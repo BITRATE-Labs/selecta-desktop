@@ -1,4 +1,16 @@
 use super::*;
+
+impl Install<'_> {
+    fn current(self, desk: &Desk) -> bool {
+        match self {
+            Install::Recover { generation, .. } => {
+                generation == desk.generation.load(Ordering::Acquire) && desk.music_idle()
+            }
+            _ => true,
+        }
+    }
+}
+
 pub(super) struct Scan {
     key: String,
     epoch: u64,
@@ -90,6 +102,7 @@ impl Desk {
         key: &str,
         binding: Binding,
         row: Entry,
+        install: Install<'_>,
     ) -> Result<()> {
         let _select = self.native.resolving.lock();
         self.native.by_epoch(edition.epoch)?;
@@ -112,7 +125,7 @@ impl Desk {
             edition.stamp.clone(),
             edition.missing,
         );
-        self.commit_index(edition, bindings, linked, vec![row], false, None)?;
+        self.commit_index(edition, bindings, linked, vec![row], install)?;
         Ok(())
     }
 
@@ -125,10 +138,22 @@ impl Desk {
         item: &exchange::Exported,
         path: &Path,
         stamp: String,
+        install: Install<'_>,
     ) -> Result<(Entry, Binding)> {
-        let mut row = match self.native.scanned(edition.epoch, key, path, &stamp) {
-            Some(row) => row,
-            None => scan(path)?,
+        // A preload stamp can survive a replacement of the same length.
+        // Automatic recovery always checks the bytes that are here now.
+        let mut row = if let Install::Recover { id, .. } = install {
+            let row = scan_while(path, &beatport::music::polled(|| install.current(self)))?;
+            ensure!(
+                row.id == id && install.current(self),
+                "Different playlist edit"
+            );
+            row
+        } else {
+            match self.native.scanned(edition.epoch, key, path, &stamp) {
+                Some(row) => row,
+                None => scan(path)?,
+            }
         };
         ensure!(
             exchange::stamp(path)? == stamp,
@@ -148,15 +173,16 @@ impl Desk {
         Ok((row, binding))
     }
 
-    fn prepare_linked(&self, row: &Entry, for_room: bool) -> Result<Option<sounds::Arrival>> {
+    fn prepare_linked(&self, row: &Entry, install: Install<'_>) -> Result<Option<sounds::Arrival>> {
         // Serato writes each cue into the file. Its older version may have the
         // DJ's own cues, which must be here for this load.
         let new = self.lib.lookup(row.id).is_err()
             || self.data.lock().catalog.replaced().contains_key(&row.id);
         if new {
-            self.listen_now(std::slice::from_ref(row), false, &|| true, |_, _| Ok(()))?;
+            let current = beatport::music::polled(|| install.current(self));
+            self.listen_now(std::slice::from_ref(row), false, &current, |_, _| Ok(()))?;
         }
-        if for_room && self.private_sound(row)? {
+        if matches!(install, Install::Track { for_room: true }) && self.private_sound(row)? {
             self.change(|data| {
                 data.catalog.private_tracks.insert(row.id.to_string());
                 Ok(())
@@ -177,8 +203,25 @@ impl Desk {
         key: &str,
         for_room: bool,
     ) -> Result<Entry> {
-        self.mode.lock().session()?;
-        let edition = self.native.by_epoch(epoch)?;
+        self.open_linked(epoch, key, Install::Track { for_room })
+    }
+
+    pub(super) fn recover_linked(
+        &self,
+        epoch: u64,
+        key: &str,
+        id: Id,
+        generation: u64,
+    ) -> Result<Entry> {
+        self.open_linked(epoch, key, Install::Recover { id, generation })
+    }
+
+    fn linked_location<'a>(
+        &self,
+        edition: &'a Edition,
+        key: &str,
+        install: Install<'_>,
+    ) -> Result<(&'a exchange::Exported, &'a Path, String)> {
         let item = edition
             .index
             .items
@@ -186,18 +229,41 @@ impl Desk {
             .context("That library row is no longer available")?;
         ensure!(item.issue.is_empty(), "{}", item.issue);
         let path = Path::new(item.fields.get("Location").context("No local audio file")?);
+        if matches!(install, Install::Recover { .. }) {
+            ensure!(
+                install.current(self) && preload::local_file(path),
+                "Not on a local disk"
+            );
+        }
         let stamp = exchange::stamp(path)?;
         edition.validate(key, item, path, &stamp)?;
+        Ok((item, path, stamp))
+    }
+
+    fn open_linked(&self, epoch: u64, key: &str, install: Install<'_>) -> Result<Entry> {
+        self.mode.lock().session()?;
+        let edition = self.native.by_epoch(epoch)?;
+        let (item, path, stamp) = self.linked_location(&edition, key, install)?;
         let existing = edition
             .previous(&self.data.lock().catalog)
             .and_then(|(_, ids)| ids.get(key).cloned());
         if let Some(b) = existing {
+            ensure!(
+                !matches!(install, Install::Recover { .. }),
+                "Already linked"
+            );
             return self.bound_file(&b, item, path, &stamp);
         }
-        let (row, binding) = self.scan_linked(&edition, key, item, path, stamp)?;
+        let (row, binding) = self.scan_linked(&edition, key, item, path, stamp, install)?;
         let id = row.id;
-        let arrival = self.prepare_linked(&row, for_room)?;
-        self.bind_file(edition, key, binding, row)?;
+        let arrival = self.prepare_linked(&row, install)?;
+        if matches!(install, Install::Recover { .. }) {
+            ensure!(
+                install.current(self) && exchange::stamp(path)? == binding.stamp,
+                "Playlist changed"
+            );
+        }
+        self.bind_file(edition, key, binding, row, install)?;
         if let Some(arrival) = arrival {
             let kept = self.follow_sounds(arrival);
             match kept {
@@ -303,8 +369,7 @@ impl Desk {
                 bindings,
                 linked,
                 added.into_values().collect(),
-                false,
-                Some(v),
+                Install::Copy(v),
             )?;
             self.clear_previews();
             Ok(json!({"copied":copied,"skipped":skipped}))

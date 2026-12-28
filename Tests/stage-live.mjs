@@ -250,6 +250,31 @@ test("only matching Orbit media shares a single crop, preserving tile flips", ()
   assert.deepEqual(mediaRect(b, zones, 200, 80), [-100, -30, 200, 80]);
   assert.deepEqual(mediaRect(a, [a], 200, 80), [25, 0, 50, 20]);
 });
+test("hidden clips keep their mask and mix without starting either decoder", async () => {
+  const reveal = {
+    id: "reveal",
+    rect: [0, 0, 1280, 720],
+    content: "clip",
+    src: "lines.webm",
+    mask: "rings.webm",
+    bypassed: true,
+    opacity: 0.75,
+    opacityBand: "bass",
+    maskBias: 0.2,
+  };
+  const ready = await prepareScene(
+    { zones: [reveal] },
+    new AbortController().signal,
+    false,
+    async () => assert.fail("Hidden media must not be requested"),
+  );
+  const zone = ready.layout.zones[0];
+  assert.equal(zone.bypassed, true);
+  assert.equal(zone.opacity, 0);
+  assert.equal(zone.mask, reveal.mask);
+  assert.equal(zone.maskBias, reveal.maskBias);
+  assert.equal(reveal.opacity, 0.75);
+});
 test("calibration renders geometry even with unavailable media", async () => {
   const zone = {
     id: "wall",

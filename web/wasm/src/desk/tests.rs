@@ -1,5 +1,47 @@
 use super::*;
 
+#[test]
+fn browser_master_choice_round_trips_through_the_pages_settings_file() -> Result<()> {
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    let imported = desk.request(json!({"cmd":"settings","first":{},"from":"0.8.0"}))?;
+    let live = desk.core.mode.lock().session()?.live.clone();
+    assert_eq!(
+        json!(live.lock().mix.board.output),
+        imported["values"]["output"]
+    );
+    assert_eq!(live.lock().mix.board.output.headroom, 5.);
+    desk.joining = Some(1);
+    assert!(
+        desk.request(json!({"cmd":"settings","master":"use"}))
+            .is_err()
+    );
+    desk.joining = None;
+    let applied = desk.request(json!({"cmd":"settings","master":"use"}))?;
+    assert_eq!(
+        json!(live.lock().mix.board.output),
+        applied["values"]["output"]
+    );
+    assert_eq!(live.lock().mix.board.output.lift_max, 1.);
+    assert_eq!(live.lock().mix.board.output.headroom, 5.);
+    let (kind, bytes) = desk.store().unwrap();
+    assert_eq!(kind, 1);
+    let mut reopened = Desk::open(&bytes, b"", b"", b"[]")?;
+    let saved = reopened.request(json!({"cmd":"settings"}))?;
+    assert_eq!(saved["values"]["output"], applied["values"]["output"]);
+    assert!(
+        saved["about"]["done"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("master-dynamics-v1"))
+    );
+    assert!(
+        reopened
+            .request(json!({"cmd":"settings","master":"use"}))
+            .is_err()
+    );
+    Ok(())
+}
+
 fn row(n: u8, path: &str) -> Entry {
     Entry {
         id: Id([n; 32]),
@@ -12,6 +54,39 @@ fn row(n: u8, path: &str) -> Entry {
         has_grid: true,
         meta: Default::default(),
     }
+}
+
+#[test]
+fn browser_library_pause_keeps_in_flight_results_and_resumes_pending_tracks() -> Result<()> {
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    let pause = |paused| json!({"cmd":"analysis","action":"pause_work","paused":paused});
+    let next = json!({"cmd":"grid_next"});
+    desk.request(pause(true))?;
+    assert_eq!(desk.snapshot(false)["library_paused"], true);
+    assert!(desk.snapshot(false).get("grids").is_none());
+    assert!(desk.store().is_none());
+    let rows = [1, 2].map(|n| Entry {
+        has_grid: false,
+        ..row(n, "Local/Music.wav")
+    });
+    desk.request(json!({"cmd":"add_rows","rows":rows}))?;
+    assert!(desk.request(next.clone())?.is_null());
+    assert_eq!(desk.snapshot(false)["grids"]["paused"], true);
+    desk.request(pause(false))?;
+    let id: Id = serde_json::from_value(desk.request(next.clone())?)?;
+    desk.request(pause(true))?;
+    desk.request(
+        json!({"cmd":"grid_done","id":id,"analysis":{"bpm":128.0,"grid":120,
+        "recommended":true,"pulse":1.0,"downbeat":1.0,"cues":[]}}),
+    )?;
+    assert!(desk.core.lib.lookup(id)?.has_grid);
+    assert_eq!(desk.snapshot(false)["grids"]["done"], 1);
+    assert!(desk.request(next.clone())?.is_null());
+    desk.request(pause(false))?;
+    let other: Id = serde_json::from_value(desk.request(next)?)?;
+    assert_ne!(id, other);
+    assert!(rows.iter().any(|row| row.id == other));
+    Ok(())
 }
 
 #[test]

@@ -12,6 +12,7 @@ export const library = {
   songs: [song],
   demos: [],
   catalog: {
+    selecta_links: { "mine-test": { source: "own", revision: 7, rows: [] } },
     playlists: [
       {
         key: "mine-test",

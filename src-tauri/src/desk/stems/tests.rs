@@ -3,6 +3,144 @@ use selecta_engine::detail::{CHUNK, SAMPLES};
 fn job() -> Arc<Clip> {
     Arc::new(Clip::new(Id([123; 32]), vec![[0.25; 2]; CHUNK * 6]))
 }
+
+// A desk with the queue stepped by the test. No model or audio device opens.
+fn paused_fixture() -> Result<(tempfile::TempDir, Arc<Desk>, Arc<Clip>, Deck)> {
+    let dir = tempfile::tempdir()?;
+    let app = dir.path().join("App");
+    let engine = app.join("StemEngine");
+    fs::create_dir_all(&engine)?;
+    for name in ["SelectaParts.exe", "htdemucs_fixed.onnx", "onnxruntime.dll"] {
+        fs::write(engine.join(name), [])?;
+    }
+    let desk = Desk::open(dir.path().join("Data"), app, "stem-work".into(), true)?;
+    let clip = job();
+    let deck = Deck {
+        id: clip.id,
+        length: clip.frames(),
+        playing: true,
+        fader: 1.,
+        ..Default::default()
+    };
+    {
+        let mode = desk.mode.lock();
+        let mut live = mode.session()?.live.lock();
+        live.mix.clips[0] = Some(clip.clone());
+        live.mix.board.decks[0] = deck;
+    }
+    Ok((dir, desk, clip, deck))
+}
+
+fn pause_work(desk: &Arc<Desk>, paused: bool) -> Result<()> {
+    desk.dispatch(json!({"cmd":"stems","action":"pause_work","paused":paused}))?;
+    Ok(())
+}
+
+#[test]
+fn a_session_pause_keeps_deck_choices_and_defers_work_already_in_the_queue() -> Result<()> {
+    let (_dir, desk, clip, d) = paused_fixture()?;
+    let settings = desk.preferences.request(&json!({}))?;
+    let toggle = |action| {
+        desk.dispatch(json!({"cmd":"stems","action":action,"side":0,"id":d.id,"rev":d.rev}))
+    };
+    let live = desk.mode.lock().session()?.live.clone();
+    let board = live.lock().mix.board;
+    assert!(
+        desk.dispatch(json!({"cmd":"stems","action":"pause_work","paused":1}))
+            .is_err()
+    );
+    assert_eq!(desk.stems.view(&board)["paused"], false);
+    pause_work(&desk, true)?;
+    assert!(desk.stem_scan().is_none());
+    let status = desk.stems.view(&board);
+    assert_eq!(status["paused"], true);
+    assert_eq!(status["decks"][0]["preparing"], true);
+    assert!(status["decks"][0]["active"].is_null());
+    assert_eq!(Jobs::new(&desk.app_dir).view(&board)["paused"], false);
+    toggle("pause")?;
+    pause_work(&desk, false)?;
+    assert!(desk.stem_scan().is_none(), "preserve a per-deck pause");
+    pause_work(&desk, true)?;
+    toggle("prepare")?;
+    assert!(desk.stem_scan().is_none());
+    pause_work(&desk, false)?;
+    let queued = desk.stem_scan().context("missing manual section")?;
+    assert!(!queued.automatic);
+    pause_work(&desk, true)?;
+    let mut worker = None;
+    let result = queued.prepare(&Arc::downgrade(&desk), &mut worker, &desk.root);
+    assert!(matches!(result, Ok(Section::Deferred)));
+    assert!(worker.is_none());
+    queued.finish(&mut desk.stems.state.lock(), result, false);
+    let status = desk.stems.view(&board);
+    assert!(status["decks"][0]["error"].is_null());
+    assert!(status["decks"][0]["active"].is_null());
+    assert_eq!(status["decks"][0]["preparing"], true);
+    assert_eq!(desk.preferences.request(&json!({}))?, settings);
+    pause_work(&desk, false)?;
+    let resumed = desk.stem_scan().context("missing resumed section")?;
+    assert_eq!(resumed.page, queued.page);
+    assert!(Arc::ptr_eq(&resumed.clip, &clip));
+    Ok(())
+}
+
+#[test]
+fn pausing_allows_the_current_section_to_finish_and_keeps_cached_audio_playing() -> Result<()> {
+    let (_dir, desk, clip, d) = paused_fixture()?;
+    let bytes = vec![0; BYTES];
+    persist(&desk.root, &job(), 1, &bytes)?;
+    let task = desk.stem_scan().context("missing first estimate")?;
+    assert!(task.compute && task.automatic && task.page == 0);
+    let live = desk.mode.lock().session()?.live.clone();
+    let board = live.lock().mix.board;
+    // Cancellation only marks a section if the worker handle still exists.
+    let child = Arc::new(Mutex::new(
+        Command::new(std::env::current_exe()?)
+            .arg("--list")
+            .stdout(Stdio::null())
+            .spawn()?,
+    ));
+    desk.stems.state.lock().running = Some(Running {
+        side: 0,
+        id: d.id,
+        rev: d.rev,
+        child: Arc::downgrade(&child),
+        cancelled: false,
+    });
+    pause_work(&desk, true)?;
+    desk.check_worker();
+    assert!(child.lock().wait()?.success());
+    assert!(desk.stems.view(&board)["activity"].is_object());
+    assert!(desk.stem_scan().is_none());
+    assert!(
+        clip.detail_ready(1),
+        "cached audio was restored during pause"
+    );
+    // Finish the accepted estimate through the ordinary save and publish path.
+    persist(&desk.root, &clip, task.page, &bytes)?;
+    {
+        let mut state = desk.stems.state.lock();
+        let run = state.running.take().unwrap();
+        assert!(!run.cancelled);
+        task.finish(&mut state, Ok(Section::Saved), run.cancelled);
+    }
+    assert!(desk.stem_scan().is_none());
+    let status = desk.stems.view(&board);
+    assert!(status["activity"].is_null());
+    assert_eq!(status["decks"][0]["ready"], json!([{"from":0,"until":2}]));
+    let mut out = [Output::default(); BLOCK];
+    live.lock().render(&mut out);
+    assert!(out.iter().any(|f| f.master != [0.; 2]));
+    assert!(live.lock().mix.board.decks[0].playing);
+    assert!(desk.stem_scan().is_none());
+    pause_work(&desk, false)?;
+    let resumed = desk.stem_scan().context("missing automatic estimate")?;
+    assert_eq!(resumed.page, 2);
+    assert!(resumed.automatic);
+    restore(&desk.root, &job(), 0)?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires SELECTA_STEM_WORKER pointing at a packaged SelectaParts.exe"]
 fn packaged_stems_match_across_independent_local_and_paged_workers() -> Result<()> {

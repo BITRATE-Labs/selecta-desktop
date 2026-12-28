@@ -1,6 +1,7 @@
 use super::super::tests::original;
 use super::*;
 use std::io::{Seek, SeekFrom, Write};
+mod waiting;
 
 fn profile() -> Result<(tempfile::TempDir, Arc<Desk>, PathBuf)> {
     let root = tempfile::tempdir_in(

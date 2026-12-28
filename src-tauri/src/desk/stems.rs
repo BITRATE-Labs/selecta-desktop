@@ -270,6 +270,8 @@ struct State {
     tracks: [Track; DECKS],
     hints: [Option<schedule::Hints>; DECKS],
     turn: usize,
+    /// Hold new estimates for this session. Cached audio stays available.
+    paused: bool,
     busy: bool,
     running: Option<Running>,
     activity: activity::Meter,
@@ -303,7 +305,8 @@ impl Jobs {
     pub fn new(app: &Path) -> Self {
         let root = app.join("StemEngine");
         let exe = root.join("SelectaParts.exe");
-        let available = exe.is_file()
+        let available = crate::flags::on(crate::flags::Flag::Stems)
+            && exe.is_file()
             && root.join("htdemucs_fixed.onnx").is_file()
             && root.join("onnxruntime.dll").is_file();
         Self {
@@ -328,7 +331,7 @@ impl Jobs {
             .as_ref()
             .filter(|run| !run.cancelled)
             .map(|_| state.activity.view());
-        json!({"available":self.available,"decks":progress,"activity":activity})
+        json!({"available":self.available,"decks":progress,"activity":activity,"paused":state.paused})
     }
 }
 struct Task {
@@ -339,6 +342,76 @@ struct Task {
     compute: bool,
     automatic: bool,
 }
+enum Section {
+    Saved,
+    Deferred,
+}
+
+impl Task {
+    fn matches(&self, track: &Track) -> bool {
+        track.progress.rev == self.rev && track.clip.ptr_eq(&Arc::downgrade(&self.clip))
+    }
+
+    fn prepare(
+        &self,
+        target: &Weak<Desk>,
+        worker: &mut Option<Worker>,
+        root: &Path,
+    ) -> Result<Section> {
+        let desk = target.upgrade().context("Session ended")?;
+        // The queue may already have handed us a section when Pause arrives.
+        if desk.stems.state.lock().paused {
+            return Ok(Section::Deferred);
+        }
+        let helper = Worker::acquire(worker, &desk.stems.exe, self.automatic);
+        let mut state = desk.stems.state.lock();
+        // Starting the helper can take time. Accept the section under the
+        // same lock as Pause, then let it finish without holding any locks.
+        if state.paused {
+            return Ok(Section::Deferred);
+        }
+        let helper = helper?;
+        let track = &state.tracks[self.side];
+        ensure!(
+            self.matches(track) && track.progress.preparing,
+            "Preparation stopped"
+        );
+        let child = Arc::downgrade(&helper.process);
+        state.activity.begin(&child);
+        state.running = Some(Running {
+            side: self.side,
+            id: self.clip.id,
+            rev: self.rev,
+            child,
+            cancelled: false,
+        });
+        drop(state);
+        drop(desk);
+        let bytes = helper.run(&self.clip, self.page)?;
+        persist(root, &self.clip, self.page, &bytes)?;
+        Ok(Section::Saved)
+    }
+
+    fn finish(&self, state: &mut State, result: Result<Section>, cancelled: bool) {
+        state.busy = false;
+        let job = &mut state.tracks[self.side];
+        if !self.matches(job) {
+            return;
+        }
+        job.progress.active = None;
+        if cancelled || !job.progress.preparing || matches!(result, Ok(Section::Deferred)) {
+            return;
+        }
+        job.disk.retain(|i| *i != self.page);
+        if let Err(e) = result {
+            job.progress.error = Some(format!("Studio stems stopped ({e})"));
+            job.progress.preparing = false;
+        } else {
+            job.progress.error = None;
+        }
+    }
+}
+
 fn focus(d: Deck) -> usize {
     (d.pos as usize).min(d.length.saturating_sub(1)) / CHUNK
 }
@@ -477,8 +550,13 @@ impl Desk {
             crate::flags::on(crate::flags::Flag::Stems),
             "Studio stems are off in this build"
         );
-        let side: usize = field(v, "side")?;
         let action: &str = v["action"].as_str().context("Choose a stem action")?;
+        if action == "pause_work" {
+            ensure!(self.stems.available, "Studio stems are unavailable");
+            self.stems.state.lock().paused = field(v, "paused")?;
+            return Ok(());
+        }
+        let side: usize = field(v, "side")?;
         let mode = self.mode.lock();
         let s = mode.session()?;
         let solo = s.status.lock().role == Actor::Solo;
@@ -556,7 +634,6 @@ impl Desk {
         }
         let weak = Arc::downgrade(self);
         let (tx, rx) = bounded(1);
-        let exe = self.stems.exe.clone();
         let root = self.root.clone();
         let target = weak.clone();
         thread::Builder::new()
@@ -576,31 +653,7 @@ impl Desk {
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
-                    let result = (|| -> Result<()> {
-                        let helper = Worker::acquire(&mut worker, &exe, t.automatic)?;
-                        {
-                            let Some(desk) = target.upgrade() else {
-                                bail!("Session ended")
-                            };
-                            let mut state = desk.stems.state.lock();
-                            let p = &state.tracks[t.side].progress;
-                            ensure!(
-                                p.id == t.clip.id && p.rev == t.rev && p.preparing,
-                                "Preparation stopped"
-                            );
-                            let child = Arc::downgrade(&helper.process);
-                            state.activity.begin(&child);
-                            state.running = Some(Running {
-                                side: t.side,
-                                id: t.clip.id,
-                                rev: t.rev,
-                                child,
-                                cancelled: false,
-                            });
-                        }
-                        let bytes = helper.run(&t.clip, t.page)?;
-                        persist(&root, &t.clip, t.page, &bytes)
-                    })();
+                    let result = t.prepare(&target, &mut worker, &root);
                     let cancelled = target
                         .upgrade()
                         .and_then(|d| d.stems.state.lock().running.take())
@@ -609,27 +662,10 @@ impl Desk {
                         worker = None
                     }
                     let Some(desk) = target.upgrade() else { break };
-                    if result.is_ok() && !t.clip.remote() {
+                    if matches!(result, Ok(Section::Saved)) && !t.clip.remote() {
                         desk.trim_stems(false);
                     }
-                    let mut state = desk.stems.state.lock();
-                    state.busy = false;
-                    let job = &mut state.tracks[t.side];
-                    if job.progress.rev == t.rev
-                        && job.clip.upgrade().is_some_and(|c| Arc::ptr_eq(&c, &t.clip))
-                    {
-                        job.progress.active = None;
-                        if cancelled || !job.progress.preparing {
-                            continue;
-                        }
-                        job.disk.retain(|i| *i != t.page);
-                        if let Err(e) = result {
-                            job.progress.error = Some(format!("Studio stems stopped ({e})"));
-                            job.progress.preparing = false;
-                        } else {
-                            job.progress.error = None
-                        }
-                    }
+                    t.finish(&mut desk.stems.state.lock(), result, cancelled);
                 }
             })?;
         thread::Builder::new()

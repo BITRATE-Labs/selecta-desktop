@@ -11,7 +11,7 @@ import { type Side, type Snapshot, db, external, issue, letter } from "./api";
 import { useEffect, useState } from "react";
 import { SpeakerReminder, mixPlaying } from "./speaker-reminder";
 import { HealthLine } from "./health";
-import { StemActivity } from "./stem-activity";
+import { BackgroundWork } from "./background-work";
 import { Icon } from "./icons";
 import { Zoom } from "./deck";
 import { useLayout } from "./layout";
@@ -77,7 +77,10 @@ function statusMessage(room: NonNullable<Snapshot["room"]>) {
   if (!room.online) return room.group?.phase || "Waiting for a friend";
   if (!room.group)
     return "Connected · " + room.rtt_ms.toFixed(0) + " ms round trip";
-  return room.group.transfers.length ? "Sharing audio" : "In sync";
+  const { transfers } = room.group;
+  if (transfers.some((t) => t.source === room.role)) return "Sharing audio";
+  if (transfers.some((t) => t.to === room.role)) return "Receiving audio";
+  return "In sync";
 }
 
 function RoomStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
@@ -118,23 +121,47 @@ function liveLoadHint(
 function LiveEntry({ paused }: { paused: boolean }) {
   const { leadIn } = useChoices();
   return (
-    <button
-      className="bare liveEntry"
-      data-id="live-entry"
-      aria-label="Live load one phrase early"
-      aria-pressed={leadIn}
-      disabled={paused}
-      data-hint={
-        paused
-          ? "Paused by Auto Mix"
-          : leadIn
-            ? "Align the phrase before the incoming drop with the next playing phrase. Click for the drop itself."
-            : "Align the incoming drop with the playing track. Click for a one-phrase lead-in."
-      }
-      onClick={() => changeChoices({ leadIn: !leadIn })}
+    <div
+      className="liveEntry"
+      role="group"
+      aria-label="Live load timing"
+      data-early={leadIn}
     >
-      {leadIn ? "1 phrase early" : "At drop"}
-    </button>
+      <button
+        type="button"
+        className="bare"
+        data-id="live-entry-drop"
+        aria-label="At drop"
+        aria-pressed={!leadIn}
+        disabled={paused}
+        data-hint={
+          paused
+            ? "Paused by Auto Mix"
+            : "Line up the drop with the playing track"
+        }
+        onClick={() => leadIn && changeChoices({ leadIn: false })}
+      >
+        <span>At drop</span>
+        <span>Drop</span>
+      </button>
+      <button
+        type="button"
+        className="bare"
+        data-id="live-entry"
+        aria-label="1 phrase early"
+        aria-pressed={leadIn}
+        disabled={paused}
+        data-hint={
+          paused
+            ? "Paused by Auto Mix"
+            : "Line up the phrase before the drop with the playing track"
+        }
+        onClick={() => !leadIn && changeChoices({ leadIn: true })}
+      >
+        <span>1 phrase early</span>
+        <span>−1 phrase</span>
+      </button>
+    </div>
   );
 }
 
@@ -445,9 +472,7 @@ export function StatusBar({
   const { record: active, review } = s;
   return (
     <>
-      <span className="grow stemSlot">
-        <StemActivity activity={s.stems?.activity} decks={s.stems?.decks} />
-      </span>
+      <BackgroundWork s={s} />
       <ImportStatus s={s} folder={folder} />
       {on("stage") && <StreamAlert />}
       {active?.[3] ? (
@@ -471,7 +496,9 @@ export function StatusBar({
   );
 }
 
-const optional = "help monitor gaps mark audio library padding".split(" ");
+const optional = "help monitor gaps mark audio library timing padding".split(
+  " ",
+);
 
 export function Footer({
   browsing,
@@ -485,7 +512,9 @@ export function Footer({
   const inline = !browsing && !review;
   const ref = useBarFit(
     inline ? ".healthNote" : ":scope > .grow",
-    inline ? 34 : 6,
+    // Both activity icons keep their space while idle. Leave a little
+    // more than their minimum width before restoring optional labels.
+    inline ? 34 : 50,
     optional,
   );
   return (

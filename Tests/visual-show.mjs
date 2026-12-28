@@ -14,6 +14,7 @@ import {
   cueOf,
   footage,
   hasWebcam,
+  introducesCapture,
   loadVenue,
   sceneTargets,
   surfacesOf,
@@ -223,6 +224,10 @@ assert.equal(state.banks[0].clips[0], "a.webm");
 assert.equal(transitionMs("fade", 120), 500);
 assert.equal(transitionMs("fade", 0), 500);
 assert.equal(transitionMs("cut", 120), 0);
+assert.equal(transitionMs(0.5, 120), 250);
+assert.equal(transitionMs(2, 174), 690);
+assert.equal(transitionMs(4, 0), 2000);
+assert.equal(transitionMs(4, 10), 10000);
 const m = {
   beat: 63,
   p64: 63,
@@ -352,6 +357,15 @@ assert.deepEqual(
 assert.equal(hasWebcam(booth), true);
 assert.equal(hasWebcam(orbit), false);
 assert.equal(hasWebcam(undefined), false);
+for (const kind of ["webcam", "window"]) {
+  const visible = { zones: [{ id: "laptop", content: kind }] };
+  const hidden = { zones: [{ ...visible.zones[0], bypassed: true }] };
+  assert.equal(introducesCapture(visible, hidden, kind), true);
+  assert.equal(introducesCapture(hidden, undefined, kind), true);
+  assert.equal(introducesCapture(hidden, visible, kind), false);
+  assert.equal(introducesCapture(hidden, hidden, kind), false);
+  assert.equal(introducesCapture(visible, visible, kind), false);
+}
 for (const action of ["preview", "take"])
   assert.throws(
     () => agentScene({ venue: "simple", name: "booth", action }, inBooth),

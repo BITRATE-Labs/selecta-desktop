@@ -46,7 +46,7 @@ export function releaseNotes(
         "/Selecta-" +
         version +
         "-x64-Setup.exe)",
-      "Already installed? Open **Help → Version and updates**.",
+      "Already installed? Open **Help → About Selecta**. In earlier versions, choose **Help → Version and updates**.",
       text.replace(
         /(!\[[^\n]*?\]\(\s*<?|^\s*\[.+?\]:\s*<?)(\d+\.\d+\.\d+\/[-\w]+\.(?:webp|png|jpe?g))/gm,
         "$1" + images + "$2",

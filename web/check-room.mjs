@@ -7,6 +7,7 @@
 // runs the site.
 //
 //   join      the link, a name, Join room
+//   watch     a public link opens the decks as a listener, with or without autoplay
 //   point     cursors both ways
 //   load      a file of its own, loaded on deck B from the library, synced
 //   listen    someone else listens in another browser, by code
@@ -32,6 +33,7 @@
 //             for each of the host's settings, and follows once they are one
 //
 //   node web/check-room.mjs [minutes=5] [steps, such as talk,code]
+//   node web/check-room.mjs 0 watch    public links alone
 //
 // Writes work/room-check/<run>/: result.json, screenshots at 1440x900.
 import { startLocalRelay } from "./check-local-relay.mjs";
@@ -44,11 +46,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { browser, collector, controls, serve } from "./cdp.mjs";
 import { checkMix } from "./check-room-mix.mjs";
 import { checkGuests } from "./check-room-guests.mjs";
+import { checkWatch } from "./check-room-watch.mjs";
 
 const root = join(import.meta.dirname, "..");
 const minutes = Number(process.argv[2] ?? 5);
-// Joining, loading and listening always run.
+// DJ scenarios depend on joining, loading and listening. Watch stands alone.
 const only = process.argv[3]?.split(",");
+const watchOnly = only?.length === 1 && only[0] === "watch";
+const required = watchOnly ? [] : ["join", "load", "listen"];
 // The listener checks need the first DJ to let go of deck B.
 if (only?.includes("joins") && !only.includes("leave")) only.push("leave");
 const relayPort = Number(process.env.SELECTA_TEST_RELAY_PORT ?? 8799);
@@ -122,7 +127,7 @@ function track(path, left, seconds) {
 }
 const music = join(run, "music");
 mkdirSync(music);
-const seconds = minutes * 60 + 720;
+const seconds = watchOnly ? 120 : minutes * 60 + 720;
 const idA = track(join(music, "Room A 174.wav"), true, seconds);
 const idB = track(join(music, "Room B 174.wav"), false, seconds);
 const idJ = track(join(music, "Joins.wav"), false, 30);
@@ -147,7 +152,7 @@ let edge;
 let other;
 const failed = [];
 const step = async (name, f) => {
-  if (only && !["join", "load", "listen", ...only].includes(name)) return;
+  if (only && !required.includes(name) && !only.includes(name)) return;
   const t = Date.now();
   console.log("step: " + name);
   try {
@@ -406,6 +411,10 @@ try {
   });
 
   check(!failed.length, "no guest in the room");
+
+  await step("watch", () =>
+    checkWatch({ origin, run, check, waitFor, hostLog, say, other }),
+  );
 
   await step("point", async () => {
     const target =

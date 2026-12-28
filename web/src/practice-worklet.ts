@@ -3,9 +3,10 @@
 // queue hands changes to the mixer, as on the desktop. A track decoded by a
 // Worker arrives whole and is copied in a slice per quantum, so a long file
 // never holds up the audio.
-import { arrive, type Clip } from "./clip-arrival";
-import { PracticeDesk } from "./practice-wasm";
-import { hearRecording, type Monitor } from "./record-monitor";
+import { arrive, type Clip } from "./clip-arrival.ts";
+import { PracticeDesk } from "./practice-wasm.ts";
+import { hearRecording, type Monitor } from "./record-monitor.ts";
+import { WatchClock, type WatchTick } from "./watch-clock.ts";
 
 declare const sampleRate: number;
 declare const currentTime: number;
@@ -22,6 +23,7 @@ type Options = {
     edits: Uint8Array;
     catalog: Uint8Array;
     demos: Uint8Array;
+    watchPreview?: boolean;
   };
 };
 // The room's exact mix is made beside the one that plays (exact.rs), at five
@@ -59,8 +61,12 @@ class Practice extends AudioWorkletProcessor {
   private monitor?: Monitor;
   private sockets?: MessagePort;
   private first = -1;
+  private watchPreview: boolean;
+  private watch?: WatchClock;
   constructor(options: Options) {
     super();
+    this.watchPreview = !!options.processorOptions.watchPreview;
+    if (this.watchPreview) this.watch = new WatchClock();
     const { module, seed, settings, edits, catalog, demos } =
       options.processorOptions;
     const desk = new PracticeDesk(module, seed);
@@ -75,8 +81,13 @@ class Practice extends AudioWorkletProcessor {
     this.port.onmessage = ({
       data,
     }: {
-      data: Call | Clip | Port | Monitor;
+      data: Call | Clip | Port | Monitor | WatchTick | { type: "watch-ready" };
     }) => {
+      if (data.type === "watch-tick") return this.silentTick(data);
+      if (data.type === "watch-ready") {
+        this.watchPreview = false;
+        return;
+      }
       if (data.type === "monitor") {
         this.monitor = data.ticket ? data : undefined;
         return;
@@ -102,6 +113,20 @@ class Practice extends AudioWorkletProcessor {
       this.commands += clock() - began;
     };
   }
+  private silentTick(message: WatchTick) {
+    try {
+      const now = this.watch?.tick(message, currentFrame, currentTime);
+      if (this.desk && now !== undefined) {
+        // A zero-length block steps the room and its bounded recovery, but
+        // never advances the output device or produces any PCM to route.
+        this.desk.render(0, now);
+        this.net();
+      }
+      this.port.postMessage({ type: "watch-ticked", frame: message.frame });
+    } catch (e) {
+      this.stop(e);
+    }
+  }
   private packet(data: Net) {
     try {
       if (data.type === "net")
@@ -109,7 +134,7 @@ class Practice extends AudioWorkletProcessor {
           data.conn,
           data.lane,
           new Uint8Array(data.data),
-          currentTime * 1000,
+          this.watch?.now(currentTime) ?? currentTime * 1000,
         );
       else this.desk?.netClosed(data.conn, data.code);
       this.net();
@@ -161,6 +186,9 @@ class Practice extends AudioWorkletProcessor {
       ]);
   }
   private route(outputs: Float32Array[][], pcm: Float32Array) {
+    // The mixer and room clock keep running behind the welcome. Web Audio
+    // supplies zeroed output buffers, even when autoplay is permitted.
+    if (this.watchPreview) return false;
     const [left, right] = outputs[0];
     const [cueL, cueR] = outputs[1];
     const [cleanL, cleanR] = outputs[2];
@@ -194,9 +222,11 @@ class Practice extends AudioWorkletProcessor {
           arrival,
           arrival.error ? [arrival.error.buffer] : [],
         );
-      const monitor = this.monitor;
+      const monitor = this.watchPreview ? undefined : this.monitor;
       const before = monitor ? this.desk.previewLevel(monitor.phones) : -1;
-      const pcm = this.desk.render(left.length, currentTime * 1000);
+      const now =
+        this.watch?.render(currentFrame, currentTime) ?? currentTime * 1000;
+      const pcm = this.desk.render(left.length, now);
       const sound = this.route(outputs, pcm);
       if (
         monitor &&

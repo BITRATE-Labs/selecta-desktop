@@ -77,8 +77,9 @@ export function StopForAudio({
     <StopFirst
       title="Switch audio now?"
       why={[
-        "Sound cuts for a moment." +
-          (micOn(s) ? " Your microphone turns off." : ""),
+        micOn(s)
+          ? "This will briefly interrupt audio and turn off your microphone."
+          : "This will briefly interrupt audio.",
       ]}
       keep="Keep current audio"
       go="Switch now"
@@ -343,7 +344,7 @@ export function ControllerAudio({
     >
       <div className="updatePanel">
         {silent ? (
-          <p>Sound has stopped. Open {ask.driver}?</p>
+          <p>Audio has stopped. Selecta can reconnect using {ask.driver}.</p>
         ) : (
           <p>
             {choice.asio?.device.driver || choice.main || "Windows audio"} →{" "}

@@ -14,10 +14,11 @@ import type { Panel, ShowPanel } from "./panels";
 import type { deckSongs } from "./deck-tracks";
 
 export function useListener() {
-  const [simple, setSimple] = useState(() => simpleWanted());
   const [visit] = useState(() => new Visit());
   // A six-character room link always joins as a listener.
   const [invited] = useState(() => deskInvite(location.hash)?.length === 6);
+  // The link opens on decks for this visit only. Radio keeps its own preference.
+  const [simple, setSimple] = useState(() => !invited && simpleWanted());
   return { simple, setSimple, visit, invited };
 }
 

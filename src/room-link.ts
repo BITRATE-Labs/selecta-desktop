@@ -11,21 +11,55 @@ export function djInvite(hash: string) {
   return /^#[a-z0-9]{20}$/i.test(hash) ? djCode(hash.slice(1)) : undefined;
 }
 export function deskInvite(hash: string) {
-  const short = /^#(?:join=)?([A-Za-z0-9]{6})$/.exec(hash);
+  const short = /^#(?:(?:join|open)=)?([A-Za-z0-9]{6})$/.exec(hash);
   return short ? short[1].toUpperCase() : djInvite(hash);
 }
-export function roomLink(id: string, origin = "https://selecta.basicbit.net") {
+export const surfaces = {
+  watch: "",
+  compact: "d/",
+  listen: "l/",
+  join: "j/",
+} as const;
+export type RoomSurface = keyof typeof surfaces;
+export function roomLink(
+  id: string,
+  origin = "https://selecta.basicbit.net",
+  view: RoomSurface = "watch",
+) {
   const short = publicCode(id);
   if (!short) throw Error("Invalid room");
-  return origin + "/#" + short;
+  return origin + "/" + surfaces[view] + short;
+}
+// Only a short listener code can travel as a path. Private invitations
+// remain fragments and are never inferred from another URL segment.
+export function roomPath(path: string) {
+  const match = /^\/([dlj]\/)?([a-z0-9]{6})\/?$/i.exec(path);
+  if (!match) return;
+  const prefix = match[1]?.toLowerCase() ?? "";
+  const view = (Object.keys(surfaces) as RoomSurface[]).find(
+    (k) => surfaces[k] === prefix,
+  );
+  if (view) return { view, code: match[2].toUpperCase() };
+}
+export function deskTarget(path: string, hash: string) {
+  const room = roomPath(path);
+  if (room) {
+    if (room.view === "watch") return "/app#join=" + room.code;
+    if (room.view === "join") return "/app#open=" + room.code;
+    return;
+  }
+  const previous = deskInvite(hash);
+  if (previous) return "/app#join=" + previous;
 }
 export function pastedCode(text: string) {
   text = text.replaceAll("`", "");
   const value = text.trim();
   if (!value.startsWith("https://selecta.basicbit.net/")) return text;
   try {
-    const hash = new URL(value).hash;
-    return deskInvite(hash) ?? linkedRoom(hash) ?? text;
+    const { hash, pathname } = new URL(value);
+    return (
+      roomPath(pathname)?.code ?? deskInvite(hash) ?? linkedRoom(hash) ?? text
+    );
   } catch {
     return text;
   }
