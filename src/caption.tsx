@@ -15,6 +15,7 @@ import { Icon } from "./icons";
 import { TitleLogo } from "./title-logo";
 import { request } from "./window-tools";
 import { useUpdates } from "./updates";
+import { useUnseenNotes } from "./whats-new";
 import { PlayRequests } from "./audience";
 import { keys, withKey } from "./shortcuts";
 import { useBarFit } from "./fit-bar";
@@ -64,11 +65,15 @@ export function Caption({
   children,
   s,
   openUpdate,
+  openNotes,
 }: {
   children: ReactNode;
   s: Snapshot;
   openUpdate: () => void;
+  openNotes: () => void;
 }) {
+  const unread = useUnseenNotes();
+  const notesLabel = "What’s new in Selecta " + appVersion;
   const group = s.room?.group;
   const title =
     group && !group.ended
@@ -141,10 +146,18 @@ export function Caption({
         >
           <TitleLogo />
         </button>
-        <strong data-drag>
-          Selecta
-          <small data-drag>{appVersion}</small>
-        </strong>
+        <strong data-drag>Selecta</strong>
+        <button
+          type="button"
+          className="titleVersion"
+          data-id="title-version"
+          aria-label={notesLabel}
+          data-hint={notesLabel}
+          data-unread={unread || undefined}
+          onClick={openNotes}
+        >
+          {appVersion}
+        </button>
       </div>
       {children}
       <PlayRequests />

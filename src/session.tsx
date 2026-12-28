@@ -571,11 +571,11 @@ export function RoomSetup({
             {tracks && (
               <p>
                 {bring
-                  ? "Playback stops. The room can hear these tracks."
-                  : "Loaded decks are cleared."}
+                  ? "This will stop playback and load your tracks into the room, where everyone can hear them."
+                  : "This will stop playback and clear the decks."}
               </p>
             )}
-            {s.record && <p>Your recording ends.</p>}
+            {s.record && <p>Selecta will finish and save your recording.</p>}
           </div>
           {pending.cmd === "room" && !browserOnly && tracks && (
             <fieldset className="startOptions">
@@ -769,21 +769,31 @@ export function RoomSetup({
           {!r.group && <RoomAudience />}
           {confirmLeave && !r.group?.ended && (
             <div className="leaveCheck">
-              <h3>{s.record ? "Save and leave?" : "Leave the room?"}</h3>
+              <h3>
+                {s.record
+                  ? "Save your recording and leave the room?"
+                  : "Leave the room?"}
+              </h3>
               {r.group?.timing.leader === r.role &&
                 r.group.people.length > 1 && (
-                  <p>You lead this room. Pass leadership before you quit.</p>
+                  <p>
+                    To keep the mix going, pass leadership to another DJ before
+                    you quit Selecta.
+                  </p>
                 )}
               {r.group && partial && (
-                <p>Leaving can pause your track for everyone.</p>
+                <p>Leaving now could pause your track for everyone.</p>
               )}
             </div>
           )}
           {confirmClose && (
             <div className="leaveCheck" role="alert">
               <h3>Close the room for everyone?</h3>
-              <p>Playback stops for everyone. Codes and links stop working.</p>
-              {s.record && <p>Your recording ends.</p>}
+              <p>
+                This will stop playback for everyone. The room’s codes and
+                invite links will no longer work.
+              </p>
+              {s.record && <p>Your current recording will also end.</p>}
             </div>
           )}
           {r.group?.ended ? (

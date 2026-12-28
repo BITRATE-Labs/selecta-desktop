@@ -20,7 +20,7 @@ import {
   StageMonitor,
   VisualLoading,
 } from "./stage-live-monitor";
-import type { VisualScene } from "./visual-show";
+import { layersOf, type VisualScene } from "./visual-show";
 import { camera } from "./webcam";
 import { browserCapture } from "./visual-capture";
 import {
@@ -29,6 +29,7 @@ import {
   duplicateLayers,
   editZones,
   isolate,
+  moveLayer as reorder,
   pixels,
 } from "./visual-geometry";
 import "./visual-layout.css";
@@ -205,7 +206,7 @@ export function VisualLayout({
     pointer: number;
   }>(null);
   const [w, h] = layout.size;
-  const zones = layout.zones.filter((z) => z.id !== "dmx");
+  const zones = layersOf(layout);
   const ids = selected.filter((id) => zones.some((z) => z.id === id));
   const picked = ids.map((id) => zones.find((z) => z.id === id)!);
   const primary = picked[0];
@@ -308,10 +309,10 @@ export function VisualLayout({
       return;
     }
     let n = 1;
-    while (zones.some((z) => z.id === kind + n)) n++;
+    while (layout.zones.some((z) => z.id === kind + n)) n++;
     const id = kind + n;
     const layer = newLayer(kind, id, src, w, h);
-    if (zones.length >= 64) {
+    if (layout.zones.length >= 64) {
       setError("Remove a layer first.");
       return;
     }
@@ -329,12 +330,13 @@ export function VisualLayout({
     }
   }
   function moveLayer(delta: number) {
-    const next = [...layout.zones],
-      index = next.indexOf(primary);
-    next.splice(index, 1);
-    if (delta) next.splice(index + delta, 0, primary);
-    onChange({ ...layout, zones: next });
-    if (!delta) select([next[0].id]);
+    if (delta) return onChange(reorder(layout, primary, delta));
+    const next = {
+      ...layout,
+      zones: layout.zones.filter((z) => z !== primary),
+    };
+    onChange(next);
+    select([layersOf(next)[0].id]);
   }
   function selectContent(c: string, click: Event) {
     const asset = c === "clip" || c === "image";
@@ -458,6 +460,7 @@ export function VisualLayout({
             </div>
             {test && <StageMonitor layout={layout} base={base} test />}
             {(ghost ?? layout).zones.map((z) => {
+              if (z.content === "badge") return null;
               const [x, y, rw, rh] = pixels(z, layout.size);
               const style = {
                 left: (x / w) * 100 + "%",

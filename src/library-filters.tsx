@@ -689,26 +689,31 @@ function filterCard(view: PaneView, controls: FilterControls) {
 }
 
 function resetResults(view: PaneView, controls: FilterControls) {
-  const { checking, number } = view.props;
-  const { sorting } = view.tracks;
+  const { number } = view.props;
+  const { filteredOut } = view.tracks;
   // The crossed funnel keeps the search term. With just a search left,
   // offer the same action as the X in the input.
   const { p, update } = view.settings;
   const filtered = controls.enabled || p.pct !== "6";
-  return !checking && !sorting && (filtered || p.search) ? (
+  const clearSearch = !filtered && !!p.search;
+  const countId = "filtered-out-" + number;
+  return (
     <div className="resetResults">
       <button
-        className="bare"
+        className={filteredOut ? "bare" : "bare muted"}
         data-id={"reset-results-" + number}
+        aria-describedby={countId}
+        disabled={!filtered && !clearSearch}
         onClick={
-          filtered ? controls.clearFilters : () => update({ search: "" })
+          clearSearch ? () => update({ search: "" }) : controls.clearFilters
         }
       >
-        <Icon name={filtered ? "clearFilter" : "close"} size={15} />
-        {filtered ? "Clear filters" : "Clear search"}
+        <Icon name={clearSearch ? "close" : "clearFilter"} size={15} />
+        {clearSearch ? "Clear search" : "Clear filters"}
       </button>
+      <span id={countId}>{filteredOut.toLocaleString()} hidden</span>
     </div>
-  ) : null;
+  );
 }
 
 export function usePaneFilters(view: PaneView, syncButton: ReactNode) {

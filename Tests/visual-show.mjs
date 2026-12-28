@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import console from "node:console";
 import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { parseLayout } from "../src/stage-layout.ts";
 import { clockFor } from "../src/stage-live.ts";
 import { analyse, music } from "../src/stage-music.ts";
@@ -18,6 +20,7 @@ import {
   transitionMs,
   validMedia,
 } from "../src/visual-show.ts";
+const { structuredClone } = globalThis;
 const orbit = JSON.parse(
   readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
 );
@@ -198,6 +201,25 @@ const state = loadVenue(
 assert.equal(state.draft.zones[0].content, "show");
 assert.equal(state.program.layout.zones[0].content, "show");
 assert.equal(state.banks[0].clips[0], "a.webm");
+{
+  const plate = { id: "plate", content: "badge" };
+  const draft = { ...orbit, zones: [plate, ...orbit.zones] };
+  const restored = loadVenue(
+    "orbit",
+    {
+      media: [],
+      layouts: {},
+      shows: {},
+      library: {
+        orbit: { ...state, draft, selected: ["plate", "dmx", "tv-front"] },
+      },
+    },
+    orbit,
+  );
+  assert.deepEqual(restored.selected, ["tv-front"]);
+  assert.deepEqual(sceneTargets(restored.draft), sceneTargets(orbit));
+  assert.equal(restored.draft.zones[0], plate);
+}
 assert.equal(transitionMs("fade", 120), 500);
 assert.equal(transitionMs("fade", 0), 500);
 assert.equal(transitionMs("cut", 120), 0);

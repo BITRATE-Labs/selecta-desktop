@@ -1,4 +1,4 @@
-/* Mirror groups on the physical left, regardless of deck numbers or order.
+/* Mirror groups to the left of the mixer, regardless of deck numbers or order.
    The rail stays outside. Pads, time values and labels still read normally. */
 .deckColumn[data-inward] :is(.deck, .deckHead, .timingLine) {
   flex-direction: row-reverse;

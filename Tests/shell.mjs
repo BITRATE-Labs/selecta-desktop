@@ -45,15 +45,15 @@ assert.equal(restartWarning(false, false, "solo"), "");
 assert.equal(restartWarning(true, true, "keeper"), "");
 assert.equal(
   restartWarning(true, false, "solo"),
-  "Restarting now stops playback.",
+  "Restarting now will stop playback of all tracks.",
 );
 assert.equal(
   restartWarning(false, true, "member"),
-  "Restarting now saves the recording you started and leaves the room.",
+  "Restarting now will save your current recording and disconnect you from the room.",
 );
 assert.equal(
   restartWarning(true, true, "member"),
-  "Restarting now stops playback, saves the recording you started and leaves the room.",
+  "Restarting now will stop playback of all tracks, save your current recording and disconnect you from the room.",
 );
 
 assert.equal(djName("  DJ   Shadow \n"), "DJ Shadow");

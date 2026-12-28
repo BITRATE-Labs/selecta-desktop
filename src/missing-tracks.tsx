@@ -7,6 +7,12 @@ export const showMissing = (value: boolean) =>
   setSetting("library.missing", value);
 
 const listed = (t: Song) => t.remote || canDragSong(t);
+export function listedCount(rows: Song[]) {
+  let count = 0;
+  for (const row of rows) if (listed(row)) count++;
+  return count;
+}
+
 /** The rows to list, and those with no file here and no way to get one. */
 export function withoutMissing(rows: Song[], show: boolean) {
   const missing = rows.filter((t) => !listed(t));

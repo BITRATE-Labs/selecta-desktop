@@ -95,6 +95,8 @@ For a local trial before approval, use `./Scripts/stable.ps1 -Action Build -Test
 
 **Website.** A release never deploys it. After publishing and merging to main, start **Windows offline mixer** on main with **Deploy** ticked.
 
+Desktop updates require no Selecta member token. When a separate account website deployment changes signed-in access, open the [member read check](https://trackselecta.com/library/release-check) in a signed-in browser. Only `SELECTA member reads passed.` confirms success. Never ask for or save a session token.
+
 **Usage reporting.** A release build stops without the two values in [Usage analytics](Usage-analytics.md#configure-a-build). On GitHub they come from repository variables of the same names. On this PC they come from the environment or `.env.production.local` in the repository or its main worktree. `./Scripts/stable.ps1 -Action Build -WithoutUsageReporting` allows a build that has none.
 
 **Signing key.** GitHub refuses every release until this is done. Create a GitHub environment named `release`, limited to `v*` tags with a required reviewer. Then run `node Scripts/channel-credentials.mjs export-to-github`, which pipes the key there without displaying or saving it, and delete the older repository secret. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.

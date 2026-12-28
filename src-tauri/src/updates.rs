@@ -437,7 +437,7 @@ impl Updates {
                 state.deferred = Some(receipt);
                 return Ok(());
             }
-            bail!("Stop playback and recording and leave the room to update.");
+            bail!("To update, stop playback, finish recording and leave the room.");
         }
         let ready = checked?;
         state.downloaded = true;

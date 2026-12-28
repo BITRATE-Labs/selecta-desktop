@@ -30,6 +30,17 @@ dialog:has(.updateNotes) .popHead {
 .updateNotes > * + * {
   border-top: 1px solid var(--line);
 }
+.noteSetup {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 8px 18px;
+  border-top: 1px solid var(--line);
+}
+.noteSetup button.bare {
+  color: var(--accent);
+  white-space: normal;
+}
 .updateNotes h3,
 .updateNotes summary {
   margin: 0;

@@ -56,15 +56,16 @@ export type Inventory = {
 };
 export const hasWebcam = (s?: VisualScene) =>
   !!s?.zones.some((z) => z.content === "webcam");
+/** A reserved strip and old name plates are not editable picture layers. */
+export const layersOf = (s: VisualScene) =>
+  s.zones.filter((z) => z.id !== "dmx" && z.content !== "badge");
 export const sceneTargets = (s: VisualScene) =>
-  s.zones
+  layersOf(s)
     .filter(
       (z) =>
         !["deck", "mirror", "window", "blank", "chrome", "webcam"].includes(
           z.content,
-        ) &&
-        !(z.overlay && z.content === "image") &&
-        z.id !== "dmx",
+        ) && !(z.overlay && z.content === "image"),
     )
     .map((z) => z.id);
 /** Shader scenes are cued like clips, under the name "+" and their id. */
@@ -237,8 +238,9 @@ export function loadVenue(
       .map((b) => ({ ...b, clips: b.clips.filter(validMedia) })) ?? [];
   if (!banks.length)
     banks.push({ name: "Bank 1", clips: data.media.filter(validMedia) });
-  const selected = stored?.selected?.filter(
-    (id) => id !== "dmx" && draft.zones.some((z) => z.id === id),
+  const editable = layersOf(draft);
+  const selected = stored?.selected?.filter((id) =>
+    editable.some((z) => z.id === id),
   );
   return {
     draft: restore(draft),

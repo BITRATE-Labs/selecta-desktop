@@ -17,6 +17,7 @@ import { browserCapture, hasCapture } from "./visual-capture";
 import { useVisuals, type VisualDesk } from "./visuals-control";
 import { VisualSwitcher } from "./visuals-switcher";
 import { VisualEffects } from "./visuals-effects";
+import { VisualRecovery } from "./visual-recovery";
 import "./visuals.css";
 
 function useWorkspace() {
@@ -339,7 +340,9 @@ function WorkspacePanel({
     >
       <Toolbar workspace={workspace} />
       <Warnings desk={desk} />
-      <Panels workspace={workspace} output={output} />
+      <VisualRecovery page={workspace.page}>
+        <Panels workspace={workspace} output={output} />
+      </VisualRecovery>
     </section>
   );
 }

@@ -54,7 +54,7 @@
     border-radius: 50%;
     background: currentColor;
     box-shadow: 0 0 3px currentColor;
-    animation: faderSpark 192ms 45ms both;
+    animation: faderSpark 360ms 45ms both;
   }
   .faderFlash i:nth-child(even) {
     --drift: 6px;
@@ -135,14 +135,16 @@
     opacity: 0;
     transform: scale(0.25);
   }
-  20% {
+  11% {
     opacity: 1;
   }
-  56% {
+  30% {
+    opacity: 0.95;
     transform: translate(calc(var(--drift) * 0.75), -5px) rotate(16deg);
+    animation-timing-function: ease-in-out;
   }
   to {
     opacity: 0;
-    transform: translate(var(--drift), 2px) rotate(38deg) scale(0.25);
+    transform: translate(var(--drift), 2px) rotate(38deg) scale(0.65);
   }
 }

@@ -293,7 +293,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
       sorting={sorting}
       emptyMessage={
         emptyMessage(view, syncButton) ??
-        (reset ? <p>No matches</p> : undefined)
+        (view.tracks.sourceRows.length ? <p>No matches</p> : undefined)
       }
       afterRows={reset}
       rows={rows}

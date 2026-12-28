@@ -52,7 +52,7 @@ import { useVaultSource } from "./vault-browser";
 import { useComputerSource, useComputers } from "./computers";
 import { computerParts } from "./computer-rows";
 import { useLab } from "./labs";
-import { useMissing, withoutMissing } from "./missing-tracks";
+import { listedCount, useMissing, withoutMissing } from "./missing-tracks";
 import { useRoomAudio, useSharedContents } from "./sharing";
 import { queueKey } from "./smart-load";
 import { controllerLoads, rowAfter, type Taken } from "./select-next";
@@ -613,6 +613,16 @@ function usePaneTracks(
         : withoutMissing(matching, missingShown),
     [matching, missingShown, alwaysShowMissing],
   );
+  // Compare the rows actually being filtered, including during a sort.
+  // Missing files have their own Show button. Count them only when shown.
+  const narrowed = matching.length < ordered.length;
+  const total = useMemo(
+    () =>
+      narrowed && !alwaysShowMissing && !missingShown
+        ? listedCount(ordered)
+        : ordered.length,
+    [ordered, narrowed, alwaysShowMissing, missingShown],
+  );
 
   return {
     target,
@@ -636,6 +646,7 @@ function usePaneTracks(
     dropMatches,
     sorting,
     matching,
+    filteredOut: narrowed ? total - rows.length : 0,
     missingShown,
     rows,
     missing,

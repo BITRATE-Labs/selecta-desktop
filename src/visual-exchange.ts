@@ -28,9 +28,15 @@ function clean(
   media: (name: string) => string,
 ): VisualScene {
   const parsed = parseLayout(scene);
-  const zones = scene.zones.map((z, i) => {
+  // Parsing drops old name plates. Match by layer ID so the next layer
+  // keeps its own fields even when reading a layout from an older version.
+  const source = new Map(
+    scene.zones.filter((z) => z.content !== "badge").map((z) => [z.id, z]),
+  );
+  const zones = parsed.zones.map((layer) => {
+    const z = source.get(layer.id)!;
     const zone: VisualScene["zones"][number] = { id: z.id, content: z.content };
-    for (const key of Object.keys(parsed.zones[i])) {
+    for (const key of Object.keys(layer)) {
       if (
         !["x", "y", "w", "h", "lw", "lh", "text", "src", "mask"].includes(
           key,

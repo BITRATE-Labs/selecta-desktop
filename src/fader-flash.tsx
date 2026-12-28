@@ -9,7 +9,8 @@ function lift(rail: HTMLElement, cap: HTMLElement, done: () => void) {
   const wake = document.createElement("span");
   wake.className = "faderFlash";
   wake.ariaHidden = "true";
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (motion) {
     const height = getComputedStyle(cap.parentElement!).height;
     cap.style.setProperty("--lift-distance", height);
     for (let i = 0; i < 5; i++) wake.append(document.createElement("i"));
@@ -17,7 +18,7 @@ function lift(rail: HTMLElement, cap: HTMLElement, done: () => void) {
   cap.before(wake);
 
   // A closed, hidden or replaced mixer may never receive animationend.
-  const expiry = window.setTimeout(clear, 450);
+  const expiry = window.setTimeout(clear, motion ? 600 : 450);
   function clear() {
     window.clearTimeout(expiry);
     wake.onanimationend = wake.onanimationcancel = null;
@@ -30,7 +31,8 @@ function lift(rail: HTMLElement, cap: HTMLElement, done: () => void) {
   rail.addEventListener("pointerdown", clear, true);
   rail.addEventListener("keydown", clear, true);
   wake.onanimationend = wake.onanimationcancel = (event) => {
-    if (event.target === wake) clear();
+    // The last spark has the longest delay and outlasts the rail glow.
+    if (event.target === wake.lastElementChild) clear();
   };
   return clear;
 }

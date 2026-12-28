@@ -58,7 +58,10 @@ async function layout(width, height) {
     bar.height >= 2 && bar.bottom <= wave.top && bar.bottom <= pins.top,
     JSON.stringify([bar, wave, pins]),
   );
-  assert.ok(bar.bottom < ready.top);
+  assert.ok(
+    wave.height > 0 && wave.bottom <= ready.top && pins.bottom <= ready.top,
+    JSON.stringify({ wave, pins, ready }),
+  );
   assert.ok(Math.abs(bar.x - wave.x - (wave.width * 15) / 600) < 1);
   assert.ok(Math.abs(bar.width - (wave.width * 80) / 600) < 1);
   assert.ok(await e("!by('[data-point=overview1] .vocalSection')"));

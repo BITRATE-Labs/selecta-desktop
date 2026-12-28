@@ -392,6 +392,13 @@ try {
   assert.deepEqual(await e("choices"), [["stop_sections", false]]);
   await until("flag('stop_sections')==='false'");
   await close();
+  await search("full volume on load");
+  await until("!!quick('solo_fader')");
+  const raised = await e("flag('solo_fader')==='true'");
+  await click('[data-id="quick-toggle-solo_fader"]');
+  await until("flag('solo_fader')==='" + !raised + "'");
+  assert.deepEqual(await e("choices.at(-1)"), ["solo_fader", !raised]);
+  await close();
   await search("make the deck waves taller");
   const h = "byId('quick-control-view.overviewHeight')";
   await until("!!" + h);

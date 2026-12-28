@@ -88,18 +88,12 @@ function dismissPrompts(
 function offerNews(
   may: Prompts,
   mayAsk: boolean,
-  updateAnswered: boolean,
+  readyForNews: boolean,
   notesDue: boolean,
   features: boolean,
   show: ShowPanel,
 ) {
-  if (
-    mayAsk &&
-    (updateAnswered || !desktopSetup) &&
-    notesDue &&
-    may.notes &&
-    !may.movedOn
-  ) {
+  if (mayAsk && readyForNews && notesDue && may.notes && !may.movedOn) {
     may.notes = false;
     if (
       !document.hidden &&
@@ -130,6 +124,15 @@ function useLaunchPrompts(
   notesDue: boolean,
 ) {
   const { updateAnswered, updateFound } = useUpdateCheck(quiet);
+  const [waited, stopWaiting] = useState(false);
+  // Installed notes are local. Give a pending update the first chance at
+  // the dialog, without making an offline launch wait for a network timeout.
+  useEffect(() => {
+    if (!desktopSetup || !notesDue || updateAnswered || waited) return;
+    const timer = window.setTimeout(() => stopWaiting(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [notesDue, updateAnswered, waited]);
+  const readyForNews = !desktopSetup || updateAnswered || waited;
   const [startingRoom] = useState(startsRoom);
   const [offerUpdate] = useState(
     () => returning && !startingRoom && asksAtLaunch(),
@@ -157,7 +160,7 @@ function useLaunchPrompts(
       window.removeEventListener("blur", movedOn);
     };
   }, [modal, updateAnswered, updateFound, notesDue]);
-  return { asks, updateAnswered, updateFound };
+  return { asks, updateAnswered, updateFound, readyForNews };
 }
 
 function useSetupOffer(
@@ -253,8 +256,10 @@ export function useLaunch(
   const [newFeatures] = useState(
     () => desktopSetup && returning && hasFeatureSteps(),
   );
-  const features = newFeatures && !lib.qa;
-  const notesDue = useUnseenNotes() || features;
+  // An optional setup step must not take the place of an upgrade's notes.
+  const unread = useUnseenNotes();
+  const features = newFeatures && !lib.qa && !unread;
+  const notesDue = unread || features;
   const deferNotes = !!(
     occupied ||
     toolsOpen ||
@@ -264,7 +269,7 @@ export function useLaunch(
   );
   const { askUsage, usagePending } = useUsagePrompt(s, returning);
   const quiet = !!s && !occupied && streaming !== undefined;
-  const { asks, updateAnswered, updateFound } = useLaunchPrompts(
+  const { asks, updateAnswered, updateFound, readyForNews } = useLaunchPrompts(
     returning,
     quiet,
     modal,
@@ -289,9 +294,10 @@ export function useLaunch(
     } else if (updateFound && may.update && !may.movedOn) {
       may.update = false;
       show("update-offer");
-    } else offerNews(may, mayAsk, updateAnswered, notesDue, features, show);
+    } else offerNews(may, mayAsk, readyForNews, notesDue, features, show);
   }, [
     mayAsk,
+    readyForNews,
     askUsage,
     deferNotes,
     notesDue,

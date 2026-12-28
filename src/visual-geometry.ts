@@ -1,9 +1,20 @@
 import { parseLayout } from "./stage-layout.ts";
 import { ringMedia } from "./stage-live.ts";
-import type { VisualScene } from "./visual-show";
+import { layersOf, type VisualScene } from "./visual-show.ts";
 
 type Surface = VisualScene["zones"][number];
 type Size = VisualScene["size"];
+
+/** Move within the paint order, leaving reserved and retired zones in place. */
+export function moveLayer(layout: VisualScene, layer: Surface, delta: number) {
+  const layers = layersOf(layout);
+  const next = layers[layers.indexOf(layer) + delta];
+  if (!next || next === layer || !layers.includes(layer)) return layout;
+  const zones = layout.zones.map((z) =>
+    z === next ? layer : z === layer ? next : z,
+  );
+  return { ...layout, zones };
+}
 
 export function toUV([x, y, w, h]: number[], [width, height]: Size) {
   return [x / width, 1 - (y + h) / height, (x + w) / width, 1 - y / height];
@@ -101,9 +112,14 @@ export function dragZones(
 
 // Unpack the rotated source into its logical viewing orientation. Scale tiny
 // surfaces to Stage's minimum frame size without changing their aspect ratio.
-export function isolate(layout: VisualScene, id: string): VisualScene {
+export function isolate(
+  layout: VisualScene,
+  id: string,
+): VisualScene | undefined {
   const { zones } = parseLayout(layout);
-  const target = zones.find((z) => z.id === id)!;
+  const target = zones.find((z) => z.id === id);
+  // A selection may outlive its layer or refer to a retired name plate.
+  if (!target) return;
   const pair =
     target.content === "ring" && /^ring-[ab]$/.test(id)
       ? zones
@@ -128,7 +144,7 @@ export function isolate(layout: VisualScene, id: string): VisualScene {
       const rect = [left, 0, z.lw * scale, z.lh * scale];
       left += rect[2];
       return merge(
-        layout.zones.find((raw) => raw.id === z.id)!,
+        layout.zones.find((raw) => raw.id === z.id && raw.content !== "badge")!,
         { rect, rotate: 0, inset: z.inset * scale },
       );
     }),
@@ -148,7 +164,7 @@ export function snapDrag(
     .filter((z) => selected.has(z.id))
     .map((z) => pixels(z, layout.size));
   const others = layout.zones
-    .filter((z) => !selected.has(z.id))
+    .filter((z) => z.content !== "badge" && !selected.has(z.id))
     .map((z) => pixels(z, layout.size));
   const guides: (number | undefined)[] = [];
   const delta = [dx, dy];

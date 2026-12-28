@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { URL } from "node:url";
 import { parseLayout } from "../src/stage-layout.ts";
 import {
   toUV,
@@ -10,6 +11,7 @@ import {
   snapDrag,
   duplicateLayers,
   isolate,
+  moveLayer,
   assignContent,
 } from "../src/visual-geometry.ts";
 import { exportLayout, readLayout, relink } from "../src/visual-exchange.ts";
@@ -69,6 +71,36 @@ test("invalid edits never enter undo history and DMX remains black", () => {
     () => editZones(orbit, ["tv-1"], { uv: [0, 0.9, 0.1, 0.7] }),
     /area/,
   );
+});
+test("retired name plates never become preview or export targets", () => {
+  const base = { id: "screen", content: "shader", rect: [0, 0, 1280, 720] };
+  const credit = { id: "credit", content: "badge" };
+  const clip = {
+    id: "top",
+    content: "clip",
+    rect: [0, 0, 800, 400],
+    src: "clip.webm",
+    mask: "mask.webm",
+    opacity: 0.75,
+  };
+  const layout = { size: [1280, 720], zones: [base, credit, clip] };
+  assert.equal(isolate(layout, "credit"), undefined);
+  assert.equal(isolate(layout, "removed"), undefined);
+  assert.equal(isolate(layout, "top").zones[0].src, clip.src);
+  assert.deepEqual(moveLayer(layout, clip, -1).zones, [clip, credit, base]);
+  assert.equal(moveLayer(layout, credit, 1), layout);
+  assert.equal(moveLayer(layout, base, -1), layout);
+  const shared = exportLayout(layout);
+  assert.deepEqual(
+    shared.layout.zones.map((z) => z.id),
+    ["screen", "top"],
+  );
+  assert.equal(shared.layout.zones[1].opacity, clip.opacity);
+  assert.deepEqual(readLayout(shared, layout.size).slots, [
+    "media-1.webm",
+    "media-2.webm",
+  ]);
+  assert.deepEqual(layout.zones, [base, credit, clip]);
 });
 test("isolated previews unfold the front and rejoin both ring pieces in order", () => {
   const front = parseLayout(isolate(orbit, "tv-front"));

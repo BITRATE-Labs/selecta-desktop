@@ -917,11 +917,23 @@
   background: var(--vocal-color, #469fff);
   border-radius: 1px;
 }
-/* The two canvas layers share a measured surface. Give the vocal strip
-   its own row so it cannot cover a phrase pin, the music or a transfer. */
-.overview:has(> .vocalRanges) > :is(.waveSurface, canvas, .past, .needle) {
-  top: 4px;
-  height: calc(100% - 4px);
+/* Both canvas layers and the playhead use the space between status strips.
+   A strip over the canvas would hide the ends of cues and drop brackets. */
+.overview:has(> .vocalRanges) {
+  --vocal-strip: 4px;
+}
+.overview:has(> .stemRanges) {
+  --stem-strip: 5px;
+}
+.overview:has(> .roomCoverage) {
+  --room-strip: 2px;
+}
+.wave.overview > :is(.waveSurface, canvas, .past, .needle) {
+  top: var(--vocal-strip, 0px);
+  height: calc(
+    100% - var(--vocal-strip, 0px) - var(--stem-strip, 0px) -
+      var(--room-strip, 0px)
+  );
 }
 
 /* Four decks and the mixer in half of a small screen: signs without words, and

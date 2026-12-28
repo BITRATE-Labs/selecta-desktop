@@ -112,6 +112,7 @@ export function AudioDialogs({
 export function HelpDialogs({
   s,
   modal,
+  show,
   close,
   textSize,
   hasProfile,
@@ -119,6 +120,7 @@ export function HelpDialogs({
   quiet,
   titleOf,
 }: PanelProps & {
+  show: ShowPanel;
   textSize: ReturnType<typeof useTextSize>;
   hasProfile?: boolean;
   dataFolder?: string;
@@ -135,6 +137,7 @@ export function HelpDialogs({
       {modal === "updates" && (
         <Updates
           close={close}
+          notes={() => show("whats-new")}
           installed={!!hasProfile}
           dataFolder={dataFolder}
         />
@@ -142,7 +145,9 @@ export function HelpDialogs({
       {modal === "update-offer" && (
         <UpdateOffer s={s} quiet={quiet} close={close} />
       )}
-      {modal === "whats-new" && <WhatsNew close={close} />}
+      {modal === "whats-new" && (
+        <WhatsNew close={close} setup={() => show("features")} />
+      )}
       {modal === "diagnostics" && (
         <Diagnostics s={s} title={titleOf} close={close} />
       )}

@@ -452,7 +452,7 @@ function helpMenu(show: ShowPanel, stepSetup: (step: 1 | 2) => void): Items {
     {
       name: noteLabels.menu,
       separate: true,
-      find: "changes release notes",
+      find: "changes release notes changelog change log",
       id: "whats-new",
       icon: "info",
       run: () => show("whats-new"),

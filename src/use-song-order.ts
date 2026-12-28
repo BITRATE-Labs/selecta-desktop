@@ -11,13 +11,17 @@ import {
 } from "./track-order";
 
 const none: Song[] = [];
-type Sorted = { source: string; input: Song[]; result: Song[]; sort: string };
+type Sorted = {
+  source: string;
+  sort: string;
+  input: Song[];
+  result: Song[];
+  keys: OrderKeys;
+  order: Uint32Array;
+};
 // Keep the sort keys and positions for one order per collection snapshot.
 // Playlist occurrences and shared lists stay independent.
-const completed = new WeakMap<
-  Song[],
-  { source: string; sort: string; keys: OrderKeys; order: Uint32Array }
->();
+const completed = new WeakMap<Song[], Sorted>();
 
 function keys(rows: Song[], sort: Sort, camelot: boolean): OrderKeys {
   const { by, desc } = sort;
@@ -47,15 +51,41 @@ export function useSongOrder(
 ) {
   const [done, setDone] = useState<Sorted>();
   const immediate = rows.length < 1024 || sort.by === "order";
+  const collection = source === "all" || source === "local";
   const spec = [sort.by, sort.desc, camelot].join("/");
-  const ready =
-    done?.input === rows && done.sort === spec && done.source === source;
+  const table = useMemo(
+    () => (immediate ? undefined : keys(rows, sort, camelot)),
+    [immediate, rows, sort, camelot],
+  );
+  const ready = useMemo(() => {
+    if (!table) return;
+    const prior =
+      done?.source === source && done.sort === spec ? done : undefined;
+    if (prior?.input === rows) return prior;
+    if (!collection) return;
+    // Vault transfers refresh the collection, often changing only a badge.
+    // Reuse positions before painting, but always bind them to the new rows.
+    const saved = prior ?? completed.get(rows);
+    if (
+      saved?.source === source &&
+      saved.sort === spec &&
+      sameOrderKeys(saved.keys, table)
+    )
+      return {
+        ...saved,
+        input: rows,
+        keys: table,
+        result: arrange(rows, saved.order),
+      };
+  }, [collection, done, rows, source, spec, table]);
   useEffect(() => {
-    if (immediate || ready) return;
+    if (!table) return;
+    if (ready) {
+      if (collection) completed.set(rows, ready);
+      if (ready !== done) setDone(ready);
+      return;
+    }
     let worker: Worker | undefined;
-    const table = keys(rows, sort, camelot);
-    const collection = source === "all" || source === "local";
-    const previous = collection ? completed.get(rows) : undefined;
     let current = true;
     const stop = () => {
       if (!current) return;
@@ -65,23 +95,15 @@ export function useSongOrder(
     const finish = (order: Uint32Array) => {
       if (!current) return;
       stop();
-      if (collection)
-        completed.set(rows, { source, sort: spec, keys: table, order });
       setDone({
         source,
         input: rows,
         result: arrange(rows, order),
         sort: spec,
+        keys: table,
+        order,
       });
     };
-    if (
-      previous?.source === source &&
-      previous.sort === spec &&
-      sameOrderKeys(previous.keys, table)
-    ) {
-      finish(previous.order);
-      return;
-    }
     const fallback = () => {
       if (current) finish(positions(table));
     };
@@ -99,13 +121,14 @@ export function useSongOrder(
       fallback();
     }
     return stop;
-  }, [immediate, ready, rows, sort, spec, camelot, source]);
+  }, [collection, done, ready, rows, source, spec, table]);
   const ordered = useMemo(() => {
     if (sort.by === "order") return rows;
     if (immediate) return arrange(rows, positions(keys(rows, sort, camelot)));
+    if (ready) return ready.result;
     if (!done || source !== done.source) return none;
     if (done.input === rows) return done.result;
     return retained(done.result, rows, byId, bindings);
-  }, [rows, source, immediate, done, sort, camelot, byId, bindings]);
+  }, [rows, source, immediate, ready, done, sort, camelot, byId, bindings]);
   return { ordered, sorting: !immediate && !ready };
 }

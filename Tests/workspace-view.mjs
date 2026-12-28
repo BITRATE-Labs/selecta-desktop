@@ -27,6 +27,13 @@ const set = async (name, value) => {
   await delay(80);
 };
 const rect = (name) => e(query(name) + ".getBoundingClientRect().toJSON()");
+const transportFacesMixer = () =>
+  e(`[...document.querySelectorAll(".deckColumn .deck")].every(deck => {
+    const mixer = document.querySelector(".mixer").getBoundingClientRect();
+    const play = deck.querySelector(".play").getBoundingClientRect();
+    const pads = deck.querySelector(".bankModes").getBoundingClientRect();
+    return play.left < mixer.left ? play.left > pads.left : play.left < pads.left;
+  })`);
 const key = (id, key) =>
   e(
     `${by(id)}.dispatchEvent(new KeyboardEvent("keydown",{key:"${key}",bubbles:true}))`,
@@ -46,7 +53,11 @@ try {
   await click("options-Waves");
   await set("waveDock", "below");
   await click("options-Mixer");
+  assert.ok(await transportFacesMixer());
+  await set("mixerDock", "right");
+  assert.ok(await transportFacesMixer());
   await set("mixerDock", "left");
+  assert.ok(await transportFacesMixer());
   await click("options-Library");
   await set("libraryDock", "right");
   await click("doneView");

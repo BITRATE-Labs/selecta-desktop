@@ -297,12 +297,16 @@ export function Workspace({
           </div>
         );
       const column = key === "left" || key === "right";
+      const mirror =
+        layout.mixerDock === "center"
+          ? key === "left"
+          : layout.mixerDock === "right";
       return (
         <div
           key={key}
           data-axis={axis}
           className={column ? "deckColumn" : key}
-          data-inward={(column && layout.inward) || undefined}
+          data-inward={(column && layout.inward && mirror) || undefined}
           data-band={key}
           data-point={key === "desk" ? "desk" : undefined}
         >

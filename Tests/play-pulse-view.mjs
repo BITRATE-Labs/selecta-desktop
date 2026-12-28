@@ -14,6 +14,43 @@ const motion = (value) =>
   call("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value }],
   });
+
+// At this angle the tail runs along the straight top edge, left to right.
+// White adds red to the green face. A dip before the peak splits the wave.
+async function checkTail() {
+  const clip = await e(`(async () => {
+    const animation = spin();
+    animation.pause();
+    await animation.ready;
+    animation.currentTime = animation.effect.getTiming().duration * 1.28;
+    const { x, y, width } = face().getBoundingClientRect();
+    const inset = Math.ceil(parseFloat(getComputedStyle(face()).borderRadius)) + 1;
+    return { x: Math.round(x) + inset, y: Math.round(y) + 1,
+      width: Math.round(width) - 2 * inset, height: 1, scale: 1 };
+  })()`);
+  const { data } = await call("Page.captureScreenshot", {
+    format: "png",
+    clip,
+  });
+  await e("spin().play()");
+  const red = await e(`(async () => {
+    const img = new Image();
+    img.src = "data:image/png;base64,${data}";
+    await img.decode();
+    const ctx = new OffscreenCanvas(img.width, 1).getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return [...ctx.getImageData(0, 0, img.width, 1).data].filter((_, i) => i % 4 === 0);
+  })()`);
+  const peak = Math.max(...red);
+  assert.ok(peak - red[0] > 64, "the wave reaches the top edge");
+  let high = red[0];
+  for (const value of red) {
+    assert.ok(value >= high - 4, "a second bright spot in the tail: " + red);
+    if (value === peak) break;
+    high = Math.max(high, value);
+  }
+}
+
 async function capture(width) {
   if (!process.argv[2]) return;
   const rect = await e("face().getBoundingClientRect().toJSON()");
@@ -80,6 +117,7 @@ try {
     );
     console.log(w, state);
     await capture(w);
+    if (w === 1920) await checkTail();
     if (w === 1366) await shot("play");
   }
   const glyph = await e("face().querySelector(':scope > svg').innerHTML");

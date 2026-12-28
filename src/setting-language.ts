@@ -29,6 +29,8 @@ const groups = [
   "height taller shorter tall",
   "compact denser dense",
   "fader volume slider",
+  "full max maximum",
+  "sparkles sparkle sparks spark glitter",
   "solo alone myself",
   "controller hardware midi",
   "pulse pulsing glow glowing",
@@ -96,7 +98,19 @@ function entry(row: Setting) {
     const label = terms(row.label);
     if (label.includes("autoplay")) label.push("auto", "play");
     if (label.includes("track") && label.includes("info")) label.push("label");
-    cached = { label, words: [...label, ...terms(row.words ?? "")] };
+    // Keep the original spelling too. A typo in "volume" must be compared
+    // with "volume" even though the concept is indexed under "fader".
+    const words = (row.label + " " + (row.words ?? "")).toLowerCase();
+    cached = {
+      label,
+      words: [
+        ...new Set([
+          ...label,
+          ...terms(words),
+          ...words.split(/[^a-z0-9]+/).filter((w) => alias.has(w)),
+        ]),
+      ],
+    };
     index.set(row, cached);
   }
   return cached;

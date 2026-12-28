@@ -209,7 +209,7 @@
   },
   "solo_fader": {
     "label": "Raise a closed fader when playing solo",
-    "words": "auto volume raise fader closed zero channel solo one track play keyboard mouse load",
+    "words": "auto volume raise fader closed zero channel solo one track play keyboard mouse load full maximum 100 percent jump sparkles",
     "section": "decks",
     "page": "decks",
     "usage": true,

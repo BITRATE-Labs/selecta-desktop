@@ -82,6 +82,8 @@ window.start=(name,x={})=>{
   audio:{running:true,separate:true,devices:[{name:"Speakers",channels:2}],microphones:["Studio mic"],choice:{main:"",phones:"",pair:0,microphone:x.mic||x.chosen?"Studio mic":""},mic_peak:x.peak??0,mic_error:x.unplugged?"Microphone unplugged":"",local:{mic:x.mic?1:0,mic_level:.6,mic_low:1,mic_high:1,input:[0,0,0,0],line:[]},error:""},
   review:x.review?{cursor:0}:undefined,controller:name==="popup"?"FLX4":null,midi:{},learning:null,importing:{}};
  if(x.quiet)s.view.board.decks=s.view.board.decks.map(d=>({...d,playing:false}));
+ if(x.line){s.audio.choice.asio={channels:[0]};s.audio.local.input[0]=1;}
+ if(x.obs)s.obs={};
  if(x.empty)s.view.board.decks=s.view.board.decks.map(()=>({...deck(false,null),length:0}));
  n++;draw();
 };
@@ -351,7 +353,8 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     # Recordings.
     start("takes", record="mine", quiet=True)
     page.locator("[data-id=open-take-1766600000000-aaaa]").click()
-    page.get_by_text("Finish the recording you started and review?").wait_for()
+    page.get_by_text("Finish your recording to start the review?").wait_for()
+    page.get_by_text("Selecta will finish and save your current recording.").wait_for()
     shot("review-mine")
     assert listed() == ["review.keep", "host.review.go"]
     page.locator("[data-id=review-confirm]").click()
@@ -359,19 +362,24 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     start("takes", record="auto")
     page.locator("[data-id=takes-folder]").wait_for()
     page.locator("[data-id=open-take-1766600000000-aaaa]").click()
-    page.get_by_text("Stop the decks and review?").wait_for()
+    page.get_by_text("Stop playback to review this recording?").wait_for()
     shot("review-playing")
     assert listed("play") == ["review.keep", "review.go"]
 
     # A microphone goes silent in a review, so say so.
     start("takes", mic=True, quiet=True)
     page.locator("[data-id=open-take-1766600000000-aaaa]").click()
-    page.get_by_text("Mic and line go silent.").wait_for()
+    page.get_by_text("This will clear the decks and mute your microphone.").wait_for()
+    start("takes", line=True, obs=True, quiet=True)
+    page.locator("[data-id=open-take-1766600000000-aaaa]").click()
+    page.get_by_text("This will clear the decks, stop output to OBS, and mute your line inputs.").wait_for()
+    page.locator("[data-id=review-cancel]").click()
+    assert not page.evaluate("opened.length")
 
     # Rooms.
     start("takes", room=True, record="auto", quiet=True)
     page.locator("[data-id=open-take-1766600000000-aaaa]").click()
-    page.get_by_text("Leave the room and review?").wait_for()
+    page.get_by_text("Leave the room to review this recording?").wait_for()
     assert listed()[1] == "host.review.go"
     start("room", room=True, record="auto", quiet=True)
     page.locator("[data-id=leave-room]").click()
@@ -379,13 +387,22 @@ plugins:[{name:"worker",setup(b){b.onLoad({filter:/voice-gate-worklet/},()=>({co
     assert not calls("stop"), "the desk saves it"
     start("room", room=True, record="mine", quiet=True)
     page.locator("[data-id=leave-room]").click()
-    page.get_by_text("Save and leave?").wait_for()
+    page.get_by_text("Save your recording and leave the room?").wait_for()
     shot("leave-mine")
     assert not calls("offline")
     start("room", record="mine")
     page.locator("form.roomStart button[type=submit]").click()
-    page.get_by_text("Your recording ends.").wait_for()
+    page.get_by_text("Selecta will finish and save your recording.").wait_for()
+    page.get_by_text("This will stop playback and clear the decks.").wait_for()
+    page.locator("[data-id=bring-tracks]").check()
+    page.get_by_text("This will stop playback and load your tracks into the room, where everyone can hear them.").wait_for()
+    assert not calls("room")
     shot("start-room")
+    start("room", room=True, record="mine")
+    page.locator("[data-id=close-room]").click()
+    page.get_by_text("This will stop playback for everyone. The room’s codes and invite links will no longer work.").wait_for()
+    page.get_by_text("Your current recording will also end.").wait_for()
+    assert not calls("manage")
 
     assert not errors, errors
     browser.close()

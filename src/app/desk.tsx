@@ -455,7 +455,11 @@ export function App({
   };
   const renderHeader = () => (
     <>
-      <Caption s={s} openUpdate={() => show("update-offer")}>
+      <Caption
+        s={s}
+        openUpdate={() => show("update-offer")}
+        openNotes={() => show("whats-new")}
+      >
         <MenuBar items={menuItems} />
         {!review && <DeskSearch show={show} />}
         <ProfileControl
@@ -729,6 +733,7 @@ export function App({
                 <HelpDialogs
                   s={s}
                   modal={modal}
+                  show={show}
                   close={close}
                   textSize={textSize}
                   hasProfile={hasProfile}

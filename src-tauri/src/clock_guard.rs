@@ -15,7 +15,7 @@ pub fn confirm(app: &tauri::AppHandle) -> bool {
         MessageBoxW(
             parent.0,
             windows_sys::w!(
-                "You lead this room. Quitting stops the mix for the other DJs.\n\nTo keep it going, pass leadership in B2B first.\n\nQuit anyway?"
+                "You’re leading this room. Quitting will stop the mix for the other DJs.\n\nTo keep the mix going, pass leadership to another DJ in B2B first.\n\nQuit anyway?"
             ),
             windows_sys::w!("Selecta · Room still running"),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
@@ -38,7 +38,7 @@ pub(crate) fn ask_close(parent: *mut std::ffi::c_void) -> Option<bool> {
     };
     let _told = crate::dialogs::telling(crate::dialogs::Said {
         title: "Selecta",
-        text: "Close Selecta? Playback stops. Loaded decks are cleared.",
+        text: "Close Selecta? This will stop playback of all tracks and clear the decks.",
         button: ("Close Selecta", 100),
     });
     let quit = TASKDIALOG_BUTTON {
@@ -52,7 +52,7 @@ pub(crate) fn ask_close(parent: *mut std::ffi::c_void) -> Option<bool> {
         dwCommonButtons: TDCBF_CANCEL_BUTTON,
         pszWindowTitle: windows_sys::w!("Selecta"),
         pszMainInstruction: windows_sys::w!("Close Selecta?"),
-        pszContent: windows_sys::w!("Playback stops. Loaded decks are cleared."),
+        pszContent: windows_sys::w!("This will stop playback of all tracks and clear the decks."),
         cButtons: 1,
         pButtons: &quit,
         nDefaultButton: IDCANCEL,
@@ -69,7 +69,9 @@ pub(crate) fn ask_close(parent: *mut std::ffi::c_void) -> Option<bool> {
         let answer = unsafe {
             MessageBoxW(
                 parent,
-                windows_sys::w!("Close Selecta?"),
+                windows_sys::w!(
+                    "Close Selecta?\n\nThis will stop playback of all tracks and clear the decks."
+                ),
                 windows_sys::w!("Selecta"),
                 MB_YESNO | MB_DEFBUTTON2,
             )

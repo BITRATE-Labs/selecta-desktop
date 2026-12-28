@@ -42,14 +42,14 @@ export function restartWarning(
 ) {
   if (room === "keeper") return "";
   const parts = [
-    playing && "stops playback",
-    recording && "saves the recording you started",
-    room === "member" && "leaves the room",
+    playing && "stop playback of all tracks",
+    recording && "save your current recording",
+    room === "member" && "disconnect you from the room",
   ].filter(Boolean);
   if (!parts.length) return "";
   const last = parts.pop();
   return (
-    "Restarting now " +
+    "Restarting now will " +
     (parts.length ? parts.join(", ") + " and " : "") +
     last +
     "."

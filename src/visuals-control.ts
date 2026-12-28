@@ -37,6 +37,7 @@ import {
   stillOnCue,
   chooseClip,
   hasWebcam,
+  layersOf,
   loadVenue,
   sceneTargets,
   transitionMs,
@@ -103,8 +104,7 @@ function screenGroup({ group, id }: VisualScene["zones"][number]) {
 function groupScreens(draft: VisualScene) {
   const groups = new Map<string, string[]>();
   groups.set("Visuals", sceneTargets(draft));
-  for (const z of draft.zones) {
-    if (z.id === "dmx") continue;
+  for (const z of layersOf(draft)) {
     const group = screenGroup(z);
     if (group) groups.set(group, [...(groups.get(group) ?? []), z.id]);
   }

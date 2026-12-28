@@ -902,8 +902,13 @@ main[data-pane-rows][data-pane-rows] {
   position: sticky;
   left: 0;
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 4px 10px;
   padding-block: 8px 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .songs .resetResults button {
   display: inline-flex;
@@ -913,6 +918,13 @@ main[data-pane-rows][data-pane-rows] {
   padding: 3px 10px;
   color: var(--accent);
   border: 1px solid var(--line);
+}
+.songs .resetResults button.muted {
+  color: var(--muted);
+}
+.songs .resetResults button:disabled {
+  opacity: 1;
+  background: transparent;
 }
 .songs p {
   font-size: 1.2rem;

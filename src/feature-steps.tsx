@@ -43,6 +43,9 @@ function acknowledge(f: Feature) {
 export function hasFeatureSteps(setup = false) {
   return !!awaiting(setup).length;
 }
+export function pendingFeatureTitle() {
+  return awaiting(false)[0]?.title;
+}
 export function skipSetupSteps() {
   awaiting(true).forEach(acknowledge);
 }

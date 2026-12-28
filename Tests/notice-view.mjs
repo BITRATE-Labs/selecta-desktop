@@ -368,6 +368,22 @@ try {
   await delay(1000);
   assert.equal(await e(has("dialog[open]")), false);
 
+  // Keeping the tray icon still closes the mixer.
+  await e(
+    'window.dispatchEvent(new CustomEvent("selecta-closing",{detail:["a deck is playing"]}))',
+  );
+  await until(has("[data-id=tray-prompt]"));
+  const tray = await e(
+    'document.querySelector("[data-id=tray-prompt]").innerText',
+  );
+  assert.match(
+    tray,
+    /Closing the window will stop audio, recording and output to OBS\./,
+  );
+  assert.match(tray, /clear the decks and leave any room you’re in\./);
+  await click("[data-id=tray-cancel]");
+  await until("!" + has("[data-id=tray-prompt]"));
+
   await call("Page.addScriptToEvaluateOnNewDocument", { source: updates });
   const pill = `document.querySelector("[data-id=title-update]")?.innerText`;
   const offer = "dialog[open] [data-id=update-offer]";
@@ -417,7 +433,7 @@ try {
   await click("[data-id=update-now]");
   await e("snap.view.board.decks[0].playing=true;snap.token++");
   await until(
-    'document.querySelector("[data-id=update-offer]").innerText.includes("Stop playback")',
+    'document.querySelector("[data-id=update-offer]").innerText.includes("To update, stop playback.")',
   );
   await e("pauseUpdate()");
   await until(`${pill}==="Update 0.8.1"`);
@@ -515,11 +531,24 @@ try {
   assert.equal(await e(`!!${pill} || up.busy || ${has(offer)}`), false);
 
   // A quiet desk can resume the transfer but must not open a late dialog.
-  for (const mode of ["playing", "recording", "inroom"]) {
+  for (const [mode, step] of [
+    ["playing", "stop playback"],
+    ["recording", "finish recording"],
+    ["inroom", "leave the room"],
+  ]) {
     await open("?update=22&" + mode);
     await until(`${pill}==="Update 0.8.1"`);
     assert.equal(await e(has(offer)), false);
     assert.equal(await e(count("download")), 0);
+    await click("[data-id=title-update]");
+    await until(has(offer));
+    assert.ok(
+      await e(
+        `document.querySelector("${offer}").innerText.includes("To update, ${step}.")`,
+      ),
+      mode,
+    );
+    await button("Not now");
     await e(
       'snap.view.board.decks.forEach(d=>d.playing=false);snap.record=null;snap.room={...snap.room,role:"solo",group:undefined,online:false};snap.token++',
     );

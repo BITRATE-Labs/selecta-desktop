@@ -4,6 +4,7 @@ import { complain } from "./api";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import { desktopSetup } from "./first-run";
+import { pendingFeatureTitle } from "./feature-steps";
 import {
   canUndoSettingsChange,
   markNotesShown,
@@ -87,10 +88,13 @@ function SettingChange({ row }: { row: (typeof rows)[number] }) {
 
 export const WhatsNew = memo(function WhatsNew({
   close,
+  setup,
 }: {
   close: () => void;
+  setup: () => void;
 }) {
   const history = useSettingsHistory();
+  const [feature] = useState(() => desktopSetup && pendingFeatureTitle());
   // Keep every skipped version open even after the acknowledgement is saved.
   const [fresh] = useState(() => missed(history));
   useEffect(() => {
@@ -105,12 +109,12 @@ export const WhatsNew = memo(function WhatsNew({
     <Pop title={labels.title} close={close} closeId="notes-close">
       <div className="updateNotes" data-id="update-notes" tabIndex={0}>
         {changed.length > 0 && (
-          <section className="noteSettings">
-            <h3>{labels.changed}</h3>
+          <details className="noteSettings" open={fresh.length > 0}>
+            <summary>{labels.changed}</summary>
             {changed.map((row) => (
               <SettingChange key={row.id} row={row} />
             ))}
-          </section>
+          </details>
         )}
         {versions.map((v, i) => {
           const content = (
@@ -134,6 +138,18 @@ export const WhatsNew = memo(function WhatsNew({
           );
         })}
       </div>
+      {feature && (
+        <div className="noteSetup">
+          <button
+            type="button"
+            className="bare"
+            data-id="notes-setup"
+            onClick={setup}
+          >
+            {feature}…
+          </button>
+        </div>
+      )}
     </Pop>
   );
 });

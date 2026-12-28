@@ -156,12 +156,15 @@ try {
   await type(pane + ".search input", "track 00001");
   assert.equal((await look()).line, null);
   await type(pane + ".search input", "nothing like it");
-  assert.deepEqual(await look(), {
-    ...hidden,
-    count: "0",
-    line: null,
-    none: true,
-  });
+  assert.deepEqual(await look(), { ...hidden, count: "0", line: null });
+  assert.equal(
+    await e(`document.querySelector('${pane}.songs p').innerText`),
+    "No matches",
+  );
+  assert.equal(
+    await e(`document.querySelector('${pane}.resetResults > span').innerText`),
+    "16,000 hidden",
+  );
   await type(pane + ".search input", "");
 
   // The tree's own entry still lists them, with nothing to add.

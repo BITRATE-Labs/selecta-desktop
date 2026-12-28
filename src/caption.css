@@ -39,13 +39,7 @@ header .brand strong {
   display: flex;
   align-items: center;
   height: 100%;
-  padding: 0 14px calc(2 * var(--even)) 0;
-}
-header .brand small {
-  margin: 0.25em 0 0 0.5em;
-  color: var(--muted);
-  font-size: 0.78em;
-  font-weight: 450;
+  padding-bottom: calc(2 * var(--even));
 }
 header .brand button,
 .windowTools button[data-id] {
@@ -78,6 +72,20 @@ header .brand button {
   width: 54px;
   grid-template-rows: minmax(0, 1fr);
   overflow: clip;
+}
+header .brand .titleVersion {
+  width: auto;
+  padding: 0.25em 0.55em 0;
+  margin-right: 0.5em;
+  font-size: 1.15rem;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+}
+header .titleVersion:is(:hover, :focus-visible, [data-unread]) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 header .brand .logo {
   width: 100%;
@@ -268,7 +276,7 @@ header[data-without~="words"] {
   color: var(--muted);
 }
 header[data-without~="menus"] {
-  & .brand small {
+  & .brand .titleVersion {
     display: none;
   }
   & .menuTrigger {

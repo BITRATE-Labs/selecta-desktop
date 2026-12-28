@@ -167,6 +167,28 @@ try {
   );
   await click("[data-id=notes-close]");
 
+  // The version is a shortcut even after the first reading. A newly
+  // available setup step never replaces the installed release's notes.
+  await click("[data-id=title-version]");
+  await wait(hasNotes);
+  assert.equal(
+    await e('document.querySelector(".noteVersion h3").textContent'),
+    version,
+  );
+  assert.equal(await e("acks"), 1);
+  await click("[data-id=notes-close]");
+  await open("features");
+  await wait(hasNotes + " && acks===1");
+  assert.equal(await e('document.querySelectorAll("dialog[open]").length'), 1);
+  await click("[data-id=notes-setup]");
+  await wait('!!document.querySelector("[data-id=feature-vault]")');
+  await click("[data-id=feature-choose]");
+  assert.equal(await e('!!document.querySelector("dialog[open]")'), false);
+  await open("seen&features");
+  await wait('!!document.querySelector("[data-id=feature-vault]")');
+  assert.equal(await e("acks"), 0);
+  await click("[data-id=feature-later]");
+
   await size(768, 680);
   await open("changed&text=125");
   await wait(hasNotes);
@@ -273,6 +295,20 @@ try {
   await click("[data-id=title-update]");
   await wait(offer);
   assert.equal(await e("!!window.restarted"), false);
+
+  // The installed notes work offline. A delayed answer belongs in the
+  // title bar once those notes are on screen.
+  await open("update=29&hold");
+  await wait("!!window.reveal");
+  await wait(hasNotes + " && acks===1");
+  await e("reveal()");
+  await wait(
+    'document.querySelector("[data-id=title-update]")?.innerText==="Downloading 29%"',
+  );
+  assert.equal(await e(hasNotes), true);
+  assert.equal(await e(offer), false);
+  await click("[data-id=notes-close]");
+  assert.equal(await e(offer), false);
 
   // No interruption if the DJ moved on while the startup lookup was slow.
   await open("update=27&hold&hideOffer");

@@ -235,6 +235,10 @@ function ReviewQuestion({
 }) {
   const { shared, current, started, music } = play;
   const finish = started && !music;
+  const changes = ["clear the decks"];
+  if (pending.from.obs) changes.push("stop output to OBS");
+  if (micOn(pending.from)) changes.push("mute your microphone");
+  if (lineOn(pending.from)) changes.push("mute your line inputs");
   return (
     <section
       className="confirmReplay"
@@ -243,10 +247,12 @@ function ReviewQuestion({
     >
       <h3 id="review-question">
         {shared
-          ? "Leave the room and review?"
+          ? "Leave the room to review this recording?"
           : finish
-            ? "Finish the recording you started and review?"
-            : "Stop the decks and review?"}
+            ? "Finish your recording to start the review?"
+            : music
+              ? "Stop playback to review this recording?"
+              : "Review this recording?"}
       </h3>
       <p>
         {timeLabel(
@@ -255,10 +261,8 @@ function ReviewQuestion({
         )}
       </p>
       <p>
-        Loaded decks are cleared.
-        {current ? " Your recording ends." : ""}
-        {pending.from.obs ? " OBS output stops." : ""}
-        {inputs(pending.from) ? " Mic and line go silent." : ""}
+        This will {new Intl.ListFormat("en").format(changes)}.
+        {current && " Selecta will finish and save your current recording."}
       </p>
       <div>
         <button

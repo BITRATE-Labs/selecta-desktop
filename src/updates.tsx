@@ -285,8 +285,16 @@ function offerWarning(
   blocked: boolean,
 ) {
   if (streaming) return "Stop the VRCDN stream before updating.";
-  if (streaming === false && blocked)
-    return "Stop playback and recording and leave the room to update.";
+  if (streaming === false && blocked) {
+    if (s.review) return "Return to the decks before updating.";
+    const steps = [];
+    if (s.view.board.decks.some((d) => d.playing)) steps.push("stop playback");
+    if (s.record) steps.push("finish recording");
+    if (s.room && (s.room.group || s.room.role !== "solo"))
+      steps.push("leave the room");
+    if (steps.length)
+      return "To update, " + new Intl.ListFormat("en").format(steps) + ".";
+  }
   return ready && !blocked ? restartStops(s) : "";
 }
 
@@ -476,10 +484,12 @@ function UpdateOptions({
 
 export function Updates({
   close,
+  notes,
   installed,
   dataFolder,
 }: {
   close: () => void;
+  notes: () => void;
   installed: boolean;
   dataFolder?: string;
 }) {
@@ -505,6 +515,9 @@ export function Updates({
             <div className="updateBuilds" data-id="update-build">
               <span>Selecta</span>
               <strong>{state.current.app}</strong>
+              <button type="button" className="bare" onClick={notes}>
+                What’s new
+              </button>
             </div>
             {state.configured ? (
               <UpdateOptions

@@ -20,6 +20,7 @@ const scene =
   window.measure = i => {
     const rail=channelRail(i), base=rail.querySelector('.railBase');
     const cap=base.querySelector('.cap:not(.ghostCap)'), wake=base.querySelector('.faderFlash');
+    const opacity=wake?[...wake.children].map(s=>+getComputedStyle(s).opacity):[];
     const control=base.querySelector('input'), r=control.getBoundingClientRect(), c=cap.getBoundingClientRect();
     const y=c.top+c.height/2;
     return {
@@ -32,7 +33,8 @@ const scene =
       accent:getComputedStyle(rail.closest('.channel')).borderTopColor,
       glow:getComputedStyle(cap,'::before').boxShadow,
       animations:rail.getAnimations({subtree:true}).map(a=>a.animationName),
-      visible:wake?[...wake.children].filter(s=>+getComputedStyle(s).opacity>0.15).length:0
+      travel:cap.getAnimations().find(a=>a.animationName==='faderLift')?.effect.getTiming().duration,
+      opacity, visible:opacity.filter(a=>a>0.15).length
     };
   };
   window.frame = (i,t) => {
@@ -42,7 +44,7 @@ const scene =
     }
     return measure(i);
   };
-  window.controlsSent=()=>sent.filter(x=>x.change?.op==="fader").length;
+  window.controlsSent=()=>sent.filter(x=>x.change).map(x=>x.change.op);
 `;
 async function move(side, value) {
   await e(`level(${side},${value})`);
@@ -61,11 +63,13 @@ async function checkTravel(side, width, height) {
     "a normal snapshot change cannot trigger the lift",
   );
   assert.ok(top.path > 0 && Math.abs(bottom.y - top.y - top.path) < 0.5);
-  const frames = await e(`(()=>{
-    flash(${side});
-    return [0,70,115,160,285].map(t=>frame(${side},t));
-  })()`);
-  const [start, rising, trail, arrived, settled] = frames;
+  const frames = await e(`flash(${side}); [0,70,115].map(t=>frame(${side},t))`);
+  await shot("fader-lift-" + width);
+  frames.push(...(await e(`[160,285,330].map(t=>frame(${side},t))`)));
+  await shot("fader-fade-" + width);
+  frames.push(...(await e(`[395,460].map(t=>frame(${side},t))`)));
+  const [start, rising, trail, arrived, settled, fading, last, gone] = frames;
+  assert.equal(start.travel, 160);
   assert.ok(
     Math.abs(start.y - bottom.y) < 0.5,
     JSON.stringify({ start, bottom }),
@@ -78,6 +82,17 @@ async function checkTravel(side, width, height) {
   assert.equal(trail.hidden, "true");
   assert.equal(trail.sparks, 5);
   assert.ok(trail.visible >= 3);
+  assert.ok(fading.visible >= 3, "Sparks outlast the 320ms rail glow");
+  assert.ok(
+    fading.opacity.every(
+      (a, i) =>
+        settled.opacity[i] > a &&
+        a > last.opacity[i] &&
+        last.opacity[i] > 0 &&
+        gone.opacity[i] === 0,
+    ),
+    "Each spark fades to transparent",
+  );
   assert.equal(trail.tint, top.accent);
   assert.notEqual(trail.glow, "none");
   for (const state of frames) {
@@ -94,9 +109,10 @@ async function checkTravel(side, width, height) {
     top.path,
     "px, visible sparks",
     trail.visible,
+    "at 115ms,",
+    fading.visible,
+    "at 330ms",
   );
-  await e(`frame(${side},110)`);
-  await shot("fader-lift-" + width);
   await until(`!document.querySelector(".faderFlash")`);
 }
 
@@ -109,6 +125,7 @@ try {
   assert.equal(await e("measure(0).wakes"), 0);
   await checkTravel(0, 1100, 720);
   await checkTravel(3, 1920, 1080);
+  assert.deepEqual(await e("controlsSent()"), []);
 
   // Exercise the actual Play handler and snapshot effect together. A mirror of
   // a manual fader change, and a repeat paint, must never replay the effect.
@@ -124,11 +141,17 @@ try {
     true,
   );
   assert.deepEqual(await e("lifts"), []);
-  await e("void (snap.view.board.decks[3].solo_fader='raised',level(3,1))");
+  // Exercise native animationend cleanup too. Finishing the rail glow must
+  // leave every staggered spark attached until it finishes.
+  await e(`window.finished=[];
+    channelRail(3).addEventListener("animationend",ev=>finished.push(ev.animationName));
+    void (snap.view.board.decks[3].solo_fader='raised',level(3,1))`);
   await until("measure(3).wakes===1 && channelRail(3).dataset.shown==='1'");
   await e("snap.token++");
   await until("measure(3).wakes===0");
   assert.deepEqual(await e("lifts"), [3]);
+  assert.equal(await e("finished.filter(name=>name==='faderSpark').length"), 5);
+  assert.deepEqual(await e("controlsSent()"), ["play"]);
   await e("void (snap.midi_targets=['a.fader'],sent.length=0,level(3,0))");
   await until("channelRail(3).dataset.shown==='0'");
   await e("document.querySelector('[data-id=play3]').click()");
@@ -170,7 +193,7 @@ try {
   assert.deepEqual(quiet[1].animations, []);
   assert.notEqual(quiet[1].glow, "none");
   await until("measure(0).wakes===0");
-  assert.equal(await e("controlsSent()"), 0);
+  assert.deepEqual(await e("controlsSent()"), ["play"]);
   assert.deepEqual(edge.logs, []);
   console.log(
     "Automatic fader motion, cleanup, pointer input and reduced motion passed.",

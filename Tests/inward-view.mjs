@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { openDesk } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
 
-const { install, navigate, size, shot, e, until, dispose, edge } =
+const { install, navigate, size, shot, e, until, dispose, edge, call } =
   await openDesk("inward");
 const scene =
   mock +
@@ -120,6 +120,29 @@ try {
   await size(1440, 900);
   await press("viewPrefs");
   await press("options-Waves");
+  const hover = await e(`(()=>{
+    const row=slider("Deck waveform height").closest(".prefChoice");
+    const body=row.closest(".prefBody");
+    const area=body.getBoundingClientRect(), r=row.getBoundingClientRect();
+    return {x:area.left+body.clientLeft,y:r.top+r.height/2,width:body.clientWidth};
+  })()`);
+  for (const x of [hover.x + 2, hover.x + hover.width - 2]) {
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y: hover.y,
+    });
+    assert.ok(
+      await e(`(()=>{
+      const row=slider("Deck waveform height").closest(".prefChoice");
+      const body=row.closest(".prefBody");
+      return row.matches(":hover") && getComputedStyle(row).backgroundColor!=="rgba(0, 0, 0, 0)" &&
+        body.scrollWidth===body.clientWidth;
+    })()`),
+      "the layout row highlights to either edge without side scrolling",
+    );
+  }
+  await shot("wave-height-hover");
   for (const head of [10, 30, 90]) {
     await set(position, head);
     let previous = Infinity;
