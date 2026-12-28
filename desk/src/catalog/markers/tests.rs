@@ -44,6 +44,7 @@ fn shared_window_and_desk_marker_cases() -> Result<()> {
                         notes: Some(&notes),
                         stops: Stops {
                             stop_notes: on,
+                            stop_hot: false,
                             ..Default::default()
                         },
                         ..Default::default()
@@ -82,6 +83,75 @@ fn cue(key: &str, at: u64, pad: Option<usize>, end: Option<u64>) -> Cue {
         kind: if end.is_some() { "loop" } else { "cue" }.into(),
         ..Default::default()
     }
+}
+
+#[test]
+fn hot_pads_launch_at_the_saved_frame_and_retrigger_without_a_second_play() -> Result<()> {
+    let mut b = Board::default();
+    b.decks[0] = deck();
+    let mut local = Local::new();
+    let imported = [cue("loop", 330, Some(9), Some(470))];
+    let mut pad = |b: &mut Board, slot, shift| -> Result<()> {
+        if let Some(m) = hot_pad(&mut local, &imported, 0, &b.decks[0], slot, shift)? {
+            // A room or recording must carry the same action as a local pad.
+            b.apply(Actor::Solo, serde_json::from_value(json!(m))?)?;
+        }
+        Ok(())
+    };
+    pad(&mut b, 0, false)?;
+    assert!(!b.decks[0].playing);
+    b.decks[0].pos = 500.;
+    pad(&mut b, 0, false)?;
+    assert!(b.decks[0].playing);
+    assert_eq!((b.decks[0].pos, b.decks[0].starts), (120., 1));
+    b.advance(50);
+    pad(&mut b, 9, false)?;
+    let d = b.decks[0];
+    assert_eq!(
+        (d.pos, d.loop_in, d.loop_out, d.starts),
+        (330., 330., 470., 1)
+    );
+    b.advance(142);
+    assert_eq!(b.decks[0].pos, 332.);
+    pad(&mut b, 0, false)?;
+    assert!(!b.decks[0].looping());
+    assert_eq!((b.decks[0].pos, b.decks[0].starts), (120., 1));
+    b.apply(Actor::Solo, Change::new(0, Op::Pause, 0.).on(&b.decks[0]))?;
+    pad(&mut b, 9, true)?;
+    assert!(!b.decks[0].playing);
+    assert_eq!(b.decks[0].pos, 330.);
+    pad(&mut b, 9, false)?;
+    assert!(b.decks[0].playing && b.decks[0].looping());
+    assert_eq!(b.decks[0].starts, 2);
+    Ok(())
+}
+
+#[test]
+fn a_hot_cue_keeps_its_attack_on_a_synced_deck_even_after_preview() -> Result<()> {
+    let mut b = Board {
+        tempo_master: Some(0),
+        ..Board::default()
+    };
+    b.decks[0] = Deck {
+        playing: true,
+        pos: 500.,
+        ..deck()
+    };
+    b.decks[1] = Deck {
+        sync: true,
+        leader: 0,
+        ..deck()
+    };
+    b.apply(Actor::Solo, Change::new(1, Op::CueOn, 1.).on(&b.decks[1]))?;
+    let imported = [cue("attack", 300, Some(0), None)];
+    let hit = hot_pad(&mut Local::new(), &imported, 1, &b.decks[1], 0, false)?.unwrap();
+    b.apply(Actor::Solo, hit)?;
+    b.apply(Actor::Solo, Change::new(1, Op::CueOff, 0.).on(&b.decks[1]))?;
+    assert_eq!(b.decks[0].pos, 500.);
+    let d = b.decks[1];
+    assert!(d.playing && !d.holding);
+    assert_eq!((d.pos, d.starts), (300., 1));
+    Ok(())
 }
 
 #[test]
@@ -135,6 +205,7 @@ fn same_walk_for_all_stops_preserves_dedicated_hot_steps() -> Result<()> {
         rev: d.rev,
         lines: vec![123, 160, 170],
         sections: vec![160],
+        auto: vec![126, 128, 135],
     };
     let local = Local::new();
     let step = |d: &Deck, stops, forward, hot_only| {
@@ -154,12 +225,23 @@ fn same_walk_for_all_stops_preserves_dedicated_hot_steps() -> Result<()> {
     };
     let off = Stops {
         stop_memory: false,
+        stop_hot: false,
         stop_loops: false,
-        ..Default::default()
+        stop_sections: false,
+        stop_auto: false,
+        stop_notes: false,
     };
     assert!(step(&d, off, true, false).is_err());
     for (stops, expected, end) in [
-        (Stops::default(), 140., None),
+        (Stops::default(), 126., None),
+        (
+            Stops {
+                stop_auto: true,
+                ..off
+            },
+            126.,
+            None,
+        ),
         (
             Stops {
                 stop_memory: true,
@@ -215,6 +297,11 @@ fn same_walk_for_all_stops_preserves_dedicated_hot_steps() -> Result<()> {
         )?;
         assert_eq!((back.value, back.loop_end), (expected, end));
     }
+    // A bass entry is a separate stop. A saved loop at a diamond wins the tie.
+    let after = |pos| step(&Deck { pos, ..d }, Stops::default(), true, false);
+    assert_eq!(after(126.)?.value, 128.);
+    assert_eq!(after(128.)?.value, 130.);
+    assert_eq!(after(130.)?.loop_end, Some(210));
     assert_eq!(
         step(&Deck { pos: 210., ..d }, Stops::default(), true, false)?.value,
         270.
@@ -229,6 +316,7 @@ fn same_walk_for_all_stops_preserves_dedicated_hot_steps() -> Result<()> {
             &d,
             Stops {
                 stop_sections: true,
+                stop_auto: true,
                 ..off
             },
             true,

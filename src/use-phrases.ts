@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { automaticGrid, reviews } from "./grid-review";
+import { getChoices } from "./control-choices";
 import {
   complain,
   HZ,
@@ -23,7 +25,7 @@ import { legacyPhrases, includeLegacyDrop } from "./anatomy-edits";
 
 type Estimate = Pick<
   Song,
-  "primary_drop" | "phrase_review" | "damaged_seconds"
+  "primary_drop" | "phrase_review" | "damaged_seconds" | "linked_cues"
 > & {
   analysis: Analysis | null;
   phrases: PhraseMarker[];
@@ -130,6 +132,13 @@ function useDeckCard(
         ].join("/")
       : "";
   const [result, update] = useState<{ key: string; estimate: Estimate }>();
+  // Analysis takes time. Consult the latest transport and library before
+  // adopting a measurement, without re-running analysis on every frame.
+  const latest = useRef({ song, deck });
+  useLayoutEffect(() => {
+    latest.current = { song, deck };
+  }, [song, deck]);
+  const checked = useRef<string>("");
   const hasOverrides = song?.mine?.phrases != null;
   const drop = m?.drop,
     bpm = m?.bpm;
@@ -156,7 +165,42 @@ function useDeckCard(
         id,
         rev,
       });
-      if (!disposed && estimate) update({ key: identity, estimate });
+      if (disposed || !estimate) return;
+      const { deck: live, song: file } = latest.current;
+      const load = id + "/" + rev;
+      if (
+        file &&
+        live &&
+        live.rev === rev &&
+        live.id === id &&
+        estimate.analysis &&
+        checked.current !== load
+      ) {
+        checked.current = load;
+        const choice = automaticGrid({ ...file, ...estimate }, live, HZ);
+        if (choice) {
+          try {
+            // Publish phrases for the final grid only. The new marks trigger
+            // another resolution, including for a waiting Live load.
+            await send("edit", {
+              side,
+              id,
+              rev,
+              ...choice,
+              firstAtZero: getChoices().firstAtZero,
+            });
+            reviews.clear(file.id);
+            if (!disposed) {
+              // Also cover a clock declining the command after submission.
+              await new Promise((resolve) => window.setTimeout(resolve, 400));
+            }
+          } catch {
+            // A deck can start playing or change ownership during analysis.
+            // Its original grid and the editor comparison remain usable.
+          }
+        }
+      }
+      if (!disposed) update({ key: identity, estimate });
     }
     void resolve().catch(() => {
       /* A deck can unload while resolving. */
@@ -207,7 +251,7 @@ function useDeckCard(
     const retry = window.setInterval(publish, 5000);
     return () => window.clearInterval(retry);
   }, [outgoing, synced, side, id, rev, room?.online]);
-  const current = remote && local ? withRoomCues(local, received) : local;
+  const current = remote && local ? withRoomCues(local, received, deck) : local;
   const snapshot = useMemo(() => {
     if (!current?.phrases || !length || !bpm) return;
     const parts = sections(current.phrases, length, (60 * HZ) / bpm);

@@ -17,7 +17,27 @@ dialog:has(.selecta) .popHead h2 {
   font-size: min(2.1rem, 28px);
 }
 dialog:has(.selConnect) {
-  width: min(50rem, 760px, 94vw);
+  width: min(43rem, 580px, 94vw);
+  border: 1px solid #3c495a;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at top left, #242b42, transparent 66%), #181e28;
+  padding: clamp(18px, 3.5vmin, 30px);
+}
+dialog:has(.selConnect) .popHead {
+  margin-bottom: 12px;
+}
+.selBrand {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.selBrand .logo {
+  width: 1.85em;
+  height: 1.8em;
+  margin-left: -0.26em;
 }
 .selecta,
 .selLists,
@@ -200,15 +220,70 @@ dialog .selecta :is(input:not([type="checkbox"]), button) {
   min-height: 2.3em;
 }
 .selConnect {
-  gap: 1.05em;
+  gap: 1.22em;
+}
+.selecta .selConnect p {
+  line-height: 1.55;
+  font-size: 1.03em;
+  color: #bdc9da;
+}
+.selConnect small,
+.selSignInStatus,
+.selSignInStatus span {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+}
+.selConnect small {
+  justify-content: center;
+}
+dialog .selecta .selConnect .selContinue {
+  min-height: 3.05em;
+  border-radius: 7px;
+  gap: 0.65em;
+  font-weight: 650;
+  font-size: 1.06em;
+  white-space: normal;
+}
+.selSignInStatus {
+  justify-content: space-between;
+  color: var(--muted);
+  margin: -0.5em -0.6em -0.6em 0;
+  font-size: 0.95em;
+}
+.selSignInStatus i {
+  width: 0.55em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.selCodeBox {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  background: #0b111a;
+  border: 1px solid #364555;
+  border-radius: 8px;
+  padding: 1.12em 0.8em;
+}
+.selCodeBox button {
+  padding: 0.5em;
+  border-radius: 5px;
+}
+.selecta .selConnect .selManual {
+  color: var(--amber);
+  font-size: 0.96em;
 }
 .selCode {
-  font-size: 2.2em;
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: min(2.3em, 7.3vw);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-align: center;
   color: var(--accent);
-  user-select: text;
+  user-select: all;
 }
 .selChange summary {
   cursor: pointer;
@@ -297,6 +372,73 @@ dialog .selecta :is(input:not([type="checkbox"]), button) {
   .selPages {
     max-height: 8em;
   }
+}
+
+.vaultChoices,
+.vaultPolicy {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.vaultPolicy {
+  padding: 9px 10px;
+  background: #131f28;
+  border: 1px solid #2a4347;
+  border-radius: 5px;
+}
+.vaultPolicy .selLine,
+.vaultChoices .selLine {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vaultPolicy .selLine > svg,
+.vaultPolicy strong {
+  color: var(--accent);
+}
+.vaultChoicesList {
+  overflow: auto;
+  max-height: min(32vh, 28rem);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+dialog .selecta .vaultChoices label:not(.check) {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  align-items: center;
+  padding: 7px;
+  cursor: pointer;
+}
+.vaultChoicesList label + label {
+  border-top: 1px solid var(--line);
+}
+.vaultChoices label:has(input:checked) {
+  background: #163837;
+  color: var(--accent);
+}
+.vaultChoices label:hover {
+  background: #253743;
+}
+.vaultChoices label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vaultChoices label small {
+  margin-left: auto;
+  flex: none;
+}
+.vaultChoices .selLine input {
+  flex: 1;
+  min-width: 13rem;
+}
+.vaultChoices .vaultWhole {
+  background: #10171f;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  flex-wrap: wrap;
 }
 
 .selTracks [data-match="available"] .selResult {

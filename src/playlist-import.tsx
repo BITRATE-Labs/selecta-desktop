@@ -166,9 +166,8 @@ export function PlaylistImport({
   return createPortal(
     <Pop
       title="Import playlist"
-      close={() => {
-        if (!busy) close();
-      }}
+      close={close}
+      dismissal={busy ? "locked" : "any"}
     >
       <div className="playlistReview">
         {review.lists.length > 1 ? (

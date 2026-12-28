@@ -194,7 +194,7 @@ async function open(name, relay) {
 }
 const control = (op, value = 0) =>
   `(async()=>{const d=await deck();await ask("control",{change:{op:"${op}",side:0,value:${value},id:d.id,rev:d.rev}})})()`;
-// A double click loads with the fader down.
+// Use the same level for every playback.
 const play = `(async()=>{await ${control("fader", 1)};await ${control("play")}})()`;
 /** From a double click on its row to the first sound. */
 const clickToSound = (title) => `(async()=>{

@@ -94,7 +94,7 @@ try {
   await click("[data-id=visit-computer]");
   await visible(".computerTrack");
   assert.deepEqual(await titles(), ["linked", "Tide"]);
-  await press("Hide");
+  await click('dialog.computerVisit button[aria-label="Hide"]');
   await read("cues", { action: "note", id, was: "", text: "visit only" });
   assert.equal((await read("library")).catalog.notes[id].track, "visit only");
   const rev = loaded.view.board.decks[1].rev;

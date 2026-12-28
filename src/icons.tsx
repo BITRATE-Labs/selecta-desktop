@@ -58,6 +58,7 @@ const paths = {
   arrow: "M9 5L16 12L9 19",
   addPlaying: "M3 4L13 10L3 16Z M17 11V21 M12 16H22",
   plus: "M4 12H20M12 4V20",
+  tag: "M3 3H12L22 13L13 22L3 12Z M8 6.6A1.4 1.4 0 1 0 8 9.4A1.4 1.4 0 1 0 8 6.6Z",
   addFlag: "M4 21V3H19L15 8L19 13H4M13 19H21M17 15V23",
   checkpoint: "M5 21V3M5 4H20L16 9L20 14H5Z",
   minus: "M4 12H20",

@@ -347,6 +347,17 @@ try {
     }
     await size(1440, 900);
   };
+  // Show the optional deck pair selector as well as the default controls.
+  await e(`document.querySelector(".layoutButton").click()`);
+  await until(`!!document.querySelector("[data-id=options-Mixer]")`);
+  await e(`document.querySelector("[data-id=options-Mixer]").click()`);
+  await until(`!!document.querySelector("[data-id=pref-swap]")`);
+  await e(
+    `document.querySelector("[data-id=pref-swap]:not(:checked)")?.click()`,
+  );
+  await e(`document.querySelector("[data-id=options-Decks]").click()`);
+  await e(`document.querySelector("[data-id=doneView]").click()`);
+  await until(`!!document.querySelector("footer .pair select")`);
   await footers("no-library");
   await e("void (snap.audio.choice.microphone='x')");
   await footers("no-library-mic");

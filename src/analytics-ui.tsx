@@ -67,27 +67,13 @@ export function AnalyticsPreferences({
       <label className="check">
         <input
           type="checkbox"
+          aria-describedby={detail}
           checked={sharing}
           onChange={(e) => toggle("usage.selecta", e.target.checked)}
         />{" "}
         Share usage with Selecta
       </label>
-      <p>{onByDefault ? copy.windows : copy.web}</p>
-      {sharing && state.desk && (
-        <div data-agent-secret>
-          <label className="check">
-            <input
-              type="checkbox"
-              data-id="usage-settings"
-              checked={value.settings}
-              aria-describedby={detail}
-              onChange={(e) => toggle("usage.settings", e.target.checked)}
-            />{" "}
-            {copy.settings}
-          </label>
-          <p id={detail}>{copy.detail}</p>
-        </div>
-      )}
+      <p id={detail}>{onByDefault ? copy.windows : copy.web}</p>
       {value.enabled && !onByDefault && (
         <label className="check">
           <input

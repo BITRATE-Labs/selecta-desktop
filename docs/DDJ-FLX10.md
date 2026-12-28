@@ -35,13 +35,17 @@ The mic opens muted. The controller's mic switch also opens a Windows microphone
 
 **Master WAV** captures audible external inputs. To use local replay or play with a friend, press **Clear inputs** and reopen the outputs first. An unassigned line selection keeps the app deck audible and gives a warning. An unavailable mic target shuts off the previous Beat FX send.
 
+## Assign the four channels
+
+Choose **MIDI → Deck Select → Edit assignments**. The channel menus follow the numbers printed on the controller. Choose 5, 8, 1 and 4 to put decks 5 and 1 under the left hand and decks 8 and 4 under the right. See [Assigning controller sides to decks](Controller-routing.md) for longer sequences, sharing and pickup.
+
 ## Find a track and start it
 
 Turn **Browse** in the active library pane. Shift + turn zooms the waveforms in (clockwise) or out, one step per click. **Back** steps out from tracks to playlists and, when the library is split into several views, to the views themselves, where Browse moves between them. Press Browse to go back in one level at a time, or to load the highlighted track on that side’s selected deck. An outline shows which list the knob is driving. **View** toggles the library. Hold View for a larger library. **Shift + Back** and **Shift + View** move between panes.
 
-When a beatgrid mismatch covers the waveform, press **Browse** again on that deck for **Later**. The grid stays unchanged and you can find the track in **Library → Filters → Needs grid review**. From **Later**, turn left for **Compare**, right once for **Keep grid**, or right twice for **Use Selecta**. Press to confirm. The selection stops at each end. **Use Selecta** immediately applies the suggested grid. Turns control the newest visible prompt. Pressing Browse on another deck still targets that deck.
+Browse always controls the library while a track is loading. A verified grid can apply automatically without interrupting the waveform. Open **Grid** to compare timing or preview the original. **Library → Filters → Needs grid review** lists outstanding differences.
 
-**Shift + Browse** copies the opposite track in the same row to your selected deck, paused. Decks 1 and 2 face each other, as do 3 and 4. You can copy a friend's edit without touching their transport. A live, loading, externally fed or unavailable destination stays protected.
+**Shift + Browse** makes a paused copy from the opposite channel to your assigned deck. With the default assignments, decks 1 and 2 face each other, as do 3 and 4. You can copy a friend's edit without touching their transport. A live, loading, externally fed or unavailable destination stays protected.
 
 **Cue** returns a playing deck to the saved start. From pause, hold it to preview. Press **Play** while holding Cue to keep going without a second attack. Shift + Cue returns to the beginning of the track and Shift + Play to the start mark. Either keeps a playing deck playing and a paused deck paused. The mix point arrows visit the saved start and drop. Shift + the left or right mix point arrow saves the current position as the start or drop. Shift + Link toggles **Double countdown**. With more than two decks visible, choose the deck pair at the bottom of the window. Link on its own is unassigned. Shift + the cue/loop arrows steps through hot cues only. Nothing starts from a countdown.
 
@@ -58,7 +62,7 @@ Use the two page arrows to select page 1 or 2. The app follows the bank and page
 | Mode | What a pad does |
 | --- | --- |
 | Beat Jump | Page 1 reads −1, +1, −4, +4 across the top and −16, +16, −64, +64 underneath. Page 2 starts at ±2, ±8, ±32 and ±128. Edit each page with the sliders icon beside the pads. Shift reverses the chosen jump. |
-| Hot Cue | An empty pad saves the current position. A filled pad recalls it. Shift only recalls. Sixteen slots per exact edit. A paused deck stays paused. |
+| Hot Cue | An empty pad saves the current position. A filled pad starts playback at its cue. Shift recalls without starting a paused deck. There are sixteen slots per exact edit. |
 | Shift + Beat Jump | Loop lengths double from 1 to 128 beats on page 1 and from 1/16 to 8 beats on page 2. Press again or use Shift to exit. |
 | Pad FX and Shift + Pad FX | Hold for one of 16 effects. Page 2 runs the rhythmic pattern four times faster. |
 | Shift + Hot Cue | Hold a key to preview from cue while paused, or temporarily shift the playing track. |
@@ -112,7 +116,9 @@ The profile follows the hexadecimal status column, expands M11 across four decks
 
 **Jog screens (Windows beta).** In **Controllers**, **Lights & jog screens** and **Waveforms & cover art** are on from the start. Load a local track with an embedded cover. Switch the jog display between waveform and artwork views. The controller uses its own USB display interface. Leave the audio routing alone. If the display is wrong, turn off the beta option to keep ordinary lights and MIDI feedback.
 
-The waveform mixes blue for bass, orange for mids and white for highs. Height combines peaks and sustained energy. Tracks longer than about 7 minutes 17 seconds skip the waveform because the controller's sample count would overflow. Cover art is a 240 by 240 JPEG. Selecta reduces quality as needed to fit the transfer. Reloading the track sends the cover again.
+With **Layout → Decks → Deck number and color on FLX10 artwork**, a badge on the cover shows the software deck and its color. A track without a cover can still show the badge. The jog ring has separate hardware indicators.
+
+The waveform mixes blue for bass, orange for mids and white for highs. The display leaves vertical space above sustained sound for short peaks and blends nearby colors so the bands are easier to follow. Tracks longer than about 7 minutes 17 seconds skip the waveform because the controller's sample count would overflow. Cover art is a 240 by 240 JPEG. Selecta reduces quality as needed to fit the transfer. Reloading the track sends the cover again.
 
 **Key notation on the jogs.** The screens follow **Key notation** in Settings. Selecta sends the choice in three places, because the public sources disagree and none of them has been checked on Selecta's own hardware:
 

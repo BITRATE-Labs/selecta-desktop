@@ -198,6 +198,9 @@ impl Client {
     }
     fn room_update(&mut self, msg: Msg) -> Result<()> {
         match msg {
+            Msg::Visits(entries) => {
+                self.status.lock().group.as_mut().unwrap().visits = entries;
+            }
             Msg::Library(from, body) => self.library_mail.lock().receive(from, body),
             Msg::LibraryRequest(from, side, id, _) => {
                 self.library_mail.lock().request(from, side, id)

@@ -1,4 +1,5 @@
 import { useSetting, setSetting } from "./settings-store";
+import { showsProgram } from "./desk-monitor";
 import { registerVisualActions } from "./agent-app";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { send } from "./api";
@@ -309,7 +310,7 @@ export function useVisuals() {
     return () => window.removeEventListener("open-visuals", show);
   }, [start]);
   useEffect(() => {
-    if (!loaded && dock === "off") return;
+    if (!loaded && !showsProgram(dock)) return;
     let live = true;
     const read = () =>
       void send<Stage>("stage")

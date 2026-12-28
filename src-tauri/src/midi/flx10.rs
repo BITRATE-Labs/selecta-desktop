@@ -314,6 +314,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
                 "pad"
             };
             return Some(Gesture {
+                other: None,
                 target: format!("{}.{}{}", label(deck), name, pad + 1),
                 value,
                 down,
@@ -341,6 +342,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
         return None;
     }
     Some(Gesture {
+        other: None,
         target: format!("{}.{}", label(deck), target),
         down,
         value,

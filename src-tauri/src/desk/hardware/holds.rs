@@ -146,30 +146,36 @@ impl Desk {
         }
     }
 
-    pub(super) fn set_layer_key(&self, i: usize, down: bool) {
+    pub(crate) fn set_layer_key(&self, side: usize, decks: [usize; 2], down: bool) {
         let mut p = self.pads.lock();
-        p.layer_key[i & 1] = down;
+        p.layer_key[side] = down;
         if down {
-            p.repeats[i] = None;
-            p.repeats[i ^ 2] = None;
+            for i in decks {
+                p.repeats[i] = None;
+            }
         }
     }
 
-    pub(super) fn change_layer(&self, i: usize, enter: bool) {
+    pub(crate) fn release_channels(&self, mask: u8, current: [usize; 2], remapped: bool) {
         let mut releases = [0; DECKS];
         {
             let mut p = self.pads.lock();
-            let old = if !enter { i } else { i ^ 2 };
-            p.layer[old] = false;
-            p.repeats[old] = None;
-            if i < 4 && p.dual[i & 1] {
-                p.repeats[old ^ 2] = None;
-                releases[old ^ 2] = std::mem::take(&mut p.owners[old ^ 2]);
+            let mut release = mask;
+            for i in 0..4 {
+                if mask & (1 << i) != 0 && p.dual[i & 1] {
+                    release |= 1 << (i ^ 2);
+                    if remapped {
+                        p.dual[i & 1] = false;
+                    }
+                }
             }
-            p.shift[old] = false;
-            releases[old] = std::mem::take(&mut p.owners[old]);
-            if enter {
-                p.layer[i] = true
+            for (i, slot) in releases.iter_mut().enumerate() {
+                if release & (1 << i) != 0 {
+                    p.repeats[i] = None;
+                    p.shift[i] = false;
+                    *slot = std::mem::take(&mut p.owners[i]);
+                }
+                p.layer[i] = current.contains(&i);
             }
         }
         self.release_holds(releases);

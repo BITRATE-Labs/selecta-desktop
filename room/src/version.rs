@@ -20,8 +20,11 @@ pub const ROOM: Network = Network {
     // asks, and a browser DJ asks for the room's older moves to have its exact
     // mix. A hand on one deck can move it off the beat without moving others.
     // The audience mic is part of every mix, including in the browser.
-    minor: 20,
-    min_minor: 20,
+    // 2.21: pads launch playback, jog turns carry their Sync behavior and
+    // muted Live Load starts apply the fader with the alignment. DJs share
+    // room history and the master output settings.
+    minor: 21,
+    min_minor: 21,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -5,7 +5,7 @@ use crate::midi::feedback::{self, Panel};
 impl Desk {
     pub(crate) fn external_channels(&self) -> [bool; DECKS] {
         let local = self.audio.local.lock();
-        std::array::from_fn(|i| i < 4 && local.input[i] == 1)
+        local.input.map(|input| input == 1)
     }
     pub fn feedback_panel(&self) -> Option<Panel> {
         let mut external = self.external_channels();
@@ -49,7 +49,8 @@ impl Desk {
             (bits, data.catalog.jumps())
         };
         let p = self.pads.lock();
-        Some(Panel {
+        let mut panel = Panel {
+            sources: None,
             board: b,
             phones: h,
             level,
@@ -69,7 +70,10 @@ impl Desk {
             bend_only: p.bend_only,
             time: p.time,
             blink,
-        })
+        };
+        drop(p);
+        panel.project(self.midi.channels());
+        Some(panel)
     }
     pub(super) fn match_key(&self, board: &Board, i: usize, other: usize) -> Result<f64> {
         ensure!(
@@ -104,7 +108,16 @@ impl Desk {
             "assign" => f64::from(board.decks[i].assign),
             "beatselect" => f64::from(board.beat_fx.effect),
             // The same place on the selector, whatever the desk calls it.
-            "beattarget" if beat_target(x) == board.beat_fx.target as f64 => x,
+            "beattarget"
+                if self
+                    .midi
+                    .channels()
+                    .get(x as usize)
+                    .map_or_else(|| beat_target(x), |&i| i as f64)
+                    == board.beat_fx.target as f64 =>
+            {
+                x
+            }
             "beattarget" => f64::NAN,
             _ => return None,
         })

@@ -290,7 +290,12 @@ fn windows_encodes_stereo_at_the_declared_rate_and_cadence() {
     let mut aac = Encoder::new().unwrap();
     let (mut bytes, mut packets) = (0, 0);
     for b in 0..100 {
-        let pcm = std::array::from_fn(|i| [((b * FRAMES + i) as f32 * 0.06).sin() * 0.5; 2]);
+        // Exercise both stereo channels. Some Windows encoders spend fewer
+        // bits on a duplicated mono signal even at the same negotiated rate.
+        let pcm = std::array::from_fn(|i| {
+            let t = (b * FRAMES + i) as f32;
+            [(t * 0.06).sin() * 0.5, (t * 0.09).sin() * 0.5]
+        });
         aac.encode(&pcm, |at, data| {
             assert_eq!(at, packets * FRAMES as u64);
             bytes += data.len();

@@ -46,6 +46,9 @@ type Origin =
 // tracks, or a whole playlist of one.
 type Held = { songs: Song[]; crate?: ElsewhereList };
 let held: Held = { songs: [] };
+export function draggedVaultTrack(id: string) {
+  return held.songs.find((t) => t.vaultEntry && "vault:" + t.id === id);
+}
 
 export function acceptsTrack(data: DataTransfer, deck: number) {
   return (
@@ -131,7 +134,10 @@ export function grabTrack(
   songs = [song],
 ) {
   const room = sharedOrigin(song);
-  data.setData(musicType, room?.token || song.id);
+  data.setData(
+    musicType,
+    song.vaultEntry ? "vault:" + song.id : room?.token || song.id,
+  );
   if (song.listRow) {
     const { key, row } = song.listRow;
     data.setData(rowType, JSON.stringify({ key, row }));
@@ -163,8 +169,12 @@ export function refused(from: Element, under: Element) {
 /** Own tracks by their file here. The others come with a label. */
 async function resolve(songs: Song[]) {
   const rows: Row[] = [];
-  for (const t of songs)
-    rows.push(elsewhere(t) ? rowOf(t) : [await exactId(t.id), {}]);
+  for (const t of songs) {
+    if (t.vaultEntry) {
+      const { fetchVaultTrack } = await import("./vault-state");
+      rows.push([(await fetchVaultTrack(t)).id, {}]);
+    } else rows.push(elsewhere(t) ? rowOf(t) : [await exactId(t.id), {}]);
+  }
   const own = songs.some(elsewhere)
     ? await send<(string | null)[]>("playlist", { action: "own", rows })
     : rows.map(([id]) => id);

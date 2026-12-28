@@ -29,7 +29,7 @@ pub(super) fn display_trial(qa: &str) -> bool {
 pub(super) fn open(
     app: &tauri::App,
     data: PathBuf,
-    initial: Option<String>,
+    initial: Option<crate::invite::Activation>,
 ) -> tauri::Result<WebviewWindow> {
     let desk = app.state::<Arc<Desk>>();
     let qa = desk.qa.as_str();
@@ -45,9 +45,10 @@ pub(super) fn open(
     let frame = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
     #[cfg(windows)]
     let frame = frame.initialization_script(explorer::script(app));
-    let frame = if let Some(code) = initial {
+    let frame = if let Some(target) = initial {
+        let fragment = target.fragment();
         frame.initialization_script(format!(
-            "if(window===window.top) history.replaceState(null,'','#join={code}')"
+            "if(window===window.top) history.replaceState(null,'','#{fragment}')"
         ))
     } else {
         frame

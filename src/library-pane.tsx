@@ -14,6 +14,7 @@ import { Columns, ListEdit, SourceTree, TrackOptions } from "./library-parts";
 import { DiscoveryBar } from "./discovery-bar";
 import { requiresDeck } from "./discovery";
 import { computerParts } from "./computer-rows";
+import { VaultBar, VaultEmpty } from "./vault-browser";
 import { ComputerBar } from "./my-computers";
 import { browserMusic } from "./browser-music";
 import { usePane, type PaneView, type PanelProps } from "./library-pane-model";
@@ -108,6 +109,7 @@ function discoveryBar(view: PaneView) {
           }
         />
       )}
+      {view.source.vault && <VaultBar source={view.source.vault} />}
       {machine && <ComputerBar library={machine} />}
     </>
   );
@@ -207,6 +209,7 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
         {checking ? "Loading tracks…" : "Sorting tracks…"}
       </div>
     );
+  if (view.source.vault) return <VaultEmpty />;
   if (missingScope) return <p>Source unavailable</p>;
   if (requiresDeck(setFilter) && !mix.ids.length)
     return <p>Load a track or clear Set history</p>;

@@ -73,6 +73,7 @@ function sameOverlay(a: Lane, b: Lane) {
     a.loopPin === b.loopPin &&
     a.loop_in === b.loop_in &&
     a.loop_out === b.loop_out &&
+    sameRows(a.vocals, b.vocals, (x, y) => x[0] === y[0] && x[1] === y[1]) &&
     sameRows(a.notes, b.notes, sameNote) &&
     sameRows(a.sections, b.sections, sameSection) &&
     sameRows(a.points, b.points, samePoint)
@@ -160,6 +161,7 @@ export class WaveOverlay {
     const x = (v: number) => ((v - from) * w) / span;
     const view = { ctx, lane, x };
     paintLoop(view, from);
+    if (lane.vocals?.length) paintVocals(view, lane.vocals);
     paintPin(view, from);
     const marks = this.marks(lane, from);
     if (markers) {
@@ -225,6 +227,24 @@ function drawTag(ctx: Context, n: Tag, px: number, h: number) {
     ctx.font = noteFont(thin, false);
     ctx.fillStyle = "#f3f5ff";
     ctx.fillText(n.note, x + n.head + 6, mid);
+  }
+}
+
+// Give the pink strip a dark edge in both RGB and three-band views. Keep
+// the body of the trace clear even on a compact stack of eight decks.
+function paintVocals(
+  { ctx, lane: { w, h }, x }: View,
+  ranges: [number, number][],
+) {
+  const height = h < 32 ? 2 : 3;
+  for (const [start, end] of ranges) {
+    const left = Math.max(0, Math.floor(x(start)));
+    const right = Math.min(w, Math.ceil(x(end)));
+    if (left >= right) continue;
+    ctx.fillStyle = "#290c28";
+    ctx.fillRect(left, h - height - 2, right - left, height + 2);
+    ctx.fillStyle = "#ffaceb";
+    ctx.fillRect(left, h - height - 1, right - left, height);
   }
 }
 
@@ -341,13 +361,13 @@ function coveredDiamond(
 function coveredLabel(
   { x, lane: { h } }: View,
   notes: Tag[] | undefined,
-  p: WaveSection,
   left: number,
+  right: number,
 ) {
   return notes?.some(
     (n) =>
       (!n.bottom || h < 34) &&
-      n.at < p.at &&
+      x(n.at) - 4 < right &&
       x(n.at) + Math.max(6, n.width) + 4 > left,
   );
 }
@@ -368,13 +388,27 @@ function paintSections(view: View, marks: Marks, labels: Map<string, number>) {
       paintDiamond(view, px, ink, p);
     if (!p.label || h < 20) continue;
     const width = labels.get(p.label)!;
-    const left = px - width - 7;
-    if (left < previous + 4 || coveredLabel(view, notes, p, left)) continue;
+    // On short stacked lanes a label can cover much of a beat. Keep
+    // labels whole and leave the needle clear without moving the marker.
+    const needle =
+      !lane.overview && h < 50 ? w * (lane.playhead ?? 0.5) : -Infinity;
+    const fits = (left: number) =>
+      left >= 0 &&
+      left + width <= w &&
+      (left >= needle + 6 || left + width <= needle - 6);
+    let left = px - width - 7;
+    if (!fits(left)) left = px + 7;
+    if (
+      !fits(left) ||
+      left < previous + 4 ||
+      coveredLabel(view, notes, left, left + width)
+    )
+      continue;
     ctx.fillStyle = "#08101aeb";
     ctx.fillRect(left, 0, width, font + 4);
     ctx.fillStyle = ink;
     ctx.fillText(p.label, left + 3, 1);
-    previous = px;
+    previous = Math.max(px, left + width);
   }
 }
 

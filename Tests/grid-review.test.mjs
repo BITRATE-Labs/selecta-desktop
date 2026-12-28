@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gridReview, reviewStore, gridSelector } from "../src/grid-review.ts";
+import { gridReview, reviewStore, automaticGrid } from "../src/grid-review.ts";
 
 const marks = { bpm: 140, grid: 4800 };
 const song = {
@@ -69,65 +69,71 @@ test("defer once, refuse for good, revisit only a new analysis", () => {
   assert.equal(b.record(song.id, review), true);
 });
 
-test("Select defaults to Use Selecta and the encoder and press work in the same navigation batch", () => {
-  const selector = gridSelector();
-  const calls = [];
-  const show = () =>
-    selector.register(
-      2,
-      "track",
-      () => true,
-      (choice) => calls.push(choice),
+test("choose a verified grid without taking focus, and keep deliberate timing", () => {
+  const current = { ...marks, cue: 100, drop: 0 };
+  const file = { ...song, marks: current, onGrid: true };
+  const deck = {
+    id: file.id,
+    marks: current,
+    length: 9000000,
+    has_grid: true,
+    rev: 7,
+  };
+  const store = reviewStore();
+  const auto = (overrides = {}, changes = {}) =>
+    automaticGrid(
+      { ...file, ...overrides },
+      { ...deck, ...changes },
+      48000,
+      store,
     );
-  assert.equal(selector.turn(1), false);
-  const close = show();
-  assert.equal(selector.press(0, "other"), false);
-  assert.equal(selector.press(2, "track"), true);
-  assert.deepEqual(calls, ["accept"]);
-  close();
-  assert.equal(selector.press(2, "track"), false);
-  const stop = show();
-  selector.turn(-4);
-  selector.press(2, "track");
-  assert.equal(calls.at(-1), "accept");
-  selector.turn(1);
-  selector.press(2, "track");
-  assert.equal(calls.at(-1), "compare");
-  stop();
-  assert.equal(selector.turn(1), false);
+  assert.deepEqual(auto()?.marks, { ...current, grid: 7200 });
+  for (const override of [
+    { analysis: { ...song.analysis, recommended: false } },
+    { mine: { manual: true, pinned: ["grid"] } },
+    { mine: { manual: true, pinned: [] } },
+    { roomGrid: undefined },
+    { remote: true },
+    { unavailable: "missing" },
+    { marks: { ...current, grid: 1 } },
+  ])
+    assert.equal(auto(override), undefined);
+  for (const changed of [
+    { playing: true },
+    { starts: 1 },
+    { holding: true },
+    { id: "replaced" },
+    { jog: { touch: true } },
+    { loop_in: 0, loop_out: 500 },
+    { offered: true },
+  ])
+    assert.equal(auto({}, changed), undefined);
+  store.keep(file.id, review);
+  assert.equal(auto(), undefined);
 });
-test("Browse targets only the newest visible grid and never commits a stale choice", () => {
-  const selector = gridSelector();
-  const calls = [];
-  const first = selector.register(
-    0,
-    "one",
-    () => true,
-    (c) => calls.push("one:" + c),
+
+test("choosing the measured grid keeps linked beat anchors and off-beat cues distinct", () => {
+  const current = { ...marks, cue: 4800, drop: 0 };
+  const file = {
+    ...song,
+    marks: current,
+    source: {
+      cues: [
+        { key: "rb-cue-1", at: 4800 },
+        { key: "rb-cue-2", at: 5200 },
+      ],
+    },
+    linked_cues: { suggested: { "rb-cue-1": [7200, null] } },
+  };
+  const change = automaticGrid(
+    file,
+    { id: song.id, marks: current, has_grid: true, length: 900000 },
+    48000,
+    reviewStore(),
   );
-  const second = selector.register(
-    1,
-    "two",
-    () => true,
-    (c) => calls.push("two:" + c),
-  );
-  const hidden = selector.register(
-    2,
-    "three",
-    () => false,
-    () => assert.fail("hidden"),
-  );
-  selector.turn(1);
-  assert.equal(selector.press(2, "three"), false);
-  selector.press(0, "one");
-  selector.press(1, "two");
-  assert.deepEqual(calls, ["one:accept", "two:compare"]);
-  selector.turn(-1);
-  assert.equal(selector.press(1, "replacement"), true);
-  assert.equal(calls.length, 2);
-  hidden();
-  second();
-  first();
+  assert.equal(change.alignLinked, true);
+  assert.equal(change.marks.cue, 7200);
+  assert.deepEqual(change.from, current);
 });
 
 test("half and double tempo stay inside the editor range and preserve fractional BPM", async () => {
@@ -138,37 +144,6 @@ test("half and double tempo stay inside the editor range and preserve fractional
   assert.equal(scaleTempo(181, 2), undefined);
   assert.equal(scaleTempo(59, 0.5), undefined);
   assert.equal(scaleTempo(180, 2), 360);
-});
-test("Use Selecta is the first encoder choice, clamps and resets to Use Selecta", async () => {
-  const { suggestedMarks } = await import("../src/grid-review.ts");
-  const next = gridSelector(),
-    calls = [];
-  next.register(
-    0,
-    "track",
-    () => true,
-    (c) => calls.push(c),
-  );
-  next.turn(9);
-  next.press(0, "track");
-  next.press(0, "track");
-  assert.deepEqual(calls, ["keep", "accept"]);
-  assert.deepEqual(
-    suggestedMarks(
-      { ...marks, cue: 256, drop: 5000 },
-      {
-        ...song.analysis,
-        bpm: 174,
-        phrases: [],
-      },
-    ),
-    {
-      grid: 7200,
-      bpm: 174,
-      cue: 256,
-      drop: 5000,
-    },
-  );
 });
 test("a grid that starts whole bars away matches", () => {
   const draft = marks;

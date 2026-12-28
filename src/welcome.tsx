@@ -37,7 +37,7 @@ export function StartOptions({
   disabled: boolean;
 }) {
   const check = (
-    key: "listed" | "requests" | "reactions" | "openControl",
+    key: "listed" | "requests" | "reactions" | "openControl" | "splitDecks",
     label: string,
   ) => (
     <label className="check">
@@ -64,6 +64,7 @@ export function StartOptions({
         />
       </label>
       {check("listed", "List publicly")}
+      {check("splitDecks", "Assign decks to each DJ on join")}
       {check("openControl", "Let all DJs control every deck")}
       {check("requests", "Allow requests to play")}
       {check("reactions", "Allow reactions")}

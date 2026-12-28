@@ -97,7 +97,7 @@ function computer(web, songs) {
     for (const id of web.vault.keys())
       catalog.selecta_files[id] = "file-" + letters([id]);
   };
-  const idle = { running: false, paused: false, transfers: [] };
+  const idle = { running: false, background: false, transfers: [] };
   const answers = {
     "selecta/session": () => ({
       member: "test-member",
@@ -217,14 +217,14 @@ function computer(web, songs) {
       (catalog.playlists.find((l) => l.name === name).ids = list(word)),
     has: (name) =>
       letters(catalog.playlists.find((l) => l.name === name)?.ids ?? []),
-    async sync(first, wrong = []) {
+    async sync(first, wrong = [], follow) {
       writes.length = 0;
       globalThis.desk = async (cmd, req = {}) => {
         const key = req.op ? cmd + "/" + req.op : cmd;
         assert.ok(answers[key], key);
         return structuredClone(answers[key](req));
       };
-      await sync(() => {}, first);
+      await sync(() => {}, first, follow);
       const { text, problems } = globalThis.said();
       assert.deepEqual(problems, wrong);
       return text;
@@ -449,6 +449,34 @@ test("a playlist deleted on Selecta can be kept again", async () => {
   assert.equal(await home.sync(["k1"]), "1 playlist updated on Selecta");
   assert.deepEqual(there(web), ["ab"]);
   assert.equal(home.has("Set"), "ab");
+});
+
+test("following playlists never publishes to a different account or recreates a removed playlist", async () => {
+  const web = website(),
+    pc = computer(web, "abc");
+  pc.make("k1", "One", "ab");
+  pc.make("k2", "Two", "ca");
+  const controller = new AbortController();
+  const follow = {
+    member: pc.answers["selecta/session"]().member,
+    signal: controller.signal,
+  };
+  await assert.rejects(
+    pc.sync(["k1"], [], { ...follow, member: "other" }),
+    /account changed/,
+  );
+  assert.equal(web.vault.size, 0);
+  await pc.sync(["k1", "k2"], [], follow);
+  assert.deepEqual(there(web), ["ab", "ca"]);
+  assert.equal(web.vault.size, 3);
+  web.crates.clear();
+  await pc.sync(["k1", "k2"], [], follow);
+  assert.equal(web.crates.size, 0);
+  controller.abort();
+  await assert.rejects(
+    pc.sync(["k1"], [], follow),
+    (e) => e.name === "AbortError",
+  );
 });
 
 test("a new computer says what it couldn’t get", async () => {

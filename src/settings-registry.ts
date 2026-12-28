@@ -34,6 +34,7 @@ export type Panel =
   | "headset"
   | "setup"
   | "diagnostics"
+  | "shortcuts"
   | "voice";
 export type Setting = {
   key: string;

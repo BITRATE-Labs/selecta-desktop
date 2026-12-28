@@ -95,7 +95,12 @@ impl Edition {
         row: &mut Entry,
     ) -> Result<Option<Arc<Exported>>> {
         match &self.reader {
-            Reader::Rekordbox => snapshot::beatgrid::apply(&self.file, &self.index, key, item, row),
+            Reader::Rekordbox => {
+                return Ok(
+                    snapshot::beatgrid::apply(&self.file, &self.index, key, item, row)
+                        .map(Arc::new),
+                );
+            }
             Reader::Serato { files, .. } => {
                 let mut enriched = item.clone();
                 files

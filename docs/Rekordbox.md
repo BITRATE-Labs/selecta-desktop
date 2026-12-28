@@ -45,4 +45,14 @@ A Beatport entry can use a local recording. The app checks track details, compar
 
 Double-click a missing Beatport row or use [Library → Beatport](Connections.md#use-a-beatport-track) to choose the recording. If two edits could match, the app waits for your choice. Other unavailable service entries stay visible. A recording still needs its exact original audio for replay.
 
-Smart playlists show saved entries only. A readable analysis file supplies the first grid position. This player uses a straight 4/4 grid. Check unusual or changing tempos in **Grid & cues**. If a source is busy, wait for it to finish saving and choose **Refresh**. You can always choose a collection XML or use local folders.
+Smart playlists show saved entries only. A readable analysis file supplies the beat positions. Selecta playback uses a straight 4/4 grid. Check changing tempos in **Edit track → Beatgrid**. If a source is busy, wait until it finishes saving and choose **Refresh**. You can also choose a collection XML or use local folders.
+
+### Timing and linked cues
+
+When Selecta verifies the same beat across separate sections of the audio, it can apply the measurement on a paused first load. The waveform stays available. **Preview original** in **Edit track → Beatgrid** lets you check the previous timing and save it again. Manual grid choices take priority.
+
+A cue within 5 ms of a beat in the linked library’s timing file can follow that beat onto a corrected grid. Both ends of a loop have to qualify. Selecta compares the beat phase and counts beats from the original timeline, so a small tempo difference can also be corrected later in the track. A difference over 2% in tempo, a missing or unusable beat table, or a deliberately offbeat cue leaves the source times in place. A half-time or double-time change needs separate review. The editor offers original cue times and alignment when they differ. Refreshing starts from the original points each time. Nothing is written to Rekordbox.
+
+If the grid was already corrected in an earlier version of Selecta, **Refresh** the linked collection to read its beat positions. Open **Edit track → Beatgrid**. When there are eligible cues, **Align … to grid** previews the changes. Check one near the start and one late in the track before saving. **Restore Rekordbox times** returns those points to the imported times.
+
+To investigate different BPM values on two computers, open the editor on each and compare the audio IDs, the grid source, BPM in use and Selecta estimate. A filename alone cannot identify an edit. Check for manual timing, older measurements, different files, or different application builds. A range preference can halve or double an estimate. It cannot turn 112 BPM into 172 BPM by itself.

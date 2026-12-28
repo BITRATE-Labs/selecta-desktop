@@ -27,6 +27,7 @@ function defaults(): Preset {
     requests: true,
     autoApprove: false,
     openControl: false,
+    splitDecks: false,
     reactions: true,
   };
 }
@@ -137,6 +138,14 @@ function Editor({
               <option value="ask">Ask me</option>
               <option value="auto">Automatically approve</option>
             </select>
+          </label>
+          <label>
+            Assign decks to each DJ on join
+            <input
+              type="checkbox"
+              checked={!!p.splitDecks}
+              onChange={(e) => set({ ...p, splitDecks: e.target.checked })}
+            />
           </label>
           <label>
             Deck control

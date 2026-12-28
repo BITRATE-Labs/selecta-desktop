@@ -95,7 +95,9 @@ fn can_start_room(v: &Value) -> bool {
         })
     };
     v.is_null()
-        || (v.as_object().is_some_and(|o| o.len() == 8)
+        || (v
+            .as_object()
+            .is_some_and(|o| o.len() == 8 || (o.len() == 9 && v["splitDecks"].is_boolean()))
             && v["version"] == 1
             && name("name")
             && name("dj")
@@ -111,14 +113,51 @@ fn can_start_room(v: &Value) -> bool {
             && (v["autoApprove"] != true || v["requests"] == true))
 }
 
+// Keep the list of allowed non-letter keys and reserved chords in one place
+// with the browser and desktop shortcut picker.
+fn valid_shortcut(name: &str, s: &str) -> bool {
+    static KEYS: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/voice-keys.json")).unwrap()
+    });
+    static EXTRA: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/shortcut-keys.json")).unwrap()
+    });
+    if s.is_empty() {
+        return true;
+    }
+    let mut code = s;
+    for m in ["Ctrl+", "Alt+", "Shift+"] {
+        code = code.strip_prefix(m).unwrap_or(code);
+    }
+    if (name.starts_with("shortcut.deck") && s != code)
+        || (code.starts_with("Mouse") && !matches!(name, "voice.key" | "shortcut.audience"))
+        || EXTRA["reserved"].as_array().unwrap().iter().any(|v| v == s)
+    {
+        return false;
+    }
+    KEYS.get(code).is_some()
+        || EXTRA["names"].get(code).is_some()
+        || code
+            .strip_prefix("Key")
+            .is_some_and(|c| matches!(c.as_bytes(), [b'A'..=b'Z']))
+        || code
+            .strip_prefix("Digit")
+            .is_some_and(|c| matches!(c.as_bytes(), [b'0'..=b'9']))
+}
+
 fn accepts(key: &str, v: &Value, row: &Value) -> bool {
     match base(key) {
-        "room.startup" => return can_start_room(v),
-        "voice.key" => {
-            static KEYS: LazyLock<Value> = LazyLock::new(|| {
-                serde_json::from_str(include_str!("../../../src/voice-keys.json")).unwrap()
+        name @ ("view.deckSlots" | "view.channelSlots" | "view.waveSlots") => {
+            return v.as_str().is_some_and(|s| {
+                if s == "auto" {
+                    return name != "view.deckSlots";
+                }
+                s.len() == 8 && (b'1'..=b'8').all(|d| s.as_bytes().contains(&d))
             });
-            return v.as_str().is_some_and(|s| KEYS.get(s).is_some());
+        }
+        "room.startup" => return can_start_room(v),
+        name if name == "voice.key" || name.starts_with("shortcut.") => {
+            return v.as_str().is_some_and(|s| valid_shortcut(name, s));
         }
         "controller.custom" => {
             return v.as_object().is_some_and(|map| {

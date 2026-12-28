@@ -205,6 +205,7 @@ impl Desk {
                     settings.listing.is_none()
                         && settings.listed == "Listener code off"
                         && policy["openControl"] == settings.open_control
+                        && (policy["splitDecks"] == true) == settings.split_decks.is_some()
                         && policy["autoApprove"] == settings.auto_approve
                         && policy["requests"] == settings.requests
                         && policy["reactions"] == settings.reactions,

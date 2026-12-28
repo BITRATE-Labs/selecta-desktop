@@ -159,17 +159,10 @@ export function SharingPanel({
   return (
     <Pop
       title="Sharing permissions"
-      close={() => {
-        if (!saving) close();
-      }}
+      close={close}
+      dismissal={saving ? "locked" : "explicit"}
     >
-      <fieldset
-        className="sharingPanel"
-        disabled={saving}
-        onKeyDown={(e) => {
-          if (saving && e.key === "Escape") e.preventDefault();
-        }}
-      >
+      <fieldset className="sharingPanel" disabled={saving}>
         <label>
           Share from my library
           <select value={scope} onChange={(e) => setScope(e.target.value)}>

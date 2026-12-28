@@ -320,7 +320,11 @@ mod tests {
             drop((window, tray));
         });
         // A room link carries its code into the new window.
-        let lock = crate::invite::claim(&root, Some("ABC123")).unwrap();
+        let lock = crate::invite::claim(
+            &root,
+            Some(&crate::invite::Activation::Room("ABC123".into())),
+        )
+        .unwrap();
         assert!(lock.is_some());
         leaving.join().unwrap();
         assert!(!root.join(OPEN).exists() && !root.join("incoming-room").exists());

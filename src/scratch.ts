@@ -28,6 +28,17 @@ export function chase(
       // The deck stops at the ends; owing past them would only add a dead zone.
       target = Math.max(0, Math.min(length - 1, target));
     },
+    // Preview speed is bounded. The final position follows the full drag,
+    // including any pointer movement since the last paint.
+    finish(pixels: number) {
+      return Math.max(
+        0,
+        Math.min(
+          length - 1,
+          Math.round(target + pixels * framesPerPixel * SCRUB_MULTIPLIER),
+        ),
+      );
+    },
     // The last speed ran for `ran` ms. Aim to pay the rest over `next` ms.
     tick(
       ran: number,

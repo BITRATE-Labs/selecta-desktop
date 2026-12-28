@@ -264,7 +264,7 @@ dialog:has(.inRoom) {
 .sharingTrack,
 .sharedTrackInfo > div,
 .shareState,
-.connection summary {
+.roomSection summary {
   display: flex;
   align-items: center;
 }
@@ -298,7 +298,7 @@ dialog:has(.inRoom) {
   border-top: 1px solid var(--rule);
 }
 .person:first-child,
-.sharingTrack:nth-child(2) {
+.sharingTrack:first-child {
   border-color: #3b4756;
 }
 .djAvatar {
@@ -380,7 +380,7 @@ dialog:has(.inRoom) {
 .djDetails small,
 .sharedTrackInfo small,
 .noTrack,
-.connection,
+.roomSection,
 .roomRequest small {
   font-size: 1.2rem;
   color: var(--muted);
@@ -529,6 +529,33 @@ button.bare.roomBack {
 .roomRequest[data-id="vote-in-progress"] > svg {
   color: #ff99a5;
 }
+.roomDeckList {
+  max-height: calc(var(--row) * 4.55);
+  overflow-y: auto;
+}
+.sharingTrack.emptyDecks {
+  min-height: 44px;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.emptyDecks .noTrack {
+  margin-right: 5px;
+}
+.emptyDecks .deckToken {
+  min-width: 25px;
+  height: 25px;
+  font-size: 1.3rem;
+}
+.inRoom .roomAudience {
+  margin-top: 0;
+  padding-top: 10px;
+}
+.inRoom .roomAudience h4 {
+  color: var(--muted);
+  font-size: 1.2rem;
+  font-weight: 500;
+}
 .deckToken {
   min-width: 30px;
   height: 34px;
@@ -591,21 +618,84 @@ button.bare.roomBack {
   background: #fdfdff;
 }
 
-.connection[open] > summary svg:last-child {
+.roomSection[open] > summary svg:last-child {
   transform: rotate(180deg);
 }
-.connection {
-  border-top: 1px solid var(--rule);
+.roomSection {
+  border-top: 1px solid var(--rule, var(--line));
 }
-.connection > summary {
+.roomSection > summary {
   cursor: pointer;
   gap: 8px;
-  padding: 13px 0 3px;
-  width: fit-content;
+  padding: 12px 0;
+  font-size: 1.3rem;
+  font-weight: 550;
+  color: #bccbdc;
   list-style: none;
 }
-.connection > summary:hover {
+.roomSection > summary > span {
+  color: var(--muted);
+  font-size: 1.2rem;
+  font-weight: 400;
+}
+.roomSection > summary > svg:last-child {
+  margin-left: auto;
+}
+.roomSection > summary:hover,
+.roomSection[open] > summary {
   color: var(--ink);
+}
+.roomSection[open] {
+  padding-bottom: 12px;
+}
+.roomSection .roomOptions {
+  margin-bottom: 9px;
+}
+.visits {
+  padding: 0 12px;
+  margin: 0;
+  max-height: 19rem;
+  overflow: auto;
+  background: var(--well);
+  border-radius: 5px;
+}
+.visits li {
+  display: grid;
+  grid-template-columns: auto 7px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.visits li + li {
+  border-top: 1px solid var(--rule);
+}
+.visits time {
+  grid-row: 1;
+  grid-column: 1;
+  font-variant-numeric: tabular-nums;
+}
+.visits time span {
+  display: inline-block;
+  min-width: 5rem;
+}
+.visits li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  align-self: center;
+  background: var(--accent);
+}
+.visits li[data-event="left"]::before {
+  background: var(--muted);
+}
+.visits li[data-event="created"]::before {
+  background: #f3c87b;
+}
+.visits strong {
+  color: var(--ink);
+  font-weight: 550;
 }
 .techStats {
   margin: 10px 0;
@@ -644,6 +734,18 @@ button.bare.roomBack {
   padding-top: 15px;
   border-top: 1px solid var(--line);
   margin-top: 15px;
+}
+dialog:has(.inRoom) {
+  scroll-padding-bottom: 74px;
+}
+dialog:has(.inRoom) .actionBar {
+  position: sticky;
+  margin-top: 0;
+  bottom: -19px;
+  z-index: 1;
+  background: #1a212b;
+  padding-block: 13px 15px;
+  margin-bottom: -15px;
 }
 .actionBar button {
   min-height: 34px;

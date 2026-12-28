@@ -92,6 +92,75 @@ fn shove(b: &mut Board, i: usize, how: usize) {
 }
 const SHOVED: u64 = HOLD + 4800;
 
+fn turn(b: &mut Board, i: usize, distance: f64, release: bool) {
+    // Include the DJ's setting in the recorded control, like the room wire.
+    let mut v = serde_json::to_value(Change::new(i, Op::Wheel, distance).on(&b.decks[i])).unwrap();
+    v["jog_breaks_sync"] = release.into();
+    b.apply(Actor::Solo, serde_json::from_value(v).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn separated_rim_pulses_preserve_the_adjustment_without_extending_the_bend() {
+    let mut b = mix(true, &[1.; 3]);
+    let speed = b.base_speed(1);
+    let natural = free(&b, 4 * 4800 + 12_000);
+    for _ in 0..4 {
+        turn(&mut b, 1, 200., false);
+        b.advance(2160);
+        assert_eq!(b.speed(1), speed);
+        b.advance(2640);
+        assert!(!on(&b, 1, 0));
+    }
+    b.advance(12_000);
+    assert!(b.decks[1].jog.empty() && b.decks[1].sync);
+    loose(&b, &[1]);
+    stayed(&b, &natural, &[0, 2]);
+    assert!((b.decks[1].pos - natural[1] - speed * 800. * 0.16).abs() < 1e-5);
+
+    let mut brush = mix(true, &[1.; 2]);
+    let mut legacy = brush;
+    act(&mut legacy, 1, Op::Wheel, 200.);
+    legacy.advance(2160);
+    assert!(on(&legacy, 1, 0) && legacy.decks[1].jog.empty());
+    turn(&mut brush, 1, 200., false);
+    brush.advance(12_000);
+    assert!(on(&brush, 1, 0) && brush.decks[1].jog.empty());
+}
+
+#[test]
+fn a_manual_turn_releases_only_this_deck_and_keeps_its_current_tempo() {
+    for i in [0, 1] {
+        let mut b = mix(true, &[1.; 3]);
+        let bpm = b.bpm(i);
+        let natural = free(&b, 16_000);
+        act(&mut b, i, Op::Touch, 1.);
+        assert!(b.decks[i].sync);
+        turn(&mut b, i, 75., true);
+        assert!(!b.decks[i].sync);
+        b.advance(1000);
+        act(&mut b, i, Op::Touch, 0.);
+        b.advance(15_000);
+        assert!((b.bpm(i) - bpm).abs() < 1e-6);
+        assert!(!on(&b, i, 2));
+        stayed(&b, &natural, &[1 - i, 2]);
+        assert!(b.decks[2].sync && b.decks[1 - i].sync);
+        act(&mut b, i, Op::Sync, 1.);
+        assert!(b.decks[i].sync && on(&b, i, 2));
+    }
+}
+
+#[test]
+fn temporary_slip_scratch_never_releases_sync() {
+    let mut b = mix(true, &[1.; 2]);
+    act(&mut b, 1, Op::Slip, 1.);
+    act(&mut b, 1, Op::Touch, 1.);
+    turn(&mut b, 1, 4000., true);
+    b.advance(HOLD);
+    act(&mut b, 1, Op::Touch, 0.);
+    assert!(b.decks[1].sync && on(&b, 1, 0));
+}
+
 #[test]
 fn moment_1_a_nudged_follower_alone_goes_loose_and_stays_where_it_was_put() {
     for how in 0..3 {

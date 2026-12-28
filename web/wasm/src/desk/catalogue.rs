@@ -71,6 +71,7 @@ impl Shelf {
             temporary: self.temporary.clone(),
             temporary_lists: self.temporary_lists.clone(),
             local: self.local.clone(),
+            track_tags: self.track_tags.clone(),
             notes: self.notes.clone(),
             playlists: self.playlists.clone(),
             playlist_references: self.playlist_references.clone(),
@@ -97,6 +98,7 @@ impl Shelf {
             self.unlocked.remove(id);
             self.copies.remove(id);
             self.notes.remove(&id.to_string());
+            self.track_tags.assigned.remove(&id.to_string());
             self.playlist_references.remove(&id.to_string());
         }
         for pad in &mut self.samples {
@@ -317,7 +319,7 @@ impl Desk {
             "qa": "",
             "generation": self.generation,
             "totals": self.play_counts,
-            "catalog": {"local": shelf.local, "playlists": shelf.playlists,
+            "catalog": {"local": shelf.local, "track_tags": shelf.track_tags, "playlists": shelf.playlists,
                 "playlist_references": shelf.playlist_references, "jumps": shelf.jumps, "jumps2": shelf.jumps2,
                 "private_tracks": hidden, "previews_off": shelf.previews_off},
             "discovery": {"installed": false, "files": [], "personal": false},
@@ -334,7 +336,10 @@ impl Desk {
     /// 3 the catalogue.
     pub fn store(&mut self) -> Option<(i32, Vec<u8>)> {
         if let Some(s) = self.saved.0.lock().take() {
-            self.speakers.set(self.core.preferences.get().speakers);
+            self.speakers.set(
+                self.listener_volume
+                    .unwrap_or_else(|| self.core.preferences.get().speakers),
+            );
             return Some((1, serde_json::to_vec(&s).ok()?));
         }
         if std::mem::take(&mut self.edited) {

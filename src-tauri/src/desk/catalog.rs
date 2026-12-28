@@ -54,6 +54,7 @@ pub(super) struct Catalog {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     removed_sources: BTreeSet<rekordbox::Kind>,
     pub local: Local,
+    pub track_tags: shared::tags::TagLibrary,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub(super) notes: HashMap<String, shared::Notes>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -129,6 +130,7 @@ impl Default for Catalog {
             source_paused: false,
             removed_sources: Default::default(),
             local: HashMap::new(),
+            track_tags: Default::default(),
             notes: HashMap::new(),
             heard: HashMap::new(),
             eras: Vec::new(),
@@ -640,6 +642,10 @@ impl Desk {
             // An older install may already have saved a practice take.
             // Keep those edits available to its replay, outside the browser.
             songs.retain(|e| !selecta_room::version::bundled(&self.app_dir, &e.path));
+        }
+        let matches = self.recording_matches(&songs);
+        if !matches.is_empty() {
+            view["recording_matches"] = json!(matches);
         }
         view["songs"] = json!(songs);
         view["native"] = self.native.summary();

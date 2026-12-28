@@ -201,14 +201,15 @@ test("an unavailable native feature cannot expose Undo or run its commands in an
   assert.equal(f.calls.length, before);
 });
 
-test("cue stops reset through the five native controls before clearing choices", async () => {
+test("cue stops reset through all native controls before clearing choices", async () => {
   const f = fixture();
   const defaults = {
     stop_memory: true,
-    stop_hot: false,
+    stop_hot: true,
     stop_loops: true,
-    stop_sections: false,
-    stop_notes: false,
+    stop_auto: true,
+    stop_sections: true,
+    stop_notes: true,
   };
   const keys = Object.keys(defaults);
   await f.open();

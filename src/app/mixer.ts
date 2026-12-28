@@ -7,6 +7,7 @@ import {
   act,
   issue,
   mayUse,
+  external,
 } from "../api";
 
 export function mixerCommands(
@@ -41,6 +42,48 @@ export function mixerCommands(
     }
   }
 
+  function playAll() {
+    if (!s || s.review) return;
+    const b = s.view.board;
+    const ready = new Set(
+      sides.filter((i) => {
+        const d = b.decks[i],
+          next = s.plan?.decks[i] ?? d;
+        return (
+          d.id !== blank &&
+          d.id === next.id &&
+          d.rev === next.rev &&
+          !s.checking?.[i] &&
+          !s.copying?.[i] &&
+          !external(s.audio, i) &&
+          [d, next].every(
+            (t) =>
+              t.owner === s.room?.role &&
+              t.length &&
+              !t.playing &&
+              !t.offered &&
+              !t.holding &&
+              !t.jog?.touch &&
+              !t.jog?.frames &&
+              !t.jog?.reverse,
+          )
+        );
+      }),
+    );
+    if (!ready.size) return;
+    if (autoMix.on) autoMix.toggle();
+    for (const i of ready) {
+      // A Dual press starts both layers. Never start an ineligible partner.
+      if (
+        i < 4 &&
+        s.pads.dual[i & 1] &&
+        (i >= 2 || !ready.has((i ^ 2) as Side))
+      )
+        continue;
+      void act(i, b.decks[i], "play");
+    }
+  }
+
   function stopAll(eject = false) {
     if (!s) return;
     const b = s.view.board;
@@ -66,5 +109,5 @@ export function mixerCommands(
       });
     }
   }
-  return { phone, cue, bass, stopAll };
+  return { phone, cue, bass, playAll, stopAll };
 }

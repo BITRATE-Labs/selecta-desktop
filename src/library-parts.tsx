@@ -1,3 +1,5 @@
+import { CheckRelease } from "./check-release";
+import { chooseVault } from "./vault-state";
 import { useVaultPicker } from "./selecta-account";
 import { useVisibleSides } from "./deck-count";
 import { sharedContribute, sharedPreview, sharedDownload } from "./sharing";
@@ -6,6 +8,8 @@ import { isComputer } from "./computer-rows";
 import { offline } from "./computers";
 import { addTracks, removeRows } from "./track-selection";
 import { OpenTags } from "./tag-review";
+import { OpenTrackTags } from "./track-tag-editor";
+import { taggable } from "./track-tags";
 import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import { useState, type ReactNode, useContext } from "react";
@@ -52,7 +56,16 @@ export function libraryIndex(lib: Library) {
 }
 function buildIndex(lib: Library) {
   // A track that isn't here is only in the playlists that hold it.
-  const copies = recordingCopies(lib.songs.filter((t) => !elsewhere(t)));
+  const copies = recordingCopies(
+    lib.songs.filter((t) => !elsewhere(t)),
+    lib.recording_matches,
+  );
+  const all = copies.copies.size
+    ? copies.rows.map((t) => {
+        const copyCount = copies.copies.get(t.id);
+        return copyCount ? { ...t, copyCount } : t;
+      })
+    : copies.rows;
   const items = songMap(lib.songs);
   const builtIn = new Set([...lib.demos, ...(lib.practice ?? [])]);
   const sources = links(lib.catalog);
@@ -89,6 +102,7 @@ function buildIndex(lib: Library) {
   const byList = new Map(lists.map((l) => [l.key, l]));
   return {
     items,
+    copyGroups: copies.groups,
     hasCopies: copies.others.length > 0,
     folders: [...new Set(local.map((t) => folder(t.path)))].sort(),
     tree,
@@ -103,7 +117,7 @@ function buildIndex(lib: Library) {
       );
     },
     pick(source: string): Song[] {
-      if (source === "all") return copies.rows;
+      if (source === "all") return all;
       if (source === "other-copies") return copies.others;
       if (source === "local") return local;
       if (source === "beatport") return lib.beatport?.tracks ?? [];
@@ -153,6 +167,7 @@ function useTrackActions(props: TrackProps) {
   const sides = useVisibleSides();
   const editSample = useContext(OpenSampler);
   const reviewTags = useContext(OpenTags);
+  const editTrackTags = useContext(OpenTrackTags);
   const openBeatport = useContext(OpenBeatport);
   const lists = lib.catalog?.playlists ?? [];
   const [query, search] = useState("");
@@ -176,6 +191,7 @@ function useTrackActions(props: TrackProps) {
     sides,
     editSample,
     reviewTags,
+    editTrackTags,
     openBeatport,
     lists,
     query,
@@ -324,6 +340,7 @@ function trackTools({
   put,
   close,
   reviewTags,
+  editTrackTags,
   lists,
 }: TrackActions) {
   return (
@@ -342,6 +359,20 @@ function trackTools({
             <Icon name="folder" size={15} /> Link local audio…
           </button>
         )}
+      {editTrackTags && (bulk ?? [song]).every(taggable) && (
+        <button
+          type="button"
+          className="bare"
+          data-id="tag-tracks"
+          onClick={() => {
+            close();
+            editTrackTags(bulk ?? [song]);
+          }}
+        >
+          <Icon name="tag" size={14} />{" "}
+          {bulk ? "Tag selected tracks…" : "Tags…"}
+        </button>
+      )}
       {reviewTags &&
         !(bulk ?? [song]).some((t) => t.remote || t.unavailable) && (
           <button
@@ -355,7 +386,7 @@ function trackTools({
             }}
           >
             <Icon name="text" size={14} />
-            {bulk ? "Review tags" : "Edit track info…"}
+            {bulk ? "Review track info…" : "Edit track info…"}
           </button>
         )}
       {!song.unavailable && !song.remote && (
@@ -479,6 +510,11 @@ function playlistPicker({
 
 function availableTrack(actions: TrackActions) {
   const { song, row, editSample, close } = actions;
+  const privacy = (lock: boolean) =>
+    exactId(song.id)
+      .then((id) => send("privacy", { id, private: lock }))
+      .then(close)
+      .catch(complain);
   return (
     <>
       {loadButtons(actions)}
@@ -495,24 +531,33 @@ function availableTrack(actions: TrackActions) {
           Open in sampler
         </button>
       )}
-      {!row.unavailable && (
+      {!row.unavailable && (!song.inheritedLock || song.privateList) && (
         <button
           className="bare"
           data-id="private-track"
-          onClick={() =>
-            exactId(song.id)
-              .then((id) =>
-                send("privacy", { id, private: !song.privateTrack }),
-              )
-              .then(close)
-              .catch(complain)
+          data-hint={
+            song.privateTrack
+              ? "Unlock this file only. Private playlists still protect their tracks."
+              : "Protect this track and exact audio copies from browsing and automatic room previews."
           }
+          onClick={() => privacy(!song.privateTrack)}
         >
           <Icon name={song.privateTrack ? "unlock" : "lock"} />
           {song.privateTrack ? "Remove track lock" : "Keep track private"}
         </button>
       )}
-      {song.privateList && <small>In a private playlist</small>}
+      {!row.unavailable && song.inheritedLock && (
+        <button
+          className="bare"
+          data-id={song.privateList ? "unlock-version" : "private-track"}
+          data-hint="This version inherited a lock. Unlock only this file for sharing and previews. Other copies stay protected."
+          onClick={() => privacy(false)}
+        >
+          <Icon name="unlock" />
+          Unlock this version
+        </button>
+      )}
+      {song.privateList && <small>Protected by a private playlist</small>}
     </>
   );
 }
@@ -601,6 +646,33 @@ export function TrackOptions(props: TrackProps) {
 
   if (remote) return sharedActions(actions, remote);
   const current = lists.find((l) => l.key === source);
+  const downloads = (bulk ?? [song]).flatMap((t) =>
+    t.vaultEntry ? [t.vaultEntry] : [],
+  );
+  if (downloads.length)
+    return (
+      <Flyout at={at} label="Vault track actions" close={close}>
+        <div className="trackOptions">
+          <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+          <button
+            type="button"
+            className="bare"
+            data-id="vault-download-selected"
+            onClick={() => {
+              close();
+              void chooseVault({ downloads, paused: false }).catch(complain);
+            }}
+          >
+            <Icon name="update" size={14} />
+            Keep {downloads.length > 1 ? downloads.length + " tracks " : ""}on
+            this computer
+          </button>
+          {!bulk && song.vaultFile && (
+            <CheckRelease song={song} close={close} />
+          )}
+        </div>
+      </Flyout>
+    );
 
   const removeRow = removeOccurrence(actions, current);
   if (isComputer(song.id)) return computerActions(actions, removeRow);

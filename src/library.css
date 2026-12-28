@@ -137,13 +137,17 @@ footer .paneCounts button[aria-pressed="true"] {
   color: #081816;
   background: var(--accent);
 }
-.paneGrid {
-  position: relative;
+.paneGrid,
+.paneBand {
   display: grid;
   flex: 1;
   gap: 4px;
   min-height: 0;
+  min-width: 0;
   background: #090b10;
+}
+.paneGrid {
+  position: relative;
 }
 .grip {
   position: absolute;
@@ -809,6 +813,12 @@ main[data-pane-rows][data-pane-rows] {
   font-weight: 550;
   padding-left: 10px;
   position: relative;
+}
+.song .copyCount {
+  margin-left: 0.75em;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.9em;
 }
 .song .sleeve {
   display: inline-block;

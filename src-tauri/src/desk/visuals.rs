@@ -59,6 +59,21 @@ fn logo_size(size: f64) -> f64 {
 
 /// Bars from one scene to the next. 0 is Off.
 const PACES: [u64; 5] = [0, 8, 16, 32, 64];
+fn division_of(value: &Value) -> Option<Value> {
+    let mode = value["mode"]
+        .as_str()
+        .filter(|m| matches!(*m, "fixed" | "rotate" | "drift" | "off"))?;
+    let bars = value["bars"]
+        .as_u64()
+        .filter(|n| *n > 0 && PACES.contains(n))?;
+    let edge = value["edge"]
+        .as_u64()
+        .filter(|n| [0, 35, 100].contains(n))?;
+    let tint = value["tint"]
+        .as_u64()
+        .filter(|n| [25, 50, 75, 100].contains(n))?;
+    Some(json!({"mode":mode,"bars":bars,"edge":edge,"tint":tint}))
+}
 /// What the Director does: how often it changes the scene, which ones a person
 /// switched on or off, and the one asked for last.
 fn director_of(root: &Path) -> Value {
@@ -70,12 +85,16 @@ fn director_of(root: &Path) -> Value {
         .filter(|(id, on)| stage::layout_name(id) && on.is_boolean())
         .map(|(id, on)| (id.clone(), on.clone()))
         .collect();
-    json!({
+    let mut direction = json!({
         "every": saved["every"].as_u64().filter(|n| PACES.contains(n)).unwrap_or(8),
         "uses": uses,
         "scene": saved["scene"].as_str().filter(|s| stage::layout_name(s)),
         "asked": 0,
-    })
+    });
+    if let Some(division) = division_of(&saved["division"]) {
+        direction["division"] = division;
+    }
+    direction
 }
 
 /// Who draws the picture that OBS and others show.
@@ -250,6 +269,9 @@ impl Store {
                 "Unknown pace"
             );
             next["every"] = every.clone();
+        }
+        if let Some(division) = v.get("division") {
+            next["division"] = division_of(division).context("Unknown deck split")?;
         }
         if let Some(uses) = v["uses"].as_object() {
             for (id, on) in uses {
@@ -657,16 +679,21 @@ mod tests {
         assert_eq!(*store.director(), new);
         store.command(root, &json!({"action":"logo","size":0.7}))?;
         ask(json!({"every":0,"scene":"lens"}))?;
+        let division = json!({"mode":"rotate","edge":0,"tint":50,"bars":8});
+        ask(json!({"division":division}))?;
         ask(json!({"uses":{"ink":false}}))?;
         ask(json!({"uses":{"logo":true}, "scene":"lens"}))?;
         for bad in [
             json!({"every":7}),
+            json!({"division":{"mode":"rotate","edge":0,"tint":50,"bars":0}}),
+            json!({"division":{"mode":"blink","edge":100,"tint":200,"bars":8}}),
             json!({"scene":"../x"}),
             json!({"uses":{"ink":3}}),
         ] {
             assert!(ask(bad).is_err());
         }
         let mut kept = json!({"every":0,"uses":{"ink":false,"logo":true},"scene":"lens","asked":2});
+        kept["division"] = division;
         assert_eq!(*store.director(), kept);
         let again = Store::open(root);
         kept["asked"] = json!(0);

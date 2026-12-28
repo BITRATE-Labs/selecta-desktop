@@ -160,7 +160,12 @@ export function ClipEditor({ name, at, s, close }: Props) {
     }
   }
   return (
-    <Pop title="Clip recording" close={busy ? () => {} : close} space={toggle}>
+    <Pop
+      title="Clip recording"
+      close={close}
+      dismissal={busy ? "locked" : "explicit"}
+      space={toggle}
+    >
       <div
         className="sampleEditor recordingClip"
         onKeyDown={(e) => {

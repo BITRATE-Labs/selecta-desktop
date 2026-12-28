@@ -1,4 +1,6 @@
-import { deckCounts } from "./deck-order";
+import { deckCounts, validSlots } from "./deck-order";
+import { DockControls, ScreenOrder } from "./screen-order";
+import { useVisibleSides } from "./deck-count";
 import { transportValid, type Transport } from "./control-stats";
 import { waveScales } from "./visible-audio";
 import {
@@ -29,7 +31,7 @@ import {
   subscribeSettings,
 } from "./settings-store";
 import { Reset, reset } from "./reset-setting";
-import { keys } from "./shortcuts";
+import { keys, withKey } from "./shortcuts";
 import type { WaveColor } from "./wave-painter";
 
 export { views, presets };
@@ -112,9 +114,12 @@ export const layoutKeys = Object.keys(rules)
 /** What a saved or agent-set value may be, per key. */
 export type Rule =
   | { type: "bool" }
+  | { type: "deckOrder"; allowAuto: boolean }
   | { type: "number"; min?: number; max?: number; values?: readonly number[] }
   | { type: "choice"; values: readonly string[] };
 export function layoutRule(k: keyof Layout): Rule {
+  if (k === "deckSlots" || k === "waveSlots" || k === "channelSlots")
+    return { type: "deckOrder", allowAuto: k !== "deckSlots" };
   const row = rules["view." + k];
   if (typeof row.default === "boolean") return { type: "bool" };
   if (typeof row.default === "string")
@@ -129,6 +134,8 @@ export function layoutRule(k: keyof Layout): Rule {
 export function fits(k: keyof Layout, v: unknown) {
   const rule = layoutRule(k);
   if (rule.type === "bool") return typeof v === "boolean";
+  if (rule.type === "deckOrder")
+    return (rule.allowAuto && v === "auto") || validSlots(v);
   if (rule.type === "choice") return rule.values.some((x) => x === v);
   if (typeof v !== "number" || !Number.isFinite(v)) return false;
   if (rule.values) return rule.values.includes(v);
@@ -355,6 +362,7 @@ export function LayoutPanel({
 }) {
   const preset = useContext(DisplayPreset);
   const [left, dock] = useState(false);
+  const shown = useVisibleSides();
   useEffect(() => seen("layout." + tab), [tab]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
@@ -394,7 +402,7 @@ export function LayoutPanel({
       <div className="line prefsHead">
         <button
           data-id="all-settings"
-          data-hint={"Settings · " + keys.settings}
+          data-hint={withKey("Settings", keys.settings)}
           onClick={allSettings}
         >
           <Icon name="settings" size={16} />
@@ -432,6 +440,7 @@ export function LayoutPanel({
         ))}
       </div>
       <div className="prefBody">
+        <DockControls {...{ layout, patch, tab, preset, view }} />
         {tab === "Decks" && (
           <>
             <div className="prefChoice">
@@ -455,6 +464,7 @@ export function LayoutPanel({
               </div>
               <Reset name="view.deckCount" />
             </div>
+            <ScreenOrder {...{ layout, patch, tab, preset, view }} />
             <div className="prefChoice">
               {" "}
               <label>
@@ -525,7 +535,9 @@ export function LayoutPanel({
               </label>
               <Reset name={layoutKey("markPosition", preset, view)} />
             </div>
-            {letters.slice(0, layout.deckCount).map(accent)}
+            {letters
+              .slice(0, Math.max(layout.deckCount, shown.length))
+              .map(accent)}
           </>
         )}
         {tab === "Mixer" && (
@@ -643,6 +655,9 @@ export function LayoutPanel({
             </div>
           </>
         )}
+        {tab !== "Decks" && (
+          <ScreenOrder {...{ layout, patch, tab, preset, view }} />
+        )}
         <Visibility tab={tab} view={view} layout={layout} patch={patch} />
       </div>
       <div className="line prefsEnd">
@@ -688,7 +703,17 @@ export function Visibility({
     <>
       {choices[tab]
         // Only the desktop app measures its sound.
-        .filter(([k]) => k !== "loadMeter" || desktop())
+        .filter(([k]) => (k !== "loadMeter" && k !== "jogBadge") || desktop())
+        .filter(
+          ([k]) =>
+            !(
+              (k === "mirror" || k === "flipRows") &&
+              layout.deckOrder === "custom"
+            ),
+        )
+        .filter(
+          ([k]) => k !== "alphabetical" || !validSlots(layout.channelSlots),
+        )
         .map(([k, label]) => (
           <div className="prefChoice" key={k}>
             <Toggle k={k} label={label} layout={layout} patch={patch} />

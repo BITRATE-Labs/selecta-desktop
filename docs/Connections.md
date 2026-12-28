@@ -151,7 +151,13 @@ For a Beatport row, **Find file** lets you choose the local recording and then r
 
 ## Vault on Windows
 
-Choose **Library → Selecta account → Vault** to get a file you already keep there. To put music there, use **Keep in my vault** on a track selection and review the file count and size first. Only the files you choose are sent. Private tracks are skipped unless you select one on its own and explicitly allow it. Uploads use private storage and send the filename and audio details. Your annotations and marker edits stay off the service. The transfer queue pauses in a room and during playback.
+Sign in from **Library → Selecta account**. Check your code, then choose **Copy + open Browser**. After approval, accept the browser’s prompt to return to Selecta or switch back yourself.
+
+Open **Vault** in the desktop library for tracks you already keep there. Filter to **Vault only** to see missing files. Download a selection or check the count and size before downloading the current view. A cloud track you drag onto a deck loads paused once the app has verified its copy. Beatport purchases show their credits when available and the store’s track number otherwise.
+
+Use **Keep in my vault** on a track or a selection to review the files first. **Sync to Vault** also lets you choose multiple playlists or the whole library. After confirmation, it includes new eligible tracks and playlist changes. Use **Pause** to stop automatic work. Local file removals leave Vault copies intact. A recording alone lets transfers continue. Transfers slow down during playback and in a room so audio takes priority.
+
+Private tracks are skipped unless you select one on its own and explicitly allow it. Uploads use private storage and send the filename and audio details. Your annotations, tags and marker edits stay on this computer. A copy you download starts private.
 
 ## Playing vault tracks in a browser
 

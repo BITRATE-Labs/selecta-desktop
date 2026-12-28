@@ -5,6 +5,21 @@
 // pixel, and show.ts draws them.
 import { apart } from "./tint.ts";
 
+export type DeckSplit = {
+  mode: "fixed" | "rotate" | "drift" | "off";
+  /** One full turn or round trip, in bars. */
+  bars: number;
+  /** Intensity in percent. */
+  tint: number;
+  edge: number;
+};
+export const defaultSplit: DeckSplit = {
+  mode: "fixed",
+  bars: 16,
+  tint: 100,
+  edge: 100,
+};
+
 /** What a deck has to say for itself. */
 export type Voice = {
   id: string;
@@ -41,10 +56,10 @@ const LEAN = 0.286745 / (16 / 9),
 
 /** Where each cell begins, in turns clockwise from the first border, so that
  * it has its `sizes` part of the picture as seen from the point x, y. */
-export function borders(sizes: number[], x: number, y: number) {
+export function borders(sizes: number[], x: number, y: number, start = DOWN) {
   const starts = [0];
   const slices = Array.from({ length: STEPS }, (_, i) => {
-    const a = 2 * Math.PI * (DOWN + (i + 0.5) / STEPS),
+    const a = 2 * Math.PI * (start + (i + 0.5) / STEPS),
       [dx, dy] = [Math.sin(a), Math.cos(a)];
     return (
       Math.min(
@@ -69,8 +84,10 @@ export function cells() {
   const list: Cell[] = [];
   let x = 1,
     clock = 0,
+    phase = 0,
     moves = false;
   const s = {
+    division: defaultSplit,
     /** The deck of each, in the same order as below. */
     decks: [] as number[],
     /** For each: where it begins, how strongly it is lit, and its size. The
@@ -181,12 +198,34 @@ export function cells() {
     const goal = (list.length > 1 ? pair : 0.94) * (1 - more) || 0;
     x += (goal - x) * (list.length > 1 ? 1 - Math.exp(-6 * beats) : 1);
     const sway = more * Math.sin((clock * Math.PI) / 16);
-    const y = LOW + 0.03 * sway,
-      at = clamp(x + LEAN * y + 0.12 * sway, -0.97, 0.97);
-    s.meet.set([at, y, DOWN, more]);
+    let y = LOW + 0.03 * sway,
+      at = clamp(x + LEAN * y + 0.12 * sway, -0.97, 0.97),
+      start = DOWN;
+    const { mode, bars } = s.division;
+    if (mode === "rotate" || mode === "drift") {
+      // Integrate rather than multiplying an absolute clock by a new speed.
+      phase = (phase + beats / (4 * bars)) % 1;
+      const wave = Math.sin(phase * 2 * Math.PI);
+      if (mode === "rotate") {
+        start += phase;
+        // The join travels around the centre, perpendicular to the first
+        // ray. Keep it inside even when one track has nearly faded away.
+        at = -x * Math.cos(start * 2 * Math.PI);
+        y = x * Math.sin(start * 2 * Math.PI);
+      } else {
+        start += 0.065 * wave;
+        y = LOW + 0.16 * Math.cos(phase * 2 * Math.PI);
+        at = clamp(
+          x + y * Math.tan(2 * Math.PI * start) + 0.23 * wave * more,
+          -0.97,
+          0.97,
+        );
+      }
+    }
+    s.meet.set([at, y, start, more]);
     s.at.fill(0, 0, 12);
     s.decks = list.map((c) => c.deck);
-    borders(sizes, at, y).forEach((from, i) => {
+    borders(sizes, at, y, start).forEach((from, i) => {
       if (!list[i]) return;
       // Alone it leaves the picture its own colours.
       s.at.set([from, clamp((1 - sizes[i]) / 0.45), sizes[i]], i * 3);
@@ -204,7 +243,12 @@ export function cells() {
       list.length
         ? list.reduce((a, b) => (b.size > a.size ? b : a)).ink
         : undefined,
-    frame(beats: number, voices: (Voice | undefined)[]) {
+    frame(
+      beats: number,
+      voices: (Voice | undefined)[],
+      division = defaultSplit,
+    ) {
+      s.division = division;
       clock += beats;
       membership(voices);
       const by = sizesFor(voices, beats);

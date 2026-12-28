@@ -42,6 +42,7 @@ export const MixContext = createContext({
   tempo: 0,
   artist: "",
   genre: "",
+  styles: [] as string[],
   delays: [] as number[],
   drops: [] as ReturnType<typeof upcomingDrops>,
 });
@@ -110,6 +111,10 @@ export function MixProvider({
     artist = song?.artist ?? "";
   const localSong = song?.remote ? undefined : song;
   const genre = localSong?.meta?.Genre ?? "";
+  const styles = useMemo(
+    () => localSong?.tagGroups?.map((t) => t.name) ?? [],
+    [localSong?.tagGroups],
+  );
   const delayKey = useMemo(
     () =>
       JSON.stringify(localSong ? dropPairs(localSong).map((p) => p.beats) : []),
@@ -139,6 +144,7 @@ export function MixProvider({
       tempo,
       artist,
       genre,
+      styles,
       delays: JSON.parse(delayKey) as number[],
       drops: JSON.parse(dropsKey) as ReturnType<typeof upcomingDrops>,
     };
@@ -150,6 +156,7 @@ export function MixProvider({
     tempo,
     artist,
     genre,
+    styles,
     delayKey,
     dropsKey,
     display.tags,

@@ -79,7 +79,7 @@ vec3 lit(vec2 p, vec3 c) {
   on_ += mine * exp(-max(out_, 0.) * 2.6) * (.1 + .3 * KICK + .3 * hit) * gain;
   // A shard has a face of its own, also where the picture is black.
   on_ += mine * shard * gain * shardFace * (.25 + .75 * hit);
-  return mix(c, on_, uCell[cellIn].y * mix(.9, 1., hit) * (1. - isLit));
+  return mix(c, on_, uDivision.x * uCell[cellIn].y * mix(.9, 1., hit) * (1. - isLit));
 }
 vec3 live(vec2 uv, vec3 c) {
   return TRAILS && split() ? min(lit((uv * 2. - 1.) * vec2(res.x / res.y, 1), c), 1.) : c;
@@ -317,7 +317,7 @@ vec3 closing(vec2 uv, vec2 p) {
 vec3 seams(vec2 p, vec3 c) {
   float px = 1.5 / res.y, far = length(p - cellMeet()), hit = exp(-dropAge * .45), whole = 1. - shard;
   float wide = .007 + .03 * uMeet.w * KICK * exp(-far * 5.) + .016 * SLAM;
-  float line = smoothstep(wide + px, .3 * wide, cellEdge) * whole * (1. - .6 * CLOSE), on_ = max(uCell[cellIn].y, uCell[cellBy].y);
+  float line = smoothstep(wide + px, .3 * wide, cellEdge) * whole * (1. - .6 * CLOSE), on_ = uDivision.y * max(uCell[cellIn].y, uCell[cellBy].y);
   vec3 mine = cellLight(p.y * .12), white = mix(mine, vec3(1), .6);
   float meet = uMeet.w * whole * (exp(-far * 22.) * (.35 + 1.4 * KICK) + exp(-far * 5.) * .4 * KICK * KICK + exp(-far * 2.5) * .8 * SLAM);
   line = max(line, shard * smoothstep(.006 + .014 * SLAM + px, .002, shardEdge) * (.35 + .65 * hit));
@@ -396,7 +396,7 @@ void main() {
     vec2 q = SHARDS ? shards(p) : p;
     cellsAt(q, shard > 0. ? 0. : 1. - CLOSE, int(shard > 0.));
     // Each one is a pane of glass, thick at its edge.
-    if (!TRAILS) p += shardOff + cellOff * exp(-cellFlat * 12.) * .05 * (1. - shard) * smoothstep(0., .1, uCell[cellIn].z);
+    if (!TRAILS) p += shardOff + uDivision.y * cellOff * exp(-cellFlat * 12.) * .05 * (1. - shard) * smoothstep(0., .1, uCell[cellIn].z);
   }
   vec2 uv = toUv(p);
   vec3 c = FORCE > 0. ? broken(uv, p) : CLOSE > 0. && split() ? closing(uv, p) : both(uv, p);

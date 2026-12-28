@@ -24,7 +24,7 @@ export const until = (name: string, p: (s: Snapshot) => unknown) =>
     const s = await snap();
     return p(s) ? s : null;
   }, name);
-export async function click(id: string) {
+export async function click(id: string, shiftKey = false) {
   if (id === "recording-settings" && !document.querySelector(selector(id)))
     await click("menu-Session");
   if (id === "midi-settings" && !document.querySelector(selector(id)))
@@ -40,7 +40,9 @@ export async function click(id: string) {
     // disabled property is false. Wait for the same target as a real press.
     return b?.matches(":enabled") ? b : null;
   }, id);
-  el.click();
+  if (shiftKey)
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey }));
+  else el.click();
   await sleep(120);
 }
 export function key(k: string) {

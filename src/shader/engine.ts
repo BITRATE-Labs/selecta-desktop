@@ -392,7 +392,12 @@ export function listenIn(
   gl.uniform3fv(p.at("uTint"), feed.tints);
   gl.uniform3fv(p.at("uCell"), feed.cells.at);
   gl.uniform4fv(p.at("uMeets"), feed.cells.meet);
-  const { at, meet } = feed.cells;
+  const { at, meet, division } = feed.cells;
+  gl.uniform2f(
+    p.at("uDivision"),
+    division.mode === "off" ? 0 : division.tint / 100,
+    division.edge / 100,
+  );
   for (let i = 0; i < 8; i++) {
     const a = (at[i * 3] + meet[i < 4 ? 2 : 6]) * 2 * Math.PI,
       [x, y] = [(Math.sin(a) * into.w) / into.h, Math.cos(a)];

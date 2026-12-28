@@ -9,7 +9,7 @@ pub enum Access {
     Moderator,
     Owner,
     /// Joined from the public list. Receives the mix, can't control it.
-    /// A named listener may ask to play or react.
+    /// Anyone listening may react. Asking to play requires a name.
     Listener,
 }
 
@@ -31,6 +31,12 @@ pub enum Manage {
     },
     OpenControl {
         enabled: bool,
+    },
+    SplitDecks {
+        enabled: bool,
+    },
+    RequestDecks {
+        preferred: Vec<usize>,
     },
     Grant {
         target: Actor,
@@ -86,6 +92,10 @@ pub struct Settings {
     /// The relay's answer to the latest listing: "Listed" or a reason.
     pub listed: String,
     pub open_control: bool,
+    /// Ordered physical channel destinations for each DJ. A live track can
+    /// change hands without moving anyone's mixer or controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_decks: Option<BTreeMap<Actor, Vec<usize>>>,
     pub deck_grants: Vec<Actor>,
     pub auto_approve: bool,
     pub requests: bool,
@@ -102,6 +112,7 @@ impl Default for Settings {
             listing: None,
             listed: String::new(),
             open_control: true,
+            split_decks: None,
             deck_grants: Vec::new(),
             auto_approve: false,
             requests: true,

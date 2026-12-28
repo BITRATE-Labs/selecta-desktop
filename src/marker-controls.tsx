@@ -6,6 +6,7 @@ type RangeProps = {
   at: number;
   length: number;
   fixed: boolean;
+  library?: boolean;
   go: () => void;
   move: () => void;
   setEnd: (end: number | null) => void;
@@ -16,6 +17,7 @@ export function MarkerRange({
   at,
   length,
   fixed,
+  library,
   go,
   move,
   setEnd,
@@ -31,7 +33,7 @@ export function MarkerRange({
           disabled={unavailable || m.off === "hidden"}
           onClick={go}
         >
-          Go
+          {library ? "Find" : "Go"}
         </button>
         <button
           disabled={

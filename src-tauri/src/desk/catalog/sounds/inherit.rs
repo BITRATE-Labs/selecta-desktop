@@ -202,6 +202,7 @@ impl Data {
         }
         // What the marks and lists cover now, before adding any.
         cat.settle_privacy(entries, editions);
+        cat.cover_copies(&plan.playlist_copies);
         // Another copy of a private track is private too.
         for id in private.iter().chain(&plan.locks) {
             if !cat.protected(*id) && !cat.unlocked(*id) {

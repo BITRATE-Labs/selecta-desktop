@@ -294,6 +294,14 @@ for (const fault of [
   assert.equal(edge.owed, -1000);
   edge.drag(500);
   assert.equal(edge.owed, 500 * fpp - 1000);
+  // A fast rewind can outrun the 7x audio preview. Pointerup includes the
+  // final movement even when no animation frame ran for it.
+  const rewind = chase(310000, 480000, 400, 48000);
+  rewind.drag(-400);
+  assert.equal(rewind.tick(16, 20), -SCRUB_MAX);
+  assert.equal(rewind.finish(-80), 118000);
+  assert.equal(rewind.finish(-2000), 0);
+  assert.equal(rewind.finish(2000), 479999);
 
   // The track keeps playing between pointer-down and the drag threshold.
   // A 4 ms dispatch delay also lets the previous speed run into each tick.

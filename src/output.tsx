@@ -274,6 +274,9 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
                 : "Everyone hears these changes."}
             </p>
           )}
+          {!master && !!group && (
+            <p>Only you hear this {cueActive ? "headphone" : "speaker"} EQ.</p>
+          )}
           <fieldset disabled={disabled} className="soundStrip">
             <div className="toneColumn">
               <Spectrum

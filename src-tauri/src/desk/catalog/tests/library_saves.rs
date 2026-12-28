@@ -7,6 +7,27 @@ fn save_catalog(mut data: Data) -> Result<Value> {
     Ok(json!(data))
 }
 
+#[test]
+fn personal_tags_survive_reopen_and_roll_back_when_a_save_fails() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let desk = reopen(&dir)?;
+    let id = Id([1; 32]).to_string();
+    let edit = json!({"cmd":"track_tags","revision":0,"definitions":[{"id":"style","name":"Jungle","color":"#43efe2"}],"tracks":[{"key":id}],"add":["style"]});
+    assert_eq!(desk.dispatch(edit.clone())?, 1);
+    assert!(desk.dispatch(edit).is_err());
+    drop(desk);
+    let desk = reopen(&dir)?;
+    let before = desk.collection()["catalog"]["track_tags"].clone();
+    assert_eq!(before["assigned"][&id], json!(["style"]));
+    fs::create_dir(dir.path().join("Data").join("collection.tmp"))?;
+    assert!(
+        desk.dispatch(json!({"cmd":"track_tags","revision":1,"definitions":[]}))
+            .is_err()
+    );
+    assert_eq!(desk.collection()["catalog"]["track_tags"], before);
+    Ok(())
+}
+
 fn check_row_keys(list: &mut Value) -> Result<()> {
     let Some(rows) = list.as_object_mut().context("Missing list")?.remove("rows") else {
         return Ok(());

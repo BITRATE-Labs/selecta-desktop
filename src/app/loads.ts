@@ -25,6 +25,7 @@ import { painted } from "../motion";
 import { type EntryPoint } from "../beatport";
 import { loadError } from "../deck";
 import { sharedOrigin } from "../shared-browser";
+import { fetchVaultTrack } from "../vault-state";
 import { isComputer } from "../computer-rows";
 import { supplied } from "../elsewhere";
 import { offline, seeComputers } from "../computers";
@@ -250,7 +251,7 @@ function loadIntent(
   gesture: Gesture | undefined,
   prepareLoad: boolean,
 ): Intent {
-  const elsewhere = !!sharedOrigin(t) || isComputer(t.id);
+  const elsewhere = !!sharedOrigin(t) || isComputer(t.id) || !!t.vaultEntry;
   const align = prepareLoad && gesture !== "paused" && !elsewhere;
   return { requested, gesture, align, elsewhere };
 }
@@ -274,9 +275,11 @@ function requestDeck(
   }
   if (d.playing && elsewhere) {
     complain(
-      isComputer(t.id)
-        ? "Pause this deck before loading a track from another computer"
-        : "Pause this deck before loading a shared track",
+      t.vaultEntry
+        ? "Pause this deck before loading from Vault"
+        : isComputer(t.id)
+          ? "Pause this deck before loading a track from another computer"
+          : "Pause this deck before loading a shared track",
     );
     return "blocked";
   }
@@ -358,7 +361,7 @@ type LoadOptions = {
   align: boolean;
   midi: boolean;
   smart?: boolean;
-  silent?: boolean;
+  smartMute?: boolean;
   free?: boolean;
   pick?: PickRequest;
   replacement?: { before: number; mute: boolean };
@@ -373,31 +376,27 @@ function startLoad(
     align,
     midi,
     smart = false,
-    silent = false,
+    smartMute = false,
     free = false,
     pick,
     replacement,
   }: LoadOptions,
 ) {
   dropped.current.delete(i);
-  const pending = align ? armDrop(dropped.current, i, t, now) : undefined;
+  const pending = align
+    ? armDrop(dropped.current, i, t, now, smartMute)
+    : undefined;
   const track = trackLoad(i, t, now, midi);
-  const replace = replacement && {
-    before: replacement.before,
-    mute: replacement.mute || !!pending?.mute,
-  };
   load(
     i,
     t,
     now,
     free,
     smart,
-    replace,
-    replace ? false : pending?.mute || silent,
+    replacement,
     pending?.start === "beginning" &&
       pending.leader == null &&
       now.room?.role === "solo",
-    silent,
     track,
   )
     .then((id) => {
@@ -436,8 +435,8 @@ function sendToDeck(
   )
     smartPicks.current.set(i, pick);
   else smartPicks.current.delete(i);
-  // A smart double-click starts silent; the controller fader catches at zero.
-  const silent =
+  // Only a successful automatic start should close the channel.
+  const smartMute =
     gesture === "double" &&
     requested === undefined &&
     now.deck_settings.smart_load;
@@ -445,7 +444,7 @@ function sendToDeck(
     align,
     midi: gesture === "midi",
     smart,
-    silent,
+    smartMute,
     free: requested === undefined && !smart,
     pick,
   });
@@ -502,6 +501,7 @@ export function useLoads(
     mixHistory,
     settleLoads,
   );
+  const fetching = useRef(new Map<Side, object>());
   const put = useCallback(
     (
       requested: Side | undefined,
@@ -535,6 +535,45 @@ export function useLoads(
       );
       if (typeof target === "string")
         return target === "handled" ? true : undefined;
+      const { i } = target;
+      fetching.current.delete(i);
+      if (t.vaultEntry) {
+        const before = (now.plan ?? now.view.board).decks[i];
+        const token = {};
+        fetching.current.set(i, token);
+        void fetchVaultTrack(t)
+          .then((song) => {
+            if (fetching.current.get(i) !== token) return;
+            fetching.current.delete(i);
+            const s = latest.current;
+            const deck = s && (s.plan ?? s.view.board).decks[i];
+            if (
+              !s ||
+              s.review ||
+              s.room?.invite !== now.room?.invite ||
+              !deck ||
+              deck.playing ||
+              deck.id !== before.id ||
+              deck.rev !== before.rev ||
+              s.checking?.[i] ||
+              !mayUse(deck, s)
+            ) {
+              complain(
+                "Track downloaded. The deck changed, so choose it again.",
+              );
+              return;
+            }
+            // A download can take a whole phrase. Never start a late track live.
+            put(i, song, "paused");
+          })
+          .catch((e) => {
+            if (fetching.current.get(i) === token) {
+              fetching.current.delete(i);
+              complain(e);
+            }
+          });
+        return true;
+      }
       sendToDeck({ dropped, smartPicks, trackLoad }, now, t, intent, target);
       return true;
     },

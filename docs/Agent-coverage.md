@@ -5,7 +5,7 @@ through [Agent control](Agent-control.md):
 
 - **route**: a dedicated endpoint does this, through the same command the app sends.
 - **selector**: a button with a `data-agent` name reaches it at Play (`GET /ui`, `POST /click`).
-- **full**: `POST /do` sends it as the app does, at Full. A request that deletes data, or ends or replaces something in use, needs `"confirm": true`: stop and disarm recording, OBS feed off, OBS forget, controller off, `midi_patch`, `audio`, `review`, `retry`, `join`, `host`, room `transfer`, `revoke` or `propose`, `stem_cache` limits, playlist `replace`, `exclude` or `additions`, updates `restart`, and sharing `save`.
+- **full**: `POST /do` sends it as the app does, at Full. A request that deletes data, or ends or replaces something in use, needs `"confirm": true`: stop and disarm recording, OBS feed off, OBS forget, controller off, `midi_patch`, `midi_decks` assign or reset, `track_tags` (replaces the tag definitions), `audio`, `review`, `retry`, `join`, `host`, room `transfer`, `revoke` or `propose`, `stem_cache` limits, playlist `replace`, `exclude` or `additions`, updates `restart`, and sharing `save`.
   Dialogs, Windows' own included, are read with `GET /dialog` and answered with `POST /dialog`.
 - **ui**: the window answers it itself; the control that sends it is reachable through `POST /act` at Full.
 - **internal**: the window sends it to draw itself. Not an operation.
@@ -64,6 +64,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `midi` | full | `POST /do` at Full, as the app sends it. |
 | `midi_ports` | full | `POST /do` at Full, as the app sends it. |
 | `midi_patch` | full | `POST /do` at Full, as the app sends it. |
+| `midi_decks` | full | Change controller assignments and select a deck on either side. |
 | `midi_options` | full | `POST /do` at Full, as the app sends it. |
 | `midi_pickup` | full | `POST /do` at Full, as the app sends it. |
 | `midi_check` | full | `POST /do` at Full, as the app sends it. |
@@ -81,6 +82,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `bank` | full | `POST /do` at Full, as the app sends it. |
 | `pad` | full | `POST /do` at Full, as the app sends it. |
 | `playlist` | route | `GET /playlists` reads; `POST /playlists` creates, renames, adds, removes, moves and deletes (Full). Other edits: `POST /do`. |
+| `track_tags` | full | The library editor updates personal tag definitions and selected tracks together. |
 | `playlist_accept` | route | `POST /playlists` `import` reads the file and accepts it (Full). |
 | `playlist_pick` | route | `POST /playlists` `import` takes a path (Full). The file dialog itself is refused in `POST /do`. |
 | `playlist_export` | full | `POST /do` at Full, as the app sends it. |

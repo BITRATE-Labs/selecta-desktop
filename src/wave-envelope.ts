@@ -159,6 +159,15 @@ export function bandHeights(
     if (bands[p + 1] > m) m = bands[p + 1];
     if (bands[p + 2] > h) h = bands[p + 2];
   }
+  // At close zoom, follow the envelope between measurements. Start each
+  // attack at its own bin, never in the preceding silence.
+  if (end - first < 1 && a > from && a - from < bands.length / 3) {
+    const p = 3 * (a - from - 1);
+    const t = Math.min(1, end - a);
+    l = bands[p] + (l - bands[p]) * t;
+    m = bands[p + 1] + (m - bands[p + 1]) * t;
+    h = bands[p + 2] + (h - bands[p + 2]) * t;
+  }
   const low = reach[0] * 1.131 * Math.tanh(1.245 * l ** 0.827),
     mid = reach[1] * 1.36 * Math.tanh(1.479 * bodyOnly(m, l) ** 1.113),
     high = reach[2] * 0.96 * Math.tanh(27 * h ** 2.38);
@@ -282,25 +291,47 @@ export function rgbOverview(
   };
 }
 
-type Swings = { bins: Uint8Array; top: number };
+type Swings = { bins: Uint8Array; detail?: Uint8Array; top: number };
 const swings = new WeakMap<Uint8Array, Swings>();
 const signed = (v: number) =>
   (Math.max(-127, v - 128) * Math.abs(v - 128)) / 127 ** 2;
 /** Remember the highest and lowest point of the sound itself in each bin,
  * as signed sqrt(amplitude) around 128. */
-export function keepSwings(raw: Uint8Array, bins?: Uint8Array) {
+export function keepSwings(
+  raw: Uint8Array,
+  bins?: Uint8Array,
+  detail?: Uint8Array,
+) {
   if (!bins?.length || bins.length * 2 !== raw.length) return;
+  const trace = detail ?? bins;
   const seen = new Uint32Array(129);
-  for (let i = 0; i < bins.length; i += 2)
-    seen[Math.max(Math.abs(bins[i] - 128), Math.abs(bins[i + 1] - 128))]++;
+  for (let i = 0; i < trace.length; i += 2)
+    seen[Math.max(Math.abs(trace[i] - 128), Math.abs(trace[i + 1] - 128))]++;
   let top = 127;
-  for (let left = 0.005 * (bins.length / 2); top > 1; top--)
+  for (let left = 0.005 * (trace.length / 2); top > 1; top--)
     if ((left -= seen[top]) < 0) break;
-  swings.set(raw, { bins, top: (top / 127) ** 2 });
+  swings.set(raw, { bins, detail, top: (top / 127) ** 2 });
 }
 /** Read the engine's `Clip::wave`. With `arriving`, a room is still sending
  * the track and the rest is only an outline. */
 export function readWave(raw: ArrayBuffer) {
+  // SWV1 wraps the normal whole-track bins and the finer signed trace.
+  // Room outlines, history and older hosts retain the compact format.
+  const header = new DataView(raw);
+  if (raw.byteLength >= 8 && header.getUint32(0) === 0x53575601) {
+    const count = header.getUint32(4, true);
+    const start = 8 + 6 * count;
+    const bytes = raw.byteLength - start;
+    if (!count || bytes <= 0 || bytes % 2 || bytes > 1024000)
+      throw Error("This waveform could not be read.");
+    const bins = new Uint8Array(raw, 8, 4 * count);
+    keepSwings(
+      bins,
+      new Uint8Array(raw, 8 + 4 * count, 2 * count),
+      new Uint8Array(raw, start),
+    );
+    return { bins, arriving: false };
+  }
   const count = Math.floor(raw.byteLength / 6),
     extra = raw.byteLength % 6;
   if (!count || extra > 1) throw Error("This waveform could not be read.");
@@ -309,6 +340,7 @@ export function readWave(raw: ArrayBuffer) {
   return { bins, arriving: extra === 1 };
 }
 export const swingsOf = (raw: Uint8Array) => swings.get(raw)?.bins;
+export const detailOf = (raw: Uint8Array) => swings.get(raw)?.detail;
 
 /** Rekordbox's moving RGB view traces the sound itself, so every bass cycle
  * and hit stands apart. A column runs from the lowest to the highest point of
@@ -317,14 +349,35 @@ export const swingsOf = (raw: Uint8Array) => swings.get(raw)?.bins;
 export function swingColumn(raw: Uint8Array, scale = 1, reference = raw) {
   const known = swings.get(raw);
   if (!known) return;
-  const { bins } = known,
+  const bins = known.detail ?? known.bins,
+    ratio = bins.length / known.bins.length,
     { top } = swings.get(reference) ?? known;
   // Raise a quiet track no further than its own loudest moments allow.
   const reach = 0.9 * Math.max(1, Math.min(scale, 1 / top));
+  const level = (v: number) => Math.max(-1, Math.min(1, reach * signed(v)));
   return (first: number, end: number) => {
+    first *= ratio;
+    end *= ratio;
+    if (end <= 0 || first >= bins.length / 2) return [0, 0];
+    if (end - first < 1) {
+      // Interpolate signed amplitudes between bin centres. Using the packed
+      // square roots would pinch a bass cycle every time it crossed zero.
+      const at = Math.max(
+        0,
+        Math.min(bins.length / 2 - 1, (first + end - 1) / 2),
+      );
+      const i = Math.floor(at),
+        t = at - i;
+      const p = 2 * i,
+        q = Math.min(p + 2, bins.length - 2);
+      return [
+        level(bins[p]) * (1 - t) + level(bins[q]) * t,
+        level(bins[p + 1]) * (1 - t) + level(bins[q + 1]) * t,
+      ];
+    }
     const [a, b] = within(first, end);
-    // A third of each column. All of it would fill in the gaps again.
-    const stop = Math.min(bins.length, 2 * (a + Math.ceil((b - a) / 3)));
+    // Every bin belongs to a column, including short hits at its far edge.
+    const stop = Math.min(bins.length, 2 * b);
     let high = 0,
       low = 0;
     for (let p = 2 * a; p < stop; p += 2) {
@@ -332,7 +385,7 @@ export function swingColumn(raw: Uint8Array, scale = 1, reference = raw) {
       if (p === 2 * a || bins[p + 1] < low) low = bins[p + 1];
     }
     if (2 * a >= stop) return [0, 0];
-    return [high, low].map((v) => Math.max(-1, Math.min(1, reach * signed(v))));
+    return [level(high), level(low)];
   };
 }
 

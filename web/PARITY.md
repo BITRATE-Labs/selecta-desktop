@@ -161,6 +161,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `previews` | desk | Previews of your next or hovered track for the room, off with Library → previews, as on the desktop. |
 | `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. |
 | `playlist` | desk | Local playlists use the shared editor and persist in this browser. |
+| `track_tags` | desk | Colored tags, optional parents and assignments stay in the local catalogue. |
 | `cover` | page | Reads embedded pictures from local MP3, FLAC and WAV tags. Browsing never downloads audio for artwork. |
 | `analysis` | desk | Tempo, grid and cue suggestions for a loaded track, measured by the Worker that decoded it. |
 | `cancel_grids` | desk | Stops filling in missing grids. |
@@ -229,6 +230,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `public_rooms` | desk | The page reads the relay's list; the desk says which rooms this build can join. |
 | `devices` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `midi` | page | Web MIDI pickup preferences. |
+| `midi_decks` | page | Assign and select decks independently on each controller side. |
 | `midi_pickup` | page | Save the default and per-control pickup modes in this browser. |
 | `midi_ports` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `midi_patch` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
@@ -330,7 +332,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_at` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
 | Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `review_range` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Browser Record saves clean stereo master audio to IndexedDB with flags, playback, seeking and WAV download. Desktop replay commands and generated tracklists remain separate. |
-| MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI uses the shared FLX4/6/10 profiles in a separate page-side WASM instance. Built-in controls send checked desk commands. MIDI Learn and custom mappings remain desktop only. |
+| MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI uses the shared FLX4/6/10 profiles and deck routing in a separate page-side WASM instance. The browser remembers each input's assignments locally. MIDI Learn remains desktop only. |
 | Audio devices and video | `audio` `audio_devices` `desktop_cue` `desktop_cue_level` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` `stage_shown` | The page supports authorized stereo sinks or separate pairs. ASIO, line inputs, OpenVR and OBS need the desktop. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `selecta_send` `selecta_vault` `vrdex` `vrdex_picture` `vrdex_sets` | Desktop account commands stay on Windows. A browser build with the [Vault worker](README.md#optional-browser-vault) uses its own approval and transfer controls for the DJ’s personal music. A separately approved read-only browser visit to a computer works without Vault or permanent pairing. |
 | Stems | `stems` `stem_cache`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |

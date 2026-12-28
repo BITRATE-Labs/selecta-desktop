@@ -284,8 +284,6 @@ export async function computerLoad(
     before: number;
     emptyOnly?: boolean;
     smart?: boolean;
-    muteOnLoad?: boolean;
-    catch?: boolean;
     allowRoom?: string;
   },
 ) {

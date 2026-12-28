@@ -209,8 +209,13 @@ test("Instant is the default and reports normalized physical positions", () => {
   controller.observe(snapshot);
   assert.equal(requests.length, 3);
   assert.deepEqual(snapshot.midi_positions, {
-    "a.fader": { value: 0.1, waiting: false, moving: true },
-    "mix.cross": { value: 0.2, waiting: false, moving: true },
+    "a.fader": { value: 0.1, pickup: "instant", waiting: false, moving: true },
+    "mix.cross": {
+      value: 0.2,
+      pickup: "instant",
+      waiting: false,
+      moving: true,
+    },
   });
   controller.release();
   controller.observe(snapshot);
@@ -247,6 +252,7 @@ test("Catch blocks distant controls, accepts crossings and rearms after a softwa
   assert.equal(requests.length, 2);
   assert.deepEqual(snapshot.midi_positions?.["a.fader"], {
     value: 0.1,
+    pickup: "catch",
     waiting: true,
     moving: false,
   });
@@ -549,6 +555,64 @@ function rig() {
   );
   return { input, output, access, session, sent, received, changes };
 }
+test("a handoff releases holds and makes a new strip meet each level once", () => {
+  const { controller, deck, snapshot, requests, send } = pickupRig();
+  snapshot.view.board.decks = Array.from({ length: 8 }, (_, i) => ({
+    ...deck,
+    id: "track-" + i,
+  })) as unknown as Snapshot["view"]["board"]["decks"];
+  controller.setPickup({ mode: "instant", overrides: {} });
+  send("a.touch", 1);
+  send("h.fader", 0.95);
+  send("a.load", 1);
+  controller.handoff({ release: 1, pickup: 128, moved: 1 });
+  assert.equal((requests.at(-1)?.change as { op: string }).op, "let_go");
+  const count = requests.length;
+  send("h.fader", 0.05);
+  assert.equal(requests.length, count);
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions?.["h.fader"]?.waiting, true);
+  assert.equal(snapshot.navigation?.length ?? 0, 0);
+  send("h.fader", 0.8);
+  send("h.fader", 0.9);
+  assert.equal(requests.length, count + 2);
+  const targets = midiTargets("FLX4", [7, 3, 0, 1]);
+  assert.ok(targets.includes("h.fader") && targets.includes("d.low"));
+  assert.ok(!targets.includes("a.fader"));
+  const paired = (target: string, other: number, value = 1) =>
+    controller.accept({
+      target,
+      other,
+      value,
+      bank: null,
+      fine: false,
+      down: true,
+    });
+  paired("h.copydeck", 3);
+  assert.deepEqual(requests.at(-1)?.change, {
+    op: "copy_deck",
+    side: 3,
+    id: "track-3",
+    rev: 1,
+    destination: 7,
+    input: "midi",
+    partner: { id: "track-7", rev: 1 },
+  });
+  paired("h.splitvocal", 0);
+  assert.deepEqual(requests.at(-1)?.change, {
+    op: "split",
+    side: 7,
+    id: "track-7",
+    rev: 1,
+    destination: 0,
+    input: "midi",
+    value: 2,
+    partner: { id: "track-0", rev: 1 },
+  });
+  paired("mix.beattarget", 7, 0);
+  assert.equal((requests.at(-1)?.change as { value: number }).value, 7);
+});
+
 test("input, feedback and shutdown use only the selected endpoints", async () => {
   const { input, access, session, sent, received, changes } = rig();
   await session.enable(access as unknown as MIDIAccess);
@@ -625,6 +689,69 @@ test("deck actions carry edit identity, center EQ is neutral and disconnect rele
 import { readFileSync } from "node:fs";
 import { PracticeDesk } from "../src/practice-wasm.ts";
 import type { Request, Response } from "../src/midi-ports.ts";
+test("the browser remembers the order for each input and keeps selection local", async () => {
+  const { access, input } = rig();
+  const saved = new Map<string, import("../../src/api").DeckLayout>();
+  const handoffs: number[] = [];
+  const gestures: string[] = [];
+  const map = new PracticeDesk(
+    new WebAssembly.Module(
+      readFileSync(new URL("../public/listener.wasm", import.meta.url)),
+    ),
+    new Uint8Array(32),
+  );
+  const ports = new MidiPorts(
+    (request) => {
+      const r = map.midi(new TextEncoder().encode(JSON.stringify(request)));
+      const body = new TextDecoder().decode(r.data);
+      if (!r.ok) throw Error(body);
+      return JSON.parse(body);
+    },
+    (g) => gestures.push(g.target),
+    () => {},
+    () => {},
+    (h) => handoffs.push(h.release),
+    {
+      read: async (k) => saved.get(k),
+      write: async (k, v) => {
+        if (v) saved.set(k, v);
+        else saved.delete(k);
+      },
+    },
+  );
+  const connect = () => ports.enable(access as unknown as MIDIAccess);
+  const press = (v: number) =>
+    input.onmidimessage!({ data: new Uint8Array([144, 11, v]), timeStamp: 10 });
+  await connect();
+  const layout = { left: [4, 8], right: [3] };
+  await ports.change({ action: "assign", layout });
+  assert.equal(handoffs.at(-1), 3);
+  press(127);
+  assert.equal(gestures.at(-1), "d.play");
+  await ports.change({ action: "next", side: 0 });
+  assert.equal(handoffs.at(-1), 8);
+  press(0);
+  press(127);
+  assert.equal(gestures.at(-1), "h.play");
+  assert.deepEqual(ports.routing?.slots.slice(0, 2), [7, 2]);
+  await assert.rejects(
+    ports.change({ action: "assign", layout: { left: [9], right: [2] } }),
+  );
+  assert.deepEqual(ports.routing?.layout, layout);
+  ports.stop();
+  await connect();
+  assert.deepEqual(ports.routing?.slots.slice(0, 2), [3, 2]);
+  ports.stop();
+  input.id = "other";
+  await connect();
+  assert.deepEqual(ports.routing?.slots.slice(0, 2), [0, 1]);
+  ports.stop();
+  input.id = "i";
+  await connect();
+  await ports.change({ action: "reset" });
+  assert.equal(saved.size, 0);
+  ports.stop();
+});
 test("the shipped WASM maps all three controllers onto checked desk commands and returns real lights", () => {
   const module = new WebAssembly.Module(
     readFileSync(new URL("../public/listener.wasm", import.meta.url)),
@@ -707,6 +834,38 @@ test("the shipped WASM maps all three controllers onto checked desk commands and
     control.setPickup({ mode: "instant", overrides: {} });
     knob(64);
     control.release();
+    if (model !== "FLX4") {
+      const input = (bytes: number[]) => decode({ op: "input", bytes, now: 4 });
+      input([0x92, 60, 127]);
+      const mapped = decode({
+        op: "route",
+        edit: { action: "assign", layout: { left: [5, 1], right: [8, 4] } },
+      });
+      assert.deepEqual(mapped.routing?.slots, [4, 7, 0, 3]);
+      for (const [i, letter] of [..."ehad"].entries()) {
+        input([0x90 + i, 60, 127]);
+        assert.equal(
+          input([0x90 + i, 11, 127]).gesture?.target,
+          letter + ".play",
+        );
+        input([0xb0 + i, 19, 10]);
+        assert.equal(
+          input([0xb0 + i, 51, 0]).gesture?.target,
+          letter + ".fader",
+        );
+      }
+      const projected = control.observe(
+        ask({ cmd: "snapshot", navigation: true }),
+      );
+      projected.board.decks[7].playing = true;
+      const lights = decode({ op: "feedback", panel: projected }).messages;
+      assert.ok(
+        lights.some(
+          ([channel, note, value]) =>
+            channel === 0x91 && note === 11 && value === 127,
+        ),
+      );
+    }
     assert.ok(decode({ op: "disconnect" }).messages.length > 0);
   }
 });
@@ -795,6 +954,7 @@ test("extra MIDI channels can move faders without stealing the FLX master target
   controller.observe(snapshot);
   assert.deepEqual(snapshot.midi_positions?.["h.fader"], {
     value: 0.25,
+    pickup: "instant",
     waiting: false,
     moving: true,
   });

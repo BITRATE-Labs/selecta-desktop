@@ -15,6 +15,7 @@ import {
 import { Cover } from "./cover";
 import { NoteButton } from "./library-note-card";
 import { useVisibleSides } from "./deck-count";
+import { useRoomView } from "./deck-presentation";
 import type { DeckState } from "./deck-state";
 import type { gridReview } from "./grid-review";
 import { Icon } from "./icons";
@@ -196,6 +197,11 @@ function cloneButton(state: DeckState) {
     ready,
     locked,
   } = state;
+  const jogName =
+    jog === "LR" ? "Both jogs" : jog === "L" ? "Left jog" : "Right jog";
+  const switching = s.midi_sides
+    ? s.midi_sides.some((side, index) => i === side && s.pads.layer_key[index])
+    : s.pads.layer_key[i & 1];
   const disabled =
     !ready ||
     locked ||
@@ -212,11 +218,7 @@ function cloneButton(state: DeckState) {
       aria-label={
         "Clone deck " +
         name +
-        (jog
-          ? jog === "L"
-            ? ", left jog selected"
-            : ", right jog selected"
-          : "")
+        (jog ? ", " + jogName.toLowerCase() + " selected" : "")
       }
       onClick={(e) => {
         const menu = document.getElementById("clone-to-" + i)!;
@@ -228,11 +230,12 @@ function cloneButton(state: DeckState) {
       className={
         "deckNo" +
         (jog ? " activeLayer" : "") +
-        (s.pads.layer_key[i & 1] ? " switchingLayer" : "")
+        (switching ? " switchingLayer" : "")
       }
       data-hint={
         jog
-          ? (jog === "L" ? "Left jog · " : "Right jog · ") +
+          ? jogName +
+            " · " +
             (s.pads.bend_only[i] ? "Pitch bend only" : "Vinyl touch")
           : "Clone deck " + name
       }
@@ -471,6 +474,9 @@ export function DeckHeader({
     ready,
   } = state;
   const sides = useVisibleSides();
+  const density = useRoomView();
+  const folded = !!(density.folded & (1 << i));
+  const viewHint = (folded ? "Expand deck " : "Collapse deck ") + (i + 1);
   const pressedControl = useRef(false);
   const eject = useEject(state);
   const draggableSong =
@@ -508,6 +514,18 @@ export function DeckHeader({
         {trackInfo(state)}
         {ejectButton(state, eject)}
         {tempoAndGrid(state, pendingGrid)}
+        {!!(density.others & (1 << i)) && (
+          <button
+            className="bare gridEdit deckFold"
+            aria-expanded={!folded}
+            data-id={"deck-fold-" + (i + 1)}
+            aria-label={viewHint}
+            data-hint={viewHint}
+            onClick={() => density.toggle(i)}
+          >
+            <Icon name={folded ? "plus" : "minus"} size={14} />
+          </button>
+        )}
       </div>
     </>
   );

@@ -17,7 +17,8 @@ import { useTextSize } from "../display";
 import { useSelectaAccount } from "../selecta-account";
 import { browserMusic } from "../browser-music";
 import { layoutTab, type Found, type SettingsSection } from "../settings";
-import { copyWaveColor, useLayout, type Pane, prefRows } from "../layout";
+import { copyWaveColor, useLayout, type Pane, prefRows, hues } from "../layout";
+import { desktop } from "../computers";
 import { type BrowserApi } from "../library";
 import { waveLimit } from "../visible-audio";
 import { useWaveZoom } from "../wave-gesture";
@@ -29,12 +30,17 @@ function deckCount(
   s: Snapshot | undefined,
   layout: ReturnType<typeof useLayout>["layout"],
 ) {
+  const assigned = s?.review
+    ? []
+    : Object.values(s?.room?.group?.settings?.split_decks ?? {}).flat();
   const shownCount = s
     ? visibleDeckCount(
         layout.deckCount,
         s.view.board.decks.map(
           (d, i) =>
             d.id !== blank ||
+            assigned.includes(i as Side) ||
+            (!s.review && !!s.midi_sides?.includes(i as Side)) ||
             !!s.checking?.[i] ||
             !!s.copying?.[i] ||
             (s.plan?.decks[i]?.id ?? blank) !== blank ||
@@ -216,6 +222,38 @@ export function useDeckHost(
         guidance: layout.guidance,
       });
   }, [layout.quantize, layout.camelot, layout.guidance, reviewing]);
+  const {
+    jogBadge,
+    colorA,
+    colorB,
+    colorC,
+    colorD,
+    colorE,
+    colorF,
+    colorG,
+    colorH,
+  } = layout;
+  useEffect(() => {
+    if (!desktop() || reviewing) return;
+    const palette = jogBadge
+      ? [colorA, colorB, colorC, colorD, colorE, colorF, colorG, colorH].map(
+          (name) =>
+            [1, 3, 5].map((i) => parseInt(hues[name].slice(i, i + 2), 16)),
+        )
+      : null;
+    issue("midi_view", { palette });
+  }, [
+    reviewing,
+    jogBadge,
+    colorA,
+    colorB,
+    colorC,
+    colorD,
+    colorE,
+    colorF,
+    colorG,
+    colorH,
+  ]);
   const navigate = useRef<(x: Snapshot) => void>(() => {});
   const [monitorHost, setMonitorHost] = useState<HTMLDivElement | null>(null);
   const browser = useRef<BrowserApi>(null);

@@ -48,6 +48,7 @@ impl Core {
             "Change stem quality from the deck"
         );
         match m.op {
+            Op::Wheel => m.jog_breaks_sync = Some(self.preferences.get().jog_breaks_sync),
             Op::Unload => self.prepare_eject(host, s, &mut m)?,
             Op::Select => self.prepare_load(host, s, &mut m)?,
             Op::Sample => {

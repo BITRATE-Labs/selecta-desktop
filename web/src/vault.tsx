@@ -1,3 +1,4 @@
+import { DialogClose, useDismissal } from "../../src/modal";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { chooseVault, hasVaultTracks } from "./music";
@@ -26,16 +27,10 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
   const [busy, setBusy] = useState(false);
   const [leaving, leave] = useState(!account && hasVaultTracks());
   const working = useRef(false);
-  useEffect(() => {
-    function cancel(e: Event) {
-      if (working.current && !login.current) e.preventDefault();
-    }
-    dialog.addEventListener("cancel", cancel);
-    return () => {
-      login.current?.abort();
-      dialog.removeEventListener("cancel", cancel);
-    };
-  }, [dialog]);
+  const dismissal = busy && !approval ? "locked" : "any";
+  const close = () => dialog.close();
+  useDismissal(dialog, close, dismissal);
+  useEffect(() => () => login.current?.abort(), []);
 
   async function run(label: string, fn: () => Promise<void>) {
     if (working.current) return;
@@ -153,9 +148,7 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
     <>
       <header>
         <strong>Selecta Vault</strong>
-        <button disabled={busy && !approval} onClick={() => dialog.close()}>
-          Close
-        </button>
+        <DialogClose close={close} policy={dismissal} />
       </header>
       {leaving ? (
         <>

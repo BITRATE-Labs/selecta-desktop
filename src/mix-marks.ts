@@ -2,6 +2,9 @@ import { dropPairs, timingKey, knownDrops } from "./drop-timing.ts";
 import { landmarks } from "./smart-snap.ts";
 import { dateRange, localDay, matchesDate } from "./audio-filter.ts";
 import type { Song, Deck } from "./api";
+import { mixConnections } from "./mix-connections.ts";
+import { genres, isTagOption, tagOption, styleKey } from "./track-tags.ts";
+export { genres };
 import {
   alternate,
   matchDrops,
@@ -84,49 +87,15 @@ function keyWeight(a: string, b: string) {
   }
   return [1, 11].includes(Math.abs(n - k)) ? 25 : 0;
 }
-export function genres(value = "") {
-  return value
-    .split(/[,;|]/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-}
 export function matchesGenre(song: Song, genre: string) {
+  if (isTagOption(genre))
+    return !!song.tagGroups?.some((t) => tagOption(t.id) === genre);
   return (
     !genre ||
     genres(song.meta?.Genre).some(
       (t) => t.toLowerCase() === genre.toLowerCase(),
     )
   );
-}
-// Count distinct common neighbours per deck. Repeated marks and several
-// unrelated decks must not manufacture a strong connection.
-function sharedPartners(
-  groups: Group[],
-  loaded: Set<string>,
-  direct: Map<string, number>,
-) {
-  const links = new Map<string, Set<string>>();
-  for (const group of groups) {
-    for (const { id } of group) {
-      const peers = links.get(id) ?? new Set<string>();
-      for (const other of group) if (other.id !== id) peers.add(other.id);
-      links.set(id, peers);
-    }
-  }
-  const best = new Map<string, number>();
-  for (const id of loaded) {
-    const counts = new Map<string, number>();
-    for (const partner of links.get(id) ?? []) {
-      if (loaded.has(partner)) continue;
-      for (const candidate of links.get(partner) ?? []) {
-        if (loaded.has(candidate) || direct.has(candidate)) continue;
-        const n = (counts.get(candidate) ?? 0) + 1;
-        counts.set(candidate, n);
-        if (n >= 2 && n > (best.get(candidate) ?? 0)) best.set(candidate, n);
-      }
-    }
-  }
-  return best;
 }
 // Keep ties steady while browsing, even if a library refresh reorders rows.
 function dailyOrder(id: string, day: number) {
@@ -157,7 +126,9 @@ export function recommend(
   const match = sources && discovery && matchDrops(sources, discovery.history);
   const hasDelays = (sources ?? delays).length > 0;
   const assess = discovery && novelty(discovery);
-  const styles = new Set(genres(genre).map((t) => t.toLowerCase()));
+  const styles = new Set(
+    [...genres(genre), ...(discovery?.styles ?? [])].map(styleKey),
+  );
   const reasons = new Map<string, string>();
   const loaded = new Set(ids),
     matches = new Map<string, number>();
@@ -177,7 +148,7 @@ export function recommend(
     !key &&
     !bpm &&
     !artist &&
-    !genre
+    !styles.size
   ) {
     const now = discovery?.now ?? new Date();
     const day = Date.parse(localDay(now)) / 86400000;
@@ -234,7 +205,7 @@ export function recommend(
     if (loaded.has(a)) partners.add(b);
     if (loaded.has(b)) partners.add(a);
   }
-  const shared = sharedPartners(groups, loaded, matches);
+  const connections = mixConnections(rows, groups, recorded, loaded);
   const artists = new Set(
     artist
       .toLowerCase()
@@ -269,7 +240,9 @@ export function recommend(
         .split(/[,;&]/)
         .some((a) => artists.has(a.trim()));
       const style = styles.size
-        ? genres(s.meta?.Genre).find((t) => styles.has(t.toLowerCase()))
+        ? (s.tags?.find((t) => styles.has(styleKey(t.name)))?.name ??
+          genres(s.meta?.Genre).find((t) => styles.has(styleKey(t))) ??
+          s.tagGroups?.find((t) => styles.has(styleKey(t.name)))?.name)
         : undefined;
       const candidate = wheel(s);
       const relation = keyWeight(key, candidate);
@@ -280,7 +253,7 @@ export function recommend(
           ? 40
           : 34
         : relation;
-      const common = shared.get(s.id) ?? 0;
+      const path = connections.get(s.id);
       const live = pairings?.live.get(s.id) ?? 0;
       const practiced = !live && pairings?.practice.has(s.id);
       const why = [
@@ -289,7 +262,7 @@ export function recommend(
         practiced && "Practiced together",
         !live && partners.has(s.id) && "Recorded double",
         debut(s.id) && "No plays in saved performances",
-        common > 0 && common + " shared mix partners",
+        path?.explanation,
         delayed && "Matching drop delay",
         relation === 40 && "Same key",
         relation === 34 && "Parallel key",
@@ -313,7 +286,7 @@ export function recommend(
             : partners.has(s.id)
               ? 36
               : 0) +
-        Math.min(18, common * 5) +
+        (path?.score ?? 0) +
         fit;
       const hint = assess?.(
         s,

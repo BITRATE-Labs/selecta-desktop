@@ -461,7 +461,11 @@ export function Timeline({
         />
       )}
       {draft && (
-        <Pop title="Notes and favorites" close={() => writing(null)}>
+        <Pop
+          title="Notes and favorites"
+          close={() => writing(null)}
+          dismissal="explicit"
+        >
           <form
             className="takeNotes"
             onSubmit={(e) => {

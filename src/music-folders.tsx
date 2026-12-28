@@ -147,6 +147,10 @@ export function MusicFolders({ back, once, disabled }: Props) {
         </div>
       )}
       <div className="musicIntro">
+        <div>
+          <strong>New tracks start private</strong>
+          <p>Unlock a track from its menu when you’re ready to share it.</p>
+        </div>
         <button
           className="primary"
           data-id="music-add"

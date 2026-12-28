@@ -98,8 +98,52 @@ impl Sounds {
                 .copied(),
         );
     }
+    /// One witness per copy is enough. Only identical audio may carry
+    /// a lock. Display groups and the similar-recording index never do.
+    pub(super) fn covered_copies(&self, members: &HashSet<String>) -> BTreeMap<String, String> {
+        let book = self.book.lock();
+        let mut covered = BTreeMap::new();
+        let mut seen = HashSet::new();
+        for member in members {
+            let Ok(id) = Id::try_from(member.clone()) else {
+                continue;
+            };
+            let Some(name) = book.known.get(&id) else {
+                continue;
+            };
+            if !seen.insert(name) {
+                continue;
+            }
+            if let Some(group) = book.by_sound.get(name).filter(|ids| ids.len() > 1) {
+                for file in group {
+                    let key = file.to_string();
+                    if !members.contains(&key) {
+                        covered.insert(key, member.clone());
+                    }
+                }
+            }
+        }
+        covered
+    }
     fn knows(&self, id: Id) -> bool {
         self.book.lock().known.contains_key(&id)
+    }
+    /// List file IDs only. Sound fingerprints stay in the local index.
+    pub(super) fn exact_pairs(&self, visible: &HashMap<Id, &Entry>) -> Vec<[Id; 2]> {
+        let mut pairs = Vec::new();
+        for ids in self
+            .book
+            .lock()
+            .by_sound
+            .values()
+            .filter(|ids| ids.len() > 1)
+        {
+            let mut files = ids.iter().copied().filter(|id| visible.contains_key(id));
+            if let Some(first) = files.next() {
+                pairs.extend(files.map(|other| [first, other]));
+            }
+        }
+        pairs
     }
     /// Read one file and remember its sound.
     fn read(&self, entry: &Entry, current: &dyn Fn() -> bool) -> Result<()> {
@@ -262,6 +306,7 @@ pub(super) struct Arrival {
 }
 #[derive(Default)]
 pub(super) struct Plan {
+    playlist_copies: BTreeMap<String, String>,
     pairs: Vec<Pair>,
     /// New copies of private tracks.
     locks: Vec<Id>,
@@ -482,9 +527,16 @@ impl Desk {
             self.sounds.settle(&plan.settled);
             let _files = self.files.lock();
             let mut data = self.data.lock();
-            if self.follow_notes(&mut data)? {
+            let hidden = data.catalog.cover_copies(&plan.playlist_copies);
+            if self.follow_notes(&mut data)? || hidden {
                 self.settle_privacy(&mut data);
                 self.save_soon();
+            }
+            drop(data);
+            drop(_files);
+            if hidden {
+                self.generation.fetch_add(1, Ordering::Relaxed);
+                self.clear_previews();
             }
             return Ok(0);
         }

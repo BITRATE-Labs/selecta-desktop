@@ -7,7 +7,9 @@ import {
 } from "./anatomy-edits";
 import { gridKey, gridReview, reviews } from "./grid-review";
 import { useState, useEffect, useSyncExternalStore } from "react";
-import { keyHint } from "./music";
+import { useTrackInfo, type TagSource } from "./tag-review";
+import { linkedCues } from "./linked-cues";
+import { gridHint } from "./room-cues";
 import {
   clock,
   HZ,
@@ -46,11 +48,12 @@ type GridFields = {
   // Counted from where the 5 ms steps began, so crossing an edge comes back.
   shift?: { origin: number; ms: number };
 };
-type Fields = GridFields & Record<"title" | "artist" | "key" | "cue", string>;
+type Fields = GridFields & { cue: string };
 
 type TrackEditorProps = EditorProps & {
   updated: () => void;
-  initialTab: "grid" | "saved" | "anatomy";
+  initialTab: "info" | "grid" | "saved" | "anatomy";
+  tags: TagSource;
   snapshot: Snapshot;
 };
 
@@ -64,8 +67,9 @@ export function Edit(props: TrackEditorProps) {
   }>({ tab: props.initialTab, revision: 0 });
   return (
     <EditorWindow
-      title="Grid & cues"
+      title="Edit track"
       i={props.i}
+      library={props.library}
       song={props.song}
       close={props.close}
     >
@@ -83,6 +87,8 @@ export function Edit(props: TrackEditorProps) {
 
 function EditorWorkspace({
   i,
+  library,
+  tags,
   song,
   d,
   close,
@@ -98,10 +104,13 @@ function EditorWorkspace({
   afterSave: (at: number, tab: "saved" | "anatomy") => void;
 }) {
   const [tab, switchTab] = useState(initialTab);
+  const info = useTrackInfo({
+    ...tags,
+    song,
+    original: tags.originals.get(tags.bindings?.[song.id]?.id ?? song.id),
+    next: close,
+  });
   const [initial] = useState<Fields>(() => ({
-    title: song.title,
-    artist: song.artist,
-    key: song.key,
     bpm: d.no_tempo ? "" : String(d.marks.bpm),
     grid: seconds(d.marks.grid),
     gridSet: false,
@@ -109,6 +118,8 @@ function EditorWorkspace({
   }));
   const [fields, update] = useState(initial);
   const [beforePreview, backup] = useState<GridFields & { resnap: boolean }>();
+  const sourceGrid = song.mine?.source_grid;
+  const [sourcePreview, previewSource] = useState<Fields>();
   const draft = song.analysis;
   const hasGrid = d.has_grid || !!song.onGrid;
   useSyncExternalStore(reviews.subscribe, reviews.snapshot);
@@ -120,19 +131,21 @@ function EditorWorkspace({
       : undefined;
   const [exact, expand] = useState(false);
   const [resnap, setResnap] = useState(false);
+  const [timing, chooseTiming] = useState<"align" | "original" | "keep">();
   const { selection, select } = session;
   const [filter, filterBy] = useState<MarkerFilter>(
     initialTab === "anatomy" ? "Phrases" : "All",
   );
   const [busy, saving] = useState(false);
   const [error, warn] = useState("");
-  const location = useCursor(d, initialAt);
+  const location = useCursor(d, initialAt, library);
   const audition = useMarkerAudition(
     i,
     snapshot,
     d.marks.bpm,
     location.move,
     location.at,
+    library ? d : undefined,
   );
   const cursor = {
     ...location,
@@ -149,19 +162,64 @@ function EditorWorkspace({
   const validTempo = bpm >= 30 && bpm <= 360;
   // A precision field is a formatted projection. Preserve the exact original
   // frame when untouched, or another edit could also pin an imported cue.
-  const frame = (id: Position) =>
-    fields[id] === initial[id]
+  const previewGrid = sourcePreview
+    ? sourceGrid
+    : beforePreview
+      ? draft
+      : undefined;
+  const frame = (id: Position) => {
+    // A linked downbeat can fall between frames. Rounding it would turn a
+    // restore into a manual edit and discard the grid's origin.
+    if (
+      id === "grid" &&
+      previewGrid &&
+      fields.grid === seconds(previewGrid.grid)
+    )
+      return previewGrid.grid;
+    return fields[id] === initial[id]
       ? d.marks[id]
       : Math.round(Number(fields[id]) * HZ);
+  };
   const validFrame = (id: Position) =>
     fields[id] !== "" && Number(fields[id]) >= 0 && frame(id) < d.length;
   const preview = (id: Position) => (validFrame(id) ? frame(id) : d.marks[id]);
-  const marks: Marks = {
+  const raw: Marks = {
     bpm: validTempo ? bpm : d.marks.bpm,
     grid: preview("grid"),
     cue: preview("cue"),
     drop: d.marks.drop,
   };
+  const usingDraft = !!(
+    beforePreview &&
+    draft &&
+    raw.bpm === draft.bpm &&
+    raw.grid === draft.grid
+  );
+  const restoring = !!(
+    sourcePreview &&
+    sourceGrid &&
+    raw.bpm === sourceGrid.bpm &&
+    raw.grid === sourceGrid.grid
+  );
+  const savedGrid =
+    hasGrid && raw.bpm === d.marks.bpm && raw.grid === d.marks.grid;
+  const canAlign =
+    usingDraft || savedGrid
+      ? linkedCues(song, raw, usingDraft ? "suggested" : "current")
+      : undefined;
+  const original = song.mine?.linked_grid && linkedCues(song, raw, "original");
+  const align = timing === "align" || (!timing && usingDraft);
+  const adjusted = align
+    ? canAlign
+    : timing === "original"
+      ? original
+      : undefined;
+  const marks = adjusted
+    ? {
+        ...adjusted.marks,
+        cue: fields.cue === initial.cue ? adjusted.marks.cue : raw.cue,
+      }
+    : raw;
   const basis = beforePreview && draft ? draft : d.marks;
   const own = beforePreview
     ? {
@@ -223,7 +281,7 @@ function EditorWorkspace({
     let active = true;
     const timer = setTimeout(() => {
       void send<{ phrases: PhraseMarker[] } | null>("analysis", {
-        side: i,
+        ...(library ? { library } : { side: i }),
         id,
         rev,
         phrase_preview: JSON.parse(request),
@@ -243,9 +301,9 @@ function EditorWorkspace({
       active = false;
       clearTimeout(timer);
     };
-  }, [request, i, id, rev]);
+  }, [request, i, id, rev, library]);
   const shown = {
-    ...song,
+    ...(adjusted?.song ?? song),
     phrases:
       result?.rows ??
       (!changesGrid && !beforePreview && delta === 0
@@ -289,6 +347,7 @@ function EditorWorkspace({
     cursor.move(at);
   }
   function togglePreview() {
+    chooseTiming(undefined);
     if (beforePreview) {
       const { resnap, ...own } = beforePreview;
       update({ ...fields, ...own });
@@ -313,38 +372,63 @@ function EditorWorkspace({
     }
     warn("");
   }
+  function toggleSource() {
+    if (!sourceGrid) return;
+    if (sourcePreview) {
+      update(sourcePreview);
+      previewSource(undefined);
+      chooseTiming(undefined);
+    } else {
+      previewSource(fields);
+      chooseTiming("original");
+      update({
+        ...fields,
+        bpm: String(sourceGrid.bpm),
+        grid: seconds(sourceGrid.grid),
+        gridSet: sourceGrid.has_grid,
+        shift: undefined,
+      });
+    }
+    warn("");
+  }
   function saveWarning() {
     // Names and cues can be saved before anyone knows the tempo.
     if (!validTempo && (fields.bpm !== initial.bpm || fields.gridSet))
       return "Choose a tempo from 30 to 360 BPM.";
     const outside = positions.find(({ id }) => !validFrame(id));
-    if (outside || !fields.title.trim()) {
+    if (outside) {
       expand(true);
-      return outside
-        ? "Place " + outside.name + " inside this track."
-        : "Enter a title.";
+      switchTab("grid");
+      return "Place " + outside.name + " inside this track.";
+    }
+    if (info.dirty && !info.valid) {
+      switchTab("info");
+      return "Check the track title, artist and genres.";
     }
   }
   async function save(next?: "saved" | "anatomy") {
     const at = cursor.at;
-    if (busy || awaiting) return;
+    if (busy || info.busy || awaiting) return;
     const warning = saveWarning();
     if (warning) return warn(warning);
     saving(true);
     try {
-      const { title, artist, key } = fields;
-      await send("edit", {
-        side: i,
-        id: song.id,
-        rev: d.rev,
-        ...(title !== song.title && { title }),
-        ...(artist !== song.artist && { artist }),
-        ...(key !== song.key && { key }),
-        marks,
-        ...(applySnap && markerFields),
-        gridSet: fields.gridSet || !!beforePreview,
-        tempoSet: fields.bpm !== initial.bpm,
-      });
+      if (gridDirty)
+        await send("edit", {
+          ...(library ? { library, from: d.marks } : { side: i }),
+          id,
+          rev: d.rev,
+          marks,
+          ...(usingDraft && { selectaGrid: true }),
+          ...(restoring && {
+            restoreGrid: true,
+            sourceHasGrid: sourceGrid?.has_grid,
+          }),
+          ...(adjusted && { alignLinked: align }),
+          ...(applySnap && markerFields),
+          gridSet: fields.gridSet || !!beforePreview,
+          tempoSet: fields.bpm !== initial.bpm,
+        });
       if (
         beforePreview ||
         fields.gridSet ||
@@ -352,7 +436,9 @@ function EditorWorkspace({
         marks.grid !== d.marks.grid
       )
         reviews.clear(song.id);
-      await updated();
+      if (restoring && draft) reviews.keep(song.id, { key: gridKey(draft) });
+      if (info.dirty) info.persist();
+      if (gridDirty) await updated();
       if (next) afterSave(at, next);
       else close();
     } catch (e) {
@@ -360,9 +446,13 @@ function EditorWorkspace({
       saving(false);
     }
   }
-  const dirty =
-    JSON.stringify(fields) !== JSON.stringify(initial) || !!beforePreview;
+  const gridDirty =
+    JSON.stringify(fields) !== JSON.stringify(initial) ||
+    !!beforePreview ||
+    !!adjusted;
+  const dirty = gridDirty || info.dirty;
   const grid = tab === "grid";
+  const details = tab === "info";
   // The other pages keep the room of these controls, so the tabs stay put.
   const gridOnly = grid ? undefined : { visibility: "hidden" as const };
   const nudgeButton = (dir: -1 | 1) => {
@@ -384,11 +474,12 @@ function EditorWorkspace({
     <div className="editorWorkspace">
       <EditorWave
         i={i}
+        library={library}
         d={d}
-        song={song}
-        anatomy={grid ? shown.phrases : song.phrases}
-        marks={grid ? marks : d.marks}
-        beats={!d.no_tempo || (grid && validTempo)}
+        song={adjusted?.song ?? song}
+        anatomy={grid || details ? shown.phrases : song.phrases}
+        marks={grid || details ? marks : d.marks}
+        beats={!d.no_tempo || ((grid || details) && validTempo)}
         cursor={cursor}
         previewAt={audition.position}
         selectMarker={(key) => {
@@ -452,6 +543,17 @@ function EditorWorkspace({
         </div>
       </EditorWave>
       <div className="cueTabs" role="group" aria-label="Track editor">
+        {info.available && !song.remote && (
+          <button
+            type="button"
+            className="bare"
+            data-id="editor-info"
+            aria-pressed={details}
+            onClick={() => switchTab("info")}
+          >
+            Track info
+          </button>
+        )}
         <button
           type="button"
           className="bare"
@@ -465,9 +567,11 @@ function EditorWorkspace({
           type="button"
           className="bare"
           data-id={"points" + i}
-          data-agent={dirty ? undefined : "deck." + (i + 1) + ".cues"}
-          disabled={busy || awaiting}
-          aria-pressed={!grid}
+          data-agent={
+            dirty || library ? undefined : "deck." + (i + 1) + ".cues"
+          }
+          disabled={busy || info.busy || awaiting}
+          aria-pressed={!grid && !details}
           onClick={() => (dirty ? void save("saved") : switchTab("saved"))}
         >
           {dirty ? "Save & open markers" : "Markers"}
@@ -477,9 +581,17 @@ function EditorWorkspace({
           {audition.previewButton}
         </div>
       </div>
-      {!grid ? (
+      {details ? (
+        info.form({
+          submit: () => void save(),
+          busy: busy || awaiting,
+          gridDirty,
+          error,
+        })
+      ) : !grid ? (
         <MarkerList
           i={i}
+          library={library}
           d={d}
           song={song}
           close={close}
@@ -501,7 +613,49 @@ function EditorWorkspace({
             void save();
           }}
         >
-          {suggestion && !exact && (
+          <div className="gridSource" data-id="grid-source">
+            <span>
+              {gridHint(song, hasGrid)}
+              {!d.no_tempo && (
+                <>
+                  {" "}
+                  · <strong>{d.marks.bpm} BPM</strong>
+                </>
+              )}
+            </span>
+            {draft && (
+              <span>
+                Selecta estimate · <strong>{draft.bpm} BPM</strong>
+              </span>
+            )}
+            {/^[0-9a-f]{64}$/i.test(id) && (
+              <code data-hint={"Audio ID · " + id}>
+                Audio ID {id.slice(0, 12)}
+              </code>
+            )}
+          </div>
+          {sourceGrid && !beforePreview && !exact && (
+            <div className="gridDraft">
+              <strong>
+                {sourcePreview ? "Previewing original" : "Original timing"}
+              </strong>
+              <span>
+                {sourceGrid.bpm} BPM
+                {sourceGrid.has_grid
+                  ? " · Downbeat " + clock(sourceGrid.grid, true)
+                  : " · Tempo only"}
+              </span>
+              <button
+                type="button"
+                data-id="preview-source-grid"
+                disabled={busy}
+                onClick={toggleSource}
+              >
+                {sourcePreview ? "Undo preview" : "Preview original"}
+              </button>
+            </div>
+          )}
+          {suggestion && !sourcePreview && !exact && (
             <div className="gridDraft">
               <span className="phraseDiamond" aria-hidden="true" />
               <strong>
@@ -534,6 +688,46 @@ function EditorWorkspace({
               >
                 {beforePreview ? "Undo preview" : "Preview grid & markers"}
               </button>
+            </div>
+          )}
+          {(canAlign || original) && (
+            <div
+              className="gridMarkerChoice"
+              role="group"
+              aria-label="Rekordbox cue timing"
+            >
+              <strong>Rekordbox cues</strong>
+              <button
+                type="button"
+                aria-pressed={!adjusted}
+                disabled={busy}
+                onClick={() => chooseTiming("keep")}
+              >
+                Keep saved times
+              </button>
+              {canAlign && (
+                <button
+                  type="button"
+                  data-id="align-linked"
+                  disabled={busy}
+                  aria-pressed={!!adjusted && align}
+                  data-hint="Only cues and complete loops that were on Rekordbox beats move. Off-beat and manually edited cues stay put."
+                  onClick={() => chooseTiming("align")}
+                >
+                  Align {canAlign.count} to grid
+                </button>
+              )}
+              {original && (
+                <button
+                  type="button"
+                  data-id="restore-linked"
+                  disabled={busy}
+                  aria-pressed={!!adjusted && !align}
+                  onClick={() => chooseTiming("original")}
+                >
+                  Restore Rekordbox times
+                </button>
+              )}
             </div>
           )}
           {awaiting &&
@@ -606,21 +800,6 @@ function EditorWorkspace({
           </div>
           <div className="editorPrecision" hidden={!exact} id="editor-fields">
             <div>
-              {(["title", "artist", "key"] as const).map((id) => (
-                <label key={id}>
-                  {id[0].toUpperCase() + id.slice(1)}
-                  <input
-                    name={id}
-                    {...(id === "key" ? keyHint(fields.key) : {})}
-                    value={fields[id]}
-                    required={id === "title"}
-                    maxLength={180}
-                    onChange={(e) => change(id, e.target.value)}
-                  />
-                </label>
-              ))}
-            </div>
-            <div>
               {positions.map(({ id, name }) => (
                 <label key={id}>
                   {name} · seconds
@@ -653,7 +832,7 @@ function EditorWorkspace({
               onClick={() => expand(!exact)}
             >
               <Icon name={exact ? "back" : "settings"} />
-              {exact ? "Back to grid" : "Track & exact times"}
+              {exact ? "Back to grid" : "Exact times"}
             </button>
             <span className="grow" />
             <button
@@ -662,8 +841,10 @@ function EditorWorkspace({
               disabled={!dirty || busy}
               onClick={() => {
                 setResnap(false);
+                chooseTiming(undefined);
                 select(undefined);
                 update(initial);
+                info.reset();
                 backup(undefined);
                 warn("");
                 cursor.follow();
@@ -675,9 +856,9 @@ function EditorWorkspace({
             <button
               className="primary"
               data-id="saveEdit"
-              disabled={busy || awaiting}
+              disabled={busy || info.busy || awaiting}
             >
-              Save grid & cues
+              {info.dirty ? "Save info & grid" : "Save grid & cues"}
             </button>
           </div>
         </form>

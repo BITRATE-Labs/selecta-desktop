@@ -76,6 +76,10 @@ pub struct RoomClock {
     catching: bool,
 }
 impl RoomClock {
+    /// True only while the last output callback was waiting for confirmation.
+    pub fn waiting_for_timing(&self) -> bool {
+        self.running && self.short
+    }
     pub fn waiting() -> Self {
         Self {
             speed: 1.,

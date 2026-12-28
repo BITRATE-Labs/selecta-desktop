@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { cleanupMetadata } from "../src/metadata-cleanup.ts";
 
 function check(song, expected) {
-  const before = structuredClone(song);
+  const before = globalThis.structuredClone(song);
   const { reasons, ...changes } = cleanupMetadata(Object.freeze(song));
   assert.deepEqual(changes, expected);
   assert.equal(reasons.length > 0, Object.keys(expected).length > 0);
@@ -120,3 +120,11 @@ test("trim a dangling separator without dropping the title", () =>
 
 test("remote titles are outside the local library", () =>
   check({ artist: "A", title: "A - B", remote: true }, {}));
+
+test("a joint credit keeps its remix when the filename has an em dash or an unknown artist tag", () => {
+  const raw = "Artist One, Artist Two — Example (Third Remix)";
+  check(
+    { artist: "Unknown Artist", title: raw, path: "test/" + raw + ".wav" },
+    { artist: "Artist One, Artist Two", title: "Example (Third Remix)" },
+  );
+});

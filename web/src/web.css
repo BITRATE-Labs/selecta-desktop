@@ -248,20 +248,39 @@ main.room.simple {
 .stopped {
   gap: 1.6rem;
 }
-dialog.nameGate {
+dialog.nameGate:has(.welcome) {
+  width: min(480px, calc(100vw - 24px));
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
   background: var(--bg, #090b0f);
   color: inherit;
   border: 1px solid var(--line);
   border-radius: 3px;
   padding: 2.4rem;
 }
+dialog.nameGate .welcome {
+  flex: none;
+  padding: 16px 0 0;
+}
+dialog.nameGate .welcome input.welcomeName {
+  font-size: clamp(18px, calc(min(430px, 72vw) / (var(--chars) * 0.66)), 36px);
+}
+dialog.nameGate .welcome input.welcomeName::placeholder {
+  color: #8593a6;
+}
+dialog.nameGate .welcome input.welcomeName:focus {
+  border-bottom-color: var(--mint);
+}
+dialog.nameGate #welcome-lead {
+  font-weight: 700;
+  color: inherit;
+  font-size: 19px;
+}
+dialog.nameGate .welcomeActions {
+  margin-top: 24px;
+}
 dialog.nameGate::backdrop {
   background: #000000b3;
-}
-dialog.nameGate .close {
-  position: absolute;
-  top: 1.6rem;
-  right: 2.4rem;
 }
 .spectatorCursors {
   display: grid;

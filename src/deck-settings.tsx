@@ -60,7 +60,19 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           onChange={(e) => change("smart_load", e.currentTarget.checked)}
         />
       </label>
-      <p>Double-click loads the quietest deck, fader to zero.</p>
+      <p>
+        Double-click picks a free or quiet deck. Only automatic starts lower the
+        fader.
+      </p>
+      <label>
+        Turn off Sync when I turn the jog wheel
+        <input
+          data-id="jog-breaks-sync"
+          type="checkbox"
+          checked={settings.jog_breaks_sync}
+          onChange={(e) => change("jog_breaks_sync", e.currentTarget.checked)}
+        />
+      </label>
     </div>
   );
 }

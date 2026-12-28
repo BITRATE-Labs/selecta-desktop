@@ -104,6 +104,7 @@ type Connection = {
   // How often it stopped by itself, soon after opening, while connected.
   // Set, even to 0: only dead sound still needs the driver.
   stops?: number;
+  unplugging?: Promise<void>;
   declined?: boolean;
 };
 
@@ -125,6 +126,9 @@ function lostDriver(last: Connection) {
   // After a minute of sound, a failure is a new one.
   const soon = Date.now() - (last.opened ?? 0) < 60_000;
   last.stops = (soon ? (last.stops ?? 0) : 0) + 1;
+  // MIDI can disappear after the audio driver. Each loss starts a new
+  // interval, even if sound briefly came back during the previous one.
+  last.unplugging = new Promise((done) => setTimeout(done, UNPLUGGING));
   last.declined = undefined;
 }
 
@@ -209,11 +213,18 @@ export function ControllerAudio({
     working.current = true;
     settle(false);
     try {
-      if (link.current.stops) {
-        await new Promise((done) => setTimeout(done, UNPLUGGING));
+      if (link.current.unplugging) {
+        do {
+          const pause: Promise<void> = link.current.unplugging;
+          await pause;
+          if (link.current.model !== model) return;
+          if (link.current.unplugging === pause)
+            link.current.unplugging = undefined;
+        } while (link.current.unplugging);
         pending.current = false;
       }
       const drivers = await send<string[]>("asio_drivers");
+      if (link.current.unplugging) return;
       const now = latest.current;
       // Something opened while the drivers were being read. Offer it after.
       if (covered.current || document.querySelector("dialog[open]")) {

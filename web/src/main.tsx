@@ -1,3 +1,4 @@
+import { DialogClose, useDismissal } from "../../src/modal";
 import { RoomToast } from "../../src/room-toast";
 import { periodicCheck } from "../../src/activity";
 import { StrictMode, useEffect, useRef, useState } from "react";
@@ -267,7 +268,7 @@ function Room({
   const [frame, setFrame] = useState<RadioFrame>();
   const mix = useRef<Mix>(undefined);
   const [simple, setSimple] = useState(() => simpleWanted());
-  const [volume, setVolume] = useState(0.5);
+  const [volume, setVolume] = useState(1);
   const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
   const [gate, setGate] = useState<{ reason: string; then: Pending["then"] }>();
@@ -287,7 +288,8 @@ function Room({
   });
   useEffect(() => () => room.current?.stop(), []);
   useEffect(() => {
-    if (room.current) room.current.gain.gain.value = volume;
+    const l = room.current;
+    if (l) l.gain.gain.setTargetAtTime(volume, l.ctx.currentTime, 0.005);
   }, [volume]);
   // The room's answers are short-lived; the request state stays on screen.
   useEffect(() => {
@@ -380,16 +382,13 @@ function Room({
     const timer = setTimeout(() => launch.current(), 0);
     return () => clearTimeout(timer);
   }, []);
-  // Listening needs no name. Reacting and asking to play do; the room fixes
-  // a name at join, so the page rejoins with it and then does the action.
+  // Only a request to play needs a name. Reactions stay on the current connection.
   const withName = (reason: string, then: Pending["then"]) => {
     if (feed.name) return room.current && then(room.current);
     setGate({ reason, then });
   };
-  const react = (kind: ReactionKind) =>
-    withName("Your name", (l) => l.react(kind));
   const request = () =>
-    withName("Your name", (l) => {
+    withName("Request to play", (l) => {
       setAsking(true);
       setNotice("");
       l.request();
@@ -546,7 +545,7 @@ function Room({
                     key={k}
                     data-id={"react-" + k}
                     aria-label={reactionNames[k]}
-                    onClick={() => react(k)}
+                    onClick={() => room.current?.react(k)}
                   >
                     {reactionKinds[k]}
                   </button>
@@ -625,23 +624,15 @@ function NameGate({
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useDismissal(ref, close);
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
     return () => d.close();
   }, []);
   return (
-    <dialog
-      ref={ref}
-      className="nameGate"
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-    >
-      <button className="plain close" onClick={close} aria-label="Close">
-        Close
-      </button>
+    <dialog ref={ref} className="nameGate" aria-label="DJ name">
+      <DialogClose close={close} />
       <NameStep
         lead={reason}
         hint="Everyone in the room sees this name."

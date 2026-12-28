@@ -28,6 +28,7 @@ fn selecta_account(op: &str) -> bool {
             | "cancel_sign_in"
             | "disconnect"
             | "profile"
+            | "release"
     ) || op.starts_with("friend")
 }
 
@@ -126,8 +127,9 @@ fn ends(cmd: &str, v: &Value) -> bool {
         .unwrap_or_default();
     match cmd {
         "stop" | "disarm_recording" | "audio" | "midi_patch" | "review" | "retry" | "join"
-        | "host" => true,
+        | "host" | "track_tags" => true,
         "obs" | "devices" => v["enable"] == false,
+        "midi_decks" => matches!(action, "assign" | "reset"),
         "obs_control" => action == "forget",
         "manage" => matches!(action, "transfer" | "revoke" | "propose"),
         "stem_cache" => !v["limit"].is_null(),

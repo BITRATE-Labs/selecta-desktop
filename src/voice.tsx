@@ -6,7 +6,9 @@ import { Icon } from "./icons";
 import { Avatar } from "./room-people";
 import { canPickOutput, voiceDevices } from "./voice-audio";
 import { sameDevice, type Device } from "./voice-settings";
-import { eventCode, keyName, refusedKey } from "./voice-talk";
+import { backgroundKey } from "./keyboard-bindings";
+import { labelFor, useKeymap, withKey } from "./shortcuts";
+import { TalkAssignment } from "./shortcut-editor";
 import { voiceRoster } from "./voice-policy";
 import {
   blocked,
@@ -27,7 +29,6 @@ import {
   openMic,
   openOutput,
   openSheet,
-  pickKey,
   playToCrowd,
   press,
   setDeaf,
@@ -52,6 +53,7 @@ const desktop = "__TAURI_INTERNALS__" in window;
 const go = (work: Promise<unknown>) => void work.catch(complain);
 
 function TalkButton() {
+  const map = useKeymap();
   useVoice();
   const label = talk.onAir ? "On air" : blocked ? "You’re muted" : "Talk";
   const toggle = settings.style === "toggle";
@@ -69,7 +71,7 @@ function TalkButton() {
       data-hint={
         talk.onAir
           ? "Voice chat mic paused"
-          : (toggle ? "Press · " : "Hold · ") + keyName(settings.key)
+          : withKey(toggle ? "Press" : "Hold", labelFor("talk", map))
       }
       onPointerDown={(e) => {
         if (e.button !== 0 || !e.isPrimary || !byHand(e)) return;
@@ -449,52 +451,6 @@ function Pick({
     </label>
   );
 }
-function KeyPicker() {
-  const [waiting, wait] = useState(false);
-  const [error, say] = useState("");
-  useEffect(() => {
-    if (!waiting) return;
-    pickKey(true);
-    const take = (e: KeyboardEvent | MouseEvent) => {
-      // Left click still works the sheet.
-      if ("button" in e && e.button === 0) return wait(false);
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const code = eventCode(e as KeyboardEvent & MouseEvent);
-      wait(false);
-      if (code === "Escape") return;
-      if (keyName(code)) {
-        say("");
-        change({ key: code });
-      } else say(refusedKey);
-    };
-    window.addEventListener("keydown", take, true);
-    window.addEventListener("mousedown", take, true);
-    return () => {
-      pickKey(false);
-      window.removeEventListener("keydown", take, true);
-      window.removeEventListener("mousedown", take, true);
-    };
-  }, [waiting]);
-  return (
-    <div className="voiceRow">
-      <span>Key</span>
-      <button
-        type="button"
-        data-id="voice-key"
-        aria-live="polite"
-        onClick={() => wait(true)}
-      >
-        {waiting ? "Press a key or mouse button…" : keyName(settings.key)}
-      </button>
-      {error && (
-        <small className="bad" role="alert">
-          {error}
-        </small>
-      )}
-    </div>
-  );
-}
 function Range({
   label,
   value,
@@ -831,26 +787,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
               </div>
               {settings.mode === "push" ? (
                 <>
-                  <KeyPicker />
-                  <div className="voiceRow">
-                    {(
-                      [
-                        ["hold", "Hold"],
-                        ["toggle", "Press on, press off"],
-                      ] as const
-                    ).map(([style, title]) => (
-                      <label key={style} className="voiceCheck">
-                        <input
-                          type="radio"
-                          name="voice-style"
-                          data-id={"voice-style-" + style}
-                          checked={settings.style === style}
-                          onChange={() => change({ style })}
-                        />
-                        {title}
-                      </label>
-                    ))}
-                  </div>
+                  <TalkAssignment />
                   <details>
                     <summary>More key options</summary>{" "}
                     {settings.style === "hold" && (
@@ -864,7 +801,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                         onChange={(tail) => change({ tail })}
                       />
                     )}
-                    {desktop ? (
+                    {desktop && backgroundKey(settings.key) ? (
                       <>
                         <Check
                           label="Works in other windows"

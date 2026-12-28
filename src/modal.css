@@ -1,0 +1,39 @@
+/* Reserve space even when a custom heading fills the full width. */
+dialog[data-dismissal] > .popHead {
+  padding-inline-end: max(26px, 1.5rem);
+}
+
+dialog[data-dismissal] button.modalDismiss {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #b5c4d7;
+  box-shadow: none;
+}
+dialog[data-dismissal] button.modalDismiss:is(:hover, :focus-visible):enabled {
+  background: #c4dcff18;
+  color: #fff;
+}
+dialog[data-dismissal] button.modalDismiss:focus-visible {
+  outline: 2px solid var(--accent, #7de9dc);
+  outline-offset: -1px;
+}
+dialog[data-dismissal]:has(> .settingsPage) > .popHead,
+dialog.mapDesk[data-dismissal] .mapTitle {
+  padding-inline-end: calc(var(--window-tools, 0px) + 46px);
+}
+dialog[data-dismissal]:is(:has(> .settingsPage), .mapDesk) button.modalDismiss {
+  inset-inline-end: calc(var(--window-tools, 0px) + 5px);
+}

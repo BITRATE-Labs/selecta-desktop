@@ -171,7 +171,7 @@ function decksMenu(
     },
     ...shown.map((i) => ({
       name: "Load selection on " + letter(i),
-      key: String(i + 1),
+      key: keys.load(i),
       unavailable: !can(i) || !layout.library,
       run: () => loadTrack(i),
     })),
@@ -377,7 +377,7 @@ function sessionMenu(
       name: "Clip recording…",
       hidden: !active?.[2],
       icon: "cut",
-      key: "Ctrl+Shift+C",
+      key: keys.clip,
       unavailable: active?.[3] || !!busy,
       run: () => show("clip"),
     },

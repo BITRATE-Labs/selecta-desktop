@@ -107,7 +107,7 @@ impl Desk {
             }
             "native_resolve" => self.resolve_native(v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
-            | "cues" | "pads" | "bank" | "pad" => self.library_request(cmd, v),
+            | "track_tags" | "cues" | "pads" | "bank" | "pad" => self.library_request(cmd, v),
             #[cfg(windows)]
             "drop_files" => self.accept_file_drop(v),
             "playlist_export" => self.export_playlist(v),
@@ -222,6 +222,7 @@ impl Desk {
             "devices" => self.set_devices(v),
             "dual" => done(self.dual(field(v, "side")?)),
             "midi" => Ok(self.midi.report()),
+            "midi_decks" => self.midi.assign_decks(self, v),
             "midi_pickup" => done(self.midi.configure_pickup(v)),
             "midi_ports" => self.midi.port_report(self),
             "midi_patch" => self.set_midi_ports(v),

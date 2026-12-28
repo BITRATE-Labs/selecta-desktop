@@ -52,12 +52,22 @@ impl Core {
     // buffer instead of serializing 384,000 JSON numbers, and copy it after
     // releasing every lock.
     pub fn waveform(&self, id: Id) -> Result<Vec<u8>> {
+        self.waveform_with_detail(id, false)
+    }
+    pub fn waveform_with_detail(&self, id: Id, detailed: bool) -> Result<Vec<u8>> {
+        let draw = |clip: &Clip| {
+            if detailed {
+                clip.display_wave()
+            } else {
+                clip.wave()
+            }
+        };
         // This computer's own copy is whole, also while a room sends the same.
         // Another computer of this DJ sends its whole picture first.
         let arriving = self.lib.arriving(id).map(|track| track.clip.clone());
         let own = self.lib.cached(id).or(arriving);
         if let Some(clip) = own.or_else(|| self.clip(id)) {
-            return Ok(clip.wave());
+            return Ok(draw(&clip));
         }
         // A replay keeps an outline of each track for computers without it.
         let history = match &*self.mode.lock() {
@@ -68,7 +78,7 @@ impl Core {
             let swings = Clip::even_swings(peaks);
             return Ok([peaks.as_flattened(), swings.as_flattened()].concat());
         }
-        Ok(self.lib.load(id)?.wave())
+        Ok(draw(self.lib.load(id)?.as_ref()))
     }
 
     pub fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {

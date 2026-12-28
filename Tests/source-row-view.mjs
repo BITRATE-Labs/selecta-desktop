@@ -8,6 +8,7 @@ import process from "node:process";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { viewFixture, installDesk, waitForDesk } from "./view-fixture.mjs";
+import { selectionOutline } from "./selection-outline.mjs";
 import { mock } from "./fake-desk.mjs";
 const suite = viewFixture("row", process.argv[2]);
 const server = await suite.serve(process.argv[3]);
@@ -157,6 +158,7 @@ try {
   await open(linked);
   await burst(["backview"], ["backview"]);
   same(await driven("controllerPane"), "0");
+  await selectionOutline(edge.page, ".shelf.controllerPane");
   await sourceOption(true);
   await open(linked);
   await click('#sources-0 [data-section="xml"]');
@@ -214,11 +216,15 @@ try {
   same(all.slice(14, 19), [
     ...["Requests", "Rekordbox | 600", "All Rekordbox", "Year 0", "Year 1"],
   ]);
-  // The row is no higher than the old heading.
+  // The Vault adds exactly one shortcut. Keep the rest within the old height.
+  const vault = await e(
+    `document.querySelector("#sources-0 [data-source=vault]").getBoundingClientRect().height`,
+  );
+  same(vault, 22);
   const top = `document.querySelector("#sources-0 .sourcesWindow").getBoundingClientRect().top-document.querySelector("#sources-0").getBoundingClientRect().top`;
   const height = await e(top);
   console.log("The first source starts at " + height + " px");
-  same(height <= 96, true);
+  same(height - vault <= 96, true);
   await shot("alone");
 
   // A click scrolls to a source. Only real folders indent.

@@ -95,8 +95,8 @@ function needsMix(
     !!old ||
     plan.force > 0 ||
     soft < 1 ||
-    cells > 1 ||
-    (broke > 0 && dropAge < 9) ||
+    (feed.cells.division.mode !== "off" &&
+      (cells > 1 || (broke > 0 && dropAge < 9))) ||
     dark > 0 ||
     Math.abs(pull) > 0.0005 ||
     land >= 0
@@ -113,7 +113,8 @@ function controls(
 ) {
   const { punch, drops } = feed.signal;
   // 0 is the logo's colour, 1 the track's own, and from 2 that of its cell.
-  const cell = feed.cells.decks.indexOf(feed.signal.momentDeck),
+  const divided = feed.cells.division.mode !== "off";
+  const cell = divided ? feed.cells.decks.indexOf(feed.signal.momentDeck) : -1,
     mine = plan.tinted ? (cell < 0 ? 1 : cell + 2) : 0;
   return [
     old ? plan.kind : 0,
@@ -128,7 +129,7 @@ function controls(
     land,
     (0.3 + 0.7 * soft) * punch,
     drops % 600,
-    feed.signal.broke * soft,
+    divided ? feed.signal.broke * soft : 0,
     mine,
     pull,
     rate,

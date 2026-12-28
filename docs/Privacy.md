@@ -33,9 +33,15 @@ When you confirm **Go live**, Selecta sends the master mix and live picture to V
 
 A B2B room connects every computer through a relay on Cloudflare at `selecta-rooms.basicbit.net`.
 
+DJs in a room, including those who join later, can see when it started and the latest 99 joins and departures, including display names when supplied. This history is kept in memory for the life of the room. Listeners do not receive the history.
+
 **Private rooms** (the default) are encrypted with a key that comes from the room code. The relay and its operator can see connection addresses, timing and how much data moves. They can't read the music, track titles, names or deck moves. Everyone in the room hears what you play and can record it. That includes the decoded audio of any track you load or preview in the room.
 
 **Public rooms** are different. When an owner lists a room, the room name, the owner's DJ name and the listener count are public, along with when it started and its app version. The listing also publishes a listener key so anyone can join. Anyone who reads the list can use that key, including the relay operator. With it they could read what the room sends to listeners: deck moves, names, track titles and audio. Don't list a room you want to keep private.
+
+Library locks are separate from the room’s visibility. Watched music folders and new browser selections start private. One-time desktop imports and linked collections can be shared unless you lock them. An individual lock covers known copies of that exact audio. A playlist lock covers its tracks and their exact copies even in other playlists while they remain members. Lookalike titles alone do not count. **Unlock this version** is an explicit exception for an inherited file. It does not unlock the original.
+
+Room previews are on by default and skip locked tracks. **Share once and load** lets everyone in the room hear and record that load. It leaves the track locked. A later lock cannot take back audio already shared. Pairing your own computers has [separate sharing rules](#your-own-computers).
 
 [B2B rooms](Rooms.md#what-goes-through-the-service) explains the relay in more detail.
 
@@ -43,7 +49,7 @@ A B2B room connects every computer through a relay on Cloudflare at `selecta-roo
 
 Voice chat in a room is separate from the music and off until you join it. Your voice goes straight from your computer to each DJ in the call, encrypted, and never through the relay. That means **those DJs can see your network address**. To find that address, Selecta asks a free Cloudflare server (`stun.cloudflare.com`) when a call starts. It sees your network address and no sound.
 
-Selecta opens your microphone only when you press something. **Just listen** never opens it, and closes it if you choose that during a call. Nothing records voice chat, and it never reaches your recordings, OBS feed or listeners. A desktop capture in OBS, or an app capture of Selecta, can pick it up from your headphones' Windows device, and Selecta warns you when it sees one. While you are in a call with push to talk, Selecta for Windows checks whether your one chosen key is down, also in other windows if you allow it. It reads no other key and stores none.
+Selecta opens your microphone only when you press something. **Just listen** never opens it, and closes it if you choose that during a call. Nothing records voice chat, and it never reaches your recordings, OBS feed or listeners. A desktop capture in OBS, or an app capture of Selecta, can pick it up from your headphones' Windows device, and Selecta warns you when it sees one. During push to talk, Selecta for Windows can watch a single supported key or mouse button in other windows if you allow it. When that key is down, it checks modifier keys so a shortcut like Ctrl+F8 cannot accidentally trigger plain F8. Letter keys, combinations and the audience mic shortcut work only with Selecta in front. The app saves your assignments locally and keeps no log of key presses.
 
 ## Your own computers
 
@@ -61,9 +67,13 @@ A read-only browser visit is separate from Vault and from pairing computers. Onc
 
 You can play music and join rooms without an account. If you choose to sign in, the website asks you to approve this computer. The app keeps a copy of the sign-in protected by your Windows account. A portable copy signs out when you quit. **Sign out** clears this computer’s access and asks the website to remove the sign-in. If that request fails, remove it under **Keys** on the website.
 
-**Keep in my vault** uploads the selected files after review. The app encrypts them before upload. Selecta holds the keys and its operator could open them. A playlist skips private tracks. You can keep a single private track by confirming that choice. Audio stays private in Vault even if you share a playlist.
+**Keep in my vault** uploads the selected files after review. The app encrypts them before upload. Selecta holds the keys and its operator could open them. A playlist skips private tracks. You can keep a single private track by confirming that choice. Audio stays private in Vault even if you share a playlist. The desktop checks a track’s lock again before saving a queued upload. A private track can be saved only when you choose it individually for your private Vault folder.
 
 **Sync** can transfer music added to a linked playlist. It sends the playlist name, order and website track references. Local comments, cues, grids and folder names stay here. The app remembers which local playlists you chose for each account, including interrupted transfers. Signing out leaves any music and playlists already saved on this computer.
+
+**Sync to Vault** can also follow a selection of playlists or your entire eligible library, including new additions and linked libraries. This requires your choice and confirmation. Selecta skips tracks that are private or inherit privacy from a folder or playlist. You can pause the queue and change what you follow. Removing a local file leaves the Vault copy intact. Downloads start private on this computer.
+
+**Check release** opens a review on the website. Starting an optional catalogue check sends the displayed artist, title and available recording details such as duration or ISRC for lookup. The search excludes file paths, audio, playlist memberships, cues and personal annotations. It can suggest corrections. Saving is a separate step.
 
 Selecta account **Friends** uses the contacts on the website. Sending a friend request shares your profile with that person. Sharing a playlist shows the recipient the names and order of the tracks. Removing a friend leaves existing playlists shared until you remove access to each playlist. Account Friends do not join a room or receive a room invitation automatically.
 
@@ -108,9 +118,9 @@ Turn sharing off to stop reports at once and delete the random ID from this comp
 
 ### Settings in usage reports
 
-In the DJ app, **Include the names of settings I changed** is off until you check it under **Share usage with Selecta**. With both switches on, Selecta can send PostHog one list per visit. The list contains names from a fixed set of settings, such as Visible beats. A setting can appear even if you changed it back to the default. The list leaves out setting values and which Settings pages you opened.
+In the DJ app, **Share usage with Selecta** includes one list of changed setting names per visit. This applies after the Windows notice or when you turn on sharing in the browser DJ app. Selecta draws the names from a fixed set of settings, such as Visible beats. A setting can appear even if you changed it back to the default. The list leaves out setting values, playlist names and which Settings pages you opened.
 
-Turning off **Share usage with Selecta** clears this choice too. The listening and download pages never send the list.
+An earlier choice that excluded setting names stays in effect until you turn sharing off and back on in the DJ app. Turning sharing off stops both reports. The listening and download pages never send the list.
 
 ## Problem reports
 

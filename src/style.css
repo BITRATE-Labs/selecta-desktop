@@ -641,11 +641,62 @@ header nav {
   color: var(--accent);
   padding: 3px 6px;
 }
+.workspaceBody {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.workspaceBody[data-axis="x"],
+[data-band][data-axis="x"] {
+  flex-direction: row;
+}
+.workspaceBody[data-axis="y"],
+[data-band][data-axis="y"] {
+  flex-direction: column;
+}
+.workspaceBody[data-library="above"] .crate.away {
+  transform: translateY(-100%);
+}
+.workspaceBody[data-axis="x"] {
+  --lanes-h: clamp(84px, var(--waves-h), 34vh);
+}
+.workspaceBody[data-axis="x"] > .performance {
+  height: auto;
+  flex: 1 1 0;
+  min-width: var(--min-performance);
+}
+.workspaceBody[data-axis="x"] > .crate {
+  flex: 0 1 max(360px, var(--shelf-width));
+  min-width: 360px;
+}
+.workspaceBody[data-axis="x"] .crate.away {
+  transform: translateX(100%);
+}
+.workspaceBody[data-library="left"] .crate.away {
+  transform: translateX(-100%);
+}
+.workspaceBody[data-axis="x"] > .divider {
+  height: auto;
+  width: 7px;
+  cursor: col-resize;
+}
+.workspaceBody[data-axis="x"] > .divider.fixed {
+  cursor: default;
+}
+.workspaceBody[data-axis="x"] > .divider i {
+  width: 3px;
+  height: 64px;
+}
+.prefBody .dockNote {
+  color: var(--muted);
+  display: block;
+  margin: 4px 0 10px;
+}
 .performance {
   height: var(--size);
   flex: none;
   display: flex;
-  flex-direction: column;
   min-height: 0;
   gap: 0;
   background: #050709;
@@ -689,7 +740,6 @@ header nav {
 .deckColumn {
   flex: 1 1 0;
   display: flex;
-  flex-direction: column;
   gap: 2px;
   min-width: 0;
   min-height: 0;
@@ -751,6 +801,25 @@ footer select {
 footer select {
   padding-bottom: 3px;
 }
+footer .liveLoadControls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+}
+footer button.liveEntry {
+  width: 7.7em;
+  flex: none;
+  white-space: nowrap;
+  color: var(--accent);
+  background: #132a2d;
+  border-color: #295152;
+}
+footer button.liveEntry[aria-pressed="true"] {
+  color: var(--amber);
+  background: #32291b;
+  border-color: #75562e;
+}
 footer button.liveLoadToggle {
   flex: none;
   gap: 5px;
@@ -794,12 +863,40 @@ footer .state {
   background: var(--green);
 }
 .pair {
+  flex: none;
   border-left: 1px solid var(--line);
   padding-left: 12px;
   gap: 2px;
 }
 footer .guide.bare {
   color: #ffda8c;
+}
+/* Keep the whole pair and mic state readable ahead of optional labels. */
+footer[data-without~="help"] > button:last-child span,
+footer[data-without~="monitor"] .monitorPicker span,
+footer[data-without~="monitor"] .speakerLevel button span,
+footer[data-without~="mark"] > [data-id="mark-mix"] span,
+footer[data-without~="library"] > [data-id="toggleLibrary"] span {
+  display: none;
+}
+footer[data-without~="monitor"] .monitorPicker button:first-child svg {
+  display: block;
+}
+footer[data-without~="gaps"] {
+  gap: 6px;
+}
+footer[data-without~="gaps"] .pair {
+  padding-left: 5px;
+}
+footer[data-without~="audio"] > .audioDetail:not(.bad) {
+  font-size: 0;
+}
+footer[data-without~="padding"] {
+  gap: 3px;
+  padding-inline: 3px;
+}
+footer[data-without~="padding"] button.bare {
+  padding-inline: 2px;
 }
 .recordStopped {
   position: fixed;

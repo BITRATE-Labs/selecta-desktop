@@ -79,6 +79,26 @@ const calls = (op) =>
   drawn.filter(([name]) => name === op).map((row) => row.slice(1));
 const words = () => calls("fillText").map((row) => row[0]);
 
+test("short lanes keep phrase text clear of the playhead and left edge", () => {
+  for (const at of [12, 250, 275, 499]) {
+    const painter = new Painter(new Canvas());
+    drawn.length = 0;
+    painter.setup({
+      ...lane,
+      h: 36,
+      notes: [],
+      sections: [{ at, kind: "drop", label: "Drop 1/10", diamond: true }],
+    });
+    painter.draw(undefined, 0);
+    const text = calls("fillText").find(([value]) => value === "Drop 1/10");
+    assert.ok(text);
+    const x = text[1],
+      right = x + 9 * 7;
+    assert.ok(x >= 0 && right <= 500, "keep the label whole at " + at);
+    assert.ok(x > 255 || right < 245, "reserve the playhead at " + at);
+  }
+});
+
 test("the private margin is fixed across text changes, but absent on short and overview lanes", () => {
   for (const [h, overview, notes, markers, top] of [
     [72, false, flags, true, 12],

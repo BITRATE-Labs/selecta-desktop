@@ -51,6 +51,7 @@ import "../set-editor.css";
 import "../tracklist.css";
 import "../style.css";
 import "../controller.css";
+import "../room-decks.css";
 import "../display.css";
 import "../deck-tools.css";
 import "../midi-learn.css";

@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useMemo, useLayoutEffect } from "react";
 import { songMap, type Snapshot, type Library, send, complain } from "../api";
 import { reconcilePlays } from "../music";
 import { browse } from "../rekordbox";
+import { withTrackTags } from "../track-tags";
 import { useEnrichment } from "../enrichment";
 import { applyTags, readTags, linkedTags, type LocalTags } from "../local-tags";
 import type { RefObject } from "react";
@@ -28,16 +29,16 @@ export function useLibrary() {
   });
   const enriched = useEnrichment(rawLibrary);
   const lib = useMemo(() => {
-    if (!tags.size) return enriched;
+    if (!tags.size) return withTrackTags(enriched);
     const edits = linkedTags(
       tags,
       enriched.catalog?.native_ids,
       songMap(enriched.songs),
     );
-    return {
+    return withTrackTags({
       ...enriched,
       songs: enriched.songs.map((song) => applyTags(song, edits)),
-    };
+    });
   }, [enriched, tags]);
   return { lib, rawLibrary, library, setTags };
 }

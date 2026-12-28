@@ -20,20 +20,122 @@
 /* Keep both actions in view on short windows, even at large text sizes. */
 dialog:has(.welcome.setupWelcome) {
   width: min(96rem, 95vw);
-  height: min(46rem, 92vh);
+  height: min(62rem, 94vh);
   padding-block: min(3.5vh, 22px);
 }
 .welcome.setupWelcome {
-  font-size: clamp(10px, 1rem, 3vh);
-  padding-bottom: clamp(0px, 10vh - 46px, 4rem);
+  font-size: clamp(10px, 1rem, min(2vh, 1.4vw));
+  padding-bottom: min(2vh, 1rem);
 }
 dialog .setupWelcome.welcome input.welcomeName {
   margin-block: 0 min(1rem, 2vh);
   padding-bottom: min(0.6rem, 1vh);
-  font-size: min(8em, 13vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
+  font-size: min(7em, 11vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
 }
 .setupWelcome input::placeholder {
   color: #8491a3;
+}
+.deckPresets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1em;
+  min-width: 0;
+  margin: 0 auto;
+  width: min(74em, 100%);
+  padding: 0;
+  border: 0;
+}
+.deckPresets legend {
+  padding: 0.45em 0 0.8em;
+  margin: auto;
+  font-size: 1.45em;
+  font-weight: 550;
+}
+dialog .setupWelcome .deckPresets label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: 0.65em 0.9em;
+  margin: 0;
+  padding: 1.55em;
+  font-size: 1em;
+  text-align: left;
+  white-space: normal;
+  border: 1px solid #435164;
+  border-radius: 8px;
+  background: #151d27;
+  cursor: pointer;
+}
+dialog .deckPresets label:has(:checked) {
+  border-color: var(--accent);
+  background: #122e30;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+dialog .deckPresets label:hover {
+  border-color: var(--accent);
+}
+.deckPresets label:has(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+dialog .deckPresets input[type="radio"] {
+  margin: 0;
+  width: 1.65em;
+  height: 1.65em;
+  font-size: inherit;
+  accent-color: var(--accent);
+}
+.deckPresets strong {
+  font-size: 1.75em;
+  color: var(--ink);
+}
+.deckPresets span {
+  grid-column: 1 / -1;
+  font-size: 1.35em;
+  line-height: 1.42;
+  color: #bdcbd9;
+}
+@media (max-width: 580px) {
+  .deckPresets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 580px) {
+  dialog:has(.welcome.setupWelcome) {
+    padding-block: 8px;
+  }
+  dialog:has(.setupWelcome) .popHead {
+    margin-bottom: 4px;
+  }
+  dialog:has(.setupWelcome) .popHead h2 {
+    font-size: min(2.1rem, 6vh);
+  }
+  .welcome.setupWelcome {
+    padding-bottom: 0;
+  }
+  .deckPresets legend {
+    padding-block: 0 0.4em;
+  }
+  dialog .setupWelcome .deckPresets label {
+    gap: 0.3em 0.7em;
+    padding: 0.9em;
+  }
+  .deckPresets span {
+    font-size: 1.16em;
+    line-height: 1.28;
+  }
+  .welcome.setupWelcome .welcomeActions {
+    gap: 0;
+    margin-top: 0.65em;
+  }
+  .welcome.setupWelcome button.primary {
+    min-height: 44px;
+    font-size: 1.6em;
+  }
+  .welcome.setupWelcome button.bare {
+    font-size: 1.25em;
+  }
 }
 .setupWelcome .welcomeActions {
   flex-direction: column;

@@ -87,6 +87,7 @@ struct Shelf {
     #[serde(skip)]
     temporary_lists: HashSet<String>,
     local: Local,
+    track_tags: catalog::tags::TagLibrary,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     notes: HashMap<String, catalog::Notes>,
     playlists: Vec<selecta_room::playlists::List>,
@@ -121,6 +122,7 @@ impl Default for Shelf {
             temporary: HashMap::new(),
             temporary_lists: HashSet::new(),
             local: Local::new(),
+            track_tags: Default::default(),
             notes: HashMap::new(),
             playlists: vec![],
             playlist_references: Default::default(),
@@ -170,6 +172,7 @@ pub struct Desk {
     incoming: Option<Vec<Stereo>>,
     separate: bool,
     speakers: Speakers,
+    listener_volume: Option<f32>,
     block: Vec<Output>,
     audio: Vec<f32>,
     device: u64,
@@ -302,6 +305,7 @@ impl Desk {
             recent: VecDeque::new(),
             separate: false,
             speakers: Speakers::new(RATE, value.speakers),
+            listener_volume: None,
             core,
             saved,
             edited: false,

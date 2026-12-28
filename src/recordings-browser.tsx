@@ -370,7 +370,7 @@ export function Takes({
   }
   if (clip) return <ClipEditor {...clip} s={s} close={() => cut(undefined)} />;
   return (
-    <Pop title="Recordings" close={busy ? () => {} : close}>
+    <Pop title="Recordings" close={close} dismissal={busy ? "locked" : "any"}>
       {error && (
         <p role="alert" className="bad">
           {error}

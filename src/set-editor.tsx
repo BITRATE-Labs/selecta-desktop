@@ -95,7 +95,7 @@ export function SetEditor({
     }
   }
   return (
-    <Pop title="Edit set" close={close}>
+    <Pop title="Edit set" close={close} dismissal="explicit">
       <div className="setEditor">
         <div className="setToolbar">
           <strong>Set range</strong>

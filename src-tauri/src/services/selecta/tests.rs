@@ -172,6 +172,17 @@ fn ask(session: &Session, v: Value) -> Result<Value> {
 fn approved(fake: &Arc<Fake>, session: &Session) {
     let state = ask(session, json!({"op":"sign_in"})).unwrap();
     assert_eq!(state["pending"], json!({"code":"AB12-CD34"}));
+    assert!(
+        session
+            .state
+            .lock()
+            .pending
+            .as_ref()
+            .unwrap()
+            .page
+            .query_pairs()
+            .any(|(name, value)| name == "return" && value == "desktop")
+    );
     fake.approved.store(true, Ordering::SeqCst);
     let state = ask(session, json!({"op":"poll"})).unwrap();
     assert_eq!(state["name"], "Test DJ");
@@ -332,8 +343,20 @@ fn refusals_say_what_to_do_and_keep_their_reason() {
 #[test]
 fn a_test_profile_never_signs_in() {
     let s = Session::new(false, None);
-    for op in ["sign_in", "poll", "account", "open_page"] {
+    for op in ["sign_in", "poll", "account", "open_page", "release"] {
         assert!(s.handle(&Mode::Offline, &json!({"op":op})).is_err());
     }
     assert!(!s.active());
+}
+
+#[test]
+fn release_review_only_opens_an_exact_file_on_the_website() {
+    let site = Site::live();
+    let page = site.release_page("file_1").unwrap();
+    assert_eq!(page.origin(), site.web.origin());
+    assert_eq!(page.path(), "/library/file_1");
+    assert_eq!(page.query(), Some("check=release"));
+    for bad in ["", "..", "a/b", "?track=1", "https://example.invalid"] {
+        assert!(site.release_page(bad).is_err());
+    }
 }

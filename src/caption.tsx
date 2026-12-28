@@ -1,14 +1,7 @@
 import { Friends } from "./friends";
 import { version as appVersion } from "../package.json";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Avatar } from "./room-people";
 import { getVrdexProfile, showVrdexPictures } from "./vrdex-data";
 import { savedName, saveName } from "./name-step";
@@ -19,7 +12,8 @@ import { Logo } from "./widgets";
 import { request } from "./window-tools";
 import { useUpdates } from "./updates";
 import { PlayRequests } from "./audience";
-import { keys } from "./shortcuts";
+import { keys, withKey } from "./shortcuts";
+import { useBarFit } from "./fit-bar";
 import "./caption.css";
 
 function isBar(e: MouseEvent) {
@@ -36,38 +30,6 @@ const spare =
   "names words menus clip panels visuals modes clock labels signs icons".split(
     " ",
   );
-// All that is left over goes to the profile's drag area, so its width alone
-// tells whether the rest fits.
-function useFit() {
-  const header = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const bar = header.current!;
-    const space = bar.querySelector(".captionSpace")!;
-    let n = 0;
-    let frame = 0;
-    const fits = (without: number) => {
-      n = without;
-      bar.dataset.without = spare.slice(0, n).join(" ");
-      return space.clientWidth >= 56;
-    };
-    const fit = () => {
-      while (n && fits(n - 1));
-      while (!fits(n) && n < spare.length) n++;
-    };
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fit);
-    });
-    observer.observe(space);
-    fit();
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, []);
-  return header;
-}
-
 // Renders nothing until a newer version is known. Never forces a restart.
 function UpdateButton({ open }: { open: () => void }) {
   const { state, restarting } = useUpdates();
@@ -121,7 +83,7 @@ export function Caption({
         void invoke("caption", { action: { roomTitle: "" } }).catch(complain);
     };
   }, [title]);
-  const header = useFit();
+  const header = useBarFit(".captionSpace", 56, spare);
   useEffect(() => {
     const altSpace = (e: KeyboardEvent) => {
       // The desktop title bar has its own menu. Keep left Alt from
@@ -301,7 +263,7 @@ export function ProfileControl({
         )}
         <button
           className="bare"
-          data-hint={"Settings · " + keys.settings}
+          data-hint={withKey("Settings", keys.settings)}
           onClick={() => {
             close();
             openSettings();

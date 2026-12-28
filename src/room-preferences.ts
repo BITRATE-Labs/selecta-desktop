@@ -5,6 +5,7 @@ export type Listing = {
   requests: boolean;
   reactions: boolean;
   openControl: boolean;
+  splitDecks: boolean;
 };
 const title = "selecta-last-room-title-v2";
 export function roomDefaults(): Listing {
@@ -24,6 +25,7 @@ export function roomDefaults(): Listing {
     requests: getSetting("room.requests"),
     reactions: getSetting("room.reactions"),
     openControl: getSetting("room.openControl"),
+    splitDecks: getSetting("room.splitDecks"),
   };
 }
 export function rememberRoom({ name, ...change }: Partial<Listing>) {

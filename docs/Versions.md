@@ -99,6 +99,8 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.21** is in development. Hot cues can start playback, a completed waveform drag can carry its final position, and the sending DJ can choose whether a jog turn releases Sync. The room can assign decks on join. DJs share master processing and a timestamped history of arrivals and departures. The room clock and every desktop and browser in the set need 2.21. Older recordings keep their earlier gesture timing.
+
 **Room 2.20** came with Selecta 0.8.1. Every computer in a room mixes the audio itself, so everyone must follow the same Sync rules. Shared playlists list tracks their owner has not opened yet, with new messages. A DJ joining from a browser gets earlier moves from the room clock to reproduce the same mix. The clock also sends the audience mic to everyone at the same point in the music. Everyone needs 2.20, including browser listeners. An older copy is told that the room needs a newer version, and a 2.20 copy says so when the host’s Selecta is older.
 
 New recordings use replay format 8. Older recordings keep the Key Lock and Sync they were made with. Opening a recording leaves the original files untouched.

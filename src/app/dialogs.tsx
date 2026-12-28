@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { DeskAnalytics } from "../analytics-ui";
 import { StartupRoom } from "../startup-room";
 import { ControllerAudio } from "../controller-audio";
@@ -69,6 +70,7 @@ export function AudioDialogs({
   show,
   titleOf,
 }: PanelProps & { show: ShowPanel; titleOf: SongTitle }) {
+  const [learnTarget, startLearn] = useState<string>();
   return (
     <>
       {(modal === "audio" || modal === "master" || modal === "phones") && (
@@ -83,15 +85,25 @@ export function AudioDialogs({
           s={s}
           title={titleOf}
           close={close}
-          choose={() => show("mapping")}
+          choose={(target) => {
+            startLearn(target);
+            show("mapping");
+          }}
         />
       )}
       {modal === "mapping" && (
         <LearnDecks
+          initial={learnTarget}
           s={s}
           title={titleOf}
-          close={close}
-          settings={() => show("midi")}
+          close={() => {
+            startLearn(undefined);
+            close();
+          }}
+          settings={() => {
+            startLearn(undefined);
+            show("midi");
+          }}
         />
       )}
     </>
@@ -114,7 +126,9 @@ export function HelpDialogs({
 }) {
   return (
     <>
-      {modal === "help" && <Help close={close} />}
+      {(modal === "help" || modal === "shortcuts") && (
+        <Help edit={modal === "shortcuts"} close={close} />
+      )}
       {modal === "text" && <TextSize size={textSize} close={close} />}
       {modal === "headset" && <Headset close={close} />}
       {modal === "updates" && (

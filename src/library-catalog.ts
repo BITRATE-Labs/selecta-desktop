@@ -71,6 +71,10 @@ export type Imported = {
   issue: string;
 };
 export type Edits = {
+  selecta_grid?: boolean;
+  source_grid?: { bpm: number; grid: number; has_grid: boolean };
+  follows_linked?: string[];
+  linked_grid?: { bpm: number; grid: number; length: number };
   phrase_anchor?: number | null;
   primary_drop?: number | null;
   phrases?: import("./api").PhraseOverride[];
@@ -126,6 +130,7 @@ export const linkSource = (key: "xml" | Provider): Source => ({
   name: key === "xml" ? "Rekordbox" : providerNames[key],
 });
 export type Catalog = {
+  track_tags?: import("./track-tags").TagLibrary;
   folders?: { key: string; name: string }[];
   shelf?: Record<
     string,
@@ -324,7 +329,16 @@ function privateTracks(catalog: Catalog | undefined, sources: Sources) {
     if (locked.has(list.key))
       for (const row of list.rows) privateFromList.add(row.id);
   }
-  return { privateMarks, covered, privateFromList };
+  // An identical recording elsewhere can be covered without being a member.
+  // Unlike a member, that version can be explicitly unlocked on its own.
+  const protectedByList = (id: string) => {
+    const source = catalog?.private_from?.[id];
+    return (
+      privateFromList.has(id) ||
+      (!!source && (locked.has(source) || privateFromList.has(source)))
+    );
+  };
+  return { privateMarks, covered, privateFromList, protectedByList };
 }
 
 function addMissingImports(songs: Song[], raw: Record<string, Imported>) {
@@ -354,10 +368,8 @@ export function decorate(lib: Library): Library {
   lib = withShelf(lib, sources);
   const { raw, from } = importedTracks(sources);
   const songs = playlistSongs(lib);
-  const { privateMarks, covered, privateFromList } = privateTracks(
-    lib.catalog,
-    sources,
-  );
+  const { privateMarks, covered, privateFromList, protectedByList } =
+    privateTracks(lib.catalog, sources);
   const vault = new Set(lib.catalog?.selecta_vault);
   addMissingImports(songs, raw);
   const demos = new Set([lib.demos, lib.practice].flat());
@@ -374,13 +386,20 @@ export function decorate(lib: Library): Library {
     songs: songs.map((s) => {
       const source = raw[s.id],
         meta = { ...s.meta, ...source?.fields };
+      const privateList = protectedByList(s.id);
       return {
         ...s,
         vaulted: vault.has(s.id),
+        vaultFile: vault.has(s.id)
+          ? lib.catalog?.selecta_files?.[s.id]
+          : undefined,
         privateTrack:
-          privateMarks.has(s.id) ||
-          (covered.has(s.id) && !privateFromList.has(s.id)),
-        privateList: privateFromList.has(s.id),
+          privateMarks.has(s.id) || (covered.has(s.id) && !privateList),
+        privateList,
+        inheritedLock:
+          covered.has(s.id) &&
+          !privateMarks.has(s.id) &&
+          !privateFromList.has(s.id),
         meta,
         mine: lib.catalog?.local[s.id],
         notes: lib.catalog?.notes?.[s.id],

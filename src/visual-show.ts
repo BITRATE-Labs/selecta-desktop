@@ -1,5 +1,5 @@
 import type { Direction } from "./shader/director";
-import { parseLayout, type Zone } from "./stage-layout.ts";
+import { parseLayout, uprightPillars, type Zone } from "./stage-layout.ts";
 
 export type Venue = "simple" | "orbit";
 export type VisualScene = {
@@ -141,12 +141,13 @@ export function assign(
   const scene = shaderId(file);
   if (scene) {
     // Pillars side by side show one wide picture between them.
-    const pillars = s.zones.filter(
+    const zones = uprightPillars(s.zones, ...s.size, ids);
+    const pillars = zones.filter(
       (z) => ids.includes(z.id) && z.style === "pillar",
     );
     return {
       ...s,
-      zones: s.zones.map((z) => {
+      zones: zones.map((z) => {
         if (!ids.includes(z.id) || z.id === "dmx") return z;
         const next: typeof z = { ...z, content: "shader", scene };
         delete next.src;
@@ -212,6 +213,10 @@ export function loadVenue(
     throw Error(
       "Invalid saved draft for " + venue + ". Check visuals-library.json.",
     );
+  const restore = (s: VisualScene) => {
+    const zones = uprightPillars(s.zones, ...s.size);
+    return zones === s.zones ? s : { ...s, zones };
+  };
   const draft =
     stored && matches(stored.draft)
       ? stored.draft
@@ -226,8 +231,8 @@ export function loadVenue(
     (id) => id !== "dmx" && draft.zones.some((z) => z.id === id),
   );
   return {
-    draft,
-    program,
+    draft: restore(draft),
+    program: program && { ...program, layout: restore(program.layout) },
     banks,
     bank: stored && banks[stored.bank] ? stored.bank : 0,
     tags: stored?.tags ?? {},

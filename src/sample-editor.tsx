@@ -418,6 +418,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
   return (
     <Pop
       title="Sampler"
+      dismissal="explicit"
       close={close}
       heading={
         <h2 className="cutHeading">

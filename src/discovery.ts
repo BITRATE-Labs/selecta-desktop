@@ -133,6 +133,7 @@ export function keyMode(value: unknown): KeyMode {
     : "normal";
 }
 export type Discovery = {
+  styles?: readonly string[];
   keyMode?: KeyMode;
   discover: boolean;
   drops?: UpcomingDrop[];

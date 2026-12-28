@@ -1,3 +1,4 @@
+import { FeatureSteps } from "../feature-steps";
 import { desktopSetup, FirstRun, finishSetup } from "../first-run";
 import {
   type Song,
@@ -15,6 +16,7 @@ import { LinkRecording } from "../link-recording";
 import { type Found } from "../settings";
 import { JumpSetup } from "../pads";
 import { Edit } from "../track-editor";
+import type { TagSource } from "../tag-review";
 import { LinkedLibraries } from "../linked-libraries";
 import { SourceSetup, FolderSetup } from "../source";
 import { canRequestLoad } from "../panels";
@@ -29,6 +31,7 @@ type Selection = ReturnType<typeof useDeckSelection>;
 
 export function DeckEditors({
   s,
+  tags,
   lib,
   selection: { sample, editSample, jumpPage },
   modal,
@@ -37,6 +40,7 @@ export function DeckEditors({
   reload,
 }: {
   s: Snapshot;
+  tags: TagSource;
   lib: Library;
   selection: Selection;
   modal: Panel;
@@ -64,6 +68,7 @@ export function DeckEditors({
             d={b.decks[focus]}
             i={focus}
             snapshot={s}
+            tags={tags}
             song={songs[focus]!}
             close={close}
             updated={reload}
@@ -98,6 +103,9 @@ export function ImportPanels({
 }) {
   return (
     <>
+      {modal === "features" && desktopSetup && (
+        <FeatureSteps close={close} notes={() => show("whats-new")} />
+      )}
       {modal === "setup" && desktopSetup && (
         <FirstRun
           s={s}

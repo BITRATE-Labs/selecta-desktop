@@ -79,6 +79,10 @@ export async function controllerTest(
       await wait(() => el("midi-in"), "controller picker");
     };
     if (name === "flx-models-resume") {
+      check(
+        initial.mapping.routing?.slots.join(",") === "4,7,0,3",
+        "Four channel assignment lost on restart",
+      );
       await openPorts();
       check(
         initial.profile.model === "FLX6" &&
@@ -94,6 +98,10 @@ export async function controllerTest(
         "auto-detect restored",
       );
       await wait(() => el("flx-time"), "jog screen options restored");
+      check(
+        (await midi()).mapping.routing?.slots.join(",") === "0,1,2,3",
+        "A different controller inherited the last assignments",
+      );
       await click("check-start");
       await wait(() => el("checking"), "restored controller check");
       check(!el("test-meters"), "sweep available with no physical light port");
@@ -211,6 +219,112 @@ export async function controllerTest(
         near(track(s, last).fader, 4791 / 16383),
       );
       notes[model] = { deck: last + 1, card, lights: frame.length };
+      if (model === "FLX4") {
+        await click("midi-settings");
+        await wait(() => el("edit-deck-order"), "deck assignment editor");
+        await click("edit-deck-order");
+        for (const key of [
+          "left-1",
+          "left-3",
+          "left-7",
+          "right-2",
+          "right-4",
+          "right-8",
+        ]) {
+          await click("route-" + key);
+        }
+        await click("swap-deck-order");
+        await tag("FLX4Assignments");
+        await click("apply-deck-order");
+        await until(
+          "reversed controller sides",
+          (s) => s.midi_sides?.join(",") === "3,2",
+        );
+        await wait(() => el("select-left-8"), "eight deck order");
+        await click("select-left-8");
+        await until("direct deck select", (s) => s.midi_sides?.[0] === 7);
+        await wait(
+          () => !el("next-left").matches(":disabled"),
+          "available next button",
+        );
+        await click("next-left");
+        await until("wrap left", (s) => s.midi_sides?.[0] === 3);
+        await tag("FLX4Select");
+        await click("learn-next-left");
+        await wait(
+          () => el("mapping-label")?.textContent === "Next deck on left",
+          "Deck Select in MIDI Learn",
+        );
+        await tx(hit(0x9f, 47), "lab-spare");
+        await wait(() => el("assign-binding"), "learn a spare button");
+        await click("assign-binding");
+        await wait(
+          async () => !!(await midi()).mapping.controls["mix.nextleft"],
+          "button saved",
+        );
+        await click("learn-done");
+        await wait(
+          () => !document.querySelector("dialog[open]"),
+          "MIDI Learn closed",
+        );
+        await tx(
+          [
+            [0x9f, 47, 127],
+            [0x9f, 47, 127],
+            [0x9f, 47, 0],
+          ],
+          "lab-spare",
+        );
+        await until(
+          "learned next acts once",
+          (s) => s.midi_sides?.join(",") === "7,2",
+        );
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: ".", code: "Period" }),
+        );
+        await until(
+          "keyboard deck select",
+          (s) => s.midi_sides?.join(",") === "7,6",
+        );
+        await wait(
+          () =>
+            el("clone-7")?.querySelector("span")?.textContent === "L" &&
+            el("clone-6")?.querySelector("span")?.textContent === "R",
+          "reversed deck number labels",
+        );
+        notes.assignments = (await midi()).mapping.routing;
+      } else {
+        await click("midi-settings");
+        await wait(() => el("edit-deck-order"), "four channel editor");
+        await click("edit-deck-order");
+        await wait(() => el("channel-4"), "physical mixer channels");
+        for (const [index, target] of [5, 8, 1, 4].entries()) {
+          const id = "channel-" + (index + 1);
+          select(id, String(target));
+          await wait(
+            () => (el(id) as HTMLSelectElement)?.value === String(target),
+            "channel " + (index + 1),
+          );
+        }
+        await tag("FourChannelOrder");
+        await click("apply-deck-order");
+        await wait(
+          async () =>
+            (await midi()).mapping.routing?.slots.join(",") === "4,7,0,3",
+          "four mixer strips map independently",
+        );
+        await wait(() => el("channel-map-4"), "physical labels");
+        for (const [index, target] of [5, 8, 1, 4].entries()) {
+          check(
+            el("channel-map-" + (index + 1)).querySelector("strong")
+              ?.textContent === String(target),
+            "channel summary",
+          );
+        }
+        await tag("FourChannelAssigned");
+        notes.fourChannels = (await midi()).mapping.routing;
+        await close();
+      }
     }
     return;
   }
@@ -554,7 +668,15 @@ export async function controllerTest(
   );
   await seek(0, start);
   await press(0x97, 0x09);
-  await until("hot cue 10", (s) => near(track(s).pos, start + 3 * beat, 1));
+  const hot = await until("hot cue 10 plays", (s) => {
+    const d = track(s);
+    const elapsed = d.pos - Math.round(start + 3 * beat);
+    return d.playing && elapsed >= 0 && elapsed < HZ;
+  });
+  notes.hotCueStarts = track(hot).starts;
+  check(track(hot).starts === 1, "hot cue did not start exactly once");
+  await press(0x90, 11);
+  await until("pause after hot cue", (s) => !track(s).playing);
   await press(0x97, 0x68);
   await until("sixteenth loop", (s) =>
     near(track(s).loop_out - track(s).loop_in, beat / 16, 0.1),
@@ -609,7 +731,9 @@ export async function controllerTest(
     await press(0x90 + side, 92);
     await confirmMaster(side, true);
   }
-  await tx([...pair(0xb3, 0, 16383), ...hit(0x93, 96)]);
+  // A tempo handoff holds the accepted BPM until the slider catches it.
+  // The first report is just its resting place. Move through centre.
+  await tx([...pair(0xb3, 0, 8192), ...pair(0xb3, 0, 16383), ...hit(0x93, 96)]);
   await until(
     "follower range",
     (s) =>

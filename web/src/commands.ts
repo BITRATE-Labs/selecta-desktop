@@ -60,6 +60,9 @@ export function readMenu(markdown: string) {
 export const midi: {
   read?: () => PickupPreferences;
   write?: (value: PickupPreferences) => Promise<void>;
+  decks?: (
+    edit: import("../../src/controller-decks").OrderChange,
+  ) => Promise<void>;
 } = {};
 export const outputs: {
   refresh?: (choose: boolean) => Promise<void>;
@@ -82,6 +85,8 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
       ),
     midi: () => ({ pickup: midi.read!() }),
     midi_pickup: (args) => midi.write!(args.req as PickupPreferences),
+    midi_decks: (args) =>
+      midi.decks!(args.req as import("../../src/controller-decks").OrderChange),
     // A folder picked (or its files, where the browser can't remember a
     // folder), read here, never uploaded.
     import: (args) => music.import!(args.req as { nested?: boolean }),

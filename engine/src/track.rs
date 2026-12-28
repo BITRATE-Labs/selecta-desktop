@@ -301,6 +301,31 @@ impl Clip {
         out.extend((!p.whole).then_some(0));
         out
     }
+    /// Optional desktop view for a zoomed waveform. Keep the analysis bins,
+    /// controller displays and transfer format independent of screen detail.
+    /// Compute off the audio thread and cap the extra trace at 1,024,000 bytes.
+    pub fn display_wave(&self) -> Vec<u8> {
+        if let Some(pages) = &self.pages {
+            return pages
+                .own
+                .get()
+                .map_or_else(|| self.wave(), |clip| clip.display_wave());
+        }
+        if self.data.is_empty() || self.peaks.is_empty() {
+            return self.wave();
+        }
+        let stride = self.data.len().div_ceil(512_000).max(36);
+        let mut out =
+            Vec::with_capacity(8 + self.peaks.len() * 6 + 2 * self.data.len().div_ceil(stride));
+        out.extend(b"SWV\x01");
+        out.extend((self.peaks.len() as u32).to_le_bytes());
+        out.extend_from_slice(self.peaks.as_flattened());
+        out.extend_from_slice(self.swings.as_flattened());
+        for samples in self.data.chunks(stride) {
+            out.extend(Self::extremes(samples));
+        }
+        out
+    }
     /// As far up as down, for an outline without the sound.
     pub fn even_swings(peaks: &[[u8; 4]]) -> Vec<[u8; 2]> {
         peaks
@@ -337,20 +362,23 @@ impl Clip {
         }
         Self::bands(&self.data[start..end], n.div_ceil(2000), &|| true)
     }
+    fn extremes(samples: &[Stereo]) -> [u8; 2] {
+        let pack = |x: f32| (128. + (x / 2.).abs().sqrt().copysign(x) * 127.).round() as u8;
+        let (mut top, mut bottom) = (f32::MIN, f32::MAX);
+        for [l, r] in samples {
+            top = top.max(l + r);
+            bottom = bottom.min(l + r);
+        }
+        [pack(top), pack(bottom)]
+    }
     pub(crate) fn swings(data: &[Stereo], stride: usize) -> Vec<[u8; 2]> {
         // Rekordbox's RGB columns look like about 1.75 ms of sound each. The
         // whole bin would fill the gaps between hits and bass cycles.
         const GLIMPSE: usize = 84;
-        let pack = |x: f32| (128. + (x / 2.).abs().sqrt().copysign(x) * 127.).round() as u8;
         data.chunks(stride)
             .map(|chunk| {
                 let skip = chunk.len().saturating_sub(GLIMPSE) / 2;
-                let (mut top, mut bottom) = (f32::MIN, f32::MAX);
-                for [l, r] in &chunk[skip..chunk.len().min(skip + GLIMPSE)] {
-                    top = top.max(l + r);
-                    bottom = bottom.min(l + r);
-                }
-                [pack(top), pack(bottom)]
+                Self::extremes(&chunk[skip..chunk.len().min(skip + GLIMPSE)])
             })
             .collect()
     }

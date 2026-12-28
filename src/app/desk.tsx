@@ -2,7 +2,8 @@ import { PhysicalContext } from "../physical";
 import { seen } from "../settings-store";
 import { deskInvite } from "../room-link";
 import { useAutoMix } from "../use-auto-mix";
-import { deckOrder } from "../deck-order";
+import { orderedChannels } from "../room-decks";
+import { deckOrder, customPositions } from "../deck-order";
 import { DeskProviders } from "../desk-providers";
 import { RoomPointers } from "../pointers";
 import { useAnalysis } from "../use-phrases";
@@ -16,6 +17,7 @@ import {
   complain,
 } from "../api";
 import { OpenSampler } from "../sample-editor";
+import { libraryIndex } from "../library-parts";
 import { Logo } from "../widgets";
 import { type EntryPoint } from "../beatport";
 import { TextScale } from "../display";
@@ -34,6 +36,7 @@ import { Reactions } from "../audience";
 import { MixProvider } from "../mix-context";
 import { LibraryNotes } from "../library-note-card";
 import { OpenTags } from "../tag-review";
+import { PersonalTags } from "../track-tag-editor";
 
 import { type Panel } from "./panels";
 import { useKeyboard, useKeyState } from "./keyboard";
@@ -63,8 +66,9 @@ import {
 import { mixerCommands } from "./mixer";
 import { ReviewControls, RoomControls, RecordingControls } from "./transport";
 import { Navigation } from "../desk-navigation";
+import { libraryForVaultChanged } from "../vault-state";
 import { Footer, LibraryBar, Countdown, StatusBar } from "../desk-footer";
-import { deckColumn, StackedWaves, Performance } from "./performance";
+import { deckColumn, StackedWaves, Workspace } from "./performance";
 import { TimelinePane, LibraryPane } from "./browser";
 import { SettingsPanels, RecordingPanels, Notices } from "./settings";
 import { DeckEditors, ImportPanels, SearchPanel } from "./editors";
@@ -85,7 +89,8 @@ import {
   Listener,
 } from "./room";
 import { useLoadChoices, useHistory, useExample } from "./load-state";
-import { useTrackMenu, TrackMenu, DeckBuffers, TagEditor } from "./track-menu";
+import { useTrackMenu, TrackMenu, DeckBuffers } from "./track-menu";
+import { LibraryEditor } from "./library-editor";
 
 export function App({
   menus,
@@ -216,6 +221,14 @@ export function App({
   const loadExample = useExample(latest, byId, lib, put);
   const { request, readingLibrary, audioSettled, settleAudio, reload } =
     useLibraryRead(collection, latest);
+  useEffect(() => {
+    const refresh = () => reload();
+    window.addEventListener("vault-library", refresh);
+    return () => window.removeEventListener("vault-library", refresh);
+  }, [reload]);
+  useEffect(() => {
+    libraryForVaultChanged();
+  }, [lib]);
   const { quiet, usagePending, askUsage } = useLaunch(
     setup,
     s,
@@ -247,7 +260,7 @@ export function App({
   useEndedRoom(s, menuOpen, show);
 
   const mixer = mixerCommands(s, pair, q, autoMix);
-  const { cue, bass, stopAll } = mixer;
+  const { cue, bass, playAll, stopAll } = mixer;
   const keyState = useKeyState();
   function openPlaylist(source: string) {
     close();
@@ -358,7 +371,16 @@ export function App({
   const tracks = deckTracks(s, lib, byId, browser, songs, { put, origins });
   const { can } = tracks;
 
-  const order = deckOrder(shown, layout.mirror, layout.flipRows);
+  const channels = orderedChannels(
+    s,
+    shown,
+    layout.deckOrder,
+    layout.deckSlots,
+  );
+  const order =
+    layout.deckOrder === "custom"
+      ? channels
+      : deckOrder(channels, layout.mirror, layout.flipRows);
   const deck = deckColumn({
     s,
     songs,
@@ -376,6 +398,12 @@ export function App({
   });
 
   const status = busy || notice;
+  const tags = {
+    originals: songMap(collection.rawLibrary.songs),
+    bindings: collection.rawLibrary.catalog?.native_ids,
+    saved: collection.setTags,
+    copies: (id: string) => libraryIndex(lib).copyGroups.get(id),
+  };
   const desk = (
     <OpenSampler.Provider value={review ? null : editSample}>
       <DeskProviders s={s} preset={preset} shown={shown}>
@@ -404,91 +432,7 @@ export function App({
               onContextMenu={(event) => configurePane(event, preferences)}
             >
               <DeckHints />
-              <Caption s={s} openUpdate={() => show("update-offer")}>
-                <MenuBar
-                  items={{
-                    File: menus.fileMenu(
-                      reviewing,
-                      show,
-                      openSettings,
-                      openMusic,
-                      browseTakes,
-                    ),
-                    View: menus.viewMenu(s, deskView, show, preferences),
-                    Decks: menus.decksMenu(
-                      reviewing,
-                      shown,
-                      deskView,
-                      tracks,
-                      show,
-                      preferences,
-                      () => editSample({ id: browser.current?.track()?.id }),
-                    ),
-                    Library: menus.libraryMenu(
-                      reviewing,
-                      busy,
-                      show,
-                      { played, sessionPlays, setPlayed },
-                      { openMusic, folder, searchActive, openBeatport },
-                      patch,
-                      browser,
-                      preferences,
-                    ),
-                    Session: menus.sessionMenu(
-                      s,
-                      live,
-                      busy,
-                      recorder,
-                      show,
-                      capture,
-                      menuOpen,
-                      browseTakes,
-                    ),
-                    Help: menus.helpMenu(show, stepSetup),
-                    ...developmentMenu(),
-                  }}
-                />
-                <ProfileControl
-                  room={live ? room : undefined}
-                  openProfile={() => show("vrdex")}
-                  openSettings={openSettings}
-                />
-                <Reactions />
-                {review ? (
-                  <ReviewControls leftReview={leftReview} retry={retry} />
-                ) : (
-                  <>
-                    <RoomControls
-                      s={s}
-                      show={show}
-                      listener={listener}
-                      canSimplify={canSimplify}
-                      chooseSimple={chooseSimple}
-                    />
-                    <RecordingControls
-                      s={s}
-                      listener={listener}
-                      recorder={recorder}
-                      busy={busy}
-                      capture={capture}
-                      stopAll={stopAll}
-                      show={show}
-                    />
-                  </>
-                )}
-                <Navigation
-                  s={s}
-                  view={deskView}
-                  prefs={prefs}
-                  monitorHost={monitorHost}
-                  busy={busy}
-                  browseTakes={browseTakes}
-                  show={show}
-                  closePrefs={closePrefs}
-                />
-              </Caption>
-              <WindowTools openSettings={openSettings} />
-              <Performance
+              <Workspace
                 s={s}
                 view={deskView}
                 stacked={stacked}
@@ -497,13 +441,170 @@ export function App({
                 mixer={mixer}
                 show={show}
                 deck={deck}
+
+                header={
+                  <>
+                    <Caption s={s} openUpdate={() => show("update-offer")}>
+                      <MenuBar
+                        items={{
+                          File: menus.fileMenu(
+                            reviewing,
+                            show,
+                            openSettings,
+                            openMusic,
+                            browseTakes,
+                          ),
+                          View: menus.viewMenu(s, deskView, show, preferences),
+                          Decks: menus.decksMenu(
+                            reviewing,
+                            shown,
+                            deskView,
+                            tracks,
+                            show,
+                            preferences,
+                            () =>
+                              editSample({ id: browser.current?.track()?.id }),
+                          ),
+                          Library: menus.libraryMenu(
+                            reviewing,
+                            busy,
+                            show,
+                            { played, sessionPlays, setPlayed },
+                            { openMusic, folder, searchActive, openBeatport },
+                            patch,
+                            browser,
+                            preferences,
+                          ),
+                          Session: menus.sessionMenu(
+                            s,
+                            live,
+                            busy,
+                            recorder,
+                            show,
+                            capture,
+                            menuOpen,
+                            browseTakes,
+                          ),
+                          Help: menus.helpMenu(show, stepSetup),
+                          ...developmentMenu(),
+                        }}
+                      />
+                      <ProfileControl
+                        room={live ? room : undefined}
+                        openProfile={() => show("vrdex")}
+                        openSettings={openSettings}
+                      />
+                      <Reactions />
+                      {review ? (
+                        <ReviewControls leftReview={leftReview} retry={retry} />
+                      ) : (
+                        <>
+                          <RoomControls
+                            s={s}
+                            show={show}
+                            listener={listener}
+                            canSimplify={canSimplify}
+                            chooseSimple={chooseSimple}
+                          />
+                          <RecordingControls
+                            s={s}
+                            listener={listener}
+                            recorder={recorder}
+                            busy={busy}
+                            capture={capture}
+                            playAll={playAll}
+                            stopAll={stopAll}
+                            show={show}
+                          />
+                        </>
+                      )}
+                      <Navigation
+                        s={s}
+                        view={deskView}
+                        prefs={prefs}
+                        monitorHost={monitorHost}
+                        busy={busy}
+                        browseTakes={browseTakes}
+                        show={show}
+                        closePrefs={closePrefs}
+                      />
+                    </Caption>
+                    <WindowTools openSettings={openSettings} />
+                  </>
+                }
+                footer={
+                  <Footer browsing={browsing} review={review}>
+                    <LibraryBar
+                      s={s}
+                      browsing={browsing}
+                      view={deskView}
+                      autoMix={autoMix}
+                      setLayoutSlot={setLayoutSlot}
+                      show={show}
+                      maximumZoom={maximumZoom}
+                      liveLoad={liveLoad}
+                      muteLoad={muteLoad}
+                      changeLive={changeLive}
+                    />
+                    <Countdown
+                      s={s}
+                      view={deskView}
+                      selection={selection}
+                      pairOptions={pairOptions}
+                      bothLoaded={bothLoaded}
+                      prompt={prompt}
+                    />
+                    <StatusBar
+                      s={s}
+                      layout={layout}
+                      show={show}
+                      folder={folder}
+                      previousSpeakers={previousSpeakers}
+                    />
+                  </Footer>
+                }
+                library={
+                  review ? (
+                    <TimelinePane
+                      s={s}
+                      meta={meta}
+                      byId={byId}
+                      layout={layout}
+                    />
+                  ) : (
+                    browsing && (
+                      <LibraryPane
+                        s={s}
+                        shown={shown}
+                        analyzed={analyzed}
+                        can={can}
+                        liveLoad={previewLive}
+                        openBeatport={openBeatport}
+                        show={show}
+                        readingLibrary={readingLibrary}
+                        openingSources={openingSources}
+                        browser={{
+                          layoutSlot,
+                          away,
+                          bridge: browser,
+                          lib,
+                          layout,
+                          put,
+                          xml: openXml,
+                          music: openMusic,
+                          demo: loadExample,
+                        }}
+                      />
+                    )
+                  )
+                }
               >
                 {stacked && (
                   <StackedWaves
                     s={s}
                     songs={songs}
                     view={deskView}
-                    order={order}
+                    order={customPositions(order, layout.waveSlots)}
                     tracks={tracks}
                     dropFiles={dropFiles}
                     setMonitorHost={setMonitorHost}
@@ -511,64 +612,7 @@ export function App({
                     setHeadDraft={setHeadDraft}
                   />
                 )}
-              </Performance>
-              {review ? (
-                <TimelinePane s={s} meta={meta} byId={byId} layout={layout} />
-              ) : (
-                browsing && (
-                  <LibraryPane
-                    s={s}
-                    shown={shown}
-                    analyzed={analyzed}
-                    can={can}
-                    liveLoad={previewLive}
-                    openBeatport={openBeatport}
-                    show={show}
-                    readingLibrary={readingLibrary}
-                    openingSources={openingSources}
-                    browser={{
-                      layoutSlot,
-                      away,
-                      bridge: browser,
-                      lib,
-                      layout,
-                      put,
-                      xml: openXml,
-                      music: openMusic,
-                      demo: loadExample,
-                    }}
-                  />
-                )
-              )}
-              <Footer browsing={browsing} review={review}>
-                <LibraryBar
-                  s={s}
-                  browsing={browsing}
-                  view={deskView}
-                  autoMix={autoMix}
-                  setLayoutSlot={setLayoutSlot}
-                  show={show}
-                  maximumZoom={maximumZoom}
-                  liveLoad={liveLoad}
-                  muteLoad={muteLoad}
-                  changeLive={changeLive}
-                />
-                <Countdown
-                  s={s}
-                  view={deskView}
-                  selection={selection}
-                  pairOptions={pairOptions}
-                  bothLoaded={bothLoaded}
-                  prompt={prompt}
-                />
-                <StatusBar
-                  s={s}
-                  layout={layout}
-                  show={show}
-                  folder={folder}
-                  previousSpeakers={previousSpeakers}
-                />
-              </Footer>
+              </Workspace>
               <SettingsPanels
                 s={s}
                 prefs={prefs}
@@ -596,6 +640,7 @@ export function App({
               />
               <DeckEditors
                 s={s}
+                tags={tags}
                 lib={lib}
                 selection={selection}
                 modal={modal}
@@ -603,6 +648,17 @@ export function App({
                 close={close}
                 reload={reload}
               />
+              {tagSelection.length > 0 && (
+                <LibraryEditor
+                  tracks={tagSelection}
+                  close={() => reviewTags([])}
+                  tags={tags}
+                  snapshot={s}
+                  byId={byId}
+                  songs={songs}
+                  updated={reload}
+                />
+              )}
               <ImportPanels
                 s={s}
                 lib={lib}
@@ -684,13 +740,10 @@ export function App({
   return (
     <OpenTags.Provider value={reviewTags}>
       <PhysicalContext.Provider value={physical}>
-        <LibraryNotes>{desk}</LibraryNotes>
+        <PersonalTags lib={lib} review={!!review} refresh={reload}>
+          <LibraryNotes>{desk}</LibraryNotes>
+        </PersonalTags>
       </PhysicalContext.Provider>
-      <TagEditor
-        tagSelection={tagSelection}
-        reviewTags={reviewTags}
-        collection={collection}
-      />
     </OpenTags.Provider>
   );
 }

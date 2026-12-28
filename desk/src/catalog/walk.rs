@@ -38,12 +38,18 @@ impl Walk<'_> {
                 seek(d.marks.drop);
             }
         }
-        if self.stops.stop_sections
-            && let Some(p) = self.phrases
+        if let Some(p) = self.phrases
             && (p.id, p.rev) == (d.id, d.rev)
         {
-            for &at in &p.sections {
-                seek(at as f64);
+            if self.stops.stop_sections {
+                for &at in &p.sections {
+                    seek(at as f64);
+                }
+            }
+            if self.stops.stop_auto {
+                for &at in &p.auto {
+                    seek(at as f64);
+                }
             }
         }
     }

@@ -2,6 +2,46 @@ use super::fake::{Fake, song};
 use super::*;
 use selecta_engine::audio_id::audio_facts;
 
+#[test]
+fn beatport_paths_use_store_credits_then_a_clean_fallback() {
+    let mut rows = vec![];
+    find_files(&[
+        json!({"entryId":"credit","fileId":"file","fileSha":"aa".repeat(32),"filename":"beatport/1234.flac.flac","purchase":{"artist":"Studio","title":"Example - Mix"}}),
+        json!({"entryId":"old","fileId":"file","fileSha":"bb".repeat(32),"filename":"beatport/5678.wav.wav"}),
+        json!({"entryId":"own","fileId":"file","fileSha":"cc".repeat(32),"filename":"Demo.wav"}),
+    ],false,&mut HashSet::new(),&mut rows).unwrap();
+    assert_eq!(rows[0].name, "Studio - Example - Mix.flac");
+    assert_eq!(rows[1].name, "Beatport track 5678.wav");
+    assert_eq!(rows[2].name, "Demo.wav");
+    assert_eq!(rows[1].file, "file");
+    assert_eq!(rows[1].entry, "old");
+    assert_eq!(rows[1].id.0, [0xbb; 32]);
+}
+
+#[test]
+fn vault_credit_is_bounded_and_does_not_forward_unrelated_fields() {
+    let input = json!({"entryId":"one","fileId":"a","fileSha":"aa".repeat(32),"filename":"test.wav","credit":{"artist":"Studio","title":"Example","bpm":174.25,"durationMs":185000,"musicalKey":"7A","comment":"Omitted"}});
+    for shared in [false, true] {
+        let mut files = Vec::new();
+        find_files(
+            std::slice::from_ref(&input),
+            shared,
+            &mut HashSet::new(),
+            &mut files,
+        )
+        .unwrap();
+        let data = json!(files[0]);
+        if shared {
+            assert!(data.get("credit").is_none());
+        } else {
+            assert_eq!(
+                data["credit"],
+                json!({"artist":"Studio","title":"Example","bpm":174.25,"durationMs":185000.0,"musicalKey":"7A"})
+            )
+        }
+    }
+}
+
 fn put(s: &Services, path: &Path, name: &str) -> Result<()> {
     let facts = audio_facts(path)?;
     s.vault_put(

@@ -205,7 +205,10 @@ export class Listening {
         /* a plain message, such as an invalid code */
       }
       const [stop, text] = ended[exit] ?? ["error", reason];
-      this.stop(stop, text);
+      this.stop(
+        stop,
+        exit === "expired" && this.everLive ? "The room has ended." : text,
+      );
     } else if (m.type === "acted") {
       this.options.acted?.(m.reason && read(m.reason));
     } else if (m.type === "picture") {

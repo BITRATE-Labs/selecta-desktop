@@ -288,6 +288,7 @@ function bestMatch(
   groups: Group[],
   start: Start,
   rows: PhraseMarker[],
+  leadIn = false,
 ) {
   if (!canAlign(a, b, source, incoming, tempo)) return;
   const search = searchMatches(a, b, tempo, incomingTempo, hz);
@@ -299,6 +300,18 @@ function bestMatch(
     return search.best;
   }
   const running = timeline(search, source, hz);
+  if (leadIn) {
+    // Count the incoming track's own phrase, including any short build-up.
+    // A file that starts too late can still line up at its drop below.
+    const build = phraseStart(rows, target.at, 1, (60 * hz) / b.marks.bpm);
+    const next = running.parts
+      .flatMap((s) => s.lines)
+      .find((l) => !l.half && search.ahead(l.at) >= least);
+    if (build != null && next) {
+      search.consider(next.at, build, search.ahead(next.at));
+      if (search.best) return search.best;
+    }
+  }
   nearbyDrop(search, running, target);
   if (!search.best) {
     const position = preparedPosition(b, incoming, start, hz, rows);
@@ -349,6 +362,7 @@ export function choosePhrase(
   groups: Group[],
   start: Start,
   eligible: (i: Side) => boolean = () => true,
+  leadIn = false,
 ) {
   const b = decks[side];
   const rows = anatomy(songs[side], b, hz);
@@ -372,6 +386,7 @@ export function choosePhrase(
       groups,
       start,
       rows,
+      leadIn,
     );
     if (!match) continue;
     // What nobody hears yet only counts when nothing else fits.

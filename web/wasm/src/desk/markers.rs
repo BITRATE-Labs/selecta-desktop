@@ -15,6 +15,21 @@ impl Desk {
                 json!(rows.iter().map(own).collect::<Vec<_>>())
             }
             "playlist" => return self.playlist(v),
+            "track_tags" => {
+                let change: catalog::tags::Change = serde_json::from_value(v.clone())?;
+                let shelf = self.shelf.get_mut();
+                for track in &change.tracks {
+                    let id = Id::try_from(track.key.clone()).context("Choose a local track")?;
+                    ensure!(
+                        !shelf.temporary.contains_key(&id),
+                        "Import a local copy before tagging this track"
+                    );
+                }
+                shelf.track_tags = shelf.track_tags.apply(change)?;
+                let revision = shelf.track_tags.revision;
+                self.changed();
+                json!(revision)
+            }
             "analysis" => self.analysis(v)?,
             "record_phrases" => return self.record_phrases(v),
             "cancel_grids" => {
@@ -126,6 +141,12 @@ impl Desk {
         if v["action"] == "note" {
             return self.track_note(v);
         }
+        if v["library"] == true {
+            ensure!(v["action"] == "put", "Load this track to use deck controls");
+            let (d, _) = self.core.library_editor(v)?;
+            Self::check_edit(v, &d)?;
+            return self.apply_cues(v, &d);
+        }
         let i = field::<usize>(v, "side")?;
         let d = self.core.prepared(i)?;
         if v["action"] == "adjacent" {
@@ -176,6 +197,11 @@ impl Desk {
     /// the clip when it decoded it, so nothing heavy runs here.
     fn analysis(&mut self, v: &Value) -> Result<Value> {
         let id: Id = field(v, "id")?;
+        if v["library"] == true {
+            let inputs =
+                catalog::PhraseInputs::new(self.shelf.lock().local.get(&id), std::iter::empty());
+            return self.core.library_analysis(v, inputs);
+        }
         let rev: u64 = field(v, "rev")?;
         let side: usize = field(v, "side")?;
         ensure!(side < DECKS, "Choose a deck");

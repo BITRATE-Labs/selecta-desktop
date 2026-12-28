@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { cssSide, waveDeck } from "./api";
-import { useDeckPresentation } from "./deck-presentation";
+import { useDeckPresentation, useRoomView } from "./deck-presentation";
 import { useGridReview } from "./deck-grid";
 import { DeckHeader } from "./deck-header";
 import { deckState, type DeckState, type StripProps } from "./deck-state";
@@ -52,7 +52,7 @@ export function Zoom({
   );
 }
 
-function deckWaves(state: DeckState, notice: ReactNode) {
+function deckWaves(state: DeckState, folded: boolean) {
   const {
     props: { s, i, song, songs, layout, load, canLoad },
     d,
@@ -67,12 +67,13 @@ function deckWaves(state: DeckState, notice: ReactNode) {
     room = s.room,
     wave = waveDeck(d, transfer);
   return (
-    <div className={notice ? "gridReviewWaves" : "deckWaves"}>
-      {!noWave && (
+    <div className="deckWaves">
+      {!folded && !noWave && (
         <Wave
           board={b}
           songs={songs}
           key={d.id + "detail"}
+          stems={s.stems?.decks[i]}
           preparing={waiting && !transfer?.pages}
           d={wave}
           song={song}
@@ -83,7 +84,7 @@ function deckWaves(state: DeckState, notice: ReactNode) {
           load={canLoad && !locked ? () => load(i) : undefined}
         />
       )}
-      {layout.overview && (
+      {(folded || layout.overview) && (
         <Wave
           board={b}
           songs={songs}
@@ -100,7 +101,6 @@ function deckWaves(state: DeckState, notice: ReactNode) {
           readonly={!mine}
         />
       )}
-      {notice}
     </div>
   );
 }
@@ -126,9 +126,10 @@ export function Strip(props: StripProps) {
   const { i, layout, dropFiles, load, canLoad } = props;
   const [over, highlight] = useState(false);
   const presentation = useDeckPresentation(i);
+  const folded = !!(useRoomView().folded & (1 << i));
   const state = deckState(props);
   const { name, locked, jog, error, noWave } = state;
-  const { pendingGrid, notice } = useGridReview(state);
+  const pendingGrid = useGridReview(state);
   const marks = markButtons(state);
   const which = cssSide(i);
   const pitch = presentation ? presentation === "full" : layout.pitch;
@@ -136,6 +137,7 @@ export function Strip(props: StripProps) {
     <section
       className={"deck " + which + (over && canLoad && !locked ? " over" : "")}
       data-jog={jog}
+      data-compact={folded || undefined}
       data-locked={locked || undefined}
       data-point={"deck" + i}
       aria-label={"Deck " + name + (locked ? ", locked" : "")}
@@ -173,11 +175,11 @@ export function Strip(props: StripProps) {
       <div className="deckBody">
         <DeckHeader state={state} pendingGrid={pendingGrid} />
         {deckTiming(state, marks)}
-        {deckWaves(state, notice)}
+        {deckWaves(state, folded)}
         {error && noWave && <small className="bad warning">{error}</small>}
-        {deckInstruments(state, marks)}
+        {!folded && deckInstruments(state, marks)}
       </div>
-      {pitch && tempoRail(state)}
+      {!folded && pitch && tempoRail(state)}
     </section>
   );
 }

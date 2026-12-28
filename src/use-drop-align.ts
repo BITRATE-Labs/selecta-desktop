@@ -31,18 +31,29 @@ import {
 type Request = {
   preview?: PreviewIntent;
   mute: boolean;
+  smartMute: boolean;
+  fader: number;
   groups: ReturnType<typeof savedMixes>;
   before: number;
   id: string;
   invite?: string;
   leader?: Side;
   choice: StartChoice;
+  leadIn: boolean;
   start: StartChoice["start"];
   sources: { id: string; rev: number; starts: number; playing: boolean }[];
   expires: number;
   ready?: number;
   syncSent?: boolean;
 };
+function dropMode(s: Snapshot, side: Side, smartMute: boolean) {
+  const choices = getChoices();
+  return liveLoadMode(
+    smartMute ? { ...choices, mute: true } : choices,
+    targets(s),
+    side,
+  );
+}
 export function useDropAlign(
   s: Snapshot | undefined,
   songs: (Song | undefined)[],
@@ -80,9 +91,9 @@ export function useDropAlign(
       if (
         choice.mode !== r.choice.mode ||
         choice.start !== r.choice.start ||
+        (r.leader != null && !r.preview && getChoices().leadIn !== r.leadIn) ||
         (r.leader != null &&
-          (liveLoadMode(getChoices(), targets(s), side) !==
-            (r.mute ? "muted" : "current") ||
+          (dropMode(s, side, r.smartMute) !== (r.mute ? "muted" : "current") ||
             !unchanged(r.leader) ||
             (r.preview
               ? !unchanged(r.preview.side) ||
@@ -96,6 +107,17 @@ export function useDropAlign(
         continue;
       }
       if (b.rev === r.before || !b.length || !r.id) continue;
+      // A measured grid and its linked start cue can reach the plan one
+      // block before the live board. Wait for that same load to catch up.
+      if (
+        planned.id === b.id &&
+        planned.rev === b.rev &&
+        !planned.starts &&
+        planned.marks.cue !== b.marks.cue &&
+        planned.pos === planned.marks.cue &&
+        b.pos === b.marks.cue
+      )
+        continue;
       if (
         b.id !== r.id ||
         planned.id !== b.id ||
@@ -106,7 +128,9 @@ export function useDropAlign(
         planned.offered ||
         !mayUse(planned, s) ||
         b.playing ||
-        (r.mute && (b.fader !== 0 || planned.fader !== 0)) ||
+        (r.mute &&
+          (planned.fader !== b.fader ||
+            (b.fader !== 0 && b.fader !== r.fader))) ||
         b.starts ||
         b.holding ||
         b.pos !== b.marks.cue ||
@@ -166,6 +190,7 @@ export function useDropAlign(
             r.groups,
             choice.start,
             unchanged,
+            r.leadIn,
           );
       if (!pair) {
         if (now - r.ready < 2000 && awaitingAnalysis) continue;
@@ -194,9 +219,11 @@ export function useDropAlign(
       if (!planned.sync || planned.leader !== r.leader) continue;
       const reference = board.decks[pair.side];
       void issue("control", {
+        catch: r.smartMute,
         change: {
           ...target,
           op: "align_point",
+          mute_on_load: r.mute,
           value: pair.targetAt,
           align: {
             leader: pair.side,
@@ -221,10 +248,11 @@ export function armDrop(
   side: Side,
   song: Song,
   s: Snapshot,
+  smartMute: boolean,
 ) {
   requests.delete(side);
   const preview = previewIntent(song);
-  const mode = liveLoadMode(getChoices(), targets(s), side);
+  const mode = dropMode(s, side, smartMute);
   const board = s.view.board,
     choice = startChoice(),
     start = loadStart(board, side, choice, getChoices().firstAtZero),
@@ -247,12 +275,15 @@ export function armDrop(
   const pending: Request = {
     preview,
     mute: leader != null && mode === "muted",
+    smartMute,
+    fader: board.decks[side].fader,
     groups: savedMixes(),
     id: rowSource(song.id) ? "" : song.id,
     before: board.decks[side].rev,
     invite: s.room?.invite,
     leader,
     choice,
+    leadIn: getChoices().leadIn,
     start,
     sources: board.decks.map(({ id, rev, starts, playing }) => ({
       id,

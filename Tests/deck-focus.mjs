@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import { viewFixture, openWindow } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
+import { selectionOutline } from "./selection-outline.mjs";
 
 const suite = viewFixture("jog", process.argv[2]);
 const outDir = join(suite.temp, "dist");
@@ -77,6 +78,7 @@ try {
     e(`[0,1,2,3].map(i=>{
     const box=document.querySelector('[data-point="deck'+i+'"]'), head=box.querySelector(".deckHead"), number=box.querySelector(".deckNo");
     const lane=document.querySelector('[data-point="wave'+i+'"]'), badge=lane.querySelector(".waveId"), css=getComputedStyle;
+    const frame=css(box,"::before");
     const r=x=>{const b=x.getBoundingClientRect();return [b.left,b.top,b.width,b.height]};
     const controls=[...box.querySelectorAll(".helpers button > span:first-child,.bankModes button > span")];
     const clipped=controls.filter(x=>{
@@ -85,7 +87,7 @@ try {
     }).map(x=>x.textContent);
     return {deck:box.dataset.jog||null, lane:lane.parentElement.dataset.jog||null,number:number.querySelector("span")?.textContent||null,
       side:JSON.parse(css(badge,"::before").content.startsWith('"')?css(badge,"::before").content:"null"),
-      outline:css(box).outlineStyle, thickness:parseFloat(css(box).outlineWidth), tint:css(box).outlineColor,
+      outline:frame.borderLeftStyle, thickness:parseFloat(frame.borderLeftWidth), tint:frame.borderLeftColor,
       header:css(head).backgroundColor,gradient:css(head).backgroundImage,stripe:css(head).borderTopWidth,
       text:css(badge).color,fill:css(badge).backgroundColor,tools:r(box.querySelector(".helpers"))[2],
       keys:box.querySelectorAll(".bankKeys button").length,
@@ -141,6 +143,8 @@ try {
           assert.ok(d.thickness >= 1.5 && d.thickness <= 2.5);
           assert.ok(contrast(d.tint, d.header) > 3);
           assert.ok(contrast(d.text, d.fill) > 4.5);
+          if (dpr === 1 && text === 100)
+            await selectionOutline(edge.page, '[data-point="deck' + i + '"]');
         }
         assert.equal(d.keys, 8);
         assert.deepEqual(d.clipped, [], name + " deck " + i);

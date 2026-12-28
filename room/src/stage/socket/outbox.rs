@@ -26,6 +26,7 @@ enum State {
     Ping,
     Pong,
     Roster,
+    Visits,
     Progress,
 }
 impl Kind {
@@ -35,6 +36,7 @@ impl Kind {
             Msg::Ping(_) => State::Ping,
             Msg::Pong(_) => State::Pong,
             Msg::Roster { .. } => State::Roster,
+            Msg::Visits(_) => State::Visits,
             Msg::Progress { .. } => State::Progress,
             Msg::History(_) | Msg::Spoken(_) => return Self::History,
             // The room's own moves (Commit) all arrive, or two mixes differ.
@@ -180,7 +182,12 @@ impl Outbox {
                     }
                 }
                 fixed |= waiting.kind.fixed();
-                if fixed && !matches!(p.kind, Kind::State(State::Roster | State::Progress)) {
+                if fixed
+                    && !matches!(
+                        p.kind,
+                        Kind::State(State::Roster | State::Visits | State::Progress)
+                    )
+                {
                     break;
                 }
             }
@@ -195,7 +202,10 @@ impl Outbox {
             (Kind::State(_) | Kind::Timing, [Some((i, false)), _]) => q.replace(i, p),
             // Large, and one comes with every move. The oldest keeps its
             // turn, so on a slow link one still gets through.
-            (Kind::State(State::Roster | State::Progress), [Some((i, _)), Some(_)]) => {
+            (
+                Kind::State(State::Roster | State::Visits | State::Progress),
+                [Some((i, _)), Some(_)],
+            ) => {
                 q.remove(i);
                 q.add(p);
             }

@@ -95,7 +95,7 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
         )}
         {mode !== "classic" && (
           <label>
-            {p.live ? "Preferred start" : "Start at"}
+            {p.live ? "Fallback start" : "Start at"}
             <select
               aria-label="Track start point"
               value={start}
@@ -122,6 +122,16 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
             onChange={(e) => changeChoices({ firstAtZero: e.target.checked })}
           />
           Start at 0:00 when no other deck is playing
+        </label>
+      )}
+      {p.live && !wizard && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={p.leadIn}
+            onChange={(e) => changeChoices({ leadIn: e.target.checked })}
+          />
+          Live load one phrase before the incoming drop
         </label>
       )}
       {p.live && (
@@ -227,8 +237,14 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
               checked={p.ghosts}
               onChange={(e) => changeChoices({ ghosts: e.target.checked })}
             />
-            Show physical positions in red when they differ
+            Show physical positions when they differ
           </label>
+          {p.ghosts && (
+            <div className="pickupLegend">
+              <small data-pickup="catch">Catch · Match first</small>
+              <small data-pickup="instant">Instant · Moves immediately</small>
+            </div>
+          )}
           <label className="check">
             <input
               type="checkbox"

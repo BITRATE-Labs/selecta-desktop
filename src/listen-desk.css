@@ -91,7 +91,13 @@
   background: #2b3a50;
   color: var(--mint);
 }
+.listenVolume .percent {
+  width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .listenVolume input {
+  min-width: 0;
   flex: 1;
   height: 28px;
   accent-color: var(--mint);

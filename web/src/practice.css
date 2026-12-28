@@ -98,11 +98,14 @@ body {
 dialog:has(.webController) {
   width: min(430px, 92vw);
 }
+dialog:has(.webController .controllerDecks) {
+  width: min(740px, 94vw);
+}
 .webController {
   display: grid;
   gap: 14px;
 }
-.webController label {
+.webController > label {
   display: flex;
   align-items: center;
   gap: 8px;

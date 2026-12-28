@@ -40,6 +40,8 @@ pub struct Exported {
     pub fields: Fields,
     pub tempos: Vec<Fields>,
     pub cues: Vec<Cue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cue_grid: Option<Box<snapshot::beatgrid::Timing>>,
     // Retain the source attributes as well as the playable interpretation.
     pub markers: Vec<Fields>,
     pub issue: String,

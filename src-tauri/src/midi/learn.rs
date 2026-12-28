@@ -28,6 +28,7 @@ pub(crate) fn shape(target: &str) -> Option<&'static str> {
     let (side, action) = target.split_once('.')?;
     let group = match side {
         "mix" => "mix",
+        "left" | "right" => "deck",
         _ if super::deck_side(side).is_some_and(|i| i < 4 || action != "dual") => "deck",
         _ => return None,
     };
@@ -127,6 +128,19 @@ impl Mapping {
         if !m.listening || (!m.source.is_empty() && m.source != key.port) {
             return;
         }
+        if self
+            .flx
+            .get(&key.port)
+            .is_some_and(|d| d.model().decks() == 4)
+            && matches!(
+                (key.status, key.number),
+                (0x90..=0x93, 60) | (0x92 | 0x93, 114)
+            )
+        {
+            m.notice =
+                "Deck Select follows the order in Deck assignments. Choose another button here.";
+            return;
+        }
         if let Some(c) = m.candidate.as_mut() {
             if c.key == *key {
                 c.value = wire.amount;
@@ -155,13 +169,21 @@ impl Mapping {
                 if !factory {
                     return None;
                 }
-                let target = self.flx.get(&key.port)?.native(key, wire)?.target;
-                if self.controls.keys().any(|k| matches_action(k, &target)) {
+                let physical = self.flx.get(&key.port)?.native(key, wire)?.target;
+                let target = self.routing.target(&physical, true);
+                if self
+                    .controls
+                    .keys()
+                    .any(|k| matches_action(&self.routing.target(k, false), &target))
+                {
                     return None;
                 }
                 Some(target)
             })
-            .filter(|target| !matches_action(target, &m.target));
+            .filter(|target| {
+                !matches_action(target, &m.target)
+                    && !(factory && matches_action(target, &self.routing.target(&m.target, false)))
+            });
         m.notice = "";
         m.candidate = Some(Candidate {
             key: key.clone(),
@@ -238,7 +260,15 @@ impl Midi {
             result["flx"] = json!(state.flx.keys().collect::<Vec<_>>());
             let model = state.flx.values().next().map(|d| d.model());
             result["model"] = json!(model);
-            result["factory"] = json!(model.map(defaults).cloned().unwrap_or_default());
+            result["factory"] = json!(
+                model
+                    .map(|m| defaults(m)
+                        .iter()
+                        .map(|(k, v)| (state.routing.target(k, true), v))
+                        .collect::<BTreeMap<_, _>>())
+                    .unwrap_or_default()
+            );
+            result["selected"] = json!(state.routing.selected());
         }
         result
     }
@@ -325,11 +355,11 @@ impl Midi {
                     let mut pickup = self.pickup.lock();
                     for (target, binding) in m.controls.iter().chain(&next) {
                         if m.controls.get(target) != next.get(target) {
-                            pickup.forget(target);
+                            pickup.forget(&m.routing.target(target, false));
                             let wire = flx10::Wire::plain(binding.key.number, 127);
                             let native = m.flx.get(&binding.key.port);
                             if let Some(g) = native.and_then(|d| d.native(&binding.key, &wire)) {
-                                pickup.forget(&g.target);
+                                pickup.forget(&m.routing.target(&g.target, true));
                             }
                         }
                     }

@@ -3,6 +3,7 @@ import { links, type PadBank, type Catalog } from "../../src/music.ts";
 import { cues } from "../../src/markers.ts";
 
 import { Pickup } from "./midi-controls-pickup.ts";
+import type { Handoff } from "./midi-ports";
 import {
   applyControl,
   bindControl,
@@ -226,7 +227,14 @@ export class Controller {
       this.shift.fill(false);
       this.bendOnly.fill(false);
       this.blocked = false;
-    } else this.shift[side] = false;
+    } else {
+      this.shift[side] = false;
+      this.navigation = this.navigation.filter((n) => n.side !== side);
+    }
+  }
+  handoff({ release, pickup }: Handoff) {
+    for (let i = 0; i < 8; i++) if (release & (1 << i)) this.release(i);
+    this.pickup.reassign(pickup);
   }
 
   private local({ s, name, target, side, down, x }: Control) {
@@ -336,12 +344,12 @@ export class Controller {
     this.held.set(target, request(name === "touch" ? "let_go" : "reverse", 0));
     return go(name, 1);
   }
-  private setBeatTarget({ x, go, b }: Control) {
+  private setBeatTarget({ x, other, go, b }: Control) {
     this.blocked = x === 5;
     if (this.blocked) return go("beat_on", 0);
     return go(
       "beat_target",
-      x === 6 ? b.decks.length + 1 : x === 4 ? b.decks.length : x,
+      x === 6 ? b.decks.length + 1 : x === 4 ? b.decks.length : (other ?? x),
     );
   }
   private directAction(event: Control) {

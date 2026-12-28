@@ -16,13 +16,14 @@ export function useMarkerAudition(
   bpm: number,
   move: (at: number) => void,
   cursor: number,
+  file?: Pick<Snapshot["view"]["board"]["decks"][number], "id" | "rev">,
 ) {
   const {
     audio,
     view: { board },
     cue_preview: playing,
   } = snapshot;
-  const { id, rev } = board.decks[side];
+  const { id, rev } = file ?? board.decks[side];
   const { separate } = audio;
   const idle =
     !hasInputs(audio) &&
@@ -72,6 +73,7 @@ export function useMarkerAudition(
     request.current = token;
     try {
       await send("cue_listen", {
+        ...(file && { library: true }),
         preview: {
           side,
           id,

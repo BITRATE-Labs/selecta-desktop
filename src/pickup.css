@@ -26,21 +26,47 @@ dialog .pickupSettings label:not(.check) {
 .firstRun .pickupSettings label {
   font-weight: 600;
 }
+[data-pickup="instant"] {
+  --pickup: var(--red);
+  --pickup-line: solid;
+}
+[data-pickup="catch"] {
+  --pickup: var(--amber);
+  --pickup-line: dashed;
+}
+.pickupLegend {
+  display: flex;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  margin-left: 23px;
+}
+.pickupLegend small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pickupLegend small::before {
+  content: "";
+  width: 13px;
+  height: 5px;
+  border: 2px var(--pickup-line) var(--pickup);
+  border-radius: 2px;
+}
 .rail[data-offset] .cap:not(.ghostCap) {
-  border-color: var(--red);
+  border-color: var(--pickup);
 }
 .rail .railBase .cap.ghostCap {
-  background: #fe57652e;
-  border: 1px dashed var(--red);
+  background: color-mix(in srgb, var(--pickup) 20%, transparent);
+  border: 1px var(--pickup-line) var(--pickup);
   box-shadow: none;
   z-index: 1;
 }
 .rail .railBase .cap.ghostCap:after,
 .rotor > b.ghostPointer:after {
-  background: var(--red);
+  background: var(--pickup);
 }
 .dial[data-offset] .rotor > i {
-  border-color: var(--red);
+  border-color: var(--pickup);
 }
 .rotor > b.ghostPointer {
   inset: 1%;
@@ -51,12 +77,43 @@ dialog .pickupSettings label:not(.check) {
   width: 3px;
   box-shadow: 0 0 2px black;
 }
-input[type="range"].physicalRange {
-  accent-color: var(--red);
-  background: linear-gradient(
-    to right,
-    transparent calc(var(--physical) - 2px),
-    var(--red) calc(var(--physical) - 2px) calc(var(--physical) + 2px),
-    transparent calc(var(--physical) + 2px)
+.dial[data-pickup="catch"] .rotor > b.ghostPointer:after {
+  height: 21%;
+  width: 5px;
+  border-radius: 50%;
+}
+/* A native track paints over the input's background. Place the hardware
+   mark above it, leaving the native thumb, keyboard and pointer behavior. */
+.physicalRange {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: grid;
+  align-items: center;
+}
+.physicalRange > input {
+  min-width: 0;
+  width: 100%;
+}
+.physicalRange[data-pickup]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  /* The native 15px thumb travels between half-thumb insets. */
+  left: calc(7.5px + var(--physical) * (100% - 15px));
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 4px;
+  height: 16px;
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px #101720;
+  background: var(--pickup);
+}
+.physicalRange[data-pickup="catch"]::after {
+  width: 6px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--pickup) 0 4px,
+    #101720 4px 6px
   );
 }

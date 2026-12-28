@@ -80,6 +80,7 @@ function rangeSource(saved: Put[], m: Marker) {
 
 export function MarkerList({
   i,
+  library,
   song,
   d,
   close,
@@ -137,7 +138,9 @@ export function MarkerList({
   const fixedPhrases = readOnly || !!song.phraseReadOnly;
   const draft = phraseDraft(song, edits, d.marks.drop);
   const sampler = samples.filter((s) => s.cut.source === id);
-  const base = { id, rev, side: i };
+  const base = library
+    ? { id, rev, library: true, from: d.marks }
+    : { id, rev, side: i };
 
   useLayoutEffect(() => {
     const item = list.current?.querySelector<HTMLElement>(
@@ -214,6 +217,7 @@ export function MarkerList({
     }
   }
   async function go(frame: number, key?: string) {
+    if (library) return cursor.move(frame);
     if (key) await send("cues", { ...base, action: "go", key });
     else
       await send("control", { change: { ...base, op: "seek", value: frame } });
@@ -237,7 +241,13 @@ export function MarkerList({
           open?.(
             pad
               ? { pad: pad.index }
-              : { id, deck: i, name, range: { start, end: end! }, marker },
+              : {
+                  id,
+                  deck: library ? undefined : i,
+                  name,
+                  range: { start, end: end! },
+                  marker,
+                },
           )
         }
       >
@@ -294,6 +304,7 @@ export function MarkerList({
             at={at}
             length={length}
             fixed={fixed}
+            library={library}
             go={() => run(go(m.at, isPlace(m) ? undefined : rangeKey))}
             move={() => {
               const puts = moveMarker(song, m, at);
@@ -408,7 +419,9 @@ export function MarkerList({
           <div className="markerRow">
             <span>Start</span>
             <time>{time(p.at)}</time>
-            <button onClick={() => run(go(p.at))}>Go</button>
+            <button onClick={() => run(go(p.at))}>
+              {library ? "Find" : "Go"}
+            </button>
           </div>
           <div className="markerRow">
             <span>End</span>
@@ -721,7 +734,9 @@ export function MarkerList({
               aria-pressed={filter === f}
               data-id={f === "Phrases" ? "phrase-markers" : undefined}
               data-agent={
-                f === "Phrases" ? "deck." + (i + 1) + ".phrases" : undefined
+                !library && f === "Phrases"
+                  ? "deck." + (i + 1) + ".phrases"
+                  : undefined
               }
               onClick={() => chooseFilter(f)}
             >

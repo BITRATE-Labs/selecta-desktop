@@ -29,13 +29,19 @@ pub struct Hand {
     pub turn: f64,
     /// Lands on the beat however long it takes, as a mouse drag does.
     pub snap: bool,
+    /// Turning the wheel with manual Sync release is always intentional.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
+    /// Give small rim turns time to accumulate once the bend has finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
 }
 /// 150 ms on top or 3 degrees of the platter is on purpose.
 const HOLD: u32 = 7200;
 const TURN: f64 = 720.;
 impl Hand {
     pub(super) fn on_purpose(self) -> bool {
-        !self.snap && (self.held >= HOLD || self.turn.abs() >= TURN)
+        !self.snap && (self.manual || self.held >= HOLD || self.turn.abs() >= TURN)
     }
 }
 
@@ -151,7 +157,7 @@ impl Deck {
             "Release the jog wheel first"
         );
         if !self.jog.pointer {
-            self.wheel(Op::Touch, 1.)?;
+            self.wheel(Op::Touch, 1., false)?;
             self.jog.pointer = true;
         }
         self.jog.scratch = true;
@@ -159,7 +165,7 @@ impl Deck {
         self.jog.velocity = x;
         Ok(())
     }
-    fn turn_wheel(&mut self, x: f64) {
+    fn turn_wheel(&mut self, x: f64, continuous: bool) {
         let scratch = !self.playing || self.jog.touch;
         if scratch {
             self.loop_out = 0.;
@@ -172,7 +178,11 @@ impl Deck {
         self.jog.scratch = scratch;
         if scratch {
             let distance = (tail + x).clamp(-16. * 4800., 16. * 4800.);
-            let frames = (distance.abs() / 16.).ceil().max(480.);
+            // Reports can arrive 15–20 ms apart, especially in a room.
+            // Cover 25 ms, carrying the unplayed distance into each pulse.
+            // Keep the original span for recordings made before this change.
+            let span = if continuous { 1200. } else { 480. };
+            let frames = (distance.abs() / 16.).ceil().max(span);
             self.jog.velocity = distance / frames;
             self.jog.frames = frames as u32;
         } else {
@@ -181,7 +191,7 @@ impl Deck {
             self.jog.velocity = ((tail + x * 0.16) / 2160.).clamp(-0.35, 0.35);
         }
     }
-    pub(super) fn wheel(&mut self, op: Op, x: f64) -> Result<()> {
+    pub(super) fn wheel(&mut self, op: Op, x: f64, continuous: bool) -> Result<()> {
         let at_rest = (!self.jog.moving()).then_some(self.pos);
         match op {
             Op::Slip => {
@@ -199,7 +209,7 @@ impl Deck {
                 if self.jog.reverse {
                     return Ok(());
                 }
-                self.turn_wheel(x);
+                self.turn_wheel(x, continuous);
             }
             Op::LetGo => self.cancel_motion(),
             _ => bail!("Unknown wheel gesture"),
@@ -218,6 +228,8 @@ impl Deck {
                 held: 0,
                 turn: 0.,
                 snap: op == Op::Reverse,
+                manual: false,
+                wait: false,
             });
         }
         if let Some(hand) = &mut self.jog.hand {
@@ -358,6 +370,16 @@ impl Deck {
         let scratched = self.jog.scratch;
         self.jog.scratch = false;
         self.jog.velocity = 0.;
+        if !scratched
+            && let Some(hand) = &mut self.jog.hand
+            && std::mem::take(&mut hand.wait)
+            && !hand.snap
+            && !hand.on_purpose()
+        {
+            // Run at normal speed for another 100 ms. Keep the same hand
+            // and its net turn until the next pulse or this interval ends.
+            self.jog.frames = 4800;
+        }
         if scratched && !self.jog.touch && !self.jog.reverse {
             self.ghost_end()
         }

@@ -1,7 +1,7 @@
 //! Keep chosen tracks in the member's own vault and get them back. Only a
-//! request from the window queues anything. The queue gives way to a playing
-//! deck and a room, and it ends with the app: starting it again
-//! skips whatever already arrived.
+//! request from the window queues anything. Transfers slow down during a
+//! set and finish in the background. Restarting skips files already kept.
+mod plan;
 use super::*;
 use crate::services::{Listing, Partial, Refusal, Stored};
 use shared::Edits;
@@ -17,7 +17,7 @@ const RETRY: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 15_00
 pub(in crate::desk) struct Vault {
     list: Vec<Transfer>,
     running: bool,
-    paused: bool,
+    background: bool,
     count: u64,
     /// What the window last saw, so it can only ask for an entry by name.
     shelf: Vec<Stored>,
@@ -55,6 +55,12 @@ enum What {
     Get(Stored),
 }
 impl What {
+    fn target(&self) -> (bool, Id) {
+        match self {
+            Self::Keep { id, .. } => (true, *id),
+            Self::Get(item) => (false, item.id),
+        }
+    }
     /// Which of the two vault folders it goes to.
     fn folder(&self) -> Option<bool> {
         match self {
@@ -98,8 +104,23 @@ impl Vault {
             }
         }
     }
+    fn progress(&self) -> Value {
+        let (mut bytes, mut total, mut complete, mut failed) = (0u64, 0u64, 0, 0);
+        let mut current = "";
+        for t in &self.list {
+            bytes += t.done;
+            total += t.size;
+            match t.step {
+                Step::Working => current = &t.name,
+                Step::Done => complete += 1,
+                Step::Failed => failed += 1,
+                _ => {}
+            }
+        }
+        json!({"running":self.running,"background":self.background,"bytes":bytes,"total":total,"count":self.list.len(),"complete":complete,"failed":failed,"current":current})
+    }
     fn status(&self) -> Value {
-        json!({"running":self.running,"paused":self.paused,"transfers":self.list})
+        json!({"running":self.running,"background":self.background,"transfers":self.list})
     }
 }
 /// One transfer's way to report progress and to learn that it has to end.
@@ -107,21 +128,70 @@ struct Gate<'a> {
     desk: &'a Desk,
     number: u64,
     done: Cell<u64>,
-    quiet: Cell<bool>,
+    background: Cell<bool>,
     asked: Cell<Instant>,
+    due: Cell<Instant>,
+    rate: u64,
+    size: u64,
 }
-impl Gate<'_> {
+impl<'a> Gate<'a> {
+    fn new(desk: &'a Desk, number: u64, bytes: u64) -> Option<Self> {
+        let background = !desk.quiet();
+        let size = {
+            let mut q = desk.vault.lock();
+            let t = q.working(number)?;
+            t.done = bytes;
+            let size = t.size;
+            q.background = background;
+            size
+        };
+        let now = Instant::now();
+        // Leave headroom for the storage service's upload timeout on long files.
+        Some(Self {
+            desk,
+            number,
+            done: Cell::new(bytes),
+            background: Cell::new(background),
+            asked: Cell::new(now),
+            due: Cell::new(now),
+            size,
+            rate: (512 * 1024).max(size.div_ceil(80)),
+        })
+    }
     fn step(&self, bytes: usize) -> bool {
-        self.done.set(self.done.get() + bytes as u64);
-        match self.desk.vault.lock().working(self.number) {
-            Some(t) => t.done = self.done.get().min(t.size),
-            None => return false,
+        let now = Instant::now();
+        if now.duration_since(self.asked.get()) >= Duration::from_millis(200) {
+            self.asked.set(now);
+            self.background.set(!self.desk.quiet());
         }
-        if self.asked.get().elapsed() > Duration::from_millis(200) {
-            self.asked.set(Instant::now());
-            self.quiet.set(self.desk.quiet());
+        self.done.set(self.done.get().saturating_add(bytes as u64));
+        {
+            let mut q = self.desk.vault.lock();
+            let Some(t) = q.working(self.number) else {
+                return false;
+            };
+            t.done = self.done.get().min(t.size);
+            q.background = self.background.get();
         }
-        self.quiet.get()
+        if !self.background.get() {
+            self.due.set(now);
+            return true;
+        }
+        if bytes == 0 {
+            return true;
+        }
+        // Charge network time against the delay. Never hold a lock while
+        // pacing, and keep Stop responsive even on a large network buffer.
+        let interval = Duration::from_secs_f64(bytes as f64 / self.rate as f64);
+        let due = (self.due.get() + interval).max(now);
+        self.due.set(due);
+        while let Some(left) = due.checked_duration_since(Instant::now()) {
+            thread::sleep(left.min(Duration::from_millis(40)));
+            if self.desk.vault.lock().working(self.number).is_none() {
+                return false;
+            }
+        }
+        true
     }
 }
 /// A decoder can panic on a damaged file. The queue must not stay stuck.
@@ -131,6 +201,7 @@ impl Drop for Ending<'_> {
         if thread::panicking() {
             let mut q = self.0.vault.lock();
             q.running = false;
+            q.background = false;
             for t in q.list.iter_mut().filter(|t| t.step == Step::Working) {
                 t.step = Step::Failed;
                 t.note = "This file couldn’t be read".into();
@@ -211,7 +282,7 @@ fn adopt(row: &mut Entry, marks: &Value) -> Edits {
 }
 
 impl Desk {
-    /// Nothing is playing and nobody is in a room.
+    /// Recording alone is normal idle operation. Give active decks and rooms priority.
     pub(in crate::desk) fn quiet(&self) -> bool {
         let mode = self.mode.lock();
         let Ok(s) = mode.session() else { return false };
@@ -224,6 +295,9 @@ impl Desk {
     pub(in crate::desk) fn vault_request(&self, v: &Value) -> Result<Value> {
         match field::<String>(v, "op")?.as_str() {
             "status" => {}
+            "progress" => return Ok(self.vault.lock().progress()),
+            "plan" => return self.vault_plan(v),
+            "fetch" => return self.vault_fetch(v),
             "stop" => self.vault.lock().stop(),
             "list" => return self.vault_listing(),
             "review" => return self.vault_review(&field::<Vec<Id>>(v, "ids")?),
@@ -292,6 +366,62 @@ impl Desk {
         self.vault_queue(rows);
         Ok(())
     }
+    /// A load can join a download already queued. Move it ahead of background
+    /// work and wait for this file only if another caller is running the queue.
+    fn vault_fetch(&self, v: &Value) -> Result<Value> {
+        let owner = field::<String>(v, "member")?;
+        ensure!(
+            self.services.selecta_member().as_ref() == Some(&owner),
+            "Selecta account changed."
+        );
+        self.vault_ready()?;
+        let id: Id = field(v, "id")?;
+        let entry: String = field(v, "entry")?;
+        let item = self
+            .vault
+            .lock()
+            .shelf
+            .iter()
+            .find(|item| item.entry == entry && item.id == id)
+            .cloned()
+            .context("This track changed. Refresh your Vault.")?;
+        if !self.has(id) {
+            let number = {
+                let mut q = self.vault.lock();
+                if !q.running {
+                    q.list.clear();
+                }
+                let found = q.list.iter().position(|t| {
+                    t.what.target() == (false, id)
+                        && matches!(t.step, Step::Waiting | Step::Working)
+                });
+                let pos = found.unwrap_or_else(|| {
+                    q.add(item.name.clone(), item.size, What::Get(item));
+                    q.list.len() - 1
+                });
+                let t = q.list.remove(pos);
+                let number = t.number;
+                q.list.insert(0, t);
+                number
+            };
+            self.vault_run();
+            loop {
+                {
+                    let q = self.vault.lock();
+                    match q.list.iter().find(|t| t.number == number) {
+                        Some(t) if t.step == Step::Stopped => bail!("Vault download stopped"),
+                        Some(t) if t.step == Step::Failed => bail!("{}", t.note),
+                        Some(t) if t.step != Step::Done && q.running => {}
+                        _ => break,
+                    }
+                }
+                thread::sleep(Duration::from_millis(60));
+            }
+        }
+        ensure!(self.has(id), "Vault download did not finish");
+        let private = self.data.lock().catalog.protected(id);
+        Ok(json!({"id":id,"private":private}))
+    }
     fn vault_ready(&self) -> Result<()> {
         self.mode.lock().session()?;
         let member = self
@@ -332,11 +462,14 @@ impl Desk {
             .services
             .selecta_member()
             .context("Sign in to Selecta first.")?;
-        let listing = self.services.vault_list()?;
+        let mut listing = self.services.vault_list()?;
         ensure!(
             self.services.selecta_member().as_ref() == Some(&owner),
             "The Selecta account changed. Refresh your vault."
         );
+        for file in listing.folders.iter_mut().flat_map(|f| &mut f.entries) {
+            file.use_local_credit(|id| self.lib.lookup(id).ok());
+        }
         let own = || {
             let folders = listing.folders.iter().filter(|f| f.owner.is_none());
             folders.flat_map(|f| &f.entries)
@@ -393,8 +526,16 @@ impl Desk {
             if !q.running {
                 q.list.clear();
             }
+            let mut targets: std::collections::HashSet<_> = q
+                .list
+                .iter()
+                .filter(|t| matches!(t.step, Step::Waiting | Step::Working))
+                .map(|t| t.what.target())
+                .collect();
             for (name, size, what) in rows {
-                q.add(name, size, what);
+                if targets.insert(what.target()) {
+                    q.add(name, size, what);
+                }
             }
         }
         self.vault_run();
@@ -419,7 +560,7 @@ impl Desk {
                     Some((t.number, t.what.clone(), std::mem::take(&mut t.partial)))
                 } else if !kept {
                     q.running = false;
-                    q.paused = false;
+                    q.background = false;
                     return;
                 } else {
                     None
@@ -448,22 +589,35 @@ impl Desk {
     /// True when the website accepted a file and the listing needs refreshing.
     fn transfer_file(&self, number: u64, what: &What, partial: &mut Partial) -> bool {
         let mut dropped = 0;
-        while self.vault_wait(number) {
-            let gate = Gate {
-                desk: self,
-                number,
-                done: Cell::new(partial.bytes()),
-                quiet: Cell::new(true),
-                asked: Cell::new(Instant::now()),
+        while let Some(gate) = Gate::new(self, number, partial.bytes()) {
+            // An upload has a temporary encrypted copy. A download has both
+            // encrypted and verified copies until the final file is in place.
+            let dir = self.root.join("Selecta");
+            let free = takes::free_bytes(&dir).or_else(|| takes::free_bytes(&self.root));
+            #[cfg(test)]
+            let free = self.recordings.free_in(&dir).or(free);
+            let needed = match what {
+                What::Keep { .. } => gate.size,
+                What::Get(item) if self.has(item.id) => 0,
+                What::Get(_) => gate.size.saturating_mul(2).saturating_sub(partial.bytes()),
             };
+            if needed > 0 && !takes::leaves_room(free, needed.saturating_add(1 << 20)) {
+                self.end_transfer(
+                    number,
+                    what,
+                    Err(anyhow::anyhow!(
+                        "Free some disk space to leave room for recording."
+                    )),
+                );
+                return false;
+            }
             let result = match what {
                 What::Keep { id, alone } => self.vault_keep(*id, *alone, &gate),
                 What::Get(item) => self.vault_get(item, partial, &gate),
             };
             let kept = result.is_ok() && matches!(what, What::Keep { .. });
-            if result.is_err() && !gate.quiet.get() {
-                // Someone started to play. Take it up again afterwards.
-                continue;
+            if self.vault.lock().working(number).is_none() {
+                return kept;
             }
             if let Err(e) = &result
                 && !e.is::<Refusal>()
@@ -503,27 +657,6 @@ impl Desk {
                     (t.step, t.note) = (Step::Failed, note.clone());
                 }
             }
-        }
-    }
-    /// Wait until the desk is quiet, and for a moment longer after a pause, so
-    /// a short gap doesn't start a large file over. False once it was stopped.
-    fn vault_wait(&self, number: u64) -> bool {
-        let mut calm = 4;
-        loop {
-            let quiet = self.quiet();
-            calm = if quiet { calm + 1 } else { 0 };
-            {
-                let mut q = self.vault.lock();
-                if q.working(number).is_none() {
-                    q.paused = false;
-                    return false;
-                }
-                q.paused = calm < 5;
-                if !q.paused {
-                    return true;
-                }
-            }
-            thread::sleep(Duration::from_millis(400));
         }
     }
     /// After a failure that Selecta didn't answer: if it can't be reached, wait
@@ -567,14 +700,30 @@ impl Desk {
             facts.file_sha == id.to_string(),
             "This file changed on disk"
         );
-        self.services.vault_put(
+        let locked = Cell::new(false);
+        let result = self.services.vault_put(
             &entry.path,
             &facts,
             &vault_name(&entry),
             alone,
             &self.root.join("Selecta"),
-            &|n| gate.step(n),
-        )?;
+            &|n| {
+                // A lock can change after the queue review, even while the
+                // last bytes are in transit. A private upload selected by
+                // itself has separate, explicit permission.
+                if !alone
+                    && n == 0
+                    && Some(gate.done.get()) == size
+                    && self.data.lock().catalog.protected(id)
+                {
+                    locked.set(true);
+                    return false;
+                }
+                gate.step(n)
+            },
+        );
+        ensure!(!locked.get(), "Private tracks stay on this computer");
+        result?;
         self.data
             .lock()
             .catalog

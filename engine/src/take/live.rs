@@ -56,7 +56,7 @@ impl Audition {
         matches!(self.kind, ListenSource::Sample)
     }
     fn cue(&self) -> Option<CuePreview> {
-        if let ListenSource::Cue(cue) = self.kind {
+        if let ListenSource::Cue(cue) | ListenSource::LibraryCue(cue) = self.kind {
             Some(cue)
         } else {
             None
@@ -167,38 +167,50 @@ impl Live {
             && self.pending_drop.is_none()
     }
     pub fn listen_to_cue(&mut self, p: CuePreview) -> Result<()> {
-        ensure!(
-            self.clock.is_none(),
-            "Preview auto cues in offline practice"
-        );
-        ensure!(
-            p.side < DECKS && p.token != 0 && (30.0..=360.).contains(&p.bpm),
-            "Choose a valid cue"
-        );
+        ensure!(p.side < DECKS, "Choose a deck");
         let d = &self.mix.board.decks[p.side];
         ensure!(
             d.ready() && d.rev == p.rev && d.id == p.id && (p.at as usize) < d.length,
             "The deck changed. Choose the cue again"
-        );
-        ensure!(
-            p.separate || self.idle_for_preview(),
-            "Separate headphones are needed during a mix"
         );
         let clip = self.mix.clips[p.side]
             .as_ref()
             .filter(|c| c.id == p.id && c.data.len() == d.length)
             .context("Wait for the local track to load")?
             .clone();
+        self.preview_cue(p, clip, ListenSource::Cue(p))
+    }
+    pub fn listen_to_library_cue(&mut self, p: CuePreview, clip: Arc<Clip>) -> Result<()> {
+        ensure!(p.rev == 0, "Reopen this file");
+        self.preview_cue(p, clip, ListenSource::LibraryCue(p))
+    }
+    fn preview_cue(&mut self, p: CuePreview, clip: Arc<Clip>, kind: ListenSource) -> Result<()> {
+        ensure!(
+            self.clock.is_none(),
+            "Preview auto cues in offline practice"
+        );
+        ensure!(
+            clip.id == p.id
+                && (p.at as usize) < clip.data.len()
+                && p.token != 0
+                && (30.0..=360.).contains(&p.bpm),
+            "Choose a valid cue"
+        );
+        ensure!(
+            p.separate || self.idle_for_preview(),
+            "Separate headphones are needed during a mix"
+        );
+        let length = u32::try_from(clip.data.len()).context("Track is too long to preview")?;
         // Cursor playback reads the loaded clip directly. It has no pre-roll
         // or sampler duration limit and cannot change the deck transport.
         if p.from_cursor {
             self.audition = Some(Audition {
-                kind: ListenSource::Cue(p),
+                kind,
                 source: clip,
                 cut: SampleCut {
                     source: p.id,
                     start: p.at,
-                    end: u32::try_from(d.length).context("Track is too long to preview")?,
+                    end: length,
                 },
                 at: p.at,
                 headphones: p.separate,
@@ -212,13 +224,10 @@ impl Live {
         let cut = SampleCut {
             source: p.id,
             start: p.at.saturating_sub(bar),
-            end: p
-                .at
-                .saturating_add(bar * 3)
-                .min(u32::try_from(d.length).unwrap_or(u32::MAX)),
+            end: p.at.saturating_add(bar * 3).min(length),
         };
         let mut a = Audition::new(clip, cut, p.separate)?;
-        a.kind = ListenSource::Cue(p);
+        a.kind = kind;
         self.audition = Some(a);
         Ok(())
     }
@@ -330,9 +339,11 @@ impl Live {
 
     fn mix_previews(&mut self, out: &mut [Output], idle: bool) {
         if let Some(audition) = &mut self.audition {
-            if let Some(p) = audition.cue() {
+            if self.clock.is_some() && audition.cue().is_some() {
+                audition.stopped = true;
+            } else if let ListenSource::Cue(p) = audition.kind {
                 let d = &self.mix.board.decks[p.side];
-                if d.id != p.id || d.rev != p.rev || !d.ready() || self.clock.is_some() {
+                if d.id != p.id || d.rev != p.rev || !d.ready() {
                     audition.stopped = true;
                 }
             }

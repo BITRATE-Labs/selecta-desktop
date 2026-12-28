@@ -76,10 +76,11 @@ export function onPad(song: Track | undefined, slot: number) {
 export function stopNames(s: DeckSettings) {
   return [
     (s.stop_memory ?? true) && "Memory cues",
-    s.stop_hot && "Hot cues",
+    (s.stop_hot ?? true) && "Hot cues",
     (s.stop_loops ?? true) && "Loops",
-    s.stop_sections && "Section starts",
-    s.stop_notes && "Notes",
+    (s.stop_auto ?? true) && "Auto cues",
+    (s.stop_sections ?? true) && "Section starts",
+    (s.stop_notes ?? true) && "Notes",
   ]
     .filter(Boolean)
     .join(" · ");

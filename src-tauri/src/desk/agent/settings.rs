@@ -45,13 +45,14 @@ const fn k(
 }
 use Kind::*;
 use Level::{Full, Play};
-const KEYS: [Key; 23] = [
+const KEYS: [Key; 25] = [
     k("sync", Play, Bool, "", "load-sync"),
     k("lock", Play, Bool, "", "load-lock"),
     k("remember", Play, Bool, "", "remember-decks"),
     // Safety rails for a live set: only the DJ, or an agent at Full.
     k("live_eject", Full, Bool, "", "live-eject"),
     k("smart_load", Play, Bool, "", "smart-load"),
+    k("jog_breaks_sync", Play, Bool, "", "jog-breaks-sync"),
     k(
         "analysis_bpm",
         Play,
@@ -62,6 +63,7 @@ const KEYS: [Key; 23] = [
     k("stop_memory", Play, Bool, "", "stop-memory"),
     k("stop_hot", Play, Bool, "", "stop-hot"),
     k("stop_loops", Play, Bool, "", "stop-loops"),
+    k("stop_auto", Play, Bool, "", "stop-auto"),
     k("stop_sections", Play, Bool, "", "stop-sections"),
     k("stop_notes", Play, Bool, "", "stop-notes"),
     k("confirm_close", Full, Bool, "", ""),
@@ -249,10 +251,12 @@ fn deck_value(key: &str, s: &selecta_desk::preferences::Settings) -> Option<Valu
         "remember" => json!(s.remember),
         "live_eject" => json!(s.live_eject),
         "smart_load" => json!(s.smart_load),
+        "jog_breaks_sync" => json!(s.jog_breaks_sync),
         "analysis_bpm" => json!(s.analysis_bpm),
         "stop_memory" => json!(s.stops.stop_memory),
         "stop_hot" => json!(s.stops.stop_hot),
         "stop_loops" => json!(s.stops.stop_loops),
+        "stop_auto" => json!(s.stops.stop_auto),
         "stop_sections" => json!(s.stops.stop_sections),
         "stop_notes" => json!(s.stops.stop_notes),
         _ => return None,
@@ -473,6 +477,7 @@ mod registry {
             "stop_memory",
             "stop_hot",
             "stop_loops",
+            "stop_auto",
             "stop_sections",
             "stop_notes",
         ] {

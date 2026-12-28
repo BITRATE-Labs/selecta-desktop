@@ -46,7 +46,11 @@ test("one local Windows file can appear in several DJ collections without an ISR
     path: "d:\\Tracks\\Stay.wav",
     title: "Stay",
   };
-  assert.deepEqual(recordingCopies([a, b]), { rows: [a], others: [b] });
+  const copies = recordingCopies([a, b]);
+  assert.deepEqual(copies.rows, [a]);
+  assert.deepEqual(copies.others, [b]);
+  assert.deepEqual(copies.groups.get(a.id), [a, b]);
+  assert.equal(copies.groups.get(a.id), copies.groups.get(b.id));
   for (const patch of [
     { privateList: true },
     { privateTrack: true },
@@ -55,4 +59,98 @@ test("one local Windows file can appear in several DJ collections without an ISR
   ]) {
     assert.equal(recordingCopies([a, { ...b, ...patch }]).rows.length, 2);
   }
+});
+
+test("discovery uses audio comparisons even across filenames and encodings", () => {
+  const a = { ...row("a", "192"), meta: {}, title: "Untitled" };
+  const b = { ...row("b", "", "flac"), meta: {}, title: "Track 01" };
+  const c = { ...row("c", "256"), meta: {}, title: "Another file" };
+  const privateRow = { ...row("p", ""), privateTrack: true };
+  const links = [
+    ["a", "b"],
+    ["c", "a"],
+    ["c", "p"],
+  ];
+  const result = recordingCopies([a, b, c, privateRow], links);
+  assert.deepEqual(result.rows, [b, privateRow]);
+  assert.deepEqual(result.others, [a, c]);
+  assert.deepEqual(
+    recordingCopies(
+      [a, c, privateRow],
+      [
+        ["a", "p"],
+        ["p", "c"],
+      ],
+    ).rows,
+    [a, c, privateRow],
+  );
+});
+
+test("a playable copy wins over missing store references, including split mix and filename tags", () => {
+  const store = {
+    ...row("bp:1", ""),
+    path: "",
+    unavailable: "No local file",
+    beatport: { id: "1", state: "missing" },
+    title: "Signal",
+    artist: "Group",
+    meta: { Mix: "Original Mix", TotalTime: "221" },
+  };
+  const another = {
+    ...store,
+    id: "rb:2",
+    beatport: { id: "2", state: "missing" },
+  };
+  const local = {
+    ...row("track", "320"),
+    artist: "GROUP",
+    title: "Group - Signal (Original Mix)",
+    meta: { TotalTime: "221" },
+  };
+  const file = { ...local, artist: "", id: "file", path: "file.wav" };
+  const vip = { ...local, id: "vip", path: "vip.flac", title: "Signal VIP" };
+  const edit = {
+    ...store,
+    id: "rb:3",
+    meta: { ...store.meta, Mix: "Radio Edit" },
+  };
+  const result = recordingCopies([store, vip, another, local, file, edit]);
+  assert.deepEqual(result.rows, [file, vip, edit]);
+  assert.deepEqual(result.others, [store, another, local]);
+  assert.equal(result.copies.get(file.id), 4);
+  assert.equal(result.groups.get(store.id)[0], file);
+  assert.deepEqual(recordingCopies([store, another]).rows, [store]);
+  assert.deepEqual(
+    recordingCopies([store, { ...store, id: "rb:4", meta: {} }]).rows.length,
+    2,
+  );
+});
+
+test("weak metadata does not conflate two local recordings or a separately tagged mix", () => {
+  const a = { ...row("a", ""), meta: { TotalTime: "180" } };
+  const b = { ...row("b", ""), meta: { TotalTime: "180" } };
+  assert.deepEqual(recordingCopies([a, b]).rows, [a, b]);
+  assert.equal(recordingCopies([a, b], [["a", "b"]]).groups.get("a").length, 2);
+  const native = { ...b, nativeRow: "rb:7", title: "A - Stay (Extended Mix)" };
+  assert.deepEqual(recordingCopies([a, native]).rows, [a]);
+  const privateCopy = { ...native, privateList: true };
+  assert.equal(recordingCopies([a, privateCopy]).groups.size, 0);
+  assert.deepEqual(
+    recordingCopies([a, { ...native, meta: { ...native.meta, Mix: "Live" } }])
+      .rows.length,
+    2,
+  );
+});
+
+test("weak, contradictory or explicitly disconnected matches stay separate", () => {
+  const a = row("a", "128");
+  const b = row("b", "320");
+  for (const patch of [
+    { meta: { ...b.meta, ISRC: "US-ABC-26-00456" } },
+    { meta: { ...b.meta, TotalTime: "0" } },
+    { meta: { ...b.meta, Mix: "Club Mix" } },
+    { remote: true },
+    { beatport: { id: "1", state: "review" }, unavailable: "Check this copy" },
+  ])
+    assert.equal(recordingCopies([a, { ...b, ...patch }]).rows.length, 2);
 });

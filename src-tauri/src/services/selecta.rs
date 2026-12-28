@@ -33,6 +33,10 @@ struct Site {
     fetch: fn(&Url, u64, usize, &mut dyn Write) -> Result<u32>,
 }
 impl Site {
+    fn release_page(&self, file: &str) -> Result<Url> {
+        ensure!(id(file), "Invalid Selecta file");
+        Ok(self.web.join(&format!("library/{file}?check=release"))?)
+    }
     fn live() -> Self {
         Self {
             web: Url::parse("https://trackselecta.com/").expect("fixed address"),
@@ -411,7 +415,10 @@ impl Session {
     pub(super) fn handle(&self, mode: &Mode, v: &Value) -> Result<Value> {
         let op = text(v, "op")?;
         if op.starts_with("friend")
-            || matches!(op, "sign_in" | "open_page" | "poll" | "account" | "profile")
+            || matches!(
+                op,
+                "sign_in" | "open_page" | "poll" | "account" | "profile" | "release"
+            )
         {
             ensure!(matches!(mode, Mode::Online), "Test profiles stay offline");
         }
@@ -450,6 +457,10 @@ impl Session {
                 Ok(self.status(mode))
             }
             "disconnect" => self.disconnect(mode),
+            "release" => {
+                crate::https::open_in_browser(&self.site.release_page(text(v, "file")?)?)?;
+                Ok(Value::Null)
+            }
             "profile" => {
                 crate::https::open_in_browser(&self.site.web.join("library/profile")?)?;
                 Ok(Value::Null)

@@ -15,16 +15,31 @@ import { mock } from "./fake-desk.mjs";
 const suite = viewFixture("shared", process.argv[2]);
 // As Clip::wave: 64,000 bins of a kick and a hat, or the largest of each eight.
 const waves = `
-if(ask.has("page")){for(const k of Object.keys(localStorage))if(k.startsWith("selecta-desktop.desk"))localStorage.removeItem(k);
+if(ask.has("page")){localStorage.removeItem("test.settings");for(const k of Object.keys(localStorage))if(k.startsWith("selecta-desktop.desk"))localStorage.removeItem(k);
 localStorage.setItem("selecta-desktop.desk.2",JSON.stringify({mode:"stack",pages:{stack:JSON.parse(ask.get("page"))}}));}
 const bins=64000,sound=(n)=>{const t=n*300/bins*174/60%1,hit=Math.exp(-6*t),hat=Math.exp(-20*(t*2%1)),loud=n%16000<4000?.5:1;
  const s=Math.round(120*loud*hit*Math.cos(n*1.9));return [Math.round(250*loud*Math.max(hit,.5*hat)),Math.round(210*loud*hit),Math.round(110*loud*Math.sqrt(hit)),Math.round(120*loud*hat),128+Math.max(s,-s>>1),128-Math.max(-s,s>>1)]};
 const outline=(n)=>{const row=[0,0,0,0];for(let k=n&~7,e=k+8;k<e;k++)sound(k).slice(0,4).forEach((v,i)=>row[i]=Math.max(row[i],v));const r=row[0]>>1;return [...row,128+r,128-r]};
 const draw=(from,count,row)=>{const out=new Uint8Array(6*count);for(let n=0;n<count;n++){const r=row(from+n);out.set(r.slice(0,4),4*n);out.set(r.slice(4),4*count+2*n)}return out};
+function detailed(base) {
+ const n=400000, out=new Uint8Array(8+base.length+2*n);
+ out.set([83,87,86,1]);new DataView(out.buffer).setUint32(4,bins,true);
+ out.set(base,8);
+ for(let i=0;i<n;i++){
+   const t=i*300/n,phase=t*174/60%1,level=.48+.48*Math.exp(-7*phase);
+   const main=level*92*Math.cos(t*345.575),noise=18+21*Math.sin(t*23)**2+24*Math.exp(-22*(phase*2%1));
+   const j=8+base.length+2*i;
+   out[j]=Math.min(255,128+main+noise);
+   out[j+1]=Math.max(1,128+main-noise);
+ }
+ return out.buffer;
+}
 window.here=+(ask.get("here")??0);window.reads=0;window.lost=0;window.fail=0;
 const inner=window.__TAURI_INTERNALS__.invoke;
+window.motionChanges=[];
 window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
- if(cmd==="waveform"){reads++;if(fail>0){fail--;throw "Track missing"}const all=draw(0,bins,n=>n<here?sound(n):outline(n));return (here<bins?new Uint8Array([...all,0]):all).buffer}
+ if(cmd==="request"&&a.req.cmd==="control")motionChanges.push(a.req.change);
+ if(cmd==="waveform"){reads++;if(fail>0){fail--;throw "Track missing"}const all=draw(0,bins,n=>n<here?sound(n):outline(n));if(a.detailed && ask.has("detail"))return detailed(all);return (here<bins?new Uint8Array([...all,0]):all).buffer}
  if(cmd==="part_window"){const {offset,count}=a.query;return offset+count>here?new ArrayBuffer(0):draw(offset,count,n=>sound(n).map((v,i)=>i<4?v>>1:64+(v>>1))).buffer}
  return inner(cmd,a)};
 `;
@@ -33,10 +48,10 @@ try {
   const { server, edge, call, e, shot } = session;
   const until = waitForPaint(e, 300, 500);
   const stems = `document.querySelector('[data-point="wave0"]').dataset.layer==="stems"`;
-  const open = async (waveColor, here, parts) => {
-    const page = encodeURIComponent(JSON.stringify({ waveColor }));
+  const open = async (waveColor, here, parts, zoom = 16, extra = "") => {
+    const page = encodeURIComponent(JSON.stringify({ waveColor, zoom }));
     await call("Page.navigate", {
-      url: `http://127.0.0.1:${server.address().port}/index.html?decks=1&here=${here}&page=${page}`,
+      url: `http://127.0.0.1:${server.address().port}/index.html?decks=1&here=${here}&page=${page}${extra}`,
     });
     await until(`!!document.querySelector('.overview[data-bins="64000"]')`);
     if (!parts) return;
@@ -88,6 +103,71 @@ try {
       assert.deepEqual(await pixels(), own, name + ": not as an own track");
       assert.equal(await e("reads"), 1, "read on after the last sound");
     }
+  const scales = new Set();
+  for (const zoom of [4, 16, 32]) {
+    await open("rgb", 64000, 0, zoom);
+    scales.add((await pixels())[0]);
+    await shot("rgb-" + zoom);
+  }
+  assert.equal(scales.size, 3, "Zoom must change the waveform window");
+  await open("rgb", 64000, 0, 4, "&detail");
+  assert.equal(
+    scales.has((await pixels())[0]),
+    false,
+    "desktop detail reaches the moving lane",
+  );
+  await shot("rgb-detail");
+  // Vocal analysis can arrive during playback, independently of both
+  // stem playback and the waveform. Half-second units, here 39–41 s.
+  const beforeVocals = await pixels();
+  await e(
+    `snap.stems={available:true,decks:[{id:id(0),rev:1,ready:[{from:6,until:7}],vocals:[[78,82]]}]};snap.token++;1`,
+  );
+  await until("!!document.querySelector('.overview .vocalSection')");
+  await delay(250);
+  const withVocals = await pixels();
+  assert.ok(withVocals[1] !== beforeVocals[1], "overview vocal range missing");
+  assert.ok(withVocals[0] !== beforeVocals[0], "stacked vocal range missing");
+  await shot("rgb-vocals");
+  await e("snap.stems.decks[0].rev=2;snap.token++;1");
+  await until("!document.querySelector('.overview .vocalSection')");
+  await delay(250);
+  assert.ok(
+    (await pixels())[0] === beforeVocals[0],
+    "stale vocals on another load",
+  );
+  // A fast rewind may finish between paints. Release must carry the whole
+  // distance, and the overview uses an absolute source position.
+  for (const [index, view] of decks.entries()) {
+    const { x, y, w } = await e(
+      `(()=>{motionChanges.length=0;const r=document.querySelector('${view}').getBoundingClientRect();return {x:r.left,y:r.top+r.height/2,w:r.width}})()`,
+    );
+    const start = Math.round(x + w * (index ? 0.8 : 0.2));
+    const end = Math.round(x + w * (index ? 0.25 : 0.65));
+    for (const [type, clientX] of [
+      ["mousePressed", start],
+      ["mouseMoved", end],
+      ["mouseReleased", end],
+    ]) {
+      await call("Input.dispatchMouseEvent", {
+        type,
+        x: clientX,
+        y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    }
+    await until('motionChanges.some(c=>c.op==="end_scrub")');
+    const release = await e('motionChanges.find(c=>c.op==="end_scrub")');
+    const position = index
+      ? ((end - x) / w) * 300 * 48000
+      : 40 * 48000 + (((start - end) / w) * 4 * 60 * 48000) / 174;
+    assert.ok(
+      Math.abs(release.scrub_end - position) < 1,
+      JSON.stringify({ view, release, position }),
+    );
+  }
   // The grid and cue editor, opened early. A read that fails on the way, as
   // when a deck changes, is no news and does not end the updates.
   const editor = ['[data-id="editor-wave"]', '[data-id="editor-overview"]'];

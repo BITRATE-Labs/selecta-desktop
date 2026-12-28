@@ -193,7 +193,9 @@ impl Link {
     /// goes. One that lost its network shows only when it is asked.
     pub fn idle(&mut self) -> Result<()> {
         match self.ws.read() {
-            Ok(Message::Text(_)) => self.heard = Instant::now(),
+            Ok(Message::Text(_) | Message::Ping(_) | Message::Pong(_)) => {
+                self.heard = Instant::now();
+            }
             Err(Error::Io(e))
                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             _ => return Err(cut().into()),
@@ -229,6 +231,9 @@ impl Link {
                         packet => self.cipher.open(packet).map_err(|_| cut())?,
                     };
                     let (json, bytes) = split(&packet)?;
+                    // A busy link can receive replies for minutes without
+                    // ever needing to send a separate keepalive.
+                    self.heard = Instant::now();
                     return Ok((serde_json::from_slice(json)?, bytes.to_vec()));
                 }
                 Err(Error::Io(e))
@@ -705,6 +710,10 @@ mod tests {
         });
         let mut link = Link::open(guest, false, [1; 32], "")?;
         assert_eq!(link.peer, "Home PC");
+        // A long transfer can run past the last relay heartbeat. Its replies
+        // still keep the link alive when we stop watching the transfer.
+        link.heard -= 3 * KEEP;
+        assert!(link.keep().is_err());
         for n in 0..WINDOW {
             link.send(&json!({"n": n, "added later": true}), &[])?;
         }
@@ -715,6 +724,7 @@ mod tests {
                 (Some(n as u64), BLOCK)
             );
         }
+        link.idle()?;
         assert!(link.receive::<Value>(Some(REPLY), &|| false).is_err());
         closed.store(true, Ordering::Release);
         assert!(home.join().unwrap().is_err());

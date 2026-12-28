@@ -3,13 +3,66 @@
 // what the room hears: no drop from a cued deck, none that was called off, and
 // the right one on its frame.
 import assert from "node:assert/strict";
+import console from "node:console";
+import { URL } from "node:url";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { director, MOSH, SHATTER, suits } from "../src/shader/director.ts";
+import { cells, defaultSplit } from "../src/shader/cells.ts";
 import { nextLanding } from "../src/shader/mix.ts";
 import { replay } from "../src/shader/replay.ts";
 import { landingsOf, listener } from "../src/shader/signals.ts";
 import { coverTint, keyTint, tintOf, wearTints } from "../src/shader/tint.ts";
 import { analyse, music } from "../src/stage-music.ts";
+
+// Every motion preserves the same share for each deck. Test several points
+// around the cycle with unequal levels, including a pause in the middle.
+for (const count of [2, 3, 4])
+  for (const mode of ["fixed", "rotate", "drift"]) {
+    const parts = cells(),
+      voices = Array.from({ length: count }, (_, i) => ({
+        joins: true,
+        stays: true,
+        loud: 1 - i * 0.18,
+        id: String(i),
+      }));
+    const split = { ...defaultSplit, mode, bars: 8, edge: 0, tint: 50 };
+    const { meet, at } = parts.state;
+    const marks = [];
+    for (let step = 0; step <= 8; step++) {
+      parts.frame(step ? 4 : 32, voices, split);
+      const here = [...meet];
+      parts.frame(0, voices, split);
+      assert.deepEqual([...meet], here);
+      marks.push(here[2]);
+      const seen = Array(count).fill(0);
+      for (let i = 0; i < 10000; i++) {
+        const x = ((i % 100) + 0.5) / 50 - 1,
+          y = (Math.floor(i / 100) + 0.5) / 50 - 1;
+        const turn =
+          Math.atan2(x - meet[0], y - meet[1]) / (2 * Math.PI) - meet[2];
+        let n = 0;
+        while (n + 1 < count && at[3 * n + 3] <= turn - Math.floor(turn)) n++;
+        seen[n]++;
+      }
+      seen.forEach((total, i) =>
+        assert.ok(
+          Math.abs(total / 10000 - at[i * 3 + 2]) < 0.013,
+          mode + " area",
+        ),
+      );
+    }
+    assert.ok(Math.abs(marks[0] - marks.at(-1)) < 0.00001);
+    if (mode === "fixed") assert.equal(new Set(marks).size, 1);
+    if (mode === "rotate")
+      assert.ok(Math.abs(marks[2] - marks[0] - 0.25) < 0.00001);
+    if (mode === "drift") assert.ok(marks[2] > marks[0] && marks[6] < marks[0]);
+    assert.deepEqual(parts.state.division, split);
+    parts.frame(1, voices, { ...split, mode: "off" });
+    assert.equal(parts.state.decks.length, count);
+    assert.equal(parts.state.division.mode, "off");
+    parts.frame(0, voices);
+    assert.deepEqual(parts.state.division, defaultSplit);
+  }
 
 const ids = Object.keys(suits).sort();
 const bpm = 174,

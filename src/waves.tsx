@@ -62,7 +62,7 @@ const refresh = 1000;
 export function binsFor(id: string) {
   let rows = cache.get(id);
   if (!rows) {
-    rows = invoke<ArrayBuffer>("waveform", { id })
+    rows = invoke<ArrayBuffer>("waveform", { id, detailed: true })
       .then((raw) => {
         const wave = readWave(raw);
         if (wave.arriving) {
@@ -266,6 +266,18 @@ export function Wave({
       );
   }, [hover]);
   const layer = usePartLayer(d, peaks, span, stacked && !preparing, playhead);
+  const regions =
+    !overview && stems?.id === d.id && stems.rev === d.rev
+      ? stems.vocals
+      : undefined;
+  const vocals = useMemo(
+    () =>
+      regions?.map(([start, end]): [number, number] => [
+        (start * HZ) / 2,
+        Math.min(d.length, (end * HZ) / 2),
+      ]),
+    [regions, d.length],
+  );
   const color =
     hues[
       [
@@ -362,6 +374,7 @@ export function Wave({
         sections,
         points,
         notes: tagsToPaint,
+        vocals,
         mixTags,
         ruler,
         waveColor,
@@ -395,6 +408,7 @@ export function Wave({
     sections,
     points,
     tagsToPaint,
+    vocals,
     mixTags,
     ruler,
     waveColor,
@@ -687,6 +701,7 @@ export function Wave({
         active.current.end(
           !readonly && ready ? () => clickTarget(e) : undefined,
           e.clientX,
+          overview ? targetRaw(e) : undefined,
         );
         move(undefined);
       }}

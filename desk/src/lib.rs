@@ -218,6 +218,9 @@ pub struct Pads {
     pub classic: bool,
     #[serde(skip)]
     pub guidance: bool,
+    /// Local screen accents in logical deck order. Never part of a session.
+    #[serde(skip)]
+    pub palette: Option<[[u8; 3]; DECKS]>,
     #[serde(skip)]
     pub beat_blocked: bool,
     #[serde(skip)]
@@ -615,6 +618,7 @@ impl Core {
                     && live.decks[i].id == Id::default()
                     && (shared || d.owner.is_none_or(|owner| owner == role))
                     && !d.playing
+                    && d.starts == 0
                     && !d.holding
                     && !d.jog.moving()
                     && !host.line(i)
@@ -661,9 +665,60 @@ impl Core {
         }
         could
     }
-    /// The editor's new grid for a loaded edit, sent to the deck. The caller
-    /// saves the row with `edited`.
+    /// A file editor borrows the deck's time and bounds model without a
+    /// transport, side or room owner. Never dispatch its changes to a deck.
+    pub fn library_editor(&self, v: &Value) -> Result<(Deck, Arc<Clip>)> {
+        self.mode.lock().session()?;
+        ensure!(
+            v.get("side").is_none() && v.get("rev").is_none_or(|r| r == 0),
+            "Choose a file or a deck"
+        );
+        let id = field(v, "id")?;
+        let clip = self.lib.load(id)?;
+        let entry = self.lib.lookup(id)?;
+        ensure!(
+            clip.id == id && !clip.data.is_empty() && clip.frames() == clip.data.len(),
+            "Wait for the complete track"
+        );
+        let d = Deck {
+            id,
+            rev: 0,
+            length: clip.frames(),
+            marks: entry.marks,
+            pos: entry.marks.cue,
+            has_grid: Some(entry.gridded()),
+            no_tempo: !entry.has_tempo(),
+            ..Deck::default()
+        };
+        Ok((d, clip))
+    }
+
+    pub fn library_analysis(&self, v: &Value, inputs: catalog::PhraseInputs) -> Result<Value> {
+        let (d, clip) = self.library_editor(v)?;
+        if let Some(request) = v.get("phrase_preview") {
+            return catalog::preview_phrases(&clip, request, inputs);
+        }
+        let mut result = catalog::analysis(
+            &clip,
+            d.marks,
+            d.has_grid == Some(true),
+            self.lib.measure(&clip),
+            inputs,
+        );
+        result["deck"] = json!(d);
+        Ok(result)
+    }
+
+    /// Only a live edit sends a grid to the deck. The caller saves the row.
     pub fn regrid(&self, v: &Value) -> Result<catalog::TrackEdit> {
+        if v["library"] == true {
+            let (d, _) = self.library_editor(v)?;
+            ensure!(
+                field::<Marks>(v, "from")? == d.marks,
+                "The grid changed. Reopen this track"
+            );
+            return catalog::TrackEdit::parse(v, &d);
+        }
         let id: Id = field(v, "id")?;
         let side: usize = field(v, "side")?;
         let mode = self.mode.lock();
@@ -674,15 +729,39 @@ impl Core {
             d.id == id && d.ready() && v.get("rev").is_none_or(|r| r.as_u64() == Some(d.rev)),
             "Load this edit first"
         );
+        if v["automatic"] == true {
+            let from: Marks = field(v, "from")?;
+            ensure!(
+                v["rev"] == d.rev
+                    && d.marks == from
+                    && self.lib.lookup(id)?.marks == from
+                    && !d.playing
+                    && !d.holding
+                    && !d.offered
+                    && !d.jog.touch
+                    && d.jog.frames == 0
+                    && !d.looping()
+                    && catalog::supplies_phrases(&s.status.lock(), side, id),
+                "The deck changed while checking the grid"
+            );
+        }
         let edit = checked_edit(s, side, &d, v)?;
         let marks = edit.marks;
         if v["cmd"] == "cues" && marks == d.marks {
             return Ok(edit);
         }
         let mut change = Change::new(side, Op::Grid, 0.).on(&d);
+        change.automatic_grid = v["automatic"] == true;
+        change.start_at_zero = change.automatic_grid
+            && v["firstAtZero"] == true
+            && !s.planned().decks.iter().any(|deck| deck.playing);
         change.marks = Some(marks);
         let grid = sets_grid(d.marks, marks, v);
-        change.has_grid = Some(d.has_grid == Some(true) || grid);
+        change.has_grid = Some(if v["restoreGrid"] == true {
+            field(v, "sourceHasGrid")?
+        } else {
+            d.has_grid == Some(true) || grid
+        });
         change.no_tempo = d.no_tempo && !grid && !sets_tempo(d.marks, marks, v);
         s.request(input::tag(change))?;
         Ok(edit)
@@ -715,6 +794,9 @@ impl Core {
         }
         if let Some(guidance) = v["guidance"].as_bool() {
             p.guidance = guidance
+        }
+        if let Some(palette) = v.get("palette") {
+            p.palette = serde_json::from_value(palette.clone())?;
         }
         if let Some(i) = v["side"].as_u64() {
             ensure!(i < DECKS as u64, "Unknown deck");

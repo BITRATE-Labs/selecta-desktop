@@ -18,6 +18,8 @@ export const setListing = (name: string | null) =>
   manage({ action: "listing", name });
 export const setOpenControl = (enabled: boolean) =>
   manage({ action: "open_control", enabled });
+export const setSplitDecks = (enabled: boolean) =>
+  manage({ action: "split_decks", enabled });
 export const setAutoApprove = (enabled: boolean) =>
   manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
@@ -87,6 +89,7 @@ function startRoom(next: Feed) {
       next.settings.open_control !== l.openControl
     )
       void setOpenControl(l.openControl);
+    if (l.splitDecks) void setSplitDecks(true);
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }

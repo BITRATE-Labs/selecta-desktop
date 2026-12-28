@@ -52,6 +52,7 @@ import { waveSections, waveNotes, type WaveNote } from "./wave-markers";
 
 export type EditorProps = {
   i: Side;
+  library?: boolean;
   d: Deck;
   song: Song;
   close: () => void;
@@ -59,6 +60,7 @@ export type EditorProps = {
 
 export function EditorWindow({
   i,
+  library,
   song,
   title,
   close,
@@ -67,11 +69,12 @@ export function EditorWindow({
   const track = [song.title, song.artist].filter(Boolean).join(" · ");
   return (
     <Pop
-      title={"Deck " + letter(i) + " · " + title}
+      dismissal="explicit"
+      title={library ? title : "Deck " + letter(i) + " · " + title}
       close={close}
       heading={
         <div className={"editorHeading " + cssSide(i)}>
-          <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>
+          {!library && <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>}
           <h2>{title}</h2>
           <span data-hint-clip>{track}</span>
         </div>
@@ -84,7 +87,7 @@ export function EditorWindow({
 
 // The editing position is private. Only the cue list's explicit Go command
 // can change the live deck.
-export function useCursor(d: Deck, initial?: number) {
+export function useCursor(d: Deck, initial?: number, library = false) {
   const [spot, select] = useState<{ at: number; end?: number | null } | null>(
     initial == null ? null : { at: initial },
   );
@@ -92,7 +95,7 @@ export function useCursor(d: Deck, initial?: number) {
     at: spot?.at ?? atFrame(d.pos, d.length),
     // Of a loop chosen in a list, until the view moves by hand.
     end: spot?.end ?? undefined,
-    following: !spot,
+    following: !library && !spot,
     follow: () => select(null),
     move: (frame: number, end?: number | null) =>
       select({ at: atFrame(frame, d.length), end }),
@@ -254,6 +257,7 @@ function Plot({
 
 export function EditorWave({
   i,
+  library,
   d,
   song,
   marks,
@@ -264,7 +268,7 @@ export function EditorWave({
   previewAt,
   beats,
   children,
-}: Pick<EditorProps, "i" | "d" | "song"> & {
+}: Pick<EditorProps, "i" | "d" | "song" | "library"> & {
   anatomy?: PhraseMarker[];
   previewAt?: number | null;
   /** Whether `marks` holds a tempo to draw. */
@@ -621,7 +625,7 @@ export function EditorWave({
             style={{ left: `clamp(1px, ${x(at)}, 100% - 1px)` }}
           />
         )}
-        {length > 0 && head >= start && head <= start + span && (
+        {!library && length > 0 && head >= start && head <= start + span && (
           <span
             className="editorDeckPosition"
             aria-hidden="true"
@@ -686,11 +690,11 @@ export function EditorWave({
         {children}
         <button
           type="button"
-          aria-pressed={cursor.following}
+          aria-pressed={library ? undefined : cursor.following}
           onClick={cursor.follow}
         >
           <Icon name="center" />
-          Find playhead
+          {library ? "Find start cue" : "Find playhead"}
         </button>
         <small>
           <kbd>Alt</kbd> + click · Exact

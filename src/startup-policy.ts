@@ -2,7 +2,12 @@ import type { Snapshot } from "./api";
 import type { Listing } from "./room-preferences";
 import { djName } from "./shell-rules.ts";
 
-export type Preset = Listing & { version: 1; dj: string; autoApprove: boolean };
+export type Preset = Omit<Listing, "splitDecks"> & {
+  splitDecks?: boolean;
+  version: 1;
+  dj: string;
+  autoApprove: boolean;
+};
 
 export function readPreset(value: unknown): Preset | null {
   if (!value || typeof value !== "object") return null;
@@ -14,6 +19,7 @@ export function readPreset(value: unknown): Preset | null {
     requests,
     reactions,
     openControl,
+    splitDecks,
     autoApprove,
   } = value as Partial<Preset>;
   if (
@@ -26,6 +32,7 @@ export function readPreset(value: unknown): Preset | null {
     typeof requests !== "boolean" ||
     typeof reactions !== "boolean" ||
     typeof openControl !== "boolean" ||
+    (splitDecks !== undefined && typeof splitDecks !== "boolean") ||
     typeof autoApprove !== "boolean" ||
     (autoApprove && !requests)
   )
@@ -38,6 +45,7 @@ export function readPreset(value: unknown): Preset | null {
     requests,
     reactions,
     openControl,
+    ...(splitDecks !== undefined && { splitDecks }),
     autoApprove,
   };
 }
@@ -58,7 +66,10 @@ export function idleDesk(s: Snapshot) {
 
 type Change =
   | { action: "settings"; requests: boolean; reactions: boolean }
-  | { action: "auto_approve" | "open_control"; enabled: boolean }
+  | {
+      action: "auto_approve" | "open_control" | "split_decks";
+      enabled: boolean;
+    }
   | { action: "listing" | "listener_code"; name: string };
 
 // The network acknowledges management commands in a later roster. Never
@@ -95,6 +106,7 @@ export async function configureRoom(
     x.requests === p.requests &&
     x.reactions === p.reactions &&
     x.open_control === p.openControl &&
+    (x.split_decks != null) === !!p.splitDecks &&
     x.auto_approve === p.autoApprove;
   const privateRoom = async () => {
     const settings = await inspect();
@@ -111,6 +123,8 @@ export async function configureRoom(
     });
   if (initial.open_control !== p.openControl)
     await send({ action: "open_control", enabled: p.openControl });
+  if ((initial.split_decks != null) !== !!p.splitDecks)
+    await send({ action: "split_decks", enabled: !!p.splitDecks });
   if (initial.auto_approve !== p.autoApprove)
     await send({ action: "auto_approve", enabled: p.autoApprove });
   for (let i = 0; !matches(await privateRoom()); i++) {

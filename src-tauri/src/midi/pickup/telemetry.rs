@@ -5,7 +5,7 @@ use crate::midi::{Mapping, deck_side};
 /// MIDI Learn can replace a factory binding by its target or its physical address.
 fn available(state: &Mapping, port: &str, key: &str, status: u8, number: u8) -> bool {
     axis(key)
-        && !state.controls.contains_key(key)
+        && !state.overridden(key)
         && !state
             .controls
             .values()
@@ -26,7 +26,16 @@ impl Position {
         let waiting =
             zero || (catch && (self.waiting || target.is_some_and(|x| !self.tracks(x, now))));
         let moving = !waiting && target.is_some_and(|x| self.moving(x, now));
-        json!({"value":self.value,"waiting":waiting,"moving":moving})
+        // Report the actual rule, including temporary handoffs and room
+        // overrides. A caught control can be lined up without being Instant.
+        let pickup = if zero {
+            "zero"
+        } else if catch {
+            "catch"
+        } else {
+            "instant"
+        };
+        json!({"value":self.value,"waiting":waiting,"moving":moving,"pickup":pickup})
     }
 }
 
@@ -37,7 +46,7 @@ impl Midi {
         let mut keys = BTreeSet::new();
         for (key, binding) in &state.controls {
             if axis(key) && ports.iter().any(|p| p.id == binding.key.port) {
-                keys.insert(key.clone());
+                keys.insert(state.routing.target(key, false));
             }
         }
         for (port, decoder) in &state.flx {
@@ -45,13 +54,29 @@ impl Midi {
                 if available(&state, port, key, status, number)
                     && let Some(target) = routed(&state, key, decoder.sampler())
                 {
-                    keys.insert(target.to_owned());
+                    keys.insert(state.routing.target(target, true));
                 }
             }
         }
         keys
     }
     pub(crate) fn telemetry(&self, result: &mut Value, board: &Board, local: &LocalControls) {
+        {
+            let state = self.state.lock();
+            if !state.flx.is_empty()
+                || state
+                    .controls
+                    .keys()
+                    .any(|k| k.starts_with("left.") || k.starts_with("right."))
+            {
+                result["midi_sides"] = json!(state.routing.selected());
+                result["midi_channels"] = json!(
+                    state
+                        .routing
+                        .channels(state.flx.values().next().map(|d| d.model()))
+                );
+            }
+        }
         let keys = self.targets();
         if keys.is_empty() {
             return;
@@ -81,6 +106,7 @@ impl Pickup {
             zero,
             room,
             joined,
+            reassigned,
             ..
         } = self;
         for (key, p) in positions {
@@ -97,6 +123,7 @@ impl Pickup {
                 _ => board_axis(name, side, board).or_else(|| local_axis(name, local)),
             };
             let catch = preferences.catch(key)
+                || reassigned.contains(key)
                 || (name == "pitch" && board.decks[side].held_bpm.is_some())
                 || (*room && shared(key))
                 || joined.as_ref().is_some_and(|j| !j.contains(key));

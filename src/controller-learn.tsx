@@ -13,6 +13,7 @@ import {
 import { Pop } from "./widgets";
 import { browserMusic } from "./browser-music";
 import { ControllerProfile } from "./controller";
+import { ControllerDecks } from "./controller-decks";
 import { on } from "./flags";
 import { LiveStrip, type TitleOf } from "./live-strip";
 import { JumpTest } from "./jump-check";
@@ -265,7 +266,11 @@ function CheckControls({
 }
 
 export function Learn(
-  props: { s: Snapshot; title: TitleOf; choose: () => void } & Close,
+  props: {
+    s: Snapshot;
+    title: TitleOf;
+    choose: (target?: string) => void;
+  } & Close,
 ) {
   const BrowserMidi = browserMusic.selectaMidi;
   return BrowserMidi ? (
@@ -279,7 +284,7 @@ function DesktopLearn({
   s,
   title,
   choose,
-}: { s: Snapshot; title: TitleOf; choose: () => void } & Close) {
+}: { s: Snapshot; title: TitleOf; choose: (target?: string) => void } & Close) {
   const [m, set] = useState<Midi>(),
     [saved, savedTo] = useState(""),
     [error, warn] = useState("");
@@ -288,7 +293,7 @@ function DesktopLearn({
   const preferences = useRef(Promise.resolve());
   function refresh() {
     const request = ++requested.current;
-    send<Midi>("midi")
+    return send<Midi>("midi")
       .then((value) => {
         if (request < displayed.current) return;
         displayed.current = request;
@@ -351,12 +356,25 @@ function DesktopLearn({
         <button
           className="primary"
           disabled={measuring}
-          onClick={choose}
+          onClick={() => choose()}
           data-id="learn-on-decks"
         >
           <Icon name="midi" size={17} /> MIDI Learn
         </button>
       </div>
+      {m?.mapping.routing && (
+        <ControllerDecks
+          key={JSON.stringify(m.device)}
+          model={m.device?.model}
+          routing={m.mapping.routing}
+          disabled={measuring || !!armed}
+          learn={choose}
+          change={async (request) => {
+            await send("midi_decks", { ...request, device: m.device });
+            await refresh();
+          }}
+        />
+      )}
       {m && on("flx") && (
         <ControllerProfile
           onPorts={refresh}

@@ -5,7 +5,7 @@ type Proposal = { title?: string; artist?: string; reasons: string[] };
 // Compare complete credits literally. Punctuation, collaborator order and
 // accents can distinguish artists. Keep the spelling of the original fields.
 const folded = (s: string) => s.normalize().toLowerCase();
-const separator = / +[-–] +/;
+const separator = / +[-–—] +/;
 const unsafe = /[\p{Cc}\p{Bidi_Control}\u200b]/u;
 const placeholder =
   /^(?:unknown(?: artist)?|untitled|various artists|(?:track|disc|cd) *\d+|n\/a)$/i;
@@ -22,14 +22,36 @@ function usableTitle(value: string) {
   );
 }
 
-function fromFilename(path: string, artist: string, title: string) {
+const audioExtension = /\.(?:mp3|aac|m4a|flac|aiff?|aifc|wav|ogg|opus|alac)$/i;
+/** Gaps where a credit can be proposed without contradicting a real tag. */
+export function creditGaps(song: Song) {
+  const title = song.title?.trim() ?? "",
+    artist = song.artist?.trim() ?? "";
+  const file = song.path?.split(/[\\/]/).pop() ?? "";
+  const stem = file.replace(audioExtension, "");
+  const numbered =
+    !!song.beatport &&
+    /^\d+$/.test(song.beatport.id) &&
+    title.replace(audioExtension, "") === song.beatport.id &&
+    stem.replace(audioExtension, "") === song.beatport.id;
+  const missingArtist =
+    !artist || /^(?:unknown(?: artist)?|n\/a)$/i.test(artist);
+  const filenameTitle =
+    missingArtist &&
+    audioExtension.test(file) &&
+    [file, stem].some((t) => folded(t) === folded(title)) &&
+    /(?:[-–—_]|\s\/\s)/.test(stem);
+  return {
+    artist: missingArtist,
+    title: !title || placeholder.test(title) || numbered || filenameTitle,
+    filenameTitle,
+  };
+}
+export function fromFilename(path: string, artist: string, title: string) {
   if (/^[a-z][\w+.-]*:\/\//i.test(path)) return;
   const file = path.split(/[\\/]/).pop() ?? "";
   if (file.length > 1024 || unsafe.test(file)) return;
-  const stem = file.replace(
-    /\.(?:mp3|aac|m4a|flac|aiff?|wav|ogg|opus|alac)$/i,
-    "",
-  );
+  const stem = file.replace(audioExtension, "");
   if (stem === file) return;
   const parts = stem.split(separator);
   if (parts.length !== 2) return;
@@ -67,8 +89,13 @@ export function cleanupMetadata(song: Song): Proposal {
     return result;
   let artist = originalArtist.trim();
   let title = originalTitle.trim();
-  if (!artist || !title) {
-    const pair = fromFilename(song.path ?? "", artist, title);
+  const gaps = creditGaps(song);
+  if (gaps.artist || gaps.title) {
+    const pair = fromFilename(
+      song.path ?? "",
+      gaps.artist ? "" : artist,
+      !title || placeholder.test(title) ? "" : title,
+    );
     if (pair) {
       ({ artist, title } = pair);
       result.reasons.push("Artist and title from filename");

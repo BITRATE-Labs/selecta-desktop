@@ -284,6 +284,8 @@ mod tests {
         p.change(Choice::TrayAsk, false);
         assert!(p.get().smart_load);
         p.change(Choice::SmartLoad, false);
+        assert!(!p.get().jog_breaks_sync);
+        p.change(Choice::JogBreaksSync, true);
         assert!(!p.get().live_eject);
         p.change(Choice::LiveEject, true);
         p.change(Choice::Sync, true);
@@ -300,6 +302,7 @@ mod tests {
         let x = p.get();
         assert!(x.live_eject);
         assert!(!x.smart_load);
+        assert!(x.jog_breaks_sync);
         assert!(!x.confirm_close);
         assert!(x.keep_in_tray && !x.tray_ask);
         assert!(x.load(2).lock && x.load(2).sync);

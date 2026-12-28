@@ -5,6 +5,8 @@ import { Selecta } from "../../src/selecta";
 import { TrackOptions, SourceTree } from "../../src/library-parts";
 import { useSelectaAccount } from "../../src/selecta-account";
 import { song, library } from "./account-desk.mjs";
+import "../../src/style.css";
+import "../../src/caption.css";
 
 const list = library.catalog.playlists[0];
 const nothing = () => {};

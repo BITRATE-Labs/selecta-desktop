@@ -25,6 +25,7 @@ pub struct Stops {
     pub stop_memory: bool,
     pub stop_hot: bool,
     pub stop_loops: bool,
+    pub stop_auto: bool,
     pub stop_sections: bool,
     pub stop_notes: bool,
 }
@@ -32,10 +33,11 @@ impl Default for Stops {
     fn default() -> Self {
         Self {
             stop_memory: true,
-            stop_hot: false,
+            stop_hot: true,
             stop_loops: true,
-            stop_sections: false,
-            stop_notes: false,
+            stop_auto: true,
+            stop_sections: true,
+            stop_notes: true,
         }
     }
 }
@@ -48,6 +50,7 @@ pub struct Settings {
     pub remember: bool,
     pub live_eject: bool,
     pub smart_load: bool,
+    pub jog_breaks_sync: bool,
     #[serde(flatten)]
     pub stops: Stops,
     pub analysis_bpm: rhythm::BpmRange,
@@ -74,6 +77,7 @@ impl Default for Settings {
             remember: true,
             live_eject: false,
             smart_load: true,
+            jog_breaks_sync: false,
             stops: Stops::default(),
             analysis_bpm: rhythm::BpmRange::default(),
             confirm_close: true,
@@ -163,9 +167,11 @@ impl Settings {
             Choice::KeepInTray => self.keep_in_tray = on,
             Choice::TrayAsk => self.tray_ask = on,
             Choice::SmartLoad => self.smart_load = on,
+            Choice::JogBreaksSync => self.jog_breaks_sync = on,
             Choice::StopMemory => self.stops.stop_memory = on,
             Choice::StopHot => self.stops.stop_hot = on,
             Choice::StopLoops => self.stops.stop_loops = on,
+            Choice::StopAuto => self.stops.stop_auto = on,
             Choice::StopSections => self.stops.stop_sections = on,
             Choice::StopNotes => self.stops.stop_notes = on,
             Choice::LiveEject => self.live_eject = on,
@@ -198,9 +204,11 @@ pub enum Choice {
     Remember,
     LiveEject,
     SmartLoad,
+    JogBreaksSync,
     StopMemory,
     StopHot,
     StopLoops,
+    StopAuto,
     StopSections,
     StopNotes,
     ConfirmClose,
@@ -300,15 +308,24 @@ mod tests {
         fn changed(&self, _: &Saved) {}
     }
     #[test]
+    fn previously_chosen_call_stops_survive_new_defaults() -> Result<()> {
+        let old =
+            Settings::parse(br#"{"stop_memory":false,"stop_hot":false,"stop_sections":false}"#)?;
+        assert!(!old.stops.stop_hot && !old.stops.stop_memory && !old.stops.stop_sections);
+        assert!(old.stops.stop_auto && old.stops.stop_notes && old.stops.stop_loops);
+        Ok(())
+    }
+    #[test]
     fn cue_stops_are_independent_persistent_and_reset_together() -> Result<()> {
         let profile = Profile::new(Saved::default(), Box::new(Memory));
         let defaults = profile.get();
         let controls = [
             ("stop_memory", true),
-            ("stop_hot", false),
+            ("stop_hot", true),
             ("stop_loops", true),
-            ("stop_sections", false),
-            ("stop_notes", false),
+            ("stop_auto", true),
+            ("stop_sections", true),
+            ("stop_notes", true),
         ];
         for (key, start) in controls {
             assert_eq!(json!(defaults)[key], start);
@@ -323,10 +340,11 @@ mod tests {
             restored.get().stops,
             Stops {
                 stop_memory: false,
-                stop_hot: true,
+                stop_hot: false,
                 stop_loops: false,
-                stop_sections: true,
-                stop_notes: true
+                stop_auto: false,
+                stop_sections: false,
+                stop_notes: false
             }
         );
         for (key, start) in controls {

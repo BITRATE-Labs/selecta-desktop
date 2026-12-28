@@ -132,6 +132,12 @@ fn vault_rows_are_temporary_and_never_replace_a_local_copy() -> Result<()> {
         );
         let id = Id([2; 32]);
         desk.request(json!({"cmd":"privacy","id":id,"private":false}))?;
+        assert!(
+            desk.request(
+                json!({"cmd":"track_tags","revision":0,"definitions":[],"tracks":[{"key":id}]})
+            )
+            .is_err()
+        );
         desk.request(json!({"cmd":"playlist","action":"create","name":"temporary","ids":[id]}))?;
         let shelf = desk.shelf.get_mut();
         shelf.local.entry(id).or_default().manual = true;
@@ -332,6 +338,29 @@ fn recording_preview_never_follows_a_new_route_or_an_active_mix() {
     desk.joining = None;
     desk.core.mode.lock().session().unwrap().status.lock().role = Actor::Host;
     assert!(desk.preview_level(false) < 0.);
+}
+
+#[test]
+fn listener_boost_is_local_temporary_and_does_not_change_the_recording() -> Result<()> {
+    let mut d = Desk::open(b"", b"", b"", b"[]")?;
+    d.command("speakers", &json!({"value":0.5}))?;
+    let gain =
+        |d: &mut Desk, value: Value| d.command("speakers", &json!({"listener":true,"value":value}));
+    assert!(gain(&mut d, json!(2.01)).is_err());
+    for (value, level) in [(json!(2.), 2.), (json!(0.), 0.), (Value::Null, 0.5)] {
+        gain(&mut d, value)?;
+        let _ = d.store();
+        assert_eq!(d.core.preferences.get().speakers, 0.5);
+        for _ in 0..RATE / 200 {
+            d.speakers.output([0., 0.]);
+        }
+        d.render(1, 0.);
+        d.block[0].master = [0.25, -0.25];
+        d.route_audio();
+        assert_eq!(&d.audio[..2], &[0.25 * level, -0.25 * level]);
+        assert_eq!(&d.audio[4..6], &[0.25, -0.25]);
+    }
+    Ok(())
 }
 
 #[test]
@@ -591,4 +620,28 @@ fn own_music_loads_from_a_handed_over_clip_and_keeps_its_cues() {
     previous["hot_only"] = json!(false);
     previous["rev"] = json!(after.rev);
     desk.request(previous).unwrap();
+}
+
+#[test]
+fn personal_tags_round_trip_with_the_browser_catalogue() -> Result<()> {
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    desk.add_rows(&json!({"rows":[row(1,"Music/a.wav")]}))?;
+    let id = Id([1; 32]).to_string();
+    let request = json!({"cmd":"track_tags","revision":0,"definitions":[{"id":"style","name":"Jungle","color":"#43efe2"}],"tracks":[{"key":id}],"add":["style"]});
+    assert_eq!(desk.request(request.clone())?, 1);
+    assert!(desk.request(request).is_err());
+    let lib = desk.collection(&Value::Null);
+    let (kind, bytes) = desk.store().context("Expected a catalogue write")?;
+    assert_eq!(kind, 3);
+    let mut reopened = Desk::open(b"", b"", &bytes, b"[]")?;
+    let stored = reopened.collection(&Value::Null);
+    assert_eq!(
+        lib["catalog"]["track_tags"],
+        stored["catalog"]["track_tags"]
+    );
+    assert_eq!(
+        lib["catalog"]["track_tags"]["assigned"][&id],
+        json!(["style"])
+    );
+    Ok(())
 }

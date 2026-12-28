@@ -70,9 +70,8 @@ export function LinkRecording({
   return (
     <Pop
       title={provider + " link"}
-      close={() => {
-        if (!busy) close();
-      }}
+      close={close}
+      dismissal={busy ? "locked" : "any"}
     >
       <div className="playlistReview linkRecording">
         <strong>

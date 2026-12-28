@@ -232,11 +232,13 @@ function RecordMode({
   s,
   listener,
   recorder: { recording, performanceTimer },
+  playAll,
   stopAll,
 }: {
   s: Snapshot;
   listener: boolean;
   recorder: Recorder;
+  playAll: () => void;
   stopAll: (eject?: boolean) => void;
 }) {
   return (
@@ -250,6 +252,15 @@ function RecordMode({
       )}
       {s.recordings && !listener && !recording.performance && (
         <div className="practiceTools">
+          <button
+            className="bare"
+            data-id="play-all"
+            aria-label="Play all"
+            data-hint="Play all my paused decks"
+            onClick={playAll}
+          >
+            <Icon name="play" size={15} />
+          </button>
           <button
             className="bare"
             data-id="stop-all"
@@ -283,6 +294,7 @@ export function RecordingControls({
   recorder,
   busy,
   capture,
+  playAll,
   stopAll,
   show,
 }: {
@@ -291,6 +303,7 @@ export function RecordingControls({
   recorder: Recorder;
   busy: string;
   capture: () => void;
+  playAll: () => void;
   stopAll: (eject?: boolean) => void;
   show: ShowPanel;
 }) {
@@ -302,6 +315,7 @@ export function RecordingControls({
         s={s}
         listener={listener}
         recorder={recorder}
+        playAll={playAll}
         stopAll={stopAll}
       />
       {browserMusic.selectaRecorder && <browserMusic.selectaRecorder />}

@@ -81,6 +81,122 @@ test("learns new pairs from two distinct shared partners on one deck, without co
   assert.doesNotMatch(result.reasons.get("x"), /shared/);
 });
 
+const pathRows = (ids, extra = {}) =>
+  ids.map((id) => ({ ...song(id), title: "Track " + id, ...extra[id] }));
+const linked = (...ids) => ids.map((id) => ({ id, at: 0 }));
+function network(rows, groups, recorded = []) {
+  return recommend(
+    rows,
+    ["root"],
+    "",
+    0,
+    "",
+    groups,
+    () => "",
+    [],
+    undefined,
+    undefined,
+    "",
+    recorded,
+  );
+}
+test("a single chain reaches three steps, excludes cycles and explains the shortest route", () => {
+  const rows = pathRows(["root", "far", "third", "second", "direct"]);
+  const links = [
+    linked("root", "direct"),
+    linked("second", "direct"),
+    linked("second", "third"),
+    linked("third", "far"),
+  ];
+  const result = network(rows, [
+    ...links,
+    ...links,
+    linked("second", "second"),
+  ]);
+  assert.deepEqual(
+    result.rows.map((s) => s.id),
+    ["direct", "second", "third"],
+  );
+  assert.match(
+    result.reasons.get("second"),
+    /2 marked mixes away.*Track direct/,
+  );
+  assert.match(
+    result.reasons.get("third"),
+    /3 marked mixes away.*Track direct.*Track second/,
+  );
+  assert.equal(result.reasons.get("direct"), "Marked mix");
+  const shortcut = network(rows, [...links, linked("third", "root")]);
+  assert.doesNotMatch(shortcut.reasons.get("third"), /away/);
+});
+test("recorded transitions can extend marked paths without revealing private or missing titles", () => {
+  const rows = pathRows(["middle", "next", "mixed", "hidden"], {
+    middle: { privateTrack: true },
+    next: { unavailable: "Missing" },
+  });
+  const result = network(
+    rows,
+    [
+      linked("root", "middle"),
+      linked("root", "next"),
+      linked("root", "elsewhere"),
+    ],
+    [
+      ["middle", "mixed"],
+      ["next", "hidden"],
+      ["elsewhere", "hidden"],
+    ],
+  );
+  for (const id of ["mixed", "hidden"]) {
+    assert.match(result.reasons.get(id), /2 mixes away/);
+    assert.doesNotMatch(
+      result.reasons.get(id),
+      /middle|next|elsewhere|marked/i,
+    );
+  }
+  assert.ok(!result.rows.some((s) => s.id === "next"));
+});
+test("a catch-all partner has less influence than a specific chain", () => {
+  const rows = pathRows(["broad", "specific"]);
+  const links = [
+    linked("root", "hub"),
+    linked("hub", "broad"),
+    linked("root", "one"),
+    linked("one", "specific"),
+  ];
+  for (let i = 0; i < 100; i++) links.push(linked("hub", "track" + i));
+  const result = network(rows, links);
+  assert.deepEqual(
+    result.rows.map((s) => s.id),
+    ["specific", "broad"],
+  );
+});
+test("a personal style can match an imported genre without stacking multiple bonuses", () => {
+  const rows = [
+    song("plain"),
+    {
+      ...song("match"),
+      tags: [{ name: "Jungle" }],
+      tagGroups: [{ name: "DnB" }, { name: "Jungle" }],
+    },
+  ];
+  const result = recommend(
+    rows,
+    ["root"],
+    "",
+    174,
+    "",
+    [],
+    () => "",
+    [],
+    undefined,
+    undefined,
+    "Drum & Bass",
+  );
+  assert.equal(result.rows[0].id, "match");
+  assert.match(result.reasons.get("match"), /DnB/);
+});
+
 test("empty decks suggest openers from mix history and new music, even without Labs", () => {
   const rows = [
     song("plain"),

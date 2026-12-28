@@ -336,6 +336,7 @@ fn secrets_and_raising_access_are_refused_at_every_level() {
             ("selecta", json!({"op":"friend_viewers"})),
             ("selecta", json!({"op":"friend_grant"})),
             ("selecta", json!({"op":"profile"})),
+            ("selecta", json!({"op":"release","file":"a"})),
             ("selecta_vault", json!({"op": "keep"})),
             ("selecta_send", json!({})),
             ("selecta", json!({"op": "disconnect"})),
@@ -467,4 +468,19 @@ fn grants_and_broadcast_profiles_stay_with_the_dj_even_after_confirmation() {
         assert_eq!(named(cmd, &request, Level::Full).unwrap(), request);
         assert!(named(cmd, &request, Level::Play).is_err());
     }
+}
+
+#[test]
+fn changing_tag_definitions_or_routing_requires_confirmation() {
+    for (cmd, mut req) in [
+        ("track_tags", json!({"definitions":[]})),
+        ("midi_decks", json!({"action":"assign"})),
+        ("midi_decks", json!({"action":"reset"})),
+    ] {
+        assert!(named(cmd, &req, Level::Full).is_err());
+        req["confirm"] = json!(true);
+        assert!(named(cmd, &req, Level::Full).is_ok());
+        assert!(named(cmd, &req, Level::Play).is_err());
+    }
+    assert!(named("midi_decks", &json!({"action":"next"}), Level::Full).is_ok());
 }

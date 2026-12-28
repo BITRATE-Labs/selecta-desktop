@@ -898,12 +898,15 @@
   padding-inline: 3px;
 }
 
-.overview .stemRanges .vocalSection {
+.stemRanges .vocalSection {
   position: absolute;
   bottom: 100%;
   height: 3px;
-  background: #f5a3ed;
-  box-shadow: 0 -1px #210e26;
+  min-width: 2px;
+  background: #ffaceb;
+  box-shadow:
+    0 -1px #290c28,
+    0 1px #290c28;
   border-radius: 1px;
   pointer-events: none;
 }

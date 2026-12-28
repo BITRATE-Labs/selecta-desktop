@@ -1,3 +1,4 @@
+import { CheckRelease } from "./check-release";
 import { Findings, useFindings } from "./enrichment";
 import { createContext, useState } from "react";
 import type { Song } from "./api";
@@ -5,22 +6,32 @@ import { displayKey, keyPairs } from "./music";
 import { Pop } from "./widgets";
 import { binsFor } from "./waves";
 import { exactId } from "./rekordbox";
-import { cleanupMetadata } from "./metadata-cleanup";
+import { cleanupMetadata, creditGaps } from "./metadata-cleanup";
 import { suggestStyles } from "./track-styles";
 import { trackEnergy } from "./track-energy";
+import { TrackTagsButton } from "./track-tag-editor";
 import { saveTags, type LocalTags } from "./local-tags";
+import { cues } from "./markers";
+import { gridHint } from "./room-cues";
+import { audioFormat, shownTitle } from "./track-columns";
 import "./tag-review.css";
 
 export const OpenTags = createContext<((tracks: Song[]) => void) | null>(null);
-type ReviewProps = {
-  tracks: Song[];
+export type TagSource = {
   originals: Map<string, Song>;
+  copies?: (id: string) => Song[] | undefined;
   bindings?: Record<string, { id: string }>;
-  close: () => void;
   saved: (tags: Map<string, LocalTags>) => void;
+};
+type ReviewProps = TagSource & {
+  tracks: Song[];
+  close: () => void;
+  warning?: string;
 };
 export function TagReview({
   tracks,
+  warning,
+  copies,
   originals,
   bindings,
   close,
@@ -31,11 +42,14 @@ export function TagReview({
   const next = () => (index + 1 < tracks.length ? select(index + 1) : close());
   return (
     <Pop
-      title={tracks.length === 1 ? "Edit track info" : "Review tags"}
+      dismissal="explicit"
+      title={tracks.length === 1 ? "Edit track info" : "Review track info"}
       close={close}
     >
+      {warning && <p role="alert">{warning}</p>}
       <TrackForm
         key={song.id}
+        copies={copies}
         song={song}
         original={originals.get(bindings?.[song.id]?.id ?? song.id)}
         bindings={bindings}
@@ -47,34 +61,49 @@ export function TagReview({
     </Pop>
   );
 }
-function TrackForm({
+type FormProps = {
+  song: Song;
+  copies?: TagSource["copies"];
+  bindings?: ReviewProps["bindings"];
+  original?: Song;
+  saved: ReviewProps["saved"];
+  next: () => void;
+  count?: number;
+  index?: number;
+};
+function TrackForm(props: FormProps) {
+  return useTrackInfo(props).form();
+}
+export function useTrackInfo({
+  copies,
   bindings,
   song,
   original,
   saved,
   next,
-  count,
-  index,
-}: {
-  song: Song;
-  bindings: ReviewProps["bindings"];
-  original?: Song;
-  saved: ReviewProps["saved"];
-  next: () => void;
-  count: number;
-  index: number;
-}) {
+  count = 1,
+  index = 0,
+}: FormProps) {
   const finding = useFindings(original);
-  const baseGenre = finding?.fields.Genre?.value ?? original?.meta?.Genre ?? "";
-  const baseEnergy = finding?.fields.energy?.value ?? original?.energy ?? 0;
+  const baseGenre = String(
+    finding?.fields.Genre?.value ?? original?.meta?.Genre ?? "",
+  );
+  const baseEnergy = Number(
+    finding?.fields.energy?.value ?? original?.energy ?? 0,
+  );
   const modelTitle = finding?.fields.title?.value;
   const modelArtist = finding?.fields.artist?.value;
   const [suggestion] = useState(() => cleanupMetadata(song));
   const [styles] = useState(() => suggestStyles(song));
+  const gaps = creditGaps(song);
   const proposedTitle =
-    suggestion.title ?? (song.title || String(modelTitle ?? ""));
+    (gaps.title && typeof modelTitle === "string" && modelTitle) ||
+    suggestion.title ||
+    song.title;
   const proposedArtist =
-    suggestion.artist ?? (song.artist || String(modelArtist ?? ""));
+    (gaps.artist && typeof modelArtist === "string" && modelArtist) ||
+    suggestion.artist ||
+    song.artist;
   const proposedGenre = [song.meta?.Genre, ...styles]
     .filter(Boolean)
     .join("; ");
@@ -89,6 +118,15 @@ function TrackForm({
   const other = pair?.find((k) => k !== key);
   const validKey = /^(?:[1-9]|1[0-2])[AB]$/.test(key);
   const [energy, setEnergy] = useState(song.energy ?? 0);
+  // Analysis can update the key, genre or energy while the grid tab is
+  // open. Treat only changes to this draft as edits.
+  const [initial] = useState(() => ({
+    title: song.title,
+    artist: song.artist,
+    genre: song.meta?.Genre ?? "",
+    key: displayKey(song.key || ""),
+    energy: song.energy ?? 0,
+  }));
   const [busy, wait] = useState(false);
   const [message, report] = useState("");
   const [failure, fail] = useState("");
@@ -108,18 +146,53 @@ function TrackForm({
       wait(false);
     }
   }
-  function save(reset = false) {
-    if (!available) return;
+  const valid =
+    !!available &&
+    !!title.trim() &&
+    (!original.artist || !!artist.trim()) &&
+    (!original.meta?.Genre || !!genre.trim());
+  const dirty =
+    title !== initial.title ||
+    artist !== initial.artist ||
+    genre !== initial.genre ||
+    key !== initial.key ||
+    energy !== initial.energy;
+  function reset() {
+    setTitle(initial.title);
+    setArtist(initial.artist);
+    setGenre(initial.genre);
+    setKey(initial.key);
+    setEnergy(initial.energy);
+    report("");
+  }
+  function persist(clear = false) {
+    if (!available) throw Error("Track changed. Reopen it from the library.");
+    const patch: LocalTags = {};
+    const nextKey = key === initial.key ? displayKey(song.key || "") : key;
+    const nextTitle = (title === initial.title ? song.title : title).trim();
+    const nextArtist = (
+      artist === initial.artist ? song.artist : artist
+    ).trim();
+    const nextGenre = (
+      genre === initial.genre ? (song.meta?.Genre ?? "") : genre
+    ).trim();
+    const nextEnergy = energy === initial.energy ? song.energy : energy;
+    if (
+      /^(?:[1-9]|1[0-2])[AB]$/.test(nextKey) &&
+      nextKey !== displayKey(original.key || "")
+    )
+      patch.key = nextKey;
+    if (nextTitle !== original.title) patch.title = nextTitle;
+    if (nextArtist !== original.artist) patch.artist = nextArtist;
+    if (nextGenre !== baseGenre) patch.genre = nextGenre;
+    if (nextEnergy && nextEnergy !== baseEnergy) patch.energy = nextEnergy;
+    saved(
+      saveTags(localStorage, original, clear ? undefined : patch, bindings),
+    );
+  }
+  function save(clear = false) {
     try {
-      const patch: LocalTags = {};
-      if (validKey && key !== displayKey(original.key || "")) patch.key = key;
-      if (title.trim() !== original.title) patch.title = title.trim();
-      if (artist.trim() !== original.artist) patch.artist = artist.trim();
-      if (genre.trim() !== baseGenre) patch.genre = genre.trim();
-      if (energy && energy !== baseEnergy) patch.energy = energy;
-      saved(
-        saveTags(localStorage, original, reset ? undefined : patch, bindings),
-      );
+      persist(clear);
       next();
     } catch {
       fail("Couldn’t save tags.");
@@ -131,21 +204,33 @@ function TrackForm({
     song.artist !== original?.artist ||
     (song.meta?.Genre ?? "") !== baseGenre ||
     (song.energy ?? 0) !== baseEnergy;
-  return (
+  const form = (editor?: {
+    submit: () => void;
+    busy: boolean;
+    error: string;
+    gridDirty: boolean;
+  }) => (
     <form
       className="tagReview"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy) save();
+        if (!busy && valid && !editor?.busy) {
+          if (editor) editor.submit();
+          else save();
+        }
       }}
     >
-      <div className="tagSource">
-        <small>
-          {count > 1 ? index + 1 + " of " + count + " · " : ""}Current tags
-        </small>
-        <strong>{[song.artist, song.title].filter(Boolean).join(" / ")}</strong>
-        {song.meta?.Genre}
-      </div>
+      {!editor && (
+        <div className="tagSource">
+          <small>
+            {count > 1 ? index + 1 + " of " + count + " · " : ""}Current info
+          </small>
+          <strong>
+            {[song.artist, song.title].filter(Boolean).join(" / ")}
+          </strong>
+          {song.meta?.Genre}
+        </div>
+      )}
       {finding && Object.keys(finding.fields).length > 0 && (
         <Findings row={finding} />
       )}
@@ -170,6 +255,7 @@ function TrackForm({
       <label>
         Title
         <input
+          name="title"
           autoFocus={single}
           required
           maxLength={1024}
@@ -180,6 +266,7 @@ function TrackForm({
       <label>
         Artist
         <input
+          name="artist"
           maxLength={1024}
           value={artist}
           onChange={(e) => setArtist(e.target.value)}
@@ -188,6 +275,7 @@ function TrackForm({
       <label>
         Genres
         <input
+          name="genre"
           maxLength={1024}
           placeholder="House; Techno"
           value={genre}
@@ -198,7 +286,11 @@ function TrackForm({
         <div className="tagEnergy">
           <label>
             Key
-            <select value={key} onChange={(e) => setKey(e.target.value)}>
+            <select
+              name="key"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            >
               {!validKey && <option value={key}>{key || "Unknown"}</option>}
               {keyPairs
                 .flatMap((p) => p.split("/"))
@@ -243,10 +335,17 @@ function TrackForm({
           {busy ? "Analyzing…" : "Analyze waveform"}
         </button>
       </div>
+      <TrackTagsButton song={song} />
+      {single && song.vaultFile && <CheckRelease song={song} />}
       <small role="status">{message}</small>
-      {(!available || failure) && (
+      {single && copies && (
+        <CompareCopies id={song.id} tracks={copies(song.id)} />
+      )}
+      {(!available || failure || editor?.error) && (
         <span role="alert">
-          {failure || "Track changed. Reopen it from the library."}
+          {failure ||
+            editor?.error ||
+            "Track changed. Reopen it from the library."}
         </span>
       )}
       <div className="tagActions">
@@ -254,34 +353,73 @@ function TrackForm({
           <button
             type="button"
             className="bare"
-            disabled={!available}
-            onClick={() => save(true)}
+            disabled={!available || busy || editor?.busy}
+            onClick={() => {
+              if (!editor || !original) return save(true);
+              setTitle(original.title);
+              setArtist(original.artist);
+              setGenre(baseGenre);
+              setEnergy(baseEnergy);
+              setKey(displayKey(original.key || ""));
+            }}
           >
             {finding ? "Clear manual edits" : "Restore original"}
           </button>
         )}
         <span className="grow" />
-        <button type="button" onClick={next}>
+        <button type="button" onClick={next} disabled={editor?.busy}>
           {count > 1 ? "Skip" : "Cancel"}
         </button>
         <button
           className="primary"
-          disabled={
-            busy ||
-            !available ||
-            !title.trim() ||
-            (!!original.artist && !artist.trim()) ||
-            (!!original.meta?.Genre && !genre.trim())
-          }
+          disabled={busy || !valid || editor?.busy}
           type="submit"
         >
-          {index + 1 < count
-            ? "Save & next"
-            : single
-              ? "Save changes"
-              : "Save tags"}
+          {editor?.gridDirty
+            ? "Save info & grid"
+            : index + 1 < count
+              ? "Save & next"
+              : single
+                ? "Save changes"
+                : "Save tags"}
         </button>
       </div>
     </form>
+  );
+  return { form, persist, dirty, reset, valid, busy, available };
+}
+
+function CompareCopies({ id, tracks }: { id: string; tracks?: Song[] }) {
+  if (!tracks?.length) return null;
+  return (
+    <details className="compareCopies">
+      <summary>Compare {tracks.length} copies · BPM and cues</summary>
+      <ul>
+        {tracks.map((t) => {
+          const count = cues(t).length;
+          return (
+            <li key={t.id} aria-current={id === t.id ? "true" : undefined}>
+              <div>
+                <strong>
+                  {id === t.id && "Editing · "}
+                  {shownTitle(t)}
+                </strong>
+                <small>{t.unavailable || t.path || t.from?.name}</small>
+              </div>
+              <span>{audioFormat(t).label}</span>
+              <span data-hint={gridHint(t, t.onGrid ?? t.has_grid)}>
+                {t.tagged ? t.marks.bpm + " BPM" : "Unknown BPM"}
+              </span>
+              <span>
+                {count} {count === 1 ? "cue" : "cues"}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <small>
+        Each file keeps its own edits. Find alternate files in Other copies.
+      </small>
+    </details>
   );
 }

@@ -234,11 +234,33 @@ pub struct Interruption {
     pub writer_failed: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisitKind {
+    Created,
+    Joined,
+    Left,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Visit {
+    pub kind: VisitKind,
+    pub at_ms: u64,
+    pub name: String,
+    pub listener: bool,
+}
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct View {
     pub network: Network,
     pub samples: Vec<RoomPad>,
     pub people: Vec<Person>,
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "VecDeque::is_empty"
+    )]
+    pub visits: VecDeque<Visit>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub pointers: Vec<Visible>,
     pub ballot: Option<Ballot>,
@@ -259,6 +281,8 @@ pub struct View {
     pub received: u64,
     pub sent: u64,
     pub gaps: u64,
+    #[serde(default)]
+    pub waiting_for_timing: bool,
     pub during_play: u64,
     /// Largest interval a redundant report confirmed beyond the last primary one.
     #[serde(default)]
@@ -436,6 +460,7 @@ enum Msg {
         until: u64,
     },
     Leave,
+    Visits(VecDeque<Visit>),
 }
 #[derive(Clone, Copy)]
 struct Route {

@@ -80,6 +80,12 @@ export type RoomPointer = {
   seq: number;
 };
 export type RoomGroup = {
+  visits?: {
+    kind: "created" | "joined" | "left";
+    at_ms: number;
+    name: string;
+    listener: boolean;
+  }[];
   pointers?: RoomPointer[];
   network: NetworkVersion;
   samples: SamplePad[];
@@ -111,6 +117,7 @@ export type RoomGroup = {
     requests: boolean;
     reactions: boolean;
     open_control?: boolean;
+    split_decks?: Partial<Record<Role, Side[]>>;
     deck_grants: Role[];
     auto_approve: boolean;
   };
@@ -137,6 +144,7 @@ export type RoomGroup = {
   received: number;
   sent: number;
   gaps: number;
+  waiting_for_timing?: boolean;
   during_play: number;
   timing_bridge_frames?: number;
   waits: {
@@ -443,6 +451,7 @@ export type DeckSettings = {
   stop_memory?: boolean;
   stop_hot?: boolean;
   stop_loops?: boolean;
+  stop_auto?: boolean;
   stop_sections?: boolean;
   stop_notes?: boolean;
   sync: boolean;
@@ -450,6 +459,7 @@ export type DeckSettings = {
   remember: boolean;
   live_eject: boolean;
   smart_load: boolean;
+  jog_breaks_sync: boolean;
   confirm_close: boolean;
   keep_in_tray: boolean;
   tray_ask: boolean;
@@ -484,6 +494,7 @@ export type PickupPreferences = {
 };
 export type MidiPosition = {
   value: number;
+  pickup?: "catch" | "instant" | "zero";
   waiting: boolean;
   moving?: boolean;
 };
@@ -527,6 +538,9 @@ export type Health = {
 export type Snapshot = {
   // The recognized controller on this computer. Never sent to a room.
   controller?: "FLX4" | "FLX6" | "FLX10" | null;
+  /** Current left and right platters. Indexed like the board, local to this DJ. */
+  midi_sides?: [Side, Side];
+  midi_channels?: { preferred: Side[]; custom: boolean; room?: Side[] };
   midi_positions?: Record<string, MidiPosition>;
   /** MIDI Learn or a check has the controller. It moves nothing meanwhile. */
   controller_aside?: boolean;

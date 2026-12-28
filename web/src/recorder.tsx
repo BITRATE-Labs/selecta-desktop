@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { DialogClose, useDismissal } from "../../src/modal";
 import { browserMusic } from "../../src/browser-music";
 import { Icon } from "../../src/icons";
 import {
@@ -318,6 +319,7 @@ function Review({
   const [id, choose] = useState("");
   const [url, play] = useState("");
   const [error, fail] = useState("");
+  useDismissal(dialog, close);
   const current = takes.find((t) => t.id === id);
   useLayoutEffect(() => {
     if (audio.current && url) return monitor.attach(audio.current, url, fail);
@@ -381,14 +383,11 @@ function Review({
     <dialog
       className="webRecordings"
       ref={dialog}
-      onCancel={close}
       aria-label="Browser recordings"
     >
       <header>
         <strong>Browser recordings</strong>
-        <button className="bare" aria-label="Close" onClick={close}>
-          <Icon name="close" />
-        </button>
+        <DialogClose close={close} />
       </header>
       {error && <p role="alert">{error}</p>}
       {!takes.length ? (

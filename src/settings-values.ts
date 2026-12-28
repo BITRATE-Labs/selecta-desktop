@@ -1,8 +1,9 @@
 // Data only. The window can recover one old preference without importing
 // controls, starting audio or writing anything back to the old stores.
 import changes from "./settings-changes.json" with { type: "json" };
-import voiceKeys from "./voice-keys.json" with { type: "json" };
+import { validShortcut } from "./keyboard-bindings.ts";
 import { readPreset } from "./startup-policy.ts";
+import { validSlots } from "./deck-order.ts";
 import { rules } from "./settings-registry.ts";
 import type registry from "./settings-registry.json";
 
@@ -130,9 +131,12 @@ export function accepts(key: string, value: unknown): boolean {
   const row = rules[name];
   if (!row || !Object.hasOwn(row, "default") || !validScope(key)) return false;
   if (name === "room.startup") return same(readPreset(value), value);
-  if (name === "voice.key")
-    return typeof value === "string" && Object.hasOwn(voiceKeys, value);
+  if (name === "voice.key" || name.startsWith("shortcut."))
+    return validShortcut(name, value);
   if (name === "controller.custom") return validPickupMap(value);
+  if (name === "view.deckSlots") return validSlots(value);
+  if (name === "view.channelSlots" || name === "view.waveSlots")
+    return value === "auto" || validSlots(value);
   if (name === "browse.columns")
     return same(readColumns(object(value)), value) && value !== undefined;
   if (name === "browse.pct") return validPaneWidth(value);
@@ -147,6 +151,7 @@ export const choiceKeys = {
   mute: "load.muted",
   live: "load.mode",
   firstAtZero: "load.firstAtZero",
+  leadIn: "load.leadIn",
   assisted: "load.assisted",
   start: "load.start",
 } as const;

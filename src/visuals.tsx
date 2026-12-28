@@ -7,6 +7,7 @@ import { BroadcastButton, StreamPanel } from "./streaming";
 import { Destinations } from "./destinations";
 import { VisualsWord } from "./visuals-status";
 import { visualsName } from "./visuals-text";
+import { showsProgram, WaveMonitor } from "./desk-monitor";
 import { ProgramMonitor } from "./visual-outputs";
 import { validMedia } from "./visual-show";
 import { CameraButton, CameraProblem } from "./camera-controls";
@@ -166,6 +167,8 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
         <option value="off">Deck monitor off</option>
         <option value="left">Monitor left</option>
         <option value="right">Monitor right</option>
+        <option value="bars-left">Master bars left</option>
+        <option value="bars">Master bars right</option>
       </select>
       <select
         aria-label="Preview frame rate"
@@ -335,23 +338,16 @@ function DeckMonitor({
   output: ReactNode;
   host?: HTMLDivElement | null;
 }) {
-  const { open, dock, moveDock } = desk;
-  if (open || !host || dock === "off" || !output) return null;
+  const { open, dock, start } = desk;
+  if (open || !host || !showsProgram(dock)) return null;
   return createPortal(
-    <div className={"deckProgram " + dock}>
-      {output}
-      <div>
-        <button
-          aria-label="Swap monitor side"
-          onClick={() => moveDock(dock === "left" ? "right" : "left")}
-        >
-          &#8644;
+    <WaveMonitor>
+      {output || (
+        <button className="startMonitor" onClick={() => void start()}>
+          Open Visuals
         </button>
-        <button aria-label="Hide monitor" onClick={() => moveDock("off")}>
-          &times;
-        </button>
-      </div>
-    </div>,
+      )}
+    </WaveMonitor>,
     host,
   );
 }

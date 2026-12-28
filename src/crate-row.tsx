@@ -17,6 +17,7 @@ import {
 import type { Column } from "./layout";
 import { displayKey, keyHint, djPlays, tempo, type Playlist } from "./music";
 import { cues } from "./markers";
+import { gridHint } from "./room-cues";
 import { SourceMark } from "./source-marks";
 import { WaitingTempo } from "./waiting-tempo";
 import { Icon } from "./icons";
@@ -26,6 +27,7 @@ import { SourcePicture } from "./source-row";
 import { audioFormat, shownTitle, trackColor } from "./track-columns";
 import { isComputer } from "./computer-rows";
 import { offline } from "./computers";
+import { TagChips } from "./track-tag-editor";
 
 export type Field = "title" | Column;
 const tags: Partial<Record<Column, string>> = {
@@ -275,8 +277,12 @@ function titleMarks(
         <span
           className="trackPrivacy"
           role="img"
-          aria-label="In your vault"
-          data-hint="In your vault"
+          aria-label={t.vaultEntry ? "Vault only" : "In your vault"}
+          data-hint={
+            t.vaultEntry
+              ? "Vault only · Loading downloads a local copy"
+              : "In your vault"
+          }
         >
           <Icon name="cloud" size={13} />
         </span>
@@ -304,6 +310,15 @@ function trackCells(
     <span
       key={k}
       {...(k === "key" ? keyHint(t.key, camelot) : {})}
+      {...(k === "bpm" && t.tagged
+        ? {
+            "data-hint":
+              gridHint(t, t.onGrid ?? t.has_grid) +
+              (t.analysis && t.analysis.bpm !== t.marks.bpm
+                ? " · Selecta estimate " + t.analysis.bpm + " BPM"
+                : ""),
+          }
+        : {})}
       {...(k === "title" && reasons?.has(t.id)
         ? { "data-hint": shownTitle(t) + " · " + reasons.get(t.id) }
         : {})}
@@ -311,7 +326,16 @@ function trackCells(
       className={"cell " + k + (k === "title" ? " trackCell" : "")}
     >
       {k === "title" && titleMarks(t, numbers, details)}
+      {k === "title" && !!t.tags?.length && <TagChips tags={t.tags} />}
       {cell(t, k, camelot)}
+      {k === "title" && !!t.copyCount && (
+        <small
+          className="copyCount"
+          data-hint="Find the other files in Other copies"
+        >
+          {t.copyCount} copies
+        </small>
+      )}
       {k === "title" && far && n === index && issue && (
         <small className="rowIssue">{issue}</small>
       )}

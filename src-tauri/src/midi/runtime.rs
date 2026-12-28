@@ -270,7 +270,9 @@ impl Midi {
         let settings = self.prefs();
         let check = self.inspection();
         let pickup = self.pickup.lock().preferences.clone();
-        json!({"ports":ports,"mapping":&*self.state.lock(),"profile":status,"settings":settings,"pickup":pickup,"check":check,"pinned":self.patch.lock().manual()})
+        let pinned = self.patch.lock().manual();
+        let state = self.state.lock();
+        json!({"ports":ports,"device":state.controller(),"mapping":&*state,"profile":status,"settings":settings,"pickup":pickup,"check":check,"pinned":pinned})
     }
     pub(crate) fn configure(&self, desk: &Arc<Desk>, change: Setting) -> Result<()> {
         {
@@ -379,13 +381,14 @@ impl Midi {
         self.received(desk, Instant::now(), port, msg)
     }
     fn received(&self, desk: &Desk, at: Instant, port: &str, msg: &[u8]) -> Result<()> {
-        if matches!(msg, [0x93 | 0x83, 13, _])
-            && let Some(d) = self.state.lock().flx.get_mut(port)
-        {
-            let sampler = d.sampler();
-            d.layer(msg);
-            if sampler != d.sampler() {
-                self.pickup.lock().sampler_changed();
+        if matches!(msg, [0x93 | 0x83, 13, _]) {
+            let mut state = self.state.lock();
+            if let Some(d) = state.flx.get_mut(port) {
+                let sampler = d.sampler();
+                d.layer(msg);
+                if sampler != d.sampler() {
+                    self.pickup.lock().sampler_changed(state.routing.slots[3]);
+                }
             }
         }
         let aside = self.aside();
@@ -440,6 +443,9 @@ impl Midi {
             }
         }
         self.runtime.lock().last = g.target.clone();
+        if self.deck_select(desk, &g)? {
+            return Ok(());
+        }
         desk.midi_gesture(port, g)
     }
     /// MIDI Learn, a check, a measured turn or Diagnostics has the controller.
@@ -513,6 +519,7 @@ impl Midi {
         let mut state = self.state.lock();
         state.flx.clear();
         state.flx.insert(port.id.clone(), model.decoder());
+        state.restore(&self.path);
         drop(state);
         let mut status = self.runtime.lock();
         status.device = Some(port.label.clone());
@@ -829,6 +836,7 @@ impl Midi {
                 state
                     .flx
                     .retain(|k, _| links.ins.get(k).is_some_and(|v| v.profile.is_some()));
+                state.restore(&self.path);
                 drop(state);
                 self.reset_input(desk);
             } else if !gone.is_empty() {
@@ -864,7 +872,9 @@ impl Midi {
                     match connection {
                         Ok(conn) => {
                             if let Some(model) = profile {
-                                self.state.lock().flx.insert(id.clone(), model.decoder());
+                                let mut state = self.state.lock();
+                                state.flx.insert(id.clone(), model.decoder());
+                                state.restore(&self.path);
                                 fresh = true;
                             }
                             links.ins.insert(

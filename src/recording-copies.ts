@@ -1,70 +1,141 @@
 import type { Song } from "./api";
 import { matchesAudio } from "./audio-filter.ts";
-const clean = (v: string) => v.trim().normalize("NFC").toLowerCase();
-function recording(song: Song) {
-  if (song.privateTrack || song.privateList || !matchesAudio(song, true, "any"))
-    return;
-  const duration = Number(song.meta?.TotalTime);
-  const isrc = song.meta?.ISRC?.replace(/[- ]/g, "").toUpperCase() ?? "";
-  const store = song.beatport?.id ?? song.meta?.BeatportID ?? "";
-  if (
-    !/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc) &&
-    !/^[1-9]\d{0,9}$/.test(store)
-  )
-    return;
-  if (
-    !Number.isFinite(duration) ||
-    duration <= 0 ||
-    !song.artist.trim() ||
-    !song.title.trim()
-  )
-    return;
-  return JSON.stringify([
-    isrc,
-    store,
-    clean(song.artist),
-    clean(song.title),
-    duration,
-  ]);
-}
-function quality(s: Song) {
-  if (matchesAudio(s, false, "lossless")) return Infinity;
-  const rate = Number.parseFloat(s.meta?.BitRate ?? "");
-  return Number.isFinite(rate) ? (rate > 10000 ? rate / 1000 : rate) : 0;
-}
-// Keep original IDs, cue edits and playlist occurrences intact. Only collapse
-// the discovery view, never the actual library or an explicitly chosen file.
-export function recordingCopies(songs: Song[]) {
-  const rows: Song[] = [],
-    others: Song[] = [],
-    paths = new Set<string>(),
-    positions = new Map<string, number>();
-  for (const song of songs) {
-    // Identical file references often carry different titles and no store ID.
-    // Match the drive and separators but preserve case in the rest of the path.
-    if (
-      !song.privateTrack &&
-      !song.privateList &&
-      matchesAudio(song, true, "any") &&
-      /^[a-z]:[\\/]/i.test(song.path)
-    ) {
-      const path =
-        song.path[0].toUpperCase() + song.path.slice(1).replaceAll("\\", "/");
-      if (paths.has(path)) {
-        others.push(song);
-        continue;
-      }
-      paths.add(path);
-    }
-    const key = recording(song),
-      at = key ? positions.get(key) : undefined;
-    if (at === undefined) {
-      if (key) positions.set(key, rows.length);
-      rows.push(song);
-    } else if (quality(song) > quality(rows[at])) {
-      others.push(rows[at]);
-      rows[at] = song;
-    } else others.push(song);
+import { audioFormat, shownTitle } from "./track-columns.ts";
+
+const clean = (s: string) =>
+  s.normalize("NFC").toLowerCase().trim().replace(/\s+/g, " ");
+
+// The same credit can be in the filename, in artist, or in both. Keep
+// every version word, including a mix stored separately from the title.
+function credit(song: Song) {
+  let artist = clean(song.artist);
+  let title = clean(shownTitle(song));
+  const split = /^(.+?)\s+[-–—]\s+(.+)$/.exec(title);
+  if (split && (!artist || split[1] === artist)) {
+    artist = split[1];
+    title = split[2];
   }
-  return { rows: others.length ? rows : songs, others };
+  if (!title || !artist) return;
+  const duration = Number(song.meta?.TotalTime);
+  if (!Number.isFinite(duration) || duration <= 0) return;
+  return JSON.stringify([artist, title, duration]);
+}
+
+function eligible(song: Song) {
+  if (song.privateTrack || song.privateList || song.remote || song.away != null)
+    return false;
+  return (
+    (song.beatport?.state === "missing" && !!song.unavailable) ||
+    matchesAudio(song, true, "any")
+  );
+}
+
+function quality(s: Song) {
+  if (s.unavailable) return -1;
+  const { lossless, kbps } = audioFormat(s);
+  return lossless ? Infinity : kbps;
+}
+
+// A catalogue reference or filename credit may describe the same row
+// differently. Two ordinary files with matching rounded tags still need
+// recording evidence (ISRC, exact path or a completed audio comparison).
+function alternateLabel(s: Song) {
+  return !!(s.beatport || s.nativeRow || /^.+?\s+[-–—]\s+.+$/.test(s.title));
+}
+
+// Group only the discovery rows. Every ID, playlist occurrence, cue and
+// actual load still addresses exactly the file the DJ chose.
+export function recordingCopies(
+  songs: Song[],
+  matches: readonly [string, string][] = [],
+) {
+  const parent = songs.map((_, i) => i);
+  function root(i: number) {
+    while (i !== parent[i]) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+  function join(i: number, j: number) {
+    const a = root(i),
+      b = root(j);
+    parent[Math.max(a, b)] = Math.min(a, b);
+  }
+  const ids = new Map<string, number>();
+  const paths = new Map<string, number>();
+  const credits = new Map<string, number | number[]>();
+  for (const [i, s] of songs.entries()) {
+    if (!eligible(s)) continue;
+    ids.set(s.id, i);
+    if (!s.unavailable && /^(?:[a-z]:[\\/]|\/)/i.test(s.path)) {
+      const path = s.path
+        .replace(/^[a-z]:/i, (d) => d.toUpperCase())
+        .replaceAll("\\", "/");
+      const first = paths.get(path);
+      if (first == null) paths.set(path, i);
+      else join(i, first);
+    }
+    const key = credit(s);
+    if (key) {
+      const rows = credits.get(key);
+      if (rows == null) credits.set(key, i);
+      else if (typeof rows === "number") credits.set(key, [rows, i]);
+      else rows.push(i);
+    }
+  }
+  // The desktop has already compared the audio. Never follow a link
+  // through a private, disconnected or absent track.
+  for (const [a, b] of matches) {
+    const i = ids.get(a),
+      j = ids.get(b);
+    if (i != null && j != null) join(i, j);
+  }
+  for (const rows of credits.values()) {
+    if (typeof rows === "number") continue;
+    const codes = new Map<string, number>();
+    for (const i of rows) {
+      const code =
+        songs[i].meta?.ISRC?.replace(/[- ]/g, "").toUpperCase() ?? "";
+      if (!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(code)) continue;
+      const same = codes.get(code);
+      if (same == null) codes.set(code, i);
+      else join(i, same);
+    }
+    // An untagged file must never bridge conflicting recording codes.
+    if (codes.size < 2 && rows.some((i) => alternateLabel(songs[i])))
+      for (const i of rows) join(i, rows[0]);
+  }
+
+  // Only allocate a comparison list for actual groups, most tracks are unique.
+  const grouped = new Map<number, Song[]>();
+  for (const [i, s] of songs.entries()) {
+    const group = root(i);
+    if (group === i) continue;
+    const members = grouped.get(group) ?? [songs[group]];
+    members.push(s);
+    grouped.set(group, members);
+  }
+  const copies = new Map<string, number>();
+  const groups = new Map<string, Song[]>();
+  for (const members of grouped.values()) {
+    members.sort((a, b) => quality(b) - quality(a));
+    copies.set(members[0].id, members.length);
+    for (const member of members) groups.set(member.id, members);
+  }
+  return {
+    rows: grouped.size
+      ? songs.flatMap((s, i) =>
+          root(i) === i ? (grouped.get(i)?.[0] ?? s) : [],
+        )
+      : songs,
+    others: grouped.size
+      ? songs.filter((s, i) => {
+          const members = grouped.get(root(i));
+          return members && members[0] !== s;
+        })
+      : [],
+    copies,
+    groups,
+  };
 }

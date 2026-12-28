@@ -1,4 +1,4 @@
-// Shortcuts in the menus, the Settings key, the four stem buttons, Stop all
+// Shortcuts in the menus, the Settings key, the four stem buttons, Play all, Stop all
 // and Unload all, and the library sliding in and out, in the real UI with a
 // fake desk in headless Edge. Run `npm run build` first.
 // Usage: node Tests/window-view.mjs [png folder]
@@ -69,6 +69,29 @@ try {
   });
   await size(1440, 900);
   await open("?library=60&playing");
+
+  const early = 'document.querySelector("[data-id=live-entry]")';
+  assert.equal(await e(early + '.getAttribute("aria-pressed")'), "false");
+  await click("live-entry");
+  await until(early + '.textContent==="1 phrase early"');
+  for (const [w, h] of [
+    [1024, 720],
+    [1280, 720],
+    [1440, 900],
+  ]) {
+    await size(w, h);
+    await delay(130);
+    assert.ok(
+      await e(
+        `(()=>{const r=${early}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.height>0&&r.bottom<=innerHeight})()`,
+      ),
+    );
+  }
+  await click("live-load");
+  await until("!" + early);
+  await click("live-load");
+  await until(early + '?.getAttribute("aria-pressed")==="true"');
+  await click("live-entry");
 
   // Ctrl and the comma, wherever that key is on the keyboard.
   await key(",", "Comma", 2);
@@ -253,6 +276,25 @@ try {
   );
   await delay(400);
   await shot("window-practice");
+  // Open control does not give Play all another DJ's stopped deck. Skip
+  // decks already playing and pending audio, even beyond the visible pair.
+  await e(`void (snap.view.board.decks[2].playing=false,
+    snap.view.board.decks[3].playing=false,
+    Object.assign(snap.view.board.decks[4],{owner:"dj-1",id:id(4),length:0}),
+    Object.assign(snap.view.board.decks[7],{owner:"dj-1",id:id(7),length:48000,playing:false}),
+    snap.token++)`);
+  await delay(300);
+  await click("play-all");
+  await delay(300);
+  assert.deepEqual(await e(moves), [
+    [2, "play"],
+    [7, "play"],
+  ]);
+  assert.ok(await e("sent.every(({change:c})=>c.id===id(c.side)&&c.rev===1)"));
+  await e(
+    "void (snap.view.board.decks[4].id=blank,snap.view.board.decks[7].id=blank,snap.token++,sent.length=0)",
+  );
+  await delay(300);
   assert.equal(
     await e(`document.querySelector(".roomLeader").ariaLabel`),
     "Hosted by Selecta",
@@ -274,6 +316,7 @@ try {
   );
   await click("toolbar-performance");
   await until(`!document.querySelector("[data-id=stop-all]")`);
+  assert.ok(!(await e(`!!document.querySelector("[data-id=play-all]")`)));
   assert.ok(!(await e(`!!document.querySelector("[data-id=unload-all]")`)));
   await click("toolbar-practice");
 

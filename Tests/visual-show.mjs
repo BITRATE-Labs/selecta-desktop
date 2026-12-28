@@ -76,6 +76,57 @@ assert.deepEqual(
     [1, 2],
   ],
 );
+// A packed clip layout used alternating turns to fill four upright TVs.
+// Switching it to a visual used to turn four copies of the whole picture.
+{
+  const old = structuredClone(edited);
+  for (const [i, z] of old.zones.slice(0, 4).entries()) {
+    delete z.style;
+    delete z.variant;
+    z.rotate = i % 2 ? 270 : 90;
+  }
+  const legacy = structuredClone(old);
+  for (const z of legacy.zones.slice(0, 5)) {
+    delete z.src;
+    z.content = "shader";
+    z.scene = "auto";
+  }
+  const geometry = (s) =>
+    parseLayout(s)
+      .zones.slice(0, 5)
+      .map((z) => [z.rotate, z.lw, z.lh, z.part, z.parts]);
+  const upright = geometry(live);
+  assert.deepEqual(geometry(legacy), upright);
+  const restored = loadVenue(
+    "orbit",
+    {
+      media: [],
+      layouts: {},
+      shows: { orbit: { layout: legacy, revision: 3, fadeMs: 0 } },
+    },
+    orbit,
+  );
+  assert.equal(restored.program.layout.zones[2].rotate, 0);
+  assert.equal(restored.draft.zones[1].style, "pillar");
+  const fresh = assign(old, ids, "+auto");
+  assert.deepEqual(geometry(fresh), upright);
+  assert.equal(fresh.zones[4].rotate, 90);
+  assert.equal(geometry(old)[0][0], 90);
+  const one = assign(old, ["tv-2"], "+ink");
+  assert.deepEqual(geometry(one)[1], [0, 344, 774, 0, 1]);
+  assert.deepEqual(one.zones[0], old.zones[0]);
+  assert.deepEqual(geometry(assign(one, ids, "+ink")), upright);
+  const mixed = structuredClone(legacy);
+  mixed.zones[0].scene = "ink";
+  assert.equal(geometry(mixed)[0][4], 1);
+  const custom = structuredClone(legacy);
+  custom.zones[1].rotate = 180;
+  assert.equal(geometry(custom)[0][0], 90);
+  custom.zones[1].rotate = 270;
+  custom.zones[1].rect[0] += 1;
+  assert.equal(geometry(custom)[0][0], 90);
+  assert.equal(legacy.zones[0].rotate, 90);
+}
 // A tile goes to the selected screens, and on one screen under its layers.
 assert.deepEqual(surfacesOf(orbit, ["tv-1", "deck-1"], "orbit"), ["tv-1"]);
 {

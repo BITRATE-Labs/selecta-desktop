@@ -1,3 +1,4 @@
+import { DialogClose, useDismissal, type Dismissal } from "./modal";
 import { usePhysical } from "./physical";
 import {
   memo,
@@ -12,7 +13,6 @@ import {
 import { meterHeight, peakColor, meterBands } from "./level-scale";
 import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
 import { listen, watchMeter, type Bus } from "./motion";
-import { Icon } from "./icons";
 
 import { bars, logoPulse } from "./logo-bars";
 import { fitCanvas } from "./fit-canvas";
@@ -126,7 +126,7 @@ export function pointOut(spot: HTMLElement) {
 }
 export function Pop({
   closeId,
-  dismissOutside = false,
+  dismissal = "any",
   title,
   heading,
   close,
@@ -136,19 +136,14 @@ export function Pop({
   title: string;
   heading?: ReactNode;
   closeId?: string;
-  dismissOutside?: boolean;
+  dismissal?: Dismissal;
   close: () => void;
   /** What Space does in this window, in place of the focused control. */
   space?: () => void;
   children: ReactNode;
 }) {
   const r = useRef<HTMLDialogElement>(null);
-  const pressedOutside = useRef(false);
-  const outside = (target: EventTarget, x: number, y: number) => {
-    if (!r.current || target !== r.current) return false;
-    const b = r.current.getBoundingClientRect();
-    return x < b.left || x >= b.right || y < b.top || y >= b.bottom;
-  };
+  useDismissal(r, close, dismissal);
   useEffect(() => {
     const el = r.current!;
     el.showModal();
@@ -169,34 +164,10 @@ export function Pop({
     return () => window.removeEventListener("keydown", press, true);
   }, [space]);
   return (
-    <dialog
-      ref={r}
-      // React also reports the Escape that closes a dialog inside this one.
-      onCancel={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-      aria-label={title}
-      onPointerDownCapture={(e) => {
-        pressedOutside.current =
-          dismissOutside &&
-          e.button === 0 &&
-          outside(e.target, e.clientX, e.clientY);
-      }}
-      onClick={(e) => {
-        if (
-          pressedOutside.current &&
-          dismissOutside &&
-          outside(e.target, e.clientX, e.clientY)
-        )
-          close();
-        pressedOutside.current = false;
-      }}
-    >
+    <dialog ref={r} aria-label={title}>
       <div className="popHead">
         {heading ?? <h2>{title}</h2>}
-        <button data-id={closeId} onClick={close} aria-label="Close">
-          <Icon name="close" size={19} />
-        </button>
+        <DialogClose id={closeId} close={close} policy={dismissal} />
       </div>
       {children}
       <WindowTools />
@@ -448,7 +419,10 @@ export function Dial(props: Props) {
     change,
     attr,
   } = useGesture(props);
-  const { ghost, locked, hint } = usePhysical(attr["data-midi"], fraction);
+  const { ghost, locked, hint, pickup } = usePhysical(
+    attr["data-midi"],
+    fraction,
+  );
   const muted = props.muted || locked;
   const from = useRef({ x: 0, y: 0, v: 0 });
   const end = 134 * (fraction * 2 - 1);
@@ -465,6 +439,7 @@ export function Dial(props: Props) {
       data-disabled={muted || undefined}
       data-hint={hint || attr["data-hint"]}
       data-offset={ghost != null || undefined}
+      data-pickup={pickup}
     >
       <div
         className="rotor"
@@ -476,6 +451,7 @@ export function Dial(props: Props) {
         aria-valuemax={max}
         aria-valuenow={shown}
         aria-valuetext={explain}
+        aria-description={hint || undefined}
         onPointerDown={(e) => {
           if (muted || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -581,7 +557,7 @@ const Rail = memo(function Rail(props: FaderProps) {
     attr,
   } = useGesture(props);
   const fine = useRef<{ id: number; y: number; start: number } | null>(null);
-  const { ghost, locked, hint } = usePhysical(
+  const { ghost, locked, hint, pickup } = usePhysical(
     attr["data-midi"],
     fraction,
     props.parked,
@@ -606,6 +582,7 @@ const Rail = memo(function Rail(props: FaderProps) {
       data-disabled={muted || undefined}
       data-hint={hint || attr["data-hint"]}
       data-offset={ghost != null || undefined}
+      data-pickup={pickup}
       aria-description={
         pitch && !muted
           ? (props.pickup != null
@@ -652,6 +629,7 @@ const Rail = memo(function Rail(props: FaderProps) {
           max={max}
           aria-label={name}
           aria-valuetext={explain}
+          aria-description={hint || undefined}
           aria-orientation={vertical ? "vertical" : "horizontal"}
           onPointerDown={(e) => {
             if (!pitch || muted || e.button !== 0 || !e.shiftKey) return;

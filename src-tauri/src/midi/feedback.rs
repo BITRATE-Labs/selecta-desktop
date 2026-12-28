@@ -18,6 +18,8 @@ pub struct Panel {
     pub pages: [u8; DECKS],
     pub quant: [bool; DECKS],
     pub lead: Option<usize>,
+    #[serde(skip)]
+    pub sources: Option<[usize; 4]>,
     pub flash: [u32; DECKS],
     pub camelot: bool,
     pub guidance: bool,
@@ -50,6 +52,30 @@ pub const KEY_STEPS: [Notation; 5] = [
     notation(true, true, false),
 ];
 impl Panel {
+    pub fn master(&self, i: usize) -> bool {
+        self.lead == Some(self.sources.map_or(i, |s| s[i]))
+    }
+    /// Draw in physical channel order. Work from a copy so a swap, a cycle,
+    /// or two mirrored strips always see the same instant of the mix.
+    pub fn project(&mut self, slots: [usize; 4]) {
+        self.sources = Some(slots);
+        if slots == [0, 1, 2, 3] {
+            return;
+        }
+        project(&mut self.board.decks, slots);
+        project(&mut self.phones.cue, slots);
+        project(&mut self.level, slots);
+        project(&mut self.external, slots);
+        project(&mut self.key, slots);
+        project(&mut self.cue_bits, slots);
+        project(&mut self.modes, slots);
+        project(&mut self.shift, slots);
+        project(&mut self.pages, slots);
+        project(&mut self.quant, slots);
+        project(&mut self.flash, slots);
+        project(&mut self.time, slots);
+        project(&mut self.bend_only, slots);
+    }
     /// Lit with Sync on, blinking while a hand has the deck off the beat.
     pub fn sync(&self, i: usize) -> bool {
         let d = &self.board.decks[i];
@@ -62,6 +88,10 @@ impl Panel {
             .copied()
             .unwrap_or(notation(on, on, on))
     }
+}
+pub(super) fn project<T: Copy>(values: &mut [T; DECKS], slots: [usize; 4]) {
+    let channels = slots.map(|i| values[i]);
+    values[..4].copy_from_slice(&channels);
 }
 pub fn key(raw: &str) -> u8 {
     let s = raw
@@ -249,7 +279,7 @@ impl Driver {
                     ),
                 );
             }
-            let master = p.lead == Some(i);
+            let master = p.master(i);
             for (n, on) in [
                 (11, d.playing && !d.holding),
                 (71, d.playing && !d.holding),

@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  installDesk,
+  openWindow,
+  viewFixture,
+  waitForDesk,
+} from "./view-fixture.mjs";
+import { mock } from "./fake-desk.mjs";
+
+const suite = viewFixture("workspace-view", process.argv[2]);
+const { server, edge, call, e, size, shot } = await openWindow(suite);
+const until = waitForDesk(edge, { log: true, picture: "layout-timeout" });
+const query = (q) => `document.querySelector('${q}')`;
+const by = (name) => query(`[data-id="${name}"]`);
+const click = async (name) => {
+  await until("!!" + by(name));
+  await e(by(name) + ".click()");
+};
+const set = async (name, value) => {
+  const q = by("pref-" + name);
+  await until("!!" + q);
+  await e(
+    `${q}.value="${value}";${q}.dispatchEvent(new Event("change",{bubbles:true}))`,
+  );
+  await delay(80);
+};
+const rect = (name) => e(query(name) + ".getBoundingClientRect().toJSON()");
+const key = (id, key) =>
+  e(
+    `${by(id)}.dispatchEvent(new KeyboardEvent("keydown",{key:"${key}",bubbles:true}))`,
+  );
+try {
+  await installDesk(call, mock, 1660, 1000);
+  await call("Page.navigate", {
+    url: `http://127.0.0.1:${server.address().port}/index.html?library=60`,
+  });
+  await until("!!" + query(".current .song"));
+  await e(
+    'window.savedPane=document.querySelector(".current");window.savedDeck=document.querySelector("[data-point=deck0]");window.savedWave=document.querySelector(".stacked");window.savedFooter=document.querySelector("footer");true',
+  );
+  assert.ok((await rect(".stacked")).bottom <= (await rect(".desk")).top);
+  await click("viewPrefs");
+  await set("footerDock", "top");
+  await click("options-Waves");
+  await set("waveDock", "below");
+  await click("options-Mixer");
+  await set("mixerDock", "left");
+  await click("options-Library");
+  await set("libraryDock", "right");
+  await click("doneView");
+  await delay(260);
+  await shot("side");
+  const paneMode = async (name) =>
+    (await e(by("panes-" + name) + ".getAttribute('aria-pressed')")) === "true";
+  assert.ok(await paneMode("splitY"));
+  await click("panes-splitX");
+  await delay(90);
+  assert.ok(await paneMode("splitX"));
+  await click("panes-splitY");
+  await delay(90);
+  assert.ok((await rect("footer")).bottom <= (await rect(".desk")).top);
+  await e('snap.audio.choice.microphone="fixture";snap.token++');
+  await click("mic-options");
+  await until('!!document.querySelector(".audienceMic:popover-open button")');
+  const mic = await rect(".audienceMic");
+  assert.ok(mic.top >= (await rect("footer")).bottom && mic.bottom <= 1000);
+  await e('document.querySelector(".audienceMic").hidePopover()');
+  await e("snap.audio.choice.microphone=undefined;snap.token++");
+  assert.ok((await rect(".desk")).bottom <= (await rect(".stacked")).top);
+  assert.ok((await rect(".mixer")).right <= (await rect(".deckColumn")).left);
+  const right = await rect(".crate");
+  assert.ok((await rect(".desk")).right <= right.left && right.width >= 350);
+  assert.equal(
+    await e(by("resize-library") + ".getAttribute('aria-orientation')"),
+    "vertical",
+  );
+  await key("resize-library", "ArrowLeft");
+  await delay(100);
+  assert.ok((await rect(".crate")).width > right.width);
+  const h = (await rect(".stacked")).height;
+  await key("resize-waves", "ArrowUp");
+  await delay(100);
+  assert.ok((await rect(".stacked")).height > h);
+  await size(1200, 800);
+  await until(query(".workspaceBody") + '.dataset.library==="below"');
+  assert.ok(await paneMode("splitX"));
+  assert.ok((await rect(".crate")).top >= (await rect(".stacked")).bottom);
+  await size(1660, 1000);
+  await until(query(".workspaceBody") + '.dataset.library==="right"');
+  await click("viewPrefs");
+  await click("options-Library");
+  assert.ok(await paneMode("splitY"));
+  await set("libraryDock", "left");
+  assert.ok((await rect(".crate")).right <= (await rect(".desk")).left);
+  await set("libraryDock", "above");
+  await click("doneView");
+  await delay(160);
+  assert.ok((await rect(".crate")).bottom <= (await rect(".desk")).top);
+  assert.ok(
+    await e(
+      'savedDeck===document.querySelector("[data-point=deck0]") && savedWave===document.querySelector(".stacked") && savedPane===document.querySelector(".current") && savedFooter===document.querySelector("footer")',
+    ),
+  );
+  await click("panes-quad");
+  await until('document.querySelectorAll(".shelf").length===4');
+  const cells = await e(
+    '[...document.querySelectorAll(".shelf")].map(n=>n.getBoundingClientRect().toJSON())',
+  );
+  assert.ok(cells.every((v) => v.width >= 300 && v.height >= 100));
+  assert.ok(cells[0].right <= cells[1].left && cells[0].bottom <= cells[2].top);
+  await shot("above");
+} finally {
+  await suite.removeWithRetries(edge, server);
+}

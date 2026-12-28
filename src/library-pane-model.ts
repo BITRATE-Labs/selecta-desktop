@@ -37,6 +37,7 @@ import { recommend, matchesGenre } from "./mix-marks";
 import { displayKey } from "./music";
 import { followMasterKey } from "./master-filters";
 import { fileOf, roomBrowser, type ElsewhereList } from "./shared-browser";
+import { useVaultSource } from "./vault-browser";
 import { useComputerSource } from "./computers";
 import { computerParts } from "./computer-rows";
 import { useLab } from "./labs";
@@ -253,13 +254,17 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
   const remote = room.sources.get(p.source);
   useSharedContents(remote);
   const machine = useComputerSource(p.source, catalog.items);
-  const listed = remote ?? machine;
+  const vault = useVaultSource(
+    p.source === "vault" && !browserMusic.selectaFiles,
+    catalog.items,
+  );
+  const listed = remote ?? machine ?? vault;
   const keys = useMemo(
     () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
     [listed, camelot, localKeys],
   );
 
-  const source = resolveSource(props, p, !!machine);
+  const source = resolveSource(props, p, !!(machine || vault));
   const playlist = catalog.byList.get(source);
   // Playlist notes live on the desktop shelf. Queue, practice and service
   // playlists have no entry there, even when they expose positions for drag.
@@ -281,6 +286,7 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     source,
     remote,
     listed,
+    vault,
     machine,
     keys,
     playlist,
@@ -351,6 +357,7 @@ function usePaneTracks(
             recorded.pairs,
             {
               discover,
+              styles: mix.styles,
               keyMode: p.rankingMode,
               history: recorded,
               filter: setFilter,

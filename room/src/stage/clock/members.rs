@@ -164,11 +164,25 @@ impl Clock {
             .filter(|p| p.access != Access::Listener)
             .min_by_key(|p| (!p.live, !p.connected, p.access != Access::Moderator, p.role))
             .map(|p| p.role);
-        if access == Access::Owner
-            && let Some(next) = next
-        {
-            self.owner(next)
+        if let Some(next) = next {
+            if access == Access::Owner {
+                self.owner(next);
+            }
+        } else if access != Access::Listener {
+            // Dropped DJs remain participants for the reconnect window.
+            // This is the final departure, even if listeners are still here.
+            self.end_room();
         }
+    }
+    fn end_room(&mut self) {
+        self.settings.listing = None;
+        self.listener_name = None;
+        if let Some(door) = self.registration.take() {
+            door.list(None);
+        }
+        // Drain the terminal message through the same path as a handoff.
+        self.broadcast(&Msg::Ended(Exit::Expired), false);
+        self.turn.finished = true;
     }
     pub(super) fn manage(&mut self, who: Actor, action: Manage) -> Result<()> {
         self.finish_poll();
@@ -188,13 +202,7 @@ impl Clock {
                     timing.generation == generation && timing.proposal.is_none(),
                     "Leadership changed. Check the room and try again."
                 );
-                if let Some(door) = self.registration.take() {
-                    door.list(None);
-                }
-                // All supported clients treat Expired as terminal. Reuse the
-                // handoff drain so ordered exit messages reach listeners too.
-                self.broadcast(&Msg::Ended(Exit::Expired), false);
-                self.turn.finished = true;
+                self.end_room();
             }
             Manage::Grant { target } | Manage::Revoke { target } | Manage::Transfer { target } => {
                 ensure!(
@@ -437,6 +445,17 @@ impl Clock {
                     ids.push(target);
                 }
                 self.roster_changed = true;
+            }
+            Manage::SplitDecks { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can split the decks"
+                );
+                self.split_decks(enabled)?;
+            }
+            Manage::RequestDecks { preferred } => {
+                ensure!(access != Access::Listener, "Join as a DJ first");
+                self.request_decks(who, preferred)?;
             }
             Manage::OpenControl { enabled } => {
                 ensure!(

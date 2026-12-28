@@ -1,5 +1,6 @@
 import { current, listen } from "./motion";
 import { Painter, swingsOf, type Lane, type Bands } from "./wave-painter";
+import { detailOf } from "./wave-envelope";
 import type { Drawing } from "./wave-worker";
 
 // One worker owns the scrolling canvases. The fixed whole-track views only
@@ -125,6 +126,7 @@ export class Screen {
         lane,
         data,
         swings: data && swingsOf(data),
+        detail: data && detailOf(data),
       });
   }
   close() {

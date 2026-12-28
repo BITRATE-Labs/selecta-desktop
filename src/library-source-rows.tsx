@@ -415,6 +415,13 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         {item("all", "All tracks", "library")}
         {item("recommended", "Recommended", "smartSnap")}
         {hasCopies && item("other-copies", "Other copies", "library")}
+        {tree.keepInVault &&
+          item(
+            "vault",
+            "Vault",
+            "cloud",
+            "Browse your Selecta Vault and sync tracks or playlists",
+          )}
         {lib.demos.length > 0 && (
           <div className="practiceRow">
             {item("demo", "Demo crate", "waves")}

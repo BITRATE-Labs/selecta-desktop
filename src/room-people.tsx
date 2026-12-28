@@ -524,9 +524,13 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
             p.name &&
             granted !== undefined &&
             (listener || !g.settings?.open_control);
-          const decks = s.view.board.decks.flatMap((d, i) =>
-            d.owner === p.role ? [i] : [],
-          );
+          const slots = g.settings?.split_decks?.[p.role];
+          const wanted = s.midi_channels?.preferred.length ?? 2;
+          const decks =
+            slots ??
+            s.view.board.decks.flatMap((d, i) =>
+              d.owner === p.role ? [i] : [],
+            );
           return (
             <div
               key={p.role}
@@ -559,8 +563,19 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
                 ) : (
                   <Tags p={p} g={g} />
                 )}
+                {me && slots && slots.length < wanted && (
+                  <small className="amber" data-id="deck-capacity">
+                    {slots.length} of {wanted} decks available. Controller
+                    mapping unchanged.
+                  </small>
+                )}
               </div>
-              <div className="djDecks">
+              <div
+                className="djDecks"
+                data-hint={
+                  g.settings?.split_decks ? "Assigned decks" : undefined
+                }
+              >
                 {decks.map((i) => (
                   <span key={i} className={cssSide(i)}>
                     {letter(i)}

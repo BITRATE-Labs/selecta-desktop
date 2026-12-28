@@ -32,11 +32,25 @@ flowchart TD
   K -->|I have the edits| L[Mix it again in practice]
 ~~~
 
+### Check the room
+
+Open **B2B room** to see people, decks and invitations. Expand **Room settings** to change listing, sharing, control and reaction options available to your role. **Room history** shows the room's creation and the latest 99 joins and departures, newest first, with local dates and times. A brief reconnect keeps the same place. Only DJs see this history. It follows the room when the clock moves and ends with the room.
+
+**Connection details** distinguishes a current timing wait from an earlier audio gap. The totals cover this computer's time in the room. A skipped section means the mixer caught up to the room before the speakers could play it. The recording can still include the complete section.
+
 ### Point to a control
 
 On the desktop or in the browser app, the other DJs see your cursor wherever it is in the window, with your name beside it and a short ring when you press. It shows on the same control in their layout. If they do not have that control, it shows in the same waveform, deck, mixer, library pane or bar, and otherwise at the same place in the window. In a track list it shows a relative position, so different sorting or scrolling can put a different song under it. While you are in Settings, Visuals or a dialog, or your friend has Visuals open, it rests dimmed where it was. After a tap on a touch screen it stays at that place. It goes when you leave the window. Cursor messages never include titles, file paths or search text. Guests can point before a DJ passes them a deck. This gives them no control over the mix. The radio page only shows DJ cursors on deck and mixer controls.
 
 Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta remembers this on your computer. Cursor movements never enter the mix or the recording. The clock can skip an update if the connection is busy.
+
+### Divide the decks
+
+In **B2B → Room settings**, the owner can turn on **Assign decks to each DJ on join**. Each DJ requests the number of channels on their controller. Without a four-channel profile the starting pair is two decks. The room favors the DJ’s existing decks and preferences and fills from free, empty decks. A reconnect keeps the assignment during the grace period. The room never replaces someone else’s loaded track to make space.
+
+With factory assignments, a complete allocation temporarily maps the controller to those decks. Leaving restores the local order. With too few free decks, check the assignment beside your name and choose the decks you want manually. [Custom controller assignments](Controller-routing.md) stay in effect. **Let all DJs control every deck** is a separate choice, so you can share controls even while each DJ has a place to start.
+
+Use **Other DJs’ decks on this computer** to set the amount of detail. **Auto** compacts the other decks when the room divides them up. **Full controls** keeps all the buttons. **Compact with meters** keeps the header, waveform and a narrow level meter. **Compact without meters** frees the mixer space too. Expand any compact deck when you need its controls. Changing this view is local.
 
 ### Mix by hand
 
@@ -47,9 +61,15 @@ Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta re
 - A track from another DJ starts as an outline. Each part looks like a track of your own as soon as its sound is on your computer, also with stems.
 - The thin blue strip on the overview shows audio shared by active DJs. The separate stem strip shows local preparation. A jump needs a little audio on either side of the destination. Scratching stops where the audio ends.
 - To hear deck 2 privately, bring its channel fader down and light its headphone button. Check the separate output first. The first kick stays out of the master. When you're ready, raise the channel fader and swap the lows.
-- New rooms let all admitted DJs control the decks. Only the owner can turn off **Let all DJs control every deck** in audience settings. This setting gives spectators no additional controls. Moving a fader or transport leaves the assigned DJ in place.
+- New rooms let all admitted DJs control the decks. Only the owner can turn off **Let all DJs control every deck** in **Room settings**. This setting gives spectators no additional controls. Moving a fader or transport leaves the assigned DJ in place.
 - With shared control off, to give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
 - Choose **Decks → Sampler** to [cut a sound](Library-and-pads.md#cut-a-sample). The room has its own pads. Your practice cuts stay local.
+
+### Shared sound and local monitoring
+
+The room has one master EQ and output processor. Everyone hears changes to tone, headroom, level riding, compression, multiband processing, lift, limiting and clipping. The crossfader, channel controls, effects, sampler and audience mic also feed the shared mix. The owner, DJs with full control and DJs holding a deck can adjust the master output. Someone arriving later hears the current settings.
+
+Headphone EQ, headphone level, cue buttons and cue mix belong to each listener. Speaker and booth routing, audio devices and local preview controls also stay on each computer. A change made by a guest in a room does not replace the host’s saved output preset.
 
 ### Talk to the other DJs
 
@@ -64,7 +84,7 @@ When you go on air with the [audience mic](manual.md#microphone-and-monitor-reco
 
 | | How it works |
 | --- | --- |
-| **Push to talk** | Friends hear you while you press the key or the **Talk** button. The key is F8 until you change it. It can also be another function key, a key such as Insert or Pause, or a middle or side mouse button. Ctrl, Shift and Alt can’t be used, because they change what the deck keys do. **Press on, press off** needs no holding. |
+| **Push to talk** | F8 opens chat while held by default. Use **Hold** or **Toggle** in voice setup or **Settings → General → Keyboard shortcuts**. Windows can watch a supported single key or mouse button while another window has focus. Combinations and letter keys work in Selecta. |
 | **Voice activity** | Opens when you speak. It follows the noise in your room, or drag the level yourself. You join muted. Music louder than about half your voice, or heavy typing beside the mic, can still open it or cut you off. Use push to talk there. |
 
 Whoever speaks gets a green ring and a glow that grows with the voice: in the title bar, in **People**, above the playlists and on the name of a deck. You see your own too. An amber bar on a picture means muted. **Mute**, **Deafen**, the volume and **Leave** are behind the arrow. Open the room for each person's volume and **Mute for me**. In **MIDI Learn**, the mixer's **Voice chat · Talk** and **Mute** work from a controller.
@@ -86,17 +106,21 @@ Tracks of a linked library, such as Rekordbox, are listed too when Selecta has n
 
 ### Keep a dubplate private
 
-Check **Keep these tracks private** before choosing a folder. This applies to the files found at import time, including copies already in the library. Check it again when you import new files. You can also lock an individual track or playlist from its menu. A lock also covers later versions of the file after a tag edit, in every folder where Selecta found that exact file. A playlist lock follows its membership and protects the same edits in every pane.
+New tracks in watched **Music folders** start private. A one-time folder import has an optional **Keep these tracks private** checkbox. Linking a Rekordbox collection does not lock every row. A room still needs a sharing action to add a library or a playlist.
+
+Locking a track protects known exact audio copies, including files with different tags. Locking a playlist protects its members and their known exact copies throughout your library. Removing a track from that playlist or unlocking the playlist releases that protection unless a separate track lock or another private playlist still covers it. Similar names and suggested matches do not carry the lock. A version that inherited protection can be unlocked on its own with **Unlock this version**. The original stays protected.
 
 A lock stays when you edit a file's tags or replace the file at the same path. It also follows a track in a linked library, such as Rekordbox, when its file moves. To share the new version, right-click it and choose **Remove track lock**. Selecta prefers to hide a track too often, so check for the lock if a friend can't see one.
 
 **After an update from 0.7.12.** A track in one of your **Music folders** that you unlocked in 0.7.12 stays unlocked. Elsewhere 0.7.12 kept no record of why a new version of a private file had no lock, so Selecta makes it private again and names up to five such tracks once, when it opens. If you go back to 0.7.12, everything that is private here is private there. After that, 0.7.12 treats each of those locks as your own.
 
-Room previews can send short sections to everyone after you hover or select a track in a playlist. A deck load takes priority over a waiting preview. Changing the selection cancels preparation once no deck or preview needs the old edit. Turn off **Layout → Library → Preload tracks for B2B** to stop this. Private tracks skip previews. If someone else loads a track you keep private, your computer downloads theirs and doesn’t tell the room that you have it. To play one, use its load action and choose **Share and load** for that one selection. Cancel with **Keep private**. The lock remains for future loads.
+Room previews start enabled and can send short sections to everyone after you hover or select a track in a playlist. A deck load takes priority over a waiting preview. Changing the selection cancels preparation once no deck or preview needs the old edit. Turn off **Settings → Rooms → Share previews in B2B** to stop this. Private tracks skip previews. If someone else loads a track you keep private, your computer downloads theirs and doesn’t tell the room that you have it. To play one, use its load action and choose **Share once and load**. Everyone in the room can hear and record it. The lock remains for future loads. **Also unlock it in my library** is off unless you check it. **Cancel** leaves the track private.
 
 A shared selection can send the full decoded audio. Participants can record the output. Locks cannot recall audio already sent. File paths and the original container stay local. Files received from other DJs never appear as new songs in your library.
 
 ## Public rooms
+
+When the last DJ disconnects, the room drops off the public list. Reconnecting during the grace period restores the listing. Once the last DJ leaves or times out, the room closes for remaining listeners.
 
 A room is private unless its owner lists it. When starting a room, check **List publicly** and optionally give it a **Room name** of up to 40 characters. Without a name the list shows your DJ name. During the room, the owner can change both in the **B2B** panel. Under them, the panel shows the relay's answer: **Listed**, or the reason it refused. Uncheck **List publicly** to remove the room. A listing also disappears within 30 seconds of the leader's computer going offline. Only rooms started with a code can be listed.
 
@@ -106,7 +130,7 @@ Choose **Join** to enter as a **listener**. No code is needed:
 
 - You don't need a DJ name. Choose **Just listen** at the name step. Without a name you only add to the audience count.
 - The title bar shows **Listening**. You hear the mix and see the decks, but the mixer stays off and **Take deck** is hidden. Your computer sends no track previews.
-- To react or ask to play you need a name. The first time you try, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
+- You can react anonymously without interrupting playback. If you ask to play without a name, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
 - **Reactions** are fire, hands, heart, wow, laugh and wave. They float briefly in the title bar of everyone in the room. They never cover the decks. Anyone in the room can turn off **Show reactions on this computer**. Reactions are limited to one per second per person and eight per second per room, and a busy connection drops them rather than delay the music.
 - The owner can click **Make DJ** beside a named listener to give them access to all decks. With room-wide control off, **All decks** on a DJ’s row toggles their individual access. Turning it off keeps them in the room as a DJ. Individual grants end when the DJ leaves, ownership changes or the owner switches the room-wide setting. Library sharing is separate.
 - Updated rooms show the supplying DJ’s memory cues, hot cue slots and Smart Cue positions on each deck. They stay with that selection, even if someone else takes control. Cue names and private notes stay local.
@@ -125,9 +149,11 @@ A room holds eight listeners. When it is full, joining says **Room is full**. Pa
 
 ### Listen in a browser
 
+The listener volume starts at **100%**, halfway along the slider. Move left to silence or right for up to **200%**. Mute remembers the level. It affects only what you hear.
+
 Someone who only listens sees the songs they can hear and nothing about decks. Each audible track is a wave with a small rider on it, and its title and artist above. A louder track is bigger, so a blend shows one growing while the other shrinks. A track arrives after 400 ms of sound, or once a sparse beat has gone on for a while, and leaves after about five seconds of silence. At most four show at once; a fifth takes a place only when it is clearly louder. Cuts, scratches and short drop-outs change nothing on screen. A track with no title shows as **Secret song**. Covers aren’t sent to listeners. **Show DJ view** opens the full desk from a room link, or the deck list on the radio page. **Show simple view** goes back, and the browser remembers the choice. When the room ends, the page says so and offers another room. DJs, listeners who have been passed a deck and Selecta for Windows keep the full desk.
 
-The Selecta website plays a room in a desktop browser, from the public list or with a room code. It joins as a listener, with the listener key, even with a code, and never counts in votes. No listener, on a desktop or in a browser, holds up **Ready** or pauses a deck: one whose connection falls behind hears a gap instead. Reacting or asking to play asks for a name first; the page then rejoins with it, a gap of under a second. If the host accepts a request, the same page becomes the desk. A **Direct DJ access** link opens the desk as a DJ at once.
+The Selecta website plays a room in a desktop browser, from the public list or with a room code. It joins as a listener, with the listener key, even with a code, and never counts in votes. No listener, on a desktop or in a browser, holds up **Ready** or pauses a deck: one whose connection falls behind hears a gap instead. Reactions work immediately. Asking to play requires a name and can briefly interrupt listening while the page rejoins. If the host accepts a request, the same page becomes the desk. A **Direct DJ access** link opens the desk as a DJ at once.
 
 When the room code changes, a listener who joined with the code follows the room to the new one. If their connection drops at the same time, the room keeps their place for four seconds so the same page can catch up. The old code stops admitting new people immediately. If the page still can't reconnect after four tries, ask the host for the current code.
 

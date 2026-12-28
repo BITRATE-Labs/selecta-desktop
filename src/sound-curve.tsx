@@ -36,10 +36,12 @@ export function Spectrum({
   dynamics,
   phones,
   speakers = false,
+  bars = false,
 }: {
   dynamics?: number[][];
   phones: boolean;
   speakers?: boolean;
+  bars?: boolean;
 }) {
   const [meter, display] = useState<Levels>();
   const latest = useRef(dynamics);
@@ -56,7 +58,8 @@ export function Spectrum({
     let timer: number;
     const lift = new Float32Array(30),
       cut = new Float32Array(30);
-    const values = new Float32Array(30);
+    const values = new Float32Array(30),
+      peaks = new Float32Array(30);
     let frame = 0,
       last = performance.now();
     let target: number[] = [];
@@ -75,6 +78,23 @@ export function Spectrum({
       }
       // Midpoint joins keep a continuous slope without overshooting peaks.
       const height = (i: number) => 100 * (1 - values[i]);
+      if (bars) {
+        let blocks = "",
+          caps = "";
+        for (let i = 0; i < values.length; i++) {
+          const x = i * 10 + 1,
+            y = height(i);
+          peaks[i] = Math.max(values[i], peaks[i] - 0.00042 * dt);
+          if (peaks[i] > values[i]) moving = true;
+          blocks += "M" + x + " 100V" + y.toFixed(2) + "h8V100Z";
+          if (peaks[i] > 0.002)
+            caps += "M" + x + " " + (100 - peaks[i] * 100).toFixed(2) + "h8";
+        }
+        fill.current?.setAttribute("d", blocks);
+        line.current?.setAttribute("d", caps);
+        frame = moving ? requestAnimationFrame(paint) : 0;
+        return;
+      }
       const path = trace(height);
       if (latest.current) {
         for (let i = 0; i < 30; i++) {
@@ -130,7 +150,60 @@ export function Spectrum({
       clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
-  }, [phones, speakers]);
+  }, [phones, speakers, bars]);
+  if (bars)
+    return (
+      <figure className="masterBars" aria-label="Master spectrum">
+        <figcaption>
+          Master{" "}
+          <output className={meter && meter.peak > 0 ? "bad" : ""}>
+            {label(meter?.peak ?? -120)} dBFS
+          </output>
+        </figcaption>
+        <svg
+          role="img"
+          aria-label="Master spectrum from 20 Hz to 20 kHz"
+          viewBox="0 0 300 100"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <linearGradient
+              id={gradient}
+              gradientUnits="userSpaceOnUse"
+              x1="0"
+              y1="100"
+              x2="0"
+              y2="0"
+            >
+              <stop stopColor="#1d728a" />
+              <stop offset=".64" stopColor="#49d8bb" />
+              <stop offset=".86" stopColor="#88efca" />
+              <stop offset=".94" stopColor="#ffbc5b" />
+              <stop offset="1" stopColor="#ff637b" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0 25H300M0 50H300M0 75H300"
+            stroke="#203342"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path ref={fill} fill={"url(#" + gradient + ")"} />
+          <path
+            ref={line}
+            fill="none"
+            stroke="#d9fff6"
+            strokeWidth="1.25"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        <span aria-hidden="true">
+          <i>20 Hz</i>
+          <i>200</i>
+          <i>2k</i>
+          <i>20k</i>
+        </span>
+      </figure>
+    );
   return (
     <figure className="busSpectrum" data-id="spectrum">
       <figcaption>

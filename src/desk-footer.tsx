@@ -1,4 +1,7 @@
+import { useBarFit } from "./fit-bar";
+import { MonitorPicker } from "./desk-monitor";
 import { AudienceMic } from "./audience-mic";
+import { useChoices, changeChoices } from "./control-choices";
 import { useAutoMix } from "./use-auto-mix";
 import { StreamAlert } from "./obs-connect";
 import { type Side, type Snapshot, db, issue, letter } from "./api";
@@ -6,7 +9,7 @@ import { HealthLine } from "./health";
 import { Icon } from "./icons";
 import { Zoom } from "./deck";
 import { useLayout } from "./layout";
-import { keys } from "./shortcuts";
+import { keys, withKey } from "./shortcuts";
 import { on } from "./flags";
 import { MarkMix } from "./mix-context";
 
@@ -103,10 +106,34 @@ function liveLoadHint(
 ) {
   if (!liveLoad) return "Tracks load paused";
   if (autoMix.on) return "Paused by Auto Mix";
-  if (muteLoad) return "Starts in sync, fader down · Alt-drag: paused";
+  if (muteLoad)
+    return "Starts in sync with fader down · Alt-drag to load paused";
   return s.deck_settings.smart_load
-    ? "Starts in sync at the fader level · Double-click: fader down · Alt-drag: paused"
-    : "Starts in sync at the fader level · Alt-drag: paused";
+    ? "Double-click starts muted when a match plays · Paused loads keep their level · Alt-drag to load paused"
+    : "Starts in sync at the fader level · Alt-drag to load paused";
+}
+
+function LiveEntry({ paused }: { paused: boolean }) {
+  const { leadIn } = useChoices();
+  return (
+    <button
+      className="bare liveEntry"
+      data-id="live-entry"
+      aria-label="Live load one phrase early"
+      aria-pressed={leadIn}
+      disabled={paused}
+      data-hint={
+        paused
+          ? "Paused by Auto Mix"
+          : leadIn
+            ? "Align the phrase before the incoming drop with the next playing phrase. Click for the drop itself."
+            : "Align the incoming drop with the playing track. Click for a one-phrase lead-in."
+      }
+      onClick={() => changeChoices({ leadIn: !leadIn })}
+    >
+      {leadIn ? "1 phrase early" : "At drop"}
+    </button>
+  );
 }
 
 export function LibraryBar({
@@ -149,19 +176,23 @@ export function LibraryBar({
         <Zoom layout={layout} patch={patch} maximum={maximumZoom} />
       )}
       {!review && (
-        <button
-          className="bare liveLoadToggle"
-          data-id="live-load"
-          aria-label="Live load"
-          aria-pressed={liveLoad}
-          data-hint={liveLoadHint(liveLoad, autoMix, muteLoad, s)}
-          onClick={() => changeLive(!liveLoad)}
-        >
-          Live load
-          <span aria-hidden="true">{liveLoad ? "On" : "Off"}</span>
-        </button>
+        <div className="liveLoadControls">
+          <button
+            className="bare liveLoadToggle"
+            data-id="live-load"
+            aria-label="Live load"
+            aria-pressed={liveLoad}
+            data-hint={liveLoadHint(liveLoad, autoMix, muteLoad, s)}
+            onClick={() => changeLive(!liveLoad)}
+          >
+            Live load
+            <span aria-hidden="true">{liveLoad ? "On" : "Off"}</span>
+          </button>
+          {liveLoad && <LiveEntry paused={autoMix.on} />}
+        </div>
       )}
       <MarkMix playing={b.decks.some((deck) => deck.playing)} />
+      {view.view === "stack" && layout.detail && <MonitorPicker />}
     </>
   );
 }
@@ -339,7 +370,8 @@ function AudioStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
       )}
       <button
         className="bare"
-        data-hint={"Keyboard shortcuts · " + keys.help}
+        aria-label="Keyboard shortcuts"
+        data-hint={withKey("Keyboard shortcuts", keys.help)}
         onClick={() => show("help")}
       >
         <Icon name="keyboard" size={17} />
@@ -388,6 +420,8 @@ export function StatusBar({
   );
 }
 
+const optional = "help monitor gaps mark audio library padding".split(" ");
+
 export function Footer({
   browsing,
   review,
@@ -397,8 +431,16 @@ export function Footer({
   review: Snapshot["review"];
   children: ReactNode;
 }) {
+  const inline = !browsing && !review;
+  const ref = useBarFit(
+    inline ? ".healthNote" : ":scope > .grow",
+    inline ? 34 : 6,
+    optional,
+  );
   return (
     <footer
+      ref={ref}
+      data-inline-health={inline || undefined}
       data-point="footer"
       className={browsing && !review ? "browsing" : undefined}
     >

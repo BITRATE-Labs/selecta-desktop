@@ -1,0 +1,45 @@
+/* A compact deck keeps the timing strip and the track overview. */
+main[data-decks] .desk .deckColumn > .deck[data-compact] {
+  min-height: 78px;
+  flex: 0 0 calc(62px + 1.8rem);
+}
+.deck[data-compact] .overview {
+  flex: 1;
+  min-height: 16px;
+}
+.deck .deckFold {
+  min-height: 23px;
+  min-width: 23px;
+  flex: none;
+  color: var(--color);
+}
+.deck[data-compact] .gridEdit.deckFold {
+  background: color-mix(in srgb, var(--color) 14%, transparent);
+}
+button.thinChannel {
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  border: 0;
+  border-block-start: 2px solid var(--color);
+  border-radius: 0;
+  color: var(--color);
+  background: #111923;
+  align-items: center;
+}
+.thinChannel .vu.vertical {
+  width: 9px;
+  height: 0;
+  flex: 1;
+  margin-bottom: 4px;
+}
+.roomAudience .roomDeckView {
+  min-height: 36px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 7px 0;
+}

@@ -9,6 +9,7 @@ impl Desk {
             "cancel_xml" | "cancel_import" => self.importing.lock().cancel = true,
             "privacy" | "previews" => self.library_privacy(cmd, v)?,
             "playlist" => return self.playlist_command(v),
+            "track_tags" => return self.change_track_tags(v),
             "alike" => {
                 let found = self.alike(field(v, "id")?);
                 return Ok(json!({"compared": found.is_some(), "tracks": found}));
@@ -38,6 +39,20 @@ impl Desk {
             field(v, "down").unwrap_or(true),
             field(v, "shift").unwrap_or(false),
         )
+    }
+
+    fn change_track_tags(&self, v: &Value) -> Result<Value> {
+        let change = serde_json::from_value(v.clone())?;
+        let _write = self.files.lock();
+        let mut data = self.data.lock();
+        let next = data.catalog.track_tags.apply(change)?;
+        let old = std::mem::replace(&mut data.catalog.track_tags, next);
+        if let Err(error) = self.store_collection(&mut data) {
+            data.catalog.track_tags = old;
+            return Err(error);
+        }
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        Ok(json!(data.catalog.track_tags.revision))
     }
 
     fn jump_pads(&self, v: &Value) -> Result<()> {
@@ -162,6 +177,14 @@ impl Desk {
     fn cue_action(&self, v: &Value) -> Result<Value> {
         if v["action"] == "note" {
             return self.cue_note(v);
+        }
+        if v["library"] == true {
+            ensure!(
+                matches!(v["action"].as_str(), Some("put" | "phrases")),
+                "Load this track to use deck controls"
+            );
+            let (d, _) = self.library_editor(v)?;
+            return self.edit_cues(0, &d, v);
         }
         let i = field::<usize>(v, "side")?;
         if v["action"] == "memory" {

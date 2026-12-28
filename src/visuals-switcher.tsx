@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { DeckColors } from "./visuals-colors";
 import { StageMonitor } from "./stage-live-monitor";
 import { Director, LayoutPicture, pictures, Thumb } from "./visual-tiles";
 import {
@@ -420,6 +421,10 @@ function DirectorPanel({ desk }: Props) {
         pace={pace}
         show={show}
         use={(id, on) => direct({ uses: { [id]: on } })}
+      />
+      <DeckColors
+        value={direction.division}
+        onChange={(division) => direct({ division })}
       />
       <Logo desk={desk} />
       <div className="vjRow">

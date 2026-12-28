@@ -94,7 +94,7 @@ export function deckState(props: StripProps) {
     props,
     d,
     name: letter(i),
-    jog: jogLayer(i, s.pads.layer, !!s.review),
+    jog: jogLayer(i, s.pads.layer, !!s.review, s.midi_sides),
     ready,
     empty: d.id === blank,
     mine,

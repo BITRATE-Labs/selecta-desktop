@@ -25,6 +25,7 @@ uniform vec3 uTint[4];
 // how much more than two meet. A double closes in before it hits. From the fifth
 // cell on, and in the second point, it is how it was at the last drop.
 uniform vec3 uCell[8], uCellInk[16];
+uniform vec2 uDivision; // strength of the cell colours and of the edges
 uniform vec2 uCellRay[8]; // which way each border runs
 uniform vec4 uMeets[2];
 #define uMeet uMeets[0]
@@ -200,7 +201,7 @@ const float LEAN = .286745;
 
 // --- Cells: two to four tracks, each with a part of the picture round one
 // point, as src/shader/cells.ts lays them out.
-bool split() { return uCell[1].z > 0.; }
+bool split() { return uDivision.x > 0. && uCell[1].z > 0.; }
 vec3 cellTint(int i, float t) { return mix(uCellInk[i * 2], uCellInk[i * 2 + 1], .5 - .5 * cos(TAU * t)); }
 vec2 cellMeet() { return uMeet.xy * vec2(res.x / res.y, 1); }
 vec2 cellRay(float at) {
@@ -251,8 +252,8 @@ vec3 tint(float t) {
   if (!split()) return c;
   if (!cellKnown) cellsAt((vUv * 2. - 1.) * vec2(res.x / res.y, 1), 0., 0);
   cellKnown = true;
-  float k = .5 + .5 * smoothstep(0., .06, cellEdge);
-  return mix(c, mix(cellTint(cellBy, t), cellTint(cellIn, t), k), mix(uCell[cellBy].y, uCell[cellIn].y, k));
+  float k = .5 + .5 * smoothstep(0., mix(.25, .06, uDivision.y), cellEdge);
+  return mix(c, mix(cellTint(cellBy, t), cellTint(cellIn, t), k), uDivision.x * mix(uCell[cellBy].y, uCell[cellIn].y, k));
 }
 
 // --- Shapes and folds.

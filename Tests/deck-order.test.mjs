@@ -21,8 +21,8 @@ test("a reserved or playing deck reveals its whole pair, within the connected bo
 });
 test("the upper bank preserves the standard left/right and Shift layout", () => {
   for (let i = 0; i < 8; i++) {
-    const key = i % 2 ? "l" : "a";
-    assert.equal(shortcutSide(key, !!(i & 2), i >= 4), i);
+    const right = !!(i % 2);
+    assert.equal(shortcutSide(right, !!(i & 2), i >= 4), i);
   }
 });
 test("jog sides follow physical layers even when the deck layout is mirrored", () => {
@@ -34,6 +34,14 @@ test("jog sides follow physical layers even when the deck layout is mirrored", (
   const none = [null, null, null, null];
   assert.deepEqual(labels([false, false, false, false]), none);
   assert.deepEqual(labels([true, true, false, false], true), none);
+});
+test("jog labels show reversed, upper and mirrored assignments only on the local desk", () => {
+  const layers = Array(8).fill(false);
+  assert.equal(jogLayer(3, layers, false, [3, 2]), "L");
+  assert.equal(jogLayer(2, layers, false, [3, 2]), "R");
+  assert.equal(jogLayer(7, layers, false, [7, 7]), "LR");
+  assert.equal(jogLayer(5, layers, false, [7, 6]), "");
+  assert.equal(jogLayer(7, layers, true, [7, 6]), null);
 });
 for (const count of [2, 4, 6, 8]) {
   const sides = Array.from({ length: count }, (_, i) => i);

@@ -56,6 +56,14 @@ fn a_copy_is_found_whatever_its_name() -> Result<()> {
     let found = alike(&lab, first);
     let level: Vec<_> = found.iter().map(|f| (f.0, f.1)).collect();
     assert_eq!(level, [(copy, Level::B), (long, Level::C)]);
+    let links: Vec<[Id; 2]> =
+        serde_json::from_value(lab.desk.collection()["recording_matches"].clone())?;
+    assert!(
+        links
+            .iter()
+            .any(|pair| pair.contains(&first) && pair.contains(&copy))
+    );
+    assert!(links.iter().all(|pair| !pair.contains(&long)));
     near(found[0].2, 21.);
     near(found[1].2, 20.);
     // The same from the other side.
@@ -94,6 +102,7 @@ fn names_turn_a_copy_into_a_suggestion() -> Result<()> {
     work(&mut lab);
     let found = alike(&lab, first);
     assert_eq!((found[0].0, found[0].1), (other, Level::C));
+    assert!(lab.desk.collection()["recording_matches"].is_null());
     near(found[0].2, 20.);
     Ok(())
 }

@@ -251,6 +251,18 @@ pub struct Change {
     pub point: Option<EqPoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_end: Option<u64>,
+    /// A performance pad launches its saved seek or loop in the same move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hot_cue: bool,
+    /// The DJ's wheel setting. Earlier takes have no rim grace period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jog_breaks_sync: Option<bool>,
+    /// Final pointer target. Cancelled gestures and older takes release in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrub_end: Option<u64>,
+    /// A newly measured grid is valid only for the unstarted load.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_grid: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<Partner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,6 +372,10 @@ impl Change {
             marks: None,
             point: None,
             loop_end: None,
+            hot_cue: false,
+            jog_breaks_sync: None,
+            scrub_end: None,
+            automatic_grid: false,
             partner: None,
             destination: None,
             cut: None,

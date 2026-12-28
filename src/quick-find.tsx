@@ -316,7 +316,7 @@ export function QuickFind({
     );
   }
   return (
-    <Pop title="Search" close={close} dismissOutside>
+    <Pop title="Search" close={close}>
       <section className="quickFind" onClick={guardRepeat}>
         <label>
           <Icon name="search" />

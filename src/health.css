@@ -8,6 +8,17 @@
   display: flex;
   align-items: center;
 }
+
+/* A status bar under the header opens its warning into the workspace. */
+footer.browsing:has(+ .workspaceBody) .healthNote {
+  bottom: auto;
+  top: calc(100% + 6px);
+  &::after {
+    top: auto;
+    bottom: calc(100% - 1px);
+    transform: rotate(180deg);
+  }
+}
 .health:not(:has(button)),
 footer:not(.browsing) > .health {
   display: contents;
@@ -135,12 +146,12 @@ footer > .speakerLevel {
 }
 /* "Audience mic" and "On air" are as wide, so the meter stays. */
 footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
-  min-width: 10.4rem;
+  min-width: 10.8rem;
   padding-inline: 5px;
 }
 @media (max-width: 1120px) {
   footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
-    min-width: 9.2rem;
+    min-width: 9.8rem;
     padding-inline: 1px;
   }
   footer > button[data-id][data-id="mic-options"] {
@@ -154,24 +165,18 @@ footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
   --clear: 34px;
   padding-bottom: var(--clear);
 }
-/* The sentence gives up its end before any control gives up room. */
-footer:not(.browsing) .healthNote {
-  flex-shrink: 100000000;
-  min-width: 28px;
-  margin-right: -6px;
-}
-@media (max-width: 1240px) {
-  :root:is([data-text="large"], [data-text="largest"])
-    footer:not(.browsing)
-    .healthNote {
-    /* No room at all: the sign takes the place of the meter's own. */
-    z-index: 1;
-    min-width: 20px;
-    margin-right: -26px;
-    > button {
-      padding-inline: 1px;
-      overflow: hidden;
-    }
+/* Without the library this space belongs to the warning, even while
+   it is empty. A warning can never resize a control under the pointer. */
+footer[data-inline-health] {
+  > .grow {
+    display: none;
+  }
+  .healthNote {
+    display: flex;
+    flex: 1 0 0;
+    min-width: 0;
+    justify-content: flex-end;
+    margin-right: -6px;
   }
 }
 .healthPanel {

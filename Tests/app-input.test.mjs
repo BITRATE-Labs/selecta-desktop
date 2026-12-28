@@ -6,6 +6,7 @@ import {
   globalShortcut,
 } from "../src/app/shortcut.ts";
 
+import { bindings } from "../src/keyboard-bindings.ts";
 let dialogs = 0;
 let menu = false;
 globalThis.document = {
@@ -24,7 +25,7 @@ globalThis.HTMLElement = class {
     this.blurred = true;
   }
 };
-globalThis.HTMLInputElement = class extends HTMLElement {};
+globalThis.HTMLInputElement = class extends globalThis.HTMLElement {};
 
 const key = (key, options = {}) => ({
   key,
@@ -75,7 +76,7 @@ test("Clipping requires a running recording outside performance and typing", () 
   assert.equal(globalShortcut(clip, { record }, false, false, true), undefined);
   for (const options of [
     { repeat: true },
-    { target: new HTMLInputElement() },
+    { target: new globalThis.HTMLInputElement() },
     { altKey: true },
   ])
     assert.equal(
@@ -102,11 +103,11 @@ test("Only plain deck keys can address the upper layer and only when visible", (
 });
 
 test("Search arrows move through songs, range arrows stay with the input", () => {
-  const target = new HTMLInputElement();
+  const target = new globalThis.HTMLInputElement();
   target.label = "Search";
   assert.equal(
-    deskShortcut(key("ArrowDown", { target }), decks).k,
-    "arrowdown",
+    deskShortcut(key("ArrowDown", { target }), decks).id,
+    "nextTrack",
   );
   assert.equal(deskShortcut(key("a", { target }), decks), undefined);
   assert.equal(deskShortcut(key("Enter", { target }), decks), undefined);
@@ -116,6 +117,10 @@ test("Search arrows move through songs, range arrows stay with the input", () =>
   assert.equal(deskShortcut(key("ArrowUp", { target }), decks), undefined);
   assert.equal(deskShortcut(key("a", { target }), decks).i, 0);
 });
+
+function perform(k, d, c) {
+  return deckAction(deskShortcut(key(k), decks).id, d, c);
+}
 
 test("Paired deck controls preserve cue, jump, nudge and crossfader polarity", () => {
   const deck = { length: 200, playing: true };
@@ -132,13 +137,71 @@ test("Paired deck controls preserve cue, jump, nudge and crossfader polarity", (
     ["]", "cross", 0.6],
   ])
     for (const k of keys)
-      assert.deepEqual(deckAction(k, deck, 0.5), {
+      assert.deepEqual(perform(k, deck, 0.5), {
         op: "control",
         change,
         value,
       });
-  assert.equal(deckAction("c", { length: 0 }, 0.5), undefined);
-  assert.equal(deckAction("a", {}, 0.5).change, "play");
-  assert.equal(deckAction("x", deck, 0.5).op, "bass");
-  for (const k of "dj") assert.equal(deckAction(k, deck, 0.5).op, "phones");
+  assert.equal(perform("c", { length: 0 }, 0.5), undefined);
+  assert.equal(perform("a", {}, 0.5).change, "play");
+  assert.equal(perform("x", deck, 0.5).op, "bass");
+  for (const k of "dj") assert.equal(perform(k, deck, 0.5).op, "phones");
+});
+
+test("saved shortcuts move the action, all its layers and no typing or conflicting imports", () => {
+  const values = {
+    "shortcut.deckPlayLeft": "KeyP",
+    "shortcut.settings": "Ctrl+KeyO",
+    "shortcut.search": "KeyT",
+    "shortcut.load8": "Ctrl+Digit1",
+    "shortcut.pane1": "Ctrl+Digit2",
+  };
+  const map = bindings((k) => values[k]);
+  const play = deskShortcut(
+    key("p", { ctrlKey: true, altKey: true, shiftKey: true }),
+    decks,
+    map,
+  );
+  assert.equal(play.i, 6);
+  assert.equal(deckAction(play.id, {}, 0.5).change, "play");
+  assert.equal(deskShortcut(key("a"), decks, map), undefined);
+  assert.equal(
+    globalShortcut(key(",", { ctrlKey: true }), {}, false, false, false, map),
+    undefined,
+  );
+  assert.equal(
+    globalShortcut(key("o", { ctrlKey: true }), {}, false, false, false, map),
+    "settings",
+  );
+  assert.equal(
+    globalShortcut(key("t"), {}, false, false, false, map),
+    "quick-find",
+  );
+  assert.equal(
+    globalShortcut(
+      key("t", { target: new globalThis.HTMLInputElement() }),
+      {},
+      false,
+      false,
+      false,
+      map,
+    ),
+    undefined,
+  );
+  assert.equal(
+    globalShortcut(key("2", { ctrlKey: true }), {}, false, false, false, map),
+    0,
+  );
+  assert.equal(
+    deskShortcut(key("1", { ctrlKey: true }), decks, map).id,
+    "load8",
+  );
+  assert.equal(
+    deskShortcut(
+      key("p"),
+      decks,
+      bindings((k) => (k === "voice.key" ? "KeyP" : values[k])),
+    ),
+    undefined,
+  );
 });

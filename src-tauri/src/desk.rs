@@ -639,16 +639,32 @@ impl Desk {
         let before = {
             let mut entries = self.lib.entries.write();
             let e = entries.get_mut(&id).context("Missing file")?;
+            if v["library"] == true || v["automatic"] == true {
+                ensure!(
+                    e.marks == field::<Marks>(v, "from")?,
+                    "The grid changed. Reopen this track"
+                );
+            }
             let before = e.clone();
             edit.apply(e, data.catalog.local.entry(id).or_default(), v);
             before
         };
-        if let Err(error) = self.write_collection(&mut data, verify) {
+        let aligned = v["alignLinked"].is_boolean();
+        let result = if aligned {
+            data.catalog.apply_cue_grid(id);
+            self.store_with_samples(&mut data)
+        } else {
+            self.write_collection(&mut data, verify)
+        };
+        if let Err(error) = result {
             self.lib.entries.write().insert(id, before);
             if let Some(notes) = old_notes {
                 data.catalog.local.insert(id, notes);
             } else {
                 data.catalog.local.remove(&id);
+            }
+            if aligned {
+                data.catalog.apply_cue_grid(id);
             }
             return Err(error);
         }

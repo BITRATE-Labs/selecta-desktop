@@ -170,6 +170,11 @@ function playlistSharing(
       <button
         className="bare"
         data-id="private-list"
+        data-hint={
+          privateList
+            ? "Remove this playlist’s protection. Separate track and playlist locks stay in place."
+            : "Protect this playlist, its tracks and exact audio copies throughout the library, including tracks added later."
+        }
         onClick={() => {
           const locked = isPrivate();
           send("privacy", { key: menu.list.key, private: !locked })
@@ -177,8 +182,8 @@ function playlistSharing(
               menuAt(undefined);
               complain(
                 locked
-                  ? "Playlist lock removed"
-                  : "Private. Audio already shared stays in the room.",
+                  ? "Playlist unlocked. Other locks stay in place."
+                  : "Playlist, tracks and exact copies protected. Audio already shared stays in the room.",
               );
             })
             .catch(complain);

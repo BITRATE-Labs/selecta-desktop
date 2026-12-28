@@ -1,4 +1,5 @@
-import type { Marks, Song } from "./api";
+import { linkedCues } from "./linked-cues.ts";
+import type { Deck, Marks, Song } from "./api";
 import { compareGrids } from "./editor-time.ts";
 import { gridOrigin } from "./room-cues.ts";
 
@@ -121,60 +122,45 @@ export function suggestedMarks(
 ): Marks {
   return { ...current, grid: draft.grid, bpm: draft.bpm };
 }
-export const gridChoices = ["accept", "compare", "later", "keep"] as const;
-export type GridChoice = (typeof gridChoices)[number];
-
-// FLX browse turns are global. Presses carry a deck number. Keep selection
-// synchronous because a turn and a press may arrive in one MIDI snapshot.
-export function gridSelector() {
-  type Notice = {
-    id: string;
-    visible: () => boolean;
-    choose: (choice: GridChoice) => void;
-    highlight: (choice: GridChoice) => void;
-    index: number;
-  };
-  const notices = new Map<number, Notice>();
-  const reset = (notice: Notice) => {
-    notice.index = 0;
-    notice.highlight(gridChoices[0]);
-  };
+/** Only a cross-checked beat measurement can replace imported timing.
+ * A live performance or recalled deck must never be re-gridded as a side
+ * effect of its waveform finishing in the background. */
+export function automaticGrid(
+  file: Song,
+  d: Deck,
+  hz: number,
+  store = reviews,
+) {
+  const draft = file.analysis;
+  const m = d.marks;
+  if (
+    !draft?.recommended ||
+    file.id !== d.id ||
+    file.unavailable ||
+    !d.length ||
+    d.starts ||
+    d.playing ||
+    d.holding ||
+    d.offered ||
+    d.jog?.touch ||
+    d.jog?.frames ||
+    d.loop_out > d.loop_in ||
+    (!d.has_grid && !file.onGrid && !file.tagged) ||
+    (["bpm", "grid", "cue", "drop"] as const).some(
+      (k) => file.marks[k] !== m[k],
+    )
+  )
+    return;
+  const comparison = gridReview(file, m, hz);
+  if (!comparison || store.kept(file.id, comparison)) return;
+  const target = suggestedMarks(m, draft);
+  const aligned = linkedCues(file, target, "suggested");
   return {
-    register(
-      side: number,
-      id: string,
-      visible: Notice["visible"],
-      choose: Notice["choose"],
-      highlight: Notice["highlight"] = () => {},
-    ) {
-      const notice = { id, visible, choose, highlight, index: 0 };
-      for (const prior of notices.values()) reset(prior);
-      notices.set(side, notice);
-      reset(notice);
-      return () => {
-        if (notices.get(side) === notice) notices.delete(side);
-      };
-    },
-    turn(delta: number) {
-      const notice = Array.from(notices.values()).findLast((n) => n.visible());
-      if (!notice) return false;
-      notice.index = Math.max(
-        0,
-        Math.min(gridChoices.length - 1, notice.index + Math.trunc(delta)),
-      );
-      notice.highlight(gridChoices[notice.index]);
-      return true;
-    },
-    press(side: number, id: string) {
-      const notice = notices.get(side);
-      if (!notice?.visible()) return false;
-      const choice = gridChoices[notice.index];
-      reset(notice);
-      // The next snapshot can already describe a different track. Swallow
-      // the press rather than deciding for it or starting a library load.
-      if (notice.id === id) notice.choose(choice);
-      return true;
-    },
+    from: m,
+    marks: aligned?.marks ?? target,
+    automatic: true,
+    selectaGrid: true,
+    gridSet: true,
+    ...(aligned && { alignLinked: true }),
   };
 }
-export const gridBrowse = gridSelector();

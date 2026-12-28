@@ -147,7 +147,7 @@ export const saveUp = (t: number) => heard === t && feed!.signal.due < 4;
 
 function listen(t: number, music: Music) {
   if (heard !== t || !feed) {
-    feed = ears.frame(t, music);
+    feed = ears.frame(t, music, direction.division);
     pose.yaw = yawAt(feed.signal.turned);
     plan = undefined;
     heard = t;

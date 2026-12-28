@@ -128,19 +128,21 @@ export function StemCoverage({
       className="stemRanges"
       role="img"
       aria-label={
-        spans
-          .map((r) => "Prepared locally " + range(r.from, r.until))
-          .join(", ") || "No prepared sections yet"
+        [
+          ...spans.map((r) => "Prepared locally " + range(r.from, r.until)),
+          ...(p.vocals ?? []).map(
+            ([a, b]) => "Likely vocals " + range(a / 12, b / 12),
+          ),
+        ].join(", ") || "No prepared sections yet"
       }
     >
-      {compact &&
-        p.vocals?.map(([a, b]) => (
-          <span
-            className="vocalSection"
-            key={a}
-            style={geometry(a / 12, b / 12)}
-          />
-        ))}
+      {p.vocals?.map(([a, b]) => (
+        <span
+          className="vocalSection"
+          key={a}
+          style={geometry(a / 12, b / 12)}
+        />
+      ))}
       {spans.map(({ from, until }) => (
         <i key={from} style={geometry(from, until)} />
       ))}
@@ -208,6 +210,7 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
       {(shared || working || spans.length > 0) && (
         <>
           <StemCoverage d={d} p={p} />
+          <small>Pink marks likely vocals in prepared sections.</small>
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
             {p?.waiting_audio

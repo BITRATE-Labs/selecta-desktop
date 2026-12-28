@@ -1,5 +1,5 @@
 // The grid controls at the waveform and Selecta's suggested grid in the
-// Grid & cues editor, in headless Edge.
+// Edit track window, in headless Edge.
 // Run `npx vite build` first. Usage: node Tests/editor-grid-view.mjs
 import console from "node:console";
 import assert from "node:assert/strict";
@@ -19,18 +19,43 @@ const beat = (HZ * 60) / 174;
 const source =
   mock +
   `if(ask.get("from")==="none")snap.view.board.decks[0].has_grid=false;
+  if(ask.has("automatic"))Object.assign(snap.view.board.decks[0],{starts:0,pos:0});
   if(ask.has("room")){joinRoom();snap.room.group.decks[0]={id:id(0),title:titles[0],artist:"",key:"4A",frames:48000*300,cue:0,drop:0,cue_source:"dj-1",focus:0,waiting:false,incomplete:false,failed:false,waiting_on:[],prepared:1,pages:1,available:[],sources:[]};}
   {const real=__TAURI_INTERNALS__.invoke;__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
   if(cmd==="waveform")return new Uint8Array(6000).fill(90).buffer;
+  if(cmd==="request"&&a.req.cmd==="analysis"&&a.req.library)
+    return {deck:{...deck(0),id:a.req.id,rev:0,pos:0},analysis:null,phrases:[],onGrid:true};
+  if(cmd==="request"&&a.req.cmd==="analysis"&&ask.has("automatic")&&a.req.side===0)
+    return {analysis:{bpm:175,grid:3000,recommended:true,phrases:[]},phrases:[],onGrid:true,
+      linked_cues:{original:{"rb-cue-1":[0,null]},current:{"rb-cue-1":[0,null]},suggested:{"rb-cue-1":[3000,null]}}};
   const r=await real(cmd,a);
-  if(cmd==="request"&&a.req.cmd==="edit")window.saved=a.req;
+  if(cmd==="request"&&a.req.cmd==="edit"){
+    window.saved=a.req;
+    if(a.req.automatic) {
+      window.autoCount=(window.autoCount||0)+1;
+      snap.view.board.decks[0].marks=a.req.marks;
+    }
+  }
   if(cmd==="request"&&a.req.cmd==="library"){
    const s=r.songs[0],from=ask.get("from");
+   if(ask.has("copies")){
+     r.recording_matches=[[s.id,r.songs[1].id]];
+     r.songs[1].marks={...r.songs[1].marks,bpm:112};
+     r.catalog.linked.items[r.songs[1].id]={fields:{},tempos:[],markers:[],cues:[{key:"cue",at:0,slot:0,name:"",kind:"cue"}]};
+   }
    s.analysis={bpm:175,grid:3000,recommended:false,phrases:s.phrases};
+   if(ask.has("anchors")){
+     r.catalog.linked.items[s.id]={fields:{},tempos:[],markers:[],cues:[{key:"rb-cue-1",at:0,slot:0,name:"",kind:"cue"}]};
+     s.linked_cues={original:{"rb-cue-1":[0,null]},current:{"rb-cue-1":[0,null]},suggested:{"rb-cue-1":[3000,null]}};
+   }
    if(from==="none")s.onGrid=s.tagged=false;
    else if(from==="manual")s.mine={manual:true,pinned:["grid","bpm"]};
    else s.meta={SelectaGridSource:from};
    if(ask.has("same"))s.analysis.bpm=174,s.analysis.grid=0;
+   if(ask.has("restore")){
+     r.catalog.local[s.id]={manual:true,cues:[],hidden:[],pinned:["grid"],selecta_grid:true,source_grid:{bpm:172,grid:1200.375,has_grid:true}};
+     s.analysis.bpm=174;s.analysis.grid=0;
+   }
   }
   return r;}}`;
 let edge;
@@ -105,6 +130,95 @@ try {
 
   await installDesk(call, source);
 
+  await call("Page.navigate", {
+    url: `http://127.0.0.1:${port}/index.html?library=1&from=rekordbox&anchors&automatic`,
+  });
+  await until("!!window.saved");
+  await delay(450);
+  assert.deepEqual(
+    await e(
+      "[autoCount,saved.automatic,saved.alignLinked,saved.marks.cue,saved.marks.bpm,!!document.querySelector('.gridNotice')]",
+    ),
+    [1, true, true, 3000, 175, false],
+  );
+  await open("from=rekordbox&restore");
+  await click('[data-id="preview-source-grid"]');
+  await click('[data-id="saveEdit"]');
+  await until("!!window.saved");
+  assert.deepEqual(
+    await e("[saved.restoreGrid,saved.marks.grid,saved.marks.bpm]"),
+    [true, 1200.375, 172],
+  );
+
+  // Library and deck actions open one editor. A file edit has no live side.
+  await call("Page.navigate", {
+    url: `http://127.0.0.1:${port}/index.html?library=1&from=rekordbox`,
+  });
+  const row = `[...document.querySelectorAll(".trackCell")].find(n=>n.textContent.includes("Night Drive 0"))`;
+  await until(`!!${row}`);
+  await e(
+    `${row}.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:300,clientY:400}))`,
+  );
+  const info = `[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Edit track"))`;
+  await until(`!!${info}`);
+  await e(`${info}.click()`);
+  await until(`!!${$(".tagReview")}`);
+  assert.ok(
+    await e(`!!${$('[data-id="editor-info"][aria-pressed="true"]')}`),
+    "library editor has the track info tab",
+  );
+  await type('input[name="title"]', "Revised title");
+  await click('[data-id="editor-grid"]');
+  await type('input[name="bpm"]', "169");
+  await click('[data-id="editor-info"]');
+  assert.equal(await e(`${$('input[name="title"]')}.value`), "Revised title");
+  await click(".tagReview button.primary");
+  await until("!!window.saved");
+  assert.deepEqual(
+    await e(
+      "[saved.library, 'side' in saved, saved.marks.bpm, saved.from.bpm]",
+    ),
+    [true, false, 169, 174],
+  );
+  await until(
+    `[...document.querySelectorAll(".trackCell")].some(n=>n.textContent.includes("Revised title"))`,
+  );
+  await edit();
+  await click('[data-id="editor-info"]');
+  assert.ok(await e(`!!${$('.tagReview input[name="title"]')}`));
+
+  await open("from=rekordbox&anchors");
+  assert.match(
+    await e(`${$(".gridSource")}.textContent`),
+    /Rekordbox.*174 BPM.*Selecta estimate.*175 BPM/,
+  );
+  await click('[data-id="grid-preview"]');
+  assert.equal(
+    await e(`${$('[data-id="align-linked"]')}.getAttribute("aria-pressed")`),
+    "true",
+  );
+  await click('[aria-label="Rekordbox cue timing"] button:first-of-type');
+  assert.equal(
+    await e(`${$('[data-id="align-linked"]')}.getAttribute("aria-pressed")`),
+    "false",
+  );
+  await click('[data-id="align-linked"]');
+  await click('[data-id="saveEdit"]');
+  await until("!!window.saved");
+  assert.deepEqual(
+    await e("[saved.alignLinked,saved.selectaGrid,saved.marks.cue]"),
+    [true, true, 3000],
+  );
+
+  await open("from=rekordbox&copies");
+  await click('[data-id="editor-info"]');
+  await click(".compareCopies summary");
+  assert.equal(
+    await e('document.querySelectorAll(".compareCopies li").length'),
+    2,
+  );
+  assert.match(await e(`${$(".compareCopies")}.textContent`), /112 BPM1 cue/);
+
   // Both choices stay for every source, through every edit and a preview.
   for (const [query, no] of [
     ["from=rekordbox", "Keep grid"],
@@ -123,7 +237,6 @@ try {
       ["nudge", () => click('[data-id="grid-later"]')],
       ["downbeat", () => click('[data-id="pin-grid"]')],
       ["start cue", () => click('[data-id="pin-cue"]')],
-      ["title", () => type('input[name="title"]', "Other")],
       ["reset", () => click(".editorActions .grow + button")],
     ]) {
       await run();
@@ -238,6 +351,11 @@ try {
       ),
       true,
       `${width} at ${text}%`,
+    );
+    await click('[data-id="editor-info"]');
+    assert.ok(
+      await e(`${$("dialog")}.scrollWidth <= ${$("dialog")}.clientWidth`),
+      `track info at ${width} / ${text}%`,
     );
   }
   assert.deepEqual(

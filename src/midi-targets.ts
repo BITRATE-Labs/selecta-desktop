@@ -1,9 +1,9 @@
 import controls from "./midi-actions.json";
 import { letter } from "./api";
-export const targets = Array.from("abcdefgh")
+export const targets = [..."abcdefgh", "left", "right"]
   .flatMap((side) =>
     Object.keys(controls.deck)
-      .filter((k) => side < "e" || k !== "dual")
+      .filter((k) => side.length > 1 || side < "e" || k !== "dual")
       .map((k) => side + "." + k),
   )
   .concat(Object.keys(controls.mix).map((k) => "mix." + k));
@@ -14,6 +14,8 @@ export const modeOf = (target: string) => {
   )[name];
 };
 export const midiNames: Record<string, string> = {
+  nextleft: "Next deck on left",
+  nextright: "Next deck on right",
   play: "Play / pause",
   nudgeback: "Nudge back",
   nudgeahead: "Nudge ahead",
@@ -164,11 +166,13 @@ export const midiNames: Record<string, string> = {
   blend: "Headphone blend",
   phones: "Headphone level",
 };
+export function zoneName(zone: string) {
+  if (zone === "left") return "Left side";
+  if (zone === "right") return "Right side";
+  if (zone === "mix") return "Mixer";
+  return zone ? "Deck " + letter("abcdefgh".indexOf(zone)) : "All";
+}
 export function bindingName(key: string) {
   const [deck, control] = key.split(".");
-  return (
-    (deck === "mix" ? "Mixer" : "Deck " + letter("abcdefgh".indexOf(deck))) +
-    " · " +
-    (midiNames[control] ?? control)
-  );
+  return zoneName(deck) + " · " + (midiNames[control] ?? control);
 }

@@ -1,7 +1,7 @@
 // Brings the playlists here and on Selecta together, with their files through
 // the vault. It goes on while the account window is closed.
 import { useSyncExternalStore } from "react";
-import { send, type Library, type Song } from "./api";
+import { send, type Library } from "./api";
 import { links } from "./music";
 import { browse, exactId, rowSource } from "./rekordbox";
 import {
@@ -22,6 +22,7 @@ import {
   type Summary,
   survivors,
 } from "./selecta-data";
+import { candidates } from "./vault-work";
 import type { Moves } from "./selecta-vault";
 
 type State = { running: boolean; text: string; problems: string[] };
@@ -151,7 +152,11 @@ function overview(
 
 /** With an explicit selection send only those playlists. Otherwise bring
  * existing links and the signed-in member’s website playlists up to date. */
-export async function sync(changed: () => void, first?: string[]) {
+export async function sync(
+  changed: () => void,
+  first?: string[],
+  follow?: { member: string; signal: AbortSignal },
+) {
   const started = session;
   try {
     const { member, scopes } = await send<{
@@ -162,6 +167,9 @@ export async function sync(changed: () => void, first?: string[]) {
     });
     if (started !== session) return;
     if (!member) throw new Error("Sign in to Selecta first.");
+    if (follow && member !== follow.member)
+      throw new Error("The Selecta account changed.");
+    follow?.signal.throwIfAborted();
     const needed = [
       "library:read",
       "vault:read",
@@ -174,12 +182,31 @@ export async function sync(changed: () => void, first?: string[]) {
         "To sync, sign in again and allow library, Vault and playlist access.",
       );
     const { waiting, wait } = queue(member);
-    if (first) wait([...waiting(), ...first]);
-    if (state.running) return;
+    if (first && !follow) wait([...waiting(), ...first]);
+    if (state.running) {
+      if (follow)
+        throw new Error("Playlist sync in progress. Vault will try again.");
+      return;
+    }
     current = member;
     const controller = (stopping = new AbortController());
-    await exchange(changed, member, controller, !!first);
+    const pause = () => controller.abort();
+    follow?.signal.addEventListener("abort", pause);
+    try {
+      await exchange(
+        changed,
+        member,
+        controller,
+        !!first,
+        follow ? first : undefined,
+      );
+      if (follow && state.problems.length)
+        throw new Error(state.problems.join(" · "));
+    } finally {
+      follow?.signal.removeEventListener("abort", pause);
+    }
   } catch (error) {
+    if (follow) throw error;
     if (started === session)
       tell({ running: false, text: "Not finished", problems: [reason(error)] });
   }
@@ -190,6 +217,7 @@ async function exchange(
   member: string,
   controller: AbortController,
   selectedOnly: boolean,
+  followed?: string[],
 ) {
   const { signal } = controller;
   const { waiting, wait } = queue(member);
@@ -199,17 +227,11 @@ async function exchange(
     missing = 0;
   let folders: Folder[] = [];
   let lib!: Library;
-  let songs = new Map<string, Song>();
-  /** It may leave this computer. */
-  const free = (id: string) => {
-    const s = songs.get(id);
-    return (
-      s && !s.privateTrack && !s.privateList && !s.remote && !s.unavailable
-    );
-  };
+  let eligible = new Set<string>();
+  const free = (id: string) => eligible.has(id);
   const reread = async () => {
     lib = await readLibrary();
-    songs = new Map(lib.songs.map((s) => [s.id, s]));
+    eligible = new Set(candidates(lib).map((s) => s.id));
     signal.throwIfAborted();
   };
   async function ask<T>(cmd: string, request: object) {
@@ -407,10 +429,18 @@ async function exchange(
       const known = new Set(links.map((link) => link.source));
       return page.rows.filter((p) => !known.has(p.id));
     };
+    const heads = new Map(page.rows.map((p) => [p.id, p]));
     const jobs: [name: string, run: () => Promise<unknown>][] = [];
     const bring = async (list: List) => {
       const link = linkOf(lib, list.key);
-      if (link && (await both(list, link))) return;
+      // An automatic upload never edits a shared playlist or resurrects
+      // one the owner has removed from the website.
+      if (link && followed && !heads.has(link.source)) return;
+      if (
+        link &&
+        (await both(list, link, followed ? heads.get(link.source) : undefined))
+      )
+        return;
       for (const p of fresh())
         if (alike(p.name, list.name) && (await join(list, p))) return;
       await push(list);
@@ -418,24 +448,26 @@ async function exchange(
     const chosen = new Set<string>();
     // Also what is chosen while this runs.
     const choose = async () => {
-      const keys = waiting().filter((key) => !chosen.has(key));
-      if (!keys.length) return;
+      if (followed && chosen.size) return;
+      const keys = new Set(
+        (followed ?? waiting()).filter((key) => !chosen.has(key)),
+      );
+      if (!keys.size) return;
       await reread();
       for (const key of keys) chosen.add(key);
       for (const list of shareable(lib)) {
-        if (!keys.includes(list.key)) continue;
+        if (!keys.has(list.key)) continue;
         jobs.push([
           list.name,
           async () => {
             await bring(list);
-            wait(waiting().filter((key) => key !== list.key));
+            if (!followed) wait(waiting().filter((key) => key !== list.key));
           },
         ]);
       }
     };
     await choose();
     if (!selectedOnly) {
-      const heads = new Map(page.rows.map((p) => [p.id, p]));
       for (const [key, link] of linked) {
         const list = lists.get(key);
         if (list && !chosen.has(key))

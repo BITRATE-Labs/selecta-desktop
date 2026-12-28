@@ -42,6 +42,49 @@ fn only_live_owner_or_current_dj_leader_can_end_the_room() -> Result<()> {
 }
 
 #[test]
+fn split_decks_follow_channels_and_hold_places_through_reconnect() -> Result<()> {
+    let mut c = setup(5);
+    let last = Actor::Dj(5);
+    let ask = |preferred: &[usize]| Manage::RequestDecks {
+        preferred: preferred.to_vec(),
+    };
+    assert!(c.manage(OWNER, ask(&[0, 1])).is_err());
+    assert!(c.manage(DJ, Manage::SplitDecks { enabled: true }).is_err());
+    c.manage(OWNER, Manage::SplitDecks { enabled: true })?;
+    assert!(c.manage(DJ, ask(&[0, 8])).is_err());
+    assert!(c.manage(DJ, ask(&[0, 1, 2, 3, 4])).is_err());
+    c.manage(OWNER, ask(&[4, 7, 0, 3]))?;
+    c.manage(DJ, ask(&[0, 1]))?;
+    c.manage(MOD, ask(&[0, 1, 2, 3]))?;
+    c.manage(EXTRA, ask(&[0, 1]))?;
+    let seats = c.settings.split_decks.as_ref().unwrap();
+    assert_eq!(seats[&OWNER], [4, 7, 0, 3]);
+    assert_eq!(seats[&DJ], [1, 2]);
+    assert_eq!(seats[&MOD], [5, 6]);
+    assert!(seats[&EXTRA].is_empty());
+    let copy: Settings = serde_json::from_value(serde_json::to_value(&c.settings)?)?;
+    assert_eq!(copy, c.settings);
+    assert_eq!(c.board.decks[4].owner, Some(OWNER));
+    assert!(c.shared_control(DJ));
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(!c.shared_control(DJ));
+    assert!(c.trial(DJ, Change::new(4, Op::Fader, 0.5)).is_err());
+    c.participants.get_mut(&last).unwrap().person.access = Access::Listener;
+    assert!(c.manage(last, ask(&[0, 1])).is_err());
+    c.disconnect(2, false);
+    c.manage(EXTRA, ask(&[1, 2]))?;
+    assert!(c.settings.split_decks.as_ref().unwrap()[&EXTRA].is_empty());
+    c.depart(DJ);
+    c.manage(EXTRA, ask(&[2, 1]))?;
+    assert_eq!(c.settings.split_decks.as_ref().unwrap()[&EXTRA], [2, 1]);
+    c.manage(OWNER, Manage::SplitDecks { enabled: false })?;
+    assert!(c.settings.split_decks.is_none());
+    assert!(c.board.decks.iter().all(|d| d.owner.is_none()));
+    assert!(!c.settings.open_control);
+    Ok(())
+}
+
+#[test]
 fn hosted_room_reserves_its_owner_and_keeps_time_after_they_go() -> Result<()> {
     let mut c = setup(0);
     c.turn.timing.hosted = true;
@@ -602,17 +645,18 @@ fn an_accepted_listeners_desk_gets_its_audio_again() -> Result<()> {
 }
 
 #[test]
-fn reactions_need_a_name_and_stay_within_rate_limits() -> Result<()> {
+fn anonymous_and_named_reactions_share_the_same_limits() -> Result<()> {
     let mut c = setup(2);
     listen(&mut c, 9, "Sam");
     listen(&mut c, 10, "");
     c.now = 10 * u64::from(RATE);
     c.command(QUIET, Msg::React(Reaction::Fire))?;
-    assert!(c.participants[&QUIET].reacted.is_none());
+    assert_eq!(c.participants[&QUIET].reacted, Some(c.now));
+    assert!(c.manage(QUIET, Manage::Request).is_err());
     c.command(LISTENER, Msg::React(Reaction::Fire))?;
     c.now += 100;
     c.command(LISTENER, Msg::React(Reaction::Heart))?;
-    assert_eq!(c.reactions.1, 1, "one per second per person");
+    assert_eq!(c.reactions.1, 2, "one per second per person");
     for i in 11..21 {
         listen(&mut c, i, "Fan");
         c.command(Actor::Dj(i), Msg::React(Reaction::Hands))?;
@@ -628,6 +672,65 @@ fn reactions_need_a_name_and_stay_within_rate_limits() -> Result<()> {
     )?;
     c.command(DJ, Msg::React(Reaction::Wave))?;
     assert!(c.participants[&DJ].reacted.is_none());
+    Ok(())
+}
+
+#[test]
+fn public_listing_tracks_connected_djs_through_a_drop_and_a_handoff() -> Result<()> {
+    let mut c = setup(2);
+    listen(&mut c, 9, "");
+    let (door, rx) = edge::Registration::fixture();
+    c.registration = Some(door);
+    c.manage(
+        OWNER,
+        Manage::Listing {
+            name: Some("Set".into()),
+        },
+    )?;
+    c.disconnect(1, true);
+    c.roster();
+    assert_eq!(c.access(DJ), Access::Owner);
+    assert!(matches!(rx.try_recv()?, edge::Door::List(Some(l)) if l.listeners == 1));
+    c.disconnect(2, false);
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    assert!(!c.turn.finished);
+    let peer = c.participants.get_mut(&DJ).unwrap();
+    peer.left = None;
+    peer.person.connected = true;
+    peer.person.live = true;
+    peer.pair = Some(20);
+    c.links.insert(20, DJ);
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(Some(l)) if l.name == "Set"));
+    c.disconnect(20, true);
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    assert!(c.turn.finished);
+    assert!(c.settings.listing.is_none());
+    Ok(())
+}
+
+#[test]
+fn last_dj_expiry_ends_a_room_with_a_connected_listener() -> Result<()> {
+    let mut c = setup(1);
+    listen(&mut c, 9, "");
+    let (door, rx) = edge::Registration::fixture();
+    c.registration = Some(door);
+    c.manage(
+        OWNER,
+        Manage::ListenerCode {
+            name: Some("Set".into()),
+        },
+    )?;
+    c.disconnect(1, false);
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    c.expire();
+    assert!(!c.turn.finished);
+    c.participants.get_mut(&OWNER).unwrap().left = Some(Instant::now() - RECONNECT);
+    c.expire();
+    assert!(c.turn.finished);
+    assert!(c.registration.is_none());
     Ok(())
 }
 

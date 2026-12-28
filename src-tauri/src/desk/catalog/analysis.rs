@@ -1,9 +1,63 @@
-//! Analyze only audio already in memory for this deck and revision.
+//! Analyze a local file or the audio already in memory for a deck revision.
 use super::*;
+
+impl Catalog {
+    /// Give both editor entry points and the deck comparison the same
+    /// candidates. The original database and analysis files stay read-only.
+    fn cue_choices(&self, id: Id, marks: Marks, length: usize, result: &mut Value) {
+        let Some(timing) = self
+            .linked
+            .as_ref()
+            .and_then(|l| l.items.get(&id.to_string()))
+            .and_then(|item| item.cue_grid.as_ref())
+        else {
+            return;
+        };
+        let grid = |bpm: f64, grid: f64| shared::CueGrid {
+            bpm,
+            grid,
+            length: length as u64,
+        };
+        let draft = &result["analysis"];
+        let suggestion = draft["bpm"]
+            .as_f64()
+            .zip(draft["grid"].as_f64())
+            .map(|(bpm, at)| timing.positions(Some(grid(bpm, at))));
+        result["linked_cues"] = json!({
+            "original": timing.project(None),
+            "current": timing.positions(Some(grid(marks.bpm, marks.grid))),
+            "suggested": suggestion
+        });
+    }
+
+    pub(in crate::desk) fn apply_cue_grid(&mut self, id: Id) {
+        let target = self.local.get(&id).and_then(|l| l.linked_grid);
+        if let Some(item) = self
+            .linked
+            .as_mut()
+            .and_then(|l| l.items.get_mut(&id.to_string()))
+            && let Some(timing) = &item.cue_grid
+        {
+            timing.apply(&mut item.cues, target);
+        }
+    }
+}
 
 impl Desk {
     pub(in crate::desk) fn analyze_loaded(&self, v: &Value) -> Result<Value> {
         let id: Id = field(v, "id")?;
+        if v["library"] == true {
+            let inputs = self.data.lock().catalog.phrase_inputs(id);
+            let mut result = self.library_analysis(v, inputs)?;
+            if v.get("phrase_preview").is_none() {
+                let d: Deck = field(&result, "deck")?;
+                self.data
+                    .lock()
+                    .catalog
+                    .cue_choices(id, d.marks, d.length, &mut result);
+            }
+            return Ok(result);
+        }
         let rev: u64 = field(v, "rev")?;
         let side: usize = field(v, "side")?;
         ensure!(side < DECKS, "Choose a deck");
@@ -73,6 +127,11 @@ impl Desk {
                 data.catalog.phrase_inputs(id),
             )
         };
-        Ok(shared::analysis(clip, marks, known, draft, inputs))
+        let mut result = shared::analysis(clip, marks, known, draft, inputs);
+        self.data
+            .lock()
+            .catalog
+            .cue_choices(id, marks, clip.frames(), &mut result);
+        Ok(result)
     }
 }

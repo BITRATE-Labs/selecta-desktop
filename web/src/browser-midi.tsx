@@ -1,5 +1,12 @@
 import { useState, useSyncExternalStore } from "react";
-import type { Snapshot, PickupPreferences } from "../../src/api";
+import type {
+  Snapshot,
+  PickupPreferences,
+  MidiModel,
+  DeckLayout,
+} from "../../src/api";
+import { ControllerDecks } from "../../src/controller-decks";
+import { keep, load } from "./saved";
 import { PickupSettings } from "../../src/pickup-settings";
 import { browserMusic } from "../../src/browser-music";
 import { Pop } from "../../src/widgets";
@@ -88,7 +95,7 @@ export function installMidi(
     (gesture) => control.accept(gesture),
     () => control.release(),
     () => {
-      targets = midiTargets(ports.connected?.model);
+      targets = midiTargets(ports.connected?.model, ports.routing?.slots);
       if (active !== !!ports.connected) {
         active = !!ports.connected;
         notice(
@@ -100,7 +107,10 @@ export function installMidi(
       version++;
       subscribers.forEach((fn) => fn());
     },
+    (handoff) => control.handoff(handoff),
+    { read: (key) => load<DeckLayout>(key), write: keep },
   );
+  midi.decks = (edit) => ports.change(edit);
   const subscribe = (fn: () => void) => {
     subscribers.add(fn);
     return () => {
@@ -116,6 +126,7 @@ export function installMidi(
   window.addEventListener("pagehide", stop);
   function ControllerPanel({ close }: { close: () => void }) {
     useSyncExternalStore(subscribe, () => version);
+    const connection = ports.connected;
     const [pending, setPending] = useState(false),
       [sync, setSync] = useState(false),
       [error, setError] = useState("");
@@ -139,7 +150,7 @@ export function installMidi(
       }
     }
     return (
-      <Pop title="Controller" close={close} dismissOutside>
+      <Pop title="Controller" close={close}>
         <div className="webController">
           {!navigator.requestMIDIAccess ? (
             <p role="status">
@@ -174,6 +185,14 @@ export function installMidi(
                 </>
               )}
               {ports.enabled && <button onClick={stop}>Disconnect</button>}
+              {connection && ports.routing && (
+                <ControllerDecks
+                  key={connection.input.id}
+                  model={connection.model as MidiModel}
+                  routing={ports.routing}
+                  change={(edit) => ports.change(edit, connection.input)}
+                />
+              )}
               <PickupSettings />
               {(error || ports.error) && (
                 <span role="alert">{error || ports.error}</span>
@@ -190,6 +209,11 @@ export function installMidi(
     catalog: control.setCatalog.bind(control),
     observe(s: Snapshot, navigation = true) {
       s.midi_targets = targets;
+      s.midi_channels = ports.channels;
+      const route = ports.routing;
+      s.midi_sides = route
+        ? [route.slots[route.active[0]], route.slots[route.active[1]]]
+        : undefined;
       if (!navigation) {
         control.telemetry(s);
         return;

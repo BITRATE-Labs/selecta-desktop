@@ -80,6 +80,7 @@ export type RoomSettings = {
   requests: boolean;
   reactions: boolean;
   open_control?: boolean;
+  split_decks?: Partial<Record<string, number[]>>;
   auto_approve?: boolean;
 };
 export type RoomRead =

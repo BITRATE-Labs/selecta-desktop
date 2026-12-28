@@ -24,7 +24,13 @@ export type Analysis = Pick<Marks, "bpm" | "grid"> & {
   phrases: PhraseMarker[];
 };
 export type Song = {
+  /** Explicit personal tags, plus the broader styles used for searching. */
+  tags?: import("./track-tags").TrackTag[];
+  tagGroups?: import("./track-tags").TrackTag[];
+  /** Shown only in All tracks. Each copy retains its own ID and edits. */
+  copyCount?: number;
   roomGrid?: import("./room-cues").GridOrigin;
+  linked_cues?: import("./linked-cues").LinkedCues;
   energy?: number;
   beatport?: import("./beatport").Recording;
   analysis?: Analysis | null;
@@ -54,8 +60,13 @@ export type Song = {
   /** Where the list says it is from. */
   from?: import("./source-sections").Source;
   privateTrack?: boolean;
+  inheritedLock?: boolean;
   privateList?: boolean;
   vaulted?: boolean;
+  /** An exact edit available for download from the signed-in Vault. */
+  vaultEntry?: string;
+  /** The matching item in the signed-in member's Selecta library. */
+  vaultFile?: string;
   remote?: boolean;
   /** The DJ's device or the computer that has this track. It isn't here. */
   away?: string;
@@ -71,6 +82,7 @@ export type SourceSummary = {
   skipped?: number;
 };
 export type Library = {
+  recording_matches?: [string, string][];
   collections?: Partial<Record<import("./music").Provider, SourceSummary>>;
   beatport?: import("./beatport").View;
   songs: Song[];

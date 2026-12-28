@@ -215,6 +215,10 @@ let editorRequest = 0;
 export function closeSample() {
   editorRequest++;
 }
+export async function prepareEditor(id: string) {
+  if (!(await ask<boolean>({ cmd: "sample_cached", id })))
+    await loads.prepare(id);
+}
 export async function openSample<T>(req: { file?: boolean; id?: string }) {
   const ticket = ++editorRequest;
   let id = req.id;
@@ -237,8 +241,7 @@ export async function openSample<T>(req: { file?: boolean; id?: string }) {
     id = row.id;
   }
   if (!id) throw "Choose a sample source";
-  if (!(await ask<boolean>({ cmd: "sample_cached", id })))
-    await loads.prepare(id);
+  await prepareEditor(id);
   if (ticket !== editorRequest) return null;
   return ask<T>({ cmd: "sample_open", id });
 }

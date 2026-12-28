@@ -17,6 +17,7 @@ import {
   cover,
   importFolder,
   openSample,
+  prepareEditor,
   startMusic,
   timings,
 } from "./music";
@@ -144,6 +145,8 @@ async function deskRequest<T>(
 ): Promise<T> {
   checkPreview(name, req);
   if (name === "sample_open") return openSample<T>(req) as Promise<T>;
+  if (name === "analysis" && req.library && typeof req.id === "string")
+    await prepareEditor(req.id);
   if (name === "public_rooms")
     return roomList<T>(req.code as string | undefined);
   if (name === "library") {

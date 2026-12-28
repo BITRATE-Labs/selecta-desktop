@@ -311,7 +311,7 @@ async function checkPads(
 ) {
   const { click, until, wait, lib } = h;
   await mode("hot");
-  await pad(0);
+  await pad(0, true);
   await until(
     "local wins on pad one",
     (s) => s.view.board.decks[0].pos === 6 * HZ,
@@ -336,21 +336,23 @@ async function checkPads(
     await click("visibility-hot-1");
     await wait(() => !document.querySelector(".mutedCue"), "restored");
     await close();
-    await pad(1);
+    await pad(1, true);
     await until(
       "restored latest version",
       (s) => s.view.board.decks[0].pos === 8 * HZ,
     );
-    await pad(2);
+    await pad(2, true);
     await until("new point", (s) => s.view.board.decks[0].pos === 9 * HZ);
     await pad(3);
     await until(
       "loop",
       (s) =>
+        s.view.board.decks[0].playing &&
         s.view.board.decks[0].loop_in === 10 * HZ &&
         s.view.board.decks[0].loop_out === 12 * HZ,
     );
     await tag("LinkedPads");
+    await h.live(0, "pause");
   }
   const refreshed = await lib();
   const target = refreshed.songs.find((t) => t.id === song.id)!;

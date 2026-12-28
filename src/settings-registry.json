@@ -116,6 +116,14 @@
     "usage": true,
     "values": ["beginning", "cue", "memory", "two", "one", "drop"]
   },
+  "load.leadIn": {
+    "label": "Live load one phrase before the incoming drop",
+    "words": "early timing align start",
+    "section": "decks",
+    "default": false,
+    "page": "decks",
+    "usage": true
+  },
   "load.firstAtZero": {
     "label": "Start at 0:00 when no other deck is playing",
     "words": "beginning",
@@ -163,6 +171,14 @@
     "usage": true,
     "native": true
   },
+  "jog_breaks_sync": {
+    "label": "Turn off Sync when I turn the jog wheel",
+    "words": "jogwheel platter pitch bend scratch manual rekordbox",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
   "stop_memory": {
     "label": "Memory cues",
     "words": "previous next stops at cue call controller",
@@ -182,6 +198,14 @@
   "stop_loops": {
     "label": "Loops",
     "words": "previous next stops at cue call controller",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "stop_auto": {
+    "label": "Auto cues",
+    "words": "previous next stops at cue call controller phrase markers diamonds delayed bass",
     "section": "decks",
     "page": "decks",
     "usage": true,
@@ -258,7 +282,7 @@
     "values": ["assist", "manual", "hardware"]
   },
   "controller.ghosts": {
-    "label": "Show physical positions in red when they differ",
+    "label": "Show physical positions when they differ",
     "words": "ghost pickup",
     "section": "controller",
     "default": true,
@@ -694,6 +718,87 @@
     "usage": true,
     "values": ["both", "elapsed", "remaining"],
     "per": "page"
+  },
+  "view.waveDock": {
+    "label": "Waveform position",
+    "default": "above",
+    "page": "layout.Waves",
+    "usage": true,
+    "per": "page",
+    "values": ["above", "below"]
+  },
+  "view.mixerDock": {
+    "label": "Mixer position",
+    "default": "center",
+    "page": "layout.Mixer",
+    "usage": true,
+    "per": "page",
+    "values": ["left", "center", "right"]
+  },
+  "view.libraryDock": {
+    "label": "Library position",
+    "default": "below",
+    "page": "layout.Library",
+    "usage": true,
+    "per": "page",
+    "values": ["below", "above", "left", "right"]
+  },
+  "view.footerDock": {
+    "label": "Status bar",
+    "default": "bottom",
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "values": ["bottom", "top"]
+  },
+  "view.libraryWidth": {
+    "label": "Library width",
+    "default": 32,
+    "page": "layout.Library",
+    "usage": true,
+    "per": "page",
+    "min": 20,
+    "max": 48
+  },
+  "view.deckOrder": {
+    "label": "Deck order on screen",
+    "default": "numbered",
+    "page": "layout.Decks",
+    "usage": true,
+    "values": ["numbered", "controller", "custom"],
+    "per": "page"
+  },
+  "view.deckSlots": {
+    "label": "Custom deck positions",
+    "default": "12345678",
+    "page": "layout.Decks",
+    "usage": false,
+    "per": "page"
+  },
+  "view.waveSlots": {
+    "label": "Custom waveform positions",
+    "default": "auto",
+    "page": "layout.Waves",
+    "usage": false,
+    "per": "page"
+  },
+  "view.channelSlots": {
+    "label": "Custom mixer positions",
+    "default": "auto",
+    "page": "layout.Mixer",
+    "usage": false,
+    "per": "page"
+  },
+  "view.jogBadge": {
+    "label": "Deck number and color on FLX10 artwork",
+    "default": true,
+    "page": "layout.Decks",
+    "usage": true,
+    "per": "page",
+    "section": "general",
+    "pane": "Decks",
+    "field": "jogBadge",
+    "words": "Jog display cover art hardware platter number"
   },
   "view.mirror": {
     "label": "Swap left and right decks",
@@ -1285,6 +1390,233 @@
     "hold": true,
     "values": ["push", "voice"]
   },
+  "shortcut.settings": {
+    "label": "Settings",
+    "default": "Ctrl+Comma",
+    "page": "shortcuts"
+  },
+  "shortcut.search": {
+    "label": "Quick find",
+    "default": "Ctrl+KeyK",
+    "page": "shortcuts"
+  },
+  "shortcut.help": {
+    "label": "Keyboard shortcuts",
+    "default": "Shift+Slash",
+    "page": "shortcuts"
+  },
+  "shortcut.clip": {
+    "label": "Clip recording",
+    "default": "Ctrl+Shift+KeyC",
+    "page": "shortcuts"
+  },
+  "shortcut.audience": {
+    "label": "Audience mic",
+    "default": "",
+    "page": "shortcuts"
+  },
+  "shortcut.findTrack": {
+    "label": "Find track",
+    "default": "KeyF",
+    "page": "shortcuts"
+  },
+  "shortcut.previousTrack": {
+    "label": "Previous track",
+    "default": "ArrowUp",
+    "page": "shortcuts"
+  },
+  "shortcut.nextTrack": {
+    "label": "Next track",
+    "default": "ArrowDown",
+    "page": "shortcuts"
+  },
+  "shortcut.pane1": {
+    "label": "Search pane 1",
+    "default": "Alt+Digit1",
+    "page": "shortcuts"
+  },
+  "shortcut.pane2": {
+    "label": "Search pane 2",
+    "default": "Alt+Digit2",
+    "page": "shortcuts"
+  },
+  "shortcut.pane3": {
+    "label": "Search pane 3",
+    "default": "Alt+Digit3",
+    "page": "shortcuts"
+  },
+  "shortcut.pane4": {
+    "label": "Search pane 4",
+    "default": "Alt+Digit4",
+    "page": "shortcuts"
+  },
+  "shortcut.load1": {
+    "label": "Load on deck 1",
+    "default": "Digit1",
+    "page": "shortcuts"
+  },
+  "shortcut.load2": {
+    "label": "Load on deck 2",
+    "default": "Digit2",
+    "page": "shortcuts"
+  },
+  "shortcut.load3": {
+    "label": "Load on deck 3",
+    "default": "Digit3",
+    "page": "shortcuts"
+  },
+  "shortcut.load4": {
+    "label": "Load on deck 4",
+    "default": "Digit4",
+    "page": "shortcuts"
+  },
+  "shortcut.load5": {
+    "label": "Load on deck 5",
+    "default": "Digit5",
+    "page": "shortcuts"
+  },
+  "shortcut.load6": {
+    "label": "Load on deck 6",
+    "default": "Digit6",
+    "page": "shortcuts"
+  },
+  "shortcut.load7": {
+    "label": "Load on deck 7",
+    "default": "Digit7",
+    "page": "shortcuts"
+  },
+  "shortcut.load8": {
+    "label": "Load on deck 8",
+    "default": "Digit8",
+    "page": "shortcuts"
+  },
+  "shortcut.selectLeft": {
+    "label": "Next deck on left",
+    "default": "Comma",
+    "page": "shortcuts"
+  },
+  "shortcut.selectRight": {
+    "label": "Next deck on right",
+    "default": "Period",
+    "page": "shortcuts"
+  },
+  "shortcut.bass": {
+    "label": "Swap bass",
+    "default": "KeyX",
+    "page": "shortcuts"
+  },
+  "shortcut.crossLeft": {
+    "label": "Crossfader left",
+    "default": "BracketLeft",
+    "page": "shortcuts"
+  },
+  "shortcut.crossRight": {
+    "label": "Crossfader right",
+    "default": "BracketRight",
+    "page": "shortcuts"
+  },
+  "shortcut.deckPlayLeft": {
+    "label": "Left · Play / pause",
+    "default": "KeyA",
+    "page": "shortcuts"
+  },
+  "shortcut.deckPlayRight": {
+    "label": "Right · Play / pause",
+    "default": "KeyL",
+    "page": "shortcuts"
+  },
+  "shortcut.deckCueLeft": {
+    "label": "Left · Hold cue",
+    "default": "KeyS",
+    "page": "shortcuts"
+  },
+  "shortcut.deckCueRight": {
+    "label": "Right · Hold cue",
+    "default": "KeyK",
+    "page": "shortcuts"
+  },
+  "shortcut.deckPhonesLeft": {
+    "label": "Left · Headphone cue",
+    "default": "KeyD",
+    "page": "shortcuts"
+  },
+  "shortcut.deckPhonesRight": {
+    "label": "Right · Headphone cue",
+    "default": "KeyJ",
+    "page": "shortcuts"
+  },
+  "shortcut.deckLoopLeft": {
+    "label": "Left · Loop 4 bars",
+    "default": "KeyQ",
+    "page": "shortcuts"
+  },
+  "shortcut.deckLoopRight": {
+    "label": "Right · Loop 4 bars",
+    "default": "KeyO",
+    "page": "shortcuts"
+  },
+  "shortcut.deckBackLeft": {
+    "label": "Left · Back 8 bars",
+    "default": "KeyE",
+    "page": "shortcuts"
+  },
+  "shortcut.deckBackRight": {
+    "label": "Right · Back 8 bars",
+    "default": "KeyU",
+    "page": "shortcuts"
+  },
+  "shortcut.deckAheadLeft": {
+    "label": "Left · Ahead 8 bars",
+    "default": "KeyW",
+    "page": "shortcuts"
+  },
+  "shortcut.deckAheadRight": {
+    "label": "Right · Ahead 8 bars",
+    "default": "KeyI",
+    "page": "shortcuts"
+  },
+  "shortcut.deckNudgeBackLeft": {
+    "label": "Left · Nudge back",
+    "default": "KeyC",
+    "page": "shortcuts"
+  },
+  "shortcut.deckNudgeBackRight": {
+    "label": "Right · Nudge back",
+    "default": "KeyB",
+    "page": "shortcuts"
+  },
+  "shortcut.deckNudgeAheadLeft": {
+    "label": "Left · Nudge forward",
+    "default": "KeyV",
+    "page": "shortcuts"
+  },
+  "shortcut.deckNudgeAheadRight": {
+    "label": "Right · Nudge forward",
+    "default": "KeyN",
+    "page": "shortcuts"
+  },
+  "shortcut.deckFaderLeft": {
+    "label": "Left · Cut / open fader",
+    "default": "KeyZ",
+    "page": "shortcuts"
+  },
+  "shortcut.deckFaderRight": {
+    "label": "Right · Cut / open fader",
+    "default": "KeyM",
+    "page": "shortcuts"
+  },
+  "mic.activation": {
+    "label": "Audience mic shortcut",
+    "default": "hold",
+    "page": "shortcuts",
+    "values": ["hold", "toggle"]
+  },
+  "keyboard": {
+    "label": "Keyboard shortcuts",
+    "section": "general",
+    "open": "shortcuts",
+    "words": "key bindings hotkeys hold toggle room chat talk mic on air shortcuts"
+  },
   "voice.style": {
     "label": "Hold or toggle",
     "default": "hold",
@@ -1386,6 +1718,16 @@
     "label": "Open deck control",
     "default": true,
     "hold": true
+  },
+  "room.splitDecks": {
+    "label": "Assign decks to each DJ on join",
+    "default": false,
+    "hold": true
+  },
+  "room.deckView": {
+    "label": "Other DJs’ decks",
+    "default": "auto",
+    "values": ["auto", "full", "compact", "focus"]
   },
   "room.cursors": {
     "label": "Show and share room cursors",
@@ -1527,6 +1869,12 @@
     "usage": true,
     "values": ["one", "splitX", "splitY", "quad"]
   },
+  "browse.sideSplit": {
+    "label": "Side library panes",
+    "default": "auto",
+    "usage": true,
+    "values": ["auto", "one", "splitX", "splitY", "quad"]
+  },
   "browse.columns": {
     "label": "Library columns",
     "fields": [
@@ -1587,7 +1935,7 @@
     "label": "Deck monitor",
     "default": "off",
     "usage": true,
-    "values": ["off", "left", "right"]
+    "values": ["off", "left", "right", "bars", "bars-left"]
   },
   "visuals.snap": {
     "label": "Snap",

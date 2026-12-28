@@ -202,14 +202,25 @@ test("a room carries at most 128 stops and no unsupported pad numbers", () => {
   ]);
 });
 
-test("arrow hints use the same five defaults as the controller", () => {
-  assert.equal(stopNames({}), "Memory cues · Loops");
-  const off = { stop_memory: false, stop_loops: false };
+test("deck arrows and cue call default to all markers", () => {
+  assert.equal(
+    stopNames({}),
+    "Memory cues · Hot cues · Loops · Auto cues · Section starts · Notes",
+  );
+  const off = {
+    stop_memory: false,
+    stop_hot: false,
+    stop_loops: false,
+    stop_auto: false,
+    stop_sections: false,
+    stop_notes: false,
+  };
   assert.equal(stopNames(off), "");
   for (const [name, text] of Object.entries({
     memory: "Memory cues",
     hot: "Hot cues",
     loops: "Loops",
+    auto: "Auto cues",
     sections: "Section starts",
     notes: "Notes",
   }))

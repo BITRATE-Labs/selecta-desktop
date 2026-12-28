@@ -14,10 +14,6 @@ mod feedback;
 mod flx10;
 #[path = "../../../src-tauri/src/midi/flx4.rs"]
 mod flx4;
-#[expect(
-    dead_code,
-    reason = "Only desktop calibration resets the decoder in place"
-)]
 #[path = "../../../src-tauri/src/midi/flx6.rs"]
 mod flx6;
 #[path = "../../../src-tauri/src/midi/packet.rs"]
@@ -28,6 +24,12 @@ mod packet;
 )]
 #[path = "../../../src-tauri/src/midi/profile.rs"]
 mod profile;
+#[expect(
+    dead_code,
+    reason = "Only desktop MIDI Learn translates named control targets"
+)]
+#[path = "../../../src-tauri/src/midi/routing.rs"]
+mod routing;
 use packet::{Gesture, Key};
 use profile::Model;
 #[derive(Clone, Copy, Default)]

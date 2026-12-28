@@ -121,6 +121,19 @@ fn a_new_sync_or_lock_rule_also_applies_to_remembered_decks() {
 }
 
 #[test]
+fn display_orders_are_permutations_and_local_to_the_selected_page() {
+    let p = Profile::new(migrated(), Box::new(Memory));
+    let order = "view.deckSlots@controller.stack";
+    for value in ["11234567", "123456789", "1234567", "12345670", "auto"] {
+        assert!(p.request(&json!({"set":{(order):value}})).is_err());
+    }
+    p.request(&json!({"set":{(order):"58142367", "view.channelSlots@controller.stack":"auto", "view.waveDock@controller.stack":"below"}})).unwrap();
+    let row = p.request(&json!({})).unwrap();
+    assert_eq!(row["values"][order], "58142367");
+    assert!(row["values"]["view.deckSlots@keyboard.stack"].is_null());
+}
+
+#[test]
 fn the_window_cannot_bypass_audio_guards_or_reset_held_or_outside_values() {
     let p = Profile::new(migrated(), Box::new(Memory));
     p.change(Choice::ConfirmClose, false);
@@ -203,6 +216,11 @@ fn bad_window_edits_are_rejected_as_a_unit_and_damaged_fields_repair_alone() {
     let p = Profile::new(migrated(), Box::new(Memory));
     for (key, value) in [
         ("voice.key", json!("ControlRight")),
+        ("shortcut.settings", json!("Mouse1")),
+        ("shortcut.settings", json!("Ctrl+KeyZ")),
+        ("shortcut.audience", json!("Alt+Ctrl+KeyZ")),
+        ("shortcut.deckCueLeft", json!("Shift+KeyP")),
+        ("shortcut.audience", json!("Ctrl+Ctrl+F1")),
         ("room.startup", json!({"version":1,"listed":true})),
         ("controller.custom", json!({"z.bad":"manual"})),
         ("controller.custom", json!({"a.low":"no"})),
@@ -238,4 +256,15 @@ fn bad_window_edits_are_rejected_as_a_unit_and_damaged_fields_repair_alone() {
         "browse.pct@0":"20.5",
         "room.startup":{"version":1,"listed":false,"requests":true,"reactions":true,"openControl":false,"autoApprove":true,"name":"Room","dj":"DJ"}
     }})).unwrap();
+}
+
+#[test]
+fn shortcuts_can_be_reassigned_or_cleared_and_mics_keep_separate_modes() {
+    let p = Profile::new(migrated(), Box::new(Memory));
+    let values = json!({"shortcut.settings":"Ctrl+Alt+Shift+KeyP", "voice.key":"", "shortcut.audience":"Shift+Mouse4", "mic.activation":"toggle", "shortcut.deckCueLeft":"F14", "shortcut.load6":"ArrowLeft"});
+    p.request(&json!({"set":values})).unwrap();
+    let saved = p.request(&json!({})).unwrap();
+    for (k, v) in values.as_object().unwrap() {
+        assert_eq!(&saved["values"][k], v, "{k}");
+    }
 }

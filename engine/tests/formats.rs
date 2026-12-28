@@ -6,6 +6,29 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[test]
+fn display_wave_keeps_short_hits_between_the_regular_swings() {
+    let mut audio = vec![[0.; 2]; 48000];
+    audio[1] = [1.; 2];
+    audio[119] = [-1.; 2];
+    let clip = Clip::new(Id::default(), audio);
+    // Both hits fall outside the old 84-frame glimpse in this bin.
+    assert_eq!(clip.swings[0], [128, 128]);
+    let original = clip.wave();
+    let display = clip.display_wave();
+    assert_eq!(&display[..4], b"SWV\x01");
+    assert_eq!(
+        u32::from_le_bytes(display[4..8].try_into().unwrap()) as usize,
+        clip.peaks.len()
+    );
+    assert_eq!(display[8..8 + original.len()], original);
+    let detail = &display[8 + original.len()..];
+    assert!(detail.len() <= 512000 * 2);
+    assert_eq!(&detail[..2], &[255, 128]);
+    assert!(detail[2..10].contains(&1));
+    assert_eq!(clip.wave(), original);
+}
+
 fn chunk(buf: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
     buf.extend(name);
     buf.extend((data.len() as u32).to_be_bytes());

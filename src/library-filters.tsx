@@ -1,5 +1,7 @@
+import { ariaKeys, keys, withKey } from "./shortcuts";
 import {
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +21,8 @@ import {
 import { placeCard } from "./deck-hints";
 import { MasterFilterContext } from "./mix-context";
 import { genres } from "./mix-marks";
+import { OpenTrackTags } from "./track-tag-editor";
+import { groupTags, isTagOption, tagOption } from "./track-tags";
 import { addTracks } from "./track-selection";
 import { displayKey } from "./music";
 import { KeyPicker } from "./key-picker";
@@ -118,6 +122,8 @@ function Tolerance({
 
 function useFilterControls(view: PaneView) {
   const { number, camelot } = view.props;
+  const editTags = useContext(OpenTrackTags);
+  const definitions = view.props.lib.catalog?.track_tags?.definitions;
   const { p, update } = view.settings;
   const { source } = view.source;
   const { sourceRows, setFilter, missingShown } = view.tracks;
@@ -127,13 +133,26 @@ function useFilterControls(view: PaneView) {
   const filterButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [showOptions, show] = useState(false);
+  const personal = useMemo(
+    () => (definitions ? groupTags(definitions) : []),
+    [definitions],
+  );
+  useEffect(() => {
+    if (
+      definitions &&
+      isTagOption(p.genre) &&
+      !definitions.some((t) => tagOption(t.id) === p.genre)
+    )
+      update({ genre: "" });
+  }, [definitions, p.genre, update]);
   const styles = useMemo(() => {
     if (!showOptions) return [];
     const labels = new Map<string, string>();
     for (const song of sourceRows)
       for (const name of genres(song.meta?.Genre))
         labels.set(name.toLowerCase(), name);
-    if (p.genre) labels.set(p.genre.toLowerCase(), p.genre);
+    if (p.genre && !isTagOption(p.genre))
+      labels.set(p.genre.toLowerCase(), p.genre);
     return [...labels.values()].sort((a, b) => a.localeCompare(b));
   }, [showOptions, sourceRows, p.genre]);
   const settings = () => panel.current?.showPopover();
@@ -203,6 +222,8 @@ function useFilterControls(view: PaneView) {
     showOptions,
     show,
     styles,
+    personal,
+    editTags,
     settings,
     enabled,
     clearFilters,
@@ -221,7 +242,8 @@ function searchField(view: PaneView) {
       <button
         className="shelfNo"
         aria-label={"Search pane " + (number + 1)}
-        data-hint={"Search pane " + (number + 1) + " · Alt + " + (number + 1)}
+        data-hint={withKey("Search pane " + (number + 1), keys.pane(number))}
+        aria-keyshortcuts={ariaKeys(keys.pane(number))}
         aria-pressed={active}
         onClick={() => {
           activate(number);
@@ -271,6 +293,7 @@ function searchField(view: PaneView) {
           ref={search}
           placeholder="Title, artist or note"
           aria-label="Search"
+          aria-keyshortcuts={active ? ariaKeys(keys.findTrack) : undefined}
           value={p.search}
           onChange={(e) => update({ search: e.target.value })}
         />
@@ -284,7 +307,7 @@ function searchField(view: PaneView) {
             <Icon name="close" size={13} />
           </button>
         ) : (
-          <kbd aria-hidden={!active}>F</kbd>
+          keys.findTrack && <kbd aria-hidden={!active}>{keys.findTrack}</kbd>
         )}
       </div>
     </>
@@ -553,16 +576,33 @@ function filterCard(view: PaneView, controls: FilterControls) {
             </select>
           </div>
           <div className="audioFilters">
-            {styles.length > 0 && (
+            {(styles.length > 0 || controls.personal.length > 0) && (
               <select
                 aria-label="Genre"
                 value={p.genre}
                 onChange={(e) => update({ genre: e.target.value })}
               >
-                <option value="">All genres</option>
-                {styles.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
+                <option value="">
+                  {controls.personal.length
+                    ? "All tags & genres"
+                    : "All genres"}
+                </option>
+                {controls.personal.length > 0 && (
+                  <optgroup label="Tags">
+                    {controls.personal.map(({ tag, path }) => (
+                      <option key={tag.id} value={tagOption(tag.id)}>
+                        {path}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {!!styles.length && (
+                  <optgroup label="Genres">
+                    {styles.map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             )}
             <select
@@ -579,6 +619,20 @@ function filterCard(view: PaneView, controls: FilterControls) {
             </select>
           </div>
           <div className="filterButtons">
+            {controls.editTags && (
+              <button
+                type="button"
+                className="bare"
+                data-id="manage-tags"
+                onClick={() => {
+                  panel.current?.hidePopover();
+                  controls.editTags?.([]);
+                }}
+              >
+                <Icon name="tag" size={14} />
+                Tags…
+              </button>
+            )}
             <button onClick={clearFilters}>Clear filters</button>
             <span className="grow" />
             <button

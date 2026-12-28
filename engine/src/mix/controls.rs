@@ -66,6 +66,8 @@ impl Board {
         for i in std::iter::once(m.side).chain(m.partner.map(|_| m.partner_side())) {
             match m.op {
                 Op::Nudge => nudged |= 1 << i,
+                // Keep the exact attack, even between the master's beats.
+                Op::Seek | Op::CueLoop if m.hot_cue => nudged |= 1 << i,
                 Op::Touch | Op::Wheel | Op::Scrub | Op::ScrubTo | Op::Reverse => {
                     self.touched(i);
                 }
@@ -338,6 +340,16 @@ impl Board {
         let reference = self.decks.get(lead).context("Invalid reference deck")?;
         let target = &self.decks[i];
         reference.check_alignment(target, i, point)?;
+        if m.mute_on_load {
+            ensure!(
+                reference.playing
+                    && !target.playing
+                    && target.starts == 0
+                    && target.pos == target.marks.cue
+                    && target.follows(i),
+                "Deck changed before Live Load could start"
+            );
+        }
         let at = point.at;
         // A newly loaded track can be parked at a cue just past its
         // beat-corrected drop. Its unused intro is still available.
@@ -379,7 +391,7 @@ impl Board {
 
     fn playable(&mut self, who: Actor, m: &Change, landing: Option<CueLanding>) -> Result<()> {
         let i = m.side;
-        let snap = m.op == LoopOut && self.holds_phase(i);
+        let linked = matches!(m.op, LoopOut | Wheel) && self.holds_phase(i);
         let d = &mut self.decks[i];
         ensure!(
             d.ready(),
@@ -391,7 +403,28 @@ impl Board {
             Sync => return self.set_sync(*m),
             TempoMaster => return self.choose_master(i, m.value != 0.),
             Grid => self.correct_grid(m)?,
-            _ => d.playback(who, m, snap, landing)?,
+            Seek | CueLoop if m.hot_cue => {
+                d.playback(who, m, linked, landing)?;
+                if !d.playing || d.holding {
+                    d.play_pause(Play)?;
+                }
+            }
+            _ => d.playback(who, m, linked, landing)?,
+        }
+        let jog = &mut self.decks[i].jog;
+        if m.op == Wheel
+            && linked
+            && !jog.reverse
+            && jog.ghost.is_none()
+            && let Some(release) = m.jog_breaks_sync
+        {
+            if let Some(hand) = &mut jog.hand {
+                hand.manual = release;
+                hand.wait = !release && !jog.scratch && !self.decks[i].loose;
+            }
+            if release {
+                self.set_sync(Change::new(i, Sync, 0.))?;
+            }
         }
         if let Some([to, _]) = m.place {
             self.decks[i].land(to)?;
@@ -404,6 +437,20 @@ impl Board {
         let d = &mut self.decks[i];
         let marks = m.marks.context("No grid")?;
         marks.validate(d.length)?;
+        if m.automatic_grid {
+            ensure!(
+                d.starts == 0
+                    && !d.playing
+                    && !d.holding
+                    && !d.offered
+                    && !d.jog.moving()
+                    && !d.looping(),
+                "The deck changed while checking the grid"
+            );
+            if !m.start_at_zero && d.pos == d.marks.cue {
+                d.pos = marks.cue;
+            }
+        }
         // A corrected BPM never changes the speed, also not
         // while the deck keeps a tempo from Sync.
         let ratio = marks.bpm / d.marks.bpm;
@@ -587,8 +634,10 @@ impl Deck {
             }
             Play | Pause | CueOn | CueOff | ReturnCue => return self.play_pause(m.op),
             Transpose | Keyboard | PadFx => return self.note(m.op, x),
-            EndScrub | ScrubTo => return self.drag(m.op, x),
-            Wheel | Scrub | Touch | Reverse | Slip | LetGo => return self.wheel(m.op, x),
+            EndScrub | ScrubTo => return self.drag(m),
+            Wheel | Scrub | Touch | Reverse | Slip | LetGo => {
+                return self.wheel(m.op, x, m.jog_breaks_sync.is_some());
+            }
             LoopIn | LoopOut | ResizeLoop => return self.loop_edge(m.op, x, snap),
             CueLoop | Loop => return self.loop_control(m),
             Seek | AlignPoint | Nudge | Jump | BeatJump => {
@@ -639,10 +688,23 @@ impl Deck {
         Ok(())
     }
 
-    fn drag(&mut self, op: Op, x: f64) -> Result<()> {
-        if op == EndScrub {
+    fn drag(&mut self, m: &Change) -> Result<()> {
+        let x = m.value;
+        if m.op == EndScrub {
+            if let Some(at) = m.scrub_end
+                && !(self.jog.slip && self.playing)
+                && (self.jog.pointer || !self.jog.moving())
+            {
+                ensure!(at < self.length as u64, "Outside the track");
+                // A fast drag can finish before the first velocity command,
+                // or after its lease expired. No hold is left to release.
+                if !self.jog.pointer {
+                    return self.seek(at as f64);
+                }
+                self.pos = at as f64;
+            }
             if self.jog.pointer {
-                self.wheel(LetGo, 0.)?;
+                self.wheel(LetGo, 0., false)?;
             }
         } else {
             ensure!(
@@ -650,12 +712,8 @@ impl Deck {
                 "Release the jog wheel first"
             );
             ensure!((0.0..self.length as f64).contains(&x), "Outside the track");
-            let speed = if self.jog.pointer && x < self.pos {
-                -1.
-            } else {
-                1.
-            };
-            self.wheel(Scrub, speed)?;
+            let speed = if x < self.pos { -1. } else { 1. };
+            self.wheel(Scrub, speed, false)?;
             self.pos = x;
         }
         Ok(())
@@ -670,6 +728,9 @@ impl Deck {
                 self.seek(landing.pos)?;
                 if landing.playing && !self.playing {
                     self.starts += 1;
+                    if m.mute_on_load {
+                        self.fader = 0.;
+                    }
                 }
                 self.playing = landing.playing;
                 self.loose = landing.loose;

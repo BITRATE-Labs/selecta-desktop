@@ -7,7 +7,6 @@ import {
   issue,
   letter,
 } from "../api";
-import { gridBrowse } from "../grid-review";
 import { useLayout, type Pane } from "../layout";
 import { type BrowserApi } from "../library";
 import { mayEditMixer } from "../room-control";
@@ -25,7 +24,6 @@ function browse(
   api: BrowserApi | null,
   patch: DeskView["patch"],
 ) {
-  if (op === "browse" && gridBrowse.turn(value)) return;
   if (!api) patch({ library: true }, true);
   else if (op === "browse") api.encoder(value);
   else if (op === "backview") api.folders();
@@ -64,17 +62,14 @@ function changeView(
 }
 
 function pressDeck(
-  state: Snapshot,
   side: Side,
   api: BrowserApi | null,
   actions: Actions,
   patch: DeskView["patch"],
 ) {
-  if (gridBrowse.press(side, state.view.board.decks[side]?.id)) return true;
   const track = api?.press(side);
   if (track) actions.load(side, track);
   else if (!api) patch({ library: true }, true);
-  return false;
 }
 
 function requestControl(
@@ -146,7 +141,7 @@ export function useController(
             browse(command, api, view.patch);
             break;
           case "load":
-            if (pressDeck(state, side, api, actions, view.patch)) return;
+            pressDeck(side, api, actions, view.patch);
             break;
           case "swap":
             actions.bass();

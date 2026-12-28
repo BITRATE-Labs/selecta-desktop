@@ -1,5 +1,6 @@
+import { deckKey, withKey } from "./shortcuts";
 import { useState, type ReactNode } from "react";
-import { cssSide, hotkey, slide } from "./api";
+import { cssSide, slide } from "./api";
 import { hint } from "./deck-hints";
 import type { DeckState } from "./deck-state";
 import { TimingTools } from "./deck-tools";
@@ -20,6 +21,7 @@ function cueButton(state: DeckState) {
     transfer,
   } = state;
   const held = d.holding;
+  const key = deckKey(i, "Cue");
   const stopCue = () => go("cue_off");
   return (
     <button
@@ -27,10 +29,7 @@ function cueButton(state: DeckState) {
       hidden={layout.transport === "minimal" || layout.transport === "snap"}
       className={"playRing hold " + (held ? "lit" : "")}
       aria-label={"Hold Cue " + name}
-      {...hint(
-        "Hold Cue · " + hotkey(i, "S", "K"),
-        "On air while the fader is up",
-      )}
+      {...hint(withKey("Hold Cue", key), "On air while the fader is up")}
       disabled={noStart || (d.playing && !d.holding)}
       onPointerDown={(e) => {
         if (noStart || e.button !== 0) return;
@@ -52,7 +51,7 @@ function cueButton(state: DeckState) {
         if (d.holding || transfer?.pending_seek) stopCue();
       }}
     >
-      Cue{layout.keys && <kbd>{hotkey(i, "S", "K")}</kbd>}
+      Cue{layout.keys && key && <kbd>{key}</kbd>}
     </button>
   );
 }
@@ -68,6 +67,7 @@ function playButton(state: DeckState) {
     running,
     interruption,
   } = state;
+  const key = deckKey(i, "Play");
   return (
     <button
       data-midi={cssSide(i) + ".play"}
@@ -75,11 +75,7 @@ function playButton(state: DeckState) {
       className={"playRing play " + (running ? "lit" : "")}
       data-hint={
         interruption ??
-        (d.playing ? "Pause" : "Play") +
-          " " +
-          name +
-          " · " +
-          hotkey(i, "A", "L")
+        withKey((d.playing ? "Pause" : "Play") + " " + name, key)
       }
       aria-label={(interruption ?? (d.playing ? "Pause" : "Play")) + " " + name}
       disabled={noStart || pending}
@@ -99,7 +95,7 @@ function playButton(state: DeckState) {
         size={24}
       />
       <span className="sr">{interruption ?? (running ? "Pause" : "Play")}</span>
-      {layout.keys && <kbd>{hotkey(i, "A", "L")}</kbd>}
+      {layout.keys && key && <kbd>{key}</kbd>}
     </button>
   );
 }

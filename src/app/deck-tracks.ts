@@ -11,7 +11,7 @@ import {
   incoming,
 } from "../api";
 import { isComputer } from "../computer-rows";
-import { draggedRow } from "../track-drag";
+import { draggedRow, draggedVaultTrack } from "../track-drag";
 import { deckTrack } from "../deck-drop";
 import { type BrowserApi } from "../library";
 import { canRequestLoad, loadBlock } from "../panels";
@@ -85,6 +85,7 @@ function dropSong(
   byId: Map<string, Song>,
   lib: Library,
 ) {
+  if (id?.startsWith("vault:")) return draggedVaultTrack(id);
   return id && (id.startsWith("room:") || isComputer(id))
     ? (browser.current?.roomDrop(id) ?? byId.get(id))
     : deckTrack(id, byId, lib.catalog?.native_ids, () =>

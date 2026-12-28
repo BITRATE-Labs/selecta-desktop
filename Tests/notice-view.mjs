@@ -75,9 +75,27 @@ try {
   assert.equal(await e(has(".audioNotice")), false);
   assert.equal(await e(`calls.includes("asio_drivers")`), false);
   await click("dialog[open] .primary");
+  const feature = "[data-id=feature-vault]";
+  const individual = async () => {
+    await until(has(feature));
+    await click("[data-id=feature-choose]");
+    await until("!" + has("dialog[open]"));
+    assert.equal(
+      await e('localStorage.getItem("selecta.feature.vault-sync-v1")'),
+      "done",
+    );
+  };
+  await until(has(feature));
+  await shot("vault-first-start");
+  assert.ok(
+    await e(
+      'document.querySelector(".featureChoices").clientWidth>document.querySelector("dialog[open]").clientWidth*0.85',
+    ),
+  );
+  await individual();
   await until(has(".audioNotice") + "&&" + has("[data-id=crash-notice]"));
 
-  // Welcome asks for the DJ name only. Nothing it does changes Live load.
+  // The DJ can choose a deck preset before opening the decks or customizing.
   const stored = `localStorage.getItem("selecta-room-name")||""`;
   const live = `JSON.parse(localStorage["test.settings"]).values["load.mode"] ?? "default"`;
   const type = (text) => call("Input.insertText", { text });
@@ -101,7 +119,8 @@ try {
     await until(`document.activeElement?.matches("dialog[open] .welcomeName")`);
     return e(live);
   };
-  const done = async (name, before) => {
+  const done = async (name, before, closed = false) => {
+    if (!closed) await individual();
     assert.equal(await e(has("dialog[open]")), false);
     assert.equal(await e(stored), name);
     assert.equal(await e(live), before);
@@ -117,7 +136,9 @@ try {
     [
       ["Close", false],
       ["DJ name", false],
-      ["Open decks", false],
+      ["Selecta preferred", false],
+      ["Rekordbox-like", false],
+      ["Continue", false],
       ["Customize", false],
     ],
   );
@@ -130,13 +151,13 @@ try {
       const form=document.querySelector("dialog[open] .welcome");
       const [primary,customize]=form.querySelectorAll("button");
       const a=primary.getBoundingClientRect(),b=customize.getBoundingClientRect();
-      return {caption:form.innerText.trim(),prominent:a.width>b.width&&a.height>=44,
+      const cards=[...form.querySelectorAll("input[type=radio]")];
+      return {cards:cards.map(c=>[c.value,c.checked]),prominent:a.width>b.width&&a.height>=44,
         stacked:a.bottom<=b.top,inside:b.bottom<=innerHeight};
     })()`);
-    assert.deepEqual(layout.caption.split(/\s+/), [
-      "Open",
-      "decks",
-      "Customize",
+    assert.deepEqual(layout.cards, [
+      ["selecta", true],
+      ["rekordbox", false],
     ]);
     assert.ok(
       layout.prominent && layout.stacked && layout.inside,
@@ -144,9 +165,9 @@ try {
     );
   };
   await welcomeActions();
-  assert.doesNotMatch(
+  assert.match(
     await e(`document.querySelector("dialog[open]").innerText`),
-    /live load/i,
+    /Smart Load/,
   );
   await press("Enter", 13, "\r");
   await done("", before);
@@ -182,14 +203,28 @@ try {
       "document.activeElement.scrollWidth<=document.activeElement.clientWidth",
     ),
   );
-  await button("Open decks");
+  await button("Continue");
   await done("x".repeat(28), before);
 
   // Closing keeps nothing that was typed.
   before = await welcome();
   await type("Not this");
+  await click('label:has(input[value="rekordbox"])');
   await press("Escape", 27);
-  await done("", before);
+  await done("", before, true);
+  assert.equal(await e("snap.deck_settings.smart_load"), true);
+
+  await welcome();
+  await click('label:has(input[value="rekordbox"])');
+  await shot("welcome-manual");
+  await button("Continue");
+  await done("", false);
+  assert.deepEqual(
+    await e(
+      '[snap.deck_settings.smart_load,snap.deck_settings.jog_breaks_sync,snap.deck_settings.sync,JSON.parse(localStorage["test.settings"]).values["load.firstAtZero"]]',
+    ),
+    [false, true, false, false],
+  );
 
   // A saved name is filled in, and clearing it is allowed.
   before = await welcome("Alex");
@@ -199,7 +234,7 @@ try {
   await welcome("Alex");
   await e("document.activeElement.select()");
   await press("Delete", 46);
-  await button("Open decks");
+  await button("Continue");
   await done("", before);
 
   // Customize keeps the typed name, starts with Live load and does not ask again.
@@ -216,16 +251,35 @@ try {
     ["Live load", "true", false],
   );
   await button("Skip setup");
-  await done("DJ Honey", before);
+  await done("DJ Honey", before, true);
 
   // A room invite that arrives meanwhile waits for Welcome, then opens.
   await welcome();
   await e(`location.hash="join=ABC234"`);
   await delay(500);
   assert.ok(await e(has("dialog[open] .welcomeName")));
-  await button("Open decks");
-  await until(has("dialog[open]"));
-  assert.equal(await e(has(".welcomeName")), false);
+  await button("Continue");
+  await until(has("dialog[open]") + "&&!" + has(".welcomeName"));
+  assert.equal(await e(has(feature)), false);
+
+  // An update can add a feature to existing desks. It must not interrupt
+  // playback or wait for a break in a set. Escape defers to another launch.
+  await e('localStorage.removeItem("selecta.feature.vault-sync-v1")');
+  await open("?features&playing");
+  await delay(450);
+  await e("snap.view.board.decks.forEach(d=>d.playing=false);snap.token++");
+  await delay(500);
+  assert.equal(await e(has(feature)), false);
+  await open("?features");
+  await until(has(feature));
+  await shot("vault-upgrade");
+  await press("Escape", 27);
+  assert.equal(await e(has("dialog[open]")), false);
+  await open("?features");
+  await individual();
+  await open("?features");
+  await delay(650);
+  assert.equal(await e(has("dialog[open]")), false);
 
   // Anyone who finished setup never sees Welcome.
   await open("?");
@@ -364,7 +418,8 @@ try {
 
   await open("?fresh&update=12");
   await until(has("dialog[open] .welcomeName"));
-  await button("Open decks");
+  await button("Continue");
+  await individual();
   await until(`${pill}==="Downloading 12%"`);
   assert.equal(await e(has("dialog[open]")), false);
   await open("?update=12&off");

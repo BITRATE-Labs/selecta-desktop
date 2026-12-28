@@ -5,6 +5,7 @@
 //! linked library) arrive as a plain list.
 mod cues;
 mod markers;
+pub mod tags;
 mod walk;
 use crate::{field, preferences::Stops, written::When};
 use anyhow::{Context, Result, bail, ensure};
@@ -126,6 +127,24 @@ pub struct Note {
     pub cue: Option<Cue>,
 }
 
+/// The grid a DJ chose for linked cue times. Later manual grid nudges
+/// leave the resulting audio positions alone.
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CueGrid {
+    pub bpm: f64,
+    pub grid: f64,
+    pub length: u64,
+}
+
+/// Before adopting a measurement, retain the file's timing for comparison.
+/// A tempo tag by itself is not a confirmed downbeat at frame zero.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SourceGrid {
+    pub bpm: f64,
+    pub grid: f64,
+    pub has_grid: bool,
+}
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Edits {
     // Older profiles only recorded that an edit was made. In this case
@@ -145,6 +164,14 @@ pub struct Edits {
     pub primary_drop: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrase_anchor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_grid: Option<CueGrid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_grid: Option<SourceGrid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub follows_linked: BTreeSet<Field>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub selecta_grid: bool,
 }
 impl Edits {
     /// Add what an older version of the same recording had and this one
@@ -253,6 +280,7 @@ pub struct TrackEdit {
     primary: Option<u64>,
     phrases_only: bool,
     anchor: Option<Option<u64>>,
+    length: u64,
 }
 
 impl TrackEdit {
@@ -297,6 +325,7 @@ impl TrackEdit {
             primary,
             phrases_only,
             anchor,
+            length: d.length as u64,
         })
     }
     pub fn apply(self, e: &mut Entry, notes: &mut Edits, v: &Value) {
@@ -305,8 +334,43 @@ impl TrackEdit {
             e.marks.drop = self.marks.drop;
         } else {
             let before = e.clone();
+            if v["selectaGrid"] == true && !notes.keeps(Field::Grid) && e.has_tempo() {
+                notes.source_grid.get_or_insert(SourceGrid {
+                    bpm: e.marks.bpm,
+                    grid: e.marks.grid,
+                    has_grid: e.gridded(),
+                });
+            }
+            for (field, changed) in [
+                (Field::Cue, before.marks.cue != self.marks.cue),
+                (Field::Drop, before.marks.drop != self.marks.drop),
+            ] {
+                if v["alignLinked"] == false || (changed && v["alignLinked"] != true) {
+                    notes.follows_linked.remove(&field);
+                } else if v["alignLinked"] == true && changed && !notes.keeps(field) {
+                    notes.follows_linked.insert(field);
+                }
+            }
             crate::edited(e, self.marks, v);
+            if v["restoreGrid"] == true
+                && let Some(source) = notes.source_grid
+                && source.grid == e.marks.grid
+                && source.bpm == e.marks.bpm
+            {
+                e.has_grid = source.has_grid;
+                notes.source_grid = None;
+            }
             notes.remember(&before, e);
+            if crate::sets_grid(before.marks, self.marks, v) || before.marks.bpm != self.marks.bpm {
+                notes.selecta_grid = v["selectaGrid"] == true;
+            }
+            if let Some(enabled) = v["alignLinked"].as_bool() {
+                notes.linked_grid = enabled.then_some(CueGrid {
+                    grid: self.marks.grid,
+                    bpm: self.marks.bpm,
+                    length: self.length,
+                });
+            }
         }
         if let Some(edits) = self.phrases {
             notes.phrase_anchor = self
@@ -366,6 +430,8 @@ pub struct PhraseLines {
     pub rev: u64,
     pub lines: Vec<u64>,
     pub sections: Vec<u64>,
+    /// Phrase diamonds and separate bass ticks, including those within a section.
+    pub auto: Vec<u64>,
 }
 impl PhraseLines {
     pub fn read(deck: &Deck, v: &Value) -> Result<Option<Self>> {
@@ -378,6 +444,14 @@ impl PhraseLines {
             id,
             rev,
             lines: field(v, "lines")?,
+            auto: v["markers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|m| [m.get("at"), m.get("bass_at")])
+                .flatten()
+                .filter_map(Value::as_u64)
+                .collect(),
             sections: v
                 .get("sections")
                 .map(|_| field(v, "sections"))
@@ -636,9 +710,11 @@ mod marker_tests {
         let mut msg = json!({"id":deck.id,"rev":2,"lines":[0,64,128,192,256]});
         assert!(PhraseLines::read(&deck, &msg)?.unwrap().sections.is_empty());
         msg["sections"] = json!([0, 192]);
+        msg["markers"] = json!([{"at":32}, {"at":96,"bass_at":104}, {"at":192}]);
         let lines = PhraseLines::read(&deck, &msg)?.unwrap();
         assert_eq!(lines.lines, vec![0, 64, 128, 192, 256]);
         assert_eq!(lines.sections, vec![0, 192]);
+        assert_eq!(lines.auto, vec![32, 96, 104, 192]);
         deck.rev += 1;
         assert!(PhraseLines::read(&deck, &msg)?.is_none());
         deck.rev -= 1;

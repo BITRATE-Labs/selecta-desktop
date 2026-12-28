@@ -1,8 +1,19 @@
+import { deskInvite } from "./room-link";
+import { FeatureSteps, hasFeatureSteps, skipSetupSteps } from "./feature-steps";
 import { providers, providerNames } from "./music";
 import { AnalyticsPreferences } from "./analytics-ui";
 import { LoadOptions, PickupSettings } from "./pickup-settings";
 import { useState, useEffect } from "react";
-import { issue, send, type Library, type Snapshot, type Midi } from "./api";
+import {
+  complain,
+  issue,
+  send,
+  type Library,
+  type Snapshot,
+  type Midi,
+} from "./api";
+import { changeChoices } from "./control-choices";
+import { settingsSaved } from "./settings-store";
 import { callBP, type Activity } from "./beatport";
 import { NameStep, saveName } from "./name-step";
 import { Pop } from "./widgets";
@@ -29,6 +40,91 @@ export function finishSetup() {
   } catch {
     /* preferences unavailable */
   }
+}
+
+const presets = [
+  {
+    id: "selecta",
+    name: "Selecta preferred",
+    text: "Smart Load picks a free or quiet deck. Matching tracks start in sync. Jog to adjust timing while keeping tempo.",
+  },
+  {
+    id: "rekordbox",
+    name: "Rekordbox-like",
+    text: "Tracks load paused at the cue. You choose when to press Play and Sync. Turning the jog wheel switches Sync off.",
+  },
+] as const;
+
+function Welcome({
+  advance,
+  s,
+  finish,
+  customize,
+}: {
+  s: Snapshot;
+  advance: () => void;
+  finish: () => void;
+  customize: () => void;
+}) {
+  const [preset, choose] = useState<(typeof presets)[number]["id"]>("selecta");
+  const [saving, save] = useState(false);
+  async function apply(next: () => void) {
+    const smart = preset === "selecta";
+    save(true);
+    try {
+      // Reuse the individual controls so each remains editable in Settings.
+      for (const [setting, on] of [
+        ["smart_load", smart],
+        ["jog_breaks_sync", !smart],
+        ["sync", false],
+      ] as const) {
+        if (s.deck_settings[setting] !== on)
+          await send("deck_setting", { setting, on });
+      }
+      changeChoices({ live: smart, assisted: false, firstAtZero: smart });
+      await settingsSaved();
+      next();
+    } catch (e) {
+      save(false);
+      complain(e);
+    }
+  }
+  return (
+    <Pop
+      title="Welcome to Selecta"
+      close={finish}
+      dismissal={saving ? "locked" : "explicit"}
+    >
+      <NameStep
+        done={() => void apply(advance)}
+        submitLabel={hasFeatureSteps(true) ? "Continue" : "Open decks"}
+        saving={saving}
+        customize={(name) => {
+          saveName(name);
+          void apply(customize);
+        }}
+      >
+        <fieldset className="deckPresets" disabled={saving}>
+          <legend>How do you want to load and sync tracks?</legend>
+          {presets.map(({ id, name, text }) => (
+            <label key={id}>
+              <input
+                type="radio"
+                name="deck-preset"
+                value={id}
+                aria-label={name}
+                aria-describedby={"preset-" + id}
+                checked={preset === id}
+                onChange={() => choose(id)}
+              />
+              <strong>{name}</strong>
+              <span id={"preset-" + id}>{text}</span>
+            </label>
+          ))}
+        </fieldset>
+      </NameStep>
+    </Pop>
+  );
 }
 export function FirstRun({
   s,
@@ -84,17 +180,24 @@ export function FirstRun({
       clearInterval(timer);
     };
   }, [step]);
+  const [features, openFeatures] = useState(false);
+  const advance = () =>
+    !deskInvite(location.hash) && hasFeatureSteps(true)
+      ? openFeatures(true)
+      : finish();
+  function skip() {
+    skipSetupSteps();
+    finish();
+  }
+  if (features) return <FeatureSteps setup close={finish} />;
   if (!customizing)
     return (
-      <Pop title="Welcome to Selecta" close={finish}>
-        <NameStep
-          done={finish}
-          customize={(name) => {
-            saveName(name);
-            customize(true);
-          }}
-        />
-      </Pop>
+      <Welcome
+        s={s}
+        finish={skip}
+        advance={advance}
+        customize={() => customize(true)}
+      />
     );
   const row = (
     tool: SetupTool,
@@ -117,8 +220,8 @@ export function FirstRun({
   return (
     <Pop
       title={step === 1 ? "Customize Selecta" : "Check your setup"}
-      close={finish}
-      dismissOutside={false}
+      close={skip}
+      dismissal="explicit"
     >
       <div className="firstRun">
         {step === 1 ? (
@@ -138,9 +241,23 @@ export function FirstRun({
               <span>
                 <strong>Smart Load</strong>
                 <small>
-                  Double-click loads the quietest deck, fader to zero.
+                  Double-click picks a free or quiet deck. Only automatic starts
+                  lower the fader.
                 </small>
               </span>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={s.deck_settings.jog_breaks_sync}
+                onChange={(e) =>
+                  void issue("deck_setting", {
+                    setting: "jog_breaks_sync",
+                    on: e.target.checked,
+                  })
+                }
+              />
+              <strong>Turn off Sync when I turn the jog wheel</strong>
             </label>
             <PickupSettings wizard />
             <AnalyticsPreferences expanded />
@@ -189,16 +306,16 @@ export function FirstRun({
           </>
         )}
         <div className="setupControls">
-          <button className="bare" onClick={finish}>
+          <button className="bare" onClick={skip}>
             Skip setup
           </button>
           <span>{step} / 2</span>
           {step === 2 && <button onClick={() => next(1)}>Back</button>}
           <button
             className="primary"
-            onClick={() => (step === 1 ? next(2) : finish())}
+            onClick={() => (step === 1 ? next(2) : advance())}
           >
-            {step === 1 ? "Continue" : "Open decks"}
+            {step === 1 || hasFeatureSteps(true) ? "Continue" : "Open decks"}
           </button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { useKeymap, labelFor, withKey } from "./shortcuts";
 // The audience mic: pick it, check it in headphones, go on air. Voice chat
 // between DJs is separate and never reaches the crowd.
 import { useEffect, useRef, useState } from "react";
@@ -69,6 +70,8 @@ export function AudienceMic({ s, setup }: { s: Snapshot; setup: () => void }) {
   const [open, show] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const mic = audienceMic(s);
+  const map = useKeymap();
+  const key = labelFor("audience", map);
   const error = s.audio.mic_error;
   useEffect(() => {
     if (error) complain(error);
@@ -84,7 +87,17 @@ export function AudienceMic({ s, setup }: { s: Snapshot; setup: () => void }) {
         // An agent may turn it off, never on.
         data-agent-secret={on ? undefined : true}
         aria-pressed={on}
-        data-hint={mic.hint}
+        data-hint={
+          other
+            ? mic.hint
+            : withKey(
+                mic.hint ?? mic.label,
+                key
+                  ? (map.byId.audience.style === "hold" ? "Hold " : "Press ") +
+                      key
+                  : "",
+              )
+        }
         onClick={(e) => {
           if (other) void act(0, s.view.board.decks[0], "mic", 0);
           else if (live || e.isTrusted)
@@ -116,7 +129,11 @@ export function AudienceMic({ s, setup }: { s: Snapshot; setup: () => void }) {
           const style = panel.current!.style;
           style.left =
             Math.max(6, Math.min(innerWidth - 386, r.right - 230)) + "px";
-          style.bottom = innerHeight - r.top + 6 + "px";
+          const below = r.bottom < innerHeight - r.top;
+          const inset = (below ? r.bottom : innerHeight - r.top) + 6;
+          style.top = below ? inset + "px" : "auto";
+          style.bottom = below ? "auto" : inset + "px";
+          style.maxHeight = `calc(100vh - ${inset + 6}px)`;
         }}
       >
         <Icon name="down" size={12} />

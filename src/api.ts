@@ -37,8 +37,6 @@ export const blank = "0".repeat(64);
 export const sides: Side[] = [0, 1, 2, 3, 4, 5, 6, 7];
 export const defaultSides = sides.slice(0, 4);
 export const cssSide = (i: number) => "abcdefgh"[i];
-export const hotkey = (i: Side, a: string, b: string) =>
-  (i >= 4 ? "Ctrl+Alt+" : "") + (i & 2 ? "⇧ " : "") + (i % 2 ? b : a);
 const names: Record<string, string> = {
   solo: "Solo",
   host: "Host",
@@ -216,7 +214,15 @@ export type JumpCheck = {
   taps: Tap[];
 };
 export type MidiModel = "FLX4" | "FLX6" | "FLX10";
+export type DeckLayout = { left: number[]; right: number[] };
+export type DeckRouting = {
+  layout: DeckLayout;
+  room?: Side[];
+  active: [number, number];
+  slots: [Side, Side, Side, Side];
+};
 export type Midi = {
+  device?: { model: MidiModel; port: string } | null;
   pickup?: PickupPreferences;
   pinned: boolean;
   check: null | {
@@ -248,6 +254,7 @@ export type Midi = {
   };
   ports: { id: string; label: string }[];
   mapping: {
+    routing?: DeckRouting;
     controls: Record<string, { number: number; port: string; status: number }>;
   };
 };
@@ -451,6 +458,7 @@ export function filterTracks(
     const text = [
       s.artist,
       shownTitle(s),
+      s.tagGroups?.map((t) => t.name).join(" "),
       s.meta?.Comments,
       s.notes?.track,
       s.listRow?.note,

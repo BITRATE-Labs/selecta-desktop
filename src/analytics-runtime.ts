@@ -258,16 +258,15 @@ export function toggleUsage(option: UsageKey, checked: boolean) {
   switch (option) {
     case "usage.selecta":
       next.enabled = checked;
-      next.settings = false;
+      // Only the DJ app shows the notice covering changed setting names.
+      next.settings = checked && !!settingsSource;
       break;
     case "usage.named":
       if (windows) return false;
       next.named = checked;
       break;
-    case "usage.settings":
-      if (!settingsSource) return false;
-      next.settings = checked;
-      break;
+    default:
+      return false;
   }
   if (!configure(next)) return false;
   settingsSource?.touch(option);
@@ -275,7 +274,8 @@ export function toggleUsage(option: UsageKey, checked: boolean) {
 }
 /** The switch was on screen and left on. */
 export function seen() {
-  if (ui.unseen) configure({ enabled: true, named: true, settings: false });
+  if (ui.unseen)
+    configure({ enabled: true, named: true, settings: !!settingsSource });
 }
 let active = false;
 export function activate(page: Surface, source?: UsageSettings) {

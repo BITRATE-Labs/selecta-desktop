@@ -56,6 +56,7 @@ import {
   savedName,
 } from "./welcome";
 import { RoomAudience } from "./audience";
+import { RoomHistory } from "./room-history";
 import "./session.css";
 
 type Ask = {
@@ -67,9 +68,7 @@ type Ask = {
   smart?: boolean;
   replace?: { before: number; mute: boolean };
   epoch?: number;
-  startMuted?: boolean;
   startAtZero?: boolean;
-  catchFader?: boolean;
   confirmed?: (id?: string | null) => void;
 };
 export function ConfirmShare({
@@ -163,8 +162,6 @@ export function ConfirmShare({
                   before: ask.before,
                   emptyOnly: ask.emptyOnly,
                   smart: ask.smart,
-                  muteOnLoad: ask.startMuted,
-                  catch: ask.catchFader,
                   allowRoom: ask.invite,
                 });
               }
@@ -177,14 +174,12 @@ export function ConfirmShare({
                   emptyOnly: ask.emptyOnly,
                   smart: ask.smart,
                   replace: !!ask.replace,
-                  muteOnLoad: ask.replace?.mute || ask.startMuted,
+                  muteOnLoad: !!ask.replace?.mute,
                   startAtZero: ask.startAtZero,
-                  catch: ask.catchFader,
                   allowEdit: exact,
                   allowRoom: ask.invite,
                 });
               await send("control", {
-                catch: ask.catchFader,
                 allowRoom: ask.invite,
                 allowEdit: song.id,
                 change: {
@@ -194,7 +189,7 @@ export function ConfirmShare({
                   empty_only: ask.emptyOnly,
                   smart_before: ask.smart ? ask.before : undefined,
                   replace_before: ask.replace?.before,
-                  mute_on_load: ask.replace?.mute || ask.startMuted,
+                  mute_on_load: !!ask.replace?.mute,
                   start_at_zero: ask.startAtZero,
                 },
               });
@@ -397,17 +392,19 @@ function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
     visible.length,
     g.decks.flatMap((d, i) => (d || s.view.board.decks[i]?.owner ? [i] : [])),
   );
+  const lanes = g.decks.slice(0, count);
+  const empty = lanes.flatMap((d, i) => (d ? [] : [i]));
   return (
     <section className="sharedDecks">
       <div className="roomSubhead">
         <h3>Decks</h3>
       </div>
-      {g.decks.slice(0, count).map((d, i) => {
-        const playing = s.view.board.decks[i].playing;
-        const source = d ? roleName(d.source, g) : "";
-        const state = !d
-          ? "Empty"
-          : interruption
+      <div className="roomDeckList">
+        {lanes.map((d, i) => {
+          if (!d) return null;
+          const playing = s.view.board.decks[i].playing;
+          const source = roleName(d.source, g);
+          const state = interruption
             ? interruption
             : d.failed
               ? "Unavailable"
@@ -418,34 +415,30 @@ function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
                   : playing
                     ? "Playing"
                     : "Ready";
-        const info =
-          d &&
-          (d.failed
+          const info = d.failed
             ? "Ask " + source + " to reload this track"
             : d.waiting && d.waiting_on.length
               ? "Waiting for " +
                 d.waiting_on.map((a) => roleName(a, g)).join(", ")
               : d.incomplete
                 ? "Source offline"
-                : d.artist || source);
-        const extent =
-          d &&
-          (d.prepared === d.pages && d.pages
-            ? "Fully shared"
-            : "Buffered " +
-              clock(d.available[0]) +
-              " to " +
-              clock(d.available[1]));
-        return (
-          <div
-            key={i}
-            className={"sharingTrack " + cssSide(i)}
-            data-hint={extent || undefined}
-          >
-            <span className="deckToken" aria-label={"Deck " + letter(i)}>
-              {letter(i)}
-            </span>
-            {d ? (
+                : d.artist || source;
+          const extent =
+            d.prepared === d.pages && d.pages
+              ? "Fully shared"
+              : "Buffered " +
+                clock(d.available[0]) +
+                " to " +
+                clock(d.available[1]);
+          return (
+            <div
+              key={i}
+              className={"sharingTrack " + cssSide(i)}
+              data-hint={extent || undefined}
+            >
+              <span className="deckToken" aria-label={"Deck " + letter(i)}>
+                {letter(i)}
+              </span>
               <div className="sharedTrackInfo">
                 <div>
                   <strong data-hint-clip>{d.title || "Untitled"}</strong>
@@ -476,25 +469,39 @@ function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
                   )}
                 </span>
               </div>
-            ) : (
-              <span className="noTrack">Empty</span>
-            )}
+            </div>
+          );
+        })}
+        {!!empty.length && (
+          <div className="sharingTrack emptyDecks">
+            <span className="noTrack">Empty</span>
+            {empty.map((i) => (
+              <span
+                key={i}
+                className={"deckToken " + cssSide(i)}
+                aria-label={"Deck " + letter(i)}
+              >
+                {letter(i)}
+              </span>
+            ))}
           </div>
-        );
-      })}
+        )}
+      </div>
     </section>
   );
 }
 function Details({ g, r }: Group) {
   const name = (a: Role) => roleName(a, g);
   return (
-    <details className="connection">
+    <details className="roomSection connection">
       <summary>
         <Icon name="signal" size={15} />
         Connection details
-        {(!!g.during_play || !!g.misses) && (
-          <b className="amber">Audio interrupted</b>
-        )}
+        {g.waiting_for_timing ? (
+          <b className="amber">Waiting for room timing</b>
+        ) : g.during_play || g.misses || g.recovered ? (
+          <b className="amber">Earlier audio gap</b>
+        ) : null}
         <Icon name="down" size={13} />
       </summary>
       <div className="techStats">
@@ -551,7 +558,7 @@ function Details({ g, r }: Group) {
           ))}
         </div>
       )}
-      {!!(g.gaps || g.misses || r.reconnects) && (
+      {!!(g.gaps || g.misses || g.recovered || r.reconnects) && (
         <p className="roomHint">
           {[
             g.gaps
@@ -561,7 +568,10 @@ function Details({ g, r }: Group) {
                 " ms during playback)"
               : "",
             g.misses ? g.misses + " missing samples" : "",
-            g.recovered ? Math.round(g.recovered / 48) + " ms recovered" : "",
+            g.recovered
+              ? Math.round(g.recovered / 48) +
+                " ms skipped on this output to catch up"
+              : "",
             r.reconnects
               ? r.reconnects + " reconnect" + (r.reconnects === 1 ? "" : "s")
               : "",
@@ -582,6 +592,8 @@ function Activity({ g, r, s }: Group & { s: Snapshot }) {
         <DeckActivity g={g} s={s} />
       </div>
       <VoicePanel s={s} />
+      <RoomAudience />
+      <RoomHistory visits={g.visits} />
       <Details g={g} r={r} />
     </div>
   );
@@ -925,7 +937,7 @@ export function RoomSetup({
   return (
     <Pop
       title="B2B room"
-      dismissOutside={
+      dismissal={
         !busy &&
         !joining &&
         !pending &&
@@ -934,6 +946,8 @@ export function RoomSetup({
         step !== "name" &&
         (!invite || r.role !== "solo") &&
         (r.role !== "solo" || name === savedName())
+          ? "any"
+          : "explicit"
       }
       heading={
         r.group && !r.group.ended ? <RoomHeader r={r} g={r.group} /> : undefined
@@ -1160,7 +1174,7 @@ export function RoomSetup({
               {r.invite && <Invite room={r} />}
             </>
           )}
-          {!r.group?.ended && <RoomAudience />}
+          {!r.group && <RoomAudience />}
           {confirmLeave && !r.group?.ended && (
             <div className="leaveCheck">
               <h3>{s.record ? "Save and leave?" : "Leave the room?"}</h3>

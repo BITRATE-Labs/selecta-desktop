@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EntryPoint } from "./beatport";
 import { send, type Library } from "./api";
 import { Icon } from "./icons";
-import { Pop } from "./widgets";
+import { Pop, Logo } from "./widgets";
 import {
   SelectaSignIn,
   useAccountSelection,
@@ -32,6 +32,7 @@ import {
   type Person,
   type Row,
 } from "./selecta-data";
+import { vaultAccount, chooseVault, useVault } from "./vault-state";
 import { resetSync, stopSync, sync, useSync } from "./selecta-sync";
 import { PlaylistSave } from "./selecta-save";
 import { FriendsPanel } from "./selecta-people";
@@ -88,6 +89,7 @@ export function Selecta({
   recording: (entry: EntryPoint, back: () => void) => ReactNode;
 }) {
   const selection = useAccountSelection();
+  const [reviewWhole, review] = useState(!!selection?.whole);
   const [keep, chooseKeep] = useState<Keep | undefined>(selection?.keep);
   const dropKeep = () => chooseKeep(undefined);
   const [linking, link] = useState<Row>();
@@ -97,9 +99,17 @@ export function Selecta({
   const [page, setPage] = useState<Page>();
   const [friend, showFriend] = useState<Person>();
   const [kind, choose] = useState<Tab | undefined>(
-    keep ? "vault" : selection?.friends ? "friends" : undefined,
+    keep || selection?.vault
+      ? "vault"
+      : selection?.friends
+        ? "friends"
+        : undefined,
   );
   const syncing = useSync();
+  const cloud = useVault();
+  useEffect(() => {
+    if (state) vaultAccount(state);
+  }, [state]);
   const [moves, watch] = useState<Moves>();
   const [landed, land] = useState(0);
   const [groups, listGroups] = useState<Groups>();
@@ -183,6 +193,28 @@ export function Selecta({
   }, [online]);
   function act(request: object) {
     warn("");
+    const { op, ids, alone, entries } = request as {
+      op: string;
+      ids?: string[];
+      alone?: boolean;
+      entries?: string[];
+    };
+    if (
+      !alone &&
+      (op === "keep" ||
+        op === "get" ||
+        (cloud.working && op === "stop") ||
+        (op === "retry" && cloud.plan.paused))
+    ) {
+      const edit =
+        op === "keep"
+          ? { uploads: ids, paused: false }
+          : op === "get"
+            ? { downloads: entries, paused: false }
+            : { paused: op === "stop" };
+      void chooseVault(edit).catch((e) => warn(String(e)));
+      return;
+    }
     // Starting answers when the whole queue is done. The poll shows it on the
     // way, and may miss a short one altogether.
     void send<Moves>("selecta_vault", { ...request, member: state?.member })
@@ -272,6 +304,7 @@ export function Selecta({
       const info = await send<Status>("selecta", { op: "disconnect" });
       signal.throwIfAborted();
       reset();
+      review(false);
       dropKeep();
       reload();
       configure(info);
@@ -456,7 +489,18 @@ export function Selecta({
     );
   }
   return (
-    <Pop close={close} title="Selecta account">
+    <Pop
+      close={close}
+      title="Selecta account"
+      heading={
+        state && !state.configured && !state.lab ? (
+          <h2 className="selBrand">
+            <Logo />
+            Selecta account
+          </h2>
+        ) : undefined
+      }
+    >
       <section className="selecta">
         {state?.configured ? (
           <>
@@ -464,9 +508,15 @@ export function Selecta({
               <AccountTabs
                 {...{ state, kind, browse, showPanel, disconnect }}
                 busy={!!job}
-                running={syncing.running}
+                running={syncing.running || cloud.working}
                 changeSync={() =>
-                  syncing.running ? stopSync() : void sync(reload)
+                  cloud.working
+                    ? void chooseVault({ paused: true }).catch((e) =>
+                        warn(String(e)),
+                      )
+                    : syncing.running
+                      ? stopSync()
+                      : void sync(reload)
                 }
               />
             </div>
@@ -508,9 +558,10 @@ export function Selecta({
                   />
                 ) : kind === "vault" ? (
                   <VaultPanel
+                    reviewWhole={reviewWhole}
+                    endReview={() => review(false)}
                     keep={keep}
                     dropKeep={dropKeep}
-                    reload={reload}
                     run={(fn) => run("vault", fn)}
                     busy={!!job}
                     moves={moves}

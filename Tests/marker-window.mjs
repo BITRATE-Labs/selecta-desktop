@@ -37,7 +37,7 @@ await component(
     await until(`!!${prev}`);
     assert.equal(
       await read(`${prev}.getAttribute("aria-description")`),
-      "Memory cues · Loops",
+      "Memory cues · Hot cues · Loops · Auto cues · Section starts · Notes",
     );
     await read(`${prev}.click();${next}.click()`);
     await until("sent.length===2");
@@ -51,12 +51,14 @@ await component(
       })),
     );
     await read(
-      "show({stop_memory:false, stop_hot:true, stop_loops:false, stop_sections:true, stop_notes:true})",
+      "show({stop_memory:false, stop_hot:true, stop_loops:false, stop_auto:false, stop_sections:true, stop_notes:true})",
     );
     await until(
       `${next}.getAttribute("aria-description")==="Hot cues · Section starts · Notes"`,
     );
-    await read("show({stop_memory:false,stop_loops:false})");
+    await read(
+      "show({stop_memory:false,stop_hot:false,stop_loops:false,stop_auto:false,stop_sections:false,stop_notes:false})",
+    );
     await until(`${prev}.disabled&&${next}.disabled`);
 
     const input = 'document.querySelector("textarea")';

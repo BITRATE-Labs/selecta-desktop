@@ -19,9 +19,8 @@ impl Desk {
             "bank" | "pad" | "midi_view" => self.pad_input(cmd, v),
             "library" | "add_rows" | "desktop_closed" | "importing" | "grid_next" | "grid_done"
             | "row" | "demos" | "wanted" | "refuse" => self.files(cmd, v),
-            "edit" | "cues" | "playlist" | "analysis" | "record_phrases" | "cancel_grids" => {
-                self.markers(cmd, v)
-            }
+            "edit" | "cues" | "playlist" | "track_tags" | "analysis" | "record_phrases"
+            | "cancel_grids" => self.markers(cmd, v),
             "join" | "admitted" | "cancel_room" | "offline" => self.connection(cmd, v),
             "privacy" | "previews" | "public_rooms" | "sharing" | "pointer" | "manage" | "lead"
             | "preview" | "react" => self.room_command(cmd, v),
@@ -98,7 +97,12 @@ impl Desk {
             session.status.lock().role == Actor::Solo,
             "Leave the room to preview auto cues"
         );
-        session.live.lock().listen_to_cue(preview)?;
+        if v["library"] == true {
+            let clip = self.core.lib.load(preview.id)?;
+            session.live.lock().listen_to_library_cue(preview, clip)?;
+        } else {
+            session.live.lock().listen_to_cue(preview)?;
+        }
         Ok(Value::Null)
     }
 
@@ -130,6 +134,17 @@ impl Desk {
             }
             "deck_setting" => {
                 core.deck_setting(v)?;
+                Value::Null
+            }
+            "speakers" if v["listener"] == true => {
+                let value = field::<Option<f32>>(v, "value")?;
+                ensure!(
+                    value.is_none_or(|x| (0.0..=2.0).contains(&x)),
+                    "Invalid listener level"
+                );
+                self.listener_volume = value;
+                self.speakers
+                    .set(value.unwrap_or_else(|| core.preferences.get().speakers));
                 Value::Null
             }
             "speakers" => {

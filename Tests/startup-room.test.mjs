@@ -24,6 +24,7 @@ test("startup requires explicit complete settings and strips unrelated fields", 
     { ...preset, version: 2 },
     { ...preset, dj: " " },
     { ...preset, listed: 1 },
+    { ...preset, splitDecks: 1 },
     { ...preset, openControl: undefined },
     { ...preset, requests: false, autoApprove: true },
   ])
@@ -77,6 +78,21 @@ function fixture() {
   }
   return { settings, s, sent, change };
 }
+test("startup confirms automatic deck assignment before publishing", async () => {
+  const f = fixture();
+  const p = { ...preset, splitDecks: true };
+  assert.deepEqual(readPreset(p), p);
+  await configureRoom(
+    p,
+    "expected",
+    async () => f.s,
+    async (change) => {
+      await f.change(change);
+      if (change.action === "split_decks") f.settings.split_decks = {};
+    },
+  );
+  assert.deepEqual(f.sent.slice(-2), ["split_decks", "listing"]);
+});
 test("startup confirms access before either visibility choice", async () => {
   for (const listed of [true, false]) {
     const f = fixture();

@@ -51,10 +51,11 @@ async fn library_index(
 async fn waveform(
     state: tauri::State<'_, Arc<Desk>>,
     id: selecta_engine::Id,
+    detailed: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
     let desk = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        desk.waveform(id)
+        desk.waveform_with_detail(id, detailed.unwrap_or(false))
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })
@@ -477,7 +478,7 @@ fn launch() -> anyhow::Result<()> {
     let mut window_lock = if trial {
         None
     } else {
-        let Some(lock) = invite::claim(&root, initial.as_deref())? else {
+        let Some(lock) = invite::claim(&root, initial.as_ref())? else {
             return Ok(());
         };
         Some(lock)

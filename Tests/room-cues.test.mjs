@@ -46,6 +46,38 @@ test("room decks use the supplier's effective pins and delayed drops without imp
   assert.equal(local.phrases[0].kind, "intro");
   assert.deepEqual(withRoomCues(local, { saved: [] }).source.cues, []);
 });
+test("a room deck uses its live grid over a different local analysis of the same audio", () => {
+  const local = {
+    marks: { bpm: 112, grid: 42 },
+    tagged: true,
+    onGrid: true,
+    has_grid: true,
+    analysis: { bpm: 112 },
+    meta: { SelectaGridSource: "selecta" },
+  };
+  const deck = {
+    marks: { bpm: 172, grid: 75, cue: 355, drop: 912 },
+    has_grid: true,
+  };
+  const view = withRoomCues(
+    local,
+    { saved: [], grid_origin: "rekordbox" },
+    deck,
+  );
+  assert.deepEqual(view.marks, deck.marks);
+  assert.equal(view.analysis, undefined);
+  assert.match(gridHint(view, view.onGrid), /Rekordbox/);
+  const pending = withRoomCues(local, undefined, {
+    ...deck,
+    has_grid: false,
+    no_tempo: true,
+  });
+  assert.equal(pending.onGrid, false);
+  assert.equal(pending.has_grid, false);
+  assert.equal(pending.tagged, false);
+  assert.equal(local.marks.bpm, 112);
+  assert.equal(local.analysis.bpm, 112);
+});
 test("room timing identifies the supplier's grid even over an existing local copy", () => {
   const local = { meta: { SelectaGridSource: "selecta" } };
   const source = { meta: { SelectaGridSource: "provider" } };

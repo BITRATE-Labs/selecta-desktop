@@ -144,6 +144,7 @@ function GeneralOptions({
 }: Pick<Props, "s" | "layout" | "patch" | "preview" | "show">) {
   return (
     <>
+      <Line k="keyboard" onClick={() => show("shortcuts")} />
       <Row id="view.camelot">
         <label>
           {label("view.camelot")}
@@ -219,18 +220,19 @@ function GeneralOptions({
 function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
   return (
     <>
-      <Row id="load.mode load.assisted load.start load.firstAtZero load.muted">
+      <Row id="load.mode load.assisted load.start load.leadIn load.firstAtZero load.muted">
         <LoadOptions />
       </Row>
-      <Row id="sync lock remember smart_load">
+      <Row id="sync lock remember smart_load jog_breaks_sync">
         <DeckDefaults settings={s.deck_settings} />
       </Row>
-      <h3>Previous / next stops at</h3>
+      <h3>CALL and previous / next stop at</h3>
       {(
         [
           "stop_memory",
           "stop_hot",
           "stop_loops",
+          "stop_auto",
           "stop_sections",
           "stop_notes",
         ] as const
@@ -239,10 +241,7 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
           key={setting}
           k={setting}
           id={setting.replace("_", "-")}
-          checked={
-            s.deck_settings[setting] ??
-            (setting === "stop_memory" || setting === "stop_loops")
-          }
+          checked={s.deck_settings[setting] ?? true}
           change={(on) => issue("deck_setting", { setting, on })}
         />
       ))}
@@ -336,7 +335,10 @@ function RoomOptions({
         checked={preload}
         change={onPreload}
       />
-      <p>Hovering a track shares a short preview.</p>
+      <p>
+        Hovering or selecting an unlocked track can send a short preview to
+        everyone in the room. Private tracks are skipped.
+      </p>
       {desktopSetup && (
         <Row id="room.startup">
           <StartupSettings />
@@ -352,9 +354,35 @@ function PrivacyOptions({
   layout,
   patch,
   show,
-}: Pick<Props, "layout" | "patch" | "show">) {
+  preload,
+}: Pick<Props, "layout" | "patch" | "show" | "preload">) {
   return (
     <>
+      {desktopSetup && (
+        <details className="libraryPrivacy">
+          <summary>What stays private in my library?</summary>
+          <p>
+            New tracks found in Music folders start private. One-time imports
+            and linked libraries can be shared unless you lock them.
+          </p>
+          <p>
+            A track lock also covers exact audio copies. A playlist lock
+            protects its tracks and their copies throughout your library while
+            they belong to the playlist. Separate track locks remain when you
+            unlock the playlist. You can explicitly unlock an inherited copy
+            with Unlock this version.
+          </p>
+          <p>
+            Room previews are {preload ? "on" : "off"}. Private tracks skip
+            previews. Choosing Share once and load sends audio for that load.
+            Anyone in the room can record it.
+          </p>
+          <p>
+            Your paired computers can still sync private playlists, markers and
+            notes.
+          </p>
+        </details>
+      )}
       {desktopSetup && analyticsConfigured && (
         <Row id="usage_analytics">
           <AnalyticsPreferences expanded />

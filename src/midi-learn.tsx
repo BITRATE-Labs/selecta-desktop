@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { send, complain, type Snapshot } from "./api";
+import { DialogClose, useDismissal } from "./modal";
 import { WindowTools } from "./window-tools";
 import { Icon } from "./icons";
 import {
@@ -16,6 +17,7 @@ import { Outlines } from "./midi-outlines";
 import { LiveStrip, type TitleOf } from "./live-strip";
 
 type Props = {
+  initial?: string;
   s: Snapshot;
   title: TitleOf;
   close: () => void;
@@ -24,7 +26,7 @@ type Props = {
 type Reply = Pick<MapStatus, "ports" | "session">;
 const ask = (action: string, args: Record<string, unknown> = {}) =>
   send<MapStatus>("binding", { action, ...args });
-export function LearnDecks({ s, title, close, settings }: Props) {
+export function LearnDecks({ s, title, close, settings, initial }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const requests = useRef(0);
   const [status, update] = useState<MapStatus>();
@@ -40,13 +42,21 @@ export function LearnDecks({ s, title, close, settings }: Props) {
     const d = dialog.current!;
     let disposed = false;
     void ask("open")
-      .then((result) => {
+      .then(async (result) => {
         if (disposed) {
           void ask("close").catch(complain);
           return;
         }
         active.current = true;
-        update(result);
+        const selected =
+          initial && result.session
+            ? await ask("select", {
+                ticket: result.session.ticket,
+                target: initial,
+                listen: !custom(result, initial),
+              })
+            : result;
+        if (!disposed) update(selected);
       })
       .catch((e) => {
         if (!disposed) fail(String(e));
@@ -61,7 +71,7 @@ export function LearnDecks({ s, title, close, settings }: Props) {
       d.close();
       if (active.current) void ask("close").catch(complain);
     };
-  }, []);
+  }, [initial]);
   const finished = useRef(close);
   finished.current = close;
   useEffect(() => {
@@ -153,18 +163,15 @@ export function LearnDecks({ s, title, close, settings }: Props) {
   const save = () =>
     act("assign", { reverse, replace: !!conflict }, "Binding saved");
   const pending = !!(proposed || remove);
+  const dismissal = busy ? "locked" : "explicit";
+  const dismiss = () => {
+    if (remove) confirm(false);
+    else if (m?.listening) select("", false);
+    else void end(close);
+  };
+  useDismissal(dialog, dismiss, dismissal);
   return (
-    <dialog
-      ref={dialog}
-      className="mapDesk"
-      aria-label="MIDI Learn"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (remove) confirm(false);
-        else if (m?.listening) select("", false);
-        else void end(close);
-      }}
-    >
+    <dialog ref={dialog} className="mapDesk" aria-label="MIDI Learn">
       <div className="mapHead">
         <div className="mapTitle">
           <h2>
@@ -223,6 +230,7 @@ export function LearnDecks({ s, title, close, settings }: Props) {
           >
             {pending ? "Discard & close" : "Done"}
           </button>
+          <DialogClose close={dismiss} policy={dismissal} />
           <WindowTools />
         </div>
         {status && (

@@ -163,6 +163,9 @@ impl Clock {
         peer.pair = Some(pair);
         peer.coded = listener && (previous || admission == self.members.admission);
         self.links.insert(pair, who);
+        if self.turn.standby.is_none() {
+            self.visits.arrived(&peer.person, fresh);
+        }
         let skip = peer.ports.control.as_ref().is_some_and(|p| p.skip);
         crate::log(format!(
             "room: {who:?} {} as {:?}{}",

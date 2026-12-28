@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "./icons";
 import { bindingName, targets, modeOf } from "./midi-targets";
+export { zoneName } from "./midi-targets";
 
 export type Input = {
   port: string;
@@ -24,6 +25,7 @@ export type Selection = {
   notice: string;
 };
 export type MapStatus = {
+  selected?: number[];
   session: Selection | null;
   ports: { id: string; label: string }[];
   bindings: Record<string, Input>;
@@ -43,6 +45,7 @@ const linked = (a: string) =>
 export const custom = (status: MapStatus, target: string) =>
   status.bindings[target] ?? status.bindings[linked(target)];
 export function native(status: MapStatus, target: string) {
+  if (target.startsWith("left.") || target.startsWith("right.")) return;
   const pair = status.factory[target] ?? status.factory[linked(target)];
   if (!pair || !status.flx.length) return;
   const input = { port: status.flx[0], status: pair[0], number: pair[1] };
@@ -89,13 +92,7 @@ export function Address({
   );
 }
 
-export const zones = ["", ..."abcdefgh", "mix"];
-export const zoneName = (zone: string) =>
-  zone === "mix"
-    ? "Mixer"
-    : zone
-      ? "Deck " + ("abcdefgh".indexOf(zone) + 1)
-      : "All";
+export const zones = ["", "left", "right", ..."abcdefgh", "mix"];
 export function Bindings({
   status,
   select,
@@ -126,7 +123,12 @@ export function Bindings({
       if (
         (kind === "factory" && (!factory || binding)) ||
         (kind === "mine" && !binding) ||
-        (kind === "assigned" && !entry && !needle)
+        (kind === "assigned" &&
+          !entry &&
+          !needle &&
+          zone !== "left" &&
+          zone !== "right" &&
+          !k.startsWith("mix.next"))
       )
         return [];
       const label = bindingName(k);

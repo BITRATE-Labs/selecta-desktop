@@ -345,7 +345,7 @@ fn before(version: u32, events: &[Event], row: &Row) -> usize {
 }
 
 /// Local-only listen request from the cue editor. A preview belongs to
-/// one deck load and one click. It is never a transport event.
+/// one file or deck load and one click. It is never a transport event.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct CuePreview {
     pub side: usize,
@@ -363,6 +363,7 @@ pub struct CuePreview {
 enum ListenSource {
     Sample,
     Cue(CuePreview),
+    LibraryCue(CuePreview),
     File { ticket: u64, offset: u32 },
 }
 

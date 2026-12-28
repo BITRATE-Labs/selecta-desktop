@@ -321,12 +321,23 @@ export const CrateRows = memo(function CrateRows({
     return () => observer.disconnect();
   }, []);
   const selected = rows[index]?.id;
+  const geometry = useRef({ row, head, height });
   useLayoutEffect(() => {
-    const n = root.current!,
-      y = index * row;
-    if (y < n.scrollTop) n.scrollTop = y;
-    if (y + row + head > n.scrollTop + n.clientHeight)
-      n.scrollTop = y + row + head - n.clientHeight;
+    const n = root.current!;
+    if (n.clientHeight <= head) return;
+    const prior = geometry.current;
+    const resized =
+      prior.row !== row || prior.height !== height || prior.head !== head;
+    geometry.current = { row, head, height };
+    // A partial row at both edges can cost a whole track after a resize.
+    // Reveal the selection in whole rows. Scrolling stays pixel-precise.
+    const top = resized
+      ? Math.round(n.scrollTop / prior.row) * row
+      : n.scrollTop;
+    const available = Math.max(1, Math.floor((n.clientHeight - head) / row));
+    const start = Math.max(0, index - available + 1) * row;
+    const next = Math.max(start, Math.min(top, Math.max(0, index) * row));
+    if (next !== n.scrollTop) n.scrollTop = next;
     scroll(n.scrollTop);
   }, [index, row, head, height, selected]);
   // Missing rows went or came back, by a click or with their drive. The rest

@@ -483,7 +483,7 @@ test("a redraw at 125% or 150% scaling shows the same columns again", () => {
           last = x;
           if (!tops.has(x)) tops.set(x, y);
         }
-        // The right edge of one upright column starts the next at the same x.
+        // Tile edges may be clipped. Interior measurements must match.
         for (const [x, y] of [...tops].slice(1, -1)) {
           const key = column + x;
           if (seen.has(key)) {
@@ -502,6 +502,14 @@ test("a redraw at 125% or 150% scaling shows the same columns again", () => {
     ),
     "Classic starts on any pixel, as in 0.7.12",
   );
+});
+
+test("zoomed RGB draws continuous edges instead of horizontal stair steps", () => {
+  const { painted } = strips({ ...lane, span: 2000 }, uneven());
+  const path = painted[0].path;
+  const upper = path.slice(0, 70);
+  assert.ok(upper.every(([x], i) => !i || x > upper[i - 1][0]));
+  assert.ok(new Set(upper.map(([, y]) => y)).size > 45);
 });
 
 test("muting a stem keeps the open look on both layers", () => {

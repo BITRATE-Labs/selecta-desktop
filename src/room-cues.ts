@@ -1,4 +1,4 @@
-import type { Song, PhraseMarker } from "./api";
+import type { Deck, Song, PhraseMarker } from "./api";
 import { ownFirst } from "./markers.ts";
 
 const origins = {
@@ -12,6 +12,7 @@ const origins = {
 export type GridOrigin = keyof typeof origins;
 export function gridOrigin(song: Song): GridOrigin | undefined {
   if ("roomGrid" in song) return song.roomGrid;
+  if (song.mine?.selecta_grid) return "selecta";
   if (song.mine?.pinned?.includes("grid")) return "manual";
   const source = song.meta?.SelectaGridSource;
   if (source && Object.hasOwn(origins, source)) return source as GridOrigin;
@@ -103,10 +104,22 @@ export function cueSnapshot(song: Song): DeckCues {
 }
 
 // Use a deck-only view. Never write another DJ's pins to the local library.
-export function withRoomCues(song: Song, points?: DeckCues): Song {
+export function withRoomCues(
+  song: Song,
+  points?: DeckCues,
+  deck?: Pick<Deck, "marks" | "has_grid" | "no_tempo">,
+): Song {
   const phrases = points?.phrases;
   return {
     ...song,
+    // This exact file may have been tagged or analyzed differently here.
+    // Show the same timing as the room transport, even before cues arrive.
+    ...(deck && {
+      marks: deck.marks,
+      onGrid: !!deck.has_grid,
+      has_grid: !!deck.has_grid,
+      tagged: !deck.no_tempo,
+    }),
     mine: undefined,
     notes: undefined,
     roomGrid: points?.grid_origin,
@@ -127,6 +140,7 @@ export function withRoomCues(song: Song, points?: DeckCues): Song {
     phrases,
     primary_drop: phrases && (primary(phrases, points?.primary_drop) ?? null),
     analysis: undefined,
+    linked_cues: undefined,
     phrase_review: undefined,
     phraseReadOnly: true,
   };

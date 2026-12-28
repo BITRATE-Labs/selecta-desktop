@@ -1,6 +1,6 @@
 // What someone sees who opened a room link to listen: the music, their
 // volume, reactions and a request to play. The whole desk is one button away.
-import { useCallback, useRef, useLayoutEffect } from "react";
+import { useCallback, useRef, useLayoutEffect, useState } from "react";
 import {
   channelLevel,
   complain,
@@ -12,6 +12,7 @@ import {
   type Song,
 } from "./api";
 import { ListenerActions, Reactions } from "./audience";
+import { ListenerVolume } from "./listener-volume";
 import { Icon } from "./icons";
 import { ListenWaves } from "./listen-waves";
 import { current } from "./motion";
@@ -39,7 +40,13 @@ export function ListenDesk({
   useLayoutEffect(() => {
     latest.current = { s, songs };
   });
-  const before = useRef(1);
+  const [volume, setVolume] = useState(1);
+  useLayoutEffect(() => {
+    const listen = (value: number | null) =>
+      void issue("speakers", { listener: true, value }, "speakers");
+    listen(1);
+    return () => listen(null);
+  }, []);
   const read = useCallback((t: number) => {
     const { room, view } = latest.current.s;
     const frame = current();
@@ -68,9 +75,10 @@ export function ListenDesk({
   );
   const group = s.room?.group;
   const host = group?.people.find((p) => p.access === "owner");
-  const volume = Math.sqrt(s.audio.local.speakers);
-  const change = (value: number) =>
-    void issue("speakers", { value: value ** 2 }, "speakers");
+  const change = (value: number) => {
+    setVolume(value);
+    void issue("speakers", { value, listener: true }, "speakers");
+  };
   const ended = group?.ended;
   const online = !!group && !!s.room?.online;
   const leave = () =>
@@ -104,26 +112,14 @@ export function ListenDesk({
               (host && roleName(host.role, group)) ||
               "Live room"}
           </h1>
-          <div className="listenVolume">
-            <button
-              aria-label={volume ? "Mute" : "Unmute"}
-              onClick={() => {
-                if (volume) before.current = volume;
-                change(volume ? 0 : before.current);
-              }}
-            >
+          <ListenerVolume
+            volume={volume}
+            change={change}
+            className="listenVolume"
+            speaker={
               <Icon name={volume ? "speaker" : "speakerOff"} size={19} />
-            </button>
-            <input
-              type="range"
-              aria-label="Volume"
-              aria-valuetext={Math.round(volume * 100) + "%"}
-              min={0}
-              max={100}
-              value={Math.round(volume * 100)}
-              onChange={(e) => change(e.currentTarget.valueAsNumber / 100)}
-            />
-          </div>
+            }
+          />
         </div>
         {ended ? (
           <div className="listenEnded" role="status">
