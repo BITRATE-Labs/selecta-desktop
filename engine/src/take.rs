@@ -416,6 +416,8 @@ pub struct Live {
     pub drop_token: u64,
     /// Independent read-and-reset peak meter for a second display.
     pub monitor_levels: Levels,
+    /// The last rendered block, independent of the desk's peak resets.
+    pub stage_levels: Levels,
     pub mix: Mixer,
     pub clock: Option<RoomClock>,
     pub recorder: Option<Recorder>,

@@ -86,6 +86,39 @@ const check = async (mode, tabs) => {
   assert.deepEqual(stats.bad, [], JSON.stringify(stats));
   return stats;
 };
+async function equalPadSizes() {
+  await size(1920, 1080);
+  await navigate("library=18&decks=2");
+  for (const id of ["viewPrefs", "options-Decks", "deck-count-2", "doneView"]) {
+    await until(`!!pref("${id}")`);
+    await e(`pref("${id}").click()`);
+  }
+  await until('document.querySelectorAll(".bankModes").length===2');
+  const sizes = {};
+  for (const bank of pins) {
+    await e(`[0,1].forEach(i=>switchMode(i,"${bank}"))`);
+    await until(`document.querySelectorAll(".bank.${bank}").length===2`);
+    sizes[bank] = await e(`[0,1].map(i=>{
+      const row=modeRow(i);
+      const box=el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+      return [box(row), ...[...row.parentElement.querySelectorAll(".bankKeys > button")].map(box)];
+    })`);
+    for (const [tabs, ...keys] of sizes[bank]) {
+      assert.equal(keys.length, 8);
+      assert.ok(
+        keys[3][0] + keys[3][2] - keys[0][0] > tabs[2] + 40,
+        `${bank} should use the space beyond the pinned tabs`,
+      );
+    }
+    if (bank === "jump") await shot("two-deck-jump");
+    assert.deepEqual(
+      sizes[bank],
+      sizes.jump,
+      `Keep both pad banks still on ${bank}`,
+    );
+  }
+  await e("padActions.length=0");
+}
 async function widePads() {
   const press = async (id) => {
     const button = 'pref("' + id + '")';
@@ -154,6 +187,7 @@ async function widePads() {
 }
 try {
   await install(setup);
+  await equalPadSizes();
   await size(1920, 1080);
   await navigate("library=18");
   await until('!!document.querySelector(".bankTab")');

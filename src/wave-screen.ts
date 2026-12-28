@@ -1,5 +1,12 @@
 import { current, listen } from "./motion";
-import { Painter, swingsOf, type Lane, type Bands } from "./wave-painter";
+import {
+  Painter,
+  sameDrawing,
+  swingsOf,
+  type Lane,
+  type Bands,
+} from "./wave-painter";
+import type { Anchor } from "./transport-view";
 import { detailOf } from "./wave-envelope";
 import type { Drawing } from "./wave-worker";
 
@@ -43,7 +50,10 @@ function renderer() {
           waiting = undefined;
         }
       };
-      unsubscribe = listen((frame) => post({ op: "tick", frame }));
+      unsubscribe = listen((frame) => {
+        for (const surface of surfaces) surface.sync(frame);
+        post({ op: "tick", frame });
+      });
     } catch {
       fallback();
     }
@@ -74,6 +84,7 @@ export class Screen {
   private raf = 0;
   private lane?: Lane;
   private data?: Bands;
+  private sentPos?: number;
   constructor(
     private box: HTMLDivElement,
     // Only the overview has a canvas of its own for the markers.
@@ -114,20 +125,37 @@ export class Screen {
   }
   set(lane: Lane, bins: Bands) {
     const data = this.data === bins ? undefined : bins;
+    const previous = this.lane;
     this.lane = lane;
     this.data = bins;
+    if (!data && previous && sameDrawing(previous, lane)) {
+      if (previous.pos === lane.pos) return;
+      if (!this.painter) return this.sync(current());
+    }
     if (this.painter) {
       this.painter.setup(lane, data);
       this.queue();
-    } else
-      post({
-        op: "set",
-        n: this.n,
-        lane,
-        data,
-        swings: data && swingsOf(data),
-        detail: data && detailOf(data),
-      });
+    } else this.publish(lane, data);
+  }
+  // While atScreen follows this deck, a new snapshot position is only a
+  // fallback. Flush it before the first tick that can actually use it.
+  sync(frame?: Anchor) {
+    const lane = this.lane;
+    if (!lane || this.sentPos === lane.pos) return;
+    const head = frame?.decks[lane.side];
+    if (!lane.fixed && head?.id === lane.id && head.rev === lane.rev) return;
+    this.publish(lane);
+  }
+  private publish(lane: Lane, data?: Bands) {
+    this.sentPos = lane.pos;
+    post({
+      op: "set",
+      n: this.n,
+      lane,
+      data,
+      swings: data && swingsOf(data),
+      detail: data && detailOf(data),
+    });
   }
   close() {
     surfaces.delete(this);

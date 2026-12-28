@@ -79,6 +79,8 @@ export type Scene = {
   /** Separate GPU history for surfaces drawn in the same browser document. */
   shaderScope?: object;
   performance?: PreviewPerformance;
+  /** Private embedded monitors only. Program keeps full waveform detail. */
+  monitorScale?: number;
   frame?: Anchor;
   t: number;
   /** Decks the app reports; zones past this draw a placeholder. */

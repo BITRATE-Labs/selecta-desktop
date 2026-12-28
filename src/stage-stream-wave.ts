@@ -6,7 +6,14 @@ import { DeckWave } from "./stage-wave";
 
 // A draft and the two sides of a Take may all use the same layer id.
 // Keep at most two scroll tiles per layer, released with its parsed layout.
-type Strip = { query: Zone; waves: DeckWave[] };
+type Caption = {
+  name: string;
+  font: string;
+  width: number;
+  title: string;
+  end: number;
+};
+type Strip = { query: Zone; waves: DeckWave[]; captions: Caption[] };
 const strips = new WeakMap<Zone, Strip>();
 
 function publicWave(d?: DeckView): d is DeckView {
@@ -59,16 +66,30 @@ export function inlineDecks(layout: Layout, s: Scene) {
   return wave ? sources(wave, s, { ...wave }) : [];
 }
 
-function caption(ctx: Ctx, d: DeckView, w: number, h: number, color: string) {
+function caption(
+  ctx: Ctx,
+  d: DeckView,
+  w: number,
+  h: number,
+  color: string,
+  cache: Caption[],
+  row: number,
+) {
   const size = Math.min(w * 0.023, h * 0.74);
   const name = d.title?.trim();
   if (size < 10 || !name) return;
   const inset = w * 0.023;
-  ctx.font = face(size, 700);
+  const font = face(size, 700);
+  ctx.font = font;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  const title = fit(ctx, name, w * 0.32);
-  const end = inset + ctx.measureText(title).width;
+  let line = cache[row];
+  if (!line || line.name !== name || line.font !== font || line.width !== w) {
+    const title = fit(ctx, name, w * 0.32);
+    const end = inset + ctx.measureText(title).width;
+    line = cache[row] = { name, font, width: w, title, end };
+  }
+  const { title, end } = line;
   const shade = ctx.createLinearGradient(end, 0, end + w * 0.085, 0);
   shade.addColorStop(0, "#060b14fa");
   shade.addColorStop(1, "#060b1400");
@@ -111,7 +132,7 @@ export function streamWave(
   if (w < 8 || h < 8) return;
   let strip = strips.get(zone);
   if (!strip) {
-    strip = { query: { ...zone }, waves: [] };
+    strip = { query: { ...zone }, waves: [], captions: [] };
     strips.set(zone, strip);
   }
   const tracks = sources(zone, s, strip.query);
@@ -119,9 +140,11 @@ export function streamWave(
   const row = h / tracks.length;
   const inset = Math.round(row * 0.05);
   const trace = Math.floor(row) - 2 * inset;
-  // Even a full-frame 4K zone only needs two narrow waveform tiles.
-  const width = Math.min(1920, Math.floor(w));
-  const height = Math.min(160, trace);
+  // A monitor can be much smaller than its layout. Keep the same beat span
+  // and playhead, but only trace the columns the monitor can show.
+  const scale = s.monitorScale ?? 1;
+  const width = Math.max(1, Math.min(1920, Math.ceil(Math.floor(w) * scale)));
+  const height = Math.max(1, Math.min(160, Math.ceil(trace * scale)));
   ctx.fillStyle = "#040913bf";
   ctx.fillRect(0, 0, w, h);
   ctx.save();
@@ -166,7 +189,7 @@ export function streamWave(
           nowPlaying(ctx, [d], width, height, layout);
           ctx.restore();
         }
-      } else caption(ctx, d, w, row, titleColor);
+      } else caption(ctx, d, w, row, titleColor, strip.captions, i);
     }
     ctx.translate(0, row);
   }

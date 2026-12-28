@@ -1,5 +1,13 @@
 import { bandChange, masterDynamics } from "./dynamics-curve";
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import { send, HZ, type EqPoint, type Frame } from "./api";
 export const basePoints: EqPoint[] = [
   63, 125, 250, 500, 1000, 2000, 4000, 8000,
@@ -16,6 +24,20 @@ const clamp = (v: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, v));
 const label = (v: number) => (v <= -100 ? "−∞" : v.toFixed(1));
 type Levels = { peak: number; rms: number; bands: number[] };
+const frequencies = Array.from({ length: 30 }, (_, i) =>
+  Math.round(20 * 2 ** ((i + 0.5) / 3)),
+);
+function readings(meter?: Levels) {
+  return {
+    peak: label(meter?.peak ?? -120),
+    rms: label(meter?.rms ?? -120),
+    hot: (meter?.peak ?? -120) > 0,
+    hints: frequencies.map(
+      (hz, i) => hz + " Hz · " + label(meter?.bands[i] ?? -120) + " dBFS",
+    ),
+  };
+}
+const quiet = readings();
 function trace(height: (i: number) => number) {
   let path = "M0 " + height(0).toFixed(2);
   for (let i = 0; i < 29; i++) {
@@ -39,7 +61,7 @@ const busName = {
 };
 type Bus = keyof typeof busName;
 type Target = {
-  display: (levels: Levels | undefined) => void;
+  display: (next: typeof quiet) => void;
   dynamics: () => number[][] | undefined;
   draw: (path: string, up: string, down: string) => void;
 };
@@ -133,11 +155,12 @@ function runSpectrum(bus: Bus, targets: Set<Target>) {
         speakers: bus === "speakers",
       });
       if (!active) return;
-      targets.forEach((target) => target.display(next));
+      const text = readings(next);
+      targets.forEach((target) => target.display(text));
       target = next.bands;
     } catch {
       if (!active) return;
-      targets.forEach((target) => target.display(undefined));
+      targets.forEach((target) => target.display(quiet));
       target = [];
     }
     if (!frame) {
@@ -167,30 +190,74 @@ export function Spectrum({
     bus === "master"
       ? masterDynamics(view.board.output, view.levels)
       : undefined;
-  const [meter, display] = useState<Levels>();
   const latest = useRef(dynamics);
   useEffect(() => {
     latest.current = dynamics;
   }, [dynamics]);
+  return (
+    <SpectrumPlot
+      bus={bus}
+      compact={compact}
+      dynamics={!!dynamics}
+      latest={latest}
+    />
+  );
+}
+
+// Deck positions change on every snapshot. The chart's structure changes
+// only when switching bus, layout or dynamics mode.
+const SpectrumPlot = memo(function SpectrumPlot({
+  bus,
+  compact,
+  dynamics,
+  latest,
+}: {
+  bus: Bus;
+  compact: boolean;
+  dynamics: boolean;
+  latest: RefObject<number[][] | undefined>;
+}) {
+  const area = useRef<HTMLDivElement>(null);
+  const peak = useRef<HTMLOutputElement>(null);
+  const rms = useRef<HTMLOutputElement>(null);
   const higher = useRef<SVGPathElement>(null),
     lower = useRef<SVGPathElement>(null);
   const line = useRef<SVGPathElement>(null);
   const fill = useRef<SVGPathElement>(null);
   const gradient = useId();
-  useEffect(
-    () =>
-      subscribe(bus, {
-        display,
-        dynamics: () => latest.current,
-        draw(path, up, down) {
+  useEffect(() => {
+    const bins = area.current!.querySelectorAll("i");
+    let previous: typeof quiet | undefined;
+    let base = "";
+    return subscribe(bus, {
+      // Update the readouts on the bus clock alongside the paths. Neither
+      // plot needs a React render for a new level or a changing hover hint.
+      display(next) {
+        if (peak.current && next.peak !== previous?.peak)
+          peak.current.value = next.peak;
+        if (peak.current && next.hot !== previous?.hot)
+          peak.current.classList.toggle("bad", next.hot);
+        if (rms.current && next.rms !== previous?.rms)
+          rms.current.value = next.rms;
+        for (let i = 0; i < bins.length; i++)
+          if (next.hints[i] !== previous?.hints[i])
+            bins[i].dataset.hint = next.hints[i];
+        previous = next;
+      },
+      dynamics: () => latest.current,
+      draw(path, up, down) {
+        if (path !== base) {
           line.current?.setAttribute("d", path);
           fill.current?.setAttribute("d", path + " V100 H0 Z");
-          higher.current?.setAttribute("d", up);
-          lower.current?.setAttribute("d", down);
-        },
-      }),
-    [bus],
-  );
+          base = path;
+        }
+        if (higher.current && higher.current.getAttribute("d") !== up)
+          higher.current.setAttribute("d", up);
+        if (lower.current && lower.current.getAttribute("d") !== down)
+          lower.current.setAttribute("d", down);
+      },
+    });
+  }, [bus, compact, latest]);
   function caption() {
     return (
       <figcaption>
@@ -206,15 +273,12 @@ export function Spectrum({
         )}
         {!compact && (
           <span>
-            RMS <output>{label(meter?.rms ?? -120)}</output>
+            RMS <output ref={rms}>{quiet.rms}</output>
           </span>
         )}
         <span>
           {!compact && "Peak "}
-          <output className={(meter?.peak ?? -120) > 0 ? "bad" : ""}>
-            {label(meter?.peak ?? -120)}
-          </output>{" "}
-          dBFS
+          <output ref={peak}>{quiet.peak}</output> dBFS
         </span>
       </figcaption>
     );
@@ -228,6 +292,7 @@ export function Spectrum({
     >
       {caption()}
       <div
+        ref={area}
         className="spectrumCurve"
         role="img"
         aria-label="Output power by one-third octave from 20 Hz to 20 kHz"
@@ -267,11 +332,9 @@ export function Spectrum({
             </g>
           )}
         </svg>
-        {Array.from({ length: 30 }, (_, i) => {
-          const v = meter?.bands[i] ?? -120;
-          const hz = Math.round(20 * 2 ** ((i + 0.5) / 3));
-          return <i key={i} data-hint={hz + " Hz · " + label(v) + " dBFS"} />;
-        })}
+        {quiet.hints.map((hint, i) => (
+          <i key={i} data-hint={hint} />
+        ))}
       </div>
       <div className="spectrumLegend">
         {(compact
@@ -285,7 +348,7 @@ export function Spectrum({
       </div>
     </figure>
   );
-}
+});
 
 // Plot the response of the actual cascaded filters, not a spline through the
 // controls. Overlapping bells add in dB. A shelf handle sets its plateau.

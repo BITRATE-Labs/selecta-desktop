@@ -495,6 +495,7 @@ function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
   const state = {
     clear,
     performance: preview,
+    monitorScale: embedded ? Math.min(1, width / w) : undefined,
     windowFrame,
     frame,
     t,

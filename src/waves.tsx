@@ -294,17 +294,25 @@ export function Wave({
   const length = d.length,
     id = d.id,
     rev = d.rev;
-  // The overview moves by a small fraction of a pixel per update. Keep its
-  // extent and cursor on the same clock as the detail, without layout reads.
+  // Keep the same pixel cache and transport subscription when a slower
+  // snapshot advances the fallback position within the same track.
+  const cursor = useRef<{ pos: number; paint?: () => void }>({ pos });
+  useLayoutEffect(() => {
+    if (!overview) return;
+    cursor.current.pos = pos;
+    cursor.current.paint?.();
+  }, [overview, pos]);
   useLayoutEffect(() => {
     if (!overview || !length || !bounds[0]) return;
     const line = needle.current,
       shade = past.current;
     if (!line || !shade) return;
-    const wave = { side: i, length, id, rev, pos, fixed };
+    const state = cursor.current;
+    const wave = { side: i, length, id, rev, pos: state.pos, fixed };
     let last = -1;
-    return listen((frame) => {
-      const at = atScreen(frame, wave, now()) / length;
+    state.paint = () => {
+      wave.pos = state.pos;
+      const at = atScreen(current(), wave, now()) / length;
       // Whole screen pixels only. A playing track crosses a few a second, and
       // each move makes the window lay out its layers again.
       const x = Math.round(at * bounds[0] * scale) / scale;
@@ -312,8 +320,13 @@ export function Wave({
       last = x;
       line.style.transform = "translate3d(" + (x - 1) + "px,0,0)";
       shade.style.transform = "scaleX(" + x / bounds[0] + ")";
-    });
-  }, [overview, length, id, rev, pos, fixed, i, bounds, scale]);
+    };
+    const stop = listen(state.paint);
+    return () => {
+      stop();
+      state.paint = undefined;
+    };
+  }, [overview, length, id, rev, fixed, i, bounds, scale]);
   useLayoutEffect(() => {
     const s = new Screen(node.current!, marks.current);
     screen.current = s;

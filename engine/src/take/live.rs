@@ -304,6 +304,7 @@ impl Live {
             && !clock.can_render(self.mix.frame, out.len())
         {
             clock.note_wait(&self.mix, out.len(), self.recorder.is_some());
+            self.stage_levels = Levels::default();
             out.fill(Output::default());
             self.ramp.apply(out, true);
             self.spectrum.write(out);
@@ -370,6 +371,7 @@ impl Live {
         self.send_mic(out, &input, on_air);
         self.over.apply(out);
         self.loud = row.levels.master > AUDIBLE;
+        self.stage_levels = row.levels;
         self.monitor_levels.merge(row.levels);
         self.spectrum.write(out);
         self.credit_plays(&row, held, &input);

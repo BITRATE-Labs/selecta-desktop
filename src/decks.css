@@ -703,10 +703,7 @@ footer .zoom button {
   max-width: 52rem;
   container: bank/inline-size;
 }
-/* Keep pinned tabs still when switching between short and named pads. */
-.bank:not(.hot, .sampler) {
-  max-width: var(--bank-width);
-}
+/* Keep the tabs near Play. All banks use the same space for their pads. */
 .bankModes {
   max-width: calc(var(--bank-width) - 4px);
 }

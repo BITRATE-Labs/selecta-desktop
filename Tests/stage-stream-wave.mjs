@@ -101,11 +101,95 @@ await component(
       }
       return true;
     };
+    // A private monitor shows the same layout in fewer backing pixels.
+    // Count actual painter work, independent of machine speed and frame rate.
+    window.streamWork=(scale,custom=false)=>{
+      const layout=parseLayout(${JSON.stringify(streamLayout)});
+      const z=layout.zones.find(z=>z.content==="waveform");
+      if(custom) z.id="Waveform4";
+      const canvas=document.createElement("canvas");
+      canvas.width=1280*scale; canvas.height=720*scale;
+      const pen=canvas.getContext("2d",{willReadFrequently:true});
+      pen.scale(scale,scale);
+      const measure=pen.measureText.bind(pen), draw=pen.drawImage.bind(pen), fill=pen.fillText.bind(pen);
+      let reads=0, pixels=0, words=[], ink;
+      pen.measureText=(text)=>{reads++;return measure(text)};
+      pen.drawImage=(image,...args)=>{pixels+=image.width*image.height;draw(image,...args)};
+      pen.fillText=(text,...args)=>{
+        if(words.length===1) ink=pen.fillStyle;
+        words.push(text);
+        fill(text,...args);
+      };
+      const decks=packet.decks.slice(0,2).map((d,index)=>({
+        ...d,index,bins:bins[index],heard:true,onAir:true,privateTrack:false,
+        title:"Example title ".repeat(7)+index, dj:"Example credit ".repeat(3)+index
+      }));
+      function tick(at,width=z.w){
+        words=[];
+        const s={t:at,count:2,deck:({deck})=>decks[deck],monitorScale:scale<1?scale:undefined};
+        decks.forEach(d=>d.pos+=1600);
+        drawWaveform(pen,z,s,width,z.h,layout);
+        return words;
+      }
+      const labels=tick(0);
+      const first=reads;
+      let steady=true;
+      for(let frame=1;frame<30;frame++){
+        const next=tick(frame*1000/30);
+        steady &&= next.length===(custom?2:6) && next.every((word,i)=>word===labels[i]);
+      }
+      const work={first,reads,pixels,steady};
+      Object.assign(decks[0],{title:"New title",dj:"Two"});
+      const changed=tick(1000);
+      decks[0].privateTrack=true;
+      const hidden=tick(1033);
+      const before=reads;
+      tick(1066,z.w/2);
+      const resized=reads>before;
+      layout.deckColors[1]="#ffffff";
+      tick(1100);
+      return {...work,changed,hidden,resized,ink};
+    };
   `,
   },
   async ({ call, read, navigate, until, logs }) => {
     await navigate();
     await until("!!window.paint");
+    const [program, monitor] = await read("[streamWork(1),streamWork(0.25)]");
+    for (const work of [program, monitor]) {
+      assert.ok(work.first > 0 && work.steady);
+      assert.equal(work.reads, work.first, "Fit unchanged credits only once");
+      assert.deepEqual(work.changed.slice(0, 3), ["1", "New title", "DJ Two"]);
+      assert.equal(work.hidden.length, 3);
+      assert.equal(work.hidden[0], "2");
+      assert.match(work.hidden[1], /^Example title/);
+      assert.match(work.hidden[2], /^DJ Example/);
+      assert.ok(work.resized, "Resizing the strip refits the credit");
+      assert.equal(work.ink, "#ffffff");
+    }
+    const editorStrip = await read("streamWork(1,true)");
+    assert.ok(
+      editorStrip.first > 0 && editorStrip.steady && editorStrip.resized,
+    );
+    assert.equal(
+      editorStrip.reads,
+      editorStrip.first,
+      "Refit a editorStrip waveform title only when it changes",
+    );
+    assert.equal(editorStrip.changed[0], "New title");
+    assert.equal(editorStrip.hidden.length, 1);
+    assert.match(editorStrip.hidden[0], /^Example title/);
+    assert.equal(program.pixels, 30 * 2 * 1280 * 58);
+    assert.equal(monitor.pixels, 30 * 2 * 320 * 15);
+    console.log(
+      "Two decks over 30 frames",
+      program.reads,
+      "measurements,",
+      program.pixels,
+      "Program waveform pixels,",
+      monitor.pixels,
+      "monitor waveform pixels.",
+    );
     const paint = (options) => read("paint(" + JSON.stringify(options) + ")");
     async function save(name) {
       if (!pictures) return;

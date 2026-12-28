@@ -67,10 +67,15 @@ function sameRows<T>(
   return a.every((row, i) => equal(row, b[i]));
 }
 
-function sameOverlay(a: Lane, b: Lane) {
+export function sameOverlay(a: Lane, b: Lane) {
   return (
     a.cue === b.cue &&
-    a.mixTags === b.mixTags &&
+    sameRows(
+      a.mixTags,
+      b.mixTags,
+      (x, y) =>
+        x.at === y.at && x.color === y.color && x.offMaster === y.offMaster,
+    ) &&
     a.markers === b.markers &&
     a.loopPin === b.loopPin &&
     a.loop_in === b.loop_in &&

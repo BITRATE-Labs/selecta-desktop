@@ -7,6 +7,33 @@ use std::{
 };
 
 #[test]
+fn stage_keeps_the_last_block_across_desk_meter_reads() {
+    let mut live = Live::default();
+    let id = Id([12; 32]);
+    live.mix.board.decks[0] = Deck {
+        id,
+        length: 48_000,
+        fader: 1.,
+        playing: true,
+        ..Default::default()
+    };
+    live.mix.clips[0] = Some(Arc::new(Clip::new(id, vec![[0.2; 2]; 48_000])));
+    let mut out = [Output::default(); BLOCK];
+    for _ in 0..8 {
+        live.render(&mut out);
+    }
+    assert!(live.mix.levels.take().master > 0.);
+    assert_eq!(live.mix.levels.master, 0.);
+    assert!(live.stage_levels.master > 0.);
+    assert!(live.stage_levels.a > 0.);
+    live.mix.board.decks[0].playing = false;
+    for _ in 0..16 {
+        live.render(&mut out);
+    }
+    assert_eq!(live.stage_levels.a, 0.);
+}
+
+#[test]
 fn replay_freezes_phrases_at_load_and_at_edits() {
     use phrases::{Kind, Origin, PhraseMarker};
     let root = scratch("phrase-history");

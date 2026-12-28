@@ -17,7 +17,7 @@ import {
   waveScale,
 } from "./wave-envelope";
 import { waveStart, type WaveNote, type WaveSection } from "./wave-markers";
-import { WaveOverlay, margin, type Context } from "./wave-overlay";
+import { WaveOverlay, margin, sameOverlay, type Context } from "./wave-overlay";
 export { keepSwings, swingsOf };
 // Rust sends peak, bass, body and treble in that order for each bin.
 export type Bands = Uint8Array;
@@ -375,6 +375,18 @@ function unchanged(a: Lane, b: Lane) {
     a.overview === b.overview
   );
 }
+/** The transport supplies position independently of the desk's snapshots. */
+export function sameDrawing(a: Lane, b: Lane) {
+  return (
+    a.side === b.side &&
+    a.fixed === b.fixed &&
+    a.playhead === b.playhead &&
+    a.split === b.split &&
+    unchanged(a, b) &&
+    sameOverlay(a, b)
+  );
+}
+
 /** The fewest screen pixels, up to `most`, that hold a whole number of
  * drawing columns. A strip that starts on such a step shows the same lines
  * after each redraw. At 125% or 150% scaling, any other start picks other

@@ -30,7 +30,7 @@ class Canvas {
 globalThis.OffscreenCanvas = Canvas;
 globalThis.Path2D = class {};
 globalThis.document = { createElement: () => new Canvas() };
-globalThis.window = new EventTarget();
+globalThis.window = new globalThis.EventTarget();
 const {
   module: { Painter },
 } = await runnerImport("./src/wave-painter.ts");
@@ -140,13 +140,20 @@ test("a stopped deck repaints for a changed note or look without measuring at ev
     ],
   };
   const draw = () => {
-    painter.setup(structuredClone(current));
+    painter.setup(globalThis.structuredClone(current));
     return painter.draw(undefined, 0).painted;
   };
   drawn.length = 0;
   assert.equal(draw(), true);
   assert.deepEqual(words(), ["Private", "Turn down"]); // The phrase gives way.
   assert.equal(draw(), false);
+  current.mixTags = [{ at: 300, color: "#aabbcc" }];
+  assert.equal(draw(), true);
+  assert.equal(draw(), false, "cloning a mix mark preserves its appearance");
+  current.mixTags[0].offMaster = true;
+  assert.equal(draw(), true);
+  current.mixTags[0].at++;
+  assert.equal(draw(), true);
   current.notes = [{ ...flags[0], note: "Turn left" }];
   assert.equal(draw(), true);
   assert.equal(words().at(-1), "Turn left");

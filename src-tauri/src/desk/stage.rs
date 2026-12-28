@@ -479,7 +479,7 @@ impl Desk {
             Mode::Active(s) => {
                 let (board, levels) = {
                     let live = s.live.try_lock()?;
-                    (live.mix.board, live.mix.levels)
+                    (live.mix.board, live.stage_levels)
                 };
                 let mut room = vec![None; board.decks.len()];
                 let status = s.status.try_lock()?;
