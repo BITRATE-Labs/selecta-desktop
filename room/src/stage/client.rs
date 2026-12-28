@@ -71,6 +71,12 @@ struct Client {
     results: Receiver<Done>,
     jobs: Sender<(Key, LoadJob)>,
     previews: Sender<(Key, LoadJob)>,
+    // Releasing delay lines can take several clock intervals on Windows.
+    // Desktop loaders do this between jobs, outside the timing thread.
+    retired: Option<Sender<Box<Mixer>>>,
+    /// Drawing a received waveform may wait for a loader. Publishing
+    /// its audio and confirming the next clock message must not wait.
+    waveforms: Option<Sender<(std::sync::Weak<Clip>, usize)>>,
     /// None without threads.
     own_jobs: Option<Sender<own::Job>>,
     own: HashMap<Id, own::Own>,
@@ -189,10 +195,16 @@ pub(super) fn open(
         Client::new(lib, route, name, profile, faults, random());
     client.epoch = Some(Instant::now());
     let done = client.done.clone();
+    let (retire, retired) = bounded(1);
+    client.retired = Some(retire);
+    let (draw, waveforms) = bounded(2 * media::DEPTH);
+    client.waveforms = Some(draw);
     // Always leave a loader available for explicit deck choices. The other
     // loader checks for foreground work before taking another preview.
     for worker in 0..2 {
         let work = work.clone();
+        let retired = retired.clone();
+        let waveforms = waveforms.clone();
         let low = if worker == 0 {
             crossbeam_channel::never()
         } else {
@@ -203,10 +215,25 @@ pub(super) fn open(
         thread::Builder::new()
             .name("room-prepare".into())
             .spawn(move || {
-                while let Ok((key, job)) = crossbeam_channel::select_biased! {
-                    recv(work) -> msg => msg,
-                    recv(low) -> msg => msg,
-                } {
+                loop {
+                    let request = crossbeam_channel::select_biased! {
+                        recv(work) -> msg => msg,
+                        recv(retired) -> old => match old {
+                            Ok(mix) => { drop(mix); continue; }
+                            Err(_) => break,
+                        },
+                        recv(low) -> msg => msg,
+                        recv(waveforms) -> job => match job {
+                            Ok((clip, page)) => {
+                                if let Some(clip) = clip.upgrade() {
+                                    clip.measure(page);
+                                }
+                                continue;
+                            }
+                            Err(_) => break,
+                        },
+                    };
+                    let Ok((key, job)) = request else { break };
                     if !job.claim() {
                         continue;
                     }
@@ -285,6 +312,8 @@ impl Client {
             results,
             jobs,
             previews,
+            retired: None,
+            waveforms: None,
             own_jobs: None,
             own: Default::default(),
             fetched: Default::default(),
@@ -565,7 +594,7 @@ impl Client {
                 let now = self.now();
                 match &a {
                     // A quantised press is never merged with a move.
-                    Local::Change(m, false) if continuous(m) && !m.next_beat => {
+                    Local::Change(m, Delivery::Once) if continuous(m) && !m.next_beat => {
                         let slot = self
                             .settling
                             .iter_mut()
@@ -596,10 +625,15 @@ impl Client {
         }
         let ticket = self.ticket;
         let preview = matches!(a, Local::Prime(..));
+        let masked = matches!(a, Local::Change(_, Delivery::HideTitle));
         let mut card = |entry: Entry| {
             let id = entry.id;
             let mut c = Card::from_entry(entry);
-            c.sound = self.lib.sound(id);
+            if masked {
+                c.mask();
+            } else {
+                c.sound = self.lib.sound(id);
+            }
             self.approved.insert(ticket, (id, preview));
             while self.approved.len() > 128 {
                 self.approved.pop_first();
@@ -687,7 +721,7 @@ impl Client {
             Local::Lead(m) => link.control.send(&Msg::Lead(m)),
             Local::React(kind) => link.control.send(&Msg::React(kind)),
             Local::Manage(m) => link.control.send(&Msg::Manage(m)),
-            Local::Change(mut m, retry) => {
+            Local::Change(mut m, delivery) => {
                 let label = if m.op == Op::Select {
                     number_selection(&mut m, &mut self.issued, &self.live.lock().mix.forecast().2)?;
                     Some(card(self.lib.lookup(m.id)?))
@@ -700,7 +734,7 @@ impl Client {
                     card: label.map(Box::new),
                 };
                 link.control.send(&msg)?;
-                if retry {
+                if delivery == Delivery::Retry {
                     link.control.send(&msg)?
                 }
                 Ok(())
@@ -715,6 +749,12 @@ impl Client {
             peaks: media::overview(clip),
             audio: None,
             grid: self.lib.first_grid(clip.id),
+        }
+    }
+    fn retire(&self, mix: impl Into<Box<Mixer>>) {
+        // A browser has no loader. Never wait for one or build up a backlog.
+        if let Some(retired) = &self.retired {
+            let _ = retired.try_send(mix.into());
         }
     }
     fn complete(&mut self, link: &SessionLink, d: Done) -> Result<()> {
@@ -735,7 +775,7 @@ impl Client {
                 self.own_copies(link)?;
             }
             Done::Warm(pair, result) if pair == link.pair => {
-                let mut mix = *result?;
+                let mut mix = result?;
                 while let Some(p) = self.waiting.pop_front() {
                     ensure!(
                         p.event.at >= mix.frame && p.event.seq == mix.seq + 1,
@@ -751,7 +791,8 @@ impl Client {
                 let mut live = self.live.lock();
                 let l = &mut *live;
                 mix.phones = l.mix.phones;
-                let previous = std::mem::replace(&mut l.mix, mix);
+                std::mem::swap(&mut l.mix, &mut *mix);
+                let previous = mix;
                 let ended = if l
                     .recorder
                     .as_mut()
@@ -768,7 +809,7 @@ impl Client {
                     .unwrap()
                     .start(at, self.playout.frames() - flight);
                 drop(live);
-                drop(previous);
+                self.retire(previous);
                 if let Some(rec) = ended {
                     self.split(rec)
                 }

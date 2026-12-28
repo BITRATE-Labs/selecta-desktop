@@ -331,7 +331,7 @@ export function TimingTools({
   const toggles = layout.sync || layout.keyLock;
   if (!masterRow && !toggles) return null;
   return (
-    <div className="helpers">
+    <div data-pointer-group="tempo-tools" className="helpers">
       {masterRow && (
         <div className="masterRow">
           {layout.sync && (

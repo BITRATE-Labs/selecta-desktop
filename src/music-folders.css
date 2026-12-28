@@ -146,3 +146,17 @@ dialog:has(> .musicRoots) {
     position: static;
   }
 }
+
+.folderPrivacy {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  flex: 1 1 25rem;
+}
+.folderPrivacy input {
+  margin-top: 0.3rem;
+}
+.folderPrivacy small {
+  display: block;
+  color: var(--muted);
+}

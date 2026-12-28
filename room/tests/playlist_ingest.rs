@@ -44,6 +44,67 @@ fn apply(app: &Path, body: &Value) -> Value {
     assert_eq!(saved["after"], preview["after"]);
     saved
 }
+
+fn tool_layout(
+    dir: &Path,
+    installed: bool,
+) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let (app, base) = if installed {
+        (dir.join("Programs/Selecta"), dir.join("Selecta/Data"))
+    } else {
+        let launcher = dir.join("Portable");
+        fs::create_dir(&launcher)?;
+        fs::write(launcher.join("Selecta.exe"), b"")?;
+        (
+            launcher.join("Versions").join("a".repeat(64)),
+            launcher.join("Data"),
+        )
+    };
+    fs::create_dir_all(&app)?;
+    if installed {
+        fs::write(app.join("Selecta.install"), b"")?;
+    }
+    fs::copy(
+        env!("CARGO_BIN_EXE_selecta-tool"),
+        app.join("SelectaTool.exe"),
+    )?;
+    Ok((app, base))
+}
+
+#[test]
+fn profiles_use_the_selected_library_and_its_writer_in_both_layouts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for installed in [true, false] {
+        let (app, base) = tool_layout(dir.path(), installed)?;
+        let mut profiles = selecta_room::profiles::Book::open(&base)?;
+        let id = profiles.create("Second", |_| Ok(()))?;
+        let input = json!({"name":"Test","items":[{"provider":"beatport","id":"456"}]});
+        let original = run(&app, &input, None, true);
+        profiles.select(&id)?;
+        run(&app, &input, original["preview"].as_str(), false);
+        let preview = run(&app, &input, None, true);
+        let switch = profiles.writer()?;
+        run(&app, &input, preview["preview"].as_str(), false);
+        drop(switch);
+        let lock = selecta_room::playlists::writer(&profiles.root())?;
+        run(&app, &input, preview["preview"].as_str(), false);
+        drop(lock);
+        profiles.select("default")?;
+        profiles.select(&id)?;
+        run(&app, &input, preview["preview"].as_str(), false);
+        assert!(!profiles.root().join("collection.json").exists());
+        let _other = selecta_room::playlists::writer(&base)?;
+        let saved = apply(&app, &input);
+        assert_eq!(
+            saved["profile"],
+            if installed { "installed" } else { "portable" }
+        );
+        assert!(profiles.root().join("collection.json").is_file());
+        assert!(!base.join("collection.json").exists());
+        assert!(!app.join("Data").exists());
+    }
+    Ok(())
+}
 #[test]
 fn ordered_private_ingest_retries_and_refuses_stale_or_unresolved_batches() {
     let dir = tempfile::tempdir().unwrap();

@@ -95,11 +95,12 @@ function remoteControls(s: Snapshot) {
 }
 
 function monitoring(s: Snapshot) {
+  // The audio thread starts an armed recording. Only a running take
+  // needs fast display updates, handled by performing() above.
   return !!(
     s.headset ||
     s.obs?.connected ||
     s.audio.mic_open ||
-    s.recordings?.armed ||
     s.stems?.decks.some((d) => d?.preparing)
   );
 }

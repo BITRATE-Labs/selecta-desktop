@@ -117,7 +117,7 @@ test("performance, remote control, and a transfer started while idle", async (t)
     { midi_targets: ["a.pitch"] },
     { agent_enabled: true },
     { obs: { connected: true } },
-    { recordings: { armed: [true, true] } },
+    { audio: { ...desk.audio, mic_open: true } },
   ]) {
     deskActivity({ ...desk, ...patch });
     advance(120000);
@@ -126,6 +126,28 @@ test("performance, remote control, and a transfer started while idle", async (t)
     deskActivity({ ...desk, ...patch, navigation: [{ op: "load" }] });
     assert.equal(idle(), false);
   }
+  off();
+});
+
+test("an armed recorder lets a silent desk rest until input or a take starts", async (t) => {
+  const { advance, input } = clock(t);
+  const { onIdleChange, deskActivity, slowReads } =
+    await import("../src/activity.ts?armed");
+  const armed = { ...desk, recordings: { armed: [true, true] } };
+  const off = onIdleChange(() => {});
+  deskActivity(armed);
+  advance(120000);
+  assert.equal(slowReads(), true);
+  input("pointerdown");
+  assert.equal(slowReads(), false);
+  advance(120000);
+  assert.equal(slowReads(), true);
+  deskActivity({ ...desk, recordings: { active: "Take" } });
+  advance(120000);
+  assert.equal(slowReads(), false);
+  deskActivity(armed);
+  advance(120000);
+  assert.equal(slowReads(), true);
   off();
 });
 

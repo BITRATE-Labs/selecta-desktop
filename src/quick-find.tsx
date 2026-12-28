@@ -1,3 +1,4 @@
+import { usePlacement } from "./track-placement";
 import {
   useEffect,
   useLayoutEffect,
@@ -25,33 +26,45 @@ import {
   filters,
   listIndex,
   rankLists,
-  rankSettings,
+  rankActions,
+  settingDestinations,
   results,
   stepFilter,
   type Filter,
   type Hit,
 } from "./quick-search";
 import { findable, place, type Found } from "./settings";
+import type { Section } from "./settings-registry";
+import { menuActions, type MenuItems } from "./menu-actions";
 import { useSharedCrates } from "./sharing";
 import { ariaKeys, keys, mac } from "./shortcuts";
 import { MissingTracks, useMissing, withoutMissing } from "./missing-tracks";
+import { useHidden } from "./use-hidden";
 import { useComputerLists } from "./computers";
+import { QuickControl, type QuickPreferences } from "./quick-control";
 import "./quick-find.css";
+
+function adjustableSetting(hit: Hit) {
+  if (hit.kind === "setting" && !("tab" in hit.setting)) return hit.setting;
+}
+
+function resultShortcut(hit: Hit) {
+  if (hit.kind === "action") return hit.action.shortcut;
+  if (hit.kind === "setting" && hit.setting.key === "settings")
+    return keys.settings;
+}
 
 const groups = [
   ["track", "Tracks"],
   ["list", "Playlists"],
+  ["action", "Actions"],
   ["setting", "Settings"],
 ] as const;
-const allSettings: Found = {
-  key: "settings",
-  label: "Settings",
-  section: "general",
-};
 const empty: Record<Filter, string> = {
   all: "No matches",
   tracks: "No matching tracks",
   playlists: "No matching playlists",
+  actions: "No matching actions",
   settings: "No matching settings",
 };
 
@@ -61,6 +74,8 @@ function guardRepeat({ detail, clientX, clientY, currentTarget }: Click) {
   if (!detail) return; // A key or an agent.
   const stop = (e: MouseEvent) => {
     if (currentTarget.isConnected) return;
+    // Ctrl+K can reopen search before the double-click interval ends.
+    if (e.target instanceof Element && e.target.closest(".quickFind")) return;
     if (Math.hypot(e.clientX - clientX, e.clientY - clientY) > 8) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -85,6 +100,7 @@ function useQuickResults(
   keepInTray: boolean,
   q: string,
   filter: Filter,
+  items: MenuItems,
 ) {
   const crates = useSharedCrates();
   const computers = useComputerLists();
@@ -92,16 +108,14 @@ function useQuickResults(
     () => listIndex(lib, [...crates, ...computers]),
     [lib, crates, computers],
   );
-  const options = useMemo(
-    () => [allSettings, ...findable(keepInTray)],
-    [keepInTray],
-  );
+  const options = useMemo(() => findable(keepInTray), [keepInTray]);
   // Matched on typing only. Changing the filter reuses these.
   const { songs } = lib;
+  const hidden = useHidden(lib);
   const missingShown = useMissing();
   const all = useMemo(
-    () => withoutMissing(songs, missingShown),
-    [songs, missingShown],
+    () => withoutMissing(hidden.visible(songs), missingShown),
+    [songs, missingShown, hidden],
   );
   const tracks = useMemo(() => filterTracks(all.rows, q, "", "", ""), [all, q]);
   const missing = useMemo(
@@ -110,15 +124,20 @@ function useQuickResults(
   );
   const more = filter === "all" || filter === "tracks" ? missing : 0;
   const foundLists = useMemo(() => rankLists(lists, q), [lists, q]);
-  const foundSettings = useMemo(() => rankSettings(options, q), [options, q]);
+  const foundSettings = useMemo(
+    () => settingDestinations(options, q),
+    [options, q],
+  );
+  const actions = useMemo(() => rankActions(menuActions(items), q), [items, q]);
   const rows = useMemo(
-    () => results(filter, q, tracks, foundLists, foundSettings),
-    [filter, q, tracks, foundLists, foundSettings],
+    () => results(filter, q, tracks, foundLists, foundSettings, actions),
+    [filter, q, tracks, foundLists, foundSettings, actions],
   );
   const count: Partial<Record<Filter, number>> = q.trim()
     ? {
         tracks: tracks.length,
         playlists: foundLists.length,
+        actions: actions.length,
         settings: foundSettings.length,
       }
     : {};
@@ -126,6 +145,7 @@ function useQuickResults(
   const found = [
     ["track", tracks.length],
     ["list", foundLists.length],
+    ["action", actions.length],
     ["setting", foundSettings.length],
   ] as const;
   const total = found.reduce(
@@ -136,11 +156,21 @@ function useQuickResults(
 }
 
 function actionLabel(current: Hit | undefined, filter: Filter, song?: Song) {
-  if (current ? !song : filter === "playlists" || filter === "settings")
-    return "Open";
+  if (current ? !song : filter !== "all" && filter !== "tracks") return "Open";
   if (song?.unavailable && providerReference(song.id)) return "Link audio";
   if (song?.unavailable && song.beatport) return "Find on Beatport";
   return "Load";
+}
+
+function resultId(hit: Hit) {
+  if (hit.kind === "track") return "quick-track";
+  if (hit.kind === "list") return "quick-list-" + hit.list.key;
+  if (hit.kind === "action") return "quick-action-" + hit.action.id;
+  if (hit.kind === "setting") {
+    if ("tab" in hit.setting && hit.setting.tab !== "general")
+      return "quick-tab-" + hit.setting.tab;
+    return "quick-setting-" + hit.setting.key;
+  }
 }
 
 function resultLabel(hit: Hit) {
@@ -156,6 +186,20 @@ function resultLabel(hit: Hit) {
       <span>
         <b>{hit.list.name}</b>
         <small>{hit.list.place}</small>
+      </span>
+    );
+  if (hit.kind === "action")
+    return (
+      <span>
+        <b>{hit.action.label}</b>
+        <small>{hit.action.menu}</small>
+      </span>
+    );
+  if ("tab" in hit.setting)
+    return (
+      <span>
+        <b>{hit.setting.label}</b>
+        <small>Settings</small>
       </span>
     );
   return (
@@ -179,6 +223,9 @@ function changesFilter(e: Key) {
 }
 
 export function QuickFind({
+  prefs,
+  items,
+  openTab,
   lib,
   keepInTray,
   shown,
@@ -189,6 +236,9 @@ export function QuickFind({
   openPlaylist,
   openSetting,
 }: {
+  prefs: QuickPreferences;
+  items: MenuItems;
+  openTab: (tab: Section) => void;
   lib: Library;
   keepInTray: boolean;
   shown: Side[];
@@ -199,6 +249,7 @@ export function QuickFind({
   openPlaylist: (key: string) => void;
   openSetting: (setting: Found) => void;
 }) {
+  const place = usePlacement();
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => field.current?.focus(), []);
   const [q, search] = useState("");
@@ -211,6 +262,7 @@ export function QuickFind({
     keepInTray,
     q,
     filter,
+    items,
   );
   const index = Math.max(
     0,
@@ -222,6 +274,10 @@ export function QuickFind({
   function activate(hit: Hit) {
     if (hit.kind === "track") choose(hit.song);
     else if (hit.kind === "list") openPlaylist(hit.list.key);
+    else if (hit.kind === "action") {
+      close();
+      hit.action.run();
+    } else if ("tab" in hit.setting) openTab(hit.setting.tab);
     else openSetting(hit.setting);
   }
   function choose(row: Song, side?: Side) {
@@ -273,62 +329,89 @@ export function QuickFind({
   }
   function row(hit: Hit, i: number) {
     const t = hit.kind === "track" ? hit.song : undefined;
-    const shortcut =
-      hit.kind === "setting" && hit.setting === allSettings
-        ? keys.settings
-        : undefined;
+    const shortcut = resultShortcut(hit);
+    const setting = adjustableSetting(hit);
+    const help =
+      setting?.key === "load.practicePlay" && !prefs.decks.smart_load;
     return (
-      <button
+      <div
         key={hit.id}
-        type="button"
-        role="option"
-        tabIndex={-1}
+        role="row"
         aria-selected={i === index}
         id={"quick-hit-" + i}
-        data-id={
-          hit.kind === "list"
-            ? "quick-list-" + hit.list.key
-            : hit.kind === "setting"
-              ? "quick-setting-" + hit.setting.key
-              : undefined
-        }
-        className="bare"
-        aria-keyshortcuts={ariaKeys(shortcut)}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          if (!t) return activate(hit);
-          select(hit.id);
-          note("");
-        }}
-        onDoubleClick={() => t && choose(t)}
       >
-        {resultLabel(hit)}
-        {shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
-        {t?.unavailable && (
-          <small>
-            {providerReference(t.id) ??
-              (t.beatport ? "Beatport" : "Missing file")}
-          </small>
+        <div role="gridcell">
+          <button
+            type="button"
+            tabIndex={-1}
+            data-id={resultId(hit)}
+            className="bare"
+            aria-keyshortcuts={ariaKeys(shortcut)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (!t) return activate(hit);
+              if (place) {
+                place(supplied(t));
+                close();
+                return;
+              }
+              select(hit.id);
+              note("");
+            }}
+            onDoubleClick={() => !place && t && choose(t)}
+          >
+            {resultLabel(hit)}
+            {shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
+            {t?.unavailable && (
+              <small>
+                {providerReference(t.id) ??
+                  (t.beatport ? "Beatport" : "Missing file")}
+              </small>
+            )}
+            {t && <small>{displayKey(t.key, camelot)}</small>}
+            {t && <small>{t.tagged ? tempo(t.marks.bpm) : ""}</small>}
+          </button>
+        </div>
+        {setting && (
+          <div role="gridcell" className="quickControl">
+            {help && <small>Needs Smart deck loading</small>}
+            <QuickControl
+              setting={setting}
+              prefs={prefs}
+              active={i === index}
+              select={() => {
+                select(hit.id);
+                note("");
+              }}
+            />
+          </div>
         )}
-        {t && <small>{displayKey(t.key, camelot)}</small>}
-        {t && <small>{t.tagged ? tempo(t.marks.bpm) : ""}</small>}
-      </button>
+      </div>
     );
   }
   return (
-    <Pop title="Search" close={close} dismissOutside>
-      <section className="quickFind" onClick={guardRepeat}>
+    <Pop title="Search" close={close}>
+      <section
+        className="quickFind"
+        onClick={(e) => {
+          if (!(
+            e.target instanceof Element && e.target.closest(".quickControl")
+          ))
+            guardRepeat(e);
+        }}
+      >
         <label>
           <Icon name="search" />
           <input
             ref={field}
             type="search"
             data-id="quick-find"
-            aria-label="Search tracks, playlists and settings"
-            placeholder="Search tracks, playlists and settings"
+            aria-label="Search tracks, playlists, actions and settings"
+            placeholder="Search tracks, playlists, actions and settings"
             value={q}
             role="combobox"
             aria-expanded="true"
+            aria-haspopup="grid"
             aria-controls="quick-results"
             aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Enter"
             aria-activedescendant={current ? "quick-hit-" + index : undefined}
@@ -375,23 +458,35 @@ export function QuickFind({
           ))}
           <span aria-hidden="true">← →</span>
         </div>
-        <div role="listbox" id="quick-results" aria-label="Results">
+        <div role="grid" id="quick-results" aria-label="Results">
           {groups.map(([kind, title]) => {
             const group = rows.flatMap((r, i) =>
               r.kind === kind ? [row(r, i)] : [],
             );
             if (!group.length || !headed) return group;
             return (
-              <div key={kind} role="group" aria-labelledby={"quick-" + kind}>
-                <h3 id={"quick-" + kind}>{title}</h3>
+              <div key={kind} role="rowgroup" aria-labelledby={"quick-" + kind}>
+                <div role="row">
+                  <h3 role="columnheader" id={"quick-" + kind}>
+                    {title}
+                  </h3>
+                </div>
                 {group}
               </div>
             );
           })}
-          {!rows.length && !more && <p>{empty[filter]}</p>}
-          <div onMouseDown={(e) => e.preventDefault()}>
-            <MissingTracks id="search" count={more} />
-          </div>
+          {!rows.length && !more && (
+            <div role="row">
+              <p role="gridcell">{empty[filter]}</p>
+            </div>
+          )}
+          {more > 0 && (
+            <div role="row" onMouseDown={(e) => e.preventDefault()}>
+              <div role="gridcell">
+                <MissingTracks id="search" count={more} />
+              </div>
+            </div>
+          )}
         </div>
         <p role="status" className={hint ? undefined : "sr"}>
           {hint ||
@@ -399,7 +494,7 @@ export function QuickFind({
               total === 1 ? "result" : "results"
             }`}
         </p>
-        <footer>
+        <div className="quickActions" role="group" aria-label="Search actions">
           <button
             className="primary"
             disabled={!current}
@@ -407,19 +502,22 @@ export function QuickFind({
           >
             {actionLabel(current, filter, song)} <kbd>Enter</kbd>
           </button>
-          <span>Deck</span>
-          {shown.map((i) => (
-            <button
-              key={i}
-              disabled={!song || !available(i)}
-              aria-label={"Load on deck " + letter(i)}
-              data-hint={"Load on deck " + letter(i) + " · Alt + " + letter(i)}
-              onClick={() => song && choose(song, i)}
-            >
-              {letter(i)}
-            </button>
-          ))}
-        </footer>
+          {song && <span>Deck</span>}
+          {song &&
+            shown.map((i) => (
+              <button
+                key={i}
+                disabled={!available(i)}
+                aria-label={"Load on deck " + letter(i)}
+                data-hint={
+                  "Load on deck " + letter(i) + " · Alt + " + letter(i)
+                }
+                onClick={() => choose(song, i)}
+              >
+                {letter(i)}
+              </button>
+            ))}
+        </div>
       </section>
     </Pop>
   );

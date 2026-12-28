@@ -20,8 +20,11 @@ pub const ROOM: Network = Network {
     // asks, and a browser DJ asks for the room's older moves to have its exact
     // mix. A hand on one deck can move it off the beat without moving others.
     // The audience mic is part of every mix, including in the browser.
-    minor: 20,
-    min_minor: 20,
+    // 2.22 combines the shared room controls and pad gestures with the
+    // updated Sync, master selection and output rules. Builds that used
+    // 2.21 independently cannot replay the same moves.
+    minor: 22,
+    min_minor: 22,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -423,6 +423,14 @@ fn manage(s: &Session, g: &View, listing: Option<&str>, words: &[&str], line: &s
         ["reactions", "off"] => set(settings.requests, false),
         ["requests", "on"] => set(true, settings.reactions),
         ["requests", "off"] => set(false, settings.reactions),
+        ["theme", v] => s.manage(Manage::Theme {
+            theme: (*v == "on").then_some(selecta_room::stage::RoomTheme {
+                light: true,
+                colors: None,
+                decks: [[77, 52, 203]; 8],
+                vocal: [31, 167, 240],
+            }),
+        }),
         ["auto", v] => s.manage(Manage::AutoApprove {
             enabled: *v == "on",
         }),

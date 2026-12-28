@@ -1,10 +1,13 @@
 use super::*;
+mod assignments;
 mod library_saves;
 mod list_imports;
 mod live_mapping;
 mod marker_storage;
 mod midi_latency;
+mod originals;
 mod track_edits;
+mod unlock_tracks;
 
 pub(super) fn original(path: &Path) {
     fixtures::wav(path, 200);
@@ -101,6 +104,7 @@ fn another_dj_in_the_room_makes_the_crossfader_catch_and_shows_it_waiting() -> R
     let desk = flx_decks(480_000)?;
     let cross = |value: f64| {
         let g = crate::midi::Gesture {
+            other: None,
             target: "mix.cross".into(),
             value,
             down: true,
@@ -182,6 +186,7 @@ fn fast_sweep(desk: &Arc<Desk>, mode: &str) -> Result<()> {
     for (n, value) in path.enumerate() {
         sent.push((Instant::now(), value));
         let g = crate::midi::Gesture {
+            other: None,
             target: "mix.cross".into(),
             value,
             down: true,
@@ -281,7 +286,11 @@ fn wait_for_midi(desk: &Desk, need: u64) -> Board {
                 return l.mix.board;
             }
         }
-        assert!(Instant::now() < deadline, "Waiting for move {need}");
+        assert!(
+            Instant::now() < deadline,
+            "Waiting for move {need}: {}",
+            desk.mode.lock().session().unwrap().status.lock().message
+        );
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -396,6 +405,56 @@ fn flx10_jumps_reach_the_right_playhead_once_per_hit() -> Result<()> {
     println!(
         "FLX10 Beat Jump: 16 arrows, 128 individual pads and 32 interleaved hits on four decks, {seq} changes and no starts"
     );
+    Ok(())
+}
+
+fn synced_platters(release: bool) -> Result<Arc<Desk>> {
+    let desk = flx_decks(480_000)?;
+    assignments::connect(&desk, "FLX4")?;
+    desk.dispatch(json!({"cmd":"deck_setting","setting":"jog_breaks_sync","on":release}))?;
+    let send = |msg| desk.midi.test_message(&desk, "lab-alt", vec![msg]);
+    send([0x90, 0x5c, 127])?;
+    assert_eq!(wait_for_midi(&desk, 1).tempo_master, Some(0));
+    send([0x90, 0x58, 127])?;
+    assert!(wait_for_midi(&desk, 2).decks[0].sync);
+    send([0x91, 0x58, 127])?;
+    assert!(wait_for_midi(&desk, 3).decks[1].sync);
+    Ok(desk)
+}
+
+#[test]
+fn flx4_rim_and_platter_follow_the_djs_jog_preference() -> Result<()> {
+    use std::time::{Duration, Instant};
+    for release in [false, true] {
+        let desk = synced_platters(release)?;
+        let send = |msg| desk.midi.test_message(&desk, "lab-alt", vec![msg]);
+        // Contact alone must leave Sync engaged. A reverse turn should
+        // travel exactly as far as reported, including the last packet.
+        send([0x91, 0x36, 127])?;
+        let profile = desk.dispatch(json!({"cmd":"midi"}))?["profile"].clone();
+        assert_eq!(profile["model"], "FLX4");
+        assert_eq!(profile["last"], "b.touch");
+        let held = wait_for_midi(&desk, 4).decks[1];
+        assert!(held.sync && held.jog.touch);
+        send([0xb1, 0x22, 58])?;
+        send([0xb1, 0x22, 60])?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let turn = loop {
+            let deck = wait_for_midi(&desk, 6).decks[1];
+            if deck.jog.frames == 0 {
+                break deck;
+            }
+            assert!(Instant::now() < deadline, "Platter did not settle");
+            thread::sleep(Duration::from_millis(1));
+        };
+        let distance = 10. * HZ * 1.8 / desk.midi.prefs().ticks as f64;
+        assert!((held.pos - turn.pos - distance).abs() < 0.01);
+        assert_eq!(turn.sync, !release);
+        send([0x91, 0x36, 0])?;
+        assert!(!wait_for_midi(&desk, 7).decks[1].jog.touch);
+        send([0xb0, 0x21, 67])?;
+        assert_eq!(wait_for_midi(&desk, 8).decks[0].sync, !release);
+    }
     Ok(())
 }
 

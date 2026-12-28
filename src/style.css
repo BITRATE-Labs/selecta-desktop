@@ -248,27 +248,51 @@ footer,
 }
 .a {
   --color: var(--a);
+  --color-label: var(--a-label, var(--color));
+  --color-ink: var(--a-ink, #0b1019);
+  --color-wave: var(--a-wave, var(--color));
 }
 .b {
   --color: var(--b);
+  --color-label: var(--b-label, var(--color));
+  --color-ink: var(--b-ink, #0b1019);
+  --color-wave: var(--b-wave, var(--color));
 }
 .c {
   --color: var(--c);
+  --color-label: var(--c-label, var(--color));
+  --color-ink: var(--c-ink, #0b1019);
+  --color-wave: var(--c-wave, var(--color));
 }
 .d {
   --color: var(--d);
+  --color-label: var(--d-label, var(--color));
+  --color-ink: var(--d-ink, #0b1019);
+  --color-wave: var(--d-wave, var(--color));
 }
 .e {
   --color: var(--e);
+  --color-label: var(--e-label, var(--color));
+  --color-ink: var(--e-ink, #0b1019);
+  --color-wave: var(--e-wave, var(--color));
 }
 .f {
   --color: var(--f);
+  --color-label: var(--f-label, var(--color));
+  --color-ink: var(--f-ink, #0b1019);
+  --color-wave: var(--f-wave, var(--color));
 }
 .g {
   --color: var(--g);
+  --color-label: var(--g-label, var(--color));
+  --color-ink: var(--g-ink, #0b1019);
+  --color-wave: var(--g-wave, var(--color));
 }
 .h {
   --color: var(--h);
+  --color-label: var(--h-label, var(--color));
+  --color-ink: var(--h-ink, #0b1019);
+  --color-wave: var(--h-wave, var(--color));
 }
 .boot {
   display: flex;
@@ -288,7 +312,7 @@ main {
      six rows first, then the lanes, then the deck controls. */
   --ceiling: clamp(
     355px,
-    calc(100vh - 270px),
+    calc(100vh - var(--dev-height, 0px) - 270px),
     calc(890px * var(--space-scale))
   );
   --size: min(max(276px, var(--desk-h)), var(--ceiling));
@@ -297,7 +321,9 @@ main {
   flex-direction: column;
   overflow: hidden;
 }
-main.stacking:not(.full) {
+/* Keep the inherited sizes stable when the library opens. Changing them
+   on main would force every deck and library row to recalculate its style. */
+main.stacking {
   --controls-h: min(max(220px, var(--desk-h)), calc(var(--ceiling) - 91px));
   --lanes-h: clamp(
     84px,
@@ -323,12 +349,15 @@ main[data-decks="8"] {
 /* Preserve the library and an independently operable strip for every deck.
    Short windows scroll each bank below its last fully visible strip. */
 main:is([data-decks="6"], [data-decks="8"]):not(.full) {
-  --ceiling: max(360px, calc(100vh - 220px));
+  --ceiling: max(360px, calc(100vh - var(--dev-height, 0px) - 220px));
   --rows-height: calc(146px * var(--deck-rows));
   --size: min(max(var(--rows-height), var(--desk-h)), var(--ceiling));
 }
 main[data-decks="8"]:not(.full):not(.reviewMode) {
-  --ceiling: max(360px, calc(100vh - clamp(142px, 100vh - 580px, 220px)));
+  --ceiling: max(
+    360px,
+    calc(100vh - var(--dev-height, 0px) - clamp(142px, 100vh - 580px, 220px))
+  );
 }
 main:is([data-decks="6"], [data-decks="8"]).stacking:not(.full) {
   --controls-h: min(
@@ -371,15 +400,12 @@ main.reviewMode,
 main.reviewMode:is([data-decks="6"], [data-decks="8"]):not(.full) {
   --ceiling: clamp(
     355px,
-    calc(100vh - 386px),
+    calc(100vh - var(--dev-height, 0px) - 386px),
     calc(890px * var(--space-scale))
   );
 }
 main.noLabels header nav span {
   display: none;
-}
-main.full {
-  --size: calc(100vh - 70px);
 }
 header {
   background: #191f27;
@@ -495,6 +521,7 @@ header nav {
   background: #11151b;
 }
 .speakerLevel {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -503,6 +530,43 @@ header nav {
 }
 .speakerLevel.silent button {
   color: #ffd083;
+}
+.speakerLevel .speakerHint {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  width: max-content;
+  padding: 0.58em 0.8em;
+  background: #30281c;
+  border: 1px solid #a17c42;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px #0007;
+  font-size: max(12px, 1.25rem);
+}
+.speakerLevel .speakerHint:enabled:hover {
+  background: #453520;
+  border-color: #f2c377;
+  color: #ffe6b9;
+}
+.speakerHint::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  right: clamp(20px, 3.5vw, 54px);
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  background: inherit;
+  border: inherit;
+  border-top: none;
+  border-left: none;
+}
+.speakerLevel .speakerHint span {
+  display: inline;
 }
 .speakerLevel input[type="range"] {
   width: clamp(52px, 7vw, 118px);
@@ -641,17 +705,73 @@ header nav {
   color: var(--accent);
   padding: 3px 6px;
 }
+.workspaceBody {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.workspaceBody[data-axis="x"],
+[data-band][data-axis="x"] {
+  flex-direction: row;
+}
+.workspaceBody[data-axis="y"],
+[data-band][data-axis="y"] {
+  flex-direction: column;
+}
+.workspaceBody[data-library="above"] .crate.away {
+  transform: translateY(-100%);
+}
+.workspaceBody[data-axis="x"] {
+  --lanes-h: clamp(84px, var(--waves-h), 34vh);
+}
+.workspaceBody[data-axis="x"] > .performance {
+  height: auto;
+  flex: 1 1 0;
+  min-width: var(--min-performance);
+}
+.workspaceBody[data-axis="x"] > .crate {
+  flex: 0 1 max(360px, var(--shelf-width));
+  min-width: 360px;
+}
+.workspaceBody[data-axis="x"] .crate.away {
+  transform: translateX(100%);
+}
+.workspaceBody[data-library="left"] .crate.away {
+  transform: translateX(-100%);
+}
+.workspaceBody[data-axis="x"] > .divider {
+  height: auto;
+  width: 7px;
+  cursor: col-resize;
+}
+.workspaceBody[data-axis="x"] > .divider.fixed {
+  cursor: default;
+}
+.workspaceBody[data-axis="x"] > .divider i {
+  width: 3px;
+  height: 64px;
+}
+.prefBody .dockNote {
+  color: var(--muted);
+  display: block;
+  margin: 4px 0 10px;
+}
 .performance {
+  --full-height: calc(100vh - var(--dev-height, 0px) - 70px);
   height: var(--size);
   flex: none;
   display: flex;
-  flex-direction: column;
   min-height: 0;
   gap: 0;
   background: #050709;
 }
 .full .performance {
+  height: var(--full-height);
   flex: 1;
+}
+.full .stacked {
+  height: clamp(84px, var(--waves-h), calc(var(--full-height) - 270px));
 }
 .stacked {
   position: relative;
@@ -689,7 +809,6 @@ header nav {
 .deckColumn {
   flex: 1 1 0;
   display: flex;
-  flex-direction: column;
   gap: 2px;
   min-width: 0;
   min-height: 0;
@@ -751,6 +870,25 @@ footer select {
 footer select {
   padding-bottom: 3px;
 }
+footer .liveLoadControls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+}
+footer button.liveEntry {
+  width: 7.7em;
+  flex: none;
+  white-space: nowrap;
+  color: var(--accent);
+  background: #132a2d;
+  border-color: #295152;
+}
+footer button.liveEntry[aria-pressed="true"] {
+  color: var(--amber);
+  background: #32291b;
+  border-color: #75562e;
+}
 footer button.liveLoadToggle {
   flex: none;
   gap: 5px;
@@ -794,12 +932,40 @@ footer .state {
   background: var(--green);
 }
 .pair {
+  flex: none;
   border-left: 1px solid var(--line);
   padding-left: 12px;
   gap: 2px;
 }
 footer .guide.bare {
   color: #ffda8c;
+}
+/* Keep the whole pair and mic state readable ahead of optional labels. */
+footer[data-without~="help"] > button:last-child span,
+footer[data-without~="monitor"] .monitorPicker span,
+footer[data-without~="monitor"] .speakerLevel button span,
+footer[data-without~="mark"] > [data-id="mark-mix"] span,
+footer[data-without~="library"] > [data-id="toggleLibrary"] span {
+  display: none;
+}
+footer[data-without~="monitor"] .monitorPicker button:first-child svg {
+  display: block;
+}
+footer[data-without~="gaps"] {
+  gap: 6px;
+}
+footer[data-without~="gaps"] .pair {
+  padding-left: 5px;
+}
+footer[data-without~="audio"] > .audioDetail:not(.bad) {
+  font-size: 0;
+}
+footer[data-without~="padding"] {
+  gap: 3px;
+  padding-inline: 3px;
+}
+footer[data-without~="padding"] button.bare {
+  padding-inline: 2px;
 }
 .recordStopped {
   position: fixed;
@@ -855,11 +1021,11 @@ body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
   margin-bottom: 3.9em;
 }
 @media (max-width: 1120px) {
-  footer > button:last-child span {
+  footer > .shortcutGuide span {
     display: none;
   }
   footer {
-    gap: 6px;
+    gap: 5px;
   }
 }
 /* Half of a small screen: signs, and a hint with the word. */

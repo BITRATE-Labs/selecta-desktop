@@ -1,5 +1,6 @@
 import { isComputer } from "./computer-rows";
 import { computerLoad, offline } from "./computers";
+import { borrowedCopy } from "./room-copies";
 import { sharedOrigin } from "./shared-browser";
 import { sharedLoad } from "./sharing";
 import { sourceEpoch, rowSource } from "./rekordbox";
@@ -96,9 +97,8 @@ type LoadRequest = {
   emptyOnly: boolean;
   smart: boolean;
   replace?: Replacement;
-  startMuted: boolean;
   startAtZero: boolean;
-  catchFader: boolean;
+  soloFader: boolean;
 };
 
 function loadLocal({
@@ -108,9 +108,8 @@ function loadLocal({
   emptyOnly,
   smart,
   replace,
-  startMuted,
   startAtZero,
-  catchFader,
+  soloFader,
 }: LoadRequest) {
   if (rowSource(song.id))
     return send<string | null>("pick_native", {
@@ -119,22 +118,22 @@ function loadLocal({
       epoch: sourceEpoch(song.id),
       before: d.rev,
       replace: !!replace,
-      muteOnLoad: replace?.mute || startMuted,
+      muteOnLoad: !!replace?.mute,
       startAtZero,
       emptyOnly,
       smart,
-      catch: catchFader,
+      soloFader,
     });
   return issue("control", {
-    catch: catchFader,
     change: {
       side: i,
       op: "select",
+      ...(soloFader && { solo_fader: true }),
       id: song.id || blank,
       empty_only: emptyOnly,
       smart_before: smart ? d.rev : undefined,
       replace_before: replace?.before,
-      mute_on_load: replace?.mute || startMuted,
+      mute_on_load: !!replace?.mute,
       start_at_zero: startAtZero,
     },
   }).then((accepted) => (accepted ? song.id : undefined));
@@ -142,21 +141,14 @@ function loadLocal({
 
 function loadShared(
   owner: NonNullable<ReturnType<typeof sharedOrigin>>["owner"],
-  { song, i, d, replace, catchFader }: LoadRequest,
+  { song, i, d, replace }: LoadRequest,
 ) {
   if (replace || d.playing)
     return Promise.reject(
       new Error("Pause this deck before loading a shared track"),
     );
-  return sharedLoad(owner, song.id, i).then(async () => {
-    // A smart double-click closes the stopped deck's fader with its own commit.
-    if (catchFader)
-      await issue("control", {
-        catch: true,
-        change: { op: "fader", side: i, value: 0, id: d.id, rev: d.rev },
-      });
-    return song.id;
-  });
+  const id = borrowedCopy(song)?.file ?? song.id;
+  return sharedLoad(owner, id, i).then(() => id);
 }
 
 /** Resolves to the file for the deck. None if the load was refused or replaced,
@@ -168,10 +160,9 @@ export function load(
   emptyOnly = false,
   smart = false,
   replace?: Replacement,
-  startMuted = false,
   startAtZero = false,
-  catchFader = false,
   confirmed?: (id?: string | null) => void,
+  soloFader = false,
 ): Promise<string | null | undefined> {
   const refused = song.unavailable || offline(song.id);
   if (refused) return Promise.reject(new Error(refused));
@@ -186,9 +177,8 @@ export function load(
     emptyOnly,
     smart,
     replace,
-    startMuted,
     startAtZero,
-    catchFader,
+    soloFader,
   };
   return requestTrack(request, s, confirmed);
 }
@@ -198,17 +188,7 @@ function requestTrack(
   s: Snapshot,
   confirmed?: (id?: string | null) => void,
 ) {
-  const {
-    i,
-    song,
-    d,
-    emptyOnly,
-    smart,
-    replace,
-    startMuted,
-    startAtZero,
-    catchFader,
-  } = request;
+  const { i, song, d, emptyOnly, smart, replace, startAtZero } = request;
   const shared = sharedOrigin(song);
 
   if (shared) return loadShared(shared.owner, request);
@@ -226,11 +206,9 @@ function requestTrack(
           invite: s.room!.invite,
           before: d.rev,
           replace,
-          startMuted,
           startAtZero,
           emptyOnly,
           smart,
-          catchFader,
           confirmed,
           epoch: rowSource(song.id) ? sourceEpoch(song.id) : undefined,
         },
@@ -244,8 +222,7 @@ function requestTrack(
       before: d.rev,
       emptyOnly,
       smart,
-      muteOnLoad: startMuted,
-      catch: catchFader,
+      soloFader: request.soloFader,
     });
 
   return loadLocal(request);

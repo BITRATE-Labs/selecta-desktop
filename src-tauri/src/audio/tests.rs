@@ -206,6 +206,67 @@ fn flx10_four_outputs_keep_a_closed_fader_cue_private_at_44100() {
 }
 
 #[test]
+fn a_lost_master_pauses_review_but_a_lost_cue_does_not() -> Result<()> {
+    use selecta_engine::take::{History, Recorder};
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("take");
+    let mut live = Live::default();
+    live.recorder = Some(Recorder::start(
+        root.clone(),
+        true,
+        false,
+        Actor::Solo,
+        &live.mix,
+    )?);
+    live.render(&mut [Output::default(); BLOCK]);
+    live.recorder.take().unwrap().close()?;
+    let history = Arc::new(History::open(&root)?);
+    let player = Arc::new(Mutex::new(Player::new(history, Default::default())));
+    let route = Arc::new(Mutex::new(Source::Review(player.clone())));
+    let backup = Backup::new(route.clone());
+    let state = Arc::new(Mutex::new(Status {
+        running: true,
+        separate: true,
+        ..Default::default()
+    }));
+    let gate = Arc::new(AtomicBool::new(true));
+    let lost = Arc::new(AtomicBool::new(false));
+    let disconnect = |main| {
+        wasapi::loss_handler(main, &state, &backup, &gate, &lost, &route)(
+            cpal::StreamError::DeviceNotAvailable,
+        );
+    };
+    player.lock().playing = true;
+    let render = || route.lock().render(&mut [Output::default(); 96]);
+    render();
+    disconnect(false);
+    assert!(player.lock().playing);
+    assert!(player.lock().playback_issue().is_none());
+    assert!(state.lock().running && !gate.load(Ordering::Acquire));
+    render();
+    disconnect(true);
+    assert!(lost.load(Ordering::Acquire));
+    assert_eq!(state.lock().error, RETRY_NOTICE);
+    assert!(!player.lock().playing);
+    backup.stop();
+    render();
+    assert_eq!(player.lock().cursor, 192);
+    state.lock().running = true;
+    assert!(
+        player
+            .lock()
+            .playback_issue()
+            .unwrap()
+            .contains("disconnected")
+    );
+    player.lock().playing = true;
+    render();
+    assert_eq!(player.lock().cursor, 288);
+    assert!(player.lock().playback_issue().is_none());
+    Ok(())
+}
+
+#[test]
 fn lost_monitor_keeps_room_obs_and_take_on_one_clock() -> Result<()> {
     use selecta_engine::take::{MasterSend, Recorder, RoomClock};
     let dir = tempfile::tempdir()?;

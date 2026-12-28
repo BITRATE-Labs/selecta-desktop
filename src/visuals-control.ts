@@ -1,6 +1,16 @@
+import { localStorage } from "./window-storage.ts";
 import { useSetting, setSetting } from "./settings-store";
+import { showsProgram } from "./desk-monitor";
 import { registerVisualActions } from "./agent-app";
-import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { onProfileStorageFlush } from "./profile-storage";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 import { send } from "./api";
 import type { PreviewStats } from "./stage-resolution";
 import { builtIn, destinationName as label } from "./destinations";
@@ -8,6 +18,15 @@ import type { Told } from "./visual-outputs";
 import { usual } from "./shader/director";
 import { enabled } from "./shader/scenes";
 import { parseLayout } from "./stage-layout";
+import {
+  mutateLayouts,
+  noLayouts,
+  readLayouts,
+  recallLayout,
+  type LayoutEdit,
+  type SavedLayouts,
+  type SavedLayout,
+} from "./visual-layout-store";
 import {
   agentScene,
   assign,
@@ -31,8 +50,33 @@ import {
   type Tag,
 } from "./visual-show";
 import { useCameraNeed } from "./camera-controls";
+import { browserCapture, hasCapture } from "./visual-capture";
+import { browserStage } from "./stage-live-adapter";
 
 type DeskShow = Draft & { program?: Program };
+const noCapture = () => () => {};
+const inactive = () => 0;
+function useCaptureState(
+  open: boolean,
+  venue: Venue,
+  draft: VisualScene,
+  program?: Program,
+) {
+  const host = browserCapture();
+  useSyncExternalStore(host?.watch ?? noCapture, host?.revision ?? inactive);
+  useEffect(() => {
+    host?.preview(open ? draft : undefined);
+  }, [host, draft, open]);
+  useEffect(() => () => host?.preview(), [host]);
+  return {
+    host,
+    ready: !host || host.ready(draft),
+    pending:
+      !!host &&
+      hasCapture(draft) &&
+      !host.live(draft, venue, program?.revision),
+  };
+}
 type Stage = { url?: string; clients?: number };
 const blank: Inventory = { media: [], layouts: {}, shows: {} };
 function privateDraft(s: DeskShow): Draft {
@@ -118,7 +162,11 @@ export function useVisuals() {
   const [error, warn] = useState("");
   const [mediaError, badMedia] = useState("");
   const [saved, setSaved] = useState(true);
-  const [history, remember] = useState<VisualScene[]>([]);
+  const [history, remember] = useState<Pick<Draft, "draft" | "selected">[]>([]);
+  const [pickedLayout, pickLayout] = useState<Partial<Record<Venue, string>>>(
+    {},
+  );
+  const writingLayout = useRef(false);
   const [tab, browse] = useState<"bank" | "all" | "layouts" | "laptop">(
     "layouts",
   );
@@ -139,6 +187,7 @@ export function useVisuals() {
   const current = banks[bank];
   const rack = current.clips;
   const base = stage.url ?? "";
+  const capture = useCaptureState(open, venue, draft, program);
   const sharesWindow = (scene?: VisualScene) =>
     scene?.zones.some((z) => z.id === "laptop" && z.content === "window");
   // Showing the window or the DJ's face starts with the DJ's own Take.
@@ -146,14 +195,15 @@ export function useVisuals() {
       sharesWindow(scene) && !sharesWindow(program?.layout),
     newWebcam = (scene: VisualScene) =>
       hasWebcam(scene) && !hasWebcam(program?.layout),
-    needsOwnTake = (scene: VisualScene) => newWindow(scene) || newWebcam(scene);
+    needsOwnTake = (scene: VisualScene) =>
+      capture.host ? hasCapture(scene) : newWindow(scene) || newWebcam(scene);
   useCameraNeed(loaded, shows);
   const signature = useMemo(() => JSON.stringify(draft), [draft]);
   const liveLayout = program?.layout;
   const liveSignature = useMemo(() => JSON.stringify(liveLayout), [liveLayout]);
-  const active = ready === signature && !!base && !pending;
+  const active = ready === signature && !!base && !pending && capture.ready;
   // Edited in Layout, or never sent: only then there is something to compare.
-  const edited = signature !== liveSignature;
+  const edited = signature !== liveSignature || capture.pending;
   const direction = data.director ?? usual;
   const live = liveLayout ?? draft;
   const { showing, pinned, follows, file, laptop } = useMemo(
@@ -168,6 +218,20 @@ export function useVisuals() {
   const layouts = useMemo(
     () => matchingLayouts(data.layouts, venue),
     [data.layouts, venue],
+  );
+  const savedLayouts = useMemo(() => {
+    try {
+      return {
+        ...readLayouts(data.savedLayouts),
+        error: data.savedLayoutsError,
+      };
+    } catch {
+      return { ...noLayouts, error: "Cannot read saved layouts." };
+    }
+  }, [data.savedLayouts, data.savedLayoutsError]);
+  const named = useMemo(
+    () => savedLayouts.items.filter((item) => item.venue === venue),
+    [savedLayouts.items, venue],
   );
   const stopAuto = () => {
     setAuto(false);
@@ -200,6 +264,7 @@ export function useVisuals() {
     if (
       pending ||
       saving.current ||
+      writingLayout.current ||
       starting.current ||
       revision !== edits.current
     )
@@ -283,6 +348,31 @@ export function useVisuals() {
     }),
   );
 
+  // Other tabs may edit the list. Refreshing it must not touch this draft,
+  // the current Program, or a newer response to a local save.
+  const refreshLayouts = useCallback(async () => {
+    const latest = await send<Inventory>("visuals", { action: "list" });
+    setData((d) => {
+      if (
+        !latest.savedLayoutsError &&
+        !d.savedLayoutsError &&
+        (latest.savedLayouts?.revision ?? 0) <= (d.savedLayouts?.revision ?? 0)
+      )
+        return d;
+      return {
+        ...d,
+        savedLayouts: latest.savedLayouts,
+        savedLayoutsError: latest.savedLayoutsError,
+      };
+    });
+  }, []);
+  useEffect(() => {
+    if (!browserStage || !loaded || !open) return;
+    const refresh = () => void refreshLayouts().catch(() => {});
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [loaded, open, refreshLayouts]);
+
   const start = useCallback(async () => {
     if (starting.current) return;
     starting.current = true;
@@ -296,20 +386,22 @@ export function useVisuals() {
         setData(list);
         setShows(readShows(list));
         setLoaded(true);
+      } else if (browserStage) {
+        await refreshLayouts();
       }
     } catch (e) {
       warn(String(e));
     } finally {
       starting.current = false;
     }
-  }, [loaded]);
+  }, [loaded, refreshLayouts]);
   useEffect(() => {
     const show = () => void start();
     window.addEventListener("open-visuals", show);
     return () => window.removeEventListener("open-visuals", show);
   }, [start]);
   useEffect(() => {
-    if (!loaded && dock === "off") return;
+    if (!loaded && !showsProgram(dock)) return;
     let live = true;
     const read = () =>
       void send<Stage>("stage")
@@ -328,7 +420,7 @@ export function useVisuals() {
           if (live) warn(String(e));
         });
     read();
-    const timer = setInterval(read, 2500);
+    const timer = browserStage ? undefined : setInterval(read, 2500);
     window.addEventListener("stage-change", read);
     return () => {
       live = false;
@@ -336,17 +428,9 @@ export function useVisuals() {
       window.removeEventListener("stage-change", read);
     };
   }, [loaded, dock]);
-  // The page behind the live picture says what it shows.
-  useEffect(() => {
-    const hear = (e: MessageEvent) => {
-      if (base && e.origin === new URL(base).origin && e.data?.stage)
-        tell(e.data.stage);
-    };
-    window.addEventListener("message", hear);
-    return () => window.removeEventListener("message", hear);
-  }, [base]);
   function patch(update: Partial<Draft>, undo = true) {
-    if (update.draft && undo) remember((h) => [...h.slice(-29), draft]);
+    if (update.draft && undo)
+      remember((h) => [...h.slice(-29), { draft, selected }]);
     setShows((s) => ({ ...s, [venue]: { ...s[venue], ...update } }));
     edits.current++;
     setSaved(false);
@@ -376,10 +460,64 @@ export function useVisuals() {
       saving.current = false;
     }
   }
+  useEffect(() => {
+    if (saved && !pending) return;
+    return onProfileStorageFlush(() => {
+      throw Error(
+        pending
+          ? "Wait for Visuals to finish."
+          : "Save the draft in Visuals before switching profiles.",
+      );
+    });
+  }, [saved, pending]);
   // What is live needs no saving by hand. A draft that differs is private.
   useEffect(() => {
     if (loaded && !saved && !edited && !pending) void save();
   });
+  function chooseLayout(id: string) {
+    pickLayout((choices) => ({ ...choices, [venue]: id }));
+  }
+
+  function recall(item: SavedLayout) {
+    if (pending || !named.includes(item)) return;
+    try {
+      const preview = recallLayout(item, venue);
+      warn("");
+      chooseLayout(item.id);
+      edit(preview);
+    } catch (e) {
+      warn(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function changeLayout(edit: LayoutEdit, expectedRevision: number) {
+    if (writingLayout.current)
+      throw Error("Saving a layout. Try again shortly.");
+    const request = { action: "layout", venue, expectedRevision, ...edit };
+    // Check the view the operator saw before submitting. The store checks
+    // again against its current revision while holding the write lock.
+    mutateLayouts(savedLayouts, request, data.layouts);
+    writingLayout.current = true;
+    try {
+      const next = await send<SavedLayouts>("visuals", request);
+      if (next?.revision !== expectedRevision + 1 || !Array.isArray(next.items))
+        throw Error("Could not verify the saved layout.");
+      readLayouts(next);
+      setData((d) =>
+        (d.savedLayouts?.revision ?? 0) > next.revision
+          ? d
+          : { ...d, savedLayouts: next, savedLayoutsError: undefined },
+      );
+      if (edit.operation === "create") chooseLayout(next.items.at(-1)!.id);
+      if (edit.operation === "delete") chooseLayout("");
+    } catch (error) {
+      await refreshLayouts().catch(() => {});
+      throw error;
+    } finally {
+      writingLayout.current = false;
+    }
+  }
+
   function selectScene(layout: VisualScene) {
     go(() => layout);
     patch({ selected: sceneTargets(layout) }, false);
@@ -388,12 +526,19 @@ export function useVisuals() {
     setShows((s) => ({ ...s, [to]: { ...s[to], program } }));
   /** One after the other. A quick second click builds on the first, so it
    * cannot bring back a webcam or window that is just leaving. */
-  function publish(layout: VisualScene, fade = mode, to = venue) {
+  function publish(
+    layout: VisualScene,
+    fade = mode,
+    to = venue,
+    captureTake?: object,
+  ) {
     const { program: before } = shows[to];
     last.current = layout;
     setPending(true);
     air(to, { revision: 0, fadeMs: 0, ...before, layout });
-    const done = taking.current.then(() => put(layout, fade, to, before));
+    const done = taking.current.then(() =>
+      put(layout, fade, to, before, captureTake),
+    );
     taking.current = done;
     return done;
   }
@@ -406,6 +551,7 @@ export function useVisuals() {
     fade: typeof mode,
     venue: Venue,
     before?: Program,
+    captureTake?: object,
   ) {
     warn("");
     try {
@@ -414,6 +560,7 @@ export function useVisuals() {
         action: "take",
         venue,
         layout,
+        ...(captureTake && { captureTake }),
         fadeMs: transitionMs(
           fade,
           music.current?.playing ? music.current.bpm : 0,
@@ -575,7 +722,7 @@ export function useVisuals() {
 
   function undo() {
     stopAuto();
-    patch({ draft: history.at(-1)! }, false);
+    patch(history.at(-1)!, false);
     remember((h) => h.slice(0, -1));
   }
   function retryMedia() {
@@ -663,6 +810,13 @@ export function useVisuals() {
       replace,
       laptop,
       layouts,
+      named,
+      layoutRevision: savedLayouts.revision,
+      layoutError: savedLayouts.error,
+      chosenLayout: named.find((item) => item.id === pickedLayout[venue]),
+      chooseLayout,
+      recall,
+      changeLayout,
     },
     director: { direction, screen, show, pace, direct, changeLogo, resizeLogo },
   };

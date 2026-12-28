@@ -1,3 +1,5 @@
+import { ChooseColor } from "./choose-color";
+import { readHex } from "./color-value";
 // The webcam's controls. data-agent-secret keeps every one of them out of an
 // agent's reach: only the DJ turns a camera on.
 import { useEffect, useState } from "react";
@@ -10,6 +12,7 @@ import {
   type VisualScene,
 } from "./visual-show";
 import { camera, useCamera } from "./webcam";
+import { browserCapture } from "./visual-capture";
 import "./camera-controls.css";
 
 let begun = false;
@@ -22,14 +25,14 @@ export function useCameraNeed(
   const live = venues.some((v) => hasWebcam(v.program?.layout));
   const needed = live || venues.some((v) => hasWebcam(v.draft));
   useEffect(() => {
-    if (begun) return;
+    if (begun || browserCapture()) return;
     begun = true;
     void camera.begin().catch(() => {
       /* No desk behind this window. The camera stays off. */
     });
   }, []);
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || browserCapture()) return;
     camera.live(live);
     camera.needed(needed);
   }, [loaded, live, needed]);
@@ -37,6 +40,11 @@ export function useCameraNeed(
 
 /** The sign that a camera is on, and the way to turn it off, everywhere. */
 export function CameraButton() {
+  const capture = browserCapture();
+  if (capture) return <capture.Stop />;
+  return <DesktopCameraButton />;
+}
+function DesktopCameraButton() {
   const { wanted, live } = useCamera();
   return wanted || live ? <Sign key={String(wanted)} /> : null;
 }
@@ -195,7 +203,7 @@ export function CameraFields({
   };
   return (
     <div className="cameraFields">
-      <CameraDevice />
+      {!browserCapture() && <CameraDevice />}
       <div className="vlRow" role="group" aria-label="Shape">
         {shapes.map((s) => (
           <button
@@ -259,10 +267,11 @@ export function CameraFields({
           {custom && (
             <label>
               Custom color
-              <input
-                type="color"
-                value={color}
-                onChange={(e) => patch({ borderColor: e.currentTarget.value })}
+              <ChooseColor
+                label="Border"
+                expanded
+                color={readHex(color) ?? "#ffffff"}
+                change={(borderColor) => patch({ borderColor })}
               />
             </label>
           )}
@@ -282,11 +291,11 @@ export function CameraFields({
         <div className="vlPair">
           <label>
             Backdrop color
-            <input
-              type="color"
-              value={backdrop}
-              data-hint="Use the dropper to pick your backdrop from the preview"
-              onChange={(e) => patch({ key: e.currentTarget.value })}
+            <ChooseColor
+              label="Backdrop"
+              expanded
+              color={readHex(backdrop) ?? "#00b140"}
+              change={(key) => patch({ key })}
             />
           </label>
           {slider(slides[5])}

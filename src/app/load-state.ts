@@ -9,13 +9,39 @@ import { MixHistory } from "../smart-load";
 import { useAutoMix } from "../use-auto-mix";
 import { useAnalysis } from "../use-phrases";
 import { useDropAlign } from "../use-drop-align";
-import { useState, useCallback, useMemo, useLayoutEffect } from "react";
+import { useState, useRef, useCallback, useMemo, useLayoutEffect } from "react";
 import { type Song, type Side, type Snapshot, type Library } from "../api";
 import { canLoad } from "../panels";
 import { SessionPlays, withAliases } from "../session-plays";
+import { libraryIndex } from "../library-parts";
 
 import type { RefObject } from "react";
 import type { useLoads } from "./loads";
+
+function useSoloFader(s?: Snapshot) {
+  const previous = useRef<Snapshot["view"]["board"]["decks"] | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    const old = previous.current;
+    const decks =
+      s && !s.review && s.room?.role === "solo"
+        ? s.view.board.decks
+        : undefined;
+    previous.current = decks;
+    if (!old || !decks) return;
+    decks.forEach((d, side) => {
+      if (
+        d.solo_fader === "raised" &&
+        d.fader === 1 &&
+        (old[side].rev !== d.rev || old[side].solo_fader !== "raised")
+      )
+        window.dispatchEvent(
+          new CustomEvent("selecta-fader-lift", { detail: { side } }),
+        );
+    });
+  }, [s]);
+}
 
 export function useLoadChoices(
   s: Snapshot | undefined,
@@ -31,6 +57,7 @@ export function useLoadChoices(
   const prepareLoad = liveLoad || assisted || firstAtZero;
   const physical = usePhysicalState(s?.midi_positions, targets(s));
   useLayoutEffect(() => setMapped(s), [s]);
+  useSoloFader(s);
   const dropped = useDropAlign(s, analyzed, autoMix.on || !prepareLoad);
   function changeLive(value: boolean) {
     dropped.current.clear();
@@ -52,8 +79,15 @@ export function useHistory(lib: Library) {
   const [sessionPlays] = useState(() => new SessionPlays());
   const [played, setPlayed] = useState(sessionPlays.ids);
   const playedRows = useMemo(
-    () => withAliases(played, lib.catalog?.native_ids),
-    [played, lib.catalog?.native_ids],
+    () =>
+      played.size
+        ? withAliases(
+            played,
+            lib.catalog?.native_ids,
+            libraryIndex(lib).copyGroups,
+          )
+        : played,
+    [played, lib],
   );
   return { mixHistory, sessionPlays, played, setPlayed, playedRows };
 }

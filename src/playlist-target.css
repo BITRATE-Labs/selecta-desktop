@@ -1,0 +1,122 @@
+.recommendFor > .playlistTarget {
+  display: inline-flex;
+  gap: 4px;
+  padding: 0 6px;
+  width: auto;
+  color: var(--accent);
+  font-weight: 550;
+  font-size: 12px;
+  margin-left: 2px;
+}
+.recommendFor > .playlistTarget[aria-pressed="true"] {
+  background: var(--accent);
+  color: #08141b;
+}
+@container shelf (width < 800px) {
+  .recommendFor > .playlistTarget span {
+    display: none;
+  }
+  .recommendFor > .playlistTarget {
+    width: 27px;
+    padding: 0;
+  }
+}
+.playlistChoices {
+  display: grid;
+  min-width: 100%;
+  width: min(56rem, 76vw);
+  gap: 8px;
+}
+.playlistChoices label {
+  position: relative;
+}
+.playlistChoices label > svg {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 9px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.playlistChoices input {
+  width: 100%;
+  padding-left: 32px;
+}
+.playlistChoices [role="listbox"] {
+  max-height: 52vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.playlistChoices [role="option"] {
+  border-radius: 2px;
+  width: 100%;
+  padding: 0 9px;
+  gap: 9px;
+  text-align: left;
+  font-size: 1.35rem;
+  font-weight: 500;
+}
+.playlistChoices [role="option"][aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.playlistChoices [role="option"] span {
+  flex: 1;
+  min-width: 0;
+}
+.playlistChoices [role="option"] span > *,
+.playlistMatch b,
+.matchReason {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.playlistChoices small {
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.playlistChoices p {
+  margin: 6px 0;
+  color: var(--muted);
+}
+.playlistMatch {
+  height: 29px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 9px;
+  font-size: 12px;
+  border-top: 1px solid #303842;
+  border-bottom: 1px solid #303842;
+  background: #171d24;
+  flex: none;
+}
+.playlistMatch > button {
+  height: 22px;
+  min-height: 0;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: inherit;
+  color: var(--accent);
+  flex: none;
+}
+.playlistMatch > .openSeed {
+  padding: 0;
+  min-width: 0;
+  max-width: 42%;
+}
+.openSeed svg,
+.openSeed small {
+  flex: none;
+}
+.openSeed small {
+  color: var(--muted);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.matchReason {
+  color: var(--muted);
+  flex: 1;
+  min-width: 0;
+}

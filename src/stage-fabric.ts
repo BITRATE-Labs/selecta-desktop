@@ -1,4 +1,4 @@
-import { music } from "./stage-music";
+import { music } from "./stage-music.ts";
 
 // One landscape per frame. The booth and the four columns look into the
 // same moving surface; no additional animation clocks or audio requests.
@@ -20,30 +20,49 @@ function atmosphere(x: number, y: number, r: number, colour: string) {
 }
 
 // Folds are painted sequentially. Reuse the same cross-section buffers.
-const cols = 128,
-  rows = 33;
-const upper = new Float32Array(cols + 1),
-  lower = new Float32Array(cols + 1);
-const axis = new Float32Array(cols + 1),
-  twist = new Float32Array(cols + 1),
-  radius = new Float32Array(cols + 1);
+const detail = [
+  { scale: 1, cols: 128, front: 33, back: 33, rings: 28, steps: 64 },
+  { scale: 0.5, cols: 80, front: 18, back: 11, rings: 14, steps: 40 },
+  { scale: 0.375, cols: 64, front: 12, back: 8, rings: 10, steps: 32 },
+];
+const capacity = detail[0].cols + 1;
+const upper = new Float32Array(capacity),
+  lower = new Float32Array(capacity);
+const axis = new Float32Array(capacity),
+  twist = new Float32Array(capacity),
+  radius = new Float32Array(capacity);
 
-// Each thread follows a helical cross-section. Its normal selects a strip
-// of the environment map, so highlights run along folds as they turn.
-function fold(beat: number, layer: number, spread: number, turn: number) {
-  const t = (beat * tau) / 64;
-  const phase = layer * 2.14 + t * 0.68;
+let level = 0,
+  slow = 0,
+  fast = 0;
+
+// Software canvas can spend a whole frame rasterizing each folded surface.
+// Keep the output and its text sharp. Only reduce the moving backdrop, and
+// wait for sustained headroom before trying the more expensive mesh again.
+function observe(ms: number) {
+  slow = ms > 25 ? slow + 1 : 0;
+  fast = ms < (level === 2 ? 8 : 4) ? fast + 1 : 0;
+  if (slow >= 4 || fast >= 150) {
+    level = Math.min(detail.length - 1, Math.max(0, level + (slow ? 1 : -1)));
+    slow = fast = 0;
+  }
+}
+
+// All rows of one fold share a centre line, twist and radius.
+function shapeFold(
+  t: number,
+  phase: number,
+  layer: number,
+  spread: number,
+  turn: number,
+) {
+  const { cols } = detail[level];
+  const focus = music.tension ** 2;
+  const lift = music.release;
   const rise = 0.22 * Math.sin(t * 0.5) + 0.28 * Math.sin(phase);
   const centre = 640 + 150 * Math.sin(t * 0.71 + layer * 0.43);
   const span = (layer === 0 ? 180 : 133) * spread;
   const hot = layer === 1;
-  const quiet = music.calm;
-  const accent = Math.min(1, 2 * (1 - (music.decks[music.lead]?.weight ?? 1)));
-  const focus = music.tension ** 2;
-  const lift = music.release;
-  const light = 0.4 + 0.43 * music.field;
-  const strength =
-    (hot ? 0.15 + 0.85 * accent : layer === 2 ? 0.64 : 1) * (1 - 0.56 * quiet);
   for (let j = 0; j <= cols; j++) {
     const x = j / cols;
     const a = (x * width - centre) / width;
@@ -72,8 +91,10 @@ function fold(beat: number, layer: number, spread: number, turn: number) {
         0.12 * f +
         0.045 * music.pulse);
   }
+}
+
+function foldGradient(hot: boolean, glint: number) {
   const gradient = c.createLinearGradient(0, 0, width, 0);
-  const glint = 0.5 + 0.28 * Math.sin(phase + t * 0.66) * (1 - focus);
   const spots = hot
     ? [
         "#180d33",
@@ -103,58 +124,89 @@ function fold(beat: number, layer: number, spread: number, turn: number) {
     1,
   ].entries())
     gradient.addColorStop(stop, spots[i]);
+  return gradient;
+}
+
+// Each row shares an edge with its predecessor. Keep both in the reused buffers.
+function paintRow(
+  i: number,
+  rows: number,
+  t: number,
+  layer: number,
+  gradient: CanvasGradient,
+  strength: number,
+) {
+  const { cols } = detail[level];
+  const step = width / cols;
+  const light = 0.4 + 0.43 * music.field;
+  const u = i / rows,
+    v = u * 2 - 1;
+  const row = i % 2 ? upper : lower,
+    prev = i % 2 ? lower : upper;
+  for (let j = 0; j <= cols; j++) {
+    const a = twist[j];
+    row[j] =
+      axis[j] +
+      radius[j] *
+        (v * Math.cos(a + v * 0.88) +
+          0.32 * Math.sin(v * 3.4 + a * 1.14) +
+          0.045 * Math.sin(v * 13 + a * 1.7));
+  }
+  if (!i) return;
+  c.beginPath();
+  for (let j = 0; j <= cols; j++) c.lineTo(j * step, row[j]);
+  for (let j = cols; j >= 0; j--) c.lineTo(j * step, prev[j]);
+  c.closePath();
+  const shine = 0.5 + 0.5 * Math.cos(v * 6 + t + layer);
+  c.globalAlpha = (0.52 + 0.44 * shine) * strength;
+  c.fillStyle = gradient;
+  c.fill();
+  c.fillStyle = "#030319";
+  c.globalAlpha = 0.5 * (1 - shine) * strength;
+  c.fill();
+  c.beginPath();
+  for (let j = 0; j <= cols; j++) c.lineTo(j * step, row[j]);
+  const edge = i === rows || i === 1;
+  c.strokeStyle = gradient;
+  c.lineWidth = edge ? 1.8 : i % 7 === 0 ? 1.6 : 0.85;
+  c.globalAlpha = Math.min(1, (edge ? 0.98 : 0.39 + light * shine) * strength);
+  c.stroke();
+}
+
+// Each thread follows a helical cross-section. Its normal selects a strip
+// of the environment map, so highlights run along folds as they turn.
+function fold(beat: number, layer: number, spread: number, turn: number) {
+  const { front, back } = detail[level];
+  const rows = layer === 0 ? front : back;
+  const t = (beat * tau) / 64;
+  const phase = layer * 2.14 + t * 0.68;
+  const hot = layer === 1;
+  const quiet = music.calm;
+  const accent = Math.min(1, 2 * (1 - (music.decks[music.lead]?.weight ?? 1)));
+  const focus = music.tension ** 2;
+  const lift = music.release;
+  const strength =
+    (hot ? 0.15 + 0.85 * accent : layer === 2 ? 0.64 : 1) * (1 - 0.56 * quiet);
+  shapeFold(t, phase, layer, spread, turn);
+  const glint = 0.5 + 0.28 * Math.sin(phase + t * 0.66) * (1 - focus);
+  const gradient = foldGradient(hot, glint);
   c.fillStyle = gradient;
   c.lineJoin = "round";
-  const step = width / cols;
   c.save();
   c.translate(640, 360);
   c.rotate(-0.54 * focus + lift * 0.72 + 0.21 * Math.sin(t * 0.73 + 1));
   const scale = 1.12 + focus * 0.25 + lift * 0.75;
   c.scale(scale, scale);
   c.translate(-640, -360);
-  for (let i = 0; i <= rows; i++) {
-    const u = i / rows,
-      v = u * 2 - 1;
-    const row = i % 2 ? upper : lower,
-      prev = i % 2 ? lower : upper;
-    for (let j = 0; j <= cols; j++) {
-      const a = twist[j];
-      row[j] =
-        axis[j] +
-        radius[j] *
-          (v * Math.cos(a + v * 0.88) +
-            0.32 * Math.sin(v * 3.4 + a * 1.14) +
-            0.045 * Math.sin(v * 13 + a * 1.7));
-    }
-    if (!i) continue;
-    c.beginPath();
-    for (let j = 0; j <= cols; j++) c.lineTo(j * step, row[j]);
-    for (let j = cols; j >= 0; j--) c.lineTo(j * step, prev[j]);
-    c.closePath();
-    const shine = 0.5 + 0.5 * Math.cos(v * 6 + t + layer);
-    c.globalAlpha = (0.52 + 0.44 * shine) * strength;
-    c.fillStyle = gradient;
-    c.fill();
-    c.fillStyle = "#030319";
-    c.globalAlpha = 0.5 * (1 - shine) * strength;
-    c.fill();
-    c.beginPath();
-    for (let j = 0; j <= cols; j++) c.lineTo(j * step, row[j]);
-    const edge = i === rows || i === 1;
-    c.strokeStyle = gradient;
-    c.lineWidth = edge ? 1.8 : i % 7 === 0 ? 1.6 : 0.85;
-    c.globalAlpha = Math.min(
-      1,
-      (edge ? 0.98 : 0.39 + light * shine) * strength,
-    );
-    c.stroke();
-  }
+  for (let i = 0; i <= rows; i++)
+    paintRow(i, rows, t, layer, gradient, strength);
   c.restore();
 }
 
 // At the drop the material rolls into an iris. The three surfaces have
 // different winding numbers, so the highlights open at different speeds.
 function iris(t: number, amount: number) {
+  const { rings, steps } = detail[level];
   c.save();
   c.translate(640, 360);
   const size = 1 + music.release * 0.54 + 0.09 * music.pulse;
@@ -171,8 +223,8 @@ function iris(t: number, amount: number) {
     stops.forEach((col, i) => light.addColorStop(i / 5, col));
     c.fillStyle = light;
     c.strokeStyle = light;
-    for (let j = 0; j < 28; j++) {
-      const u = j / 28;
+    for (let j = 0; j < rings; j++) {
+      const u = j / rings;
 
       const arc = (a: number, v: number) => {
         const phi = -1.8 + v * 0.44 + a * 4.2;
@@ -185,13 +237,13 @@ function iris(t: number, amount: number) {
         c.lineTo(r * Math.cos(phi) * 1.14, r * Math.sin(phi));
       };
       c.beginPath();
-      for (let i = 0; i <= 64; i++) arc(i / 64, u);
-      for (let i = 64; i >= 0; i--) arc(i / 64, (j + 1) / 28);
+      for (let i = 0; i <= steps; i++) arc(i / steps, u);
+      for (let i = steps; i >= 0; i--) arc(i / steps, (j + 1) / rings);
       c.closePath();
       c.globalAlpha = amount * (0.35 + 0.6 * Math.sin(u * Math.PI));
       c.fill();
       c.globalAlpha = amount * (0.22 + 0.6 * u);
-      c.lineWidth = j === 27 ? 3 : 1;
+      c.lineWidth = j === rings - 1 ? 3 : 1;
       c.stroke();
     }
     c.restore();
@@ -200,6 +252,12 @@ function iris(t: number, amount: number) {
 }
 
 function render() {
+  const { scale } = detail[level];
+  if (cloth.width !== width * scale) {
+    cloth.width = width * scale;
+    cloth.height = height * scale;
+    c.scale(scale, scale);
+  }
   const beat = music.showBeat ?? 0,
     t = (beat * tau) / 64;
   c.fillStyle = "#050515";
@@ -277,10 +335,12 @@ export function fabric(
   style: "pillar" | "front" | "simple" | "mirror",
   variant: number,
 ) {
-  if (t !== last) {
+  const start = t !== last ? performance.now() : undefined;
+  if (start !== undefined) {
     render();
     last = t;
   }
+  const { width, height } = cloth;
   if (style === "pillar") {
     // The four TVs are separated around the room. Turn the long sweep
     // upright on each one, and shift the sampled band across the fold.
@@ -306,4 +366,6 @@ export function fabric(
     const sw = (height * w) / h;
     ctx.drawImage(cloth, (width - sw) / 2, 0, sw, height, 0, 0, w, h);
   } else ctx.drawImage(cloth, 0, 0, w, h);
+  // Canvas can defer the actual work until the first drawImage of this frame.
+  if (start !== undefined) observe(performance.now() - start);
 }

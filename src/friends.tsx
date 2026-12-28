@@ -91,7 +91,7 @@ export function Friends({
             </button>
           )}
           {open && (
-            <Pop title="Friends" close={() => show(false)} dismissOutside>
+            <Pop title="Friends" close={() => show(false)}>
               <div className="friendsPanel">
                 {state ? (
                   <Directory

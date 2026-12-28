@@ -11,19 +11,14 @@ struct CueLanding {
 
 impl Board {
     pub fn apply(&mut self, who: Actor, m: Change) -> Result<()> {
-        ensure!(
-            m.destination.is_none_or(|j| m.replaces_partner()
-                && m.partner.is_some()
-                && j < DECKS
-                && j != m.side),
-            "Choose another destination deck"
-        );
+        self.check_gesture(who, &m)?;
+        let pad_clock = self.pad_clock(&m);
         let live = self.live_mask();
         let moving = self.jog_mask();
         let beat = self.tempo_master.and_then(|i| self.beat(i));
         let prior_tempo = (m.op == Op::Grid).then(|| std::array::from_fn(|i| self.bpm(i)));
         let phases = std::array::from_fn::<_, DECKS, _>(|i| self.decks[i].phase_state(i));
-        // A deliberate replay includes the first sample, even on a follower.
+        // Never wrap across beat one on a fresh start or a replay.
         let replay = if m.op == Op::Play {
             self.mask(|_, d| d.ready() && d.pos >= d.length as f64)
         } else {
@@ -35,6 +30,13 @@ impl Board {
             *self = both;
         } else {
             self.apply_one(who, m)?;
+        }
+        if let Some(clock) = pad_clock {
+            self.recall_on_beat(&m, &clock);
+        }
+        self.fader_on_start(who, &m);
+        if m.op == Op::Play {
+            self.master_on_play(&m);
         }
         if let Some(previous) = prior_tempo {
             for (i, tempo) in previous.iter().enumerate() {
@@ -52,12 +54,35 @@ impl Board {
         if matches!(m.op, Op::Sync | Op::TempoMaster) && m.value != 0. {
             changed |= 1 << m.side;
         }
-        let mark = m.op == Op::Seek && {
-            let marks = self.decks[m.side].marks;
-            (marks.cue - m.value).abs() < 0.5 || (marks.drop - m.value).abs() < 0.5
-        };
+        let mark = self.marker_seek(&m);
         self.align_after(changed, mark.then_some(m.side), replay, beat);
         self.settle();
+        Ok(())
+    }
+
+    fn marker_seek(&self, m: &Change) -> bool {
+        m.op == Op::Seek && !m.hot_cue && {
+            let marks = self.decks[m.side].marks;
+            (marks.cue - m.value).abs() < 0.5 || (marks.drop - m.value).abs() < 0.5
+        }
+    }
+
+    fn check_gesture(&self, who: Actor, m: &Change) -> Result<()> {
+        ensure!(
+            m.destination.is_none_or(|j| m.replaces_partner()
+                && m.partner.is_some()
+                && j < DECKS
+                && j != m.side),
+            "Choose another destination deck"
+        );
+        ensure!(
+            !m.play_if_idle || self.practice_start(who, m),
+            "Mix changed. Start the deck manually."
+        );
+        ensure!(
+            !m.hot_cue || matches!(m.op, Seek | CueLoop),
+            "A hot cue must recall a point or a loop"
+        );
         Ok(())
     }
 
@@ -66,6 +91,8 @@ impl Board {
         for i in std::iter::once(m.side).chain(m.partner.map(|_| m.partner_side())) {
             match m.op {
                 Op::Nudge => nudged |= 1 << i,
+                // Keep the exact attack, even between the master's beats.
+                Op::Seek | Op::CueLoop if m.hot_cue => nudged |= 1 << i,
                 Op::Touch | Op::Wheel | Op::Scrub | Op::ScrubTo | Op::Reverse => {
                     self.touched(i);
                 }
@@ -251,6 +278,7 @@ impl Board {
         );
         let marks = m.marks.context("Missing beatgrid")?;
         marks.validate(MAX_FRAMES)?;
+        let (fader, solo_fader) = self.fader_at_load(who, m);
         self.replacing(i);
         let d = &mut self.decks[i];
         *d = Deck {
@@ -262,7 +290,8 @@ impl Board {
             no_tempo: m.no_tempo,
             sync: m.load.sync,
             leader: if m.load.sync { i } else { i ^ 1 },
-            fader: if m.mute_on_load { 0. } else { d.fader },
+            fader,
+            solo_fader,
             start_at_zero: who == Actor::Solo && m.start_at_zero,
             ..d.vacated(m.rev)
         };
@@ -338,14 +367,8 @@ impl Board {
         let reference = self.decks.get(lead).context("Invalid reference deck")?;
         let target = &self.decks[i];
         reference.check_alignment(target, i, point)?;
+        let earliest = target.alignment_start(i, reference, m.mute_on_load)?;
         let at = point.at;
-        // A newly loaded track can be parked at a cue just past its
-        // beat-corrected drop. Its unused intro is still available.
-        let earliest = if !target.playing && target.starts == 0 && target.pos == target.marks.cue {
-            0.
-        } else {
-            target.pos
-        };
         ensure!(
             (reference.pos..reference.length as f64).contains(&at)
                 && (earliest..target.length as f64).contains(&m.value),
@@ -379,7 +402,7 @@ impl Board {
 
     fn playable(&mut self, who: Actor, m: &Change, landing: Option<CueLanding>) -> Result<()> {
         let i = m.side;
-        let snap = m.op == LoopOut && self.holds_phase(i);
+        let linked = matches!(m.op, LoopOut | Wheel) && self.holds_phase(i);
         let d = &mut self.decks[i];
         ensure!(
             d.ready(),
@@ -391,7 +414,10 @@ impl Board {
             Sync => return self.set_sync(*m),
             TempoMaster => return self.choose_master(i, m.value != 0.),
             Grid => self.correct_grid(m)?,
-            _ => d.playback(who, m, snap, landing)?,
+            _ => d.trigger(who, m, linked, landing)?,
+        }
+        if m.op == Wheel && linked {
+            self.wheel_sync(i, m.jog_breaks_sync)?;
         }
         if let Some([to, _]) = m.place {
             self.decks[i].land(to)?;
@@ -399,11 +425,42 @@ impl Board {
         Ok(())
     }
 
+    fn wheel_sync(&mut self, i: usize, release: Option<bool>) -> Result<()> {
+        let Some(release) = release else {
+            return Ok(());
+        };
+        let jog = &mut self.decks[i].jog;
+        if jog.reverse || jog.ghost.is_some() {
+            return Ok(());
+        }
+        if let Some(hand) = &mut jog.hand {
+            hand.manual = release;
+            hand.wait = !release && !jog.scratch && !self.decks[i].loose;
+        }
+        if release {
+            self.set_sync(Change::new(i, Sync, 0.))?;
+        }
+        Ok(())
+    }
     fn correct_grid(&mut self, m: &Change) -> Result<()> {
         let i = m.side;
         let d = &mut self.decks[i];
         let marks = m.marks.context("No grid")?;
         marks.validate(d.length)?;
+        if m.automatic_grid {
+            ensure!(
+                d.starts == 0
+                    && !d.playing
+                    && !d.holding
+                    && !d.offered
+                    && !d.jog.moving()
+                    && !d.looping(),
+                "The deck changed while checking the grid"
+            );
+            if !m.start_at_zero && d.pos == d.marks.cue {
+                d.pos = marks.cue;
+            }
+        }
         // A corrected BPM never changes the speed, also not
         // while the deck keeps a tempo from Sync.
         let ratio = marks.bpm / d.marks.bpm;
@@ -451,6 +508,19 @@ impl Deck {
             "Deck changed. Choose the track again."
         );
         Ok(())
+    }
+
+    fn alignment_start(&self, side: usize, reference: &Deck, live: bool) -> Result<f64> {
+        let parked = !self.playing && self.starts == 0 && self.pos == self.marks.cue;
+        if live {
+            ensure!(
+                reference.playing && parked && self.follows(side),
+                "Deck changed before Live Load could start"
+            );
+        }
+        // A newly loaded track can be parked at a cue just past its
+        // beat-corrected drop. Its unused intro is still available.
+        Ok(if parked { 0. } else { self.pos })
     }
 
     fn check_alignment(&self, target: &Deck, side: usize, point: Alignment) -> Result<()> {
@@ -556,8 +626,25 @@ impl Deck {
             Low => self.low = x.clamp(0., 2.) as f32,
             Mid => self.mid = x.clamp(0., 2.) as f32,
             High => self.high = x.clamp(0., 2.) as f32,
-            Fader => self.fader = x.clamp(0., 1.) as f32,
+            Fader => {
+                self.solo_fader = None;
+                self.fader = x.clamp(0., 1.) as f32;
+            }
             _ => bail!("Unexpected channel control"),
+        }
+        Ok(())
+    }
+
+    fn trigger(
+        &mut self,
+        who: Actor,
+        m: &Change,
+        linked: bool,
+        landing: Option<CueLanding>,
+    ) -> Result<()> {
+        self.playback(who, m, linked, landing)?;
+        if m.hot_cue && matches!(m.op, Seek | CueLoop) && (!self.playing || self.holding) {
+            self.play_pause(Play)?;
         }
         Ok(())
     }
@@ -587,8 +674,10 @@ impl Deck {
             }
             Play | Pause | CueOn | CueOff | ReturnCue => return self.play_pause(m.op),
             Transpose | Keyboard | PadFx => return self.note(m.op, x),
-            EndScrub | ScrubTo => return self.drag(m.op, x),
-            Wheel | Scrub | Touch | Reverse | Slip | LetGo => return self.wheel(m.op, x),
+            EndScrub | ScrubTo => return self.drag(m),
+            Wheel | Scrub | Touch | Reverse | Slip | LetGo => {
+                return self.wheel(m.op, x, m.jog_breaks_sync.is_some());
+            }
             LoopIn | LoopOut | ResizeLoop => return self.loop_edge(m.op, x, snap),
             CueLoop | Loop => return self.loop_control(m),
             Seek | AlignPoint | Nudge | Jump | BeatJump => {
@@ -639,25 +728,38 @@ impl Deck {
         Ok(())
     }
 
-    fn drag(&mut self, op: Op, x: f64) -> Result<()> {
-        if op == EndScrub {
-            if self.jog.pointer {
-                self.wheel(LetGo, 0.)?;
+    fn finish_drag(&mut self, m: &Change) -> Result<()> {
+        if let Some(at) = m.scrub_end
+            && !(self.jog.slip && self.playing)
+            && (self.jog.pointer || !self.jog.moving())
+        {
+            ensure!(at < self.length as u64, "Outside the track");
+            // A fast drag can finish before the first velocity command,
+            // or after its lease expired. No hold is left to release.
+            if !self.jog.pointer {
+                return self.seek(at as f64);
             }
-        } else {
-            ensure!(
-                self.jog.pointer || !self.jog.moving(),
-                "Release the jog wheel first"
-            );
-            ensure!((0.0..self.length as f64).contains(&x), "Outside the track");
-            let speed = if self.jog.pointer && x < self.pos {
-                -1.
-            } else {
-                1.
-            };
-            self.wheel(Scrub, speed)?;
-            self.pos = x;
+            self.pos = at as f64;
         }
+        if self.jog.pointer {
+            self.wheel(LetGo, 0., false)?;
+        }
+        Ok(())
+    }
+
+    fn drag(&mut self, m: &Change) -> Result<()> {
+        if m.op == EndScrub {
+            return self.finish_drag(m);
+        }
+        let x = m.value;
+        ensure!(
+            self.jog.pointer || !self.jog.moving(),
+            "Release the jog wheel first"
+        );
+        ensure!((0.0..self.length as f64).contains(&x), "Outside the track");
+        let speed = if x < self.pos { -1. } else { 1. };
+        self.wheel(Scrub, speed, false)?;
+        self.pos = x;
         Ok(())
     }
 
@@ -670,6 +772,9 @@ impl Deck {
                 self.seek(landing.pos)?;
                 if landing.playing && !self.playing {
                     self.starts += 1;
+                    if m.mute_on_load {
+                        self.fader = 0.;
+                    }
                 }
                 self.playing = landing.playing;
                 self.loose = landing.loose;

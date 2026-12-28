@@ -290,6 +290,7 @@ impl Desk {
             let (replaced, private) = {
                 let data = self.data.lock();
                 let cat = &data.catalog;
+                plan.playlist_copies = cat.playlist_copies(&self.sounds);
                 (cat.replaced.clone(), cat.private_before(&plan.found))
             };
             let book = self.sounds.book.lock();

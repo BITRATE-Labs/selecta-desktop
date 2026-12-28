@@ -1,4 +1,4 @@
-dialog:has(.tagReview) {
+dialog:has(.tagReview):not(:has(.editorHeading)) {
   width: min(480px, 92vw);
 }
 .tagReview,
@@ -47,4 +47,62 @@ dialog:has(.tagReview) {
 }
 .tagReview > span {
   color: var(--accent);
+}
+.editorWorkspace .tagReview {
+  grid-template-columns: repeat(auto-fit, minmax(min(18em, 100%), 1fr));
+  align-items: end;
+  gap: var(--space) 14px;
+}
+.editorWorkspace .tagReview > :not(label, .tagEnergy) {
+  grid-column: 1 / -1;
+}
+.editorWorkspace .tagReview > button {
+  justify-self: start;
+}
+.editorWorkspace .tagReview .tagActions {
+  justify-content: end;
+  border-top: 1px solid #344353;
+  padding-top: var(--space);
+}
+.compareCopies {
+  padding-block: 6px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.compareCopies summary,
+.libraryPrivacy summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 6px 0;
+}
+.compareCopies ul {
+  padding: 0;
+  margin: 6px 0;
+  max-height: 25vh;
+  overflow: auto;
+}
+.compareCopies li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8em 8em 6em;
+  gap: 6px;
+  align-items: center;
+  padding: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.compareCopies [aria-current] {
+  background: var(--well);
+}
+.compareCopies small {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@media (max-width: 760px) {
+  .compareCopies li {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .compareCopies li > div {
+    grid-column: 1 / -1;
+  }
 }

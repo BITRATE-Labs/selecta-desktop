@@ -83,7 +83,10 @@ assert.equal(pan(10000, 0).start, 8000);
 assert.equal(pan(9999, 0).start, 7999);
 
 import {
-  edgeOf,
+  outside,
+  centerSelection,
+  scrollZoom,
+  zoomFrame,
   keepInView,
   nearestMarker,
   reveal,
@@ -116,16 +119,44 @@ for (const [at, end, start] of [
 ])
   assert.equal(reveal(seen, at, 10000, end), start, at + " to " + end);
 assert.equal(reveal({ start: 0, span: 1 }, 0, 0), 0);
-// The selected time stays until the view leaves it, then rides the edge.
+// A time outside the view stays at that exact frame until the DJ picks a new one.
 const views = [2000, 2400, 2700, 3500, 2000].map((start) => ({
   start,
   span: 1000,
 }));
-let selected = 2600;
+const selected = 2600;
 assert.deepEqual(
-  views.map((view) => (selected = edgeOf(view, selected))),
-  [2600, 2600, 2700, 3500, 2999],
+  views.map((view) => outside(view, selected)),
+  [undefined, undefined, "left", "left", undefined],
 );
+assert.equal(outside(views[0], 3000), "right");
+assert.deepEqual(centerSelection(views[3], selected, 10000), {
+  start: 2100,
+  span: 1000,
+});
+assert.deepEqual(centerSelection(views[3], selected, 10000, 3000), {
+  start: 2300,
+  span: 1000,
+});
+assert.equal(centerSelection(views[0], 8, 10000).start, 0);
+assert.equal(centerSelection(views[0], 9999, 10000).start, 9000);
+for (const x of [0, 0.008, 0.2, 0.45, 0.8, 0.999, 1]) {
+  const z = scrollZoom(box, 10000, 100, 701, x, false);
+  for (const t of [0, 8, 36, 72, 116]) {
+    const seen = zoomFrame(box, z, t);
+    assert.ok(
+      Math.abs(seen.start + seen.span * x - (box.start + box.span * x)) < 2,
+    );
+  }
+}
+assert.deepEqual(scrollZoom(box, 10000, 100, 1000, 0.75, true), {
+  start: 7000,
+  span: 1000,
+});
+assert.deepEqual(scrollZoom(box, 10000, 100, 1000, 0.25, true), {
+  start: 2250,
+  span: 1000,
+});
 // Ten frames to a pixel, five pixels of reach.
 const near = (at, chosen = -1) =>
   nearestMarker([1000, 1080], at, 10, 5, chosen);

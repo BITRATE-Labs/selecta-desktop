@@ -29,7 +29,7 @@ window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
   case "clip_wave": return bins(r.start,r.end);
   case "clip_preview": if(window.refuse)throw "The recording cannot be read"; clip={...r,since:performance.now()}; return null;
   case "clip_stop": case "clip_close": clip=undefined; return null;
-  case "clip_at": {if(!clip)return null;const at=clip.at+Math.round((performance.now()-clip.since)*48);return at<clip.cut.end?at:null;}
+  case "clip_at": {if(!clip)return null;if(window.failAfterStart && performance.now()-clip.since>=500)throw "Preview stopped. The rest of the recording could not be read.";const at=clip.at+Math.round((performance.now()-clip.since)*48);return at<clip.cut.end?at:null;}
   case "clip_save": return {path:"C:/Clips/Mix clip.wav",attenuation:0,frames:r.cut.end-r.cut.start};
  }
  return null;
@@ -172,9 +172,17 @@ try {
   await until(
     `document.querySelector("dialog [role=alert]")?.textContent.includes("cannot be read")`,
   );
-  await e("window.refuse=false");
+  await e("window.refuse=false;window.failAfterStart=true");
   await press("[data-id=clip-play]");
   await is("Stop");
+  await is("Play");
+  await until(
+    `document.querySelector("dialog [role=alert]")?.textContent.includes("rest of the recording")`,
+  );
+  await e("window.failAfterStart=false");
+  await press("[data-id=clip-play]");
+  await is("Stop");
+  ok(!(await e('!!document.querySelector("dialog [role=alert]")')));
   await e(`document.querySelector("dialog .popHead button").click()`);
   await until("asked.at(-1).cmd==='clip_close'");
   console.log(

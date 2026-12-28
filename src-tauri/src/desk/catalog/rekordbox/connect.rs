@@ -16,6 +16,19 @@ fn cached(
     snapshot::index_from(bytes.strip_prefix(key.as_bytes())?, progress).ok()
 }
 
+// The index is rebuilt on every new binding. Reapply only the
+// choices made for this exact file, always from its source beats.
+fn align_cues(catalog: &Catalog, linked: &mut Linked) {
+    for (id, local) in &catalog.local {
+        if let Some(grid) = local.linked_grid
+            && let Some(item) = linked.items.get_mut(&id.to_string())
+            && let Some(timing) = &item.cue_grid
+        {
+            timing.apply(&mut item.cues, Some(grid));
+        }
+    }
+}
+
 fn remember_beatport_bindings(
     catalog: &mut Catalog,
     edition: &Edition,
@@ -256,13 +269,13 @@ impl Desk {
             let Ok(stamp) = exchange::stamp(&row.path) else {
                 continue;
             };
-            snapshot::beatgrid::apply(&edition.file, &edition.index, k, item, &mut row);
+            let enriched = edition.apply(k, item, &mut row)?;
             bindings.insert(
                 k.clone(),
                 Binding {
                     id,
                     stamp,
-                    enriched: None,
+                    enriched,
                 },
             );
             entries.push(row);
@@ -326,7 +339,7 @@ impl Desk {
         &self,
         edition: Arc<Edition>,
         bindings: HashMap<String, Binding>,
-        linked: Linked,
+        mut linked: Linked,
         entries: Vec<Entry>,
         explicit: bool,
         copy: Option<&Value>,
@@ -335,6 +348,9 @@ impl Desk {
         let mut data = self.data.lock();
         let mut copied = None;
         let undo = self.replace_source_entries(&mut data.catalog, &edition, entries);
+        if matches!(&edition.reader, Reader::Rekordbox) {
+            align_cues(&data.catalog, &mut linked);
+        }
         let previous_stamps = data.catalog.beatport.stamps.clone();
         let previous_additions = data.catalog.additions.clone();
         let previous_automatic = data.catalog.beatport.automatic.clone();

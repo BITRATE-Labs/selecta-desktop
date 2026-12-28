@@ -12,7 +12,6 @@ mod judge;
 mod meter;
 mod usage;
 use meter::{Meter, percent};
-use usage::Usage;
 
 // ponytail: judgement, not yet tuned on a slow laptop. The five-minute log
 // line below is what to tune them with.
@@ -125,8 +124,6 @@ struct Numbers {
     /// The whole computer, and this process without its web view.
     cpu: f32,
     own: f32,
-    /// Selecta with its web view and helpers: a share of the computer, and MB.
-    selecta: Option<(f32, u64)>,
     late: u32,
     /// Slow reports in a row.
     slow: u32,
@@ -339,9 +336,9 @@ struct Shown {
     meter: Meter,
     /// The last check found a recording open in review.
     review: bool,
-    /// The last time someone read the report, and Selecta's use then.
+    /// Only diagnostic and agent reports ask the background check to sample.
     asked: Option<Instant>,
-    usage: Option<Usage>,
+    usage: usage::Samples,
 }
 impl Shown {
     /// After a gap nothing from before it counts: the next seconds are read
@@ -417,10 +414,31 @@ impl Health {
             .iter()
             .any(|k| states[*k as usize].since.is_some())
     }
-    /// For the Performance panel, agents and Diagnostics.
+    /// The process list can take milliseconds. Keep the meter and health checks
+    /// free to run while the blocking request worker reads it.
+    fn sample_usage(&self, read: impl FnOnce() -> Option<(usage::Usage, u64)>) {
+        if !self.0.lock().usage.begin(Instant::now()) {
+            return;
+        }
+        let sample = read();
+        self.0.lock().usage.finish(Instant::now(), sample);
+    }
+
+    /// The Load panel requests each reading itself. Closing it leaves no timer here.
+    pub fn performance(&self) -> Value {
+        self.sample_usage(usage::sample);
+        Self::snapshot(&self.0.lock())
+    }
+
+    /// Agents and Diagnostics can read the latest values without waiting for a scan.
     pub fn report(&self) -> Value {
         let mut s = self.0.lock();
         s.asked = Some(Instant::now());
+        Self::snapshot(&s)
+    }
+
+    fn snapshot(s: &Shown) -> Value {
+        let selecta = s.usage.reading(Instant::now());
         let n = &s.numbers;
         let [load, worst] = s.meter.shown();
         let history = s.meter.history();
@@ -440,8 +458,9 @@ impl Health {
                 "record_minutes": n.minutes,
                 "free_mb": n.free_mb,
                 "total_mb": n.total_mb,
-                "selecta_mb": n.selecta.map(|x| x.1),
-                "selecta_cpu": n.selecta.map(|x| percent(x.0)),
+                "selecta_mb": selecta.mb,
+                "selecta_cpu": selecta.cpu,
+                "selecta_sampling": selecta.sampling,
                 "on_battery": n.power.battery,
                 "charge": n.power.charge,
                 "saving_power": n.power.saver,
@@ -454,7 +473,7 @@ impl Health {
 /// Only sleep keeps the quarter-second reading away for so long.
 const SLEPT: Duration = Duration::from_secs(30);
 const WINDOW_AGE: Duration = Duration::from_secs(15);
-/// How long after the last look Selecta's own use is still measured.
+/// Keep diagnostic and agent reports populated briefly after a request.
 const LOOKING: Duration = Duration::from_secs(5);
 
 impl Desk {
@@ -489,9 +508,9 @@ impl Desk {
         self.check_stream();
         let numbers = self.health_numbers();
         let looking = self.health.0.lock().asked;
-        let used = looking
-            .filter(|t| t.elapsed() < LOOKING)
-            .and_then(|_| usage::usage());
+        if looking.is_some_and(|t| t.elapsed() < LOOKING) {
+            self.health.sample_usage(usage::sample);
+        }
         let mut s = self.health.0.lock();
         let s = &mut *s;
         let Some(mut n) = numbers else {
@@ -513,12 +532,8 @@ impl Desk {
         if s.clock[1] > 0 && spent[1] > 0. {
             n.cpu = 1. - spent[0] / spent[1];
             n.own = spent[2] / spent[1];
-            if let (Some(now), Some(before)) = (&used, &s.usage) {
-                n.selecta = Some((now.since(before) as f32 / spent[1], now.bytes >> 20));
-            }
         }
         s.clock = clock;
-        s.usage = used;
         if let Some((_, late, slow)) = s.window.filter(|w| w.0.elapsed() < WINDOW_AGE) {
             (n.late, n.slow) = (late, slow);
         }
@@ -590,19 +605,36 @@ fn power() -> Power {
 fn ticks(t: windows_sys::Win32::Foundation::FILETIME) -> u64 {
     u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)
 }
-/// Idle, total and this process's processor time since each began.
 #[cfg(windows)]
 fn processor() -> [u64; 3] {
+    // SAFETY: the pseudo handle belongs to this process and needs no close.
+    times(unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() })
+}
+
+/// Read the already-open worker without walking the process tree.
+#[cfg(windows)]
+pub(super) fn worker_times(child: &std::process::Child) -> [u64; 3] {
+    use std::os::windows::io::AsRawHandle;
+    times(child.as_raw_handle())
+}
+#[cfg(not(windows))]
+pub(super) fn worker_times(_: &std::process::Child) -> [u64; 3] {
+    [0; 3]
+}
+
+/// Idle, total and the selected process's processor time since each began.
+#[cfg(windows)]
+fn times(handle: windows_sys::Win32::Foundation::HANDLE) -> [u64; 3] {
     use windows_sys::Win32::{
         Foundation::FILETIME,
-        System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes},
+        System::Threading::{GetProcessTimes, GetSystemTimes},
     };
     let mut t = [FILETIME::default(); 7];
     let [idle, kernel, user, made, ended, own_kernel, own_user] = &mut t;
-    // SAFETY: seven writable values, and this process's own handle.
+    // SAFETY: seven writable values. Both callers keep the handle alive until return.
     let ok = unsafe {
         GetSystemTimes(idle, kernel, user) != 0
-            && GetProcessTimes(GetCurrentProcess(), made, ended, own_kernel, own_user) != 0
+            && GetProcessTimes(handle, made, ended, own_kernel, own_user) != 0
     };
     if !ok {
         return [0; 3];

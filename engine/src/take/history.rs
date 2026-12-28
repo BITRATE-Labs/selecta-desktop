@@ -19,13 +19,75 @@ impl Checkpoint {
     }
 }
 
+impl Inspection {
+    // Keep the decks clear until the real control history has arrived.
+    // This neutral view is never inserted into the recorded events.
+    fn waiting() -> Self {
+        let sound = Board::default();
+        Self {
+            sound,
+            displayed: None,
+            row: Row::default(),
+            last: Event {
+                at: 0,
+                seq: 0,
+                who: Actor::System,
+                change: Change::new(0, Op::Resume, 0.),
+                board: sound,
+            },
+        }
+    }
+}
+
+impl Info {
+    fn check_replay(&self) -> Result<()> {
+        ensure!(
+            self.replay && self.frames > 0 && matches!(self.version, 2..=REPLAY_VERSION),
+            "No compatible replay"
+        );
+        Ok(())
+    }
+}
+
 impl History {
+    pub fn has_timeline(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    pub(super) fn header(root: &Path) -> Result<Self> {
+        // A recovery checkpoint still needs a full validation of its prefix.
+        let info: Info = serde_json::from_slice(&fs::read(root.join("take.json"))?)?;
+        info.check_replay()?;
+        ensure!(info.wav, "No stereo recording");
+        Ok(Self {
+            info,
+            notes: None,
+            previews: HashMap::new(),
+            events: Vec::new(),
+            rows: Vec::new(),
+            screens: Vec::new(),
+            entries: Vec::new(),
+            pointers: Vec::new(),
+            voice: Vec::new(),
+        })
+    }
+
     pub fn sample_cuts(&self) -> impl Iterator<Item = SampleCut> + '_ {
         self.events
             .iter()
             .flat_map(|e| e.board.sampler.cuts.iter().flatten().copied())
     }
     pub fn open(root: &Path) -> Result<Self> {
+        Self::load(root, None)
+    }
+
+    /// Meter data and display snapshots can dwarf the audio in older sets.
+    /// A verified stereo master does not need the DSP state or voice logs.
+    pub fn open_timeline(root: &Path, keep: &(dyn Fn() -> bool + Sync)) -> Result<Self> {
+        Self::load(root, Some(keep))
+    }
+
+    fn load(root: &Path, keep: KeepReading<'_>) -> Result<Self> {
         let Checkpoint {
             info,
             bytes: limits,
@@ -33,20 +95,31 @@ impl History {
             voice_bytes,
             tail,
         } = Checkpoint::read(root)?;
-        ensure!(
-            info.replay && matches!(info.version, 2..=REPLAY_VERSION),
-            "No compatible replay"
-        );
-        let mut events: Vec<Event> = lines(&root.join("moves.jsonl"), limits[0], info.version)?;
+        info.check_replay()?;
+        let mut events: Vec<Event> = lines_into(
+            &root.join("moves.jsonl"),
+            limits[0],
+            info.version,
+            Vec::push,
+            keep,
+        )?;
         let ends = info.version < 8;
         for e in &mut events {
             e.board.range_ends_sync = ends;
+            e.board.audible_handoff_only = info.version < 9;
         }
         let joined = info.version >= 7;
-        let mut rows = levels(root, limits[1], info.version, tail)?;
-        let mut screens: Vec<Screen> = lines(&root.join("display.jsonl"), limits[2], info.version)?;
+        let mut rows = levels(root, limits[1], info.version, tail, keep)?;
+        let mut screens: Vec<Screen> = lines_into(
+            &root.join("display.jsonl"),
+            limits[2],
+            info.version,
+            Vec::push,
+            keep,
+        )?;
         for s in &mut screens {
             s.board.range_ends_sync = ends;
+            s.board.audible_handoff_only = info.version < 9;
         }
         // Past the last checkpoint, or past a silent end that was left out.
         let trimmed = joined || limits[0] != u64::MAX;
@@ -56,9 +129,8 @@ impl History {
             trim_levels(&mut rows, info.frames);
         }
         validate(&events, &rows, &screens, info.frames, joined)?;
-        let pointers = read_pointers(root, limits[3], &info, trimmed)?;
-        let voice = read_voice(root, voice_bytes, info.version)?;
-        validate_pointers(&pointers, info.frames)?;
+        let (pointers, voice) =
+            reconstruction(root, &info, limits[3], voice_bytes, trimmed, keep.is_some())?;
         let entries = passages(&rows, &events, &info)?;
         let notes = read_notes(root, &info, phrase_bytes, &events);
         let previews = fs::read(root.join("overviews.json"))
@@ -78,6 +150,9 @@ impl History {
         })
     }
     pub fn inspect(&self, t: u64) -> Inspection {
+        if !self.has_timeline() {
+            return Inspection::waiting();
+        }
         let t = t.min(self.info.frames - 1);
         let row = self.rows[self.rows.partition_point(|r| r.at <= t) - 1];
         let last = self.events[before(self.info.version, &self.events, &row) - 1];
@@ -105,7 +180,13 @@ impl History {
     }
 }
 
-fn levels(root: &Path, limit: u64, version: u32, tail: Option<Row>) -> Result<Vec<Row>> {
+fn levels(
+    root: &Path,
+    limit: u64,
+    version: u32,
+    tail: Option<Row>,
+    keep: KeepReading<'_>,
+) -> Result<Vec<Row>> {
     let mut rows: Vec<Row> = lines_into(
         &root.join("levels.jsonl"),
         limit,
@@ -120,6 +201,7 @@ fn levels(root: &Path, limit: u64, version: u32, tail: Option<Row>) -> Result<Ve
                 }
             }
         },
+        keep,
     )?;
     rows.extend(tail);
     Ok(rows)
@@ -167,6 +249,22 @@ fn validate(
         "Screen order"
     );
     Ok(())
+}
+
+fn reconstruction(
+    root: &Path,
+    info: &Info,
+    state_bytes: u64,
+    voice_bytes: u64,
+    trimmed: bool,
+    timeline_only: bool,
+) -> Result<(Vec<Pointer>, Vec<Spoken>)> {
+    if timeline_only {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let pointers = read_pointers(root, state_bytes, info, trimmed)?;
+    validate_pointers(&pointers, info.frames)?;
+    Ok((pointers, read_voice(root, voice_bytes, info.version)?))
 }
 
 fn read_pointers(root: &Path, limit: u64, info: &Info, trimmed: bool) -> Result<Vec<Pointer>> {

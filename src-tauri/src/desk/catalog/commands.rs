@@ -9,6 +9,7 @@ impl Desk {
             "cancel_xml" | "cancel_import" => self.importing.lock().cancel = true,
             "privacy" | "previews" => self.library_privacy(cmd, v)?,
             "playlist" => return self.playlist_command(v),
+            "track_tags" => return self.change_track_tags(v),
             "alike" => {
                 let found = self.alike(field(v, "id")?);
                 return Ok(json!({"compared": found.is_some(), "tracks": found}));
@@ -22,22 +23,28 @@ impl Desk {
     }
 
     fn pad_action(&self, cmd: &str, v: &Value) -> Result<()> {
-        let side = field(v, "side")?;
         if cmd == "bank" {
-            return self.bank(side, field(v, "bank")?, field(v, "page").unwrap_or(0));
-        }
-        self.pad(
-            side,
-            field(v, "slot")?,
-            Some((
-                field(v, "id")?,
-                field(v, "rev")?,
+            return self.bank(
+                field(v, "side")?,
                 field(v, "bank")?,
                 field(v, "page").unwrap_or(0),
-            )),
-            field(v, "down").unwrap_or(true),
-            field(v, "shift").unwrap_or(false),
-        )
+            );
+        }
+        self.core.pad_gesture(self, v)
+    }
+
+    fn change_track_tags(&self, v: &Value) -> Result<Value> {
+        let change = serde_json::from_value(v.clone())?;
+        let _write = self.files.lock();
+        let mut data = self.data.lock();
+        let next = data.catalog.track_tags.apply(change)?;
+        let old = std::mem::replace(&mut data.catalog.track_tags, next);
+        if let Err(error) = self.store_collection(&mut data) {
+            data.catalog.track_tags = old;
+            return Err(error);
+        }
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        Ok(json!(data.catalog.track_tags.revision))
     }
 
     fn jump_pads(&self, v: &Value) -> Result<()> {
@@ -62,7 +69,9 @@ impl Desk {
     }
 
     fn library_privacy(&self, cmd: &str, v: &Value) -> Result<()> {
-        if cmd == "privacy" && v["key"].is_string() {
+        if cmd == "privacy" && (v.get("action").is_some() || v.get("ids").is_some()) {
+            self.unlock_playlist_tracks(v)?;
+        } else if cmd == "privacy" && v["key"].is_string() {
             self.change_playlists(|c| c.privacy(v, &self.lib, &self.native.editions()))?;
         } else {
             self.track_privacy(cmd, v)?;
@@ -131,7 +140,19 @@ impl Desk {
             return self.copy_playlist(v);
         }
         let key = self.change_playlists(|c| c.list(v, &self.lib, None))?;
-        if v["action"] == "place" {
+        // A new external label can add a song to the library or change its
+        // presentation in another playlist. Undo can also restore notes
+        // that aren't in the window anymore. Reload those from the shelf.
+        let local = match v["action"].as_str() {
+            Some("insert") => v["labels"].as_object().is_none_or(|m| m.is_empty()),
+            Some("restore") => v["notes"].as_object().is_none_or(|m| m.is_empty()),
+            Some(
+                "place" | "move" | "include" | "exclude" | "remove_at" | "remove_rows" | "replace"
+                | "rename",
+            ) => true,
+            _ => false,
+        };
+        if local {
             let mut last = self.last_placement.lock();
             let generation = self.generation.fetch_add(1, Ordering::Release) + 1;
             *last = Some((generation, key.clone()));
@@ -162,6 +183,14 @@ impl Desk {
     fn cue_action(&self, v: &Value) -> Result<Value> {
         if v["action"] == "note" {
             return self.cue_note(v);
+        }
+        if v["library"] == true {
+            ensure!(
+                matches!(v["action"].as_str(), Some("put" | "phrases" | "originals")),
+                "Load this track to use deck controls"
+            );
+            let (d, _) = self.library_editor(v)?;
+            return self.edit_cues(0, &d, v);
         }
         let i = field::<usize>(v, "side")?;
         if v["action"] == "memory" {
@@ -196,6 +225,7 @@ impl Desk {
             "The track changed. Reopen its cues"
         );
         match v["action"].as_str() {
+            Some("originals") => return Ok(self.data.lock().catalog.originals(d)),
             Some("phrases") => self.edit(v)?,
             Some("put") => {
                 let mut data = self.data.lock();
@@ -209,7 +239,8 @@ impl Desk {
                 let key = v["key"].as_str().context("Cue not found")?;
                 let data = self.data.lock();
                 let cat = &data.catalog;
-                let jump = shared::cue_jump(&cat.local, cat.imported(d.id), i, d, key)?;
+                let imported = cat.deck_imports(d, &self.phrase_lines.lock()[i]);
+                let jump = shared::cue_jump(&cat.local, imported.iter(), i, d, key)?;
                 drop(data);
                 self.control(jump)?;
             }

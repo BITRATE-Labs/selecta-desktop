@@ -49,6 +49,7 @@ pub(super) enum Input {
     End(u64),
     Json(u64, Box<Msg>),
     Page(u64, Bytes, Id),
+    Download(u64, media::Download),
 }
 pub(super) struct Port {
     pub handshake_ms: u64,
@@ -344,7 +345,8 @@ fn open_lane<S: Transport>(
     ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
     let mut port = lane(bulk, false, false, ws.get_ref(), peer, None)?;
     port.handshake_ms = cipher.handshake_ms;
-    let pump = Pump::new(&port, pair, tx, delay);
+    let mut pump = Pump::new(&port, pair, tx, delay);
+    pump.download = bulk;
     thread::Builder::new()
         .name(
             if bulk {
@@ -360,6 +362,7 @@ fn open_lane<S: Transport>(
     Ok(port)
 }
 struct Pump {
+    download: bool,
     outbound: Arc<Event>,
     pair: u64,
     bulk: bool,
@@ -394,6 +397,7 @@ struct Receiving {
 impl Pump {
     fn new(port: &Port, pair: u64, tx: Sender<Input>, delay: Duration) -> Self {
         Self {
+            download: false,
             outbound: port.outbound.clone(),
             pair,
             bulk: port.bulk,
@@ -576,6 +580,12 @@ impl Pump {
     fn decode(&self, bytes: Vec<u8>) -> Result<Input> {
         Ok(if self.bulk {
             let digest = media::digest(&bytes);
+            if self.download && timing::Report::read(&bytes).is_none() {
+                return Ok(Input::Download(
+                    self.pair,
+                    media::Download::read(&bytes, digest)?,
+                ));
+            }
             Input::Page(self.pair, bytes.into(), digest)
         } else {
             Input::Json(self.pair, Box::new(serde_json::from_slice(&bytes)?))
@@ -600,6 +610,28 @@ impl Pump {
 mod tests {
     use super::*;
     use tungstenite::protocol::Role;
+
+    #[test]
+    fn the_guest_audio_socket_unpacks_samples_and_preserves_timing_reports() -> Result<()> {
+        let (port, _) = Port::queued(true, Build::default(), 0)?;
+        let mut pump = Pump::new(&port, 9, bounded(4).0, Duration::ZERO);
+        let bytes = media::pack(3, 1, &[[0.25; 2]]);
+        assert!(matches!(pump.decode(bytes.to_vec())?, Input::Page(9, _, _)));
+        pump.download = true;
+        let Input::Download(9, audio) = pump.decode(bytes.to_vec())? else {
+            bail!("Expected an unpacked page")
+        };
+        assert_eq!((audio.key, audio.page), (3, 1));
+        assert_eq!(audio.digest, media::digest(&bytes));
+        assert_eq!(&*audio.samples, &[[0.25; 2]]);
+        let copy = timing::Report {
+            through: 220,
+            seq: 17,
+        }
+        .encode();
+        assert!(matches!(pump.decode(copy.to_vec())?, Input::Page(9, b, _) if b == copy));
+        Ok(())
+    }
 
     #[test]
     fn a_page_leaves_over_time_and_arrives_whole() -> Result<()> {

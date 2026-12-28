@@ -60,6 +60,9 @@ export function readMenu(markdown: string) {
 export const midi: {
   read?: () => PickupPreferences;
   write?: (value: PickupPreferences) => Promise<void>;
+  decks?: (
+    edit: import("../../src/controller-decks").OrderChange,
+  ) => Promise<void>;
 } = {};
 export const outputs: {
   refresh?: (choose: boolean) => Promise<void>;
@@ -71,9 +74,26 @@ export const music: {
   cancel?: () => void;
 } = {};
 
+type VideoRequest = (request: Record<string, unknown>) => Promise<unknown>;
+export const video: {
+  edit?: VideoRequest;
+  stream?: VideoRequest;
+  checkProfile?: () => Promise<void>;
+} = {};
+export const profiles: {
+  run?: (request: Record<string, unknown>) => Promise<unknown>;
+} = {};
+
 // Each has a `page` row in PARITY.md.
 export const page: Record<string, (args: Record<string, unknown>) => unknown> =
   {
+    profiles: (args) => profiles.run!(args.req as Record<string, unknown>),
+    stage: () => ({
+      url: new URL("/browser-stage/", location.href).href,
+      clients: 0,
+    }),
+    visuals: (args) => video.edit!(args.req as Record<string, unknown>),
+    broadcast: (args) => video.stream!(args.req as Record<string, unknown>),
     audio_devices: (args) =>
       outputs.refresh!((args.req as { choose?: boolean }).choose === true),
     audio: (args) =>
@@ -82,6 +102,8 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
       ),
     midi: () => ({ pickup: midi.read!() }),
     midi_pickup: (args) => midi.write!(args.req as PickupPreferences),
+    midi_decks: (args) =>
+      midi.decks!(args.req as import("../../src/controller-decks").OrderChange),
     // A folder picked (or its files, where the browser can't remember a
     // folder), read here, never uploaded.
     import: (args) => music.import!(args.req as { nested?: boolean }),

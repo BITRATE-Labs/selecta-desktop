@@ -11,25 +11,8 @@ import {
 import { useVisibleSides } from "./deck-count";
 import { MidiPorts } from "./midi-ports";
 import { Icon } from "./icons";
-import { SendParts, partNames } from "./track-parts";
-export const beatNames = [
-  "Low Cut Echo",
-  "Echo",
-  "MT Delay",
-  "Spiral",
-  "Reverb",
-  "Trans",
-  "Enigma Jet",
-  "Flanger",
-  "Phaser",
-  "Stretch",
-  "Slip Roll",
-  "Roll",
-  "Mobius Saw",
-  "Mobius Tri",
-];
-export const lengths = ["1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16"];
-
+import { SendParts } from "./track-parts";
+import { beatNames, lengths, partNames } from "./mix-labels";
 export function BeatFx({ s }: { s: Snapshot }) {
   const visible = useVisibleSides();
   const ref = useRef<HTMLDivElement>(null);

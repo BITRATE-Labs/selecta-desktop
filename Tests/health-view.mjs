@@ -3,9 +3,11 @@
 // real UI with a fake desk in headless Edge. Run `npm run build` first.
 // Usage: node Tests/health-view.mjs [png folder]
 import assert from "node:assert/strict";
+import console from "node:console";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { browser, serve } from "../web/cdp.mjs";
 import { mock } from "./fake-desk.mjs";
@@ -56,8 +58,10 @@ const report=window.report={build:{app:"0.7.12",network:{major:1,minor:1}},audio
     on_battery:false,charge:null,saving_power:false,cpu:34,free_mb:14100,total_mb:32560,selecta_cpu:6,selecta_mb:1340},earlier:[{kind:"sound-close",text:"Sound close to cutting out",count:2,last:Date.now()-1500000}]}};
 const plain=__TAURI_INTERNALS__.invoke, begun=performance.now();
 __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+  if(cmd==="request"&&a.req.cmd==="features")return {...await plain(cmd,a),installation:"portable",development:true};
   if(cmd==="request"&&a.req.cmd==="log")logged.push(a.req);
   if(cmd==="waveform")return new Promise(()=>{});
+  if(cmd==="request"&&a.req.cmd==="diagnostics"&&a.req.action==="performance"&&window.performancePanel)return window.performancePanel();
   if(cmd==="request"&&a.req.cmd==="diagnostics")return structuredClone(report);
   if(cmd!=="transport_view"||!new URLSearchParams(location.search).has("playing"))return plain(cmd,a);
   const at=Math.round((performance.now()-begun)*48),b=snap.view.board;
@@ -87,7 +91,9 @@ try {
     throw Error("Timed out: " + test);
   };
   const say = (items) => e(`void (snap.health=${JSON.stringify(items)})`);
-  const line = `document.querySelector(".healthNote button")`;
+  const note = `document.querySelector(".healthNote")`;
+  const line = `document.querySelector(".healthNote .trouble")`;
+  const dismiss = `document.querySelector("[data-id=health-dismiss]")`;
   const meter = `document.querySelector(".loadMeter")`;
   const box = (what) =>
     e(
@@ -162,6 +168,44 @@ try {
   assert.equal(await e("touched"), 0);
   await e(`void (load=[12,31])`);
 
+  // Hold each synthetic reading so the first scan can be checked separately
+  // from its processor comparison without relying on rendering speed.
+  await e(`
+    window.pendingPerformance=[];
+    window.performancePanel=()=>new Promise(done=>pendingPerformance.push(done));
+    window.answerPerformance=(cpu,mb,sampling)=>{
+      const reply=structuredClone(report);
+      Object.assign(reply.health.numbers,{selecta_cpu:cpu,selecta_mb:mb,selecta_sampling:sampling});
+      pendingPerformance.shift()(reply);
+    };
+  `);
+  await e(meter + ".click()");
+  const state = `document.querySelector(".healthNow [role=status]")?.innerText`;
+  const cpu = `document.querySelector(".healthNow tbody tr:first-child td")?.innerText`;
+  const memory = `document.querySelector(".healthNow tbody tr:last-child td")?.innerText`;
+  const pc = `document.querySelector(".healthNow thead th:last-child")`;
+  await until(`pendingPerformance.length===1 && ${state}==="Measuring…"`);
+  await e("answerPerformance(null,759,true)");
+  await until(`${cpu}==="Measuring…" && ${memory}==="759 MB"`);
+  const column = await box(pc);
+  await until("pendingPerformance.length===1");
+  await e("answerPerformance(0,759,false)");
+  await until(`${cpu}==="0%" && !${state}`);
+  assert.deepEqual(await box(pc), column, "PC readings stay in place");
+  await until("pendingPerformance.length===1");
+  await e("answerPerformance(null,null,undefined)");
+  await until(
+    `${cpu}==="Unavailable" && ${memory}==="Unavailable" && !${state}`,
+  );
+  assert.deepEqual(
+    await box(pc),
+    column,
+    "unsupported readings keep the same layout",
+  );
+  await e(`document.querySelector('[data-id="health-close"]').click()`);
+  await until(`!document.querySelector("dialog[open]")`);
+  await e("delete window.performancePanel");
+
   // All is well, and a click still opens the panel.
   await e(meter + ".click()");
   await until(`!!document.querySelector(".healthNow dl")`);
@@ -187,7 +231,7 @@ try {
   await until(`!!${line}`);
   // It stands on the meter.
   const anchored = async (why) => {
-    const [n, m] = [await box(line), await box(meter)];
+    const [n, m] = [await box(note), await box(meter)];
     assert.ok(n[2] === m[2] && n[3] < m[1] && m[1] - n[3] < 12, why);
   };
   assert.deepEqual(
@@ -211,7 +255,7 @@ try {
     await delay(300);
     assert.ok(
       await e(
-        `(()=>{const r=${line}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest(".health")!==null&&[...document.querySelector("footer").children].every(x=>x.getBoundingClientRect().right<=innerWidth+1)})()`,
+        `(()=>{const r=${note}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest(".health")!==null&&[...document.querySelector("footer").children].every(x=>x.getBoundingClientRect().right<=innerWidth+1)})()`,
       ),
       `the line fits at ${w}`,
     );
@@ -229,9 +273,12 @@ try {
   await e(`void (${tree}.scrollTop=1e6)`);
   await delay(300);
   const [scrolled, last, top] = await e(
-    `[${tree}.scrollTop,Math.max(...[...${tree}.querySelectorAll("button")].map(b=>b.getBoundingClientRect().bottom)),${line}.getBoundingClientRect().top]`,
+    `[${tree}.scrollTop,Math.max(-1,...[...${tree}.querySelectorAll(".sourcesWindow button")].map(b=>b.getBoundingClientRect().bottom)),${note}.getBoundingClientRect().top]`,
   );
-  assert.ok(scrolled > 0 && last <= top, `row ${last} under the line ${top}`);
+  assert.ok(
+    scrolled > 0 && last > 0 && last <= top,
+    `row ${last} under the line ${top}`,
+  );
   await e(`void (${tree}.scrollTop=0)`);
   const key = (name) =>
     Promise.all(
@@ -284,7 +331,7 @@ try {
   await say([sound, disk]);
   await until(`${line}?.innerText.includes("Sound close")`);
 
-  // Hidden until it happens again. Serious trouble can't be hidden.
+  // Acknowledge the current warnings from Performance.
   await e(line + ".click()");
   await until(`!!document.querySelector("[data-id=health-hide]")`);
   await e(`document.querySelector("[data-id=health-hide]").click()`);
@@ -296,15 +343,82 @@ try {
     [behind.text, "alert"],
   );
   await shot("health-serious");
+
+  // The red dropout warning can be dismissed directly, even with a second
+  // issue underneath it. A new reading for the same incident stays quiet.
+  const drop = {
+    ...sound,
+    kind: "sound-drop",
+    text: "Sound may be cutting out",
+    serious: true,
+  };
+  await say([drop, behind]);
+  await until(`${line}?.innerText.includes("cutting out")`);
+  assert.equal(await e(dismiss + ".ariaLabel"), "Dismiss warning");
+  assert.equal(
+    await e(
+      `getComputedStyle(${line}).color===getComputedStyle(${note}).color&&getComputedStyle(${line}).color!==getComputedStyle(${note}).backgroundColor`,
+    ),
+    true,
+    "warning text contrasts with the red background",
+  );
+  assert.ok(
+    await e(
+      `(()=>{const b=${dismiss},r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()`,
+    ),
+  );
+  await shot("health-drop");
+  await e(dismiss + ".click()");
+  await until(`${line}?.innerText.trim()===${JSON.stringify(behind.text)}`);
+  assert.equal(await e('!!document.querySelector("dialog[open]")'), false);
+  await say([{ ...drop, reading: ["Load", "121%"] }]);
+  await until(`!${line}`);
+  await e(meter + ".click()");
+  await until(`${words}?.includes("Sound may be cutting out")`);
+  await key("Escape");
+  await until('!document.querySelector("dialog[open]")');
+  await say([{ ...drop, since: Date.now() }]);
+  await until(`!!${dismiss}`);
+  await e(dismiss + ".focus()");
+  await key("Enter");
+  await until(`!${line}`);
+  assert.equal(await e(`document.activeElement===${meter}`), true);
+  await say([disk]);
+  await until(`!!${dismiss}`);
+  await e(dismiss + ".click()");
+  await until(`!${line}`);
+  await say([{ ...disk, serious: true }]);
+  await until(`${note}.role==="alert"`);
+  await say([behind]);
+  await until(`${line}?.innerText.includes("keep up")`);
   // Without the library the line is in the footer itself, beside the meter.
   await e(`document.querySelector("[data-id=toggleLibrary]").click()`);
   await delay(600);
   assert.ok(
     await e(
-      `(()=>{const r=${line}.getBoundingClientRect(),f=document.querySelector("footer").getBoundingClientRect();return r.top>=f.top&&r.bottom<=f.bottom&&r.right<=${meter}.getBoundingClientRect().left})()`,
+      `(()=>{const r=${note}.getBoundingClientRect(),f=document.querySelector("footer").getBoundingClientRect();return r.top>=f.top&&r.bottom<=f.bottom&&r.right<=${meter}.getBoundingClientRect().left})()`,
     ),
   );
   await shot("health-no-library");
+  // The deck selector only appears with Bass swap or Double countdown.
+  // Exercise it explicitly even when both start disabled in this layout.
+  const pair = `document.querySelector('footer select[aria-label="Deck pair"]')`;
+  const enablePair = async () => {
+    const click = async (id) => {
+      const control = `document.querySelector('[data-id="${id}"]')`;
+      await until(`!!${control}`);
+      await e(control + ".click()");
+    };
+    await click("viewPrefs");
+    await click("options-Mixer");
+    const toggle = `document.querySelector('[data-id="pref-swap"]')`;
+    await until(`!!${toggle}`);
+    if (!(await e(toggle + ".checked"))) await click("pref-swap");
+    await click("doneView");
+    await until(`${pair}?.options.length>1`);
+  };
+  await enablePair();
+
   // Nothing in the footer lies over anything else, whatever is in it.
   const clear = `(()=>{const f=document.querySelector("footer"),x=[...f.querySelectorAll("button,select,input,.state")].filter(b=>b.getBoundingClientRect().width&&!(b.closest(".healthNote")&&f.querySelector(".libraryLayoutSlot"))&&!b.contains(b.parentElement)).map(b=>[b,b.getBoundingClientRect()]);const bad=[];x.forEach(([a,r],i)=>x.slice(i+1).forEach(([b,q])=>{if((a.closest(".health")&&b.closest(".health"))||a.contains(b)||b.contains(a))return;if(r.right>q.left+1&&q.right>r.left+1)bad.push([a.innerText||a.ariaLabel,b.innerText||b.ariaLabel])}));const last=x.at(-1)[1];if(last.right>innerWidth)bad.push("past the edge "+last.right);return bad})()`;
   const footers = async (name) => {
@@ -329,14 +443,40 @@ try {
       writeFileSync(join(shots, `health-footer-${name}-${w}.png`), data, {
         encoding: "base64",
       });
-      const pairs = `document.querySelector("footer .pair select")`;
-      const cut = await e(
-        `(()=>{const x=${pairs},c=x.cloneNode(true);c.style.cssText="position:absolute;visibility:hidden";document.querySelector("footer .pair").append(c);const w=c.offsetWidth-x.offsetWidth;c.remove();return w})()`,
-      );
-      assert.ok(cut <= 0, `${name} at ${w} cuts the deck pair by ${cut}`);
+      const cut = await e(`(()=>{
+        const select=${pair}, parent=select.parentElement, copy=select.cloneNode(true);
+        copy.style.cssText="position:absolute;visibility:hidden";
+        parent.append(copy);
+        const width=copy.offsetWidth;
+        copy.remove();
+        const field=select.getBoundingClientRect(), holder=parent.getBoundingClientRect();
+        const visible=Math.min(field.right,holder.right)-Math.max(field.left,holder.left);
+        return Math.max(width,1)-visible;
+      })()`);
+      assert.ok(cut < 1, `${name} at ${w} cuts the deck pair by ${cut}`);
       // A warning moves nothing, and nothing lies over anything else.
       assert.deepEqual(await e(clear), [], `${name} at ${w}`);
       const items = await e("snap.health??null");
+      if (items && name.includes("no-library")) {
+        const compact = await e(`(()=>{
+          const b=${line},label=b.querySelector('span');
+          const icon=b.querySelector('svg').getBoundingClientRect();
+          const bounds=b.getBoundingClientRect();
+          return {width:label.getBoundingClientRect().width,opacity:getComputedStyle(label).opacity,offset:Math.abs((icon.left+icon.right-bounds.left-bounds.right)/2),hint:b.dataset.hint};
+        })()`);
+        assert.ok(compact.hint);
+        if (compact.width < 56) {
+          assert.equal(
+            compact.opacity,
+            "0",
+            "keep a partial word out of a tight footer",
+          );
+          assert.ok(
+            compact.offset < 1,
+            "center the warning sign without moving the close button",
+          );
+        } else assert.equal(compact.opacity, "1");
+      }
       const place = `JSON.stringify([...document.querySelectorAll("footer :is(button,select,input)")].filter(x=>!x.closest(".healthNote")).map(x=>Math.round(x.getBoundingClientRect().left*10)))`;
       const now = await e(place);
       await say(items ? undefined : [behind]);
@@ -347,6 +487,17 @@ try {
     }
     await size(1440, 900);
   };
+  // Show the optional deck pair selector as well as the default controls.
+  await e(`document.querySelector(".layoutButton").click()`);
+  await until(`!!document.querySelector("[data-id=options-Mixer]")`);
+  await e(`document.querySelector("[data-id=options-Mixer]").click()`);
+  await until(`!!document.querySelector("[data-id=pref-swap]")`);
+  await e(
+    `document.querySelector("[data-id=pref-swap]:not(:checked)")?.click()`,
+  );
+  await e(`document.querySelector("[data-id=options-Decks]").click()`);
+  await e(`document.querySelector("[data-id=doneView]").click()`);
+  await until(`!!document.querySelector("footer .pair select")`);
   await footers("no-library");
   await e("void (snap.audio.choice.microphone='x')");
   await footers("no-library-mic");
@@ -390,7 +541,7 @@ try {
   await until(`!${meter}`);
   await say([behind]);
   await until(`!!${line}`);
-  assert.equal((await box(line))[2], at[2]);
+  assert.equal((await box(note))[2], at[2]);
   await shot("health-meter-hidden");
   await e(`document.querySelector("[data-id=pref-loadMeter]").click()`);
   await until(`!!${meter}`);
@@ -416,6 +567,7 @@ try {
     url: `http://127.0.0.1:${server.address().port}/index.html?playing&library=60&text=150`,
   });
   await until(`!!${meter}`);
+  await enablePair();
   await e("joinRoom()");
   await say([behind]);
   await until(`!!${line}`);

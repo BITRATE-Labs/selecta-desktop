@@ -1,4 +1,8 @@
 import { desktopSetup } from "./first-run";
+import { AppearanceSettings } from "./theme";
+import { setSetting, useSetting } from "./settings-store";
+import { PadTabsEditor, usePadTabs } from "./pad-tabs";
+import { padNames } from "./pad-banks";
 import { StartupSettings } from "./startup-room";
 import { AnalyticsPreferences, analyticsConfigured } from "./analytics-ui";
 import { DuplicateSetting } from "./playlist-duplicates";
@@ -144,6 +148,22 @@ function GeneralOptions({
 }: Pick<Props, "s" | "layout" | "patch" | "preview" | "show">) {
   return (
     <>
+      <Line k="keyboard" onClick={() => show("shortcuts")} />
+      <AppearanceSettings />
+      <Row id="record.startMode">
+        <label>
+          {label("record.startMode")}
+          <select
+            data-id="startup-mode"
+            value={useSetting("record.startMode")}
+            onChange={(e) => setSetting("record.startMode", e.target.value)}
+          >
+            <option value="last">Remember last mode</option>
+            <option value="practice">Practice</option>
+            <option value="performance">Performance</option>
+          </select>
+        </label>
+      </Row>
       <Row id="view.camelot">
         <label>
           {label("view.camelot")}
@@ -208,6 +228,9 @@ function GeneralOptions({
         action="Customize…"
         onClick={() => preview("Decks")}
       />
+      {has("app.welcome") && (
+        <Line k="app.welcome" action="Show…" onClick={() => show("welcome")} />
+      )}
       {desktop && <Updates show={show} />}
       <h3>Accessibility</h3>
       <Line k="display.textSize" onClick={() => show("text")} />
@@ -217,14 +240,22 @@ function GeneralOptions({
 }
 
 function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
+  const tabs = usePadTabs();
+  const [editTabs, edit] = useState(false);
   return (
     <>
-      <Row id="load.mode load.assisted load.start load.firstAtZero load.muted">
+      <Row id="load.mode load.assisted load.start load.leadIn load.firstAtZero load.muted">
         <LoadOptions />
       </Row>
-      <Row id="sync lock remember smart_load">
+      <Row id="sync lock remember smart_load load.practicePlay solo_fader jog_breaks_sync">
         <DeckDefaults settings={s.deck_settings} />
       </Row>
+      <Switch
+        k="snap_cue"
+        id="snap-cue"
+        checked={s.deck_settings.snap_cue ?? false}
+        change={(on) => issue("deck_setting", { setting: "snap_cue", on })}
+      />
       <h3>Previous / next stops at</h3>
       {(
         [
@@ -232,6 +263,7 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
           "stop_hot",
           "stop_loops",
           "stop_sections",
+          "stop_phrases",
           "stop_notes",
         ] as const
       ).map((setting) => (
@@ -239,10 +271,7 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
           key={setting}
           k={setting}
           id={setting.replace("_", "-")}
-          checked={
-            s.deck_settings[setting] ??
-            (setting === "stop_memory" || setting === "stop_loops")
-          }
+          checked={s.deck_settings[setting] ?? true}
           change={(on) => issue("deck_setting", { setting, on })}
         />
       ))}
@@ -251,6 +280,13 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
           <StemSettings settings={s.deck_settings} />
         </Row>
       )}
+      <Line
+        k="decks.padTabs"
+        action="Edit…"
+        status={tabs.map((k) => padNames[k]).join(", ") || "Active mode only"}
+        onClick={() => edit(true)}
+      />
+      {editTabs && <PadTabsEditor close={() => edit(false)} />}
       <Line k="decks.jumpPads" action="Edit…" onClick={() => show("jumps")} />
     </>
   );
@@ -336,7 +372,10 @@ function RoomOptions({
         checked={preload}
         change={onPreload}
       />
-      <p>Hovering a track shares a short preview.</p>
+      <p>
+        Hovering or selecting an unlocked track can send a short preview to
+        everyone in the room. Private tracks are skipped.
+      </p>
       {desktopSetup && (
         <Row id="room.startup">
           <StartupSettings />
@@ -352,9 +391,35 @@ function PrivacyOptions({
   layout,
   patch,
   show,
-}: Pick<Props, "layout" | "patch" | "show">) {
+  preload,
+}: Pick<Props, "layout" | "patch" | "show" | "preload">) {
   return (
     <>
+      {desktopSetup && (
+        <details className="libraryPrivacy">
+          <summary>What stays private in my library?</summary>
+          <p>
+            New tracks found in Music folders start private. One-time imports
+            and linked libraries can be shared unless you lock them.
+          </p>
+          <p>
+            A track lock also covers exact audio copies. A playlist lock
+            protects its tracks and their copies throughout your library while
+            they belong to the playlist. Separate track locks remain when you
+            unlock the playlist. You can explicitly unlock an inherited copy
+            with Unlock this version.
+          </p>
+          <p>
+            Room previews are {preload ? "on" : "off"}. Private tracks skip
+            previews. Choosing Share once and load sends audio for that load.
+            Anyone in the room can record it.
+          </p>
+          <p>
+            Your paired computers can still sync private playlists, markers and
+            notes.
+          </p>
+        </details>
+      )}
       {desktopSetup && analyticsConfigured && (
         <Row id="usage_analytics">
           <AnalyticsPreferences expanded />

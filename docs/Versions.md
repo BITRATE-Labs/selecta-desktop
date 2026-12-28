@@ -2,7 +2,7 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. **B2B → Connection details** has the room number, which tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
-In 0.8.1, with automatic updates on, Selecta checks at launch. If it finds an update, the window opens while Selecta downloads it. An update found later appears in the top right. Click it to see progress and choose when to restart. Selecta waits to start an automatic download while you play, record, stream directly or use a room.
+With automatic updates on, Selecta checks at launch. If it finds an update, the window opens while Selecta downloads it. Starting with 0.8.2, this window includes the release summary. An update found later appears in the top right. Click it to see progress and choose when to restart. Selecta waits to start an automatic download while you play, record, stream directly or use a room.
 
 For 0.8.0 and later, open **Help → What’s new** in Selecta. It shows every update since you last read the notes, with older versions folded below. Select **Undo** beside a changed setting to bring your previous choice back.
 
@@ -99,9 +99,12 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.22** ships with Selecta 0.8.2. A playing deck can take over as tempo master with its fader down when the previous master is paused. Hot cues can start playback, waveform drags can carry their final position, and each DJ chooses whether jogging releases Sync. Rooms can assign decks on join and share master processing and a history of arrivals and departures. DJs on Windows can grant separate permissions to add tracks or reorganize a playlist for the current room. Use 2.22 on the clock, desktop and browser together. Older recordings keep their original gesture timing.
+
 **Room 2.20** came with Selecta 0.8.1. Every computer in a room mixes the audio itself, so everyone must follow the same Sync rules. Shared playlists list tracks their owner has not opened yet, with new messages. A DJ joining from a browser gets earlier moves from the room clock to reproduce the same mix. The clock also sends the audience mic to everyone at the same point in the music. Everyone needs 2.20, including browser listeners. An older copy is told that the room needs a newer version, and a 2.20 copy says so when the host’s Selecta is older.
 
-New recordings use replay format 8. Older recordings keep the Key Lock and Sync they were made with. Opening a recording leaves the original files untouched.
+
+New recordings use replay format 9. Older recordings keep their original rules for Master, Key Lock and Sync. Opening a recording leaves the original files untouched.
 
 The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version, which goes up whenever the mix changes. App patches and room versions move independently.
 

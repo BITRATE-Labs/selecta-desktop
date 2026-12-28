@@ -3,6 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
+import console from "node:console";
+import process from "node:process";
 
 export function controllerEvidence(root) {
   const raw = fs.existsSync(path.join(root, "Takes"));
@@ -142,8 +144,11 @@ export function controllerEvidence(root) {
   const play = events.find((m) => m.change.op === "play");
   assert(cue.at < play.at && cue.board.decks[0].holding);
   assert(!play.board.decks[0].holding);
+  // This rehearsal launched a hot cue before recording the Cue/Play latch.
+  assert.equal(a.hotCueStarts, 1);
+  assert.equal(cue.board.decks[0].starts, a.hotCueStarts + 1);
   assert(
-    events.every((m) => m.board.decks[0].starts <= 1),
+    events.every((m) => m.board.decks[0].starts <= cue.board.decks[0].starts),
     "duplicate attack",
   );
   assert.deepEqual(

@@ -1,3 +1,4 @@
+import { myRoomTheme } from "./theme-session";
 import { getSetting, setSetting, subscribeSettings } from "./settings-store";
 // Public rooms, requests to play, reactions and the audience. The room sends
 // no events: everything here is read from each snapshot's room group.
@@ -18,6 +19,12 @@ export const setListing = (name: string | null) =>
   manage({ action: "listing", name });
 export const setOpenControl = (enabled: boolean) =>
   manage({ action: "open_control", enabled });
+export const setSplitDecks = (enabled: boolean) =>
+  manage({ action: "split_decks", enabled });
+export const setThemeOffer = (enabled: boolean) =>
+  manage({ action: "theme", theme: enabled ? myRoomTheme() : null });
+export const setLibraryPrompt = (enabled: boolean) =>
+  manage({ action: "ask_library", enabled });
 export const setAutoApprove = (enabled: boolean) =>
   manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
@@ -78,6 +85,17 @@ function announceRoom(next: Feed, shown: Bubble[]) {
     patch(next);
 }
 
+function inviteGuests(l: Listing, settings: Feed["settings"]) {
+  if (l.offerTheme) {
+    if (settings?.theme !== undefined) void setThemeOffer(true);
+    else complain("This room version can’t offer a theme.");
+  }
+  if (l.askLibrary) {
+    if (settings?.ask_library != null) void setLibraryPrompt(true);
+    else complain("This room version can’t ask DJs to share libraries.");
+  }
+}
+
 function startRoom(next: Feed) {
   if (start && next.access === "owner") {
     const l = start;
@@ -87,6 +105,8 @@ function startRoom(next: Feed) {
       next.settings.open_control !== l.openControl
     )
       void setOpenControl(l.openControl);
+    if (l.splitDecks) void setSplitDecks(true);
+    inviteGuests(l, next.settings);
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }

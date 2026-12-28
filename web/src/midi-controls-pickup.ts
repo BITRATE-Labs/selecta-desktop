@@ -4,11 +4,14 @@ import { withDjs } from "../../src/room-control.ts";
 
 const deckNames = ["trim", "low", "mid", "high", "color", "fader", "pitch"];
 const mixNames = ["cross", "master", "beatdepth", "phones", "blend"];
-export function midiTargets(model?: string) {
+export function midiTargets(
+  model?: string,
+  slots: readonly number[] = [0, 1, 2, 3],
+) {
   if (!model || !["FLX4", "FLX6", "FLX10"].includes(model)) return [];
   const two = model === "FLX4";
-  const decks = (two ? "ab" : "abcd")
-    .split("")
+  const decks = [...new Set(slots.slice(0, two ? 2 : 4))]
+    .map((side) => "abcdefgh"[side])
     .flatMap((side) => deckNames.map((name) => side + "." + name));
   return decks.concat(
     mixNames.map((name) => "mix." + name),
@@ -156,6 +159,17 @@ function pendingMoves(
 export class Pickup {
   private pickup = pickupPreferences();
   private positions = new Map<string, Position>();
+  private reassigned = new Set<string>();
+  reassign(mask: number) {
+    for (let side = 0; side < 8; side++)
+      if (mask & (1 << side)) {
+        for (const name of deckNames) {
+          const key = "abcdefgh"[side] + "." + name;
+          this.positions.delete(key);
+          this.reassigned.add(key);
+        }
+      }
+  }
   configure(input: PickupPreferences, snapshot?: Snapshot) {
     const last = this.pickup;
     this.pickup = pickupPreferences(input);
@@ -169,6 +183,7 @@ export class Pickup {
   }
   private catches(s: Snapshot, target: string) {
     return (
+      this.reassigned.has(target) ||
       heldTempo(s, target) !== undefined ||
       chosen(this.pickup, target) ||
       (heardByRoom(target) && withDjs(s.room))
@@ -188,6 +203,7 @@ export class Pickup {
       near(value, live) ||
       crossedTarget(prior, live, value, heldTempo(s, target));
     const pending = pendingMoves(prior, live, now, take, acquired);
+    if (take) this.reassigned.delete(target);
     this.positions.set(target, {
       value,
       target: live,
@@ -202,10 +218,11 @@ export class Pickup {
     for (const [target, p] of this.positions) {
       // What the screen shows, which can trail the plan the moves go to.
       const live = software(s, target, s.view.board) ?? NaN;
-      const waiting =
-        this.catches(s, target) && (p.waiting || !tracks(p, live, now));
+      const catchUp = this.catches(s, target);
+      const waiting = catchUp && (p.waiting || !tracks(p, live, now));
       s.midi_positions[target] = {
         value: p.value,
+        pickup: catchUp ? "catch" : "instant",
         waiting,
         moving: !waiting && moving(p, live, now),
       };
@@ -213,6 +230,7 @@ export class Pickup {
   }
 
   release(side?: number) {
+    if (side === undefined) this.reassigned.clear();
     for (const key of this.positions.keys())
       if (side === undefined || key.startsWith("abcdefgh"[side] + "."))
         this.positions.delete(key);

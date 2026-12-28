@@ -2,6 +2,7 @@
 // tests import it. The agent API reads the same JSON: its keys, labels and
 // sections are these (src-tauri/src/desk/agent/settings.rs). A key an agent
 // can use never changes. The same rows also supply the defaults.
+import { descriptions } from "./setting-language.ts";
 import registry from "./settings-registry.json" with { type: "json" };
 
 export const sections = [
@@ -32,8 +33,10 @@ export type Panel =
   | "usage"
   | "beatport"
   | "headset"
+  | "welcome"
   | "setup"
   | "diagnostics"
+  | "shortcuts"
   | "voice";
 export type Setting = {
   key: string;
@@ -60,6 +63,7 @@ export type Descriptor = {
   min?: number;
   max?: number;
   values?: readonly unknown[];
+  hex?: boolean;
   fields?: readonly string[];
   native?: boolean;
   hold?: boolean;
@@ -85,8 +89,9 @@ export function search<T extends Setting>(query: string, rows: readonly T[]) {
   const typed = split(query).filter(Boolean);
   if (!typed.length) return [];
   const name = Object.fromEntries(sections.map(([key, label]) => [key, label]));
-  return rows.filter((row) => {
+  const matches = rows.filter((row) => {
     const words = split([row.label, row.words, name[row.section]].join(" "));
     return typed.every((t) => words.some((w) => w.startsWith(t)));
   });
+  return matches.length ? matches : descriptions(query, rows);
 }

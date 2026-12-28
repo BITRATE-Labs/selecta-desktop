@@ -11,7 +11,7 @@ import {
   incoming,
 } from "../api";
 import { isComputer } from "../computer-rows";
-import { draggedRow } from "../track-drag";
+import { draggedRow, draggedVaultTrack } from "../track-drag";
 import { deckTrack } from "../deck-drop";
 import { type BrowserApi } from "../library";
 import { canRequestLoad, loadBlock } from "../panels";
@@ -57,7 +57,8 @@ export function deckSongs(
       incoming(room, i as Side) ??
       (review ? meta?.notes?.tracks.find((t) => t.id === d.id) : undefined);
     const track =
-      (!file || file.unavailable) && card?.id === d.id
+      (!file || file.unavailable || (review && card?.masked)) &&
+      card?.id === d.id
         ? roomTrack(card, d)
         : file;
     if (!review || !track) return track;
@@ -85,6 +86,7 @@ function dropSong(
   byId: Map<string, Song>,
   lib: Library,
 ) {
+  if (id?.startsWith("vault:")) return draggedVaultTrack(id);
   return id && (id.startsWith("room:") || isComputer(id))
     ? (browser.current?.roomDrop(id) ?? byId.get(id))
     : deckTrack(id, byId, lib.catalog?.native_ids, () =>

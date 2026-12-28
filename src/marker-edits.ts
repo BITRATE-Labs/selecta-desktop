@@ -1,6 +1,6 @@
 import type { Song } from "./api";
 import type { CueArt } from "./cue-art";
-import { isMemory, type Marker } from "./markers.ts";
+import { isMemory, plainMemory, type Marker } from "./markers.ts";
 
 type State = {
   at?: number;
@@ -72,6 +72,32 @@ export function original(song: Song, marker: Marker) {
 
 export function changeMarker(puts: Put[], fields: Partial<State>): Put[] {
   return puts.map((put) => ({ ...put, now: { ...put.now!, ...fields } }));
+}
+
+// The row action removes just the memory. Keep a paired pad and any note.
+function importedMemoryEdit(song: Song, marker: Marker): Put[] | undefined {
+  const key = marker.with ?? marker.key;
+  if (song.mine?.cues?.some((c) => c.key === key)) return;
+  const source = song.source?.cues.find((c) => c.key === key);
+  if (!source || !plainMemory(source)) return;
+  const memory = original(song, marker).find((put) => put.key === key)!;
+  return changeMarker([memory], { hidden: marker.off !== "hidden" });
+}
+
+export function memoryEdit(song: Song, marker: Marker): Put[] | undefined {
+  if (
+    !marker.memory ||
+    marker.end != null ||
+    marker.off === "covered" ||
+    marker.kind === "loop" ||
+    marker.kind === "load"
+  )
+    return;
+  if (marker.imported) return importedMemoryEdit(song, marker);
+  const saved = original(song, marker);
+  if (marker.slot != null || marker.note || marker.hover)
+    return changeMarker(saved, { memory: false });
+  return [{ ...saved[0], now: null }];
 }
 
 // A pad change and the displaced pad's new destination are a single edit.

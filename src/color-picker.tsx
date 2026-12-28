@@ -3,15 +3,7 @@ import { effects, fxNames, type ColorFx } from "./api";
 import { Icon } from "./icons";
 import "./color-picker.css";
 
-const knobs: Record<ColorFx, [string, string]> = {
-  off: ["Bypass", "Bypass"],
-  filter: ["Low pass", "High pass"],
-  space: ["Dark room", "Bright room"],
-  dub_echo: ["Dark dotted echo", "Bright ½-beat echo"],
-  crush: ["Reduce bits", "Reduce sample rate"],
-  pitch: ["Pitch down", "Pitch up"],
-  noise: ["Dark noise", "Bright noise"],
-};
+import { knobs } from "./mix-labels";
 export function colorHint(fx: ColorFx) {
   const [l, r] = knobs[fx];
   return fx === "off"

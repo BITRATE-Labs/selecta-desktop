@@ -4,7 +4,8 @@ import { practiceLists } from "./demo-library";
 import { ownGroups } from "./library-notes";
 import { links, providerNames, type Playlist } from "./music";
 import type { Found } from "./settings";
-import { search, type Setting } from "./settings-registry";
+import { search, sections, type Setting } from "./settings-registry";
+import type { Action } from "./menu-actions";
 import { isComputer } from "./computer-rows";
 import { roomSource, type ElsewhereList } from "./shared-browser";
 
@@ -12,6 +13,7 @@ export const filters = [
   ["all", "All"],
   ["tracks", "Tracks"],
   ["playlists", "Playlists"],
+  ["actions", "Actions"],
   ["settings", "Settings"],
 ] as const;
 export type Filter = (typeof filters)[number][0];
@@ -126,10 +128,39 @@ export function rankSettings<T extends Setting>(rows: readonly T[], q: string) {
   });
 }
 
+/** Settings tabs are destinations, not rows to highlight or controls to toggle. */
+const tabs = sections.map(([tab, label]) => ({
+  key: tab === "general" ? "settings" : "tab-" + tab,
+  tab,
+  label,
+  words: tab + " settings preferences",
+}));
+type Destination = Found | (typeof tabs)[number];
+
+export function rankActions<T extends { label: string; words: string }>(
+  rows: readonly T[],
+  q: string,
+) {
+  const typed = typedWords(wordsIn(q));
+  if (!typed.length) return q.trim() ? [] : rows;
+  return ranked(rows, (row) => {
+    const label = wordsIn(row.label);
+    const words = " " + label + " " + wordsIn(row.words);
+    if (!typed.every((word) => words.includes(" " + word))) return -1;
+    return label.startsWith(typed.join(" ")) ? 0 : 1;
+  });
+}
+
+export const settingDestinations = (
+  rows: readonly Found[],
+  q: string,
+): Destination[] => [...rankActions(tabs, q), ...rankSettings(rows, q)];
+
 export type Hit =
   | { kind: "track"; id: string; song: Song }
   | { kind: "list"; id: string; list: FoundList }
-  | { kind: "setting"; id: string; setting: Found };
+  | { kind: "action"; id: string; action: Action }
+  | { kind: "setting"; id: string; setting: Destination };
 const most = 100;
 /** The rows of one filter, from everything each group matched. */
 export function results(
@@ -137,13 +168,14 @@ export function results(
   q: string,
   tracks: readonly Song[],
   lists: readonly FoundList[],
-  settings: readonly Found[],
+  settings: readonly Destination[],
+  actions: readonly Action[] = [],
 ): Hit[] {
   // One letter matches too much to be worth a place beside the tracks.
   const text = q.trim();
   const others =
     filter === "all" && (text.length > 1 || (!!text && !tracks.length));
-  const mixed = others && lists.length + settings.length > 0;
+  const mixed = others && lists.length + settings.length + actions.length > 0;
   const take = <T>(rows: readonly T[], own: Filter) =>
     rows.slice(0, filter === own ? most : mixed ? 5 : 0);
   return [
@@ -154,6 +186,11 @@ export function results(
       kind: "list",
       id: "list:" + list.key,
       list,
+    })),
+    ...take(actions, "actions").map((action): Hit => ({
+      kind: "action",
+      id: "action:" + action.id,
+      action,
     })),
     ...take(settings, "settings").map((setting): Hit => ({
       kind: "setting",

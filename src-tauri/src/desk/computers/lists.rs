@@ -15,8 +15,8 @@ use selecta_desk::{
 };
 use selecta_room::playlists::List;
 
-const MAX_LIST_ROWS: usize = 5000;
-const SINGLE: usize = 2 * PAGE_BYTES - 4096;
+const LEGACY_ROWS: usize = 5000;
+pub(super) const SINGLE: usize = 2 * PAGE_BYTES - 4096;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -181,7 +181,7 @@ impl SentList {
         let overlay = linked(&self.key);
         let named = native(&self.key);
         if !(tree || named || overlay)
-            || self.rows.len() > MAX_LIST_ROWS
+            || self.rows.len() > MAX_ROWS
             || !self.history(tree)
             || !self.description(named)
         {
@@ -241,10 +241,11 @@ fn describe(desk: &Desk, c: &Catalog, id: &str) -> (String, HashMap<String, Stri
     (sound, fields)
 }
 
-/// A full playlist is a single page item. Do not include local path, origin,
-/// transient file bindings, or a row key naming another computer's link.
-fn sent(desk: &Desk, c: &Catalog, key: &str, s: &Shelf) -> Option<(SentList, usize)> {
-    if s.rows.len() > MAX_LIST_ROWS {
+/// The snapshot has no local paths, origins or transient file bindings.
+pub(super) fn sent(desk: &Desk, c: &Catalog, key: &str, full: bool) -> Option<SentList> {
+    let s = c.shelf.get(key)?;
+    let max = if full { MAX_ROWS } else { LEGACY_ROWS };
+    if s.rows.len() > max || s.rows.iter().map(|row| row.note.len()).sum::<usize>() > MAX_LIST {
         return None;
     }
     let list = c.playlists.iter().find(|l| l.key == key);
@@ -282,34 +283,48 @@ fn sent(desk: &Desk, c: &Catalog, key: &str, s: &Shelf) -> Option<(SentList, usi
         private: s.private,
         rows,
     };
-    if !item.valid() {
-        return None;
-    }
-    let size = serde_json::to_vec(&item).ok()?.len();
-    (size <= SINGLE).then_some((item, size))
+    Some(item)
 }
 
-pub(super) fn page(desk: &Desk, data: &Data, after: u64) -> Vec<SentList> {
+/// Keep oversized annotations and labels from allocating an unbounded frame.
+/// The writer also gives us the exact bytes to send if this revision spans pages.
+struct Encoded(Vec<u8>);
+impl std::io::Write for Encoded {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAX_LIST - self.0.len() {
+            return Err(std::io::Error::other("Playlist too large"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SentList {
+    pub(super) fn encode(&self, full: bool) -> Option<Vec<u8>> {
+        if !self.valid() {
+            return None;
+        }
+        let mut encoded = Encoded(Vec::new());
+        serde_json::to_writer(&mut encoded, self).ok()?;
+        (full || encoded.0.len() <= SINGLE).then_some(encoded.0)
+    }
+}
+
+#[cfg(test)]
+fn page(desk: &Desk, data: &Data, after: u64) -> Vec<SentList> {
     let c = &data.catalog;
     let mut pending: Vec<_> = c
         .shelf
         .iter()
         .filter(|(_, s)| s.when.here > after)
+        .filter_map(|(key, _)| sent(desk, c, key, false))
+        .filter(|item| item.encode(false).is_some())
         .collect();
-    pending.sort_by_key(|(_, s)| s.when.here);
-    let mut bytes = 0;
-    let mut result = Vec::new();
-    for (k, s) in pending {
-        let Some((item, n)) = sent(desk, c, k, s) else {
-            continue;
-        };
-        bytes += n;
-        result.push(item);
-        if bytes >= 2 * PAGE_BYTES {
-            break;
-        }
-    }
-    result
+    pending.sort_by_key(|s| s.when.here);
+    pending
 }
 
 pub(super) fn counts(desk: &Desk, data: &Data) -> (usize, Vec<String>) {
@@ -337,7 +352,11 @@ pub(super) fn counts(desk: &Desk, data: &Data) -> (usize, Vec<String>) {
             let limit = 8192 * (1 + s.rows.len())
                 + 1024 * s.when.seen.len()
                 + s.rows.iter().map(|r| 2 * r.note.len()).sum::<usize>();
-            s.rows.len() > MAX_LIST_ROWS || (limit > SINGLE && sent(desk, c, k, s).is_none())
+            s.rows.len() > MAX_ROWS
+                || (limit > MAX_LIST
+                    && sent(desk, c, k, true)
+                        .and_then(|item| item.encode(true))
+                        .is_none())
         })
         .map(|(k, s)| {
             if !s.name.is_empty() {

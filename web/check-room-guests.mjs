@@ -314,7 +314,7 @@ export async function checkGuests(scenario, { origin, bStart, GUEST, SECOND }) {
     // Decks 2 to 4 are free again.
     for (const side of [1, 2, 3]) await say(`clear ${side}`, 30000);
     // A named listener on the desk, with one track of their own.
-    const listener = async (name) => {
+    const listener = async (name, tryColors = false) => {
       const P = await other.open();
       const p = controls(P);
       await p.size(1440, 900);
@@ -364,11 +364,36 @@ export async function checkGuests(scenario, { origin, bStart, GUEST, SECOND }) {
         (s) => live(s) && access(s) === "listener",
         30000,
       );
+      if (tryColors) {
+        const tone = () => P.evaluate("document.documentElement.dataset.theme");
+        await waitFor("theme offer", () => sees(P, "[data-id=theme-room]"));
+        check(await sees(P, ".listenPage"), "Expected the compact listener");
+        check((await tone()) === "dark", "Room theme applied before consent");
+        await p.click("[data-id=theme-room]");
+        await waitFor(
+          "listener preview",
+          async () => (await tone()) === "light",
+        );
+        await P.shot("listener-theme");
+        await p.click("[data-id=theme-keep]");
+      }
       if (await P.evaluate("!!document.querySelector('[data-id=dj-view]')"))
         await p.click("[data-id=dj-view]");
       await waitFor("deck view", () =>
         P.evaluate(`!!document.querySelector('${track}')`),
       );
+      if (tryColors) {
+        await waitFor("accepted colors on the decks", () =>
+          P.evaluate(
+            `getComputedStyle(document.querySelector('main')).getPropertyValue('--a').trim()==='#4d34cb'`,
+          ),
+        );
+        check(!(await sees(P, "[data-id=theme-room]")), "Theme offered twice");
+        await say("theme off");
+        await waitFor("my colors after withdrawal", () =>
+          P.evaluate("document.documentElement.dataset.theme==='dark'"),
+        );
+      }
       const popup = () =>
         P.evaluate(
           `[...document.querySelectorAll("dialog[open]")].map((d) => d.innerText.replace(/\\s+/g, " ").trim()).join(" | ")`,
@@ -428,7 +453,8 @@ export async function checkGuests(scenario, { origin, bStart, GUEST, SECOND }) {
 
     // Requests off: every way in says so, once.
     await say("requests off");
-    const first = await listener("Listener one");
+    await say("theme on");
+    const first = await listener("Listener one", true);
     await first.p.until(
       "requests off",
       (s) => !room(s).group.settings.requests,
@@ -564,17 +590,26 @@ export async function checkGuests(scenario, { origin, bStart, GUEST, SECOND }) {
     // Anyone may join: one press.
     await say("auto on");
     await say("open on");
+    // A listener can see the library before the deck is playable. Wait for
+    // the enabled transport on each new tab, then try one real press.
+    const joinFromPlay = async (who) => {
+      const play = `[data-id=play${free}]`;
+      await who.p.until(
+        "open room",
+        (s) =>
+          room(s).group.settings.auto_approve &&
+          room(s).group.settings.open_control &&
+          deck(s, free).length > 0,
+        60000,
+      );
+      await waitFor("listener can press Play", () =>
+        sees(who.P, play + ":enabled"),
+      );
+      await who.p.click(play);
+      await who.says("Join and play");
+    };
     const fourth = await listener("Listener four");
-    await fourth.p.until(
-      "open room",
-      (s) =>
-        room(s).group.settings.auto_approve &&
-        room(s).group.settings.open_control &&
-        deck(s, free).length > 0,
-      60000,
-    );
-    await fourth.p.click(`[data-id=play${free}]`);
-    await fourth.says("Join and play");
+    await joinFromPlay(fourth);
     await fourth.P.shot("joins-6-join-and-play");
     await shut(fourth);
     await fourth.drop(`[data-point=deck${free + 1}]`);
@@ -588,8 +623,7 @@ export async function checkGuests(scenario, { origin, bStart, GUEST, SECOND }) {
     await other.closeTab(fourth.P);
 
     const fifth = await listener("Listener five");
-    await fifth.p.click(`[data-id=play${free}]`);
-    await fifth.says("Join and play");
+    await joinFromPlay(fifth);
     await fifth.p.click("[data-id=join-dj]");
     await fifth.p.until("it plays", (s) => deck(s, free).playing);
     await other.closeTab(fifth.P);

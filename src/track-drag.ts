@@ -1,3 +1,5 @@
+import { writable } from "./master-playlist";
+import { originalRow } from "./room-copies";
 import { sharedOrigin, type ElsewhereList } from "./shared-browser";
 import { uniqueAdds } from "./library-drop";
 import { confirmAdditions } from "./playlist-duplicates";
@@ -17,6 +19,12 @@ const recoveryType = "application/x-selecta-missing-audio";
 const heldType = "application/x-selecta-held-tracks";
 const positionType = "application/x-selecta-desktop-occurrence";
 const rowType = "application/x-selecta-playlist-row";
+export function acceptPlaylistCopy(e: React.DragEvent) {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  e.currentTarget.classList.add("dropping");
+}
+
 // Keep notes and playlist names out of the native drag payload.
 export function draggedRow(data?: DataTransfer) {
   const value = data?.getData(rowType);
@@ -46,6 +54,13 @@ type Origin =
 // tracks, or a whole playlist of one.
 type Held = { songs: Song[]; crate?: ElsewhereList };
 let held: Held = { songs: [] };
+const roomDrags = new WeakMap<DataTransfer, Song[]>();
+export function draggedSongs(data: DataTransfer) {
+  return roomDrags.get(data) ?? [];
+}
+export function draggedVaultTrack(id: string) {
+  return held.songs.find((t) => t.vaultEntry && "vault:" + t.id === id);
+}
 
 export function acceptsTrack(data: DataTransfer, deck: number) {
   return (
@@ -55,7 +70,7 @@ export function acceptsTrack(data: DataTransfer, deck: number) {
 }
 export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
   return (
-    (list.overlay != null || list.key.startsWith("mine-")) &&
+    writable(list) &&
     (hasFiles(data) || data.types.includes(musicType) || holds(data)) &&
     !data.types.includes(recoveryType) &&
     !data.types.includes(fixedType(list.key))
@@ -130,8 +145,12 @@ export function grabTrack(
   origin?: Origin,
   songs = [song],
 ) {
+  roomDrags.set(data, songs);
   const room = sharedOrigin(song);
-  data.setData(musicType, room?.token || song.id);
+  data.setData(
+    musicType,
+    song.vaultEntry ? "vault:" + song.id : room?.token || song.id,
+  );
   if (song.listRow) {
     const { key, row } = song.listRow;
     data.setData(rowType, JSON.stringify({ key, row }));
@@ -141,6 +160,7 @@ export function grabTrack(
     data.setData(heldType, "1");
   }
   dragOrigin(data, songs, origin);
+  if (song.room_row) data.effectAllowed = "copyMove";
   const card =
     songs.length > 1
       ? dragCard(songs.length + " tracks", song.title)
@@ -161,10 +181,16 @@ export function refused(from: Element, under: Element) {
 }
 
 /** Own tracks by their file here. The others come with a label. */
-async function resolve(songs: Song[]) {
+async function resolve(selection: Song[]) {
+  // Dragging keeps the playlist reference even while the deck can borrow it.
+  const songs = selection.map(originalRow);
   const rows: Row[] = [];
-  for (const t of songs)
-    rows.push(elsewhere(t) ? rowOf(t) : [await exactId(t.id), {}]);
+  for (const t of songs) {
+    if (t.vaultEntry) {
+      const { fetchVaultTrack } = await import("./vault-state");
+      rows.push([(await fetchVaultTrack(t)).id, {}]);
+    } else rows.push(elsewhere(t) ? rowOf(t) : [await exactId(t.id), {}]);
+  }
   const own = songs.some(elsewhere)
     ? await send<(string | null)[]>("playlist", { action: "own", rows })
     : rows.map(([id]) => id);

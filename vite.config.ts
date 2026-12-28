@@ -2,9 +2,11 @@
 // serves to an OBS Browser Source under /<token>/ (src-tauri/src/desk/stage.rs).
 import { join } from "node:path";
 import { defineConfig } from "vite";
+import { controlColors } from "./Scripts/control-colors.mjs";
 import { notePages } from "./Scripts/note-pages.mjs";
 
 export default defineConfig({
+  css: { postcss: { plugins: [controlColors] } },
   experimental: {
     // Stage loads its workers beside the script under the same token path.
     renderBuiltUrl: (file) =>

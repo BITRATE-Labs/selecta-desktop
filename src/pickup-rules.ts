@@ -16,6 +16,7 @@ export type ControlChoices = {
   mute: boolean;
   live: boolean;
   firstAtZero: boolean;
+  leadIn: boolean;
   assisted: boolean;
   start: keyof typeof startPoints;
 };

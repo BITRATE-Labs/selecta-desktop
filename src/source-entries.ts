@@ -242,7 +242,6 @@ export function useSourceEntries(
     const { beatport, discovery } = lib;
     return listSources({
       own: (natives?.length ?? 0) + practice.length,
-      ownFolders: !!lib.catalog?.folders?.length,
       people: people.flatMap((key) => {
         const p = crowd.get(key);
         return p

@@ -53,7 +53,7 @@ const OUT: Option<(f64, f64)> = Some((f64::NEG_INFINITY, f64::INFINITY));
 /// requires a description here. Both coverage and ordering are checked at build time.
 macro_rules! descriptions {
     ($($op:ident => ($row:expr, $target:expr)),+ $(,)?) => {
-        pub(super) const OPS: [Op;102] = [$(Op::$op),+];
+        pub(super) const OPS: [Op;106] = [$(Op::$op),+];
         const ROWS: [Row; OPS.len()] = [$($row),+];
         const TARGETS: [Option<&str>; OPS.len()] = [$($target),+];
         const _: () = {
@@ -184,7 +184,7 @@ descriptions! {
     LiftMax => (r("lift_max", G, "range", Some((0., 12.)), "clamp", true, "dB"), None),
     Limiter => (r("limiter", G, "toggle", None, "reject", true, "Output stage"), None),
     Compressor => (r("compressor", G, "toggle", None, "reject", true, "Output stage"), None),
-    Threshold => (r("threshold", G, "range", Some((-42., -3.)), "clamp", true, "dB"), None),
+    Threshold => (r("threshold", G, "range", Some((-42., 0.)), "clamp", true, "dB"), None),
     Ratio => (r("ratio", G, "range", Some((1., 12.)), "clamp", true, ":1"), None),
     Attack => (r("attack", G, "range", Some((0.5, 100.)), "clamp", true, "ms"), None),
     CompRelease => (r("comp_release", G, "range", Some((25., 1500.)), "clamp", true, "ms"), None),
@@ -204,6 +204,10 @@ descriptions! {
     RiderMax => (r("rider_max", G, "range", Some((0., 12.)), "clamp", true, "dB"), None),
     Mic => (r("mic", G, "choice", Some((0., 2.)), "reject", false,
         "A room's audience mic: 0 off, 1 on, 2 talkover"), None),
+    RiderResponse => (r("rider_response", G, "choice", Some((0., 2.)), "reject", true, "Auto gain response: 0 gentle, 1 balanced, 2 fast"), None),
+    RiderAttack => (r("rider_attack", G, "range", Some((100., 3000.)), "clamp", true, "ms"), None),
+    RiderRecovery => (r("rider_recovery", G, "range", Some((0.1, 4.)), "clamp", true, "dB per second"), None),
+    RiderHold => (r("rider_hold", G, "range", Some((0., 30.)), "clamp", true, "s"), None),
 }
 
 pub(super) fn row(op: Op) -> Row {

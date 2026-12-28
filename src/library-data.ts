@@ -24,7 +24,18 @@ export type Analysis = Pick<Marks, "bpm" | "grid"> & {
   phrases: PhraseMarker[];
 };
 export type Song = {
+  /** Explicit personal tags, plus the broader styles used for searching. */
+  tags?: import("./track-tags").TrackTag[];
+  tagGroups?: import("./track-tags").TrackTag[];
+  /** Shown only in All tracks. Each copy retains its own ID and edits. */
+  copyCount?: number;
+  /** An occurrence in a playlist shared by a room DJ. */
+  room_row?: string;
+  roomContribution?: boolean;
+  /** A guest supplies this entry. Empty when the guest is away. */
+  supplier?: import("./desk-snapshot").Role | "";
   roomGrid?: import("./room-cues").GridOrigin;
+  linked_cues?: import("./linked-cues").LinkedCues;
   energy?: number;
   beatport?: import("./beatport").Recording;
   analysis?: Analysis | null;
@@ -49,17 +60,27 @@ export type Song = {
   /** This occurrence in a playlist, retained through filters and sorting. */
   listRow?: import("./library-notes").ListRow;
   unavailable?: string;
+  /** Library display only. The two counters below always belong to this copy. */
+  recordingId?: string;
+  recordingPlays?: number;
   localPlays?: number;
   sourcePlays?: number;
   /** Where the list says it is from. */
   from?: import("./source-sections").Source;
   privateTrack?: boolean;
+  inheritedLock?: boolean;
   privateList?: boolean;
   vaulted?: boolean;
+  /** An exact edit available for download from the signed-in Vault. */
+  vaultEntry?: string;
+  /** The matching item in the signed-in member's Selecta library. */
+  vaultFile?: string;
   remote?: boolean;
   /** The DJ's device or the computer that has this track. It isn't here. */
   away?: string;
   nativeRow?: string;
+  /** Exact file behind a row from another computer, when known. */
+  fileId?: string;
 };
 export type SourceSummary = {
   epoch: number;
@@ -71,6 +92,7 @@ export type SourceSummary = {
   skipped?: number;
 };
 export type Library = {
+  recording_matches?: [string, string][];
   collections?: Partial<Record<import("./music").Provider, SourceSummary>>;
   beatport?: import("./beatport").View;
   songs: Song[];
@@ -91,3 +113,15 @@ export type Library = {
   generation?: number;
   totals?: Record<string, number>;
 };
+
+// The decks and every library pane share one lookup for this edition.
+const maps = new WeakMap<Song[], Map<string, Song>>();
+export function songMap(songs: Song[]) {
+  let map = maps.get(songs);
+  if (!map) {
+    map = new Map<string, Song>();
+    for (const s of songs) map.set(s.id, s);
+    maps.set(songs, map);
+  }
+  return map;
+}

@@ -1,11 +1,21 @@
 import { parseLayout } from "./stage-layout.ts";
-import { validMedia, type VisualScene } from "./visual-show.ts";
+import { assertOrbitStrip } from "./visual-layout-store.ts";
+import {
+  browserVisualMedia,
+  isVisualClip,
+  validMedia,
+} from "./visual-media.ts";
+import type { VisualScene } from "./visual-show.ts";
 
 type Layer = VisualScene["zones"][number];
 
 function copyMedia(z: Layer, zone: Layer, media: (name: string) => string) {
-  if (z.content === "clip" && !String(z.src).endsWith(".webm"))
-    throw Error("Clip layers require WebM media.");
+  if (z.content === "clip" && !isVisualClip(String(z.src)))
+    throw Error(
+      browserVisualMedia()
+        ? "Clip layers require WebM or MP4 media."
+        : "Clip layers require WebM media.",
+    );
   if (z.content === "clip" || z.content === "image")
     zone.src = media(String(z.src));
   if (z.content === "webcam" && z.shape === "logo")
@@ -51,11 +61,14 @@ export function exportLayout(scene: VisualScene) {
   const files = new Map<string, string>();
   const layout = clean(scene, (name) => {
     if (!validMedia(name)) throw Error("Unsupported layout media.");
-    if (!files.has(name))
-      files.set(
-        name,
-        "media-" + (files.size + 1) + name.slice(name.lastIndexOf(".")),
-      );
+    if (!files.has(name)) {
+      // Shared layouts contain placeholders, never bytes. Keep the v1 video
+      // slot readable on desktops that can only supply WebM clips.
+      const suffix = isVisualClip(name)
+        ? ".webm"
+        : name.slice(name.lastIndexOf("."));
+      files.set(name, "media-" + (files.size + 1) + suffix);
+    }
     return files.get(name)!;
   });
   return { format: "selecta-layout", version: 1, layout };
@@ -72,26 +85,17 @@ export function readLayout(input: unknown, size: VisualScene["size"]) {
     throw Error("Switch to the matching layout template first.");
   const slots = new Set<string>();
   const layout = clean(data.layout, (name) => {
-    if (!/^media-\d{1,3}\.(webm|png|webp|jpe?g)$/.test(name))
+    if (
+      !validMedia(name) ||
+      !/^media-\d{1,3}\.(webm|mp4|png|webp|jpe?g)$/.test(name)
+    )
       throw Error("Invalid media slot.");
     slots.add(name);
     return name;
   });
   const parsed = parseLayout(layout);
   if (size[0] === 1920) {
-    const strip = parsed.zones.at(-1);
-    if (
-      !strip ||
-      strip.id !== "dmx" ||
-      strip.content !== "blank" ||
-      strip.color !== "#000000" ||
-      strip.x !== 1712 ||
-      strip.y !== 0 ||
-      strip.w !== 208 ||
-      strip.h !== 1080 ||
-      parsed.zones.slice(0, -1).some((z) => z.x + z.w > 1712.000001)
-    )
-      throw Error("Keep the Orbit DMX strip reserved.");
+    assertOrbitStrip(parsed.zones);
     layout.zones[layout.zones.length - 1] = {
       id: "dmx",
       rect: [1712, 0, 208, 1080],
@@ -102,6 +106,17 @@ export function readLayout(input: unknown, size: VisualScene["size"]) {
   }
   return { layout, slots: [...slots] };
 }
+export function slotFilter(layout: VisualScene, slot: string) {
+  const limited = layout.zones.some(
+    (z) => z.mask === slot || (z.content === "webcam" && z.src === slot),
+  );
+  const clip = isVisualClip(slot);
+  return (file: string) =>
+    validMedia(file) &&
+    isVisualClip(file) === clip &&
+    (!limited || /\.(webm|png|webp)$/.test(file));
+}
+
 export function relink(
   layout: VisualScene,
   picks: Record<string, string>,
@@ -109,12 +124,7 @@ export function relink(
 ) {
   const result = clean(layout, (slot) => {
     const file = picks[slot];
-    if (
-      !file ||
-      !media.includes(file) ||
-      !validMedia(file) ||
-      file.endsWith(".webm") !== slot.endsWith(".webm")
-    )
+    if (!file || !media.includes(file) || !slotFilter(layout, slot)(file))
       throw Error("Choose local media for each slot.");
     return file;
   });

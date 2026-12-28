@@ -367,7 +367,29 @@ export function downloads(view: Preview) {
     }
   return [...out.values()];
 }
+type VaultCredit = {
+  artist: string;
+  title: string;
+  musicalKey: string;
+  durationMs?: number;
+  bpm?: number;
+};
+function creditFor(row: unknown): VaultCredit | undefined {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return;
+  const { artist, title, musicalKey, bpm, durationMs } = record(row);
+  return {
+    artist: label(artist),
+    title: label(title),
+    musicalKey: label(musicalKey),
+    bpm: typeof bpm === "number" && bpm >= 10 && bpm <= 500 ? bpm : undefined,
+    durationMs:
+      typeof durationMs === "number" && durationMs > 0 && durationMs <= 86400000
+        ? durationMs
+        : undefined,
+  };
+}
 export type Stored = {
+  credit?: VaultCredit;
   entry: string;
   name: string;
   size: number;
@@ -399,6 +421,7 @@ export function readVault(raw: unknown) {
             id: sha,
             file: id(e.file),
             here: e.here === true,
+            ...(e.credit != null && { credit: creditFor(e.credit) }),
           };
         }),
       };

@@ -1,5 +1,5 @@
 export type Surface = "desk" | "radio" | "download";
-export type UsageKey = "usage.selecta" | "usage.named" | "usage.settings";
+export type UsageKey = "usage.selecta" | "usage.named";
 export type UsageSettings = {
   registry: Readonly<
     Record<string, { usage?: boolean; hold?: boolean; external?: boolean }>

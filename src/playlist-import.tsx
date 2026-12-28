@@ -132,6 +132,29 @@ export function PlaylistSource({
   );
 }
 
+function importCounts(
+  list: PlaylistReview["lists"][number],
+  pkg: PlaylistReview["package"],
+) {
+  return (
+    <>
+      <div className="line">
+        <b>{list.local} local</b> · {list.references} provider{" "}
+        {list.references === 1 ? "reference" : "references"}
+        {list.missing > 0 && (
+          <span className="bad"> · {list.missing} unresolved</span>
+        )}
+      </div>
+      {pkg && (
+        <p>
+          {pkg.files} files · {pkg.analysis} with analysis
+          {pkg.offline > 0 && " · " + pkg.offline + " without audio"}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function PlaylistImport({
   review,
   close,
@@ -166,9 +189,8 @@ export function PlaylistImport({
   return createPortal(
     <Pop
       title="Import playlist"
-      close={() => {
-        if (!busy) close();
-      }}
+      close={close}
+      dismissal={busy ? "locked" : "any"}
     >
       <div className="playlistReview">
         {review.lists.length > 1 ? (
@@ -190,21 +212,7 @@ export function PlaylistImport({
         ) : (
           <strong>{list.name}</strong>
         )}
-        <div className="line">
-          <b>{list.local} local</b> · {list.references} provider{" "}
-          {list.references === 1 ? "reference" : "references"}
-          {list.missing > 0 && (
-            <span className="bad"> · {list.missing} unresolved</span>
-          )}
-        </div>
-        {review.package && (
-          <p>
-            {review.package.files} files · {review.package.analysis} with
-            analysis
-            {review.package.offline > 0 &&
-              " · " + review.package.offline + " without audio"}
-          </p>
-        )}
+        {importCounts(list, review.package)}
         {review.tracks && (
           <ol className="soundcloudTracks" aria-label="Tracks in playlist">
             {review.tracks.map((track, i) => (

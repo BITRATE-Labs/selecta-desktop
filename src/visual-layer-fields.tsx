@@ -1,3 +1,4 @@
+import { browserVisualMedia } from "./visual-media";
 // The inspector edits the selection. The layout keeps the drag, undo and
 // camera activation decisions, including the original click.
 import type { ReactNode } from "react";
@@ -249,7 +250,8 @@ function Source({
         options={contents.filter(
           (c) =>
             c !== "video" &&
-            (c !== "chrome" || media.includes("chrome-logo.png")) &&
+            (c !== "chrome" ||
+              (!browserVisualMedia() && media.includes("chrome-logo.png"))) &&
             (c !== "window" ||
               (picked.length === 1 && primary.id === "laptop")),
         )}
@@ -333,7 +335,7 @@ function Compositing({
         label="Mask"
         options={[
           "None",
-          ...files("clip"),
+          ...files("clip").filter((name) => name.endsWith(".webm")),
           ...files("image").filter((name) => /\.(png|webp)$/i.test(name)),
         ]}
         value={same("mask") || "None"}

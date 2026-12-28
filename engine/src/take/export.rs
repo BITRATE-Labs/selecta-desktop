@@ -4,6 +4,10 @@ use super::*;
 
 impl History {
     pub fn export(&self, path: &Path) -> Result<()> {
+        ensure!(
+            self.has_timeline(),
+            "Wait for the recording timeline to load."
+        );
         let mut f = BufWriter::new(File::create(path)?);
         write_header(&mut f)?;
         for row in &self.rows {

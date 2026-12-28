@@ -67,6 +67,13 @@ fn sends_until_told_to_quit() {
                 .command(&root, &v["visuals"])
                 .map(|_| Value::Null),
             Some("output") => link.output(&root, &v).map(|()| Value::Null),
+            Some("preview") => VENUES
+                .iter()
+                .position(|name| v["venue"] == *name)
+                .context("Unknown venue")
+                .and_then(|venue| link.warm(&root, venue))
+                .map(|id| json!(id)),
+            Some("dismiss") => Ok(json!(link.release(&root, v["id"].as_u64().unwrap()))),
             Some("cast") => cast(&mut link, &root, &mut sound, &v),
             Some("share") => {
                 let needs = VENUES.map(|venue| {

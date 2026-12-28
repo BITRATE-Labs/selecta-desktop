@@ -1,3 +1,4 @@
+import { setSetting, useSetting } from "./settings-store";
 import { useEffect, useState } from "react";
 import {
   complain,
@@ -8,6 +9,7 @@ import {
 } from "./api";
 
 export function DeckDefaults({ settings }: { settings: DeckSettings }) {
+  const practicePlay = useSetting("load.practicePlay");
   const change = (setting: string, on: boolean) =>
     issue("deck_setting", { setting, on });
   return (
@@ -60,7 +62,52 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           onChange={(e) => change("smart_load", e.currentTarget.checked)}
         />
       </label>
-      <p>Double-click loads the quietest deck, fader to zero.</p>
+      <p>
+        If every deck is full, double-click a track to reuse a paused deck or
+        one with its fader at zero. If another track is playing, the new track
+        starts muted.
+      </p>
+      {settings.smart_load && (
+        <>
+          <label>
+            Autoplay in Practice
+            <input
+              type="checkbox"
+              data-id="practice-play"
+              checked={practicePlay}
+              onChange={(e) =>
+                setSetting("load.practicePlay", e.currentTarget.checked)
+              }
+            />
+          </label>
+          <p>
+            Double-click to start a track when you’re practicing alone and
+            nothing is playing.
+          </p>
+        </>
+      )}
+      <label>
+        Raise a closed fader when playing solo
+        <input
+          type="checkbox"
+          data-id="solo-fader"
+          checked={!!settings.solo_fader}
+          onChange={(e) => change("solo_fader", e.currentTarget.checked)}
+        />
+      </label>
+      <p>
+        Without a controller fader, the channel opens on load or first Play if
+        nothing else is playing. Moving it yourself cancels the lift.
+      </p>
+      <label>
+        Turn off Sync when I turn the jog wheel
+        <input
+          data-id="jog-breaks-sync"
+          type="checkbox"
+          checked={settings.jog_breaks_sync}
+          onChange={(e) => change("jog_breaks_sync", e.currentTarget.checked)}
+        />
+      </label>
     </div>
   );
 }

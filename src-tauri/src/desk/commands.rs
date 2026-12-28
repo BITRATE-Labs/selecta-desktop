@@ -30,12 +30,11 @@ impl Desk {
         match cmd {
             "snapshot" => Ok(self.snapshot(v["navigation"] == true)),
             "control" => {
-                let approval = v["allowRoom"]
-                    .as_str()
-                    .zip(field::<Id>(&v, "allowEdit").ok());
+                let approval = ShareOnce::requested(&v)?;
                 let change = field(&v, "change")?;
                 done(self.smart_load(&v, || self.control_in(change, approval)))
             }
+            "play_all" => done(self.core.play_all(self.as_ref(), &v)),
             "phones" => done(self.phones(v)),
             "voice_key" => self.voice_key(v.get("key"), v["anywhere"] == true),
             "shown" => self.shown_command(&v),
@@ -107,7 +106,7 @@ impl Desk {
             }
             "native_resolve" => self.resolve_native(v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
-            | "cues" | "pads" | "bank" | "pad" => self.library_request(cmd, v),
+            | "track_tags" | "cues" | "pads" | "bank" | "pad" => self.library_request(cmd, v),
             #[cfg(windows)]
             "drop_files" => self.accept_file_drop(v),
             "playlist_export" => self.export_playlist(v),
@@ -129,7 +128,7 @@ impl Desk {
             "usage_settings" => Ok(self.usage.settings()),
             "usage_set" => self.set_usage(v),
             "build" => Ok(json!(selecta_room::version::Build::default())),
-            "features" => Ok(crate::flags::report(&self.root)),
+            "features" => Ok(crate::flags::desktop_report(&self.root, &self.app_dir)),
             "feature_set" => self.set_feature(v),
             _ => self.service_command(cmd, v),
         }
@@ -222,6 +221,7 @@ impl Desk {
             "devices" => self.set_devices(v),
             "dual" => done(self.dual(field(v, "side")?)),
             "midi" => Ok(self.midi.report()),
+            "midi_decks" => self.midi.assign_decks(self, v),
             "midi_pickup" => done(self.midi.configure_pickup(v)),
             "midi_ports" => self.midi.port_report(self),
             "midi_patch" => self.set_midi_ports(v),

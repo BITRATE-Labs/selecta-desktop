@@ -21,8 +21,10 @@ if (!$TestBuild) {
 }
 if ($Action -eq 'Build'){
     if(Test-Path -LiteralPath "$rel/Feed"){throw 'This version was signed already. Bump the version to build again.'}
+    $oldDistribution=$env:SELECTA_DISTRIBUTION
     $oldBuild=$env:SELECTA_BUILD # Feature flags: stable builds are release builds (docs/Feature-flags.md)
     try {
+        $env:SELECTA_DISTRIBUTION = if ($TestBuild) { 'trial' } else { 'stable' }
         $env:SELECTA_BUILD='release' # Feature flags (docs/Feature-flags.md)
         & "$PSScriptRoot/package.ps1" -WithoutUsageReporting:$WithoutUsageReporting
         if ($LASTEXITCODE) {throw 'Packaging failed'}
@@ -31,6 +33,7 @@ if ($Action -eq 'Build'){
         $archive = (Get-FileHash -Algorithm SHA256 -LiteralPath "$rel/Selecta-win-x64.zip").Hash.ToLowerInvariant()
         @{review=$review; archive=$archive} | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM -LiteralPath "$rel/build-notes.json"
     } finally {
+        $env:SELECTA_DISTRIBUTION=$oldDistribution
         $env:SELECTA_BUILD=$oldBuild # Feature flags
     }
     return

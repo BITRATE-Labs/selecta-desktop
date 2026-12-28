@@ -1,3 +1,4 @@
+import { searchChord } from "./app/shortcut";
 import { useEffect, useState } from "react";
 import { clock, db, type Snapshot } from "./api";
 import {
@@ -61,7 +62,16 @@ export const place = (x: Found) =>
       : sections.find(([key]) => key === x.section)?.[1];
 /** The Customize tab for a setting that opens it. */
 export const layoutTab = (x: Setting): Pane =>
-  x.key === "view.waveColor" ? "Waves" : "Decks";
+  [
+    "view.waveColor",
+    "view.vocalColor",
+    "view.overviewHeight",
+    "view.waveHeight",
+    "view.playhead",
+    "view.trackOffset",
+  ].includes(x.key)
+    ? "Waves"
+    : "Decks";
 
 function Results({
   query,
@@ -195,11 +205,16 @@ export function Settings(props: SettingsProps) {
   const [back] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => () => back?.focus(), [back]);
   useEffect(() => {
-    // Ctrl+F searches settings instead of opening the page find bar.
+    // Inside Settings, either search shortcut focuses its own search field.
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      if (
+        searchChord(e, true) &&
+        document.querySelectorAll("dialog[open]").length === 1
+      ) {
         e.preventDefault();
-        document.querySelector<HTMLInputElement>(".settingsFind")?.focus();
+        const field = document.querySelector<HTMLInputElement>(".settingsFind");
+        field?.focus();
+        field?.select();
       }
     };
     window.addEventListener("keydown", key, true);

@@ -307,11 +307,11 @@ test("the desk shares only chosen registry names, even across presets and restor
   mod.toggleUsage("usage.selecta", true);
   assert.deepEqual(
     calls.map(({ row }) => row.event),
-    ["app_opened"],
+    ["app_opened", "settings_changed"],
   );
-  mod.toggleUsage("usage.settings", true);
+  assert.equal(mod.toggleUsage("usage.settings", false), false);
   await tick();
-  assert.deepEqual(writes, ["usage.selecta", "usage.settings"]);
+  assert.deepEqual(writes, ["usage.selecta"]);
   assert.equal(calls.length, 2);
   const { row, init } = calls[1];
   assert.deepEqual(row.properties.names, ["sync", "view.zoom"]);
@@ -328,7 +328,7 @@ test("the desk shares only chosen registry names, even across presets and restor
   close();
 });
 
-test("desktop needs a separate opt-in for setting names and forgets it when sharing stops", async (t) => {
+test("an older choice keeps its scope until the DJ turns sharing back on", async (t) => {
   const events = [];
   const { mod, store } = await runtime(
     t,
@@ -355,7 +355,8 @@ test("desktop needs a separate opt-in for setting names and forgets it when shar
   assert.equal(mod.choice().enabled, true);
   assert.equal(mod.choice().settings, false);
   assert.equal(reads, 0);
-  mod.configure({ ...enabled, settings: true });
+  mod.toggleUsage("usage.selecta", false);
+  mod.toggleUsage("usage.selecta", true);
   await tick();
   assert.equal(events.length, 1);
   assert.deepEqual(events[0].properties.names, ["view.pitch", "view.zoom"]);
@@ -387,7 +388,7 @@ test("desktop needs a separate opt-in for setting names and forgets it when shar
   close();
 });
 
-test("an untouched Windows switch, invalid consent and pending revocation never send setting names", async (t) => {
+test("the Windows default includes setting names only after the notice, with revocation before delivery", async (t) => {
   const sent = [];
   const { mod, store } = await runtime(
     t,
@@ -399,10 +400,17 @@ test("an untouched Windows switch, invalid consent and pending revocation never 
   );
   let close = mod.activate("desk", deskSettings);
   await tick();
+  assert.equal(mod.choice().settings, false);
+  assert.ok(!sent.some(({ row }) => row));
   mod.seen();
   await tick();
-  assert.equal(mod.choice().settings, false);
+  assert.equal(mod.choice().settings, true);
+  assert.equal(
+    sent.filter(({ row }) => row?.event === "settings_changed").length,
+    1,
+  );
   close();
+  sent.length = 0;
   const saved = JSON.parse(store.get(usageKey));
   store.set(usageKey, JSON.stringify({ ...saved, settings: "true" }));
   close = mod.activate("desk", deskSettings);
@@ -414,6 +422,29 @@ test("an untouched Windows switch, invalid consent and pending revocation never 
   assert.equal(mod.choice().enabled, true);
   assert.ok(sent.some(({ row }) => row?.event === "app_opened"));
   assert.ok(!sent.some(({ row }) => row?.event === "settings_changed"));
+  close();
+});
+
+test("opting out at the desktop notice leaves both usage and settings off after restart", async (t) => {
+  const sent = [];
+  const { mod } = await runtime(
+    t,
+    "phc_settingsTEST128",
+    async (_, { req }) => {
+      if (req.row) sent.push(req.row);
+      return true;
+    },
+  );
+  let close = mod.activate("desk", deskSettings);
+  await tick();
+  assert.equal(mod.toggleUsage("usage.selecta", false), true);
+  mod.seen();
+  close();
+  close = mod.activate("desk", deskSettings);
+  await tick();
+  assert.equal(mod.summary().unseen, false);
+  assert.equal(mod.choice().settings, false);
+  assert.deepEqual(sent, []);
   close();
 });
 

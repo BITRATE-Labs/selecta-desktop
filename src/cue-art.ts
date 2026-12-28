@@ -1,3 +1,4 @@
+import { colorValue, swatchInk, type Hex } from "./color-value.ts";
 // Shared 24-unit strokes for the controls and the offscreen waveform.
 export const cuePaths = {
   mark: "M6 21V3M6 4H19L15 8L19 12H6",
@@ -24,7 +25,7 @@ export const cueColors = {
   light: "#f3f5ff",
 } as const;
 export type CueArt = {
-  ink: keyof typeof cueColors;
+  ink: keyof typeof cueColors | Hex;
   icon: keyof typeof cuePaths;
 };
 export const cueLabels: Record<CueArt["icon"], string> = {
@@ -38,3 +39,11 @@ export const cueLabels: Record<CueArt["icon"], string> = {
   rise: "Build",
   note: "Note",
 };
+
+export function cueColor(ink: CueArt["ink"]): Hex {
+  return colorValue(ink, cueColors);
+}
+
+export function cueText(ink: CueArt["ink"]) {
+  return ink.startsWith("#") ? swatchInk(cueColor(ink)) : "#0b1019";
+}

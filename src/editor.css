@@ -11,6 +11,8 @@ dialog:has(.editorHeading) {
   /* Keep the waveform under the pointer when its marker opens a taller card. */
   margin-block: max(4px, (100vh - var(--bar) - 900px) / 2) auto;
   scrollbar-gutter: stable;
+  /* Keep a selected marker above the sticky save bar. */
+  scroll-padding-bottom: calc(var(--control) + 2 * var(--space) + 2px);
   font-size: 1.3rem;
   /* Held at the top. Centred, every line that comes or goes below would move
      the waveform under the pointer. */
@@ -32,7 +34,55 @@ dialog:has(.editorHeading) .popHead {
   min-width: 0;
 }
 .editorHeading {
+  flex: 1;
   gap: 12px;
+  margin-right: 10px;
+  flex-wrap: wrap;
+}
+.editorMeta {
+  flex: 1 1 22em;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 5.6em;
+  gap: 10px;
+}
+dialog .editorMeta label:not(.check) {
+  min-width: 0;
+  gap: 0;
+  margin: 0;
+}
+.editorMeta small {
+  padding-inline: 6px;
+  font-size: 0.86em;
+  font-weight: 500;
+  color: #9fadc0;
+}
+dialog .editorMeta input:not([type="checkbox"]) {
+  min-width: 0;
+  border: 1px solid transparent;
+  border-bottom-color: #3d4a5c;
+  background: #111721;
+  padding: 3px 5px;
+  font-size: 1.08em;
+  height: max(24px, 1.8em);
+  box-shadow: none;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+dialog .editorMeta input[name="title"] {
+  color: #f6f9ff;
+  font-weight: 680;
+}
+dialog .editorMeta input[name="key"] {
+  color: var(--accent);
+}
+dialog .editorMeta label:hover input:not([type="checkbox"]) {
+  background: var(--well);
+  border-bottom-color: #839ab4;
+}
+dialog .editorMeta label:focus-within input:not([type="checkbox"]) {
+  background: var(--well);
+  border-color: var(--accent);
 }
 .editorHeading > b {
   background: var(--color);
@@ -48,14 +98,6 @@ dialog:has(.editorHeading) .popHead {
 .popHead .editorHeading h2 {
   font-size: 1.8rem;
   white-space: nowrap;
-}
-.editorHeading span {
-  color: #becbdc;
-  border-left: 1px solid #414c5b;
-  padding-left: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 dialog:has(.editorHeading) button {
   padding: 4px 9px;
@@ -88,6 +130,23 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorGrid [hidden] {
   display: none;
 }
+.gridSource {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  color: #abbacc;
+  font-size: 0.92em;
+}
+.gridSource strong {
+  font-variant-numeric: tabular-nums;
+  color: #e4ecf5;
+}
+.gridSource code {
+  margin-left: auto;
+  font-size: 0.92em;
+  user-select: text;
+}
 .editorGrid time,
 .editorCues time {
   font-family: var(--mono);
@@ -115,6 +174,24 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   height: clamp(30px, 5.8vh, 64px);
   border-bottom: 1px solid #344559;
   background: #090e16;
+}
+.editorFocus {
+  position: relative;
+}
+.editorFocus .findSelection {
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  transform: translateY(-50%);
+  border-color: var(--accent);
+  background: #101923f2;
+  color: var(--accent);
+  box-shadow: 0 2px 8px #0008;
+}
+.editorFocus .findSelection[data-side="right"] {
+  right: 6px;
+  left: auto;
+  flex-direction: row-reverse;
 }
 .editorDetail {
   height: clamp(74px, 17.4vh, 190px);
@@ -242,7 +319,7 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 }
 .editorRail {
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 6px 10px;
   padding: 6px 8px;
   background: #131923;
   border-top: 1px solid #303b4a;
@@ -265,23 +342,58 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorRail > button {
   margin-left: auto;
 }
-.editorRail > small {
-  white-space: nowrap;
+.editorHint {
+  color: var(--muted);
 }
 .editorRail button[aria-pressed="true"] {
   color: var(--accent);
   border-color: #327c78;
   background: #193432;
 }
+.editorPrecision {
+  display: flex;
+  align-items: center;
+  gap: 6px 15px;
+  flex-wrap: wrap;
+}
+.editorTarget {
+  gap: 5px;
+  flex-wrap: wrap;
+}
 .editorTarget svg {
+  color: var(--accent);
+}
+.editorTarget [data-id="find-cue"] svg {
   color: var(--amber);
 }
 .editorTarget .editorFind {
   color: var(--ink);
-  gap: 9px;
+  gap: 6px;
 }
-.editorFind time {
-  color: #bacade;
+dialog .editorPrecision label.exactPosition:not(.check) {
+  display: flex;
+  flex-direction: row;
+  flex: none;
+  align-items: center;
+  margin: 0;
+  position: relative;
+}
+dialog .editorPrecision .exactPosition input[type="number"] {
+  appearance: textfield;
+  width: 9.3em;
+  font: 0.96em var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding-inline: 4px 1.65em;
+}
+.exactPosition input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.exactPosition span {
+  position: absolute;
+  right: 0.62em;
+  color: #9fadc0;
+  pointer-events: none;
 }
 .gridShift {
   min-width: 3.6em;
@@ -296,27 +408,20 @@ dialog .editorRail .tempoScale input {
   text-align: center;
   font-weight: 650;
 }
-.editorPrecision > div {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.editorPrecision > div:first-child {
-  grid-template-columns: 2fr 2fr 1fr;
-}
-dialog .editorPrecision label:not(.check) {
-  margin: 0;
-  gap: 3px;
-}
-.editorPrecision small {
-  font: 1.1rem var(--mono);
-  user-select: text;
-}
+
 .editorActions {
-  padding-top: var(--space);
+  position: sticky;
+  bottom: calc(-1 * var(--edge));
+  z-index: 8;
+  background: #161c25;
+  padding-block: var(--space);
+  margin-bottom: calc(-1 * var(--space));
   border-top: 1px solid #38424f;
   flex-wrap: wrap;
+}
+.editorCues {
+  border-top: 1px solid #38424f;
+  padding-top: var(--space);
 }
 .editorEmpty {
   padding: var(--space) 0;
@@ -353,7 +458,7 @@ dialog .editorPrecision label:not(.check) {
 .editorEntry[data-type="hot"] .editorShow svg {
   color: var(--amber);
 }
-.editorEntry.mutedCue :is(.editorShow, .editorName) {
+.editorEntry .editorShow.mutedCue {
   opacity: 0.65;
 }
 @media (max-height: 600px) {
@@ -367,9 +472,6 @@ dialog .editorPrecision label:not(.check) {
   }
   .editorRail {
     padding-block: 4px;
-  }
-  .editorPrecision > div {
-    margin-bottom: 4px;
   }
 }
 @media (max-width: 1020px) {
@@ -423,30 +525,43 @@ dialog .editorPrecision label:not(.check) {
 .editorOverview .editorPin.place::before {
   display: none;
 }
-.phraseRow[data-drop="true"] strong,
-.editorStrip .sectionPin[data-drop="true"] {
+.phraseRow .editorShow:is([data-phase="start"], [data-phase="end"]) strong,
+.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"]) {
   color: #e2baff;
 }
 .editorStrip .sectionPin {
   width: 0;
   color: #aee6f0;
-  border-left: 2px solid currentColor;
+  border-left: 1px solid currentColor;
+  box-shadow:
+    -1px 0 #070d18a6,
+    1px 0 #070d18a6;
   pointer-events: auto;
+}
+.editorStrip .sectionPin[data-phase="inside"] {
+  color: #c6cede;
+}
+.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"]) {
+  border-left-width: 2px;
 }
 .editorStrip .sectionPin::before {
   content: "";
   position: absolute;
+  inset: 0 auto 0 -5px;
   width: 9px;
-  height: 9px;
-  box-sizing: border-box;
-  top: 4px;
-  left: -5.5px;
-  transform: rotate(45deg);
-  background: #0a2130;
-  border: 1.6px solid currentColor;
 }
-.editorStrip .sectionPin[data-origin="manual"]::before {
-  background: currentColor;
+.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"])::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  border-block: 2px solid currentColor;
+}
+.editorStrip .sectionPin[data-phase="end"]::after {
+  left: -10px;
+}
+.editorStrip .sectionPin[data-phase="start"] strong {
+  margin-left: 10px;
 }
 .editorStrip .sectionBass {
   top: auto;
@@ -487,11 +602,11 @@ dialog .editorPrecision label:not(.check) {
   flex-basis: 100%;
   color: var(--amber);
 }
-.editorStrip .sectionPin[data-selected]::before {
-  background: currentColor;
+.editorStrip .sectionPin[data-selected] {
+  color: white;
   box-shadow:
-    0 0 0 2px #101620,
-    0 0 0 4px white;
+    0 0 0 1px #08101a,
+    0 0 6px #fff9;
 }
 .editorWorkspace .sectionPin strong {
   pointer-events: auto;
@@ -511,7 +626,6 @@ dialog .editorPrecision label:not(.check) {
   align-items: center;
   gap: 8px;
   margin-left: auto;
-  padding-bottom: 3px;
   font-size: 1.15rem;
   color: #bbcadc;
 }

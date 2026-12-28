@@ -1,7 +1,7 @@
 // Same sorted occurrence sequence for the worker and short playlists.
 import assert from "node:assert/strict";
 import console from "node:console";
-import { positions, retained } from "../src/track-order.ts";
+import { positions, retained, sameOrderKeys } from "../src/track-order.ts";
 import {
   changeAdditions,
   playlistPositions,
@@ -17,6 +17,21 @@ assert.deepEqual(order(titles, true), [0, 5, 1, 2, 4, 3]);
 assert.deepEqual(order([41, "", 3, 3, 3, 0], true), [0, 2, 4, 3, 5, 1]);
 assert.deepEqual(order([41, "", 3, 3, 3, 0]), [5, 2, 4, 3, 0, 1]);
 assert.deepEqual(order(["", "", 1, 1, 1, ""]), [2, 4, 3, 1, 5, 0]);
+
+const table = { titles, ids, values: [11, 7, 5, 5, 5, ""], descending: true };
+assert.ok(sameOrderKeys(table, structuredClone(table)));
+for (const change of [
+  { descending: false },
+  { ids: ids.slice(1) },
+  { ids: ids.toReversed() },
+  { ids: ids.with(4, "new") },
+  { titles: titles.with(2, "New title") },
+  { values: table.values.with(1, 9) },
+  { values: table.values.with(5, 0) },
+]) {
+  assert.equal(sameOrderKeys(table, { ...table, ...change }), false);
+}
+
 const prev = ["one", "two", "two", "three", "one"].map((id) => ({ id }));
 const fresh = ["one", "two", "three", "four"].map((id) => ({
   id,

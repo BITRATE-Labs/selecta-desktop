@@ -1,3 +1,4 @@
+import { DialogClose, useDismissal } from "../../src/modal";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { DesktopLink } from "./desktop-link";
@@ -255,15 +256,10 @@ function Computer({
     if (ready) browse("");
     else show(undefined);
   }, [link, ready]);
-  useEffect(() => {
-    function cancel(event: Event) {
-      // A pending Load should never appear on a deck after dismissing the
-      // picker. Disconnect stays available to cancel the visit and its work.
-      if (busy) event.preventDefault();
-    }
-    dialog.addEventListener("cancel", cancel);
-    return () => dialog.removeEventListener("cancel", cancel);
-  }, [dialog, busy]);
+  // A pending Load must not appear on a deck after the picker closes.
+  const dismissal = busy ? "locked" : "any";
+  const hide = () => dialog.close();
+  useDismissal(dialog, hide, dismissal);
 
   function pick(row: Row, side?: number) {
     if (!link || !page) return;
@@ -285,9 +281,11 @@ function Computer({
     <>
       <header>
         <h2 id="computer-title">My computer</h2>
-        <button onClick={() => dialog.close()} disabled={!!busy}>
-          {ready ? "Hide" : "Close"}
-        </button>
+        <DialogClose
+          label={ready ? "Hide" : "Close"}
+          close={hide}
+          policy={dismissal}
+        />
       </header>
       {link && state && !state.ended ? (
         <>

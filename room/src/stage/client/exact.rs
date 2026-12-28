@@ -268,16 +268,19 @@ impl Client {
     }
     /// The exact mix this computer had when it lost the room.
     fn keep(&self) -> Option<Box<Mixer>> {
-        let mut l = self.live.lock();
-        l.exact.take()?;
-        // The desk still shows the decks while this catches up.
-        let mut shown = Mixer::default();
-        shown.frame = l.mix.frame;
-        shown.seq = l.mix.seq;
-        shown.board = l.mix.board;
-        shown.phones = l.mix.phones;
-        shown.clips = l.mix.clips.clone();
-        let mut mix = Box::new(std::mem::replace(&mut l.mix, shown));
+        // The clock has stopped. Keep showing the decks while the old
+        // mixer catches up, but allocate its replacement outside the lock.
+        self.live.lock().exact.take()?;
+        let mut mix = Box::<Mixer>::default();
+        {
+            let mut l = self.live.lock();
+            mix.frame = l.mix.frame;
+            mix.seq = l.mix.seq;
+            mix.board = l.mix.board;
+            mix.phones = l.mix.phones;
+            mix.clips = l.mix.clips.clone();
+            std::mem::swap(&mut l.mix, &mut *mix);
+        }
         mix.clear_queue();
         Some(mix)
     }
@@ -326,9 +329,9 @@ impl Client {
             w.step(u64::MAX, &r.clips)?;
             l.become_exact(w.mix)?
         };
-        drop(settled);
         let since = r.since;
         self.replay = None;
+        self.retire(settled);
         crate::log(format!(
             "room: exact mix {:.1} s after joining",
             (self.now() - since) / 1000.

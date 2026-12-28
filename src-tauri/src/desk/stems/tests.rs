@@ -24,8 +24,8 @@ fn packaged_stems_match_across_independent_local_and_paged_workers() -> Result<(
     for i in (0..local.frames().div_ceil(PAGE)).rev() {
         remote.publish(i, local.page(i).unwrap().into())?;
     }
-    let a = Worker::open(&exe)?.run(&local, 0)?;
-    let b = Worker::open(&exe)?.run(&remote, 0)?;
+    let a = Worker::open(&exe, true)?.run(&local, 0)?;
+    let b = Worker::open(&exe, false)?.run(&remote, 0)?;
     assert!(a.iter().any(|&v| v != 0));
     assert!(a == b, "Workers produced different estimates");
     local.detail_publish(0, &a)?;

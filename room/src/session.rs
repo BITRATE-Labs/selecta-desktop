@@ -117,6 +117,26 @@ impl Coordinator {
             self.online,
             "Waiting for your friend to reconnect. Press again after reconnecting"
         );
+        if !r.also_play.is_empty() {
+            ensure!(
+                self.role == Actor::Solo,
+                "Only the room clock can start decks together"
+            );
+            return self.seated(None, None, |seat| {
+                for m in std::iter::once(r.m).chain(r.also_play.iter().copied()) {
+                    let d = seat.board.decks[m.side];
+                    if (m.id, m.rev) == (d.id, d.rev)
+                        && !d.playing
+                        && !d.holding
+                        && !d.jog.moving()
+                        && d.ready()
+                    {
+                        seat.press(Actor::Solo, m)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
         if r.m.op == Op::Select {
             let board = self.planned();
             number_selection(&mut r.m, &mut self.issued, &board)?;
@@ -156,7 +176,9 @@ impl Coordinator {
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
             "Only transport and mixer buttons can snap to the beat"
         );
-        self.seated(m.next_beat, target, |seat| {
+        let timed =
+            (target.is_none() && (m.next_beat || m.hot_cue || m.op == Op::Play)).then_some(&m);
+        self.seated(timed, target, |seat| {
             if seat.desk.role == Actor::Solo && who != Actor::System {
                 seat.press(who, m)
             } else {
@@ -167,7 +189,7 @@ impl Coordinator {
     /// The decks now, or at the next beat. No sound goes on meanwhile.
     pub(super) fn seated<T>(
         &mut self,
-        beat: bool,
+        timed: Option<&Change>,
         target: Option<u64>,
         act: impl FnOnce(&mut Seat) -> T,
     ) -> Result<T> {
@@ -180,7 +202,7 @@ impl Coordinator {
         } else {
             // A quantized tap already waits for a grid line. Reserve about
             // one outbound leg for the commit instead of another full RTT.
-            if beat && board.decks.iter().any(|d| d.playing) {
+            if timed.is_some_and(|m| m.next_beat) && board.decks.iter().any(|d| d.playing) {
                 (self.lead / 2 + 240).min(self.lead)
             } else {
                 self.lead
@@ -203,8 +225,8 @@ impl Coordinator {
         };
         seat.follow(at);
         seat.at = at;
-        if beat {
-            let wait = seat.board.button_delay()?;
+        if let Some(m) = timed {
+            let wait = seat.board.press_delay(m)?;
             seat.at += wait;
             seat.board.advance(wait);
         }

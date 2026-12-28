@@ -1,3 +1,6 @@
+import { PaneDestination } from "./track-placement";
+import { PlaylistMatch } from "./playlist-target";
+import { AbsentTracks } from "./track-visibility";
 import {
   memo,
   useLayoutEffect,
@@ -14,6 +17,7 @@ import { Columns, ListEdit, SourceTree, TrackOptions } from "./library-parts";
 import { DiscoveryBar } from "./discovery-bar";
 import { requiresDeck } from "./discovery";
 import { computerParts } from "./computer-rows";
+import { VaultBar, VaultEmpty } from "./vault-browser";
 import { ComputerBar } from "./my-computers";
 import { browserMusic } from "./browser-music";
 import { usePane, type PaneView, type PanelProps } from "./library-pane-model";
@@ -67,33 +71,33 @@ function useTreeWidth({
 }
 
 function discoveryBar(view: PaneView) {
-  const { p, update } = view.settings;
+  const { update } = view.settings;
   const { source, machine } = view.source;
-  const { showModes, setFilter, mix, discover, scopes, scopeKey } = view.tracks;
+  const { showModes, pinned, pin, discover, scopes, scopeKey, reasons, rows } =
+    view.tracks;
+  const current = rows[view.index];
+  const reset = {
+    sort: { by: "order" as const, desc: false },
+    selected: "",
+    occurrence: undefined,
+  };
   return (
     <>
       {source === "recommended" && (
         <DiscoveryBar
           showModes={showModes}
-          mode={p.rankingMode ?? "normal"}
-          setMode={(value) =>
-            update({
-              rankingMode: value,
-              sort: { by: "order", desc: false },
-              selected: "",
-              occurrence: undefined,
-            })
-          }
-          filter={setFilter}
-          hasDeck={mix.ids.length > 0}
-          setFilter={(value) =>
-            update({
-              setFilter: value,
-              sort: { by: "order", desc: false },
-              selected: "",
-              occurrence: undefined,
-            })
-          }
+          reason={current && reasons?.get(current.id)}
+          pinned={pinned}
+          choose={(value) => {
+            pin(value);
+            update(reset);
+          }}
+          playlist={{
+            lib: view.props.lib,
+            lists: view.props.catalog.byList,
+            active: !!view.tracks.suggestions,
+            choose: view.tracks.recommendFor,
+          }}
           discover={discover}
           scopes={scopes}
           scopeKey={scopeKey}
@@ -101,13 +105,14 @@ function discoveryBar(view: PaneView) {
             update({
               discover,
               recommendationScope,
-              sort: { by: "order", desc: false },
-              selected: "",
-              occurrence: undefined,
+              ...reset,
             })
           }
         />
       )}
+      {view.source.vault && <VaultBar source={view.source.vault} />}
+      {view.tracks.suggestions && <PlaylistMatch view={view} />}
+      <AbsentTracks keys={view.source.recovery?.absent} />
       {machine && <ComputerBar library={machine} />}
     </>
   );
@@ -196,10 +201,51 @@ function playlistStatus(
     );
 }
 
+function emptyHidden(view: PaneView) {
+  return (
+    <div className="emptyLibrary" role="status">
+      {view.source.recovery?.absent.length
+        ? "Hidden tracks are offline"
+        : "No hidden tracks"}
+      <button className="bare" onClick={() => view.settings.pick("all")}>
+        Show all tracks
+      </button>
+    </div>
+  );
+}
+
+function emptyRecommendations({
+  tracks: { seed, suggestions, sourceRows, setFilter },
+}: PaneView) {
+  if (!seed) return <p>Choose another playlist or follow Master</p>;
+  if (suggestions?.pending)
+    return (
+      <div className="emptyLibrary" role="status">
+        <span className="libraryBusy" aria-hidden="true" />
+        Finding tracks…
+      </div>
+    );
+  if (!suggestions?.seedCount) return <p>No visible tracks in this playlist</p>;
+  if (sourceRows.length || setFilter !== "all") return <p>No matches</p>;
+  return <p>No other tracks match this playlist</p>;
+}
+
+function emptyHistory({
+  missingScope,
+  setFilter,
+  target,
+  sourceRows,
+}: PaneView["tracks"]) {
+  if (missingScope) return <p>Source unavailable</p>;
+  if (requiresDeck(setFilter) && !target.anchors.length)
+    return <p>Load a track or clear the history filter</p>;
+  if (setFilter !== "all" && !sourceRows.length) return <p>No matches</p>;
+}
+
 function emptyMessage(view: PaneView, syncButton: ReactNode) {
   const { checking } = view.props;
   const { source, remote, machine } = view.source;
-  const { sorting, missingScope, setFilter, mix, sourceRows } = view.tracks;
+  const { sorting, sourceRows } = view.tracks;
   if (checking || sorting)
     return (
       <div className="emptyLibrary" role="status">
@@ -207,19 +253,20 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
         {checking ? "Loading tracks…" : "Sorting tracks…"}
       </div>
     );
-  if (missingScope) return <p>Source unavailable</p>;
-  if (requiresDeck(setFilter) && !mix.ids.length)
-    return <p>Load a track or clear Set history</p>;
-  if (setFilter !== "all" && !sourceRows.length) return <p>No matches</p>;
+  if (view.source.vault) return <VaultEmpty />;
+  if (source === "hidden" && !sourceRows.length) return emptyHidden(view);
+  if (view.tracks.suggestions) return emptyRecommendations(view);
+  const history = emptyHistory(view.tracks);
+  if (history) return history;
   if (remote || machine || source.startsWith("room:"))
     return sharedStatus(view);
   return playlistStatus(view, syncButton);
 }
 
-function trackRows(view: PaneView, syncButton: ReactNode) {
+function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
   const { number, locked, put, loaded, dense, camelot } = view.props;
   const { p, update, select, sort, pickColumns, reveal } = view.settings;
-  const { source, playlist, visibleFields } = view.source;
+  const { source, playlist } = view.source;
   const {
     showModes,
     reasons,
@@ -242,8 +289,13 @@ function trackRows(view: PaneView, syncButton: ReactNode) {
       resize={locked ? undefined : (sizes) => update({ sizes })}
       numbers={shown(p).numbers}
       playlist={playlist}
+      remote={view.source.remote}
       sorting={sorting}
-      emptyMessage={emptyMessage(view, syncButton)}
+      emptyMessage={
+        emptyMessage(view, syncButton) ??
+        (reset ? <p>No matches</p> : undefined)
+      }
+      afterRows={reset}
       rows={rows}
       all={matching}
       missing={missing.length}
@@ -255,7 +307,7 @@ function trackRows(view: PaneView, syncButton: ReactNode) {
       sort={p.sort}
       setSort={sort}
       options={pickColumns}
-      show={visibleFields}
+      show={view.columns.visible}
       camelot={camelot}
       actions={reveal}
     />
@@ -267,6 +319,7 @@ function paneBody(
   treePixels: number,
   width: (w: number) => void,
   syncButton: ReactNode,
+  reset: ReactNode,
 ) {
   const {
     focus,
@@ -298,7 +351,7 @@ function paneBody(
         {
           "--side":
             p.sideWidth === 0
-              ? "clamp(10.5rem,21cqw,14.5rem)"
+              ? "clamp(10.5rem, max(min(21cqw, 14.5rem), 13cqw), 27rem)"
               : p.sideWidth + "px",
         } as CSSProperties
       }
@@ -306,7 +359,6 @@ function paneBody(
       <SourceTree
         id={"sources-" + number}
         hidden={p.sideHidden}
-        hasCopies={catalog.hasCopies}
         room={elsewhere}
         byList={catalog.byList}
         walk={walk}
@@ -317,6 +369,7 @@ function paneBody(
         folds={folds}
         source={source}
         select={pick}
+        recommendFor={view.tracks.recommendFor}
         edit={edit}
         xml={xml}
       />
@@ -350,7 +403,7 @@ function paneBody(
           }}
         />
       )}
-      {trackRows(view, syncButton)}
+      {trackRows(view, syncButton, reset)}
     </div>
   );
 }
@@ -377,7 +430,9 @@ function paneMenus(view: PaneView) {
         <Columns
           at={columnsAt}
           playlistNotes={playlistNotes}
-          {...shown(p)}
+          fields={view.columns.fields}
+          automatic={view.columns.automatic}
+          numbers={shown(p).numbers}
           choose={(fields = defaultFields, numbers = true) =>
             update({
               columns:
@@ -468,10 +523,11 @@ export const WindowPane = memo(function WindowPane(props: PanelProps) {
       onKeyDownCapture={() => activate(number)}
       onChangeCapture={() => activate(number)}
     >
-      {filters}
+      {filters.bar}
       {discoveryBar(view)}
-      {paneBody(view, treePixels, width, syncButton)}
+      {paneBody(view, treePixels, width, syncButton, filters.reset)}
       {paneMenus(view)}
+      <PaneDestination view={view} />
     </article>
   );
 });

@@ -85,6 +85,52 @@ mod tests {
         Ok(())
     }
 
+    fn play_targets(desk: &Desk) -> Result<Value> {
+        let decks = desk.session(|s| s.planned().decks)?;
+        Ok(json!({"cmd":"play_all","decks": ([0,2].map(|i| (i,decks[i].id,decks[i].rev)))}))
+    }
+
+    #[test]
+    fn play_all_starts_both_layers_once_and_keeps_their_faders() -> Result<()> {
+        let mut desk = Desk::open(b"", b"", b"{}", b"[]")?;
+        load_pair(&mut desk)?;
+        let d = desk.session(|s| s.planned().decks[0])?;
+        desk.request(json!({"cmd":"control","change":Change::new(0,Op::Fader,0.).on(&d)}))?;
+        desk.render(128, 0.);
+        desk.request(json!({"cmd":"dual","side":0}))?;
+        let targets = play_targets(&desk)?;
+        let before = desk.session(|s| s.planned().decks)?;
+        desk.request(targets.clone())?;
+        desk.render(128, 0.);
+        let started = desk.session(|s| s.planned().decks)?;
+        for i in [0, 2] {
+            assert!(started[i].playing);
+            assert_eq!(started[i].starts, before[i].starts + 1);
+            assert_eq!(started[i].fader, before[i].fader);
+            assert_eq!(started[i].pos - before[i].pos, 128.);
+        }
+        assert_eq!(started[0].fader, 0.);
+        assert!(desk.request(targets).is_err());
+        assert!(desk.core.pads.lock().dual[0]);
+        Ok(())
+    }
+
+    #[test]
+    fn play_all_skips_stale_edits_and_rejects_duplicate_sides() -> Result<()> {
+        let mut desk = Desk::open(b"", b"", b"{}", b"[]")?;
+        load_pair(&mut desk)?;
+        let mut targets = play_targets(&desk)?;
+        let mut duplicate = targets.clone();
+        duplicate["decks"][1] = duplicate["decks"][0].clone();
+        assert!(desk.request(duplicate).is_err());
+        targets["decks"][0][2] = json!(77);
+        desk.request(targets)?;
+        desk.render(128, 0.);
+        let started = desk.session(|s| s.planned().decks)?;
+        assert!(!started[0].playing && started[2].playing);
+        Ok(())
+    }
+
     #[test]
     fn retired_pair_operations_leave_dual_control_available() -> Result<()> {
         let mut desk = Desk::open(b"", b"", b"{}", b"[]")?;

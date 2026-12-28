@@ -199,7 +199,7 @@ impl Coordinator {
                 self.notice(media::paused(i));
             }
         }
-        let (starts, board, now) = self.seated(false, None, |seat| {
+        let (starts, board, now) = self.seated(None, None, |seat| {
             let starts: [usize; DECKS] = std::array::from_fn(|i| seat.focus(i));
             (starts, seat.board, seat.at)
         })?;
@@ -210,7 +210,7 @@ impl Coordinator {
                 self.ready(i)?;
             }
         }
-        for (_, e) in self.seated(false, None, |seat| seat.land())? {
+        for (_, e) in self.seated(None, None, |seat| seat.land())? {
             self.notice(e.to_string());
         }
         self.want(now);
@@ -467,6 +467,42 @@ mod tests {
         }
         let (a, b) = (here.deck(), there.deck());
         assert!(a.pos > 128. * PAGE as f64 && (a.pos - b.pos).abs() < 0.001);
+    }
+
+    #[test]
+    fn hot_pad_at_frame_zero_waits_for_the_matching_phase_in_practice() {
+        let mut desk = Desk::new(|lib| lib.remember(Arc::new(noise())));
+        desk.step(2);
+        let mut copy = Change::select(1, ID, Marks::default(), 0);
+        copy.load.sync = true;
+        desk.session.request(copy).unwrap();
+        desk.step(3);
+        desk.act(Op::Play, 0.);
+        desk.session
+            .request(desk.session.change(1, Op::Play, 0.))
+            .unwrap();
+        desk.step(62);
+        let board = desk.session.planned();
+        assert!(board.decks[1].follows(1));
+        let mut pad = desk.session.change(1, Op::Seek, 0.);
+        pad.hot_cue = true;
+        let wait = board.hot_cue_delay(&pad).unwrap();
+        assert!(wait > 0);
+        desk.session.request(pad).unwrap();
+        desk.step(1);
+        let future = desk.session.planned().decks;
+        assert_eq!(future[1].pos, 0.);
+        assert!(future[1].follows(1) && future[1].playing);
+        assert_eq!(future[0].pos, board.decks[0].pos + wait as f64);
+        desk.step(100);
+        let decks = desk.session.planned().decks;
+        assert_eq!(decks[0].starts, 1);
+        assert_eq!(decks[1].starts, 1);
+        assert!(decks[1].follows(1));
+        assert_eq!(
+            (decks[0].pos - decks[1].pos).rem_euclid(2. * PAGE as f64),
+            0.
+        );
     }
 
     #[test]

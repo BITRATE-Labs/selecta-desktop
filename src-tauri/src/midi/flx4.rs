@@ -241,6 +241,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             side = if k.status < 0x99 { "a" } else { "b" };
             let name = if k.status & 1 == 0 { "shiftpad" } else { "pad" };
             return Some(Gesture {
+                other: None,
                 target: format!("{side}.{name}{}", 1 + (n & 7)),
                 value,
                 down,
@@ -257,6 +258,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
         down = value != 0.;
     }
     Some(Gesture {
+        other: None,
         target: format!("{side}.{action}"),
         value,
         down,

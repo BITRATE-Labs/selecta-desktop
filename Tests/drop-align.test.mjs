@@ -263,6 +263,44 @@ test("with 24 beats to the first drop, both drops land together", () => {
   assert.equal(result.at, 128 * beat);
   assert.equal(result.destination, 104 * beat);
 });
+test("live entry places the incoming build or drop on the next playing phrase", () => {
+  const a = deck(104),
+    b = deck(0, 160);
+  const song = {
+    phrases: [
+      marker(0),
+      marker(64, "build"),
+      marker(128, "hype"),
+      marker(160, "drop"),
+    ],
+  };
+  const get = (leadIn, incoming = song) =>
+    choosePhrase(
+      [a, b],
+      [timeline(a), incoming],
+      1,
+      0,
+      120,
+      48000,
+      [],
+      "one",
+      undefined,
+      leadIn,
+    );
+  const drop = get(false),
+    lead = get(true);
+  assert.equal(drop.at, 128 * beat);
+  assert.equal(drop.targetAt, 160 * beat);
+  assert.equal(lead.at, 128 * beat);
+  assert.equal(lead.targetAt, 64 * beat);
+  assert.equal(lead.destination, 40 * beat);
+  // No room before the lead-in. The drop itself is still reachable.
+  assert.equal(
+    get(true, { phrases: [marker(0), marker(32, "drop")] }).targetAt,
+    32 * beat,
+  );
+  assert.equal(get(true, { phrases: [] }), undefined);
+});
 test("the first drop setting takes the earliest safe entry", () => {
   const result = planDrop(
     deck(104),

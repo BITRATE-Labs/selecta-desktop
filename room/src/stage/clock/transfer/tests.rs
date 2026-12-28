@@ -1,6 +1,8 @@
 use super::*;
 #[path = "health_tests.rs"]
 mod health_tests;
+#[path = "load_tests.rs"]
+mod load_tests;
 #[path = "playing_seek_tests.rs"]
 mod playing_seek_tests;
 #[path = "test_guests.rs"]

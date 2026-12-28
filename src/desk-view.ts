@@ -23,8 +23,8 @@ function panel(board?: Board) {
     ),
   };
 }
-// Counts and buffer readings that move on every snapshot of a room. They still
-// show, at the same pace as a playing deck.
+// Don't redraw the desk for every byte or ping. Keep the transition to
+// fully buffered in the signature, even if the last transfer already ended.
 function membership(room: Snapshot["room"]) {
   const group = room?.group;
   const still = (d: Loading | null) =>
@@ -33,7 +33,7 @@ function membership(room: Snapshot["room"]) {
       available: 0,
       available_ranges: 0,
       focus: 0,
-      prepared: 0,
+      prepared: d.pages > 0 && d.prepared === d.pages,
     };
   return (
     room && {
@@ -52,16 +52,31 @@ function membership(room: Snapshot["room"]) {
     }
   );
 }
-function moving(x: Snapshot) {
-  const { record, view } = x;
+function transferring(room: Snapshot["room"]) {
+  const group = room?.group;
   return (
+    room?.arriving?.some(Boolean) ||
+    group?.transfers?.length ||
+    group?.decks.some(
+      (d) =>
+        d && (d.waiting || d.pending_seek || !d.pages || d.prepared < d.pages),
+    )
+  );
+}
+function refreshInterval(x: Snapshot) {
+  if (x.review) return Infinity;
+  const { record, view, room } = x;
+  if (
     !!record ||
-    !!x.room?.group ||
-    !!x.room?.arriving ||
+    transferring(room) ||
     view.board.decks.some((d) => d.playing || d.holding || d.jog?.frames) ||
     !!view.board.sampler?.mask ||
     x.audition != null
-  );
+  )
+    return 115;
+  // Even parked rooms show connection statistics. The signature above
+  // still publishes changes to controls, membership and errors immediately.
+  return room?.group ? 1000 : Infinity;
 }
 
 export class DeskRefresh {
@@ -72,9 +87,8 @@ export class DeskRefresh {
     // An open mic never reads the same twice. MicMeter draws it by itself.
     const audio = { ...x.audio, mic_peak: 0 };
     const { record, view } = x;
-    // A recording is immutable. At a parked frame both the measured values
-    // and last displayed controls are identical, even if a deck was playing.
-    // Still react to changes outside the recording (audio, import, settings).
+    // At a parked frame the recorded values and controls stay the same.
+    // The reader can still run out of audio, recover or report an error.
     const next = x.review
       ? JSON.stringify({
           ...x,
@@ -86,6 +100,9 @@ export class DeskRefresh {
             x.review.cursor,
             x.review.playing,
             x.review.seeks,
+            x.review.buffering,
+            x.review.playback_issue,
+            x.review.timeline_loading,
           ],
         })
       : JSON.stringify({
@@ -110,7 +127,7 @@ export class DeskRefresh {
     if (
       this.signature === next &&
       focus === this.focus &&
-      (x.review || now - this.last < 115 || !moving(x))
+      now - this.last < refreshInterval(x)
     )
       return false;
     this.focus = focus;

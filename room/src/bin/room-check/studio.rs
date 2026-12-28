@@ -99,8 +99,44 @@ fn studio_loopback_waits_for_each_desk_and_recovers_after_join() -> Result<()> {
     Ok(())
 }
 
+fn share_live_processing(host: &Desk, peer: &Desk, mut output: MasterBus) -> Result<MasterBus> {
+    host.room
+        .manage(selecta_room::stage::Manage::OpenControl { enabled: true })?;
+    peer.wait("shared mixer controls", |s| {
+        s.room
+            .status
+            .lock()
+            .group
+            .as_ref()
+            .is_some_and(|g| g.settings.open_control)
+    })?;
+    for (desk, op, value) in [
+        (host, Op::MasterLow, 3.),
+        (host, Op::Graphic, 1.),
+        (host, Op::Compressor, 0.),
+        (host, Op::Headroom, 7.),
+        (peer, Op::Rider, 0.),
+        (peer, Op::Multiband, 0.),
+        (peer, Op::LiftMax, 3.),
+        (peer, Op::Ceiling, -2.),
+        (peer, Op::Clip, 0.),
+    ] {
+        assert!(op.output_setting());
+        output.set(op, value)?;
+        desk.act(0, op, value)?;
+    }
+    output.eq.points[4].gain = -2.;
+    let mut change = host.room.change(0, Op::Equalizer, 4.);
+    change.point = Some(output.eq.points[4]);
+    host.room.request(change)?;
+    for desk in [host, peer] {
+        desk.wait("shared live output", |s| s.board().output == output)?;
+    }
+    Ok(output)
+}
+
 #[test]
-fn room_starts_with_the_creators_saved_master_and_keeps_it_on_join() -> Result<()> {
+fn room_shares_the_creators_master_and_live_processing_but_keeps_monitoring_local() -> Result<()> {
     let mut output = selecta_engine::MasterBus::performance();
     output.lift_threshold = -18.;
     output.lift_max = 4.;
@@ -113,6 +149,30 @@ fn room_starts_with_the_creators_saved_master_and_keeps_it_on_join() -> Result<(
     host.wait("creator's master", |s| s.board().output == output)?;
     let peer = Desk::open(&invite, 1, None, epoch)?;
     peer.wait("shared master", |s| s.board().output == output)?;
-    assert_eq!(host.board().output, output);
+    let phones = |desk: &Desk| desk.room.live.lock().mix.phones;
+    let guest_monitor = {
+        let mut live = peer.room.live.lock();
+        let h = &mut live.mix.phones;
+        h.eq.set(0, -5.)?;
+        h.eq.graphic = true;
+        h.eq.points[3].gain = 2.;
+        h.cue[2] = true;
+        h.blend = 0.6;
+        h.level = 0.4;
+        *h
+    };
+    let owner_monitor = phones(&host);
+    let output = share_live_processing(&host, &peer, output)?;
+    let late = Desk::open(&invite, 2, None, epoch)?;
+    late.wait("current processing on join", |s| s.board().output == output)?;
+    host.act(0, Op::ResetOutput, 0.)?;
+    for desk in [&host, &peer, &late] {
+        desk.wait("shared master reset", |s| {
+            s.board().output == MasterBus::performance()
+        })?;
+    }
+    assert_eq!(phones(&host), owner_monitor);
+    assert_eq!(phones(&peer), guest_monitor);
+    assert_eq!(phones(&late), Phones::default());
     Ok(())
 }

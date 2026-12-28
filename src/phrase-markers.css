@@ -8,29 +8,12 @@
   background: #0a2130;
   border: 1.6px solid #64ffcd;
 }
-.cueTabs,
+.editorControls,
 .gridDraft {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-}
-.cueTabs {
-  gap: 4px;
-  border-bottom: 1px solid #344353;
-}
-.cueTabs button.bare {
-  border-radius: 0;
-  box-shadow: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  gap: 8px;
-  color: #b6c9de;
-}
-.cueTabs button.bare[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: #1e303d;
-  color: var(--ink);
 }
 .gridDraft {
   background: #0e2026;
@@ -102,7 +85,11 @@
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 12px;
-  --list-height: clamp(176px, calc(65vh - 193px), 470px);
+  --list-height: clamp(
+    150px,
+    min(65vh - 268px, 100vh - var(--top) - 60rem),
+    408px
+  );
 }
 .markerBody:has(.markerCard) {
   grid-template-columns: minmax(0, 1fr) minmax(356px, 38%);
@@ -120,8 +107,84 @@
   gap: 5px;
   border-bottom: 1px solid #313e50;
 }
-.editorEntries .editorShow {
+.editorEntry > time {
+  font-variant-numeric: tabular-nums;
+  margin-inline: 5px;
+  color: #c6cfdf;
+}
+.markerChoices,
+.samplerLine {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.cueChoice {
+  display: flex;
+  align-items: center;
+  flex: 1 1 12em;
+  min-width: 0;
+  gap: 3px;
+}
+.editorEntries :is(.memoryAction, .markerTrash) {
+  flex: none;
+  min-width: 30px;
+  padding: 4px;
+  color: #b1bdcb;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .editorEntries .editorEntry:not(:hover):not(:focus-within) .markerTrash {
+    opacity: 0;
+  }
+}
+.editorEntries .markerTrash:is(:hover, :focus-visible) {
+  color: #ffabb4;
+  background: #472733;
+}
+dialog:has(> .markerRemoval) {
+  width: min(385px, 94vw);
+}
+.markerRemoval {
+  display: grid;
+  gap: 14px;
+}
+.markerRemoval time {
+  font: 600 1.4rem var(--mono);
+  color: var(--accent);
+}
+.markerRemoval p {
+  margin: 0;
+  color: var(--muted);
+}
+.markerRemoval > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.markerRemoval > div:last-child {
+  justify-content: flex-end;
+}
+.markerRemoval label.check {
+  margin: 0;
+}
+.hiddenCues summary {
+  cursor: pointer;
+  padding: 10px;
+  color: #b0c7dd;
+}
+.originalMemory {
+  flex-wrap: wrap;
+}
+.markerChoices > .samplerLine {
+  flex-basis: 100%;
+}
+.editorEntries .editorShow {
+  flex: 1 1 10em;
   justify-content: flex-start;
   gap: 10px;
 }
@@ -130,8 +193,8 @@
   display: flex;
   align-items: center;
 }
-.editorShow:has(.phraseDiamond) {
-  padding-left: 13px;
+.editorShow .phrasePin {
+  flex: none;
 }
 .editorShow[aria-expanded="true"] {
   background: #273647;
@@ -145,12 +208,19 @@
   max-width: 100%;
   text-overflow: ellipsis;
 }
-.phraseRow[data-bass="true"] {
-  padding-left: 20px;
-}
 .editorEntries .cueListen[aria-pressed="true"] {
   color: #64ffcd;
   background: #0e2b2c;
+}
+.restoreSource {
+  max-width: 34em;
+}
+.restoreSource section {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.restoreSource p {
+  margin: 5px 0 12px;
 }
 .markerCard {
   align-self: start;
@@ -331,6 +401,7 @@ dialog:has(.editorHeading)
   .editorEntries .editorEntry {
     flex-wrap: wrap;
   }
+  .cueChoice,
   .editorEntries .editorShow {
     flex-basis: 100%;
   }

@@ -112,6 +112,16 @@ impl Clock {
         }
     }
 
+    fn guest_role(first: bool, fresh: bool, listener: bool, prior: Access) -> Access {
+        if first {
+            Access::Owner
+        } else if fresh && listener {
+            Access::Listener
+        } else {
+            prior
+        }
+    }
+
     fn attach_guest(&mut self, pair: u64, guest: Pending, previous: bool) {
         let Pending {
             cookie,
@@ -139,13 +149,7 @@ impl Clock {
             build,
             profile,
             role: who,
-            access: if first {
-                Access::Owner
-            } else if fresh && listener {
-                Access::Listener
-            } else {
-                peer.person.access
-            },
+            access: Self::guest_role(first, fresh, listener, peer.person.access),
             name,
             connected: true,
             ..Default::default()
@@ -163,6 +167,9 @@ impl Clock {
         peer.pair = Some(pair);
         peer.coded = listener && (previous || admission == self.members.admission);
         self.links.insert(pair, who);
+        if self.turn.standby.is_none() {
+            self.visits.arrived(&peer.person, fresh);
+        }
         let skip = peer.ports.control.as_ref().is_some_and(|p| p.skip);
         crate::log(format!(
             "room: {who:?} {} as {:?}{}",

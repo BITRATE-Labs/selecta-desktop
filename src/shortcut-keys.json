@@ -1,0 +1,31 @@
+{
+  "names": {
+    "Comma": ",",
+    "Period": ".",
+    "Slash": "/",
+    "Backslash": "\\",
+    "Minus": "-",
+    "Equal": "=",
+    "Semicolon": ";",
+    "Quote": "'",
+    "Backquote": "`",
+    "BracketLeft": "[",
+    "BracketRight": "]",
+    "ArrowDown": "↓",
+    "ArrowUp": "↑",
+    "ArrowRight": "→",
+    "ArrowLeft": "←"
+  },
+  "reserved": [
+    "Ctrl+Equal",
+    "Ctrl+Minus",
+    "Ctrl+Digit0",
+    "Ctrl+Shift+Equal",
+    "Ctrl+Shift+Minus",
+    "Ctrl+Shift+Digit0",
+    "Ctrl+KeyF",
+    "Alt+F4",
+    "Ctrl+KeyZ",
+    "Ctrl+KeyY"
+  ]
+}

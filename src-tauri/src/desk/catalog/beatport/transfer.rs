@@ -88,6 +88,12 @@ pub(super) struct Status {
     received: HashSet<String>,
 }
 impl Desk {
+    // Pausing preserves the queue in memory only. Closing would lose it.
+    pub(in crate::desk) fn beatport_downloads_pending(&self) -> bool {
+        let task = self.beatport.task.lock();
+        task.active || !task.pending.is_empty()
+    }
+
     pub(crate) fn stop_beatport(&self) {
         let mut t = self.beatport.task.lock();
         self.beatport.stop.fetch_add(1, Ordering::Relaxed);

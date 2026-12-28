@@ -81,9 +81,14 @@ impl Desk {
     }
 
     pub(super) fn open_review(self: &Arc<Self>, v: &Value) -> Result<Value> {
+        let key = field::<String>(v, "key")?;
+        if v["action"] == "timeline" {
+            return self.review_timeline(&key);
+        }
         self.review_open(
-            field::<String>(v, "key")?.as_str(),
+            &key,
             serde_json::from_value(v["consent"].clone())?,
+            v["listen_first"] == true,
         )
     }
 
@@ -99,7 +104,7 @@ impl Desk {
         if cmd == "review_range" {
             return Self::set_review_range(&mut p, v);
         }
-        Self::play_review(&mut p, cmd, v)
+        self.play_review(&mut p, cmd, v)
     }
 
     fn set_review_range(p: &mut Player, v: &Value) -> Result<Value> {
@@ -115,7 +120,7 @@ impl Desk {
         }
         Ok(Value::Null)
     }
-    fn play_review(p: &mut Player, cmd: &str, v: &Value) -> Result<Value> {
+    fn play_review(&self, p: &mut Player, cmd: &str, v: &Value) -> Result<Value> {
         // An explicit pause is idempotent. A drag finishes in one step
         // so playback can never restart at the old position first.
         let playing = v["playing"].as_bool().unwrap_or_else(|| {
@@ -133,7 +138,15 @@ impl Desk {
         }
         if cmd == "seek" {
             p.seek(field(v, "at")?);
-        } else if playing
+        }
+        // A lost output stops the review, even when the backup clock keeps
+        // live decks running. A completed seek still updates the scrubber.
+        if playing && !self.audio.status.lock().running {
+            p.playing = false;
+            bail!("Choose an output in Audio to play this recording.");
+        }
+        if cmd != "seek"
+            && playing
             && (p.cursor >= p.history.info.frames
                 || p.set_range.as_ref().is_some_and(|r| r.end == p.cursor))
         {
@@ -181,8 +194,34 @@ impl Desk {
     }
 
     pub(super) fn resume_recording(self: &Arc<Self>, v: &Value) -> Result<Value> {
+        let player = self.mode.lock().review()?.clone();
+        // Capture the clicked frame. Keep the current playback responsive
+        // while opening just the edits on those decks for practice.
+        let (history, cursor, seeks, prepared) = {
+            let p = player.lock();
+            ensure!(
+                p.history.has_timeline(),
+                "Wait for the recording timeline to load."
+            );
+            (
+                p.history.clone(),
+                p.cursor,
+                p.seeks,
+                (!p.from_master()).then(|| p.retry()),
+            )
+        };
+        let mut live = if let Some(ready) = prepared {
+            ready?
+        } else {
+            let board = history.inspect(cursor).sound;
+            let ids = board.decks.iter().filter(|d| d.ready()).map(|d| d.id);
+            Player::retry_at(&history, cursor, &self.review_sources(ids))?
+        };
         let mut mode = self.mode.lock();
-        let mut live = mode.review()?.lock().retry()?;
+        ensure!(
+            Arc::ptr_eq(mode.review()?, &player) && player.lock().seeks == seeks,
+            "The replay position changed. Choose the passage again."
+        );
         live.mix.board.output = self.preferences.get().output;
         let s = Session::solo(self.lib.clone(), live);
         let key = self.start(&s, true, field(v, "wav")?)?;

@@ -1,6 +1,11 @@
 // Original 24-unit strokes for the desktop. Every icon-only control has a name.
+import { memo } from "react";
 import { cuePaths } from "./cue-art";
 const paths = {
+  trash: "M3.5 6.5h17M9 6V3.5h6V6M6 7l1 13h10l1-13M10 10v7m4-7v7",
+  hide: "M3 3l18 18M9.7 5.5C10.4 5.2 11.2 5 12 5c5.5 0 9.5 7 9.5 7s-1.1 2-3 3.9M14.7 18.5Q13.5 19 12 19c-5.5 0-9.5-7-9.5-7s1.2-2.3 3.6-4.4M9.3 10.4a3 3 0 0 0 4.3 4.3",
+  unhide:
+    "M2.5 12S6.5 5 12 5s9.5 7 9.5 7-4 7-9.5 7-9.5-7-9.5-7ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   flask:
     "M9 3h6M10 3v6L3.7 19.1Q2.7 21 5 21h14q2.3 0 1.3-1.9L14 9V3M7 14h10M10 17h.2M14 18h.2",
   flaskCandidate:
@@ -58,6 +63,7 @@ const paths = {
   arrow: "M9 5L16 12L9 19",
   addPlaying: "M3 4L13 10L3 16Z M17 11V21 M12 16H22",
   plus: "M4 12H20M12 4V20",
+  tag: "M3 3H12L22 13L13 22L3 12Z M8 6.6A1.4 1.4 0 1 0 8 9.4A1.4 1.4 0 1 0 8 6.6Z",
   addFlag: "M4 21V3H19L15 8L19 13H4M13 19H21M17 15V23",
   checkpoint: "M5 21V3M5 4H20L16 9L20 14H5Z",
   minus: "M4 12H20",
@@ -96,6 +102,7 @@ const paths = {
   song: "M9 18V6L20 3V15M9 18A3 2.5 0 1 1 3 18 3 2.5 0 1 1 9 18M20 15A3 2.5 0 1 1 14 15 3 2.5 0 1 1 20 15",
   library: "M4 4V20M9 4V20M14 4L20 20",
   down: "M6 9L12 15L18 9",
+  toTop: "M4 5H20 M6 15L12 9L18 15 M12 9V20",
   export: "M12 3V16M7 11L12 16L17 11M4 16V21H20V16",
   back: "M9 4L3 10L9 16M3 10H15Q21 10 21 16V20",
   check: "M4 12L9 17L20 6",
@@ -103,7 +110,7 @@ const paths = {
   waves: "M2 11V14M6 6V18M10 2V22M14 8V16M18 5V19M22 11V14",
 } as const;
 export type Glyph = keyof typeof paths;
-export function Icon({
+export const Icon = memo(function Icon({
   name,
   size = 16,
   reverse = false,
@@ -131,4 +138,4 @@ export function Icon({
       <path d={paths[name]} />
     </svg>
   );
-}
+});

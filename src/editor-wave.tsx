@@ -21,17 +21,16 @@ import {
   type Song,
 } from "./api";
 import { Navigator } from "./audio-window";
+import { useEditorWindow } from "./editor-window";
+import { useEditorZoom } from "./editor-zoom";
 import {
-  edgeOf,
-  keepInView,
   nearestMarker,
-  reveal,
+  outside,
   visibleBeats,
   type AudioWindow,
-  zoomAround,
 } from "./visible-audio";
 import { useTextScale } from "./display";
-import { cueColors } from "./cue-art";
+import { cueColor, cueText } from "./cue-art";
 import { sections as trackSections } from "./anatomy";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
@@ -48,10 +47,16 @@ import {
 import { current } from "./motion";
 import { atScreen, now } from "./transport-view";
 import "./editor.css";
-import { waveSections, waveNotes, type WaveNote } from "./wave-markers";
+import {
+  waveSections,
+  waveNotes,
+  sectionHint,
+  type WaveNote,
+} from "./wave-markers";
 
 export type EditorProps = {
   i: Side;
+  library?: boolean;
   d: Deck;
   song: Song;
   close: () => void;
@@ -59,21 +64,26 @@ export type EditorProps = {
 
 export function EditorWindow({
   i,
-  song,
+  library,
+  track,
   title,
   close,
   children,
-}: Omit<EditorProps, "d"> & { title: string; children: ReactNode }) {
-  const track = [song.title, song.artist].filter(Boolean).join(" · ");
+}: Pick<EditorProps, "i" | "close" | "library"> & {
+  title: string;
+  track: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <Pop
-      title={"Deck " + letter(i) + " · " + title}
+      dismissal="explicit"
+      title={library ? title : "Deck " + letter(i) + " · " + title}
       close={close}
       heading={
         <div className={"editorHeading " + cssSide(i)}>
-          <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>
-          <h2>{title}</h2>
-          <span data-hint-clip>{track}</span>
+          {!library && <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>}
+          <h2 tabIndex={-1}>{title}</h2>
+          {track}
         </div>
       }
     >
@@ -84,18 +94,21 @@ export function EditorWindow({
 
 // The editing position is private. Only the cue list's explicit Go command
 // can change the live deck.
-export function useCursor(d: Deck, initial?: number) {
+export function useCursor(d: Deck, initial?: number, library = false) {
   const [spot, select] = useState<{ at: number; end?: number | null } | null>(
     initial == null ? null : { at: initial },
   );
   return {
     at: spot?.at ?? atFrame(d.pos, d.length),
-    // Of a loop chosen in a list, until the view moves by hand.
+    spot,
     end: spot?.end ?? undefined,
-    following: !spot,
+    following: !library && !spot,
     follow: () => select(null),
-    move: (frame: number, end?: number | null) =>
-      select({ at: atFrame(frame, d.length), end }),
+    move: (frame: number, end?: number | null) => {
+      const point = { at: atFrame(frame, d.length), end };
+      select(point);
+      return point;
+    },
   };
 }
 
@@ -254,6 +267,7 @@ function Plot({
 
 export function EditorWave({
   i,
+  library,
   d,
   song,
   marks,
@@ -264,7 +278,7 @@ export function EditorWave({
   previewAt,
   beats,
   children,
-}: Pick<EditorProps, "i" | "d" | "song"> & {
+}: Pick<EditorProps, "i" | "d" | "song" | "library"> & {
   anatomy?: PhraseMarker[];
   previewAt?: number | null;
   /** Whether `marks` holds a tempo to draw. */
@@ -287,18 +301,10 @@ export function EditorWave({
   const beat = (HZ * 60) / marks.bpm;
   const position =
     (beats && barBeat(head, marks.grid, beat)) || clock(head, true);
-  const minimum = Math.min(length, Math.max(1, Math.round(beat)));
-  // In frames, so a new tempo leaves the picture where it is.
-  const [seen, show] = useState<AudioWindow>(() => {
-    const span = Math.max(1, Math.round(Math.min(length, beat * 32)));
-    return { start: Math.round(at - span / 2), span };
-  });
-  const { span } = seen;
-  // A playing deck is followed with half a view ahead of it.
-  const ahead = cursor.following && d.playing ? span >> 1 : 0;
-  const start = reveal(seen, at, length, cursor.end);
-  const view = { start: keepInView(start, span, at, length, ahead), span };
-  if (view.start !== seen.start) show(view);
+  const { view, minimum, changeView, changeZoom, away, findSelection } =
+    useEditorWindow(d, cursor, at, beat);
+  const { span } = view;
+  useEditorZoom(plot, { view, minimum, length, changeView });
   const [box, resize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -339,50 +345,10 @@ export function EditorWave({
       return { ...p, fit: room > 100 };
     });
   }, [anatomy, length, beat, notes, span, box]);
-  const changeView = (next: AudioWindow) => {
-    show(next);
-    const carried = edgeOf(next, at);
-    if (cursor.following || cursor.end || carried !== at) move(carried);
-  };
-  const changeZoom = (steps: number) => {
-    const next = zoomAround(
-      view,
-      length,
-      minimum,
-      view.span * 2 ** -steps,
-      (at - view.start) / view.span,
-    );
-    if (next === view) return;
-    const { start, span } = next;
-    show({ start: keepInView(start, span, at, length), span });
-    if (cursor.end) move(at);
-  };
   useEffect(() => {
     if (length)
       return watchBins(id, setRaw, () => warn("Waveform unavailable"));
   }, [id, length]);
-  const wheelZoom = useRef(changeZoom);
-  useLayoutEffect(() => {
-    wheelZoom.current = changeZoom;
-  });
-  useEffect(() => {
-    const node = plot.current!;
-    let delta = 0,
-      last = 0;
-    const wheel = (e: WheelEvent) => {
-      if (!e.deltaY || e.buttons || e.ctrlKey) return;
-      e.preventDefault();
-      if (e.timeStamp - last > 160 || delta * e.deltaY < 0) delta = 0;
-      last = e.timeStamp;
-      delta +=
-        e.deltaY * (e.deltaMode === 1 ? 36 : e.deltaMode === 2 ? 100 : 1);
-      if (Math.abs(delta) < 45) return;
-      wheelZoom.current(delta < 0 ? 1 : -1);
-      delta = 0;
-    };
-    node.addEventListener("wheel", wheel, { passive: false });
-    return () => node.removeEventListener("wheel", wheel);
-  }, []);
   const step = (n: number, fine = false) =>
     move(
       fine ? at + (n * HZ) / 1000 : stepBeat(at, marks.grid, beat, length, n),
@@ -423,6 +389,8 @@ export function EditorWave({
 
   function strip(overview: boolean, range: AudioWindow) {
     const { start, span } = range;
+    const inView = (frame: number | null | undefined): frame is number =>
+      frame != null && frame >= start && frame < start + span;
     const x = (frame: number) => ((frame - start) / span) * 100 + "%";
     const markers = [...points, ...sections]
       .map((p) => p.at)
@@ -518,14 +486,12 @@ export function EditorWave({
           }
         }}
       >
-        {previewAt != null &&
-          previewAt >= start &&
-          previewAt < start + span && (
-            <span
-              className="editorPreviewNeedle"
-              style={{ left: x(previewAt) }}
-            />
-          )}
+        {inView(previewAt) && (
+          <span
+            className="editorPreviewNeedle"
+            style={{ left: x(previewAt) }}
+          />
+        )}
         <Plot
           range={range}
           raw={raw}
@@ -563,7 +529,7 @@ export function EditorWave({
               data-hint={label + " · " + clock(frame, true)}
               style={{
                 left: x(frame),
-                color: note ? cueColors[note.art.ink] : undefined,
+                color: note ? cueColor(note.art.ink) : undefined,
                 width: end ? ((end - frame) / span) * 100 + "%" : undefined,
               }}
             >
@@ -572,7 +538,8 @@ export function EditorWave({
                   <i
                     style={{
                       width: note.head,
-                      backgroundColor: cueColors[note.art.ink],
+                      backgroundColor: cueColor(note.art.ink),
+                      color: cueText(note.art.ink),
                     }}
                   >
                     <Icon name={note.art.icon} size={15} />
@@ -586,42 +553,38 @@ export function EditorWave({
         })}
         {sections.map((p, index) => (
           <Fragment key={index}>
-            {p.at >= start && p.at < start + span && (
+            {inView(p.at) && (
               <span
                 className="sectionPin"
                 data-selected={selectedMarker === "phrase:" + p.at || undefined}
                 data-marker={"phrase:" + p.at}
-                data-drop={p.kind === "drop"}
+                data-phase={p.phase}
                 data-origin={p.origin}
                 data-pin={p.at}
-                data-hint={p.label + " · " + clock(p.at, true)}
+                data-hint={sectionHint(p) + " · " + clock(p.at, true)}
                 style={{ left: x(p.at) }}
               >
                 {!overview && p.fit && <strong>{p.label}</strong>}
               </span>
             )}
-            {p.bass_at != null &&
-              p.bass_at >= start &&
-              p.bass_at < start + span && (
-                <span
-                  className="sectionBass"
-                  data-pin={p.bass_at}
-                  data-marker={"phrase:" + p.at}
-                  data-hint={
-                    "Bass · " + p.label + " · " + clock(p.bass_at, true)
-                  }
-                  style={{ left: x(p.bass_at) }}
-                />
-              )}
+            {inView(p.bass_at) && (
+              <span
+                className="sectionBass"
+                data-pin={p.bass_at}
+                data-marker={"phrase:" + p.at}
+                data-hint={"Bass · " + p.label + " · " + clock(p.bass_at, true)}
+                style={{ left: x(p.bass_at) }}
+              />
+            )}
           </Fragment>
         ))}
-        {!cursor.following && (
+        {!cursor.following && !outside(range, at) && (
           <span
             className="editorNeedle"
             style={{ left: `clamp(1px, ${x(at)}, 100% - 1px)` }}
           />
         )}
-        {length > 0 && head >= start && head <= start + span && (
+        {!library && length > 0 && head >= start && head <= start + span && (
           <span
             className="editorDeckPosition"
             aria-hidden="true"
@@ -642,7 +605,21 @@ export function EditorWave({
     <div className="editorWave">
       <div ref={plot}>
         {strip(true, { start: 0, span: Math.max(length, 1) })}
-        {strip(false, view)}
+        <div className="editorFocus">
+          {strip(false, view)}
+          {away && !cursor.following && (
+            <button
+              type="button"
+              className="findSelection"
+              data-id="find-selection"
+              data-side={away}
+              data-hint={"Return to " + clock(at, true)}
+              onClick={findSelection}
+            >
+              <Icon name="arrow" reverse={away === "left"} /> Find selection
+            </button>
+          )}
+        </div>
       </div>
       <div className="editorRail">
         <div>
@@ -686,15 +663,12 @@ export function EditorWave({
         {children}
         <button
           type="button"
-          aria-pressed={cursor.following}
+          aria-pressed={library ? undefined : cursor.following}
           onClick={cursor.follow}
         >
           <Icon name="center" />
-          Find playhead
+          {library ? "Find start cue" : "Find playhead"}
         </button>
-        <small>
-          <kbd>Alt</kbd> + click · Exact
-        </small>
       </div>
     </div>
   );

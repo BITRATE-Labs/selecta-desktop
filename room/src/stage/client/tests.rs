@@ -28,6 +28,121 @@ pub(super) fn guest() -> Result<(Client, SessionLink, Arc<socket::Outbox>)> {
     Ok((c, link, sent))
 }
 
+#[test]
+fn a_private_load_removes_labels_before_writing_to_the_socket() -> Result<()> {
+    let (mut client, link, sent) = guest()?;
+    let id = Id([43; 32]);
+    let entry = Entry {
+        id,
+        title: "Hidden title".into(),
+        artist: "Hidden artist".into(),
+        key: "8A".into(),
+        path: "Hidden path".into(),
+        marks: Marks {
+            bpm: 137.,
+            cue: 86.,
+            drop: 103.,
+            ..Default::default()
+        },
+        has_grid: true,
+        tagged: true,
+        meta: [("TotalTime".into(), "180".into())].into(),
+    };
+    let load = Change::select(0, id, entry.marks, 1);
+    client.lib.entries.write().insert(id, entry);
+    for delivery in [Delivery::HideTitle, Delivery::Once] {
+        client.action(&link, Local::Change(Box::new(load), delivery))?;
+        let bytes = sent.pop(true).unwrap();
+        let Msg::Action {
+            m, card: Some(c), ..
+        } = serde_json::from_slice(&bytes)?
+        else {
+            panic!("missing selection")
+        };
+        assert_eq!(m.marks.unwrap().bpm, 137.);
+        assert_eq!((c.cue, c.drop), (86, 103));
+        assert_eq!(c.key, "8A");
+        if delivery == Delivery::HideTitle {
+            assert!(!String::from_utf8_lossy(&bytes).contains("Hidden"));
+            assert_eq!(c.title, "Private track");
+            assert!(c.masked && c.artist.is_empty() && c.sound.is_none());
+        } else {
+            assert_eq!(c.title, "Hidden title");
+            assert_eq!(c.artist, "Hidden artist");
+            assert!(!c.masked);
+        }
+    }
+    Ok(())
+}
+
+fn download(value: f32, frames: usize) -> media::Download {
+    let b = media::pack(7, 0, &vec![[value; 2]; frames]);
+    media::Download::read(&b, media::digest(&b)).unwrap()
+}
+
+fn prepare_download(c: &mut Client, link: &SessionLink) -> Result<Arc<Clip>> {
+    let spec = Spec {
+        key: 7,
+        id: Id([7; 32]),
+        frames: 257,
+        peaks: vec![],
+        audio: None,
+        grid: None,
+    };
+    c.message(link, Msg::Prepare(spec))?;
+    Ok(c.clips[&7].clone())
+}
+
+#[test]
+fn downloaded_audio_and_the_clock_do_not_wait_for_the_waveform() -> Result<()> {
+    let (mut c, mut link, sent) = guest()?;
+    let (draw, pending) = bounded(1);
+    c.waveforms = Some(draw);
+    let clip = prepare_download(&mut c, &link)?;
+    sent.try_iter().for_each(drop);
+    let current = Input::Download(link.pair, download(0.5, 257));
+    c.input(&mut link, &mut crossbeam_channel::never(), current)?;
+    assert_eq!(clip.frame(0), [0.5; 2]);
+    assert!(!clip.picture().whole);
+    let receipt: Msg = serde_json::from_slice(&sent.pop(true).unwrap())?;
+    assert!(matches!(receipt, Msg::Have(7, 0, _)));
+    c.syncing = false;
+    c.message(&link, Msg::Pulse(960))?;
+    assert_eq!(c.live.lock().clock.as_ref().unwrap().through, 960);
+    let (weak, page) = pending.try_recv()?;
+    weak.upgrade().unwrap().measure(page);
+    assert!(clip.picture().whole);
+    Ok(())
+}
+
+#[test]
+fn downloaded_pages_belong_to_one_connection_and_cannot_change() -> Result<()> {
+    let (mut c, mut link, sent) = guest()?;
+    let clip = prepare_download(&mut c, &link)?;
+    sent.try_iter().for_each(drop);
+    let stale = Input::Download(link.pair + 1, download(0.5, 257));
+    c.input(&mut link, &mut crossbeam_channel::never(), stale)?;
+    assert!(c.downloaded(&link, download(0.5, 256)).is_err());
+    assert!(clip.page(0).is_none() && sent.is_empty());
+    c.downloaded(&link, download(0.5, 257))?;
+    c.downloaded(&link, download(0.5, 257))?;
+    assert_eq!(c.fetched[&7].0, 1);
+    assert!(c.downloaded(&link, download(0.25, 257)).is_err());
+    assert_eq!(clip.frame(0), [0.5; 2]);
+    Ok(())
+}
+
+#[test]
+fn a_full_waveform_queue_still_fills_the_picture() -> Result<()> {
+    let (mut c, link, _) = guest()?;
+    let clip = prepare_download(&mut c, &link)?;
+    let (draw, _paused) = bounded(0);
+    c.waveforms = Some(draw);
+    c.downloaded(&link, download(0.25, 257))?;
+    assert!(clip.picture().whole);
+    Ok(())
+}
+
 fn step(at: u64, seq: u64) -> Move {
     Move {
         event: Event {
@@ -100,7 +215,7 @@ fn a_crossfader_sweep_sends_one_move_per_interval() -> Result<()> {
         }
         Ok(out)
     };
-    let cross = |v: f64| Local::Change(Box::new(Change::new(0, Op::Cross, v)), false);
+    let cross = |v: f64| Local::Change(Box::new(Change::new(0, Op::Cross, v)), Delivery::Once);
     // Not live: dropped, never held for later.
     c.local(&link, cross(0.5));
     c.settle(&link, true);
@@ -126,14 +241,14 @@ fn a_crossfader_sweep_sends_one_move_per_interval() -> Result<()> {
     c.local(&link, cross(0.2));
     c.local(
         &link,
-        Local::Change(Box::new(Change::new(1, Op::Pause, 0.)), false),
+        Local::Change(Box::new(Change::new(1, Op::Pause, 0.)), Delivery::Once),
     );
     assert_eq!(moves()?, [(Op::Cross, 0.2), (Op::Pause, 0.)]);
     // A quantised kill right after a knob move is sent, never merged.
     let low = |v: f64, q: bool| {
         let mut m = Change::new(0, Op::Low, v);
         m.next_beat = q;
-        Local::Change(Box::new(m), false)
+        Local::Change(Box::new(m), Delivery::Once)
     };
     c.local(&link, low(0.4, false));
     c.local(&link, low(0., true));

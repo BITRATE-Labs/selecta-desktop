@@ -3,7 +3,9 @@ import { type Side } from "../api";
 export type Panel =
   | "link-recording"
   | "quick-find"
+  | "welcome"
   | "setup"
+  | "features"
   | "xml"
   | "linked-libraries"
   | "folders"
@@ -20,6 +22,7 @@ export type Panel =
   | "takes"
   | "clip"
   | "help"
+  | "shortcuts"
   | "text"
   | "headset"
   | "usage"

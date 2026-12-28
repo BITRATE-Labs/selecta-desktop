@@ -4,7 +4,7 @@ A Windows build with both variables below shares usage unless the DJ turns it of
 
 A testing build without both variables has no Selecta reporting and no switch. A release build stops when they are missing, unless `Scripts/stable.ps1 -Action Build` gets `-WithoutUsageReporting`. Windows users can still send counters to their own project independently. See [Privacy](Privacy.md#usage-reporting) for what is sent.
 
-**Include the names of settings I changed** requires a separate opt-in in the DJ app. An earlier decision to share usage or a switch left on during Windows setup does not enable it. It applies to the guest profile or account that chose it. Turning off usage sharing clears the choice.
+In the DJ app, **Share usage with Selecta** also includes supported setting names for the guest profile or account that chose it. This includes the Windows default once the notice has been shown. Existing choices keep their previous scope until sharing is turned off and back on. Turning it off stops both reports.
 
 ## Configure a build
 

@@ -1,6 +1,11 @@
 import { useRef, useState } from "react";
 import { send } from "./api";
-import { exportLayout, readLayout, relink } from "./visual-exchange";
+import {
+  exportLayout,
+  readLayout,
+  relink,
+  slotFilter,
+} from "./visual-exchange";
 import type { VisualScene } from "./visual-show";
 
 export function LayoutExchange({
@@ -71,16 +76,7 @@ export function LayoutExchange({
         <>
           <strong>{pending.layout.zones.length} layers</strong>
           {pending.slots.map((slot) => {
-            const choices = media.filter(
-              (name) =>
-                name.endsWith(".webm") === slot.endsWith(".webm") &&
-                (!pending.layout.zones.some(
-                  (z) =>
-                    z.mask === slot ||
-                    (z.content === "webcam" && z.src === slot),
-                ) ||
-                  !name.match(/\.jpe?g$/)),
-            );
+            const choices = media.filter(slotFilter(pending.layout, slot));
             return (
               <label key={slot}>
                 {slot}

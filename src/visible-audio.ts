@@ -118,9 +118,69 @@ export function keepInView(
   );
 }
 
-// A selected time the view has left rides along on that edge.
-export const edgeOf = ({ start, span }: AudioWindow, at: number) =>
-  clamp(at, start, start + span - 1);
+// The selection belongs to the edit. Only move the view, including when
+// the time is exactly at the first frame beyond the visible interval.
+export function outside(view: AudioWindow, at: number) {
+  if (at < view.start) return "left";
+  if (at >= view.start + view.span) return "right";
+  return undefined;
+}
+
+export function centerSelection(
+  view: AudioWindow,
+  at: number,
+  length: number,
+  end = at,
+) {
+  const last = end > at && end - at <= view.span ? end : at;
+  return {
+    start: clamp(
+      Math.round((at + last - view.span) / 2),
+      0,
+      Math.max(0, length - view.span),
+    ),
+    span: view.span,
+  };
+}
+
+// A normal wheel notch doubles or halves the view. Precision scroll events
+// contribute their exact fractions, even if they arrive within a single frame.
+export function scrollZoom(
+  view: AudioWindow,
+  length: number,
+  minimum: number,
+  requested: number,
+  ratio: number,
+  overview: boolean,
+) {
+  const at = ratio * length;
+  if (overview && outside(view, at)) {
+    const span = fit(requested, length, minimum);
+    return centerSelection({ start: 0, span }, at, length);
+  }
+  return zoomAround(
+    view,
+    length,
+    minimum,
+    requested,
+    overview ? (at - view.start) / view.span : ratio,
+  );
+}
+
+// The same interpolation factor for start and span keeps the time under the
+// pointer still throughout a zoom, not only at its endpoints.
+export function zoomFrame(
+  from: AudioWindow,
+  to: AudioWindow,
+  elapsed: number,
+): AudioWindow {
+  if (elapsed >= 115) return to;
+  const t = 1 - (1 - Math.max(0, elapsed) / 115) ** 3;
+  return {
+    start: Math.round(from.start + (to.start - from.start) * t),
+    span: Math.round(from.span + (to.span - from.span) * t),
+  };
+}
 
 // Whole pixels, so markers as far apart as the eye can tell are a tie. A tie
 // goes to the one not selected: a second click reaches the other marker.

@@ -1,13 +1,17 @@
+import type { PaneView } from "./library-pane-model";
+import type { PlaylistChoice } from "./playlist-target";
 import { memo } from "react";
+import {
+  RecommendationTarget,
+  type RecommendationPin,
+} from "./recommendation-target";
 import { LabMark } from "./labs";
 import {
   historyFilter,
   keyModes,
   keyMode,
-  type KeyMode,
   historyFilters,
   requiresDeck,
-  type HistoryFilter,
   type Scope,
 } from "./discovery";
 import "./discovery.css";
@@ -37,22 +41,20 @@ const ScopeOptions = memo(function ScopeOptions({
 
 export function DiscoveryBar({
   showModes,
-  mode,
-  setMode,
-  filter,
-  hasDeck,
-  setFilter,
+  reason,
+  pinned,
+  playlist,
+  choose,
   discover,
   scopeKey,
   scopes,
   change,
 }: {
   showModes: boolean;
-  mode: KeyMode;
-  setMode: (mode: KeyMode) => void;
-  filter: HistoryFilter;
-  hasDeck: boolean;
-  setFilter: (value: HistoryFilter) => void;
+  reason?: string;
+  pinned?: RecommendationPin;
+  playlist: PlaylistChoice;
+  choose: (value?: RecommendationPin) => void;
   discover: boolean;
   scopeKey: string;
   scopes: Scope[];
@@ -60,6 +62,11 @@ export function DiscoveryBar({
 }) {
   return (
     <div className="discoveryBar" role="group" aria-label="Recommendations">
+      <RecommendationTarget
+        pinned={pinned}
+        choose={choose}
+        playlist={playlist}
+      />
       {showModes && (
         <>
           <button
@@ -89,34 +96,76 @@ export function DiscoveryBar({
           </select>
         </>
       )}
-      <select
-        aria-label="Key preference"
-        className={mode === "normal" ? "" : "historyActive"}
-        value={mode}
-        onChange={(e) => setMode(keyMode(e.target.value))}
-      >
-        {Object.entries(keyModes).map(([id, label]) => (
-          <option key={id} value={id}>
-            {id === "normal" ? "Key as tagged" : label}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Performance history"
-        className={filter === "all" ? "" : "historyActive"}
-        value={filter}
-        onChange={(e) => setFilter(historyFilter(e.target.value))}
-      >
-        {Object.entries(historyFilters).map(([key, label]) => (
-          <option
-            key={key}
-            value={key}
-            disabled={!hasDeck && requiresDeck(historyFilter(key))}
-          >
-            {label}
-          </option>
-        ))}
-      </select>
+      {reason && !showModes && !playlist.active && (
+        <span
+          className="recommendationReason"
+          data-agent-secret
+          data-hint={reason}
+        >
+          {reason}
+        </span>
+      )}
+    </div>
+  );
+}
+
+const resetOrder = {
+  sort: { by: "order" as const, desc: false },
+  selected: "",
+  occurrence: undefined,
+};
+
+export function RecommendationFilters({ view }: { view: PaneView }) {
+  const { update, p } = view.settings;
+  const { setFilter: active, target, suggestions } = view.tracks;
+  const hasTrack = suggestions
+    ? suggestions.seedCount > 0
+    : !!target.anchors.length;
+  return (
+    <div className="rankingFilters">
+      <fieldset>
+        <legend>Key preference</legend>
+        <div>
+          {Object.entries(keyModes).map(([id, label]) => (
+            <button
+              type="button"
+              key={id}
+              aria-pressed={id === (p.rankingMode ?? "normal")}
+              onClick={() =>
+                update({ ...resetOrder, rankingMode: keyMode(id) })
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Set history</legend>
+        <div>
+          {Object.entries(historyFilters).map(([id, label]) => {
+            if (id === "all") return null;
+            const value = historyFilter(id);
+            return (
+              <button
+                type="button"
+                key={id}
+                aria-pressed={active === value}
+                data-id={"history-" + id}
+                disabled={active !== value && !hasTrack && requiresDeck(value)}
+                onClick={() =>
+                  update({
+                    ...resetOrder,
+                    setFilter: active === value ? "all" : value,
+                  })
+                }
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
     </div>
   );
 }

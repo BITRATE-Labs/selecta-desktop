@@ -67,6 +67,8 @@ test("routes exist, selectors exist, full rows reach the desk, refusals say why"
       name.startsWith("qa_") ||
         [
           "agent_bridge",
+          // A profile switch can change accounts, preferences and the active library.
+          "profiles",
           // Only the DJ can configure a broadcast or put the desk on air.
           "broadcast",
           "camera",

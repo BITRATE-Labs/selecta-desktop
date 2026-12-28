@@ -168,7 +168,6 @@ export async function deckTools(
     }
   }
   await click("edit3");
-  await click("editor-fields");
   const start = find('input[name="grid"]') as HTMLInputElement;
   Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
@@ -176,7 +175,6 @@ export async function deckTools(
   )!.set!.call(start, "0");
   start.dispatchEvent(new Event("input", { bubbles: true }));
   await sleep(55);
-  await click("editor-fields");
   await click("grid-earlier");
   id("grid-later").dispatchEvent(
     new MouseEvent("click", { bubbles: true, shiftKey: true }),
@@ -432,7 +430,22 @@ export async function deckTools(
       s.view.board.output?.eq.points?.[0].gain === 3 &&
       !s.view.phones.eq?.graphic,
   );
-  // A new profile starts with both on.
+  await click("response-2");
+  await until(
+    "faster gain response",
+    (s) => s.view.board.output?.response?.attack_ms === 250,
+  );
+  await click("bus-advanced");
+  rangeInput("bus-rider-recovery", "1.5");
+  await until(
+    "custom gain recovery",
+    (s) => s.view.board.output?.response?.recovery_db_s === 1.5,
+  );
+  await click("response-1");
+  await until(
+    "balanced response",
+    (s) => s.view.board.output?.response?.recovery_db_s === 0.5,
+  );
   const bus = (await snap()).view.board.output;
   if (!bus?.multiband) await click("bus-split");
   if (!bus?.upward) await click("bus-upward");

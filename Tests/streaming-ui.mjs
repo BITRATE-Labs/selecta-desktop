@@ -2,6 +2,26 @@
 export function fakeBroadcast(window) {
   const profiles = [];
   let last = 0;
+  const policy = (window.streamPolicy = { revision: 0, mode: "ask", id: null });
+  const preference = () =>
+    window.structuredClone({
+      profile: profiles.find((p) => p.id === policy.id) ?? profiles[0] ?? null,
+      mode: policy.mode,
+      revision: policy.revision,
+    });
+  function updated(id) {
+    policy.id = id;
+    policy.revision++;
+    if (policy.mode !== "off") policy.mode = "ask";
+  }
+  function choose(r) {
+    if (!profiles.some((p) => p.id === r.id)) throw Error("No such profile");
+    if (r.mode === "always" && (!r.confirm || r.revision !== policy.revision))
+      throw Error("Review again");
+    updated(r.id);
+    policy.mode = r.mode;
+    return preference();
+  }
   const old = window.__TAURI_INTERNALS__.invoke;
   window.output = {
     way: "page",
@@ -13,6 +33,60 @@ export function fakeBroadcast(window) {
     senders: [],
   };
   window.streamCalls = [];
+  // Exercise the same double-buffer handoff as WebView2. Neither a Stage
+  // server nor a camera is needed to check what opens the sender.
+  const bridge = new window.EventTarget();
+  bridge.releaseBuffer = () => {};
+  window.chrome.webview = bridge;
+  window.previews = [];
+  const sources = {};
+  function picture(venue) {
+    const bytes = 320 * 180 * 4;
+    const buffer = new ArrayBuffer(16 + 2 * bytes);
+    const header = new Uint32Array(buffer, 0, 3);
+    header.set([0, 320, 180]);
+    const event = Object.assign(new window.Event("sharedbufferreceived"), {
+      additionalData: venue,
+      getBuffer: () => buffer,
+    });
+    bridge.dispatchEvent(event);
+    return () => {
+      const next = header[0] + 1;
+      const rgba = new Uint32Array(buffer, 16 + (next % 2) * bytes, 320 * 180);
+      const colors =
+        venue === "orbit" ? [0xff815b3e, 0xffaa9677] : [0xff749534, 0xff94be41];
+      rgba.fill(colors[0]);
+      for (let y = 0; y < 180; y++) {
+        const x = 100 + Math.round(40 * Math.sin(y / 20 + next));
+        rgba.fill(colors[1], 320 * y + x, 320 * y + x + 80);
+      }
+      header[0] = next;
+    };
+  }
+  function askForPreview(r) {
+    if (r.dismiss) {
+      window.previews.push(["dismiss", r.dismiss]);
+      if (window.preview === r.dismiss) window.preview = 0;
+      return null;
+    }
+    const lease = window.previews.push(["preview", r.preview]);
+    if (window.previewFailed) throw Error("No renderer");
+    if (window.previewEmpty) return { empty: true };
+    window.preview = lease;
+    if (window.delayPreview)
+      return new Promise((resolve) => {
+        window.finishPreview = () => resolve({ lease });
+      });
+    return { lease };
+  }
+  function monitor(a) {
+    if (!sources[a.venue] || a.first) sources[a.venue] = picture(a.venue);
+    sources[a.venue]();
+    return JSON.stringify({
+      picture: window.previewLoading ? "loading" : "scene",
+    });
+  }
+
   function save(r) {
     const { key, ...profile } = r.profile;
     if (profile.id ? key !== undefined : key !== "example-input")
@@ -20,10 +94,17 @@ export function fakeBroadcast(window) {
     if (profile.id)
       profiles[profiles.findIndex((p) => p.id === profile.id)] = profile;
     else profiles.push({ ...profile, id: ++last });
+    updated(profile.id ?? last);
     return window.structuredClone({ id: profile.id ?? last, profiles });
   }
   function start(r) {
     if (r.confirm !== true) throw Error("Missing confirmation");
+    if (r.revision != null && r.revision !== policy.revision)
+      throw Error("Profile changed");
+    if (r.automatic && (r.id !== policy.id || policy.mode !== "always"))
+      throw Error("Not confirmed");
+    window.lastStart = r;
+    window.previewAtStart = window.preview;
     window.direct = {
       profile: profiles.find((p) => p.id === r.id),
       transport: {
@@ -52,9 +133,14 @@ export function fakeBroadcast(window) {
     switch (r.action) {
       case "save":
         return save(r);
+      case "performance":
+        return preference();
+      case "choose":
+        return choose(r);
       case "list":
         return window.structuredClone(profiles);
       case "forget":
+        if (policy.id === r.id) updated(null);
         profiles.splice(
           profiles.findIndex((p) => p.id === r.id),
           1,
@@ -83,7 +169,9 @@ export function fakeBroadcast(window) {
   }
   window.__TAURI_INTERNALS__.invoke = async (cmd, a) => {
     const r = a?.req;
+    if (cmd === "stage_shown") return monitor(a);
     if (cmd !== "request") return old(cmd, a);
+    if (r?.cmd === "stage" && (r.preview || r.dismiss)) return askForPreview(r);
     if (r?.cmd === "broadcast") return broadcast(r);
     if (r?.cmd !== "obs_control") return old(cmd, a);
     if (r.action === "startup") return { stage: false, sound: false };
@@ -237,6 +325,12 @@ export async function streamingUI(suite) {
   );
   await press("review");
   same(await e('window.streamCalls.includes("start")'), false);
+  await until(by("preview") + '?.dataset.state==="ready"');
+  same(
+    await e(by("preview") + ".dataset.venue"),
+    "orbit",
+    "Confirm shows the chosen Program",
+  );
   await shot("direct-confirm");
   await e(
     '(()=>{window.agentSays=undefined;window.agentAsks={route:"dialog",input:{level:"full",button:"Go live",confirm:true}};snap.agent_request=3;snap.token++})()',

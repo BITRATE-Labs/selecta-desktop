@@ -122,6 +122,32 @@ fn a_clip_changes_only_what_this_computer_plays() {
 }
 
 #[test]
+fn a_half_second_short_read_is_not_the_end_of_a_selection() {
+    let mut player = ClipPlayer::default();
+    let mut out = vec![Output::default(); CLIP];
+    let half = CLIP as u32;
+    player.play(1, 0..2 * half, clip(), false);
+    player.mix(&mut out, 1.);
+    assert_eq!(player.position(1), Some(half));
+    player.mix(&mut out[..1], 1.);
+    assert_eq!(player.position(1), None);
+    player.cancel();
+    assert!(
+        player
+            .interruption(1)
+            .unwrap()
+            .contains("could not be read")
+    );
+    // A retry can use the same open editor. It ends exactly on the last frame.
+    player.play(1, 0..half, clip(), false);
+    assert_eq!(player.interruption(1), None);
+    player.mix(&mut out, 1.);
+    player.mix(&mut out[..1], 1.);
+    assert_eq!(player.position(1), None);
+    assert_eq!(player.interruption(1), None);
+}
+
+#[test]
 fn the_idle_monitor_stops_after_stop_an_error_and_a_window_that_is_gone() {
     for case in ["stop", "error", "gone"] {
         let mut live = Live::default();
@@ -162,6 +188,13 @@ fn the_idle_monitor_stops_after_stop_an_error_and_a_window_that_is_gone() {
         let frames = frames.next_multiple_of(BLOCK);
         render(&mut live, frames);
         assert!(live.clip.position(9).is_none(), "{case}");
+        assert_eq!(live.clip.interruption(8), None);
+        let reason = live.clip.interruption(9);
+        match case {
+            "stop" => assert_eq!(reason, None),
+            "gone" => assert!(reason.unwrap().contains("timed out")),
+            _ => assert!(reason.unwrap().contains("could not be read")),
+        }
         dry.render(&mut vec![Output::default(); 14_400 + frames]);
         let mut a = [Output::default(); BLOCK];
         let mut b = a;

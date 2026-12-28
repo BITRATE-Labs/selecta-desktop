@@ -1,6 +1,7 @@
+import { importedComment } from "./library-notes";
 import { trackJoin } from "./analytics-join";
 import { sharedControl } from "./room-control";
-import { blocked } from "./control-choices";
+import { blocked, softwareFader } from "./control-choices";
 import { refreshSettings } from "./settings-store";
 import type { PhraseMarker, Song } from "./library-data";
 import type {
@@ -32,13 +33,11 @@ export function onSettingsChanged(read: () => void) {
   window.addEventListener(settingsChanged, read);
   return () => window.removeEventListener(settingsChanged, read);
 }
-export const HZ = 48000;
+export { clock, db, HZ } from "./mix-labels";
 export const blank = "0".repeat(64);
 export const sides: Side[] = [0, 1, 2, 3, 4, 5, 6, 7];
 export const defaultSides = sides.slice(0, 4);
 export const cssSide = (i: number) => "abcdefgh"[i];
-export const hotkey = (i: Side, a: string, b: string) =>
-  (i >= 4 ? "Ctrl+Alt+" : "") + (i & 2 ? "⇧ " : "") + (i % 2 ? b : a);
 const names: Record<string, string> = {
   solo: "Solo",
   host: "Host",
@@ -174,6 +173,10 @@ export type Review = {
     leaders?: [number, Role | null][];
   } | null;
   master?: boolean;
+  streamed?: boolean;
+  timeline_loading?: boolean;
+  timeline_error?: string;
+  missing_sources?: boolean;
   missing_parts?: boolean;
   moments: Moment[];
   name: string;
@@ -216,7 +219,15 @@ export type JumpCheck = {
   taps: Tap[];
 };
 export type MidiModel = "FLX4" | "FLX6" | "FLX10";
+export type DeckLayout = { left: number[]; right: number[] };
+export type DeckRouting = {
+  layout: DeckLayout;
+  room?: Side[];
+  active: [number, number];
+  slots: [Side, Side, Side, Side];
+};
 export type Midi = {
+  device?: { model: MidiModel; port: string } | null;
   pickup?: PickupPreferences;
   pinned: boolean;
   check: null | {
@@ -248,6 +259,7 @@ export type Midi = {
   };
   ports: { id: string; label: string }[];
   mapping: {
+    routing?: DeckRouting;
     controls: Record<string, { number: number; port: string; status: number }>;
   };
 };
@@ -258,6 +270,16 @@ export const send = <T = void>(
   if (blocked(cmd, params))
     return Promise.reject(new Error("This control is locked to hardware."));
   const request = invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
+  // A paused recording can go 150 ms between snapshots. Refresh on
+  // entering or leaving review and when its timeline arrives.
+  if (
+    (cmd === "playlist" && params.action !== "own") ||
+    ["review", "retry", "offline"].includes(cmd)
+  )
+    return request.then((result) => {
+      window.dispatchEvent(new Event("desk-changed"));
+      return result;
+    });
   if (cmd === "midi_pickup" || cmd === "midi_options" || cmd === "deck_setting")
     return request.then((result) => {
       void refreshSettings().catch(complain);
@@ -305,6 +327,7 @@ export function issue(
         if (
           !slider &&
           (cmd === "control" ||
+            cmd === "play_all" ||
             cmd === "phones" ||
             cmd === "mixer" ||
             cmd === "listen" ||
@@ -379,23 +402,12 @@ export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
       id: d.id,
       rev: d.rev,
       next_beat: nextBeat,
+      ...(op === "play" && softwareFader() && { solo_fader: true }),
       ...(["claim", "offer", "release", "decline"].includes(op)
         ? { pass_id: d.pass_id }
         : {}),
     },
   });
-}
-export function clock(frame: number, precise = false) {
-  const millis = (Math.max(frame, 0) * 1000) / HZ;
-  const total = precise ? Math.round(millis) : Math.floor(millis);
-  const m = Math.floor(total / 60000);
-  const ms = total % 60000;
-  return (
-    String(m).padStart(2, "0") +
-    ":" +
-    String(Math.floor(ms / 1000)).padStart(2, "0") +
-    (precise ? "." + String(ms % 1000).padStart(3, "0") : "")
-  );
 }
 export const bpm = (b: Board, i: Side) => {
   const d = b.decks[b.decks[i].sync ? b.decks[i].leader : i];
@@ -405,25 +417,13 @@ export const bpm = (b: Board, i: Side) => {
 /** What to show as the BPM: nothing until the track's tempo is known. */
 export const knownBpm = (b: Board, i: Side) =>
   b.decks[i].no_tempo ? undefined : bpm(b, i);
-export const db = (v: number) =>
-  v > 0 ? (20 * Math.log10(v)).toFixed(1) + " dB" : "−∞ dB";
 /** `started` is when the sound began. Older takes only have their folder's
  * name, from when Selecta got ready to record. */
 export const timeLabel = (name: string, started?: number | null) =>
   name === "example"
     ? "Example · Orchard × Wire"
     : new Date(started || Number(name.split("-")[1])).toLocaleString();
-// The decks and every library pane share one lookup for this edition.
-const maps = new WeakMap<Song[], Map<string, Song>>();
-export function songMap(songs: Song[]) {
-  let map = maps.get(songs);
-  if (!map) {
-    map = new Map<string, Song>();
-    for (const s of songs) map.set(s.id, s);
-    maps.set(songs, map);
-  }
-  return map;
-}
+export { songMap } from "./library-data";
 
 // Build the search terms once per filter change. Already sorted lists
 // can be narrowed without re-sorting thousands of rows for every keypress.
@@ -451,7 +451,8 @@ export function filterTracks(
     const text = [
       s.artist,
       shownTitle(s),
-      s.meta?.Comments,
+      s.tagGroups?.map((t) => t.name).join(" "),
+      importedComment(s),
       s.notes?.track,
       s.listRow?.note,
     ]

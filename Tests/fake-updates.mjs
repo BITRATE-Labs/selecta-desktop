@@ -26,7 +26,7 @@ export const updates = `if(ask.has("update")){
   if(ask.has("inroom"))joinRoom();
   const actions=window.updateCalls=[];
   const report=()=>{
-    up.update={build:{app:ask.get("newer")??"0.8.1"},compatible:!ask.has("different"),digest:"d",notes:"",bytes:2e8};
+    up.update={build:{app:ask.get("newer")??"0.8.1"},compatible:!ask.has("different"),digest:"d",notes:ask.get("summary")??"",bytes:2e8};
     if(ask.has("ready"))up.downloaded=up.pending=true;
     up.checked=true;up.deferred=up.policy==="auto"&&!up.downloaded;
     return {...up}

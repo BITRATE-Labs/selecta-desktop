@@ -1,3 +1,4 @@
+import { localStorage } from "./window-storage.ts";
 import { useMemo, useState } from "react";
 import { type Audio, type Review, type Song, clock } from "./api";
 import { clipOutput, type ClipRoute } from "./clip-output";
@@ -95,7 +96,7 @@ export function SetEditor({
     }
   }
   return (
-    <Pop title="Edit set" close={close}>
+    <Pop title="Edit set" close={close} dismissal="explicit">
       <div className="setEditor">
         <div className="setToolbar">
           <strong>Set range</strong>

@@ -5,6 +5,8 @@ import { head, library, passed, vertex } from "./glsl";
 import type { Scene } from "./scene";
 import { selectaInk, type Mark } from "./mark";
 import type { Feed } from "./signals";
+import { compiler, type Program } from "./warmup";
+export type { Program } from "./warmup";
 
 type GL = WebGL2RenderingContext;
 export type Buffer = { tex: WebGLTexture; fbo: WebGLFramebuffer } & Size;
@@ -113,12 +115,7 @@ export function drop(gl: GL, ...buffers: (Buffer | undefined)[]) {
     }
 }
 
-export type Program = {
-  program: WebGLProgram;
-  at: (name: string) => WebGLUniformLocation | null;
-  check: () => void;
-};
-/** Starts compiling. Call check() once ready, or at once to wait for it. */
+/** Settle starts each pass in turn. A direct draw can still check it at once. */
 export function compile(
   gl: GL,
   label: string,
@@ -126,23 +123,28 @@ export function compile(
   corners = vertex,
 ): Program {
   const program = gl.createProgram()!;
-  const shaders = (
-    [
-      [gl.VERTEX_SHADER, corners],
-      [gl.FRAGMENT_SHADER, fragment],
-    ] as const
-  ).map(([type, source]) => {
-    const shader = gl.createShader(type)!;
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    return shader;
-  });
-  gl.linkProgram(program);
+  let shaders: WebGLShader[] | undefined;
+  const start = () => {
+    if (shaders) return;
+    shaders = (
+      [
+        [gl.VERTEX_SHADER, corners],
+        [gl.FRAGMENT_SHADER, fragment],
+      ] as const
+    ).map(([type, source]) => {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      return shader;
+    });
+    gl.linkProgram(program);
+  };
   const places = new Map<string, WebGLUniformLocation | null>();
   let checked = false;
   return {
     program,
+    start,
     at(name) {
       if (!places.has(name))
         places.set(name, gl.getUniformLocation(program, name));
@@ -150,15 +152,16 @@ export function compile(
     },
     check() {
       if (checked) return;
-      checked = true;
+      start();
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
         if (gl.isContextLost()) return;
         const log =
-          shaders.map((s) => gl.getShaderInfoLog(s)).find((l) => l?.trim()) ??
+          shaders!.map((s) => gl.getShaderInfoLog(s)).find((l) => l?.trim()) ??
           gl.getProgramInfoLog(program);
         throw Error(label + ": " + log);
       }
-      shaders.forEach((s) => gl.deleteShader(s));
+      checked = true;
+      shaders!.forEach((s) => gl.deleteShader(s));
     },
   };
 }
@@ -258,13 +261,24 @@ type Programs = {
 // Compiling can take seconds. Every run of a scene shares one set, and it
 // stays for the life of the page.
 const compiled = new WeakMap<Scene, Programs>();
+// Bloom uses identical sources and no private state across the whole set.
+let sharedPasses: { age: number; shrink: Program; grow: Program } | undefined;
+function bloom(gl: GL) {
+  if (sharedPasses?.age !== generation)
+    sharedPasses = {
+      age: generation,
+      shrink: compile(gl, "bloom", shrink),
+      grow: compile(gl, "bloom", grow),
+    };
+  return sharedPasses;
+}
 function programsOf(gl: GL, scene: Scene): Programs {
   const old = compiled.get(scene);
   if (old?.age === generation) return old;
   const code = sources(scene),
     { name } = scene;
   const made = {
-    age: generation,
+    ...bloom(gl),
     ready: false,
     scene: {
       sim: code.sim ? compile(gl, name + " sim", code.sim) : undefined,
@@ -272,8 +286,6 @@ function programsOf(gl: GL, scene: Scene): Programs {
       draw: compile(gl, name + " draw", code.draw),
       show: compile(gl, name + " show", code.show),
     },
-    shrink: compile(gl, "bloom", shrink),
-    grow: compile(gl, "bloom", grow),
   };
   compiled.set(scene, made);
   return made;
@@ -283,18 +295,16 @@ export const isReady = (scene: Scene) => {
   return p?.age === generation && p.ready;
 };
 
-/** Waits for programs without holding up the page. Throws if one is broken. */
+let queue: { age: number; link: ReturnType<typeof compiler> } | undefined;
+/** Wait for one pass at a time, including the mixer and logo passes. */
 export async function settle(gl: GL, all: Program[]) {
-  const parallel = gl.getExtension("KHR_parallel_shader_compile");
-  if (parallel)
-    while (
-      !gl.isContextLost() &&
-      !all.every((p) =>
-        gl.getProgramParameter(p.program, parallel.COMPLETION_STATUS_KHR),
-      )
-    )
-      await new Promise((done) => setTimeout(done, 15));
-  all.forEach((p) => p.check());
+  if (queue?.age !== generation)
+    queue = { age: generation, link: compiler(gl) };
+  const { age, link } = queue;
+  for (const p of all) {
+    if (age !== generation || gl.isContextLost()) return;
+    await link(p);
+  }
 }
 export async function prepare(scene: Scene) {
   const c = context();
@@ -392,7 +402,12 @@ export function listenIn(
   gl.uniform3fv(p.at("uTint"), feed.tints);
   gl.uniform3fv(p.at("uCell"), feed.cells.at);
   gl.uniform4fv(p.at("uMeets"), feed.cells.meet);
-  const { at, meet } = feed.cells;
+  const { at, meet, division } = feed.cells;
+  gl.uniform2f(
+    p.at("uDivision"),
+    division.mode === "off" ? 0 : division.tint / 100,
+    division.edge / 100,
+  );
   for (let i = 0; i < 8; i++) {
     const a = (at[i * 3] + meet[i < 4 ? 2 : 6]) * 2 * Math.PI,
       [x, y] = [(Math.sin(a) * into.w) / into.h, Math.cos(a)];
@@ -612,6 +627,11 @@ export class Run {
     }
 
     // Bloom: halve down, then add back up through the same buffers.
+    // A single scene can also be drawn directly, outside the live loader.
+    if (!b.ready) {
+      b.shrink.check();
+      b.grow.check();
+    }
     const levels = this.bloom;
     levels.forEach((into, i) => {
       const from = i ? levels[i - 1] : this.front!;

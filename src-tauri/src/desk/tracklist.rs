@@ -198,6 +198,10 @@ impl Desk {
             );
             p.lock().history.clone()
         };
+        ensure!(
+            history.has_timeline(),
+            "Wait for the recording timeline to load."
+        );
         if cmd == "tracklist_sources" {
             let data = self.data.lock();
             let result: Vec<_> = history

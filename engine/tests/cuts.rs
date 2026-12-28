@@ -214,6 +214,56 @@ fn listening_to_a_candidate_stops_at_twelve_seconds() {
 }
 
 #[test]
+fn library_cue_preview_uses_the_selected_file_and_keeps_the_mix_private() {
+    let (clip, _) = source();
+    let mut live = Live::default();
+    live.mix.phones.level = 1.;
+    let p = CuePreview {
+        side: 0,
+        id: clip.id,
+        rev: 0,
+        at: 30,
+        from_cursor: true,
+        bpm: 120.,
+        token: 8,
+        separate: true,
+    };
+    assert!(live.listen_to_cue(p).is_err());
+    for invalid in [
+        CuePreview {
+            id: Id([99; 32]),
+            ..p
+        },
+        CuePreview {
+            at: clip.data.len() as u32,
+            ..p
+        },
+        CuePreview { token: 0, ..p },
+    ] {
+        assert!(live.listen_to_library_cue(invalid, clip.clone()).is_err());
+    }
+    live.listen_to_library_cue(p, clip.clone()).unwrap();
+    let mut out = [Output::default(); 512];
+    live.render(&mut out);
+    assert!(out.iter().all(|f| f.master == [0.; 2]));
+    assert!(out[300].phones[1] < 0.);
+    assert_eq!(live.stop_cue_preview(7), None);
+    assert_eq!(live.stop_cue_preview(8), Some(542));
+    assert!(live.mix.board.decks.iter().all(|d| !d.ready()));
+    live.mix.board.decks[1].playing = true;
+    assert!(
+        live.listen_to_library_cue(
+            CuePreview {
+                separate: false,
+                ..p
+            },
+            clip
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn auto_cue_preview_stays_private_and_expires_with_its_deck() {
     let (clip, _) = source();
     let mut live = Live::default();

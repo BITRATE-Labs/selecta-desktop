@@ -1,7 +1,11 @@
 use super::*;
 mod audio;
 pub(super) mod catalogue;
+mod collaboration;
+mod contributions;
+mod copies;
 mod identity;
+mod matching;
 mod messages;
 mod policy;
 mod poll;
@@ -14,10 +18,14 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use selecta_desk::sharing::{
-    Item, Message, PAGE_BYTES, PAGE_TRACKS, Rights, first_page, valid_page,
+    CopyRequest, Item, Message, PAGE_BYTES, PAGE_TRACKS, Rights, RoomCopy, first_page, valid_page,
 };
 #[derive(Default)]
 struct Peer {
+    undo: Option<collaboration::Removal>,
+    search: matching::Search,
+    accepted: std::collections::HashSet<Id>,
+    submitted: HashMap<u32, (Instant, Vec<Id>)>,
     challenge: String,
     device: Option<String>,
     hello: Option<Instant>,
@@ -25,6 +33,8 @@ struct Peer {
     index: usize,
     revision: u64,
     fetching: HashMap<String, usize>,
+    copies: CopyRequest,
+    offered: Option<Vec<RoomCopy>>,
     preview: Option<Id>,
     download: Option<(Id, audio::Download, Instant)>,
 }
@@ -43,7 +53,10 @@ pub(super) struct Sharing {
     /// Keys of `lists`, in the order of the DJ's own tree.
     order: Vec<String>,
     /// Track ids and keys of linked rows nobody has loaded.
-    tracks: HashMap<String, Vec<String>>,
+    tracks: HashMap<String, Vec<collaboration::SharedRow>>,
+    contributions: std::collections::HashSet<Id>,
+    suppliers: HashMap<Id, Actor>,
+    sources_changed: bool,
     /// Those rows by the id the other DJs know them by.
     unread: HashMap<Id, String>,
     /// The revision whose rows are all in there.
@@ -79,6 +92,9 @@ impl Sharing {
         if self.room != room {
             self.room = room;
             self.room_share = false;
+            self.contributions.clear();
+            self.suppliers.clear();
+            self.invalidate();
             self.epoch += 1;
             self.peers.clear();
             self.asked.clear();
@@ -89,11 +105,17 @@ impl Sharing {
     fn invalidate(&mut self) {
         self.revision += 1;
         self.tracks.clear();
+        for peer in self.peers.values_mut() {
+            peer.offered = None;
+        }
     }
     fn refresh(&mut self, desk: &Desk) {
         let rev = catalogue::revision(desk);
         if self.source != Some(rev) {
             self.source = Some(rev);
+            for peer in self.peers.values_mut() {
+                peer.search.refresh = true;
+            }
             self.order.clear();
             self.lists.clear();
             for list in catalogue::lists(&desk.data.lock().catalog) {
@@ -120,6 +142,16 @@ impl Sharing {
             })
     }
     fn permitted(&self, desk: &Desk, who: Actor, id: Id, allow: fn(&Rights) -> bool) -> bool {
+        if self.contributions.contains(&id)
+            && allow(&Rights {
+                browse: true,
+                preview: true,
+                dj: true,
+                ..Default::default()
+            })
+        {
+            return catalogue::entry(desk, id).is_some();
+        }
         let allow = |scope: &str| {
             let r = self.rights(who, scope);
             r.browse && allow(&r)
@@ -185,6 +217,7 @@ impl Sharing {
                 let list = self.lists.get(key)?;
                 let mut rights = self.rights(who, &list.key);
                 rights.contribute &= list.key.starts_with("mine-");
+                rights.organize &= list.key.starts_with("mine-");
                 rights.browse.then(|| Item {
                     key: key.clone(),
                     title: list.title.clone(),
@@ -211,17 +244,23 @@ impl Sharing {
             },
         )
     }
-    fn save(&mut self, desk: &Desk, v: &Value) -> Result<()> {
+    /// False asks the caller to review original file downloads. Nothing
+    /// changes on disk or in the room until that choice is confirmed.
+    fn save(&mut self, desk: &Desk, v: &Value) -> Result<bool> {
         ensure!(v["epoch"] == self.epoch, "People changed. Reopen Sharing.");
         let policy: Policy = field(v, "policy")?;
         policy.validate()?;
         for r in &policy.rules {
+            ensure!(r.audience != "here" || self.room != 0, "The room ended");
             if let Some(role) = r.audience.strip_prefix("guest:") {
                 ensure!(
                     self.peers.keys().any(|a| String::from(*a) == role),
                     "This DJ left the room"
                 );
             }
+        }
+        if v["confirmDownloads"] != true && policy.review_downloads(&self.policy) {
+            return Ok(false);
         }
         let mut temp = tempfile::NamedTempFile::new_in(&desk.root)?;
         serde_json::to_writer(temp.as_file_mut(), &policy.persistent())?;
@@ -231,9 +270,13 @@ impl Sharing {
             desk.preferences.touched("sharing.rules");
         }
         self.policy = policy;
+        for peer in self.peers.values_mut() {
+            peer.search.refresh = true;
+            peer.undo = None;
+        }
         self.epoch += 1;
         self.invalidate();
-        Ok(())
+        Ok(true)
     }
 }
 impl Sharing {
@@ -252,9 +295,16 @@ impl Sharing {
         }))
     }
     /// The panel's Save with the current epoch, without draining messages.
-    pub(super) fn agent_save(&mut self, desk: &Desk, policy: Value) -> Result<()> {
+    pub(super) fn agent_save(&mut self, desk: &Desk, policy: Value, downloads: bool) -> Result<()> {
         self.open(desk)?;
-        self.save(desk, &json!({"epoch": self.epoch, "policy": policy}))
+        ensure!(
+            self.save(
+                desk,
+                &json!({"epoch": self.epoch, "policy": policy, "confirmDownloads": downloads})
+            )?,
+            "This can allow original file downloads. Confirm the DJ approved downloads for these audiences and send confirm_downloads."
+        );
+        Ok(())
     }
     /// Read the room switch without draining messages meant for the window.
     pub(super) fn room_share_in(&self, room: u64) -> bool {

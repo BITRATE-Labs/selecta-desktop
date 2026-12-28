@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { clock, issue, type Listen } from "./api";
+import { replaySpace } from "./replay-transport";
 import { current } from "./motion";
 import { now, reviewFrame } from "./transport-view";
 
@@ -18,6 +19,7 @@ const rangeKeys = new Set([
 // follow it while dragging. Rebuilding a replay may require seconds of effect
 // history, so never put one seek per pointer event onto the command queue.
 export function useReplayScrub(review: Listen, total: number) {
+  const listen = useRef<HTMLButtonElement>(null);
   const chart = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLElement>(null);
   const slider = useRef<HTMLInputElement>(null);
@@ -25,6 +27,7 @@ export function useReplayScrub(review: Listen, total: number) {
   const update = useRef<(snapshot: Listen) => void>(undefined);
   const key = review.key;
   useLayoutEffect(() => {
+    const button = listen.current!;
     const lanes = chart.current!;
     const input = slider.current!;
     const needle = line.current!;
@@ -49,7 +52,12 @@ export function useReplayScrub(review: Listen, total: number) {
     function paint() {
       raf = 0;
       const packet = current();
-      const follow = state.playing && !drag && !pending;
+      const follow =
+        state.playing &&
+        !state.buffering &&
+        !state.playback_issue &&
+        !drag &&
+        !pending;
       const at = drag
         ? input.valueAsNumber
         : (pending?.at ??
@@ -173,12 +181,16 @@ export function useReplayScrub(review: Listen, total: number) {
       if (cancelled === e.key) cancelled = undefined;
     };
     const cancel = () => finish(false);
+    const space = (e: KeyboardEvent) => {
+      if (!drag) replaySpace(e, button, input);
+    };
     lanes.addEventListener("pointerdown", laneDown);
     lanes.addEventListener("pointermove", laneMove);
     input.addEventListener("pointerdown", down);
     input.addEventListener("input", move);
     input.addEventListener("keydown", keyDown);
     input.addEventListener("blur", cancel);
+    window.addEventListener("keydown", space);
     window.addEventListener("pointerup", up, true);
     window.addEventListener("pointercancel", up, true);
     window.addEventListener("keyup", keyUp, true);
@@ -192,6 +204,7 @@ export function useReplayScrub(review: Listen, total: number) {
       input.removeEventListener("input", move);
       input.removeEventListener("keydown", keyDown);
       input.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", space);
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("pointercancel", up, true);
       window.removeEventListener("keyup", keyUp, true);
@@ -200,5 +213,5 @@ export function useReplayScrub(review: Listen, total: number) {
     };
   }, [key, total]);
   useLayoutEffect(() => update.current?.(review), [review]);
-  return { line, slider, time, chart };
+  return { line, slider, time, chart, listen };
 }

@@ -75,6 +75,7 @@ fn talk_is_let_go_while_the_desk_is_busy() {
     let (_root, desk) = super::agent::tests::desk("talk");
     let talk = |desk: &Desk, down| {
         let g = Gesture {
+            other: None,
             target: "mix.talk".into(),
             value: 0.,
             down,
@@ -102,17 +103,17 @@ fn talk_is_let_go_while_the_desk_is_busy() {
 }
 
 #[test]
-fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_zero() {
+fn a_silent_start_waits_until_the_controller_fader_reaches_zero() {
     let (_root, desk) = super::agent::tests::desk("catch");
     desk.midi.test_ports();
     let ids: Vec<Id> = desk.lib.entries.read().keys().copied().collect();
     let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
-    let load = |id: Id, smart: bool| {
+    let select = |id: Id, smart: bool, mute: bool| {
         // The deck can already hold this track: wait for the new load, on
         // the deck itself, not only in the plan.
         let before = deck().rev;
-        desk.dispatch(json!({"cmd": "control", "via": "mouse", "catch": smart,
-            "change": {"op": "select", "side": 0, "id": id, "mute_on_load": smart,
+        desk.dispatch(json!({"cmd": "control", "via": "mouse", "catch": mute,
+            "change": {"op": "select", "side": 0, "id": id, "mute_on_load": mute,
                 "smart_before": smart.then(|| deck().rev)}}))?;
         let until = Instant::now() + Duration::from_secs(10);
         loop {
@@ -125,6 +126,7 @@ fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_ze
         }
         anyhow::Ok(())
     };
+    let load = |id, mute| select(id, mute, mute);
     let ui = |op: &str, value: f64| {
         let d = deck();
         desk.dispatch(json!({"cmd": "control", "via": "keyboard",
@@ -134,6 +136,7 @@ fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_ze
     let midi = |value: f64| {
         let target = "a.fader".into();
         let g = Gesture {
+            other: None,
             target,
             value,
             down: true,
@@ -172,7 +175,7 @@ fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_ze
     midi(0.8);
     for m in ["instant", "catch"] {
         mode(m);
-        // (1) The load itself closes the fader.
+        // (1) Explicit requests to load muted can still close the fader.
         load(ids[usize::from(m == "instant")], true).unwrap();
         fader(0.);
         // (2) In either pickup mode the controller waits for zero.
@@ -231,15 +234,86 @@ fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_ze
     assert!(!waiting());
     midi(0.3);
     fader(0.3);
-    // (7) A shared-library smart load arms the catch with its own fader commit.
+    // (7) An ordinary Smart Load starts paused and does not arm pickup.
+    select(ids[1], true, false).unwrap();
+    fader(0.3);
+    assert!(!waiting());
+    // After an automatic start the engine has closed the fader in the
+    // same AlignPoint command. Exercise the successful command callback.
     let d = deck();
-    desk.dispatch(json!({"cmd": "control", "via": "mouse", "catch": true,
-        "change": {"op": "fader", "side": 0, "value": 0., "id": d.id, "rev": d.rev}}))
-        .unwrap();
+    ui("fader", 0.);
     fader(0.);
+    let mut start = Change::new(0, Op::AlignPoint, 0.).on(&d);
+    start.mute_on_load = true;
+    desk.smart_load(&json!({"catch":true}), || desk.pickup_noted(&start));
     midi(0.5);
     fader(0.);
     assert!(waiting());
+}
+
+#[test]
+fn transport_cue_can_request_one_snap_for_its_track_and_leave_monitor_cue_alone() {
+    let (_root, desk) = super::agent::tests::desk("snap");
+    desk.midi.test_ports();
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    desk.dispatch(json!({"cmd":"control","change":{"op":"select","side":0,"id":id}}))
+        .unwrap();
+    let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
+    let wait = |want: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !want() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&|| deck().id == id && desk.prepared(0).is_ok());
+    let gesture = |name: &str, down: bool| {
+        desk.midi_gesture(
+            "lab",
+            Gesture {
+                other: None,
+                target: format!("a.{name}"),
+                down,
+                value: u8::from(down) as f64,
+                bank: None,
+                fine: false,
+            },
+        )
+        .unwrap();
+    };
+    let choose = |on: bool| {
+        desk.dispatch(json!({"cmd":"deck_setting","setting":"snap_cue","on":on}))
+            .unwrap();
+    };
+    assert!(!desk.preferences.get().snap_cue);
+    gesture("hold", true);
+    wait(&|| deck().holding);
+    choose(true);
+    gesture("hold", false);
+    wait(&|| !deck().holding);
+    assert!(desk.midi.drain(true).is_empty());
+    gesture("hold", true);
+    choose(false);
+    gesture("hold", false);
+    let nav = desk.midi.drain(true);
+    assert_eq!(nav.len(), 1);
+    assert_eq!(nav[0].op, "smart_snap");
+    assert_eq!(nav[0].track, Some((id, deck().rev)));
+    assert!(!deck().holding && !deck().playing);
+    choose(true);
+    gesture("cue", true);
+    assert!(desk.midi.drain(true).is_empty());
+    wait(&|| {
+        desk.mode
+            .lock()
+            .session()
+            .unwrap()
+            .live
+            .lock()
+            .mix
+            .phones
+            .cue[0]
+    });
 }
 
 #[test]
@@ -280,6 +354,7 @@ fn a_listeners_press_waits_for_the_window_and_a_knob_does_not() {
     };
     let midi_on = |target: &str, value: f64, down: bool| {
         let g = Gesture {
+            other: None,
             target: target.into(),
             value,
             down,
@@ -387,6 +462,17 @@ fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> 
     Ok(())
 }
 
+fn local_monitor(name: &str, i: usize, x: f64) -> Option<Monitor> {
+    match name {
+        "cue" => Some(Monitor::Cue { side: i }),
+        "mastercue" => Some(Monitor::Master),
+        "samplecue" => Some(Monitor::Sample),
+        "blend" => Some(Monitor::Blend { value: x as f32 }),
+        "phones" => Some(Monitor::Level { value: x as f32 }),
+        _ => None,
+    }
+}
+
 impl Desk {
     pub(super) fn smart_load<T>(&self, v: &Value, f: impl FnOnce() -> T) -> T {
         SMART.set(v["catch"] == true);
@@ -404,7 +490,10 @@ impl Desk {
                 self.midi
                     .catch_at_zero(m.side, SMART.replace(false) && smart)
             }
-            // A shared-library smart load closes the fader with its own commit.
+            // The matched start closes the fader, including on shared loads.
+            Op::AlignPoint if m.mute_on_load && SMART.replace(false) => {
+                self.midi.catch_at_zero(m.side, true)
+            }
             Op::Fader if m.value == 0. && SMART.replace(false) => {
                 self.midi.catch_at_zero(m.side, true)
             }
@@ -416,6 +505,35 @@ impl Desk {
     pub fn midi_gesture(&self, port: &str, g: Gesture) -> Result<()> {
         input::from(InputSource::Midi, || self.perform_midi(port, g))
     }
+    // Never turn a Snap release into Cue-off or strand a Cue that started
+    // before the preference changed. Shift and monitor Cue have other routes.
+    fn handled_snap_cue(&self, i: usize, d: &Deck, down: bool) -> bool {
+        if !down {
+            return self.pads.lock().owners[i] & PREVIEW == 0;
+        }
+        if !self.preferences.get().snap_cue {
+            return false;
+        }
+        if d.ready() {
+            self.midi.snap(i, d);
+        }
+        true
+    }
+    fn toggle_color_effect(&self, which: &str, current: ColorFx) -> Result<()> {
+        let fx = match which {
+            "filter" => ColorFx::Filter,
+            "space" => ColorFx::Space,
+            "dub" => ColorFx::DubEcho,
+            "crush" => ColorFx::Crush,
+            "pitch" => ColorFx::Pitch,
+            "noise" => ColorFx::Noise,
+            "off" => ColorFx::Off,
+            _ => bail!("Unknown channel effect"),
+        };
+        let selected = if fx == current { ColorFx::Off } else { fx };
+        self.control(Change::new(0, Op::SelectFx, f64::from(selected.index())))
+    }
+
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
         let i = if side == "mix" {
@@ -440,36 +558,20 @@ impl Desk {
             let mode = self.mode.lock();
             let Ok(s) = mode.session() else { return Ok(()) };
             self.midi.follow_room(&s.status.lock());
-            let local = match name {
-                "cue" => Some(Monitor::Cue { side: i }),
-                "mastercue" => Some(Monitor::Master),
-                "samplecue" => Some(Monitor::Sample),
-                "blend" => Some(Monitor::Blend { value: x as f32 }),
-                "phones" => Some(Monitor::Level { value: x as f32 }),
-                _ => None,
-            };
-            if let Some(action) = local {
+            if let Some(action) = local_monitor(name, i, x) {
                 return self.midi_monitor(s, port, &g, action);
             }
             s.planned()
         };
         let d = board.decks[i];
+        if name == "hold" && self.handled_snap_cue(i, &d, g.down) {
+            return Ok(());
+        }
         if !self.midi_axis(port, &g, name, i, &board) {
             return Ok(());
         }
         if let Some(which) = name.strip_prefix("fx") {
-            let fx = match which {
-                "filter" => ColorFx::Filter,
-                "space" => ColorFx::Space,
-                "dub" => ColorFx::DubEcho,
-                "crush" => ColorFx::Crush,
-                "pitch" => ColorFx::Pitch,
-                "noise" => ColorFx::Noise,
-                "off" => ColorFx::Off,
-                _ => bail!("Unknown channel effect"),
-            };
-            let selected = if fx == board.fx { ColorFx::Off } else { fx };
-            return self.control(Change::new(0, Op::SelectFx, f64::from(selected.index())));
+            return self.toggle_color_effect(which, board.fx);
         }
         if let Some(kind) = name.strip_prefix("bank") {
             return self.midi_bank(i, kind);
@@ -517,23 +619,24 @@ impl Desk {
                 self.pads.lock().shift[i] = g.down;
                 return Ok(());
             }
-            "dual" => return self.dual(i),
-            "copydeck" => {
-                let other = i ^ 1;
-                ensure!(board.decks[other].ready(), "Load the opposite deck first");
-                return self.control(
-                    Change::new(other, Op::CopyDeck, 0.)
-                        .on(&board.decks[other])
-                        .paired(&d),
+            "dual" => {
+                ensure!(
+                    g.other.is_none_or(|j| i < 4 && j == i ^ 2),
+                    "Dual needs decks 1 and 3 or decks 2 and 4 on this side"
                 );
+                return self.dual(i);
             }
-            "layerkey" => {
-                self.set_layer_key(i, g.down);
-                return Ok(());
-            }
-            "layer" | "leave" => {
-                self.change_layer(i, name == "layer");
-                return Ok(());
+            "copydeck" => {
+                let other = g.other.unwrap_or(i ^ 1);
+                ensure!(other != i, "Choose two different decks to copy");
+                ensure!(board.decks[other].ready(), "Load the opposite deck first");
+                let mut change = Change::new(other, Op::CopyDeck, 0.)
+                    .on(&board.decks[other])
+                    .paired(&d);
+                if i != other ^ 1 {
+                    change.destination = Some(i);
+                }
+                return self.control(change);
             }
             "elapsed" | "remaining" => {
                 self.pads.lock().time[i] = Some(name == "remaining");
@@ -740,7 +843,10 @@ impl Desk {
                     }
                     bail!("Assign a mic in Audio before sending it to Beat FX")
                 }
-                (Op::BeatTarget, beat_target(x))
+                (
+                    Op::BeatTarget,
+                    g.other.map_or_else(|| beat_target(x), |deck| deck as f64),
+                )
             }
             "beattoggle" => {
                 ensure!(
@@ -756,7 +862,15 @@ impl Desk {
         };
         let mut m = Change::new(i, op, v).on(&d);
         if op == Op::Split {
-            m = m.paired(&board.decks[i ^ 2]);
+            let other = g.other.unwrap_or(i ^ 2);
+            ensure!(
+                other != i,
+                "Assign a second deck on this side to split parts"
+            );
+            m = m.paired(&board.decks[other]);
+            if other != i ^ 2 {
+                m.destination = Some(other);
+            }
         }
         m.next_beat = name == "play" && !d.holding && self.pads.lock().quant[i];
         self.control(m)?;

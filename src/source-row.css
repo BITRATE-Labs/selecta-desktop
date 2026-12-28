@@ -8,7 +8,49 @@
 .sourceList .sourceBar .listSearch {
   position: static;
 }
-.sourceBar > .listHeading {
+.sourceList[data-ends] {
+  padding-bottom: 0;
+  scroll-padding-bottom: 20px;
+}
+/* Padding on the entire scrollport moves the sticky search box on focus. */
+.sourceList .sourceItem button {
+  scroll-margin-top: var(--bar);
+}
+.sourceList[data-ends] .sourcesWindow {
+  margin-bottom: var(--clear);
+}
+.sourceList button.sourceEdge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0;
+  height: 20px;
+  min-height: 0;
+  border: 0;
+  border-block: 1px solid #303947;
+  border-radius: 0;
+  background: #1c242e;
+  color: #abc0d0;
+  overflow-anchor: none;
+}
+.sourceList button.sourceEdge:disabled {
+  opacity: 1;
+  color: #566476;
+}
+.sourceList button.sourceEdge:enabled:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: #22323c;
+}
+.sourceEdge.bottom {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+.sourceEdge.bottom svg {
+  transform: rotate(180deg);
+}
+.sourceList .sourceBar > .listHeading {
   margin-top: 0;
 }
 .sourceLine {

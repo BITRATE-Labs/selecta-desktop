@@ -2,6 +2,7 @@
 import type { Imported } from "./music";
 import type { Song } from "./api";
 import { isMemory } from "./markers.ts";
+import { playCount } from "./library-catalog.ts";
 export function nativeRows(items: Record<string, Imported>): Song[] {
   return Object.entries(items).map(([id, source]) => {
     const f = source.fields;
@@ -23,7 +24,7 @@ export function nativeRows(items: Record<string, Imported>): Song[] {
       unavailable: source.issue || undefined,
       tagged,
       localPlays: 0,
-      sourcePlays: Math.max(0, Number(f.PlayCount) || 0),
+      sourcePlays: playCount(f.PlayCount),
       marks: {
         bpm: tagged ? rate : 120,
         grid: 0,

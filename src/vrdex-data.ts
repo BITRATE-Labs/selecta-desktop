@@ -1,3 +1,8 @@
+import {
+  browserTracks,
+  listenStorage,
+  localStorage,
+} from "./window-storage.ts";
 import { getSetting, setSetting } from "./settings-store.ts";
 // Only consume public VRDex fields. No profile, photo, invite or operator
 // credential belongs in a playback link or a saved event preview.
@@ -233,6 +238,23 @@ export function playerUrl(e: VrdexEvent, target: PlayerLink, now: number) {
   );
 }
 const profileKey = "selecta.vrdex.profile.v1";
+// A track edit in another tab never changes a DJ's name or portrait.
+export function watchDjProfile(update: () => void) {
+  window.addEventListener("selecta-profile", update);
+  const stop = listenStorage((key) => {
+    if (
+      !browserTracks ||
+      key === null ||
+      key === profileKey ||
+      key === "selecta-room-name"
+    )
+      update();
+  });
+  return () => {
+    window.removeEventListener("selecta-profile", update);
+    stop();
+  };
+}
 export function getVrdexProfile(): VrdexProfile | null {
   try {
     const value: unknown = JSON.parse(

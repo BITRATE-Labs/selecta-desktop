@@ -3,6 +3,8 @@
 mod ingest;
 mod mcp;
 mod moments;
+#[cfg(test)]
+mod profiles_tests;
 
 use anyhow::{Context, Result, bail, ensure};
 use selecta_engine::{
@@ -12,6 +14,7 @@ use selecta_engine::{
 use selecta_room::{
     Library,
     playlists::{self, Edit, List},
+    profiles::Book as Profile,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,7 +22,7 @@ use std::{
     collections::HashMap,
     env, fs,
     io::{self, BufRead, BufReader, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 fn print(value: &Value) -> Result<()> {
@@ -36,7 +39,7 @@ fn main() {
 }
 
 struct Book {
-    root: PathBuf,
+    profile: Profile,
     data: Value,
     lib: Library,
     warning: String,
@@ -48,8 +51,9 @@ fn initial() -> Value {
 
 #[test]
 fn marker_notes_stay_out_of_tool_playlist_views() -> Result<()> {
+    let dir = tempfile::tempdir()?;
     let book = Book {
-        root: PathBuf::new(),
+        profile: Profile::open(dir.path())?,
         lib: Library::default(),
         warning: String::new(),
         data: json!({"catalog":{
@@ -75,10 +79,13 @@ fn valid_take(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+fn current_profile(app: &Path) -> Result<Profile> {
+    Profile::open(&selecta_room::version::data_dir(app))
+}
+
 impl Book {
-    fn open(app: PathBuf) -> Result<Self> {
-        let root = selecta_room::version::data_dir(&app);
-        let (data, warning) = playlists::open::<Value>(&root, false)?;
+    fn open(app: &Path, profile: &Profile) -> Result<Self> {
+        let (data, warning) = playlists::open::<Value>(&profile.root(), false)?;
         let data = data.unwrap_or_else(initial);
         ensure!(
             data["entries"].is_array() && data["favorites"].is_object() && data["links"].is_array(),
@@ -91,9 +98,9 @@ impl Book {
         }
         lib.entries
             .write()
-            .retain(|_, e| !selecta_room::version::bundled(&app, &e.path));
+            .retain(|_, e| !selecta_room::version::bundled(app, &e.path));
         Ok(Self {
-            root,
+            profile: profile.clone(),
             data,
             lib,
             warning,
@@ -102,7 +109,7 @@ impl Book {
 
     fn take(&self, name: &str) -> Result<PathBuf> {
         ensure!(valid_take(name), "Use an exact name from history");
-        let dir = self.root.join("Takes").join(name);
+        let dir = self.profile.root().join("Takes").join(name);
         ensure!(
             dir.is_dir() && !fs::symlink_metadata(&dir)?.file_type().is_symlink(),
             "Unknown take"
@@ -124,7 +131,7 @@ impl Book {
 
     fn history(&self) -> Result<Value> {
         let mut items = Vec::new();
-        let folder = self.root.join("Takes");
+        let folder = self.profile.root().join("Takes");
         if folder.try_exists()? {
             for found in fs::read_dir(folder)? {
                 let entry = found?;
@@ -154,7 +161,7 @@ impl Book {
 
     fn tracks(&self, query: &str) -> Result<Value> {
         let mut plays = HashMap::<Id, u64>::new();
-        let log = self.root.join("plays.log");
+        let log = self.profile.root().join("plays.log");
         if log.try_exists()? {
             for line in BufReader::new(fs::File::open(log)?).lines() {
                 if let Ok(id) = Id::try_from(line?) {
@@ -247,7 +254,12 @@ impl Book {
     }
 
     fn save(&self) -> Result<()> {
-        playlists::save(&self.root, &serde_json::to_vec_pretty(&self.data)?, false)
+        self.profile.check_current()?;
+        playlists::save(
+            &self.profile.root(),
+            &serde_json::to_vec_pretty(&self.data)?,
+            false,
+        )
     }
     fn edit(mut self, edit: Edit, token: Option<&str>) -> Result<Value> {
         let (mut native, linked) = self.lists()?;
@@ -262,7 +274,14 @@ impl Book {
         let changed = edit.apply(&mut native, &linked, &self.lib, key)?;
         let old = before.iter().find(|l| l.key == changed);
         let next = native.iter().find(|l| l.key == changed);
-        let preview = hash(json!([seed, next]))?;
+        // Two profiles can have identical playlists. A confirmation is
+        // valid only in the profile whose library supplied the preview.
+        let preview = hash(json!([
+            self.profile.root(),
+            self.profile.revision(),
+            seed,
+            next
+        ]))?;
         if let Some(s) = token {
             ensure!(
                 s == preview,
@@ -323,6 +342,47 @@ fn parse_edit(args: &[String]) -> Result<Edit> {
     })
 }
 
+fn edit_locks(profile: &Profile) -> Result<(fs::File, fs::File)> {
+    let installation = profile.writer()?;
+    let collection = match playlists::writer(&profile.root()) {
+        Err(_) if playlists::in_tray(profile.base()) => {
+            bail!("This library is in use. Quit Selecta from the tray before editing playlists")
+        }
+        result => result?,
+    };
+    Ok((collection, installation))
+}
+
+fn playlist_command(app: PathBuf, rest: &[String], warning: &mut String) -> Result<Value> {
+    // Pin before waiting for input, then lock and check again before reading.
+    let profile = current_profile(&app)?;
+    let (token, parts) = match rest {
+        [flag, token, more @ ..] if flag == "--apply" => (Some(token.as_str()), more),
+        _ => (None, rest),
+    };
+    enum Action {
+        Ingest(Value),
+        Edit(Edit),
+    }
+    let action = if parts == ["ingest"] {
+        Action::Ingest(serde_json::from_reader(io::stdin().lock())?)
+    } else {
+        Action::Edit(parse_edit(parts)?)
+    };
+    let _locks = token.map(|_| edit_locks(&profile)).transpose()?;
+    let book = Book::open(&app, &profile)?;
+    // Only the app repairs, so its startup message always reaches the DJ.
+    ensure!(
+        token.is_none() || book.warning.is_empty(),
+        "Your library file is damaged or missing. Open Selecta to restore the last good copy, then preview again. No files were changed"
+    );
+    warning.clone_from(&book.warning);
+    match action {
+        Action::Ingest(request) => book.ingest(app, request, token),
+        Action::Edit(edit) => book.edit(edit, token),
+    }
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
@@ -332,7 +392,7 @@ fn run() -> Result<()> {
         .context("Missing application directory")?
         .to_path_buf();
     if command == "mcp" {
-        return mcp::run(mcp::profile(&app, rest)?);
+        return mcp::run(&app, rest);
     }
     let mut warning = String::new();
     let mut output = if matches!(command, "help" | "--help" | "-h") {
@@ -343,37 +403,9 @@ fn run() -> Result<()> {
     } else if command == "version" && rest.is_empty() {
         json!({"build":selecta_room::version::Build::default()})
     } else if command == "playlist" {
-        let (token, parts) = match rest {
-            [flag, token, more @ ..] if flag == "--apply" => (Some(token.as_str()), more),
-            _ => (None, rest),
-        };
-        let ingest = parts == ["ingest"];
-        let request = if ingest {
-            Some(serde_json::from_reader::<_, Value>(io::stdin().lock())?)
-        } else {
-            None
-        };
-        let _writer = if token.is_some() {
-            let root = selecta_room::version::data_dir(&app);
-            fs::create_dir_all(&root)?;
-            Some(playlists::writer(&root)?)
-        } else {
-            None
-        };
-        let book = Book::open(app.clone())?;
-        // Only the app repairs, so its startup message always reaches the DJ.
-        ensure!(
-            token.is_none() || book.warning.is_empty(),
-            "Your library file is damaged or missing. Open Selecta to restore the last good copy, then preview again. No files were changed"
-        );
-        warning.clone_from(&book.warning);
-        if let Some(request) = request {
-            book.ingest(app, request, token)?
-        } else {
-            book.edit(parse_edit(parts)?, token)?
-        }
+        playlist_command(app, rest, &mut warning)?
     } else {
-        let book = Book::open(app)?;
+        let book = Book::open(&app, &current_profile(&app)?)?;
         warning.clone_from(&book.warning);
         match (command, rest) {
             ("tracks", terms) => book.tracks(&terms.join(" "))?,

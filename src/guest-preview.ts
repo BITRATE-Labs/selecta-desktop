@@ -2,6 +2,12 @@
 // through admission so a late cancellation cannot disconnect a newer room.
 let lastAttempt = 0;
 
+// A link can open a room without an explicit play gesture. Preserve mute
+// and any quieter listening level. The preview slider can still raise it.
+export function initialRoomVolume(speakers: number) {
+  return Number.isFinite(speakers) ? Math.max(0, Math.min(0.5, speakers)) : 0;
+}
+
 export function guestPreview(
   resolve: () => Promise<string>,
   send: (cmd: string, args: Record<string, unknown>) => Promise<void>,

@@ -183,6 +183,90 @@ fn queued_master_handoff_preserves_both_wide_endpoints() {
 }
 
 #[test]
+fn adopting_an_imported_grid_keeps_an_unstarted_deck_at_its_corrected_cue() {
+    let mut b = Board::default();
+    load(&mut b, 0, 174., false);
+    let mut grid = Change::new(0, Op::Grid, 0.).on(&b.decks[0]);
+    grid.automatic_grid = true;
+    grid.marks = Some(Marks {
+        cue: 50000.,
+        grid: 80.,
+        ..b.decks[0].marks
+    });
+    let mut parked = b;
+    act(&mut parked, 0, Op::Seek, 0.);
+    let mut opener = grid;
+    opener.start_at_zero = true;
+    parked.apply(Actor::Solo, opener).unwrap();
+    assert_eq!(parked.decks[0].pos, 0.);
+    b.apply(Actor::Solo, grid).unwrap();
+    assert_eq!(b.decks[0].pos, 50000.);
+    assert!(!b.decks[0].playing);
+    act(&mut b, 0, Op::Play, 1.);
+    assert!(b.apply(Actor::Solo, grid).is_err());
+    act(&mut b, 0, Op::Pause, 0.);
+    assert!(b.apply(Actor::Solo, grid).is_err());
+}
+
+#[test]
+fn backspin_between_controller_reports_is_continuous_and_preserves_distance() {
+    for step in [240, 480, 720, 960] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., false);
+        act(&mut b, 0, Op::Seek, 200_000.);
+        act(&mut b, 0, Op::Touch, 1.);
+        for _ in 0..30 {
+            let mut wheel = Change::new(0, Op::Wheel, -900.).on(&b.decks[0]);
+            wheel.jog_breaks_sync = Some(false);
+            b.apply(Actor::Solo, wheel).unwrap();
+            b.advance(step - 1);
+            assert!(b.decks[0].velocity(0.) < 0., "silent gap at {step} frames");
+            b.advance(1);
+        }
+        b.advance(4800);
+        assert!((b.decks[0].pos - (200_000. - 30. * 900.)).abs() < 0.01);
+        assert_eq!(b.decks[0].velocity(0.), 0.);
+    }
+}
+
+#[test]
+fn fast_rewind_lands_on_release_and_never_steals_slip_or_a_platter() {
+    for playing in [false, true] {
+        for delay in [0, 512, 5000] {
+            let mut b = Board::default();
+            load(&mut b, 0, 174., false);
+            act(&mut b, 0, Op::Seek, 200_000.);
+            if playing {
+                act(&mut b, 0, Op::Play, 1.);
+            }
+            let mut end = Change::new(0, Op::EndScrub, 0.).on(&b.decks[0]);
+            end.scrub_end = Some(0);
+            let starts = b.decks[0].starts;
+            if delay != 0 {
+                act(&mut b, 0, Op::Scrub, -7.);
+                b.advance(delay);
+            }
+            b.apply(Actor::Solo, end).unwrap();
+            assert_eq!(b.decks[0].pos, 0.);
+            assert_eq!(b.decks[0].playing, playing);
+            assert_eq!(b.decks[0].starts, starts);
+            assert!(b.decks[0].jog.empty());
+            act(&mut b, 0, Op::Touch, 1.);
+            end.scrub_end = Some(50_000);
+            b.apply(Actor::Solo, end).unwrap();
+            assert!(b.decks[0].jog.touch);
+            assert_eq!(b.decks[0].pos, 0.);
+            act(&mut b, 0, Op::Touch, 0.);
+            act(&mut b, 0, Op::Slip, 1.);
+            act(&mut b, 0, Op::Scrub, -7.);
+            b.advance(700);
+            b.apply(Actor::Solo, end).unwrap();
+            assert_eq!(b.decks[0].pos, if playing { 700. } else { 50_000. });
+        }
+    }
+}
+
+#[test]
 fn waveform_release_keeps_the_rendered_frame_and_clears_velocity() {
     for playing in [false, true] {
         for (op, value) in [(Op::Scrub, 7.), (Op::Scrub, -7.), (Op::ScrubTo, 77777.)] {
@@ -533,6 +617,39 @@ fn align_moves_the_second_deck_even_when_it_is_the_tempo_master() {
         assert!(b.apply(Actor::Solo, m).is_err());
         assert_eq!(b.decks, aligned);
     }
+}
+
+#[test]
+fn smart_load_closes_the_fader_only_when_alignment_starts_the_new_track() {
+    let mut b = pair();
+    act(&mut b, 1, Op::Pause, 0.);
+    act(&mut b, 1, Op::Fader, 0.75);
+    load(&mut b, 1, 160., true);
+    let anchor = b.decks[2];
+    let mut align = Change::new(1, Op::AlignPoint, 170_000.).on(&b.decks[1]);
+    align.mute_on_load = true;
+    align.align = Some(Alignment {
+        leader: 2,
+        id: anchor.id,
+        rev: anchor.rev,
+        at: 110_000.,
+    });
+    assert!(!b.decks[1].playing);
+    assert_eq!(b.decks[1].fader, 0.75);
+    let mut stale = b;
+    act(&mut stale, 2, Op::Pause, 0.);
+    assert!(stale.apply(Actor::Solo, align).is_err());
+    assert!(!stale.decks[1].playing);
+    assert_eq!(stale.decks[1].fader, 0.75);
+    let mut changed = b;
+    act(&mut changed, 1, Op::Play, 1.);
+    assert!(changed.apply(Actor::Solo, align).is_err());
+    assert_eq!(changed.decks[1].fader, 0.75);
+    b.apply(Actor::Solo, align).unwrap();
+    assert!(b.decks[1].playing);
+    assert_eq!(b.decks[1].fader, 0.);
+    assert_eq!(b.decks[2], anchor);
+    aligned(&b);
 }
 
 #[test]

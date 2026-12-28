@@ -111,6 +111,14 @@ impl Entry {
         art
     }
 
+    fn identify_tag(&mut self, key: &str, value: &str) {
+        if matches!(key, "isrc" | "tsrc") {
+            self.meta.insert("ISRC".into(), value.to_owned());
+        } else if let Some(id) = track_number(key, value) {
+            self.meta.insert("BeatportTag".into(), id.to_owned());
+        }
+    }
+
     fn apply_tag(&mut self, tag: &Tag) {
         let value = tag.value.to_string().trim_matches('\0').trim().to_owned();
         if value.is_empty() {
@@ -118,10 +126,9 @@ impl Entry {
         }
         let key = tag.key.to_ascii_lowercase();
         let key = key.strip_prefix("txxx:").unwrap_or(&key).trim();
-        if matches!(key, "isrc" | "tsrc") {
-            self.meta.insert("ISRC".into(), value.clone());
-        } else if let Some(id) = track_number(key, &value) {
-            self.meta.insert("BeatportTag".into(), id.to_owned());
+        self.identify_tag(key, &value);
+        if tag.std_key == Some(Key::Comment) && playback_comment(&value) {
+            return;
         }
         if let Some(column) = library_column(tag.std_key) {
             if tag.std_key == Some(Key::ReleaseDate) {
@@ -172,6 +179,26 @@ impl Entry {
     }
 }
 
+// ID3 stores gapless timing (iTunSMPB) and level data (iTunNORM) in
+// comment frames. The decoder can return just the payload without its label.
+fn playback_comment(value: &str) -> bool {
+    let mut words = value.split_ascii_whitespace();
+    let mut timing = false;
+    for i in 0..12 {
+        let Some(word) = words.next() else {
+            return i == 10 && !timing;
+        };
+        if i == 3 {
+            timing = word.len() == 16;
+        }
+        let width = if i == 3 && timing { 16 } else { 8 };
+        if word.len() != width || !word.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return false;
+        }
+    }
+    timing && words.next().is_none()
+}
+
 fn library_column(key: Option<Key>) -> Option<&'static str> {
     Some(match key? {
         Key::Album => "Album",
@@ -213,6 +240,19 @@ fn track_number<'a>(key: &str, value: &'a str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_data_is_not_a_dj_comment() {
+        let mut fields = ["0000000a"; 12];
+        fields[3] = "0000000000012345";
+        let timing = fields.join(" ");
+        let level = "00000ABC ".repeat(10);
+        assert!(playback_comment(&timing));
+        assert!(playback_comment(&level));
+        assert!(!playback_comment("deadbeef 1234abcd"));
+        assert!(!playback_comment(&format!("Cue after {timing}")));
+        assert!(!playback_comment(&format!("{level}end")));
+    }
 
     #[test]
     fn beatport_fields_and_links_store_only_the_same_track_number() {

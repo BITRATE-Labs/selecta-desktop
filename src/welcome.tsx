@@ -37,7 +37,14 @@ export function StartOptions({
   disabled: boolean;
 }) {
   const check = (
-    key: "listed" | "requests" | "reactions" | "openControl",
+    key:
+      | "listed"
+      | "requests"
+      | "reactions"
+      | "openControl"
+      | "splitDecks"
+      | "askLibrary"
+      | "offerTheme",
     label: string,
   ) => (
     <label className="check">
@@ -45,7 +52,7 @@ export function StartOptions({
         type="checkbox"
         data-id={"start-" + key}
         disabled={disabled}
-        checked={value[key]}
+        checked={!!value[key]}
         onChange={(e) => change({ ...value, [key]: e.target.checked })}
       />
       {label}
@@ -64,7 +71,10 @@ export function StartOptions({
         />
       </label>
       {check("listed", "List publicly")}
+      {check("splitDecks", "Assign decks to each DJ on join")}
       {check("openControl", "Let all DJs control every deck")}
+      {check("offerTheme", "Offer my theme to guests")}
+      {check("askLibrary", "Ask joining DJs to share their libraries")}
       {check("requests", "Allow requests to play")}
       {check("reactions", "Allow reactions")}
     </fieldset>

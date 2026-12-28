@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { send, type Health, type Trouble } from "./api";
 import { desktop } from "./computers";
 import { fitCanvas } from "./fit-canvas";
+import { watchReadings } from "./health-readings";
 import { Icon } from "./icons";
 import {
   loadAt,
@@ -22,8 +23,8 @@ const time = (at: number) =>
   new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** Warnings whose number is not among the panel's readings. */
 const unread = new Set(["room-behind", "room-link", "disk-slow"]);
-// A warning that returns after it cleared is a new one.
-const key = (t: Trouble) => t.kind + t.since;
+// Dismiss this incident only. A recurrence or a new severity gets its own warning.
+const key = (t: Trouble) => `${t.kind}:${t.since}:${t.serious}`;
 
 const tones = { "": "", high: "#ffbd55", over: "#ff7182" };
 /** The bar, and a line for the recent worst, on whole pixels. */
@@ -83,6 +84,74 @@ function LoadMeter({ running, open }: { running: boolean; open: () => void }) {
   );
 }
 
+// Watch the room left for words only while a warning is present. The
+// compact style keeps the label's dimensions and accessible name intact.
+function fitWarning(label: HTMLSpanElement | null) {
+  if (!label) return;
+  const line = label.parentElement!;
+  const observer = new ResizeObserver(([{ contentRect }]) => {
+    line.toggleAttribute("data-compact", contentRect.width < 56);
+  });
+  observer.observe(label);
+  return () => observer.disconnect();
+}
+
+function HealthWarning({
+  left,
+  open,
+  dismiss,
+}: {
+  left: Trouble[];
+  open: () => void;
+  dismiss: (item: Trouble) => void;
+}) {
+  const top = left[0];
+  return (
+    // Keep the live region mounted so screen readers hear new warnings.
+    <span
+      className={"healthNote" + (top?.serious ? " serious" : "")}
+      role={top?.serious ? "alert" : "status"}
+    >
+      {top && (
+        <>
+          <button
+            className="trouble"
+            data-agent="health"
+            data-kinds={left.map((t) => t.kind).join(" ")}
+            data-hint={top.text}
+            aria-haspopup="dialog"
+            onClick={open}
+          >
+            <Icon name={top.serious ? "stopSign" : "warning"} size={14} />
+            <span ref={fitWarning}>{top.text}</span>
+            {left.length > 1 && (
+              <small aria-label={`and ${left.length - 1} more`}>
+                +{left.length - 1}
+              </small>
+            )}
+          </button>
+          <button
+            className="dismissTrouble"
+            data-id="health-dismiss"
+            aria-label="Dismiss warning"
+            data-hint="Dismiss warning"
+            onClick={({ currentTarget }) => {
+              if (left.length === 1)
+                currentTarget
+                  .closest(".health")
+                  ?.querySelector<HTMLButtonElement>(".loadMeter")
+                  ?.focus({ preventScroll: true });
+              dismiss(top);
+            }}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
 export function HealthLine({
   items = [],
   meter,
@@ -96,31 +165,20 @@ export function HealthLine({
 }) {
   const [open, show] = useState(false);
   const [hidden, hide] = useState<string[]>([]);
-  const left = items.filter((t) => t.serious || !hidden.includes(key(t)));
-  const top = left[0];
+  const left = items.filter((t) => !hidden.includes(key(t)));
   return (
     <div className="health">
-      {/* Always here, so a screen reader hears each new sentence once. */}
-      <span className="healthNote" role={top?.serious ? "alert" : "status"}>
-        {top && (
-          <button
-            className={"trouble" + (top.serious ? " serious" : "")}
-            data-agent="health"
-            data-kinds={items.map((t) => t.kind).join(" ")}
-            data-hint={top.text}
-            aria-haspopup="dialog"
-            onClick={() => show(true)}
-          >
-            <Icon name={top.serious ? "stopSign" : "warning"} size={14} />
-            <span>{top.text}</span>
-            {left.length > 1 && (
-              <small aria-label={`and ${left.length - 1} more`}>
-                +{left.length - 1}
-              </small>
-            )}
-          </button>
-        )}
-      </span>
+      <HealthWarning
+        left={left}
+        open={() => show(true)}
+        dismiss={(current) =>
+          hide(
+            items
+              .map(key)
+              .filter((id) => id === key(current) || hidden.includes(id)),
+          )
+        }
+      />
       {meter && desktop() && (
         <LoadMeter running={running} open={() => show(true)} />
       )}
@@ -172,7 +230,7 @@ export function HealthLine({
               >
                 Diagnostics…
               </button>
-              {left.some((t) => !t.serious) && (
+              {left.length > 0 && (
                 <button
                   data-id="health-hide"
                   onClick={() => {
@@ -180,7 +238,9 @@ export function HealthLine({
                     show(false);
                   }}
                 >
-                  Hide warning
+                  {left.length === 1
+                    ? "Dismiss warning"
+                    : "Dismiss all warnings"}
                 </button>
               )}
             </div>
@@ -191,25 +251,19 @@ export function HealthLine({
   );
 }
 
-/** Read once a second, and only while the panel is open. */
 function useNumbers() {
-  const [numbers, show] = useState<Health["numbers"]>();
-  useEffect(() => {
-    let timer = 0,
-      open = true;
-    const read = () =>
-      void send<{ health: Health } | null>("diagnostics", { action: "status" })
-        .then((v) => open && v && show(v.health.numbers))
-        .catch(() => {})
-        .finally(() => {
-          if (open) timer = window.setTimeout(read, 1000);
-        });
-    read();
-    return () => {
-      open = false;
-      window.clearTimeout(timer);
-    };
-  }, []);
+  const [numbers, show] = useState<Health["numbers"] | null>();
+  useEffect(
+    () =>
+      watchReadings(
+        () =>
+          send<{ health: Health } | null>("diagnostics", {
+            action: "performance",
+          }),
+        show,
+      ),
+    [],
+  );
   return numbers;
 }
 /** Only what can slow this PC down. Mains power says nothing. */
@@ -221,12 +275,26 @@ const power = (n: Health["numbers"]) =>
   ]
     .filter(Boolean)
     .join(", ");
-const share = (v?: number | null) => (v == null ? "…" : v + "%");
-const size = (mb?: number | null) => (mb == null ? "…" : memorySize(mb));
+const share = (v?: number | null) => (v == null ? "Unavailable" : v + "%");
 
 function Readings() {
   const n = useNumbers();
-  if (!n) return <section className="healthNow" />;
+  if (!n)
+    return (
+      <section className="healthNow">
+        <h3>
+          Load
+          <span role="status">
+            {n === null ? "Readings unavailable" : "Measuring…"}
+          </span>
+        </h3>
+      </section>
+    );
+  const missing = n.selecta_sampling ? (
+    <span role="status">Measuring…</span>
+  ) : (
+    "Unavailable"
+  );
   const line = loadLine(n.sound_history, 60, 300, 50);
   return (
     <section className="healthNow">
@@ -298,16 +366,16 @@ function Readings() {
         <tbody>
           <tr>
             <th scope="row">Processor</th>
-            <td>{share(n.selecta_cpu)}</td>
+            <td>{n.selecta_cpu == null ? missing : share(n.selecta_cpu)}</td>
             <td>{share(n.cpu)}</td>
           </tr>
           <tr>
             <th scope="row">Memory</th>
-            <td>{size(n.selecta_mb)}</td>
+            <td>{n.selecta_mb == null ? missing : memorySize(n.selecta_mb)}</td>
             <td>
               {n.total_mb == null || n.free_mb == null
-                ? "…"
-                : `${size(n.total_mb - n.free_mb)} of ${size(n.total_mb)}`}
+                ? "Unavailable"
+                : `${memorySize(n.total_mb - n.free_mb)} of ${memorySize(n.total_mb)}`}
             </td>
           </tr>
         </tbody>

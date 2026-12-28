@@ -64,6 +64,8 @@ export function freeName(
 
 export type Fields = Record<string, string>;
 export type Imported = {
+  /** Loaded deck only. Original memory cue frame to its matching phrase. */
+  memoryBeats?: ReadonlyMap<number, number>;
   fields: Fields;
   cues: Cue[];
   tempos: Fields[];
@@ -71,6 +73,10 @@ export type Imported = {
   issue: string;
 };
 export type Edits = {
+  selecta_grid?: boolean;
+  source_grid?: { bpm: number; grid: number; has_grid: boolean };
+  follows_linked?: string[];
+  linked_grid?: { bpm: number; grid: number; length: number };
   phrase_anchor?: number | null;
   primary_drop?: number | null;
   phrases?: import("./api").PhraseOverride[];
@@ -126,6 +132,7 @@ export const linkSource = (key: "xml" | Provider): Source => ({
   name: key === "xml" ? "Rekordbox" : providerNames[key],
 });
 export type Catalog = {
+  track_tags?: import("./track-tags").TagLibrary;
   folders?: { key: string; name: string }[];
   shelf?: Record<
     string,
@@ -160,6 +167,7 @@ export type Catalog = {
   previews_off?: boolean;
   source_paused?: boolean;
   native_ids?: Record<string, { id: string; stamp: string }>;
+  replaced?: Record<string, string>;
   linked?: LinkedLibrary | null;
   collections?: Partial<
     Record<
@@ -226,6 +234,11 @@ function withShelf(lib: Library, sources: Sources): Library {
   };
 }
 
+export function playCount(value?: string) {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 function importedTracks(sources: Sources) {
   const raw: Record<string, Imported> = {};
   const from: Record<string, Source> = {};
@@ -239,7 +252,17 @@ function importedTracks(sources: Sources) {
       }));
       from[id] ??= source;
       raw[id] = earlier
-        ? { ...earlier, cues: [...earlier.cues, ...cues] }
+        ? {
+            ...earlier,
+            cues: [...earlier.cues, ...cues],
+            fields: {
+              ...earlier.fields,
+              PlayCount: String(
+                playCount(earlier.fields.PlayCount) +
+                  playCount(item.fields.PlayCount),
+              ),
+            },
+          }
         : { ...item, cues };
     }
   }
@@ -285,6 +308,10 @@ function referenceRow(id: string, label?: Reference): Song | undefined {
       meta: label.seconds ? { TotalTime: label.seconds } : {},
       unavailable: "No local audio",
       away: label.from,
+      ...(Object.keys(label).some((k) => k.startsWith("submitted:mine-")) && {
+        roomContribution: true,
+        unavailable: "Waiting for a shared copy",
+      }),
     };
   }
   return providerRow(id, label);
@@ -307,7 +334,7 @@ function playlistSongs(lib: Library) {
   return songs;
 }
 
-function privateTracks(catalog: Catalog | undefined, sources: Sources) {
+export function privateTracks(catalog: Catalog | undefined, sources: Sources) {
   const locked = new Set(catalog?.private_lists);
   const privateMarks = new Set(catalog?.private_tracks);
   // Covered by an earlier version, or kept from its private playlist.
@@ -324,7 +351,16 @@ function privateTracks(catalog: Catalog | undefined, sources: Sources) {
     if (locked.has(list.key))
       for (const row of list.rows) privateFromList.add(row.id);
   }
-  return { privateMarks, covered, privateFromList };
+  // An identical recording elsewhere can be covered without being a member.
+  // Unlike a member, that version can be explicitly unlocked on its own.
+  const protectedByList = (id: string) => {
+    const source = catalog?.private_from?.[id];
+    return (
+      privateFromList.has(id) ||
+      (!!source && (locked.has(source) || privateFromList.has(source)))
+    );
+  };
+  return { privateMarks, covered, privateFromList, protectedByList };
 }
 
 function addMissingImports(songs: Song[], raw: Record<string, Imported>) {
@@ -354,10 +390,8 @@ export function decorate(lib: Library): Library {
   lib = withShelf(lib, sources);
   const { raw, from } = importedTracks(sources);
   const songs = playlistSongs(lib);
-  const { privateMarks, covered, privateFromList } = privateTracks(
-    lib.catalog,
-    sources,
-  );
+  const { privateMarks, covered, privateFromList, protectedByList } =
+    privateTracks(lib.catalog, sources);
   const vault = new Set(lib.catalog?.selecta_vault);
   addMissingImports(songs, raw);
   const demos = new Set([lib.demos, lib.practice].flat());
@@ -374,33 +408,47 @@ export function decorate(lib: Library): Library {
     songs: songs.map((s) => {
       const source = raw[s.id],
         meta = { ...s.meta, ...source?.fields };
+      const privateList = protectedByList(s.id);
       return {
         ...s,
         vaulted: vault.has(s.id),
+        vaultFile: vault.has(s.id)
+          ? lib.catalog?.selecta_files?.[s.id]
+          : undefined,
         privateTrack:
-          privateMarks.has(s.id) ||
-          (covered.has(s.id) && !privateFromList.has(s.id)),
-        privateList: privateFromList.has(s.id),
+          privateMarks.has(s.id) || (covered.has(s.id) && !privateList),
+        privateList,
+        inheritedLock:
+          covered.has(s.id) &&
+          !privateMarks.has(s.id) &&
+          !privateFromList.has(s.id),
         meta,
         mine: lib.catalog?.local[s.id],
         notes: lib.catalog?.notes?.[s.id],
         source,
         from: from[s.id] ?? whence(s),
         localPlays: lib.totals?.[s.id] ?? 0,
-        sourcePlays: Math.max(0, Number(meta.PlayCount) || 0),
+        sourcePlays: playCount(meta.PlayCount),
       };
     }),
   };
 }
 export function reconcilePlays(lib: Library, recent: [string, number][]) {
-  const map = new Map(recent);
-  if (!recent.some(([key, n]) => n > (lib.totals?.[key] ?? 0))) return lib;
+  // The recent window overlaps older snapshots. A newer play on one
+  // deck must not roll another deck's running total backwards.
+  let map: Map<string, number> | undefined;
+  for (const [id, n] of recent) {
+    if (n > (map?.get(id) ?? lib.totals?.[id] ?? 0))
+      (map ??= new Map()).set(id, n);
+  }
+  if (!map) return lib;
   return {
     ...lib,
-    totals: { ...lib.totals, ...Object.fromEntries(recent) },
+    totals: { ...lib.totals, ...Object.fromEntries(map) },
     songs: lib.songs.map((s) =>
       map.has(s.id) ? { ...s, localPlays: map.get(s.id) } : s,
     ),
   };
 }
-export const djPlays = (s: Song) => (s.localPlays ?? 0) + (s.sourcePlays ?? 0);
+export const djPlays = (s: Song) =>
+  s.recordingPlays ?? (s.localPlays ?? 0) + (s.sourcePlays ?? 0);

@@ -19,6 +19,14 @@ const presets = {
   manual: "Manual · catch",
   hardware: "Hardware only",
 };
+const pickupHelp = {
+  assist:
+    "Selecta can adjust knobs and faders. Move one to take over immediately.",
+  manual:
+    "You control the levels. Move a knob or fader to its on-screen position to take over.",
+  hardware:
+    "Only your controller can move its assigned knobs and faders. They respond immediately.",
+};
 const options = Object.entries(presets).map(([key, name]) => (
   <option value={key} key={key}>
     {name}
@@ -49,7 +57,13 @@ const modes = (
 // Loading then goes straight on air.
 const airing = "Tracks start on load, at the current fader level.";
 function LiveLoadChoice() {
-  const { live, mute } = useChoices();
+  const { live, mute, assisted } = useChoices();
+  const detail = mute
+    ? "Matched tracks start in sync with the fader down."
+    : "Matched tracks start in sync at the current fader level.";
+  const paused = assisted
+    ? "Assisted waits at your chosen start point until you press Play."
+    : "Rekordbox-style waits at the track’s cue point until you press Play.";
   return (
     <div className="setupLiveLoad">
       <button
@@ -62,7 +76,7 @@ function LiveLoadChoice() {
       >
         Live load <span aria-hidden="true">{live ? "On" : "Off"}</span>
       </button>
-      {live && !mute && <small id="live-load-description">{airing}</small>}
+      <small id="live-load-description">{live ? detail : paused}</small>
     </div>
   );
 }
@@ -95,7 +109,7 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
         )}
         {mode !== "classic" && (
           <label>
-            {p.live ? "Preferred start" : "Start at"}
+            {p.live ? "Fallback start" : "Start at"}
             <select
               aria-label="Track start point"
               value={start}
@@ -124,6 +138,16 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
           Start at 0:00 when no other deck is playing
         </label>
       )}
+      {p.live && !wizard && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={p.leadIn}
+            onChange={(e) => changeChoices({ leadIn: e.target.checked })}
+          />
+          Live load one phrase before the incoming drop
+        </label>
+      )}
       {p.live && (
         <label className="check">
           <input
@@ -131,7 +155,16 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
             checked={p.mute}
             onChange={(e) => changeChoices({ mute: e.target.checked })}
           />
-          Start muted
+          {wizard ? (
+            <span>
+              Start muted
+              <small>
+                Selecta lowers the fader on load. Raise it to hear the track.
+              </small>
+            </span>
+          ) : (
+            "Start muted"
+          )}
         </label>
       )}
     </>
@@ -145,6 +178,17 @@ function customPickup(
     Object.keys(p.custom).length ||
     Object.keys(prefs?.overrides ?? {}).length ||
     (prefs && prefs.mode !== (p.policy === "manual" ? "catch" : "instant"))
+  );
+}
+
+function pickupDescription(wizard: boolean, custom: boolean, policy: Policy) {
+  if (!wizard && !custom) return null;
+  return (
+    <small id={wizard ? "setup-pickup-help" : undefined}>
+      {custom
+        ? "Choosing a preset replaces your custom choices."
+        : pickupHelp[policy]}
+    </small>
   );
 }
 
@@ -193,6 +237,7 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
       Controller preset
       <select
         aria-label="Controller preset"
+        aria-describedby={wizard ? "setup-pickup-help" : undefined}
         disabled={!prefs || busy}
         value={custom ? "custom" : p.policy}
         onChange={(e) => {
@@ -215,9 +260,7 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
   return (
     <div className="pickupSettings">
       {selector}
-      {custom ? (
-        <small>Choosing a preset replaces your custom choices.</small>
-      ) : null}
+      {pickupDescription(wizard, !!custom, p.policy)}
       {error && <p role="alert">{error}</p>}
       {!wizard && prefs && (
         <>
@@ -227,8 +270,14 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
               checked={p.ghosts}
               onChange={(e) => changeChoices({ ghosts: e.target.checked })}
             />
-            Show physical positions in red when they differ
+            Show physical positions when they differ
           </label>
+          {p.ghosts && (
+            <div className="pickupLegend">
+              <small data-pickup="catch">Catch · Match first</small>
+              <small data-pickup="instant">Instant · Moves immediately</small>
+            </div>
+          )}
           <label className="check">
             <input
               type="checkbox"

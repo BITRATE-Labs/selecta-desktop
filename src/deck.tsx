@@ -1,16 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { deckTarget } from "./track-placement";
 import { cssSide, waveDeck } from "./api";
-import { useDeckPresentation } from "./deck-presentation";
+import { useDeckPresentation, useRoomView } from "./deck-presentation";
 import { useGridReview } from "./deck-grid";
 import { DeckHeader } from "./deck-header";
 import { deckState, type DeckState, type StripProps } from "./deck-state";
 import { deckTiming } from "./deck-timing";
 import { deckInstruments, tempoRail } from "./deck-transport";
-import { hasFiles } from "./explorer";
 import { Icon } from "./icons";
 import type { Layout, Update } from "./layout";
 import { MarkJumps } from "./mark-call";
-import { acceptsTrack, musicType } from "./track-drag";
 import { changeScale } from "./visible-audio";
 import { Wave } from "./waves";
 
@@ -52,7 +50,7 @@ export function Zoom({
   );
 }
 
-function deckWaves(state: DeckState, notice: ReactNode) {
+function deckWaves(state: DeckState, folded: boolean) {
   const {
     props: { s, i, song, songs, layout, load, canLoad },
     d,
@@ -67,12 +65,13 @@ function deckWaves(state: DeckState, notice: ReactNode) {
     room = s.room,
     wave = waveDeck(d, transfer);
   return (
-    <div className={notice ? "gridReviewWaves" : "deckWaves"}>
-      {!noWave && (
+    <div className="deckWaves">
+      {!folded && !noWave && (
         <Wave
           board={b}
           songs={songs}
           key={d.id + "detail"}
+          stems={s.stems?.decks[i]}
           preparing={waiting && !transfer?.pages}
           d={wave}
           song={song}
@@ -83,7 +82,7 @@ function deckWaves(state: DeckState, notice: ReactNode) {
           load={canLoad && !locked ? () => load(i) : undefined}
         />
       )}
-      {layout.overview && (
+      {(folded || layout.overview) && (
         <Wave
           board={b}
           songs={songs}
@@ -100,7 +99,6 @@ function deckWaves(state: DeckState, notice: ReactNode) {
           readonly={!mine}
         />
       )}
-      {notice}
     </div>
   );
 }
@@ -123,61 +121,35 @@ function markButtons(state: DeckState) {
 }
 
 export function Strip(props: StripProps) {
-  const { i, layout, dropFiles, load, canLoad } = props;
-  const [over, highlight] = useState(false);
+  const { i, layout } = props;
   const presentation = useDeckPresentation(i);
+  const folded = !!(useRoomView().folded & (1 << i));
   const state = deckState(props);
   const { name, locked, jog, error, noWave } = state;
-  const { pendingGrid, notice } = useGridReview(state);
+  const target = deckTarget(props, locked, "deck");
+  const pendingGrid = useGridReview(state);
   const marks = markButtons(state);
   const which = cssSide(i);
   const pitch = presentation ? presentation === "full" : layout.pitch;
   return (
     <section
-      className={"deck " + which + (over && canLoad && !locked ? " over" : "")}
+      className={"deck " + which}
       data-jog={jog}
+      data-compact={folded || undefined}
       data-locked={locked || undefined}
       data-point={"deck" + i}
       aria-label={"Deck " + name + (locked ? ", locked" : "")}
-      onDragOver={(e) => {
-        if (locked) {
-          e.dataTransfer.dropEffect = "none";
-          // The window file importer clears its drop indicator on a
-          // claimed event. A library drag instead needs a rejected event.
-          if (hasFiles(e.dataTransfer)) e.preventDefault();
-          return;
-        }
-        // Take the drop even when the deck is busy, so it can say why.
-        if (
-          hasFiles(e.dataTransfer) ? canLoad : acceptsTrack(e.dataTransfer, i)
-        ) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
-          highlight(true);
-        }
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-          highlight(false);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        highlight(false);
-        if (locked) return;
-        if (hasFiles(e.dataTransfer))
-          dropFiles(i, e.dataTransfer, canLoad, !e.altKey);
-        else if (acceptsTrack(e.dataTransfer, i))
-          load(i, e.dataTransfer.getData(musicType), !e.altKey, e.dataTransfer);
-      }}
+      {...target.handlers}
     >
+      {target.destination}
       <div className="deckBody">
         <DeckHeader state={state} pendingGrid={pendingGrid} />
         {deckTiming(state, marks)}
-        {deckWaves(state, notice)}
+        {deckWaves(state, folded)}
         {error && noWave && <small className="bad warning">{error}</small>}
-        {deckInstruments(state, marks)}
+        {!folded && deckInstruments(state, marks)}
       </div>
-      {pitch && tempoRail(state)}
+      {!folded && pitch && tempoRail(state)}
     </section>
   );
 }

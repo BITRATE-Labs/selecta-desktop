@@ -68,6 +68,38 @@ fn master_device<'a>(
     Ok(device)
 }
 
+pub(super) fn loss_handler(
+    main_lost: bool,
+    state: &Arc<Mutex<Status>>,
+    backup: &Backup,
+    gate: &Arc<AtomicBool>,
+    lost: &Arc<AtomicBool>,
+    route: &Route,
+) -> impl FnMut(cpal::StreamError) + Send + 'static + use<> {
+    let backup = backup.clone();
+    let failed = lost.clone();
+    let gate = gate.clone();
+    let state = state.clone();
+    let route = route.clone();
+    move |e| {
+        gate.store(false, Ordering::Release);
+        let mut x = state.lock();
+        x.separate = false;
+        x.desktop.stop();
+        if main_lost {
+            failed.store(true, Ordering::Release);
+            backup.start();
+            x.running = false;
+            x.continuing = true;
+            x.error = RETRY_NOTICE.into();
+            drop(x);
+            Source::pause_review(&route);
+        } else if !x.continuing {
+            x.error = format!("Phones disconnected. Cue muted. Retry in Audio. {e}");
+        }
+    }
+}
+
 pub(super) fn open(
     mut choice: Choice,
     route: &Route,
@@ -91,30 +123,7 @@ pub(super) fn open(
     let (tx, rx) = bounded::<Stereo>(1920);
     let gate = Arc::new(AtomicBool::new(second || pair > 0));
     let lost = Arc::new(AtomicBool::new(false));
-    let on_loss = |main_lost: bool| {
-        let backup = backup.clone();
-        let failed = lost.clone();
-        let gate = gate.clone();
-        let state = state.clone();
-        move |e: cpal::StreamError| {
-            gate.store(false, Ordering::Release);
-            let mut x = state.lock();
-            x.separate = false;
-            x.desktop.stop();
-            if main_lost {
-                failed.store(true, Ordering::Release);
-                backup.start();
-                x.running = false;
-                x.continuing = true;
-                x.error = RETRY_NOTICE.into();
-                return;
-            }
-            if x.continuing {
-                return;
-            }
-            x.error = format!("Phones disconnected. Cue muted. Retry in Audio. {e}");
-        }
-    };
+    let on_loss = |main| loss_handler(main, state, &backup, &gate, &lost, route);
     if second {
         let (info, device, config) = endpoint(&devices, &choice.phones)?;
         ensure!(

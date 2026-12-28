@@ -218,6 +218,78 @@
   object-fit: cover;
   display: block;
 }
+.vjFrame,
+.deckProgram,
+.vlIsolated {
+  position: relative;
+}
+.stageLoading {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  gap: 6px;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 12px);
+  padding: 6px 10px 8px;
+  background: #0b1019ec;
+  border: 1px solid #425063;
+  border-radius: 3px;
+  color: #e4edf7;
+  font-size: 0.92rem;
+  font-weight: 600;
+  pointer-events: none;
+  animation: stage-reveal 140ms step-end;
+}
+.stageLoading b {
+  color: #90eadc;
+  font: 0.95em var(--mono);
+  white-space: nowrap;
+}
+.stageLoading i {
+  grid-column: 1 / -1;
+  height: 3px;
+  background: #425063;
+  overflow: hidden;
+  position: relative;
+}
+.stageLoading i span {
+  display: block;
+  height: 100%;
+  background: #90eadc;
+}
+.stageLoading i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, #90eadc, transparent);
+  animation: stage-working 1.4s ease-in-out infinite;
+}
+@keyframes stage-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes stage-working {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stageLoading i::after {
+    animation: none;
+  }
+}
+
 .vjFrame {
   background: black;
   min-height: 0;
@@ -243,6 +315,8 @@
 }
 .vjVisuals {
   display: grid;
+  min-height: 0;
+  grid-auto-rows: minmax(66px, 1fr);
   grid-template-columns: repeat(var(--across, 3), minmax(0, 1fr));
   gap: 8px;
 }
@@ -273,7 +347,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* In a short window crop the tile, keeping the name and switch reachable. */
+.vjRight .vjRow {
+  flex: none;
+}
+.vjVisuals .vjTile button:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  height: 100%;
+  gap: 0;
+}
+.vjVisuals .vjTile img {
+  min-height: 0;
+  flex: 1 1 auto;
+}
 .vjVisuals .vjTile button:first-child > span {
+  flex: none;
   padding-right: 34px;
 }
 .vjTile small {
@@ -368,7 +458,7 @@ button.vjStopWindow {
 .stacked > .deckProgram.left {
   grid-column: 1 / 2;
 }
-.deckProgram > div {
+.deckProgram > .monitorTools {
   position: absolute;
   right: 5px;
   top: 5px;
@@ -376,11 +466,91 @@ button.vjStopWindow {
   opacity: 0;
   gap: 4px;
 }
-.deckProgram:is(:hover, :focus-within) > div {
+.deckProgram:is(:hover, :focus-within) > .monitorTools {
   opacity: 1;
 }
-.deckProgram button {
-  min-width: 26px;
+.deckProgram .monitorTools button {
+  min-width: 24px;
+  padding-inline: 3px;
+}
+.deckProgram .startMonitor {
+  width: 100%;
+  height: 100%;
+}
+.monitorPicker {
+  display: flex;
+  flex: none;
+}
+footer .monitorPicker button.bare {
+  gap: 4px;
+  border-color: var(--line);
+  background: #101720;
+  border-radius: 0;
+}
+footer .monitorPicker button + button.bare {
+  margin-left: -1px;
+}
+footer .monitorPicker button:first-child {
+  border-radius: 3px 0 0 3px;
+}
+footer .monitorPicker button:last-child {
+  border-radius: 0 3px 3px 0;
+}
+footer .monitorPicker button.bare[aria-pressed="true"] {
+  color: var(--accent);
+  background: #193635;
+  border-color: #35716d;
+  z-index: 1;
+}
+footer .monitorPicker button.bare:hover {
+  color: var(--ink);
+  background: #2b3640;
+}
+@media (max-width: 1300px) {
+  .monitorPicker span {
+    display: none;
+  }
+}
+@media (min-width: 1301px) {
+  .monitorPicker button:first-child svg {
+    display: none;
+  }
+}
+.masterBars {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 6px 8px;
+  gap: 4px;
+  height: 100%;
+  background: #0d131c;
+  font-size: clamp(10px, 1.1rem, 14px);
+  font-variant-numeric: tabular-nums;
+}
+.masterBars svg {
+  display: block;
+  min-height: 0;
+  width: 100%;
+  flex: 1;
+}
+.masterBars :is(figcaption, span) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.masterBars figcaption {
+  font-weight: 700;
+  color: #bccee0;
+}
+.masterBars output:not(.bad) {
+  color: var(--accent);
+}
+.masterBars span {
+  color: #9cb1c7;
+  font-size: 0.92em;
+}
+.masterBars i {
+  font-style: normal;
 }
 .vjLogo {
   max-width: 120px;

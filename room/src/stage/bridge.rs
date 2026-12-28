@@ -64,6 +64,11 @@ pub(super) struct Seed {
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct State {
     #[serde(default)]
+    pub visits: VecDeque<Visit>,
+    #[serde(default)]
+    pub split_decks: Option<BTreeMap<Actor, Vec<usize>>>,
+    pub open_control: bool,
+    #[serde(default)]
     pub loaded_by: [String; DECKS],
     #[serde(default)]
     pub cue_maps: [(Option<Actor>, Option<DeckCues>); DECKS],

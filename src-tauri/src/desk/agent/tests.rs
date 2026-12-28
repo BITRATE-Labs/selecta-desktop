@@ -52,7 +52,7 @@ fn controls_cover_every_op_and_names_round_trip() {
             row.name
         );
     }
-    assert_eq!(OPS.last(), Some(&Op::Mic));
+    assert_eq!(OPS.last(), Some(&Op::RiderHold));
     let list = controls();
     assert_eq!(list["controls"].as_array().unwrap().len(), OPS.len());
 }

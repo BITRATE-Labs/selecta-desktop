@@ -164,12 +164,84 @@ impl Clock {
             .filter(|p| p.access != Access::Listener)
             .min_by_key(|p| (!p.live, !p.connected, p.access != Access::Moderator, p.role))
             .map(|p| p.role);
-        if access == Access::Owner
-            && let Some(next) = next
-        {
-            self.owner(next)
+        if let Some(next) = next {
+            if access == Access::Owner {
+                self.owner(next);
+            }
+        } else if access != Access::Listener {
+            // Dropped DJs remain participants for the reconnect window.
+            // This is the final departure, even if listeners are still here.
+            self.end_room();
         }
     }
+    fn end_room(&mut self) {
+        self.settings.listing = None;
+        self.listener_name = None;
+        if let Some(door) = self.registration.take() {
+            door.list(None);
+        }
+        // Drain the terminal message through the same path as a handoff.
+        self.broadcast(&Msg::Ended(Exit::Expired), false);
+        self.turn.finished = true;
+    }
+    fn validate_deck_cues(points: &DeckCues, frames: usize) -> Result<()> {
+        ensure!(
+            points.saved.len() <= 128
+                && points.saved.iter().all(|&(at, slot, end)| at < frames
+                    && slot.is_none_or(|s| s < 8)
+                    && end.is_none_or(|e| e <= frames && e > at)),
+            "Invalid cue positions"
+        );
+        if let Some(at) = points.primary_drop {
+            ensure!(
+                points.phrases.as_ref().is_some_and(|rows| {
+                    selecta_engine::phrases::primary_drop(rows, Some(at)) == Some(at)
+                }),
+                "Unknown primary drop"
+            );
+        }
+        if let Some(rows) = &points.phrases {
+            ensure!(
+                rows.len() <= 1024 && rows.is_sorted_by_key(|p| p.at),
+                "Invalid phrase snapshot"
+            );
+            for marker in rows {
+                marker.validate(frames as u64)?;
+            }
+        }
+        Ok(())
+    }
+    fn request_to_play(&mut self, who: Actor, access: Access) -> Result<()> {
+        ensure!(access == Access::Listener, "You can already play");
+        ensure!(
+            !self.participants[&who].person.name.is_empty(),
+            "Add a name to ask to play"
+        );
+        ensure!(
+            self.settings.requests,
+            "Requests to play are off in this room"
+        );
+        ensure!(
+            !self.asks.contains(&who),
+            "Your request is waiting for the host"
+        );
+        ensure!(
+            self.cooldown.get(&who).is_none_or(|t| *t <= self.now),
+            "Please wait a minute before asking again"
+        );
+        ensure!(
+            self.asks.len() < MAX_ASKS,
+            "The host has several requests already. Try again later"
+        );
+        if self.settings.auto_approve {
+            self.accept_listener(who);
+        } else {
+            self.asks.push(who);
+            self.about(who, "{} asks to play.");
+        }
+        Ok(())
+    }
+
     pub(super) fn manage(&mut self, who: Actor, action: Manage) -> Result<()> {
         self.finish_poll();
         let access = self.access(who);
@@ -188,13 +260,7 @@ impl Clock {
                     timing.generation == generation && timing.proposal.is_none(),
                     "Leadership changed. Check the room and try again."
                 );
-                if let Some(door) = self.registration.take() {
-                    door.list(None);
-                }
-                // All supported clients treat Expired as terminal. Reuse the
-                // handoff drain so ordered exit messages reach listeners too.
-                self.broadcast(&Msg::Ended(Exit::Expired), false);
-                self.turn.finished = true;
+                self.end_room();
             }
             Manage::Grant { target } | Manage::Revoke { target } | Manage::Transfer { target } => {
                 ensure!(
@@ -356,6 +422,24 @@ impl Clock {
                 door.status.lock().clear();
                 self.roster_changed = true;
             }
+            Manage::Theme { theme } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can offer a room theme"
+                );
+                if self.settings.theme != theme {
+                    self.settings.theme = theme;
+                    self.roster_changed = true;
+                }
+            }
+            Manage::AskLibrary { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can ask joining DJs to share"
+                );
+                self.settings.ask_library = enabled;
+                self.roster_changed = true;
+            }
             Manage::AutoApprove { enabled } => {
                 ensure!(
                     access == Access::Owner,
@@ -388,55 +472,21 @@ impl Clock {
                     .as_ref()
                     .context("Waiting for audio")?
                     .frames;
-                ensure!(
-                    points.saved.len() <= 128
-                        && points.saved.iter().all(|&(at, slot, end)| at < frames
-                            && slot.is_none_or(|s| s < 8)
-                            && end.is_none_or(|e| e <= frames && e > at)),
-                    "Invalid cue positions"
-                );
-                if let Some(at) = points.primary_drop {
-                    ensure!(
-                        points.phrases.as_ref().is_some_and(|rows| {
-                            selecta_engine::phrases::primary_drop(rows, Some(at)) == Some(at)
-                        }),
-                        "Unknown primary drop"
-                    );
-                }
-                if let Some(rows) = &points.phrases {
-                    ensure!(
-                        rows.len() <= 1024 && rows.is_sorted_by_key(|p| p.at),
-                        "Invalid phrase snapshot"
-                    );
-                    for marker in rows {
-                        marker.validate(frames as u64)?;
-                    }
-                }
+                Self::validate_deck_cues(&points, frames)?;
                 self.cue_maps[side].1 = Some(points);
                 self.load_changed = true;
             }
-            Manage::DeckAccess { target, enabled } => {
+            Manage::DeckAccess { target, enabled } => self.deck_access(who, target, enabled)?,
+            Manage::SplitDecks { enabled } => {
                 ensure!(
                     access == Access::Owner,
-                    "Only the owner can change deck access"
+                    "Only the owner can split the decks"
                 );
-                ensure!(
-                    target != who
-                        && self.live(target)
-                        && !self.participants[&target].person.name.is_empty(),
-                    "Choose a connected person with a name"
-                );
-                if self.access(target) == Access::Listener {
-                    ensure!(enabled, "This listener is not a DJ");
-                    self.asks.retain(|a| *a != target);
-                    self.accept_listener(target);
-                }
-                let ids = &mut self.settings.deck_grants;
-                ids.retain(|a| *a != target);
-                if enabled && !self.settings.open_control {
-                    ids.push(target);
-                }
-                self.roster_changed = true;
+                self.split_decks(enabled)?;
+            }
+            Manage::RequestDecks { preferred } => {
+                ensure!(access != Access::Listener, "Join as a DJ first");
+                self.request_decks(who, preferred)?;
             }
             Manage::OpenControl { enabled } => {
                 ensure!(
@@ -465,35 +515,7 @@ impl Clock {
                 }
                 self.roster_changed = true;
             }
-            Manage::Request => {
-                ensure!(access == Access::Listener, "You can already play");
-                ensure!(
-                    !self.participants[&who].person.name.is_empty(),
-                    "Add a name to ask to play"
-                );
-                ensure!(
-                    self.settings.requests,
-                    "Requests to play are off in this room"
-                );
-                ensure!(
-                    !self.asks.contains(&who),
-                    "Your request is waiting for the host"
-                );
-                ensure!(
-                    self.cooldown.get(&who).is_none_or(|t| *t <= self.now),
-                    "Please wait a minute before asking again"
-                );
-                ensure!(
-                    self.asks.len() < MAX_ASKS,
-                    "The host has several requests already. Try again later"
-                );
-                if self.settings.auto_approve {
-                    self.accept_listener(who);
-                } else {
-                    self.asks.push(who);
-                    self.about(who, "{} asks to play.");
-                }
-            }
+            Manage::Request => self.request_to_play(who, access)?,
             Manage::Answer { target, accept } => {
                 ensure!(
                     matches!(access, Access::Owner | Access::Moderator),
@@ -512,6 +534,33 @@ impl Clock {
         }
         Ok(())
     }
+    // A personal deck grant can admit a listener, but doesn't grant
+    // moderator rights or change other DJs' access.
+    fn deck_access(&mut self, who: Actor, target: Actor, enabled: bool) -> Result<()> {
+        ensure!(
+            self.access(who) == Access::Owner,
+            "Only the owner can change deck access"
+        );
+        ensure!(
+            target != who
+                && self.live(target)
+                && !self.participants[&target].person.name.is_empty(),
+            "Choose a connected person with a name"
+        );
+        if self.access(target) == Access::Listener {
+            ensure!(enabled, "This listener is not a DJ");
+            self.asks.retain(|a| *a != target);
+            self.accept_listener(target);
+        }
+        let ids = &mut self.settings.deck_grants;
+        ids.retain(|a| *a != target);
+        if enabled && !self.settings.open_control {
+            ids.push(target);
+        }
+        self.roster_changed = true;
+        Ok(())
+    }
+
     fn accept_listener(&mut self, target: Actor) {
         self.participants.get_mut(&target).unwrap().person.access = Access::Member;
         self.about(target, "{} joined the DJs.");

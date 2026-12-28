@@ -1,10 +1,14 @@
+import { useAudienceKey } from "./audience-key";
 import { useRef, useEffect } from "react";
-import { type Side, type Snapshot, act } from "../api";
+import { type Side, type Snapshot, act, send, complain } from "../api";
 import { type BrowserApi } from "../library";
 
 import type { RefObject } from "react";
 import type { Panel, ShowPanel } from "./panels";
 import { deckAction, deskShortcut, globalShortcut } from "./shortcut";
+
+import { baseCode, type CommandId } from "../keyboard-bindings";
+import { getKeymap, useKeymap, picking } from "../shortcuts";
 
 type Held = Map<string, Side>;
 type Commands = {
@@ -18,20 +22,38 @@ type Commands = {
 };
 
 function libraryKey(
-  k: string,
+  id: CommandId,
   shown: Side[],
   browser: BrowserApi | null,
   commands: Commands,
 ) {
-  if (/^[1-8]$/.test(k)) {
-    if (+k > shown.length) return false;
-    commands.load((+k - 1) as Side);
-  } else if (k === "f") commands.search();
-  else if (k === "arrowup" || k === "arrowdown")
-    browser?.move(k === "arrowdown" ? 1 : -1);
-  else if (k === "?") commands.show("help");
+  if (id.startsWith("load")) {
+    const side = (Number(id.slice(4)) - 1) as Side;
+    if (!shown.includes(side)) return false;
+    commands.load(side);
+  } else if (id === "findTrack") commands.search();
+  else if (id === "previousTrack" || id === "nextTrack")
+    browser?.move(id === "nextTrack" ? 1 : -1);
+  else if (id === "help") commands.show("help");
   else return false;
   return true;
+}
+
+function switchController(e: KeyboardEvent, s: Snapshot, id: CommandId) {
+  if (
+    s.midi_sides &&
+    !s.controller_aside &&
+    (id === "selectLeft" || id === "selectRight") &&
+    !(e.target instanceof HTMLElement && e.target.isContentEditable)
+  ) {
+    e.preventDefault();
+    void send("midi_decks", {
+      action: "next",
+      side: id === "selectLeft" ? 0 : 1,
+    }).catch(complain);
+    return true;
+  }
+  return false;
 }
 
 function deskKey(
@@ -42,17 +64,18 @@ function deskKey(
   browser: BrowserApi | null,
   commands: Commands,
 ) {
-  const key = deskShortcut(e, shown);
+  const key = deskShortcut(e, shown, getKeymap());
   if (!key) return;
-  const { i, k, deckKey } = key;
+  const { i, id, deckKey } = key;
+  if (switchController(e, s, id)) return;
   const d = s.view.board.decks[i];
-  const action = deckAction(k, d, s.view.board.cross);
+  const action = deckAction(id, d, s.view.board.cross);
   if (!action) {
     // A nudge on an empty deck is still a handled shortcut.
-    if (!deckKey && !libraryKey(k, shown, browser, commands)) return;
+    if (!deckKey && !libraryKey(id, shown, browser, commands)) return;
   } else if (action.op === "control") {
     const { change, value } = action;
-    if (change === "cue_on") held.set(k, i);
+    if (change === "cue_on") held.set(e.code || baseCode(e), i);
     act(
       i,
       d,
@@ -81,6 +104,7 @@ function globalKey(
 }
 
 export function useKeyState() {
+  useKeymap();
   const held = useRef(new Map<string, Side>());
   const shortcuts = useRef({
     down: (e: KeyboardEvent) => void e,
@@ -111,22 +135,32 @@ export function useKeyboard(
   browser: RefObject<BrowserApi | null>,
   commands: Commands,
 ) {
+  useAudienceKey(s, !!(modal || menu || settings || (canSimplify && simple)));
   shortcuts.current = {
     down(e) {
-      if ((canSimplify && simple) || modal || menu || !s) return;
+      if (
+        e.defaultPrevented ||
+        picking() ||
+        (canSimplify && simple) ||
+        modal ||
+        menu ||
+        !s
+      )
+        return;
       const key = globalShortcut(
         e,
         s,
         !!held.current.size,
         settings,
         performance,
+        getKeymap(),
       );
       if (key !== undefined) globalKey(e, key, browser.current, commands);
       else if (!s.review)
         deskKey(e, s, shown, held.current, browser.current, commands);
     },
     up(e) {
-      const k = e.key.toLowerCase(),
+      const k = e.code || baseCode(e),
         i = held.current.get(k);
       if (i == null) return;
       held.current.delete(k);
@@ -137,7 +171,9 @@ export function useKeyboard(
     const down = (e: KeyboardEvent) => shortcuts.current.down(e);
     const up = (e: KeyboardEvent) => shortcuts.current.up(e);
     const blur = () =>
-      held.current.forEach((_, key) => up(new KeyboardEvent("keyup", { key })));
+      held.current.forEach((_, key) =>
+        up(new KeyboardEvent("keyup", { code: key })),
+      );
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);

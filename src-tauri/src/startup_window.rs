@@ -26,10 +26,14 @@ pub(super) fn display_trial(qa: &str) -> bool {
     )
 }
 
+fn open_setup(qa: &str, desk: &Desk) -> bool {
+    (qa.is_empty() || qa == "profiles-one") && crate::profiles::has_seed(&desk.root)
+}
+
 pub(super) fn open(
     app: &tauri::App,
     data: PathBuf,
-    initial: Option<String>,
+    initial: Option<crate::invite::Activation>,
 ) -> tauri::Result<WebviewWindow> {
     let desk = app.state::<Arc<Desk>>();
     let qa = desk.qa.as_str();
@@ -42,12 +46,24 @@ pub(super) fn open(
     if trial {
         caption::refuse_focus();
     }
-    let frame = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+    // Leave editing, accessibility and application bindings to the desk.
+    let frame = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .browser_accelerator_keys(false)
+        .devtools(false)
+        .general_autofill_enabled(false);
     #[cfg(windows)]
     let frame = frame.initialization_script(explorer::script(app));
-    let frame = if let Some(code) = initial {
+    let frame = if open_setup(qa, desk.inner()) {
+        frame.initialization_script(
+            "if(window === window.top) window.__SELECTA_WINDOW_SETUP__ = true",
+        )
+    } else {
+        frame
+    };
+    let frame = if let Some(target) = initial {
+        let fragment = target.fragment();
         frame.initialization_script(format!(
-            "if(window===window.top) history.replaceState(null,'','#join={code}')"
+            "if(window===window.top) history.replaceState(null,'','#{fragment}')"
         ))
     } else {
         frame
@@ -92,6 +108,7 @@ pub(super) fn open(
 #[cfg(windows)]
 fn attach(w: &WebviewWindow, desk: &Arc<Desk>) -> tauri::Result<()> {
     caption::taskbar_icon(w)?;
+    crate::desktop_input::attach(w, !desk.qa.is_empty())?;
     explorer::attach(w, desk.drops.clone())?;
     desk::camera::attach(w, desk)?;
     explorer::allow_microphone(w)?;

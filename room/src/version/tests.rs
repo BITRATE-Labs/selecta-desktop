@@ -15,6 +15,16 @@ fn only_the_room_version_decides_who_can_join() {
 }
 #[test]
 fn an_older_copy_is_told_to_update_whichever_side_it_is_on() {
+    let before_pad_launch = Network {
+        minor: 20,
+        min_minor: 20,
+        ..ROOM
+    };
+    assert_eq!(
+        before_pad_launch.negotiate(ROOM),
+        Err(Mismatch::GuestTooOld)
+    );
+    assert_eq!(ROOM.negotiate(before_pad_launch), Err(Mismatch::RoomTooOld));
     // Selecta 0.8.0, whose Sync still ends outside the fader's range.
     let old = Network {
         minor: 16,
@@ -26,6 +36,8 @@ fn an_older_copy_is_told_to_update_whichever_side_it_is_on() {
     for (version, said) in [
         ("invite/2.16-13".to_owned(), "runs an older Selecta"),
         ("invite/2.19-19".to_owned(), "runs an older Selecta"),
+        ("invite/2.20-20".to_owned(), "runs an older Selecta"),
+        ("invite/2.21-21".to_owned(), "runs an older Selecta"),
         ("invite/1.1-0".to_owned(), "runs an older Selecta"),
         (format!("invite/2.{0}-{0}", ROOM.minor + 1), "needs a newer"),
         ("invite/3.0-0".to_owned(), "needs a newer Selecta. Update"),

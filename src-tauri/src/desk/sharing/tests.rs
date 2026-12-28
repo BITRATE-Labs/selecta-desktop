@@ -1,8 +1,11 @@
 use super::*;
 use std::thread;
+mod copies;
 mod large;
 mod linked;
+mod privacy;
 mod visit;
+use privacy::{lock, private_everywhere, retag};
 
 #[test]
 fn grants_follow_verified_devices_and_never_a_display_name() {
@@ -217,6 +220,33 @@ fn a_row_kept_from_one_room_loads_in_the_next() -> Result<()> {
 }
 
 #[test]
+fn review_original_downloads_before_new_or_inherited_grants() {
+    let mut next = Policy::default();
+    let old = next.clone();
+    next.rules[0].rights.download = true;
+    assert!(next.review_downloads(&old));
+    assert!(!old.review_downloads(&next));
+    assert!(!next.review_downloads(&next));
+    let before = next.clone();
+    next.friends.push(Friend {
+        device: "0".repeat(64),
+        name: "Guest".into(),
+        trusted: true,
+    });
+    assert!(next.review_downloads(&before));
+    let before = next.clone();
+    next.friends[0].name = "New name".into();
+    assert!(!next.review_downloads(&before));
+    next.rules.push(Rule {
+        scope: "mine-1".into(),
+        audience: "room".into(),
+        rights: Rights::default(),
+    });
+    assert!(!next.review_downloads(&before));
+    assert!(before.review_downloads(&next));
+}
+
+#[test]
 fn room_share_is_temporary_and_respects_explicit_denials() {
     let mut state = Sharing::default();
     let who = Actor::Dj(2);
@@ -233,58 +263,6 @@ fn room_share_is_temporary_and_respects_explicit_denials() {
     assert!(!state.policy.persistent().rights("all", who, None).browse);
     state.enter_room(17);
     assert!(!state.rights(who, "all").browse);
-}
-
-/// Edit a file's tags: new bytes and a new hash for the same recording.
-fn retag(path: &std::path::Path) -> Result<Id> {
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new().append(true).open(path)?;
-    file.write_all(b"LIST\x04\0\0\0INFO")?;
-    drop(file);
-    Ok(scan(path)?.id)
-}
-/// Everything that asks whether a track is private gives the same answer.
-fn private_everywhere(desk: &Arc<Desk>, id: Id) -> Result<bool> {
-    let private = desk.data.lock().catalog.protected(id);
-    let agree = |what: &str, answer: bool| assert_eq!(answer, private, "{what}");
-    agree("deck load", Platform::private(&**desk, id));
-    agree("room preview", !desk.data.lock().catalog.automatic(id));
-    agree(
-        "shared list",
-        !desk.shared_tracks("all").contains(&id.to_string()),
-    );
-    agree("shared title", catalogue::song(desk, id).is_none());
-    agree(
-        "friend's request",
-        !catalogue::permitted(desk, id, |_| true),
-    );
-    if let Ok(e) = desk.lib.lookup(id)
-        && e.path.is_file()
-    {
-        agree("own copy of a friend's track", !desk.may_own_copy(&e));
-    }
-    agree("friend's preview", audio::preview(desk, id).is_err());
-    agree("friend's download", audio::read(desk, id, 0).is_err());
-    let open = desk.dispatch(json!({"cmd":"sample_open","id":id}))?;
-    agree("sampler", open["private"] == true);
-    agree("paired computer", desk.original(&id.to_string()).is_err());
-    let view = desk.collection();
-    let catalog = &view["catalog"];
-    let marked = catalog["private_tracks"].as_array().unwrap();
-    let listed = catalog["playlists"].as_array().unwrap().iter().any(|l| {
-        let locked = catalog["private_lists"].as_array().unwrap();
-        locked.contains(&l["key"]) && l["ids"].as_array().unwrap().contains(&json!(id))
-    });
-    agree(
-        "library view",
-        listed
-            || marked.contains(&json!(id))
-            || catalog["private_from"].get(id.to_string()).is_some(),
-    );
-    Ok(private)
-}
-fn lock(desk: &Desk, id: Id, private: bool) -> Result<Value> {
-    desk.library_request("privacy", &json!({"id":id,"private":private}))
 }
 
 #[test]

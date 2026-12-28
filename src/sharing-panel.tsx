@@ -9,6 +9,7 @@ const columns = [
   ["dj", "DJ"],
   ["download", "Download"],
   ["contribute", "Add tracks"],
+  ["organize", "Reorder & remove"],
 ] as const;
 const blocked = {
   browse: false,
@@ -16,28 +17,42 @@ const blocked = {
   dj: false,
   download: false,
   contribute: false,
+  organize: false,
 };
 const fingerprint = (key: string) => key.slice(0, 6) + "…" + key.slice(-6);
 
-export function SharingPanel({
-  scope: initial,
-  state,
-  close,
-  save,
-}: {
-  scope: string;
-  state: SharingState;
-  close: () => void;
-  save: (rules: ShareRule[], friends: Friend[]) => Promise<void>;
-}) {
-  const [scope, setScope] = useState(initial);
-  const [rules, setRules] = useState(state.rules);
-  const [friends, setFriends] = useState(state.friends);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const visible = columns.filter(
-    ([key]) => scope.startsWith("mine-") || key !== "contribute",
-  );
+function downloadRows(
+  rules: ShareRule[],
+  state: SharingState,
+  devices: Map<string, string>,
+) {
+  const names = new Map<string, string>([
+    ["trusted", "Trusted devices"],
+    ["friends", "All saved devices"],
+    ["room", "All room DJs, including future rooms"],
+    ["here", "Everyone in this room"],
+  ]);
+  const lists = new Map(state.lists.map((list) => [list.key, list.title]));
+  for (const p of state.people)
+    names.set("guest:" + p.role, p.name + " · This room");
+  for (const [id, name] of devices)
+    names.set("device:" + id, name + " · " + fingerprint(id));
+  return rules
+    .filter((r) => r.download)
+    .map(({ audience, scope }) => (
+      <li key={JSON.stringify([scope, audience])}>
+        <strong>
+          {scope === "all"
+            ? "All tracks"
+            : (lists.get(scope) ?? "Unavailable playlist")}
+        </strong>
+        {" · "}
+        {names.get(audience) ?? "Unavailable device"}
+      </li>
+    ));
+}
+
+function knownDevices(state: SharingState, rules: ShareRule[]) {
   const devices = new Map(state.friends.map((f) => [f.device, f.name]));
   for (const p of state.people) if (p.device) devices.set(p.device, p.name);
   for (const r of rules) {
@@ -45,13 +60,47 @@ export function SharingPanel({
     const key = r.audience.slice(7);
     if (!devices.has(key)) devices.set(key, "Saved device");
   }
+  return devices;
+}
+
+export function SharingPanel({
+  scope: initial,
+  state,
+  close,
+  save,
+  stopContributions,
+}: {
+  stopContributions: () => Promise<void>;
+  scope: string;
+  state: SharingState;
+  close: () => void;
+  save: (
+    rules: ShareRule[],
+    friends: Friend[],
+    downloads: boolean,
+  ) => Promise<boolean>;
+}) {
+  const [scope, setScope] = useState(initial);
+  const [rules, setRules] = useState(state.rules);
+  const [friends, setFriends] = useState(state.friends);
+  const [saving, setSaving] = useState(false);
+  const [review, setReview] = useState(false);
+  const [error, setError] = useState("");
+  const visible = columns.filter(
+    ([key]) =>
+      scope.startsWith("mine-") || (key !== "contribute" && key !== "organize"),
+  );
+  const devices = knownDevices(state, rules);
 
   async function apply() {
     setSaving(true);
     setError("");
     try {
-      await save(rules, friends);
-      close();
+      if (await save(rules, friends, review)) close();
+      else {
+        setSaving(false);
+        setReview(true);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setSaving(false);
@@ -63,6 +112,7 @@ export function SharingPanel({
     return [
       ...(friend?.trusted ? ["trusted"] : []),
       ...(friend ? ["friends"] : []),
+      "here",
       "room",
     ];
   }
@@ -120,7 +170,7 @@ export function SharingPanel({
             <input
               type="checkbox"
               aria-label={title + " for " + label}
-              checked={effective[key]}
+              checked={!!effective[key]}
               onChange={(e) =>
                 replace(
                   key === "browse" && !e.target.checked
@@ -156,20 +206,41 @@ export function SharingPanel({
     );
   }
 
+  if (review) {
+    const back = () => {
+      if (!saving) setReview(false);
+    };
+    return (
+      <Pop key="downloads" title="Allow original file downloads?" close={back}>
+        <p>
+          These permissions let DJs save copies of unlocked tracks. Turning
+          downloads off later won’t remove their copies.
+        </p>
+        <ul className="downloadRules">{downloadRows(rules, state, devices)}</ul>
+        {error && <p role="alert">{error}</p>}
+        <div className="sharingActions">
+          <button disabled={saving} onClick={back}>
+            Back
+          </button>
+          <button
+            data-id="allow-downloads"
+            className="primary"
+            disabled={saving}
+            onClick={apply}
+          >
+            {saving ? "Saving…" : "Allow downloads and save"}
+          </button>
+        </div>
+      </Pop>
+    );
+  }
   return (
     <Pop
       title="Sharing permissions"
-      close={() => {
-        if (!saving) close();
-      }}
+      close={close}
+      dismissal={saving ? "locked" : "explicit"}
     >
-      <fieldset
-        className="sharingPanel"
-        disabled={saving}
-        onKeyDown={(e) => {
-          if (saving && e.key === "Escape") e.preventDefault();
-        }}
-      >
+      <fieldset className="sharingPanel" disabled={saving}>
         <label>
           Share from my library
           <select value={scope} onChange={(e) => setScope(e.target.value)}>
@@ -181,7 +252,29 @@ export function SharingPanel({
             ))}
           </select>
         </label>
-        <p>Hidden playlists still share their songs through All tracks.</p>
+        {scope.startsWith("mine-") ? (
+          <p>
+            Changes go straight to this playlist. Removing an entry keeps the
+            file in your library.
+          </p>
+        ) : (
+          <p>Hidden playlists still share their songs through All tracks.</p>
+        )}
+        {!!state.contributions && (
+          <p className="line">
+            You’re sharing playback of {state.contributions}{" "}
+            {state.contributions === 1 ? "track" : "tracks"} you added this
+            session.
+            <button
+              type="button"
+              onClick={() =>
+                void stopContributions().catch((e) => setError(String(e)))
+              }
+            >
+              Stop sharing these tracks
+            </button>
+          </p>
+        )}
         <div className="sharingScroll">
           <table aria-label="Sharing permissions">
             <thead>
@@ -196,15 +289,20 @@ export function SharingPanel({
               </tr>
             </thead>
             <tbody>
-              {row("Trusted devices", ["trusted", "friends", "room"])}
-              {row("All saved devices", ["friends", "room"])}
+              {row("Trusted devices", ["trusted", "friends", "here", "room"])}
+              {row("All saved devices", ["friends", "here", "room"])}
               {row("All room DJs", ["room"], "Includes future rooms")}
             </tbody>
-            {!!state.people.length && (
+            {(state.inRoom || !!state.people.length) && (
               <tbody>
                 <tr>
                   <th colSpan={visible.length + 2}>This session only</th>
                 </tr>
+                {row(
+                  "Everyone here",
+                  ["here", "room"],
+                  "Until you leave this room",
+                )}
                 {state.people.map((p) =>
                   row(
                     p.name,

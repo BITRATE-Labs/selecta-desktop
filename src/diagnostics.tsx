@@ -8,7 +8,7 @@ import {
 } from "./api";
 import { LiveStrip, type TitleOf } from "./live-strip";
 import { Pop } from "./widgets";
-import { buildKind } from "./flags";
+import { developmentBuild, installation } from "./flags";
 import { Icon } from "./icons";
 import { Performance } from "./health";
 import "./diagnostics.css";
@@ -131,7 +131,8 @@ function Activity({ report: s }: { report: Report }) {
           )}
           <small>
             Selecta {s.build.app}
-            {buildKind() === "testing" && " testing"}
+            {developmentBuild() && " · Development build"}
+            {installation() && " · " + installation()}
           </small>
         </section>
       </div>

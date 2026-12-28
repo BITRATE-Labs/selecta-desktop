@@ -14,6 +14,7 @@ import {
 } from "./beatport";
 import { BeatportAcquire, type Work } from "./beatport-account";
 import { FilePreview } from "./beatport-preview";
+import { useHidden } from "./use-hidden";
 import {
   reviewWarning,
   type localOptions,
@@ -95,24 +96,28 @@ export function Recording({
     [show, track, local?.id, optionsFor],
   );
   const possible = !linked && !needsReview(local) && choices.length > 0;
+  const hidden = useHidden(lib);
   const files = useMemo<(Partial<Suggestion> & { song: Song })[]>(() => {
     if (!show) return [];
     const needle = text.toLowerCase().trim();
     if (!needle) return choices.slice(0, 6);
-    return lib.songs
-      .filter(
-        (row) =>
-          row.id !== local?.id &&
-          !row.unavailable &&
-          !row.remote &&
-          row.path &&
-          (row.title + " " + row.artist + " " + row.path.split(/[\\/]/).pop())
-            .toLowerCase()
-            .includes(needle),
+    const matches = [];
+    for (const song of lib.songs) {
+      if (
+        song.id === local?.id ||
+        song.unavailable ||
+        song.remote ||
+        !song.path ||
+        hidden.has(song)
       )
-      .slice(0, 6)
-      .map((song) => ({ song }));
-  }, [lib.songs, local?.id, choices, text, show]);
+        continue;
+      const name =
+        song.title + " " + song.artist + " " + song.path.split(/[\\/]/).pop();
+      if (name.toLowerCase().includes(needle)) matches.push({ song });
+      if (matches.length === 6) break;
+    }
+    return matches;
+  }, [lib.songs, local?.id, choices, text, show, hidden]);
   const propose = (song?: Song) =>
     work(async () => {
       const result = await callBP<Proposal | null>("preview", {

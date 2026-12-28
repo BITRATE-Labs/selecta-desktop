@@ -3,7 +3,14 @@ import { keepSwings, Painter, type Lane, type Bands } from "./wave-painter";
 
 export type Drawing =
   | { op: "add"; n: number; canvas: OffscreenCanvas }
-  | { op: "set"; n: number; lane: Lane; data?: Bands; swings?: Bands }
+  | {
+      op: "set";
+      n: number;
+      lane: Lane;
+      data?: Bands;
+      swings?: Bands;
+      detail?: Bands;
+    }
   | { op: "drop"; n: number }
   | { op: "tick"; frame?: Anchor }
   | { op: "trace"; enabled: boolean };
@@ -43,7 +50,7 @@ self.onmessage = ({ data: m }: MessageEvent<Drawing>) => {
       views.delete(m.n);
       break;
     case "set":
-      if (m.data) keepSwings(m.data, m.swings);
+      if (m.data) keepSwings(m.data, m.swings, m.detail);
       views.get(m.n)?.setup(m.lane, m.data);
       break;
     case "tick":

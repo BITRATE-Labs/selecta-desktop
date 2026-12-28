@@ -1,6 +1,6 @@
 /* The room-link listener. Colours and sizes follow the radio page. */
 .listenPage {
-  --mint: #83f2db;
+  --mint: var(--desk-link, #83f2db);
   position: fixed;
   inset: 0;
   height: auto;
@@ -9,16 +9,15 @@
   padding: 0 max(17px, calc(50vw - 420px)) 28px;
   color: #f2f6ff;
   font-size: 14px;
-  background:
-    radial-gradient(ellipse at 50% 0, #131927 0, transparent 62%), #0b0f16;
+  background: #0b0f16;
 }
 .listenPage button {
-  min-height: 44px;
-  border-radius: 10px;
+  min-height: 36px;
+  border-radius: 4px;
   border-color: #334058;
   background: #151d2a;
   font-size: 14px;
-  padding: 0 16px;
+  padding: 0 14px;
 }
 .listenPage > header {
   height: 70px;
@@ -43,12 +42,12 @@
 .listenCard {
   overflow: hidden;
   border: 1px solid #2c384a;
-  border-radius: 15px;
+  border-radius: 4px;
   background: #121924;
 }
 .listenHero {
-  padding: 18px 20px 14px;
-  background: linear-gradient(115deg, #182436 0%, #162235 38%, #111b2b 100%);
+  padding: 18px clamp(13px, 3vw, 24px) 14px;
+  background: #151e2a;
 }
 .listenHero p {
   display: flex;
@@ -72,7 +71,7 @@
 }
 .listenHero h1 {
   margin: 6px 0 8px;
-  font-size: clamp(26px, 4vw, 38px);
+  font-size: clamp(23px, 3.5vw, 32px);
   line-height: 1.1;
   letter-spacing: -0.03em;
   overflow-wrap: anywhere;
@@ -84,36 +83,38 @@
 }
 .listenVolume button {
   flex: none;
-  width: 44px;
+  width: 36px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: #2b3a50;
+  border-radius: 3px;
+  background: #253244;
   color: var(--mint);
 }
+.listenVolume .percent {
+  width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .listenVolume input {
+  min-width: 0;
   flex: 1;
   height: 28px;
   accent-color: var(--mint);
+  min-width: 0;
 }
-.listenLane {
-  position: relative;
-}
-/* Reactions float over the lane and never take the pointer. */
-.listenLane .reactions {
-  position: absolute;
-  inset: auto 0 45%;
-  height: 155px;
-  overflow: hidden;
-  pointer-events: none;
-  contain: strict;
-}
-.listenLane .reactions > span {
-  position: absolute;
-  bottom: 4px;
-  font-size: 28px;
-  line-height: 1;
-  opacity: 0;
+@media (min-width: 670px) {
+  .listenHero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(188px, 30%);
+    gap: 0 18px;
+    align-items: center;
+  }
+  .listenVolume {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  .listenHero h1 {
+    margin-bottom: 0;
+  }
 }
 .listenEnded {
   padding: 56px 24px 64px;
@@ -126,7 +127,8 @@
 }
 .listenMore {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
   padding: 4px 8px;
 }
 .listenMore button {
@@ -146,15 +148,21 @@
 .listenerActions > [role="group"] {
   display: flex;
   flex: 1 1 300px;
-  max-width: 380px;
+  max-width: 270px;
   gap: 6px;
 }
 .listenerActions > [role="group"] button {
   flex: 1;
-  height: 46px;
+  height: 38px;
+  min-width: 0;
   padding: 0;
-  border-radius: 13px;
-  font-size: 22px;
+  background: transparent;
+  border-color: transparent;
+  font-size: 18px;
+}
+.listenerActions > [role="group"] button:is(:hover, :focus-visible) {
+  background: #202d40;
+  border-color: #3e546c;
 }
 .listenerActions .playAsk {
   display: flex;

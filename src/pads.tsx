@@ -1,4 +1,4 @@
-import { cueColors } from "./cue-art";
+import { cueColor, cueText } from "./cue-art";
 import { padFace } from "./pad-face";
 import {
   useContext,
@@ -28,25 +28,22 @@ import { Icon } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { Pop } from "./widgets";
 
-export const padNames: Record<PadBank, string> = {
-  jump: "Beat jump",
-  hot: "Hot cue",
-  loop: "Loop",
-  fx: "Pad FX 1",
-  fx2: "Pad FX 2",
-  keyboard: "Keyboard",
-  key: "Key shift",
-  sampler: "Sampler",
-};
+import { moreBanks, padNames, visibleBanks } from "./pad-banks";
+import { PadTabsEditor, usePadTabs } from "./pad-tabs";
 
-const banks = ["jump", "hot", "loop", "sampler"] as const;
-const compactNames = {
-  jump: "Jump",
-  hot: "Hot Cue",
-  loop: "Loop",
-  sampler: "Smpl",
+const labels: Record<PadBank, string[]> = {
+  jump: ["Jump", "Jump", "Jmp", "J"],
+  hot: ["Hot Cue", "Hot", "Hot", "H"],
+  loop: ["Loop", "Loop", "Lp", "L"],
+  sampler: ["Sampler", "Smpl", "Sm", "S"],
+  fx: ["Pad FX 1", "FX 1", "F1", "1"],
+  fx2: ["Pad FX 2", "FX 2", "F2", "2"],
+  keyboard: ["Keyboard", "Keys", "Kb", "K"],
+  key: ["Key shift", "Shift", "Key", "±"],
 };
 function BankModes({
+  tabs,
+  visible,
   i,
   bank,
   page,
@@ -54,6 +51,8 @@ function BankModes({
   locked,
   config,
 }: {
+  tabs: readonly PadBank[];
+  visible: readonly PadBank[];
   i: Side;
   bank: PadBank;
   page: number;
@@ -61,49 +60,54 @@ function BankModes({
   locked: boolean;
   config: () => void;
 }) {
-  const extra = !banks.some((k) => k === bank);
+  const [editing, edit] = useState(false);
   const sampler = bank === "sampler";
   return (
-    <div className={"bankModes" + (extra ? " extra" : "")}>
-      {!extra &&
-        banks.map((k) => (
-          <button
-            key={k}
-            className={k === "sampler" ? "samplerMode" : undefined}
-            type="button"
-            data-midi={"abcdefgh"[i] + ".bank" + k}
-            data-id={"mode-" + i + "-" + k}
-            disabled={noPads}
-            aria-pressed={bank === k}
-            aria-label={padNames[k] + " pads on deck " + letter(i)}
-            data-hint={
-              padNames[k] + (k === "loop" ? " · lengths in beats" : "")
-            }
-            onClick={() => issue("bank", { side: i, bank: k })}
-          >
-            <span>{padNames[k]}</span>
-            <span>{compactNames[k]}</span>
-          </button>
-        ))}
-      <label className="moreBanks">
-        {extra ? <span>{padNames[bank]}</span> : null}
-        <Icon name={extra ? "down" : "dots"} size={13} />
+    <div data-pointer-group="pad-modes" className="bankModes">
+      {visible.map((k) => (
+        <button
+          key={k}
+          className="bankTab"
+          data-bank={k}
+          type="button"
+          data-midi={"abcdefgh"[i] + ".bank" + k}
+          data-id={"mode-" + i + "-" + k}
+          disabled={noPads}
+          aria-pressed={bank === k}
+          aria-label={padNames[k] + " pads on deck " + letter(i)}
+          data-hint={padNames[k] + (k === "loop" ? " · lengths in beats" : "")}
+          onClick={() => issue("bank", { side: i, bank: k })}
+        >
+          {labels[k].map((name, n) => (
+            <span key={n}>{name}</span>
+          ))}
+        </button>
+      ))}
+      <label className="moreBanks" data-hint="More pad modes and tab settings">
+        <Icon name="dots" size={13} />
         <select
           aria-label={"Pad mode on deck " + letter(i)}
-          value={bank}
+          value=""
           data-id={"pad-mode-" + i}
           disabled={noPads}
-          onChange={(e) =>
-            issue("bank", { side: i, bank: e.target.value, page: 0 })
-          }
+          onChange={(e) => {
+            const mode = e.target.value;
+            if (mode === "customize") edit(true);
+            else if (mode) issue("bank", { side: i, bank: mode, page: 0 });
+          }}
         >
-          {Object.entries(padNames).map(([key, label]) => (
+          <option value="" disabled hidden>
+            More pad modes
+          </option>
+          {moreBanks(tabs).map((key) => (
             <option key={key} value={key}>
-              {label}
+              {padNames[key]}
             </option>
           ))}
+          <option value="customize">Customize tabs…</option>
         </select>
       </label>
+      {editing && <PadTabsEditor close={() => edit(false)} />}
       <button
         className="padPage"
         data-midi={"abcdefgh"[i] + ".pageflip"}
@@ -169,6 +173,8 @@ export function PerformancePads({
     bank = s.pads.banks[i],
     page = s.pads.pages[i],
     flash = s.pads.flash[i];
+  const tabs = usePadTabs();
+  const visible = visibleBanks(tabs, bank);
   const shifted = !!s.pads.shift[i] && !s.review;
   const locked = !mayUse(d, s);
   // A listener's press on a pad first asks to join.
@@ -219,6 +225,13 @@ export function PerformancePads({
   }, [bank, page, i, d.id, d.rev, locked]);
   return (
     <div
+      data-pointer-group="pads"
+      style={
+        {
+          "--pad-count": visible.length,
+          "--bank-width": 33 + Math.max(0, visible.length - 4) * 6.75 + "rem",
+        } as CSSProperties
+      }
       className={"bank " + bank + (shifted ? " shifted" : "")}
       onContextMenu={(e) => {
         e.stopPropagation();
@@ -227,6 +240,8 @@ export function PerformancePads({
       }}
     >
       <BankModes
+        tabs={tabs}
+        visible={visible}
         i={i}
         bank={bank}
         page={page}
@@ -234,7 +249,7 @@ export function PerformancePads({
         locked={locked}
         config={config}
       />
-      <div className="bankKeys">
+      <div data-pointer-group="pad-keys" className="bankKeys">
         {jumps.map((value, index) => {
           const n = index + page * 8;
           const { assigned, hot, selected, short, hint } = padFace(
@@ -290,7 +305,10 @@ export function PerformancePads({
               data-hint={hint}
               style={
                 art
-                  ? ({ "--color": cueColors[art.ink] } as CSSProperties)
+                  ? ({
+                      "--color": cueColor(art.ink),
+                      "--color-ink": cueText(art.ink),
+                    } as CSSProperties)
                   : undefined
               }
               onKeyDown={(e) => {

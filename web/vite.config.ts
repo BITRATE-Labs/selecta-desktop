@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defineConfig, loadEnv } from "vite";
+import { whipOrigin } from "./src/whip-origin";
 import { notePages } from "../Scripts/note-pages.mjs";
 import { webStamp } from "../Scripts/notes.mjs";
+import { controlColors } from "../Scripts/control-colors.mjs";
 
 function vaultBuild(command: string) {
   const sdk = process.env.SELECTA_SDK_ROOT;
@@ -19,6 +21,7 @@ function vaultBuild(command: string) {
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, import.meta.dirname, "VITE_");
   const { sdk, worker, vault } = vaultBuild(command);
+  const whip = whipOrigin(env.VITE_SELECTA_WHIP_URL);
   const relay = env.VITE_SELECTA_RELAY || "selecta-rooms.basicbit.net";
   // A local `wrangler dev` relay (web/check-relay.mjs) has no TLS.
   const secure = !/^(127\.0\.0\.1|localhost):\d+$/.test(relay);
@@ -43,14 +46,15 @@ export default defineConfig(({ mode, command }) => {
     // Vite's dev server injects styles and a hot-reload socket.
     dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
     // The desktop UI inlines its small SVG and PNG assets.
-    "img-src 'self' data:",
-    `connect-src 'self' https://friends.selecta.basicbit.net ${analytics}${vault ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
+    "img-src 'self' data: blob:",
+    `connect-src 'self' ws://127.0.0.1:39783 ${whip}https://friends.selecta.basicbit.net ${analytics}${vault ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
   return {
     define: { "import.meta.env.VAULT_ENABLED": JSON.stringify(vault) },
     root: import.meta.dirname,
+    css: { postcss: { plugins: [controlColors] } },
     envDir: import.meta.dirname,
     // Practice runs the desktop UI (../src); its one Tauri import is
     // answered by the browser desk.
@@ -84,7 +88,7 @@ export default defineConfig(({ mode, command }) => {
               (ctx.path === "/app.html" ? notes : "") + "</head>",
             )
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.8.1"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.8.2"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
@@ -160,7 +164,10 @@ export default defineConfig(({ mode, command }) => {
               `  Content-Security-Policy: ${csp}; frame-ancestors 'none'`,
               "  X-Content-Type-Options: nosniff",
               "  Referrer-Policy: no-referrer",
-              "  Permissions-Policy: camera=(), microphone=(self), geolocation=()",
+              "  Permissions-Policy: camera=(self), display-capture=(self), microphone=(self), geolocation=()",
+              "/download*",
+              "  ! Permissions-Policy",
+              "  Permissions-Policy: camera=(), display-capture=(), microphone=(), geolocation=()",
               "",
             ].join("\n"),
           });

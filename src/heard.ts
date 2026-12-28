@@ -1,8 +1,8 @@
 // What someone who only listens should see: the songs reaching the master,
-// steadied so cuts and scratches don't flicker. No imports, so
-// Tests/heard.test.mjs runs these rules in Node. `level` is the channel after
-// its trim, EQ, fader and crossfader (`Levels.a` to `h`), so the engine has
-// already applied the mixer.
+// steadied so cuts and scratches don't flicker. The rules run in Node too.
+// `level` is the channel after its trim, EQ, fader and crossfader (`Levels.a`
+// to `h`), so the engine has already applied the mixer.
+import { localStorage } from "./window-storage.ts";
 export const RULE = {
   // As Stage visuals (stage.ts `rank`, stage-music.ts): what counts as sound.
   on: 0.02,
@@ -18,8 +18,6 @@ export const RULE = {
   /** The entrance and the exit. */
   inMs: 900,
   outMs: 700,
-  /** Wave points per second of a song. */
-  rate: 16,
   /** Songs on screen at once. */
   most: 4,
 };
@@ -34,7 +32,7 @@ const palette = [
 
 export type Channel = { id: string; playing: boolean; level: number };
 export type Label = "Now playing" | "Mixing in" | "Fading out";
-export type Rider = {
+export type HeardTrack = {
   id: string;
   /** The deck it was last heard on. */
   deck: number;
@@ -51,7 +49,7 @@ export type Rider = {
   /** Its recent loudest, to tell when it is going away. */
   peak: number;
   share: number;
-  /** 0..1: how big it looks. */
+  /** 0..1: strength of the song's contribution to the current mix. */
   size: number;
   leaving: boolean;
   /** Leaving for a louder song, though it still plays. */
@@ -79,8 +77,15 @@ export const ease = (
   down = up,
 ) => v + (to - v) * (1 - Math.exp(-dt / (to > v ? up : down)));
 
+function contribution(k: HeardTrack, dt: number) {
+  if (k.leaving) return k.size;
+  const want =
+    (0.3 + 0.7 * k.share ** 0.6) * (0.35 + 0.65 * Math.min(1, k.loud / 0.2));
+  return k.grow === 0 ? want : ease(k.size, want, dt, 250, 400);
+}
+
 export class Heard {
-  readonly tracks = new Map<string, Rider>();
+  readonly tracks = new Map<string, HeardTrack>();
   private seen = new Map<string, Sound>();
   /** Smoothed level of each deck. */
   private decks: number[] = [];
@@ -161,7 +166,7 @@ export class Heard {
     k.loud = s.loud;
   }
 
-  private hush(k: Rider) {
+  private hush(k: HeardTrack) {
     return this.seen.get(k.id)?.hush ?? Infinity;
   }
 
@@ -169,7 +174,7 @@ export class Heard {
    * The deck a song's wave follows. Two copies can be at different places, so
    * another one must be clearly louder for a while to take over.
    */
-  private pick(k: Rider, decks: number[], dt: number) {
+  private pick(k: HeardTrack, decks: number[], dt: number) {
     const best = this.loudest(decks);
     if (!decks.includes(k.deck)) return best;
     const lead = this.decks[best] > this.decks[k.deck] * 1.3;
@@ -199,7 +204,7 @@ export class Heard {
     if (this.push >= 1000) least.leaving = least.bumped = true;
   }
 
-  private enter(id: string, deck: number, t: number): Rider {
+  private enter(id: string, deck: number, t: number): HeardTrack {
     const used = new Set([...this.tracks.values()].map((k) => k.color));
     while (used.has(palette[this.next % palette.length])) this.next++;
     const { loud } = this.seen.get(id)!;
@@ -226,11 +231,7 @@ export class Heard {
     const sum = live.reduce((a, k) => a + k.loud, 0) || 1;
     for (const k of this.tracks.values()) {
       k.share = k.leaving ? 0 : k.loud / sum;
-      const want = k.leaving
-        ? k.size
-        : (0.3 + 0.7 * k.share ** 0.6) *
-          (0.35 + 0.65 * Math.min(1, k.loud / 0.2));
-      k.size = k.grow === 0 ? want : ease(k.size, want, dt, 250, 400);
+      k.size = contribution(k, dt);
       k.grow = clamp(k.grow + (k.leaving ? -dt / RULE.outMs : dt / RULE.inMs));
       k.peak = Math.max(k.loud, ease(k.peak, k.loud, dt, 20000));
       if (k.leaving) {
@@ -247,7 +248,7 @@ export class Heard {
   }
 
   /** What to call a song, and how long that must hold before it shows. */
-  private label(k: Rider, live: Rider[], t: number): [Label, number] {
+  private label(k: HeardTrack, live: HeardTrack[], t: number): [Label, number] {
     // Silent, or the only sound left after a cut. A second covers the gaps of
     // a chopped crossfader and a clap loop; a lone song may pause for longer.
     if (this.hush(k) >= (live.length < 2 ? 2500 : 1000))
@@ -264,83 +265,22 @@ export class Heard {
   }
 }
 
-/** Height a name takes in the list over the waves (listen-waves.css). */
-export const ROW = { top: 14, height: 42 };
-/**
- * A name's place and strength by `grow`: its room opens before it fades in,
- * and closes once it has faded out, so names never cross.
- */
-export const nameplate = (grow: number, still: boolean) => ({
-  room: still ? +(grow > 0.5) : smooth(clamp(2 * grow)),
-  alpha: smooth(clamp(2 * grow - 1)),
-});
-/**
- * The most each wave may add to the pile, top song first. They share `room`,
- * so the top face stays under the names, and every song keeps a band.
- */
-export function bands(
-  songs: readonly { size: number; grow: number }[],
-  full: number,
-  room: number,
-) {
-  const want = songs.map(
-    (k) => full * (0.15 + 0.85 * k.size ** 3) * smooth(k.grow),
-  );
-  const sum = want.reduce((a, b) => a + b, 0);
-  return want.map((x) => x * Math.min(1, Math.max(0, room) / (sum || 1)));
+export function laneTime(frames: number) {
+  const s = Number.isFinite(frames)
+    ? Math.max(0, Math.floor(frames / 48000))
+    : 0;
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 
-/** Where song `j` of `n` rides, as a share of the width. */
-export const slot = (j: number, n: number) =>
-  n === 2 ? [0.27, 0.73][j] : (j + 0.5) / n;
-
-export const smooth = (p: number) => p * p * (3 - 2 * p);
-/**
- * A rider's offset from its place on the wave, 0..1 of the lane: it hops in
- * from the right and dives out to the left. Reduced motion only fades.
- */
-export function pose(grow: number, leaving: boolean, still: boolean) {
-  if (still || grow >= 1)
-    return { x: 0, lift: 0, tilt: 0, alpha: still ? grow : 1 };
-  const away = 1 - smooth(grow);
-  return leaving
-    ? { x: -0.22 * away, lift: -0.55 * away, tilt: -1.2 * away, alpha: 1 }
-    : {
-        x: away,
-        lift: 0.14 * Math.sin(Math.PI * grow),
-        tilt: 1.2 * away,
-        alpha: 1,
-      };
-}
-
-/** Smooth heights (0..1), `RULE.rate` a second, from a four-byte picture. */
-export function heights(bins: Uint8Array, seconds: number) {
-  const n = bins.length >> 2;
-  if (!n || !(seconds > 0)) return new Float32Array();
-  // Bytes hold the square root of peak, bass, body and treble.
-  const power = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const [peak, bass, body] = [0, 1, 2].map(
-      (b) => (bins[4 * i + b] / 255) ** 2,
-    );
-    power[i] = Math.min(1, 0.52 * peak + 0.63 * bass + 0.4 * body);
-  }
-  const out = new Float32Array(Math.round(seconds * RULE.rate));
-  const step = n / out.length;
-  const reach = Math.max(1, 1.5 * step);
-  for (let i = 0; i < out.length; i++) {
-    const at = (i + 0.5) * step - 0.5;
-    let sum = 0,
-      weight = 0;
-    const last = Math.min(n - 1, Math.floor(at + reach));
-    for (let j = Math.max(0, Math.ceil(at - reach)); j <= last; j++) {
-      const w = 1.001 - Math.abs(j - at) / reach;
-      sum += w * power[j];
-      weight += w;
-    }
-    out[i] = Math.min(1, (1.12 * sum) / (weight || 1));
-  }
-  return out;
+/** A missing or moving deck never pushes the playhead out of its lane. */
+export function lanePosition(pos: number, length: number) {
+  const end = length > 0 && Number.isFinite(length) ? length : 0;
+  const at = Number.isFinite(pos) ? Math.max(0, Math.min(end, pos)) : 0;
+  return {
+    progress: end ? at / end : 0,
+    elapsed: laneTime(at),
+    duration: end ? laneTime(end) : "",
+  };
 }
 
 /** A song's words. Nothing of a private or untitled one leaves here. */

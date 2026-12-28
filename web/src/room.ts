@@ -169,6 +169,25 @@ export class Listening {
     this.node.port.onmessage = ({ data: m }) => this.message(m);
   }
 
+  private showView(m: Extract<FromWorklet, { type: "view" }>) {
+    const view = JSON.parse(read(m.view) || "null") as RoomView | null;
+    if (view?.phase === "live") {
+      this.everLive = true;
+      this.renaming = false;
+      this.attempt = 0;
+    }
+    if (view && this.sockets.length && !this.retry)
+      this.onStatus(
+        view.phase === "live"
+          ? { kind: "listening", view, peak: m.peak }
+          : {
+              kind: "connecting",
+              attempt: this.attempt,
+              renaming: this.renaming,
+            },
+      );
+  }
+
   private message(m: FromWorklet) {
     if (m.type === "endpoint") {
       this.endpoint = read(m.endpoint);
@@ -177,22 +196,7 @@ export class Listening {
       const s = this.sockets[m.lane];
       if (s?.readyState === WebSocket.OPEN) s.send(m.data);
     } else if (m.type === "view") {
-      const view = JSON.parse(read(m.view) || "null") as RoomView | null;
-      if (view?.phase === "live") {
-        this.everLive = true;
-        this.renaming = false;
-        this.attempt = 0;
-      }
-      if (view && this.sockets.length && !this.retry)
-        this.onStatus(
-          view.phase === "live"
-            ? { kind: "listening", view, peak: m.peak }
-            : {
-                kind: "connecting",
-                attempt: this.attempt,
-                renaming: this.renaming,
-              },
-        );
+      this.showView(m);
     } else if (m.type === "retry") {
       this.fail(read(m.reason));
     } else if (m.type === "ended") {
@@ -205,7 +209,10 @@ export class Listening {
         /* a plain message, such as an invalid code */
       }
       const [stop, text] = ended[exit] ?? ["error", reason];
-      this.stop(stop, text);
+      this.stop(
+        stop,
+        exit === "expired" && this.everLive ? "The room has ended." : text,
+      );
     } else if (m.type === "acted") {
       this.options.acted?.(m.reason && read(m.reason));
     } else if (m.type === "picture") {

@@ -1,9 +1,43 @@
 // A desk without a backend for checks of the real UI in a headless browser.
 // The page's query picks the state: ?flx&playing&crash and so on.
-import { fakeSettings } from "./fake-settings.mjs";
+import { browserSettings } from "./fake-settings.mjs";
+
+// Five-minute fixture tracks use 150 display bins per second. Each compact
+// waveform has four magnitude bytes per bin followed by a signed peak pair.
+function deskWave(id) {
+  const bins = 300 * 150;
+  const out = new Uint8Array(bins * 6);
+  const seed = (Number.parseInt(id?.[0], 16) || 0) % 8;
+  for (let i = 0; i < bins; i++) {
+    const beat = (i * 174) / (60 * 150);
+    const hit = Math.exp(-6 * (beat % 1));
+    const hat = Math.exp(-14 * ((beat * 2) % 1));
+    const bar = Math.floor(beat / 4);
+    const level = [0.62, 0.82, 0.54, 1, 0.87, 0.58][
+      (Math.floor(bar / 8) + seed) % 6
+    ];
+    const bass = hit * (0.8 + 0.2 * Math.cos(bar + seed));
+    const mid = (0.34 + 0.18 * Math.sin(beat * 2 + seed)) * (1 - hit);
+    const high = hat * (0.3 + 0.18 * Math.cos(beat * 1.3 + seed));
+    const peak = level * Math.min(1, bass + mid + high);
+    out[4 * i] = Math.round(255 * peak);
+    out[4 * i + 1] = Math.round(255 * level * bass);
+    out[4 * i + 2] = Math.round(255 * level * mid);
+    out[4 * i + 3] = Math.round(255 * level * high);
+    const p = Math.round(121 * peak);
+    out[4 * bins + 2 * i] = 128 + p;
+    out[4 * bins + 2 * i + 1] = 128 - p;
+  }
+  return out.buffer;
+}
+
 export const mock = `
+const fixtureWave=${deskWave.toString()};
 const ask=new URLSearchParams(location.search);
-if(ask.has("fresh"))localStorage.clear();else localStorage.setItem("selecta-setup-v1","done");
+if(ask.has("fresh"))localStorage.clear();else {
+ localStorage.setItem("selecta-setup-v1","done");
+ if(!ask.has("features"))localStorage.setItem("selecta.feature.vault-sync-v1","done");
+}
 if(ask.has("name"))localStorage.setItem("selecta-room-name",ask.get("name"));
 if(ask.has("startroom"))localStorage.setItem("selecta-startup-room-v1",JSON.stringify({version:1,dj:"BASIC",name:"BASIC",listed:false,requests:true,autoApprove:false,openControl:false,reactions:true}));
 localStorage.setItem("selecta.text.v1",ask.get("text")??"100");
@@ -15,8 +49,8 @@ const id=(i)=>String(i+1).repeat(64);
 const titles=["Orchard Wire","Late Signal","Glass Harbour","Second Rain"];
 const deck=(i)=>({id:i<window.N?id(i):blank,rev:1,length:i<window.N?48000*300:0,marks:{bpm:i<window.N?174:120,grid:0,cue:0,drop:i<window.N?48000*66:0},pos:48000*(40+i),playing:false,holding:false,loop_in:0,loop_out:0,sync:false,leader:0,assign:i%2?1:-1,lock:true,pitch:0,range:6,trim:1,low:1,mid:1,high:1,color:0,fader:1,owner:null,offered:false,starts:1,has_grid:true});
 window.N=Math.min(4,+(ask.get("decks")??4));
-const snap=window.snap={token:1,recent:[],generation:1,deck_settings:{sync:false,lock:true,remember:false,live_eject:false,smart_load:true,confirm_close:false,studio:false,stem_cache:0,last:n8(()=>({sync:null,lock:null,assign:null,bank:"hot_cue",page:0}))},
-pads:{banks:n8(()=>"hot_cue"),pages:n8(()=>0),flash:n8(()=>0),quant:n8(()=>false),lead:null,layer:n8(()=>false),dual:[false,false],layer_key:[false,false],shift:n8(()=>false),bend_only:n8(()=>false)},
+const snap=window.snap={token:1,recent:[],generation:1,deck_settings:{sync:false,lock:true,remember:false,live_eject:false,smart_load:true,jog_breaks_sync:false,confirm_close:false,studio:false,stem_cache:0,last:n8(()=>({sync:null,lock:null,assign:null,bank:"jump",page:0}))},
+pads:{banks:n8(()=>"jump"),pages:n8(()=>0),flash:n8(()=>0),quant:n8(()=>false),lead:null,layer:n8(()=>false),dual:[false,false],layer_key:[false,false],shift:n8(()=>false),bend_only:n8(()=>false)},
 checking:n8(()=>false),importing:{active:false},samples:[],
 view:{at:0,sampled:0,board:{decks:n8(deck),cross:1,master:.8,fx:"filter",output:undefined},phones:{cue:n8(()=>false),master:false,blend:0,level:.7},levels:{a:0,b:0,c:0,d:0,e:0,f:0,g:0,h:0,master:0,phones:0,pre_fader:n8(()=>0),pre_rms:n8(()=>0)}},
 audio:{detail:"",running:true,error:"",separate:true,choice:{main:"",phones:"",pair:0},local:{mic:0,mic_low:1,mic_high:1,mic_level:1,booth:1,speakers:1,input:n8(()=>0),line:n8(()=>false)},overloads:0,devices:[]},
@@ -26,7 +60,7 @@ snap.recordings={automatic:true,active:null,folder:"C:/Sets",custom:false,free:2
 if(ask.has("flx")){snap.controller="FLX10";snap.room.online=true;snap.audio.choice.main="Speakers (Realtek(R) Audio)";}
 if(ask.has("playing"))[0,1].forEach(i=>snap.view.board.decks[i].playing=true);
 if(ask.has("empty"))snap.view.board.decks.forEach(d=>{d.id=blank;d.length=0});
-if(ask.has("remember"))snap.deck_settings={...snap.deck_settings,remember:true,last:n8(i=>({sync:i<+ask.get("remember"),lock:true,assign:null,bank:"hot_cue",page:0}))};
+if(ask.has("remember"))snap.deck_settings={...snap.deck_settings,remember:true,last:n8(i=>({sync:i<+ask.get("remember"),lock:true,assign:null,bank:"jump",page:0}))};
 window.joinRoom=()=>{snap.room={...snap.room,role:"dj-1",online:true,invite:"x",group:{network:{major:1,minor:1,min_minor:1},samples:[],people:[{role:"dj-1",name:"Me",access:"owner",live:true,connected:true,rtt_ms:9,build:{app:"0.7.12",network:{major:1,minor:1,min_minor:1}}},{role:"dj-2",name:"Friend",access:"member",live:true,connected:true,rtt_ms:9,build:{app:"0.7.12",network:{major:1,minor:1,min_minor:1}}}],timing:{hosted:true,leader:null,generation:1,switched_at:null,proposal:null},ballot:null,settings:{listing:null,listed:"",requests:false,reactions:false,open_control:false,deck_grants:[]},requests:[],reactions:[],ended:null,decks:n8(()=>null),transfers:[],clock:"",phase:"",received:0,sent:0,gaps:0,during_play:0,waits:[],held:0,recovered:0,misses:0,buffer_ms:0,correction:0,prefetch:true}};snap.view.board.decks.forEach((d,i)=>d.owner=i%2?"dj-2":"dj-1");snap.view.board.decks[2].owner="dj-2";snap.token++;};
 const songs=n8(i=>i).slice(0,4).map(i=>({id:id(i),title:titles[i],artist:"Test artist",key:"4A",marks:deck(i).marks,tagged:true,path:"x.wav",onGrid:true,primary_drop:48000*66,phrases:[{at:48000*66,kind:"drop",origin:"manual"}]}));
 // ?library=N adds N tracks, and playlists of the DJ's own and from Rekordbox.
@@ -37,7 +71,7 @@ if(ask.has("library")){
  songs.push({...songs[0],id:"f".repeat(64),title:"Key Lock Dub",artist:"Artist 98"});
  const list=(key,name,...folder)=>({key,name,folder,ids:songs.slice(0,40).map(s=>s.id)});
  const nights=Array.from({length:60},(_,i)=>list("rb-"+i,"Night "+i,"Sets","Older"));
- catalog={local:{},jumps:[],playlists:[list("mine-1","Friday night"),list("mine-2","Warm up")],
+ catalog={local:{},playlists:[list("mine-1","Friday night"),list("mine-2","Warm up")],
   linked:{file:"collection.xml",stamp:"1",items:{},missing:0,skipped_refs:0,lists:[...nights,list("rb-key","Key lock drums","Sets","2026")],
    outline:[{key:"sets",name:"Sets",depth:0,at:0},{key:"older",name:"Older",depth:1,at:0},{key:"2026",name:"2026",depth:1,at:60}]}};
  if(ask.has("beatport")){
@@ -63,7 +97,7 @@ if(ask.has("linked")){
   lists.push({key:"rk-list-"+i,name:"Set "+i,folder:[y,m],ids:songs.slice(i*20,i*20+20).map(s=>s.id)});}
  const items={};
  if(!ask.has("clean"))for(let i=0;i<20;i++){items["unavailable-"+i]={fields:{Name:"._"+i,Location:"F:\\\\Archive\\\\._"+i+".mp3"},issue:"This entry needs a supported local audio file",cues:[],tempos:[],markers:[]};lists[i].ids.splice(3,0,"unavailable-"+i);}
- catalog={local:{},jumps:[],playlists:[{key:"mine-1",name:"Friday night",folder:[],ids:songs.slice(0,30).map(s=>s.id)},{key:"mine-2",name:"Warm up",folder:[],ids:songs.slice(30,50).map(s=>s.id)}],
+ catalog={local:{},playlists:[{key:"mine-1",name:"Friday night",folder:[],ids:songs.slice(0,30).map(s=>s.id)},{key:"mine-2",name:"Warm up",folder:[],ids:songs.slice(30,50).map(s=>s.id)}],
   linked:{file:"collection.xml",stamp:"1",items,missing:Object.keys(items).length,skipped_refs:0,lists,outline},
   beatport:{pinned:{},files:{},roots:ask.has("own")?["D:\\\\Crates","E:\\\\Backup\\\\Crates"]:[],sets:{}}};
  // &more: 14 own playlists and a Beatport shelf too.
@@ -110,12 +144,18 @@ if(storedSettings?.about){
 const reply=(req)=>{
  calls.push(req.cmd);
  switch(req.cmd){
-  case "settings": return (${fakeSettings.toString()})(req);
+  case "settings": return (${browserSettings})(req);
   case "deck_setting":
     if(req.setting==="analysis_bpm")reply({cmd:"settings",set:{analysis_bpm:req.value}});
+    if(typeof req.on==="boolean" && req.setting in snap.deck_settings){
+      snap.deck_settings[req.setting]=req.on;
+      reply({cmd:"settings",set:{[req.setting]:req.on}});
+      snap.token++;
+    }
     return null;
   case "snapshot": {if(ask.has("every"))snap.computers??=[{id:"c1",name:"Laptop",online:true}];const now=structuredClone(snap); delete snap.navigation; return now;}
   case "library": return {songs,demos:[],root:"",qa:"",generation:1,catalog,discovery:ask.has("rgb")?{waveform:"rgb",files:[]}:undefined};
+  case "play_all": window.lastStart=req;return null;
   case "control": {const c=req.change; sent.push(req); const b=snap.view.board; if(c.op==="cross"||c.op==="master")b[c.op]=c.value; else b.decks[c.side][c.op]=c.value; snap.token++; return null;}
   case "computers": return req.action==="browser_view" ? null : {offer:null};
   case "sharing": {
@@ -145,5 +185,5 @@ const reply=(req)=>{
  }
  return null;
 };
-window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},transformCallback:()=>1,invoke:async(cmd,a)=>cmd==="request"?reply(a.req):cmd==="waveform"?new ArrayBuffer(4096):null};
+window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},transformCallback:()=>1,invoke:async(cmd,a)=>cmd==="request"?reply(a.req):cmd==="waveform"?fixtureWave(a?.id):null};
 `;

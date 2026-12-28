@@ -9,6 +9,7 @@ mod folders;
 pub(super) mod grids;
 mod group;
 pub(super) mod offer;
+mod originals;
 pub(super) mod playlist_package;
 mod privacy;
 pub(crate) mod rekordbox;
@@ -19,6 +20,7 @@ mod sources;
 #[cfg(test)]
 pub(super) mod tests;
 mod track_import;
+mod unlock;
 mod unread;
 pub(super) mod vault;
 use super::*;
@@ -54,6 +56,7 @@ pub(super) struct Catalog {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     removed_sources: BTreeSet<rekordbox::Kind>,
     pub local: Local,
+    pub track_tags: shared::tags::TagLibrary,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub(super) notes: HashMap<String, shared::Notes>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -129,6 +132,7 @@ impl Default for Catalog {
             source_paused: false,
             removed_sources: Default::default(),
             local: HashMap::new(),
+            track_tags: Default::default(),
             notes: HashMap::new(),
             heard: HashMap::new(),
             eras: Vec::new(),
@@ -167,6 +171,83 @@ fn now_ms() -> u64 {
 
 const MARKER_PARTS: [Part; 4] = [Part::Place, Part::Name, Part::Look, Part::Note];
 impl Catalog {
+    /// Only the local setup is duplicated. Account links and sync cursors
+    /// belong to the profile where the DJ signed in.
+    pub(super) fn duplicate_setup(&self, playlists: bool) -> Self {
+        let settings = Self {
+            previews_off: self.previews_off,
+            jumps: self.jumps,
+            jumps2: self.jumps2,
+            source_paused: self.source_paused,
+            removed_sources: self.removed_sources.clone(),
+            beatport: exchange::beatport::Choices {
+                original_only: self.beatport.original_only,
+                folder: self.beatport.folder.clone(),
+                purchases: self.beatport.purchases.clone(),
+                roots: self.beatport.roots.clone(),
+                private_imports: self.beatport.private_imports,
+                pinned: self.beatport.pinned.clone(),
+                automatic: self.beatport.automatic.clone(),
+                review: self.beatport.review.clone(),
+                ..Default::default()
+            },
+            ..Self::default()
+        };
+        if !playlists {
+            return settings;
+        }
+        let mut copy = Self {
+            linked: self.linked.clone(),
+            collections: self.collections.clone(),
+            native_ids: self.native_ids.clone(),
+            linked_only: self.linked_only.clone(),
+            eras: self.eras.clone(),
+            shelf: self.shelf.clone(),
+            playlists: self.playlists.clone(),
+            additions: self.additions.clone(),
+            playlist_references: self.playlist_references.clone(),
+            private_lists: self.private_lists.clone(),
+            private_from: self.private_from.clone(),
+            ..settings
+        };
+        copy.beatport.sets = self
+            .beatport
+            .sets
+            .iter()
+            .filter(|(key, _)| key.starts_with(exchange::beatport::cache::PREFIX))
+            .map(|(key, list)| (key.clone(), list.clone()))
+            .collect();
+        copy
+    }
+
+    /// The active desk owns the track pool. Leave this profile's playlists,
+    /// linked libraries, sampler, account state and preferences in place.
+    pub(super) fn take_tracks(&mut self, active: &Self) {
+        self.local.clone_from(&active.local);
+        self.notes.clone_from(&active.notes);
+        self.copies.clone_from(&active.copies);
+        self.replaced.clone_from(&active.replaced);
+        self.apart.clone_from(&active.apart);
+        self.beatport.files.clone_from(&active.beatport.files);
+        self.beatport.stamps.clone_from(&active.beatport.stamps);
+        self.beatport
+            .unavailable
+            .clone_from(&active.beatport.unavailable);
+        // A previous version of a removed linked track stays hidden. A
+        // playable edit need not be linked in this profile to be visible.
+        let inactive = active.inactive_edits();
+        self.linked_only
+            .retain(|id| active.linked_only.contains(id));
+        self.linked_only.extend(
+            active
+                .linked_only
+                .iter()
+                .filter(|id| inactive.contains(*id))
+                .cloned(),
+        );
+        self.take_track_privacy(active);
+    }
+
     fn stamp_press(&mut self, d: &Deck, slot: Option<usize>) -> Result<()> {
         let at = shared::nearest_memory_beat(d);
         let cue = self.local[&d.id]
@@ -279,6 +360,17 @@ impl Catalog {
     /// Imported cues for one edit, apart from the notes they sit under.
     pub(super) fn imported_cues(&self, id: Id) -> Vec<Cue> {
         self.imported(id).cloned().collect()
+    }
+    fn deck_imports(&self, d: &Deck, lines: &shared::PhraseLines) -> Vec<Cue> {
+        let mut cues = self.imported_cues(d.id);
+        if self
+            .local
+            .get(&d.id)
+            .is_some_and(|e| e.pinned.contains(&shared::Field::Grid))
+        {
+            lines.align_memories(d, &mut cues);
+        }
+        cues
     }
     pub(super) fn phrase_inputs(&self, id: Id) -> shared::PhraseInputs {
         shared::PhraseInputs::new(self.local.get(&id), self.imported(id))
@@ -484,6 +576,11 @@ pub(super) struct Importing {
     total: usize,
     cancel: bool,
 }
+impl Importing {
+    pub(super) fn in_progress(&self) -> bool {
+        self.active
+    }
+}
 #[derive(Default)]
 struct Tally {
     totals: HashMap<Id, u64>,
@@ -581,8 +678,8 @@ impl Desk {
             self.warn(e)
         }
     }
-    // A placement changes only one ID list. A skipped generation or a private
-    // playlist needs the full collection to recompute membership and locks.
+    // A skipped generation or a private playlist needs the full collection
+    // to recompute membership and locks. Notes belong to row keys, not IDs.
     pub(super) fn playlist_delta(&self, since: u64) -> Option<Value> {
         let (generation, key) = self.last_placement.lock().clone()?;
         if since.checked_add(1)? != generation
@@ -598,9 +695,9 @@ impl Desk {
             return None;
         }
         let list = catalog.playlists.iter().find(|list| list.key == key)?;
-        Some(
-            json!({"generation":generation,"placement":{"key":key,"ids":list.ids,"rows":list.rows}}),
-        )
+        Some(json!({"generation":generation,"placement":{
+            "key":key,"name":list.name,"ids":list.ids,"rows":list.rows
+        }}))
     }
     pub(super) fn collection(&self) -> Value {
         let (mut view, mut songs) = {
@@ -640,6 +737,10 @@ impl Desk {
             // An older install may already have saved a practice take.
             // Keep those edits available to its replay, outside the browser.
             songs.retain(|e| !selecta_room::version::bundled(&self.app_dir, &e.path));
+        }
+        let matches = self.recording_matches(&songs);
+        if !matches.is_empty() {
+            view["recording_matches"] = json!(matches);
         }
         view["songs"] = json!(songs);
         view["native"] = self.native.summary();
@@ -686,9 +787,11 @@ impl Desk {
         let stops = self.preferences.get().stops;
         let data = self.data.lock();
         let cat = &data.catalog;
+        let lines = self.phrase_lines.lock();
+        let imported = cat.deck_imports(d, &lines[i]);
         let m = shared::adjacent(
             &cat.local,
-            cat.imported(d.id),
+            imported.iter(),
             i,
             d,
             forward,
@@ -696,9 +799,10 @@ impl Desk {
             shared::Walk {
                 stops,
                 notes: cat.notes.get(&d.id.to_string()),
-                phrases: Some(&self.phrase_lines.lock()[i]),
+                phrases: Some(&lines[i]),
             },
         )?;
+        drop(lines);
         drop(data);
         self.control(m)
     }
@@ -709,7 +813,7 @@ impl Desk {
         ensure!(d.id == id && d.rev == rev, "Track changed. Press again.");
         let saved = {
             let mut data = self.data.lock();
-            let imported = data.catalog.imported_cues(d.id);
+            let imported = data.catalog.deck_imports(&d, &self.phrase_lines.lock()[i]);
             let added = shared::memory_cue(&mut data.catalog.local, &imported, &d)?;
             if added {
                 data.catalog.stamp_press(&d, None)?;

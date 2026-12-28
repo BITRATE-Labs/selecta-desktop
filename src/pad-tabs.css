@@ -1,0 +1,139 @@
+.bankModes button.bankTab {
+  min-width: 0;
+  padding-inline: 0;
+  container: bank-tab / inline-size;
+}
+.bankTab span {
+  display: none;
+  white-space: nowrap;
+}
+@container bank-tab (width >= 4.85em) {
+  .bankTab span:first-child {
+    display: inline-flex;
+  }
+}
+@container bank-tab (2.65em <= width < 4.85em) {
+  .bankTab span:nth-child(2) {
+    display: inline-flex;
+  }
+}
+@container bank-tab (1.9em <= width < 2.65em) {
+  .bankTab span:nth-child(3) {
+    display: inline-flex;
+  }
+}
+@container bank-tab (width < 1.9em) {
+  .bankTab span:last-child {
+    display: inline-flex;
+    font-size: min(1em, 96cqw);
+  }
+}
+@container bank-tab (3.75em <= width < 4.85em) {
+  .bankTab:not([data-bank="keyboard"]) span:first-child {
+    display: inline-flex;
+    font-size: min(1em, 23.5cqw);
+  }
+  .bankTab:not([data-bank="keyboard"]) span:nth-child(2) {
+    display: none;
+  }
+}
+@container bank-tab (3.35em <= width < 3.75em) {
+  .bankTab[data-bank="hot"] span:first-child {
+    display: inline-flex;
+    font-size: min(1em, 25cqw);
+  }
+  .bankTab[data-bank="hot"] span:nth-child(2) {
+    display: none;
+  }
+}
+@container bank (max-width: 207px) {
+  .deck .instruments .bank .bankModes {
+    grid-template-columns:
+      repeat(var(--pad-count), minmax(0, 1fr))
+      16px 16px 17px;
+  }
+}
+@container bank (max-width: 156px) {
+  .deck .instruments .bank .bankModes {
+    grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) 15px 15px;
+  }
+  .deck .bankModes .bankOptions {
+    display: none;
+  }
+  .deck .bank .bankModes button {
+    font-size: min(0.95rem, 8cqw, 8.1cqh);
+    padding-bottom: 1px;
+    line-height: 1;
+  }
+}
+dialog:has(> .padTabEditor) {
+  width: min(48rem, 96vw);
+  padding: 1.8rem;
+}
+.padTabEditor p {
+  margin: 0;
+  font-size: 1.27rem;
+  color: var(--muted);
+}
+.bankLists {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 2rem;
+  margin: 1.6rem 0 2rem;
+}
+.bankLists h3 {
+  margin: 0 0 0.8rem;
+  font-size: 1.35rem;
+  color: var(--ink);
+}
+.pinnedMode,
+.pinMode {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  margin: 0 0 0.4rem;
+  width: 100%;
+  min-height: 2.9rem;
+  font-size: 1.3rem;
+}
+.pinnedMode > span {
+  flex: 1;
+  min-width: 0;
+}
+.pinnedMode button {
+  height: 2.9rem;
+  width: 2.9rem;
+  padding: 0;
+}
+.pinnedMode button:first-of-type svg {
+  transform: rotate(180deg);
+}
+.pinMode {
+  justify-content: flex-start;
+  padding: 0 0.7rem;
+  gap: 0.65rem;
+}
+.pinMode svg {
+  color: var(--accent);
+}
+.savePadTabs {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+.savePadTabs button:first-child {
+  margin-right: auto;
+}
+@media (max-width: 430px) {
+  .bankLists {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-height: 530px) {
+  .bankLists {
+    max-height: 39vh;
+    overflow: auto;
+    padding-right: 0.7rem;
+    margin: 1rem 0;
+  }
+}

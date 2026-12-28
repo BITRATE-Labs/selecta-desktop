@@ -45,6 +45,15 @@ impl Catalog {
     }
 }
 impl Desk {
+    // A deck load or an edit can finish a queued job before its turn.
+    // Check both sources of user overrides before doing any file work.
+    pub(super) fn pending_measurements(&self, id: Id) -> Option<(Entry, [bool; 2])> {
+        let data = self.data.lock();
+        let entry = self.lib.lookup(id).ok()?;
+        let wanted = wanted(&entry, data.catalog.local.get(&id));
+        (wanted.contains(&true) && !data.catalog.linked_row(id)).then_some((entry, wanted))
+    }
+
     /// Still to be analysed, read from the library itself.
     pub(super) fn unmeasured(&self) -> Vec<Id> {
         let data = self.data.lock();
@@ -97,8 +106,10 @@ impl Desk {
     /// the same track comes again.
     pub(super) fn analyze(&self, id: Id, headroom: impl Fn(u64) -> bool) -> Option<bool> {
         // Browsing must not wake a network drive or fetch from a cloud folder.
-        let entry = self.lib.lookup(id).ok();
-        let Some(entry) = entry.filter(|e| preload::local_file(&e.path)) else {
+        let job = self.pending_measurements(id);
+        let Some((entry, [need_grid, need_key])) =
+            job.filter(|(e, _)| preload::local_file(&e.path))
+        else {
             self.grid_jobs.lock().done(id);
             return Some(false);
         };
@@ -135,10 +146,12 @@ impl Desk {
             // Many files do not say how long they are.
             let limit = (Entry::MEASURED.1 * HZ) as usize;
             let clip = decode_bounded_while(&entry, limit, &current)?;
-            let grid = rhythm::detect(&clip.peaks, Clip::peak_stride(clip.frames()), clip.frames());
-            let key = entry
-                .wants_key()
-                .then(|| tonality::estimate(&clip.data, &current));
+            let grid = if need_grid {
+                rhythm::detect(&clip.peaks, Clip::peak_stride(clip.frames()), clip.frames())
+            } else {
+                None
+            };
+            let key = need_key.then(|| tonality::estimate(&clip.data, &current));
             if current() && self.music_idle() {
                 let idle = beatport::music::polled(|| self.music_idle());
                 self.alike.offer(id, &clip, &idle);
@@ -149,7 +162,8 @@ impl Desk {
             return None;
         }
         let (grid, key) = measured.unwrap_or((None, Some(None)));
-        Some(self.grid_jobs.lock().done(id) && self.keep_measured(id, grid.as_ref(), key))
+        let accepted = self.grid_jobs.lock().done(id);
+        Some(accepted && self.keep_measured(id, grid.as_ref(), key))
     }
     /// Values the DJ or a linked library set meanwhile win.
     pub(super) fn keep_measured(

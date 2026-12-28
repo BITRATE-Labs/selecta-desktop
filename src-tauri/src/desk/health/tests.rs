@@ -302,6 +302,89 @@ fn the_meter_rises_at_once_falls_softly_and_keeps_the_worst_ten_seconds() {
     assert_eq!(m.read(&beat), None);
 }
 
+fn panel_sample(ticks: u64, total: u64) -> (usage::Usage, u64) {
+    let mut used = usage::Usage {
+        bytes: 759 << 20,
+        ..Default::default()
+    };
+    used.time.insert(1, ticks);
+    (used, total)
+}
+
+#[test]
+fn panel_scan_leaves_the_health_lock_free_and_shares_concurrent_requests() {
+    let health = Health::default();
+    health.sample_usage(|| {
+        assert!(health.0.try_lock().is_some());
+        health.sample_usage(|| panic!("duplicate process scan"));
+        Some(panel_sample(50, 1000))
+    });
+    let state = health.0.lock();
+    assert!(
+        state.asked.is_none(),
+        "opening Load must not start the background watcher"
+    );
+    let report = Health::snapshot(&state);
+    let numbers = &report["numbers"];
+    assert_eq!(numbers["selecta_mb"], 759);
+    assert_eq!(numbers["selecta_sampling"], true);
+    assert!(numbers["selecta_cpu"].is_null());
+}
+
+#[test]
+fn panel_reads_memory_immediately_and_processor_time_after_a_real_interval() {
+    let mut samples = usage::Samples::default();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    assert!(samples.begin(start));
+    samples.finish(start, Some(panel_sample(50, 1000)));
+    assert_eq!(samples.reading(start).mb, Some(759));
+    assert!(samples.reading(start).cpu.is_none());
+    assert!(
+        !samples.begin(at(100)),
+        "a quick reopen reuses the first scan"
+    );
+    assert!(samples.begin(at(500)));
+    samples.finish(at(500), Some(panel_sample(80, 2000)));
+    assert_eq!(samples.reading(at(500)).cpu, Some(3));
+    assert!(!samples.reading(at(500)).sampling);
+    assert!(!samples.begin(at(1000)), "only the first interval is short");
+    assert!(samples.begin(at(1500)));
+    samples.finish(at(1500), Some(panel_sample(80, 4000)));
+    assert_eq!(samples.reading(at(1500)).cpu, Some(0));
+    assert!(samples.reading(at(6000)).mb.is_none());
+    assert!(samples.begin(at(6000)));
+    samples.finish(at(6000), Some(panel_sample(500, 10_000)));
+    assert!(
+        samples.reading(at(6000)).cpu.is_none(),
+        "never average over time away"
+    );
+}
+
+#[test]
+fn panel_missing_or_stalled_counters_are_unavailable_instead_of_zero() {
+    let mut samples = usage::Samples::default();
+    let start = Instant::now();
+    for (second, sample) in [
+        Some(panel_sample(50, 1000)),
+        Some(panel_sample(80, 1000)),
+        Some(panel_sample(90, 0)),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = start + Duration::from_secs(second as u64);
+        assert!(samples.begin(now));
+        let available = sample.is_some();
+        samples.finish(now, sample);
+        let reading = samples.reading(now);
+        assert_eq!(reading.mb.is_some(), available);
+        assert!(reading.cpu.is_none());
+        assert_eq!(reading.sampling, second == 0);
+    }
+}
+
 #[test]
 fn nothing_from_before_a_sleep_or_a_review_is_shown_after_it() {
     let health = Health::default();

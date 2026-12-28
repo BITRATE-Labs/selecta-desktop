@@ -20,7 +20,7 @@ mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
 pub use edge::{HOST, PublicRoom, lookup_listener, public_rooms};
-pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, Settings};
+pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, RoomTheme, Settings};
 mod socket;
 mod studio;
 mod timing;
@@ -89,6 +89,9 @@ pub struct Card {
     pub id: Id,
     pub title: String,
     pub artist: String,
+    /// For this load, the supplier shared performance data without a title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub masked: bool,
     pub key: String,
     pub frames: usize,
     pub cue: usize,
@@ -104,6 +107,7 @@ impl Card {
             id: e.id,
             title: label(&e.title, MAX_LABEL),
             artist: label(&e.artist, MAX_LABEL),
+            masked: false,
             key: label(&e.key, 12),
             frames: e
                 .meta
@@ -116,7 +120,16 @@ impl Card {
             sound: None,
         }
     }
+    fn mask(&mut self) {
+        self.masked = true;
+        self.title = "Private track".into();
+        self.artist.clear();
+        self.sound = None;
+    }
     fn clean(&mut self) {
+        if self.masked {
+            self.mask();
+        }
         self.title = label(&self.title, MAX_LABEL);
         self.artist = label(&self.artist, MAX_LABEL);
         self.key = label(&self.key, 12);
@@ -234,11 +247,33 @@ pub struct Interruption {
     pub writer_failed: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisitKind {
+    Created,
+    Joined,
+    Left,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Visit {
+    pub kind: VisitKind,
+    pub at_ms: u64,
+    pub name: String,
+    pub listener: bool,
+}
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct View {
     pub network: Network,
     pub samples: Vec<RoomPad>,
     pub people: Vec<Person>,
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "VecDeque::is_empty"
+    )]
+    pub visits: VecDeque<Visit>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub pointers: Vec<Visible>,
     pub ballot: Option<Ballot>,
@@ -259,6 +294,8 @@ pub struct View {
     pub received: u64,
     pub sent: u64,
     pub gaps: u64,
+    #[serde(default)]
+    pub waiting_for_timing: bool,
     pub during_play: u64,
     /// Largest interval a redundant report confirmed beyond the last primary one.
     #[serde(default)]
@@ -294,6 +331,12 @@ pub enum Reason {
     Next,
     Hover,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Delivery {
+    Once,
+    Retry,
+    HideTitle,
+}
 pub(super) enum Local {
     Library(Actor, String),
     LibraryRequest(Actor, usize, Id, u64),
@@ -302,7 +345,7 @@ pub(super) enum Local {
     React(Reaction),
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
-    Change(Box<Change>, bool),
+    Change(Box<Change>, Delivery),
     BufferHints(usize, Id, u64, [Option<usize>; 8]),
     Prime(Option<Id>, Reason),
     Assign(usize, Option<Key>, Option<(SampleCut, Arc<Clip>, String)>),
@@ -436,6 +479,7 @@ enum Msg {
         until: u64,
     },
     Leave,
+    Visits(VecDeque<Visit>),
 }
 #[derive(Clone, Copy)]
 struct Route {
@@ -732,6 +776,7 @@ impl View {
                     id: c.id,
                     title: c.title.clone(),
                     artist: c.artist.clone(),
+                    masked: c.masked,
                     key: c.key.clone(),
                     frames: c.frames,
                     cue: c.cue,

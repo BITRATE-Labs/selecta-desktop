@@ -296,8 +296,10 @@ try {
   );
   await until(`document.activeElement?.dataset.id==="quick-find"`);
   await call("Input.insertText", { text: "Second Rain" });
-  await until(`${q(".quickFind [role=option]")}?.innerText.includes("Second")`);
-  await click(".quickFind footer .primary");
+  await until(
+    `${q(".quickFind [role=row][aria-selected]")}?.innerText.includes("Second")`,
+  );
+  await click(".quickFind .quickActions .primary");
   await until(`asked.length>${loaded}`);
   assert.equal((await e("asked.at(-1)")).id, rain);
 

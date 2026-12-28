@@ -54,15 +54,40 @@ struct State {
 #[derive(Default)]
 pub struct VoiceKeys(Arc<State>);
 
+/// A modified key belongs to its chord until it comes up. A held key
+/// cannot open chat when the app regains focus or the watcher restarts.
+struct PlainKey {
+    waiting: bool,
+}
+impl PlainKey {
+    fn sample(&mut self, held: bool, enabled: bool) -> bool {
+        self.waiting = held && (self.waiting || !enabled);
+        held && !self.waiting
+    }
+}
+
 impl VoiceKeys {
     /// Watch one key, or none. `anywhere` also counts it in other windows.
     pub fn set(&self, name: Option<&str>, anywhere: bool) -> Result<()> {
         let key = name
             .map(|n| code(n).context("That key is used for typing or decks. Pick another"))
             .transpose()?;
-        self.watch(key.map(|k| move || down(k) && (anywhere || in_front())))
+        self.watch(key.map(|k| {
+            move || {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+                };
+                let held = down(k);
+                let enabled = held
+                    && (anywhere || in_front())
+                    && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+                        .into_iter()
+                        .any(|key| down(i32::from(key)));
+                (held, enabled)
+            }
+        }))
     }
-    fn watch(&self, pressed: Option<impl Fn() -> bool + Send + 'static>) -> Result<()> {
+    fn watch(&self, pressed: Option<impl Fn() -> (bool, bool) + Send + 'static>) -> Result<()> {
         let mine = self.0.watch.fetch_add(1, Ordering::AcqRel) + 1;
         self.0.key.set(false);
         let Some(pressed) = pressed else {
@@ -73,13 +98,13 @@ impl VoiceKeys {
             .name("voice-key".into())
             .spawn(move || {
                 // One already down when voice starts waits for its release.
-                let mut waiting = true;
+                let mut key = PlainKey { waiting: true };
                 while state.watch.load(Ordering::Acquire) == mine {
-                    let now = pressed();
-                    waiting &= now;
-                    if !waiting {
-                        state.key.set(now);
+                    let (held, enabled) = pressed();
+                    if state.watch.load(Ordering::Acquire) != mine {
+                        break;
                     }
+                    state.key.set(key.sample(held, enabled));
                     std::thread::sleep(Duration::from_millis(10));
                 }
             })?;
@@ -134,6 +159,21 @@ mod tests {
         }
     }
     #[test]
+    fn chords_never_turn_into_talk_when_a_modifier_goes_up_first() {
+        let mut key = PlainKey { waiting: true };
+        assert!(!key.sample(true, true));
+        assert!(!key.sample(false, true));
+        assert!(!key.sample(true, false));
+        assert!(!key.sample(true, true));
+        assert!(!key.sample(false, true));
+        assert!(key.sample(true, true));
+        assert!(!key.sample(true, false));
+        assert!(!key.sample(true, true));
+        assert!(!key.sample(false, false));
+        assert!(key.sample(true, true));
+    }
+
+    #[test]
     fn typing_and_deck_keys_are_refused() {
         let keys = VoiceKeys::default();
         for name in [
@@ -164,11 +204,9 @@ mod tests {
     fn a_key_already_down_waits_and_every_press_counts() {
         let keys = VoiceKeys::default();
         let finger = Arc::new(AtomicBool::new(true));
-        let press = |f: &Arc<AtomicBool>| {
-            let f = f.clone();
-            Some(move || f.load(Ordering::Acquire))
-        };
-        keys.watch(press(&finger)).unwrap();
+        let observed = finger.clone();
+        keys.watch(Some(move || (observed.load(Ordering::Acquire), true)))
+            .unwrap();
         std::thread::sleep(Duration::from_millis(60));
         assert_eq!(keys.view()["key"], json!([false, 0]));
         finger.store(false, Ordering::Release);

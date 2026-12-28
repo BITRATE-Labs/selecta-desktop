@@ -6,6 +6,7 @@ export type Marker = Cue & {
   imported: boolean;
   memory: boolean;
   off?: "hidden" | "covered";
+  sourceAt?: number;
   /** A second imported cue shown at the same line in the editor. */
   with?: string;
   look?: CueArt;
@@ -14,12 +15,18 @@ export type Marker = Cue & {
 };
 
 type Track = Pick<Song, "mine" | "notes"> & {
-  source?: Pick<Imported, "cues">;
+  source?: Pick<Imported, "cues" | "memoryBeats">;
 };
 
 /** Stored playback cues only. Places never enter this list. */
 export function isMemory(c: Cue) {
   return c.slot == null || !!c.memory;
+}
+
+export function plainMemory(c: Cue) {
+  return (
+    c.slot == null && c.end == null && c.kind !== "loop" && c.kind !== "load"
+  );
 }
 
 // Match the desk's visible(): preserve the source order, including two
@@ -32,8 +39,13 @@ function read({ mine, source }: Track, all: boolean) {
   const result: Marker[] = [];
   function add(c: Cue, imported: boolean, off?: Marker["off"]) {
     if (off && !all) return;
+    const beat =
+      imported && !off && plainMemory(c)
+        ? source?.memoryBeats?.get(c.at)
+        : undefined;
     result.push({
       ...c,
+      ...(beat != null && { at: beat, sourceAt: c.at }),
       imported,
       off,
       memory: isMemory(c),
@@ -76,10 +88,11 @@ export function onPad(song: Track | undefined, slot: number) {
 export function stopNames(s: DeckSettings) {
   return [
     (s.stop_memory ?? true) && "Memory cues",
-    s.stop_hot && "Hot cues",
+    (s.stop_hot ?? true) && "Hot cues",
     (s.stop_loops ?? true) && "Loops",
-    s.stop_sections && "Section starts",
-    s.stop_notes && "Notes",
+    (s.stop_sections ?? true) && "Section starts",
+    (s.stop_phrases ?? true) && "Phrases and bass hits",
+    (s.stop_notes ?? true) && "Notes",
   ]
     .filter(Boolean)
     .join(" · ");

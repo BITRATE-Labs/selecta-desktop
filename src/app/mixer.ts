@@ -1,3 +1,4 @@
+import { blocked } from "../control-choices";
 import { useAutoMix } from "../use-auto-mix";
 import {
   sides,
@@ -7,7 +8,33 @@ import {
   act,
   issue,
   mayUse,
+  external,
 } from "../api";
+
+function paused(s: Snapshot, i: Side) {
+  const d = s.view.board.decks[i];
+  const planned = s.plan?.decks[i] ?? d;
+  return (
+    d.id !== blank &&
+    d.id === planned.id &&
+    d.rev === planned.rev &&
+    [d, planned].every(
+      (deck) =>
+        deck.owner === s.room?.role &&
+        deck.length &&
+        !deck.playing &&
+        !deck.holding &&
+        !deck.offered &&
+        !deck.jog?.touch &&
+        !deck.jog?.frames &&
+        !deck.jog?.reverse,
+    ) &&
+    !s.checking?.[i] &&
+    !s.copying?.[i] &&
+    !external(s.audio, i) &&
+    !blocked("control", { change: { side: i, op: "play" } })
+  );
+}
 
 export function mixerCommands(
   s: Snapshot | undefined,
@@ -66,5 +93,19 @@ export function mixerCommands(
       });
     }
   }
-  return { phone, cue, bass, stopAll };
+  const playAll =
+    s && !s.review && sides.some((i) => paused(s, i))
+      ? () => {
+          const decks = sides
+            .filter((i) => paused(s, i))
+            .map((i) => {
+              const d = s.view.board.decks[i];
+              return [i, d.id, d.rev];
+            });
+          if (!decks.length) return;
+          if (autoMix.on) autoMix.toggle();
+          void issue("play_all", { decks });
+        }
+      : undefined;
+  return { phone, cue, bass, playAll, stopAll };
 }

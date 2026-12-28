@@ -6,7 +6,7 @@ impl Desk {
         let side = field(v, "side")?;
         let id = field(v, "id")?;
         let rev = field(v, "rev")?;
-        let mut positions: Vec<usize> = field(v, "positions")?;
+        let positions: Vec<usize> = field(v, "positions")?;
         ensure!(
             side < DECKS && positions.len() <= 8,
             "Invalid audio positions"
@@ -20,10 +20,8 @@ impl Desk {
                 track.hint(&positions);
             }
         }
-        if let Some(frame) = v["pending"].as_u64() {
-            positions.insert(0, frame as usize);
-        }
-        self.stems.set_hints(side, id, rev, &positions);
+        let pending = v["pending"].as_u64().map(|frame| frame as usize);
+        self.stems.set_hints(side, id, rev, &positions, pending);
         Ok(Value::Null)
     }
 

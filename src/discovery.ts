@@ -133,9 +133,14 @@ export function keyMode(value: unknown): KeyMode {
     : "normal";
 }
 export type Discovery = {
+  styles?: readonly string[];
+  energy?: number;
+  hidden?: (id: string) => boolean;
   keyMode?: KeyMode;
   discover: boolean;
   drops?: UpcomingDrop[];
+  /** Keep other decks out of the results without using them as partners. */
+  exclude?: string[];
   filter?: HistoryFilter;
   history: ListeningHistory;
   now?: Date;
@@ -148,9 +153,15 @@ export type DropMatch = {
   beats: number;
   history: "live" | "practice" | "new" | "unknown";
 };
-export function upcomingDrops(decks: Deck[], songs: (Song | undefined)[]) {
-  const playing = decks.some((d) => d.length && d.playing);
+export function upcomingDrops(
+  decks: Deck[],
+  songs: (Song | undefined)[],
+  side?: number,
+) {
+  const playing =
+    side === undefined && decks.some((d) => d.length && d.playing);
   return decks.flatMap((d, i) => {
+    if (side !== undefined && i !== side) return [];
     const song = songs[i];
     if (!d.length || (playing && !d.playing) || !song || song.id !== d.id)
       return [];
@@ -198,19 +209,12 @@ export function novelty({ history, now = new Date() }: Discovery) {
   const week = dateRange("7", now);
   const month = dateRange("30", now);
   return (song: Song, marked: boolean, known: boolean) => {
-    const live = history.performed.has(song.id);
-    const practice = !live && history.practiced.has(song.id);
+    const id = song.recordingId ?? song.id;
+    const live = history.performed.has(id);
+    const practice = !live && history.practiced.has(id);
     const released = matchesDate(song, "released", week);
     const added = matchesDate(song, "added", month);
-    const badge: Badge | undefined = marked
-      ? "marked"
-      : released
-        ? "release"
-        : added
-          ? "added"
-          : practice
-            ? "practice"
-            : undefined;
+    const badge = discoveryBadge(marked, released, added, practice);
     // A single recent purchase of a recent release should not count twice.
     const bonus =
       (released ? 24 : added ? 16 : 0) +
@@ -219,6 +223,18 @@ export function novelty({ history, now = new Date() }: Discovery) {
       (known ? 0 : 12);
     return { badge, bonus };
   };
+}
+
+function discoveryBadge(
+  marked: boolean,
+  released: boolean,
+  added: boolean,
+  practice: boolean,
+): Badge | undefined {
+  if (marked) return "marked";
+  if (released) return "release";
+  if (added) return "added";
+  if (practice) return "practice";
 }
 
 // Keep a proven option within reach when scanning new music on a live deck.

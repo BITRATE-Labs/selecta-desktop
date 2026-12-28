@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { complain } from "./api";
 import { Icon } from "./icons";
-import { ariaKeys, keys } from "./shortcuts";
+import { ariaKeys, keys, withKey } from "./shortcuts";
 
 type WindowAction =
   "drag" | "minimize" | "toggle" | "menu" | "contextMenu" | "close";
@@ -35,7 +35,7 @@ export function WindowTools({ openSettings }: { openSettings?: () => void }) {
           type="button"
           aria-label="Settings"
           aria-keyshortcuts={ariaKeys(keys.settings)}
-          data-hint={"Settings · " + keys.settings}
+          data-hint={withKey("Settings", keys.settings)}
           data-id="title-settings"
           onClick={openSettings}
         >

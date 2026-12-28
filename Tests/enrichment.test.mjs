@@ -28,7 +28,7 @@ const catalog = (...items) => catalogHints({ sets: { a: { items } } });
 const at = "2026-12-22T10:20:30.000Z";
 
 test("derive review suggestions and exact catalogue fields without changing original credits", () => {
-  const before = structuredClone(song);
+  const before = globalThis.structuredClone(song);
   const row = enrich(song, catalog(beatport), at);
   assert.equal(row.fields.title.value, "Music");
   assert.equal(row.fields.title.source, "Local rules");
@@ -101,7 +101,7 @@ test("scan all tracks in bounded batches and stop before processing another batc
     id: String(i),
   }));
   const progress = [];
-  const ac = new AbortController();
+  const ac = new globalThis.AbortController();
   const all = await scanSongs(
     rows,
     catalog(beatport),
@@ -188,7 +188,13 @@ test("model sees only basename, a reviewed suggestion survives a rescan but not 
       .artist,
     undefined,
   );
-  for (const flag of ["privateTrack", "remote", "unavailable"])
+  for (const flag of [
+    "privateTrack",
+    "privateList",
+    "inheritedLock",
+    "remote",
+    "unavailable",
+  ])
     assert.equal(
       await suggestMissing({ ...source, [flag]: true }, undefined, ask),
       undefined,
@@ -239,4 +245,46 @@ test("downloaded tracks retain catalogue metadata after their playlist disappear
     ).fields.ReleaseDate,
     undefined,
   );
+});
+
+test("stored Beatport IDs rescue placeholders, keep editions and leave conflicting reports for review", () => {
+  const purchased = {
+    ...song,
+    title: "100.flac",
+    artist: "Unknown Artist",
+    path: "store/100.flac.flac",
+  };
+  const released = { ...beatport, title: "Music (Guest Remix)" };
+  const result = enrich(purchased, catalog(released), at);
+  assert.equal(result.fields.artist.value, "Artist");
+  assert.equal(result.fields.title.value, released.title);
+  assert.ok(result.fields.title.review);
+  assert.equal(project(purchased, result).title, purchased.title);
+  assert.equal(
+    enrich(purchased, catalog(released, beatport), at).fields.title,
+    undefined,
+  );
+  assert.equal(
+    enrich({ ...purchased, title: "Intentional" }, catalog(released), at).fields
+      .title,
+    undefined,
+  );
+});
+test("the on-device parser can split a filename title but cannot drop the version or invent an artist", async () => {
+  const raw = "First, Second _ Sample (Third Remix)";
+  const source = { id: "file", title: raw, artist: "", path: raw + ".wav" };
+  const ask = async (title, artist = "First, Second") =>
+    suggestMissing(source, undefined, async () =>
+      JSON.stringify({ artist, title, confidence: 0.99 }),
+    );
+  const ok = await ask("Sample (Third Remix)");
+  assert.equal(ok.fields.artist.value, "First, Second");
+  assert.equal(ok.fields.title.value, "Sample (Third Remix)");
+  assert.equal((await ask("Sample")).fields.title, undefined);
+  assert.equal((await ask("(Third Remix)")).fields.title, undefined);
+  assert.equal(
+    (await ask("Sample (Third Remix)", "Unknown Act")).fields.artist,
+    undefined,
+  );
+  assert.equal(project(source, ok), source);
 });

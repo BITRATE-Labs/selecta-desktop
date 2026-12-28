@@ -61,6 +61,32 @@ struct Capture {
     attacks: Vec<(usize, u64, u128)>,
     late: u64,
 }
+impl Capture {
+    fn samples(&mut self, at: u64, rendered: u128, block: &[Output]) {
+        if self.first.is_none()
+            && let Some(i) = block.iter().position(|s| s.master != [0.; 2])
+        {
+            self.first = Some((at + i as u64, rendered));
+        }
+        if self.first_cue.is_none()
+            && let Some(i) = block.iter().position(|s| s.phones != [0.; 2])
+        {
+            self.first_cue = Some((at + i as u64, rendered));
+        }
+        let c = &mut self.portions;
+        if !c.last().is_some_and(|(a, v)| {
+            *a + v.len() as u64 == at
+                && v.len() + block.len() <= v.capacity()
+                && Arc::strong_count(v) == 1
+        }) {
+            c.push((at, Arc::new(Vec::with_capacity(HZ as usize))))
+        }
+        Arc::get_mut(&mut c.last_mut().unwrap().1)
+            .unwrap()
+            .extend(block.iter().map(|x| x.master));
+    }
+}
+
 struct Desk {
     room: Session,
     stop: Arc<AtomicBool>,
@@ -109,6 +135,7 @@ impl Desk {
         let t = thread::spawn(move || {
             selecta_room::scheduler::playback();
             let mut block = vec![Output::default(); size];
+            let mut frames = vec![ExternalFrame::default(); size];
             let mut spoken = 0;
             let start = Instant::now();
             let mut count = 0;
@@ -116,17 +143,14 @@ impl Desk {
             // Where the last block with sound ended, unless a silence followed.
             let mut heard = None;
             while !sync.load(Ordering::Acquire) {
+                let say = mic.load(Ordering::Acquire);
+                for frame in &mut frames {
+                    frame.mic = [if say == 2 { mic::tone(spoken) } else { 0. }; 2];
+                    spoken += 1;
+                }
                 let mut live = l.lock();
                 let at = live.mix.frame;
                 let d = live.mix.board.decks;
-                let say = mic.load(Ordering::Acquire);
-                let frames: Vec<_> = (spoken..spoken + size as u64)
-                    .map(|n| ExternalFrame {
-                        mic: [if say == 2 { mic::tone(n) } else { 0. }; 2],
-                        ..Default::default()
-                    })
-                    .collect();
-                spoken += size as u64;
                 live.render_local(
                     &mut block,
                     LineFeed {
@@ -163,27 +187,7 @@ impl Desk {
                             _ => result.apart.push((at, end)),
                         }
                     }
-                    if result.first.is_none()
-                        && let Some(i) = block.iter().position(|s| s.master != [0.; 2])
-                    {
-                        result.first = Some((at + i as u64, rendered));
-                    }
-                    if result.first_cue.is_none()
-                        && let Some(i) = block.iter().position(|s| s.phones != [0.; 2])
-                    {
-                        result.first_cue = Some((at + i as u64, rendered));
-                    }
-                    let c = &mut result.portions;
-                    if !c.last().is_some_and(|(a, v)| {
-                        *a + v.len() as u64 == at
-                            && v.len() + size <= v.capacity()
-                            && Arc::strong_count(v) == 1
-                    }) {
-                        c.push((at, Arc::new(Vec::with_capacity(HZ as usize))))
-                    }
-                    Arc::get_mut(&mut c.last_mut().unwrap().1)
-                        .unwrap()
-                        .extend(block.iter().map(|x| x.master));
+                    result.samples(at, rendered, &block);
                     if board.decks[1].playing
                         && d[1].playing
                         && d[1].fader == 0.
@@ -252,13 +256,22 @@ impl Desk {
             if t.elapsed() > Duration::from_secs(15) {
                 let m = self.room.status.lock().clone();
                 let frame = self.room.live.lock().mix.frame;
+                // A View includes every downloaded sample. Keep a timeout
+                // readable even after a long set with several remote decks.
+                let state = m
+                    .group
+                    .as_ref()
+                    .map(|group| (&group.phase, group.people.len(), group.received, group.gaps));
                 bail!(
-                    "Timed out at {name} on {:?}. {} {:?}. frame {} positions {:?}",
+                    "Timed out at {name} on {:?}. {} (phase, people, bytes, gaps) {:?}. frame {} (position, revision, length, offer, pass) {:?}",
                     m.role,
                     m.message,
-                    m.group,
+                    state,
                     frame,
-                    self.room.planned().decks.map(|d| (d.pos, d.rev, d.length))
+                    self.room
+                        .planned()
+                        .decks
+                        .map(|d| (d.pos, d.rev, d.length, d.offered, d.pass_id))
                 )
             }
             pause(5)
@@ -562,7 +575,12 @@ fn offer_twice(a: &Desk, d: &Desk, newcomer: &Desk, id: Id) -> Result<()> {
     })?;
     let stale = newcomer.room.change(0, Op::Claim, 0.);
     newcomer.act(0, Op::Decline, 0.)?;
-    a.wait("declined", |s| !s.board().decks[0].offered)?;
+    // The owner's callback may still show the state before the first
+    // offer. Wait for the decline itself before making the second one.
+    a.wait("declined", |s| {
+        let deck = s.board().decks[0];
+        !deck.offered && deck.pass_id == stale.pass_id.wrapping_add(1)
+    })?;
     ensure!(
         a.board().decks[0].owner == Some(a.who()) && a.board().decks[0].playing,
         "Decline disturbed playback"

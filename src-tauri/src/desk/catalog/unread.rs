@@ -88,6 +88,8 @@ impl Desk {
         let bpm = number("AverageBpm").filter(|n| (30.0..=360.).contains(n));
         local(self, path).then(|| Track {
             id,
+            room_row: None,
+            supplier: None,
             title: text("Name", 160),
             artist: text("Artist", 160),
             key: text("Tonality", 24),

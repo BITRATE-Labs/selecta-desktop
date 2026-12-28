@@ -18,6 +18,7 @@ function fixture() {
   const mine = (catalog.local[k] = {
     cues: [cue("one", "First", 37, 0), cue("two", "Second", 39, 1)],
     hidden: [],
+    pinned: ["grid"],
     styles: {},
   });
   const notes = {
@@ -29,6 +30,7 @@ function fixture() {
     cue("mem", "Verse", 43),
     cue("hot", "", 43, 11),
     cue("alt", "Other", 52, 0),
+    { ...cue("near", "", 60), at: hz * 60 + 2208 },
   ];
   catalog.linked.items[k] = {
     fields: {},
@@ -42,10 +44,12 @@ function fixture() {
     origin: "detected",
     bass_at: hz * 41,
   };
-  songs[0].phrases = [drop];
+  const section = { at: hz * 60, kind: "break", origin: "detected" };
+  songs[0].phrases = [drop, section];
   songs[0].primary_drop = drop.at;
   songs[0].marks.drop = snap.view.board.decks[0].marks.drop = drop.at;
   mine.phrases = [];
+  mine.primary_drop = drop.at;
   snap.samples = [
     {
       index: 2,
@@ -89,16 +93,24 @@ function fixture() {
       });
     }
   }
-  const real = __TAURI_INTERNALS__.invoke;
-  __TAURI_INTERNALS__.invoke = async (cmd, a) => {
-    if (cmd === "waveform") return new Uint8Array(6000).fill(80).buffer;
-    const req = a?.req;
-    if (req?.cmd === "library") return structuredClone(await real(cmd, a));
-    if (req?.cmd === "sample_edit") {
-      requests.push(req);
-      return null;
-    }
-    if (req?.cmd !== "cues") return real(cmd, a);
+  function editCues(req) {
+    if (req.action === "originals")
+      return [
+        {
+          name: "Rekordbox",
+          timing: { grid: 0, bpm: 130.04, cue: 96000 },
+          puts: [],
+          moved: 0,
+          cue_count: 4,
+        },
+        {
+          name: "Serato",
+          timing: { grid: 7200, bpm: 150, cue: null },
+          puts: [],
+          moved: 0,
+          cue_count: 0,
+        },
+      ];
     requests.push(req);
     if (window.fail) throw Error("Save failed");
     if (req.action === "phrases") {
@@ -107,12 +119,27 @@ function fixture() {
       mine.phrase_anchor = req.phrase_anchor;
       songs[0].phrases = req.phrases.length
         ? req.phrases.flatMap((p) => (p.replacement ? [p.replacement] : []))
-        : [drop];
+        : [drop, section];
       return null;
     }
     if (req.action !== "put") return null;
     for (const put of req.puts) applyPut(put);
     return req.puts;
+  }
+  const real = __TAURI_INTERNALS__.invoke;
+  __TAURI_INTERNALS__.invoke = async (cmd, a) => {
+    if (cmd === "waveform") return new Uint8Array(6000).fill(80).buffer;
+    const req = a?.req;
+    if (req?.cmd === "library") return structuredClone(await real(cmd, a));
+    if (req?.cmd === "record_phrases" && req.side === 0)
+      window.beatPairs = req.memory_beats ?? [];
+    if (req?.cmd === "cue_listen") window.auditionAt = req.preview.at;
+    if (req?.cmd === "sample_edit") {
+      requests.push(req);
+      return null;
+    }
+    if (req?.cmd !== "cues") return real(cmd, a);
+    return editCues(req);
   };
 }
 
@@ -147,6 +174,149 @@ async function inspectOverview(read, until, agentView) {
   await delay(80);
   assert.equal(await read("!!" + hint), false);
   assert.equal(await read("requests.length"), before);
+}
+
+async function checkRemovalAccess({ call, read, until, id, shot }) {
+  const before = await read("requests.length");
+  const move = (x, y) =>
+    call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const target = 'by("remove-cue-spot")';
+  await move(1, 1);
+  await read("document.activeElement.blur()");
+  const point = await read(
+    `(()=>{const b=${target}; b.scrollIntoView({block:"nearest"});const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`,
+  );
+  if (await read("matchMedia('(hover: hover) and (pointer: fine)').matches"))
+    assert.equal(await read(`getComputedStyle(${target}).opacity`), "0");
+  await move(...point);
+  await until(
+    `${target}.matches(":hover") && getComputedStyle(${target}).opacity==="1"`,
+  );
+  assert.equal(await read(`getComputedStyle(${target}).borderTopWidth`), "0px");
+  await shot("marker-hover");
+  for (const type of ["mousePressed", "mouseReleased"])
+    await call("Input.dispatchMouseEvent", {
+      type,
+      x: point[0],
+      y: point[1],
+      button: "left",
+      clickCount: 1,
+    });
+  await until('q(".markerRemoval")');
+  assert.equal(
+    await read('q(".markerRemoval").closest("dialog").ariaLabel'),
+    "Remove note?",
+  );
+  assert.equal(
+    await read('q(".markerRemoval").innerText.includes("A private line")'),
+    false,
+  );
+  await shot("marker-remove");
+  await id("cancel-remove-marker");
+  await until('!q(".markerRemoval")');
+  await move(1, 1);
+  await read(`${target}.focus()`);
+  assert.equal(await read(`getComputedStyle(${target}).opacity`), "1");
+  for (const key of ["Enter", "Escape"]) {
+    for (const type of ["keyDown", "keyUp"])
+      await call("Input.dispatchKeyEvent", {
+        type,
+        key,
+        code: key,
+        ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}),
+        windowsVirtualKeyCode: key === "Enter" ? 13 : 27,
+      });
+    await until((key === "Escape" ? "!" : "") + 'q(".markerRemoval")');
+  }
+  assert.equal(await read("requests.length"), before);
+  assert.equal(await read('q("textarea").value'), "A private line");
+}
+
+async function checkAlignedCue({ id, click, button, until, read, shot }) {
+  const beat = 60 * 48000,
+    raw = beat + 2208;
+  const row = 'by("show-near").closest(".editorEntry")';
+  const live = 'q(".editorEntries > .editorEntry [data-cue=near]")';
+  await until(live);
+  assert.deepEqual(await read("window.beatPairs"), [[raw, beat]]);
+  assert.equal(await read(row + ".dataset.frame"), String(beat));
+  assert.deepEqual(
+    await read(
+      `["time",".cueListen",".editorShow",".cueKeep"].map(s=>${row}.querySelectorAll(s).length)`,
+    ),
+    [1, 1, 2, 0],
+  );
+  await id("show-near");
+  await until('q(".originalMemory time")?.textContent==="01:00.046"');
+  await until(
+    row +
+      '.getBoundingClientRect().bottom <= q(".editorActions").getBoundingClientRect().top + 1',
+  );
+  await shot("marker-aligned");
+  await id("grid-later");
+  assert.equal(await read(row + ".dataset.frame"), String(beat + 240));
+  assert.deepEqual(await read("window.beatPairs"), [[raw, beat]]);
+  await id("grid-earlier");
+  assert.equal(await read(row + ".dataset.frame"), String(beat));
+  await click('q(".markerMemory input")');
+  await id("confirm-remove-marker");
+  await until("!" + live);
+  await button("Undo");
+  await until('by("keep-original-near") && window.beatPairs.length===1');
+  await click(row + '.querySelector(".cueListen")');
+  assert.equal(await read("window.auditionAt"), beat);
+  await click('q(".originalMemory .cueListen")');
+  assert.equal(await read("window.auditionAt"), raw);
+  assert.equal(await read('by("store-cue").innerText.trim()'), "Note here");
+  await id("keep-original-near");
+  const [copy, hide] = await read("last().puts");
+  assert.deepEqual(
+    [copy.now.at, hide.key, hide.now.at, hide.now.hidden],
+    [raw, "near", raw, true],
+  );
+  await until("!window.beatPairs.length");
+  await button("Undo");
+  await until('by("keep-original-near") && window.beatPairs.length===1');
+  await button("Cues");
+  assert.equal(await read(row + ".dataset.frame"), String(beat));
+  await read("window.fail=true");
+  await id("remove-memory-near");
+  await id("confirm-remove-marker");
+  await until('q(".editorCues [role=alert]")');
+  assert.ok(await read("!!" + live));
+  await read("window.fail=false");
+  await id("remove-memory-near");
+  await id("confirm-remove-marker");
+  await until("!" + live + " && !window.beatPairs.length");
+  const [removed] = await read("last().puts");
+  assert.deepEqual(
+    [removed.was.at, removed.now.at, removed.now.hidden],
+    [raw, raw, true],
+  );
+  await button("Undo");
+  await until(live);
+  await button("All");
+  await id("remove-memory-near");
+  await id("confirm-remove-marker");
+  await until('q(".hiddenCues:not([open])")');
+  assert.ok(
+    await read("!!q('.editorEntry[data-frame=\"2880000\"] [data-phase]')"),
+  );
+  await click('q(".hiddenCues summary")');
+  await until('by("restore-memory-near")?.offsetWidth');
+  await id("restore-memory-near");
+  await until(live + " && window.beatPairs.length===1");
+  assert.equal(await read("last().puts[0].now.hidden"), false);
+  assert.equal(await read(row + ".dataset.frame"), String(beat));
+  await click(row + '.querySelector("[data-phase]")');
+  await click('q(".markerMemory input")');
+  await id("confirm-remove-marker");
+  assert.deepEqual(await read("last().puts.map(p=>[p.key,p.now.hidden])"), [
+    ["near", true],
+  ]);
+  await button("Undo");
+  await until(live);
+  await button("All");
 }
 
 const { server, edge, discard } = await openMarkerDesk(
@@ -209,7 +379,10 @@ try {
   async function privateNotes() {
     for (const route of ["ui", "dialog"]) {
       const content = await agentView(route);
-      assert.match(content, route === "ui" ? /deck\.1\.phrases/ : /Beatgrid/);
+      assert.match(
+        content,
+        route === "ui" ? /deck\.1\.phrases/ : /Downbeat here/,
+      );
       assert.doesNotMatch(
         content,
         /A private line|CueSecret|New draft|Still here/,
@@ -237,15 +410,15 @@ try {
   await id("edit0");
   await pin('.editorDetail [data-marker="cue:spot"] .editorTag');
   await until('input()?.value==="Place"');
-  assert.deepEqual(
+  assert.ok(
     await read(
-      '[...document.querySelectorAll(".cueTabs>button")].map(b=>b.innerText)',
+      '!!q(".markerBar") && !!q(".editorTarget") && !!q(".tempoScale") && !q(".cueTabs")',
     ),
-    ["Beatgrid", "Markers"],
   );
   assert.equal(await read('q("textarea").value'), "A private line");
   assert.equal(await read("sent.length"), 0);
   await shot("marker-place");
+  await checkRemovalAccess({ call, read, until, id, shot });
   const [x, y] = await read(
     `(()=>{const r=q('.editorDetail [data-marker="cue:spot"] .editorTag').getBoundingClientRect();return [r.x+8,r.y+8]})()`,
   );
@@ -302,6 +475,13 @@ try {
   await click('q(".editorRail [aria-label^=Next]")');
   await button("End here");
   await until("last().puts[0].now.end>last().puts[0].now.at");
+  await click('q(".markerInk .chooseSwatch")');
+  await until('!!q(".chooseColor")');
+  await read('q(".colorValues input").focus()');
+  await call("Input.insertText", { text: "#112345" });
+  await click('q(".chooseColor .primary")');
+  await until('last().puts[0].now.art?.ink==="#112345"');
+  await shot("custom-cue");
   await id("ink-violet");
   await id("icon-drop");
   await button("On hover");
@@ -314,6 +494,7 @@ try {
     "",
   );
   await button("Remove");
+  await id("confirm-remove-marker");
   assert.equal(await read("last().puts[0].now"), null);
   await button("Undo");
   await until('input()?.value==="First"');
@@ -330,7 +511,32 @@ try {
     ),
     true,
   );
+  await id("remove-memory-mem");
+  assert.deepEqual(
+    await read(
+      '[...q(".markerParts").querySelectorAll("input")].map(box=>box.checked)',
+    ),
+    [true, false],
+  );
+  await click('q(".markerParts input")');
+  assert.ok(await read('by("confirm-remove-marker").disabled'));
+  await click('q(".markerParts label:last-child input")');
+  await id("confirm-remove-marker");
+  assert.deepEqual(await read("last().puts.map(p=>[p.key,p.now.hidden])"), [
+    ["hot", true],
+  ]);
+  await button("Undo");
+  await until('by("remove-memory-mem")');
+  await id("remove-memory-mem");
+  await id("confirm-remove-marker");
+  assert.deepEqual(await read("last().puts.map(p=>[p.key,p.now.hidden])"), [
+    ["mem", true],
+  ]);
+  assert.ok(await read('by("show-hot") && !by("remove-memory-mem")'));
+  await button("Undo");
+  await until('input()?.value==="Verse"');
   await id("visibility-hot");
+  await id("confirm-remove-marker");
   assert.deepEqual(await read("last().puts.map(p=>[p.key,p.now.hidden])"), [
     ["hot", true],
     ["mem", true],
@@ -347,6 +553,7 @@ try {
     ],
   );
   await button("Undo");
+  await checkAlignedCue({ id, click, button, until, read, shot });
   await id("phrase-markers");
   await click('q(".phraseRow .editorShow")');
   await until('q(".markerCard").innerText.includes("Found by Selecta")');
@@ -366,6 +573,40 @@ try {
   await until(
     "last().puts?.[0].now.memory && last().puts[0].now.at === 40*48000",
   );
+  await button("All");
+  const joint = "q('.editorEntry[data-frame=\"1920000\"]')";
+  await until(joint + '.querySelector("[data-cue]")');
+  assert.deepEqual(
+    await read(
+      `["time",".cueListen",".editorShow",".cueKeep"].map(s=>${joint}.querySelectorAll(s).length)`,
+    ),
+    [1, 1, 2, 0],
+  );
+  await click(joint + '.querySelector("[data-cue]")');
+  await until('!!q(".markerTitle input")');
+  await click(joint + '.querySelector("[data-phase]")');
+  await until('q(".markerCard").innerText.includes("Found by Selecta")');
+  await shot("marker-combined");
+  await id("remove-bass-1968000");
+  await id("confirm-remove-marker");
+  assert.deepEqual(await read("last().phrases[0].replacement"), {
+    at: 1920000,
+    kind: "drop",
+    origin: "manual",
+  });
+  assert.equal(await read("last().primary_drop"), 1920000);
+  await button("Undo");
+  await until('by("remove-phrase-1920000")');
+  await id("remove-phrase-1920000");
+  assert.ok(await read('q(".markerRemoval").innerText.includes("memory cue")'));
+  await id("confirm-remove-marker");
+  assert.deepEqual(await read("last().phrases"), [
+    { original: { at: 1920000, kind: "drop" } },
+  ]);
+  assert.equal(await read("last().primary_drop"), null);
+  assert.ok(await read("!!" + joint + '.querySelector("[data-cue]")'));
+  await button("Undo");
+  await until('by("remove-phrase-1920000")');
   await button("Undo");
   await until('q(".markerCard").innerText.includes("Found by Selecta")');
   await button("All");
@@ -389,15 +630,33 @@ try {
     ),
     [],
   );
-  // A single bounded history survives tab switches and drops old entries
+  // A single bounded history survives grid edits and drops old entries
   // in order. Reopen the covered import after restoring a removed marker.
   for (let i = 0; i < 31; i++) await button(i % 2 ? "Always" : "On hover");
-  await id("editor-grid");
-  await id("points0");
+  await id("grid-later");
+  await id("grid-earlier");
   for (let i = 0; i < 30; i++) await button("Undo");
   assert.equal(await read('button("Undo").disabled'), true);
   assert.equal(await read("last().puts[0].now.hover"), true);
   await button("All");
+  await id("import-originals");
+  await until("!!q('.restoreSource')");
+  assert.equal(
+    await read('q(".restoreSource").innerText.includes("00:00.000")'),
+    true,
+  );
+  assert.equal(
+    await read("q('.restoreSource').innerText.includes('130.04 BPM')"),
+    true,
+  );
+  await shot("restore-timing");
+  await id("preview-originals");
+  await until('!q(".restoreSource")');
+  assert.deepEqual(
+    await read("['cue','grid'].map(k=>Number(q('[name='+k+']').value))"),
+    [2, 0],
+  );
+  await button("Reset");
   await id("show-alt");
   await until(
     'input()?.value==="Other" && q(".cueList").textContent.includes("local cue on pad")',
@@ -410,14 +669,19 @@ try {
     '!q(".editorWorkspace") && q("[data-point=overview0]")?.clientWidth > 0',
   );
   const count = await read("requests.length");
-  await read(`(() => {
+  const saveAt = (seconds) =>
+    read(`(() => {
     const wave = q("[data-point=overview0]");
     const { left, width } = wave.getBoundingClientRect();
     wave.dispatchEvent(new MouseEvent("contextmenu", {
       bubbles: true, cancelable: true, button: 2,
-      clientX: Math.ceil(left + width * 41 * 48000 / snap.view.board.decks[0].length),
+      clientX: Math.ceil(left + width * ${seconds} * 48000 / snap.view.board.decks[0].length),
     }));
   })()`);
+  await saveAt(60);
+  await until('document.body.innerText.includes("Memory cue already saved")');
+  assert.equal(await read("requests.length"), count);
+  await saveAt(41);
   await until("requests.length > " + count);
   const request = await read("last()");
   assert.equal(request.action, "put");

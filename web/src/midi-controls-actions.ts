@@ -1,5 +1,6 @@
 import type { Snapshot, Side } from "../../src/api";
 export type Gesture = {
+  other?: number;
   target: string;
   value: number;
   down: boolean;
@@ -72,6 +73,7 @@ export function bindControl(
     side,
     name,
     target,
+    other: g.other,
     x,
     down,
     bank,
@@ -96,10 +98,10 @@ function play({ d, s, side, go }: Control) {
     );
 }
 
-function copyDeck({ side, b, d, send }: Control) {
-  const other = side ^ 1,
+function copyDeck({ side, b, d, send, other: mapped }: Control) {
+  const other = mapped ?? side ^ 1,
     source = b.decks[other];
-  if (source?.length && !d.playing)
+  if (other !== side && source?.length && !d.playing)
     send({
       cmd: "control",
       change: {
@@ -108,10 +110,29 @@ function copyDeck({ side, b, d, send }: Control) {
         id: source.id,
         rev: source.rev,
         input: "midi",
+        ...(side !== (other ^ 1) && { destination: side }),
         partner: { id: d.id, rev: d.rev },
       },
     });
 }
+const split =
+  (value: number): Action =>
+  ({ side, b, identity, send, other }) => {
+    const destination = other ?? side ^ 2;
+    const partner = b.decks[destination];
+    if (destination === side || !partner) return;
+    send({
+      cmd: "control",
+      change: {
+        ...identity,
+        op: "split",
+        value,
+        input: "midi",
+        partner: { id: partner.id, rev: partner.rev },
+        ...(destination !== (side ^ 2) && { destination }),
+      },
+    });
+  };
 
 function wheel({ d, name, x, go }: Control) {
   if (!d.length) return;
@@ -150,6 +171,9 @@ const linearAxis: Action = ({ name, go, x }) => go(name, x);
 const actions: Record<string, Action> = {
   play,
   copydeck: copyDeck,
+  splitdrums: split(1),
+  splitvocal: split(2),
+  splitinst: split(4),
   wheel,
   bend: wheel,
   scan,

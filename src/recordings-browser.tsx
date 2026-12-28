@@ -1,3 +1,4 @@
+import { localStorage } from "./window-storage.ts";
 import { readSets, subscribeSets } from "./set-history";
 import { labelSet, type SessionMode } from "./session-label";
 import { readRecordedSet, RecordingMode } from "./recordings";
@@ -17,7 +18,7 @@ import { Icon } from "./icons";
 
 type BrowserProps = {
   performance: boolean;
-  setPerformance: (value: boolean) => void;
+  setPerformance: (value: boolean, gesture?: Event) => void;
   open: (k: string, confirmed?: Snapshot) => Promise<void>;
   s: Snapshot;
 
@@ -370,7 +371,7 @@ export function Takes({
   }
   if (clip) return <ClipEditor {...clip} s={s} close={() => cut(undefined)} />;
   return (
-    <Pop title="Recordings" close={busy ? () => {} : close}>
+    <Pop title="Recordings" close={close} dismissal={busy ? "locked" : "any"}>
       {error && (
         <p role="alert" className="bad">
           {error}

@@ -86,7 +86,9 @@ pub(super) fn start(site: &Site) -> Result<Pending> {
         "Selecta returned an invalid sign-in"
     );
     let mut page = site.web.join("library/keys/connect")?;
-    page.query_pairs_mut().append_pair("request", token);
+    page.query_pairs_mut()
+        .append_pair("request", token)
+        .append_pair("return", "desktop");
     Ok(Pending {
         device: Zeroizing::new(device.to_owned()),
         page,

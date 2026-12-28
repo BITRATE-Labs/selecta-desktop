@@ -73,7 +73,10 @@ pub struct Nav {
     pub op: String,
     pub side: usize,
     pub value: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<(selecta_engine::Id, u64)>,
 }
+mod input;
 #[cfg(windows)]
 mod screens;
 /// How long a controller screen may go without asking for news.
@@ -270,7 +273,9 @@ impl Midi {
         let settings = self.prefs();
         let check = self.inspection();
         let pickup = self.pickup.lock().preferences.clone();
-        json!({"ports":ports,"mapping":&*self.state.lock(),"profile":status,"settings":settings,"pickup":pickup,"check":check,"pinned":self.patch.lock().manual()})
+        let pinned = self.patch.lock().manual();
+        let state = self.state.lock();
+        json!({"ports":ports,"device":state.controller(),"mapping":&*state,"profile":status,"settings":settings,"pickup":pickup,"check":check,"pinned":pinned})
     }
     pub(crate) fn configure(&self, desk: &Arc<Desk>, change: Setting) -> Result<()> {
         {
@@ -338,6 +343,12 @@ impl Midi {
         self.runtime.lock().turn.is_some()
     }
     pub fn navigate(&self, op: &str, side: usize, value: i32) {
+        self.enqueue(op, side, value, None);
+    }
+    pub fn snap(&self, side: usize, deck: &selecta_engine::Deck) {
+        self.enqueue("smart_snap", side, 0, Some((deck.id, deck.rev)));
+    }
+    fn enqueue(&self, op: &str, side: usize, value: i32, track: Option<(selecta_engine::Id, u64)>) {
         let mut q = self.navigation.lock();
         // Combine consecutive detents, keeping the original stale-input deadline.
         // Reversals must clamp separately at the ends of the list.
@@ -360,6 +371,7 @@ impl Midi {
                 op: op.to_owned(),
                 side,
                 value,
+                track,
             },
         ));
     }
@@ -374,73 +386,6 @@ impl Midi {
             return vec![];
         }
         q.drain(..).map(|(_, n)| n).collect()
-    }
-    pub fn feed(&self, desk: &Desk, port: &str, msg: &[u8]) -> Result<()> {
-        self.received(desk, Instant::now(), port, msg)
-    }
-    fn received(&self, desk: &Desk, at: Instant, port: &str, msg: &[u8]) -> Result<()> {
-        if matches!(msg, [0x93 | 0x83, 13, _])
-            && let Some(d) = self.state.lock().flx.get_mut(port)
-        {
-            let sampler = d.sampler();
-            d.layer(msg);
-            if sampler != d.sampler() {
-                self.pickup.lock().sampler_changed();
-            }
-        }
-        let aside = self.aside();
-        self.trace.lock().read(at, port, msg);
-        if let Some(check) = self.check.lock().as_mut()
-            && self
-                .state
-                .lock()
-                .flx
-                .get(port)
-                .is_some_and(|d| d.model() == check.model)
-        {
-            check.read(msg)
-        }
-        if self.state.lock().flx.contains_key(port)
-            && let Some(turn) = self.runtime.lock().turn.as_mut()
-        {
-            turn.read(msg);
-        }
-        // A controller that connects reports every position. Nobody moved them.
-        let offer = !self.pickup.lock().dumping(at);
-        let Some(g) = self.state.lock().read(port, msg, offer) else {
-            return Ok(());
-        };
-        if aside {
-            self.pickup.lock().observe(port, &g);
-        }
-        // The controller reports where its switches are when it connects.
-        // That is nobody turning on a microphone. An Off after an On is a
-        // hand on the switch, whenever it comes.
-        if g.target == "mix.mic" {
-            let mut pickup = self.pickup.lock();
-            let was_on = std::mem::replace(&mut pickup.mic_on, g.value > 0.);
-            let report = pickup.reporting(at);
-            drop(pickup);
-            if report && g.value > 0. && !aside {
-                desk.mic_switch_waits();
-            }
-            if report && (g.value > 0. || !was_on) {
-                return Ok(());
-            }
-        }
-        if aside {
-            // Turning the microphone off always works. The switch says it once.
-            let off = match g.target.as_str() {
-                "mix.mic" => g.value == 0.,
-                "mix.micbutton" => desk.mic_on_air(),
-                _ => false,
-            };
-            if !off && !matches!(g.target.split_once('.'), Some((_, "layer" | "leave"))) {
-                return Ok(());
-            }
-        }
-        self.runtime.lock().last = g.target.clone();
-        desk.midi_gesture(port, g)
     }
     /// MIDI Learn, a check, a measured turn or Diagnostics has the controller.
     /// The music plays on and nothing here moves it, except to let go.
@@ -513,6 +458,7 @@ impl Midi {
         let mut state = self.state.lock();
         state.flx.clear();
         state.flx.insert(port.id.clone(), model.decoder());
+        state.restore(&self.path);
         drop(state);
         let mut status = self.runtime.lock();
         status.device = Some(port.label.clone());
@@ -829,6 +775,7 @@ impl Midi {
                 state
                     .flx
                     .retain(|k, _| links.ins.get(k).is_some_and(|v| v.profile.is_some()));
+                state.restore(&self.path);
                 drop(state);
                 self.reset_input(desk);
             } else if !gone.is_empty() {
@@ -864,7 +811,9 @@ impl Midi {
                     match connection {
                         Ok(conn) => {
                             if let Some(model) = profile {
-                                self.state.lock().flx.insert(id.clone(), model.decoder());
+                                let mut state = self.state.lock();
+                                state.flx.insert(id.clone(), model.decoder());
+                                state.restore(&self.path);
                                 fresh = true;
                             }
                             links.ins.insert(

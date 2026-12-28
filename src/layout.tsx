@@ -1,4 +1,12 @@
-import { deckCounts } from "./deck-order";
+import { deckCounts, validSlots } from "./deck-order";
+import { DockControls, ScreenOrder } from "./screen-order";
+import { useVisibleSides } from "./deck-count";
+import { localStorage } from "./window-storage.ts";
+import { hues, letters, vocalHues } from "./room-colors";
+import { chooseTheme, useDeckInks } from "./theme-session";
+import { useDeskFit } from "./desk-fit";
+import { ChooseColor } from "./choose-color";
+import { colorValue, isHex, type Hex } from "./color-value";
 import { transportValid, type Transport } from "./control-stats";
 import { waveScales } from "./visible-audio";
 import {
@@ -29,7 +37,7 @@ import {
   subscribeSettings,
 } from "./settings-store";
 import { Reset, reset } from "./reset-setting";
-import { keys } from "./shortcuts";
+import { keys, withKey } from "./shortcuts";
 import type { WaveColor } from "./wave-painter";
 
 export { views, presets };
@@ -73,17 +81,7 @@ export const defaultFields = (
   defaultValue("browse.columns") as { fields: Column[] }
 ).fields;
 
-export const hues = {
-  Lagoon: "#39dce2",
-  Tangerine: "#ff9853",
-  Jade: "#61e3a2",
-  Violet: "#bd9aff",
-  Rose: "#ff738d",
-  Gold: "#ffd265",
-  Ice: "#77afff",
-  Orchid: "#f093e8",
-};
-type Hue = keyof typeof hues;
+type Hue = keyof typeof hues | Hex;
 const waveColors: Record<WaveColor, string> = {
   "3band": "3 Band",
   "3band-classic": "3 Band classic",
@@ -95,13 +93,15 @@ export type Layout = {
     K in keyof Defaults as K extends `view.${infer Name}` ? Name : never
   ]: K extends `view.color${"A" | "B" | "C" | "D" | "E" | "F" | "G" | "H"}`
     ? Hue
-    : K extends "view.waveColor"
-      ? WaveColor
-      : K extends "view.transport"
-        ? Transport
-        : Defaults[K] extends { default: infer T }
-          ? T
-          : never;
+    : K extends "view.vocalColor"
+      ? keyof typeof vocalHues | Hex
+      : K extends "view.waveColor"
+        ? WaveColor
+        : K extends "view.transport"
+          ? Transport
+          : Defaults[K] extends { default: infer T }
+            ? T
+            : never;
 };
 export const layoutKeys = Object.keys(rules)
   .filter(
@@ -112,13 +112,20 @@ export const layoutKeys = Object.keys(rules)
 /** What a saved or agent-set value may be, per key. */
 export type Rule =
   | { type: "bool" }
+  | { type: "deckOrder"; allowAuto: boolean }
   | { type: "number"; min?: number; max?: number; values?: readonly number[] }
-  | { type: "choice"; values: readonly string[] };
+  | { type: "choice"; values: readonly string[]; hex?: boolean };
 export function layoutRule(k: keyof Layout): Rule {
+  if (k === "deckSlots" || k === "waveSlots" || k === "channelSlots")
+    return { type: "deckOrder", allowAuto: k !== "deckSlots" };
   const row = rules["view." + k];
   if (typeof row.default === "boolean") return { type: "bool" };
   if (typeof row.default === "string")
-    return { type: "choice", values: row.values as readonly string[] };
+    return {
+      type: "choice",
+      values: row.values as readonly string[],
+      hex: row.hex,
+    };
   return {
     type: "number",
     min: row.min,
@@ -129,7 +136,10 @@ export function layoutRule(k: keyof Layout): Rule {
 export function fits(k: keyof Layout, v: unknown) {
   const rule = layoutRule(k);
   if (rule.type === "bool") return typeof v === "boolean";
-  if (rule.type === "choice") return rule.values.some((x) => x === v);
+  if (rule.type === "deckOrder")
+    return (rule.allowAuto && v === "auto") || validSlots(v);
+  if (rule.type === "choice")
+    return (rule.hex && isHex(v)) || rule.values.some((x) => x === v);
   if (typeof v !== "number" || !Number.isFinite(v)) return false;
   if (rule.values) return rule.values.includes(v);
   return !(v < (rule.min ?? -Infinity) || v > (rule.max ?? Infinity));
@@ -190,8 +200,6 @@ export function copyWaveColor(
     patch({ waveColor: found }, true);
 }
 export type Update = (patch: Partial<Layout>, app?: boolean) => void;
-// Sizes follow text size and the saved layout, never the window. A smaller
-// window takes room from the library first, then the lanes (style.css).
 // Even, so that two rows of decks each start on a whole pixel.
 const scaled = (px: number) => `round(${px}px * var(--text-scale), 2px)`;
 function lastPreset(): Preset {
@@ -216,7 +224,7 @@ function page(preset: Preset, view: View) {
   }
   return cached;
 }
-export function useLayout(reviewing = false) {
+export function useLayout(reviewing = false, scale = 1) {
   const [selected, selectPreset] = useState(lastPreset);
   const preset = reviewing ? "review" : selected;
   const [modes, navigate] = useState(
@@ -228,7 +236,8 @@ export function useLayout(reviewing = false) {
   );
   const view = modes[preset];
   const read = () => page(preset, view);
-  const layout = useSyncExternalStore(subscribeSettings, read, read);
+  const saved = useSyncExternalStore(subscribeSettings, read, read);
+  const layout = useDeskFit(saved, preset, view, scale);
   useEffect(() => {
     try {
       localStorage.setItem(layoutPreset, selected);
@@ -246,6 +255,11 @@ export function useLayout(reviewing = false) {
     values: Partial<Layout>,
     app = false,
   ) => {
+    if (
+      !app &&
+      Object.keys(values).some((k) => /^color[A-H]$|^vocalColor$/.test(k))
+    )
+      chooseTheme();
     if (values.waveColor && !app) firstWaveColor();
     setSettings(
       Object.fromEntries(
@@ -264,17 +278,12 @@ export function useLayout(reviewing = false) {
     if (next.mode) navigate((current) => ({ ...current, [at]: target }));
     patchAt(at, target, next.layout);
   };
+  const inks = useDeckInks(layout);
   const style = {
-    "--a": hues[layout.colorA],
-    "--b": hues[layout.colorB],
-    "--c": hues[layout.colorC],
-    "--d": hues[layout.colorD],
-    "--e": hues[layout.colorE],
-    "--f": hues[layout.colorF],
-    "--g": hues[layout.colorG],
-    "--h": hues[layout.colorH],
+    ...inks,
     "--space-scale": "var(--text-scale)",
     "--waves-h": scaled(layout.waveHeight),
+    "--deck-overview": layout.overviewHeight + "cqh",
     "--mixer-w": scaled(layout.mixerWidth),
     "--desk-h": scaled(layout.height),
   } as CSSProperties;
@@ -355,32 +364,43 @@ export function LayoutPanel({
 }) {
   const preset = useContext(DisplayPreset);
   const [left, dock] = useState(false);
+  const shown = useVisibleSides();
   useEffect(() => seen("layout." + tab), [tab]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !document.querySelector("dialog[open]"))
+        close();
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [close]);
-  const letters = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
-  const accent = (side: (typeof letters)[number]) => {
-    const key = `color${side}` as const;
+  const swatches = (
+    key: `color${(typeof letters)[number]}` | "vocalColor",
+    label: string,
+    palette: Record<string, string>,
+  ) => {
     return (
-      <div key={side} className="prefChoice">
-        <div className="swatches">
-          <span>Deck {letters.indexOf(side) + 1}</span>
-          {(Object.keys(hues) as Hue[]).map((c) => (
+      <div key={key} className="prefChoice">
+        <div className="swatches" role="group" aria-label={label + " colour"}>
+          <span>{label}</span>
+          {Object.entries(palette).map(([c, color]) => (
             <button
               key={c}
-              aria-label={"Deck " + (letters.indexOf(side) + 1) + " " + c}
+              aria-label={label + " " + c}
+              data-hint={c}
               aria-pressed={layout[key] === c}
               onClick={() => patch({ [key]: c })}
-              style={{ background: hues[c] }}
+              style={{ background: color }}
             >
               {layout[key] === c && <Icon name="check" size={14} />}
             </button>
           ))}
+          <ChooseColor
+            label={label}
+            color={colorValue(layout[key], palette)}
+            selected={isHex(layout[key])}
+            change={(hex) => patch({ [key]: hex })}
+          />
         </div>
         <Reset name={layoutKey(key, preset, view)} />
       </div>
@@ -394,7 +414,7 @@ export function LayoutPanel({
       <div className="line prefsHead">
         <button
           data-id="all-settings"
-          data-hint={"Settings · " + keys.settings}
+          data-hint={withKey("Settings", keys.settings)}
           onClick={allSettings}
         >
           <Icon name="settings" size={16} />
@@ -432,6 +452,7 @@ export function LayoutPanel({
         ))}
       </div>
       <div className="prefBody">
+        <DockControls {...{ layout, patch, tab, preset, view }} />
         {tab === "Decks" && (
           <>
             <div className="prefChoice">
@@ -455,6 +476,7 @@ export function LayoutPanel({
               </div>
               <Reset name="view.deckCount" />
             </div>
+            <ScreenOrder {...{ layout, patch, tab, preset, view }} />
             <div className="prefChoice">
               {" "}
               <label>
@@ -525,7 +547,11 @@ export function LayoutPanel({
               </label>
               <Reset name={layoutKey("markPosition", preset, view)} />
             </div>
-            {letters.slice(0, layout.deckCount).map(accent)}
+            {letters
+              .slice(0, Math.max(layout.deckCount, shown.length))
+              .map((side, i) =>
+                swatches(`color${side}`, "Deck " + (i + 1), hues),
+              )}
           </>
         )}
         {tab === "Mixer" && (
@@ -591,21 +617,56 @@ export function LayoutPanel({
               />
             </div>
             <div className="prefChoice">
-              {" "}
               <label>
-                Playhead {layout.playhead}%
+                Deck waveform height {layout.overviewHeight}%
                 <input
+                  aria-label="Deck waveform height"
+                  aria-valuetext={layout.overviewHeight + "% of deck height"}
+                  data-id="deck-wave-height"
                   type="range"
-                  aria-label="Playhead position"
-                  min={10}
-                  max={90}
-                  value={layout.playhead}
-                  onChange={(e) => patch({ playhead: +e.target.value })}
-                  onDoubleClick={() => patch({ playhead: 50 })}
+                  min={rules["view.overviewHeight"].min}
+                  max={rules["view.overviewHeight"].max}
+                  disabled={layout.locked || !layout.overview}
+                  value={layout.overviewHeight}
+                  onChange={(e) =>
+                    patch({ overviewHeight: e.target.valueAsNumber })
+                  }
                 />
               </label>
-              <Reset name={layoutKey("playhead", preset, view)} />
+              <Reset
+                name={layoutKey("overviewHeight", preset, view)}
+                disabled={layout.locked || !layout.overview}
+              />
             </div>
+            {(["playhead", "trackOffset"] as const).map((key) => {
+              const rule = rules["view." + key];
+              const head = key === "playhead";
+              return (
+                <div key={key} className="prefChoice">
+                  <label>
+                    {head ? "Playhead" : "Track info"} {layout[key]}%
+                    {head ? "" : " back"}
+                    <input
+                      type="range"
+                      aria-label={head ? "Playhead position" : rule.label}
+                      aria-valuetext={
+                        head
+                          ? undefined
+                          : layout[key] + "% back from the playhead"
+                      }
+                      min={rule.min}
+                      max={rule.max}
+                      value={layout[key]}
+                      onChange={(e) => patch({ [key]: e.target.valueAsNumber })}
+                      onDoubleClick={() =>
+                        patch({ [key]: Number(defaultValue("view." + key)) })
+                      }
+                    />
+                  </label>
+                  <Reset name={layoutKey(key, preset, view)} />
+                </div>
+              );
+            })}
             <div className="prefChoice">
               {" "}
               <label>
@@ -641,7 +702,11 @@ export function LayoutPanel({
               </label>
               <Reset name={layoutKey("waveColor", preset, view)} />
             </div>
+            {swatches("vocalColor", "Vocal bar", vocalHues)}
           </>
+        )}
+        {tab !== "Decks" && (
+          <ScreenOrder {...{ layout, patch, tab, preset, view }} />
         )}
         <Visibility tab={tab} view={view} layout={layout} patch={patch} />
       </div>
@@ -688,7 +753,17 @@ export function Visibility({
     <>
       {choices[tab]
         // Only the desktop app measures its sound.
-        .filter(([k]) => k !== "loadMeter" || desktop())
+        .filter(([k]) => (k !== "loadMeter" && k !== "jogBadge") || desktop())
+        .filter(
+          ([k]) =>
+            !(
+              (k === "mirror" || k === "flipRows") &&
+              layout.deckOrder === "custom"
+            ),
+        )
+        .filter(
+          ([k]) => k !== "alphabetical" || !validSlots(layout.channelSlots),
+        )
         .map(([k, label]) => (
           <div className="prefChoice" key={k}>
             <Toggle k={k} label={label} layout={layout} patch={patch} />
@@ -768,7 +843,7 @@ export function checkPrefs(values: Record<string, unknown>) {
 }
 /** Review opens with a recording, never by choice. */
 const chosenPresets = presets.filter((p) => p !== "review");
-const sizes = ["height", "mixerWidth", "waveHeight"] as const;
+const sizes = ["height", "mixerWidth", "waveHeight", "overviewHeight"] as const;
 /** What the Layout panel enforces by disabling its controls. */
 export function checkRules(change: Partial<Layout>, page: Layout) {
   const after = { ...page, ...change };

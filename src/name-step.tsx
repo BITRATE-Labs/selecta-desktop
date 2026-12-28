@@ -1,6 +1,7 @@
 // The big centred DJ-name field. No app imports, so the web listener
 // (web/src) uses the same component; see welcome.css for its look.
-import { useEffect, useState, type CSSProperties } from "react";
+import { localStorage } from "./window-storage.ts";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { djName, nameLimit } from "./shell-rules";
 
 // The same name the room code has always sent with "room" and "join".
@@ -20,6 +21,11 @@ export function saveName(name: string) {
   }
 }
 
+function nameDescription(welcome: boolean, lead?: string) {
+  if (welcome) return;
+  return lead ? "welcome-lead welcome-hint" : "welcome-hint";
+}
+
 export function NameStep({
   lead,
   done,
@@ -28,6 +34,9 @@ export function NameStep({
   hint = "Other DJs see this name.",
   keep = true,
   customize,
+  children,
+  saving = false,
+  submitLabel,
 }: {
   lead?: string;
   done: (name: string) => void;
@@ -39,6 +48,9 @@ export function NameStep({
   keep?: boolean;
   // First launch allows a blank name on either path. Rooms require a name.
   customize?: (name: string) => void;
+  children?: ReactNode;
+  saving?: boolean;
+  submitLabel?: string;
 }) {
   const [value, type] = useState(keep ? savedName : "");
   const name = djName(value);
@@ -61,7 +73,7 @@ export function NameStep({
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!name && !customize) return;
+        if (saving || (!name && !customize)) return;
         if (keep) saveName(name);
         done(name);
       }}
@@ -71,9 +83,7 @@ export function NameStep({
         className="welcomeName"
         data-id="welcome-name"
         aria-label="DJ name"
-        aria-describedby={
-          customize ? undefined : (lead ? "welcome-lead " : "") + "welcome-hint"
-        }
+        aria-describedby={nameDescription(!!customize, lead)}
         placeholder="Your DJ name"
         autoComplete="nickname"
         spellCheck={false}
@@ -84,6 +94,7 @@ export function NameStep({
         onChange={(e) => type(e.target.value)}
       />
       {!customize && <p id="welcome-hint">{hint}</p>}
+      {children}
       <div className="welcomeActions">
         {skip && (
           <button type="button" className="bare" onClick={() => skip(name)}>
@@ -93,14 +104,15 @@ export function NameStep({
         <button
           className="primary"
           type="submit"
-          disabled={!name && !customize}
+          disabled={saving || (!name && !customize)}
         >
-          {customize ? "Open decks" : "Continue"}
+          {submitLabel ?? (customize ? "Open decks" : "Continue")}
         </button>
         {customize && (
           <button
             type="button"
             className="bare"
+            disabled={saving}
             onClick={() => customize(name)}
           >
             Customize

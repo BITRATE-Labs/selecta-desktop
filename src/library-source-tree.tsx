@@ -15,7 +15,7 @@ import { browserMusic } from "./browser-music";
 import { OpenBeatport } from "./beatport";
 import { useVaultPicker } from "./selecta-account";
 import type { Point } from "./crate";
-import { holds, newPlaylist } from "./track-drag";
+import { acceptPlaylistCopy, holds, newPlaylist } from "./track-drag";
 import type { PlaylistGroup } from "./library-notes";
 import type { Folder } from "./folder-tree";
 import { useSources, type Folds, type WalkSources } from "./source-window";
@@ -29,6 +29,7 @@ import { PlaylistExport } from "./playlist-export";
 import { PlaylistImport, PlaylistSource } from "./playlist-import";
 import type { EditList } from "./library-menus";
 import { moveTo, SourceRows } from "./library-source-rows";
+import type { PlaylistLocks } from "./playlist-locks";
 import { SourceMenus } from "./library-source-menus";
 
 /** Beside the DJ's own playlists, where a drop makes a new one. */
@@ -42,7 +43,6 @@ type SourceProps = {
   room: Map<string, ElsewhereList>;
   id: string;
   hidden: boolean;
-  hasCopies: boolean;
   byList: Map<string, Playlist>;
   walk: Ref<WalkSources>;
   controls?: ReactNode;
@@ -52,6 +52,7 @@ type SourceProps = {
   folds: Folds;
   source: string;
   select: (s: string) => void;
+  recommendFor: (key: string) => void;
   edit: (job: EditList) => void;
   xml: () => void;
 };
@@ -62,6 +63,7 @@ function useSourceTree(props: SourceProps) {
   const [review, showReview] = useState<PlaylistReview | "source" | null>(null);
   const [allAt, setAllAt] = useState<Point>();
   const [exportList, setExportList] = useState<Playlist>();
+  const [unlock, setUnlock] = useState<PlaylistLocks>();
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
   const [groupMenu, groupAt] = useState<{ group: PlaylistGroup; at: Point }>();
   const [far, farAt] = useState<{ crate: ElsewhereList; at: Point }>();
@@ -134,6 +136,8 @@ function useSourceTree(props: SourceProps) {
     setAllAt,
     exportList,
     setExportList,
+    unlock,
+    setUnlock,
     menu,
     menuAt,
     groupMenu,
@@ -233,6 +237,27 @@ function playlistSearch(tree: SourceTreeModel, addButton: ReactNode) {
   );
 }
 
+function listEdge({ view, id }: SourceTreeModel, end = false) {
+  if (view.edges === "short") return null;
+  const position = end ? "bottom" : "top";
+  const label = "Scroll to " + position + " of playlists";
+  return (
+    <button
+      type="button"
+      ref={end ? view.bottomButton : view.topButton}
+      aria-label={label}
+      aria-controls={id}
+      disabled={view.edges === (end ? "end" : "start")}
+      data-id={id + "-" + position}
+      className={"sourceEdge " + position}
+      data-hint={label}
+      onClick={() => view.jumpTo(end)}
+    >
+      <Icon name="toTop" size={16} />
+    </button>
+  );
+}
+
 function sourceBar(tree: SourceTreeModel, newFolder: ReactNode) {
   const {
     id,
@@ -325,6 +350,7 @@ function sourceBar(tree: SourceTreeModel, newFolder: ReactNode) {
         heading
       )}
       {showSearch && playlistSearch(tree, addButton)}
+      {listEdge(tree)}
     </div>
   );
 }
@@ -425,9 +451,7 @@ export const SourceTree = memo(function SourceTree(props: SourceProps) {
       }}
       onDragOver={(e) => {
         if (!besideOwn(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "copy";
-        e.currentTarget.classList.add("dropping");
+        acceptPlaylistCopy(e);
       }}
       onDragLeave={(e) => e.currentTarget.classList.remove("dropping")}
       onDrop={(e) => {
@@ -438,11 +462,13 @@ export const SourceTree = memo(function SourceTree(props: SourceProps) {
       }}
       onPointerDown={view.letGo}
       className="sourceList"
+      data-ends={view.edges !== "short" || undefined}
       aria-label="Playlists and folders"
     >
       {sourceBar(tree, newFolder)}
       {playlistDialogs(tree)}
       <SourceRows tree={tree} />
+      {listEdge(tree, true)}
       <SourceMenus tree={tree} newFolder={newFolder} />
     </nav>
   );

@@ -1,5 +1,6 @@
 // One cache for the window. The desk owns the file, the change list and
 // controller settings. Importing this module never starts a desk or a request.
+import { localStorage } from "./window-storage.ts";
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import changes from "./settings-changes.json" with { type: "json" };
@@ -91,7 +92,7 @@ function report(error: unknown) {
 // Removed control heatmap. Never delete rollback preferences.
 function removeOldHeatmap() {
   try {
-    for (const key of Object.keys(localStorage))
+    for (const key of localStorage.keys())
       if (key.startsWith("selecta.localHeat.")) localStorage.removeItem(key);
   } catch {
     // Read-only storage can still supply a first reading.

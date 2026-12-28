@@ -65,9 +65,11 @@ export function SettingsPanels({
           onPreload={(enabled) =>
             void send("previews", { enabled }).then(reload).catch(complain)
           }
-          show={(panel) =>
-            panel === "voice" ? openSheet("settings") : show(panel)
-          }
+          show={(panel) => {
+            if (panel === "voice") return openSheet("settings");
+            if (panel === "welcome") setSettings(undefined);
+            show(panel);
+          }}
           recording={recording}
           notice={notice}
         />

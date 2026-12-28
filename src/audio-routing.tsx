@@ -1,3 +1,4 @@
+import { localStorage } from "./window-storage.ts";
 import { PhysicalRange } from "./physical";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {

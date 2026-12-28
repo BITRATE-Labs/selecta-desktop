@@ -18,7 +18,11 @@ mod obs_control;
 mod open;
 pub(crate) mod preferences;
 mod preload;
+mod review_sources;
 mod session;
+mod setup_copy;
+mod setup_guard;
+pub(crate) mod setup_library;
 mod sharing;
 mod stage;
 mod stems;
@@ -37,7 +41,8 @@ use catalog::{Catalog, Importing, Plays};
 use parking_lot::{Mutex, MutexGuard};
 pub(crate) use selecta_desk::motion;
 use selecta_desk::{
-    Bank, Core, FINISH_RECORDING, Mode, Monitor, Pads, Platform, ReviewConsent, field, input,
+    Bank, Core, FINISH_RECORDING, Mode, Monitor, Pads, Platform, ReviewConsent, ShareOnce, field,
+    input,
 };
 use selecta_engine::{take::*, *};
 use selecta_room::{Faults, Library, LiveMutex, Session};
@@ -192,6 +197,7 @@ pub struct Desk {
     room_attempt: AtomicU64,
     startup_claimed: AtomicBool,
     files: Mutex<()>,
+    review_read: Mutex<()>,
     unsaved: AtomicBool,
     saver: crossbeam_channel::Sender<()>,
     #[cfg(test)]
@@ -233,6 +239,7 @@ pub struct Desk {
     sounds: catalog::sounds::Sounds,
     alike: catalog::alike::Alike,
     generation: AtomicU64,
+    profile_revision: AtomicU64,
     /// The window's phrase and section starts for each loaded deck.
     phrase_lines: Mutex<[selecta_desk::catalog::PhraseLines; DECKS]>,
     /// Those that only gave a linked row the identity of its file.
@@ -285,6 +292,9 @@ impl Desk {
             || self.qa.contains("-flx10-")
             || self.qa.starts_with("cuts-")
     }
+    pub(crate) fn profile_revision(&self) -> u64 {
+        self.profile_revision.load(Ordering::Acquire)
+    }
     pub fn flush_preferences(&self) {
         self.preferences.flush();
     }
@@ -322,12 +332,39 @@ impl Desk {
         result
     }
     fn collection_bytes(&self, data: &mut Data) -> Result<Vec<u8>> {
-        data.entries = self.lib.list();
+        // read_library moves entries into the live map. Borrow them for
+        // this write instead of copying every path, tag and title per edit.
+        // Exhaustive destructuring keeps new fields visible at this boundary.
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            entries: Vec<&'a Entry>,
+            catalog: &'a Catalog,
+            samples: &'a [Option<cuts::Saved>; 16],
+            links: &'a [Value],
+            favorites: &'a HashMap<String, u64>,
+            moments: &'a HashMap<String, Vec<Moment>>,
+        }
+        let library = self.lib.entries.read();
+        let mut entries: Vec<_> = library.values().collect();
+        entries.sort_by_cached_key(|e| e.label().to_lowercase());
         data.catalog.mark_for_older();
-        // A single playlist drop rewrites this whole file while the DJ may be recording.
-        let bytes = serde_json::to_vec(&*data);
+        let Data {
+            entries: _,
+            catalog,
+            samples,
+            retired_pairs,
+            favorites,
+            moments,
+        } = data;
+        let bytes = serde_json::to_vec(&Saved {
+            entries,
+            catalog,
+            samples,
+            links: retired_pairs,
+            favorites,
+            moments,
+        });
         data.catalog.unmark_for_older();
-        data.entries.clear();
         Ok(bytes?)
     }
     fn store_collection(&self, data: &mut MutexGuard<Data>) -> Result<()> {
@@ -353,6 +390,7 @@ impl Desk {
         if result.is_err() {
             data.catalog.writer.restart();
         } else {
+            self.profile_revision.fetch_add(1, Ordering::Release);
             self.computer_saved(position);
         }
         result
@@ -411,7 +449,12 @@ impl Desk {
     pub fn window_answers(&self) -> bool {
         self.agent.window_answers()
     }
-    fn review_open(&self, key: &str, consent: Option<ReviewConsent>) -> Result<Value> {
+    fn review_open(
+        &self,
+        key: &str,
+        consent: Option<ReviewConsent>,
+        listen_first: bool,
+    ) -> Result<Value> {
         // The current session plays until the history, exact clips and player
         // are ready and we know the same session is still ours. Its recording
         // goes on until then too, unless it is the one to open.
@@ -433,42 +476,14 @@ impl Desk {
             self.finish()?;
         }
         let mut saving = takes::Saving(self, None);
-        let history = Arc::new(History::open(&root)?);
-        // Missing sources must only be tried once, even if a deck was
-        // present for thousands of automation events.
-        let sources: std::collections::HashSet<_> = history
-            .events
-            .iter()
-            .flat_map(|e| e.board.decks.iter().filter(|d| d.ready()).map(|d| d.id))
-            .chain(history.sample_cuts().map(|cut| cut.source))
-            .collect();
-        let clips: HashMap<_, _> = sources
-            .into_iter()
-            .filter_map(|id| self.lib.load(id).ok().map(|clip| (id, clip)))
-            .collect();
-        let missing_parts = !stems::restore_history(&self.root, &history, &clips);
-        let mut p = Player::new(history.clone(), clips);
-        if !p.complete()
-            && history.info.wav
-            && let Err(e) = p.use_master(&root.join("master.wav"))
-        {
-            self.warn(format!("Could not open the recorded master ({e})"));
-        }
-        let master = p.from_master();
         let (favorite, moments) = {
             let data = self.data.lock();
             (data.favorites.get(key).copied(), data.points(key))
         };
-        let focus = favorite
-            .or_else(|| {
-                history
-                    .entries
-                    .iter()
-                    .find(|e| e.side == 1)
-                    .map(|e| e.start)
-            })
-            .unwrap_or(0);
-        p.seek(focus);
+        let (p, missing_parts, missing_sources) =
+            self.prepare_review(&root, favorite, listen_first)?;
+        let history = p.history.clone();
+        let master = p.from_master();
         let complete = p.complete();
         let player = Arc::new(Mutex::new(p));
         {
@@ -504,17 +519,10 @@ impl Desk {
             *mode = Mode::Review(key.to_string(), player);
         }
         self.usage.capture(Metric::ReviewOpened);
-        let events: Vec<_> = history
-            .events
-            .iter()
-            .map(|e| {
-                let part_eq = e.board.decks.get(e.change.side).is_some_and(|d| d.part_eq);
-                json!({"at":e.at,"seq":e.seq,"who":e.who,"change":e.change,"partEq":part_eq})
-            })
-            .collect();
-        Ok(
-            json!({"name":key,"info":history.info,"favorite":favorite,"moments":moments,"events":events,"passages":history.entries,"complete":complete,"notes":history.notes,"master":master,"missing_parts":missing_parts}),
-        )
+        let mut result = json!({"name":key,"info":history.info,"favorite":favorite,"moments":moments,
+            "complete":complete,"master":master,"streamed":master,"missing_parts":missing_parts});
+        review_sources::describe_timeline(&mut result, &history, missing_sources);
+        Ok(result)
     }
     fn snapshot(&self, navigation: bool) -> Value {
         let (mut result, active) = self.view();
@@ -608,13 +616,18 @@ impl Desk {
     fn control(&self, m: Change) -> Result<()> {
         self.core.control(self, m)
     }
-    fn control_in(&self, m: Change, approval: Option<(&str, Id)>) -> Result<()> {
+    fn control_in(&self, m: Change, approval: Option<ShareOnce<'_>>) -> Result<()> {
         self.core.control_in(self, m, approval)
     }
     fn first_free_deck(&self, s: &Session) -> Result<(usize, u64)> {
         self.core.first_free_deck(self, s)
     }
-    fn submit_control(&self, s: &Session, m: Change, approval: Option<(&str, Id)>) -> Result<()> {
+    fn submit_control(
+        &self,
+        s: &Session,
+        m: Change,
+        approval: Option<ShareOnce<'_>>,
+    ) -> Result<()> {
         self.core.submit_control(self, s, m, approval)
     }
     fn pad(
@@ -639,16 +652,32 @@ impl Desk {
         let before = {
             let mut entries = self.lib.entries.write();
             let e = entries.get_mut(&id).context("Missing file")?;
+            if v["library"] == true || v["automatic"] == true {
+                ensure!(
+                    e.marks == field::<Marks>(v, "from")?,
+                    "The grid changed. Reopen this track"
+                );
+            }
             let before = e.clone();
             edit.apply(e, data.catalog.local.entry(id).or_default(), v);
             before
         };
-        if let Err(error) = self.write_collection(&mut data, verify) {
+        let aligned = v["alignLinked"].is_boolean();
+        let result = if aligned {
+            data.catalog.apply_cue_grid(id);
+            self.store_with_samples(&mut data)
+        } else {
+            self.write_collection(&mut data, verify)
+        };
+        if let Err(error) = result {
             self.lib.entries.write().insert(id, before);
             if let Some(notes) = old_notes {
                 data.catalog.local.insert(id, notes);
             } else {
                 data.catalog.local.remove(&id);
+            }
+            if aligned {
+                data.catalog.apply_cue_grid(id);
             }
             return Err(error);
         }
@@ -695,6 +724,9 @@ impl std::ops::Deref for Desk {
     }
 }
 impl Platform for Desk {
+    fn has_channel_fader(&self) -> bool {
+        self.midi.has_channel_fader()
+    }
     fn copying(&self, side: usize) -> bool {
         self.native.pending.lock()[side].is_none() && self.awaits_copy(side)
     }
@@ -739,5 +771,7 @@ impl Platform for Desk {
 
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod review_start_tests;
 #[cfg(test)]
 mod review_tests;

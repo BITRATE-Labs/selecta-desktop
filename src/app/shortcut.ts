@@ -1,5 +1,12 @@
 import { shortcutSide } from "../deck-order.ts";
 import type { Deck, Side, Snapshot } from "../api";
+import {
+  combo,
+  defaults,
+  hit,
+  type CommandId,
+  type Keymap,
+} from "../keyboard-bindings.ts";
 
 type DeckAction =
   { op: "phones" | "bass" } | { op: "control"; change: string; value: number };
@@ -10,77 +17,82 @@ const control = (change: string, value = 0): DeckAction => ({
   value,
 });
 
-// The shortcut side is selected before dispatch, even when a key controls the mixer.
+function nudge(d: Deck, amount: number) {
+  return d.length ? control("nudge", amount) : undefined;
+}
+
+// Which deck is addressed is independent of which key triggers each command.
 export function deckAction(
-  k: string,
+  id: CommandId,
   d: Deck,
   cross: number,
 ): DeckAction | undefined {
-  if (["a", "l"].includes(k)) return control(d.playing ? "pause" : "play");
-  if (["s", "k"].includes(k)) return control("cue_on");
-  if (["d", "j"].includes(k)) return { op: "phones" };
-  if (["q", "o"].includes(k)) return control("toggle_loop", 4);
-  if (["e", "u"].includes(k)) return control("jump", -8);
-  if (["w", "i"].includes(k)) return control("jump", 8);
-  return mixerAction(k, d, cross);
+  switch (id.replace(/(Left|Right)$/, "")) {
+    case "deckPlay":
+      return control(d.playing ? "pause" : "play");
+    case "deckCue":
+      return control("cue_on");
+    case "deckPhones":
+      return { op: "phones" };
+    case "deckLoop":
+      return control("toggle_loop", 4);
+    case "deckBack":
+      return control("jump", -8);
+    case "deckAhead":
+      return control("jump", 8);
+    case "deckNudgeBack":
+      return nudge(d, -0.04);
+    case "deckNudgeAhead":
+      return nudge(d, 0.04);
+    case "deckFader":
+      return control("toggle_fader");
+    case "cross":
+      return control("cross", cross + (id === "crossRight" ? 0.1 : -0.1));
+    case "bass":
+      return { op: "bass" };
+  }
 }
 
-function mixerAction(
-  k: string,
-  d: Deck,
-  cross: number,
-): DeckAction | undefined {
-  if (["c", "v", "b", "n"].includes(k))
-    return d.length
-      ? control("nudge", k === "c" || k === "b" ? -0.04 : 0.04)
-      : undefined;
-  if (["z", "m"].includes(k)) return control("toggle_fader");
-  if (["[", "]"].includes(k))
-    return control("cross", cross + (k === "]" ? 0.1 : -0.1));
-  if (k === "x") return { op: "bass" };
-}
-
-function clipShortcut(e: KeyboardEvent, s: Snapshot, performance: boolean) {
+export function editing(target: EventTarget | null) {
   return (
-    !!s.record?.[2] &&
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches("input,textarea,select"))
+  );
+}
+
+// Desktop reserves Find as a second route to search. Browser Find stays native.
+export function searchChord(e: KeyboardEvent, includeFind: boolean) {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey)
+    return false;
+  if (!e.ctrlKey && !e.metaKey) return false;
+  return e.code === "KeyK" || (includeFind && e.key?.toLowerCase() === "f");
+}
+
+function shortcutCommand(e: KeyboardEvent, map: Keymap) {
+  const find =
+    "__TAURI_INTERNALS__" in globalThis &&
+    searchChord(e, true) &&
+    e.key?.toLowerCase() === "f";
+  const id = find ? "search" : hit(map, combo(e))?.id;
+  if (!id || e.defaultPrevented) return;
+  if (editing(e.target) && !(e.ctrlKey || e.altKey || e.metaKey)) return;
+  return id;
+}
+
+function canClip(s: Snapshot, performance: boolean, e: KeyboardEvent) {
+  return (
+    s.record?.[2] &&
     !performance &&
     !s.record[3] &&
-    e.ctrlKey &&
-    e.shiftKey &&
-    e.code === "KeyC" &&
-    !e.altKey &&
     !e.repeat &&
-    !document.querySelector("dialog[open]") &&
-    !(
-      e.target instanceof HTMLElement &&
-      e.target.matches("input,textarea,[contenteditable]")
-    )
+    !editing(e.target)
   );
 }
 
-function settingsShortcut(
-  e: KeyboardEvent,
-  holding: boolean,
-  settings: boolean,
-) {
-  // Settings itself may be open, but nothing on top of it.
-  return (
-    !holding &&
-    (e.ctrlKey || e.metaKey) &&
-    !e.altKey &&
-    e.key === "," &&
-    document.querySelectorAll("dialog[open]").length === (settings ? 1 : 0)
-  );
-}
-
-function findShortcut(e: KeyboardEvent) {
-  return (
-    (e.ctrlKey || e.metaKey) &&
-    !e.altKey &&
-    !e.shiftKey &&
-    e.code === "KeyK" &&
-    !document.querySelector("dialog[open]")
-  );
+function visibleShortcut(id: CommandId, s: Snapshot, settings: boolean) {
+  if (s.review || document.querySelector(".menuList,.tempoMenu")) return;
+  if (!settings && id === "search") return "quick-find" as const;
+  if (id.startsWith("pane")) return Number(id.slice(4)) - 1;
 }
 
 export function globalShortcut(
@@ -89,24 +101,26 @@ export function globalShortcut(
   holding: boolean,
   settings: boolean,
   performance: boolean,
+  map: Keymap = defaults,
 ) {
-  if (settingsShortcut(e, holding, settings)) return "settings";
-  if (!s.review && findShortcut(e)) return "quick-find";
-  if (clipShortcut(e, s, performance)) return "clip";
-  if (
-    !s.review &&
-    e.altKey &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    /^[1-4]$/.test(e.key) &&
-    !document.querySelector("dialog[open],.menuList,.tempoMenu")
-  )
-    return +e.key - 1;
+  const id = shortcutCommand(e, map);
+  if (!id) return;
+  if (id === "settings") {
+    // Settings itself may be open, but nothing on top of it.
+    if (
+      !holding &&
+      document.querySelectorAll("dialog[open]").length === (settings ? 1 : 0)
+    )
+      return "settings";
+    return;
+  }
+  if (document.querySelector("dialog[open]")) return;
+  if (id === "clip") return canClip(s, performance, e) ? "clip" : undefined;
+  return visibleShortcut(id, s, settings);
 }
 
 function inputConsumes(t: EventTarget | null, k: string) {
-  if (!(t instanceof HTMLElement && t.matches("input,select,textarea")))
-    return false;
+  if (!(t instanceof HTMLElement && editing(t))) return false;
   const search = t.getAttribute("aria-label") === "Search";
   if (k === "escape" || (search && k === "enter")) {
     t.blur();
@@ -120,20 +134,45 @@ function inputConsumes(t: EventTarget | null, k: string) {
   );
 }
 
-export function deskShortcut(e: KeyboardEvent, shown: Side[]) {
-  const deckKey = /^[alskdjqoeuwicvbnzm]$/i.test(e.key);
-  const upper =
-    deckKey && e.ctrlKey && e.altKey && !e.getModifierState("AltGraph");
+function deskCommand(e: KeyboardEvent, map: Keymap) {
+  const action = hit(map, combo(e));
   if (
-    e.metaKey ||
-    (!upper && (e.altKey || e.ctrlKey)) ||
+    !action ||
+    action.group === "Voice" ||
+    (action.group === "Application" && action.id !== "help") ||
+    action.id.startsWith("pane")
+  )
+    return;
+  const { id } = action;
+  if (
+    editing(e.target) &&
+    e.target instanceof HTMLElement &&
+    e.target.getAttribute("aria-label") === "Search" &&
+    id !== "previousTrack" &&
+    id !== "nextTrack"
+  )
+    return;
+  return id;
+}
+
+export function deskShortcut(
+  e: KeyboardEvent,
+  shown: Side[],
+  map: Keymap = defaults,
+) {
+  if (
+    e.defaultPrevented ||
     e.repeat ||
+    e.isComposing ||
     document.querySelector("dialog[open],.menuList,.tempoMenu")
   )
     return;
-  const k = e.key.toLowerCase();
-  if (inputConsumes(e.target, k)) return;
-  const i = shortcutSide(k, e.shiftKey, upper);
+  if (inputConsumes(e.target, e.key.toLowerCase())) return;
+  const id = deskCommand(e, map);
+  if (!id) return;
+  const deckKey = id.startsWith("deck");
+  const upper = deckKey && (e.ctrlKey || e.metaKey) && e.altKey;
+  const i = shortcutSide(id.endsWith("Right"), deckKey && e.shiftKey, upper);
   if (deckKey && !shown.includes(i)) return;
-  return { k, i, deckKey };
+  return { id, i, deckKey };
 }

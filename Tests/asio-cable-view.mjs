@@ -219,6 +219,23 @@ try {
       `snap.audio={...snap.audio,running:true,continuing:false,error:"",choice:{main:"Speakers",phones:"",pair:0}}`,
     );
 
+  // A driver can report ready between two resets while the MIDI port stays.
+  // Give the second reset its own grace interval before prompting.
+  await again();
+  await e("window.workingOutput=snap.audio;dies()");
+  await tick(1100);
+  await e("snap.audio=workingOutput");
+  await tick(800);
+  await e("dies()");
+  await tick(1500);
+  check("second reset still settling", [await title(), await count()], ["", 1]);
+  await tick(2600);
+  check(
+    "two resets with MIDI present",
+    [await title(), await count()],
+    [reconnect, 1],
+  );
+
   // It opens, but stops before one snapshot shows it open.
   await again();
   await pull("pull before a brief opening");

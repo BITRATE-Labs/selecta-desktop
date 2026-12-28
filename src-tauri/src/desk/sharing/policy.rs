@@ -40,6 +40,12 @@ fn key(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
+fn valid_audience(a: &str) -> bool {
+    matches!(a, "here" | "room" | "trusted" | "friends")
+        || a.strip_prefix("device:").is_some_and(key)
+        || a.strip_prefix("guest:")
+            .is_some_and(|g| Actor::try_from(g.to_owned()).is_ok_and(|id| id.shared()))
+}
 impl Policy {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -56,32 +62,75 @@ impl Policy {
         let mut scopes = HashSet::new();
         for r in &self.rules {
             let a = r.audience.as_str();
-            ensure!(
-                matches!(a, "room" | "trusted" | "friends")
-                    || a.strip_prefix("device:").is_some_and(key)
-                    || a.strip_prefix("guest:")
-                        .is_some_and(|g| Actor::try_from(g.to_owned()).is_ok_and(|id| id.shared())),
-                "Unknown audience"
-            );
+            ensure!(valid_audience(a), "Unknown audience");
             ensure!(
                 !r.scope.is_empty() && r.scope.len() <= 512 && scopes.insert((&r.scope, a)),
                 "Invalid or duplicate sharing rule"
             );
             let p = &r.rights;
             ensure!(
-                p.browse || !(p.dj || p.preview || p.download || p.contribute),
+                p.browse || !(p.dj || p.preview || p.download || p.contribute || p.organize),
                 "Allow browsing first"
             );
             ensure!(
-                !p.contribute || r.scope.starts_with("mine-"),
-                "Only personal playlists accept additions"
+                !(p.contribute || p.organize) || r.scope.starts_with("mine-"),
+                "Only personal playlists can be edited together"
             );
         }
         Ok(())
     }
+    /// A download can become available through inheritance, for example
+    /// after removing a playlist denial or trusting a device. Check before
+    /// publishing or persisting. With no grants even a trust edit is safe.
+    pub fn review_downloads(&self, old: &Self) -> bool {
+        if !self.rules.iter().any(|r| r.rights.download) {
+            return false;
+        }
+        let previous: HashSet<_> = old
+            .rules
+            .iter()
+            .filter(|r| r.rights.download)
+            .map(|r| (&r.scope, &r.audience))
+            .collect();
+        if self
+            .rules
+            .iter()
+            .any(|r| r.rights.download && !previous.contains(&(&r.scope, &r.audience)))
+        {
+            return true;
+        }
+        // Removing a restriction can expose a broader grant in this list
+        // or All tracks. Ask conservatively even for a currently absent DJ.
+        let scopes: HashSet<_> = self
+            .rules
+            .iter()
+            .filter(|r| r.rights.download)
+            .map(|r| r.scope.as_str())
+            .collect();
+        let kept: HashSet<_> = self.rules.iter().map(|r| (&r.scope, &r.audience)).collect();
+        if old.rules.iter().any(|r| {
+            !r.rights.download
+                && !kept.contains(&(&r.scope, &r.audience))
+                && (scopes.contains("all") || scopes.contains(r.scope.as_str()))
+        }) {
+            return true;
+        }
+        let membership = |p: &Self| {
+            p.friends
+                .iter()
+                .map(|f| (f.device.clone(), f.trusted))
+                .collect::<HashSet<_>>()
+        };
+        self.rules.iter().any(|r| {
+            r.rights.download
+                && matches!(r.audience.as_str(), "here" | "room" | "trusted" | "friends")
+        }) && membership(self) != membership(old)
+    }
     pub fn persistent(&self) -> Self {
         let mut saved = self.clone();
-        saved.rules.retain(|r| !r.audience.starts_with("guest:"));
+        saved
+            .rules
+            .retain(|r| r.audience != "here" && !r.audience.starts_with("guest:"));
         saved
     }
     #[cfg(test)]
@@ -100,6 +149,7 @@ impl Policy {
             individual.as_deref(),
             friend.filter(|f| f.trusted).map(|_| "trusted"),
             friend.map(|_| "friends"),
+            Some("here"),
             Some("room"),
         ];
         for k in [scope, "all"] {

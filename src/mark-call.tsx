@@ -1,3 +1,4 @@
+import { sameTracks, triggerSnap } from "./snap-action";
 import {
   useCallback,
   useContext,
@@ -21,13 +22,7 @@ import {
 import { Icon } from "./icons";
 import { MixContext } from "./mix-context";
 import { SetAlignment } from "./align-wave";
-import {
-  landmarks,
-  smartSnap,
-  snapLeader,
-  snapAcrossDecks,
-  snapOrigin,
-} from "./smart-snap";
+import { landmarks, smartSnap, snapLeader } from "./smart-snap";
 import { hint } from "./deck-hints";
 import { stopNames } from "./markers";
 
@@ -106,23 +101,22 @@ function Align({
     try {
       const {
         view: { board },
+        room,
       } = await send<Snapshot>("snapshot");
       if (ticket !== request.current || !anchor.current) return;
+      if (!sameTracks(board, s.view.board)) return cancel();
+      if (auto) {
+        cancel();
+        triggerSnap(board, room, i, songs, tags);
+        return;
+      }
       const sides = board.decks.flatMap((d, n) =>
         d.length ? [n as Side] : [],
       );
-      if (
-        sides.some(
-          (side) =>
-            board.decks[side].id !== s.view.board.decks[side].id ||
-            board.decks[side].rev !== s.view.board.decks[side].rev,
-        )
-      )
-        return cancel();
       const marks = sides.map((side) => {
         const d = board.decks[side];
         return landmarks(d, songs[side], true, tags.get(d.id)).filter(
-          (p) => p.at > (auto && side === i ? snapOrigin(d) : d.pos) + 1,
+          (p) => p.at > d.pos + 1,
         );
       });
       if (marks.filter((list) => list.length).length < 2) {
@@ -162,19 +156,24 @@ function Align({
         }
         publish({ sides, marks, index, first, choose });
       }
-      function choose(lane: number, point: number, targetAt?: number) {
+      function choose(lane: number, point: number) {
         if (ticket !== request.current) return;
         if (!first || first.lane === lane) {
           first = { lane, point };
           show();
           return;
         }
-        const leader = sides[first.lane],
-          side = sides[lane];
+        cancel();
+        align(
+          sides[first.lane],
+          sides[lane],
+          marks[first.lane][first.point].at,
+          marks[lane][point].at,
+        );
+      }
+      function align(leader: Side, side: Side, at: number, value: number) {
         const ref = board.decks[leader],
           target = board.decks[side];
-        const at = marks[first.lane][first.point].at;
-        cancel();
         if (!mayUse(target, s)) {
           complain("Choose a deck you control as the second point.");
           return;
@@ -185,28 +184,12 @@ function Align({
             id: target.id,
             rev: target.rev,
             op: "align_point",
-            value: targetAt ?? marks[lane][point].at,
+            value,
             align: { leader, id: ref.id, rev: ref.rev, at },
           },
         });
       }
-      if (auto) {
-        const b = sides.indexOf(i);
-        const pair = snapAcrossDecks(
-          board.decks,
-          board.tempo_master,
-          i,
-          (side) => marks[sides.indexOf(side)] ?? [],
-          HZ,
-        );
-        if (!pair) {
-          cancel();
-          complain("No matching upcoming cues. Try Align.");
-          return;
-        }
-        first = { lane: sides.indexOf(pair.side), point: pair.index[0] };
-        choose(b, pair.index[1], pair.targetAt);
-      } else show();
+      show();
     } catch (error) {
       if (ticket !== request.current) return;
       cancel();
@@ -238,6 +221,9 @@ function Align({
           ref={snapOnly ? anchor : undefined}
           className="alignButton smartSnapButton"
           data-id={"smart-snap-" + i}
+          data-midi={
+            s.deck_settings.snap_cue ? "abcdefgh"[i] + ".hold" : undefined
+          }
           disabled={disabled || !s.room?.online || reference == null}
           {...hint(
             "Smart Snap",
@@ -299,6 +285,7 @@ export function MarkJumps(props: Props) {
   const size = ((d.loop_out - d.loop_in) * d.marks.bpm) / (HZ * 60);
   return (
     <div
+      data-pointer-group="cue-loop"
       className="markPads"
       role="group"
       aria-label={"Markers and loop on deck " + letter(i)}

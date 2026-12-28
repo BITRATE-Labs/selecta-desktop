@@ -1,6 +1,42 @@
 //! Requests from an already paired computer. Recheck access before every reply.
 use super::*;
 
+// Peers request one block or page at a time without a final receipt. Cover
+// the gaps between reads without waiting for the transfer ID to expire.
+const BETWEEN_READS: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+pub(super) struct Sending {
+    reading: parking_lot::RwLock<()>,
+    sent: Mutex<Option<Instant>>,
+}
+
+impl Sending {
+    fn reply<T>(&self, request: Request, send: impl FnOnce(Request) -> Result<T>) -> Result<T> {
+        let reading = matches!(
+            request,
+            Request::Track { .. }
+                | Request::Open { .. }
+                | Request::Block { .. }
+                | Request::Page { .. }
+        )
+        .then(|| self.reading.read());
+        let reply = send(request)?;
+        if reading.is_some() {
+            *self.sent.lock() = Some(Instant::now());
+        }
+        Ok(reply)
+    }
+
+    pub(super) fn busy(&self, now: Instant) -> bool {
+        self.reading.is_locked()
+            || self
+                .sent
+                .lock()
+                .is_some_and(|last| now.saturating_duration_since(last) < BETWEEN_READS)
+    }
+}
+
 impl Reader {
     pub(super) fn new(desk: std::sync::Weak<Desk>, computer: &str) -> Self {
         // It is there, so dial it too.
@@ -9,6 +45,7 @@ impl Reader {
         }
         Self {
             computer: computer.into(),
+            notes: notes::Exchange::default(),
             desk,
             offered: Offered::default(),
             transfers: HashMap::new(),
@@ -165,27 +202,83 @@ impl Reader {
         let desk = self.desk.upgrade().context("Selecta is closing")?;
         let request = serde_json::from_value(request).context("Unknown request")?;
         self.transfers.retain(|_, t| t.used.elapsed() < TRANSFER);
-        match request {
-            Request::Notes(page) => Ok((
-                Reply::Notes(desk.answer_notes(&self.computer, page, &mut self.pace)?),
-                vec![],
-            )),
-            Request::Link { removed } => {
-                #[cfg(test)]
-                desk.computers.asked.fetch_add(1, Ordering::Relaxed);
-                if removed {
-                    desk.drop_computer(|c| c.id == self.computer, true)?;
+        desk.computers
+            .sending
+            .reply(request, |request| match request {
+                Request::Notes(page) => Ok((
+                    Reply::Notes(desk.answer_notes(
+                        &self.computer,
+                        page,
+                        &mut self.pace,
+                        &mut self.notes,
+                    )?),
+                    vec![],
+                )),
+                Request::Link { removed } => {
+                    #[cfg(test)]
+                    desk.computers.asked.fetch_add(1, Ordering::Relaxed);
+                    if removed {
+                        desk.drop_computer(|c| c.id == self.computer, true)?;
+                    }
+                    let removed = !desk.paired(&self.computer);
+                    Ok((Reply::Link { removed }, vec![]))
                 }
-                let removed = !desk.paired(&self.computer);
-                Ok((Reply::Link { removed }, vec![]))
-            }
-            Request::List { offset } => self.tracks(&desk, offset),
-            Request::Lists { offset } => self.playlists(offset),
-            Request::Track { key, playlist } => self.begin_copy(&desk, key, playlist),
-            Request::Block { transfer, offset } => self.read_block(&desk, &transfer, offset),
-            Request::Open { transfer } => self.open_clip(&desk, &transfer),
-            Request::Page { transfer, page } => self.read_page(&desk, &transfer, page),
-            Request::Unknown => bail!("Update Selecta on that computer to use this"),
-        }
+                Request::List { offset } => self.tracks(&desk, offset),
+                Request::Lists { offset } => self.playlists(offset),
+                Request::Track { key, playlist } => self.begin_copy(&desk, key, playlist),
+                Request::Block { transfer, offset } => self.read_block(&desk, &transfer, offset),
+                Request::Open { transfer } => self.open_clip(&desk, &transfer),
+                Request::Page { transfer, page } => self.read_page(&desk, &transfer, page),
+                Request::Unknown => bail!("Update Selecta on that computer to use this"),
+            })
     }
+}
+
+#[test]
+fn setup_guard_allows_idle_links_but_protects_each_peer_read() -> Result<()> {
+    let sending = Sending::default();
+    for request in [
+        Request::Link { removed: false },
+        Request::List { offset: 0 },
+        Request::Lists { offset: 0 },
+    ] {
+        sending.reply(request, |_| {
+            assert!(!sending.busy(Instant::now()));
+            Ok(())
+        })?;
+    }
+    let open = || Request::Open {
+        transfer: String::new(),
+    };
+    let failed = sending.reply(open(), |_| {
+        assert!(sending.busy(Instant::now()));
+        Err::<(), _>(anyhow!("Transfer ended"))
+    });
+    assert!(failed.is_err());
+    assert!(!sending.busy(Instant::now()));
+    for request in [
+        Request::Track {
+            key: String::new(),
+            playlist: false,
+        },
+        open(),
+        Request::Block {
+            transfer: String::new(),
+            offset: 0,
+        },
+        Request::Page {
+            transfer: String::new(),
+            page: 0,
+        },
+    ] {
+        let sending = Sending::default();
+        sending.reply(request, |_| {
+            assert!(sending.busy(Instant::now()));
+            Ok(())
+        })?;
+        let sent = sending.sent.lock().unwrap();
+        assert!(sending.busy(sent + BETWEEN_READS / 2));
+        assert!(!sending.busy(sent + BETWEEN_READS));
+    }
+    Ok(())
 }

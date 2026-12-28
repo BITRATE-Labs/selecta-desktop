@@ -91,7 +91,7 @@ pub fn fill(
         let how = if found.is_some() {
             "estimated"
         } else {
-            "uncertain"
+            "uncertain-v2"
         };
         e.meta.insert(Entry::KEY_TRIED.into(), how.into());
     }
@@ -146,6 +146,26 @@ mod tests {
         // A deck that is sure later still gives it its grid.
         assert!(fill(&mut unsure, None, Some(&sure(128.)), None));
         assert_eq!(unsure.marks.bpm, 128.);
+    }
+
+    #[test]
+    fn a_previous_inconclusive_key_gets_one_retry_unless_owned() {
+        let mut entry = row();
+        entry
+            .meta
+            .insert(Entry::KEY_TRIED.into(), "uncertain".into());
+        let edits = Edits {
+            manual: true,
+            pinned: [Field::Key].into(),
+            ..Default::default()
+        };
+        assert!(entry.wants_key());
+        assert!(!wanted(&entry, Some(&edits))[1]);
+        entry.key = "8B".into();
+        assert!(!entry.wants_key());
+        entry.key.clear();
+        assert!(fill(&mut entry, None, None, Some(None)));
+        assert!(!entry.wants_key());
     }
 
     #[test]

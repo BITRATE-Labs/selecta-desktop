@@ -77,16 +77,16 @@ try {
         cursor:i.selectionStart,focus:document.activeElement===i,
         row:on?.querySelector("b").textContent??null,
         active:i.getAttribute("aria-activedescendant")===(on?.id??null),
-        rows:document.querySelectorAll('.quickFind [role=option]').length,
+        rows:document.querySelectorAll('.quickFind [role=row][aria-selected]').length,
         heads:[...document.querySelectorAll(".quickFind h3")].map(h=>h.textContent),
         status:q(".quickFind [role=status]").textContent,
-        go:q(".quickFind footer .primary").textContent.trim()}})()`);
+        go:q(".quickFind .quickActions .primary").textContent.trim()}})()`);
   const pick = async (id) => {
     const want = JSON.stringify("quick-setting-" + id);
     for (let n = 0; n < 100; n++) {
       if (
         await e(
-          `document.querySelector('.quickFind [aria-selected="true"]')?.dataset.id===${want}`,
+          `document.querySelector('.quickFind [aria-selected="true"] button')?.dataset.id===${want}`,
         )
       )
         return key("Enter");
@@ -98,6 +98,40 @@ try {
   await open("?library=60&empty");
   await until(`!!document.querySelector(".mixer [data-id],.mixer button")`);
   await until(`document.querySelectorAll("[data-track]").length>3`);
+
+  // The compact toolbar opens the same search as the keyboard shortcut.
+  const titleSearch = 'document.querySelector("[data-id=title-search]")';
+  same(
+    await e(`${titleSearch}.getAttribute("aria-keyshortcuts")`),
+    "Control+K",
+  );
+  same(await e(`${titleSearch}.getBoundingClientRect().width > 0`), true);
+  same(
+    await e(`(()=>{const preset=document.querySelector("[data-id=display-preset]");
+      return [preset.getAttribute("aria-label"),preset.clientWidth>28&&preset.clientWidth<=50,
+        parseFloat(getComputedStyle(preset.selectedOptions[0]).fontSize)>0]})()`),
+    ["Display preset", true, true],
+  );
+  await e(`${titleSearch}.click()`);
+  await until(`document.activeElement?.dataset.id==="quick-find"`);
+  await type("audio settings");
+  same((await look()).row, "Audio");
+  await key("ArrowLeft");
+  same((await look()).row, "Audio");
+  await key("Enter");
+  await until(
+    `document.querySelector(".settingsPage [aria-current]")?.dataset.id==="settings-audio"`,
+  );
+  await shut();
+  await search("keyboard shortcuts");
+  await key("ArrowLeft");
+  await key("ArrowLeft");
+  same((await look()).row, "Keyboard shortcuts");
+  await key("Enter");
+  await until(
+    `!!document.querySelector("dialog[open]") && !document.querySelector(".quickFind")`,
+  );
+  await shut();
 
   // With no text: tracks only, as before.
   await search("");
@@ -121,9 +155,11 @@ try {
   for (const [press, filter] of [
     ["ArrowRight", "Tracks"],
     ["ArrowRight", "Playlists"],
+    ["ArrowRight", "Actions"],
     ["ArrowRight", "Settings"],
     ["ArrowRight", "All"],
     ["ArrowLeft", "Settings"],
+    ["ArrowLeft", "Actions"],
     ["Alt+ArrowLeft", "Playlists"],
   ]) {
     await key(press);
@@ -225,7 +261,7 @@ try {
   await key("ArrowRight");
   same(
     await e(
-      `!!document.elementFromPoint(${fader}).closest('.quickFind [role=option]')`,
+      `!!document.elementFromPoint(${fader}).closest('.quickFind [role=row][aria-selected]')`,
     ),
     true,
   );
@@ -318,9 +354,7 @@ try {
   // Enter on a setting opens Settings there.
   const focus = `document.activeElement.closest(".found")?.textContent??null`;
   await search("key lock on load");
-  await key("ArrowRight");
-  await key("ArrowRight");
-  await key("ArrowRight");
+  await key("ArrowLeft");
   await shot("search-settings");
   await key("Enter");
   await until(`!!document.querySelector(".settingsBody .found")`);
@@ -409,6 +443,7 @@ try {
       "quick-filter-all",
       "quick-filter-tracks",
       "quick-filter-playlists",
+      "quick-filter-actions",
       "quick-filter-settings",
       "quick-list-mine-2",
     ],
@@ -446,6 +481,43 @@ try {
       [true, uncached],
     );
   }
+
+  // At large text sizes the rightmost menus used to open off the window.
+  await open("?library=60&empty&text=225");
+  for (const width of [760, 930]) {
+    await session.size(width, 720);
+    await until('document.querySelector(".menuTrigger")?.offsetWidth > 0');
+    await e('document.querySelector(".menuTrigger").focus()');
+    await key("ArrowDown");
+    await until('document.activeElement.dataset.id==="menu-File"');
+    same(
+      await e(`[...document.querySelectorAll(".menuBar > div > button")].every(b=>{
+         const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;
+      })`),
+      true,
+      "Menu titles fit at " + width,
+    );
+    for (const name of [
+      "File",
+      "Profiles",
+      "View",
+      "Decks",
+      "Library",
+      "Session",
+      "Help",
+    ]) {
+      await e(`document.querySelector("[data-id=menu-${name}]").click()`);
+      await until(`!!document.querySelector(".menuList[aria-label=${name}]")`);
+      same(
+        await e(`(()=>{const m=document.querySelector(".menuList"), r=m.getBoundingClientRect();
+          return r.left>=0&&r.right<=innerWidth&&m.scrollWidth<=m.clientWidth+1})()`),
+        true,
+        name + " fits at " + width,
+      );
+    }
+    await key("Escape");
+  }
+  await session.size(1440, 900);
 
   // Speed with a large library. The filter keys never search the tracks.
   await open("?library=100000&empty");

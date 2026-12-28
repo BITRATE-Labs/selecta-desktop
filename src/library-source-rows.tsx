@@ -1,3 +1,4 @@
+import { useHidden } from "./use-hidden";
 import type { ElsewhereList } from "./shared-browser";
 import { isComputer } from "./computer-rows";
 import { queueKey } from "./smart-load";
@@ -9,10 +10,13 @@ import { here, type Point } from "./crate";
 import {
   acceptsPlaylist,
   grabCrate,
+  acceptPlaylistCopy,
+  draggedSongs,
   movingRow,
   placeTrack,
   refused,
 } from "./track-drag";
+import { contribute, canContribute } from "./collaborative-playlist";
 import { startRowDrag } from "./row-drag";
 import { SourceMark } from "./source-marks";
 import { SourcePicture } from "./source-row";
@@ -42,6 +46,7 @@ function roomAccess(c: ElsewhereList) {
     c.dj && "Load on decks",
     c.download && "Download",
     c.contribute && "Add tracks",
+    c.organize && "Reorder & remove",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -65,9 +70,9 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
     farAt,
     groupAt,
     xml,
-    hasCopies,
     controls,
   } = tree;
+  const hidden = useHidden(lib);
   function dropGroup(group: string) {
     return {
       onDragOver: (e: DragEvent) => {
@@ -180,7 +185,10 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
   function selectItem(value: string) {
     if (value === "beatport" && !lib.beatport?.tracks.length && openBeatport)
       openBeatport();
-    else select(value);
+    else {
+      view.pickRow(value);
+      select(value);
+    }
   }
   function item(
     value: string,
@@ -282,6 +290,19 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
               (under) => refused(place, under),
             );
         }}
+        onDragOver={(e) => {
+          if (computer || !canContribute(c, draggedSongs(e.dataTransfer)))
+            return;
+          acceptPlaylistCopy(e);
+        }}
+        onDragLeave={(e) => e.currentTarget.classList.remove("dropping")}
+        onDrop={(e) => {
+          e.currentTarget.classList.remove("dropping");
+          const songs = draggedSongs(e.dataTransfer);
+          if (computer || !canContribute(c, songs)) return;
+          e.preventDefault();
+          void contribute(c, songs).catch(complain);
+        }}
         onContextMenu={(e) => !whole && farAt({ crate: c, at: here(e) })}
       >
         {item(
@@ -298,6 +319,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
 
   function sectionRow(row: Extract<Entry, { kind: "section" }>) {
     const { source } = row;
+    const empty = source.key === "you" && !source.count && !tree.groups.length;
     return (
       <button
         type="button"
@@ -309,8 +331,13 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         data-section={source.key}
         {...(source.key === "you" ? dropGroup("") : {})}
         aria-label={source.name}
-        aria-expanded={row.open}
-        onClick={() => view.toggle(row.key, row.open)}
+        aria-expanded={empty ? undefined : row.open}
+        data-hint={empty ? "Create playlist" : undefined}
+        onClick={() =>
+          empty
+            ? tree.edit({ action: "create" })
+            : view.toggle(row.key, row.open)
+        }
       >
         <SourcePicture source={source} />
         <span className="sectionName">
@@ -319,7 +346,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
             {source.offline ? "Offline" : source.count?.toLocaleString()}
           </small>
         </span>
-        <Icon name="down" size={12} />
+        <Icon name={empty ? "plus" : "down"} size={12} />
       </button>
     );
   }
@@ -414,7 +441,15 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
       <div ref={view.header} hidden={!!query}>
         {item("all", "All tracks", "library")}
         {item("recommended", "Recommended", "smartSnap")}
-        {hasCopies && item("other-copies", "Other copies", "library")}
+        {(hidden.size > 0 || source === "hidden") &&
+          item("hidden", "Hidden", "hide")}
+        {tree.keepInVault &&
+          item(
+            "vault",
+            "Vault",
+            "cloud",
+            "Browse your Selecta Vault and sync tracks or playlists",
+          )}
         {lib.demos.length > 0 && (
           <div className="practiceRow">
             {item("demo", "Demo crate", "waves")}

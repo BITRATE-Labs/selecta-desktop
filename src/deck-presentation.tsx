@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useMemo,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -14,7 +15,20 @@ import {
   type Presentation,
 } from "./deck-presentation-rule";
 
-import { getSetting, setSetting, subscribeSettings } from "./settings-store";
+import { assignedDecks, otherDecks } from "./room-decks";
+import {
+  getSetting,
+  setSetting,
+  subscribeSettings,
+  useSetting,
+} from "./settings-store";
+const RoomView = createContext<{
+  others: number;
+  folded: number;
+  hideMeters: boolean;
+  toggle: (i: number) => void;
+}>({ others: 0, folded: 0, hideMeters: false, toggle: () => {} });
+export const useRoomView = () => useContext(RoomView);
 const PresentationContext = createContext<Presentation[] | undefined>(
   undefined,
 );
@@ -32,6 +46,28 @@ export function DeckPresentationProvider({
   s?: Snapshot | null;
   children: ReactNode;
 }) {
+  const preference = useSetting("room.deckView");
+  const others = otherDecks(s);
+  const assignment = s && assignedDecks(s);
+  const small = preference === "auto" ? !!assignment : preference !== "full";
+  const initial = small ? others : 0;
+  const scope = [s?.room?.role, assignment?.join(","), preference].join("/");
+  const [override, setOverride] = useState({ scope: "", bits: 0 });
+  const folded =
+    initial ^ (scope === override.scope ? override.bits & others : 0);
+  const density = useMemo(
+    () => ({
+      others,
+      folded,
+      hideMeters: preference === "focus",
+      toggle: (i: number) =>
+        setOverride((x) => ({
+          scope,
+          bits: (x.scope === scope ? x.bits : 0) ^ (1 << i),
+        })),
+    }),
+    [others, folded, scope, preference],
+  );
   const enabled = useLab("deckPresentation");
   const preferences = usePreferences();
   const active = enabled ? mappedTargets(s ?? undefined).join(" ") : "";
@@ -42,7 +78,7 @@ export function DeckPresentationProvider({
   }, [active, enabled, preferences]);
   return (
     <PresentationContext.Provider value={modes}>
-      {children}
+      <RoomView.Provider value={density}>{children}</RoomView.Provider>
     </PresentationContext.Provider>
   );
 }

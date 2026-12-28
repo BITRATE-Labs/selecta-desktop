@@ -106,7 +106,7 @@ try {
     // A new profile: own playlists, one closed library, no foreign folders.
     await open("&clean");
     const closed = [
-      "v My playlists2",
+      "v Selecta2",
       "Friday night",
       "Warm up",
       "v Rekordbox600",

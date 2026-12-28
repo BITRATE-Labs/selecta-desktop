@@ -2,11 +2,15 @@ use super::*;
 mod aiff;
 mod convert;
 mod decoder;
+pub use decoder::{decode, decode_bounded_while, decode_deck, decode_while};
 use decoder::{decode_frames, decode_into, decode_probe};
 /// Maximum decoded duration at the shared room sample rate.
 pub const MAX_FRAMES: usize = 90 * 60 * RATE as usize;
 mod edit_list;
 mod folders;
+mod headers;
+use headers::stream_layout;
+pub use headers::{AudioHeader, header};
 mod mp3;
 pub(crate) mod packets;
 pub use packets::decoding;
@@ -144,9 +148,14 @@ impl Entry {
     pub fn wants_grid(&self) -> bool {
         !self.gridded() && !self.meta.contains_key(Self::GRID_TRIED) && self.measurable()
     }
-    /// Nobody has tried to find the key yet.
+    /// Revisit inconclusive results from before the section check once.
     pub fn wants_key(&self) -> bool {
-        self.key.trim().is_empty() && !self.meta.contains_key(Self::KEY_TRIED) && self.measurable()
+        self.key.trim().is_empty()
+            && matches!(
+                self.meta.get(Self::KEY_TRIED).map(String::as_str),
+                None | Some("uncertain")
+            )
+            && self.measurable()
     }
     pub const GRID_TRIED: &str = "GridAnalysis";
     pub const KEY_TRIED: &str = "KeyAnalysis";
@@ -255,12 +264,13 @@ impl Clip {
     }
     /// A room track shows its supplier's outline where the sound is not here yet.
     pub fn picture(&self) -> Picture<'_> {
+        let full = || Picture {
+            peaks: (&self.peaks).into(),
+            swings: (&self.swings).into(),
+            whole: true,
+        };
         let Some(p) = &self.pages else {
-            return Picture {
-                peaks: (&self.peaks).into(),
-                swings: (&self.swings).into(),
-                whole: true,
-            };
+            return full();
         };
         if let Some(own) = p.own.get() {
             return own.picture();
@@ -269,28 +279,29 @@ impl Clip {
         let n = p.frames.div_ceil(stride);
         // Another computer of this DJ sends the whole picture before the sound.
         if self.peaks.len() == n && self.swings.len() == n {
-            return Picture {
-                peaks: (&self.peaks).into(),
-                swings: (&self.swings).into(),
-                whole: true,
-            };
+            return full();
         }
         let mut peaks: Vec<_> = (0..n)
             .map(|i| self.peaks.get(i * self.peaks.len() / n).copied())
             .map(Option::unwrap_or_default)
             .collect();
         let mut swings = Self::even_swings(&peaks);
+        // A worker can fill a page while we copy the following ones.
+        // Report only the detail that this picture actually contains.
+        let mut whole = true;
         for (i, page) in p.bins.iter().enumerate() {
             if let Some((a, b)) = page.get() {
                 let first = (i * PAGE).div_ceil(stride);
                 peaks[first..first + a.len()].copy_from_slice(a);
                 swings[first..first + b.len()].copy_from_slice(b);
+            } else {
+                whole = false;
             }
         }
         Picture {
             peaks: peaks.into(),
             swings: swings.into(),
-            whole: p.bins.iter().all(|b| b.get().is_some()),
+            whole,
         }
     }
     /// `picture` as the window reads it: four bytes for each bin, then two for
@@ -299,6 +310,31 @@ impl Clip {
         let p = self.picture();
         let mut out = [p.peaks.as_flattened(), p.swings.as_flattened()].concat();
         out.extend((!p.whole).then_some(0));
+        out
+    }
+    /// Optional desktop view for a zoomed waveform. Keep the analysis bins,
+    /// controller displays and transfer format independent of screen detail.
+    /// Compute off the audio thread and cap the extra trace at 1,024,000 bytes.
+    pub fn display_wave(&self) -> Vec<u8> {
+        if let Some(pages) = &self.pages {
+            return pages
+                .own
+                .get()
+                .map_or_else(|| self.wave(), |clip| clip.display_wave());
+        }
+        if self.data.is_empty() || self.peaks.is_empty() {
+            return self.wave();
+        }
+        let stride = self.data.len().div_ceil(512_000).max(36);
+        let mut out =
+            Vec::with_capacity(8 + self.peaks.len() * 6 + 2 * self.data.len().div_ceil(stride));
+        out.extend(b"SWV\x01");
+        out.extend((self.peaks.len() as u32).to_le_bytes());
+        out.extend_from_slice(self.peaks.as_flattened());
+        out.extend_from_slice(self.swings.as_flattened());
+        for samples in self.data.chunks(stride) {
+            out.extend(Self::extremes(samples));
+        }
         out
     }
     /// As far up as down, for an outline without the sound.
@@ -337,20 +373,23 @@ impl Clip {
         }
         Self::bands(&self.data[start..end], n.div_ceil(2000), &|| true)
     }
+    fn extremes(samples: &[Stereo]) -> [u8; 2] {
+        let pack = |x: f32| (128. + (x / 2.).abs().sqrt().copysign(x) * 127.).round() as u8;
+        let (mut top, mut bottom) = (f32::MIN, f32::MAX);
+        for [l, r] in samples {
+            top = top.max(l + r);
+            bottom = bottom.min(l + r);
+        }
+        [pack(top), pack(bottom)]
+    }
     pub(crate) fn swings(data: &[Stereo], stride: usize) -> Vec<[u8; 2]> {
         // Rekordbox's RGB columns look like about 1.75 ms of sound each. The
         // whole bin would fill the gaps between hits and bass cycles.
         const GLIMPSE: usize = 84;
-        let pack = |x: f32| (128. + (x / 2.).abs().sqrt().copysign(x) * 127.).round() as u8;
         data.chunks(stride)
             .map(|chunk| {
                 let skip = chunk.len().saturating_sub(GLIMPSE) / 2;
-                let (mut top, mut bottom) = (f32::MIN, f32::MAX);
-                for [l, r] in &chunk[skip..chunk.len().min(skip + GLIMPSE)] {
-                    top = top.max(l + r);
-                    bottom = bottom.min(l + r);
-                }
-                [pack(top), pack(bottom)]
+                Self::extremes(&chunk[skip..chunk.len().min(skip + GLIMPSE)])
             })
             .collect()
     }
@@ -566,88 +605,6 @@ pub fn scan_matching(
     Ok(matches(&entry).then_some(entry))
 }
 
-/// The read-only inventory uses the same container, tag and codec checks
-/// as the collection. It never adds an entry or computes an edit ID.
-pub struct AudioHeader {
-    pub codec: &'static str,
-    pub rate: u32,
-    pub channels: usize,
-    pub bits: u32,
-    pub tempo: bool,
-    pub key: bool,
-    pub seconds: f64,
-}
-// Some containers omit the layout and bit depth from the generic header.
-// Use the codec's own ALACSpecificConfig or OpusHead, including when ranking
-// copies. A missing field must never turn a stereo lossless file into mono.
-fn stream_layout(cp: &CodecParameters) -> (Option<usize>, Option<u32>) {
-    let mut channels = cp.channels.map(|ch| ch.count());
-    let mut bits = cp.bits_per_sample;
-    if let Some(extra) = cp.extra_data.as_deref() {
-        if cp.codec == CODEC_TYPE_ALAC && matches!(extra.len(), 24 | 48) && extra[4] == 0 {
-            if (1..=8).contains(&extra[9]) {
-                channels = Some(usize::from(extra[9]));
-            }
-            if (1..=32).contains(&extra[5]) {
-                bits = Some(u32::from(extra[5]));
-            }
-        } else if cp.codec == CODEC_TYPE_OPUS
-            && extra.starts_with(b"OpusHead")
-            && let Some(&count) = extra.get(9)
-        {
-            channels = Some(usize::from(count));
-        }
-    }
-    (channels, bits)
-}
-
-#[test]
-fn apple_lossless_reports_the_encoded_channels_and_depth() {
-    let mut cp = CodecParameters::new();
-    cp.codec = CODEC_TYPE_ALAC;
-    for (size, channels, bits) in [(24, 2, 16), (48, 1, 24)] {
-        let mut config = vec![0; size];
-        config[5] = bits;
-        config[9] = channels;
-        cp.extra_data = Some(config.into_boxed_slice());
-        assert_eq!(
-            stream_layout(&cp),
-            (Some(channels.into()), Some(bits.into()))
-        );
-    }
-    cp.extra_data = Some(vec![0; 9].into_boxed_slice());
-    assert_eq!(stream_layout(&cp), (None, None));
-}
-
-pub fn header(path: &Path) -> Result<AudioHeader> {
-    let probe = probe_file(File::open(path)?, path)?;
-    let cp = &audio_track(&*probe.format)?.codec_params;
-    let codec = if cp.codec == CODEC_TYPE_OPUS {
-        "opus"
-    } else {
-        let desc = symphonia::default::get_codecs()
-            .get_codec(cp.codec)
-            .ok_or_else(|| anyhow!("Unknown audio"))?;
-        let _decoder = symphonia::default::get_codecs().make(cp, &DecoderOptions::default())?;
-        desc.short_name
-    };
-    let rate = cp.sample_rate.unwrap_or_default();
-    let (channels, bits) = stream_layout(cp);
-    let entry = read_entry(path, Id::default(), probe, size(path))?;
-    Ok(AudioHeader {
-        codec,
-        rate,
-        channels: channels.unwrap_or_default(),
-        bits: bits.unwrap_or_default(),
-        tempo: entry.tagged,
-        key: !entry.key.is_empty(),
-        seconds: entry
-            .meta
-            .get("TotalTime")
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0.),
-    })
-}
 fn size(path: &Path) -> Option<u64> {
     path.metadata().ok().map(|m| m.len())
 }
@@ -695,27 +652,6 @@ pub fn decode_bytes(
         current,
     )?;
     full.clip(entry.id, current)
-}
-
-/// Decode and hash the local edit before publishing it. Remote clients can
-/// then fetch validated pages in any order around the requested playhead.
-pub fn decode(entry: &Entry) -> Result<Arc<Clip>> {
-    decode_while(entry, &|| true)
-}
-/// Stop superseded requests during hashing, decoding or waveform measurement.
-/// A cancelled load never supplies a partial clip to the mixer or room.
-pub fn decode_while(entry: &Entry, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
-    decode_bounded_while(entry, MAX_FRAMES, current)
-}
-/// The same decoder and exact-file check with a lower whole-track limit for
-/// speculative loads. Never publish a partial edit as a ready track.
-pub fn decode_bounded_while(
-    entry: &Entry,
-    limit: usize,
-    current: &dyn Fn() -> bool,
-) -> Result<Arc<Clip>> {
-    ensure!((1..=MAX_FRAMES).contains(&limit), "Invalid preload budget");
-    decode_into(entry, convert::Convert::bounded(limit), current)?.clip(entry.id, current)
 }
 
 /// Check the hash, packet stream, duration and marks without retaining a copy

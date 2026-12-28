@@ -313,7 +313,7 @@ mod tests {
             net: next,
         });
         c.status.lock().online = true;
-        let cross = |v: f64| Local::Change(Box::new(Change::new(0, Op::Cross, v)), false);
+        let cross = |v: f64| Local::Change(Box::new(Change::new(0, Op::Cross, v)), Delivery::Once);
         c.local(&link, cross(0.5));
         let mut left: Vec<_> = sent.try_iter().collect();
         c.given = 10.;

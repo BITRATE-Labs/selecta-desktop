@@ -1,16 +1,34 @@
+import { localStorage, watchTrackStorage } from "../window-storage.ts";
 import { desktopSetup } from "../first-run";
-import { useState, useRef, useCallback, useMemo, useLayoutEffect } from "react";
+import {
+  useState,
+  useRef,
+  useCallback,
+  useMemo,
+  useLayoutEffect,
+  useEffect,
+} from "react";
 import { songMap, type Snapshot, type Library, send, complain } from "../api";
 import { reconcilePlays } from "../music";
 import { browse } from "../rekordbox";
+import { withTrackTags } from "../track-tags";
+import { placedRows } from "../library-notes";
 import { useEnrichment } from "../enrichment";
 import { applyTags, readTags, linkedTags, type LocalTags } from "../local-tags";
 import type { RefObject } from "react";
 
 type Placement = {
   generation: number;
-  placement: { key: string; ids: string[]; rows?: string[] };
+  placement: Parameters<typeof placedRows>[1];
 };
+
+function savedTags() {
+  try {
+    return readTags(localStorage);
+  } catch {
+    return new Map<string, LocalTags>();
+  }
+}
 
 export function useLibrary() {
   const [rawLibrary, library] = useState<Library>({
@@ -19,26 +37,26 @@ export function useLibrary() {
     root: "",
     qa: "",
   });
-  const [tags, setTags] = useState<Map<string, LocalTags>>(() => {
-    try {
-      return readTags(localStorage);
-    } catch {
-      return new Map();
-    }
-  });
+  const [tags, setTags] = useState(savedTags);
+  useEffect(
+    () =>
+      watchTrackStorage("selecta-track-tags-v1", () => setTags(savedTags())),
+    [],
+  );
   const enriched = useEnrichment(rawLibrary);
-  const lib = useMemo(() => {
-    if (!tags.size) return enriched;
-    const edits = linkedTags(
-      tags,
-      enriched.catalog?.native_ids,
-      songMap(enriched.songs),
-    );
-    return {
-      ...enriched,
-      songs: enriched.songs.map((song) => applyTags(song, edits)),
-    };
-  }, [enriched, tags]);
+  const ids = enriched.catalog?.native_ids;
+  const songs = useMemo(() => {
+    if (!tags.size) return enriched.songs;
+    const edits = linkedTags(tags, ids, songMap(enriched.songs));
+    return enriched.songs.map((song) => applyTags(song, edits));
+  }, [enriched.songs, ids, tags]);
+  const lib = useMemo(
+    () =>
+      withTrackTags(
+        songs === enriched.songs ? enriched : { ...enriched, songs },
+      ),
+    [enriched, songs],
+  );
   return { lib, rawLibrary, library, setTags };
 }
 
@@ -46,13 +64,20 @@ function applies(
   base: Library,
   response: Library | Placement,
 ): response is Placement {
-  return !!(
-    "placement" in response &&
-    base.catalog &&
-    base.generation !== undefined &&
-    response.generation === base.generation + 1 &&
-    base.catalog.playlists.some((l) => l.key === response.placement.key) &&
-    response.placement.ids.every((id) => songMap(base.songs).has(id))
+  if (
+    !("placement" in response) ||
+    base.generation === undefined ||
+    response.generation !== base.generation + 1
+  )
+    return false;
+  const { key, ids } = response.placement;
+  const prior = base.catalog?.playlists.find((l) => l.key === key);
+  if (!prior) return false;
+  // The last occurrence of a remote reference may have left the library.
+  const songs = songMap(base.songs);
+  return (
+    prior.ids.every((id) => !songs.get(id)?.unavailable) &&
+    ids.every((id) => songs.has(id))
   );
 }
 
@@ -84,13 +109,7 @@ export function useLibraryRead(
           catalog: {
             ...base.catalog!,
             playlists: base.catalog!.playlists.map((l) =>
-              l.key === response.placement.key
-                ? {
-                    ...l,
-                    ids: response.placement.ids,
-                    rows: response.placement.rows,
-                  }
-                : l,
+              placedRows(l, response.placement),
             ),
           },
         }));

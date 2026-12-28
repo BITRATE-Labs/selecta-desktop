@@ -141,6 +141,9 @@ pub(super) struct Pickup {
     // Faders closed by a smart load wait for a physical zero in either mode
     // until the next load, an eject, a screen move or a disconnect.
     zero: BTreeSet<String>,
+    /// A reassigned physical strip must meet each new control once, even
+    /// when the default mode permits an immediate move.
+    reassigned: BTreeSet<String>,
     /// Other DJs are in the room, so shared controls catch whatever the
     /// setting. A control still on the shared value carries on.
     room: bool,
@@ -209,7 +212,7 @@ impl Pickup {
         self.preferences.catch(key) || (self.room && shared(key)) || self.unjoined(key)
     }
     fn unjoined(&self, key: &str) -> bool {
-        self.joined.as_ref().is_some_and(|j| !j.contains(key))
+        self.reassigned.contains(key) || self.joined.as_ref().is_some_and(|j| !j.contains(key))
     }
     /// Long enough for the whole answer. A switch flipped by hand this soon
     /// after connecting waits for the next flip.
@@ -217,19 +220,34 @@ impl Pickup {
         self.dump
             .is_some_and(|then| at.saturating_duration_since(then) < Duration::from_secs(1))
     }
-    pub(super) fn sampler_changed(&mut self) {
-        self.positions.retain(|key, _| {
-            !matches!(
-                key.as_str(),
-                "d.fader" | "d.low" | "d.mid" | "d.high" | "d.trim" | "d.color" | "mix.samplelevel"
-            )
-        });
+    pub(super) fn sampler_changed(&mut self, deck: usize) {
+        let label = char::from(b'a' + deck as u8);
+        self.positions.remove("mix.samplelevel");
+        for name in ["fader", "low", "mid", "high", "trim", "color"] {
+            self.positions.remove(&format!("{label}.{name}"));
+        }
+    }
+    pub(super) fn reassign_key(&mut self, key: String) {
+        self.positions.remove(&key);
+        self.reassigned.insert(key);
+    }
+    pub(super) fn reassign(&mut self, mask: u8) {
+        for deck in 0..selecta_engine::DECKS {
+            if mask & (1 << deck) == 0 {
+                continue;
+            }
+            let label = char::from(b'a' + deck as u8);
+            for name in ["fader", "pitch", "low", "mid", "high", "trim", "color"] {
+                self.reassign_key(format!("{label}.{name}"));
+            }
+        }
     }
 
     fn take_at_zero(&mut self, port: &str, key: &str, value: f64) -> bool {
         let waiting = value > TOLERANCE;
         if !waiting {
             self.zero.remove(key);
+            self.reassigned.remove(key);
         }
         self.positions.insert(
             key.to_owned(),
@@ -277,6 +295,9 @@ impl Pickup {
         // left anywhere else must come past that place or past the tempo.
         let take = !catch || (!dump && !first && (acquired || pos.crosses(value, target, held)));
         pos.advance(value, target, now, acquired, take);
+        if take {
+            self.reassigned.remove(key);
+        }
         if take && let Some(joined) = &mut self.joined {
             joined.insert(key.to_owned());
         }
@@ -326,6 +347,7 @@ impl Midi {
         let mut p = self.pickup.lock();
         p.positions.clear();
         p.zero.clear();
+        p.reassigned.clear();
     }
     pub(crate) fn catch_at_zero(&self, side: usize, on: bool) {
         let key = format!("{}.fader", char::from(b'a' + side as u8));
@@ -684,9 +706,19 @@ mod tests {
         let mut result = json!({});
         midi.telemetry(&mut result, &board, &LocalControls::default());
         assert_eq!(result["midi_positions"]["h.fader"]["waiting"], false);
+        assert_eq!(result["midi_positions"]["h.fader"]["pickup"], "catch");
         board.decks[7].fader = 0.8;
         midi.telemetry(&mut result, &board, &LocalControls::default());
         assert_eq!(result["midi_positions"]["h.fader"]["waiting"], true);
+        midi.pickup.lock().preferences.mode = Mode::Instant;
+        midi.telemetry(&mut result, &board, &LocalControls::default());
+        assert_eq!(result["midi_positions"]["h.fader"]["pickup"], "instant");
+        midi.pickup.lock().room = true;
+        midi.telemetry(&mut result, &board, &LocalControls::default());
+        assert_eq!(result["midi_positions"]["h.fader"]["pickup"], "catch");
+        midi.pickup.lock().zero.insert("h.fader".into());
+        midi.telemetry(&mut result, &board, &LocalControls::default());
+        assert_eq!(result["midi_positions"]["h.fader"]["pickup"], "zero");
     }
 
     #[test]

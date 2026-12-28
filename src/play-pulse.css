@@ -1,0 +1,50 @@
+.playPulse {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The soft edge follows the button, including the corners. Only the
+     light underneath moves, so the triangle and the hit target stay put. */
+  .playPulse {
+    position: absolute;
+    display: block;
+    inset: -2px;
+    border-radius: inherit;
+    overflow: hidden;
+    container-type: size;
+    pointer-events: none;
+    --spill: #000 1.5px, #000e 6%, #0006 15%, #0001 25%, transparent 35%;
+    mask-image:
+      linear-gradient(to bottom, var(--spill)),
+      linear-gradient(to top, var(--spill)),
+      linear-gradient(to right, var(--spill)),
+      linear-gradient(to left, var(--spill));
+  }
+  .playGlint {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    margin: -72cqmax;
+    width: 144cqmax;
+    height: 144cqmax;
+    background: conic-gradient(
+      transparent 0turn 0.46turn,
+      #94ffce26 0.55turn,
+      #c4ffdc80 0.645turn,
+      #afffd85c 0.68turn,
+      #d2ffedce 0.78turn,
+      #faffff 0.818turn,
+      #fff 0.85turn,
+      #d1ffedb0 0.868turn,
+      #a0ffe143 0.894turn,
+      transparent 0.93turn
+    );
+    animation: sweepPlay 1800ms linear infinite;
+  }
+  .playRing.play:has(.playPulse) > svg {
+    position: relative;
+  }
+}
+@keyframes sweepPlay {
+  to {
+    transform: rotate(1turn);
+  }
+}

@@ -1,3 +1,5 @@
+import { localStorage } from "../window-storage.ts";
+import type { Dispatch, SetStateAction } from "react";
 import { applyPendingLabel } from "../session-label";
 import { usePerformanceTimer } from "../performance-clock";
 import {
@@ -17,6 +19,36 @@ import {
 } from "../recordings";
 
 import type { Panel } from "./panels";
+
+type ShowReview = Dispatch<SetStateAction<Review | undefined>>;
+
+function labelReview(review: Review) {
+  try {
+    applyPendingLabel(localStorage, review);
+  } catch {
+    complain("Couldn’t save the set range. Check Edit set.");
+  }
+}
+
+async function loadTimeline(opened: Review, show: ShowReview) {
+  let result: Review;
+  try {
+    const details = await send<Partial<Review>>("review", {
+      key: opened.name,
+      action: "timeline",
+    });
+    result = { ...opened, ...details };
+    labelReview(result);
+  } catch {
+    result = {
+      ...opened,
+      timeline_error:
+        "Couldn’t load the timeline. You can still listen to the recording.",
+    };
+  }
+  // A second open of even the same set has its own player and controls.
+  show((current) => (current === opened ? result : current));
+}
 
 export function useRecording(
   s: Snapshot | undefined,
@@ -43,7 +75,7 @@ export function recordingCommands(
   busy: string,
   doing: (text: string) => void,
   say: (text: string) => void,
-  history: (review?: Review) => void,
+  history: ShowReview,
   close: () => void,
 ) {
   async function run(label: string, work: () => Promise<unknown>) {
@@ -102,14 +134,15 @@ export function recordingCommands(
           }
         : undefined;
       // The desk saves an open recording once it is sure the review opens.
-      const result = await send<Review>("review", { key, consent });
-      try {
-        applyPendingLabel(localStorage, result);
-      } catch {
-        complain("Couldn’t save the set range. Check Edit set.");
-      }
+      const result = await send<Review>("review", {
+        key,
+        consent,
+        listen_first: true,
+      });
+      if (!result.timeline_loading) labelReview(result);
       history(result);
       close();
+      if (result.timeline_loading) void loadTimeline(result, history);
     } finally {
       doing("");
     }

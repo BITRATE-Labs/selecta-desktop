@@ -122,6 +122,32 @@ fn another_version_is_level_c_and_says_what_differs() {
 }
 
 #[test]
+fn two_seconds_muted_inside_an_otherwise_identical_copy_is_an_edit() {
+    let original = song(60, 19);
+    let mut other = gain(&original, 0.7);
+    other[24 * SECOND..26 * SECOND].fill([0.; 2]);
+    let verdict = judge(&original, &other);
+    let gap = differs(&verdict, What::Middle);
+    assert!(gap.from <= 24.5 && gap.to >= 25.5, "{gap:?}");
+    for v in [&verdict, &verdict.turned()] {
+        assert_eq!(v.carry(25.), None);
+        assert!(v.stretches.iter().all(|s| !(s.from..s.to).contains(&25.)));
+        for at in [10., 40.] {
+            assert!((v.carry(at).unwrap() - at).abs() < 0.001);
+        }
+    }
+    // The stored result can predate the split into separate matching parts.
+    let mut saved = verdict;
+    saved.stretches = vec![Stretch {
+        from: 0.,
+        to: 60.,
+        offset: 0.,
+        rate: 1.,
+    }];
+    assert_eq!(saved.carry(25.), None);
+}
+
+#[test]
 fn a_loop_has_no_one_place_for_a_cue() {
     let bar = song(2, 7);
     let a = bar.repeat(30);

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { DeskAnalytics } from "../analytics-ui";
 import { StartupRoom } from "../startup-room";
 import { ControllerAudio } from "../controller-audio";
@@ -7,7 +8,8 @@ import { getChosenSettingNames, touchSetting } from "../settings-store";
 import { deskInvite } from "../room-link";
 import { type Snapshot, type Library } from "../api";
 import { useRecordingFormat } from "../recordings";
-import { RoomSetup, ConfirmShare } from "../session";
+import { RoomSetup } from "../session";
+import { ConfirmShare } from "../confirm-share";
 import { Usage, UsageChoice } from "../usage";
 import { Diagnostics } from "../diagnostics";
 import { Updates, UpdateOffer } from "../updates";
@@ -35,12 +37,10 @@ export function SessionDialogs({
   open,
   recording,
   lib,
-  reload,
 }: PanelProps & {
   open: ReturnType<typeof recordingCommands>["open"];
   recording: ReturnType<typeof useRecordingFormat>;
   lib: Library;
-  reload: () => Promise<void>;
 }) {
   const room = s.room;
   return (
@@ -55,7 +55,7 @@ export function SessionDialogs({
         />
       )}
       {modal === "clip" && <ClipEditor close={close} s={s} />}
-      {room?.group && <ConfirmShare s={s} reload={reload} />}
+      {room?.group && <ConfirmShare s={s} />}
       <JoinDj />
       {modal === "room" && room && <RoomSetup close={close} s={s} lib={lib} />}
     </>
@@ -69,6 +69,7 @@ export function AudioDialogs({
   show,
   titleOf,
 }: PanelProps & { show: ShowPanel; titleOf: SongTitle }) {
+  const [learnTarget, startLearn] = useState<string>();
   return (
     <>
       {(modal === "audio" || modal === "master" || modal === "phones") && (
@@ -83,15 +84,25 @@ export function AudioDialogs({
           s={s}
           title={titleOf}
           close={close}
-          choose={() => show("mapping")}
+          choose={(target) => {
+            startLearn(target);
+            show("mapping");
+          }}
         />
       )}
       {modal === "mapping" && (
         <LearnDecks
+          initial={learnTarget}
           s={s}
           title={titleOf}
-          close={close}
-          settings={() => show("midi")}
+          close={() => {
+            startLearn(undefined);
+            close();
+          }}
+          settings={() => {
+            startLearn(undefined);
+            show("midi");
+          }}
         />
       )}
     </>
@@ -104,21 +115,29 @@ export function HelpDialogs({
   close,
   textSize,
   hasProfile,
+  dataFolder,
   quiet,
   titleOf,
 }: PanelProps & {
   textSize: ReturnType<typeof useTextSize>;
   hasProfile?: boolean;
+  dataFolder?: string;
   quiet: boolean;
   titleOf: SongTitle;
 }) {
   return (
     <>
-      {modal === "help" && <Help close={close} />}
+      {(modal === "help" || modal === "shortcuts") && (
+        <Help edit={modal === "shortcuts"} close={close} />
+      )}
       {modal === "text" && <TextSize size={textSize} close={close} />}
       {modal === "headset" && <Headset close={close} />}
       {modal === "updates" && (
-        <Updates close={close} installed={!!hasProfile} />
+        <Updates
+          close={close}
+          installed={!!hasProfile}
+          dataFolder={dataFolder}
+        />
       )}
       {modal === "update-offer" && (
         <UpdateOffer s={s} quiet={quiet} close={close} />

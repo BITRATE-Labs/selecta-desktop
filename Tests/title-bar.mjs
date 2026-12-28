@@ -176,6 +176,11 @@ try {
       await until(`!!document.querySelector(".vjDesk")`);
       await click("visuals");
       await until(`!!document.querySelector(".vjQuick")`);
+      assert.ok(
+        await e(
+          `["Next visual", "Next clip"].includes(document.querySelector('.vjQuick [data-agent="visuals.next"]').textContent.trim())`,
+        ),
+      );
       if (share) await until(`!!document.querySelector(".vjStopWindow")`);
       await until(`!!document.querySelector(".visualsWord.trouble")`);
     }
@@ -241,10 +246,13 @@ try {
     await open({ visuals: true, update: "" });
     await put("pair", true, false);
     for (const width of [least, 768, 930, 1100, 1360, 1440, 1600, 1920, 2560]) {
-      await size(width);
-      await e("sweep([],[100])");
+      await check(
+        "owner",
+        ['[data-id="room"]', ".visualsWord"],
+        [width],
+        [100],
+      );
       await bar("owner-" + width, width);
-      console.log(width, JSON.stringify(await e("look([])")));
     }
   } else {
     // [Visuals, a shared window, an update, the call]
@@ -409,6 +417,7 @@ try {
 }
 for (const [fault, at] of faults)
   console.log(`${fault}: ${at.length} times, as in ${at[0]}`);
+assert.ok(looks > 0, "No title bars checked");
 assert.equal(faults.size, 0);
 console.log(`${looks} title bars passed`);
 process.exit(0);

@@ -127,7 +127,7 @@ impl Desk {
         let data = self.data.lock();
         let bp = &data.catalog.beatport;
         let (matches, compared) = match_counts(bp);
-        json!({"roots":bp.roots, "prefer":!bp.original_only, "progress":&*self.beatport.music.progress.lock(),
+        json!({"roots":bp.roots, "private":bp.new_tracks_private(), "prefer":!bp.original_only, "progress":&*self.beatport.music.progress.lock(),
             "matches":matches,"compared":compared})
     }
     pub(super) fn music_request(&self, op: &str, v: &Value) -> Result<Value> {
@@ -183,33 +183,14 @@ impl Desk {
         let _writer = self.files.lock();
         let mut data = self.data.lock();
         let bp = &mut data.catalog.beatport;
-        let prior = (bp.roots.clone(), bp.original_only);
-        match op {
-            "music_add" => {
-                for p in add {
-                    let key = path_id(&p);
-                    if !bp.roots.iter().any(|old| path_id(old) == key) {
-                        bp.roots.push(p);
-                    }
-                }
-            }
-            "music_remove" => {
-                let index: usize = field(v, "index")?;
-                let shown: PathBuf = field(v, "path")?;
-                ensure!(
-                    bp.roots.get(index) == Some(&shown),
-                    "The folder list changed. Select it again."
-                );
-                bp.roots.remove(index);
-            }
-            "music_prefer" => bp.original_only = !field::<bool>(v, "enabled")?,
-            _ => bail!("Unknown music action"),
-        }
-        if prior.0 != bp.roots || prior.1 != bp.original_only {
+        let prior = (bp.roots.clone(), bp.original_only, bp.private_imports);
+        bp.edit_folders(op, v, add)?;
+        if prior.0 != bp.roots || prior.1 != bp.original_only || prior.2 != bp.private_imports {
             if let Err(e) = self.store_collection(&mut data) {
                 (
                     data.catalog.beatport.roots,
                     data.catalog.beatport.original_only,
+                    data.catalog.beatport.private_imports,
                 ) = prior;
                 return Err(e);
             }
@@ -220,6 +201,39 @@ impl Desk {
             self.generation.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
+    }
+}
+
+impl crate::exchange::beatport::Choices {
+    fn edit_folders(&mut self, op: &str, v: &Value, add: Vec<PathBuf>) -> Result<()> {
+        match op {
+            "music_add" => {
+                let private = self.new_tracks_private();
+                self.private_imports = Some(private);
+                for p in add {
+                    let key = path_id(&p);
+                    if !self.roots.iter().any(|old| path_id(old) == key) {
+                        self.roots.push(p);
+                    }
+                }
+            }
+            "music_remove" => {
+                let index: usize = field(v, "index")?;
+                let shown: PathBuf = field(v, "path")?;
+                ensure!(
+                    self.roots.get(index) == Some(&shown),
+                    "The folder list changed. Select it again."
+                );
+                self.roots.remove(index);
+            }
+            "music_privacy" => self.private_imports = Some(field(v, "enabled")?),
+            "music_prefer" => self.original_only = !field::<bool>(v, "enabled")?,
+            _ => bail!("Unknown music action"),
+        }
+        Ok(())
+    }
+    fn new_tracks_private(&self) -> bool {
+        self.private_imports.unwrap_or(!self.roots.is_empty())
     }
 }
 

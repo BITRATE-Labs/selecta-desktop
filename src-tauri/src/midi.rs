@@ -8,8 +8,10 @@ mod flx4;
 mod flx6;
 mod profile;
 use profile::Model;
+mod assignments;
 mod learn;
 mod ports;
+mod routing;
 mod runtime;
 mod sweep;
 #[cfg(test)]
@@ -45,6 +47,7 @@ pub(crate) use pickup::{board_axis, local_axis};
 #[derive(Default, Serialize)]
 pub struct Mapping {
     pub controls: BTreeMap<String, learn::Binding>,
+    routing: routing::Routing,
     learn: Option<learn::Session>,
     #[serde(skip)]
     suppressed: HashSet<Key>,
@@ -67,7 +70,7 @@ impl Mapping {
         let resting = !self.suppressed.is_empty()
             && gesture.target.split_once('.').is_some_and(|(deck, name)| {
                 let touch = format!("{deck}.touch");
-                matches!(name, "wheel" | "scan" | "beatwheel")
+                matches!(name, "wheel" | "scan" | "beatwheel" | "bend")
                     && self
                         .suppressed
                         .iter()
@@ -77,10 +80,32 @@ impl Mapping {
     }
     fn target(&self, key: &Key) -> Option<String> {
         if let Some((target, _)) = self.controls.iter().find(|(_, b)| b.key == *key) {
-            return Some(target.clone());
+            return Some(self.routing.target(target, false));
         }
         let wire = flx10::Wire::plain(key.number, 127);
-        Some(self.flx.get(&key.port)?.native(key, &wire)?.target)
+        Some(
+            self.routing
+                .target(&self.flx.get(&key.port)?.native(key, &wire)?.target, true),
+        )
+    }
+    fn overridden(&self, native: &str) -> bool {
+        if self.controls.is_empty() {
+            return false;
+        }
+        if self
+            .controls
+            .contains_key(&self.routing.target(native, true))
+        {
+            return true;
+        }
+        let Some((letter, action)) = native.split_once('.') else {
+            return false;
+        };
+        let Some(p) = self.routing.physical(letter, true) else {
+            return false;
+        };
+        let side = if p % 2 == 0 { "left" } else { "right" };
+        self.routing.active[p % 2] == p && self.controls.contains_key(&format!("{side}.{action}"))
     }
     /// The controller joins or leaves the mix here. Buttons that are down do
     /// nothing more until they are let go. Switches and layers are not held.
@@ -124,7 +149,8 @@ impl Mapping {
             if button && (old == down || (!down && shape != "hold")) {
                 return None;
             }
-            return Some(Gesture {
+            let mut g = Gesture {
+                other: None,
                 target: target.clone(),
                 value: if binding.reverse && !button {
                     1. - wire.amount
@@ -134,32 +160,35 @@ impl Mapping {
                 down,
                 bank: None,
                 fine: wire.fine,
-            });
+            };
+            self.routing.route(&mut g, false);
+            return Some(g);
         }
         let decoder = self.flx.get(port)?;
         let model = decoder.model();
-        let g = packet::native(decoder, &k, &wire, old, down)?;
+        let mut g = packet::native(decoder, &k, &wire, old, down)?;
         // Fader Start is a different message from the fader's position.
         // The FLX4 doesn't distinguish channel and crossfader starts. On an
         // FLX6 the same physical strip also controls the sampler level.
         let fader_start = g.target.rsplit_once('.').is_some_and(|(deck, action)| {
             matches!(action, "faderplay" | "fadercue" | "fadersync")
-                && (self.controls.contains_key(&format!("{deck}.fader"))
+                && (self.overridden(&format!("{deck}.fader"))
                     || model == Model::Flx4 && self.controls.contains_key("mix.cross"))
         });
         let sample_fader = model == Model::Flx6
             && (k.status, k.number) == (0xb3, 19)
             && g.target == "mix.samplelevel"
-            && self.controls.contains_key("d.fader");
+            && self.overridden("d.fader");
         if fader_start
             || sample_fader
-            || self.controls.contains_key(&g.target)
-            || g.target.split_once(".pad").is_some_and(|(side, slot)| {
-                self.controls.contains_key(&format!("{side}.padhold{slot}"))
-            })
+            || self.overridden(&g.target)
+            || g.target
+                .split_once(".pad")
+                .is_some_and(|(side, slot)| self.overridden(&format!("{side}.padhold{slot}")))
         {
             return None;
         }
+        self.routing.route(&mut g, true);
         Some(g)
     }
 }
@@ -226,6 +255,11 @@ impl Midi {
             .unwrap_or_default();
         let settings = preferences.section::<Preferences>("midi.");
         let pickup = preferences.section::<pickup::Preferences>("pickup.");
+        let mut mapping = Mapping {
+            controls,
+            ..Default::default()
+        };
+        mapping.restore(&path);
         // Without native profiles a pinned port would only show a waiting
         // notice. Leave the file for a build that has them.
         let patch = fs::read(path.with_file_name("controller-ports.json"))
@@ -239,10 +273,7 @@ impl Midi {
             preferences,
             patch: Mutex::new(patch),
             path,
-            state: Mutex::new(Mapping {
-                controls,
-                ..Default::default()
-            }),
+            state: Mutex::new(mapping),
             ports: Mutex::new(vec![]),
             open: Mutex::default(),
             out: Mutex::default(),

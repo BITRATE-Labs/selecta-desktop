@@ -13,7 +13,9 @@ use std::{
     time::Duration,
 };
 
+mod activity;
 mod scan;
+mod schedule;
 
 // A model invocation and a cache read have very different costs. Leave
 // room for live audio and the OS, even if a different application starts.
@@ -88,7 +90,9 @@ fn trim(cache: &Path, limit: Option<u64>, keep: &std::collections::HashSet<Strin
         }
     }
     let mut total: u64 = files.iter().map(|f| f.1).sum();
-    let Some(limit) = limit else { return total };
+    let Some(limit) = limit.filter(|&n| total > n) else {
+        return total;
+    };
     files.sort_by_key(|f| f.0);
     for (_, len, path, kept) in files {
         if total <= limit {
@@ -128,6 +132,9 @@ struct Worker {
     input: ChildStdin,
     output: ChildStdout,
     process: Arc<Mutex<Child>>,
+    automatic: bool,
+    warm: bool,
+    slow: bool,
 }
 struct Running {
     side: usize,
@@ -147,12 +154,15 @@ impl Running {
     }
 }
 impl Worker {
-    fn open(path: &Path) -> Result<Self> {
+    fn open(path: &Path, automatic: bool) -> Result<Self> {
         let mut cmd = Command::new(path);
         cmd.arg("--local-stems-v2")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if automatic {
+            cmd.arg("--automatic");
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -163,12 +173,40 @@ impl Worker {
             input: child.stdin.take().unwrap(),
             output: child.stdout.take().unwrap(),
             process: Arc::new(Mutex::new(child)),
+            automatic,
+            warm: false,
+            slow: false,
         })
     }
+    /// Only change the model's pool between sections. Once it needs more
+    /// capacity, keep that pool until the existing idle timeout.
+    fn acquire<'a>(
+        slot: &'a mut Option<Self>,
+        path: &Path,
+        automatic: bool,
+    ) -> Result<&'a mut Self> {
+        if slot
+            .as_ref()
+            .is_some_and(|w| w.automatic && (w.slow || !automatic))
+        {
+            *slot = None;
+            *slot = Some(Self::open(path, false)?);
+        }
+        if slot.is_none() {
+            let limited = automatic && thread::available_parallelism().is_ok_and(|n| n.get() >= 9);
+            *slot = Some(Self::open(path, limited)?);
+        }
+        Ok(slot.as_mut().unwrap())
+    }
     fn run(&mut self, c: &Clip, i: usize) -> Result<Vec<u8>> {
+        let start = std::time::Instant::now();
         self.input.write_all(&c.detail_input(i)?)?;
         let mut bytes = vec![0; BYTES];
         self.output.read_exact(&mut bytes)?;
+        // Ignore initial model setup. Leave a second of headroom per six
+        // seconds of music once the worker is warm.
+        self.slow = self.warm && start.elapsed() > Duration::from_secs(5);
+        self.warm = true;
         Ok(bytes)
     }
 }
@@ -202,7 +240,7 @@ struct Track {
     checked: bool,
     last: Option<Span>,
     requested: Option<std::time::Instant>,
-    priority: u64,
+    manual: bool,
 }
 impl Track {
     fn matches(&self, d: Deck, c: &Arc<Clip>) -> bool {
@@ -230,10 +268,11 @@ impl Track {
 #[derive(Default)]
 struct State {
     tracks: [Track; DECKS],
-    hints: [Option<(Id, u64, predict::Hints)>; DECKS],
-    serial: u64,
+    hints: [Option<schedule::Hints>; DECKS],
+    turn: usize,
     busy: bool,
     running: Option<Running>,
+    activity: activity::Meter,
 }
 pub(super) struct Jobs {
     state: Mutex<State>,
@@ -243,9 +282,21 @@ pub(super) struct Jobs {
 impl Jobs {
     // The UI may identify a useful position before this worker sees the
     // new clip. Keep the selection identity alongside its suggestions.
-    pub(super) fn set_hints(&self, side: usize, id: Id, rev: u64, positions: &[usize]) {
+    pub(super) fn set_hints(
+        &self,
+        side: usize,
+        id: Id,
+        rev: u64,
+        positions: &[usize],
+        pending: Option<usize>,
+    ) {
         if let Some(slot) = self.state.lock().hints.get_mut(side) {
-            *slot = Some((id, rev, std::array::from_fn(|i| positions.get(i).copied())));
+            *slot = Some(schedule::Hints {
+                id,
+                rev,
+                positions: std::array::from_fn(|i| positions.get(i).copied()),
+                pending,
+            });
         }
     }
 
@@ -272,7 +323,12 @@ impl Jobs {
                 && (p.preparing || p.error.is_some() || !p.ready.is_empty() || !p.enabled))
                 .then_some(p)
         });
-        json!({"available":self.available,"decks":progress})
+        let activity = state
+            .running
+            .as_ref()
+            .filter(|run| !run.cancelled)
+            .map(|_| state.activity.view());
+        json!({"available":self.available,"decks":progress,"activity":activity})
     }
 }
 struct Task {
@@ -281,6 +337,7 @@ struct Task {
     page: usize,
     rev: u64,
     compute: bool,
+    automatic: bool,
 }
 fn focus(d: Deck) -> usize {
     (d.pos as usize).min(d.length.saturating_sub(1)) / CHUNK
@@ -435,15 +492,13 @@ impl Desk {
         ensure!(c.id == d.id, "This track changed");
         let (auto, enabled) = self.stem_defaults(c, solo);
         let mut state = self.stems.state.lock();
-        state.serial += 1;
-        let priority = state.serial;
         let job = &mut state.tracks[side];
         job.update(d, c, auto, enabled);
-        job.priority = priority;
         match action {
             "prepare" => {
                 ensure!(self.stems.available, crate::missing_files(&self.app_dir));
                 ensure!(c.frames() <= LONGEST, "Studio stems: 20 minutes at most");
+                job.manual = true;
                 job.progress.enabled = true;
                 job.progress.preparing = true;
                 job.progress.error = None;
@@ -478,13 +533,21 @@ impl Desk {
         };
         drop(mode);
         let mut state = self.stems.state.lock();
-        let Some(run) = &state.running else { return };
+        let State {
+            running,
+            tracks,
+            activity,
+            ..
+        } = &mut *state;
+        let Some(run) = running else { return };
         let deck = board.as_ref().map(|b| b.decks[run.side]);
         let keep = deck.is_some_and(|d| d.rev == run.rev && d.id == run.id)
-            && state.tracks[run.side].progress.preparing;
+            && tracks[run.side].progress.preparing;
         // One section keeps four threads busy for seconds, so stop it at once.
         if !keep || self.health.strained() || !preload::headroom(ABORT_MIB) {
-            state.running.as_mut().unwrap().cancel();
+            run.cancel();
+        } else if !run.cancelled {
+            activity.sample(&run.child);
         }
     }
     pub(super) fn stem_workers(self: &Arc<Self>) -> Result<()> {
@@ -514,10 +577,7 @@ impl Desk {
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
                     let result = (|| -> Result<()> {
-                        if worker.is_none() {
-                            worker = Some(Worker::open(&exe)?)
-                        }
-                        let helper = worker.as_mut().unwrap();
+                        let helper = Worker::acquire(&mut worker, &exe, t.automatic)?;
                         {
                             let Some(desk) = target.upgrade() else {
                                 bail!("Session ended")
@@ -528,11 +588,13 @@ impl Desk {
                                 p.id == t.clip.id && p.rev == t.rev && p.preparing,
                                 "Preparation stopped"
                             );
+                            let child = Arc::downgrade(&helper.process);
+                            state.activity.begin(&child);
                             state.running = Some(Running {
                                 side: t.side,
                                 id: t.clip.id,
                                 rev: t.rev,
-                                child: Arc::downgrade(&helper.process),
+                                child,
                                 cancelled: false,
                             });
                         }

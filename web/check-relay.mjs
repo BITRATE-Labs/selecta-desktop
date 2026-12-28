@@ -1,7 +1,7 @@
 // The browser listener through a local relay, end to end. A headless host
 // lists a public room on `wrangler dev` (as Tests/room-directory.mjs does);
 // headless Edge or Chrome loads the built site, finds the room in the public
-// list, joins anonymously, plays, reacts and asks to play with a name, joins
+// list, plays and reacts anonymously, adds a name to ask to play, joins
 // a private room by code, meets a full room and an outdated page, measures
 // join gaps on a long set with and without skipping ahead, and sees the
 // room end. Needs network once for `npx wrangler`. Nothing is deployed.
@@ -241,44 +241,98 @@ try {
       host: listeners,
     };
   });
-  await step("react asks for a name, rejoins and sends it", async () => {
-    await click(A, "[data-id=react-fire]");
-    await until(A, "!!document.querySelector('dialog.nameGate[open]')");
-    await delay(300);
-    await A.shot("03-name-gate");
-    const before = (await silences(A)).length;
-    await A.evaluate("document.querySelector('.welcomeName').focus(); true");
-    await A.call("Input.insertText", { text: "Ana" });
-    const t = Date.now();
+  await step(
+    "radio volume starts at unity and remembers boosts after mute",
+    async () => {
+      const slider = 'document.querySelector(".volume input")';
+      const level = (value, pct) =>
+        until(
+          A,
+          `(() => {
+      const el = ${slider};
+      return el.min === "0" && el.max === "2" && el.valueAsNumber === ${value} &&
+        el.getAttribute("aria-valuetext") === "${value * 100}%" &&
+        el.style.getPropertyValue("--pct") === "${pct}%";
+    })()`,
+        );
+      await level(1, 50);
+      await A.evaluate(`${slider}.focus(); true`);
+      const key = async (key, windowsVirtualKeyCode) => {
+        for (const type of ["keyDown", "keyUp"])
+          await A.call("Input.dispatchKeyEvent", {
+            type,
+            key,
+            windowsVirtualKeyCode,
+          });
+      };
+      await key("End", 35);
+      await level(2, 100);
+      await click(A, ".volume .speaker");
+      await level(0, 0);
+      await click(A, ".volume .speaker");
+      await level(2, 100);
+      await A.evaluate(`(() => {
+      const el = ${slider};
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el,"1");
+      el.dispatchEvent(new Event("input", {bubbles:true}));
+      return true;
+    })()`);
+      await level(1, 50);
+    },
+  );
+  await step("anonymous reactions stay on the same connection", async () => {
     const from = hostLog.length;
-    await click(A, "dialog.nameGate button[type=submit]");
-    const line = await hostLine(/^REACTED Fire Ana$/, 20000, from);
+    const t = Date.now();
+    await click(A, "[data-id=react-fire]");
+    const line = await hostLine(/^REACTED Fire\s*$/, 20000, from);
     const reacted_ms = Date.now() - t;
+    if (await A.evaluate("!!document.querySelector('dialog.nameGate[open]')"))
+      throw Error("Reacting prompted for a name");
     await delay(250);
-    await A.shot("04-reacted");
+    await A.shot("03-reacted");
     await delay(3000);
-    await A.shot("04b-bubble-gone");
-    await until(A, `silences.length > ${before}`, 10000).catch(() => null);
-    const gap = (await silences(A)).slice(before);
-    return {
-      host: line,
-      reacted_ms,
-      rejoin_silent_ms: gap.map((s) => Math.round(s.ms)),
-    };
+    await A.shot("03b-bubble-gone");
+    return { host: line, reacted_ms };
   });
   let declinedAt = 0;
-  await step("request to play waits, then the host says not now", async () => {
-    await live(A, 30000);
-    const from = hostLog.length;
-    await click(A, "[data-id=request-play]");
-    await hostLine(/^REQUEST Ana$/, 20000, from);
-    await until(A, has("Waiting for the host"));
-    await A.shot("05-request-waiting");
-    say("decline");
-    await until(A, has("The host said not now"));
-    declinedAt = Date.now();
-    await A.shot("06-request-declined");
-  });
+  await step(
+    "request to play takes a name, then the host says not now",
+    async () => {
+      await live(A, 30000);
+      const from = hostLog.length;
+      await click(A, "[data-id=request-play]");
+      await until(A, "!!document.querySelector('dialog.nameGate[open]')");
+      await delay(300);
+      await A.shot("04-name-gate");
+      if (
+        !(await A.evaluate(`(() => {
+      const dialog = document.querySelector('dialog.nameGate');
+      const button = dialog.querySelector('.modalDismiss');
+      const d = dialog.getBoundingClientRect();
+      const b = button.getBoundingClientRect();
+      const x = button.querySelector("svg").getBoundingClientRect();
+      return b.right <= d.right && b.top >= d.top && d.right - b.right < 12 &&
+        Math.abs(x.left + x.width / 2 - b.left - b.width / 2) < 1 &&
+        Math.abs(x.top + x.height / 2 - b.top - b.height / 2) < 1;
+    })()`))
+      )
+        throw Error("Close icon is outside its button or misaligned");
+      await click(A, "dialog.nameGate .modalDismiss");
+      await until(A, "!document.querySelector('dialog.nameGate[open]')");
+      await click(A, "[data-id=request-play]");
+      await until(A, "!!document.querySelector('dialog.nameGate[open]')");
+      await A.evaluate("document.querySelector('.welcomeName').focus(); true");
+      await A.call("Input.insertText", { text: "Ana" });
+      await click(A, "dialog.nameGate button[type=submit]");
+      await hostLine(/^REQUEST Ana$/, 20000, from);
+      await until(A, has("Waiting for the host"));
+      await A.shot("05-request-waiting");
+      say("decline");
+      await until(A, has("The host said not now"));
+      declinedAt = Date.now();
+      await A.shot("06-request-declined");
+    },
+  );
   await step("asking again at once explains the wait", async () => {
     await click(A, "[data-id=request-play]");
     await until(A, has("Please wait a minute"));

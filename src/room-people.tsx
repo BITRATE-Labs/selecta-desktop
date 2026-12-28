@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { showVrdexPictures } from "./vrdex-data";
+import { showVrdexPictures, watchDjProfile } from "./vrdex-data";
 import {
   type Person,
   type Role,
@@ -146,12 +146,7 @@ export function Avatar({
       if (!enabled) portraits.clear();
       setPictures(enabled);
     };
-    window.addEventListener("selecta-profile", update);
-    window.addEventListener("storage", update);
-    return () => {
-      window.removeEventListener("selecta-profile", update);
-      window.removeEventListener("storage", update);
-    };
+    return watchDjProfile(update);
   }, []);
   const [portrait, load] = useState<{
     src: string;
@@ -199,6 +194,7 @@ export function Avatar({
       ? portrait.src
       : null;
   const name = p.name.trim();
+  const number = p.role.startsWith("dj-") ? p.role.slice(3) : "";
   const initials = name
     ? name
         .split(/\s+/u)
@@ -206,12 +202,12 @@ export function Avatar({
         .map((s) => Array.from(s)[0])
         .join("")
         .toUpperCase()
-    : p.role.slice(3);
+    : number;
   return (
     <span
       aria-hidden="true"
       className="djAvatar"
-      data-hue={Number(p.role.slice(3)) % 6}
+      data-hue={number ? Number(number) % 6 : undefined}
     >
       {image ? (
         <img src={image} alt="" onError={() => load(undefined)} />
@@ -420,6 +416,37 @@ export function Pending({ r, g }: LiveRoom) {
   return null;
 }
 
+function deckAccess(owner: boolean, me: boolean, g: RoomGroup, p: Person) {
+  if (!owner || me || !p.live || !p.connected || !p.name) return null;
+  const granted = g.settings?.deck_grants?.includes(p.role);
+  const listener = p.access === "listener";
+  if (granted === undefined || (!listener && g.settings?.open_control))
+    return null;
+  return (
+    <button
+      className="deckAccess"
+      data-id={"deck-access-" + p.role}
+      aria-pressed={listener ? undefined : granted}
+      data-hint={
+        granted
+          ? "Limit this DJ to assigned decks"
+          : "Let this person mix on every deck in this room"
+      }
+      onClick={() =>
+        void issue("manage", {
+          change: {
+            action: "deck_access",
+            target: p.role,
+            enabled: !granted,
+          },
+        })
+      }
+    >
+      {listener ? "Make DJ" : "All decks"}
+    </button>
+  );
+}
+
 export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
   useVoice();
   const [focus, select] = useState<Role>();
@@ -514,19 +541,13 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
         {filtered.map((p) => {
           const me = p.role === r.role,
             allowed = choices(r, g, p).length > 0;
-          const granted = g.settings?.deck_grants?.includes(p.role);
-          const listener = p.access === "listener";
-          const canGrant =
-            owner &&
-            !me &&
-            p.live &&
-            p.connected &&
-            p.name &&
-            granted !== undefined &&
-            (listener || !g.settings?.open_control);
-          const decks = s.view.board.decks.flatMap((d, i) =>
-            d.owner === p.role ? [i] : [],
-          );
+          const slots = g.settings?.split_decks?.[p.role];
+          const wanted = s.midi_channels?.preferred.length ?? 2;
+          const decks =
+            slots ??
+            s.view.board.decks.flatMap((d, i) =>
+              d.owner === p.role ? [i] : [],
+            );
           return (
             <div
               key={p.role}
@@ -559,37 +580,26 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
                 ) : (
                   <Tags p={p} g={g} />
                 )}
+                {me && slots && slots.length < wanted && (
+                  <small className="amber" data-id="deck-capacity">
+                    {slots.length} of {wanted} decks available. Controller
+                    mapping unchanged.
+                  </small>
+                )}
               </div>
-              <div className="djDecks">
+              <div
+                className="djDecks"
+                data-hint={
+                  g.settings?.split_decks ? "Assigned decks" : undefined
+                }
+              >
                 {decks.map((i) => (
                   <span key={i} className={cssSide(i)}>
                     {letter(i)}
                   </span>
                 ))}
               </div>
-              {canGrant && (
-                <button
-                  className="deckAccess"
-                  data-id={"deck-access-" + p.role}
-                  aria-pressed={listener ? undefined : granted}
-                  data-hint={
-                    granted
-                      ? "Limit this DJ to assigned decks"
-                      : "Let this person mix on every deck in this room"
-                  }
-                  onClick={() =>
-                    void issue("manage", {
-                      change: {
-                        action: "deck_access",
-                        target: p.role,
-                        enabled: !granted,
-                      },
-                    })
-                  }
-                >
-                  {listener ? "Make DJ" : "All decks"}
-                </button>
-              )}
+              {deckAccess(owner, me, g, p)}
               {allowed ? (
                 <button
                   className="bare moreDJ"

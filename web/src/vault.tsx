@@ -1,3 +1,4 @@
+import { DialogClose, useDismissal } from "../../src/modal";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { chooseVault, hasVaultTracks } from "./music";
@@ -26,16 +27,10 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
   const [busy, setBusy] = useState(false);
   const [leaving, leave] = useState(!account && hasVaultTracks());
   const working = useRef(false);
-  useEffect(() => {
-    function cancel(e: Event) {
-      if (working.current && !login.current) e.preventDefault();
-    }
-    dialog.addEventListener("cancel", cancel);
-    return () => {
-      login.current?.abort();
-      dialog.removeEventListener("cancel", cancel);
-    };
-  }, [dialog]);
+  const dismissal = busy && !approval ? "locked" : "any";
+  const close = () => dialog.close();
+  useDismissal(dialog, close, dismissal);
+  useEffect(() => () => login.current?.abort(), []);
 
   async function run(label: string, fn: () => Promise<void>) {
     if (working.current) return;
@@ -149,13 +144,57 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
     });
   }
 
+  function signInControls() {
+    return approval ? (
+      <section data-agent-secret>
+        <p>
+          Enter this code on Selecta. Check that the request says
+          <strong> Selecta in this browser</strong> and allows
+          <strong> Download audio</strong>
+          {write ? " and Upload audio" : ""}. The approval page may call this a
+          desktop sign-in.
+        </p>
+        <output data-id="vault-code">{approval.code}</output>
+        <div>
+          <button onClick={() => login.current?.abort()}>Cancel</button>
+          <a href={approval.page} target="_blank" rel="noopener noreferrer">
+            Continue to Selecta
+          </a>
+        </div>
+      </section>
+    ) : (
+      <>
+        <p>
+          Open music from your Vault or upload a track privately. This sign-in
+          lasts for this tab.
+        </p>
+        <label className="vaultWrite">
+          <input
+            type="checkbox"
+            data-id="vault-write"
+            checked={write}
+            disabled={busy}
+            onChange={(e) => setWrite(e.target.checked)}
+          />
+          Also let me upload music
+        </label>
+        <button
+          className="primary"
+          disabled={busy}
+          data-id="vault-sign-in"
+          onClick={connect}
+        >
+          Sign in to Selecta
+        </button>
+      </>
+    );
+  }
+
   return (
     <>
       <header>
         <strong>Selecta Vault</strong>
-        <button disabled={busy && !approval} onClick={() => dialog.close()}>
-          Close
-        </button>
+        <DialogClose close={close} policy={dismissal} />
       </header>
       {leaving ? (
         <>
@@ -175,49 +214,7 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
           </div>
         </>
       ) : !account ? (
-        approval ? (
-          <section data-agent-secret>
-            <p>
-              Enter this code on Selecta. Check that the request says
-              <strong> Selecta in this browser</strong> and allows
-              <strong> Download audio</strong>
-              {write ? " and Upload audio" : ""}. The approval page may call
-              this a desktop sign-in.
-            </p>
-            <output data-id="vault-code">{approval.code}</output>
-            <div>
-              <button onClick={() => login.current?.abort()}>Cancel</button>
-              <a href={approval.page} target="_blank" rel="noopener noreferrer">
-                Continue to Selecta
-              </a>
-            </div>
-          </section>
-        ) : (
-          <>
-            <p>
-              Open music from your Vault or upload a track privately. This
-              sign-in lasts for this tab.
-            </p>
-            <label className="vaultWrite">
-              <input
-                type="checkbox"
-                data-id="vault-write"
-                checked={write}
-                disabled={busy}
-                onChange={(e) => setWrite(e.target.checked)}
-              />
-              Also let me upload music
-            </label>
-            <button
-              className="primary"
-              disabled={busy}
-              data-id="vault-sign-in"
-              onClick={connect}
-            >
-              Sign in to Selecta
-            </button>
-          </>
-        )
+        signInControls()
       ) : (
         <>
           <div>

@@ -210,6 +210,45 @@ assert(change(4004));
 sample.room.online = false;
 assert(change(4005));
 assert(change(4125));
+// Stable rooms only need a periodic statistics update. A load, a completed
+// buffer or a changed control must never wait behind that slower refresh.
+const parked = new DeskRefresh();
+const group = sample.room.group;
+group.transfers = [];
+const ready = group.decks[0];
+ready.pages = ready.prepared = 10;
+const checkRoom = (ms) => parked.update(sample, ms, null);
+assert(checkRoom(0));
+group.people[0].rtt_ms++;
+group.received += 100;
+assert(!checkRoom(115));
+assert(!checkRoom(999));
+assert(checkRoom(1000));
+sample.view.board.decks[0].fader = 0.8;
+assert(checkRoom(1001));
+group.phase = "reconnecting";
+assert(checkRoom(1002));
+ready.waiting = true;
+assert(checkRoom(1003));
+ready.waiting = false;
+ready.prepared = 8;
+assert(checkRoom(1004));
+ready.prepared++;
+assert(!checkRoom(1118));
+assert(checkRoom(1119));
+ready.prepared++;
+assert(checkRoom(1120));
+assert(!checkRoom(1235));
+group.transfers.push({ to: "friend" });
+assert(checkRoom(1236));
+assert(checkRoom(1351));
+group.transfers = [];
+group.decks = [null, null];
+assert(checkRoom(1352));
+assert(!checkRoom(1467));
+sample.room.arriving = [ready];
+assert(checkRoom(1468));
+assert(checkRoom(1583));
 delete sample.room;
 assert(change(4126));
 sample.review = { key: "one", cursor: 0, playing: false, seeks: 1 };
@@ -218,18 +257,35 @@ assert(change(4010));
 sample.token++;
 assert(!change(4020));
 assert(!change(5020));
-sample.review.seeks++;
+sample.review.timeline_loading = true;
+assert(change(5020));
+assert(!change(5020));
+sample.review.timeline_loading = false;
+assert(change(5020));
+// A stalled recording can start buffering, recover or report a read error
+// without advancing the recorded cursor or changing transport state.
+sample.review.buffering = true;
 assert(change(5021));
-sample.review.cursor++;
-assert(change(5022));
-sample.review.playing = true;
+assert(!change(5022));
+sample.review.buffering = false;
 assert(change(5023));
-sample.review.cursor++;
+sample.review.playback_issue = "Recording unavailable";
 assert(change(5024));
-sample.review.key = "two";
-assert(change(5025));
-sample.warning = "Offline";
+assert(!change(5025));
+delete sample.review.playback_issue;
 assert(change(5026));
+sample.review.seeks++;
+assert(change(5027));
+sample.review.cursor++;
+assert(change(5028));
+sample.review.playing = true;
+assert(change(5029));
+sample.review.cursor++;
+assert(change(5030));
+sample.review.key = "two";
+assert(change(5031));
+sample.warning = "Offline";
+assert(change(5032));
 const moving = { ...tick(128), review: true, seeks: 3 };
 const beforeSeek = anchor(undefined, moving, 200);
 assert.equal(anchor(beforeSeek, { ...moving, seeks: 4 }, 215).when, 215);
@@ -294,6 +350,14 @@ for (const fault of [
   assert.equal(edge.owed, -1000);
   edge.drag(500);
   assert.equal(edge.owed, 500 * fpp - 1000);
+  // A fast rewind can outrun the 7x audio preview. Pointerup includes the
+  // final movement even when no animation frame ran for it.
+  const rewind = chase(310000, 480000, 400, 48000);
+  rewind.drag(-400);
+  assert.equal(rewind.tick(16, 20), -SCRUB_MAX);
+  assert.equal(rewind.finish(-80), 118000);
+  assert.equal(rewind.finish(-2000), 0);
+  assert.equal(rewind.finish(2000), 479999);
 
   // The track keeps playing between pointer-down and the drag threshold.
   // A 4 ms dispatch delay also lets the previous speed run into each tick.

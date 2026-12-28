@@ -1,11 +1,16 @@
 // The tiles in Visuals: every visual with its picture, its place in the
 // Director's choice and what it does now, and small pictures of layouts.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { paces, type Direction } from "./shader/director";
 import { enabled, scenes } from "./shader/scenes";
 import type { OnScreen } from "./shader/stage";
 import { cueOf, type VisualScene } from "./visual-show";
 import { pixels } from "./visual-geometry";
+import {
+  browserVisualMedia,
+  isVisualClip,
+  visualPreview,
+} from "./visual-media";
 
 /** Made by Scripts/visual-pictures.mjs, by the name of the scene. */
 export const pictures = Object.fromEntries(
@@ -16,22 +21,54 @@ export const pictures = Object.fromEntries(
   ).map(([path, url]) => [/([^/]+)\.webp$/.exec(path)![1], url]),
 );
 
-export function Thumb({ file, base }: { file: string; base: string }) {
-  const src =
-    base +
-    (file.endsWith(".webm") ? "media/" : "image/") +
-    encodeURIComponent(file);
-  const [failed, fail] = useState(false);
-  if (failed) return <em>Unavailable</em>;
-  return file.endsWith(".webm") ? (
+type ThumbProps = { file: string; base: string; logo?: boolean };
+
+export function Thumb(props: ThumbProps) {
+  const placeholder = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(
+    () =>
+      !!props.logo ||
+      !browserVisualMedia() ||
+      typeof IntersectionObserver === "undefined",
+  );
+  // Do not read a whole bank of clips from browser storage to draw one row.
+  // The tile stays in the grid while its preview and blob lease come and go.
+  useEffect(() => {
+    const tile = placeholder.current?.parentElement;
+    if (!tile) return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setVisible(entry.isIntersecting),
+    );
+    observer.observe(tile);
+    return () => observer.disconnect();
+  }, []);
+  if (!visible) return <em ref={placeholder} aria-hidden="true" />;
+  return <Preview key={props.base + "/" + props.file} {...props} />;
+}
+
+function Preview({ file, base, logo = false }: ThumbProps) {
+  const [src, setSrc] = useState<string | null>();
+  useEffect(
+    () => visualPreview(file, base, logo, (url) => setSrc(url ?? null)),
+    [file, base, logo],
+  );
+  if (src === undefined) return logo ? null : <em aria-hidden="true" />;
+  if (!src) return <em>Unavailable</em>;
+  return isVisualClip(file) ? (
     <video
       muted
       preload="metadata"
       src={src + "#t=0.1"}
-      onError={() => fail(true)}
+      onError={() => setSrc(null)}
     />
   ) : (
-    <img loading="lazy" src={src} alt="" onError={() => fail(true)} />
+    <img
+      className={logo ? "vjLogo" : undefined}
+      loading="lazy"
+      src={src}
+      alt={logo ? "Your logo" : ""}
+      onError={() => setSrc(null)}
+    />
   );
 }
 
@@ -63,7 +100,7 @@ export function LayoutPicture({
               width: (100 * zw) / w + "%",
               height: (100 * zh) / h + "%",
               opacity: Number(z.opacity ?? 1),
-              background:
+              backgroundColor:
                 z.content === "blank" ? String(z.color ?? "#000") : undefined,
             }}
           >

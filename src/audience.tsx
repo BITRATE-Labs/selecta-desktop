@@ -1,11 +1,16 @@
 // Audience, reactions and requests to play. Fed by public-rooms.ts.
 import { useState } from "react";
+import { useSetting, setSetting } from "./settings-store";
 import { rememberRoom, roomDefaults } from "./room-preferences";
 import { Icon } from "./icons";
 import { complain } from "./api";
 import { Bubbles } from "./bubbles";
 import { Pop } from "./widgets";
-import { reactionKinds, type ReactionKind } from "./shell-rules";
+import {
+  reactionKinds,
+  type ReactionKind,
+  type RoomSettings,
+} from "./shell-rules";
 import {
   dropWish,
   hideReactions,
@@ -16,11 +21,13 @@ import {
   sendReaction,
   setListing,
   setOpenControl,
+  setSplitDecks,
+  setLibraryPrompt,
+  setThemeOffer,
   setAutoApprove,
   setSettings,
   useRoomFeed,
 } from "./public-rooms";
-import { useRoomShare, setRoomShare } from "./sharing";
 import { NameGate } from "./welcome";
 
 const reactionNames: Record<ReactionKind, string> = {
@@ -32,7 +39,7 @@ const reactionNames: Record<ReactionKind, string> = {
   wave: "Wave",
 };
 
-// A listener chooses a name before asking to play or sending a reaction.
+// A listener chooses a name before asking to play.
 function ListenerName({ close, run }: { close: () => void; run: () => void }) {
   return (
     <NameGate
@@ -46,14 +53,13 @@ function ListenerName({ close, run }: { close: () => void; run: () => void }) {
   );
 }
 // Bubbles float inside the title bar's drag area, never over decks or meters.
-export function Reactions() {
-  return <Bubbles listen={onReaction} />;
+export function Reactions({ compact = false }: { compact?: boolean }) {
+  return <Bubbles listen={onReaction} compact={compact} />;
 }
 
 // A quick reaction without covering the mixer.
 export function ReactionMenu() {
   const feed = useRoomFeed();
-  const [gate, ask] = useState<ReactionKind>();
   if (!feed.live || !feed.settings?.reactions) return null;
   return (
     <>
@@ -102,20 +108,13 @@ export function ReactionMenu() {
             data-hint={reactionNames[kind]}
             onClick={(e) => {
               e.currentTarget.parentElement?.hidePopover();
-              if (feed.name) void sendReaction(kind);
-              else ask(kind);
+              void sendReaction(kind);
             }}
           >
             {reactionKinds[kind]}
           </button>
         ))}
       </div>
-      {gate && (
-        <ListenerName
-          close={() => ask(undefined)}
-          run={() => void sendReaction(gate)}
-        />
-      )}
     </>
   );
 }
@@ -163,12 +162,75 @@ const askText = {
   accepted: "",
 };
 
+function OwnerOptions({ s }: { s: RoomSettings }) {
+  return (
+    <>
+      {s.theme !== undefined && (
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="room-offer-theme"
+            checked={!!s.theme}
+            onChange={(e) => {
+              rememberRoom({ offerTheme: e.target.checked });
+              void setThemeOffer(e.target.checked);
+            }}
+          />
+          Offer my theme to guests
+        </label>
+      )}
+      {s.ask_library != null && (
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="room-ask-library"
+            checked={s.ask_library}
+            onChange={(e) => {
+              rememberRoom({ askLibrary: e.target.checked });
+              void setLibraryPrompt(e.target.checked);
+            }}
+          />
+          Ask joining DJs to share their libraries
+        </label>
+      )}
+      <label
+        className="check"
+        data-hint="Give each joining DJ two or four free decks to match their controller. Sharing stays available."
+      >
+        <input
+          type="checkbox"
+          data-id="split-decks"
+          checked={s.split_decks != null}
+          onChange={(e) => {
+            rememberRoom({ splitDecks: e.target.checked });
+            void setSplitDecks(e.target.checked);
+          }}
+        />
+        Assign decks to each DJ on join
+      </label>
+      {s.open_control != null && (
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="open-control"
+            checked={s.open_control}
+            onChange={(e) => {
+              rememberRoom({ openControl: e.target.checked });
+              void setOpenControl(e.target.checked);
+            }}
+          />
+          Let all DJs control every deck
+        </label>
+      )}
+    </>
+  );
+}
+
 // Owner and moderators change these during the room. Only the owner lists it.
 function HostSettings() {
   const feed = useRoomFeed();
   const s = feed.settings;
   // Follows the room until the owner edits it.
-  const sharing = useRoomShare();
   const [typed, retitle] = useState<string>();
   if (!s) return null;
   const owner = feed.access === "owner";
@@ -210,36 +272,7 @@ function HostSettings() {
           </label>
         </>
       )}
-      {owner && "__TAURI_INTERNALS__" in window && (
-        <label
-          className="check"
-          data-hint="DJs can browse and load your tracks until you leave, except private ones."
-        >
-          <input
-            type="checkbox"
-            data-id="room-library"
-            checked={sharing}
-            onChange={(e) =>
-              void setRoomShare(e.target.checked).catch(complain)
-            }
-          />
-          Share my library with DJs in this room
-        </label>
-      )}
-      {owner && s.open_control != null && (
-        <label className="check">
-          <input
-            type="checkbox"
-            data-id="open-control"
-            checked={s.open_control}
-            onChange={(e) => {
-              rememberRoom({ openControl: e.target.checked });
-              void setOpenControl(e.target.checked);
-            }}
-          />
-          Let all DJs control every deck
-        </label>
-      )}
+      {owner && <OwnerOptions s={s} />}
       {s.listing !== null && (
         <p className="roomHint" role="status" data-id="listed">
           {s.listed || "Listing…"}
@@ -352,7 +385,6 @@ export function JoinDj() {
 // Everything a listener can do, in one row under the music (listen-desk.tsx).
 export function ListenerActions() {
   const feed = useRoomFeed();
-  const [gate, ask] = useState<ReactionKind>();
   if (!feed.live) return null;
   return (
     <div className="listenerActions">
@@ -362,7 +394,7 @@ export function ListenerActions() {
             <button
               key={kind}
               aria-label={reactionNames[kind]}
-              onClick={() => (feed.name ? void sendReaction(kind) : ask(kind))}
+              onClick={() => void sendReaction(kind)}
             >
               {reactionKinds[kind]}
             </button>
@@ -370,47 +402,73 @@ export function ListenerActions() {
         </div>
       )}
       {feed.settings?.requests && <PlayAsk />}
-      {gate && (
-        <ListenerName
-          close={() => ask(undefined)}
-          run={() => void sendReaction(gate)}
-        />
-      )}
     </div>
+  );
+}
+
+function audienceNames(feed: ReturnType<typeof useRoomFeed>) {
+  if (!feed.names.length) return null;
+  const others = feed.count - feed.names.length;
+  return (
+    <p data-id="audience-names">
+      {feed.names.join(", ")}
+      {others > 0 && " and " + others + (others === 1 ? " other" : " others")}
+    </p>
   );
 }
 
 // Audience, reactions and the listener's request, inside the room panel.
 export function RoomAudience() {
+  const view = useSetting("room.deckView");
   const feed = useRoomFeed();
   if (!feed.inRoom) return null;
   const listener = feed.access === "listener";
   const host = feed.access === "owner" || feed.access === "moderator";
   const reactions = !!feed.settings?.reactions;
-  const others = feed.count - feed.names.length;
   return (
     <section className="roomAudience" aria-labelledby="room-audience">
       <h4 id="room-audience" data-id="audience-count">
         {feed.count + " listening"}
       </h4>
-      {!!feed.names.length && (
-        <p data-id="audience-names">
-          {feed.names.join(", ")}
-          {others > 0 &&
-            " and " + others + (others === 1 ? " other" : " others")}
-        </p>
-      )}
-      {host && <HostSettings />}
+      {audienceNames(feed)}
       {listener && feed.settings?.requests && <PlayAsk />}
-      {!listener && reactions && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={!feed.hidden}
-            onChange={(e) => hideReactions(!e.target.checked)}
-          />
-          Show reactions on this computer
-        </label>
+      {!listener && (
+        <details className="roomSection" data-id="room-settings">
+          <summary>
+            <Icon name="settings" size={15} />
+            Room settings
+            {host && feed.settings && (
+              <span>
+                {feed.settings.listing == null ? "Unlisted" : "Public"}
+              </span>
+            )}
+            <Icon name="down" size={13} />
+          </summary>
+          {host && <HostSettings />}
+          <label className="check roomDeckView">
+            Other DJs’ decks on this computer
+            <select
+              data-id="room-deck-view"
+              value={view}
+              onChange={(e) => setSetting("room.deckView", e.target.value)}
+            >
+              <option value="auto">Auto</option>
+              <option value="full">Full controls</option>
+              <option value="compact">Compact with meters</option>
+              <option value="focus">Compact without meters</option>
+            </select>
+          </label>
+          {!listener && reactions && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!feed.hidden}
+                onChange={(e) => hideReactions(!e.target.checked)}
+              />
+              Show reactions on this computer
+            </label>
+          )}
+        </details>
       )}
     </section>
   );

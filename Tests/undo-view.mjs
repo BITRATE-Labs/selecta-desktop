@@ -14,6 +14,7 @@ let edge;
 // Row 3 of Practice has no file and is hidden. Row 6 is a copy of row 1.
 const source = `${mock}
 {const {invoke}=window.__TAURI_INTERNALS__;window.asked=[];let list;
+ window.changePractice=()=>{list.ids=list.ids.slice(1);snap.generation++};
  window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
   const q=a?.req;
   if(q?.cmd==="playlist"){asked.push(q);
@@ -125,11 +126,42 @@ try {
   }
   await checkPlaylistShortcuts();
 
+  async function removeSelected() {
+    await press("Delete", 46);
+    await until('document.activeElement.dataset.id==="cancel-remove-rows"');
+    await mouse("[data-id=confirm-remove-rows]");
+  }
+
   // Delete takes three rows, one of them a copy. The hidden row keeps its place.
   await mouse(row(1));
   await mouse(row(4), ctrl);
   await mouse(row(6), ctrl);
+  const edits = await e("asked.length");
   await press("Delete", 46);
+  await until('document.activeElement.dataset.id==="cancel-remove-rows"');
+  assert.match(
+    await e('document.querySelector("dialog[open] p").textContent'),
+    /3 tracks.*Practice/,
+  );
+  await shot("confirm-remove");
+  await press("Delete", 46);
+  await until('document.activeElement.dataset.id==="cancel-remove-rows"');
+  await press("Escape", 27);
+  await until('!document.querySelector("dialog[open]")');
+  assert.ok(
+    await e('!!document.activeElement.closest(".shelf.current")'),
+    "Escape returns the keyboard to the playlist",
+  );
+  await press("Delete", 46);
+  await until('document.activeElement.dataset.id==="cancel-remove-rows"');
+  await mouse("[data-id=cancel-remove-rows]");
+  assert.equal(
+    await e("asked.length"),
+    edits,
+    "cancel must not edit the playlist",
+  );
+  assert.equal(await e(tracks), before);
+  await removeSelected();
   await until(`${text}==="Removed 3 tracks from Practice"`);
   await count(4);
   assert.deepEqual(
@@ -181,7 +213,7 @@ try {
   assert.equal(await e("asked.length"), ++asked, "undone after the message");
 
   // Ctrl+Z belongs to a text field first. In the list it is Undo, once.
-  await press("Delete", 46);
+  await removeSelected();
   await until(`${text}==="Removed 1 track from Practice"`);
   await count(5);
   asked++;
@@ -204,7 +236,7 @@ try {
   // Tab goes from the list to the button, focus holds the message, and Enter
   // gives the focus back.
   await mouse(row(4));
-  await press("Delete", 46);
+  await removeSelected();
   await count(5);
   await mouse(row(1));
   await e("void(window.kept=document.activeElement)");
@@ -216,12 +248,12 @@ try {
   await count(6);
   assert.ok(await e(`document.activeElement===kept&&${gone}`));
 
-  // Delete again and again needs no click, up to the last row of the list.
+  // Every deletion needs its own confirmation, including the last row.
   await mouse(row(7));
-  await press("Delete", 46);
+  await removeSelected();
   await count(5);
   assert.equal(await e(focused), "6 song selected", "after the last row");
-  await press("Delete", 46);
+  await removeSelected();
   await count(4);
   assert.equal(await e(focused), "5 song selected", "after another Delete");
   await press("z", 90, ctrl);
@@ -229,7 +261,7 @@ try {
 
   // A tap holds the message like the mouse, and a tap elsewhere lets it go.
   await mouse(row(4));
-  await press("Delete", 46);
+  await removeSelected();
   await count(4);
   await call("Emulation.setTouchEmulationEnabled", { enabled: true });
   const tap = async (selector) => {
@@ -247,6 +279,19 @@ try {
   assert.equal(await e(gone), false, "gone after a tap");
   await tap(row(1));
   await until(gone);
+  await call("Emulation.setTouchEmulationEnabled", { enabled: false });
+  // A refresh while the question is open must not remove the next track.
+  const prior = await e("asked.length");
+  await mouse(row(1));
+  await press("Delete", 46);
+  await until('document.activeElement.dataset.id==="cancel-remove-rows"');
+  await e("changePractice()");
+  await until('!document.querySelector("[data-id=confirm-remove-rows]")');
+  assert.equal(
+    await e("asked.length"),
+    prior,
+    "edited after a playlist change",
+  );
   assert.deepEqual(edge.logs, []);
   console.log("Undo: rows, messages, time, focus and keys");
 } finally {

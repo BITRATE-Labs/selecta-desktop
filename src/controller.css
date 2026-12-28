@@ -1,4 +1,3 @@
-/* Cap secondary controls at their own band's width in a compact deck. */
 /* Browse knob focus: an accent edge on the list it drives, a strong row there,
    and the other list's selection quietened. Mouse input clears it. */
 .paneBody.controllerTree .sourceList,
@@ -21,9 +20,21 @@
   color: #bec8d6;
 }
 /* Choosing a library view: the chosen one is outlined, the others recede. */
+/* Paint above child scrollers and waveform canvases. Reuse the container
+   borders so entering and leaving selection never reflows the controls. */
 .shelf.controllerPane {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  position: relative;
+  border-top-color: var(--accent);
+}
+.shelf.controllerPane::before,
+.deck:is([data-jog="L"], [data-jog="R"], [data-jog="LR"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  border: 2px solid var(--accent);
+  border-top: 0;
 }
 .paneGrid:has(.controllerPane) .shelf:not(.controllerPane) {
   opacity: 0.55;
@@ -37,14 +48,6 @@
   background: #24444a;
   color: #abf8de;
 }
-.bankModes {
-  grid-template-columns:
-    minmax(0, 1.42fr) minmax(0, 1.06fr) minmax(0, 1fr)
-    20px 20px 20px;
-}
-.bankModes.extra {
-  grid-template-columns: minmax(0, 1fr) 24px 24px;
-}
 .bankModes .moreBanks {
   position: relative;
   display: flex;
@@ -56,10 +59,6 @@
   color: #bdc9d7;
   overflow: hidden;
   font-size: 1.1rem;
-}
-.bankModes.extra .moreBanks {
-  background: #223543;
-  color: #eef5fb;
 }
 .bankModes .moreBanks:focus-within {
   outline: 1px solid #9af1d9;
@@ -84,29 +83,6 @@
   color: #d7e9fc;
   background: #253041;
   font-weight: 700;
-}
-@container bank (max-width:224px) {
-  .bankModes:not(.extra) {
-    grid-template-columns: 1.1fr 1fr 1fr 18px 17px 18px;
-  }
-  .bankModes button span:first-child {
-    display: none;
-  }
-  .bankModes button span + span {
-    display: inline;
-  }
-}
-@container bank (max-width:145px) {
-  .bankModes:not(.extra) {
-    grid-template-columns: 1.1fr 1fr 1fr 16px 16px;
-  }
-  .bankModes:not(.extra) .bankOptions {
-    display: none;
-  }
-  .bankModes button {
-    font-size: 0.9rem;
-    min-width: 0;
-  }
 }
 .bankKeys button {
   touch-action: none;
@@ -307,9 +283,12 @@
 }
 /* Keep the pitch rail inside the selected deck. Changing layers must
    never move a button, even when the two jogs change independently. */
-.deck:is([data-jog="L"], [data-jog="R"]) {
-  outline: 2px solid var(--color);
-  outline-offset: -2px;
+.deck:is([data-jog="L"], [data-jog="R"], [data-jog="LR"]) {
+  border-block-color: var(--color);
+}
+.deck:is([data-jog="L"], [data-jog="R"], [data-jog="LR"])::before {
+  border: 2px solid var(--color);
+  border-block-width: 1px;
 }
 .deck[data-jog] .deckNo {
   min-height: 0;
@@ -346,6 +325,13 @@
 }
 .stacked > [data-jog="R"] .waveId::before {
   content: "R";
+}
+.deck[data-jog="LR"] .deckNo > span {
+  width: 16px;
+  font-size: 10px;
+}
+.stacked > [data-jog="LR"] .waveId::before {
+  content: "LR";
 }
 .stacked > [data-jog] .waveId::before {
   text-align: center;
@@ -394,4 +380,108 @@
 .midiRecent strong {
   color: #87e7d0;
   font-weight: 500;
+}
+.controllerDecks {
+  margin: 0 0 14px;
+  padding: 12px 14px 14px;
+  min-width: 0;
+  border-radius: 7px;
+  background: #121922;
+  border: 1px solid #344251;
+}
+.deckAssignmentHeading,
+.controllerHand > div:first-child,
+.deckOrderActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.deckAssignmentHeading {
+  margin-bottom: 10px;
+  font-size: 1.35rem;
+}
+.deckAssignmentHeading small {
+  color: var(--faint, #a9b6c8);
+  font-size: 1.12rem;
+}
+.deckAssignmentHeading button,
+.controllerHand > div:first-child button,
+.deckOrderActions .cancel {
+  margin-left: auto;
+}
+.controllerDecks p {
+  margin: 8px 0;
+  font-size: 1.16rem;
+}
+.controllerSides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 234px), 1fr));
+  gap: 10px;
+}
+.controllerHand,
+.deckOrder {
+  padding: 10px;
+  background: #0d131b;
+  border-radius: 4px;
+  min-width: 0;
+  font-size: 1.2rem;
+}
+.controllerHand > div:first-child {
+  min-height: 30px;
+}
+.controllerHand kbd {
+  font: 700 1.3rem monospace;
+  padding: 0 4px;
+  color: #d9e4ed;
+}
+.deckOrderList,
+.currentChannel {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}
+.deckOrderList {
+  margin-top: 6px;
+}
+.deckChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+.deckChoices button {
+  flex: 1 0 22px;
+  padding: 4px 0;
+  min-height: 28px;
+  min-width: 0;
+  font-weight: 700;
+}
+.controllerDecks .deckChoices button[aria-pressed="true"] {
+  color: #0b191a;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.controllerHand .mapNext {
+  margin-top: 6px;
+  padding: 4px 0;
+  color: var(--accent);
+}
+.deckOrderActions {
+  margin-top: 12px;
+}
+.physicalChannels,
+.channelSummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  gap: 6px;
+}
+.channelSummary {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 1.13rem;
+  text-align: center;
+}
+.channelSummary strong {
+  color: var(--ink);
 }

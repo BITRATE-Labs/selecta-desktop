@@ -113,6 +113,7 @@ pub(super) fn continuous(k: &Key) -> bool {
 fn gesture(side: usize, action: &str, w: &Wire) -> Gesture {
     let label = ["a", "b", "c", "d", "mix"][side];
     Gesture {
+        other: None,
         target: format!("{label}.{action}"),
         down: w.amount > 0.,
         value: w.amount,
@@ -294,6 +295,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
         return None;
     }
     Some(Gesture {
+        other: None,
         value,
         ..gesture(side, name, w)
     })
@@ -404,7 +406,7 @@ impl Driver {
                 (119, d.looping()),
                 (88, p.sync(i)),
                 (93, p.sync(i)),
-                (92, p.lead == Some(i)),
+                (92, p.master(i)),
                 (84, cue),
                 (104, cue),
             ] {
@@ -413,7 +415,7 @@ impl Driver {
             // E1 1-16L prints the same shifted lamp for decks 1 and 3.
             // Their normal Master lamps remain individually addressable.
             if i % 2 == 1 {
-                self.send(channel, 96, lamp(p.lead == Some(i)));
+                self.send(channel, 96, lamp(p.master(i)));
             }
             // The panel has no sampler meter. Do not display deck D's
             // unrelated level on a strip controlling the sampler.

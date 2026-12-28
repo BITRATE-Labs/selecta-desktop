@@ -1,3 +1,21 @@
+import {
+  cueRemoval,
+  CueRowAction,
+  MarkerTrash,
+  RemovalDialog,
+  type Removal,
+} from "./marker-removal";
+import { PhrasePin } from "./phrase-pin";
+import { RestoreImport, type SourceTiming } from "./restore-import";
+import {
+  filters,
+  isPlace,
+  markerSpots,
+  type MarkerFilter,
+  type MarkerSpot,
+  type PhraseLine,
+} from "./marker-spots";
+import { boundaryName, phrasePhase } from "./phrase-symbol";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, send, type SamplePad, type PhraseMarker } from "./api";
 import {
@@ -9,19 +27,20 @@ import {
 } from "./anatomy-edits";
 import { sectionAt, sections } from "./anatomy";
 import { useAnatomy } from "./use-anatomy";
-import { label, look, markers, type Marker } from "./markers";
+import { label, look, markers, plainMemory, type Marker } from "./markers";
 import {
   assignPad,
   changeMarker,
   inverse,
+  memoryEdit,
   moveMarker,
   newMarker,
   original,
   type Put,
 } from "./marker-edits";
-import { cueColors } from "./cue-art";
+import { cueColor } from "./cue-art";
 import { Assignment, CueStyle, MarkerName } from "./cue-style";
-import { MarkerRange, DropControls } from "./marker-controls";
+import { MarkerRange, PhrasePosition, DropControls } from "./marker-controls";
 import { NoteCard } from "./note-card";
 import { OpenSampler } from "./sample-editor";
 import { Icon } from "./icons";
@@ -30,16 +49,18 @@ import type { useMarkerAudition } from "./marker-audition";
 import "./phrase-markers.css";
 
 type Change = Put[] | MarkerDraft;
-const filters = ["All", "Cues", "Notes", "Phrases"] as const;
-export type MarkerFilter = (typeof filters)[number];
+export type { MarkerFilter } from "./marker-spots";
 type Undo = { change: Change; selection?: string; filter: MarkerFilter };
 export function useMarkerSession() {
   const [history, remember] = useState<Undo[]>([]);
   const [selection, select] = useState<string>();
-  return { history, remember, selection, select };
+  const [busy, pending] = useState(false);
+  return { history, remember, selection, select, busy, pending };
 }
 type Props = EditorProps &
   ReturnType<typeof useMarkerSession> & {
+    previewSource: (timing: SourceTiming) => void;
+    previewGrid?: { rows: PhraseMarker[]; beat: number };
     cursor: ReturnType<typeof useCursor>;
     listenButton: ReturnType<typeof useMarkerAudition>["listenButton"];
     onChanged: () => void;
@@ -49,7 +70,6 @@ type Props = EditorProps &
   };
 
 const phraseKey = (at: number) => "phrase:" + at;
-const isPlace = (m: Marker) => m.slot == null && !m.memory;
 const time = (at: number) => clock(at, true);
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 const options = kinds.map((k) => (
@@ -78,8 +98,47 @@ function rangeSource(saved: Put[], m: Marker) {
   return saved.find((p) => p.was?.end === m.end)?.key ?? m.key;
 }
 
+function markerAccess(song: Props["song"], draft: boolean, undo?: Undo) {
+  const readOnly = "roomGrid" in song || !!song.remote;
+  // Draft positions must not become edits against the saved grid.
+  // Cues remain independent and may still be edited or undone.
+  const fixed = readOnly || !!song.phraseReadOnly;
+  return {
+    readOnly,
+    fixedPhrases: fixed || draft,
+    previewing: draft && !fixed,
+    canUndo: !!undo && !readOnly && (!draft || Array.isArray(undo.change)),
+  };
+}
+
+function markerTarget(filter: MarkerFilter, i: number, library?: boolean) {
+  if (library)
+    return filter === "Phrases" ? { "data-id": "phrase-markers" } : undefined;
+  const deck = "deck." + (i + 1);
+  switch (filter) {
+    case "All":
+      return { "data-id": "points" + i, "data-agent": deck + ".cues" };
+    case "Phrases":
+      return { "data-id": "phrase-markers", "data-agent": deck + ".phrases" };
+  }
+}
+
+function phraseReview(song: Props["song"], move: (at: number) => void) {
+  if (!song.phrase_review?.length) return null;
+  return (
+    <div className="markerActions">
+      {song.phrase_review.map((p, j) => (
+        <button key={j} onClick={() => move(p.at)}>
+          Review {time(p.at)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function MarkerList({
   i,
+  library,
   song,
   d,
   close,
@@ -93,20 +152,34 @@ export function MarkerList({
   filterBy,
   history,
   remember,
+  busy,
+  pending,
+  previewSource,
+  previewGrid,
 }: Props) {
-  const [busy, pending] = useState(false);
   const [error, warn] = useState("");
   const [name, typeName] = useState("");
+  const [removal, ask] = useState<Removal>();
   const [scope, setScope] = useState<MoveScope>("one");
   const [kind, choose] = useState<(typeof kinds)[number]>("intro");
   const open = useContext(OpenSampler);
   const list = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const { at } = cursor;
+  const cursorTime = time(at);
   const { length, rev } = d;
   const { id } = song;
-  const { rows, edits } = useAnatomy(song, d, true);
-  const beat = (60 * HZ) / d.marks.bpm;
+  const { rows: savedRows, edits } = useAnatomy(song, d, true);
+  const { rows, beat } = previewGrid ?? {
+    rows: savedRows,
+    beat: (60 * HZ) / d.marks.bpm,
+  };
+  const undo = history.at(-1);
+  const { readOnly, fixedPhrases, previewing, canUndo } = markerAccess(
+    song,
+    !!previewGrid,
+    undo,
+  );
   const parts = useMemo(
     () => sections(rows, length, beat),
     [rows, length, beat],
@@ -123,27 +196,62 @@ export function MarkerList({
     [all],
   );
   const memories = useMemo(
-    () => new Set(all.filter((m) => !m.off && m.memory).map((m) => m.at)),
+    () =>
+      new Set(
+        all
+          .filter((m) => !m.off && m.memory)
+          .flatMap((m) => (m.sourceAt == null ? [m.at] : [m.at, m.sourceAt])),
+      ),
     [all],
+  );
+  const actions = useMemo(
+    () =>
+      new Map(all.map((m) => [m, readOnly ? undefined : memoryEdit(song, m)])),
+    [all, readOnly, song],
   );
   const markerKey = (m: Marker) =>
     (m.imported && own.has(m.key) ? "source:" : "cue:") + m.key;
   const current = all.find((m) => markerKey(m) === selection);
   const index = rows.findIndex((p) => phraseKey(p.at) === selection);
   const phrase = rows[index];
-  const readOnly = "roomGrid" in song || !!song.remote;
   const origin = (m: Marker) =>
     readOnly ? "Shared" : (m.origin ?? "Rekordbox");
-  const fixedPhrases = readOnly || !!song.phraseReadOnly;
   const draft = phraseDraft(song, edits, d.marks.drop);
-  const sampler = samples.filter((s) => s.cut.source === id);
-  const base = { id, rev, side: i };
+  const sampler = useMemo(
+    () => samples.filter((s) => s.cut.source === id),
+    [samples, id],
+  );
+  const entries = useMemo(
+    () =>
+      markerSpots(
+        all.filter((m) => m.off !== "hidden"),
+        rows,
+        sampler,
+        filter,
+        time,
+      ),
+    [all, rows, sampler, filter],
+  );
+  const hidden = useMemo(
+    () =>
+      markerSpots(
+        all.filter((m) => m.off === "hidden"),
+        [],
+        [],
+        filter,
+        time,
+      ),
+    [all, filter],
+  );
+  const base = library
+    ? { id, rev, library: true, from: d.marks }
+    : { id, rev, side: i };
 
   useLayoutEffect(() => {
     const item = list.current?.querySelector<HTMLElement>(
       "[aria-expanded=true]",
     );
-    if (item) item.scrollIntoView({ block: "nearest" });
+    item?.closest(".editorEntry")?.scrollIntoView({ block: "nearest" });
     if (card.current) card.current.scrollTop = 0;
   }, [selection]);
 
@@ -214,6 +322,7 @@ export function MarkerList({
     }
   }
   async function go(frame: number, key?: string) {
+    if (library) return cursor.move(frame);
     if (key) await send("cues", { ...base, action: "go", key });
     else
       await send("control", { change: { ...base, op: "seek", value: frame } });
@@ -237,7 +346,13 @@ export function MarkerList({
           open?.(
             pad
               ? { pad: pad.index }
-              : { id, deck: i, name, range: { start, end: end! }, marker },
+              : {
+                  id,
+                  deck: library ? undefined : i,
+                  name,
+                  range: { start, end: end! },
+                  marker,
+                },
           )
         }
       >
@@ -247,18 +362,51 @@ export function MarkerList({
     );
   }
 
+  function removeCue(m: Marker, mode: "row" | "memory" | "card") {
+    ask(
+      cueRemoval(song, m, mode, actions.get(m), (puts) =>
+        edit(puts, selection === markerKey(m) ? "" : undefined),
+      ),
+    );
+  }
+
+  function cardAction(m: Marker, fixed: boolean, saved: Put[]) {
+    const restoring = fixed && m.off === "hidden";
+    return (
+      <button
+        className="bare"
+        data-id={(fixed ? "visibility-" : "remove-") + m.key}
+        data-agent-confirm={!restoring || undefined}
+        onClick={() =>
+          restoring
+            ? edit(changeMarker(saved, { hidden: false }), "")
+            : removeCue(m, "card")
+        }
+      >
+        {restoring ? "Restore" : "Remove"}
+      </button>
+    );
+  }
+
   function markerCard(m: Marker) {
     const saved = original(song, m);
     const fixed = m.imported && !isPlace(m);
     const shadowed = fixed && saved.some((p) => own.has(p.key));
     const rangeKey = rangeSource(saved, m);
+    const remove = !m.off && actions.get(m);
+    const previewMemory = previewGrid && m.imported && plainMemory(m);
+    const jumpKey = isPlace(m) || previewMemory ? undefined : rangeKey;
+    const moveTo = (frame: number) => {
+      const puts = moveMarker(song, m, frame);
+      edit(puts, "cue:" + puts[0].key);
+    };
     const change = (fields: Parameters<typeof changeMarker>[1]) =>
       edit(changeMarker(saved, fields));
     function heading() {
       return (
         <>
           <MarkerName
-            name={m.name}
+            name={fixed ? label(m) : m.name}
             art={look(m)}
             save={
               fixed || readOnly
@@ -284,7 +432,13 @@ export function MarkerList({
             song={song}
             pad={m.slot}
             memory={m.memory}
-            changeMemory={fixed ? undefined : (memory) => change({ memory })}
+            changeMemory={
+              !fixed
+                ? (memory) => change({ memory })
+                : remove
+                  ? () => removeCue(m, "memory")
+                  : undefined
+            }
             assign={
               fixed ? undefined : (pad) => edit(assignPad(song, saved[0], pad))
             }
@@ -294,13 +448,25 @@ export function MarkerList({
             at={at}
             length={length}
             fixed={fixed}
-            go={() => run(go(m.at, isPlace(m) ? undefined : rangeKey))}
-            move={() => {
-              const puts = moveMarker(song, m, at);
-              edit(puts, "cue:" + puts[0].key);
-            }}
+            library={library}
+            go={() => run(go(m.at, jumpKey))}
+            move={() => moveTo(at)}
             setEnd={(end) => change({ end })}
           />
+          {m.sourceAt != null && (
+            <div className="markerRow originalMemory">
+              <span>Original</span>
+              <time>{time(m.sourceAt)}</time>
+              {listenButton(m.sourceAt, origin(m))}
+              <button
+                data-id={"keep-original-" + m.key}
+                data-hint="Keep the exact imported time as a local cue"
+                onClick={() => moveTo(m.sourceAt!)}
+              >
+                Use original
+              </button>
+            </div>
+          )}
           <NoteCard
             inline
             text={m.note ?? ""}
@@ -315,23 +481,7 @@ export function MarkerList({
           />
           <div className="markerActions">
             {sendCut(m.at, m.end, label(m), rangeKey)}
-            {fixed ? (
-              <button
-                className="bare"
-                data-id={"visibility-" + m.key}
-                onClick={() => change({ hidden: m.off !== "hidden" })}
-              >
-                {m.off === "hidden" ? "Restore" : "Hide"}
-              </button>
-            ) : (
-              <button
-                className="bare"
-                data-id={"remove-" + m.key}
-                onClick={() => edit([{ ...saved[0], now: null }], "")}
-              >
-                Remove
-              </button>
-            )}
+            {cardAction(m, fixed, saved)}
           </div>
         </fieldset>
       </>
@@ -357,6 +507,28 @@ export function MarkerList({
     );
   }
 
+  function removePhrase(p: PhraseMarker, bass = false) {
+    const detail = bass
+      ? "The drop will stay in place."
+      : [
+          p.bass_at != null && "This also removes the bass marker.",
+          memories.has(p.at) && "The memory cue will stay in place.",
+        ]
+          .filter(Boolean)
+          .join(" ");
+    ask({
+      title: bass ? "Remove bass marker?" : "Remove " + phraseName(p) + "?",
+      at: bass ? p.bass_at! : p.at,
+      phrase: true,
+      detail,
+      apply: () =>
+        revise(
+          p,
+          bass ? { at: p.at, kind: p.kind, origin: "manual" } : undefined,
+        ),
+    });
+  }
+
   function phraseEnd(at: number, part: ReturnType<typeof sectionAt>) {
     return Math.min(
       rows[index + 1]?.at ?? length,
@@ -370,6 +542,8 @@ export function MarkerList({
     const end = phraseEnd(p.at, part);
     const moved = shiftMarkers(draft, rows, index, at, length, scope);
     const memory = memories.has(p.at);
+    const matching = all.filter((m) => !m.off && m.memory && m.at === p.at);
+    const remove = matching.length === 1 && actions.get(matching[0]);
     const saveCue = (pad: number | null) =>
       run(create(newMarker(p.at, name + " cue", pad == null), pad));
     const anchor = () => {
@@ -382,6 +556,9 @@ export function MarkerList({
     return (
       <>
         <MarkerName name={name} close={() => select(undefined)} />
+        {previewing && !phrases && (
+          <small>Save or reset the grid to edit phrases.</small>
+        )}
         <fieldset disabled={busy || fixedPhrases}>
           <label className="markerRow">
             Section
@@ -402,52 +579,33 @@ export function MarkerList({
           <Assignment
             song={song}
             memory={!!memory}
-            changeMemory={memory ? undefined : () => saveCue(null)}
+            changeMemory={
+              !memory
+                ? () => saveCue(null)
+                : remove
+                  ? () => removeCue(matching[0], "memory")
+                  : undefined
+            }
             assign={saveCue}
           />
-          <div className="markerRow">
-            <span>Start</span>
-            <time>{time(p.at)}</time>
-            <button onClick={() => run(go(p.at))}>Go</button>
-          </div>
-          <div className="markerRow">
-            <span>End</span>
-            <time>{time(end)}</time>
-            {(p.origin === "detected" || p.origin === "estimated") && (
-              <small>Found by Selecta</small>
-            )}
-          </div>
-          <div className="markerRow">
-            <select
-              aria-label="Move scope"
-              value={scope}
-              onChange={(e) => setScope(e.target.value as MoveScope)}
-            >
-              <option value="one">This marker</option>
-              <option value="following">Following markers</option>
-              <option value="all">Entire track</option>
-            </select>
-            <button
-              disabled={!moved}
-              onClick={() => {
-                if (moved) {
-                  edit(moved, phraseKey(at));
-                  setScope("one");
-                }
-              }}
-            >
-              Move here
-            </button>
-          </div>
-          {at !== p.at && !moved && (
-            <small>Move would cross another marker or the track edge.</small>
-          )}
+          <PhrasePosition
+            p={p}
+            end={end}
+            library={library}
+            go={() => run(go(p.at))}
+            at={at}
+            moved={moved}
+            move={(change) => edit(change, phraseKey(at))}
+            scope={scope}
+            setScope={setScope}
+          />
           {p.kind === "drop" && (
             <DropControls
               phrase={p}
               at={at}
               end={end}
               primary={draft.primary === p.at}
+              removeBass={() => removePhrase(p, true)}
               revise={(next, primary) => revise(p, next, primary)}
             />
           )}
@@ -463,7 +621,11 @@ export function MarkerList({
           </div>
           <div className="markerActions">
             {sendCut(p.at, end, name)}
-            <button className="bare" onClick={() => revise(p)}>
+            <button
+              className="bare"
+              data-agent-confirm
+              onClick={() => removePhrase(p)}
+            >
               Remove
             </button>
           </div>
@@ -472,10 +634,9 @@ export function MarkerList({
     );
   }
 
-  function cueRow(m: Marker) {
-    const key = markerKey(m);
-    const info = [
-      m.memory && "Memory cue",
+  function cueSummary(m: Marker) {
+    return [
+      m.memory && label(m) !== "Memory cue" && "Memory cue",
       m.slot != null && "Pad " + (m.slot + 1),
       isPlace(m) && "Note",
       m.end != null && "to " + time(m.end),
@@ -485,17 +646,21 @@ export function MarkerList({
     ]
       .filter(Boolean)
       .join(" · ");
+  }
+
+  function cueRow(m: Marker) {
+    const key = markerKey(m);
+    const info = cueSummary(m);
+    const memory = actions.get(m);
     const art = look(m);
     return (
-      <div
-        key={key}
-        data-cue={m.key}
-        data-agent-secret={isPlace(m) || undefined}
-        className={"editorEntry" + (m.off === "hidden" ? " mutedCue" : "")}
-        data-active={at === m.at}
-      >
+      <div className="cueChoice" key={key}>
         <button
-          className="bare editorShow"
+          data-cue={m.key}
+          data-agent-secret={isPlace(m) || undefined}
+          className={
+            "bare editorShow" + (m.off === "hidden" ? " mutedCue" : "")
+          }
           aria-label={label(m) + " at " + time(m.at)}
           data-id={
             (key.startsWith("source:") ? "show-import-" : "show-") + m.key
@@ -503,131 +668,157 @@ export function MarkerList({
           onClick={() => show(key, m.at, m.end)}
           aria-expanded={selection === key}
         >
-          <i style={{ color: cueColors[art.ink] }}>
+          <i style={{ color: cueColor(art.ink) }}>
             <Icon name={art.icon} />
           </i>
-          <time>{time(m.at)}</time>
           <span className="editorName">
             <strong>{label(m)}</strong>
-            <small data-agent-secret={m.note ? true : undefined}>{info}</small>
+            {info && (
+              <small data-agent-secret={m.note ? true : undefined}>
+                {info}
+              </small>
+            )}
           </span>
         </button>
-        {m.at < length && listenButton(m.at, label(m))}
+        {!readOnly && !key.startsWith("source:") && (
+          <CueRowAction
+            marker={m}
+            memory={memory}
+            busy={busy}
+            ask={() => removeCue(m, "row")}
+            restore={() =>
+              edit(
+                memory ?? changeMarker(original(song, m), { hidden: false }),
+                selection === key ? "" : undefined,
+              )
+            }
+          />
+        )}
       </div>
     );
   }
-  function phraseRow(p: PhraseMarker, bass = false) {
+  function phraseDetail(
+    p: PhraseMarker,
+    phase: ReturnType<typeof phrasePhase> | "bass",
+  ) {
+    if (phase === "bass")
+      return Number(((p.bass_at! - p.at) / beat).toFixed(2)) + " beats later";
+    if (p.at === draft.anchor) return "Anchor";
+    if (p.at === song.primary_drop) return "Primary";
+    return boundaryName(phase);
+  }
+  function phraseRow({ phrase: p, bass }: PhraseLine) {
     const frame = bass ? p.bass_at! : p.at;
-    const saved = memories.has(frame);
     const name = bass ? "Bass" : phraseName(p);
+    const phase = bass ? "bass" : phrasePhase(p, parts);
     const key = phraseKey(p.at);
     return (
-      <div
-        key={key + (bass ? ":bass" : "")}
-        data-frame={frame}
-        data-active={frame === at}
-        data-bass={bass}
-        data-drop={p.kind === "drop"}
-        className="editorEntry phraseRow"
-      >
+      <div key={key + (bass ? ":bass" : "")} className="cueChoice">
         <button
+          data-phase={phase}
           className="bare editorShow"
+          aria-label={name + " at " + time(frame)}
           aria-expanded={selection === key && !bass}
           onClick={() => show(key, frame)}
         >
-          <i className="phraseDiamond" />
-          <time>{time(frame)}</time>
+          <PhrasePin phase={phase} manual={p.origin === "manual"} />
           <span className="editorName">
             <strong>{name}</strong>
-            <small>
-              {bass
-                ? Number(((frame - p.at) / beat).toFixed(2)) + " beats later"
-                : p.at === draft.anchor
-                  ? "Anchor"
-                  : p.at === song.primary_drop
-                    ? "Primary"
-                    : ""}
-            </small>
+            <small>{phraseDetail(p, phase)} </small>
           </span>
         </button>
-        {listenButton(frame, name)}
         {!fixedPhrases && (
+          <MarkerTrash
+            id={(bass ? "remove-bass-" : "remove-phrase-") + frame}
+            label={bass ? "bass marker" : name}
+            at={frame}
+            disabled={busy}
+            ask={() => removePhrase(p, bass)}
+          />
+        )}
+      </div>
+    );
+  }
+  function padRow(pad: Props["samples"][number]) {
+    return (
+      <div key={pad.index} className="samplerLine">
+        <button
+          className="bare editorShow"
+          onClick={() => cursor.move(pad.cut.start, pad.cut.end)}
+        >
+          <Icon name="pads" />
+          <span className="editorName">
+            <strong>Sampler {pad.index + 1}</strong>
+            <small>to {time(pad.cut.end)}</small>
+          </span>
+        </button>
+        <button disabled={!open} onClick={() => open?.({ pad: pad.index })}>
+          Edit cut
+        </button>
+        {pad.marker && (
           <button
-            className="cueKeep"
-            disabled={busy || saved}
+            disabled={busy}
             onClick={() =>
-              run(create(newMarker(frame, name + " cue"), null, false))
+              run(
+                send("sample_edit", {
+                  index: pad.index,
+                  unlink: pad.marker,
+                  cut: pad.cut,
+                }),
+              )
             }
           >
-            {saved ? "Saved" : "Save cue"}
+            Unlink
           </button>
         )}
       </div>
     );
   }
-  const entries = [
-    ...all
-      .filter(
-        (m) =>
-          filter === "All" ||
-          (filter === "Cues" && !isPlace(m)) ||
-          (filter === "Notes" && (isPlace(m) || m.note)),
-      )
-      .map((m) => ({ at: m.at, row: cueRow(m) })),
-    ...(filter === "All" || filter === "Phrases"
-      ? rows.flatMap((p) => [
-          { at: p.at, row: phraseRow(p) },
-          ...(p.bass_at == null
-            ? []
-            : [{ at: p.bass_at, row: phraseRow(p, true) }]),
-        ])
-      : []),
-    ...(filter === "All"
-      ? sampler.map((pad) => ({
-          at: pad.cut.start,
-          row: (
-            <div key={"pad:" + pad.index} className="editorEntry">
-              <button
-                className="bare editorShow"
-                onClick={() => cursor.move(pad.cut.start, pad.cut.end)}
-              >
-                <Icon name="pads" />
-                <time>{time(pad.cut.start)}</time>
-                <span className="editorName">
-                  <strong>Sampler {pad.index + 1}</strong>
-                  <small>to {time(pad.cut.end)}</small>
-                </span>
-              </button>
-              <button
-                disabled={!open}
-                onClick={() => open?.({ pad: pad.index })}
-              >
-                Edit cut
-              </button>
-              {pad.marker && (
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(
-                      send("sample_edit", {
-                        index: pad.index,
-                        unlink: pad.marker,
-                        cut: pad.cut,
-                      }),
-                    )
-                  }
-                >
-                  Unlink
-                </button>
-              )}
-            </div>
-          ),
-        }))
-      : []),
-  ].sort((a, b) => a.at - b.at);
-  const undo = history.at(-1);
+
+  function spotRow(spot: MarkerSpot) {
+    const { cues, phrases: lines, pads, at: frame } = spot;
+    const line = lines[0];
+    const name = line
+      ? line.bass
+        ? "Bass"
+        : phraseName(line.phrase)
+      : cues.length
+        ? label(cues[0])
+        : "";
+    const memory = cues.some((m) => !m.off && m.memory);
+    return (
+      <div
+        key={spot.time}
+        className={"editorEntry" + (line ? " phraseRow" : "")}
+        data-active={cursorTime === spot.time}
+        data-frame={frame}
+        data-bass={line?.bass}
+      >
+        <time>{spot.time}</time>
+        <div className="markerChoices">
+          {lines.map(phraseRow)}
+          {cues.map(cueRow)}
+          {pads.map(padRow)}
+        </div>
+        {name && frame < length && listenButton(frame, name)}
+        {line && !fixedPhrases && !memory && (
+          <button
+            className="cueKeep"
+            disabled={busy || memories.has(frame)}
+            onClick={() =>
+              run(create(newMarker(frame, name + " cue"), null, false))
+            }
+          >
+            {memories.has(frame) ? "Saved" : "Save cue"}
+          </button>
+        )}
+      </div>
+    );
+  }
   const phrases = filter === "Phrases";
   function addAtCursor() {
+    if (phrases && previewing)
+      return <small>Save or reset the grid to edit phrases.</small>;
     if (readOnly || (phrases && fixedPhrases))
       return <small>Shared markers are read-only</small>;
     if (phrases) {
@@ -719,10 +910,7 @@ export function MarkerList({
             <button
               key={f}
               aria-pressed={filter === f}
-              data-id={f === "Phrases" ? "phrase-markers" : undefined}
-              data-agent={
-                f === "Phrases" ? "deck." + (i + 1) + ".phrases" : undefined
-              }
+              {...markerTarget(f, i, library)}
               onClick={() => chooseFilter(f)}
             >
               {f}
@@ -730,8 +918,16 @@ export function MarkerList({
           ))}
         </div>
         {addAtCursor()}
+        {song.source && !readOnly && (
+          <RestoreImport
+            base={base}
+            busy={busy}
+            preview={previewSource}
+            saveCues={save}
+          />
+        )}
         <button
-          disabled={!undo || busy || readOnly}
+          disabled={busy || !canUndo}
           onClick={() => {
             if (undo) run(save(undo.change, undo));
           }}
@@ -744,20 +940,20 @@ export function MarkerList({
           {error}
         </div>
       )}
-      {phrases && song.phrase_review?.length ? (
-        <div className="markerActions">
-          {song.phrase_review.map((p, j) => (
-            <button key={j} onClick={() => cursor.move(p.at)}>
-              Review {time(p.at)}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {phrases && phraseReview(song, cursor.move)}
       <div className="markerBody">
         <div className="editorEntries phraseEntries" ref={list}>
-          {entries.length ? (
-            entries.map((e) => e.row)
-          ) : (
+          {entries.map(spotRow)}
+          {hidden.length > 0 && (
+            <details className="hiddenCues">
+              <summary>
+                Hidden cues ({hidden.reduce((n, row) => n + row.cues.length, 0)}
+                )
+              </summary>
+              {hidden.map(spotRow)}
+            </details>
+          )}
+          {!entries.length && !hidden.length && (
             <div className="editorEmpty" role="status">
               {phrases && !song.phrases
                 ? "Loading phrase markers..."
@@ -767,6 +963,15 @@ export function MarkerList({
         </div>
         {selectedCard()}
       </div>
+      {removal && (
+        <RemovalDialog
+          request={removal}
+          close={() => ask(undefined)}
+          busy={busy}
+          readOnly={readOnly}
+          fixedPhrases={fixedPhrases}
+        />
+      )}
     </div>
   );
 }

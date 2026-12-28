@@ -1,3 +1,4 @@
+.recordModes button[data-stream-ready],
 .castButton[data-state] {
   color: var(--amber);
   border-color: currentColor;
@@ -62,6 +63,59 @@ dialog .castPanel label:not(.check) {
   width: 100%;
   min-width: 0;
   text-overflow: ellipsis;
+}
+dialog[open]:has(.performancePrompt) {
+  position: fixed;
+  margin: min(6rem, 8vh) auto auto;
+  max-height: 88vh;
+}
+dialog[open]:has(.castPreview) {
+  display: flex;
+  flex-direction: column;
+  width: min(48rem, 95vw);
+}
+.castPanel:has(.castPreview) > * {
+  flex-shrink: 0;
+}
+.castPreview {
+  position: relative;
+  width: min(100%, 68vh);
+  align-self: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  border-radius: 5px;
+}
+.castPreview > [role="status"] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  text-align: center;
+  background: #090d13;
+  color: #c4cfda;
+}
+@media (max-height: 680px) {
+  .castPreview {
+    width: min(100%, 48vh);
+  }
+  dialog[open]:has(.castPreview) .castPanel {
+    gap: 7px;
+  }
+}
+.performancePrompt .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.45;
+}
+.performancePrompt .check input {
+  flex: none;
+  margin-top: 0.2em;
 }
 .castPanel input[type="password"]::-ms-reveal {
   display: none;

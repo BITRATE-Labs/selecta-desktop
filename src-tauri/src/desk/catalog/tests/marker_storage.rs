@@ -87,6 +87,61 @@ fn overview_marker_saves_at_the_clicked_frame_and_rejects_old_writers() -> Resul
 }
 
 #[test]
+fn desktop_calls_one_beat_but_edits_the_original_import() -> Result<()> {
+    let desk = flx_decks(720_000)?;
+    let d = desk.prepared(0)?;
+    let at = 480_000;
+    let cue = Cue {
+        key: "linked".into(),
+        kind: "cue".into(),
+        at: at + 2208,
+        ..Default::default()
+    };
+    {
+        let mut data = desk.data.lock();
+        let cat = &mut data.catalog;
+        let source = exchange::Exported {
+            cues: vec![cue.clone()],
+            ..Default::default()
+        };
+        cat.linked = Some(Linked {
+            items: [(d.id.to_string(), source)].into(),
+            ..Default::default()
+        });
+        cat.local
+            .entry(d.id)
+            .or_default()
+            .pinned
+            .insert(shared::Field::Grid);
+    }
+    desk.dispatch(json!({
+        "cmd":"record_phrases", "side":0, "id":d.id, "rev":d.rev,
+        "markers":[{"at":at,"kind":"drop","origin":"detected"}],
+        "primary":at,"lines":[at],"sections":[at],"memory_beats":[[cue.at,at]]
+    }))?;
+    let mut req = json!({"side":0,"id":d.id,"rev":d.rev,"action":"go","key":cue.key});
+    desk.library_request("cues", &req)?;
+    assert_eq!(wait_for_midi(&desk, 1).decks[0].pos, at as f64);
+    desk.remember_beat(0, d.id, d.rev)?;
+    assert!(desk.data.lock().catalog.local[&d.id].cues.is_empty());
+    assert!(desk.adjacent_cue(0, true, false).is_err());
+
+    let was =
+        shared::State::read(&cue.key, &Edits::default(), &Default::default(), Some(&cue)).unwrap();
+    let now = shared::State {
+        hidden: true,
+        ..was.clone()
+    };
+    req["action"] = json!("put");
+    req["puts"] = json!([{"key":cue.key, "was":was, "now":now}]);
+    desk.library_request("cues", &req)?;
+    let data = desk.data.lock();
+    assert!(data.catalog.visible_cues(d.id).next().is_none());
+    assert_eq!(data.catalog.imported_cues(d.id), vec![cue]);
+    Ok(())
+}
+
+#[test]
 fn desktop_go_checks_the_loaded_revision_and_leaves_the_marker_unchanged() -> Result<()> {
     let desk = flx_decks(48000)?;
     let d = desk.prepared(0)?;

@@ -480,12 +480,15 @@ impl Desk {
     /// `GET /sharing` people to `friends`; share the whole library with
     /// rules such as `{scope: "all", audience: "room", browse: true, ...}`.
     pub(super) fn agent_sharing_save(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
-        let object = v.as_object().context("Send {rules?, friends?, confirm?}")?;
+        let object = v
+            .as_object()
+            .context("Send {rules?, friends?, confirm?, confirm_downloads?}")?;
         ensure!(
             object.keys().any(|k| k == "rules" || k == "friends")
-                && object
-                    .keys()
-                    .all(|k| matches!(k.as_str(), "rules" | "friends" | "confirm")),
+                && object.keys().all(|k| matches!(
+                    k.as_str(),
+                    "rules" | "friends" | "confirm" | "confirm_downloads"
+                )),
             "Send rules, friends or both, as GET /sharing shows them"
         );
         let mut sharing = self.sharing.lock();
@@ -511,6 +514,7 @@ impl Desk {
         sharing.agent_save(
             self,
             json!({"rules": policy["rules"], "friends": policy["friends"]}),
+            v["confirm_downloads"] == true,
         )?;
         let out = sharing.agent_view(self)?;
         drop(sharing);

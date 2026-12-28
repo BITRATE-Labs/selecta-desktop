@@ -74,6 +74,28 @@ fn current() -> [bool; 7] {
 pub fn on(flag: Flag) -> bool {
     current()[flag as usize]
 }
+// Optimized local trials exercise release defaults too. Only the stable
+// packaging path can mark a build for distribution.
+fn development(release: bool, distribution: Option<&str>, debug: bool, version: &str) -> bool {
+    !release || distribution != Some("stable") || debug || version.contains('-')
+}
+
+pub fn desktop_report(root: &Path, app_dir: &Path) -> Value {
+    let mut info = report(root);
+    info["development"] = json!(development(
+        release(),
+        option_env!("SELECTA_DISTRIBUTION"),
+        cfg!(debug_assertions),
+        env!("CARGO_PKG_VERSION"),
+    ));
+    info["installation"] = if selecta_room::version::installed(app_dir) {
+        json!("installed")
+    } else {
+        json!("portable")
+    };
+    info
+}
+
 pub fn report(root: &Path) -> Value {
     let now = current();
     let next = resolve(release(), &saved(root));
@@ -118,6 +140,15 @@ pub fn set(root: &Path, name: &str, value: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_packages_distinguish_release_settings_from_local_trials() {
+        assert!(!development(true, Some("stable"), false, "1.0.0"));
+        assert!(development(true, None, false, "1.0.0"));
+        assert!(development(true, Some("trial"), false, "1.0.0"));
+        assert!(development(false, Some("stable"), false, "1.0.0"));
+        assert!(development(true, Some("stable"), true, "1.0.0"));
+        assert!(development(true, Some("stable"), false, "1.0.0-dev"));
+    }
     #[test]
     fn release_hides_unconfirmed_features_and_ignores_overrides() {
         let names = [

@@ -1,24 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { Icon, type Glyph } from "./icons";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
 import { ariaKeys } from "./shortcuts";
+import { lacking, type MenuItems } from "./menu-actions";
 
-type Item = {
-  id?: string;
-  name: string;
-  run: () => void;
-  icon?: Glyph;
-  key?: string;
-  unavailable?: boolean;
-  selected?: boolean;
-  hidden?: boolean;
-};
-// The website marks items whose feature it lacks (web/PARITY.md, menu
-// items) with the reason; Selecta for Windows defines no such function.
-const lacking = (item: Item) =>
-  (
-    globalThis as { selectaUnavailable?: (item: string) => string | undefined }
-  ).selectaUnavailable?.(item.id ?? item.name);
-export function MenuBar({ items }: { items: Record<string, Item[]> }) {
+export function MenuBar({ items }: { items: MenuItems }) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, pick] = useState("");
   const [expanded, expand] = useState(false);
@@ -99,6 +84,18 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
         ref={trigger}
         className="bare menuTrigger"
         aria-expanded={expanded}
+        aria-controls="app-menus"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown") return;
+          e.preventDefault();
+          e.stopPropagation();
+          expand(true);
+          requestAnimationFrame(() =>
+            root.current
+              ?.querySelector<HTMLButtonElement>(".menuBar > div > button")
+              ?.focus(),
+          );
+        }}
         onClick={() => {
           if (expanded) close();
           else expand(true);
@@ -106,7 +103,12 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
       >
         Menu
       </button>
-      <div className="menuBar" role="menubar" aria-label="Application">
+      <div
+        className="menuBar"
+        id="app-menus"
+        role="menubar"
+        aria-label="Application"
+      >
         {all.map((m) => (
           <div
             key={m}
@@ -132,33 +134,44 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
               {m}
             </button>
             {menu === m && (
-              <div role="menu" className="menuList">
-                {shown(m).map((item) => (
-                  <button
-                    key={item.name}
-                    data-id={item.id}
-                    role={
-                      item.selected == null ? "menuitem" : "menuitemcheckbox"
-                    }
-                    aria-checked={item.selected}
-                    disabled={item.unavailable || !!lacking(item)}
-                    data-hint={lacking(item)}
-                    aria-keyshortcuts={ariaKeys(item.key)}
-                    onClick={() => {
-                      close();
-                      item.run();
-                    }}
-                  >
-                    {item.selected ? (
-                      <Icon name="check" />
-                    ) : item.icon ? (
-                      <Icon name={item.icon} />
+              <div
+                role="menu"
+                aria-label={m}
+                className="menuList"
+                data-agent-secret={m === "Profiles" ? "" : undefined}
+              >
+                {shown(m).map((item, i) => (
+                  <Fragment key={item.id ?? item.name}>
+                    {typeof item.separate === "string" ? (
+                      <div className="menuGroup">{item.separate}</div>
                     ) : (
-                      <i />
+                      i > 0 && item.separate && <hr />
                     )}
-                    {item.name}
-                    {item.key && <kbd aria-hidden="true">{item.key}</kbd>}
-                  </button>
+                    <button
+                      data-id={item.id}
+                      role={
+                        item.selected == null ? "menuitem" : "menuitemcheckbox"
+                      }
+                      aria-checked={item.selected}
+                      disabled={item.unavailable || !!lacking(item)}
+                      data-hint={lacking(item)}
+                      aria-keyshortcuts={ariaKeys(item.key)}
+                      onClick={(event) => {
+                        close();
+                        item.run(event.nativeEvent);
+                      }}
+                    >
+                      {item.selected ? (
+                        <Icon name="check" />
+                      ) : item.icon ? (
+                        <Icon name={item.icon} />
+                      ) : (
+                        <i />
+                      )}
+                      {item.name}
+                      {item.key && <kbd aria-hidden="true">{item.key}</kbd>}
+                    </button>
+                  </Fragment>
                 ))}
               </div>
             )}

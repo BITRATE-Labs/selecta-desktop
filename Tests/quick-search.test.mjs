@@ -9,6 +9,8 @@ import {
 
 globalThis.window = new EventTarget();
 const { module: quick } = await runnerImport("./src/quick-search.ts");
+const { module: menus } = await runnerImport("./src/menu-actions.ts");
+const { module: registry } = await runnerImport("./src/settings-registry.ts");
 const { listIndex, rankLists, rankSettings, rankTree, results, stepFilter } =
   quick;
 
@@ -21,11 +23,66 @@ const shape = (rows) => rows.map((r) => r.kind);
 test("Left and right step through the filters and wrap", () => {
   const walk = (by) => {
     const seen = ["all"];
-    for (let i = 0; i < 4; i++) seen.push(stepFilter(seen.at(-1), by));
+    for (let i = 0; i < quick.filters.length; i++)
+      seen.push(stepFilter(seen.at(-1), by));
     return seen;
   };
-  assert.deepEqual(walk(1), ["all", "tracks", "playlists", "settings", "all"]);
-  assert.deepEqual(walk(-1), ["all", "settings", "playlists", "tracks", "all"]);
+  const order = ["all", "tracks", "playlists", "actions", "settings", "all"];
+  assert.deepEqual(walk(1), order);
+  assert.deepEqual(walk(-1), order.toReversed());
+});
+
+test("Every settings section can be opened by name, including Advanced", () => {
+  const tabs = quick.settingDestinations([], "");
+  assert.deepEqual(
+    tabs.map(({ tab }) => tab),
+    registry.sections.map(([tab]) => tab),
+  );
+  for (const [tab, label] of registry.sections) {
+    for (const q of [label, "settings " + label, label + " preferences"]) {
+      assert.equal(quick.settingDestinations([], q)[0]?.tab, tab, q);
+    }
+  }
+  assert.equal(quick.settingDestinations([], "settings")[0].key, "settings");
+  assert.deepEqual(quick.settingDestinations([], "key lock"), []);
+});
+
+test("Only enabled navigation appears in Actions and running it uses the menu handler", () => {
+  let opened = 0;
+  const find = "view display";
+  const run = () => opened++;
+  const items = {
+    View: [
+      { name: "Tools…", id: "open-tools", key: "?", find, run },
+      { name: "Reset", run },
+      { name: "Start", hidden: true, find, run },
+      { name: "Pause", unavailable: true, find, run },
+      { name: "Desktop…", id: "device", find, run },
+    ],
+  };
+  globalThis.selectaUnavailable = (id) =>
+    id === "device" ? "Desktop only" : undefined;
+  try {
+    const actions = menus.menuActions(items);
+    assert.deepEqual(
+      actions.map((a) => a.label),
+      ["Tools"],
+    );
+    assert.equal(quick.rankActions(actions, "display TO").length, 1);
+    assert.equal(quick.rankActions(actions, "reset").length, 0);
+    assert.equal(quick.rankActions(actions, "!!!").length, 0);
+    assert.deepEqual(results("all", "", [], [], [], actions), []);
+    const [hit] = results("actions", "", [], [], [], actions);
+    assert.equal(hit.id, "action:open-tools");
+    assert.equal(hit.action.shortcut, "?");
+    assert.equal(opened, 0);
+    hit.action.run();
+    assert.equal(opened, 1);
+    items.View[0].unavailable = true;
+    assert.deepEqual(menus.menuActions(items), []);
+  } finally {
+    delete globalThis.selectaUnavailable;
+  }
 });
 
 test("Every list in the library tree can be found, in tree order", () => {
@@ -114,6 +171,33 @@ test("The tree's search puts a friend's exact name before the source in view", (
     "here-folder",
     "rest",
   ]);
+});
+
+test("descriptions find real controls without turning unrelated music queries into settings", () => {
+  const rows = registry.rows.filter((row) => row.section);
+  for (const [query, key] of [
+    ["start the first song when I double-click", "load.practicePlay"],
+    ["stop playing automatically", "load.practicePlay"],
+    ["the thing that plays when i click twice", "load.practicePlay"],
+    ["autopaly", "load.practicePlay"],
+    ["make the deck waves taller", "view.overviewHeight"],
+    ["more songs on screen", "view.dense"],
+    ["turn up the volume when I play alone", "solo_fader"],
+    ["make the track name sit further behind the playhead", "view.trackOffset"],
+    ["jump to drops with cue buttons", "stop_sections"],
+    ["choose a deck automatically", "smart_load"],
+    ["turn the glow around play off", "view.playPulse"],
+  ])
+    assert.equal(rankSettings(rows, query)[0]?.key, key, query);
+  for (const name of ["night", "unrelated thing", "zzzz", "bonjour monsieur"])
+    assert.deepEqual(rankSettings(rows, name), []);
+  assert.deepEqual(
+    rankSettings(
+      rows.filter((row) => row.key !== "load.practicePlay"),
+      "autopaly",
+    ),
+    [],
+  );
 });
 
 test("Settings sort by label before other matches", () => {

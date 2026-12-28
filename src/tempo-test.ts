@@ -749,6 +749,7 @@ export async function tempoTest(
   await live(1, "fader", 1);
   notes.handoff = true;
   await click("output-master");
+  await click("bus-advanced");
   check(
     byId("bus-compressor").getAttribute("aria-checked") === "true",
     "fresh compressor",

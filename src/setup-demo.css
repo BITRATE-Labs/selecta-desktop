@@ -1,0 +1,223 @@
+.setupDemo {
+  --setup-screen: #090e15;
+  --setup-cue: #ffe390;
+  --setup-play: #5ae6a1;
+  --setup-key: #72e8dc;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  background: linear-gradient(155deg, #18212e, #090e15 80%);
+  border: 1px solid #303d4f;
+  border-radius: 5px;
+  padding: 0.8em;
+  font-size: min(1em, 2.2vh);
+  height: 9em;
+  color: var(--ink);
+}
+.setupTransport,
+.setupTracks {
+  display: grid;
+  gap: 0.4em;
+}
+.setupTransport {
+  /* Match the desk's wide Play and Cue layout, including Smart Snap. */
+  grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
+  gap: clamp(5px, 0.4em, 8px);
+  height: 100%;
+}
+.setupKey {
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  color: var(--setup-cue);
+  width: clamp(38px, 4.4em, 76px);
+  border-radius: 5px;
+  font: 750 0.82em/1 var(--mono);
+  background: var(--setup-screen);
+}
+.setupKey svg {
+  width: auto;
+  height: min(82%, 24px);
+}
+.setupKey.snap {
+  color: var(--setup-key);
+  background: color-mix(in srgb, currentColor 15%, var(--setup-screen));
+}
+.setupKey.controller {
+  color: var(--setup-screen);
+  background: var(--setup-cue);
+}
+.setupKey.play {
+  color: var(--setup-play);
+  background: color-mix(in srgb, currentColor 13%, var(--setup-screen));
+  border-radius: 8px;
+  border-width: 2px;
+}
+.setupKey.play svg {
+  width: min(55%, 36px);
+  height: auto;
+}
+.setupKey.play.running {
+  background: var(--setup-play);
+  color: var(--setup-screen);
+  box-shadow: 0 0 10px #5ae6a127;
+}
+.setupTracks,
+.setupLane {
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+}
+.setupLane {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  background: var(--setup-screen);
+  border-radius: 3px;
+}
+.setupLane > svg:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.setupMarker,
+.setupNeedle {
+  position: absolute;
+  inset: 0 auto 0 var(--start, 50%);
+  width: 2px;
+  background: var(--setup-cue);
+  box-shadow: 0 0 4px #11151b;
+}
+.setupMarker::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0.45em solid transparent;
+  border-top-color: var(--setup-cue);
+  border-left-color: var(--setup-cue);
+}
+.setupParked {
+  --start: 12.5%;
+}
+.setupParked > svg:first-child {
+  height: 72%;
+  margin-top: 1.15em;
+}
+.setupCueFlag {
+  position: absolute;
+  top: 0;
+  left: var(--start);
+  padding: 0.1em 0.5em;
+  border-radius: 0 0 3px;
+  color: var(--setup-screen);
+  background: var(--setup-cue);
+  font: 700 0.8em var(--mono);
+}
+.setupLane.preview {
+  --start: 18%;
+}
+.setupLane.preview > svg:first-child {
+  height: 72%;
+}
+.setupReturn {
+  position: absolute;
+  bottom: 4%;
+  left: 20%;
+  width: 55%;
+  height: 22%;
+  color: var(--setup-cue);
+}
+.setupNeedle {
+  background: #fff;
+  left: calc(var(--start) + 14%);
+}
+.preview .setupNeedle {
+  bottom: 28%;
+  left: var(--start);
+  background: var(--setup-cue);
+}
+.setupLoading {
+  height: 7.3em;
+  padding: 1em;
+  gap: 1.4em;
+}
+.setupLoading strong {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  width: 9em;
+  color: #79dfd5;
+}
+.setupLoading .setupDrop {
+  position: absolute;
+  left: 75%;
+  top: 0;
+  bottom: 0;
+  padding-left: 0.65em;
+  border-left: 1px dashed #a4b6c8;
+  text-shadow: 0 1px 2px #000;
+  color: #f7f9fcff;
+  font-size: 0.88em;
+}
+.setupSync {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding-top: 0.25em;
+}
+.setupSync div {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.35em 0.8em;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 0.9em;
+}
+.setupSync span {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  border: 1px solid #a98345;
+  border-radius: 2px;
+  padding: 0.15em 0.45em;
+  background: #322815;
+  color: #ffdc92;
+}
+.setupSync span::before {
+  content: "";
+  width: 0.44em;
+  height: 0.44em;
+  border-radius: 50%;
+  background: currentColor;
+}
+.setupSync span:last-of-type {
+  background: color-mix(in srgb, var(--accent) 14%, #121820);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.setupSync b {
+  font: 600 1em var(--mono);
+  text-align: right;
+}
+.setupSync strong {
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .setupLoading .setupNeedle {
+    animation: setupPlay 1.25s linear;
+  }
+  .setupStyles [aria-pressed="true"] .preview .setupNeedle {
+    animation: setupPreview 1.6s ease-in-out;
+  }
+}
+@keyframes setupPlay {
+  from {
+    left: var(--start);
+  }
+}
+@keyframes setupPreview {
+  75% {
+    left: 73%;
+  }
+}

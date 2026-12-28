@@ -1,0 +1,137 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { SnapGuide } from "../src/snap-guide.ts";
+import { buttonSnap, landmarks, effectiveBpm } from "../src/smart-snap.ts";
+
+const hz = 48000;
+const deck = (side, playing, at = 0, bpm = 120) => ({
+  id: "track" + side,
+  length: hz * 240,
+  rev: 1,
+  marks: { cue: 0, bpm, grid: 0 },
+  starts: +playing,
+  pitch: 0,
+  pos: at * hz,
+  fader: 1,
+  playing,
+  leader: side,
+  sync: false,
+  has_grid: true,
+});
+const cues = (...seconds) => ({
+  mine: {
+    cues: seconds.map((t, i) => ({ at: t * hz, key: "cue" + i, slot: i })),
+  },
+});
+const tags = new Map();
+function results() {
+  let runs = 0;
+  const guide = new SnapGuide(hz, (...args) => {
+    runs++;
+    return buttonSnap(...args);
+  });
+  return { guide, runs: () => runs };
+}
+
+test("a scrolling target follows transport packets without looking up cue pairs each time", () => {
+  const { guide, runs } = results();
+  const decks = [deck(0, true), deck(1, false)];
+  const board = { decks, tempo_master: 0 },
+    tracks = [cues(45), cues(54)];
+  for (let i = 0; i < 480; i++) {
+    if (!(i % 6)) guide.update(structuredClone(board), tracks, tags);
+    guide.advance(
+      {
+        decks: [
+          { ...decks[0], pos: i * 800, speed: 1 },
+          { ...decks[1], speed: 0 },
+        ],
+        when: 0,
+      },
+      0,
+    );
+    assert.equal(guide.destination(1), hz * 9 + i * 800);
+    assert.equal(guide.destination(1), hz * 9 + i * 800);
+  }
+  assert.equal(runs(), 1);
+});
+
+test("a seek, clock change, cue edit, loop, and replacement invalidate a guide", () => {
+  const { guide } = results();
+  const decks = [deck(0, true), deck(1, false)];
+  const board = { decks, tempo_master: 0 },
+    tracks = [cues(15), cues(23)];
+  const get = () => {
+    guide.update(board, tracks, tags);
+    guide.advance(undefined, 0);
+    return guide.destination(1);
+  };
+  assert.equal(get(), 8 * hz);
+  decks[0].pos = 16 * hz;
+  assert.equal(get(), undefined);
+  decks[0].pos = 9 * hz;
+  assert.equal(get(), 17 * hz);
+  decks[1].pitch = 25;
+  assert.equal(get(), 15.5 * hz);
+  tracks[1] = cues(33);
+  assert.equal(get(), 25.5 * hz);
+  decks[1].loop_in = hz;
+  decks[1].loop_out = 2 * hz;
+  assert.equal(get(), undefined);
+  decks[1] = deck(2, false, 0, 90);
+  tracks[1] = cues(18);
+  assert.equal(get(), 12 * hz);
+  board.tempo_master = 1;
+  decks[0].playing = false;
+  assert.equal(get(), undefined);
+});
+
+function compare(board, tracks, ticks) {
+  const { guide, runs } = results();
+  const { decks, tempo_master } = board;
+  const points = decks.map((d, i) => landmarks(d, tracks[i], true));
+  const side = decks.length - 1;
+  const speed = decks.map((d, i) => effectiveBpm(decks, i) / d.marks.bpm);
+  for (let n = 0; n < ticks; n++) {
+    guide.update(board, tracks, tags);
+    guide.advance(undefined, 0);
+    const direct = buttonSnap(decks, tempo_master, side, (i) => points[i], hz);
+    const value = guide.destination(side);
+    const error = Math.abs(value - direct?.destination);
+    if (!((value == null && !direct) || error < 1e-5))
+      assert.fail(
+        JSON.stringify({
+          n,
+          value,
+          direct,
+          times: decks.map((d) => d.pos / hz),
+          runs: runs(),
+        }),
+      );
+    for (const [i, d] of decks.entries())
+      if (d.playing) d.pos += speed[i] * 797;
+  }
+  return runs();
+}
+
+test("the line and button agree across reach, rush, score and half-time changes", () => {
+  for (const rolling of [true, false]) {
+    for (const sync of [true, false]) {
+      const d = deck(2, rolling, 2.75, 87);
+      if (sync) Object.assign(d, { sync: true, leader: 0, doubling: -1 });
+      const decks = [deck(0, true, 2, 174), deck(1, true, 2, 174), d];
+      const tracks = [
+        cues(6, 9, 12, 13, 16, 48),
+        cues(5, 12, 15, 25, 40),
+        cues(4, 5.5, 9.2, 14.3, 28, 43, 51),
+      ];
+      assert.ok(compare({ decks, tempo_master: 0 }, tracks, 1900) < 300);
+    }
+  }
+});
+test("a later cue becomes reachable and then expires even if there was no initial match", () => {
+  const decks = [deck(0, true), deck(1, false)];
+  assert.ok(
+    compare({ decks, tempo_master: 0 }, [cues(12), cues(5)], 1300) < 10,
+  );
+});

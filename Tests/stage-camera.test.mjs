@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout } from "node:timers";
 import { FrameReader, Newest } from "../src/stage-camera-reader.ts";
-import { CameraPicture, cropRect, frameBox } from "../src/stage-camera.ts";
+import {
+  CameraPicture,
+  cropRect,
+  drawCamera,
+  frameBox,
+} from "../src/stage-camera.ts";
 
 const packet = (...bytes) => {
   const out = new Uint8Array(4 + bytes.length);
@@ -242,4 +247,55 @@ test("line and glow stay inside the layer, and a circle stays round", () => {
   assert.equal(round.box[0] + round.box[2] / 2, 160);
   const logo = box({ shape: "logo" }, 320, 180, [100, 50]);
   assert.deepEqual(logo.box, [0, 10, 320, 160]);
+});
+
+test("a local frame pans toward the same edge with and without mirroring", () => {
+  const canvas = { width: 200, height: 100 };
+  const moves = [],
+    draws = [];
+  const ctx = {
+    getTransform: () => ({ a: 1, b: 0 }),
+    save() {},
+    restore() {},
+    beginPath() {},
+    roundRect() {},
+    clip() {},
+    translate: (x, y) => moves.push(["translate", x, y]),
+    scale: (x, y) => moves.push(["scale", x, y]),
+    drawImage: (...args) => draws.push(args),
+  };
+  const zone = {
+    shape: "full",
+    border: 0,
+    glow: 0,
+    zoom: 1,
+    panX: 0.5,
+    panY: 0,
+  };
+  function draw(mirror) {
+    moves.length = 0;
+    drawCamera(
+      ctx,
+      { ...zone, mirror },
+      100,
+      100,
+      1,
+      "#fff",
+      undefined,
+      { playing: false },
+      0,
+      { canvas, number: 3 },
+    );
+    assert.equal(ctx.globalAlpha, 1);
+  }
+  draw(false);
+  assert.deepEqual(moves, [["translate", 0, 0]]);
+  assert.deepEqual(draws.pop(), [canvas, -75, 0, 200, 100]);
+  draw(true);
+  assert.deepEqual(moves, [
+    ["translate", 0, 0],
+    ["translate", 100, 0],
+    ["scale", -1, 1],
+  ]);
+  assert.deepEqual(draws.pop(), [canvas, -25, 0, 200, 100]);
 });

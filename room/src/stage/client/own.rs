@@ -126,7 +126,13 @@ impl Client {
             // Clone the card only when a new lookup may be needed.
             let mut active = [None; DECKS];
             let mut decks = Vec::new();
-            for (i, d) in g.decks.iter().flatten().filter(|d| !d.failed).enumerate() {
+            for (i, d) in g
+                .decks
+                .iter()
+                .flatten()
+                .filter(|d| !d.failed && !d.card.masked)
+                .enumerate()
+            {
                 active[i] = Some(d.card.id);
                 if !self.own.contains_key(&d.card.id) {
                     decks.push((d.source, d.card.clone()));

@@ -1,0 +1,94 @@
+/* Match the pad bank and transport rows, including a fourth row when
+   the separate phrase or loop selectors are enabled. */
+.widePads {
+  display: none;
+}
+@container deck (min-width: 76rem) and (min-height: 13.5rem) {
+  .deck .instruments.withBank:has(.widePads) {
+    grid-template-columns:
+      var(--transport) clamp(31rem, 33cqw, 41rem) var(--tools)
+      minmax(0, 1fr);
+  }
+  .deck .instruments.withBank:has(.widePads) .bank {
+    grid-column: 2;
+    max-width: none;
+  }
+  .deck .instruments.withBank:has(.widePads) .bankModes {
+    max-width: none;
+  }
+  .deck .instruments.withBank:has(.widePads) .loopPads {
+    grid-column: 2/5;
+  }
+  .widePads {
+    display: flex;
+    grid-column: 4;
+    grid-row: 1/4;
+    gap: var(--space);
+    min-width: 0;
+    padding: 2px;
+  }
+  .deckColumn[data-inward] .widePads {
+    flex-direction: row-reverse;
+  }
+  .quickBank {
+    flex: 1;
+    display: grid;
+    container: quick / inline-size;
+    min-width: 0;
+    grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
+    gap: var(--pad-gap);
+  }
+  .bankCaption {
+    display: flex;
+    align-items: center;
+    gap: 0.55em;
+    font-weight: 650;
+    font-size: 1.22rem;
+    color: var(--ink);
+    padding-inline: 0.45em;
+    border-bottom: 1px solid color-mix(in srgb, var(--color) 37%, #313c4b);
+  }
+  .bankCaption small {
+    font-weight: 500;
+    font-size: 1.06rem;
+    color: var(--muted);
+  }
+  .quickBank .bankKeys button {
+    font-size: clamp(10px, min(1.35rem, 6.7cqw, 10cqh), 18px);
+    background: #222a35;
+    border-color: #374352;
+  }
+  .quickBank .bankKeys button:enabled:hover {
+    border-color: var(--color);
+    background: #303a4a;
+  }
+  .quickBank .bankKeys .assigned {
+    color: var(--color);
+    border-color: color-mix(in srgb, var(--color) 65%, #25303b);
+    background: color-mix(in srgb, var(--color) 12%, #111921);
+  }
+  .quickBank.hot button small {
+    font-size: 0.87em;
+    color: var(--muted);
+  }
+  .quickBank.hot .assigned span {
+    font-size: 1.1rem;
+  }
+  .quickBank .bankKeys button:enabled:active {
+    color: var(--color-ink);
+    background: var(--color);
+  }
+}
+@container quick (max-width: 24rem) {
+  .quickBank.hot .assigned small {
+    display: none;
+  }
+}
+@container deck (min-width: 76rem) and (min-height: 22rem) {
+  .deck .instruments.withBank:has(.widePads) {
+    --transport: clamp(72px, 37cqh, 104px);
+  }
+  .deck .instruments.withBank:has(.widePads) .transport .play > svg {
+    width: min(58cqw, 40cqh, 51px);
+  }
+}

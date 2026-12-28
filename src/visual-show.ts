@@ -1,5 +1,7 @@
 import type { Direction } from "./shader/director";
-import { parseLayout, type Zone } from "./stage-layout.ts";
+import { parseLayout, uprightPillars, type Zone } from "./stage-layout.ts";
+import { isVisualClip, validMedia } from "./visual-media.ts";
+export { validMedia };
 
 export type Venue = "simple" | "orbit";
 export type VisualScene = {
@@ -35,7 +37,16 @@ export type Draft = {
   tags: Record<string, Tag>;
   selected: string[];
 };
+export type SavedLayout = {
+  id: string;
+  venue: Venue;
+  name: string;
+  layout: VisualScene;
+};
+export type SavedLayouts = { revision: number; items: SavedLayout[] };
 export type Inventory = {
+  savedLayouts?: SavedLayouts;
+  savedLayoutsError?: string;
   media: string[];
   layouts: Record<string, VisualScene>;
   shows: Partial<Record<Venue, Program>>;
@@ -43,10 +54,6 @@ export type Inventory = {
   logo?: { src: string | null; on: boolean; size: number; mark?: boolean };
   director?: Direction;
 };
-export const validMedia = (name: string) =>
-  /^(?:[a-z0-9-]{1,40}\.(?:png|webp|jpe?g)|[A-Za-z0-9_-][A-Za-z0-9._-]{0,73}\.webm)$/.test(
-    name,
-  );
 export const hasWebcam = (s?: VisualScene) =>
   !!s?.zones.some((z) => z.content === "webcam");
 export const sceneTargets = (s: VisualScene) =>
@@ -141,12 +148,13 @@ export function assign(
   const scene = shaderId(file);
   if (scene) {
     // Pillars side by side show one wide picture between them.
-    const pillars = s.zones.filter(
+    const zones = uprightPillars(s.zones, ...s.size, ids);
+    const pillars = zones.filter(
       (z) => ids.includes(z.id) && z.style === "pillar",
     );
     return {
       ...s,
-      zones: s.zones.map((z) => {
+      zones: zones.map((z) => {
         if (!ids.includes(z.id) || z.id === "dmx") return z;
         const next: typeof z = { ...z, content: "shader", scene };
         delete next.src;
@@ -167,7 +175,7 @@ export function assign(
       ids.includes(z.id) && z.id !== "dmx"
         ? {
             ...z,
-            content: file.endsWith(".webm") ? "clip" : "image",
+            content: isVisualClip(file) ? "clip" : "image",
             src: file,
             ...(z.content === "shader" && { intensity: undefined }),
           }
@@ -175,6 +183,19 @@ export function assign(
     ),
   };
 }
+function validBanks(banks: Draft["banks"]) {
+  return (
+    Array.isArray(banks) &&
+    banks.every(
+      (b) =>
+        b &&
+        typeof b.name === "string" &&
+        Array.isArray(b.clips) &&
+        b.clips.every((c) => typeof c === "string"),
+    )
+  );
+}
+
 export function loadVenue(
   venue: Venue,
   data: Inventory,
@@ -198,24 +219,18 @@ export function loadVenue(
   if (
     stored &&
     (!matches(stored.draft) ||
-      !Array.isArray(stored.banks) ||
-      !stored.banks.every(
-        (b) =>
-          b &&
-          typeof b.name === "string" &&
-          Array.isArray(b.clips) &&
-          b.clips.every((c) => typeof c === "string"),
-      ) ||
+      !validBanks(stored.banks) ||
       !Array.isArray(stored.selected) ||
       !Number.isInteger(stored.bank))
   )
     throw Error(
       "Invalid saved draft for " + venue + ". Check visuals-library.json.",
     );
-  const draft =
-    stored && matches(stored.draft)
-      ? stored.draft
-      : (program?.layout ?? fallback);
+  const restore = (s: VisualScene) => {
+    const zones = uprightPillars(s.zones, ...s.size);
+    return zones === s.zones ? s : { ...s, zones };
+  };
+  const draft = stored?.draft ?? program?.layout ?? fallback;
   const banks =
     stored?.banks
       ?.filter((b) => typeof b.name === "string" && Array.isArray(b.clips))
@@ -226,8 +241,8 @@ export function loadVenue(
     (id) => id !== "dmx" && draft.zones.some((z) => z.id === id),
   );
   return {
-    draft,
-    program,
+    draft: restore(draft),
+    program: program && { ...program, layout: restore(program.layout) },
     banks,
     bank: stored && banks[stored.bank] ? stored.bank : 0,
     tags: stored?.tags ?? {},

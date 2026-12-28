@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { localStorage } from "./window-storage.ts";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  performanceMode,
+  watchPendingStream,
+  startPerformanceStream,
+} from "./performance-stream";
 import { importLabels, queueLabel, type SessionTake } from "./session-label";
 import {
   clock,
@@ -10,7 +16,7 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
-import { setSetting, useSetting } from "./settings-store";
+import { getSetting, setSetting, useSetting } from "./settings-store";
 
 export function readRecordedSet(key: string, recover = true) {
   return send<SessionTake | null>("recordings", {
@@ -144,7 +150,11 @@ export function useRecordingFormat() {
     automatic: "__TAURI_INTERNALS__" in window && automatic,
     setAutomatic: (value: boolean) => setSetting("record.auto", value),
     performance: useSetting("record.performance"),
-    setPerformance: (value: boolean) => setSetting("record.performance", value),
+    setPerformance: (value: boolean, gesture?: Event) => {
+      const previous = getSetting("record.performance");
+      setSetting("record.performance", value);
+      void startPerformanceStream(gesture, previous, value).catch(complain);
+    },
     change: (value: Format) => setSetting("record.format", value),
   };
 }
@@ -184,6 +194,13 @@ export function RecordingMode({
   ReturnType<typeof useRecordingFormat>,
   "performance" | "setPerformance"
 > & { prefix?: string }) {
+  const mode = useSyncExternalStore(watchPendingStream, performanceMode);
+  const goLive =
+    performance || mode === "off"
+      ? ""
+      : mode === "always"
+        ? "Performance · Go live automatically"
+        : "Performance · Ask before going live";
   return (
     <div
       className="recordModes"
@@ -196,10 +213,15 @@ export function RecordingMode({
           type="button"
           key={name}
           data-id={prefix + "-" + name.toLowerCase()}
-          aria-label={name}
+          aria-label={i === 1 && goLive ? goLive : name}
           aria-pressed={performance === (i === 1)}
-          data-hint={i === 1 ? "In set history" : "Not in set history"}
-          onClick={() => setPerformance(i === 1)}
+          data-stream-ready={
+            i === 1 && mode === "always" && !performance ? true : undefined
+          }
+          data-hint={
+            i === 1 ? goLive || "In set history" : "Not in set history"
+          }
+          onClick={(e) => setPerformance(i === 1, e.nativeEvent)}
         >
           <span>{name}</span>
           <small aria-hidden="true">{i === 1 ? "Perf" : "Prac"}</small>

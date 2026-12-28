@@ -1,5 +1,19 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
+import {
+  watchPendingStream,
+  pendingStreamName,
+  performanceMode,
+  disarmStream,
+  pendingStreamAlways,
+  askBeforeStreaming,
+} from "./performance-stream";
 import { Pop } from "./widgets";
+import {
+  OnPerformance,
+  selectPerformance,
+  streamPolicy,
+  type Policy,
+} from "./perform-live";
 import { destinationName } from "./destinations";
 import { control, readObs, useVisualOutput } from "./obs-connect";
 import type { Venue } from "./visual-show";
@@ -14,9 +28,13 @@ import {
   useBroadcastState,
 } from "./broadcast";
 import { defaultVideoRate, videoRates } from "./stage-delivery";
+import { browserStreamPanel } from "./stream-platform";
+import { StreamPreview } from "./stream-preview";
 import "./streaming.css";
 
 const labels = {
+  armed: "Auto",
+  ready: "Ready",
   starting: "Starting",
   live: "Live",
   reconnecting: "Reconnecting",
@@ -34,8 +52,17 @@ export function BroadcastButton({
   compact?: boolean;
   open: () => void;
 }) {
-  const state = useBroadcastState();
-  if ((compact && !state) || !("__TAURI_INTERNALS__" in window)) return null;
+  const queued = useSyncExternalStore(watchPendingStream, pendingStreamName);
+  const reported = useBroadcastState();
+  const mode = useSyncExternalStore(watchPendingStream, performanceMode);
+  const state =
+    reported ?? (mode === "always" ? "armed" : queued ? "ready" : undefined);
+  if (
+    (compact && !state) ||
+    (!browserStreamPanel && !("__TAURI_INTERNALS__" in window))
+  )
+    return null;
+  const name = browserStreamPanel ? "Stream" : "VRCDN";
   return (
     <button
       type="button"
@@ -43,10 +70,18 @@ export function BroadcastButton({
       data-id={compact ? "cast-live" : "cast-open"}
       className="castButton"
       data-state={state}
-      aria-label={state ? "VRCDN · " + labels[state] : "VRCDN"}
+      data-hint={
+        state === "armed"
+          ? "Go live when you switch to Performance"
+          : state === "ready"
+            ? "Ask before going live on Performance"
+            : undefined
+      }
+      aria-label={state ? name + " · " + labels[state] : name}
       onClick={open}
     >
-      VRCDN{state && " · " + labels[state]}
+      {name}
+      {state && " · " + labels[state]}
     </button>
   );
 }
@@ -60,7 +95,7 @@ type FormProps = {
   venue: Venue;
   busy: boolean;
   run: Run;
-  saved: (data: { profiles: Profile[]; id: number }) => void;
+  saved: (data: { profiles: Profile[]; id: number }) => Promise<void>;
   cancel?: () => void;
 };
 function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
@@ -310,6 +345,39 @@ function ActiveStream({
   );
 }
 
+export function StreamControls(props: { venue: Venue; close: () => void }) {
+  const queued = useSyncExternalStore(watchPendingStream, pendingStreamName);
+  const always = useSyncExternalStore(watchPendingStream, pendingStreamAlways);
+  const Controls = browserStreamPanel ?? StreamPanel;
+  const reported = useBroadcastState();
+  if (!queued || reported) return <Controls {...props} />;
+  return (
+    <Pop title="Stream on Performance" close={props.close}>
+      <div className="castPanel" data-agent-secret>
+        <h3>{queued}</h3>
+        <p>
+          {always
+            ? "Switching to Performance goes live with this profile while connected."
+            : "Selecta will ask before going live when you switch to Performance."}
+        </p>
+        <div className="castActions">
+          {always && (
+            <button data-id="cast-ask" onClick={askBeforeStreaming}>
+              Ask each time
+            </button>
+          )}
+          <button data-id="cast-disarm" onClick={disarmStream}>
+            Change profile
+          </button>
+          <button className="castPrimary" onClick={props.close}>
+            Done
+          </button>
+        </div>
+      </div>
+    </Pop>
+  );
+}
+
 export function StreamPanel({
   venue,
   close,
@@ -319,6 +387,7 @@ export function StreamPanel({
 }) {
   const live = useBroadcast();
   const [list, setList] = useState<Profile[]>();
+  const [preference, selectedPolicy] = useState<Policy>();
   const [id, select] = useState(live.report?.profile.id);
   const [page, setPage] = useState<Page>("pick");
   const [pending, setPending] = useState(false);
@@ -338,9 +407,12 @@ export function StreamPanel({
   };
   useEffect(() => {
     let here = true;
-    void broadcast<Profile[]>("list").then(
-      (rows) => {
-        if (here) setList(rows);
+    void Promise.all([broadcast<Profile[]>("list"), streamPolicy()]).then(
+      ([rows, policy]) => {
+        if (!here) return;
+        setList(rows);
+        select(policy.profile?.id);
+        selectedPolicy(policy);
       },
       (error) => {
         if (here) warn(String(error));
@@ -360,6 +432,13 @@ export function StreamPanel({
   // A lost start reply can leave a sender active before we know its profile.
   // The first saved profile is only a default for the picker.
   const profile = active ? live.report?.profile : selected;
+  function prefer(id: number, mode: "ask" | "off") {
+    run(async () => {
+      const next = await selectPerformance(id, mode);
+      selectedPolicy(next);
+      select(id);
+    });
+  }
   function stop() {
     run(async () => {
       await transmit();
@@ -377,10 +456,12 @@ export function StreamPanel({
           venue={venue}
           busy={busy}
           run={run}
-          saved={(next) => {
+          saved={async (next) => {
             setList(next.profiles);
+            selectedPolicy(undefined);
             select(next.id);
             home();
+            selectedPolicy(await streamPolicy());
           }}
           cancel={profile ? home : undefined}
         />
@@ -403,6 +484,7 @@ export function StreamPanel({
               onClick={() =>
                 run(async () => {
                   setList(await broadcast("forget", { id: profile.id }));
+                  selectedPolicy(await streamPolicy());
                   select(undefined);
                   home();
                 })
@@ -417,6 +499,7 @@ export function StreamPanel({
       return (
         <>
           <h3>Go live with {profile.name}?</h3>
+          <StreamPreview venue={profile.venue} />
           <Program profile={profile} />
           <p>
             Check the live picture first. A window capture can show private
@@ -452,7 +535,12 @@ export function StreamPanel({
             data-id="cast-profile"
             value={profile.id}
             disabled={busy}
-            onChange={(e) => select(Number(e.target.value))}
+            onChange={(e) =>
+              prefer(
+                Number(e.target.value),
+                preference?.mode === "off" ? "off" : "ask",
+              )
+            }
           >
             {list.map((p) => (
               <option key={p.id} value={p.id}>
@@ -485,6 +573,11 @@ export function StreamPanel({
           </button>
         </div>
         <Program profile={profile} />
+        <OnPerformance
+          policy={preference}
+          busy={busy}
+          choose={(mode) => prefer(profile.id, mode)}
+        />
         <button
           className="castPrimary"
           data-id="cast-review"

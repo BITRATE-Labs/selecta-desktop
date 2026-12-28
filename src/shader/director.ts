@@ -59,6 +59,7 @@ function between(a: string, b: string, quiet: boolean, waits: boolean) {
 export const paces = [0, 8, 16, 32, 64] as const;
 /** What the DJ sets in Visuals. */
 export type Direction = {
+  division?: import("./cells.ts").DeckSplit;
   every: number;
   /** The scenes a person switched on or off. The others are as shipped. */
   uses: Record<string, boolean>;

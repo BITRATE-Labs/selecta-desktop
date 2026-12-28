@@ -16,6 +16,7 @@ export type Computer = {
   name: string;
   online: boolean;
   synced?: number;
+  legacyLists?: boolean;
 };
 export type Offer = {
   code: string;
@@ -284,9 +285,9 @@ export async function computerLoad(
     before: number;
     emptyOnly?: boolean;
     smart?: boolean;
-    muteOnLoad?: boolean;
-    catch?: boolean;
+    soloFader?: boolean;
     allowRoom?: string;
+    showTitle?: boolean;
   },
 ) {
   const origin = computerOrigin(song.id);

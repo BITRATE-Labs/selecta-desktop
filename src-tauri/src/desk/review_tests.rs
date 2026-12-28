@@ -53,3 +53,98 @@ fn annotations_preserve_old_favorites_and_remove_only_the_chosen_point() {
     assert!(data.favorites.is_empty());
     assert!(data.points("one").is_empty());
 }
+
+#[test]
+fn opening_a_recording_does_not_skip_to_the_last_half_second() -> Result<()> {
+    let (root, desk) = agent::tests::desk("late-entry");
+    let key = "take-1000-aaaa";
+    fs::create_dir_all(desk.take_folder())?;
+    let mut live = Live::default();
+    for (i, file) in ["One.wav", "Two.wav"].into_iter().enumerate() {
+        let id = scan(&root.path().join(file))?.id;
+        let clip = desk.lib.load(id)?;
+        live.mix.board.decks[i] = Deck {
+            id,
+            length: clip.frames(),
+            playing: true,
+            fader: if i == 0 { 1. } else { 0. },
+            ..Deck::default()
+        };
+        live.mix.clips[i] = Some(clip);
+    }
+    live.recorder = Some(Recorder::start(
+        desk.take_dir(key)?,
+        true,
+        false,
+        Actor::Solo,
+        &live.mix,
+    )?);
+    let at = 3 * u64::from(RATE) / 2;
+    let change = Change::new(1, Op::Fader, 1.).on(&live.mix.board.decks[1]);
+    let mut board = live.mix.board;
+    board.advance(at);
+    board.apply(Actor::Solo, change)?;
+    live.mix.queue(Prepared {
+        event: Event {
+            at,
+            seq: 1,
+            who: Actor::Solo,
+            change,
+            board,
+        },
+        clips: live.mix.clips.clone(),
+    })?;
+    let mut audio = vec![Output::default(); 2 * RATE as usize];
+    live.render(&mut audio);
+    live.recorder.take().unwrap().close()?;
+    let opened = desk.dispatch(json!({"cmd": "review", "key": key}))?;
+    assert_eq!(opened["complete"], true);
+    let player = desk.mode.lock().review()?.clone();
+    let mut p = player.lock();
+    assert!(
+        p.history
+            .entries
+            .iter()
+            .any(|e| e.side == 1 && e.start == at)
+    );
+    let initial = p.cursor;
+    p.playing = true;
+    let mut heard = vec![Output::default(); RATE as usize];
+    p.render(&mut heard);
+    assert!(p.playing, "started at {initial}, stopped at {}", p.cursor);
+    assert_eq!(initial, 0);
+    assert!(heard.iter().zip(&audio).all(|(a, b)| a.master == b.master));
+    Ok(())
+}
+
+#[test]
+fn a_review_waits_for_a_real_output_even_when_the_live_clock_continues() -> Result<()> {
+    let (_root, desk) = agent::tests::desk("review-output");
+    let key = "take-1000-aaaa";
+    fs::create_dir_all(desk.take_folder())?;
+    takes::tests::record(&desk, key, false)?;
+    desk.finish()?;
+    desk.dispatch(json!({"cmd": "review", "key": key}))?;
+    let player = desk.mode.lock().review()?.clone();
+    let listen = |playing| desk.dispatch(json!({"cmd": "listen", "key": key, "playing": playing}));
+    {
+        let mut output = desk.audio.status.lock();
+        output.running = false;
+        output.continuing = true;
+    }
+    assert!(listen(true).unwrap_err().to_string().contains("Audio"));
+    listen(false)?;
+    // Releasing a drag must still commit the seek if the device was lost.
+    let seek = desk.dispatch(json!({"cmd":"seek","key":key,"at":10,"playing":true}));
+    assert!(seek.unwrap_err().to_string().contains("Audio"));
+    assert_eq!(player.lock().cursor, 10);
+    assert!(!player.lock().playing);
+    {
+        let mut output = desk.audio.status.lock();
+        output.running = true;
+        output.continuing = false;
+        output.error = "Phones disconnected".into();
+    }
+    listen(true)?;
+    Ok(())
+}

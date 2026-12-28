@@ -1,11 +1,11 @@
-// Equal dB steps stay equally spaced. Channel meters run from -45 to
-// +3 dBFS: full scale sits 15/16 of the way up and the top 3 dB show boosts
-// from trim and EQ. The bar is short-term RMS, so its colour bands are set
-// for average level, about 8 dB under the peaks of a loud master. The peak
-// line is coloured by its own peak thresholds instead.
-// The master and headphone outputs keep their own calibrated -48..0 dB scale.
+// Channel processing uses floating point. Reconstructed peaks can pass
+// 0 dBFS at unity, well before the output bus. Leave room for trim and EQ.
+// This changes only the channel display. Master and phones keep -48..0.
+const channelTop = 8;
+const channelPeakRed = 5.5;
+const channelAverageRed = -0.5;
 export function channelHeight(db: number) {
-  return Math.min(1, Math.max(0, (db + 45) / 48));
+  return Math.min(1, Math.max(0, (db + 45) / (45 + channelTop)));
 }
 const outputHeight = (db: number) => Math.min(1, Math.max(0, 1 + db / 48));
 export function meterHeight(sample: number, channel: boolean) {
@@ -23,10 +23,14 @@ const colors = [
   "#f58c45",
   "#ff5759",
 ];
-export function meterBands(channel: boolean) {
-  const limits = channel
-    ? [-30, -18, -12, -7, -5, -3, 3]
-    : [-24, -12, -9, -6, -2, 0];
+export function meterBands(channel: boolean, peakOnly = false) {
+  // The body usually shows 80 ms RMS. On old recordings with peaks only,
+  // match the peak line so neither half gives a false red indication.
+  const limits = !channel
+    ? [-24, -12, -9, -6, -2, 0]
+    : peakOnly
+      ? [-30, -18, -12, -6, -1, channelPeakRed, channelTop]
+      : [-30, -18, -12, -8, -6, channelAverageRed, channelTop];
   let prior = 0;
   return limits.map((db, i) => {
     const next = channel ? channelHeight(db) : outputHeight(db);
@@ -35,10 +39,9 @@ export function meterBands(channel: boolean) {
     return band;
   });
 }
-// Peak line thresholds: [yellow, orange, red] in dB. A channel peak turns
-// red past full scale. The master's follow its own bands and clip at 0 dB.
+// Yellow, orange and red thresholds in dB, independent of the RMS bar.
 const marks = {
-  channel: [-6, -1, 0].map(channelHeight),
+  channel: [-6, -1, channelPeakRed].map(channelHeight),
   output: [-9, -2, 0].map(outputHeight),
 };
 export function peakColor(level: number, channel: boolean) {

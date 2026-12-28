@@ -1,3 +1,4 @@
+import { sections as songSections } from "./anatomy";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { clock, HZ, type PhraseMarker, type Song } from "./api";
 import { Icon } from "./icons";
@@ -52,10 +53,14 @@ export function Line({
   const node = useRef<HTMLCanvasElement>(null);
   const start = at + (view - 8) * step,
     span = 32 * step;
+  const sections = useMemo(
+    () =>
+      waveSections(rows, true, true, songSections(rows, sound.frames, step)),
+    [rows, sound.frames, step],
+  );
   useLayoutEffect(() => {
     const canvas = node.current!;
     const painter = new Painter(canvas);
-    const sections = waveSections(rows, true, true);
     const draw = () => {
       painter.setup(
         {
@@ -103,7 +108,7 @@ export function Line({
     grid,
     cue,
     points,
-    rows,
+    sections,
     mixTags,
   ]);
   return (
@@ -124,7 +129,7 @@ export function Line({
         {!rows.some((r) => r.at === at) && (
           <option value={at}>{clock(at)}</option>
         )}
-        {rows.map((r, index) => (
+        {sections.map((r, index) => (
           <option key={index} value={r.at}>
             {sectionHint(r)} {clock(r.at)}
           </option>

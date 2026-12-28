@@ -1,6 +1,9 @@
+import { mapSplit, paneTree, bands } from "./workspace-splits";
+import { SideLibrary } from "./library-resize";
 import { createPortal } from "react-dom";
 import {
   memo,
+  useContext,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -9,7 +12,7 @@ import {
   useRef,
   useState,
   type Ref,
-  type CSSProperties,
+  type ReactNode,
   type RefObject,
 } from "react";
 import type { Song, Library, Side, DeckSlots } from "./api";
@@ -43,8 +46,8 @@ import { WindowPane } from "./library-pane";
 export { splitNames, splits } from "./library-state";
 
 const sourceNames = new Map([
-  ["other-copies", "Other copies"],
   ["recommended", "Recommended"],
+  ["hidden", "Hidden"],
   ["all", "All tracks"],
   ["local", "Local"],
   ["demo", "Practice"],
@@ -68,7 +71,7 @@ type Props = {
   preview: boolean;
   bridge: Ref<BrowserApi>;
   layoutSlot: HTMLElement | null;
-  away: boolean;
+  slide: "enter" | "away" | "";
   lib: Library;
   layout: Layout;
   ids: string;
@@ -88,7 +91,7 @@ export const Browser = memo(function Browser({
   preview,
   bridge,
   layoutSlot,
-  away,
+  slide,
   lib,
   layout,
   ids,
@@ -100,7 +103,17 @@ export const Browser = memo(function Browser({
   demo,
 }: Props) {
   const [state, set] = useState(read);
-  const mode = useSetting("browse.split") as Split;
+  const side = useContext(SideLibrary);
+  const pref = side ? "browse.sideSplit" : "browse.split";
+  const regular = useSetting("browse.split") as Split;
+  const docked = useSetting("browse.sideSplit") as Split | "auto";
+  const mode = !side
+    ? regular
+    : docked !== "auto"
+      ? docked
+      : regular === "splitX"
+        ? "splitY"
+        : regular;
   useEffect(() => {
     set((old) =>
       old.mode === mode
@@ -157,8 +170,11 @@ export const Browser = memo(function Browser({
     [allowed],
   );
   const crates = useSharedCrates();
-  const room = useMemo(() => roomBrowser(crates), [crates]);
   const catalog = useMemo(() => libraryIndex(lib), [lib]);
+  const room = useMemo(
+    () => roomBrowser(crates, catalog.items),
+    [crates, catalog],
+  );
   const computers = useComputerLists();
   const elsewhere = useMemo(
     () =>
@@ -175,15 +191,18 @@ export const Browser = memo(function Browser({
   );
 
   useSavePanes(state);
-  const resize = useCallback((mode: Split) => {
-    setSetting("browse.split", mode);
-    arrangePanes(undefined);
-    set((old) => ({
-      ...old,
-      mode,
-      active: Math.min(paneCount[mode] - 1, old.active),
-    }));
-  }, []);
+  const resize = useCallback(
+    (mode: Split) => {
+      setSetting(pref, mode);
+      arrangePanes(undefined);
+      set((old) => ({
+        ...old,
+        mode,
+        active: Math.min(paneCount[mode] - 1, old.active),
+      }));
+    },
+    [pref],
+  );
   // The event's pane wins immediately, including keyboard-initiated clicks in a
   // background WebView where focusing a field need not produce focusin.
   const activate = useCallback((i: number) => {
@@ -282,7 +301,7 @@ export const Browser = memo(function Browser({
     550,
   );
 
-  const { count, tall, wide, style } = useGrid(
+  const { count, tall, wide, style, panes } = useGrid(
     mode,
     col,
     row,
@@ -303,7 +322,7 @@ export const Browser = memo(function Browser({
       return;
     }
     const order = paneOrder(count, size, selected);
-    setSetting("browse.split", to);
+    setSetting(pref, to);
     controllerLoads.clear();
     set((old) => {
       const next = order.indexOf(old.active);
@@ -461,7 +480,7 @@ export const Browser = memo(function Browser({
   }
   return (
     <section
-      className={"crate" + (away ? " away" : "")}
+      className={"crate" + (slide ? " " + slide : "")}
       data-point="library"
       inert={!layout.library}
       aria-label="Library"
@@ -469,6 +488,7 @@ export const Browser = memo(function Browser({
       {paneSelector()}
       <div
         className="paneGrid"
+        data-axis={panes.axis}
         ref={grid}
         style={style}
         onPointerOver={
@@ -490,57 +510,73 @@ export const Browser = memo(function Browser({
           go(undefined);
         }}
       >
-        {paneIndices.slice(0, count).map((n) => (
-          <WindowPane
-            checking={checking}
-            locked={layout.locked}
-            practiceControls={
-              !shared ? (
-                <>
-                  {lib.demos.length >= 2 && (
-                    <button
-                      className="bare pairDemo"
-                      data-id={n === 0 ? "demo" : undefined}
-                      aria-label="Load demo pair"
-                      disabled={!can[0] || !can[1]}
-                      onClick={demo}
-                    >
-                      <Icon name="loadPair" size={15} />
-                    </button>
-                  )}
-                </>
-              ) : null
-            }
-            preview={preview}
-            local={local}
-            hovered={
-              local && n === state.active
-                ? byId.get(lib.catalog?.native_ids?.[held]?.id ?? held)
-                : undefined
-            }
-            key={state.panes[n].identity}
-            lib={lib}
-            pane={state.panes[n]}
-            number={n}
-            active={n === state.active}
-            activate={activate}
-            change={change}
-            loaded={loaded}
-            can={can}
-            put={put}
-            room={room}
-            elsewhere={elsewhere}
-            catalog={catalog}
-            keys={keys}
-            xml={xml}
-            music={music}
-            camelot={layout.camelot}
-            dense={layout.dense}
-            showFilters={layout.filters}
-            bind={bind}
-            focus={n === state.active ? level : undefined}
-          />
-        ))}
+        {mapSplit<Side, ReactNode>(
+          panes,
+          (n) => (
+            <WindowPane
+              checking={checking}
+              locked={layout.locked}
+              practiceControls={
+                !shared ? (
+                  <>
+                    {lib.demos.length >= 2 && (
+                      <button
+                        className="bare pairDemo"
+                        data-id={n === 0 ? "demo" : undefined}
+                        aria-label="Load demo pair"
+                        disabled={!can[0] || !can[1]}
+                        onClick={demo}
+                      >
+                        <Icon name="loadPair" size={15} />
+                      </button>
+                    )}
+                  </>
+                ) : null
+              }
+              preview={preview}
+              local={local}
+              hovered={
+                local && n === state.active
+                  ? byId.get(lib.catalog?.native_ids?.[held]?.id ?? held)
+                  : undefined
+              }
+              key={state.panes[n].identity}
+              lib={lib}
+              pane={state.panes[n]}
+              number={n}
+              active={n === state.active}
+              activate={activate}
+              change={change}
+              loaded={loaded}
+              can={can}
+              put={put}
+              room={room}
+              elsewhere={elsewhere}
+              catalog={catalog}
+              keys={keys}
+              xml={xml}
+              music={music}
+              camelot={layout.camelot}
+              dense={layout.dense}
+              showFilters={layout.filters}
+              bind={bind}
+              focus={n === state.active ? level : undefined}
+            />
+          ),
+          (node, children) =>
+            node === panes ? (
+              children
+            ) : (
+              <div
+                className="paneBand"
+                key={node.key}
+                data-axis={node.axis}
+                style={bands(node.axis, node.weights ?? [1])}
+              >
+                {children}
+              </div>
+            ),
+        )}
         {wide && grip(0)}
         {tall && grip(-1)}
       </div>
@@ -568,11 +604,7 @@ function useGrid(
       delete main.dataset.paneRows;
     };
   }, [twoRows, grid]);
-  const sections = (cut: number) => cut + "fr " + (1 - cut) + "fr";
-  const style: CSSProperties = {
-    gridTemplateColumns: wide ? sections(col) : "1fr",
-    gridTemplateRows: tall ? sections(row) : "1fr",
-  };
-
-  return { count, tall, wide, style };
+  const panes = paneTree(mode, col, row);
+  const style = bands(panes.axis, panes.weights ?? [1]);
+  return { count, tall, wide, style, panes };
 }

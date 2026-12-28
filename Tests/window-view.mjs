@@ -1,4 +1,4 @@
-// Shortcuts in the menus, the Settings key, the four stem buttons, Stop all
+// Shortcuts in the menus, the Settings key, the four stem buttons, Play all, Stop all
 // and Unload all, and the library sliding in and out, in the real UI with a
 // fake desk in headless Edge. Run `npm run build` first.
 // Usage: node Tests/window-view.mjs [png folder]
@@ -12,28 +12,58 @@ const suite = viewFixture("window", process.argv[2]);
 // Playing decks with a waveform, and a count of what the lanes draw.
 const moving = `
 const plain=__TAURI_INTERNALS__.invoke;
-const bars=()=>{const out=new Uint8Array(45000*6);for(let i=0;i<45000;i++){const beat=(i/150*2.9)%1,hit=Math.exp(-5*beat);out.set([240,240*(.35+.6*hit),180*hit+40,120*hit+30],i*4);out.set([128+119*hit,128-119*hit],45000*4+i*2)}return out.buffer};
 __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
-  if(cmd==="waveform")return bars();
   if(cmd!=="transport_view")return plain(cmd,a);
   const at=Math.round(performance.now()*48);
   return {at,load:[12,31],levels:snap.view.levels,decks:snap.view.board.decks.map(d=>({id:d.id,rev:1,pos:d.pos+(d.playing?at:0),speed:d.playing?1:0,remaining:0,loop_in:0,loop_out:0,starts:1}))};
 };
 // The lanes are drawn in a worker: it says when it did.
 const lanes=window.lanes=[];new BroadcastChannel("lanes").onmessage=e=>lanes.push(e.data);
+const orders=window.testOrder={requests:0,active:0,hold:false,held:0};
 const Plain=Worker;window.Worker=class extends Plain{constructor(url,options){
-  super(URL.createObjectURL(new Blob(['import "'+new URL(url,location)+'";const c=new BroadcastChannel("lanes"),p=OffscreenCanvasRenderingContext2D.prototype,d=p.drawImage;let last=0;p.drawImage=function(...a){const at=performance.timeOrigin+performance.now();if(at-last>4)c.postMessage(last=at);return d.apply(this,a)}'],{type:"text/javascript"})),options)}};
+  const sort=options?.name==="Track order";
+  super(sort?url:URL.createObjectURL(new Blob(['import "'+new URL(url,location)+'";const c=new BroadcastChannel("lanes"),p=OffscreenCanvasRenderingContext2D.prototype,d=p.drawImage;let last=0;p.drawImage=function(...a){const at=performance.timeOrigin+performance.now();if(at-last>4)c.postMessage(last=at);return d.apply(this,a)}'],{type:"text/javascript"})),options);
+  if(sort){
+    orders.active++;this.sorting=true;
+    this.addEventListener("message",event=>{
+      if(orders.hold){orders.held++;event.stopImmediatePropagation()}
+    })
+  }
+}
+postMessage(...args){
+  if(this.sorting)orders.requests++;
+  super.postMessage(...args)
+}
+terminate(){if(this.sorting){orders.active--;this.sorting=false}super.terminate()}};
 // Every frame of one slide, and when the lanes were drawn in that time.
 window.slide=async()=>{
   const start=performance.now(),rows=[];lanes.length=0;
+  const opening=!document.querySelector(".crate");let mounted,usable,both,started;
+  const watch=new MutationObserver(()=>{
+    if(opening&&document.querySelector(".crate [data-track]")){
+      mounted=Math.round(performance.now()-start);watch.disconnect()
+    }
+  });
+  if(opening)watch.observe(document.querySelector("main"),{childList:true,subtree:true});
   let ended;const end=e=>{if(e.target.matches(".crate"))ended=true};addEventListener("transitionend",end);
   document.querySelector("[data-id=toggleLibrary]").click();
   await new Promise(ok=>{const step=()=>{const now=performance.now()-start,c=document.querySelector(".crate"),t=c&&getComputedStyle(c).transform;
+    if(opening&&!rows.length)
+      started=!!ended||!!c?.getAnimations().some(a=>a.transitionProperty==="transform");
     rows.push([Math.round(now),c?t==="none"?0:Math.round(+t.split(",")[5].slice(0,-1)):null,document.querySelector(".stacked").offsetHeight]);
-    ended||now>30000?ok():requestAnimationFrame(step)};requestAnimationFrame(step)});
+    if(opening&&c&&both==null){
+      const ready=[...c.querySelectorAll("[data-pane]")].filter(p=>{
+        const track=p.querySelector("[data-track]"),r=track?.getBoundingClientRect();
+        return r&&track.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+      }).length;
+      if(ready&&usable==null)usable=Math.round(performance.now()-start);
+      if(ready===2)both=Math.round(performance.now()-start);
+    }
+    (ended&&(!opening||both!=null))||now>30000?ok():requestAnimationFrame(step)};requestAnimationFrame(step)});
+  watch.disconnect();
   await new Promise(ok=>setTimeout(ok,300));
   removeEventListener("transitionend",end);
-  return {ended,rows,lanes:lanes.map(t=>Math.round(t-performance.timeOrigin-start))}};`;
+  return {ended,rows,started,mounted,usable,both,lanes:lanes.map(t=>Math.round(t-performance.timeOrigin-start))}};`;
 const session = await openWindow(suite);
 try {
   const { server, edge, call, e, shot, size } = session;
@@ -69,6 +99,57 @@ try {
   });
   await size(1440, 900);
   await open("?library=60&playing");
+
+  const early = 'document.querySelector("[data-id=live-entry]")';
+  assert.equal(await e(early + '.getAttribute("aria-pressed")'), "false");
+  await click("live-entry");
+  await until(early + '.textContent==="1 phrase early"');
+  for (const [w, h] of [
+    [1024, 720],
+    [1280, 720],
+    [1440, 900],
+  ]) {
+    await size(w, h);
+    await delay(130);
+    assert.ok(
+      await e(
+        `(()=>{const r=${early}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.height>0&&r.bottom<=innerHeight})()`,
+      ),
+    );
+  }
+  await click("live-load");
+  await until("!" + early);
+  await click("live-load");
+  await until(early + '?.getAttribute("aria-pressed")==="true"');
+  await click("live-entry");
+
+  await key("f", "KeyF", 2);
+  await until("document.activeElement?.dataset.id==='quick-find'");
+  await call("Input.insertText", { text: "search again" });
+  await key("k", "KeyK", 2);
+  assert.deepEqual(
+    await e(
+      "[document.activeElement.selectionStart,document.activeElement.selectionEnd,document.querySelectorAll('dialog[open]').length]",
+    ),
+    [0, 12, 1],
+  );
+  await e(
+    "document.querySelector('dialog[open] .popHead button[aria-label=Close]').click()",
+  );
+  await until("!document.querySelector('dialog[open]')");
+  // A native text menu is allowed. A waveform or an image gets no browser menu.
+  assert.deepEqual(
+    await e(`(()=>{
+    const allowed=el=>el.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+    const dummy=document.createElement("img");
+    document.body.append(dummy);
+    dummy.addEventListener("contextmenu", e=>e.stopPropagation());
+    const results=[allowed(document.querySelector("input[aria-label=Search]")),allowed(dummy),
+      dummy.dispatchEvent(new Event("dragstart",{bubbles:true,cancelable:true}))];
+    dummy.remove();return results
+  })()`),
+    [true, false, false],
+  );
 
   // Ctrl and the comma, wherever that key is on the keyboard.
   await key(",", "Comma", 2);
@@ -241,6 +322,10 @@ try {
     `void (snap.view.board.decks.forEach(d=>d.owner="solo"),snap.view.board.sampler={mask:1,level:1},snap.token++)`,
   );
   await delay(400);
+  await click("play-all");
+  await until("window.lastStart?.decks.length===2");
+  assert.deepEqual(await e("lastStart.decks.map(d=>d[0])"), [2, 3]);
+  await e("void (lastStart = null)");
   await click("stop-all");
   await delay(300);
   assert.deepEqual(await e(moves), [
@@ -253,6 +338,25 @@ try {
   );
   await delay(400);
   await shot("window-practice");
+  // Open control does not give Play all another DJ's stopped deck. Skip
+  // decks already playing and pending audio, even beyond the visible pair.
+  await e(`void (snap.view.board.decks[2].playing=false,
+    snap.view.board.decks[3].playing=false,
+    Object.assign(snap.view.board.decks[4],{owner:"dj-1",id:id(4),length:0}),
+    Object.assign(snap.view.board.decks[7],{owner:"dj-1",id:id(7),length:48000,playing:false}),
+    snap.token++)`);
+  await delay(300);
+  await click("play-all");
+  await delay(300);
+  assert.deepEqual(await e(moves), [
+    [2, "play"],
+    [7, "play"],
+  ]);
+  assert.ok(await e("sent.every(({change:c})=>c.id===id(c.side)&&c.rev===1)"));
+  await e(
+    "void (snap.view.board.decks[4].id=blank,snap.view.board.decks[7].id=blank,snap.token++,sent.length=0)",
+  );
+  await delay(300);
   assert.equal(
     await e(`document.querySelector(".roomLeader").ariaLabel`),
     "Hosted by Selecta",
@@ -274,18 +378,43 @@ try {
   );
   await click("toolbar-performance");
   await until(`!document.querySelector("[data-id=stop-all]")`);
+  assert.ok(!(await e(`!!document.querySelector("[data-id=play-all]")`)));
   assert.ok(!(await e(`!!document.querySelector("[data-id=unload-all]")`)));
+  await click("play-all");
+  await until("window.lastStart?.decks.length===1");
+  assert.deepEqual(
+    await e("lastStart.decks"),
+    await e("[[2,snap.view.board.decks[2].id,1]]"),
+  );
+  await e("void (snap.checking[2]=true,snap.token++)");
+  await until('document.querySelector("[data-id=play-all]").disabled');
   await click("toolbar-practice");
 
   // The lanes keep running while the library slides, also on a slow PC with a
   // 4K window. The decks take their new size before or after, not during.
   await size(3840, 2090);
   await open("?library=2000&playing");
+  const ordered = `!testOrder.active && [...document.querySelectorAll(".crate [data-pane]")].filter(p=>p.querySelector("[data-track]")).length===2`;
+  await until(ordered);
+  const initialSorts = await e("testOrder.requests");
+  assert.ok(initialSorts > 0, "large collections sort in a worker");
   await call("Emulation.setCPUThrottlingRate", { rate: 4 });
   await delay(1500);
   for (const way of ["out", "in", "out", "in"]) {
-    const { ended, rows, lanes } = await e("slide()");
+    const { ended, rows, lanes, started, mounted, usable, both } =
+      await e("slide()");
     assert.ok(ended, "it slides " + way);
+    if (way === "in") {
+      assert.ok(started, "the opening slide starts on the first frame");
+      assert.ok(
+        usable >= mounted,
+        "first track accepts a click after mounting",
+      );
+      assert.ok(both >= usable, "both panes have a reachable track");
+      console.log(
+        `Library in, processor slowed 4 times: first track mounted at ${mounted} ms, reachable at ${usable} ms, both panes at ${both} ms`,
+      );
+    }
     const below = Math.max(...rows.map(([, y]) => y ?? 0));
     const moving = rows.filter(([, y]) => y > 0 && y < below);
     // On a busy PC one frame can last the whole slide. So only print the gap.
@@ -303,6 +432,12 @@ try {
     );
   }
   await call("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await until(ordered);
+  assert.equal(
+    await e("testOrder.requests"),
+    initialSorts,
+    "reopening the same collection reuses its completed order",
+  );
   // Halfway, and pressed again halfway: it turns round where it is.
   await size(1440, 900);
   await delay(500);
@@ -313,7 +448,8 @@ try {
     await shot("window-library-" + way);
     assert.deepEqual(
       await e(
-        "document.getAnimations().map(a=>a.transitionProperty??a.animationName)",
+        // The existing deck playback lights run independently of the slide.
+        "document.getAnimations().filter(a=>!(a.animationName==='sweepPlay' && a.effect.target.matches('.playGlint'))).map(a=>a.transitionProperty??a.animationName)",
       ),
       ["transform"],
     );
@@ -330,6 +466,23 @@ try {
   await until(
     `getComputedStyle(document.querySelector(".crate")).transform==="none"`,
   );
+  // Changing pane counts leaves the mounted library in place and at rest.
+  for (const [split, count, rows] of [
+    ["one", 1, 1],
+    ["splitY", 2, 2],
+    ["quad", 4, 2],
+    ["splitX", 2, 1],
+  ]) {
+    await click("panes-" + split);
+    await until(
+      `document.querySelectorAll(".crate [data-pane]").length===${count}`,
+    );
+    assert.deepEqual(
+      await e(`[document.querySelector(".crate").getAnimations().length,
+        Number(document.querySelector("main").dataset.paneRows ?? 1)]`),
+      [0, rows],
+    );
+  }
   // F opens a closed library with its search ready, and shifts nothing.
   await click("toggleLibrary");
   await until(`!document.querySelector(".crate")`);
@@ -352,6 +505,29 @@ try {
       `new Promise(ok=>requestAnimationFrame(()=>ok(!!document.querySelector(".crate"))))`,
     ),
     false,
+  );
+  await click("toggleLibrary");
+  await until(`!!document.querySelector(".crate [data-track]")`);
+  assert.deepEqual(
+    await e(`(()=>{const c=document.querySelector(".crate");
+      return [c.getAnimations().length,getComputedStyle(c).transform,c.inert]})()`),
+    [0, "none", false],
+  );
+  // Withhold one worker reply and close before the sort is applied. The next open
+  // must use the new direction and finish the interrupted work.
+  const requests = await e("testOrder.requests");
+  await e("testOrder.hold=true");
+  await click("sort-title");
+  await until(`testOrder.active===1 && testOrder.held===1`);
+  await click("toggleLibrary");
+  await until(`!document.querySelector(".crate") && !testOrder.active`);
+  await e("testOrder.hold=false");
+  await click("toggleLibrary");
+  await until(ordered);
+  assert.equal(await e("testOrder.requests"), requests + 2);
+  assert.equal(
+    await e(`document.querySelector("[data-id=sort-title]").dataset.sort`),
+    "descending",
   );
   assert.deepEqual(edge.logs, []);
   console.log("Window checks passed. Pictures: " + suite.shots);

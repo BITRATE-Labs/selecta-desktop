@@ -184,6 +184,20 @@ type Built = {
   hold: Buffer;
 };
 
+// Only the textures and the exposure history depend on the frame size.
+// Resizing a monitor must not compile every safety pass again.
+let shared: { age: number; programs: Built["programs"] } | undefined;
+function limiterPrograms(gl: WebGL2RenderingContext) {
+  const age = contextAge();
+  if (shared?.age !== age) {
+    const programs = Object.fromEntries(
+      Object.entries(code).map(([k, v]) => [k, compile(gl, "limiter", v)]),
+    ) as Built["programs"];
+    shared = { age, programs };
+  }
+  return shared.programs;
+}
+
 export class FlashLimiter {
   private built?: Built;
   private last = NaN;
@@ -222,9 +236,7 @@ export class FlashLimiter {
     join(...still);
     return (this.built = {
       ...{ age: contextAge(), w, h },
-      programs: Object.fromEntries(
-        Object.entries(code).map(([k, v]) => [k, compile(gl, "limiter", v)]),
-      ) as Built["programs"],
+      programs: limiterPrograms(gl),
       source: buffer(gl, w, h, { half: false }),
       out: buffer(gl, w, h, { half: false }),
       ...{
@@ -380,7 +392,6 @@ export class FlashLimiter {
       const { source, out, mid, flag, crowd, chosen, hold } = b;
       drop(gl, source, out, mid, flag, crowd, chosen, hold);
       drop(gl, ...b.mean, ...b.light, ...b.red, ...b.gain, ...b.still);
-      for (const p of Object.values(b.programs)) gl.deleteProgram(p.program);
     }
     this.meter.clear(gl);
     this.built = this.slow = undefined;

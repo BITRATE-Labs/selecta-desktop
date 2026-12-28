@@ -125,7 +125,7 @@ export async function testIndex(
     await close();
     notes.closed = await ready(before.progress.run);
     const pick = await checkBest(".flac");
-    check(pick.privateTrack, "new track is private");
+    check(!pick.privateTrack, "normal folder imports stay unlocked");
     const other = await track("510402");
     check(other && !other.unavailable, "embedded ISRC");
     const plain = await track("510403");

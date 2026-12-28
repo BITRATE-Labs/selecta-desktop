@@ -65,8 +65,99 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
         [first.to_string(), next.to_string()]
     );
     assert_eq!(saved.entries.len(), count as usize);
+    assert_eq!(
+        saved.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
+        songs.iter().map(|s| s.id).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes)?,
+        serde_json::to_value(&saved)?
+    );
     assert_eq!(saved.entries[0].meta["genre"], "Liquid");
     assert!(bytes.len() < serde_json::to_vec_pretty(&saved)?.len());
+    Ok(())
+}
+
+#[test]
+fn local_playlist_edits_return_only_changed_rows_unless_undo_restores_notes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let desk = Desk::new(
+        root.path().join("Data"),
+        root.path().to_owned(),
+        "playlist-test".into(),
+    )?;
+    let id = Id([3; 32]);
+    desk.lib.entries.write().insert(
+        id,
+        Entry {
+            id,
+            path: "Generated/track.wav".into(),
+            title: "Track".into(),
+            artist: String::new(),
+            key: String::new(),
+            marks: Marks::default(),
+            tagged: false,
+            has_grid: false,
+            meta: Default::default(),
+        },
+    );
+    let created =
+        desk.library_request("playlist", &json!({"action":"create","name":"Set","id":id}))?;
+    let key = &created["created"];
+    let version = || desk.generation.load(Ordering::Acquire);
+    let before = version();
+    desk.library_request(
+        "playlist",
+        &json!({
+            "action":"insert","key":key,"ids":[id],"labels":{},"allow_duplicates":true
+        }),
+    )?;
+    let inserted = desk.playlist_delta(before).expect("local insert");
+    let placement = &inserted["placement"];
+    assert_eq!(placement["ids"], json!([id, id]));
+    let keys = &placement["rows"];
+    assert_ne!(keys[0], keys[1]);
+    desk.library_request(
+        "cues",
+        &json!({
+            "action":"note","list":key,"row":keys[1],"text":"Second play","was":""
+        }),
+    )?;
+    let saved = version();
+    desk.library_request(
+        "playlist",
+        &json!({
+            "action":"remove_rows","key":key,"rows":[[1,id]],"keys":keys
+        }),
+    )?;
+    assert!(desk.playlist_delta(before).is_none());
+    let removed = desk.playlist_delta(saved).expect("remove");
+    assert_eq!(removed["placement"]["rows"], json!([keys[0]]));
+    assert!(removed["placement"].get("notes").is_none());
+    let edited = version();
+    let notes = json!({(keys[1].as_str().unwrap()):"Second play"});
+    desk.library_request(
+        "playlist",
+        &json!({
+            "action":"restore","key":key,"rows":[1],"keys":keys,"before":[id,id],"notes":notes
+        }),
+    )?;
+    assert!(desk.playlist_delta(edited).is_none());
+    let restored = desk.collection();
+    assert_eq!(restored["catalog"]["playlists"][0]["rows"], *keys);
+    assert_eq!(
+        restored["catalog"]["shelf"][key.as_str().unwrap()]["rows"][1]["note"],
+        "Second play"
+    );
+    let prior = version();
+    desk.library_request(
+        "playlist",
+        &json!({"action":"rename","key":key,"name":"Later"}),
+    )?;
+    assert_eq!(
+        desk.playlist_delta(prior).expect("rename")["placement"]["name"],
+        "Later"
+    );
     Ok(())
 }
 

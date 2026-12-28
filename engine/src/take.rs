@@ -8,6 +8,7 @@ mod live;
 mod player;
 mod recorder;
 mod sparse;
+mod stream;
 use crate::mix::continuation::Pointer;
 use anyhow::{Context, Result, anyhow, ensure};
 pub use clock::{ClockWait, Playout, RoomClock};
@@ -25,7 +26,7 @@ use std::{
 /// From version 7 the writer joins level rows, writes nothing while nothing
 /// plays, and leaves out screens that only show the decks playing on.
 /// From version 8 Sync holds at any distance between two tempos.
-const REPLAY_VERSION: u32 = 8;
+const REPLAY_VERSION: u32 = 9;
 /// The most one WAV file holds, a little under 4 GiB.
 const PIECE_FRAMES: u64 = (u32::MAX as u64 - 4096) / 8;
 /// The longest a level row of sound lasts: 50 ms.
@@ -43,7 +44,7 @@ pub struct Screen {
     pub phones: Phones,
     pub levels: Levels,
 }
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+#[derive(Default, Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct Row {
     pub at: u64,
     pub n: u32,
@@ -185,6 +186,8 @@ pub struct Credit {
 #[derive(Serialize, Deserialize)]
 pub struct TrackLabel {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub masked: bool,
     pub title: String,
     pub artist: String,
     pub key: String,
@@ -268,8 +271,10 @@ fn expand_legacy_row(row: &mut serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+type KeepReading<'a> = Option<&'a (dyn Fn() -> bool + Sync)>;
+
 fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
-    lines_into(file, bytes, version, Vec::push)
+    lines_into(file, bytes, version, Vec::push, None)
 }
 /// `add` may join a row to the one before it, so that a long take from an
 /// older version never has to fit in memory row by row.
@@ -278,12 +283,13 @@ fn lines_into<T: DeserializeOwned + Send>(
     bytes: u64,
     version: u32,
     add: fn(&mut Vec<T>, T),
+    keep: KeepReading<'_>,
 ) -> Result<Vec<T>> {
     use std::io::{Seek, SeekFrom};
     let len = File::open(file)?.metadata()?.len().min(bytes);
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
-        .min(6)
+        .min(if keep.is_some() { 2 } else { 6 })
         .min(len.div_ceil(2 << 20) as usize)
         .max(1);
     // Each reader owns rows whose first byte falls in its partition. Finish
@@ -301,7 +307,13 @@ fn lines_into<T: DeserializeOwned + Send>(
         }
         let mut rows = Vec::new();
         let mut line = String::new();
+        let mut check = pos;
         while pos < end {
+            // The listener may already have closed a multi-gigabyte set.
+            if pos >= check {
+                ensure!(keep.is_none_or(|live| live()), "Recording closed");
+                check = pos.saturating_add(1 << 20);
+            }
             line.clear();
             let count = reader.read_line(&mut line)?;
             ensure!(count > 0, "Recording changed during replay load");
@@ -345,7 +357,7 @@ fn before(version: u32, events: &[Event], row: &Row) -> usize {
 }
 
 /// Local-only listen request from the cue editor. A preview belongs to
-/// one deck load and one click. It is never a transport event.
+/// one file or deck load and one click. It is never a transport event.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct CuePreview {
     pub side: usize,
@@ -363,6 +375,7 @@ pub struct CuePreview {
 enum ListenSource {
     Sample,
     Cue(CuePreview),
+    LibraryCue(CuePreview),
     File { ticket: u64, offset: u32 },
 }
 
@@ -428,7 +441,8 @@ pub struct Player {
     /// Keep the local cue level when opening a recording.
     pub preview_phones: f32,
     pub spectrum: crate::spectrum::Tap,
-    master: Option<Box<[Stereo]>>,
+    master: Option<stream::Stream>,
+    output_interrupted: bool,
     pub history: Arc<History>,
     pub playing: bool,
     pub cursor: u64,

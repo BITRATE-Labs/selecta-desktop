@@ -427,19 +427,19 @@ impl Clock {
                 ),
                 "Only transport and mixer buttons can snap"
             );
-            let delay = self.board.button_delay()?;
-            if delay > 0 {
-                // Validate at the press and again on the beat. Keep the
-                // original timing choice in the recording and export.
-                self.trial(who, m)?;
-                if m.replaces_partner() {
-                    self.interrupt("Decks changed. Try the handoff again.")
-                }
-                ensure!(self.future.len() < 1024, "Too many pending beat gestures");
-                self.order += 1;
-                self.future.insert((self.now + delay, self.order), (who, m));
-                return Ok(());
+        }
+        let delay = self.board.press_delay(&m)?;
+        if delay > 0 {
+            // Validate at the press and again on the beat. Keep the
+            // original timing choice in the recording and export.
+            self.trial(who, m)?;
+            if m.replaces_partner() {
+                self.interrupt("Decks changed. Try the handoff again.")
             }
+            ensure!(self.future.len() < 1024, "Too many pending beat gestures");
+            self.order += 1;
+            self.future.insert((self.now + delay, self.order), (who, m));
+            return Ok(());
         }
         self.action(who, m, card, ticket)
     }

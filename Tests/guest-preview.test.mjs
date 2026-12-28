@@ -1,6 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { guestPreview } from "../src/guest-preview.ts";
+import { guestPreview, initialRoomVolume } from "../src/guest-preview.ts";
+
+test("a room invite preserves mute and quieter speakers", () => {
+  assert.deepEqual(
+    [0, 0.08, 0.5, 1, NaN].map(initialRoomVolume),
+    [0, 0.08, 0.5, 0.5, 0],
+  );
+});
+
+test("the volume chosen during lookup is applied before joining", async () => {
+  const lookup = Promise.withResolvers();
+  const calls = [];
+  let volume = initialRoomVolume(1);
+  const preview = guestPreview(
+    () => lookup.promise,
+    async (cmd, args) => {
+      calls.push([cmd, args.value]);
+    },
+  );
+  const joining = preview.enter("Guest", () => volume);
+  volume = 0;
+  lookup.resolve("invite");
+  await joining;
+  assert.deepEqual(calls, [
+    ["speakers", 0],
+    ["join", undefined],
+  ]);
+});
 
 test("closing during code lookup never starts a join", async () => {
   const lookup = Promise.withResolvers();

@@ -16,7 +16,10 @@ await component(
         if(req.cmd==="clip_open")return {id:req.set?"2":"1",title:"Test",frames,focus:frames,limit:frames,
           beatgrid:false,marks:{grid:0,bpm:120,cue:0},overview};
         if(req.cmd==="clip_wave")return overview;
-        if(req.cmd==="clip_at")return 64;
+        if(req.cmd==="clip_at"){
+          if(window.lost)throw "Preview stopped because the mix or audio output changed.";
+          return 64;
+        }
         if(req.cmd==="clip_preview"||req.cmd==="clip_stop")sent.push(req);
       }};
       const root=createRoot(document.querySelector("main"));
@@ -90,6 +93,12 @@ await component(
       await read("[sent[4].set,sent[4].separate,sent[4].output_id,sent[4].at]"),
       [true, false, 9, 0],
     );
+    await read("window.lost=true");
+    await until(
+      `document.querySelector("[role=alert]")?.textContent.includes("audio output changed")`,
+    );
+    await read("window.lost=false;button('Play end').click()");
+    await until(`sent.length===6 && !document.querySelector("[role=alert]")`);
     assert.deepEqual(logs, []);
     console.log(
       "Clip and set editor output announcements, blocks and routing passed.",

@@ -88,10 +88,19 @@
   padding: 1px 5px calc(1px + var(--even));
   font-size: min(1.3rem, 60cqh);
   line-height: 1.16;
-  color: var(--color);
+  color: var(--color-wave, var(--color));
   border: 1px solid color-mix(in srgb, var(--color) 52%, #0a0e14);
   background: #0c1119e8;
   box-shadow: 0 2px 5px #0007;
+}
+.snapLanding {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: clamp(1px, 0.12em, 2px);
+  background: #40abff;
+  box-shadow: 0 0 0 1px #031c4999;
+  pointer-events: none;
 }
 .needle,
 .past,
@@ -209,8 +218,7 @@ footer .zoom button {
   position: relative;
   overflow: hidden;
 }
-.deck.over::after,
-.stacked .dropWave::after {
+[data-track-hover]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -271,7 +279,7 @@ footer .zoom button {
   background: var(--color);
   font-size: calc(clamp(15px, 10cqh, 21px) * var(--text-scale));
   font-weight: 800;
-  color: #0b1019;
+  color: var(--color-ink, #0b1019);
   box-shadow: 0 1px 3px #0005;
 }
 .trackInfo {
@@ -540,7 +548,15 @@ footer .zoom button {
 }
 .deck .overview {
   flex: none;
-  height: clamp(19px, 19cqh, 79px);
+  /* Leave room for the transport and three rows of pads even at maximum. */
+  height: clamp(
+    15px,
+    var(--deck-overview, 27cqh),
+    calc(100cqh - clamp(124px, 73cqh, 150px))
+  );
+}
+.deck:has(.detail) .overview {
+  max-height: max(14px, calc(100cqh - clamp(60px, 42cqh, 166px) - 79px));
 }
 .deck .warning {
   position: absolute;
@@ -687,13 +703,12 @@ footer .zoom button {
   max-width: 52rem;
   container: bank/inline-size;
 }
-/* Beats, lengths and keys need less room than names. The tabs keep one width,
-   so they stay in place when the pad type changes. */
+/* Keep pinned tabs still when switching between short and named pads. */
 .bank:not(.hot, .sampler) {
-  max-width: 33rem;
+  max-width: var(--bank-width);
 }
 .bankModes {
-  max-width: calc(33rem - 4px);
+  max-width: calc(var(--bank-width) - 4px);
 }
 .bankModes,
 .bankKeys {
@@ -703,7 +718,7 @@ footer .zoom button {
   min-width: 0;
 }
 .bankModes {
-  grid-template-columns: 1.36fr 1.16fr 1fr minmax(18px, 0.52fr);
+  grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) 19px 18px 20px;
   gap: 1px;
 }
 .bankModes button {
@@ -715,9 +730,6 @@ footer .zoom button {
   background: #151a21;
   border: 0;
   color: #b5c1cf;
-}
-.bankModes span + span {
-  display: none;
 }
 .bankModes button[aria-pressed="true"] {
   background: #262e39;
@@ -781,20 +793,11 @@ footer .zoom button {
 }
 .bank .bankKeys button.hit,
 .bank .bankKeys button:enabled:active {
-  color: #0d1219;
+  color: var(--color-ink, #0d1219);
   background: var(--color);
   border-color: var(--color);
 }
 @container bank (max-width:184px) {
-  .bankModes button span:first-child {
-    display: none;
-  }
-  .bankModes button span + span {
-    display: inline;
-  }
-  .bankModes {
-    grid-template-columns: 1.12fr 1fr 1fr 18px;
-  }
   .bankKeys button {
     padding: 0 1px;
   }
@@ -971,10 +974,10 @@ main:not(.values) .tempoRail .rail output {
     --pad-gap: 2px;
   }
   .deck .overview {
-    height: 17cqh;
+    height: clamp(14px, var(--deck-overview, 27cqh), calc(100cqh - 119px));
   }
   .deck:has(.detail) .overview {
-    height: 10cqh;
+    max-height: max(12px, calc(100cqh - clamp(60px, 42cqh, 166px) - 65px));
   }
   .deck .detail {
     min-height: 12px;
@@ -1084,6 +1087,7 @@ main:not(.values) .tempoRail .rail output {
 }
 .deckHead button.deckNo:enabled:hover {
   background: var(--color);
+  color: var(--color-ink, #0b1019);
   filter: brightness(1.15);
 }
 .cloneDeck:popover-open {
@@ -1247,71 +1251,6 @@ main:not(.values) .tempoRail .rail output {
 }
 .deckWaves {
   display: contents;
-}
-.gridReviewWaves {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-height: 24px;
-  overflow: hidden;
-  isolation: isolate;
-}
-.gridReviewWaves:has(.detail) {
-  flex: auto;
-}
-.gridReviewWaves > .wave {
-  filter: blur(3px);
-  pointer-events: none;
-}
-.gridNotice {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(3px, 1cqw, 8px);
-  background: #070c13aa;
-  font-size: 1.2rem;
-  white-space: nowrap;
-}
-.gridNotice > span {
-  color: #ffcf7d;
-  font-weight: 650;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.deck .gridNotice button.bare {
-  min-height: 0;
-  height: min(100%, 30px);
-  padding: 0 clamp(4px, 1cqw, 10px);
-  font: inherit;
-  color: #f1f5fa;
-  border: 1px solid #586575;
-  background: #202935;
-  flex: none;
-}
-.deck .gridNotice[data-choice="compare"] button[data-choice="compare"],
-.deck .gridNotice[data-choice="later"] button[data-choice="later"],
-.deck .gridNotice[data-choice="accept"] button[data-choice="accept"],
-.deck .gridNotice[data-choice="keep"] button[data-choice="keep"] {
-  background: #ffcf7d;
-  border-color: transparent;
-  color: #171009;
-  font-weight: 650;
-}
-.deck .gridNotice button.bare[data-choice="accept"] {
-  margin-inline-end: clamp(5px, 1.5cqw, 16px);
-  background: var(--accent);
-  color: #082425;
-  font-weight: 700;
-  border-color: transparent;
-}
-.deck .gridNotice[data-choice="accept"] button.bare[data-choice="accept"] {
-  box-shadow: inset 0 0 0 2px #fff9;
-}
-.deck .gridNotice button.bare:hover {
-  border-color: white;
-  filter: brightness(1.2);
 }
 
 .playheadGrip {

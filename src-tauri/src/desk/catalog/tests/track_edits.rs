@@ -1,5 +1,75 @@
 use super::*;
 
+#[test]
+fn a_grid_choice_keeps_the_file_timing_available_for_restore() -> Result<()> {
+    let (_root, desk) = crate::desk::agent::tests::desk("stored-grid");
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    {
+        let mut entries = desk.lib.entries.write();
+        let source = entries.get_mut(&id).unwrap();
+        source.has_grid = true;
+        source.tagged = true;
+        source.marks.bpm = 174.;
+    }
+    let row = desk.lib.lookup(id)?;
+    let next = Marks {
+        grid: row.marks.grid + 960.,
+        ..row.marks
+    };
+    desk.dispatch(json!({"cmd":"edit","library":true,"id":id,"from":row.marks,
+        "marks":next,"gridSet":true,"selectaGrid":true}))?;
+    let saved = || json!(desk.data.lock().catalog.local[&id]);
+    assert_eq!(saved()["source_grid"]["grid"], json!(row.marks.grid));
+    assert_eq!(saved()["source_grid"]["bpm"], row.marks.bpm);
+    assert_eq!(saved()["selecta_grid"], true);
+    desk.dispatch(json!({"cmd":"edit","library":true,"id":id,"from":next,
+        "marks":row.marks,"restoreGrid":true,"gridSet":true}))?;
+    assert_eq!(row.marks, desk.lib.lookup(id)?.marks);
+    assert!(saved()["source_grid"].is_null());
+    assert_ne!(saved()["selecta_grid"], true);
+    Ok(())
+}
+
+#[test]
+fn library_editor_uses_the_file_without_claiming_or_moving_a_deck() -> Result<()> {
+    let (_root, desk) = crate::desk::agent::tests::desk("file-edit");
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    let decks = || desk.mode.lock().session().unwrap().planned().decks;
+    let before = json!(decks());
+    let open = || desk.dispatch(json!({"cmd":"analysis","library":true,"id":id}));
+    let opened = open()?;
+    let d: Deck = serde_json::from_value(opened["deck"].clone())?;
+    assert_eq!(d.id, id);
+    assert!(d.length > 50);
+    assert_eq!(d.marks, desk.lib.lookup(id)?.marks);
+    let mut marks = d.marks;
+    marks.grid = 12.;
+    marks.bpm = 164.;
+    let save = json!({"cmd":"edit","library":true,"id":id,"from":d.marks,
+        "marks":marks,"gridSet":true});
+    let mut invalid = save.clone();
+    invalid["marks"]["cue"] = json!(d.length + 1);
+    assert!(desk.dispatch(invalid).is_err());
+    let mut ambiguous = save.clone();
+    ambiguous["side"] = json!(0);
+    assert!(desk.dispatch(ambiguous).is_err());
+    desk.dispatch(save.clone())?;
+    assert_eq!(open()?["deck"]["marks"], json!(marks));
+    assert!(desk.dispatch(save).is_err(), "ignore a stale edit");
+    let original = desk.dispatch(json!({"cmd":"cues", "action":"originals",
+        "library":true, "id":id, "rev":d.rev, "from":marks}))?;
+    assert!(original.is_array());
+    for action in ["go", "memory", "adjacent"] {
+        assert!(
+            desk.dispatch(json!({"cmd":"cues","action":action,
+            "library":true,"id":id,"rev":0}))
+                .is_err()
+        );
+    }
+    assert_eq!(json!(decks()), before);
+    Ok(())
+}
+
 fn unmeasured_entry(id: Id, title: &str) -> Entry {
     Entry {
         id,
@@ -466,6 +536,35 @@ fn a_saved_xml_collection_loses_a_macs_leftover_files() {
         serde_json::to_value(&c.additions).unwrap()[0]["rows"][0]["near"],
         json!({"row":"unavailable-1-2","nth":0,"after":false})
     );
+}
+
+#[test]
+fn queued_analysis_skips_tracks_completed_or_linked_before_their_turn() -> Result<()> {
+    let (root, desk) = crate::desk::agent::tests::desk("analysis-current");
+    let song = drums(&root.path().join("Queued.wav"));
+    let linked = scan(&root.path().join("One.wav"))?;
+    let ids = [song.id, linked.id];
+    for row in [song, linked] {
+        desk.lib.entries.write().insert(row.id, row);
+    }
+    desk.grid_jobs.lock().add(ids.to_vec());
+    // A deck filled the first row. The second row now has its own source.
+    {
+        let mut rows = desk.lib.entries.write();
+        let entry = rows.get_mut(&ids[0]).unwrap();
+        entry.has_grid = true;
+        entry.key = "8A".into();
+    }
+    desk.data.lock().catalog.linked = Some(Linked {
+        items: [(ids[1].to_string(), Default::default())].into(),
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        let id = desk.grid_jobs.lock().up_next().unwrap();
+        assert_eq!(desk.analyze(id, |_| false), Some(false));
+    }
+    assert!(desk.grid_jobs.lock().up_next().is_none());
+    Ok(())
 }
 
 #[test]

@@ -515,6 +515,57 @@ function palette(o: RawZone, bad: Report) {
   return { background, deckColors };
 }
 
+/** Early video layouts turned alternating clips to fill the pillars. A
+ * replacement shader inherited those turns along with the missing style.
+ * Match the entire packed pattern so an editor's own rotations win. */
+export function uprightPillars<T extends RawZone>(
+  zones: T[],
+  w: number,
+  h: number,
+  cue?: string[],
+): T[] {
+  if (w !== 1920 || h !== 1080) return zones;
+  const pillars = [0, 1, 2, 3].map((i) =>
+    zones.find((z) => z?.id === "tv-" + (i + 1)),
+  );
+  if (
+    !pillars.every(
+      (z, i): z is T =>
+        !!z &&
+        Array.isArray(z.rect) &&
+        z.rect.length === 4 &&
+        z.rect.every((n, j) => n === [352 * i, 0, 344, 774][j]) &&
+        (z.style === "pillar"
+          ? z.rotate === 0
+          : z.style === undefined && z.rotate === (i % 2 ? 270 : 90)),
+    )
+  )
+    return zones;
+  const targets = pillars.filter((z) =>
+    cue
+      ? cue.includes(String(z.id))
+      : z.content === "shader" &&
+        z.style === undefined &&
+        z.parts === undefined &&
+        z.part === undefined,
+  );
+  if (!targets.some((z) => z.style === undefined)) return zones;
+  const wide =
+    !cue &&
+    targets.length === 4 &&
+    targets.every((z) => z.scene === targets[0].scene);
+  return zones.map((z) => {
+    const i = targets.indexOf(z);
+    if (i < 0) return z;
+    return {
+      ...z,
+      style: "pillar",
+      rotate: 0,
+      ...(wide && { part: i, parts: 4 }),
+    };
+  });
+}
+
 /** Throws an Error listing every problem, one per line. */
 export function parseLayout(input: unknown): Layout {
   const problems: string[] = [];
@@ -529,7 +580,7 @@ export function parseLayout(input: unknown): Layout {
   if (!Array.isArray(o.zones) || !o.zones.length || o.zones.length > 64)
     bad("zones must be a list of 1 to 64 zones.");
   else
-    o.zones.forEach((raw: unknown, i) => {
+    uprightPillars(o.zones as RawZone[], w, h).forEach((raw: unknown, i) => {
       const z = (raw ?? {}) as Record<string, unknown>;
       // Older layouts carry a name plate. The mark in the corner replaced it.
       if (z.content === "badge") return;

@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { capture, activeTags, rank } from "../src/mix-marks.ts";
+import { onMaster } from "../src/silence-rule.ts";
+import {
+  capture,
+  activeTags,
+  rank,
+  mixConfirmation,
+  markKey,
+} from "../src/mix-marks.ts";
 const deck = (id, pos, playing = true) => ({
   id,
   pos,
@@ -80,4 +87,96 @@ test("marks retain their colors and stacking order while matching decks stay vis
   assert.equal(less.get("d")[0].color, second.get("d")[0].color);
   const again = activeTags([pair("e"), ...more], ["e", "a", "c", "d"], less);
   assert.equal(again.get("e")[0].color, first.get("b")[0].color);
+});
+
+test("saved mixes keep the route of each deck even after the faders move", () => {
+  const decks = ["b", "a", "line", "paused"].map((id, i) => ({
+    ...deck(id, 120, i !== 3),
+    assign: 0,
+    trim: 1,
+    fader: i === 0 ? 0 : 1,
+  }));
+  const board = { cross: 0, master: 1, decks };
+  const save = () =>
+    capture(decks, [], (side) => onMaster(board, side, (i) => i === 2));
+  const marked = save();
+  decks[0].fader = 1;
+  const now = save();
+  assert.deepEqual(marked, [
+    { id: "a", at: 0 },
+    { id: "b", at: 0, offMaster: true },
+    { id: "line", at: 0, offMaster: true },
+  ]);
+  assert.equal(
+    mixConfirmation(marked),
+    "Mix marked · 1 on master · 2 off master",
+  );
+  assert.equal(
+    mixConfirmation(now, true),
+    "Mix already marked · 2 on master · 1 off master",
+  );
+  const tags = activeTags(JSON.parse(JSON.stringify([now, marked])), [
+    "a",
+    "b",
+    "line",
+  ]);
+  assert.deepEqual(
+    tags.get("b").map((t) => t.offMaster),
+    [undefined, true],
+  );
+  assert.equal(tags.get("a")[1].color, tags.get("b")[1].color);
+  assert.equal(mixConfirmation([marked[1]]), "Phrase marked · Off master");
+  board.master = 0;
+  assert.equal(
+    mixConfirmation(save()),
+    "Mix marked · 0 on master · 3 off master",
+  );
+});
+test("silent decks do not create a performed pairing or a common partner", () => {
+  const points = (other) => [
+    { id: "live", at: 1 },
+    { id: "off", at: 2, offMaster: true },
+    { id: other, at: 3 },
+  ];
+  const groups = [points("one"), points("two")];
+  const songs = ["live", "off", "one", "two"].map((id) => ({
+    id,
+    artist: "",
+    marks: { bpm: 0 },
+  }));
+  const pick = (id) =>
+    rank(songs, [id], "", 0, "", groups, () => "").map((s) => s.id);
+  assert.deepEqual(pick("off"), []);
+  assert.deepEqual(pick("live").sort(), ["one", "two"]);
+  assert.equal(
+    activeTags([points("one")], ["live", "off"]).get("off")[0].offMaster,
+    true,
+  );
+});
+test("two copies of one track retain independent master routing", () => {
+  const same = [deck("same", 10), deck("same", 10)];
+  const a = capture(same, [], (i) => i === 0),
+    b = capture(same, [], (i) => i === 1);
+  assert.deepEqual(a, b);
+  assert.equal(a[1].offMaster, true);
+});
+
+test("marks remember mixer changes within a phrase without following the meters", () => {
+  const start = [
+    {
+      id: "a",
+      at: 120,
+      mix: { pos: 150, fader: 0.5, peak: 0.76, high: 1, parts: 3 },
+    },
+  ];
+  const now = structuredClone(start);
+  now[0].mix.pos = 176;
+  now[0].mix.peak = 0.6;
+  assert.equal(markKey(start), markKey(now));
+  for (const setting of ["high", "fader", "parts"]) {
+    const edit = structuredClone(now);
+    edit[0].mix[setting] = 0;
+    assert.notEqual(markKey(start), markKey(edit));
+  }
+  assert.deepEqual(activeTags([start], ["a"]).get("a")[0].mix, start[0].mix);
 });

@@ -64,7 +64,7 @@ impl Desk {
         self.mode.lock().session()?;
         match op {
             "music_status" | "music_add" | "music_remove" | "music_check" | "music_prefer"
-            | "music_focus" => self.music_request(op, v),
+            | "music_privacy" | "music_focus" => self.music_request(op, v),
             "status" | "folder" | "scan" | "scan_folder" | "cancel_scan" | "download"
             | "cancel" | "pause" | "resume" | "save_playlist" | "forget_playlist" => {
                 self.transfer(op, v)

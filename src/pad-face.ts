@@ -31,7 +31,12 @@ function hotCue(song: Song | undefined, n: number, shifted: boolean): Face {
   return {
     hot,
     short: hot.name || clock(hot.at),
-    hint: "Go to " + (hot.name || "cue") + " · " + clock(hot.at, true),
+    hint:
+      (shifted ? "Go to " : "Play from ") +
+      (hot.name || "cue") +
+      " · " +
+      clock(hot.at, true) +
+      (shifted ? "" : " · Shift to recall without starting"),
     selected: false,
   };
 }
@@ -55,7 +60,12 @@ function sample(s: Snapshot, n: number, shifted: boolean): Face {
   return { assigned, selected, short, hint };
 }
 
-function pitchPad(d: Deck, n: number, held: boolean, shifted: boolean): Face {
+function pitchPad(
+  d: Pick<Deck, "key_shift" | "key_pad">,
+  n: number,
+  held: boolean,
+  shifted: boolean,
+): Face {
   const pitch = keyboardNotes[n];
   const selected = held ? d.key_pad === n + 1 : (d.key_shift ?? 0) === pitch;
   if (!held && shifted)
@@ -69,7 +79,11 @@ function pitchPad(d: Deck, n: number, held: boolean, shifted: boolean): Face {
   };
 }
 
-function loop(d: Deck, beats: number, shifted: boolean): Face {
+function loop(
+  d: Pick<Deck, "loop_in" | "loop_out"> & { marks: { bpm: number } },
+  beats: number,
+  shifted: boolean,
+): Face {
   const selected =
     d.loop_out > d.loop_in &&
     Math.abs(d.loop_out - d.loop_in - (beats * 60 * HZ) / d.marks.bpm) < 0.5;
@@ -106,6 +120,31 @@ function effect(d: Deck, bank: PadBank, index: number, page: number): Face {
   };
 }
 
+export type ExtraBank = Extract<PadBank, "jump" | "loop" | "hot" | "key">;
+export function shortcutFace(
+  bank: ExtraBank,
+  d: Pick<Deck, "loop_in" | "loop_out" | "key_shift"> & {
+    marks: { bpm: number };
+  },
+  song: Song | undefined,
+  value: number,
+  index: number,
+  page: number,
+  shifted: boolean,
+): Face {
+  const n = index + page * 8;
+  switch (bank) {
+    case "hot":
+      return hotCue(song, n, shifted);
+    case "jump":
+      return jump(shifted ? -value : value);
+    case "loop":
+      return loop(d, 2 ** index / (page ? 16 : 1), shifted);
+    case "key":
+      return pitchPad(d, n, false, shifted);
+  }
+}
+
 export function padFace(
   s: Snapshot,
   side: Side,
@@ -120,16 +159,14 @@ export function padFace(
   const n = index + page * 8;
   switch (bank) {
     case "hot":
-      return hotCue(song, n, shifted);
     case "jump":
-      return jump(shifted ? -value : value);
     case "loop":
-      return loop(d, 2 ** index / (page ? 16 : 1), shifted);
+    case "key":
+      return shortcutFace(bank, d, song, value, index, page, shifted);
     case "sampler":
       return sample(s, n, shifted);
     case "keyboard":
-    case "key":
-      return pitchPad(d, n, bank === "keyboard", shifted);
+      return pitchPad(d, n, true, shifted);
     default:
       return effect(d, bank, index, page);
   }

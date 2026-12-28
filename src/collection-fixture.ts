@@ -51,7 +51,7 @@ export async function prepareCollection(
     await click("field-plays");
     await click("close-columns");
   }
-  const pad = (slot: number) => click("pad-0-" + slot);
+  const pad = (slot: number, shift = false) => click("pad-0-" + slot, shift);
   const seek = async (pos: number) => {
     await live(0, "seek", pos);
     await until(

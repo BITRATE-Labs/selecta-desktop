@@ -11,6 +11,9 @@ import { elsewhere } from "./deck-drop";
 import type { Playlist } from "./music";
 import { addRows } from "./track-drag";
 import { restoreRows } from "./library-notes";
+import { sharedRemove } from "./sharing";
+import type { RoomSource } from "./shared-browser";
+import { contribute } from "./collaborative-playlist";
 
 let copied: Song[] = [];
 export async function addTracks(
@@ -75,6 +78,35 @@ function playlistShortcut(e: KeyboardEvent) {
   }
 }
 
+function pasteTracks(
+  e: KeyboardEvent,
+  playlist?: Playlist,
+  remote?: RoomSource,
+) {
+  if (!copied.length) return;
+  if (remote?.contribute) {
+    e.preventDefault();
+    void contribute(remote, copied).catch(complain);
+  } else if (playlist && (nativePlaylist(playlist) || playlist.overlay)) {
+    e.preventDefault();
+    void addTracks(playlist, copied).catch(complain);
+  }
+}
+
+function removalDetails(
+  pending: Selection,
+  rows: Song[],
+  editable: Playlist | undefined,
+  remote?: RoomSource,
+) {
+  const first = pending.items.values().next().value ?? pending.cursor;
+  return {
+    list: editable?.name ?? remote?.title ?? "",
+    count: pending.items.size,
+    title: rows[first]?.title,
+  };
+}
+
 export function useTrackSelection(
   root: RefObject<HTMLDivElement | null>,
   source: string,
@@ -84,12 +116,14 @@ export function useTrackSelection(
   positions: number[] | undefined,
   sorting: boolean,
   select: (id: string, occurrence: number) => void,
+  remote?: RoomSource,
 ) {
   const order = useMemo(
-    () => [source, ...rows.map((t) => t.listRow?.row ?? t.id)],
+    () => [source, ...rows.map((t) => t.room_row ?? t.listRow?.row ?? t.id)],
     [source, rows],
   );
   const [state, set] = useState<Selection>();
+  const [pending, ask] = useState<Selection>();
   // A controller turn or arrow key moves the cursor without a mouse event.
   // Retire the old picks so returning to that row cannot revive a bulk edit.
   if (state && state.cursor !== index) set(undefined);
@@ -104,6 +138,11 @@ export function useTrackSelection(
     [state, order, index],
   );
   const items = picks?.items;
+  // Dismiss the question if a controller, refresh or sync changed the selection.
+  const editable = nativePlaylist(playlist);
+  const organize = remote?.organize && remote.loaded && !sorting;
+  const mayRemove = !!editable || !!organize;
+  if (pending && (pending !== picks || !mayRemove || sorting)) ask(undefined);
   // Where the list goes on once the deleted rows have left it.
   const deleted = useRef<{ source: string; length: number; at: number }>(
     undefined,
@@ -147,7 +186,6 @@ export function useTrackSelection(
       if (!canEditPlaylist(e, pane, sorting)) return;
       const action = playlistShortcut(e);
       if (!action) return;
-      const native = nativePlaylist(playlist);
       if (action === "all") {
         e.preventDefault();
         set({
@@ -158,43 +196,17 @@ export function useTrackSelection(
         });
         return;
       }
-      if (
-        action === "paste" &&
-        copied.length &&
-        playlist &&
-        (native || playlist.overlay)
-      ) {
-        e.preventDefault();
-        void addTracks(playlist, copied).catch(complain);
-        return;
-      }
+      if (action === "paste") return pasteTracks(e, playlist, remote);
       if (!items?.size) return;
-      const selected = Array.from(items).sort((a, b) => a - b);
       if (action === "copy") {
         e.preventDefault();
+        const selected = Array.from(items).sort((a, b) => a - b);
         copied = selected.map((i) => rows[i]);
         return;
       }
-      if (action === "delete" && native) {
+      if (action === "delete" && mayRemove) {
         e.preventDefault();
-        const left = Array.from(rows.keys()).filter((i) => !items.has(i));
-        const at = Math.min(selected[0], left.length - 1);
-        const after = { source, length: left.length, at };
-        deleted.current = after;
-        void removeRows(
-          native,
-          selected.map((i) => [positions?.[i] ?? i, rows[i].id]),
-        )
-          .then(() => {
-            set((old) => (old === picks ? undefined : old));
-            // Chosen before the others go, so the list does not jump.
-            if (deleted.current === after && at >= 0)
-              select(rows[left[at]].id, left[at]);
-          })
-          .catch((error) => {
-            deleted.current = undefined;
-            complain(error);
-          });
+        ask(picks);
       }
     };
     window.addEventListener("keydown", key, true);
@@ -207,10 +219,52 @@ export function useTrackSelection(
     picks,
     rows,
     playlist,
-    positions,
     sorting,
-    select,
-    source,
+    remote,
+    mayRemove,
   ]);
-  return { items, choose };
+  function confirm() {
+    if (!pending || pending !== picks) return;
+    ask(undefined);
+    const selected = [...pending.items].sort((a, b) => a - b);
+    if (remote && organize) {
+      void sharedRemove(
+        remote,
+        selected.map((i) => rows[i]),
+      )
+        .then(() => {
+          set((old) => (old === pending ? undefined : old));
+        })
+        .catch(complain);
+      return;
+    }
+    if (!editable) return;
+    const left = Array.from(rows.keys()).filter((i) => !pending.items.has(i));
+    const at = Math.min(selected[0], left.length - 1);
+    const after = { source, length: left.length, at };
+    deleted.current = after;
+    void removeRows(
+      editable,
+      selected.map((i) => [positions?.[i] ?? i, rows[i].id]),
+    )
+      .then(() => {
+        set((old) => (old === pending ? undefined : old));
+        if (deleted.current === after && at >= 0)
+          select(rows[left[at]].id, left[at]);
+      })
+      .catch((error) => {
+        deleted.current = undefined;
+        complain(error);
+      });
+  }
+  const removal =
+    pending && mayRemove && pending === picks
+      ? {
+          ...removalDetails(pending, rows, editable, remote),
+          shared: !!organize,
+          cancel: () => ask(undefined),
+          confirm,
+        }
+      : undefined;
+  return { items, choose, removal };
 }

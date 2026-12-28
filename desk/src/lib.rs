@@ -3,13 +3,18 @@
 //! browser (web/wasm) share it. Nothing here starts a thread, opens a file or
 //! touches a device; the host answers those questions through `Platform`.
 pub mod catalog;
+mod color;
+pub use color::Rgb;
 #[cfg(test)]
 mod control_tests;
 mod controls;
+mod grid_edit;
 pub mod grids;
 pub mod input;
 pub mod lists;
 pub mod motion;
+mod pad_input;
+mod play_all;
 pub mod preferences;
 pub mod samples;
 pub mod session;
@@ -35,6 +40,29 @@ use std::{
 // the way out right there (src/stop-rules.ts). The third is in `Mode::session`.
 pub const STOP_DECKS: &str = "Stop the decks first";
 pub const FINISH_RECORDING: &str = "Finish your recording first. It will be saved in Recordings";
+/// A single deliberate room load. The authorization is bound to both the
+/// room and exact edit. Revealing the title is a separate choice each time.
+#[derive(Clone, Copy)]
+pub struct ShareOnce<'a> {
+    pub invite: &'a str,
+    pub id: Id,
+    pub show_title: bool,
+}
+impl<'a> ShareOnce<'a> {
+    pub fn requested(v: &'a Value) -> Result<Option<Self>> {
+        if v["allowRoom"].is_null() {
+            return Ok(None);
+        }
+        Ok(Self::for_edit(v, field(v, "allowEdit")?))
+    }
+    pub fn for_edit(v: &'a Value, id: Id) -> Option<Self> {
+        Some(Self {
+            invite: v["allowRoom"].as_str()?,
+            id,
+            show_title: v["showTitle"] == true,
+        })
+    }
+}
 pub enum Mode {
     Active(Session),
     Review(String, Arc<Mutex<Player>>),
@@ -218,6 +246,9 @@ pub struct Pads {
     pub classic: bool,
     #[serde(skip)]
     pub guidance: bool,
+    /// Local screen accents in logical deck order. Never part of a session.
+    #[serde(skip)]
+    pub palette: Option<[[u8; 3]; DECKS]>,
     #[serde(skip)]
     pub beat_blocked: bool,
     #[serde(skip)]
@@ -284,6 +315,10 @@ pub trait Platform {
     }
     /// An explicit load replaces a pending check.
     fn settle(&self, _side: usize) {}
+    /// Any connected channel fader takes priority over software assistance.
+    fn has_channel_fader(&self) -> bool {
+        false
+    }
     /// This deck plays a switched-on line input instead of a file.
     fn line(&self, _side: usize) -> bool {
         false
@@ -325,21 +360,6 @@ pub struct Core {
 
 fn can_control(status: &Status, d: &Deck) -> bool {
     d.owner.is_none() || d.owner == Some(status.role) || status.shared_control()
-}
-
-fn checked_edit(s: &Session, side: usize, d: &Deck, v: &Value) -> Result<catalog::TrackEdit> {
-    let status = s.status.lock().clone();
-    ensure!(
-        status.online && can_control(&status, d),
-        "Take ownership of the deck first"
-    );
-    let edit = catalog::TrackEdit::parse(v, d)?;
-    ensure!(
-        edit.phrases.is_none()
-            || (v["rev"].as_u64() == Some(d.rev) && catalog::supplies_phrases(&status, side, d.id)),
-        "Only the track supplier can edit phrase markers"
-    );
-    Ok(edit)
 }
 
 // A first beat at frame zero is valid. Editing a title, cue or BPM alone
@@ -539,11 +559,20 @@ impl Core {
                 (result, Some((room, view.board)))
             }
             Mode::Review(key, p) => {
-                let (cursor, playing, seeks, inspect, version) = {
+                let (cursor, playing, seeks, inspect, version, buffering, issue, pending) = {
                     let p = p.lock();
                     let h = &p.history;
                     let inspect = h.inspect(p.cursor);
-                    (p.cursor, p.playing, p.seeks, inspect, h.info.version)
+                    (
+                        p.cursor,
+                        p.playing,
+                        p.seeks,
+                        inspect,
+                        h.info.version,
+                        p.buffering(),
+                        p.playback_issue(),
+                        !h.has_timeline(),
+                    )
                 };
                 let mut v = inspect.displayed.unwrap_or(Screen {
                     at: 0,
@@ -558,7 +587,7 @@ impl Core {
                     v.board.advance(since);
                     v.levels = inspect.row.levels;
                 }
-                let result = json!({"token":token,"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"seeks":seeks,"inspect":inspect}});
+                let result = json!({"token":token,"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"seeks":seeks,"inspect":inspect,"buffering":buffering,"playback_issue":issue,"timeline_loading":pending}});
                 (result, None)
             }
         }
@@ -615,6 +644,7 @@ impl Core {
                     && live.decks[i].id == Id::default()
                     && (shared || d.owner.is_none_or(|owner| owner == role))
                     && !d.playing
+                    && d.starts == 0
                     && !d.holding
                     && !d.jog.moving()
                     && !host.line(i)
@@ -626,7 +656,7 @@ impl Core {
         &self,
         host: &dyn Platform,
         mut m: Change,
-        approval: Option<(&str, Id)>,
+        approval: Option<ShareOnce<'_>>,
     ) -> Result<()> {
         if m.op == Op::Play {
             host.pressed();
@@ -661,32 +691,6 @@ impl Core {
         }
         could
     }
-    /// The editor's new grid for a loaded edit, sent to the deck. The caller
-    /// saves the row with `edited`.
-    pub fn regrid(&self, v: &Value) -> Result<catalog::TrackEdit> {
-        let id: Id = field(v, "id")?;
-        let side: usize = field(v, "side")?;
-        let mode = self.mode.lock();
-        let s = mode.session()?;
-        ensure!(side < DECKS, "Invalid side");
-        let d = s.planned().decks[side];
-        ensure!(
-            d.id == id && d.ready() && v.get("rev").is_none_or(|r| r.as_u64() == Some(d.rev)),
-            "Load this edit first"
-        );
-        let edit = checked_edit(s, side, &d, v)?;
-        let marks = edit.marks;
-        if v["cmd"] == "cues" && marks == d.marks {
-            return Ok(edit);
-        }
-        let mut change = Change::new(side, Op::Grid, 0.).on(&d);
-        change.marks = Some(marks);
-        let grid = sets_grid(d.marks, marks, v);
-        change.has_grid = Some(d.has_grid == Some(true) || grid);
-        change.no_tempo = d.no_tempo && !grid && !sets_tempo(d.marks, marks, v);
-        s.request(input::tag(change))?;
-        Ok(edit)
-    }
     pub fn phones(&self, v: Value) -> Result<()> {
         let monitor: Monitor = serde_json::from_value(v)?;
         let eq = {
@@ -715,6 +719,9 @@ impl Core {
         }
         if let Some(guidance) = v["guidance"].as_bool() {
             p.guidance = guidance
+        }
+        if let Some(palette) = v.get("palette") {
+            p.palette = serde_json::from_value(palette.clone())?;
         }
         if let Some(i) = v["side"].as_u64() {
             ensure!(i < DECKS as u64, "Unknown deck");
@@ -796,12 +803,8 @@ impl Core {
         let d = self.pad_deck(i, bank, page, expected)?;
         let pad = slot + page as usize * 8;
         let action = bank.action(host, i, &d, pad, down, shift)?;
-        if let Some(m) = action {
-            // Only an assigned sampler pad counts, and `control` knows those.
-            if bank != Bank::Sampler && self.listener_touch(self.mode.lock().session()?, m, down) {
-                return Ok(());
-            }
-            self.control(host, m)?
+        if !self.deliver_pad(host, bank, action, down)? {
+            return Ok(());
         }
         if down {
             let mut pads = self.pads.lock();

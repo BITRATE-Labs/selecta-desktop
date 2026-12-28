@@ -1,3 +1,4 @@
+import { profileDatabase } from "../../src/window-storage.ts";
 import { wav } from "./record-pcm";
 
 export type Take = {
@@ -12,7 +13,7 @@ export type Take = {
 // Audio and its index advance in one transaction. A tab crash leaves a playable prefix.
 export function openTakes() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open("selecta-recordings", 1);
+    const req = indexedDB.open(profileDatabase("selecta-recordings"), 1);
     req.onupgradeneeded = () => {
       req.result.createObjectStore("takes", { keyPath: "id" });
       req.result.createObjectStore("pcm");

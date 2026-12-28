@@ -1,19 +1,11 @@
 import { useState } from "react";
-import {
-  type Song,
-  songMap,
-  type Side,
-  type Snapshot,
-  type Library,
-} from "../api";
+import { type Song, type Side, type Snapshot, type Library } from "../api";
 import { OpenBeatport, type EntryPoint } from "../beatport";
 import { BufferHints } from "../buffer-hint-feed";
 import { TrackOptions, ListEdit } from "../library-parts";
-import { TagReview } from "../tag-review";
 
 import type { deckTracks, deckSongs } from "./deck-tracks";
 import type { useLoads } from "./loads";
-import type { useLibrary } from "./library";
 
 type Selected = { song: Song; at: { x: number; y: number } };
 
@@ -92,30 +84,6 @@ export function DeckBuffers({
               />
             ),
         )}
-    </>
-  );
-}
-
-export function TagEditor({
-  tagSelection,
-  reviewTags,
-  collection: { rawLibrary, setTags },
-}: {
-  tagSelection: Song[];
-  reviewTags: (songs: Song[]) => void;
-  collection: ReturnType<typeof useLibrary>;
-}) {
-  return (
-    <>
-      {tagSelection.length > 0 && (
-        <TagReview
-          tracks={tagSelection}
-          originals={songMap(rawLibrary.songs)}
-          bindings={rawLibrary.catalog?.native_ids}
-          close={() => reviewTags([])}
-          saved={setTags}
-        />
-      )}
     </>
   );
 }

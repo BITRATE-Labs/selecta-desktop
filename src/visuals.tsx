@@ -3,13 +3,17 @@ import { createPortal } from "react-dom";
 import { useMonitorRate, setMonitorRate } from "./stage-live-monitor";
 import { VisualLayout } from "./visual-layout";
 import { ObsConnect, StreamAlert, useVisualsStatus } from "./obs-connect";
-import { BroadcastButton, StreamPanel } from "./streaming";
+import { BroadcastButton, StreamControls } from "./streaming";
+import { PerformancePrompt } from "./perform-live";
+import { browserStage } from "./stage-live-adapter";
 import { Destinations } from "./destinations";
 import { VisualsWord } from "./visuals-status";
 import { visualsName } from "./visuals-text";
+import { showsProgram, WaveMonitor } from "./desk-monitor";
 import { ProgramMonitor } from "./visual-outputs";
 import { validMedia } from "./visual-show";
 import { CameraButton, CameraProblem } from "./camera-controls";
+import { browserCapture, hasCapture } from "./visual-capture";
 import { useVisuals, type VisualDesk } from "./visuals-control";
 import { VisualSwitcher } from "./visuals-switcher";
 import { VisualEffects } from "./visuals-effects";
@@ -41,7 +45,7 @@ function useWorkspace() {
 type Workspace = ReturnType<typeof useWorkspace>;
 
 function StopSharing({ desk }: { desk: VisualDesk }) {
-  if (!desk.sharedWindow) return null;
+  if (browserCapture() || !desk.sharedWindow) return null;
   return (
     <button
       className="vjStopWindow"
@@ -66,6 +70,40 @@ function Take({ desk }: { desk: VisualDesk }) {
     warn,
   } = desk;
   if (!edited || auto) return null;
+  const capture = browserCapture();
+  if (capture && hasCapture(draft)) {
+    if (!desk.open) return null;
+    const window = hasCapture(draft, "window");
+    const camera = hasCapture(draft, "webcam");
+    return (
+      <button
+        key="capture"
+        type="button"
+        className="vjTake"
+        data-agent-secret
+        disabled={!active}
+        onClick={(e) => {
+          stopAuto();
+          try {
+            const grant = capture.authorize(e.nativeEvent, desk.venue, draft);
+            void publish(draft, undefined, desk.venue, grant);
+          } catch (error) {
+            warn(
+              error instanceof Error
+                ? error.message
+                : "Review Preview before Take.",
+            );
+          }
+        }}
+      >
+        {window && camera
+          ? "Take camera and window"
+          : window
+            ? "Take and share window"
+            : "Take and show camera"}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -98,9 +136,13 @@ function Controls({ desk }: { desk: VisualDesk }) {
         disabled={!base || pending || (!!file && rack.length < 2)}
         data-agent="visuals.next"
         onClick={() => next()}
-        data-hint="Show the next one now"
+        data-hint={
+          file
+            ? "Switch Program to the next clip now"
+            : "Switch Program to the next visual now"
+        }
       >
-        Next
+        {file ? "Next clip" : "Next visual"}
       </button>
       <Take desk={desk} />
     </>
@@ -143,21 +185,23 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
         </button>
       ))}
       <BroadcastButton open={streaming} />
-      <div className="vjObsMenu">
-        <button
-          data-agent="visuals.obs"
-          aria-expanded={obs}
-          aria-pressed={obs}
-          onClick={() => showObs(!obs)}
-        >
-          OBS
-        </button>
-        {obs && (
-          <div className="vjObs">
-            <ObsConnect venue={venue} />
-          </div>
-        )}
-      </div>
+      {!browserStage && (
+        <div className="vjObsMenu">
+          <button
+            data-agent="visuals.obs"
+            aria-expanded={obs}
+            aria-pressed={obs}
+            onClick={() => showObs(!obs)}
+          >
+            OBS
+          </button>
+          {obs && (
+            <div className="vjObs">
+              <ObsConnect venue={venue} />
+            </div>
+          )}
+        </div>
+      )}
       <select
         aria-label="Program beside stacked waveforms"
         value={dock}
@@ -166,6 +210,8 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
         <option value="off">Deck monitor off</option>
         <option value="left">Monitor left</option>
         <option value="right">Monitor right</option>
+        <option value="bars-left">Master bars left</option>
+        <option value="bars">Master bars right</option>
       </select>
       <select
         aria-label="Preview frame rate"
@@ -193,6 +239,7 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
 }
 
 function Warnings({ desk }: { desk: VisualDesk }) {
+  const capture = browserCapture();
   const { measured, told, ready, error, mediaError, retryMedia, base, start } =
     desk;
   return (
@@ -202,7 +249,12 @@ function Warnings({ desk }: { desk: VisualDesk }) {
           No graphics card. Live shaders show the standard show.
         </div>
       )}
-      <CameraProblem />
+      {capture ? <capture.Panel draft={desk.draft} /> : <CameraProblem />}
+      {told.error && (
+        <div className="vjWarning" role="alert">
+          {told.error}
+        </div>
+      )}
       {measured?.keyMissing && ready && (
         <div className="vjWarning" role="status">
           No graphics card. The green screen stays visible.
@@ -240,6 +292,7 @@ function Panels({
       />
       {page === "layout" && (
         <VisualLayout
+          desk={desk}
           effects={<VisualEffects desk={desk} />}
           take={<Take desk={desk} />}
           layout={draft}
@@ -335,23 +388,16 @@ function DeckMonitor({
   output: ReactNode;
   host?: HTMLDivElement | null;
 }) {
-  const { open, dock, moveDock } = desk;
-  if (open || !host || dock === "off" || !output) return null;
+  const { open, dock, start } = desk;
+  if (open || !host || !showsProgram(dock)) return null;
   return createPortal(
-    <div className={"deckProgram " + dock}>
-      {output}
-      <div>
-        <button
-          aria-label="Swap monitor side"
-          onClick={() => moveDock(dock === "left" ? "right" : "left")}
-        >
-          &#8644;
+    <WaveMonitor>
+      {output || (
+        <button className="startMonitor" onClick={() => void start()}>
+          Open Visuals
         </button>
-        <button aria-label="Hide monitor" onClick={() => moveDock("off")}>
-          &times;
-        </button>
-      </div>
-    </div>,
+      )}
+    </WaveMonitor>,
     host,
   );
 }
@@ -375,12 +421,13 @@ export function Visuals({
   );
   return (
     <>
+      <PerformancePrompt />
       <DeckMonitor desk={desk} output={output} host={monitorHost} />
       <OpenVisuals workspace={workspace} />
       {!open && <BroadcastButton compact open={streaming} />}
       {stream &&
         createPortal(
-          <StreamPanel venue={venue} close={() => showStream(false)} />,
+          <StreamControls venue={venue} close={() => showStream(false)} />,
           document.body,
         )}
       {!open && <CameraButton />}

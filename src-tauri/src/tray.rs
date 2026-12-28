@@ -86,7 +86,9 @@ pub fn run(root: PathBuf, app_dir: PathBuf) -> Result<()> {
     };
     // Library sharing with other computers would serve this desk from here.
     // Not built: for now it only keeps the library's place.
-    let _desk = Desk::open(root.clone(), app_dir.clone(), String::new(), true)?;
+    let active = crate::profiles::active(&root)?;
+    crate::flags::init(&active);
+    let _desk = Desk::open(active, app_dir.clone(), String::new(), true)?;
     let app = tauri::Builder::default()
         .setup(move |app| {
             let open = MenuItem::with_id(app, "open", "Open Selecta", true, None::<&str>)?;
@@ -320,7 +322,11 @@ mod tests {
             drop((window, tray));
         });
         // A room link carries its code into the new window.
-        let lock = crate::invite::claim(&root, Some("ABC123")).unwrap();
+        let lock = crate::invite::claim(
+            &root,
+            Some(&crate::invite::Activation::Room("ABC123".into())),
+        )
+        .unwrap();
         assert!(lock.is_some());
         leaving.join().unwrap();
         assert!(!root.join(OPEN).exists() && !root.join("incoming-room").exists());

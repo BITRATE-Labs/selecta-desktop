@@ -1,11 +1,7 @@
-import { isComputer } from "./computer-rows";
-import { computerLoad } from "./computers";
+import { Activity, RoomHeader } from "./room-activity";
 import { SaveStartupRoom } from "./startup-room";
-import { useVisibleSides } from "./deck-count";
-import { laneCount } from "./deck-coverage";
-import { VoicePanel } from "./voice";
-import { guestPreview } from "./guest-preview";
-import { mayCloseRoom, roomInterruption } from "./room-control";
+import { guestPreview, initialRoomVolume } from "./guest-preview";
+import { mayCloseRoom } from "./room-control";
 import {
   desktopInvite,
   djLink,
@@ -17,29 +13,11 @@ import {
   resolvePublic,
 } from "./room-link";
 import { roomDefaults, rememberRoom } from "./room-preferences";
-import { PointerToggle } from "./pointers";
-import { resolveRow, rowSource } from "./rekordbox";
 import { useState, useEffect, useRef } from "react";
-import {
-  type Library,
-  type Role,
-  type Snapshot,
-  type Song,
-  type Side,
-  type Room,
-  type RoomGroup,
-  send,
-  complain,
-  issue,
-  roleName,
-  clock,
-  letter,
-  cssSide,
-} from "./api";
+import { type Library, type Snapshot, type Room, send, issue } from "./api";
 import { useStopFirst } from "./stop-first";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
-import { Pending, RoomPeople } from "./room-people";
 import { getVrdexProfile } from "./vrdex-data";
 import { djName, nameLimit } from "./shell-rules";
 import {
@@ -58,165 +36,6 @@ import {
 import { RoomAudience } from "./audience";
 import "./session.css";
 
-type Ask = {
-  song: Song;
-  i: Side;
-  invite: string;
-  before: number;
-  emptyOnly?: boolean;
-  smart?: boolean;
-  replace?: { before: number; mute: boolean };
-  epoch?: number;
-  startMuted?: boolean;
-  startAtZero?: boolean;
-  catchFader?: boolean;
-  confirmed?: (id?: string | null) => void;
-};
-export function ConfirmShare({
-  s,
-  reload,
-}: {
-  s: Snapshot;
-  reload: () => Promise<void>;
-}) {
-  const [unlock, setUnlock] = useState<Ask>();
-  const [ask, set] = useState<Ask>();
-  const [checked, mark] = useState<{
-    step: Ask;
-    edit?: string;
-    problem?: string;
-  }>();
-  useEffect(() => {
-    if (ask?.epoch === undefined) return;
-    let stale = false;
-    void resolveRow(ask.song.id, ask.epoch).then(
-      (row) => {
-        if (!stale) mark({ step: ask, edit: row.id });
-      },
-      (problem) => {
-        if (!stale) mark({ step: ask, problem: String(problem) });
-      },
-    );
-    return () => {
-      stale = true;
-    };
-  }, [ask]);
-  useEffect(() => {
-    function open(event: Event) {
-      set((prompt) => prompt ?? (event as CustomEvent<Ask>).detail);
-    }
-    window.addEventListener("share-edit", open);
-    return () => window.removeEventListener("share-edit", open);
-  }, []);
-  const roomKey = s.room?.invite;
-  useEffect(
-    () => set((prompt) => (prompt?.invite === roomKey ? prompt : undefined)),
-    [roomKey],
-  );
-  if (!ask || s.room?.invite !== ask.invite) return null;
-  const { song, i } = ask;
-  const exact =
-    ask.epoch === undefined
-      ? song.id
-      : checked?.step === ask
-        ? checked.edit
-        : undefined;
-  const close = () => set(undefined);
-  return (
-    <Pop title="Load in this room?" close={close}>
-      <p>
-        <strong>{song.title}</strong> · Deck {letter(i)}
-      </p>
-      <p>Anyone in the room can hear and record it.</p>
-      {song.privateTrack && (
-        <label className="check">
-          <input
-            type="checkbox"
-            data-id="remove-track-lock"
-            checked={unlock === ask}
-            onChange={(e) => setUnlock(e.target.checked ? ask : undefined)}
-          />
-          Also unlock it in my library
-        </label>
-      )}
-      {!exact && (
-        <p role="status">
-          {(checked?.step === ask && checked.problem) ||
-            "Checking the local file…"}
-        </p>
-      )}
-      <div className="roomButtons">
-        <button data-id="keep-private" onClick={close}>
-          Cancel
-        </button>
-        <button
-          data-id="share-once"
-          disabled={!s.room.online || !exact}
-          className="primary"
-          onClick={() => {
-            if (!exact) return;
-            close();
-            const load = async () => {
-              if (isComputer(song.id)) {
-                return computerLoad(song, {
-                  side: i,
-                  before: ask.before,
-                  emptyOnly: ask.emptyOnly,
-                  smart: ask.smart,
-                  muteOnLoad: ask.startMuted,
-                  catch: ask.catchFader,
-                  allowRoom: ask.invite,
-                });
-              }
-              if (rowSource(song.id))
-                return send<string | null>("pick_native", {
-                  side: i,
-                  key: song.id,
-                  epoch: ask.epoch,
-                  before: ask.before,
-                  emptyOnly: ask.emptyOnly,
-                  smart: ask.smart,
-                  replace: !!ask.replace,
-                  muteOnLoad: ask.replace?.mute || ask.startMuted,
-                  startAtZero: ask.startAtZero,
-                  catch: ask.catchFader,
-                  allowEdit: exact,
-                  allowRoom: ask.invite,
-                });
-              await send("control", {
-                catch: ask.catchFader,
-                allowRoom: ask.invite,
-                allowEdit: song.id,
-                change: {
-                  side: i,
-                  op: "select",
-                  id: song.id,
-                  empty_only: ask.emptyOnly,
-                  smart_before: ask.smart ? ask.before : undefined,
-                  replace_before: ask.replace?.before,
-                  mute_on_load: ask.replace?.mute || ask.startMuted,
-                  start_at_zero: ask.startAtZero,
-                },
-              });
-              window.dispatchEvent(new Event("desk-changed"));
-              return song.id;
-            };
-            void load()
-              .then(async (id) => {
-                ask.confirmed?.(id);
-                if (unlock !== ask) return;
-                await send("privacy", { id: exact, private: false });
-                await reload();
-              })
-              .catch(complain);
-          }}
-        >
-          {unlock === ask ? "Unlock and load" : "Share once and load"}
-        </button>
-      </div>
-    </Pop>
-  );
-}
 /** What a copy button just copied. It says so for a moment. */
 export function useCopied() {
   const [copied, copy] = useState("");
@@ -364,228 +183,6 @@ function Invite({ room }: { room: Room }) {
     </div>
   );
 }
-function RoomHeader({ r, g }: Group) {
-  const n = g.people.filter((p) => p.live && p.access !== "listener").length;
-  return (
-    <div className="roomHeading">
-      <span className="roomEmblem">
-        <Icon name="people" size={24} />
-      </span>
-      <div>
-        <h2>B2B room</h2>
-        <div className="roomHealth">
-          <span data-online={r.online}>
-            <i />
-            {g.phase}
-          </span>
-          {n > 0 && (
-            <span>
-              {n} {n === 1 ? "DJ" : "DJs"}
-            </span>
-          )}
-        </div>
-      </div>
-      <PointerToggle />
-    </div>
-  );
-}
-type Group = { g: RoomGroup; r: Room };
-function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
-  const interruption = roomInterruption(s.room);
-  const visible = useVisibleSides();
-  const count = laneCount(
-    visible.length,
-    g.decks.flatMap((d, i) => (d || s.view.board.decks[i]?.owner ? [i] : [])),
-  );
-  return (
-    <section className="sharedDecks">
-      <div className="roomSubhead">
-        <h3>Decks</h3>
-      </div>
-      {g.decks.slice(0, count).map((d, i) => {
-        const playing = s.view.board.decks[i].playing;
-        const source = d ? roleName(d.source, g) : "";
-        const state = !d
-          ? "Empty"
-          : interruption
-            ? interruption
-            : d.failed
-              ? "Unavailable"
-              : d.waiting
-                ? "Buffering"
-                : d.incomplete
-                  ? "Partial"
-                  : playing
-                    ? "Playing"
-                    : "Ready";
-        const info =
-          d &&
-          (d.failed
-            ? "Ask " + source + " to reload this track"
-            : d.waiting && d.waiting_on.length
-              ? "Waiting for " +
-                d.waiting_on.map((a) => roleName(a, g)).join(", ")
-              : d.incomplete
-                ? "Source offline"
-                : d.artist || source);
-        const extent =
-          d &&
-          (d.prepared === d.pages && d.pages
-            ? "Fully shared"
-            : "Buffered " +
-              clock(d.available[0]) +
-              " to " +
-              clock(d.available[1]));
-        return (
-          <div
-            key={i}
-            className={"sharingTrack " + cssSide(i)}
-            data-hint={extent || undefined}
-          >
-            <span className="deckToken" aria-label={"Deck " + letter(i)}>
-              {letter(i)}
-            </span>
-            {d ? (
-              <div className="sharedTrackInfo">
-                <div>
-                  <strong data-hint-clip>{d.title || "Untitled"}</strong>
-                  <span className="shareState" data-state={state}>
-                    {state === "Playing" ? (
-                      <Icon name="play" size={11} fill />
-                    ) : state === "Ready" ? (
-                      <Icon name="check" size={12} />
-                    ) : null}
-                    {state}
-                  </span>
-                </div>
-                <small>{info}</small>
-                <span className="supply" aria-label={extent || undefined}>
-                  {!!d.frames && !d.failed && (
-                    <>
-                      <i
-                        style={{
-                          left: (100 * d.available[0]) / d.frames + "%",
-                          width:
-                            (100 * (d.available[1] - d.available[0])) /
-                              d.frames +
-                            "%",
-                        }}
-                      />
-                      <b style={{ left: (100 * d.focus) / d.frames + "%" }} />
-                    </>
-                  )}
-                </span>
-              </div>
-            ) : (
-              <span className="noTrack">Empty</span>
-            )}
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-function Details({ g, r }: Group) {
-  const name = (a: Role) => roleName(a, g);
-  return (
-    <details className="connection">
-      <summary>
-        <Icon name="signal" size={15} />
-        Connection details
-        {(!!g.during_play || !!g.misses) && (
-          <b className="amber">Audio interrupted</b>
-        )}
-        <Icon name="down" size={13} />
-      </summary>
-      <div className="techStats">
-        <div>
-          <span>Room leader</span>
-          <b>
-            {g.timing.hosted
-              ? "Hosted by Selecta"
-              : g.timing.leader
-                ? name(g.timing.leader)
-                : "Connecting"}
-          </b>
-        </div>
-        <div>
-          <span>Room protocol</span>
-          <b data-id="room-network">
-            {g.network.major}.{g.network.minor}
-          </b>
-        </div>
-        <div>
-          <span>Buffer</span>
-          <b data-id="playout">{r.lead_ms} ms buffer</b>
-        </div>
-        <div>
-          <span>Sent</span>
-          <b>{(g.sent / 1048576).toFixed(1)} MB</b>
-        </div>
-        <div>
-          <span>Received</span>
-          <b>{(g.received / 1048576).toFixed(1)} MB</b>
-        </div>
-      </div>
-      <div className="latency">
-        {g.people.map((p) => (
-          <span key={p.role}>
-            {name(p.role)} · {p.connected ? p.rtt_ms + " ms" : "Offline"} · App{" "}
-            {p.build.app}
-            {p.profile && (
-              <small className="sharedProfile">
-                vrdex.net/{p.profile.slug}
-              </small>
-            )}
-          </span>
-        ))}
-      </div>
-      {!!g.transfers.length && (
-        <div className="transfers">
-          <b>Recent transfers</b>
-          {g.transfers.map((t) => (
-            <small key={t.to}>
-              {name(t.source)} → {name(t.to)} · {t.title} ·{" "}
-              {clock(t.from_frame)} {t.speculative ? " · preview" : ""}
-            </small>
-          ))}
-        </div>
-      )}
-      {!!(g.gaps || g.misses || r.reconnects) && (
-        <p className="roomHint">
-          {[
-            g.gaps
-              ? Math.round(g.held / 48) +
-                " ms waiting for timing (" +
-                Math.round(g.during_play / 48) +
-                " ms during playback)"
-              : "",
-            g.misses ? g.misses + " missing samples" : "",
-            g.recovered ? Math.round(g.recovered / 48) + " ms recovered" : "",
-            r.reconnects
-              ? r.reconnects + " reconnect" + (r.reconnects === 1 ? "" : "s")
-              : "",
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      )}
-    </details>
-  );
-}
-function Activity({ g, r, s }: Group & { s: Snapshot }) {
-  return (
-    <div className="inRoom">
-      <Pending r={r} g={g} />
-      <div className="liveRoom">
-        <RoomPeople s={s} r={r} g={g} />
-        <DeckActivity g={g} s={s} />
-      </div>
-      <VoicePanel s={s} />
-      <Details g={g} r={r} />
-    </div>
-  );
-}
 async function resolveInvite(code: string) {
   const input = pastedCode(code).trim();
   const short = /^[a-z0-9]{6}$/i.test(input);
@@ -609,7 +206,7 @@ function InvitePreview({
   close: () => void;
 }) {
   const [nickname, rename] = useState("");
-  const [volume, level] = useState(0.5);
+  const [volume, level] = useState(initialRoomVolume(s.audio.local.speakers));
   const [error, warn] = useState("");
   const [connection, setConnection] = useState(0);
   const [requested, request] = useState(false);
@@ -735,6 +332,42 @@ function InvitePreview({
     </Pop>
   );
 }
+// Confirmation applies only to the current clock generation.
+function useCloseRoom(r: Room, warn: (reason: string) => void) {
+  const [closing, setClosing] = useState<number>();
+  const [sentClose, setSentClose] = useState(false);
+  const canClose = mayCloseRoom(r);
+  const confirmClose =
+    canClose && closing !== undefined && closing === r.group?.timing.generation;
+  useEffect(() => {
+    if (!confirmClose) {
+      setClosing(undefined);
+      setSentClose(false);
+      return;
+    }
+    if (!sentClose) return;
+    const timer = window.setTimeout(() => {
+      setSentClose(false);
+      warn("The room may still be open. Try again.");
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [confirmClose, sentClose, warn]);
+  async function closeRoom() {
+    if (!confirmClose || sentClose) return;
+    setSentClose(true);
+    warn("");
+    try {
+      await send("manage", {
+        change: { action: "close_room", generation: closing },
+      });
+    } catch (e) {
+      setSentClose(false);
+      warn(String(e));
+    }
+  }
+  return { canClose, confirmClose, setClosing, sentClose, closeRoom };
+}
+
 export function RoomSetup({
   s,
   close,
@@ -768,37 +401,8 @@ export function RoomSetup({
   const [err, warn] = useState(""),
     [busy, working] = useState(false),
     [confirmLeave, confirm] = useState(false);
-  const [closing, setClosing] = useState<number>();
-  const [sentClose, setSentClose] = useState(false);
-  const canClose = mayCloseRoom(r);
-  const confirmClose =
-    canClose && closing !== undefined && closing === r.group?.timing.generation;
-  useEffect(() => {
-    if (!confirmClose) {
-      setClosing(undefined);
-      setSentClose(false);
-      return;
-    }
-    if (!sentClose) return;
-    const timer = window.setTimeout(() => {
-      setSentClose(false);
-      warn("The room may still be open. Try again.");
-    }, 8000);
-    return () => window.clearTimeout(timer);
-  }, [confirmClose, sentClose]);
-  async function closeRoom() {
-    if (!confirmClose || sentClose) return;
-    setSentClose(true);
-    warn("");
-    try {
-      await send("manage", {
-        change: { action: "close_room", generation: closing },
-      });
-    } catch (e) {
-      setSentClose(false);
-      warn(String(e));
-    }
-  }
+  const { canClose, confirmClose, setClosing, sentClose, closeRoom } =
+    useCloseRoom(r, warn);
   // The website can't start a room (web/PARITY.md); it says why. Selecta
   // for Windows defines no such function.
   const browserOnly = (
@@ -925,7 +529,7 @@ export function RoomSetup({
   return (
     <Pop
       title="B2B room"
-      dismissOutside={
+      dismissal={
         !busy &&
         !joining &&
         !pending &&
@@ -934,6 +538,8 @@ export function RoomSetup({
         step !== "name" &&
         (!invite || r.role !== "solo") &&
         (r.role !== "solo" || name === savedName())
+          ? "any"
+          : "explicit"
       }
       heading={
         r.group && !r.group.ended ? <RoomHeader r={r} g={r.group} /> : undefined
@@ -1160,7 +766,7 @@ export function RoomSetup({
               {r.invite && <Invite room={r} />}
             </>
           )}
-          {!r.group?.ended && <RoomAudience />}
+          {!r.group && <RoomAudience />}
           {confirmLeave && !r.group?.ended && (
             <div className="leaveCheck">
               <h3>{s.record ? "Save and leave?" : "Leave the room?"}</h3>

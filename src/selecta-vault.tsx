@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { send } from "./api";
+import { complain, send } from "./api";
 import { Icon } from "./icons";
 import { exactId } from "./rekordbox";
-import { readVault, type Folder, type Stored } from "./selecta-data";
-import { readLibrary, shareable, sync } from "./selecta-sync";
+import type { Stored } from "./selecta-data";
+import { VaultOptions } from "./vault-options";
+import { chooseVault, refreshVault, useVault } from "./vault-state";
 
 /** Tracks someone asked to keep, as the library shows them. */
 export type Keep = {
@@ -14,7 +15,7 @@ export type Keep = {
 };
 export type Moves = {
   running: boolean;
-  paused: boolean;
+  background: boolean;
   transfers: {
     number: number;
     name: string;
@@ -69,14 +70,12 @@ function transferProgress(moves: Moves) {
       " of " +
       files(rows.length) +
       (left.length ? " done" : rows[0].up ? " kept" : " saved")
-    : moves.paused
-      ? "Waiting until nothing is playing"
-      : now?.note ||
-        (now?.up === false ? "Getting " : "Keeping ") +
-          Math.min(done.length + 1, rows.length) +
-          " of " +
-          rows.length +
-          (now ? " · " + now.name : "");
+    : now?.note ||
+      (now?.up === false ? "Getting " : "Keeping ") +
+        Math.min(done.length + 1, rows.length) +
+        " of " +
+        rows.length +
+        (now ? " · " + now.name : "");
   return { left, reasons, label };
 }
 
@@ -134,9 +133,9 @@ export function Transfers({
       )}
       {moves.running && (
         <small>
-          {moves.paused
-            ? "Transfers wait while a deck plays, a recording runs or you’re in a room. An interrupted upload starts that file again."
-            : "You can close this window. Quitting Selecta ends the queue."}
+          {moves.background
+            ? "Transferring in the background to leave room for audio. You can close this window."
+            : "You can close this window. Saved sync choices resume next time you open Selecta."}
         </small>
       )}
       {!moves.running && reasons.size > 0 && (
@@ -205,14 +204,12 @@ function KeepReview({
   run,
   busy,
   act,
-  reload,
   close,
 }: {
   keep: Keep;
   run: Run;
   busy: boolean;
   act: (request: object) => void;
-  reload: () => void;
   close: () => void;
 }) {
   const [review, show] = useState<Review>();
@@ -264,7 +261,10 @@ function KeepReview({
   const { ready, skipped } = review;
   const alone = singlePrivate(keep, skipped);
   const start = (ids: string[]) => {
-    if (keep.lists) void sync(reload, keep.lists);
+    if (keep.lists)
+      void chooseVault({ playlists: keep.lists, paused: false }).catch(
+        complain,
+      );
     else act({ op: "keep", ids, alone: !!alone });
     close();
   };
@@ -316,18 +316,20 @@ function KeepReview({
 }
 
 export function VaultPanel({
+  reviewWhole,
+  endReview,
   keep: chosen,
   dropKeep,
-  reload,
   run,
   busy,
   moves,
   act,
   landed,
 }: {
+  reviewWhole: boolean;
+  endReview: () => void;
   keep?: Keep;
   dropKeep: () => void;
-  reload: () => void;
   run: Run;
   busy: boolean;
   moves?: Moves;
@@ -335,36 +337,30 @@ export function VaultPanel({
   /** Changes when a queue has finished. */
   landed: number;
 }) {
-  const [folders, show] = useState<Folder[]>();
-  const [partial, warnPartial] = useState(false);
-  const [all, chooseAll] = useState<Keep>();
-  const keep = chosen ?? all;
-  const moving = !!moves?.running;
-  function list() {
-    run(async (signal) => {
-      const raw = await send<unknown>("selecta_vault", { op: "list" });
-      signal.throwIfAborted();
-      const shelf = readVault(raw);
-      show(shelf.folders);
-      warnPartial(!shelf.complete);
+  const { shelf, member, working } = useVault();
+  const [editing, edit] = useState(false);
+  const keep = chosen;
+  const moving = !!moves?.running || working;
+  const list = () =>
+    run(async () => {
+      await refreshVault();
     });
-  }
-  function everything() {
-    run(async (signal) => {
-      const lists = shareable(await readLibrary());
-      signal.throwIfAborted();
-      chooseAll({
-        name: "All playlists",
-        ids: [...new Set(lists.flatMap((l) => l.ids))],
-        lists: lists.map((l) => l.key),
-      });
-    });
-  }
   const latest = useRef(list);
   latest.current = list;
   useEffect(() => {
-    if (!keep) latest.current();
-  }, [keep, landed]);
+    if (!keep && member) latest.current();
+  }, [keep, member, landed]);
+  const options = (
+    <VaultOptions
+      initialWhole={reviewWhole}
+      open={editing || reviewWhole}
+      edit={(open) => {
+        if (!open) endReview();
+        edit(open);
+      }}
+    />
+  );
+  if (editing || reviewWhole) return options;
   if (keep)
     return (
       <KeepReview
@@ -373,25 +369,25 @@ export function VaultPanel({
         run={run}
         busy={busy}
         act={act}
-        reload={reload}
-        close={() => {
-          chooseAll(undefined);
-          dropKeep();
-        }}
+        close={dropKeep}
       />
     );
-  if (!folders)
+  if (!shelf)
     return (
-      <div className="selEmpty">
-        {busy ? (
-          <b role="status">Looking in your vault…</b>
-        ) : (
-          <button data-id="vault-list" onClick={list}>
-            <Icon name="reset" /> Try again
-          </button>
-        )}
-      </div>
+      <>
+        {options}
+        <div className="selEmpty">
+          {busy ? (
+            <b role="status">Looking in your vault…</b>
+          ) : (
+            <button data-id="vault-list" onClick={list}>
+              <Icon name="reset" /> Try again
+            </button>
+          )}
+        </div>
+      </>
     );
+  const { folders, complete } = shelf;
   const get = (rows: Stored[]) =>
     act({ op: "get", entries: rows.map((r) => r.entry) });
   const filled = folders.filter((f) => f.entries.length);
@@ -407,12 +403,10 @@ export function VaultPanel({
         >
           <Icon name="reset" /> Refresh
         </button>
-        <button data-id="vault-keep-all" disabled={busy} onClick={everything}>
-          <Icon name="cloud" /> Keep all playlists…
-        </button>
       </div>
+      {options}
       {!filled.length && <p>Empty</p>}
-      {partial && <small>Shortened list</small>}
+      {!complete && <small>Shortened list</small>}
       <div className="selVault">
         {filled.map((folder, i) => {
           const away = folder.entries.filter((e) => !e.here);
@@ -437,7 +431,13 @@ export function VaultPanel({
               <ul className="selHistory">
                 {folder.entries.map((entry) => (
                   <li key={entry.entry}>
-                    <span>{entry.name}</span>
+                    <span data-hint={entry.name}>
+                      {entry.credit?.title
+                        ? [entry.credit.artist, entry.credit.title]
+                            .filter(Boolean)
+                            .join(" – ")
+                        : entry.name}
+                    </span>
                     <small>{size(entry.size)}</small>
                     {entry.here ? (
                       <small className="accent">

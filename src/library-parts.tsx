@@ -1,11 +1,24 @@
+import { CheckRelease } from "./check-release";
+import { chooseVault } from "./vault-state";
+import { borrowedCopy } from "./room-copies";
+import { localStorage } from "./window-storage.ts";
+import { TrackVisibility } from "./track-visibility";
 import { useVaultPicker } from "./selecta-account";
 import { useVisibleSides } from "./deck-count";
-import { sharedContribute, sharedPreview, sharedDownload } from "./sharing";
+import { sharedPreview, sharedDownload } from "./sharing";
+import {
+  contribute,
+  canContribute,
+  SharedRowActions,
+} from "./collaborative-playlist";
+export { contribute };
 import type { RoomSource } from "./shared-browser";
 import { isComputer } from "./computer-rows";
 import { offline } from "./computers";
 import { addTracks, removeRows } from "./track-selection";
 import { OpenTags } from "./tag-review";
+import { OpenTrackTags } from "./track-tag-editor";
+import { taggable } from "./track-tags";
 import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import { useState, type ReactNode, useContext } from "react";
@@ -21,7 +34,7 @@ import {
   type Side,
 } from "./api";
 import { browserMusic } from "./browser-music";
-import { recordingCopies } from "./recording-copies";
+import { recordingCopies, recordingStats } from "./recording-copies";
 import { callBP, OpenBeatport, info } from "./beatport";
 import type { Point } from "./crate";
 import { saveAddition } from "./track-drag";
@@ -50,11 +63,66 @@ export function libraryIndex(lib: Library) {
   }
   return index;
 }
+// Playlist edits keep the same song objects. Do not walk every path and
+// compare recording metadata again just to move one playlist row.
+const trackIndexes = new WeakMap<Song[], ReturnType<typeof buildTracks>>();
+function buildTracks({
+  songs,
+  demos,
+  practice,
+  catalog,
+  recording_matches,
+}: Library) {
+  const roots = catalog?.beatport?.roots;
+  const copies = recordingCopies(
+    songs.filter((t) => !elsewhere(t)),
+    recording_matches,
+  );
+  const stats = recordingStats(copies, catalog?.replaced);
+  const rows = stats.rows(songs);
+  const builtIn = new Set([...demos, ...(practice ?? [])]);
+  const local = rows.filter(
+    (t) => !builtIn.has(t.id) && !t.unavailable && !t.remote,
+  );
+  const added = browserMusic.selectaFiles
+    ? local.flatMap(({ path }) => path.match(/^[^/]+(?=\/)/)?.[0] ?? [])
+    : roots;
+  return {
+    demos,
+    practice,
+    roots,
+    builtIn,
+    local,
+    stats,
+    rows,
+    replaced: catalog?.replaced,
+    copies,
+    recording_matches,
+    tree: folderTree(
+      local,
+      [...new Set(added)].filter((name) => name !== "Added files"),
+    ),
+    folders: [...new Set(local.map((t) => folder(t.path)))].sort(),
+  };
+}
+function tracksFor(lib: Library) {
+  const cached = trackIndexes.get(lib.songs);
+  if (
+    cached &&
+    cached.demos === lib.demos &&
+    cached.practice === lib.practice &&
+    cached.recording_matches === lib.recording_matches &&
+    cached.replaced === lib.catalog?.replaced &&
+    cached.roots === lib.catalog?.beatport?.roots
+  )
+    return cached;
+  const tracks = buildTracks(lib);
+  trackIndexes.set(lib.songs, tracks);
+  return tracks;
+}
 function buildIndex(lib: Library) {
-  // A track that isn't here is only in the playlists that hold it.
-  const copies = recordingCopies(lib.songs.filter((t) => !elsewhere(t)));
-  const items = songMap(lib.songs);
-  const builtIn = new Set([...lib.demos, ...(lib.practice ?? [])]);
+  const { stats, rows, copies, builtIn, local, tree, folders } = tracksFor(lib);
+  const items = songMap(rows);
   const sources = links(lib.catalog);
   const layers = new Map(
     lib.catalog?.additions
@@ -74,23 +142,12 @@ function buildIndex(lib: Library) {
       link.lists.map((l) => withAdditions(l, layers, link)),
     ),
   ];
-  const local = lib.songs.filter(
-    (t) => !builtIn.has(t.id) && !t.unavailable && !t.remote,
-  );
-  // The website has only the folders chosen there, by name. Single files are
-  // in one of their own.
-  const added = browserMusic.selectaFiles
-    ? local.flatMap(({ path }) => path.match(/^[^/]+(?=\/)/)?.[0] ?? [])
-    : lib.catalog?.beatport?.roots;
-  const tree = folderTree(
-    local,
-    [...new Set(added)].filter((name) => name !== "Added files"),
-  );
   const byList = new Map(lists.map((l) => [l.key, l]));
   return {
     items,
-    hasCopies: copies.others.length > 0,
-    folders: [...new Set(local.map((t) => folder(t.path)))].sort(),
+    copyGroups: copies.groups,
+    recordingId: stats.recordingId,
+    folders,
     tree,
     byList,
     practice,
@@ -103,33 +160,24 @@ function buildIndex(lib: Library) {
       );
     },
     pick(source: string): Song[] {
-      if (source === "all") return copies.rows;
-      if (source === "other-copies") return copies.others;
+      if (source === "all") return stats.all;
       if (source === "local") return local;
-      if (source === "beatport") return lib.beatport?.tracks ?? [];
+      if (source === "beatport") return stats.rows(lib.beatport?.tracks ?? []);
       for (const { key, link } of sources) {
         const missing =
           source === (key === "xml" ? "missing" : key + "-missing");
         if (source === key || missing)
-          return lib.songs.filter(
+          return rows.filter(
             (t) =>
               (!missing || t.unavailable) &&
               (link.items[t.id] || rowSource(t.id) === key),
           );
       }
-      if (source === "demo") return lib.songs.filter((t) => builtIn.has(t.id));
+      if (source === "demo") return rows.filter((t) => builtIn.has(t.id));
       const list = byList.get(source);
       return list ? playlistTracks(list, items) : tree.pick(source);
     },
   };
-}
-
-async function contribute(crate: RoomSource, rows: Song[]) {
-  if (rows.some((t) => t.privateList || t.privateTrack))
-    throw new Error("Remove private tracks from the selection first.");
-  const ids: string[] = [];
-  for (const row of rows) ids.push(await exactId(row.id));
-  await sharedContribute(crate.owner, crate.key, ids);
 }
 
 type TrackProps = {
@@ -153,6 +201,7 @@ function useTrackActions(props: TrackProps) {
   const sides = useVisibleSides();
   const editSample = useContext(OpenSampler);
   const reviewTags = useContext(OpenTags);
+  const editTrackTags = useContext(OpenTrackTags);
   const openBeatport = useContext(OpenBeatport);
   const lists = lib.catalog?.playlists ?? [];
   const [query, search] = useState("");
@@ -176,6 +225,7 @@ function useTrackActions(props: TrackProps) {
     sides,
     editSample,
     reviewTags,
+    editTrackTags,
     openBeatport,
     lists,
     query,
@@ -212,20 +262,23 @@ function sharedActions(actions: TrackActions, remote: RoomSource) {
         <small>
           {remote.title} · {remote.name}
         </small>
-        {remote.preview && (
+        <TrackVisibility {...actions} />
+        {remote.preview && song.remote && song.supplier !== "" && (
           <button
             className="bare"
             data-id="shared-preview"
             onClick={() => {
               close();
-              void sharedPreview(remote.owner, song.id).catch(complain);
+              void sharedPreview(song.supplier || remote.owner, song.id).catch(
+                complain,
+              );
             }}
           >
             Preview
           </button>
         )}
         {remote.dj && !song.unavailable && loadButtons(actions)}
-        {remote.download && (
+        {remote.download && song.supplier === undefined && (
           <button
             className="bare"
             data-id="shared-download"
@@ -237,9 +290,17 @@ function sharedActions(actions: TrackActions, remote: RoomSource) {
             Download
           </button>
         )}
-        {!remote.preview && !remote.dj && !remote.download && (
-          <small>Browse only</small>
-        )}
+        {sharedPlaylistPicker(actions)}
+        <SharedRowActions
+          crate={remote}
+          song={song}
+          bulk={actions.bulk}
+          close={close}
+        />
+        {!remote.preview &&
+          !remote.dj &&
+          !remote.download &&
+          !remote.organize && <small>Browse only</small>}
       </div>
     </Flyout>
   );
@@ -276,6 +337,7 @@ function computerActions(actions: TrackActions, removeRow: ReactNode) {
       <div className="trackOptions">
         <strong>{song.title}</strong>
         {issue && <small>{issue}</small>}
+        <TrackVisibility {...actions} />
         {!issue && loadButtons(actions)}
         {removeRow}
       </div>
@@ -284,14 +346,11 @@ function computerActions(actions: TrackActions, removeRow: ReactNode) {
 }
 
 function sharedPlaylistPicker({ room, bulk, song, close }: TrackActions) {
-  const contributions =
-    room &&
-    !(bulk ?? [song]).some(
-      (t) => t.remote || t.unavailable || t.privateTrack || t.privateList,
-    )
-      ? [...room.values()].filter((c) => c.contribute)
-      : [];
-
+  const contributions = room
+    ? [...room.values()].filter(
+        (c) => canContribute(c, bulk ?? [song]) && !c.tracks.includes(song),
+      )
+    : [];
   if (!contributions.length) return null;
   return (
     <PlaylistPicker label="Add to a shared playlist">
@@ -324,6 +383,7 @@ function trackTools({
   put,
   close,
   reviewTags,
+  editTrackTags,
   lists,
 }: TrackActions) {
   return (
@@ -342,6 +402,20 @@ function trackTools({
             <Icon name="folder" size={15} /> Link local audio…
           </button>
         )}
+      {editTrackTags && (bulk ?? [song]).every(taggable) && (
+        <button
+          type="button"
+          className="bare"
+          data-id="tag-tracks"
+          onClick={() => {
+            close();
+            editTrackTags(bulk ?? [song]);
+          }}
+        >
+          <Icon name="tag" size={14} />{" "}
+          {bulk ? "Tag selected tracks…" : "Tags…"}
+        </button>
+      )}
       {reviewTags &&
         !(bulk ?? [song]).some((t) => t.remote || t.unavailable) && (
           <button
@@ -355,7 +429,7 @@ function trackTools({
             }}
           >
             <Icon name="text" size={14} />
-            {bulk ? "Review tags" : "Edit track info…"}
+            {bulk ? "Review track info…" : "Edit track info…"}
           </button>
         )}
       {!song.unavailable && !song.remote && (
@@ -479,8 +553,15 @@ function playlistPicker({
 
 function availableTrack(actions: TrackActions) {
   const { song, row, editSample, close } = actions;
+  const privacy = (lock: boolean) =>
+    exactId(song.id)
+      .then((id) => send("privacy", { id, private: lock }))
+      .then(close)
+      .catch(complain);
+  const copy = borrowedCopy(song);
   return (
     <>
+      {copy && <small>Shared by {copy.name}</small>}
       {loadButtons(actions)}
       {editSample && !song.remote && (
         <button
@@ -495,24 +576,33 @@ function availableTrack(actions: TrackActions) {
           Open in sampler
         </button>
       )}
-      {!row.unavailable && (
+      {!row.unavailable && (!song.inheritedLock || song.privateList) && (
         <button
           className="bare"
           data-id="private-track"
-          onClick={() =>
-            exactId(song.id)
-              .then((id) =>
-                send("privacy", { id, private: !song.privateTrack }),
-              )
-              .then(close)
-              .catch(complain)
+          data-hint={
+            song.privateTrack
+              ? "Unlock this file only. Private playlists still protect their tracks."
+              : "Protect this track and exact audio copies from browsing and automatic room previews."
           }
+          onClick={() => privacy(!song.privateTrack)}
         >
           <Icon name={song.privateTrack ? "unlock" : "lock"} />
           {song.privateTrack ? "Remove track lock" : "Keep track private"}
         </button>
       )}
-      {song.privateList && <small>In a private playlist</small>}
+      {!row.unavailable && song.inheritedLock && (
+        <button
+          className="bare"
+          data-id={song.privateList ? "unlock-version" : "private-track"}
+          data-hint="This version inherited a lock. Unlock only this file for sharing and previews. Other copies stay protected."
+          onClick={() => privacy(false)}
+        >
+          <Icon name="unlock" />
+          Unlock this version
+        </button>
+      )}
+      {song.privateList && <small>Protected by a private playlist</small>}
     </>
   );
 }
@@ -593,14 +683,85 @@ function trackDetails(actions: TrackActions, removeRow: ReactNode) {
   );
 }
 
+function hiddenActions(actions: TrackActions) {
+  const { song, at, close, bulk } = actions;
+  return (
+    <Flyout at={at} label="Track actions" close={close}>
+      <div className="trackOptions">
+        <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        <TrackVisibility {...actions} />
+      </div>
+    </Flyout>
+  );
+}
+
+function vaultActions(
+  { at, close, bulk, song }: TrackActions,
+  downloads: string[],
+) {
+  return (
+    <Flyout at={at} label="Vault track actions" close={close}>
+      <div className="trackOptions">
+        <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        <button
+          type="button"
+          className="bare"
+          data-id="vault-download-selected"
+          onClick={() => {
+            close();
+            void chooseVault({ downloads, paused: false }).catch(complain);
+          }}
+        >
+          <Icon name="update" size={14} />
+          Keep {downloads.length > 1 ? downloads.length + " tracks " : ""}on
+          this computer
+        </button>
+        {!bulk && song.vaultFile && <CheckRelease song={song} close={close} />}
+      </div>
+    </Flyout>
+  );
+}
+
+function keepTracksButton(
+  { bulk, song, close }: TrackActions,
+  keepInVault: ReturnType<typeof useVaultPicker>,
+) {
+  return (
+    keepInVault &&
+    (bulk ?? [song]).some((t) => !t.unavailable && !t.remote) && (
+      <button
+        type="button"
+        className="bare"
+        data-id="keep-tracks"
+        disabled={!bulk && song.vaulted}
+        onClick={() => {
+          close();
+          keepInVault({
+            name: bulk ? bulk.length + " tracks" : song.title,
+            ids: (bulk ?? [song]).map((t) => t.id),
+          });
+        }}
+      >
+        <Icon name="cloud" size={14} />
+        {!bulk && song.vaulted ? "In your vault" : "Keep in my vault…"}
+      </button>
+    )
+  );
+}
+
 export function TrackOptions(props: TrackProps) {
   const actions = useTrackActions(props);
   const keepInVault = useVaultPicker();
   const { song, at, source, bulk, room, close, lists } = actions;
   const remote = room?.get(source);
 
+  if (source === "hidden") return hiddenActions(actions);
   if (remote) return sharedActions(actions, remote);
   const current = lists.find((l) => l.key === source);
+  const downloads = (bulk ?? [song]).flatMap((t) =>
+    t.vaultEntry ? [t.vaultEntry] : [],
+  );
+  if (downloads.length) return vaultActions(actions, downloads);
 
   const removeRow = removeOccurrence(actions, current);
   if (isComputer(song.id)) return computerActions(actions, removeRow);
@@ -610,25 +771,8 @@ export function TrackOptions(props: TrackProps) {
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
         {sharedPlaylistPicker(actions)}
         {trackTools(actions)}
-        {keepInVault &&
-          (bulk ?? [song]).some((t) => !t.unavailable && !t.remote) && (
-            <button
-              type="button"
-              className="bare"
-              data-id="keep-tracks"
-              disabled={!bulk && song.vaulted}
-              onClick={() => {
-                close();
-                keepInVault({
-                  name: bulk ? bulk.length + " tracks" : song.title,
-                  ids: (bulk ?? [song]).map((t) => t.id),
-                });
-              }}
-            >
-              <Icon name="cloud" size={14} />
-              {!bulk && song.vaulted ? "In your vault" : "Keep in my vault…"}
-            </button>
-          )}
+        <TrackVisibility {...actions} />
+        {keepTracksButton(actions, keepInVault)}
         {!song.unavailable && !song.remote && playlistPicker(actions)}
         {!bulk && trackDetails(actions, removeRow)}
       </div>

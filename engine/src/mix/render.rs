@@ -206,6 +206,9 @@ impl Mixer {
             }
         }
         for (index, frame) in out.iter_mut().enumerate() {
+            if !self.feedback_only && self.frame.is_multiple_of(ahead::PERIOD) {
+                self.predict(&routing.rates, &routing.gains, &bus);
+            }
             let external = input.frames.get(index);
             let mut mix = Frame::default();
             for &i in &active[..count] {

@@ -14,21 +14,24 @@ function hinted(el: Element): HTMLElement | null {
   return found.parentElement && hinted(found.parentElement);
 }
 
+const edge = 10;
+export function centerCard(card: HTMLElement, x: number) {
+  const width = card.getBoundingClientRect().width;
+  card.style.left =
+    Math.max(edge, Math.min(x - width / 2, innerWidth - width - edge)) + "px";
+}
+
 // Attach to the control, outside the deck's clipping boundary. Prefer the
 // space below the pointer. Never park help on the incoming detail lanes.
-export function placeCard(card: HTMLElement, anchor: HTMLElement) {
+export function placeCard(
+  card: HTMLElement,
+  anchor: HTMLElement,
+  pointerX?: number,
+) {
   const b = anchor.getBoundingClientRect();
-  const edge = 10;
   const top =
     document.querySelector(".stacked")?.getBoundingClientRect().bottom ?? 0;
-  const left = Math.max(
-    edge,
-    Math.min(
-      b.left + b.width / 2 - card.offsetWidth / 2,
-      innerWidth - card.offsetWidth - edge,
-    ),
-  );
-  card.style.left = left + "px";
+  centerCard(card, pointerX ?? b.left + b.width / 2);
   const bottom = b.bottom + 8;
   const above = b.top - card.offsetHeight - 8;
   card.style.top =
@@ -59,6 +62,17 @@ function canShowHint(
 
 export function DeckHints() {
   const [anchor, show] = useState<HTMLElement>();
+  const [, refresh] = useState(0);
+  // A stationary pointer can outlast a changing meter. Watch only the
+  // active hint, not the entire desk or its snapshot stream.
+  useLayoutEffect(() => {
+    if (!anchor) return;
+    const observer = new MutationObserver(() => refresh((n) => n + 1));
+    observer.observe(anchor, {
+      attributeFilter: ["aria-description", "data-hint"],
+    });
+    return () => observer.disconnect();
+  }, [anchor]);
   const tip = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let timer = 0;
@@ -162,6 +176,7 @@ export function DeckHints() {
       window.removeEventListener("resize", clear);
     };
   }, []);
+  const detail = anchor?.getAttribute("aria-description");
   useLayoutEffect(() => {
     if (!anchor || !tip.current) return;
     placeCard(tip.current, anchor);
@@ -170,7 +185,7 @@ export function DeckHints() {
     });
     watcher.observe(anchor);
     return () => watcher.disconnect();
-  }, [anchor, anchor?.dataset.hint]);
+  }, [anchor, anchor?.dataset.hint, detail]);
   if (!anchor) return null;
   // The portal leaves the source's protected subtree when it opens.
   const secret = "[data-agent-secret]";
@@ -186,8 +201,7 @@ export function DeckHints() {
       }
     >
       <strong>{anchor.dataset.hint ?? anchor.textContent}</strong>
-      {!anchor.hasAttribute("data-key-hint") &&
-        anchor.getAttribute("aria-description")}
+      {!anchor.hasAttribute("data-key-hint") && detail}
     </div>,
     anchor.closest("dialog[open],:popover-open") ?? document.body,
   );

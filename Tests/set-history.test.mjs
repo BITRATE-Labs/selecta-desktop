@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { recommend } from "../src/mix-marks.ts";
 import {
   listeningHistory,
+  historyFor,
   readSets,
   saveSet,
   learnedPairs,
@@ -154,4 +155,55 @@ test("performance history distinguishes tracks from pairings and never relaxes a
   assert.deepEqual(ids(picks("practicedPair")), []);
   save("show", "Practice", "one", "live");
   assert.deepEqual(ids(picks("unplayed")).sort(), ["live", "unknown"]);
+});
+
+test("saved performance statistics count one pairing per set across alternate files", () => {
+  const sets = [
+    {
+      mode: "Performance",
+      pairs: [
+        ["a", "c"],
+        ["a2", "c"],
+        ["a2", "a"],
+      ],
+    },
+    { mode: "Performance", pairs: [["c", "a2"]] },
+    { mode: "Practice", tracks: ["b"], pairs: [] },
+    { mode: "Performance", tracks: ["d2"], pairs: [] },
+  ];
+  const id = (x) => x.replace(/2$/, "");
+  const history = historyFor(sets, id);
+  assert.equal(history.livePairs.get("c").get("a"), 2);
+  assert.equal(history.livePairs.get("a").has("a"), false);
+  assert.equal(
+    history.pairs.some(([a, b]) => a === b),
+    false,
+  );
+  assert.deepEqual([...history.performed].sort(), ["a", "c", "d"]);
+  assert.equal(historyFor(sets).livePairs.get("c").get("a"), 1);
+  const copy = {
+    id: "a2",
+    recordingId: "a",
+    artist: "Artist",
+    marks: { bpm: 174 },
+  };
+  const picks = (filter) =>
+    recommend(
+      [copy],
+      ["c"],
+      "4A",
+      174,
+      "",
+      [],
+      () => "4A",
+      [],
+      new Map(),
+      undefined,
+      "",
+      history.pairs,
+      { history, filter, discover: false },
+    );
+  assert.deepEqual(picks("unplayed").rows, []);
+  assert.deepEqual(picks("livePair").rows, [copy]);
+  assert.match(picks("livePair").reasons.get("a2"), /Played together live/);
 });

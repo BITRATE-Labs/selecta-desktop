@@ -7,6 +7,80 @@ function check(b: unknown, message: string): asserts b {
 const el = <T extends HTMLElement>(id: string) =>
   document.querySelector<T>('[data-id="' + id + '"]')!;
 const status = () => send<MonitorStatus>("headset_state");
+async function positionPair(h: typeof harness) {
+  const { click, wait, sleep } = h;
+  const select = (id: string, value: string) => {
+    const node = el<HTMLSelectElement>("monitor-" + id);
+    node.value = value;
+    node.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  select("pair", "1");
+  await sleep(90);
+  select("beats", "8");
+  await click("monitor-large");
+  await click("monitor-place");
+  el("monitor-window").dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+  );
+  await wait(
+    () => el<HTMLInputElement>("monitor-offset").value === "0.05",
+    "move the headset panel right",
+  );
+  await click("monitor-place");
+  h.input(el<HTMLInputElement>("monitor-width"), "1.72");
+  await sleep(120);
+  h.input(el<HTMLInputElement>("monitor-height"), "0.11");
+  await sleep(120);
+  check(
+    (await status()).pose_count === 1,
+    "moving a slider recentered display",
+  );
+  await click("monitor-center");
+  await wait(
+    async () => (await status()).pose_count === 2,
+    "deliberate recenter",
+  );
+  check(
+    el<HTMLInputElement>("monitor-offset").value === "0" &&
+      el<HTMLInputElement>("monitor-height").value === "0.11" &&
+      el<HTMLInputElement>("monitor-width").value === "1.72",
+    "recentering changed the size or height",
+  );
+}
+
+async function checkShutdown(h: typeof harness, open: () => Promise<void>) {
+  const { click, wait, sleep } = h;
+  await click("monitor-done");
+  const hidden = await status();
+  await sleep(490);
+  const active = await status();
+  check(
+    active.active &&
+      active.frames - hidden.frames >= 3 &&
+      active.pose_count === 2,
+    "lost overlay on close",
+  );
+  await open();
+  check(
+    el<HTMLSelectElement>("monitor-pair").value === "1" &&
+      el<HTMLInputElement>("monitor-large").checked,
+    "lost preferences",
+  );
+  await click("monitor-switch");
+  await wait(async () => !(await status()).requested, "overlay off");
+  await click("monitor-done");
+  await sleep(250);
+  const stopped = await status();
+  await sleep(240);
+  check(
+    !stopped.active &&
+      !stopped.requested &&
+      stopped.frames === (await status()).frames,
+    "idle redraw",
+  );
+  return stopped;
+}
+
 export async function monitorTest(
   notes: Record<string, unknown>,
   h: typeof harness,
@@ -26,11 +100,6 @@ export async function monitorTest(
     await click("headset-display");
     await wait(() => el("monitor-frame")?.dataset.frame, "native RGBA preview");
   }
-  const select = (id: string, value: string) => {
-    const node = el<HTMLSelectElement>("monitor-" + id);
-    node.value = value;
-    node.dispatchEvent(new Event("change", { bubbles: true }));
-  };
   const initial = await status();
   check(!initial.active && !initial.frames, "automatic start");
   const crate = await h.lib();
@@ -127,23 +196,7 @@ export async function monitorTest(
     new PointerEvent("pointermove", { bubbles: true }),
   );
   await click("monitor-expand");
-  select("pair", "1");
-  await sleep(90);
-  select("beats", "8");
-  await click("monitor-large");
-  h.input(el<HTMLInputElement>("monitor-width"), "1.72");
-  await sleep(120);
-  h.input(el<HTMLInputElement>("monitor-height"), "0.11");
-  await sleep(120);
-  check(
-    (await status()).pose_count === 1,
-    "moving a slider recentered display",
-  );
-  await click("monitor-center");
-  await wait(
-    async () => (await status()).pose_count === 2,
-    "deliberate recenter",
-  );
+  await positionPair(h);
   notes.pairColors = pixels();
   await click("monitor-expand");
   await sleep(1880);
@@ -160,35 +213,7 @@ export async function monitorTest(
     () => !document.querySelector(".headsetPanel.wide"),
     "leave fill view",
   );
-  await click("monitor-done");
-  const hidden = await status();
-  await sleep(490);
-  const active = await status();
-  check(
-    active.active &&
-      active.frames - hidden.frames >= 3 &&
-      active.pose_count === 2,
-    "lost overlay on close",
-  );
-  await open();
-  check(
-    el<HTMLSelectElement>("monitor-pair").value === "1" &&
-      el<HTMLInputElement>("monitor-large").checked,
-    "lost preferences",
-  );
-  await click("monitor-switch");
-  await wait(async () => !(await status()).requested, "overlay off");
-  await click("monitor-done");
-  await sleep(250);
-  const stopped = await status();
-  await sleep(240);
-  check(
-    !stopped.active &&
-      !stopped.requested &&
-      stopped.frames === (await status()).frames,
-    "idle redraw",
-  );
-  notes.last = stopped;
+  notes.last = await checkShutdown(h, open);
   const s = await snap();
   notes.late = s.late;
   check(

@@ -13,7 +13,10 @@ import {
   saveVoice,
   type VoiceSettings,
 } from "./voice-settings";
-import { eventCode, Presses, Talk } from "./voice-talk";
+import { backgroundKey, hit } from "./keyboard-bindings";
+import { getKeymap, onPickingChange, picking } from "./shortcuts";
+import { listenForActivation } from "./shortcut-input";
+import { Presses, Talk } from "./voice-talk";
 import { seen as seenSettings, subscribeSettings } from "./settings-store";
 import { same } from "./settings-values";
 
@@ -145,7 +148,10 @@ export function change(patch: Partial<VoiceSettings>) {
   saveVoice(next, patch);
   applySettings(next);
 }
-subscribeSettings(() => applySettings(settings));
+subscribeSettings(() => {
+  applySettings(settings);
+  if (call) watchKey();
+});
 function applySettings(source: VoiceSettings) {
   const before = settings;
   const next = currentVoice(source);
@@ -155,12 +161,15 @@ function applySettings(source: VoiceSettings) {
   audio?.setGate(gateSettings(settings));
   audio?.setLevels(settings.volume, talk.deaf);
   if (
-    call &&
-    (before.key !== settings.key ||
-      before.anywhere !== settings.anywhere ||
-      before.mode !== settings.mode)
-  )
-    watchKey();
+    before.key !== next.key ||
+    before.style !== next.style ||
+    before.mode !== next.mode ||
+    before.anywhere !== next.anywhere
+  ) {
+    focused.cancel();
+    talk.release();
+    if (call) watchKey(true);
+  }
   refresh();
 }
 
@@ -379,14 +388,29 @@ export const talking = () =>
 
 // The key. Selecta for Windows looks for it, also behind other windows. A
 // browser hears it only while this page has the focus.
-function watchKey() {
-  if (desktop)
-    void send("voice_key", {
-      key: settings.mode === "push" ? settings.key : null,
-      anywhere: settings.anywhere,
-    }).catch(complain);
+let watched: string | null = null;
+let keyRevision = 0;
+function watchKey(force = false) {
+  const key = settings.key;
+  const enabled =
+    desktop &&
+    settings.mode === "push" &&
+    !picking() &&
+    backgroundKey(key) &&
+    hit(getKeymap(), key)?.id === "talk";
+  const next = enabled ? key : null;
+  if (!desktop || (!force && next === watched)) return;
+  watched = next;
+  keyRevision++;
+  talk.release();
+  void send("voice_key", { key: next, anywhere: settings.anywhere }).catch(
+    complain,
+  );
 }
 function stopKey() {
+  focused.cancel();
+  watched = null;
+  keyRevision++;
   if (desktop) void send("voice_key", { key: null }).catch(() => {});
 }
 /** [held, presses] of the key and the controller's button. */
@@ -396,7 +420,8 @@ type Keys = { key: [boolean, number]; pad: [boolean, number]; mute: number };
 let keysAt = -Infinity;
 /** Apart from the snapshot, which can wait seconds for a slow drive. */
 async function readKeys(mine: VoiceCall) {
-  const key = new Presses();
+  let key = new Presses();
+  let version = keyRevision;
   const pad = new Presses();
   let mutes: number | undefined;
   while (call === mine) {
@@ -404,11 +429,15 @@ async function readKeys(mine: VoiceCall) {
       const keys = await send<Keys>("voice_key");
       if (call !== mine) return;
       keysAt = performance.now();
-      key.read(
-        keys.key,
-        () => press("key"),
-        () => letGo("key"),
-      );
+      if (version !== keyRevision) {
+        version = keyRevision;
+        key = new Presses();
+      } else if (watched && !picking())
+        key.read(
+          keys.key,
+          () => press("key"),
+          () => letGo("key"),
+        );
       pad.read(
         keys.pad,
         () => press("pad"),
@@ -472,44 +501,24 @@ function syncMainOutput({ choice }: Snapshot["audio"]) {
     refresh();
   }
 }
-/** The setup sheet is reading the next key instead. */
-let picking = false;
-export const pickKey = (on: boolean) => {
-  picking = on;
-};
-const isKey = (e: KeyboardEvent | MouseEvent) =>
-  !!call &&
-  !picking &&
-  settings.mode === "push" &&
-  eventCode(e as KeyboardEvent & MouseEvent) === settings.key;
-for (const [down, up] of [
-  ["keydown", "keyup"],
-  ["mousedown", "mouseup"],
-] as const) {
-  window.addEventListener(
-    down,
-    (e) => {
-      if (!isKey(e)) return;
-      // Not also Back, a menu or a scroll.
-      e.preventDefault();
-      if (!desktop && !(e as KeyboardEvent).repeat) press("key");
-    },
-    true,
-  );
-  window.addEventListener(
-    up,
-    (e) => {
-      if (!isKey(e)) return;
-      e.preventDefault();
-      if (!desktop) letGo("key");
-    },
-    true,
-  );
-}
-window.addEventListener("blur", () => {
-  letGo("button");
-  if (!desktop) letGo("key");
+// Suppress the browser's mouse Back action for native Talk as well.
+const focused = listenForActivation(
+  "talk",
+  () => !!call && settings.mode === "push",
+  () => {
+    if (watched) return;
+    press("focused");
+    return () => letGo("focused");
+  },
+);
+onPickingChange(() => {
+  if (call) {
+    talk.release();
+    audio?.renew();
+    watchKey();
+  }
 });
+window.addEventListener("blur", () => letGo("button"));
 
 // --- Rings ---------------------------------------------------------------
 

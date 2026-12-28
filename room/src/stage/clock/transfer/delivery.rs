@@ -1,6 +1,34 @@
 //! Send live deck pages before spending a receiver's spare credits.
 use super::*;
 
+/// Frames between background pages. Older audio needed for exact replay
+/// gets a share of the room's existing bandwidth until the replay can run.
+#[derive(Clone, Copy)]
+struct Spacing {
+    ordinary: u64,
+    replay: u64,
+}
+
+impl Spacing {
+    fn new(connected: usize, catching_up: usize) -> Self {
+        let usual = spare_period(connected);
+        if catching_up == 0 || catching_up == connected || usual <= FILL_INTERVAL {
+            return Self {
+                ordinary: usual,
+                replay: usual,
+            };
+        }
+        // Space ordinary pages one extra slot per replay. Divide the freed
+        // page rate equally among late guests. Round the interval up so
+        // ordinary_count / ordinary + replay_count / replay <= total / usual.
+        let ordinary = spare_period(connected + catching_up);
+        let saved = (connected - catching_up) as u64 * (ordinary - usual);
+        let share = catching_up as u64 * ordinary;
+        let replay = (usual * share).div_ceil(share + saved).max(FILL_INTERVAL);
+        Self { ordinary, replay }
+    }
+}
+
 impl Clock {
     pub(in crate::stage::clock) fn distribute(&mut self) -> Result<()> {
         self.apply_ready();
@@ -14,23 +42,11 @@ impl Clock {
             self.refresh_studio()?;
         }
         self.admit();
-        for (&who, peer) in &mut self.participants {
-            media::remaining(&mut peer.backfill, |key, i| {
-                peer.has.get(&key).is_some_and(|v| {
-                    v.get(i) == Some(&true) || v.is_empty() && self.cache[&key].source == who
-                })
-            });
-        }
-        let period = spare_period(
-            self.participants
-                .values()
-                .filter(|p| p.person.connected)
-                .count(),
-        );
+        let spacing = self.update_backfill();
         if !self.delivered() {
             for need in self.priority() {
                 if self.cache[&need.key].loaded(need.page) {
-                    self.send_page(need, period);
+                    self.send_page(need, spacing);
                 } else {
                     self.pull_page(need);
                 }
@@ -38,9 +54,26 @@ impl Clock {
         }
         if self.now >= self.background + FILL_INTERVAL {
             self.background = self.now;
-            self.fill_spare(period);
+            self.fill_spare(spacing.ordinary);
         }
         Ok(())
+    }
+
+    fn update_backfill(&mut self) -> Spacing {
+        let mut connected = 0;
+        let mut catching_up = 0;
+        for (&who, peer) in &mut self.participants {
+            media::remaining(&mut peer.backfill, |key, i| {
+                peer.has.get(&key).is_some_and(|v| {
+                    v.get(i) == Some(&true) || v.is_empty() && self.cache[&key].source == who
+                })
+            });
+            if peer.person.connected {
+                connected += 1;
+                catching_up += usize::from(!peer.backfill.is_empty());
+            }
+        }
+        Spacing::new(connected, catching_up)
     }
 
     // Skip building a priority list when every desk has the whole file.
@@ -88,7 +121,7 @@ impl Clock {
         }
     }
 
-    fn send_page(&mut self, need: Need, period: u64) {
+    fn send_page(&mut self, need: Need, spacing: Spacing) {
         let Need { key, page, .. } = need;
         let slot = &self.cache[&key];
         // A local page retained through a handoff needs packing only once
@@ -104,6 +137,11 @@ impl Clock {
                 let bytes = packed.get_or_insert_with(|| slot.bytes(key, page));
                 peer.receiving.size((key, page), bytes.len());
                 let _ = port.bytes(Packet::page(key, Arc::clone(bytes)));
+                let period = if peer.backfill.is_empty() {
+                    spacing.ordinary
+                } else {
+                    spacing.replay
+                };
                 peer.next_spare = self.now + period;
             }
             peer.transfer = Some((key, page, Instant::now()));
@@ -219,6 +257,23 @@ impl Peer {
             self.receiving.size((key, j), bytes.len());
             let _ = port.bytes(Packet::page(key, bytes));
             self.transfer = Some((key, j, Instant::now()));
+        }
+    }
+}
+
+#[test]
+fn replay_redistributes_the_existing_page_rate() {
+    for total in 0..=40 {
+        let usual = spare_period(total);
+        for late in 0..=total {
+            let Spacing { ordinary, replay } = Spacing::new(total, late);
+            assert!(ordinary >= usual && ordinary <= spare_period(usize::MAX));
+            assert!(replay >= usual.min(FILL_INTERVAL) && replay <= usual);
+            if late == 0 || late == total || usual <= FILL_INTERVAL {
+                assert_eq!((ordinary, replay), (usual, usual));
+            }
+            let pages = (total - late) as u64 * replay + late as u64 * ordinary;
+            assert!(pages * usual <= total as u64 * ordinary * replay);
         }
     }
 }

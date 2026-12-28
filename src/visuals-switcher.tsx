@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
-import { StageMonitor } from "./stage-live-monitor";
+import { DeckColors } from "./visuals-colors";
+import { DraftMonitor } from "./stage-live-monitor";
 import { Director, LayoutPicture, pictures, Thumb } from "./visual-tiles";
 import {
   surfacesOf,
@@ -9,6 +10,8 @@ import {
 } from "./visual-show";
 import type { VisualDesk } from "./visuals-control";
 import { VisualEffects } from "./visuals-effects";
+import { browserVisualMedia } from "./visual-media";
+import { browserCapture } from "./visual-capture";
 
 type Props = { desk: VisualDesk };
 
@@ -38,6 +41,7 @@ function Laptop({ desk }: Props) {
   const { laptop, view, relink } = desk.library;
   const { go } = desk;
   if (view !== "laptop" || relink || !laptop) return null;
+  const local = !!browserCapture();
   return (
     <div className="vjLaptop" role="group" aria-label="Laptop display">
       {Object.entries(laptopViews).map(([key, name]) => (
@@ -46,7 +50,9 @@ function Laptop({ desk }: Props) {
             aria-pressed={key === laptopView(laptop)}
             data-hint={
               key === "window"
-                ? "Shows your library and settings too"
+                ? local
+                  ? "Choose an app window in Preview before Take"
+                  : "Shows your library and settings too"
                 : undefined
             }
             onClick={() =>
@@ -59,7 +65,7 @@ function Laptop({ desk }: Props) {
             }
           >
             <img src={pictures["laptop-" + key.replace("|", "-")]} alt="" />
-            <span>{name}</span>
+            <span>{local && key === "window" ? "App window" : name}</span>
           </button>
         </div>
       ))}
@@ -87,24 +93,60 @@ function Laptop({ desk }: Props) {
 }
 
 function LayoutTiles({ desk }: Props) {
-  const { view, layouts } = desk.library;
-  const { base, told, liveSignature, selectScene } = desk;
+  const { view, layouts, named, chosenLayout, recall } = desk.library;
+  const { base, told, liveSignature, selectScene, signature, edited } = desk;
+  const active = useMemo(
+    () =>
+      chosenLayout && JSON.stringify(chosenLayout.layout) === signature
+        ? chosenLayout.id
+        : undefined,
+    [chosenLayout, signature],
+  );
   if (view !== "layouts") return null;
-  return layouts.map(({ name, layout, signature }) => (
-    <div key={name} className="vjTile">
-      <button
-        aria-pressed={signature === liveSignature}
-        onClick={() => selectScene(layout)}
-      >
-        <LayoutPicture
-          layout={layout}
-          base={base}
-          scene={told.onScreen?.scene}
-        />
-        <span>{name}</span>
-      </button>
-    </div>
-  ));
+  return (
+    <>
+      {layouts.map(({ name, layout, signature }) => (
+        <div key={name} className="vjTile">
+          <button
+            aria-pressed={signature === liveSignature}
+            onClick={() => selectScene(layout)}
+          >
+            <LayoutPicture
+              layout={layout}
+              base={base}
+              scene={told.onScreen?.scene}
+            />
+            <span>{name}</span>
+          </button>
+        </div>
+      ))}
+      {named.length > 0 && (
+        <strong className="vjSavedHeading">
+          Saved layouts · Load into Preview
+        </strong>
+      )}
+      {named.map((item) => (
+        <div key={item.id} className="vjTile">
+          <button
+            type="button"
+            disabled={desk.pending}
+            aria-label={"Preview " + item.name}
+            aria-pressed={item.id === active}
+            data-hint={"Load " + item.name + " into Preview"}
+            onClick={() => recall(item)}
+          >
+            <LayoutPicture
+              layout={item.layout}
+              base={base}
+              scene={told.onScreen?.scene}
+            />
+            <span>{item.name}</span>
+            {item.id === active && <small>{edited ? "Preview" : "Live"}</small>}
+          </button>
+        </div>
+      ))}
+    </>
+  );
 }
 
 function MediaTiles({ desk }: Props) {
@@ -160,7 +202,9 @@ function Bank({ desk }: Props) {
         >
           {data.media.length
             ? "Choose from All media"
-            : "Import WebM, PNG or WebP"}
+            : browserVisualMedia()
+              ? "Import images, WebM or MP4"
+              : "Import WebM, PNG or WebP"}
         </button>
       )}
       <Laptop desk={desk} />
@@ -301,21 +345,7 @@ function MediaTabs({ desk }: Props) {
 }
 
 function Preview({ desk, previewRate }: Props & { previewRate: number }) {
-  const {
-    edited,
-    auto,
-    measured,
-    ready,
-    signature,
-    mediaError,
-    venue,
-    retry,
-    base,
-    draft,
-    setMeasured,
-    onReady,
-    onMusic,
-  } = desk;
+  const { edited, auto, measured, ready, signature, mediaError } = desk;
   return (
     <div className={"vjScreen" + (edited && !auto ? "" : " vjHidden")}>
       <div>
@@ -341,14 +371,7 @@ function Preview({ desk, previewRate }: Props & { previewRate: number }) {
         )}
       </div>
       <div className="vjFrame">
-        <StageMonitor
-          key={venue + retry}
-          base={base}
-          layout={draft}
-          onRate={setMeasured}
-          onReady={onReady}
-          onMusic={onMusic}
-        />
+        <DraftMonitor desk={desk} follow />
       </div>
     </div>
   );
@@ -363,11 +386,7 @@ function Logo({ desk }: Props) {
       <strong>Logo</strong>
       {data.logo?.src && (
         <>
-          <img
-            className="vjLogo"
-            alt="Your logo"
-            src={base + "image/" + encodeURIComponent(data.logo.src)}
-          />
+          <Thumb logo base={base} file={data.logo.src} />
           {[false, true].map((on) => (
             <button
               key={String(on)}
@@ -420,6 +439,10 @@ function DirectorPanel({ desk }: Props) {
         pace={pace}
         show={show}
         use={(id, on) => direct({ uses: { [id]: on } })}
+      />
+      <DeckColors
+        value={direction.division}
+        onChange={(division) => direct({ division })}
       />
       <Logo desk={desk} />
       <div className="vjRow">
@@ -501,7 +524,7 @@ export function VisualSwitcher({
         <MediaTabs desk={desk} />
         <div className="vjUnder">
           <Bank desk={desk} />
-          <Preview desk={desk} previewRate={previewRate} />
+          {visible && <Preview desk={desk} previewRate={previewRate} />}
         </div>
       </div>
       <DirectorPanel desk={desk} />

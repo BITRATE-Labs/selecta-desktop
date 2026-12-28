@@ -1,6 +1,7 @@
 // Keep the desk cascade independent of which component first imports a style.
 // Component imports still serve standalone views, such as the stage.
 import "../pickup.css";
+import "../choose-color.css";
 import "../first-run.css";
 import "../sharing-panel.css";
 import "../startup-room.css";
@@ -51,8 +52,10 @@ import "../set-editor.css";
 import "../tracklist.css";
 import "../style.css";
 import "../controller.css";
+import "../room-decks.css";
 import "../display.css";
 import "../deck-tools.css";
+import "../inward.css";
 import "../midi-learn.css";
 import "../friends.css";
 import "../caption.css";

@@ -231,7 +231,7 @@ footer {
 
 /* Reserve the library toolbar, filters, column headings and at least
    one row before allocating height to the decks and moving lanes. */
-:root:not([data-text="normal"]) main:not(.reviewMode, .full) {
+:root:not([data-text="normal"]) main:not(.reviewMode) {
   --ceiling: clamp(
     314px,
     calc(100vh - max(224px, 15.5rem + 20px)),
@@ -271,7 +271,7 @@ footer {
   }
 }
 @media (max-height: 543px) {
-  :root:not([data-text="normal"]) main:not(.reviewMode, .full) {
+  :root:not([data-text="normal"]) main:not(.reviewMode) {
     --ceiling: clamp(307px, calc(100vh - 204px), 351px);
   }
 }
@@ -313,7 +313,7 @@ footer {
     padding-block: 2px;
   }
   .deck .overview {
-    height: 10cqh;
+    height: min(var(--deck-overview, 27cqh), 12cqh);
   }
 
   .deck .instruments .transport {
@@ -334,11 +334,11 @@ footer {
     font-size: min(1.5rem, 8.4cqh, 26px);
   }
   .deck .bank .bankModes button {
-    /* Wider decks have room for four full names. */
+    /* Match the label size to the deck and available height. */
     font-size: min(1.2rem, 4.5cqw, 7.1cqh, 22px);
   }
-  .deck .instruments .bankModes:not(.extra) {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) repeat(
+  .deck .instruments .bankModes {
+    grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) repeat(
         3,
         clamp(22px, 1.8rem, 42px)
       );

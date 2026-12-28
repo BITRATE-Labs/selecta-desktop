@@ -41,6 +41,7 @@ export type RoomCard = Pick<Song, "title" | "artist" | "key" | "id"> & {
   frames: number;
   cue: number;
   drop: number;
+  masked?: boolean;
 };
 export type Loading = RoomCard & {
   cue_rev?: number;
@@ -80,6 +81,12 @@ export type RoomPointer = {
   seq: number;
 };
 export type RoomGroup = {
+  visits?: {
+    kind: "created" | "joined" | "left";
+    at_ms: number;
+    name: string;
+    listener: boolean;
+  }[];
   pointers?: RoomPointer[];
   network: NetworkVersion;
   samples: SamplePad[];
@@ -111,8 +118,11 @@ export type RoomGroup = {
     requests: boolean;
     reactions: boolean;
     open_control?: boolean;
+    split_decks?: Partial<Record<Role, Side[]>>;
     deck_grants: Role[];
     auto_approve: boolean;
+    ask_library?: boolean;
+    theme?: import("./room-colors").RoomTheme | null;
   };
   requests?: Role[];
   reactions?: { id: number; role: Role; kind: Reaction }[];
@@ -137,6 +147,7 @@ export type RoomGroup = {
   received: number;
   sent: number;
   gaps: number;
+  waiting_for_timing?: boolean;
   during_play: number;
   timing_bridge_frames?: number;
   waits: {
@@ -196,6 +207,7 @@ export type Deck = {
   high: number;
   color: number;
   fader: number;
+  solo_fader?: "waiting" | "raised";
   owner: Role | null;
   offered: boolean;
   recipient?: Role | null;
@@ -211,6 +223,7 @@ export type Deck = {
   };
   key_shift?: number;
   key_pad?: number;
+  key_preview?: boolean;
   pad_fx?: number;
   parts?: number;
   detail?: StemSpan;
@@ -252,6 +265,7 @@ export type MasterBus = {
   clip: boolean;
   rider: boolean;
   rider_max: number;
+  response?: { attack_ms: number; recovery_db_s: number; hold_s: number };
   legacy?: boolean;
 };
 export type Phones = {
@@ -350,6 +364,9 @@ export type Listen = {
   seeks: number;
   cursor: number;
   playing: boolean;
+  buffering?: boolean;
+  playback_issue?: string;
+  timeline_loading?: boolean;
   inspect: {
     sound: Board;
     displayed: Frame | null;
@@ -445,11 +462,15 @@ export type DeckSettings = {
   stop_loops?: boolean;
   stop_sections?: boolean;
   stop_notes?: boolean;
+  stop_phrases?: boolean;
   sync: boolean;
   lock: boolean;
   remember: boolean;
   live_eject: boolean;
   smart_load: boolean;
+  jog_breaks_sync: boolean;
+  solo_fader?: boolean;
+  snap_cue?: boolean;
   confirm_close: boolean;
   keep_in_tray: boolean;
   tray_ask: boolean;
@@ -484,6 +505,7 @@ export type PickupPreferences = {
 };
 export type MidiPosition = {
   value: number;
+  pickup?: "catch" | "instant" | "zero";
   waiting: boolean;
   moving?: boolean;
 };
@@ -519,20 +541,28 @@ export type Health = {
     cpu: number;
     free_mb: number | null;
     total_mb: number | null;
-    /** Null until a second after somebody first looks. */
+    /** Memory takes one scan. A processor share takes two. */
     selecta_cpu: number | null;
     selecta_mb: number | null;
+    selecta_sampling?: boolean;
   };
 };
 export type Snapshot = {
   // The recognized controller on this computer. Never sent to a room.
   controller?: "FLX4" | "FLX6" | "FLX10" | null;
+  /** Current left and right platters. Indexed like the board, local to this DJ. */
+  midi_sides?: [Side, Side];
+  midi_channels?: { preferred: Side[]; custom: boolean; room?: Side[] };
   midi_positions?: Record<string, MidiPosition>;
   /** MIDI Learn or a check has the controller. It moves nothing meanwhile. */
   controller_aside?: boolean;
   midi_targets?: string[];
   obs?: { connected: boolean; missed: number };
-  stems?: { available: boolean; decks: DeckSlots<StemProgress | null> };
+  stems?: {
+    available: boolean;
+    decks: DeckSlots<StemProgress | null>;
+    activity?: { cpu?: number | null } | null;
+  };
   deck_settings: DeckSettings;
   start_with_windows?: boolean;
   headset?: boolean;
@@ -555,7 +585,12 @@ export type Snapshot = {
     /** Browser feedback for the Shift Link lamp. Desktop draws it directly. */
     guidance?: boolean;
   };
-  navigation?: { op: string; side: Side; value: number }[];
+  navigation?: {
+    op: string;
+    side: Side;
+    value: number;
+    track?: [id: string, rev: number];
+  }[];
   /** What a listener pressed on a deck they could use as a DJ. */
   press?: { op: string; side: Side; id: string } | null;
   generation: number;

@@ -1,4 +1,3 @@
-import { openLibraries } from "./tree-test";
 import { send } from "./api";
 import { showMissing } from "./missing-tracks";
 import type { harness } from "./trial";
@@ -52,7 +51,7 @@ export async function automaticLibrary(
     await checkLinkedDrag(name.endsWith("review"), notes, h, shot);
     return;
   }
-  if (name === "auto-empty") {
+  async function checkEmptyLibrary() {
     verify(
       !initial.songs.length &&
         !initial.catalog?.linked &&
@@ -116,12 +115,24 @@ export async function automaticLibrary(
     await click("devices-tab");
     verify(find('[data-id="audio-driver"]'), "driver not restored");
     notes.empty = true;
-    return;
   }
+  if (name === "auto-empty") return checkEmptyLibrary();
   const review = name === "auto-review";
   showMissing(true);
   await wait(() => find(left + '[data-source="xml"]'), "linked library", 45000);
-  await openLibraries();
+  // Only open the fixture's first folder. Expanding arbitrary branches
+  // scrolls the virtual tree away from the list this test needs.
+  for (const pane of [left, right]) {
+    find(pane + ".sourceList")!.scrollTop = 0;
+    const folder = await wait(
+      () =>
+        [
+          ...document.querySelectorAll<HTMLElement>(pane + ".sourceBranch"),
+        ].find((row) => row.textContent?.trim() === "All nights"),
+      "first linked folder",
+    );
+    if (folder.getAttribute("aria-expanded") === "false") folder.click();
+  }
   await wait(
     () =>
       find(right + '[data-source="xml"]') &&
@@ -280,10 +291,12 @@ export async function automaticLibrary(
     await shot("current");
     await close();
     await click("mode-0-hot");
-    await click("pad-0-0");
+    await click("pad-0-0", true);
     await until(
       "local pad priority",
-      (s) => s.view.board.decks[0].pos === 6 * 48000,
+      (s) =>
+        !s.view.board.decks[0].playing &&
+        s.view.board.decks[0].pos === 6 * 48000,
     );
     await click("xml");
     await click("source-change");

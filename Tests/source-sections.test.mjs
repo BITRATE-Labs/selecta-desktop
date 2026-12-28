@@ -19,10 +19,13 @@ const rekordbox = { key: "xml", name: "Rekordbox", count: 9 };
 const serato = { key: "serato", name: "Serato", count: 4 };
 
 test("Only sources that exist show, in one order", () => {
-  assert.deepEqual(keys(listSources(nobody)), []);
+  assert.deepEqual(listSources(nobody), [
+    { key: "you", name: "Selecta", count: 0 },
+  ]);
   assert.deepEqual(keys(listSources({ ...nobody, own: 2 })), ["you"]);
-  assert.deepEqual(listSources({ ...nobody, ownFolders: true }), [
-    { key: "you", name: "My playlists", count: 0 },
+  assert.deepEqual(keys(listSources({ ...nobody, links: [rekordbox] })), [
+    "you",
+    "xml",
   ]);
   const every = listSources({
     own: 2,

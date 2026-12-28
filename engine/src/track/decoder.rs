@@ -7,6 +7,34 @@ use symphonia::core::{
     formats::Packet,
 };
 
+/// Decode and hash the local edit before publishing it. Remote clients can
+/// then fetch validated pages in any order around the requested playhead.
+pub fn decode(entry: &Entry) -> Result<Arc<Clip>> {
+    decode_while(entry, &|| true)
+}
+/// Stop superseded requests during hashing, decoding or waveform measurement.
+/// A cancelled load never supplies a partial clip to the mixer or room.
+pub fn decode_while(entry: &Entry, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
+    decode_bounded_while(entry, MAX_FRAMES, current)
+}
+
+/// An explicit deck load may overlap decoding and rate conversion. Other
+/// callers, including speculative reads and analysis, stay on their worker.
+pub fn decode_deck(entry: &Entry, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
+    decode_into(entry, convert::Convert::deck(), current)?.clip(entry.id, current)
+}
+
+/// The same decoder and exact-file check with a lower whole-track limit for
+/// speculative loads. Never publish a partial edit as a ready track.
+pub fn decode_bounded_while(
+    entry: &Entry,
+    limit: usize,
+    current: &dyn Fn() -> bool,
+) -> Result<Arc<Clip>> {
+    ensure!((1..=MAX_FRAMES).contains(&limit), "Invalid preload budget");
+    decode_into(entry, convert::Convert::bounded(limit), current)?.clip(entry.id, current)
+}
+
 pub(super) fn decode_frames(
     entry: &Entry,
     keep: Range<usize>,
@@ -86,6 +114,7 @@ struct Samples<'a> {
     missing: u64,
     lost: usize,
     mp3_trim: Option<mp3::Trim>,
+    interleaved: Option<SampleBuffer<f32>>,
     packet_pcm: Vec<Stereo>,
 }
 
@@ -101,6 +130,7 @@ impl<'a> Samples<'a> {
             missing: 0,
             lost: 0,
             mp3_trim: None,
+            interleaved: None,
             packet_pcm: Vec::new(),
         })
     }
@@ -153,19 +183,30 @@ impl<'a> Samples<'a> {
             self.begin(path, params, packet, spec.rate)?;
         }
         self.fill_gap(stream)?;
-        let mut samples = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
+        // Decoder capacity is in frames, scratch capacity in samples.
+        // A later packet may be longer or have a different channel count.
+        let frames = buf.capacity();
+        let samples = match &mut self.interleaved {
+            Some(s) if s.capacity() / channels >= frames => s,
+            slot => slot.insert(SampleBuffer::new(frames as u64, spec)),
+        };
         samples.copy_interleaved_ref(buf);
         let count =
             (samples.samples().len() / channels).min(self.window.end.saturating_sub(self.consumed));
         let skip = self.window.start.saturating_sub(self.consumed).min(count);
         self.consumed += count;
-        self.packet_pcm.clear();
-        for x in samples.samples()[skip * channels..count * channels].chunks_exact(channels) {
-            self.packet_pcm.push([x[0], x[channels - 1]]);
+        let heard = &samples.samples()[skip * channels..count * channels];
+        let valid = heard.iter().all(|x| x.is_finite());
+        if channels == 2 && valid {
+            return self.raw.append(heard.as_chunks::<2>().0);
         }
-        if self.packet_pcm.iter().flatten().any(|x| !x.is_finite()) {
-            self.packet_pcm.fill([0.; 2]);
-            self.lost += self.packet_pcm.len();
+        // Only mono expansion and a damaged packet need a second buffer.
+        self.packet_pcm.clear();
+        if valid {
+            self.packet_pcm.extend(heard.iter().map(|&x| [x; 2]));
+        } else {
+            self.packet_pcm.resize(count - skip, [0.; 2]);
+            self.lost += count - skip;
         }
         self.raw.append(&self.packet_pcm)
     }

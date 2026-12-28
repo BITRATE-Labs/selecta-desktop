@@ -1,8 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { send } from "./api";
 import { control, readObs, useVisualOutput } from "./obs-connect";
-import { LiveMonitor } from "./stage-live-monitor";
+import {
+  BrowserProgram,
+  LiveMonitor,
+  VisualLoading,
+} from "./stage-live-monitor";
+import { browserStage, type VisualProgress } from "./stage-live-adapter";
 import type { OnScreen } from "./shader/stage";
 import type { Venue, VisualScene } from "./visual-show";
 import "./visual-outputs.css";
@@ -23,6 +35,9 @@ export type VisualOutput = {
 };
 /** What a Stage page draws, in its own words. */
 export type Told = {
+  preparing?: VisualProgress;
+  picture?: "loading" | "nothing" | "scene" | "nodata" | "error";
+  error?: string;
   onScreen?: OnScreen;
   standIn?: boolean;
   logoFault?: string;
@@ -235,45 +250,105 @@ type Props = {
 };
 /** Program as it goes out: the very picture Selecta sends, or while OBS draws
  *  the web page, a second drawing of that page. */
-export function ProgramMonitor({
-  base,
-  layout,
-  ...props
-}: Props & { base: string; layout?: VisualScene }) {
+type MonitorProps = Props & { base: string; layout?: VisualScene };
+export function ProgramMonitor(props: MonitorProps) {
+  return <Picture key={props.venue + props.base + props.fps} {...props} />;
+}
+
+function Picture({ tell, ...props }: MonitorProps) {
+  const [loading, setLoading] = useState<VisualProgress | null | undefined>(
+    null,
+  );
+  const report = useCallback(
+    (stage: Told) => {
+      setLoading(
+        stage.preparing ?? (stage.picture === "loading" ? null : undefined),
+      );
+      tell(stage);
+    },
+    [tell],
+  );
+  return (
+    <>
+      {browserStage ? (
+        <BrowserProgram venue={props.venue} fps={props.fps} tell={report} />
+      ) : (
+        <DesktopProgram {...props} tell={report} />
+      )}
+      {loading !== undefined && (
+        <VisualLoading progress={loading ?? undefined} />
+      )}
+    </>
+  );
+}
+
+// A warm local output also supplies the dock. Avoid running a second
+// copy of the same scene behind the dialog.
+let local: number | undefined;
+let destination: Venue | undefined;
+const listeners = new Set<() => void>();
+function watchLocal(update: () => void) {
+  listeners.add(update);
+  return () => void listeners.delete(update);
+}
+export function localProgram(venue: Venue, lease: number) {
+  local = lease;
+  destination = venue;
+  listeners.forEach((update) => update());
+  return () => {
+    if (local !== lease) return;
+    local = destination = undefined;
+    listeners.forEach((update) => update());
+  };
+}
+
+function DesktopProgram({ base, layout, ...props }: MonitorProps) {
   const { venue, fps } = props;
   const now = useVisualOutput();
-  if (now?.senders.some((s) => s.venue === venue && s.size))
-    return <SentPicture key={venue} {...props} transparent={now.transparent} />;
+  const here = useSyncExternalStore(watchLocal, () => destination === venue);
+  if (here || now?.senders.some((s) => s.venue === venue && s.size))
+    return (
+      <SentPicture key={venue} {...props} transparent={!!now?.transparent} />
+    );
   return (
     <LiveMonitor
+      tell={props.tell}
       src={base + "?live=" + venue + "&monitor=1&fps=" + fps}
       layout={layout}
     />
   );
 }
-function SentPicture({
+export function SentPicture({
   venue,
   fps,
   tell,
   transparent,
-}: Props & { transparent: boolean }) {
+  lease,
+}: Props & { transparent: boolean; lease?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [shown, show] = useState(false);
   useEffect(() => {
     let source = memory[venue];
+    let current = true;
+    let status: Told | undefined;
     // A monitor reopened on an existing buffer waits for the next picture.
     let last = source?.number ?? 0,
       painted = false,
       said = "";
     // Selecta makes the small picture for as long as somebody looks.
     async function look() {
-      if (document.hidden) return;
+      if (!lease && document.hidden) return;
       const first = !asked.has(venue);
       asked.add(venue);
       const words = await invoke<string>("stage_shown", {
-        ...{ venue, rate: fps, first },
+        venue,
+        rate: fps,
+        first,
+        lease,
       });
-      if (words && words !== said) tell(JSON.parse((said = words)) as Told);
+      if (!current || !words || words === said) return;
+      status = JSON.parse((said = words)) as Told;
+      if (!lease || painted) tell(status);
     }
     const draw = () => {
       const from = memory[venue],
@@ -300,18 +375,23 @@ function SentPicture({
       if (!painted) {
         painted = true;
         show(true);
+        if (lease && status) tell(status);
       }
     };
-    const quietly = () => void look().catch(() => {});
+    const quietly = () =>
+      void look().catch(() => {
+        if (current && lease) tell({ error: "Preview unavailable." });
+      });
     quietly();
     const looking = window.setInterval(quietly, 500),
       // Twice as often, as neither waits for the other.
       drawing = window.setInterval(draw, 500 / fps);
     return () => {
+      current = false;
       window.clearInterval(looking);
       window.clearInterval(drawing);
     };
-  }, [venue, fps, tell]);
+  }, [venue, fps, tell, lease]);
   return (
     <canvas
       ref={canvas}

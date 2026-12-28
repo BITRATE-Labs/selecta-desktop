@@ -1,0 +1,34 @@
+import type { clockFor } from "./stage-live";
+import type { PreviewStats } from "./stage-resolution";
+import type { Told } from "./visual-outputs";
+import type { Venue } from "./visual-show";
+
+export type VisualProgress = { done: number; total: number };
+export type PreviewEvents = {
+  clockOnly?: boolean;
+  onProgress?: (progress: VisualProgress) => void;
+  onReady?: (ok: boolean, error?: string) => void;
+  onRate?: (stats?: PreviewStats) => void;
+  onMusic?: (music: ReturnType<typeof clockFor>) => void;
+};
+export type PreviewMonitor = PreviewEvents & {
+  layout: unknown;
+  test: boolean;
+  fps: number;
+};
+export type ProgramMonitor = {
+  venue: Venue;
+  fps: number;
+  tell: (stage: Told) => void;
+};
+export type StageAdapter = {
+  preview: (canvas: HTMLCanvasElement, options: PreviewMonitor) => () => void;
+  program: (canvas: HTMLCanvasElement, options: ProgramMonitor) => () => void;
+};
+
+// Registered once by the browser host, before the desk mounts. Desktop
+// Stage keeps its existing iframe and shared texture paths.
+export let browserStage: StageAdapter | undefined;
+export function setBrowserStage(adapter: StageAdapter) {
+  browserStage = adapter;
+}

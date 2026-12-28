@@ -220,8 +220,13 @@
 .helpers .sourceButton svg {
   width: 1.05em;
 }
-.helpers .lockSwitch span,
-.syncSwitch span:first-child {
+.instruments .helpers :is(.tempoMaster, .syncSwitch, .lockSwitch) {
+  justify-content: flex-start;
+  padding-inline-start: clamp(4px, 8cqw, 0.85em);
+}
+.tempoMaster > span,
+.lockSwitch > span,
+.syncSwitch > span {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -236,9 +241,11 @@
   font-weight: 700;
   color: inherit;
 }
-.lockSwitch span::before,
+.tempoMaster > span::before,
+.lockSwitch > span::before,
 .syncSwitch > span::before {
   content: "";
+  flex: none;
   width: 0.44em;
   height: 0.44em;
   margin-right: 0.5em;
@@ -270,6 +277,10 @@
   flex: 1;
 }
 @container assist (max-width:86px) {
+  .instruments .helpers :is(.tempoMaster, .syncSwitch, .lockSwitch) {
+    justify-content: center;
+    padding-inline-start: 0;
+  }
   .syncSwitch > span::before,
   .lockSwitch span::before,
   .tempoMaster span::before {
@@ -277,6 +288,10 @@
   }
 }
 @container assist (max-width:152px) {
+  .byPads:has(.markPads) .helpers :is(.syncSwitch, .lockSwitch) {
+    justify-content: center;
+    padding-inline-start: 0;
+  }
   .byPads:has(.markPads) .helpers .syncSwitch > span::before,
   .byPads:has(.markPads) .helpers .lockSwitch span::before {
     display: none;
@@ -297,6 +312,9 @@
   }
 }
 @container assist (min-width:153px) {
+  .byPads:has(.markPads) .helpers :is(.tempoMaster, .syncSwitch, .lockSwitch) {
+    padding-inline-start: 0.44em;
+  }
   .byPads:has(.markPads) .helpers .follow {
     flex: 1.4;
   }
@@ -434,19 +452,6 @@
   background: #151b23;
   box-shadow: none;
 }
-.tempoMaster span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.tempoMaster span::before {
-  content: "";
-  width: 0.44em;
-  height: 0.44em;
-  margin-right: 0.5em;
-  background: #5d6a7b;
-  border-radius: 50%;
-}
 .instruments .helpers .tempoMaster[aria-pressed="true"] {
   color: #ffdc92;
   background: #322815;
@@ -525,19 +530,19 @@
 }
 .partFace[data-stem="1"],
 .quickParts [data-stem="1"] {
-  --part: #ffb174;
+  --part: var(--desk-amber, #ffb174);
 }
 .partFace[data-stem="2"],
 .quickParts [data-stem="2"] {
-  --part: #e0a1ff;
+  --part: var(--desk-violet, #e0a1ff);
 }
 .quickParts [data-stem="8"] {
-  --part: #83afff;
+  --part: var(--desk-sky, #83afff);
 }
 .quickParts [data-stem="16"],
 .partFace[data-stem="4"],
 .quickParts [data-stem="4"] {
-  --part: #6ae6d8;
+  --part: var(--desk-link, #6ae6d8);
 }
 .quickParts button[aria-pressed="true"]:enabled {
   color: var(--part);
@@ -898,14 +903,25 @@
   padding-inline: 3px;
 }
 
-.overview .stemRanges .vocalSection {
+.overview .vocalRanges {
   position: absolute;
-  bottom: 100%;
-  height: 3px;
-  background: #f5a3ed;
-  box-shadow: 0 -1px #210e26;
-  border-radius: 1px;
+  inset: 0 0 auto;
+  height: 4px;
+  background: #080f18;
   pointer-events: none;
+}
+.overview .vocalSection {
+  position: absolute;
+  top: 0;
+  height: 3px;
+  background: var(--vocal-color, #469fff);
+  border-radius: 1px;
+}
+/* The two canvas layers share a measured surface. Give the vocal strip
+   its own row so it cannot cover a phrase pin, the music or a transfer. */
+.overview:has(> .vocalRanges) > :is(.waveSurface, canvas, .past, .needle) {
+  top: 4px;
+  height: calc(100% - 4px);
 }
 
 /* Four decks and the mixer in half of a small screen: signs without words, and

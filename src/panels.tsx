@@ -2,7 +2,9 @@ import { OutputPanel } from "./output";
 import { useState } from "react";
 import { type Snapshot, send } from "./api";
 import { Pop } from "./widgets";
-import { keys } from "./shortcuts";
+import { ShortcutEditor } from "./shortcut-editor";
+import { keys, deckKey, labelFor, mac, useKeymap } from "./shortcuts";
+import type { CommandId } from "./keyboard-bindings";
 import { on } from "./flags";
 import { OutputDevices, useAudioRoute } from "./output-devices";
 import { Icon } from "./icons";
@@ -176,7 +178,7 @@ const audioTabs = ["devices", "master", "phones", "obs"] as const;
 type AudioTab = (typeof audioTabs)[number];
 const labels = {
   devices: "Devices",
-  master: "Master EQ",
+  master: "Master EQ & gain",
   phones: "Speakers & headphones",
   obs: "OBS",
 };
@@ -253,7 +255,7 @@ export function AudioSetup({
 
   const outputs = useAudioRoute(s, tab === "devices");
   return (
-    <Pop title="Audio" close={close} closeId="bus-close" dismissOutside>
+    <Pop title="Audio" close={close} closeId="bus-close">
       {outputs.prompt}
       <OutputNav s={s} tab={tab} choose={choose} />
       {(tab === "master" || tab === "phones") && (
@@ -279,62 +281,117 @@ export function AudioSetup({
   );
 }
 
-export function Help({ close }: { close: () => void }) {
+export function Help({
+  close,
+  edit = false,
+}: {
+  close: () => void;
+  edit?: boolean;
+}) {
+  const [editing, set] = useState(edit);
+  const map = useKeymap();
+  const show = (id: CommandId) => labelFor(id, map) || "—";
+  const forDeck = (i: number, command: Parameters<typeof deckKey>[1]) =>
+    deckKey(i, command, map) || "—";
+  const rows = [
+    ["Play / pause", "Play"],
+    ["Hold Cue", "Cue"],
+    ["Headphone cue", "Phones"],
+    ["Loop 4 bars", "Loop"],
+    ["Back 8 bars", "Back"],
+    ["Ahead 8 bars", "Ahead"],
+    ["Nudge back / forward", "NudgeBack", "NudgeAhead"],
+    ["Cut / open fader", "Fader"],
+  ] as const;
+  const lower = [0, 1, 2, 3];
   return (
     <Pop title="Keyboard shortcuts" close={close}>
-      <div className="keys">
-        <div>
-          <span>Deck</span>
-          {["1", "2", "3", "4"].map((t) => (
-            <kbd key={t}>{t}</kbd>
-          ))}
-        </div>
-        {[
-          ["Load selected track", "1", "2"],
-          ["Play / pause", "A", "L"],
-          ["Hold Cue", "S", "K"],
-          ["Headphone cue", "D", "J"],
-          ["Loop 4 bars", "Q", "O"],
-          ["Back 8 bars", "E", "U"],
-          ["Ahead 8 bars", "W", "I"],
-          ["Nudge back / forward", "C / V", "B / N"],
-          ["Cut / open fader", "Z", "M"],
-        ].map(([what, a, b]) => (
-          <div key={what}>
-            <span>{what}</span>
-            <kbd>{a}</kbd>
-            <kbd>{b}</kbd>
-            <kbd>{a === "1" ? "3" : "⇧ " + a}</kbd>
-            <kbd>{b === "2" ? "4" : "⇧ " + b}</kbd>
+      <div className="keyTabs" role="group" aria-label="Keyboard shortcuts">
+        <button aria-pressed={!editing} onClick={() => set(false)}>
+          Reference
+        </button>
+        <button
+          aria-pressed={editing}
+          data-id="edit-shortcuts"
+          onClick={() => set(true)}
+        >
+          Edit shortcuts
+        </button>
+      </div>
+      {editing ? (
+        <ShortcutEditor />
+      ) : (
+        <>
+          <div className="keys">
+            <div>
+              <span>Deck</span>
+              {lower.map((i) => (
+                <kbd key={i}>{i + 1}</kbd>
+              ))}
+            </div>
+            <div>
+              <span>Load selected track</span>
+              {lower.map((i) => (
+                <kbd key={i}>{keys.load(i) || "—"}</kbd>
+              ))}
+            </div>
+            {rows.map(([what, cmd, also]) => (
+              <div key={what}>
+                <span>{what}</span>
+                {lower.map((i) => (
+                  <kbd key={i}>
+                    {forDeck(i, cmd)}
+                    {also && " / " + forDeck(i, also)}
+                  </kbd>
+                ))}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="keyNotes">
-        <p>
-          <kbd>5–8</kbd> Load decks 5 to 8 · <kbd>Ctrl</kbd> + <kbd>Alt</kbd> +
-          key Control them
-        </p>
-        <p>
-          <kbd>⇧</kbd> Shift · <kbd>X</kbd> Swap bass · <kbd>[</kbd>{" "}
-          <kbd>]</kbd> Crossfader
-        </p>
-        <p>
-          <kbd>{keys.search}</kbd> Search · <kbd>{keys.settings}</kbd> Settings
-          · <kbd>{keys.help}</kbd> Keyboard shortcuts
-        </p>
-        <p>
-          <kbd>{keys.findTrack}</kbd> Find track · <kbd>Alt</kbd> +{" "}
-          <kbd>1–4</kbd> Choose pane · <kbd>↑ ↓</kbd> Select track
-        </p>
-        <p>
-          <kbd>Ctrl +</kbd> Larger text · <kbd>Ctrl −</kbd> Smaller text ·{" "}
-          <kbd>Ctrl 0</kbd> Follow Windows
-        </p>
-        <p>
-          <kbd>Drag</kbd> Scrub · <kbd>Scroll</kbd> Zoom · <kbd>⇧ Drag</kbd>{" "}
-          Seek freely · <kbd>Double-click</kbd> Reset
-        </p>
-      </div>
+          <div className="keyNotes">
+            <p>
+              <kbd>
+                {[4, 5, 6, 7].map((i) => keys.load(i) || "—").join(" ")}
+              </kbd>{" "}
+              Load decks 5 to 8 · <kbd>{mac ? "Cmd" : "Ctrl"}</kbd> +{" "}
+              <kbd>Alt</kbd> + key Control them
+            </p>
+            <p>
+              <kbd>⇧</kbd> Shift · <kbd>{show("bass")}</kbd> Swap bass ·{" "}
+              <kbd>{show("crossLeft")}</kbd> <kbd>{show("crossRight")}</kbd>{" "}
+              Crossfader
+            </p>
+            <p>
+              <kbd>{show("selectLeft")}</kbd> Next deck on left ·{" "}
+              <kbd>{show("selectRight")}</kbd> Next deck on right
+            </p>
+            <p>
+              <kbd>{show("search")}</kbd> Search · <kbd>{show("settings")}</kbd>{" "}
+              Settings · <kbd>{show("help")}</kbd> Keyboard shortcuts
+            </p>
+            <p>
+              <kbd>{show("findTrack")}</kbd> Find track ·{" "}
+              <kbd>
+                {["pane1", "pane2", "pane3", "pane4"]
+                  .map((id) => show(id as CommandId))
+                  .join(" ")}
+              </kbd>{" "}
+              Choose pane ·{" "}
+              <kbd>
+                {show("previousTrack")} {show("nextTrack")}
+              </kbd>{" "}
+              Select track
+            </p>
+            <p>
+              <kbd>Ctrl +</kbd> Larger text · <kbd>Ctrl −</kbd> Smaller text ·{" "}
+              <kbd>Ctrl 0</kbd> Follow Windows
+            </p>
+            <p>
+              <kbd>Drag</kbd> Scrub · <kbd>Scroll</kbd> Zoom · <kbd>⇧ Drag</kbd>{" "}
+              Seek freely · <kbd>Double-click</kbd> Reset
+            </p>
+          </div>
+        </>
+      )}
     </Pop>
   );
 }

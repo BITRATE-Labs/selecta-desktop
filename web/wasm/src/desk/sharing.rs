@@ -1,6 +1,6 @@
 //! A browser joins as a session-only peer. No file paths or device grants.
 use super::*;
-use selecta_desk::sharing::{Item, Message, Track, valid_page};
+use selecta_desk::sharing::{CopyRequest, Item, Message, Track, valid_page};
 
 #[derive(Default)]
 pub(super) struct BrowserCrates {
@@ -14,6 +14,7 @@ struct Peer {
     index: usize,
     keys: HashSet<String>,
     fetching: HashMap<String, usize>,
+    copies: CopyRequest,
     preview: Option<Id>,
 }
 
@@ -22,9 +23,27 @@ struct Delivery<'a> {
     events: &'a mut Vec<Value>,
 }
 
+fn playlist_command(v: &Value) -> Result<Message> {
+    Ok(Message::Playlist {
+        key: field(v, "key")?,
+        request: field(v, "request")?,
+        revision: field(v, "revision")?,
+        change: field(v, "change")?,
+    })
+}
+
+fn valid_preview(data: &str) -> bool {
+    data.len() <= 60000
+        && data.len() % 4 != 1
+        && data
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+}
+
 impl Peer {
     fn command(&mut self, s: &Session, owner: Actor, action: &str, v: &Value) -> Result<()> {
         match action {
+            "copies" => send(s, owner, self.copies.start(self.revision)),
             "fetch" => send(
                 s,
                 owner,
@@ -37,14 +56,8 @@ impl Peer {
                 self.preview = Some(id);
                 Ok(())
             }
-            "add" => send(
-                s,
-                owner,
-                Message::Add {
-                    key: field(v, "key")?,
-                    ids: field(v, "ids")?,
-                },
-            ),
+            "edit" => send(s, owner, playlist_command(v)?),
+            "add" => send(s, owner, Message::add_request(v)?),
             _ => bail!("Choose a shared playlist"),
         }
     }
@@ -139,6 +152,12 @@ impl Peer {
                 lists,
                 more,
             } => return self.index(Delivery { owner, events }, revision, offset, lists, more),
+            Message::Copies(page) => {
+                if self.copies.accept(&page) {
+                    events.push(json!({"op":"copies","owner":owner,"page":page}));
+                    return Ok(page.following());
+                }
+            }
             Message::Page {
                 revision,
                 key,
@@ -157,16 +176,14 @@ impl Peer {
             }
             Message::Sound { id, data } => {
                 ensure!(
-                    self.preview == Some(id)
-                        && data.len() <= 60000
-                        && data.len() % 4 != 1
-                        && data
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')),
+                    self.preview == Some(id) && valid_preview(&data),
                     "Unexpected preview"
                 );
                 self.preview = None;
                 events.push(json!({"op":"sound","owner":owner,"data":data}));
+            }
+            Message::Edited { request, result } => {
+                events.push(json!({"op":"edited","owner":owner,"request":request,"result":result}))
             }
             Message::Done => events.push(json!({"op":"added"})),
             Message::Opened { id, file } => {
@@ -181,6 +198,7 @@ impl Peer {
                 }
             }
             Message::Denied => {
+                self.copies = CopyRequest::default();
                 self.fetching.clear();
                 events.push(json!({"op":"denied","owner":owner}));
             }
@@ -249,17 +267,18 @@ impl BrowserCrates {
         }
         let room = s.library_generation();
         let (roles, people) = self.membership(s, room);
-        let events = self.drain(s);
-        self.refresh(s, roles, &events, v["refresh"] == true);
-        for (owner, _, id) in s.drain_library_loads() {
-            let _ = send(s, owner, Message::Opened { id, file: None });
-        }
         let action = v["action"].as_str().context("Choose a sharing action")?;
         if action != "poll" {
             ensure!(v["room"] == self.room, "Room changed");
             let owner = field(v, "owner")?;
             let peer = self.peers.get_mut(&owner).context("DJ disconnected")?;
             peer.command(s, owner, action, v)?;
+        }
+        // A failed command must leave unrelated replies for the next poll.
+        let events = self.drain(s);
+        self.refresh(s, roles, &events, v["refresh"] == true);
+        for (owner, _, id) in s.drain_library_loads() {
+            let _ = send(s, owner, Message::Opened { id, file: None });
         }
         Ok(json!({"events":events,"room":room,"people":people,"active":!events.is_empty()}))
     }

@@ -159,6 +159,15 @@ export function bandHeights(
     if (bands[p + 1] > m) m = bands[p + 1];
     if (bands[p + 2] > h) h = bands[p + 2];
   }
+  // At close zoom, follow the envelope between measurements. Start each
+  // attack at its own bin, never in the preceding silence.
+  if (end - first < 1 && a > from && a - from < bands.length / 3) {
+    const p = 3 * (a - from - 1);
+    const t = Math.min(1, end - a);
+    l = bands[p] + (l - bands[p]) * t;
+    m = bands[p + 1] + (m - bands[p + 1]) * t;
+    h = bands[p + 2] + (h - bands[p + 2]) * t;
+  }
   const low = reach[0] * 1.131 * Math.tanh(1.245 * l ** 0.827),
     mid = reach[1] * 1.36 * Math.tanh(1.479 * bodyOnly(m, l) ** 1.113),
     high = reach[2] * 0.96 * Math.tanh(27 * h ** 2.38);
@@ -282,33 +291,123 @@ export function rgbOverview(
   };
 }
 
-type Swings = { bins: Uint8Array; top: number };
+type Swings = { bins: Uint8Array; detail?: Uint8Array; top: number };
 const swings = new WeakMap<Uint8Array, Swings>();
 const signed = (v: number) =>
   (Math.max(-127, v - 128) * Math.abs(v - 128)) / 127 ** 2;
 /** Remember the highest and lowest point of the sound itself in each bin,
  * as signed sqrt(amplitude) around 128. */
-export function keepSwings(raw: Uint8Array, bins?: Uint8Array) {
+export function keepSwings(
+  raw: Uint8Array,
+  bins?: Uint8Array,
+  detail?: Uint8Array,
+) {
   if (!bins?.length || bins.length * 2 !== raw.length) return;
+  const trace = detail ?? bins;
   const seen = new Uint32Array(129);
-  for (let i = 0; i < bins.length; i += 2)
-    seen[Math.max(Math.abs(bins[i] - 128), Math.abs(bins[i + 1] - 128))]++;
+  for (let i = 0; i < trace.length; i += 2)
+    seen[Math.max(Math.abs(trace[i] - 128), Math.abs(trace[i + 1] - 128))]++;
   let top = 127;
-  for (let left = 0.005 * (bins.length / 2); top > 1; top--)
+  for (let left = 0.005 * (trace.length / 2); top > 1; top--)
     if ((left -= seen[top]) < 0) break;
-  swings.set(raw, { bins, top: (top / 127) ** 2 });
+  swings.set(raw, { bins, detail, top: (top / 127) ** 2 });
+}
+// Compare both the four peak bytes and the two signed extremes of each bin.
+// The last byte of an unfinished picture is status, never part of the drawing.
+function unchanged(raw: ArrayBuffer, count: number, prior: Uint8Array) {
+  const bytes = count * 6;
+  if (
+    prior.length !== count * 4 ||
+    prior.byteOffset ||
+    prior.buffer.byteLength < bytes
+  )
+    return false;
+  const words = Math.floor(bytes / 4);
+  const before = new Uint32Array(prior.buffer, 0, words);
+  const after = new Uint32Array(raw, 0, words);
+  for (let i = 0; i < before.length; i++)
+    if (before[i] !== after[i]) return false;
+  // An odd number of bins leaves one signed pair after the last word.
+  return (
+    count % 2 === 0 ||
+    new DataView(prior.buffer).getUint16(bytes - 2) ===
+      new DataView(raw).getUint16(bytes - 2)
+  );
 }
 /** Read the engine's `Clip::wave`. With `arriving`, a room is still sending
- * the track and the rest is only an outline. */
-export function readWave(raw: ArrayBuffer) {
+ * the track and the rest is only an outline. Reuse the previous read when
+ * the drawing hasn't changed so the worker and canvases can keep their tiles. */
+export function readWave(raw: ArrayBuffer, prior?: Uint8Array) {
+  // SWV1 wraps the normal whole-track bins and the finer signed trace.
+  // Room outlines, history and older hosts retain the compact format.
+  const header = new DataView(raw);
+  if (raw.byteLength >= 8 && header.getUint32(0) === 0x53575601) {
+    const count = header.getUint32(4, true);
+    const start = 8 + 6 * count;
+    const bytes = raw.byteLength - start;
+    if (!count || bytes <= 0 || bytes % 2 || bytes > 1024000)
+      throw Error("This waveform could not be read.");
+    const bins = new Uint8Array(raw, 8, 4 * count);
+    keepSwings(
+      bins,
+      new Uint8Array(raw, 8 + 4 * count, 2 * count),
+      new Uint8Array(raw, start),
+    );
+    return { bins, arriving: false };
+  }
   const count = Math.floor(raw.byteLength / 6),
     extra = raw.byteLength % 6;
   if (!count || extra > 1) throw Error("This waveform could not be read.");
+  if (prior && unchanged(raw, count, prior))
+    return { bins: prior, arriving: extra === 1 };
   const bins = new Uint8Array(raw, 0, 4 * count);
   keepSwings(bins, new Uint8Array(raw, 4 * count, 2 * count));
   return { bins, arriving: extra === 1 };
 }
 export const swingsOf = (raw: Uint8Array) => swings.get(raw)?.bins;
+export const detailOf = (raw: Uint8Array) => swings.get(raw)?.detail;
+
+const overviewLimit = 8192;
+// Clip::even_swings stands in for a signed measurement where audio is missing.
+function evenSwing(peak: number, ends: Uint8Array, i: number) {
+  const reach = Math.floor((peak * 127) / 255);
+  return ends[2 * i] === 128 + reach && ends[2 * i + 1] === 128 - reach;
+}
+
+export function replayOutline(data: Uint8Array) {
+  const count = data.length / 4;
+  if (count > overviewLimit) return false;
+  const ends = swingsOf(data)!;
+  for (let i = 0; i < count; i++)
+    if (!evenSwing(data[4 * i], ends, i)) return false;
+  return true;
+}
+
+/** Media overview groups are expanded by Clip::picture to the size of the
+ * local track. Only join a group if every peak and both signed ends still
+ * match that outline. A measured page can straddle a group boundary. */
+export function previewGroups(data: Uint8Array) {
+  const count = data.length / 4;
+  const stride = Math.ceil(count / overviewLimit);
+  if (
+    stride <= 1 ||
+    data.byteOffset ||
+    data.buffer.byteLength !== 6 * count + 1
+  )
+    return;
+  const ends = swingsOf(data)!;
+  const peaks = new Uint32Array(data.buffer, 0, count);
+  const groups = Math.ceil(count / stride);
+  function width(i: number) {
+    const group = Math.floor((i * groups) / count);
+    if (i !== Math.ceil((group * count) / groups)) return 1;
+    const stop = Math.ceil(((group + 1) * count) / groups);
+    for (let j = i; j < stop; j++)
+      if (peaks[j] !== peaks[i] || !evenSwing(data[4 * i], ends, j)) return 1;
+    return stop - i;
+  }
+  return { width, stride };
+}
 
 /** Rekordbox's moving RGB view traces the sound itself, so every bass cycle
  * and hit stands apart. A column runs from the lowest to the highest point of
@@ -317,14 +416,35 @@ export const swingsOf = (raw: Uint8Array) => swings.get(raw)?.bins;
 export function swingColumn(raw: Uint8Array, scale = 1, reference = raw) {
   const known = swings.get(raw);
   if (!known) return;
-  const { bins } = known,
+  const bins = known.detail ?? known.bins,
+    ratio = bins.length / known.bins.length,
     { top } = swings.get(reference) ?? known;
   // Raise a quiet track no further than its own loudest moments allow.
   const reach = 0.9 * Math.max(1, Math.min(scale, 1 / top));
+  const level = (v: number) => Math.max(-1, Math.min(1, reach * signed(v)));
   return (first: number, end: number) => {
+    first *= ratio;
+    end *= ratio;
+    if (end <= 0 || first >= bins.length / 2) return [0, 0];
+    if (end - first < 1) {
+      // Interpolate signed amplitudes between bin centres. Using the packed
+      // square roots would pinch a bass cycle every time it crossed zero.
+      const at = Math.max(
+        0,
+        Math.min(bins.length / 2 - 1, (first + end - 1) / 2),
+      );
+      const i = Math.floor(at),
+        t = at - i;
+      const p = 2 * i,
+        q = Math.min(p + 2, bins.length - 2);
+      return [
+        level(bins[p]) * (1 - t) + level(bins[q]) * t,
+        level(bins[p + 1]) * (1 - t) + level(bins[q + 1]) * t,
+      ];
+    }
     const [a, b] = within(first, end);
-    // A third of each column. All of it would fill in the gaps again.
-    const stop = Math.min(bins.length, 2 * (a + Math.ceil((b - a) / 3)));
+    // Every bin belongs to a column, including short hits at its far edge.
+    const stop = Math.min(bins.length, 2 * b);
     let high = 0,
       low = 0;
     for (let p = 2 * a; p < stop; p += 2) {
@@ -332,7 +452,7 @@ export function swingColumn(raw: Uint8Array, scale = 1, reference = raw) {
       if (p === 2 * a || bins[p + 1] < low) low = bins[p + 1];
     }
     if (2 * a >= stop) return [0, 0];
-    return [high, low].map((v) => Math.max(-1, Math.min(1, reach * signed(v))));
+    return [level(high), level(low)];
   };
 }
 

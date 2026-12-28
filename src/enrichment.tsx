@@ -280,13 +280,17 @@ export function useEnrichment(lib: Library) {
       runModel = undefined;
     };
   }, [enabled, songs, shelf]);
-  return useMemo(() => {
-    if (!enabled || !view) return lib;
-    return {
-      ...lib,
-      songs: lib.songs.map((song) => view.projected.get(song) ?? song),
-    };
-  }, [lib, view, enabled]);
+  const projected = useMemo(
+    () =>
+      enabled && view
+        ? songs.map((song) => view.projected.get(song) ?? song)
+        : songs,
+    [songs, view, enabled],
+  );
+  return useMemo(
+    () => (projected === lib.songs ? lib : { ...lib, songs: projected }),
+    [lib, projected],
+  );
 }
 
 export function EnrichmentSettings() {

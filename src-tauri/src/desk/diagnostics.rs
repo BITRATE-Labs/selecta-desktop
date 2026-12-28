@@ -79,6 +79,7 @@ impl Desk {
     pub fn diagnostics(&self, v: &Value, display: Option<Value>) -> Result<Value> {
         let action = v["action"].as_str().unwrap_or("status");
         match action {
+            "performance" => return Ok(json!({"health": self.health.performance()})),
             "listen" | "stop" | "clear" => {
                 self.midi.trace(self, action)?;
                 self.diagnostic_preview.lock().take();

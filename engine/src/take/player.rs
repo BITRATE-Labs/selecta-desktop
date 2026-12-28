@@ -2,13 +2,14 @@
 use super::*;
 
 impl Player {
-    pub fn new(history: Arc<History>, clips: HashMap<Id, Arc<Clip>>) -> Self {
-        let mut p = Self {
+    fn empty(history: Arc<History>, clips: HashMap<Id, Arc<Clip>>) -> Self {
+        Self {
             set_range: None,
             clip: Default::default(),
             preview_phones: Phones::default().level,
             spectrum: Default::default(),
             master: None,
+            output_interrupted: false,
             history,
             playing: false,
             cursor: 0,
@@ -17,7 +18,10 @@ impl Player {
             mix: Default::default(),
             next: 0,
             mark: 0,
-        };
+        }
+    }
+    pub fn new(history: Arc<History>, clips: HashMap<Id, Arc<Clip>>) -> Self {
+        let mut p = Self::empty(history, clips);
         p.mix.replay_version(p.history.info.version);
         for cut in p.history.sample_cuts() {
             if !p.mix.sample_ready(&cut)
@@ -29,21 +33,65 @@ impl Player {
         p.seek(0);
         p
     }
-    /// Read the optional *local* master only when an edit cannot be reconstructed.
-    /// Load and validate on the desktop worker, never in the audio callback.
+    /// Start from the stereo recording. The recorded controls and timeline
+    /// remain available without decoding every original file in the set.
+    pub fn recorded(history: Arc<History>, path: &Path, focus: u64) -> Result<Self> {
+        let mut p = Self::empty(history, HashMap::new());
+        p.cursor = focus.min(p.history.info.frames.saturating_sub(1));
+        p.use_master(path)?;
+        Ok(p)
+    }
+
+    /// Start listening without parsing the event logs. Only a complete
+    /// master can take this route. Even a silent gap needs meter evidence.
+    pub fn listen_first(root: &Path, favorite: Option<u64>) -> Result<Self> {
+        let history = Arc::new(History::header(root)?);
+        let focus = favorite.filter(|&t| t < history.info.frames).unwrap_or(0);
+        Self::recorded(history, &root.join("master.wav"), focus)
+    }
+
+    /// Attaching controls must leave the current audio page, seek counter,
+    /// selection and transport exactly where the listener has put them.
+    pub fn attach_timeline(&mut self, history: Arc<History>) -> Result<()> {
+        let (old, new) = (&self.history.info, &history.info);
+        ensure!(
+            self.from_master()
+                && !self.history.has_timeline()
+                && history.has_timeline()
+                && new.wav
+                && old.frames == new.frames
+                && old.started == new.started
+                && old.version == new.version
+                && old.actor == new.actor,
+            "The recording changed. Open it again."
+        );
+        self.history = history;
+        Ok(())
+    }
+
     pub fn use_master(&mut self, path: &Path) -> Result<()> {
         ensure!(self.history.info.wav, "Master recording was disabled");
-        let mut file = excerpt::RecordingAudio::from_path(path, self.history.info.frames)?;
-        // Silence after the last saved piece is not worth memory.
-        let frames = file.saved().max(1);
-        let mut audio = Vec::new();
-        audio.try_reserve_exact(frames as usize)?;
-        file.scan(0, frames, |_, frame| {
-            audio.push(frame);
-            Ok(())
-        })?;
-        self.master = Some(audio.into_boxed_slice());
+        self.master = Some(stream::Stream::open(
+            path,
+            &self.history,
+            u32::try_from(self.cursor)?,
+        )?);
         Ok(())
+    }
+    pub fn buffering(&self) -> bool {
+        self.playing && self.master.as_ref().is_some_and(|m| m.buffering)
+    }
+    pub fn playback_issue(&self) -> Option<&'static str> {
+        self.master.as_ref().and_then(|m| m.issue).or_else(|| {
+            self.output_interrupted.then_some(
+                "Playback paused when the output disconnected. Check Audio and press Listen.",
+            )
+        })
+    }
+    /// Keep the reason after a device reconnects, until playback resumes.
+    pub fn interrupt_output(&mut self) {
+        self.output_interrupted |= self.playing;
+        self.playing = false;
     }
     pub fn from_master(&self) -> bool {
         self.master.is_some()
@@ -69,6 +117,32 @@ impl Player {
     pub fn source_clip(&self, id: Id) -> Option<Arc<Clip>> {
         self.clips.get(&id).cloned()
     }
+    /// With recorded audio, only the visible decks need original edits.
+    pub fn displayed_edits(&self) -> [Option<Id>; DECKS] {
+        let view = self.history.inspect(self.cursor);
+        view.displayed
+            .map_or(view.sound, |s| s.board)
+            .decks
+            .map(|d| d.ready().then_some(d.id))
+    }
+    /// Return displaced audio to the caller for disposal outside the player lock.
+    pub fn show_edit(&mut self, clip: Arc<Clip>) -> Vec<Arc<Clip>> {
+        if !self.from_master() {
+            return vec![clip];
+        }
+        let visible = self.displayed_edits();
+        let mut old = self
+            .clips
+            .extract_if(|id, _| !visible.contains(&Some(*id)))
+            .map(|(_, c)| c)
+            .collect::<Vec<_>>();
+        if !visible.contains(&Some(clip.id)) {
+            old.push(clip);
+        } else if let Some(replaced) = self.clips.insert(clip.id, clip) {
+            old.push(replaced);
+        }
+        old
+    }
     fn install(&mut self, e: Event) {
         let clips = e.board.decks.map(|d| {
             self.clips
@@ -85,7 +159,8 @@ impl Player {
     pub fn seek(&mut self, t: u64) {
         self.seeks = self.seeks.wrapping_add(1);
         let t = t.min(self.history.info.frames - 1);
-        if self.from_master() {
+        if let Some(master) = &mut self.master {
+            master.seek(t as u32);
             self.cursor = t;
             return;
         }
@@ -172,6 +247,9 @@ impl Player {
         }
     }
     pub fn render(&mut self, out: &mut [Output]) {
+        if self.playing {
+            self.output_interrupted = false;
+        }
         // A seek outside the selected set still allows review of the original.
         if self.playing && self.clip.on_main() {
             self.clip.cancel();
@@ -186,20 +264,12 @@ impl Player {
         let (block, tail) = out.split_at_mut(count);
         tail.fill(Output::default());
         if self.playing
-            && let Some(audio) = &self.master
+            && let Some(audio) = &mut self.master
         {
-            let start = self.cursor as usize;
-            let saved = audio.get(start..).unwrap_or_default().iter().copied();
-            for (row, s) in block
-                .iter_mut()
-                .zip(saved.chain(std::iter::repeat([0.; 2])))
-            {
-                *row = Output {
-                    master: s,
-                    ..Output::default()
-                };
+            self.cursor += audio.render(self.cursor as u32, block) as u64;
+            if audio.issue.is_some() {
+                self.playing = false;
             }
-            self.cursor += count as u64;
         } else if self.playing {
             self.generate(block)
         } else {
@@ -224,12 +294,18 @@ impl Player {
         self.clip.mix(out, level);
     }
     pub fn retry(&self) -> Result<Live> {
+        Self::retry_at(&self.history, self.cursor, &self.clips)
+    }
+    pub fn retry_at(
+        history: &History,
+        cursor: u64,
+        clips: &HashMap<Id, Arc<Clip>>,
+    ) -> Result<Live> {
         let mut live = Live::default();
-        let snap = self.history.inspect(self.cursor);
+        let snap = history.inspect(cursor);
         for (i, d) in snap.sound.decks.iter().enumerate() {
             if d.ready() {
-                let clip = self
-                    .clips
+                let clip = clips
                     .get(&d.id)
                     .context("Re-import the exact local edit to retry")?;
                 ensure!(clip.data.len() == d.length, "Edit length mismatch");

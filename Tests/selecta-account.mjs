@@ -17,6 +17,7 @@ async function prepare(dir) {
     bundle: true,
     format: "esm",
     jsx: "automatic",
+    loader: { ".svg": "dataurl" },
     define: { "import.meta.env": "{}", "process.env.NODE_ENV": '"production"' },
     plugins: [
       {
@@ -41,7 +42,7 @@ async function prepare(dir) {
     '<!doctype html><html><head><meta charset="utf-8"/><link rel=stylesheet href="/main.css"><link rel="icon" href="data:,"></head><body><main></main><script type="module" src="/main.js"></script></body></html>',
   );
 }
-function drive({ page: { evaluate }, logs }) {
+function drive({ page: { evaluate, shot, call }, logs }) {
   async function wait(expression) {
     for (let n = 0; n < 125; n++) {
       if (await evaluate(expression)) return;
@@ -64,6 +65,10 @@ function drive({ page: { evaluate }, logs }) {
   const click = (selector) =>
     press("document.querySelector(" + JSON.stringify(selector) + ")");
   return {
+    shot: async (name) => {
+      if (process.argv[2]) await shot(name);
+    },
+    call,
     wait,
     evaluate,
     click,
@@ -76,7 +81,7 @@ function drive({ page: { evaluate }, logs }) {
       ),
   };
 }
-async function pickTrack({ select, evaluate, wait }) {
+async function pickTrack({ select, evaluate, wait, shot, call }) {
   await select("track");
   await wait("!!document.querySelector('.trackOptions')");
   assert.equal(
@@ -85,13 +90,58 @@ async function pickTrack({ select, evaluate, wait }) {
   );
   await select("enable-account");
   await select("keep-tracks");
+  await wait("!!document.querySelector('[data-id=selecta-connect]')");
+  await shot("start");
   await select("selecta-connect");
   await wait(
     "document.querySelector('[data-id=selecta-code]')?.textContent==='TEST ONLY'",
   );
   assert.deepEqual(await evaluate("proof.reviewed"), []);
+  assert.deepEqual(await evaluate("proof.actions"), []);
+  await shot("code");
+  await select("selecta-copy");
+  await wait("proof.actions.length===1");
+  assert.deepEqual(await evaluate("proof.actions"), ["copy"]);
+  await evaluate("proof.denyCopy=true");
+  await select("selecta-page");
+  await wait("!!document.querySelector('[data-id=selecta-manual]')");
+  assert.equal(await evaluate("proof.opened"), 0);
+  await shot("manual");
+  await select("selecta-manual");
+  await wait("proof.opened===1");
   await select("selecta-cancel");
+  await evaluate("proof.denyCopy=false");
   await select("selecta-connect");
+  await wait("!!document.querySelector('[data-id=selecta-code]')");
+  assert.equal(await evaluate("proof.opened"), 1);
+  await call("Emulation.setDeviceMetricsOverride", {
+    width: 350,
+    height: 450,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await wait(
+    "document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth",
+  );
+  await shot("narrow");
+  await call("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await select("selecta-page");
+  await wait("proof.opened===2");
+  assert.deepEqual(await evaluate("proof.actions"), [
+    "copy",
+    "open",
+    "copy",
+    "open",
+  ]);
+  await shot("waiting");
+  await evaluate(
+    "proof.approved=true;window.dispatchEvent(new Event('selecta-account-return'))",
+  );
   await wait(
     "proof.opened===2 && !!document.querySelector('[data-id=vault-ready]')",
   );
@@ -104,6 +154,9 @@ async function pickTrack({ select, evaluate, wait }) {
     "document.querySelector('dialog').dispatchEvent(new Event('cancel',{cancelable:true}))",
   );
   await wait("!document.querySelector('dialog')");
+  await evaluate("window.dispatchEvent(new Event('selecta-account-return'))");
+  await delay(100);
+  assert.ok(await evaluate("!document.querySelector('dialog')"));
 }
 async function pickPlaylist({ wait, select, evaluate }) {
   await wait("!!document.querySelector('[data-list=mine-test]')");
@@ -166,7 +219,9 @@ let server, edge;
 try {
   await prepare(site);
   server = await serve(site);
-  edge = await browser(join(temp, "profile"), temp, [
+  const shots = process.argv[2] ? resolve(process.argv[2]) : temp;
+  await mkdir(shots, { recursive: true });
+  edge = await browser(join(temp, "profile"), shots, [
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
   ]);
   await edge.page.call("Page.addScriptToEvaluateOnNewDocument", {

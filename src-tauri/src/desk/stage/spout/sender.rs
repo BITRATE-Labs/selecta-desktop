@@ -3,9 +3,9 @@ use super::*;
 
 pub(super) type Graphics = (ID3D11Device, ID3D11DeviceContext);
 
-/// Shares pictures under one name, and keeps a small copy for Selecta.
+/// A local preview reads the same texture without opening a named sender.
 pub(super) struct Sender {
-    spout: *mut c_void,
+    spout: Option<Spout>,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     corner: ID3D11Texture2D,
@@ -15,7 +15,10 @@ pub(super) struct Sender {
     venue: usize,
     #[cfg(test)]
     dead: Cell<bool>,
-    /// Released after the sender.
+}
+
+struct Spout {
+    handle: *mut c_void,
     _name: Claim,
 }
 /// This name in Spout, against other copies of Selecta.
@@ -48,9 +51,24 @@ struct Small {
     staging: ID3D11Texture2D,
     waiting: bool,
 }
-impl Drop for Sender {
+impl Drop for Spout {
     fn drop(&mut self) {
-        unsafe { selecta_spout_close(self.spout) }
+        unsafe { selecta_spout_close(self.handle) }
+    }
+}
+
+impl Spout {
+    fn open(plan: &Plan, device: &ID3D11Device) -> Win<Self> {
+        let claim = Claim::take(plan.name())?;
+        let name = CString::new(plan.name()).unwrap_or_default();
+        let handle = unsafe { selecta_spout_open(device.as_raw(), name.as_ptr()) };
+        if handle.is_null() {
+            return Err(E_FAIL.into());
+        }
+        Ok(Self {
+            handle,
+            _name: claim,
+        })
     }
 }
 impl Sender {
@@ -126,8 +144,16 @@ impl Sender {
         wait(shared, "graphics device", &rx)
     }
 
-    pub(super) fn open(plan: &Plan, shared: &Shared, graphics: &mut Option<Graphics>) -> Win<Self> {
-        let claim = Claim::take(plan.name())?;
+    pub(super) fn sharing(&self) -> bool {
+        self.spout.is_some()
+    }
+
+    pub(super) fn open(
+        plan: &Plan,
+        shared: &Shared,
+        graphics: &mut Option<Graphics>,
+        sharing: bool,
+    ) -> Win<Self> {
         let (device, context) = match graphics {
             Some(pair) if unsafe { pair.0.GetDeviceRemovedReason() }.is_ok() => pair.clone(),
             _ => {
@@ -139,21 +165,17 @@ impl Sender {
         };
         unsafe {
             let used = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
-            let name = CString::new(plan.name()).unwrap_or_default();
-            let spout = selecta_spout_open(device.as_raw(), name.as_ptr());
-            if spout.is_null() {
-                return Err(E_FAIL.into());
-            }
+            let spout = sharing.then(|| Spout::open(plan, &device)).transpose()?;
             let mut state = shared.state.lock();
             state.card = String::from_utf16_lossy(&used.Description)
                 .trim_end_matches('\0')
                 .into();
-            state.senders += 1;
+            state.senders += u32::from(sharing);
             drop(state);
             let corner = readable(&device, 1, 1);
             Ok(Self {
                 spout,
-                corner: corner.inspect_err(|_| selecta_spout_close(spout))?,
+                corner: corner?,
                 device,
                 context,
                 small: None,
@@ -161,7 +183,6 @@ impl Sender {
                 venue: plan.index(),
                 #[cfg(test)]
                 dead: Cell::default(),
-                _name: claim,
             })
         }
     }
@@ -186,7 +207,15 @@ impl Sender {
         }
     }
     pub(super) fn send(&mut self, picture: &ID3D11Texture2D, shared: &Shared) -> Win<bool> {
-        let sent = unsafe { selecta_spout_send(self.spout, picture.as_raw()) };
+        // Recheck the route after the capture wait. A private thumbnail must
+        // not open a Spout connection, even for the last frame of a switch.
+        let sent = match &self.spout {
+            Some(spout) if shared.share.load(Ordering::Acquire) => unsafe {
+                selecta_spout_send(spout.handle, picture.as_raw())
+            },
+            Some(_) => return Ok(false),
+            None => true,
+        };
         let looked = *shared.looked.lock();
         if sent
             && let Some((at, rate)) = looked

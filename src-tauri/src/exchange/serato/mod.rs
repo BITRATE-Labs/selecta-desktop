@@ -273,7 +273,7 @@ fn track_color(rgb: u32) -> Option<&'static str> {
         Ink::Sky => "Blue",
         Ink::Violet => "Purple",
         Ink::Pink => "Pink",
-        Ink::Light => return None,
+        Ink::Light | Ink::Custom(_) => return None,
     })
 }
 

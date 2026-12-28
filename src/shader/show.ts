@@ -3,7 +3,6 @@
 // mixes the finished pictures. Otherwise a scene goes out as it is.
 import {
   buffer,
-  compile,
   context,
   contextAge,
   drop,
@@ -15,33 +14,19 @@ import {
   present,
   Run,
   sample,
-  settle,
   strained,
   triangle,
   type Buffer,
   type Program,
 } from "./engine";
-import { Chrome, prepareChrome } from "./chrome";
+import { Chrome } from "./chrome";
 import { MELT, type Plan } from "./director";
-import { mixer } from "./composite";
+import { compositor } from "./compositor";
+export { prepareMixer } from "./compositor";
 import type { Pose } from "./logo";
 import type { Scene } from "./scene";
 import { wearTints } from "./tint";
 import type { Feed } from "./signals";
-
-let made: { age: number; program: Program } | undefined;
-function program(gl: WebGL2RenderingContext) {
-  if (made?.age !== contextAge())
-    made = { age: contextAge(), program: compile(gl, "mixer", mixer) };
-  return made.program;
-}
-export async function prepareMixer() {
-  const gl = context()?.gl;
-  if (!gl) return;
-  await settle(gl, [program(gl)]);
-  // A card that cannot draw the logo still draws the scenes.
-  await prepareChrome().catch(console.error);
-}
 
 function closeFeed(feed: Feed, soft: number, close: number): Feed {
   if (soft < 1) {
@@ -95,8 +80,8 @@ function needsMix(
     !!old ||
     plan.force > 0 ||
     soft < 1 ||
-    cells > 1 ||
-    (broke > 0 && dropAge < 9) ||
+    (feed.cells.division.mode !== "off" &&
+      (cells > 1 || (broke > 0 && dropAge < 9))) ||
     dark > 0 ||
     Math.abs(pull) > 0.0005 ||
     land >= 0
@@ -113,7 +98,8 @@ function controls(
 ) {
   const { punch, drops } = feed.signal;
   // 0 is the logo's colour, 1 the track's own, and from 2 that of its cell.
-  const cell = feed.cells.decks.indexOf(feed.signal.momentDeck),
+  const divided = feed.cells.division.mode !== "off";
+  const cell = divided ? feed.cells.decks.indexOf(feed.signal.momentDeck) : -1,
     mine = plan.tinted ? (cell < 0 ? 1 : cell + 2) : 0;
   return [
     old ? plan.kind : 0,
@@ -128,7 +114,7 @@ function controls(
     land,
     (0.3 + 0.7 * soft) * punch,
     drops % 600,
-    feed.signal.broke * soft,
+    divided ? feed.signal.broke * soft : 0,
     mine,
     pull,
     rate,
@@ -158,7 +144,13 @@ export class Show {
   private still?: { of: string; from: number; melts: boolean; picture: Buffer };
   /** The change that is on, and what this machine can afford of it. Said once,
    * so that an opening never goes back. */
-  private afford?: { of: string; both: boolean; since: number };
+  private afford?: {
+    of: string;
+    both: boolean;
+    since: number;
+    pass?: Program;
+    kind?: number;
+  };
   private far = 0;
   private rate = 0.1;
   private beat = NaN;
@@ -326,7 +318,10 @@ export class Show {
     const c = context();
     if (!c || c.gl.isContextLost()) return false;
     const { gl } = c;
-    if (this.age !== contextAge()) this.pair = this.still = undefined;
+    if (this.age !== contextAge()) {
+      this.pair = this.still = undefined;
+      this.afford = undefined;
+    }
     this.age = contextAge();
     const soft = Math.max(0, Math.min(1, this.intensity));
     feed = closeFeed(feed, soft, plan.close);
@@ -357,6 +352,17 @@ export class Show {
     return this.combine(draw, run.picture, old, run.gpuMs + (from?.gpuMs ?? 0));
   }
 
+  // Keep a fade from changing style if its effect finishes loading mid-way.
+  private mixPass(gl: WebGL2RenderingContext, kind: number) {
+    const change = this.afford;
+    if (!kind || !change) return compositor(gl, kind);
+    if (!change.pass || change.kind !== kind) {
+      change.kind = kind;
+      change.pass = compositor(gl, kind);
+    }
+    return change.pass;
+  }
+
   private combine(
     draw: Drawing,
     picture: Buffer,
@@ -377,7 +383,7 @@ export class Show {
       return true;
     }
     const pair = this.pair ?? this.beginTrails(gl, old ?? picture);
-    const p = program(gl);
+    const p = this.mixPass(gl, old ? plan.kind : 0);
     p.check();
     const own = controls(draw, old, dark, land, pull, this.rate);
     gl.disable(gl.BLEND);

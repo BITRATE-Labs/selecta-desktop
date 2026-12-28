@@ -4,12 +4,32 @@ import { Icon } from "./icons";
 import { browserMusic } from "./browser-music";
 import { presetNames, presets, type Preset, useLayout } from "./layout";
 import { on } from "./flags";
+import { ariaKeys, keys } from "./shortcuts";
 
 import type { ShowPanel } from "./app/panels";
 import type { usePreferences } from "./app/view";
 
 type DeskView = ReturnType<typeof useLayout>;
 type Preferences = ReturnType<typeof usePreferences>;
+
+export function DeskSearch({ show }: { show: ShowPanel }) {
+  return (
+    <button
+      type="button"
+      className="bare deskSearch"
+      data-id="title-search"
+      aria-label="Search tracks, playlists, actions and settings"
+      aria-keyshortcuts={ariaKeys(keys.search)}
+      aria-haspopup="dialog"
+      data-hint={"Search · " + keys.search}
+      onClick={() => show("quick-find")}
+    >
+      <Icon name="search" size={16} />
+      <span>Search</span>
+      <kbd aria-hidden="true">{keys.search}</kbd>
+    </button>
+  );
+}
 
 function LayoutControls({
   view: { layout, patch },
@@ -18,6 +38,7 @@ function LayoutControls({
   view: DeskView;
   prefs: Preferences;
 }) {
+  const lockLabel = layout.locked ? "Unlock layout sizes" : "Lock layout sizes";
   return (
     <>
       <button
@@ -38,7 +59,8 @@ function LayoutControls({
         data-id="layout-lock"
         data-agent="layout-lock"
         aria-pressed={layout.locked}
-        aria-label={layout.locked ? "Unlock layout sizes" : "Lock layout sizes"}
+        aria-label={lockLabel}
+        data-hint={lockLabel}
         onClick={() => patch({ locked: !layout.locked })}
       >
         <Icon name={layout.locked ? "lock" : "unlock"} size={15} />
@@ -69,6 +91,9 @@ export function Navigation({
   const { preset, selectPreset } = view,
     { setSettings } = prefs,
     review = s.review;
+  const midiLabel = browserMusic.selectaMidi
+    ? "Connect controller"
+    : "MIDI Learn";
   const presetIcon = {
     keyboard: "keyboard",
     controller: "midi",
@@ -76,27 +101,12 @@ export function Navigation({
     practice: "loop",
   } as const;
   return (
-    <nav>
+    <nav aria-label="Desk tools">
       {on("stage") && <Visuals monitorHost={monitorHost} />}
-      <label className="presetPicker" data-hint={presetNames[preset]}>
-        <Icon name={presetIcon[preset]} size={17} />
-        <select
-          aria-label="Display preset"
-          data-id="display-preset"
-          value={preset}
-          disabled={!!review}
-          onChange={(e) => selectPreset(e.target.value as Preset)}
-        >
-          {presets.map((p) => (
-            <option key={p} value={p}>
-              {presetNames[p]}
-            </option>
-          ))}
-        </select>
-      </label>
       <button
         className="bare"
         aria-label="Recordings"
+        data-hint="Recordings"
         data-panel
         data-id="takes"
         data-agent="takes"
@@ -112,6 +122,7 @@ export function Navigation({
         data-id="audio"
         data-agent="audio"
         aria-label="Audio outputs"
+        data-hint="Audio outputs"
         onClick={() => show("audio")}
       >
         <Icon name="speaker" size={18} />
@@ -126,9 +137,8 @@ export function Navigation({
       </button>
       <button
         className="bare"
-        aria-label={
-          browserMusic.selectaMidi ? "Connect controller" : "MIDI Learn"
-        }
+        aria-label={midiLabel}
+        data-hint={midiLabel}
         data-panel
         data-id={browserMusic.selectaMidi ? "browser-midi" : "map-decks"}
         onClick={() => show(browserMusic.selectaMidi ? "midi" : "mapping")}
@@ -147,6 +157,26 @@ export function Navigation({
           Agent on
         </button>
       )}
+      <label
+        className="presetPicker"
+        data-hint={"Display preset · " + presetNames[preset]}
+      >
+        <select
+          aria-label="Display preset"
+          data-id="display-preset"
+          value={preset}
+          disabled={!!review}
+          onChange={(e) => selectPreset(e.target.value as Preset)}
+        >
+          {presets.map((p) => (
+            <option key={p} value={p}>
+              {presetNames[p]}
+            </option>
+          ))}
+        </select>
+        <Icon name={presetIcon[preset]} size={17} />
+        <Icon name="down" size={14} />
+      </label>
       <LayoutControls view={view} prefs={prefs} />
     </nav>
   );

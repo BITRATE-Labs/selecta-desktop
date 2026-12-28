@@ -88,6 +88,8 @@
     "markdrop": "button"
   },
   "mix": {
+    "nextleft": "button",
+    "nextright": "button",
     "booth": "axis",
     "miclow": "axis",
     "michigh": "axis",

@@ -9,7 +9,7 @@ impl Core {
         host: &dyn Platform,
         s: &Session,
         m: Change,
-        approval: Option<(&str, Id)>,
+        approval: Option<ShareOnce<'_>>,
     ) -> Result<()> {
         let Some(mut m) = self.prepare_input(host, s, m)? else {
             return Ok(());
@@ -18,6 +18,7 @@ impl Core {
         check_access(host, s, &m, approval)?;
         self.link_layers(host, s, &mut m)?;
         check_playback(host, s, &m)?;
+        m.solo_fader = m.solo_fader && self.allow_fader_lift(host, s, &m);
         if self.keep_listener_press(s, m) {
             return Ok(());
         }
@@ -25,14 +26,34 @@ impl Core {
             self.request_output(s, m)?;
         } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
             self.request_deck_setting(s, m)?;
+        } else if m.op == Op::Select {
+            request_track(s, &mut m, approval)?;
         } else {
-            if m.op == Op::Select {
-                prepare_room_load(s, &mut m)?;
-            }
             s.request(m)?;
         }
         host.noted(&m);
         Ok(())
+    }
+
+    // Recheck the real controller, input and cue routes after a slow file load.
+    fn allow_fader_lift(&self, host: &dyn Platform, s: &Session, m: &Change) -> bool {
+        let solo = s.status.lock().role == Actor::Solo;
+        solo && matches!(m.op, Op::Select | Op::Play)
+            && m.partner.is_none()
+            && self.preferences.get().solo_fader
+            && m.input != InputSource::Midi
+            && !host.has_channel_fader()
+            && !(0..DECKS).any(|i| host.line(i))
+            && !s.live.lock().mix.phones.cue[m.side]
+    }
+
+    fn can_practice_start(&self, host: &dyn Platform, s: &Session, m: &Change) -> bool {
+        let solo = s.status.lock().role == Actor::Solo;
+        solo && m.op == Op::Play
+            && m.input != InputSource::Midi
+            && self.preferences.practice_start()
+            && !(0..DECKS).any(|i| host.line(i))
+            && !s.live.lock().mix.phones.cue[m.side]
     }
 
     fn prepare_input(&self, host: &dyn Platform, s: &Session, m: Change) -> Result<Option<Change>> {
@@ -43,11 +64,15 @@ impl Core {
             m.value = 1.;
         }
         ensure!(m.side < DECKS, "Unknown deck");
+        if m.play_if_idle && !self.can_practice_start(host, s, &m) {
+            return Ok(None);
+        }
         ensure!(
             m.op != Op::DetailedParts,
             "Change stem quality from the deck"
         );
         match m.op {
+            Op::Wheel => m.jog_breaks_sync = Some(self.preferences.get().jog_breaks_sync),
             Op::Unload => self.prepare_eject(host, s, &mut m)?,
             Op::Select => self.prepare_load(host, s, &mut m)?,
             Op::Sample => {
@@ -244,11 +269,11 @@ fn check_access(
     host: &dyn Platform,
     s: &Session,
     m: &Change,
-    approval: Option<(&str, Id)>,
+    approval: Option<ShareOnce<'_>>,
 ) -> Result<()> {
     if m.op == Op::Select {
         let status = s.status.lock();
-        if let Some((invite, id)) = approval {
+        if let Some(ShareOnce { invite, id, .. }) = approval {
             ensure!(
                 status.group.is_some() && invite == status.invite && id == m.id,
                 "The room or track changed. Choose it again to share."
@@ -327,6 +352,15 @@ fn check_partner(host: &dyn Platform, sounding: &Board, m: &Change) -> Result<()
         "Check the other layer and press again"
     );
     Ok(())
+}
+
+fn request_track(s: &Session, m: &mut Change, approval: Option<ShareOnce<'_>>) -> Result<()> {
+    prepare_room_load(s, m)?;
+    if approval.is_some_and(|share| !share.show_title) {
+        s.select_without_title(*m)
+    } else {
+        s.request(*m)
+    }
 }
 
 // Older room clients understand ordered Pause, Fader and a revision-checked

@@ -8,10 +8,36 @@ import {
   fromList,
   noteText,
   playlistTracks,
+  placedRows,
   rememberRow,
   restoreRows,
   ownGroups,
 } from "../src/library-notes.ts";
+
+test("player metadata stays out of deck notes without hiding a DJ's text", () => {
+  const fields = Array(12).fill("0000000A");
+  fields[3] = "0000000000012345";
+  for (const payload of [fields.join(" "), "00000abc ".repeat(10)]) {
+    const song = { meta: { Comments: payload } };
+    assert.equal(noteText(song, false), "");
+    assert.equal(
+      noteText({ ...song, notes: { track: payload } }, false),
+      payload,
+    );
+    assert.equal(
+      noteText({ ...song, listRow: { note: "Go here" } }, true),
+      "Go here",
+    );
+    assert.equal(
+      noteText({ meta: { Comments: "Start " + payload } }, false),
+      "Start " + payload,
+    );
+  }
+  assert.equal(
+    noteText({ meta: { Comments: "00000001 00000002" } }, false),
+    "00000001 00000002",
+  );
+});
 
 const track = {
   id: "a",
@@ -26,6 +52,22 @@ const list = {
   notes: { a1: "Last chorus" },
 };
 const items = new Map([["a", track]]);
+
+test("local placements keep notes on surviving occurrences and never reuse a removed note", () => {
+  const move = {
+    key: list.key,
+    name: "New order",
+    ids: ["a", "a"],
+    rows: ["a1", "a0"],
+  };
+  const moved = placedRows(list, move);
+  assert.equal(moved.name, move.name);
+  assert.equal(playlistTracks(moved, items)[0].listRow.note, "Last chorus");
+  const removed = placedRows(moved, { ...move, ids: ["a"], rows: ["a0"] });
+  assert.deepEqual(placedRows(removed, move).notes, {});
+  assert.equal(placedRows(list, { ...move, key: "another" }), list);
+  assert.deepEqual(list.notes, { a1: "Last chorus" });
+});
 
 test("a linked repeat keeps its original address after binding to a local file", () => {
   const link = {

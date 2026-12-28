@@ -4,17 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   Heard,
-  ROW,
   RULE,
   Visit,
-  bands,
-  heights,
   labelled,
-  nameplate,
-  pose,
+  lanePosition,
+  laneTime,
   rememberSimple,
   simpleWanted,
-  slot,
 } from "../src/heard.ts";
 
 const A = "a",
@@ -113,7 +109,7 @@ test("a song that comes back while it leaves turns round in the same colour", ()
   assert.ok(heard.tracks.get(A).grow > half);
   assert.equal(heard.tracks.get(A).color, color);
 });
-test("the same song on two decks is one rider on the louder deck", () => {
+test("the same song on two decks gets one lane on the louder deck", () => {
   const { heard } = run(3000, () => ({ d: [deck(A, 0.3), deck(A, 0.5)] }));
   assert.equal(heard.live().length, 1);
   assert.equal(heard.tracks.get(A).deck, 1);
@@ -240,33 +236,27 @@ test("a clearly louder fifth song takes a place, with an exit and entrance", () 
   assert.equal(turned, false);
   assert.deepEqual([...heard.tracks.keys()], ["a", "b", "c", "e"]);
 });
-test("every song keeps a band, and the pile stays under the names", () => {
-  const full = { size: 1, grow: 1 },
-    quiet = { size: 0.45, grow: 1 };
-  assert.deepEqual(bands([full], 226, 260), [226]);
-  for (const songs of [
-    [full, quiet, quiet, quiet],
-    [quiet, full],
-    [full, full, full, full],
-  ]) {
-    const b = bands(songs, 226, 130);
-    assert.ok(b.reduce((x, y) => x + y) < 130.01);
-    // Even its quietest part is 0.3 of the band.
-    assert.ok(Math.min(...b) * 0.3 > 4, String(b));
-  }
-  const [big, small] = bands([full, quiet], 226, 200);
-  assert.ok(big > small * 2);
-  assert.deepEqual(bands([{ size: 1, grow: 0 }], 195, 0), [0]);
+test("track readouts follow the mix clock, including hour-long songs", () => {
+  const hz = 48000;
+  assert.equal(laneTime(hz - 1), "0:00");
+  assert.equal(laneTime(65 * hz), "1:05");
+  assert.equal(laneTime(3601 * hz), "60:01");
+  assert.deepEqual(lanePosition(45 * hz, 180 * hz), {
+    progress: 0.25,
+    elapsed: "0:45",
+    duration: "3:00",
+  });
 });
-test("a name leaves before the others move, and arrives into free space", () => {
-  for (let grow = 0; grow <= 1; grow += 0.02)
-    for (const still of [false, true]) {
-      const { room, alpha } = nameplate(grow, still);
-      if (alpha > 0) assert.equal(room, 1);
-    }
-  assert.deepEqual(nameplate(1, false), { room: 1, alpha: 1 });
-  assert.deepEqual(nameplate(0, false), { room: 0, alpha: 0 });
-  assert.ok(ROW.top + RULE.most * ROW.height < 195);
+test("changing the track or seeking beyond its end cannot move a playhead offscreen", () => {
+  assert.deepEqual(lanePosition(4, 0), {
+    progress: 0,
+    elapsed: "0:00",
+    duration: "",
+  });
+  assert.equal(lanePosition(-2, 37).progress, 0);
+  assert.equal(lanePosition(100, 90).progress, 1);
+  assert.equal(lanePosition(NaN, 90).progress, 0);
+  assert.equal(lanePosition(1, Infinity).progress, 0);
 });
 test("labels follow a handover: mixing in, now playing, fading out", () => {
   const { heard } = run(3000, () => ({ d: [deck(A, 0.5)] }));
@@ -446,39 +436,4 @@ test("a listener keeps the simple page when the list of people empties", () => {
   assert.equal(visit.simple(desk(listener), false, false), true);
   assert.equal(visit.simple(desk(undefined, "solo"), false, false), false);
   assert.equal(visit.simple(desk(undefined, "solo"), false, true), false);
-});
-
-test("songs share the lane evenly and arrive from the right", () => {
-  assert.equal(slot(0, 1), 0.5);
-  assert.deepEqual([slot(0, 2), slot(1, 2)], [0.27, 0.73]);
-  assert.deepEqual([slot(0, 4), slot(3, 4)], [0.125, 0.875]);
-  const start = pose(0, false, false),
-    middle = pose(0.5, false, false),
-    end = pose(1, false, false);
-  assert.ok(start.x > middle.x && middle.x > 0);
-  assert.ok(middle.lift > 0);
-  assert.deepEqual(end, { x: 0, lift: 0, tilt: 0, alpha: 1 });
-  const out = pose(0.5, true, false);
-  assert.ok(out.x < 0 && out.lift < 0);
-});
-test("reduced motion only fades", () => {
-  for (const leaving of [false, true])
-    for (const grow of [0, 0.3, 0.7, 1])
-      assert.deepEqual(pose(grow, leaving, true), {
-        x: 0,
-        lift: 0,
-        tilt: 0,
-        alpha: grow,
-      });
-});
-
-test("a wave is read from the four-byte picture at a steady rate", () => {
-  const bins = new Uint8Array(400 * 4);
-  bins.fill(255, 200 * 4);
-  const h = heights(bins, 40);
-  assert.equal(h.length, 40 * RULE.rate);
-  assert.ok(h[5 * RULE.rate] === 0);
-  assert.ok(h[30 * RULE.rate] > 0.9 && h[30 * RULE.rate] <= 1);
-  assert.equal(heights(new Uint8Array(), 40).length, 0);
-  assert.equal(heights(bins, 0).length, 0);
 });

@@ -69,7 +69,14 @@ export function Outlines({
       aria-label="Pick a control on the decks"
     >
       {boxes
-        .filter(({ key }) => !zone || key.startsWith(zone + "."))
+        .flatMap((box) => {
+          if (zone !== "left" && zone !== "right")
+            return !zone || box.key.startsWith(zone + ".") ? [box] : [];
+          const deck = status.selected?.[zone === "left" ? 0 : 1];
+          return deck != null && box.key.startsWith("abcdefgh"[deck] + ".")
+            ? [{ ...box, key: zone + box.key.slice(1) }]
+            : [];
+        })
         .map(({ key, x, y, w, h, round, context }) => {
           const label = bindingName(key);
           const focus = () => point(label + (context ? " · " + context : ""));

@@ -1,6 +1,5 @@
 use super::*;
 use selecta_desk::sharing::Track;
-use std::collections::HashSet;
 
 /// Changes the other DJs must hear of. A row that was read keeps working under
 /// the id they know, so nobody reads 18,000 rows again for each load.
@@ -96,6 +95,8 @@ pub(super) fn song(desk: &Desk, id: Id) -> Option<Track> {
     let row = entry(desk, id)?;
     Some(Track {
         id,
+        room_row: None,
+        supplier: None,
         title: label(&row.title, 160),
         artist: label(&row.artist, 160),
         key: label(&row.key, 24),
@@ -108,69 +109,10 @@ pub(super) fn song(desk: &Desk, id: Id) -> Option<Track> {
 
 pub(super) fn contribute(desk: &Arc<Desk>, key: &str, ids: Vec<Id>) -> Result<()> {
     desk.mode.lock().session()?;
-    ensure!(
-        key.starts_with("mine-") && !ids.is_empty() && ids.len() <= 100_000,
-        "Choose an editable playlist and tracks"
-    );
-    let mut incoming = Vec::new();
-    let mut unique = HashSet::new();
-    for id in ids {
-        if unique.insert(id) {
-            let row = entry(desk, id).context("Track unavailable")?;
-            incoming.push((id, row.path));
-        }
-    }
-    {
-        let _writer = desk.files.lock();
-        let mut data = desk.data.lock();
-        let cat = &mut data.catalog;
-        ensure!(
-            cat.public_lists().any(|l| l.key == key),
-            "Playlist unavailable"
-        );
-        let index = cat
-            .playlists
-            .iter()
-            .position(|l| l.key == key)
-            .context("Playlist unavailable")?;
-        let previous = cat.playlists[index].ids.len();
-        let mut seen: HashSet<_> = cat.playlists[index].ids.iter().cloned().collect();
-        let mut added = Vec::new();
-        {
-            let entries = desk.lib.entries.read();
-            for (id, path) in incoming {
-                ensure!(
-                    cat.visible_edit(id) && entries.get(&id).is_some_and(|e| e.path == path),
-                    "Track unavailable"
-                );
-                if seen.insert(id.to_string()) {
-                    added.push(id);
-                }
-            }
-        }
-        if added.is_empty() {
-            return Ok(());
-        }
-        ensure!(previous + added.len() <= 100_000, "Playlist is full");
-        let prior_rows = cat.playlists[index].rows.clone();
-        selecta_room::playlists::Edit::Insert {
-            key: key.into(),
-            ids: added.iter().map(Id::to_string).collect(),
-            anchor: None,
-            allow_duplicates: false,
-            labels: Default::default(),
-        }
-        .apply(&mut cat.playlists, &[], &desk.lib, String::new())?;
-        if let Err(err) = desk.store_collection(&mut data) {
-            data.catalog.playlists[index].ids.truncate(previous);
-            data.catalog.playlists[index].rows = prior_rows;
-            return Err(err);
-        }
-        desk.generation.fetch_add(1, Ordering::Release);
-    }
-    desk.clear_previews();
+    contributions::append(desk, key, &mut Peer::default(), ids, vec![])?;
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

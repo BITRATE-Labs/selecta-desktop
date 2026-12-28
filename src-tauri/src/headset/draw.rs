@@ -1,9 +1,11 @@
 //! All drawing is done on a private memory bitmap on one worker thread.
 //! No desktop window or headset controller is read by this renderer.
+mod transport;
 use super::{Frame, HEIGHT, Options, WIDTH};
 use anyhow::{Result, ensure};
 use selecta_engine::{Deck, HZ, beat};
 use std::{collections::HashMap, mem::size_of, ptr::null_mut};
+use transport::{beat_number, deck_key, on_air};
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 const BG: u32 = 0x080e16;
 const PANEL: u32 = 0x131f2b;
@@ -51,6 +53,13 @@ struct Timing {
 fn drop_label(d: &Deck, until: Option<f64>) -> String {
     if d.looping() {
         "Loop".into()
+    } else if let Some(v) = until.filter(|v| *v > 0. && *v < 1.) {
+        let beats = (v * 4.).ceil() as u32;
+        if beats == 1 {
+            "1 beat".into()
+        } else {
+            format!("{beats} beats")
+        }
     } else if let Some(v) = until.filter(|v| *v > 0. && *v <= 128.) {
         let n = v.ceil() as u32;
         if n == 1 {
@@ -60,6 +69,14 @@ fn drop_label(d: &Deck, until: Option<f64>) -> String {
         }
     } else {
         String::new()
+    }
+}
+
+fn long_drop_label(d: &Deck, drop: String) -> String {
+    if drop.is_empty() || d.looping() {
+        drop
+    } else {
+        format!("Drop in {drop}")
     }
 }
 
@@ -73,15 +90,14 @@ fn timing(f: &Frame, i: usize) -> Timing {
     } else {
         "Stopped".to_owned()
     };
-    let position = ((d.pos - d.marks.grid) / beat(d.marks.bpm)).floor() as i64;
-    let bar = if d.has_grid == Some(false) {
-        String::new()
-    } else {
+    let bar = if let Some(position) = beat_number(d) {
         format!(
             "{}.{}",
             position.div_euclid(4) + 1,
             position.rem_euclid(4) + 1
         )
+    } else {
+        String::new()
     };
     let bpm = f.board.tempo(i);
     let tempo = match bpm {
@@ -93,6 +109,7 @@ fn timing(f: &Frame, i: usize) -> Timing {
         .board
         .until_drop(i)
         .zip(bpm)
+        .filter(|_| d.has_grid != Some(false))
         .map(|(x, bpm)| x / (4. * beat(bpm)));
     Timing {
         remaining,
@@ -377,7 +394,7 @@ impl Canvas {
     fn status(&mut self, f: &Frame, i: usize, y: i32, h: i32, center: i32, channel: f32) {
         let d = &f.board.decks[i];
         let duos = h > 200;
-        let live = channel > 0.00001 && f.board.master > 0.;
+        let live = on_air(f, i, channel);
         let status = if live {
             "LIVE"
         } else if d.playing {
@@ -385,14 +402,11 @@ impl Canvas {
         } else {
             "IDLE"
         };
-        self.label(
-            47,
-            center + if duos { 100 } else { 69 },
-            88,
-            26,
-            if live { MINT } else { DIM },
-            status,
-        );
+        let line = center + if duos { 100 } else { 64 };
+        if live {
+            self.rect(43, line, 82, 36, MINT);
+        }
+        self.label(55, line + 1, 77, 25, if live { BG } else { DIM }, status);
         if f.separate && f.phones.cue[i] {
             self.rect(46, y + h - 44, 76, 32, GOLD);
             self.label(58, y + h - 44, 70, 24, BG, "CUE")
@@ -417,48 +431,29 @@ impl Canvas {
         } = timing(f, i);
         let number = if cfg.large { 42 } else { 36 };
         let title = &f.songs[i].0;
-        self.label(
-            136,
-            y + 7,
-            if duos { 952 } else { 672 },
-            title_size,
-            WHITE,
-            title,
-        );
+        let key = deck_key(&f.keys[i], d.semitones(), !f.classic);
+        let time_color = if !d.looping() && remaining.is_some_and(|s| s < 30) {
+            RED
+        } else {
+            WHITE
+        };
+        let badge = if duos { 847 } else { 598 };
+        self.label(136, y + 7, badge - 150, title_size, WHITE, title);
+        self.sync_badge(f, i, badge, y + if duos { 31 } else { 17 });
         if duos {
+            self.label(979, y + 19, 130, 46, WHITE, key);
             self.label(138, y + 100, 545, number, DIM, &f.songs[i].1);
             self.label(1120, y + 16, 168, 50, color, tempo);
-            self.label(1300, y + 16, 186, 50, WHITE, time);
+            self.label(1300, y + 16, 186, 50, time_color, time);
             self.label(704, y + 100, 158, number, WHITE, bar);
-            self.label(
-                874,
-                y + 100,
-                355,
-                number,
-                GOLD,
-                if drop.is_empty() || d.looping() {
-                    drop
-                } else {
-                    format!("Drop in {drop}")
-                },
-            );
+            self.label(874, y + 100, 355, number, GOLD, long_drop_label(d, drop));
             self.meter(1250, y + 114, 232, channel);
         } else {
+            self.label(726, y + 12, 96, number, WHITE, key);
             self.label(826, y + 12, 140, number, color, tempo);
             self.label(982, y + 12, 140, number, WHITE, bar);
             self.label(1130, y + 12, 178, number, GOLD, drop);
-            self.label(
-                1317,
-                y + 12,
-                170,
-                number,
-                if remaining.is_some_and(|s| s < 30) {
-                    RED
-                } else {
-                    WHITE
-                },
-                time,
-            );
+            self.label(1317, y + 12, 170, number, time_color, time);
         }
     }
 
@@ -495,8 +490,9 @@ impl Canvas {
         }
         self.status(f, i, y, h, center, channel);
         self.song(f, i, y, duos, cfg, channel);
-        let offset = if duos { 165 } else { 74 };
-        self.wave(y + offset, h - offset - 14, d, &f.peaks(i), cfg);
+        let offset = if duos { 162 } else { 68 };
+        self.wave(y + offset, h - offset - 26, d, &f.peaks(i), cfg);
+        self.progress(d, y + h - 17, color);
         if !duos {
             self.rect(1490, y + 11, 9, h - 22, 0x324356);
             let level = (1. + channel.max(0.0001).log10() * 0.5).clamp(0., 1.);
@@ -510,28 +506,32 @@ impl Canvas {
             )
         }
     }
-    pub fn render(&mut self, f: &Frame, cfg: Options, dest: &mut Vec<u8>) {
-        self.pixels().fill(BG);
-        for i in 0..3 {
+    fn header(&mut self, f: &Frame) {
+        for i in 0..4 {
             for line in 0..34 {
                 self.rect(35 + 13 * i + (34 - line) / 4, 28 + line, 7, 1, MINT)
             }
         }
-        self.label(95, 19, 275, 37, WHITE, "Selecta");
+        self.label(103, 19, 152, 37, WHITE, "Selecta");
         self.label(
-            388,
+            262,
             25,
-            408,
+            224,
             30,
             if f.waiting { GOLD } else { MINT },
             &f.state,
         );
+        self.clock(f);
+        if f.board.mic.is_some() {
+            self.rect(775, 27, 64, 35, RED);
+            self.label(783, 27, 55, 25, BG, "MIC");
+        }
         if let Some(seconds) = f.recording {
-            self.rect(837, 35, 16, 16, RED);
+            self.rect(857, 35, 16, 16, RED);
             self.label(
-                865,
+                883,
                 23,
-                159,
+                137,
                 30,
                 WHITE,
                 format!("{:02}:{:02}", seconds / 60, seconds % 60),
@@ -539,6 +539,11 @@ impl Canvas {
         }
         self.label(1030, 25, 128, 28, DIM, "MASTER");
         self.meter(1166, 32, 340, f.levels.master);
+    }
+
+    pub fn render(&mut self, f: &Frame, cfg: Options, dest: &mut Vec<u8>) {
+        self.pixels().fill(BG);
+        self.header(f);
         let rows = cfg.rows();
         let h = if rows.len() == 4 { 174 } else { 348 };
         for (j, &i) in rows.iter().enumerate() {
@@ -559,11 +564,9 @@ impl Canvas {
         if f.separate {
             self.meter(310, 809, 300, f.levels.phones);
         }
-        if f.board.sampler.mask != 0 && rows.len() == 2 {
-            self.label(660, 801, 274, 31, MINT, "Sampler active")
-        }
         if rows.len() == 4 {
             for (x, width, title) in [
+                (726, 92, "Key"),
                 (826, 132, "BPM"),
                 (982, 140, "Bar.beat"),
                 (1130, 162, "To drop"),
@@ -572,6 +575,8 @@ impl Canvas {
                 self.label(x, 805, width, 26, DIM, title);
             }
         } else {
+            self.other_decks(f, rows);
+            self.label(979, 805, 125, 26, DIM, "Key");
             self.label(1120, 805, 160, 26, DIM, "BPM");
             self.label(1300, 805, 185, 26, DIM, "Time left");
         }

@@ -65,7 +65,41 @@ impl Desk {
         Ok(Value::Null)
     }
 
+    fn unlock_tracks(&mut self, v: &Value) -> Result<Value> {
+        let core = &self.core;
+        let mut shelf = self.shelf.lock();
+        let key = v["key"].as_str().context("Choose a playlist")?;
+        let list = shelf
+            .playlists
+            .iter()
+            .find(|l| l.key == key)
+            .context("Playlist no longer available")?;
+        let ids = selecta_desk::catalog::confirmed_unlock(v, list.ids.iter().cloned())?;
+        let locked = shelf.hidden(&core.lib);
+        for id in &ids {
+            ensure!(
+                locked.contains(id),
+                "Track locks changed. Review the playlist again."
+            );
+            core.lib.lookup(*id)?;
+        }
+        for id in &ids {
+            shelf.private.remove(id);
+            shelf.unlocked.insert(*id);
+        }
+        drop(shelf);
+        for id in ids {
+            self.displayed.changed(id);
+        }
+        self.changed();
+        self.clear_previews();
+        Ok(Value::Null)
+    }
+
     fn privacy(&mut self, v: &Value) -> Result<Value> {
+        if v.get("action").is_some() || v.get("ids").is_some() {
+            return self.unlock_tracks(v);
+        }
         let core = &self.core;
         let id: Id = field(v, "id").context("Playlists are not in the browser yet")?;
         core.lib.lookup(id)?;

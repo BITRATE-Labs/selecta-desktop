@@ -1,15 +1,29 @@
 import type { Gesture } from "./midi-controls";
+import type { DeckLayout, DeckRouting, Snapshot } from "../../src/api";
+import type { OrderChange } from "../../src/controller-decks";
+export type Handoff = { release: number; pickup: number; moved: number };
+type RouteStore = {
+  read: (key: string) => Promise<DeckLayout | undefined>;
+  write: (key: string, layout: DeckLayout | undefined) => Promise<void>;
+};
 export type Request =
-  | { op: "detect" | "connect"; name: string }
+  | { op: "detect"; name: string }
+  | { op: "connect"; name: string; layout?: DeckLayout }
+  | { op: "route"; edit: OrderChange }
   | { op: "input"; bytes: number[]; now: number }
   | { op: "feedback"; panel: unknown }
   | { op: "disconnect" };
 export type Response = {
   model?: string;
   gesture?: Gesture;
+  channels?: Snapshot["midi_channels"];
+  routing?: DeckRouting;
+  handoff?: Handoff;
   messages: number[][];
 };
 type Pair = { input: MIDIInput; output?: MIDIOutput; model: string };
+const routeKey = (pair: Pair) =>
+  "controller-decks:" + pair.model + ":" + pair.input.id;
 export class MidiPorts {
   private access?: MIDIAccess;
   private active?: Pair;
@@ -20,17 +34,25 @@ export class MidiPorts {
   private accept: (g: Gesture) => void;
   private release: () => void;
   private changed: () => void;
+  private handoff?: (h: Handoff) => void;
+  private storage?: RouteStore;
+  channels?: Snapshot["midi_channels"];
+  routing?: DeckRouting;
   error = "";
   constructor(
     decode: (req: Request) => Response,
     accept: (g: Gesture) => void,
     release: () => void,
     changed: () => void,
+    handoff?: (h: Handoff) => void,
+    storage?: RouteStore,
   ) {
     this.decode = decode;
     this.accept = accept;
     this.release = release;
     this.changed = changed;
+    this.handoff = handoff;
+    this.storage = storage;
   }
   get connected() {
     return this.active;
@@ -116,15 +138,27 @@ export class MidiPorts {
     this.pending = pair;
     this.changed();
     try {
-      await Promise.all([pair.input.open(), pair.output?.open()]);
+      const [, , layout] = await Promise.all([
+        pair.input.open(),
+        pair.output?.open(),
+        this.storage?.read(routeKey(pair)).catch(() => undefined),
+      ]);
       if (this.pending !== pair) return;
       this.pending = undefined;
       this.active = pair;
-      const result = this.decode({
-        op: "connect",
-        name: pair.input.name ?? "",
-      });
+      const name = pair.input.name ?? "";
+      let result: Response;
+      try {
+        result = this.decode({ op: "connect", name, layout });
+      } catch (e) {
+        if (!layout) throw e;
+        result = this.decode({ op: "connect", name });
+        this.error =
+          "The saved deck order was invalid. Using controller defaults.";
+      }
       if (!result.model) throw Error("Unsupported controller");
+      this.routing = result.routing;
+      this.channels = result.channels;
       pair.input.onmidimessage = (e) => {
         if (this.active !== pair || e.data?.length !== 3 || e.data[0] >= 240)
           return;
@@ -134,6 +168,7 @@ export class MidiPorts {
             bytes: Array.from(e.data),
             now: e.timeStamp,
           });
+          this.updateRouting(result);
           if (result.gesture) this.accept(result.gesture);
           this.write(result);
         } catch {
@@ -145,6 +180,36 @@ export class MidiPorts {
       if (this.pending === pair || this.active === pair) this.fail();
     }
     this.changed();
+  }
+  private updateRouting(result: Response) {
+    if (result.handoff) this.handoff?.(result.handoff);
+    if (result.routing) {
+      this.routing = result.routing;
+      this.channels = result.channels;
+      this.changed();
+    }
+  }
+  async change(edit: OrderChange, input = this.active?.input) {
+    const pair = this.active;
+    if (!pair || input !== pair.input)
+      throw Error("Select a connected controller.");
+    const result = this.decode({ op: "route", edit });
+    if (!result.routing)
+      throw Error("This controller has no deck assignments.");
+    this.error = "";
+    this.updateRouting(result);
+    if (edit.action === "reset" || edit.action === "assign") {
+      try {
+        await this.storage?.write(
+          routeKey(pair),
+          edit.action === "reset" ? undefined : result.routing.layout,
+        );
+      } catch {
+        throw Error(
+          "Assignments applied. This browser could not save them for next time.",
+        );
+      }
+    }
   }
   feedback(panel: unknown) {
     if (!this.active?.output) return;
@@ -178,6 +243,8 @@ export class MidiPorts {
       }
     }
     this.active = undefined;
+    this.routing = undefined;
+    this.channels = undefined;
     void pair.input.close().catch(() => {});
     void pair.output?.close().catch(() => {});
   }

@@ -1,0 +1,34 @@
+{
+  "always": [
+    "selecta-setup-v1",
+    "selecta-room-name",
+    "selecta-desktop.desk.2.preset",
+    "selecta-desktop.desk.2.mode",
+    "selecta-desktop.desk.2.controller.mode",
+    "selecta-desktop.desk.2.practice.mode",
+    "selecta-desktop.desk.2.review.mode",
+    "selecta-wave-color",
+    "selecta-listen-view",
+    "selecta-update-ask",
+    "selecta-monitor-venue",
+    "selecta-last-room-title-v2",
+    "selecta.hiddenTracks.v1"
+  ],
+  "playlists": [
+    "selecta-desktop.browser.2",
+    "selecta-desktop.browser.2.state",
+    "selecta-playlist-pins"
+  ],
+  "tracks": [
+    "selecta-track-tags-v1",
+    "selecta-mix-marks-v1",
+    "selecta.gridReviews.v1",
+    "selecta-drop-offsets-v2",
+    "selecta-drop-offsets-v3"
+  ],
+  "outputPrefix": "selecta.asio.output.v1.",
+  "phrasePrefix": "selecta-anatomy-v1:",
+  "maxDriverBytes": 256,
+  "maxEntries": 4096,
+  "maxBytes": 4194304
+}

@@ -3,7 +3,7 @@
 // No browser APIs: Tests/shader-mix.mjs runs it with made-up mixes.
 import type { DeckMusic, Music } from "../stage-music";
 import { landingsOf } from "./signals.ts";
-import { cells } from "./cells.ts";
+import { cells, type DeckSplit } from "./cells.ts";
 import { tintOf } from "./tint.ts";
 
 export type Moment = "" | "drop" | "double" | "swap" | "cut" | "gone";
@@ -162,7 +162,7 @@ export function mixer() {
   return {
     state: s,
     /** Once per picture. Returns true on the frame a landing is heard. */
-    frame(ms: number, m: Music, ears: Ears): boolean {
+    frame(ms: number, m: Music, ears: Ears, division?: DeckSplit): boolean {
       const bpm = m.decks[m.lead]?.v?.bpm || 120,
         beats = m.playing ? (ms * bpm) / 60000 : 0;
       clock += beats;
@@ -536,6 +536,7 @@ export function mixer() {
             stays: room > 0,
           };
         }),
+        division,
       );
 
       // --- Colours.

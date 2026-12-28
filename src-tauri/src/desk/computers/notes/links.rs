@@ -69,6 +69,7 @@ struct Progress {
     heard: u64,
     last: Option<u64>,
     unsupported: bool,
+    legacy: bool,
 }
 
 #[derive(Default)]
@@ -100,6 +101,9 @@ impl Links {
         self.progress.lock().get(id)?.last
     }
 
+    pub(in crate::desk::computers) fn legacy(&self, id: &str) -> bool {
+        self.progress.lock().get(id).is_some_and(|p| p.legacy)
+    }
     pub(in crate::desk::computers) fn wake(&self) {
         if let Some(wake) = &*self.wake.lock() {
             let _ = wake.try_send(());
@@ -139,7 +143,7 @@ impl Links {
             .is_none_or(|p| !p.unsupported && (p.last.is_none() || p.heard < latest))
     }
 
-    fn done(&self, desk: &Desk, id: &str, mark: &Mark) {
+    pub(super) fn done(&self, desk: &Desk, id: &str, mark: &Mark, full: bool) {
         let data = desk.data.lock();
         let heard = data.catalog.writer.since(mark, &data.catalog.eras);
         let now = SystemTime::now()
@@ -153,6 +157,7 @@ impl Links {
                     heard,
                     last: Some(now),
                     unsupported: false,
+                    legacy: !full,
                 },
             );
         }
@@ -273,6 +278,7 @@ impl Desk {
         id: &str,
         page: Page,
         pace: &mut Pace,
+        exchange: &mut Exchange,
     ) -> Result<Page> {
         #[cfg(test)]
         self.computers.notes_asked.fetch_add(1, Ordering::Relaxed);
@@ -284,13 +290,7 @@ impl Desk {
             .find(|(peer, _)| peer == id)
             .map(|(_, name)| name.clone())
             .context(REMOVED)?;
-        let heard = page.heard.clone();
-        let quiet = page.empty();
-        page.take(self, id, &name)?;
-        let reply = Page::next(self, id, &heard)?;
-        if quiet && reply.empty() && reply.upto == heard {
-            self.computers.sync.done(self, id, &heard);
-        }
+        let (reply, _) = exchange.turn(self, id, &name, page)?;
         pace.wait(self.in_a_set(), reply.bytes()? as u64);
         Ok(reply)
     }
@@ -314,6 +314,7 @@ impl Desk {
     ) -> Result<()> {
         let mut open = self.dial(&self.computer(id)?, current)?;
         let mut pace = Pace(Instant::now());
+        let mut exchange = Exchange::default();
         let mut page = Page::first(self, id);
         loop {
             pace.wait(self.in_a_set(), page.bytes()? as u64);
@@ -330,12 +331,9 @@ impl Desk {
                     .unsupported = true;
                 break;
             };
-            let heard = answer.heard.clone();
-            let quiet = answer.empty();
-            answer.take(self, id, name)?;
-            page = Page::next(self, id, &heard)?;
-            if quiet && page.empty() && page.upto == heard {
-                self.computers.sync.done(self, id, &heard);
+            let (next, done) = exchange.turn(self, id, name, answer)?;
+            page = next;
+            if done {
                 break;
             }
         }

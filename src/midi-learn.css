@@ -7,11 +7,15 @@ main.mapping {
     610px
   );
 }
-.mapping > :is(header, footer, .crate, .divider),
+.mapping > :is(header, footer),
+.mapping .workspaceBody > :is(.crate, .divider),
 .mapping .performance > :is(.stacked, .divider) {
   display: none;
 }
-main.mapping .performance {
+main.mapping .workspaceBody {
+  flex-direction: column;
+}
+main.mapping .workspaceBody .performance {
   margin-top: var(--learn-head);
   height: var(--learn-body);
   flex: none;

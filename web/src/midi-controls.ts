@@ -3,6 +3,7 @@ import { links, type PadBank, type Catalog } from "../../src/music.ts";
 import { cues } from "../../src/markers.ts";
 
 import { Pickup } from "./midi-controls-pickup.ts";
+import type { Handoff } from "./midi-ports";
 import {
   applyControl,
   bindControl,
@@ -115,7 +116,9 @@ export class Controller {
     for (const [side, repeat] of this.repeats)
       if (repeat.req === req) this.repeats.delete(side);
   }
-  private navigation: NonNullable<Snapshot["navigation"]> = [];
+  private navigation: (NonNullable<Snapshot["navigation"]>[number] & {
+    until?: number;
+  })[] = [];
   private shift = Array<boolean>(8).fill(false);
   private bendOnly = Array<boolean>(8).fill(false);
   private lastFx = 1;
@@ -191,7 +194,9 @@ export class Controller {
     this.repeatJumps(s, now);
     this.telemetry(s, now);
     if (this.navigation.length)
-      s.navigation = [...(s.navigation ?? []), ...this.navigation.splice(0)];
+      for (const { until, ...intent } of this.navigation.splice(0)) {
+        if (until == null || now <= until) (s.navigation ??= []).push(intent);
+      }
     s.pads.shift = this.shift.slice(0, s.view.board.decks.length);
     s.pads.bend_only = this.bendOnly.slice(0, s.view.board.decks.length);
     const { board, phones } = s.view;
@@ -226,7 +231,14 @@ export class Controller {
       this.shift.fill(false);
       this.bendOnly.fill(false);
       this.blocked = false;
-    } else this.shift[side] = false;
+    } else {
+      this.shift[side] = false;
+      this.navigation = this.navigation.filter((n) => n.side !== side);
+    }
+  }
+  handoff({ release, pickup }: Handoff) {
+    for (let i = 0; i < 8; i++) if (release & (1 << i)) this.release(i);
+    this.pickup.reassign(pickup);
   }
 
   private local({ s, name, target, side, down, x }: Control) {
@@ -325,8 +337,19 @@ export class Controller {
     return this.send(req);
   }
 
-  private cue({ d, down, go, target, request }: Control) {
+  private cue({ d, down, go, target, request, s, side, now }: Control) {
     if (!down || !d.length) return;
+    if (s.deck_settings?.snap_cue) {
+      if (this.navigation.length < 64)
+        this.navigation.push({
+          op: "smart_snap",
+          until: now + 450,
+          side,
+          value: 0,
+          track: [d.id, d.rev],
+        });
+      return;
+    }
     if (d.playing && !d.holding) return go("return_cue");
     this.held.set(target, request("cue_off"));
     return go("cue_on");
@@ -336,12 +359,12 @@ export class Controller {
     this.held.set(target, request(name === "touch" ? "let_go" : "reverse", 0));
     return go(name, 1);
   }
-  private setBeatTarget({ x, go, b }: Control) {
+  private setBeatTarget({ x, other, go, b }: Control) {
     this.blocked = x === 5;
     if (this.blocked) return go("beat_on", 0);
     return go(
       "beat_target",
-      x === 6 ? b.decks.length + 1 : x === 4 ? b.decks.length : x,
+      x === 6 ? b.decks.length + 1 : x === 4 ? b.decks.length : (other ?? x),
     );
   }
   private directAction(event: Control) {

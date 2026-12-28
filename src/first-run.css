@@ -1,47 +1,203 @@
-.firstRun {
-  display: grid;
-  gap: 8px;
-  line-height: 1.4;
-}
-.firstRun p {
-  margin: 0 0 6px;
-  color: var(--muted);
-}
-.setupLiveLoad {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-block: 8px;
-}
-.setupLiveLoad .liveLoadToggle {
-  flex: none;
-  gap: 8px;
-}
 /* Keep both actions in view on short windows, even at large text sizes. */
 dialog:has(.welcome.setupWelcome) {
   width: min(96rem, 95vw);
-  height: min(46rem, 92vh);
+  height: min(62rem, 94vh);
   padding-block: min(3.5vh, 22px);
 }
+dialog[data-dismissal]:has(.setupWelcome) > .popHead {
+  padding-inline: 0;
+  justify-content: center;
+  flex: none;
+  margin: auto 0 0;
+}
+dialog:has(.setupWelcome) .popHead > button {
+  position: absolute;
+  right: min(3vw, 25px);
+  top: min(3.5vh, 22px);
+}
+.popHead .welcomeHeading {
+  display: grid;
+  justify-items: center;
+  gap: min(0.12em, 0.5vh);
+  color: var(--muted);
+  font-size: min(2.1rem, 4.5vh);
+  font-weight: 500;
+  line-height: 1.15;
+}
+.welcomeHeading > span {
+  font-size: 0.95em;
+  font-weight: 450;
+  letter-spacing: 0.035em;
+}
+.welcomeHeading strong {
+  display: flex;
+  align-items: center;
+  gap: 0.14em;
+  color: var(--ink);
+  font-size: min(3.4em, 11.5vh, 14vw);
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+}
+.welcomeHeading svg {
+  width: 1.1em;
+  height: 1.1em;
+  margin-top: 0.08em;
+}
+/* Scale around each bar's center, before the mark's shared slant. Different
+   periods keep the four bars drifting gently out of step. */
+@media (prefers-reduced-motion: no-preference) {
+  .welcomeHeading [data-mark="selecta"] rect {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: welcomePulse 4.3s ease-in-out -0.32s infinite;
+  }
+  .welcomeHeading rect:nth-child(2) {
+    animation-duration: 5.1s;
+    animation-delay: -1.65s;
+  }
+  .welcomeHeading rect:nth-child(3) {
+    animation-duration: 3.8s;
+    animation-delay: -1.92s;
+  }
+  .welcomeHeading rect:nth-child(4) {
+    animation-duration: 5.6s;
+    animation-delay: -4.32s;
+  }
+}
+@keyframes welcomePulse {
+  0%,
+  100% {
+    transform: scaleY(0.86);
+  }
+  50% {
+    transform: scaleY(1.11);
+  }
+}
 .welcome.setupWelcome {
+  flex: none;
+  margin-block: min(4.25rem, 6vh) auto;
   font-size: clamp(10px, 1rem, 3vh);
-  padding-bottom: clamp(0px, 10vh - 46px, 4rem);
+  padding-bottom: clamp(0px, 6vh - 28px, 1.5rem);
 }
 dialog .setupWelcome.welcome input.welcomeName {
   margin-block: 0 min(1rem, 2vh);
   padding-bottom: min(0.6rem, 1vh);
-  font-size: min(8em, 13vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
+  font-size: min(5.8em, 9.6vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
 }
 .setupWelcome input::placeholder {
   color: #8491a3;
+}
+.deckPresets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1em;
+  min-width: 0;
+  margin: 0 auto;
+  width: min(74em, 100%);
+  padding: 0;
+  border: 0;
+}
+.deckPresets legend {
+  padding: 0.45em 0 0.8em;
+  margin: auto;
+  font-size: 1.45em;
+  font-weight: 550;
+}
+dialog .setupWelcome .deckPresets label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: 0.65em 0.9em;
+  margin: 0;
+  padding: 1.55em;
+  font-size: 1em;
+  text-align: left;
+  white-space: normal;
+  border: 1px solid #435164;
+  border-radius: 8px;
+  background: #151d27;
+  cursor: pointer;
+}
+dialog .deckPresets label:has(:checked) {
+  border-color: var(--accent);
+  background: #122e30;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+dialog .deckPresets label:hover {
+  border-color: var(--accent);
+}
+.deckPresets label:has(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+dialog .deckPresets input[type="radio"] {
+  margin: 0;
+  width: 1.65em;
+  height: 1.65em;
+  font-size: inherit;
+  accent-color: var(--accent);
+}
+.deckPresets strong {
+  font-size: 1.75em;
+  color: var(--ink);
+}
+.deckPresets span {
+  grid-column: 1 / -1;
+  font-size: 1.35em;
+  line-height: 1.42;
+  color: #bdcbd9;
+}
+@media (max-width: 580px) {
+  .deckPresets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 580px) {
+  dialog:has(.welcome.setupWelcome) {
+    padding-block: 8px;
+  }
+  dialog:has(.setupWelcome) .popHead {
+    margin-bottom: 4px;
+  }
+  dialog:has(.setupWelcome) .popHead h2 {
+    font-size: min(2.1rem, 6vh);
+  }
+  .welcome.setupWelcome {
+    padding-bottom: 0;
+  }
+  .deckPresets legend {
+    padding-block: 0 0.4em;
+  }
+  dialog .setupWelcome .deckPresets label {
+    gap: 0.3em 0.7em;
+    padding: 0.9em;
+  }
+  .deckPresets span {
+    font-size: 1.16em;
+    line-height: 1.28;
+  }
+  .welcome.setupWelcome .welcomeActions {
+    gap: 0;
+    margin-top: 0.65em;
+  }
+  .welcome.setupWelcome button.primary {
+    min-height: 44px;
+    font-size: 1.6em;
+  }
+  .welcome.setupWelcome button.bare {
+    font-size: 1.25em;
+  }
 }
 .setupWelcome .welcomeActions {
   flex-direction: column;
   align-items: center;
   gap: 0.6em;
-  margin-top: 1.5em;
+  margin-top: min(1.5em, 3vh);
 }
-.setupWelcome .welcomeActions button {
+.setupWelcome .welcomeActions button,
+.setupGuide button,
+.setupControls button {
   border-radius: 5px;
   padding-inline: 1.2em;
 }
@@ -54,77 +210,350 @@ dialog .setupWelcome.welcome input.welcomeName {
   min-height: 2.5em;
   font-size: 1.6em;
 }
-.firstRun .check,
-.firstRun .setupRow {
+
+/* Only the page scrolls. Keep navigation reachable with large text. */
+dialog[open]:has(> .firstRun) {
+  --setup-accent: var(--desk-link, var(--accent));
+  --setup-gap: min(1.15em, 2vh);
+  display: flex;
+  flex-direction: column;
+  width: min(53em, 95vw);
+  min-height: min(37em, 88vh, calc(100vh - var(--bar) - 8px));
+  padding: min(1.7em, 3vh) min(2em, 3vw);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--panel);
+  font-size: clamp(1.45rem, 0.98vw, 2.2rem);
+  line-height: 1.4;
+}
+dialog:has(.firstRun) .popHead {
+  flex: none;
+  gap: var(--setup-gap);
+  margin-bottom: min(1.55em, 3vh);
+}
+dialog:has(.firstRun) .popHead h2 {
+  font-size: 1.05em;
+  color: var(--muted);
+}
+dialog:has(.firstRun) .popHead button {
+  border-radius: 5px;
+  padding-inline: 6px;
+}
+.setupProgress,
+.setupProgress span:last-child {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 12px 14px;
-  background: #121922;
-  border: 1px solid #364350;
+}
+.setupProgress {
+  color: var(--muted);
+  font-size: 0.9em;
+  gap: 0.9em;
+  margin-left: auto;
+}
+.setupProgress span:last-child {
+  gap: 4px;
+}
+.setupProgress i {
+  width: 1.9em;
+  height: 4px;
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+  border-radius: 2px;
+}
+.setupProgress i.complete {
+  background: var(--setup-accent);
+}
+.firstRun {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.setupPage {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--setup-gap);
+  grid-template-columns: minmax(0, 1fr);
+  overflow: auto;
+  padding: 4px;
+  margin: -4px;
+}
+.setupPage h3 {
+  font-size: 1.72em;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+  outline: none;
+}
+.setupPage h4 {
+  margin: 0;
+  font-size: 1.13em;
+  font-weight: 650;
+}
+.setupGuide {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  align-items: center;
+  gap: 1.2em;
+  padding: 1.3em;
+  border: 1px solid color-mix(in srgb, var(--setup-accent) 46%, transparent);
   border-radius: 6px;
-  cursor: pointer;
-  text-align: left;
-  white-space: normal;
-  height: auto;
+  background: color-mix(in srgb, var(--setup-accent) 7%, var(--panel));
 }
-.firstRun .check:has(:checked) {
-  border-color: #337971;
-  background: #132829;
+.firstRun .setupGuide p {
+  margin: 0.55em 0 1.2em;
+  color: var(--ink);
+  max-width: 35ch;
 }
-.firstRun :is(.check, .setupRow):hover {
-  border-color: var(--accent);
+.setupGuide button {
+  font-size: 1.12em;
+  min-height: 2.7em;
+  gap: 0.6em;
 }
-.firstRun .selectaAnalytics p {
-  margin-top: 8px;
+.setupExpress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.7em;
+  margin-top: 0.45em;
 }
-.firstRun small {
+.firstRun .setupStyles.setupPresets button {
+  grid-template-columns: 1fr auto;
+  align-content: center;
+  padding: 0.85em 1em;
+}
+.setupPresets svg {
+  color: var(--muted);
+}
+.firstRun :is(p, small) {
   display: block;
-  font-size: 1.25rem;
-  color: #afbfce;
+  color: var(--muted);
+  font-size: 0.95em;
+  margin: 0;
   overflow-wrap: anywhere;
   font-weight: 400;
 }
-.firstRun .setupRow {
-  justify-content: space-between;
+.setupStyles,
+.setupConnections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1em;
 }
-.firstRun .setupRow > span:last-child {
-  color: var(--accent);
+.firstRun .setupStyles button,
+.firstRun .setupRow {
+  display: grid;
+  text-align: left;
+  white-space: normal;
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--muted) 40%, transparent);
+  background: color-mix(in srgb, var(--panel) 50%, var(--dark));
+  padding: 0.55em;
+  border-radius: 5px;
+}
+.firstRun .setupStyles button {
+  grid-template-columns: 1fr;
+  align-content: start;
+  gap: 0.85em;
+}
+.firstRun .setupStyles button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--setup-accent) 10%, var(--panel));
+  border-color: var(--setup-accent);
+  box-shadow: inset 0 0 0 1px var(--setup-accent);
+}
+.firstRun .setupStyles button:hover,
+.firstRun .setupRow:hover {
+  border-color: var(--setup-accent);
+  background-color: color-mix(in srgb, var(--setup-accent) 15%, var(--panel));
+}
+.firstRun button:focus-visible {
+  outline-offset: 2px;
+}
+.setupLabel {
+  position: relative;
+  padding: 0 2.35em 0.55em 0.6em;
+}
+.setupLabel strong {
+  display: block;
+  font-size: 1.24em;
+  margin-bottom: 0.15em;
+}
+.setupSelected {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 0.1em;
+  right: 0.6em;
+  width: 1.45em;
+  height: 1.45em;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+}
+[aria-pressed="true"] .setupSelected {
+  background: var(--accent);
+  color: var(--desk-onAccent, #081711);
+  border-color: var(--setup-accent);
+}
+.setupSelected svg {
+  width: 80%;
+  height: 80%;
+  stroke-width: 3;
+}
+dialog
+  .firstRun
+  :is(.setupControls label.themeChoice, .pickupSettings label:not(.check)) {
+  margin: 0;
+  font-size: 1em;
+  color: var(--ink);
+  font-weight: 550;
+}
+dialog .firstRun .setupControls .themeChoice {
+  flex: none;
+}
+dialog .firstRun select {
+  font-size: 1em;
+  padding: 0.5em 0.7em;
+  border-radius: 5px;
+}
+.firstRun .pickupSettings {
+  margin: 0;
+  gap: var(--setup-gap);
+}
+.firstRun .pickupSettings:has(#setup-pickup-help) {
+  gap: 0.4em;
+}
+.firstRun .setupLiveLoad {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+}
+.firstRun .liveLoadToggle {
+  flex: none;
+  gap: 0.75em;
+  padding: 0.55em 0.7em;
+  border-radius: 5px;
+}
+.firstRun .check {
+  gap: 0.7em;
+  margin: 0;
+  cursor: pointer;
+  font-weight: 550;
+}
+.firstRun .check input {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+}
+.setupOptions {
+  display: grid;
+  gap: 0.8em;
+}
+.firstRun .setupSmart {
+  align-items: flex-start;
+  border-left: 2px solid var(--line);
+  padding: 0.45em 0.8em;
+  background: color-mix(in srgb, var(--panel) 65%, var(--dark));
+}
+.setupSmart:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.setupSmart:has(:checked) {
+  border-left-color: var(--setup-accent);
+}
+.setupSmart input {
+  margin-top: 0.15em;
+}
+.setupSmart small {
+  margin-top: 0.2em;
+}
+.firstRun .selectaAnalytics {
+  border-top: 1px solid var(--line);
+  padding-top: var(--setup-gap);
+}
+.firstRun .selectaAnalytics p {
+  margin: 0.2em 0 0 1.85em;
+}
+.firstRun .selectaAnalytics :is([data-agent-secret], details) {
+  margin-top: 0.6em;
+}
+.firstRun .setupSkipController {
+  justify-self: start;
+  padding-inline: 0;
+  color: var(--setup-accent);
+}
+.firstRun .setupRow {
+  grid-template-columns: auto 1fr auto;
+  padding: 0.9em;
+  gap: 0.8em;
+  min-height: 6em;
+}
+.setupRow > svg {
+  color: var(--muted);
+}
+.setupRow > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 0.1em;
+  color: var(--setup-accent);
   white-space: nowrap;
+  font-size: 0.9em;
 }
 .setupControls {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-top: 12px;
+  flex: none;
+  gap: 0.7em;
+  padding-top: var(--setup-gap);
+  border-top: 1px solid var(--line);
+  margin-top: min(1.5em, 3vh);
 }
 .setupControls span {
-  margin-right: auto;
-  color: #afbfce;
+  flex: 1;
 }
-@media (max-height: 700px) {
+.setupControls button {
+  min-height: 2.8em;
+}
+.setupControls .primary {
+  min-width: 9em;
+}
+/* Keep both sharing choices in view on a small display with larger text. */
+@media (max-height: 820px) {
+  .firstRun .setupConnections {
+    gap: 0.6em;
+  }
   .firstRun .setupRow {
-    padding-block: 6px;
+    min-height: 4.45em;
+    padding-block: 0.55em;
+  }
+  dialog[open]:has(.firstRun .selectaAnalytics) {
+    --setup-gap: min(0.8em, 1.5vh);
+  }
+  dialog:has(.firstRun .selectaAnalytics) .popHead {
+    margin-bottom: var(--setup-gap);
+  }
+  .setupPage:has(.selectaAnalytics) .setupGuide {
+    padding-block: 0.8em;
+  }
+  .setupPage:has(.selectaAnalytics) .setupGuide p {
+    margin-block: 0.3em 0.7em;
+  }
+  .setupPage:has(.selectaAnalytics) .setupExpress {
+    margin-top: 0;
   }
 }
-
-@media (max-height: 740px) {
-  dialog:has(.firstRun) {
-    padding-block: 14px;
+@media (max-width: 680px) {
+  .setupGuide,
+  .setupConnections,
+  .setupStyles {
+    grid-template-columns: 1fr;
   }
-  dialog:has(.firstRun) .popHead {
-    margin-bottom: 8px;
+  .setupGuide .setupDemo {
+    display: none;
   }
-  dialog .firstRun {
-    gap: 5px;
+  .setupProgress span:last-child {
+    display: none;
   }
-  dialog .firstRun label.check {
-    padding: 6px 12px;
-  }
-  .firstRun .setupControls {
-    padding-top: 4px;
-  }
-  .firstRun .pickupSettings {
-    gap: 3px;
+  .setupControls {
+    flex-wrap: wrap;
   }
 }

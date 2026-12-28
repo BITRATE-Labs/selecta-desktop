@@ -7,6 +7,7 @@ import { startChoice, chooseMode } from "../src/start-choice.ts";
 
 test("new profiles start one full phrase before the first drop by default", () => {
   assert.deepEqual(startChoice(), { mode: "auto", start: "one" });
+  assert.equal(getChoices().leadIn, false);
 });
 
 test("Live load toggles preserve both the paused workflow and the start point", () => {
@@ -54,11 +55,12 @@ test("legacy off stays paused even if the controller profile is corrupt", async 
     const malformed = await reload(3);
     assert.equal(malformed.getChoices().assisted, false);
     assert.equal(malformed.getChoices().start, "one");
-    malformed.changeChoices({ assisted: true, start: "memory" });
+    malformed.changeChoices({ assisted: true, start: "memory", leadIn: true });
     const restored = await reload(4);
     assert.equal(restored.getChoices().live, false);
     assert.equal(restored.getChoices().assisted, true);
     assert.equal(restored.getChoices().start, "memory");
+    assert.equal(restored.getChoices().leadIn, true);
     assert.equal(
       store.get(key),
       JSON.stringify({ assisted: "false", start: "bad" }),

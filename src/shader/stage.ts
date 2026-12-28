@@ -13,7 +13,9 @@ import {
 import { yawAt, type Pose } from "./logo";
 import { readMark, type Mark } from "./mark";
 import { enabled, scenes } from "./scenes";
-import { Show, prepareMixer } from "./show";
+import { Show } from "./show";
+import { prepareMixer, warmTransition } from "./compositor";
+import { warmScenes } from "./warmup";
 import { listener, type Feed, type Sound } from "./signals";
 
 const ears = listener(),
@@ -21,8 +23,17 @@ const ears = listener(),
 let feed: Feed | undefined,
   plan: Plan | undefined,
   heard = NaN;
-type Slot = { show: Show; id: string; used: number };
+type Slot = { show: Show; id: string; used: number; scope?: object };
 const shows = new Set<Slot>();
+
+/** A private preview and a live picture can share a GPU, never feedback textures. */
+export function releaseShaders(scope: object) {
+  for (const slot of shows)
+    if (slot.scope === scope) {
+      slot.show.dispose();
+      shows.delete(slot);
+    }
+}
 
 export const hear = (sound: Sound, t: number) => ears.hear(sound, t);
 
@@ -54,7 +65,12 @@ let wears = true,
   worn = "",
   fault: string | undefined;
 /** The logo Visuals asks for. Until it is read, the last one stays. */
-export function wearLogo(src: string | null, on: boolean, size: number) {
+export function wearLogo(
+  src: string | null,
+  on: boolean,
+  size: number,
+  load = (name: string) => readMark("image/" + encodeURIComponent(name)),
+) {
   wears = on;
   pose.size = size;
   if (worn === (src ?? "")) return;
@@ -67,7 +83,7 @@ export function wearLogo(src: string | null, on: boolean, size: number) {
   fault = undefined;
   if (!file) take();
   else
-    readMark("image/" + encodeURIComponent(file)).then(
+    load(file).then(
       (mark) => take(mark),
       (e) => take(undefined, e instanceof Error ? e.message : String(e)),
     );
@@ -79,25 +95,36 @@ const known = (id: string) => (Object.hasOwn(scenes, id) ? id : "auto");
 
 const asked = new Map<string, Promise<void>>();
 let askedAge = -1,
-  asking = false;
+  nextAt = 0;
+let mixer: Promise<void> | undefined;
+let preparing = 0;
 /** A lost GPU context takes every program with it, so ask again. */
 function afresh() {
   if (askedAge === contextAge()) return;
   askedAge = contextAge();
   asked.clear();
+  nextAt = performance.now() + 1250;
+  mixer = undefined;
 }
-/** Compiles a scene once, and drops one that is broken here. */
+/** Set up the common passes before admitting any new scene to the Director. */
 function ask(id: string) {
   afresh();
-  let work = asked.get(id);
-  if (!work)
-    asked.set(
-      id,
-      (work = prepare(scenes[id]).catch((e) => {
-        // A scene that does not compile here must not stop the show.
-        console.error(e);
-      })),
-    );
+  const existing = asked.get(id);
+  if (existing) return existing;
+  const age = askedAge;
+  preparing++;
+  const work = (mixer ??= prepareMixer(false))
+    .then(() => {
+      if (age === contextAge()) return prepare(scenes[id]);
+    })
+    .catch((error) => {
+      // A scene that does not compile here must not stop the show.
+      console.error(error);
+    })
+    .finally(() => {
+      preparing--;
+    });
+  asked.set(id, work);
   return work;
 }
 /** What the director wants first, and all it may want. */
@@ -106,36 +133,39 @@ const wanted = () =>
     ...[leads?.scene, direction.scene].filter((id) => !!id && id in scenes),
     ...ids,
   ] as string[];
-/** One at a time so the page stays smooth. */
-async function askAll() {
+// A visible automatic show earns its next choice gradually. Never fill the
+// whole catalogue when a layout is merely loaded or has already gone away.
+function askNext() {
   afresh();
-  const next = () => wanted().find((id) => !asked.has(id));
-  if (asking || !next()) return;
-  asking = true;
-  try {
-    await prepareMixer();
-    for (let id; (id = next());) await ask(id);
-  } finally {
-    asking = false;
+  if (preparing) return;
+  const first = leads?.scene ?? direction.scene;
+  if (first && Object.hasOwn(scenes, first) && !asked.has(first)) {
+    void ask(first);
+    return;
   }
+  const now = performance.now();
+  if (now < nextAt) return;
+  nextAt = now + 1250;
+  if (asked.size > 1 && warmTransition()) return;
+  const id = wanted().find((id) => !asked.has(id));
+  if (id) void ask(id);
 }
 
-/**
- * Compiles a scene before it goes live. After ten seconds the show goes on
- * without it: the drawn show stands in until the scene is ready.
- */
-export async function checkShader(id: string) {
+export async function checkShaders(
+  names: Set<string>,
+  signal: AbortSignal,
+  progress?: (done: number, total: number) => void,
+) {
+  signal.throwIfAborted();
   if (!capable()) return;
-  id = known(id);
-  let first = ask(id === "auto" ? wanted()[0] : id);
-  if (id === "auto") void askAll();
-  else first = Promise.all([first, prepareMixer()]).then(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    first,
-    new Promise((done) => (timer = setTimeout(done, 10000))),
-  ]);
-  clearTimeout(timer);
+  const all = new Set(
+    Array.from(names, (name) => {
+      const id = known(name);
+      return id === "auto" ? wanted()[0] : id;
+    }),
+  );
+  const cold = [...all].filter((id) => !isReady(scenes[id]));
+  await warmScenes(cold, signal, ask, progress);
 }
 
 let standing = false;
@@ -147,7 +177,7 @@ export const saveUp = (t: number) => heard === t && feed!.signal.due < 4;
 
 function listen(t: number, music: Music) {
   if (heard !== t || !feed) {
-    feed = ears.frame(t, music);
+    feed = ears.frame(t, music, direction.division);
     pose.yaw = yawAt(feed.signal.turned);
     plan = undefined;
     heard = t;
@@ -162,7 +192,7 @@ function listen(t: number, music: Music) {
 
 function sceneReady(id: string, feed: Feed) {
   if (id === "auto") {
-    void askAll();
+    askNext();
     const ready = (id: string) => isReady(scenes[id]);
     plan ??= direct(
       feed.signal,
@@ -189,10 +219,12 @@ function regular(
   h: number,
   t: number,
   intensity: number,
+  scope?: object,
 ) {
   let nearest: Slot | undefined;
   let distance = Infinity;
   for (const slot of shows) {
+    if (slot.scope !== scope) continue;
     if (slot.id !== id || slot.show.w !== w || slot.show.h !== h) continue;
     const off = Math.abs(slot.show.intensity - intensity);
     if (!off) return slot;
@@ -206,10 +238,11 @@ function regular(
 
 // Orbit's ring is far too long for a picture of its own. It wears a band of
 // the one the big screens show, without the logo.
-function band(id: string, t: number) {
+function band(id: string, t: number, scope?: object) {
   let slot: Slot | undefined;
   for (const other of shows.values())
     if (
+      other.scope === scope &&
       other.id === id &&
       t - other.used < 100 &&
       other.show.w < other.show.h * 2.5 &&
@@ -226,16 +259,19 @@ function screen(
   t: number,
   intensity: number,
   ring: boolean,
+  scope?: object,
 ) {
-  let slot = ring ? band(id, t) : regular(id, w, h, t, intensity);
+  let slot = ring ? band(id, t, scope) : regular(id, w, h, t, intensity, scope);
   if (ring && !slot) {
     w = Math.round(w / 2);
     h = Math.round((w * 9) / 16);
     slot = [...shows.values()].find(
-      (s) => s.id === id && s.show.w === w && s.show.h === h,
+      (s) =>
+        s.scope === scope && s.id === id && s.show.w === w && s.show.h === h,
     );
   }
-  if (!slot) shows.add((slot = { show: new Show(scenes, w, h), id, used: t }));
+  if (!slot)
+    shows.add((slot = { show: new Show(scenes, w, h), id, used: t, scope }));
   slot.used = t;
   slot.show.intensity = intensity;
   return slot.show;
@@ -249,6 +285,7 @@ export function shaderPicture(
   t: number,
   music: Music,
   intensity = 1,
+  scope?: object,
 ): Picture | undefined {
   standing = !capable();
   if (standing) return;
@@ -258,7 +295,7 @@ export function shaderPicture(
   w = Math.round(w);
   h = Math.round(h);
   const ring = w > h * 6;
-  const show = screen(id, w, h, t, intensity, ring);
+  const show = screen(id, w, h, t, intensity, ring, scope);
   return show.render(
     t,
     current,

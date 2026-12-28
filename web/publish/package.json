@@ -1,0 +1,14 @@
+{
+  "name": "selecta-browser-publisher",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "ws": "8.23.4"
+  }
+}

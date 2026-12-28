@@ -32,6 +32,25 @@ impl Desk {
         Ok(Value::Null)
     }
 
+    // Clear a failed attempt as well as a successful one. An earlier dial
+    // finishing late must leave a newer request alone.
+    pub(in crate::desk) fn with_room_attempt<T>(
+        &self,
+        attempt: u64,
+        join: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        ensure!(attempt != 0, "Try opening the room again");
+        self.room_attempt.store(attempt, Ordering::Release);
+        let result = join();
+        let current = self
+            .room_attempt
+            .compare_exchange(attempt, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok();
+        let pending = result?;
+        ensure!(current, "Cancelled");
+        Ok(pending)
+    }
+
     pub(super) fn startup_check(self: &Arc<Self>) -> Result<Value> {
         Ok(json!(
             if self.startup_claimed.swap(true, Ordering::AcqRel) {
@@ -134,29 +153,23 @@ impl Desk {
         );
         let previous = current.live.clone();
         let attempt: u64 = field(v, "attempt")?;
-        ensure!(attempt != 0, "Try opening the room again");
-        self.room_attempt.store(attempt, Ordering::Release);
-        // Don't disconnect an offline mixer or lock the device
-        // while DNS, TLS or a room admission is pending.
-        drop(mode);
-        let pending = self.coded_room(cmd, v, attempt, faults)?;
-        let mode = self.mode.lock();
-        ensure!(
-            Arc::ptr_eq(&previous, &mode.session()?.live),
-            "Your session changed. Try again"
-        );
-        mode.room_switch(v)?;
-        if startup {
-            self.startup_idle(mode.session()?)?;
-        }
-        self.audio.inputs_off(false)?;
-        ensure!(
-            self.room_attempt
-                .compare_exchange(attempt, 0, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok(),
-            "Cancelled"
-        );
-        Ok((mode, pending))
+        self.with_room_attempt(attempt, || {
+            // Don't disconnect an offline mixer or lock the device
+            // while DNS, TLS or a room admission is pending.
+            drop(mode);
+            let pending = self.coded_room(cmd, v, attempt, faults)?;
+            let mode = self.mode.lock();
+            ensure!(
+                Arc::ptr_eq(&previous, &mode.session()?.live),
+                "Your session changed. Try again"
+            );
+            mode.room_switch(v)?;
+            if startup {
+                self.startup_idle(mode.session()?)?;
+            }
+            self.audio.inputs_off(false)?;
+            Ok((mode, pending))
+        })
     }
 
     fn local_session(self: &Arc<Self>, cmd: &str, v: &Value, faults: Faults) -> Result<Session> {

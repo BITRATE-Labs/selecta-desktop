@@ -10,19 +10,11 @@ function stopPreview(token: number) {
   });
 }
 
-export function useMarkerAudition(
-  side: Side,
-  snapshot: Snapshot,
-  bpm: number,
-  move: (at: number) => void,
-  cursor: number,
-) {
+function previewRoute(snapshot: Snapshot) {
   const {
     audio,
     view: { board },
-    cue_preview: playing,
   } = snapshot;
-  const { id, rev } = board.decks[side];
   const { separate } = audio;
   const idle =
     !hasInputs(audio) &&
@@ -30,6 +22,24 @@ export function useMarkerAudition(
     board.decks.every((d) => !d.playing && !d.jog?.frames);
   const solo = !snapshot.room || snapshot.room.role === "solo";
   const available = solo && audio.running && (separate || idle);
+  return { idle, solo, separate, available };
+}
+
+export function useMarkerAudition(
+  side: Side,
+  snapshot: Snapshot,
+  bpm: number,
+  move: (at: number) => void,
+  cursor: number,
+  file?: Pick<Snapshot["view"]["board"]["decks"][number], "id" | "rev">,
+) {
+  const {
+    audio,
+    view: { board },
+    cue_preview: playing,
+  } = snapshot;
+  const { id, rev } = file ?? board.decks[side];
+  const { idle, solo, separate, available } = previewRoute(snapshot);
   const request = useRef(0);
   const [selected, select] = useState<{
     token: number;
@@ -72,6 +82,7 @@ export function useMarkerAudition(
     request.current = token;
     try {
       await send("cue_listen", {
+        ...(file && { library: true }),
         preview: {
           side,
           id,

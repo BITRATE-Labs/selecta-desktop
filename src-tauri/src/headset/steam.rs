@@ -117,7 +117,8 @@ impl Drop for Session {
 }
 
 /// Hold a vertical plane in standing space. Capture yaw and location once,
-/// ignoring pitch and roll. Turning or leaning never moves the screen.
+/// ignoring pitch and roll. Offset moves along the anchor's right axis.
+/// Angle the panel toward that same position, never toward a moving head.
 pub(super) fn placement(pose: [f32; 12], opt: Options) -> Result<[f32; 12]> {
     let len = pose[2].hypot(pose[10]);
     ensure!(
@@ -125,11 +126,16 @@ pub(super) fn placement(pose: [f32; 12], opt: Options) -> Result<[f32; 12]> {
         "Face forward to place the screen"
     );
     let (x, z) = (pose[2] / len, pose[10] / len);
+    let dx = opt.distance * x - opt.offset * z;
+    let dz = opt.distance * z + opt.offset * x;
+    let range = dx.hypot(dz);
+    ensure!(range.is_finite() && range > 0., "Choose a valid position");
+    let (x, z) = (dx / range, dz / range);
     Ok([
         z,
         0.,
         x,
-        pose[3] - opt.distance * x,
+        pose[3] - dx,
         0.,
         1.,
         0.,
@@ -137,12 +143,36 @@ pub(super) fn placement(pose: [f32; 12], opt: Options) -> Result<[f32; 12]> {
         -x,
         0.,
         z,
-        pose[11] - opt.distance * z,
+        pose[11] - dz,
     ])
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_sideways_follows_the_room_anchor_and_faces_the_dj() {
+        let forward = [1., 0., 0., 2., 0., 1., 0., 1.5, 0., 0., 1., -1.];
+        let turned = [0., 0., 1., 2., 0., 1., 0., 1.5, -1., 0., 0., -1.];
+        for sign in [-1., 1.] {
+            let cfg = Options {
+                distance: 1.,
+                height: 0.125,
+                offset: 0.75 * sign,
+                ..Default::default()
+            };
+            let p = placement(forward, cfg).unwrap();
+            assert_eq!([p[3], p[7], p[11]], [2. + cfg.offset, 1.625, -2.]);
+            assert_eq!(
+                [p[0], p[2], p[8], p[10]],
+                [0.8, -0.6 * sign, 0.6 * sign, 0.8]
+            );
+            let q = placement(turned, cfg).unwrap();
+            assert_eq!([q[3], q[7], q[11]], [1., 1.625, -1. - cfg.offset]);
+            assert_eq!([q[2], q[10]], [0.8, 0.6 * sign]);
+            assert_eq!(placement(turned, Options { width: 2.8, ..cfg }).unwrap(), q);
+        }
+    }
+
     #[test]
     fn fixed_plane_is_level_and_faces_the_anchor() {
         let cfg = Options {

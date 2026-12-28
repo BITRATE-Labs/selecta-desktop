@@ -1,7 +1,10 @@
 """Compare cue positions for fresh audio and an existing straight library grid.
 
 Only the second run receives the reference tempo and first downbeat. Both use
-the original waveform measurements. Neither sees the saved cue labels.
+the original waveform measurements. Neither sees the saved cue positions.
+Saved times are partial reference points. Their event types are unknown, and
+an unlabelled point is not evidence of a false positive. Extra rows are
+reported separately to make changes in marker density visible.
 """
 
 import argparse

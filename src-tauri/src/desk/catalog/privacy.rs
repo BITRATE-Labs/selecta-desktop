@@ -53,6 +53,22 @@ impl Cover {
 }
 
 impl Catalog {
+    /// Privacy follows exact files even if the playlist or source protecting
+    /// them does not. Do not carry the other profile's list keys or peer IDs.
+    pub(super) fn take_track_privacy(&mut self, active: &Self) {
+        self.private_tracks.clone_from(&active.private_tracks);
+        self.unlocked_tracks.clone_from(&active.unlocked_tracks);
+        let held = self.marked();
+        let protected = active.private_ids();
+        self.private_tracks.extend(
+            protected
+                .difference(&held)
+                .filter(|id| Id::try_from((*id).clone()).is_ok())
+                .cloned(),
+        );
+        self.versions_covered = true;
+    }
+
     /// Marks that a refresh of a linked library can't lift.
     pub(in crate::desk) fn own_marks(&self) -> HashSet<String> {
         let mut ids: HashSet<_> = self.private_tracks.iter().cloned().collect();
@@ -77,6 +93,38 @@ impl Catalog {
             }
         }
         ids
+    }
+    fn private_members(&self) -> HashSet<String> {
+        let mut members: HashSet<_> = self
+            .lists()
+            .filter(|l| self.private_lists.contains(&l.key))
+            .flat_map(|l| l.ids.iter().cloned())
+            .collect();
+        members.extend(
+            self.added_tracks()
+                .filter(|(k, _)| self.private_lists.contains(*k))
+                .map(|(_, id)| id.to_string()),
+        );
+        members
+    }
+    /// A playlist lock follows the membership, including identical audio
+    /// under different tags. A direct lock on a file is independent.
+    pub(super) fn playlist_copies(&self, sounds: &sounds::Sounds) -> BTreeMap<String, String> {
+        if self.private_lists.is_empty() {
+            return BTreeMap::new();
+        }
+        sounds.covered_copies(&self.private_members())
+    }
+    pub(super) fn cover_copies(&mut self, copies: &BTreeMap<String, String>) -> bool {
+        let before = self.private_from.len();
+        for (id, source) in copies {
+            if !self.private_tracks.contains(id) && !self.unlocked_tracks.contains(id) {
+                self.private_from
+                    .entry(id.clone())
+                    .or_insert_with(|| source.clone());
+            }
+        }
+        self.private_from.len() > before
     }
     /// Every edit for which `protected` is true.
     pub(super) fn private_ids(&self) -> HashSet<String> {
@@ -455,14 +503,22 @@ impl Catalog {
                 // Another version of this file may hold the mark. It stays if
                 // that version was also seen at a path this doesn't open.
                 let marks = std::mem::take(&mut self.private_tracks);
+                let direct = marks.contains(&id);
                 let stays = |old: &String| {
                     let places = self.places(&entries, old);
                     *old != id && (places.is_empty() || places.iter().any(|p| *p != path))
                 };
                 self.private_tracks = marks.into_iter().filter(stays).collect();
                 self.settle_privacy(&entries, editions);
-                // Still covered by a playlist or by a file that moved.
-                if self.private_from.contains_key(&id) && !self.marked().contains(&id) {
+                // Removing an independent track lock cannot also lift the
+                // playlist lock. An explicit unlock of an inherited version
+                // remains specific to that file, as in earlier libraries.
+                if let Some(source) = self.private_from.get(&id)
+                    && !self.marked().contains(&id)
+                    && !(direct
+                        && (self.private_lists.contains(source)
+                            || self.private_members().contains(source)))
+                {
                     self.unlocked_tracks.insert(id);
                 }
             }
@@ -476,6 +532,8 @@ impl Desk {
         let editions = self.native.editions();
         data.catalog
             .settle_privacy(&self.lib.entries.read(), &editions);
+        let copies = data.catalog.playlist_copies(&self.sounds);
+        data.catalog.cover_copies(&copies);
     }
 }
 

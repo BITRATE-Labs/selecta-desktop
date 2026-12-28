@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import { viewFixture, openWindow } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
+import { selectionOutline } from "./selection-outline.mjs";
 
 const suite = viewFixture("jog", process.argv[2]);
 const outDir = join(suite.temp, "dist");
@@ -77,20 +78,24 @@ try {
     e(`[0,1,2,3].map(i=>{
     const box=document.querySelector('[data-point="deck'+i+'"]'), head=box.querySelector(".deckHead"), number=box.querySelector(".deckNo");
     const lane=document.querySelector('[data-point="wave'+i+'"]'), badge=lane.querySelector(".waveId"), css=getComputedStyle;
+    const frame=css(box,"::before");
     const r=x=>{const b=x.getBoundingClientRect();return [b.left,b.top,b.width,b.height]};
     const controls=[...box.querySelectorAll(".helpers button > span:first-child,.bankModes button > span")];
+    const dots=[...box.querySelectorAll(".helpers :is(.tempoMaster,.syncSwitch,.lockSwitch) > span")]
+      .filter(x=>css(x,"::before").display!=="none")
+      .map(x=>r(x)[0]-r(box.querySelector(".helpers"))[0]);
     const clipped=controls.filter(x=>{
       const b=x.getBoundingClientRect(),p=x.parentElement.getBoundingClientRect();
       return b.width&&(b.left<p.left-.5||b.right>p.right+.5||b.top<p.top-1||b.bottom>p.bottom+1);
     }).map(x=>x.textContent);
     return {deck:box.dataset.jog||null, lane:lane.parentElement.dataset.jog||null,number:number.querySelector("span")?.textContent||null,
       side:JSON.parse(css(badge,"::before").content.startsWith('"')?css(badge,"::before").content:"null"),
-      outline:css(box).outlineStyle, thickness:parseFloat(css(box).outlineWidth), tint:css(box).outlineColor,
+      outline:frame.borderLeftStyle, thickness:parseFloat(frame.borderLeftWidth), tint:frame.borderLeftColor,
       header:css(head).backgroundColor,gradient:css(head).backgroundImage,stripe:css(head).borderTopWidth,
       text:css(badge).color,fill:css(badge).backgroundColor,tools:r(box.querySelector(".helpers"))[2],
       keys:box.querySelectorAll(".bankKeys button").length,
       tabs:[...box.querySelectorAll(".bankModes > *")].filter(x=>x.offsetWidth).map(r),
-      bank:r(box.querySelector(".bank"))[2],clipped,
+      bank:r(box.querySelector(".bank"))[2],clipped,dots,
       geometry:[box,head,number,badge.parentElement,box.querySelector(".helpers"),box.querySelector(".bankModes"),box.querySelector(".bankKeys button")].map(r)};
   })`);
   for (const [width, height, dpr, text, flags = ""] of [
@@ -141,9 +146,19 @@ try {
           assert.ok(d.thickness >= 1.5 && d.thickness <= 2.5);
           assert.ok(contrast(d.tint, d.header) > 3);
           assert.ok(contrast(d.text, d.fill) > 4.5);
+          if (dpr === 1 && text === 100)
+            await selectionOutline(edge.page, '[data-point="deck' + i + '"]');
         }
         assert.equal(d.keys, 8);
         assert.deepEqual(d.clipped, [], name + " deck " + i);
+        if (d.tools > 86) {
+          assert.equal(d.dots.length, 3);
+          assert.ok(Math.min(...d.dots) >= 4, name + " indicator padding");
+          assert.ok(
+            Math.max(...d.dots) - Math.min(...d.dots) < 0.51,
+            name + " deck " + i + " indicators " + d.dots,
+          );
+        }
       }
       return rows;
     };

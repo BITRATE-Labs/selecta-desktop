@@ -26,6 +26,7 @@ import {
 
 /** Rows drawn before and after the ones in view. */
 const spare = 8;
+const heightOf = (element: HTMLElement | null) => element?.offsetHeight ?? 0;
 /** What the DJ opened or closed in one pane, kept with that pane. */
 export type Folds = {
   saved: Record<string, boolean>;
@@ -47,6 +48,21 @@ export type WalkSources = {
   reveal: (key: string) => void;
 };
 
+// A long jump changes the rendered slice just once. Only animate the
+// final few rows, which are already present in the virtual window.
+function jumpRows(el: HTMLElement, body: HTMLElement, row: number, to: number) {
+  const from = el.scrollTop;
+  el.scrollTop = to;
+  for (const animation of body.getAnimations()) animation.cancel();
+  const delta = el.scrollTop - from;
+  if (!delta || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const y = Math.sign(delta) * Math.min(spare * row, Math.abs(delta));
+  body.animate(
+    { transform: [`translateY(${y}px)`, "none"] },
+    { duration: 160, easing: "ease-out" },
+  );
+}
+
 function followHeading(
   el: HTMLElement,
   index: number,
@@ -56,7 +72,7 @@ function followHeading(
 ) {
   const first = heads.findLast((h) => h.at <= index)?.at;
   if (first) {
-    const at = (header?.offsetHeight ?? 0) + first * row;
+    const at = heightOf(header) + first * row;
     if (el.scrollTop < at) el.scrollTop = at;
   }
 }
@@ -98,6 +114,8 @@ export function useSources(
   const [wanted, want] = useState<string>();
   const viewport = useRef<HTMLElement>(null),
     body = useRef<HTMLDivElement>(null),
+    topButton = useRef<HTMLButtonElement>(null),
+    bottomButton = useRef<HTMLButtonElement>(null),
     header = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLDivElement>(null);
   const [offset, scroll] = useState(0),
@@ -133,23 +151,47 @@ export function useSources(
   }, [entries, demo]);
   // Where the tree was before a search. Fewer rows move it on their own.
   const place = useRef(0);
+  const [edges, showEdges] = useState<"short" | "start" | "middle" | "end">(
+    "short",
+  );
+  const length = useRef(entries.length);
+  const lastPosition = useRef(0);
   const onScroll = useCallback(() => {
     const el = viewport.current;
     if (!el) return;
     // The bar stays in view, over the rows scrolled under it.
-    const covered = bar.current?.offsetHeight ?? 0;
-    el.style.setProperty("--bar", covered + "px");
-    resize(el.clientHeight - covered);
-    // One pixel for a screen that rounds.
-    scroll(
-      Math.floor(
-        (el.scrollTop + 1 - (header.current?.offsetHeight ?? 0)) / row,
-      ),
+    const covered = heightOf(bar.current);
+    const top = heightOf(topButton.current);
+    const bottom = heightOf(bottomButton.current);
+    const height = el.clientHeight - covered - bottom;
+    // The last source has extra space for pinning its heading. Stop at
+    // the last actual playlist, before that empty tail.
+    const end = heightOf(header.current) + length.current * row - height;
+    lastPosition.current = Math.max(0, end);
+    const short =
+      end <= top + bottom + 1 || height + top + bottom < row * 2 + 40;
+    showEdges(
+      short
+        ? "short"
+        : el.scrollTop <= 1
+          ? "start"
+          : el.scrollTop >= end - 1
+            ? "end"
+            : "middle",
     );
+    if (el.style.getPropertyValue("--bar") !== covered + "px")
+      el.style.setProperty("--bar", covered + "px");
+    resize(height);
+    // One pixel for a screen that rounds.
+    scroll(Math.floor((el.scrollTop + 1 - heightOf(header.current)) / row));
   }, [row]);
   useLayoutEffect(() => {
+    length.current = entries.length;
+    onScroll();
+  }, [entries.length, onScroll]);
+  useLayoutEffect(() => {
     const observer = new ResizeObserver(onScroll);
-    for (const { current } of [viewport, header, bar])
+    for (const { current } of [viewport, header, bar, body])
       observer.observe(current!);
     onScroll();
     return () => observer.disconnect();
@@ -158,17 +200,17 @@ export function useSources(
     (index: number, follow = false) => {
       const el = viewport.current;
       if (!el) return;
-      const covered = bar.current?.offsetHeight ?? 0;
-      const y =
-        index < 0 ? 0 : (header.current?.offsetHeight ?? 0) + index * row;
+      const covered = heightOf(bar.current);
+      const y = index < 0 ? 0 : heightOf(header.current) + index * row;
       // The heading of its source covers one row more.
       const top = y - (entries[index]?.kind === "section" || query ? 0 : row);
       // A row can be in view below a different source's pinned heading.
       if (follow && !query)
         followHeading(el, index, heads, header.current, row);
       if (top < el.scrollTop) el.scrollTop = top;
-      if (y + covered + row > el.scrollTop + el.clientHeight)
-        el.scrollTop = y + covered + row - el.clientHeight;
+      const free = el.clientHeight - heightOf(bottomButton.current);
+      if (y + covered + row > el.scrollTop + free)
+        el.scrollTop = y + covered + row - free;
       onScroll();
     },
     [row, onScroll, entries, query, heads],
@@ -315,8 +357,13 @@ export function useSources(
   useLayoutEffect(() => {
     if (head) last.current = head;
   }, [head]);
-  // The open playlist, when it is another one.
-  useEffect(() => want(source), [source]);
+  // A row picked directly is already in reach, even when the previous
+  // source is still pinned above it. Only follow external selections.
+  const picked = useRef("");
+  useEffect(() => {
+    if (source !== picked.current) want(source);
+    picked.current = "";
+  }, [source]);
   // After the folders above it have opened.
   useLayoutEffect(() => {
     if (!wanted) return;
@@ -325,17 +372,13 @@ export function useSources(
     if (at < 0) return;
     if (entries[at].kind !== "section") return bring(at, true);
     const el = viewport.current!;
-    const from = el.scrollTop;
-    el.scrollTop = at && header.current!.offsetHeight + at * row;
-    onScroll();
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // Only the end of the way, over rows that are drawn.
-    const way = Math.min(spare * row, Math.abs(el.scrollTop - from));
-    const y = el.scrollTop < from ? -way : way;
-    body.current!.animate(
-      { transform: [`translateY(${y}px)`, "none"] },
-      { duration: 160, easing: "ease-out" },
+    jumpRows(
+      el,
+      body.current!,
+      row,
+      at && header.current!.offsetHeight + at * row,
     );
+    onScroll();
   }, [wanted, entries, bring, row, onScroll]);
   const { hits, marked, mark } = useMarkedSource(query, entries, bring);
   const count = Math.ceil(height / row) + 2 * spare;
@@ -346,6 +389,16 @@ export function useSources(
   return {
     viewport,
     body,
+    edges,
+    topButton,
+    bottomButton,
+    jumpTo: (end: boolean) => {
+      const el = viewport.current!;
+      aim("");
+      jumpRows(el, body.current!, row, end ? lastPosition.current : 0);
+      if (!query) place.current = el.scrollTop;
+      onScroll();
+    },
     header,
     row,
     entries: above ? [head, ...drawn] : drawn,
@@ -371,6 +424,9 @@ export function useSources(
     aimed,
     /** The mouse takes over from the knob. */
     letGo: () => aim(""),
+    pickRow: (key: string) => {
+      picked.current = query || key === source ? "" : key;
+    },
     sources,
     current,
     chooseSource,

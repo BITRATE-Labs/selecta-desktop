@@ -1,11 +1,12 @@
 // A view may save pictures outside its disposable profile. Only ever remove
 // the directory this fixture made, never the caller's output folder.
 import console from "node:console";
+import process from "node:process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { browser, serve } from "../web/cdp.mjs";
+import { browser, controls, serve } from "../web/cdp.mjs";
 
 export function viewFixture(name, folder, flags = []) {
   const temp = mkdtempSync(join(tmpdir(), "selecta-" + name + "-"));
@@ -61,6 +62,27 @@ export async function openWindow(suite, dist) {
       edge.close();
       server.close();
     },
+  };
+}
+
+// An isolated desk with cleanup for checks using the built UI.
+export async function openDesk(name, folder = process.argv[2], prepare) {
+  const suite = viewFixture(name, folder);
+  const session = await openWindow(suite, await prepare?.(suite.temp));
+  return {
+    ...session,
+    key: controls(session.edge.page).key,
+    navigate: (query) =>
+      session.call("Page.navigate", {
+        url:
+          "http://127.0.0.1:" +
+          session.server.address().port +
+          "/index.html?" +
+          query,
+      }),
+    until: waitForDesk(session.edge, { attempts: 100, log: true }),
+    install: (source) => installDesk(session.call, source),
+    dispose: () => suite.removeWithRetries(session.edge, session.server),
   };
 }
 

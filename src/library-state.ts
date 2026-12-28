@@ -18,8 +18,11 @@ import {
 } from "./discovery";
 import { displayKey } from "./music";
 import type { KeyMode } from "./master-filters";
-import { getSetting } from "./settings-store";
+import { automaticField } from "./column-fit";
+import { chosen, getSetting } from "./settings-store";
 import { libraryBook as storage } from "./settings-values";
+import { onProfileStorageFlush } from "./profile-storage";
+import { localStorage } from "./window-storage";
 
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
 export const paneIndices = [0, 1, 2, 3] as const;
@@ -69,24 +72,31 @@ export type Shelf = {
 };
 export const shown = (p: Shelf) =>
   p.columns ?? { fields: defaultFields, numbers: true };
+export const clearBrowseFilters = {
+  tempo: "",
+  key: "",
+  followKey: false,
+  followTempo: false,
+  localOnly: false,
+  gridReview: false,
+  genre: "",
+  energy: 0,
+  quality: "any",
+  period: "any",
+  dateField: "added",
+} as const;
+
 const empty = (identity: number): Shelf => ({
   identity,
   search: "",
   source: "all",
-  key: "",
-  tempo: "",
+  ...clearBrowseFilters,
   pct: "6",
   selected: "",
   sort: { by: "title", desc: false },
   sideHidden: false,
   sideWidth: 0,
   sizes: {},
-  localOnly: false,
-  genre: "",
-  energy: 0,
-  quality: "any",
-  dateField: "added",
-  period: "any",
   folds: {},
   calm: false,
 });
@@ -123,7 +133,12 @@ function restorePane(p: Shelf, identity: number) {
     "browse.columns",
     String(identity),
   ) as Shelf["columns"];
-  if (![...shown(d).fields, "order", "title"].includes(p.sort.by))
+  const fittedSort =
+    !chosen("browse.columns@" + identity) && automaticField(p.sort.by);
+  if (
+    !fittedSort &&
+    ![...shown(d).fields, "order", "title"].includes(p.sort.by)
+  )
     d.sort = { by: "order", desc: false };
   d.sideHidden = getSetting("browse.sideHidden", String(identity));
   d.pct = getSetting("browse.pct", String(identity));
@@ -198,7 +213,7 @@ export function read(): State {
 
 export function useSavePanes(state: State) {
   useEffect(() => {
-    const save = () => {
+    const persist = (required: boolean) => {
       try {
         // A role can identify a different person in the next room.
         const panes = state.panes.map((pane) => ({
@@ -206,7 +221,7 @@ export function useSavePanes(state: State) {
           folds: Object.fromEntries(
             Object.entries(pane.folds).filter(([k]) => !k.includes("room-dj:")),
           ),
-          ...(pane.source.startsWith("room:")
+          ...(pane.source.startsWith("room:") || pane.source === "hidden"
             ? { source: "all", selected: "", occurrence: undefined }
             : {}),
         }));
@@ -228,13 +243,20 @@ export function useSavePanes(state: State) {
             })),
           }),
         );
-      } catch {
+      } catch (error) {
+        if (required) throw error;
         /* Browsing remains available in memory. */
       }
     };
+    const save = () => persist(false);
     const id = setTimeout(save, 90);
+    const unregister = onProfileStorageFlush(() => {
+      persist(true);
+      clearTimeout(id);
+    });
     window.addEventListener("pagehide", save);
     return () => {
+      unregister();
       clearTimeout(id);
       window.removeEventListener("pagehide", save);
     };

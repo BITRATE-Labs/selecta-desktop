@@ -18,16 +18,7 @@ import {
 import { Icon } from "./icons";
 import { stemFrames } from "./stem-wave";
 
-const BASS = 8;
-/** The same four places everywhere. Inst holds the bass too (4) until the two
- * are split (16). */
-const parts = (split: boolean) =>
-  [
-    { bit: 1, name: "Drums", short: "Drums", icon: "drums" },
-    { bit: 2, name: "Vocal", short: "Vocal", icon: "vocal" },
-    { bit: split ? 16 : 4, name: "Instruments", short: "Inst", icon: "song" },
-    { bit: BASS, name: "Bass", short: "Bass", icon: "bass" },
-  ] as const;
+import { BASS, parts, partNames } from "./mix-labels";
 function studioHere(d: Deck) {
   const page = Math.floor(d.pos / stemFrames);
   return !!d.detail && page >= d.detail.from && page < d.detail.until;
@@ -49,17 +40,6 @@ function bassState(s: Snapshot, i: Side) {
 function activePart(mask: number, bit: number) {
   return !!((mask & 4 ? mask | 24 : mask) & bit);
 }
-export function partNames(mask: number) {
-  return mask === 7
-    ? "All parts"
-    : mask === 0
-      ? "None"
-      : parts(mask > 7)
-          .filter((p) => mask & p.bit)
-          .map((p) => p.name)
-          .join(" + ");
-}
-
 export function SendParts({ s }: { s: Snapshot }) {
   const b = s.view.board;
   const mask = b.beat_fx?.parts ?? 7;
@@ -124,31 +104,43 @@ export function StemCoverage({
   const range = (a: number, b: number) =>
     clock(a * stemFrames) + " – " + clock(Math.min(b * stemFrames, d.length));
   return (
-    <div
-      className="stemRanges"
-      role="img"
-      aria-label={
-        spans
-          .map((r) => "Prepared locally " + range(r.from, r.until))
-          .join(", ") || "No prepared sections yet"
-      }
-    >
-      {compact &&
-        p.vocals?.map(([a, b]) => (
-          <span
-            className="vocalSection"
-            key={a}
-            style={geometry(a / 12, b / 12)}
-          />
-        ))}
-      {spans.map(({ from, until }) => (
-        <i key={from} style={geometry(from, until)} />
-      ))}
-      {p?.active != null && <b style={geometry(p.active, p.active + 1)} />}
-      {!compact && (
-        <em style={{ left: Math.min(100, (100 * d.pos) / d.length) + "%" }} />
+    <>
+      {compact && !!p.vocals?.length && (
+        <div
+          className="vocalRanges"
+          role="img"
+          aria-label={
+            "Vocals · " +
+            p.vocals.map(([a, b]) => range(a / 12, b / 12)).join(", ")
+          }
+        >
+          {p.vocals.map(([a, b]) => (
+            <span
+              className="vocalSection"
+              key={a}
+              style={geometry(a / 12, b / 12)}
+            />
+          ))}
+        </div>
       )}
-    </div>
+      <div
+        className="stemRanges"
+        role="img"
+        aria-label={
+          spans
+            .map((r) => "Prepared locally " + range(r.from, r.until))
+            .join(", ") || "No prepared sections yet"
+        }
+      >
+        {spans.map(({ from, until }) => (
+          <i key={from} style={geometry(from, until)} />
+        ))}
+        {p?.active != null && <b style={geometry(p.active, p.active + 1)} />}
+        {!compact && (
+          <em style={{ left: Math.min(100, (100 * d.pos) / d.length) + "%" }} />
+        )}
+      </div>
+    </>
   );
 }
 
@@ -208,6 +200,7 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
       {(shared || working || spans.length > 0) && (
         <>
           <StemCoverage d={d} p={p} />
+          <small>The bar above the waveform shows likely vocals.</small>
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
             {p?.waiting_audio
@@ -294,6 +287,7 @@ export function TrackParts({
   return (
     <>
       <div
+        data-pointer-group="stems"
         className="quickParts"
         role="group"
         aria-label={"Deck " + letter(i) + " parts"}

@@ -23,11 +23,81 @@
   max-width: 350px;
   text-overflow: ellipsis;
 }
-.discoveryBar select.historyActive {
-  border-color: var(--accent);
-  color: var(--accent);
+.recommendFor {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 4px;
+  min-width: 0;
+}
+.recommendFor button,
+.moreTargets {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 0;
+  height: 24px;
+  width: 27px;
+  color: var(--color);
+  border: 1px solid color-mix(in srgb, var(--color) 35%, transparent);
+  background: color-mix(in srgb, var(--color) 7%, #161d26);
+  border-radius: 3px;
+  line-height: 1;
+  flex: none;
+}
+.recommendFor button[aria-pressed="true"],
+.moreTargets.active {
+  color: #08141b;
+  background: var(--color);
+  border-color: var(--color);
+}
+.recommendFor button:not(:disabled):hover,
+.moreTargets:hover {
+  border-color: var(--color);
+  filter: brightness(1.15);
+}
+.moreTargets {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.moreTargets select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.moreTargets:focus-within {
+  outline: 2px solid var(--color);
+  outline-offset: 1px;
+}
+.heldTarget {
+  color: var(--color);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(140px, 18cqi);
+  margin-left: 4px;
+}
+@container shelf (width < 680px) {
+  .discoveryBar:has(.heldTarget),
+  .discoveryBar:has(select[aria-label="Recommendation source"]) {
+    flex-wrap: wrap;
+  }
+  .discoveryBar:has(.heldTarget) .recommendFor,
+  .discoveryBar:has(select[aria-label="Recommendation source"]) .recommendFor {
+    flex-basis: 100%;
+  }
 }
 @container shelf (width < 480px) {
+  .recommendFor {
+    grid-column: 1/-1;
+  }
+  .heldTarget {
+    max-width: none;
+  }
   .discoveryBar {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -44,4 +114,49 @@
   color: var(--accent);
   font-size: 12px;
   margin-right: 4px;
+}
+
+.recommendationReason {
+  color: var(--muted);
+  font-size: 1.2rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+.rankingFilters fieldset {
+  min-width: 0;
+  margin: 0 0 1rem;
+  border: 0;
+  padding: 0;
+}
+.rankingFilters legend {
+  font-weight: 600;
+  font-size: 1.2rem;
+  color: var(--muted);
+  padding: 0;
+  margin-bottom: 4px;
+}
+.rankingFilters fieldset > div {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rankingFilters button {
+  min-height: 2.6rem;
+  padding: 0.3rem;
+  white-space: normal;
+  font-size: 1.15rem;
+}
+.rankingFilters button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+@container shelf (width < 480px) {
+  .recommendationReason,
+  .discoveryBar > select {
+    grid-column: 1 / -1;
+  }
 }

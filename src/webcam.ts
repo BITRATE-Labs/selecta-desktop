@@ -1,4 +1,5 @@
 // The one camera session of this window, on the real browser and desk.
+import { localStorage } from "./window-storage.ts";
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { send } from "./api";

@@ -61,6 +61,70 @@ fn running() -> Board {
 }
 
 #[test]
+fn play_at_the_file_start_never_wraps_past_the_first_attack() {
+    for sync in [false, true] {
+        for early in [0.25, 4., 35., 1_200.] {
+            let mut b = parked(sync);
+            act(&mut b, 1, Op::Seek, 0.);
+            b.decks[1].marks.grid = 0.;
+            b.decks[2].pos = b.decks[2].marks.grid + step(&b, 2) * 8. - early;
+            let play = Change::new(1, Op::Play, 1.).on(&b.decks[1]);
+            let wait = b.press_delay(&play).unwrap();
+            assert!(wait <= early.ceil() as u64);
+            b.advance(wait);
+            let master = b.decks[2];
+            b.apply(Actor::Solo, play).unwrap();
+            assert_eq!(b.decks[2], master);
+            let d = b.decks[1];
+            assert!(d.playing && d.starts == 1);
+            assert!(
+                d.pos < 1.,
+                "sync {sync}, {early} frames early landed at {}",
+                d.pos
+            );
+        }
+    }
+}
+
+#[test]
+fn the_clock_starts_sample_zero_in_phase_with_or_without_quantize() {
+    for quantize in [false, true] {
+        for early in [0., 0.25, 1., 1.01, 4., 211., 2901., 15000.] {
+            let mut b = parked(true);
+            act(&mut b, 1, Op::Seek, 0.);
+            b.decks[1].marks.grid = 0.;
+            b.decks[2].pos = b.decks[2].marks.grid + step(&b, 2) * 8. - early;
+            let mut play = Change::new(1, Op::Play, 1.).on(&b.decks[1]);
+            play.next_beat = quantize;
+            let wait = b.press_delay(&play).unwrap();
+            assert!(
+                (wait as f64 - early).abs() <= 1.001,
+                "{early}: waited {wait}"
+            );
+            b.advance(wait);
+            let clock = b.decks[2];
+            b.apply(Actor::Solo, play).unwrap();
+            let d = b.decks[1];
+            assert_eq!(b.decks[2], clock);
+            assert_eq!(d.pos, 0.);
+            assert!(
+                d.playing && d.follows(1) && !d.loose,
+                "{early}, {wait}, {quantize}"
+            );
+            b.advance(480_001);
+            let drift = (offset(&b) - offset(&b).round()).abs() * step(&b, 2);
+            assert!(drift <= 1.001, "{early}: drifted {drift}");
+        }
+    }
+    let mut independent = parked(false);
+    act(&mut independent, 1, Op::Seek, 0.);
+    let play = Change::new(1, Op::Play, 1.).on(&independent.decks[1]);
+    assert_eq!(independent.press_delay(&play).unwrap(), 0);
+    act(&mut independent, 2, Op::Pause, 0.);
+    assert_eq!(independent.press_delay(&play).unwrap(), 0);
+}
+
+#[test]
 fn late_play_lands_on_the_masters_nearest_beat_and_stays_there() {
     for ms in [0, 9, 17, 33, 50, 81, 117, 150, 173, 200] {
         let mut b = parked(true);
@@ -380,6 +444,129 @@ fn pair(lead: f64, track: f64) -> Board {
     checked_load(&mut b, 1, track, true, true, false);
     assert!(b.decks[1].sync);
     b
+}
+
+fn pad(b: &Board, side: usize, at: f64) -> Change {
+    let mut press = Change::new(side, Op::Seek, at).on(&b.decks[side]);
+    press.hot_cue = true;
+    press
+}
+
+#[test]
+fn hot_cue_keeps_the_attack_and_the_other_decks_clock() {
+    for (lead, track) in [(174., 87.), (87., 174.), (174., 160.), (121.3, 123.4)] {
+        let mut live = pair(lead, track);
+        live.decks[0].marks.grid = 153.;
+        live.decks[1].marks.grid = 523.8;
+        for i in 0..2 {
+            act(&mut live, i, Op::Fader, 1.);
+            act(&mut live, i, Op::Play, 1.);
+        }
+        for n in 0..64 {
+            live.advance(4123);
+            for i in 0..2 {
+                for at in [0., 131., 125_723.] {
+                    check_pad(live, i, at, n);
+                }
+            }
+        }
+    }
+}
+
+fn check_pad(mut b: Board, i: usize, at: f64, n: usize) {
+    let (lead, track) = (b.decks[0].marks.bpm, b.decks[1].marks.bpm);
+    let press = pad(&b, i, at);
+    let delay = b.hot_cue_delay(&press).unwrap();
+    assert!(delay <= beat(lead.min(track)).ceil() as u64 + 1);
+    if at > 100_000. {
+        assert_eq!(delay, 0);
+    }
+    b.advance(delay);
+    let other = b.decks[1 - i].pos;
+    let starts = b.decks[i].starts;
+    b.apply(Actor::Solo, press).unwrap();
+    let d = b.decks[i];
+    assert_eq!(b.tempo_master, Some(0));
+    assert!(b.decks[1].follows(1) && !d.loose && d.playing);
+    assert_eq!(d.starts, starts);
+    assert!(
+        (b.decks[1 - i].pos - other).abs() < 1e-5,
+        "moved the other deck {lead} {track} {n} {i} {at}"
+    );
+    assert!(
+        d.pos <= at + b.speed(i) + 1e-5,
+        "{lead} {track} tick {n} deck {i} cue {at} landed {} after {delay}",
+        d.pos
+    );
+    let on = |b: &Board| {
+        let (a, v) = (beats(b, 0), beats(b, 1));
+        if lead == track * 2. {
+            whole(a - 2. * v)
+        } else if track == lead * 2. {
+            whole(2. * a - v)
+        } else {
+            whole(a - v)
+        }
+    };
+    assert!(on(&b), "at landing");
+    b.advance(481_037);
+    assert!(on(&b), "after ten seconds");
+}
+
+#[test]
+fn hot_cue_at_the_clock_edge_does_not_wait_an_extra_beat() {
+    for at in [0., 54_000.] {
+        let mut b = running();
+        let late = b.speed(1) * 0.99;
+        let phase = (at + late - b.decks[1].marks.grid) / step(&b, 1);
+        b.decks[2].pos = b.decks[2].marks.grid + (phase + 4.) * step(&b, 2);
+        let press = pad(&b, 1, at);
+        assert_eq!(b.hot_cue_delay(&press).unwrap(), 0);
+        b.apply(Actor::Solo, press).unwrap();
+        assert!((b.decks[1].pos - at - late).abs() < 1e-5);
+        assert!(b.decks[1].follows(1) && in_phase(&b, 1.));
+    }
+}
+
+#[test]
+fn hot_cue_resets_a_nudge_and_launches_a_parked_deck_once() {
+    let mut b = running();
+    act(&mut b, 1, Op::Nudge, 0.13);
+    assert!(b.decks[1].loose);
+    b.apply(Actor::Solo, pad(&b, 1, 150_000.)).unwrap();
+    assert!(in_phase(&b, 1.) && !b.decks[1].loose);
+    for action in [Op::Pause, Op::Sync] {
+        let mut current = b;
+        act(&mut current, 1, action, 0.);
+        let press = pad(&current, 1, 17.);
+        assert_eq!(current.hot_cue_delay(&press).unwrap(), 0);
+        current.apply(Actor::Solo, press).unwrap();
+        assert_eq!(current.decks[1].pos, 17.);
+        assert!(current.decks[1].playing);
+        assert_eq!(
+            current.decks[1].starts,
+            b.decks[1].starts + u32::from(action == Op::Pause)
+        );
+    }
+}
+
+#[test]
+fn saved_hot_loop_uses_its_original_bounds_and_phase() {
+    let mut b = running();
+    let mut press = pad(&b, 1, 36_000.);
+    press.op = Op::CueLoop;
+    press.loop_end = Some(108_000);
+    let delay = b.hot_cue_delay(&press).unwrap();
+    b.advance(delay);
+    b.apply(Actor::Solo, press).unwrap();
+    assert_eq!(
+        (b.decks[1].loop_in, b.decks[1].loop_out),
+        (36_000., 108_000.)
+    );
+    assert!((b.decks[1].pos - 36_000.).abs() < 2.);
+    assert!(in_phase(&b, 1.));
+    b.advance(440_001);
+    assert!(b.decks[1].follows(1) && in_phase(&b, 1.));
 }
 
 #[test]

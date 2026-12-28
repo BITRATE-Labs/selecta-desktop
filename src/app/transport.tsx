@@ -9,6 +9,7 @@ import {
   roleName,
 } from "../api";
 import { LiveFlag, RecordingMode } from "../recordings";
+import { browserStreamPanel } from "../stream-platform";
 import { Icon } from "../icons";
 import { browserMusic } from "../browser-music";
 import { RoomFaces } from "../room-people";
@@ -20,9 +21,11 @@ import type { useRecording } from "./recording";
 export function ReviewControls({
   leftReview,
   retry,
+  waiting,
 }: {
   leftReview: () => void;
   retry: () => void;
+  waiting?: boolean;
 }) {
   return (
     <>
@@ -39,6 +42,7 @@ export function ReviewControls({
         className="bare"
         onClick={retry}
         data-id="retry"
+        disabled={waiting}
         data-hint="Loads these tracks at their cues and records"
       >
         Mix it again
@@ -232,42 +236,58 @@ function RecordMode({
   s,
   listener,
   recorder: { recording, performanceTimer },
+  playAll,
   stopAll,
 }: {
   s: Snapshot;
   listener: boolean;
   recorder: Recorder;
+  playAll: (() => void) | undefined;
   stopAll: (eject?: boolean) => void;
 }) {
   return (
     <>
-      {s.recordings && !listener && (
+      {(s.recordings || browserStreamPanel) && !listener && (
         <RecordingMode
           prefix="toolbar"
           performance={recording.performance}
           setPerformance={recording.setPerformance}
         />
       )}
-      {s.recordings && !listener && !recording.performance && (
+      {(s.recordings || browserStreamPanel) && !listener && (
         <div className="practiceTools">
           <button
             className="bare"
-            data-id="stop-all"
-            aria-label="Stop all"
-            data-hint="Stop all"
-            onClick={() => stopAll()}
+            data-id="play-all"
+            aria-label="Play all"
+            data-hint="Play all · Start your paused decks at their current levels"
+            disabled={!playAll}
+            onClick={playAll}
           >
-            <Icon name="stop" size={15} />
+            <Icon name="play" size={16} fill />
           </button>
-          <button
-            className="bare"
-            data-id="unload-all"
-            aria-label="Unload all"
-            data-hint="Unload all"
-            onClick={() => stopAll(true)}
-          >
-            <Icon name="eject" size={17} />
-          </button>
+          {s.recordings && !recording.performance && (
+            <>
+              <button
+                className="bare"
+                data-id="stop-all"
+                aria-label="Stop all"
+                data-hint="Stop all"
+                onClick={() => stopAll()}
+              >
+                <Icon name="stop" size={15} />
+              </button>
+              <button
+                className="bare"
+                data-id="unload-all"
+                aria-label="Unload all"
+                data-hint="Unload all"
+                onClick={() => stopAll(true)}
+              >
+                <Icon name="eject" size={17} />
+              </button>
+            </>
+          )}
         </div>
       )}
       {s.recordings && !listener && recording.performance && (
@@ -283,6 +303,7 @@ export function RecordingControls({
   recorder,
   busy,
   capture,
+  playAll,
   stopAll,
   show,
 }: {
@@ -291,6 +312,7 @@ export function RecordingControls({
   recorder: Recorder;
   busy: string;
   capture: () => void;
+  playAll: (() => void) | undefined;
   stopAll: (eject?: boolean) => void;
   show: ShowPanel;
 }) {
@@ -302,6 +324,7 @@ export function RecordingControls({
         s={s}
         listener={listener}
         recorder={recorder}
+        playAll={playAll}
         stopAll={stopAll}
       />
       {browserMusic.selectaRecorder && <browserMusic.selectaRecorder />}

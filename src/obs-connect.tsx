@@ -6,6 +6,7 @@ import type { Venue } from "./visual-show";
 import { on } from "./flags";
 import { streamLine, streamProblem, type Stream } from "./stream-text";
 import { VisualsNote } from "./visuals-status";
+import { browserStage } from "./stage-live-adapter";
 import { OutputControls, type VisualOutput } from "./visual-outputs";
 import {
   sameStatus,
@@ -125,7 +126,7 @@ async function read() {
 }
 function watch(f: () => void) {
   watchers.add(f);
-  if (watchers.size === 1 && on("stage")) void read();
+  if (watchers.size === 1 && on("stage") && !browserStage) void read();
   return () => {
     watchers.delete(f);
     if (!watchers.size) window.clearTimeout(poll);

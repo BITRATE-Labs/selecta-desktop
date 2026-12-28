@@ -34,6 +34,100 @@ fn profile() -> Result<(tempfile::TempDir, Arc<Desk>, PathBuf)> {
     Ok((root, desk, db))
 }
 
+fn write_linked_cue_fixture(db: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut index: Value = serde_json::from_slice(&fs::read(db)?)?;
+    index["analysis"] = json!({"rb:1":"ANLZ0001.DAT"});
+    let hot = Cue {
+        key: "rb-cue-1".into(),
+        kind: "cue".into(),
+        slot: Some(0),
+        at: 6000,
+        ..Default::default()
+    };
+    let free = Cue {
+        key: "rb-cue-2".into(),
+        at: 18000,
+        slot: Some(1),
+        ..hot.clone()
+    };
+    index["items"]["rb:1"]["cues"] = json!([hot, free]);
+    let bytes = serde_json::to_vec(&index)?;
+    fs::write(db, &bytes)?;
+    let mut dat = vec![];
+    for word in [
+        *b"PMAI",
+        12u32.to_be_bytes(),
+        52u32.to_be_bytes(),
+        *b"PQTZ",
+        24u32.to_be_bytes(),
+        40u32.to_be_bytes(),
+        [0; 4],
+        [0; 4],
+        2u32.to_be_bytes(),
+        [0, 1, 46, 224],
+        125u32.to_be_bytes(),
+        [0, 2, 46, 224],
+        625u32.to_be_bytes(),
+    ] {
+        dat.extend_from_slice(&word);
+    }
+    let file = db.with_file_name("ANLZ0001.DAT");
+    fs::write(&file, &dat)?;
+    Ok((bytes, dat))
+}
+
+fn assert_saved_linked_cue(desk: &Arc<Desk>, id: Id) -> Result<()> {
+    let stored: Data = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
+    assert_eq!(stored.catalog.point(id, 0).unwrap().at, 0);
+    assert!(stored.catalog.local[&id].selecta_grid);
+    let current = desk.dispatch(json!({"cmd":"analysis","library":true,"id":id}))?;
+    assert_eq!(
+        current["linked_cues"]["current"]["rb-cue-1"],
+        json!([0, null])
+    );
+    Ok(())
+}
+
+#[test]
+fn linked_cue_timing_survives_reload_and_can_return_to_source() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let (bytes, dat) = write_linked_cue_fixture(&db)?;
+    desk.read_native("refresh", &Value::Null)?;
+    let a: Entry = serde_json::from_value(desk.resolve_native(&json!({"epoch":2,"key":"rb:1"}))?)?;
+    assert_eq!(a.marks.grid, 6000.);
+    assert_eq!(a.marks.bpm, 120.);
+    let id = a.id;
+    let read = || desk.dispatch(json!({"cmd":"analysis","library":true,"id":id}));
+    let next = Marks {
+        grid: 0.,
+        cue: 0.,
+        ..a.marks
+    };
+    let save = |from: Marks, marks: Marks, align: bool| {
+        desk.dispatch(json!({
+            "cmd":"edit","library":true,"id":id,"marks":marks,"from":from,
+            "alignLinked":align,"selectaGrid":true,"gridSet":true
+        }))
+    };
+    assert_eq!(
+        read()?["linked_cues"]["original"]["rb-cue-1"],
+        json!([6000, null])
+    );
+    save(a.marks, next, true)?;
+    let pad = |n| desk.data.lock().catalog.point(id, n).unwrap().at;
+    assert_eq!((pad(0), pad(1)), (0, 18000));
+    assert_saved_linked_cue(&desk, id)?;
+    desk.resolve_native(&json!({"epoch":2,"key":"rb:2"}))?;
+    desk.read_native("refresh", &Value::Null)?;
+    assert_eq!(pad(0), 0);
+    assert_eq!(desk.lib.lookup(id)?.marks, next);
+    save(next, Marks { cue: 6000., ..next }, false)?;
+    assert_eq!((pad(0), pad(1)), (6000, 18000));
+    assert_eq!(fs::read(&db)?, bytes);
+    assert_eq!(fs::read(db.with_file_name("ANLZ0001.DAT"))?, dat);
+    Ok(())
+}
+
 #[test]
 fn linked_playlist_additions_are_private_persistent_and_source_scoped() -> Result<()> {
     let (_root, desk, db) = profile()?;
@@ -348,8 +442,15 @@ fn private_confirmation_cannot_cross_room_or_edit_boundaries() -> Result<()> {
     change.id = a.id;
     change.marks = Some(a.marks);
     assert!(
-        desk.control_in(change, Some(("previous room", a.id)))
-            .is_err()
+        desk.control_in(
+            change,
+            Some(ShareOnce {
+                invite: "previous room",
+                id: a.id,
+                show_title: false
+            })
+        )
+        .is_err()
     );
     assert_ne!(desk.mode.lock().session()?.planned().decks[0].id, a.id);
     Ok(())

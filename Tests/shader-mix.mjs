@@ -3,13 +3,63 @@
 // what the room hears: no drop from a cued deck, none that was called off, and
 // the right one on its frame.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import console from "node:console";
+import { checkReplays } from "./shader-replay.mjs";
 import { director, MOSH, SHATTER, suits } from "../src/shader/director.ts";
-import { nextLanding } from "../src/shader/mix.ts";
-import { replay } from "../src/shader/replay.ts";
+import { cells, defaultSplit } from "../src/shader/cells.ts";
 import { landingsOf, listener } from "../src/shader/signals.ts";
 import { coverTint, keyTint, tintOf, wearTints } from "../src/shader/tint.ts";
 import { analyse, music } from "../src/stage-music.ts";
+
+// Every motion preserves the same share for each deck. Test several points
+// around the cycle with unequal levels, including a pause in the middle.
+for (const count of [2, 3, 4])
+  for (const mode of ["fixed", "rotate", "drift"]) {
+    const parts = cells(),
+      voices = Array.from({ length: count }, (_, i) => ({
+        joins: true,
+        stays: true,
+        loud: 1 - i * 0.18,
+        id: String(i),
+      }));
+    const split = { ...defaultSplit, mode, bars: 8, edge: 0, tint: 50 };
+    const { meet, at } = parts.state;
+    const marks = [];
+    for (let step = 0; step <= 8; step++) {
+      parts.frame(step ? 4 : 32, voices, split);
+      const here = [...meet];
+      parts.frame(0, voices, split);
+      assert.deepEqual([...meet], here);
+      marks.push(here[2]);
+      const seen = Array(count).fill(0);
+      for (let i = 0; i < 10000; i++) {
+        const x = ((i % 100) + 0.5) / 50 - 1,
+          y = (Math.floor(i / 100) + 0.5) / 50 - 1;
+        const turn =
+          Math.atan2(x - meet[0], y - meet[1]) / (2 * Math.PI) - meet[2];
+        let n = 0;
+        while (n + 1 < count && at[3 * n + 3] <= turn - Math.floor(turn)) n++;
+        seen[n]++;
+      }
+      seen.forEach((total, i) =>
+        assert.ok(
+          Math.abs(total / 10000 - at[i * 3 + 2]) < 0.013,
+          mode + " area",
+        ),
+      );
+    }
+    assert.ok(Math.abs(marks[0] - marks.at(-1)) < 0.00001);
+    if (mode === "fixed") assert.equal(new Set(marks).size, 1);
+    if (mode === "rotate")
+      assert.ok(Math.abs(marks[2] - marks[0] - 0.25) < 0.00001);
+    if (mode === "drift") assert.ok(marks[2] > marks[0] && marks[6] < marks[0]);
+    assert.deepEqual(parts.state.division, split);
+    parts.frame(1, voices, { ...split, mode: "off" });
+    assert.equal(parts.state.decks.length, count);
+    assert.equal(parts.state.division.mode, "off");
+    parts.frame(0, voices);
+    assert.deepEqual(parts.state.division, defaultSplit);
+  }
 
 const ids = Object.keys(suits).sort();
 const bpm = 174,
@@ -886,74 +936,7 @@ for (let seed = 1; seed <= 200; seed++) {
 }
 assert.ok(landed > 40, landed + " landings");
 
-// --- Recorded sets, where they are cut: work/slices is not in the repository.
-let [opened, closed, hits] = [0, 0, 0];
-/** Seconds of landings that must be caught: one deck alone, and three. */
-const known = { d3: 9.1, full: 4.4 };
-const folder = new URL("../work/slices/", import.meta.url);
-for (const name of existsSync(folder) ? readdirSync(folder) : []) {
-  const file = new URL(name + "/slice.json", folder);
-  if (!existsSync(file)) continue;
-  const slice = JSON.parse(readFileSync(file, "utf8"));
-  Object.assign(music, { decks: [], lead: -1, showBeat: 0, playing: false });
-  const sound = replay(slice),
-    direct = director(1);
-  let was, plan;
-  const at = [],
-    bass = [],
-    heard = [];
-  for (let f = 0; f < slice.seconds * 60; f++) {
-    const { signal: s } = sound.at((f * 1000) / 60),
-      now = direct(s, ids);
-    if (was && s.drops > was.drops) at.push(f / 60);
-    // A track that came in and dropped: the room heard it, on its beat.
-    if (was?.intro[s.momentDeck] && s.drops > was.drops && was.due < 1) {
-      const d = music.decks[s.momentDeck];
-      hits++;
-      assert.ok(d.audible >= 0.5 && was.due < 0.2, name + " at " + f / 60);
-    }
-    // Whatever set it off, some deck the room hears is at a landing. Where no
-    // waveform says so, the bass must have been away and come back. A slice
-    // that starts from silence may take its first bass for one.
-    bass.push(s.bass);
-    if (
-      was &&
-      s.drops > was.drops &&
-      f > 300 &&
-      !music.decks.some(
-        (d) => d.audible >= 0.5 && Math.abs(nextLanding(d) - d.beats) < 1,
-      )
-    )
-      heard.push(f);
-    if (plan?.opens && !now.opens) {
-      if (now.scene === plan.scene) opened++;
-      else closed++;
-      assert.equal(now.scene === plan.scene, s.drops > was.drops, name);
-    }
-    was = { due: s.due, drops: s.drops, intro: { [s.dueDeck]: true } };
-    plan = now;
-  }
-  const mean = (from, to) => {
-    const part = bass.slice(from, to);
-    return part.reduce((a, b) => a + b) / part.length;
-  };
-  for (const f of heard)
-    assert.ok(
-      mean(f - 41, f) < 0.45 &&
-        mean(f - 300, f) < 0.45 &&
-        mean(f, f + 20) > 0.65,
-      name + ": no landing at " + f / 60,
-    );
-  if (known[name])
-    assert.ok(
-      at.some((t) => Math.abs(t - known[name]) < 0.3),
-      `${name}: drops at ${at}`,
-    );
-}
-if (hits)
-  console.log(
-    `real sets: ${hits} drops promised and heard, ${opened} scenes opened on one, ${closed} closed again`,
-  );
+checkReplays(ids);
 
 // --- Colours.
 assert.equal(keyTint("8A").length, 6);

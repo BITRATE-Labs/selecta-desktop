@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { send } from "./api";
+import { askBeforeStreaming, keepProgram } from "./performance-stream";
 import type { Venue } from "./visual-show";
 
 export type Profile = {
@@ -49,6 +50,7 @@ const watchers = new Set<() => void>();
 function change(next: Live) {
   checked = true;
   live = next;
+  if (next.report?.transport.state === "failed") askBeforeStreaming();
   watchers.forEach((notify) => notify());
 }
 export function onAir() {
@@ -77,7 +79,11 @@ async function read() {
 }
 function watch(notify: () => void) {
   watchers.add(notify);
-  if (watchers.size === 1 && !live.busy && "__TAURI_INTERNALS__" in window)
+  if (
+    watchers.size === 1 &&
+    !live.busy &&
+    (onAir() || "__TAURI_INTERNALS__" in window)
+  )
     void read();
   return () => {
     watchers.delete(notify);
@@ -98,8 +104,13 @@ export const useBroadcastState = () =>
       ? "unknown"
       : (live.report?.transport.state ?? (live.busy ? "starting" : undefined)),
   );
-export async function transmit(id?: number) {
+export async function transmit(
+  id?: number,
+  automatic = false,
+  revision?: number,
+) {
   if (live.busy) return;
+  const done = keepProgram();
   // Only Stop acts on an existing session. A new start cannot inherit a
   // terminal report or its profile, even if its own reply is lost.
   const before = id === undefined ? live : {};
@@ -112,7 +123,12 @@ export async function transmit(id?: number) {
       change({});
     } else {
       await startStage();
-      const report = await broadcast<Report>("start", { id, confirm: true });
+      const report = await broadcast<Report>("start", {
+        id,
+        confirm: true,
+        ...(automatic ? { automatic: true } : {}),
+        ...(revision === undefined ? {} : { revision }),
+      });
       change({ report });
     }
   } catch (error) {
@@ -121,6 +137,7 @@ export async function transmit(id?: number) {
     void read();
     throw error;
   } finally {
+    done();
     schedule();
   }
 }

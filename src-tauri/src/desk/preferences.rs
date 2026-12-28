@@ -24,8 +24,8 @@ impl Store for File {
     }
     fn flush(&self) {
         let (tx, rx) = bounded(1);
-        if self.pending.send(Some(tx)).is_ok() {
-            let _ = rx.recv();
+        if self.pending.send(Some(tx)).is_err() || rx.recv().is_err() {
+            *self.fault.lock() = Some("The deck settings writer stopped.".into());
         }
     }
     fn error(&self) -> Option<String> {
@@ -73,7 +73,9 @@ pub(crate) fn open(root: &Path) -> Result<Profile> {
     let (pending, rx) = bounded::<Option<Sender<()>>>(1);
     let data = latest.clone();
     let error = fault.clone();
-    let mut written = value.clone();
+    // A loaded snapshot may already include repaired values or legacy MIDI
+    // imports that have never reached decks.json. Save it on the first flush.
+    let mut written = None;
     thread::Builder::new()
         .name("deck-preferences".into())
         .spawn(move || {
@@ -88,10 +90,10 @@ pub(crate) fn open(root: &Path) -> Result<Profile> {
                     }
                 }
                 let next = data.lock().clone();
-                if next != written {
+                if written.as_ref() != Some(&next) {
                     ready = Instant::now() + Duration::from_millis(500);
                     match save(&path, &next) {
-                        Ok(()) => written = next,
+                        Ok(()) => written = Some(next),
                         Err(e) => {
                             *error.lock() = Some(format!("Could not save deck preferences. {e}"))
                         }
@@ -201,7 +203,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();
         let out = p.get().offline().mix.board.output;
-        assert!(out.compressor && out.makeup > 0. && out.ceiling <= -1.);
+        assert!(out.compressor && out.ceiling <= -1.);
+        assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -1.));
+        assert!(!out.upward && !out.multiband && out.rider && out.rider_max == 0.);
         p.output(MasterBus {
             compressor: false,
             ..out
@@ -284,6 +288,8 @@ mod tests {
         p.change(Choice::TrayAsk, false);
         assert!(p.get().smart_load);
         p.change(Choice::SmartLoad, false);
+        assert!(!p.get().jog_breaks_sync);
+        p.change(Choice::JogBreaksSync, true);
         assert!(!p.get().live_eject);
         p.change(Choice::LiveEject, true);
         p.change(Choice::Sync, true);
@@ -300,6 +306,7 @@ mod tests {
         let x = p.get();
         assert!(x.live_eject);
         assert!(!x.smart_load);
+        assert!(x.jog_breaks_sync);
         assert!(!x.confirm_close);
         assert!(x.keep_in_tray && !x.tray_ask);
         assert!(x.load(2).lock && x.load(2).sync);

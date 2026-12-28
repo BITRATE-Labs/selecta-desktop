@@ -51,10 +51,70 @@ param(
     [string]$Exe=(Join-Path $env:LOCALAPPDATA 'Programs/Selecta/Selecta.exe')
 )
 $ErrorActionPreference='Stop'
-$path=Join-Path $env:LOCALAPPDATA 'Selecta/Data/agent-local.json'
+
+# Mirror the launcher's installed, portable and staged layouts. A single
+# invocation stays with one profile even while waiting for a new window.
+function Get-SelectaDataRoot([string]$Program) {
+    $folder=Split-Path -Parent ([IO.Path]::GetFullPath($Program))
+    if ((Split-Path -Leaf $folder) -cmatch '^[0-9a-f]{64}$') {
+        $versions=Split-Path -Parent $folder
+        $launcher=Split-Path -Parent $versions
+        if ((Split-Path -Leaf $versions) -ceq 'Versions' -and [IO.File]::Exists((Join-Path $launcher 'Selecta.exe'))) {
+            $folder=$launcher
+        }
+    }
+    if ($folder -eq (Join-Path $env:LOCALAPPDATA 'Programs/Selecta') -and [IO.File]::Exists((Join-Path $folder 'Selecta.install'))) {
+        return Join-Path $env:LOCALAPPDATA 'Selecta/Data'
+    }
+    Join-Path $folder 'Data'
+}
+
+function Assert-SelectaStorage([string]$Location, [bool]$Folder) {
+    $item=Get-Item -LiteralPath $Location -Force
+    if ($item.PSIsContainer -ne $Folder -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected link or file in Selecta profile storage.'
+    }
+}
+
+function Get-SelectaProfile([string]$Base) {
+    $entry=@{Root=$Base;Revision=[uint64]0}
+    if (!(Test-Path -LiteralPath $Base)) { return $entry }
+    Assert-SelectaStorage $Base $true
+    $file=Join-Path $Base 'profiles.json'
+    $profiles=Join-Path $Base 'Profiles'
+    if (!(Test-Path -LiteralPath $file)) {
+        if (Test-Path -LiteralPath $profiles) { throw 'The Selecta profile list is missing.' }
+        return $entry
+    }
+    Assert-SelectaStorage $file $false
+    if ((Get-Item -LiteralPath $file -Force).Length -gt 32768) { throw 'The Selecta profile list is too large.' }
+    $index=Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $id=[string]$index.current
+    if ($index.version -ne 1 -or $index.items[0].id -cne 'default' -or
+        @($index.items | Where-Object { $_.id -ceq $id }).Count -ne 1) {
+        throw 'Invalid Selecta profile list.'
+    }
+    $entry.Revision=[uint64]$index.revision
+    if ($id -ceq 'default') { return $entry }
+    if ($id -cnotmatch '\A[0-9a-f]{32}\z') { throw 'Invalid Selecta profile ID.' }
+    Assert-SelectaStorage $profiles $true
+    $target=Join-Path $profiles $id
+    Assert-SelectaStorage $target $true
+    $entry.Root=$target
+    $entry
+}
+
+$dataRoot=Get-SelectaDataRoot $Exe
+$selected=Get-SelectaProfile $dataRoot
+$path=Join-Path $selected.Root 'agent-local.json'
 
 function Read-Address {
+    $current=Get-SelectaProfile $dataRoot
+    if ($current.Root -ne $selected.Root -or $current.Revision -ne $selected.Revision) {
+        throw 'The active Selecta profile changed. Run the command again.'
+    }
     if (!(Test-Path -LiteralPath $path)) { throw 'No local agent address. Enable Agent control in Selecta under Settings > Privacy.' }
+    Assert-SelectaStorage $path $false
     try {
         $address=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
         $port=[int]$address[0]
@@ -121,7 +181,7 @@ function Show-Room($room) {
 
 # Selecta holds this lock while it is only a tray icon.
 function Test-Tray {
-    $lock=Join-Path (Split-Path $path) 'tray.lock'
+    $lock=Join-Path $dataRoot 'tray.lock'
     if (!(Test-Path -LiteralPath $lock)) { return $false }
     $file=[IO.File]::Open($lock,'Open','ReadWrite','ReadWrite')
     try { $file.Lock(0,1); $false } catch { $true } finally { $file.Dispose() }

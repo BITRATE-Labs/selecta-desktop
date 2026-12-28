@@ -103,6 +103,63 @@ fn phrase_marks_stay_at_the_boundary_when_bass_is_delayed() {
 }
 
 #[test]
+fn a_quiet_start_can_shorten_one_drop_without_shifting_the_next_one() {
+    const BAR: usize = 400;
+    let mut bins = signal(160., 0., 112, 0, 0);
+    // Keep the opening groove going for two extra bars. Unlike delayed
+    // bass, the mids and the low end enter together on the later beat.
+    bins.copy_within(0..2 * BAR, 16 * BAR);
+    let a = run(&bins);
+    let first = a.cues.iter().find(|p| p.kind == Kind::Drop).unwrap();
+    assert!(near(first.at, 72. * beat(a.bpm)), "{a:?}");
+    assert!(first.bass_at.is_none());
+    assert!(
+        a.cues
+            .iter()
+            .any(|p| p.kind == Kind::Drop && near(p.at, 192. * beat(a.bpm)))
+    );
+}
+
+#[test]
+fn a_false_start_does_not_move_the_rest_of_the_arrangement_back_two_bars() {
+    const BAR: usize = 400;
+    let mut bins = signal(160., 0., 128, 0, 2);
+    // A one-bar accent on the earlier grid precedes the real drop.
+    // Every sustained change, including the breaks, follows the later grid.
+    let early = signal(160., 0., 128, 0, 0);
+    let accent = 16 * BAR..17 * BAR;
+    bins[accent.clone()].copy_from_slice(&early[accent]);
+    let a = run(&bins);
+    for section in 1..=7 {
+        let kind = if section % 2 == 1 {
+            Kind::Drop
+        } else {
+            Kind::Break
+        };
+        let at = f64::from(section * 64 + 8) * beat(a.bpm);
+        assert!(
+            a.cues
+                .iter()
+                .any(|p| near(p.at, at) && p.kind == kind && p.bass_at.is_none()),
+            "section {section}, {a:?}"
+        );
+    }
+}
+
+#[test]
+fn a_steady_fractional_pulse_stays_on_beat_to_the_end() {
+    // A tiny adjustment matters over several minutes.
+    for tempo in [123.98, 128.01, 170.03, 174.0, 174.02, 174.12, 175.99] {
+        let bars = 112;
+        let lead = 0.275;
+        let detected = run(&signal(tempo, lead, bars, 0, 0));
+        let end = |bpm| lead * HZ + (bars * 4) as f64 * beat(bpm);
+        let drift = (end(tempo) - end(detected.bpm)).abs() / HZ;
+        assert!(drift < 0.008, "{tempo} became {} ({drift} s)", detected.bpm);
+    }
+}
+
+#[test]
 fn a_tag_keeps_its_count_unless_it_is_wrong() {
     let a = run(&signal(174., 0.31, 128, 0, 7));
     let row = |bpm| Entry {
@@ -131,6 +188,12 @@ fn a_tag_keeps_its_count_unless_it_is_wrong() {
     assert_eq!(cut.grid_on(&row(87.)).unwrap().bpm, 87.5);
     assert!(a.grid_on(&row(116.)).is_none());
     assert_eq!(a.grid_on(&row(109.)).unwrap().bpm, 174.);
+    let precise = Analysis {
+        bpm: 174.02,
+        ..a.clone()
+    };
+    assert_eq!(precise.grid_on(&row(174.)).unwrap().bpm, 174.02);
+    assert_eq!(precise.grid_on(&row(87.)).unwrap().bpm, 87.01);
     let mut gridded = row(174.);
     gridded.has_grid = true;
     assert!(a.grid_on(&gridded).is_none());

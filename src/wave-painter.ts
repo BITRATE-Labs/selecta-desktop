@@ -5,8 +5,10 @@ import {
   bandLevels,
   bandReach,
   classicBands,
+  detailOf,
   heldBands,
   keepSwings,
+  previewGroups,
   rgbColumn,
   rgbOverview,
   stackedBands,
@@ -34,7 +36,15 @@ export type Lane = WaveId & {
   cue: number;
   markers: boolean;
   sections?: WaveSection[];
-  mixTags?: { at: number; color: string }[];
+  mixTags?: {
+    at: number;
+    color: string;
+    offMaster?: true;
+    mix?: import("./mix-snapshot").MixSnapshot;
+  }[];
+  /** Locally detected vocal regions, in source frames. */
+  vocals?: [number, number][];
+  vocalColor?: string;
   half?: boolean;
   points: { at: number; hot: boolean; art?: CueArt }[];
   /** Only the DJ's desk supplies this layer. Public pictures stay full height. */
@@ -49,6 +59,7 @@ export type Lane = WaveId & {
   overview: boolean;
 };
 type Surface = OffscreenCanvas | HTMLCanvasElement;
+const noLayer = new Float32Array();
 function surface(width: number, height: number): Surface {
   if (typeof OffscreenCanvas !== "undefined")
     return new OffscreenCanvas(width, height);
@@ -56,6 +67,69 @@ function surface(width: number, height: number): Surface {
   canvas.width = width;
   canvas.height = height;
   return canvas;
+}
+
+// When a measured bin spans multiple device pixels, trace its high and low
+// at the actual sample centre. Repeating the pair at each column would turn
+// one bass cycle into several wide rectangles.
+function traceSwings(
+  ctx: Context,
+  sample: NonNullable<ReturnType<typeof swingColumn>>,
+  origin: number,
+  step: number,
+  data: Bands,
+  width: number,
+  base: number,
+  half: boolean,
+) {
+  // Include one point beyond each edge so consecutive strips meet. At the
+  // actual ends of the recording, extend only as far as the audio.
+  const detail = detailOf(data);
+  const ratio = detail ? (2 * detail.length) / data.length : 1;
+  const count = detail ? detail.length / 2 : data.length / 4;
+  origin *= ratio;
+  step *= ratio;
+  const preview = previewGroups(data);
+  const guard = preview?.stride ?? 1;
+  const first = Math.max(-1, Math.floor(origin - guard));
+  const last = Math.min(count, Math.ceil(origin + width * step + guard));
+  const below = new Float32Array(2 * (last - first + 2));
+  let n = 0,
+    previous = 0;
+  function point(x: number, high: number, low: number) {
+    ctx.lineTo(x, base - high);
+    below[n++] = x;
+    below[n++] = low;
+  }
+  for (let i = first; i <= last;) {
+    const size = preview && i >= 0 && i < count ? preview.width(i) : 1;
+    const x = (Math.max(0, Math.min(count, i + size / 2)) - origin) / step;
+    const at = Math.max(0, Math.min(count - 1, i));
+    const [top, bottom] = sample(at / ratio, (at + 1) / ratio);
+    const height = half
+      ? base * Math.max(Math.abs(top), Math.abs(bottom))
+      : Math.max(base * top, 0.5 + base * bottom);
+    // A preview peak can represent several bins. Never extend its attack
+    // into the quieter block that came before it.
+    if (size > 1 && n && height > previous)
+      point((i - origin) / step, previous, below[n - 1]);
+    point(
+      x,
+      height,
+      half ? base : base - Math.min(base * bottom, base * top - 0.5),
+    );
+    previous = height;
+    i += size;
+  }
+  for (let i = n - 2; i >= 0; i -= 2) ctx.lineTo(below[i], below[i + 1]);
+}
+
+function bandLayers(n: number, mode: WaveColor) {
+  const separate = mode === "3band" || mode === "3band-classic";
+  const lows = separate ? new Float32Array(n) : noLayer,
+    mids = separate ? new Float32Array(n) : noLayer,
+    highs = separate ? new Float32Array(n) : noLayer;
+  return { lows, mids, highs };
 }
 
 export function drawWave(
@@ -73,11 +147,13 @@ export function drawWave(
   reference?: Bands,
   ghost = false,
   half = false,
+  deviceScale = 1,
 ) {
   const count = data.length / 4;
-  const gain = fitQuiet ? waveScale(reference ?? data) : 1;
-  const levels = fitQuiet ? bandLevels(reference ?? data) : undefined;
-  const reach = fitQuiet ? bandReach(reference ?? data) : undefined;
+  const source = reference ?? data;
+  const gain = fitQuiet ? waveScale(source) : 1;
+  const levels = fitQuiet ? bandLevels(source) : undefined;
+  const reach = fitQuiet ? bandReach(source) : undefined;
   const step = ((span / len) * count) / w;
   const origin = (start / len) * count;
   // Upper half rises from the bottom edge with twice the vertical reach.
@@ -86,17 +162,19 @@ export function drawWave(
   const first = Math.max(0, Math.floor(-origin / step)),
     end = Math.min(n, Math.ceil((count - origin) / step));
   if (first >= end) return;
-  const outer = new Float32Array(n);
   // The sound itself differs above and below the middle line.
   const swing =
     !tiny && (mode === "rgb" || mode === "deck")
       ? swingColumn(data, gain, reference)
       : undefined;
-  const under = swing && !half ? new Float32Array(n) : outer;
-  const lows = new Float32Array(n),
-    mids = new Float32Array(n),
-    highs = new Float32Array(n);
-  const inks = mode === "rgb" ? new ImageData(n, 1) : undefined;
+  const rgb = mode === "rgb";
+  const detail = rgb ? detailOf(data) : undefined;
+  const stride = detail ? (step * (2 * detail.length)) / data.length : step;
+  const magnified = rgb && stride < deviceScale && swing;
+  const outer = magnified ? noLayer : new Float32Array(n);
+  const under = swing && !half && !magnified ? new Float32Array(n) : outer;
+  const { lows, mids, highs } = bandLayers(n, mode);
+  const inks = rgb && !ghost ? new ImageData(n, 1) : undefined;
   // 1,600 frames are 33 ms, about one and a half cycles of a low bass note.
   const bassSpan = (1600 / len) * count,
     tintSpan = (576 / len) * count;
@@ -113,49 +191,75 @@ export function drawWave(
       : undefined;
   // Both of these nest the bands, so each edge is one plain outline.
   const nested = mode === "3band-classic" || (mode === "3band" && tiny);
-  for (let x = first; x < end; x++) {
-    const a = origin + x * step,
-      b = a + step;
-    if (mode === "deck" || inks) {
-      if (swing) {
-        const [top, bottom] = swing(a, b);
-        if (half) outer[x] = base * Math.max(Math.abs(top), Math.abs(bottom));
-        else {
-          // Deck colour is a solid shape. RGB leaves the gaps open.
-          const least = inks ? -base : 0;
-          outer[x] = Math.max(least, base * top);
-          under[x] = Math.max(least, -base * bottom);
-        }
-        if (!inks) continue;
-      }
-      const { height, ink } = tiny
-        ? rgbOverview(data, a, b, gain)
-        : rgbColumn(data, a, b, gain, bassSpan, tintSpan);
+  if (mode === "deck" || rgb) sampleWave();
+  else sampleBands();
+
+  function sampleSwing(x: number, [top, bottom]: readonly number[]) {
+    if (half) {
+      outer[x] = base * Math.max(Math.abs(top), Math.abs(bottom));
+      return;
+    }
+    // Deck colour is a solid shape. RGB leaves the gaps open.
+    const least = rgb ? -base : 0;
+    outer[x] = Math.max(least, base * top);
+    under[x] = Math.max(least, -base * bottom);
+  }
+
+  function sampleWave() {
+    // The magnified ghost uses traceSwings directly and needs no colour row.
+    if (magnified && !inks) return;
+    const envelope = magnified ? undefined : swing;
+    const shapeOnly = !!swing && !inks;
+    const sampleColor: typeof rgbColumn = tiny ? rgbOverview : rgbColumn;
+    for (let x = first; x < end; x++) {
+      const a = origin + x * step,
+        b = a + step;
+      if (envelope) sampleSwing(x, envelope(a, b));
+      if (shapeOnly) continue;
+      const { height, ink } = sampleColor(data, a, b, gain, bassSpan, tintSpan);
       if (!swing) outer[x] = base * height;
       if (!inks) continue;
       inks.data.set(ink, x * 4);
       // A muted stem leaves no line across the full track behind it.
       inks.data[x * 4 + 3] = height && 255;
-      continue;
     }
-    const { low, mid, high } =
-      mode === "3band-classic"
-        ? classicBands(data, a, b, gain)
-        : held
-          ? bandHeights(held, a, b, reach)
-          : stackedBands(data, a, b, levels);
-    outer[x] = base * Math.max(low, mid, high);
-    lows[x] = base * low;
-    mids[x] = base * mid;
-    highs[x] = base * high;
   }
+
+  function sampleBands() {
+    for (let x = first; x < end; x++) {
+      const a = origin + x * step,
+        b = a + step;
+      const { low, mid, high } =
+        mode === "3band-classic"
+          ? classicBands(data, a, b, gain)
+          : held
+            ? bandHeights(held, a, b, reach)
+            : stackedBands(data, a, b, levels);
+      outer[x] = base * Math.max(low, mid, high);
+      lows[x] = base * low;
+      mids[x] = base * mid;
+      highs[x] = base * high;
+    }
+  }
+
   // Draw mirrored envelopes as continuous paths, with no per-bin DOM nodes.
   function outline(points: Float32Array, below = points) {
     ctx.beginPath();
-    ctx.moveTo(first, base);
-    for (let x = first; x < end; x++) ctx.lineTo(x, base - points[x]);
-    if (half) ctx.lineTo(end - 1, base);
-    else for (let x = end - 1; x >= first; x--) ctx.lineTo(x, base + below[x]);
+    if (open) {
+      ctx.moveTo(first, base - points[first]);
+      for (let x = first; x < end; x++) ctx.lineTo(x + 0.5, base - points[x]);
+      ctx.lineTo(end, base - points[end - 1]);
+      ctx.lineTo(end, base + below[end - 1]);
+      for (let x = end - 1; x >= first; x--)
+        ctx.lineTo(x + 0.5, base + below[x]);
+      ctx.lineTo(first, base + below[first]);
+    } else {
+      ctx.moveTo(first, base);
+      for (let x = first; x < end; x++) ctx.lineTo(x, base - points[x]);
+      if (half) ctx.lineTo(end - 1, base);
+      else
+        for (let x = end - 1; x >= first; x--) ctx.lineTo(x, base + below[x]);
+    }
     ctx.closePath();
   }
   function band(
@@ -169,28 +273,33 @@ export function drawWave(
     outline(points, below);
     ctx.fill();
   }
-  // Upright columns, since two neighbours may not overlap at all. Joined into
-  // one outline they still cost a single fill.
   function columns(paint: string | CanvasPattern, opacity: number) {
     ctx.beginPath();
-    for (let x = first; x < end; x++) {
-      const y = base - Math.max(outer[x], 0.5 - under[x]);
-      ctx.lineTo(x, y);
-      ctx.lineTo(x + 1, y);
-    }
-    for (let x = end - 1; x >= first; x--) {
-      const y = base + Math.max(under[x], 0.5 - outer[x]);
-      ctx.lineTo(x + 1, y);
-      ctx.lineTo(x, y);
-    }
+    if (magnified)
+      traceSwings(ctx, magnified, origin, step, data, w, base, half);
+    else outline(outer, under);
     ctx.closePath();
     ctx.globalAlpha = opacity;
     ctx.fillStyle = paint;
-    ctx.fill();
+    if (magnified) {
+      ctx.save();
+      ctx.clip();
+      ctx.fillRect(0, 0, n, h);
+      ctx.restore();
+    } else ctx.fill();
   }
-  const open = inks && under !== outer;
+  // Join the upper and lower edges separately through the pixel centres.
+  // A thin trace can travel across the centre without a gap or a vertical bar.
+  const open = rgb && under !== outer;
+  if (open) {
+    for (let x = first; x < end; x++) {
+      const radius = Math.max(0, (1 - outer[x] - under[x]) / 2);
+      outer[x] += radius;
+      under[x] += radius;
+    }
+  }
   if (ghost) {
-    if (open) columns("#a8c4df", 0.32);
+    if (magnified) columns("#a8c4df", 0.32);
     else band(outer, "#a8c4df", 0.32, under);
     ctx.globalAlpha = 1;
     return;
@@ -200,8 +309,8 @@ export function drawWave(
     const row = surface(n, 1);
     (row.getContext("2d") as Context).putImageData(inks, 0, 0);
     const colors = ctx.createPattern(row, "repeat-y")!;
-    if (open) columns(colors, 1);
-    else band(outer, colors, 1);
+    if (magnified) columns(colors, 1);
+    else band(outer, colors, 1, under);
     if (tiny) {
       // Rekordbox's overview darkens from the middle line out to the tips.
       const fade = ctx.createLinearGradient(0, 0, 0, 2 * base);
@@ -422,6 +531,7 @@ export class Painter {
         peaks,
         true,
         lane.half,
+        lane.scale,
       );
     if (ready && peaks.length)
       drawWave(
@@ -439,6 +549,7 @@ export class Painter {
         peaks,
         false,
         lane.half,
+        lane.scale,
       );
     if (!lane.half) {
       ctx.fillStyle = "#05080c52";

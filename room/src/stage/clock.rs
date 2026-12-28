@@ -10,9 +10,11 @@ mod members;
 mod mic;
 pub(super) use mic::{keep, prune};
 mod samples;
+mod split;
 mod studio;
 pub(super) use handoff::{Standby, standby};
 mod transfer;
+mod visits;
 use health::{Flow, Health};
 use members::Membership;
 use transfer::Slot;
@@ -264,6 +266,7 @@ struct Clock {
     board: Board,
     participants: BTreeMap<Actor, Peer>,
     members: Membership,
+    visits: visits::Visits,
     health: Health,
     turn: handoff::Turn,
     identities: HashMap<Cookie, Actor>,
@@ -381,13 +384,7 @@ impl Clock {
                 self.last_ping = now;
                 self.broadcast(&Msg::Ping(now), false);
                 self.expire();
-                if self.links.is_empty()
-                    || (self.turn.timing.hosted
-                        && !self
-                            .participants
-                            .values()
-                            .any(|p| p.person.connected && p.person.access != Access::Listener))
-                {
+                if !self.has_connected_dj() {
                     if seen.elapsed()
                         >= empty_timeout.max(if self.next == 0 {
                             Duration::from_secs(30)
@@ -478,6 +475,7 @@ impl Clock {
                 };
                 (who, self.upload(who, bytes, digest))
             }
+            Input::Download(..) => unreachable!("Only a guest unpacks audio"),
             Input::Json(pair, msg) => {
                 let Some(&who) = self.links.get(&pair) else {
                     return;
@@ -489,7 +487,13 @@ impl Clock {
             self.notice(who, e)
         }
     }
-    fn roster(&self) {
+    fn has_connected_dj(&self) -> bool {
+        self.participants
+            .values()
+            .any(|p| p.person.connected && p.person.access != Access::Listener)
+    }
+    fn roster(&mut self) {
+        self.send_visits();
         let people = self
             .participants
             .values()
@@ -504,6 +508,7 @@ impl Clock {
                     .listing
                     .as_ref()
                     .or(self.listener_name.as_ref())
+                    .filter(|_| self.has_connected_dj())
                     .map(|name| edge::Listing {
                         unlisted,
                         name: name.clone(),
@@ -546,7 +551,6 @@ impl Clock {
         };
         if !self.settings.reactions
             || !p.person.live
-            || (p.person.access == Access::Listener && p.person.name.is_empty())
             || p.reacted.is_some_and(|t| t + u64::from(RATE) > self.now)
             || self.reactions.1 >= 8
         {
@@ -641,9 +645,13 @@ impl Clock {
         self.pointers.forget(who);
         self.asks.retain(|a| *a != who);
         self.settings.deck_grants.retain(|a| *a != who);
+        if let Some(slots) = &mut self.settings.split_decks {
+            slots.remove(&who);
+        }
         let Some(peer) = self.participants.remove(&who) else {
             return;
         };
+        self.visits.departed(&peer.person);
         if self.turn.timing.leader == Some(who) {
             self.turn.timing.leader = None;
         }

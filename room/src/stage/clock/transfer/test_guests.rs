@@ -4,6 +4,37 @@ use super::*;
 pub(super) const OTHER: Actor = Actor::Dj(3);
 
 #[test]
+fn replay_borrows_spare_bandwidth_but_stops_on_a_late_link() -> Result<()> {
+    let (mut c, key) = played_regions()?;
+    for id in 3..=20 {
+        let who = Actor::Dj(id);
+        waiting_desktop(&mut c, who, key)?;
+        c.participants.get_mut(&who).unwrap().person.live = true;
+    }
+    let recovering = c.participants.get_mut(&OTHER).unwrap();
+    recovering.backfill = vec![(key, vec![[9, 12]])];
+    c.distribute()?;
+    let ordinary = Actor::Dj(4);
+    let next = c.participants[&OTHER].next_spare;
+    assert!(c.participants[&OTHER].receiving.contains(&(key, 9)));
+    assert!(next < c.now + spare_period(20));
+    assert!(c.participants[&ordinary].next_spare > c.now + spare_period(20));
+
+    c.now = next;
+    let peer = c.participants.get_mut(&OTHER).unwrap();
+    peer.rtt_usual = Some(30);
+    peer.rtt_seen = c.now;
+    peer.person.rtt_ms = 250;
+    c.distribute()?;
+    assert!(!c.participants[&OTHER].receiving.contains(&(key, 10)));
+    c.participants.get_mut(&OTHER).unwrap().person.rtt_ms = 30;
+    c.distribute()?;
+    assert!(c.participants[&OTHER].receiving.contains(&(key, 10)));
+    assert!(!c.participants[&ordinary].receiving.contains(&(key, 10)));
+    Ok(())
+}
+
+#[test]
 fn a_complete_transfer_starts_sending_again_as_soon_as_a_guest_needs_audio() -> Result<()> {
     let (mut c, key) = played_regions()?;
     assert!(c.delivered());

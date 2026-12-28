@@ -197,6 +197,11 @@ impl Desk {
         Ok(s.live.clone())
     }
     pub(super) fn cue_preview(&self, cmd: &str, v: &Value) -> Result<Value> {
+        let file = if cmd == "cue_listen" && v["library"] == true {
+            Some(self.lib.load(field(&v["preview"], "id")?)?)
+        } else {
+            None
+        };
         let mode = self.mode.lock();
         let s = mode.session()?;
         if cmd == "cue_stop" {
@@ -209,7 +214,11 @@ impl Desk {
             "Preview auto cues in offline practice"
         );
         self.preview_output(request.separate)?;
-        s.live.lock().listen_to_cue(request)?;
+        if let Some(clip) = file {
+            s.live.lock().listen_to_library_cue(request, clip)?;
+        } else {
+            s.live.lock().listen_to_cue(request)?;
+        }
         Ok(Value::Null)
     }
     pub(super) fn sample_command(&self, cmd: &str, v: &Value) -> Result<Value> {

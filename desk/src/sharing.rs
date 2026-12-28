@@ -9,6 +9,8 @@ pub struct Rights {
     pub dj: bool,
     pub download: bool,
     pub contribute: bool,
+    #[serde(default)]
+    pub organize: bool,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Item {
@@ -63,12 +65,18 @@ pub struct Track {
     pub has_grid: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
+    /// An occurrence within a personal playlist, including repeat plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_row: Option<String>,
+    /// Another DJ supplies this file. Empty while they're away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplier: Option<String>,
 }
 /// Whether another DJ's page of tracks may be shown. A missing file leaves
 /// its row out, so a page can hold less than it covers.
 pub fn valid_page(offset: usize, tracks: &[Track], next: Option<usize>) -> bool {
     let clean = |s: &str, n| s.chars().count() <= n && !s.chars().any(char::is_control);
-    let end = offset + PAGE_TRACKS;
+    let end = offset.saturating_add(PAGE_TRACKS);
     offset < 200_000
         && tracks.len() <= PAGE_TRACKS
         && next.is_none_or(|n| n > offset && n <= end)
@@ -76,9 +84,139 @@ pub fn valid_page(offset: usize, tracks: &[Track], next: Option<usize>) -> bool 
             clean(&t.title, 160)
                 && clean(&t.artist, 160)
                 && clean(&t.key, 32)
+                && t.room_row
+                    .as_ref()
+                    .is_none_or(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                && t.supplier.as_ref().is_none_or(|s| clean(s, 64))
                 && t.marks.validate(MAX_FRAMES).is_ok()
         })
 }
+/// Just enough to recognise a playable catalogue reference. Keep the
+/// source, the buyer's account and all local tags on the owner's desk.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct RoomCopy {
+    pub number: u64,
+    pub id: Id,
+    /// Zero when no reliable duration is available.
+    pub seconds: u32,
+}
+
+/// A page is small enough to fit between control changes on a slow link.
+pub const COPY_PAGE: usize = 128;
+pub const COPY_LIMIT: usize = 200_000;
+
+#[derive(Default)]
+pub struct CopyRequest {
+    expected: Option<(u64, usize)>,
+}
+
+impl CopyRequest {
+    pub fn start(&mut self, revision: u64) -> Message {
+        self.expected = Some((revision, 0));
+        Message::FindCopies {
+            revision,
+            offset: 0,
+        }
+    }
+
+    /// Only accept the requested page of this DJ's current sharing grant.
+    pub fn accept(&mut self, page: &CopyPage) -> bool {
+        if self.expected != Some((page.revision, page.offset)) || !page.valid() {
+            return false;
+        }
+        self.expected = page.next.map(|n| (page.revision, n));
+        true
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CopyPage {
+    pub revision: u64,
+    pub offset: usize,
+    pub rows: Vec<RoomCopy>,
+    pub next: Option<usize>,
+}
+impl CopyPage {
+    fn valid(&self) -> bool {
+        self.offset < COPY_LIMIT
+            && self.rows.len() <= COPY_PAGE
+            && self
+                .next
+                .is_none_or(|n| n < COPY_LIMIT && n == self.offset + COPY_PAGE)
+            && self
+                .rows
+                .iter()
+                .all(|row| (1..=9_999_999_999).contains(&row.number))
+    }
+
+    pub fn following(&self) -> Option<Message> {
+        self.next.map(|offset| Message::FindCopies {
+            revision: self.revision,
+            offset,
+        })
+    }
+}
+
+/// A contributor can offer a label for an exact file. Device identity and
+/// playback rights are established separately by the room.
+#[derive(Serialize, Deserialize)]
+pub struct Contribution {
+    pub id: Id,
+    pub title: String,
+    pub artist: String,
+    pub key: String,
+    pub bpm: Option<f64>,
+    pub seconds: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PlaylistRow {
+    pub id: Id,
+    pub row: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PlaylistChange {
+    Append {
+        ids: Vec<Id>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tracks: Vec<Contribution>,
+    },
+    Move {
+        row: PlaylistRow,
+        anchor: PlaylistRow,
+        after: bool,
+    },
+    Remove {
+        rows: Vec<PlaylistRow>,
+    },
+    Undo {
+        removal: u32,
+    },
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistResult {
+    Saved,
+    Duplicate,
+    Stale,
+    Denied,
+    Failed,
+}
+
+impl Message {
+    pub fn add_request(v: &serde_json::Value) -> anyhow::Result<Self> {
+        let ids: Vec<Id> = crate::field(v, "ids")?;
+        anyhow::ensure!((1..=128).contains(&ids.len()), "Choose up to 128 tracks");
+        Ok(Self::Add {
+            key: crate::field(v, "key")?,
+            ids,
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Message {
@@ -102,6 +240,12 @@ pub enum Message {
         revision: u64,
         offset: usize,
     },
+    /// The requester never transmits the contents of their own playlist.
+    FindCopies {
+        revision: u64,
+        offset: usize,
+    },
+    Copies(CopyPage),
     Fetch {
         revision: u64,
         key: String,
@@ -138,10 +282,77 @@ pub enum Message {
     },
     /// The owner read the file behind this row and knows it by `file` now.
     /// Ask again with that. Nothing if the track is refused.
+    Playlist {
+        key: String,
+        request: u32,
+        revision: u64,
+        change: PlaylistChange,
+    },
+    CheckFiles {
+        check: u64,
+        ids: Vec<Id>,
+    },
+    AvailableFiles {
+        check: u64,
+        ids: Vec<Id>,
+    },
+    Withdraw,
+    Edited {
+        request: u32,
+        result: PlaylistResult,
+    },
     Opened {
         id: Id,
         file: Option<Id>,
     },
     Done,
     Denied,
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn unsolicited_stale_or_repeated_copy_pages_cannot_fill_a_playlist() {
+        let mut request = CopyRequest::default();
+        let mut page = CopyPage {
+            revision: 3,
+            offset: 0,
+            rows: vec![
+                RoomCopy {
+                    number: 9_999_999_999,
+                    id: Id([3; 32]),
+                    seconds: 163,
+                };
+                COPY_PAGE
+            ],
+            next: Some(COPY_PAGE),
+        };
+        assert!(!request.accept(&page));
+        request.start(4);
+        assert!(!request.accept(&page));
+        page.revision = 4;
+        page.rows[0].number = 0;
+        assert!(!request.accept(&page));
+        page.rows[0].number = 123;
+        assert!(request.accept(&page));
+        assert!(!request.accept(&page));
+        let bytes = serde_json::to_vec(&Message::Copies(page)).unwrap();
+        assert!(bytes.len() < PAGE_BYTES);
+        let Message::Copies(mut page) = serde_json::from_slice(&bytes).unwrap() else {
+            panic!()
+        };
+        assert!(matches!(
+            page.following(),
+            Some(Message::FindCopies {
+                revision: 4,
+                offset: COPY_PAGE
+            })
+        ));
+        page.offset = COPY_PAGE;
+        page.next = None;
+        assert!(request.accept(&page));
+        assert!(!request.accept(&page));
+    }
 }

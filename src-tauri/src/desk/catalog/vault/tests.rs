@@ -44,6 +44,95 @@ fn until(what: impl Fn() -> bool) {
 }
 
 #[test]
+fn vault_transfers_preserve_the_recording_reserve_even_for_an_idle_deck() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let id = add(&one, &home.path().join("fixture.wav"), 1, 1);
+    let path = one.root.join("Selecta");
+    one.recordings.place(&path, 1 << 30);
+    let upload = ask(&one, json!({"op":"keep","ids":[id]}));
+    assert_eq!(steps(&upload), ["failed"]);
+    assert!(
+        upload["transfers"][0]["note"]
+            .as_str()
+            .unwrap()
+            .contains("recording")
+    );
+    assert!(fake.held.lock().log.is_empty());
+    one.recordings.place(&path, 4u64 << 30);
+    assert_eq!(steps(&ask(&one, json!({"op":"retry"}))), ["done"]);
+    let (_other, two) = desk(&fake);
+    let listing = ask(&two, json!({"op":"list"}));
+    let entry = &listing["folders"][0]["entries"][0]["entry"];
+    two.recordings.place(&two.root.join("Selecta"), 1 << 30);
+    let download = ask(&two, json!({"op":"get","entries":[entry]}));
+    assert_eq!(steps(&download), ["failed"]);
+    assert!(!two.has(id));
+}
+
+#[test]
+fn vault_sync_is_opt_in_account_scoped_and_survives_restart() -> Result<()> {
+    let fake = Fake::start();
+    let (home, desk) = desk(&fake);
+    let member = desk.services.selecta_member().unwrap();
+    let id = add(&desk, &home.path().join("fixture.wav"), 1, 4);
+    let read = || json!({"op":"plan","member":member});
+    let empty = ask(&desk, read());
+    assert_eq!(empty["whole"], false);
+    let mut write = read();
+    write["edit"] = json!({"whole":true,"uploads":[id,id],"downloads":["entry"],"playlists":["mine-3","mine-2","mine-2"]});
+    let saved = ask(&desk, write.clone());
+    assert_eq!(saved["uploads"], json!([id]));
+    assert_eq!(saved["playlists"], json!(["mine-2", "mine-3"]));
+    assert_eq!(saved["downloads"], json!(["entry"]));
+    assert_eq!(saved["whole"], true);
+    write["edit"] = json!({"paused":true});
+    ask(&desk, write.clone());
+    assert!(
+        desk.dispatch(json!({"cmd":"selecta_vault","op":"plan","edit":{"whole":true}}))
+            .is_err()
+    );
+    assert!(
+        desk.dispatch(
+            json!({"cmd":"selecta_vault","op":"plan","member":"different","edit":{"paused":false}})
+        )
+        .is_err()
+    );
+    assert!(desk.dispatch(json!({"cmd":"selecta_vault","op":"plan","member":member,"edit":{"whole":false,"uploads":["bad"]}})).is_err());
+    drop(desk);
+    NEXT.set(Some(fake.services()));
+    let desk = Desk::new(
+        home.path().join("Data"),
+        home.path().to_owned(),
+        "vault-test".into(),
+    )?;
+    let resumed = ask(&desk, read());
+    assert_eq!(resumed["paused"], true);
+    assert_eq!(resumed["whole"], true);
+    assert_eq!(resumed["uploads"], json!([id]));
+    write["edit"] = json!({"whole":false,"paused":false,"uploaded":[id],"downloaded":["entry"],"unfollow":["mine-2","mine-3"]});
+    assert_eq!(ask(&desk, write), empty);
+    assert!(
+        fake.held.lock().log.is_empty(),
+        "changing the sync plan alone never transfers a file"
+    );
+    Ok(())
+}
+
+#[test]
+fn vault_queue_coalesces_repeats_even_across_selections() {
+    let fake = Fake::start();
+    let (home, desk) = desk(&fake);
+    let id = add(&desk, &home.path().join("fixture.wav"), 1, 2);
+    desk.vault.lock().running = true;
+    for _ in 0..2 {
+        ask(&desk, json!({"op":"keep","ids":[id,id]}));
+    }
+    assert_eq!(steps(&ask(&desk, json!({"op":"status"}))), ["waiting"]);
+    assert!(fake.held.lock().log.is_empty());
+}
+
+#[test]
 fn a_playlist_goes_up_without_its_private_track_and_arrives_with_cues() {
     let fake = Fake::start();
     let (home, one) = desk(&fake);
@@ -138,7 +227,13 @@ fn a_playlist_goes_up_without_its_private_track_and_arrives_with_cues() {
     assert!(notes.keeps(shared::Field::Grid));
     drop(data);
     let hidden = &shelf["folders"][1]["entries"][0];
-    ask(&two, json!({"op":"get","entries":[hidden["entry"]]}));
+    let owner = two.services.selecta_member().unwrap();
+    let mut pick =
+        json!({"cmd":"selecta_vault","op":"fetch","member":owner,"id":a,"entry":hidden["entry"]});
+    assert!(two.dispatch(pick.clone()).is_err());
+    pick["id"] = json!(c);
+    let local = two.dispatch(pick).unwrap();
+    assert_eq!(local, json!({"id":c,"private":true}));
     assert!(two.data.lock().catalog.protected(c));
     // Another member's cues are left alone.
     let other = json!({"grid":null,"cues":null});
@@ -150,7 +245,28 @@ fn a_playlist_goes_up_without_its_private_track_and_arrives_with_cues() {
     assert!(two.collection()["catalog"].get("selecta_vault").is_none());
 }
 #[test]
-fn a_playing_deck_holds_the_queue_and_stopping_can_be_undone() {
+fn locking_a_track_during_a_vault_upload_prevents_publication() {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let id = add(&one, &home.path().join("Audio.wav"), 12, 1);
+    fake.held.lock().slow = 24;
+    let working = one.clone();
+    let job = thread::spawn(move || ask(&working, json!({"op":"keep","ids":[id]})));
+    until(|| {
+        ask(&one, json!({"op":"status"}))["transfers"][0]["done"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    });
+    one.library_request("privacy", &json!({"id":id,"private":true}))
+        .unwrap();
+    let state = job.join().unwrap();
+    assert_eq!(steps(&state), ["failed"]);
+    assert!(fake.held.lock().entries.is_empty());
+    assert!(fake.held.lock().objects.is_empty());
+}
+
+#[test]
+fn vault_keeps_moving_during_playback_and_in_a_room_even_after_a_stop() {
     let fake = Fake::start();
     let (home, one) = desk(&fake);
     let a = add(&one, &home.path().join("One.wav"), 12, 1);
@@ -164,6 +280,7 @@ fn a_playing_deck_holds_the_queue_and_stopping_can_be_undone() {
         deck.length = if on { usize::MAX >> 16 } else { 0 };
         deck.playing = on;
     };
+    play(true);
     let working = one.clone();
     let job = thread::spawn(move || ask(&working, json!({"op":"keep","ids":[a, b]})));
     let status = || ask(&one, json!({"op":"status"}));
@@ -172,29 +289,29 @@ fn a_playing_deck_holds_the_queue_and_stopping_can_be_undone() {
             .as_u64()
             .is_some_and(|n| n > 0)
     });
-    play(true);
-    until(|| status()["paused"] == true);
-    thread::sleep(Duration::from_millis(600));
-    assert_eq!(status()["paused"], true);
+    assert_eq!(status()["background"], true);
+    let first = status()["transfers"][0]["done"].as_u64().unwrap();
+    until(|| status()["transfers"][0]["done"].as_u64().unwrap() > first);
     assert!(fake.held.lock().entries.is_empty());
-    // A room holds it too.
-    play(false);
     let room = |role| {
         let mode = one.mode.lock();
         mode.session().unwrap().status.lock().role = role;
     };
     room(Actor::Host);
     assert!(!one.quiet());
-    // Stop everything while it waits, then change your mind.
+    // Stop mid-file. Neither the room nor the playing deck has to stop.
     ask(&one, json!({"op":"stop"}));
     let state = job.join().unwrap();
     assert_eq!(steps(&state), ["stopped", "stopped"]);
     assert!(fake.held.lock().objects.is_empty());
-    room(Actor::Solo);
     fake.held.lock().slow = 0;
     let state = ask(&one, json!({"op":"retry"}));
     assert_eq!(steps(&state), ["done", "done"]);
+    assert_eq!(state["background"], false);
     assert_eq!(fake.held.lock().objects.len(), 2);
+    play(false);
+    assert!(!one.quiet());
+    room(Actor::Solo);
 }
 #[test]
 fn a_track_whose_file_is_gone_comes_back_and_keeps_its_own_details() {

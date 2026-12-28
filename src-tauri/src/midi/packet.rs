@@ -11,6 +11,9 @@ pub struct Key {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Gesture {
+    /// Secondary logical deck for a routed pair or Beat FX channel selector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<usize>,
     pub target: String,
     pub value: f64,
     pub down: bool,

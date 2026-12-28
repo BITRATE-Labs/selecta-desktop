@@ -282,6 +282,9 @@ impl Clock {
             "The decks changed. Try again when ready."
         );
         let state = State {
+            visits: self.visits.entries.clone(),
+            split_decks: self.settings.split_decks.clone(),
+            open_control: self.settings.open_control,
             loaded_by: self.loaded_by.clone(),
             cue_maps: self.cue_maps.clone(),
             at: self.now,
@@ -367,6 +370,10 @@ impl Clock {
         self.next_key = state.next_key;
         self.order = state.order;
         self.members.next_poll = state.next_poll;
+        self.visits.entries = state.visits;
+        self.settings.split_decks = state.split_decks;
+        self.settings.open_control = state.open_control;
+        self.visits.changed = true;
         for (at, i, who, m) in state.future {
             self.future.insert((at, i), (who, m));
         }

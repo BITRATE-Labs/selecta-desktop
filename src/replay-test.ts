@@ -6,6 +6,34 @@ function check(v: unknown, msg: string): asserts v {
   if (!v) throw Error(msg);
 }
 
+async function testReplayKeys(
+  bar: HTMLInputElement,
+  frames: number,
+  h: typeof harness,
+) {
+  const { until, sleep } = h;
+  const phase = document.documentElement.dataset;
+  bar.focus({ preventScroll: true });
+  phase.scrub = "space-play";
+  await until(
+    "Space keeps playing past the first half second",
+    ({ review }) => review?.playing && review.cursor >= 36_000,
+  );
+  phase.scrub = "space-pause";
+  const paused = await until(
+    "Space pauses",
+    ({ review }) => review && !review.playing,
+  );
+  await sleep(140);
+  const after = (await h.snap()).review!;
+  check(
+    !after.playing && after.cursor === paused.review!.cursor,
+    "Space repeated",
+  );
+  check(after.cursor < frames, "Playback ran to the end instead of pausing");
+  return after.cursor;
+}
+
 export async function testScrub(
   notes: Record<string, unknown>,
   h: typeof harness,
@@ -177,6 +205,8 @@ export async function testScrub(
   await until("cancelled preview", (s) => s.review?.cursor === 7200);
 
   await send("seek", { at: 0 });
+  notes.space = await testReplayKeys(bar, saved.info.frames, h);
+  await send("seek", { at: 0 });
   await click("listen");
   await until("playback", (s) => s.review?.playing);
   const start = await read();
@@ -233,5 +263,26 @@ export async function testScrub(
     resumedAfterMs: Math.round(performance.now() - releasedAt),
     seeks: playing.seeks - start.seeks,
   };
+  await click("listen");
+  await testRestart(saved.info.frames, h);
+}
+
+async function testRestart(frames: number, h: typeof harness) {
+  const { wait, click, until } = h;
+  await send("seek", { at: frames - 2400, playing: true });
+  await wait(
+    () =>
+      document.querySelector(".readouts [role=status]")?.textContent ===
+      "End of recording",
+    "end of recording notice",
+  );
+  const listen =
+    document.querySelector<HTMLButtonElement>('[data-id="listen"]')!;
+  check(listen.textContent?.includes("Restart"), "No restart action");
+  await click("listen");
+  await until(
+    "restarted",
+    ({ review }) => review?.playing && review.cursor < 48_000,
+  );
   await click("listen");
 }

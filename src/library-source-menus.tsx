@@ -1,3 +1,4 @@
+import { UnlockOption, UnlockTracks } from "./playlist-locks";
 import { openSharing } from "./sharing";
 import { queueKey } from "./smart-load";
 import type { ReactNode } from "react";
@@ -114,7 +115,7 @@ function editPlaylist(
 }
 
 function playlistSharing(
-  { lib, menuAt, openBeatport, keepInVault }: SourceTreeModel,
+  { lib, menuAt, openBeatport, keepInVault, setUnlock }: SourceTreeModel,
   menu: PlaylistMenu,
 ) {
   const isPrivate = () => lib.catalog?.private_lists?.includes(menu.list.key);
@@ -167,26 +168,43 @@ function playlistSharing(
             Beatport tracks…
           </button>
         )}
-      <button
-        className="bare"
-        data-id="private-list"
-        onClick={() => {
-          const locked = isPrivate();
-          send("privacy", { key: menu.list.key, private: !locked })
-            .then(() => {
-              menuAt(undefined);
-              complain(
-                locked
-                  ? "Playlist lock removed"
-                  : "Private. Audio already shared stays in the room.",
-              );
-            })
-            .catch(complain);
-        }}
-      >
-        <Icon name={privateList ? "unlock" : "lock"} />
-        {privateList ? "Remove playlist lock" : "Keep playlist private"}
-      </button>
+      {!browserMusic.selectaFiles && (
+        <button
+          className="bare"
+          data-id="private-list"
+          data-hint={
+            privateList
+              ? "Remove this playlist’s protection. Separate track and playlist locks stay in place."
+              : "Protect this playlist, its tracks and exact audio copies throughout the library, including tracks added later."
+          }
+          onClick={() => {
+            const locked = isPrivate();
+            send("privacy", { key: menu.list.key, private: !locked })
+              .then(() => {
+                menuAt(undefined);
+                complain(
+                  locked
+                    ? "Playlist unlocked. Other locks stay in place."
+                    : "Playlist, tracks and exact copies protected. Audio already shared stays in the room.",
+                );
+              })
+              .catch(complain);
+          }}
+        >
+          <Icon name={privateList ? "unlock" : "lock"} />
+          {privateList ? "Remove playlist lock" : "Keep playlist private"}
+        </button>
+      )}
+      {!privateList && (
+        <UnlockOption
+          lib={lib}
+          list={menu.list}
+          open={(job) => {
+            menuAt(undefined);
+            setUnlock(job);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -211,6 +229,18 @@ function playlistOptions(tree: SourceTreeModel, menu: PlaylistMenu) {
     >
       <div className="trackOptions">
         <strong>{menu.list.name}</strong>
+        {!!menu.list.ids.length && (
+          <button
+            className="bare"
+            data-id="recommend-for-list"
+            onClick={() => {
+              menuAt(undefined);
+              tree.recommendFor(menu.list.key);
+            }}
+          >
+            <Icon name="smartSnap" size={14} /> Recommend tracks
+          </button>
+        )}
         {!browserMusic.selectaFiles && (
           <button
             className="bare"
@@ -397,6 +427,13 @@ export function SourceMenus({
         </Flyout>
       )}
       {menu && playlistOptions(tree, menu)}
+      {tree.unlock && (
+        <UnlockTracks
+          job={tree.unlock}
+          lib={tree.lib}
+          close={() => tree.setUnlock(undefined)}
+        />
+      )}
     </>
   );
 }

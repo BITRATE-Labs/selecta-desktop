@@ -173,6 +173,7 @@ mod tests {
     /// performance master bus, its fader low enough for the rider to lift.
     fn play(board: &mut Board, at: u64, seq: u64, deck: usize, key: Key, c: &Clip) -> Move {
         board.output = MasterBus::performance();
+        board.output.rider_max = 6.;
         let d = &mut board.decks[deck];
         d.id = c.id;
         d.length = c.frames();
@@ -303,7 +304,7 @@ mod tests {
         assert!(plain[0].0 >= -0.5 && plain[0].1 <= 0.5, "{plain:?}");
         assert!(same(&plain[1..]), "{plain:?}");
 
-        let lift = MasterBus::performance().rider_max;
+        let lift = 6.;
         let auto = compare(true)?;
         assert!(auto[0].1 < -3., "the host had lifted: {auto:?}");
         assert!(

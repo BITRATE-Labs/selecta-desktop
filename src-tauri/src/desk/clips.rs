@@ -275,6 +275,23 @@ impl Desk {
         });
         Ok(())
     }
+    fn clip_at(&self, id: u64) -> Result<Value> {
+        let (running, separate) = {
+            let device = self.audio.status.lock();
+            (device.running, device.separate)
+        };
+        let (at, interruption) = self.clip_player(|c| {
+            let position = c.position(id);
+            if position.is_some() && (!running || c.on_phones() != separate) {
+                c.cancel();
+            }
+            (position, c.interruption(id))
+        });
+        if let Some(reason) = interruption {
+            anyhow::bail!(reason);
+        }
+        Ok(json!(at))
+    }
     pub(super) fn clip_request(&self, cmd: &str, v: &Value) -> Result<Value> {
         if cmd == "clip_open" {
             return self.open_clip(v);
@@ -291,20 +308,7 @@ impl Desk {
             return Ok(Value::Null);
         }
         if cmd == "clip_at" {
-            let id = ticket(v)?;
-            let (running, separate) = {
-                let device = self.audio.status.lock();
-                (device.running, device.separate)
-            };
-            let at = self.clip_player(|c| {
-                let position = c.position(id);
-                if position.is_some() && (!running || c.on_phones() != separate) {
-                    c.cancel();
-                    return None;
-                }
-                position
-            });
-            return Ok(json!(at));
+            return self.clip_at(ticket(v)?);
         }
         let source = self.source_for(v)?;
         if cmd == "clip_wave" {
@@ -411,7 +415,7 @@ fn a_clip_plays_to_its_end_and_stops_when_asked() -> Result<()> {
     ask["at"] = json!(0);
     desk.clip_request("clip_preview", &ask)?;
     desk.audio.status.lock().separate = false;
-    assert_eq!(at()?, None);
+    assert!(at().unwrap_err().to_string().contains("audio output"));
     // A pending Play still names the headphones. A replacement pair of
     // speakers is also a different destination, even with the same settings.
     assert!(desk.clip_request("clip_preview", &ask).is_err());
@@ -442,7 +446,7 @@ fn a_clip_plays_to_its_end_and_stops_when_asked() -> Result<()> {
     desk.clip_request("clip_preview", &ask)?;
     assert!(at()?.is_some());
     desk.audio.status.lock().running = false;
-    assert_eq!(at()?, None);
+    assert!(at().unwrap_err().to_string().contains("audio output"));
     assert!(desk.clip_request("clip_preview", &ask).is_err());
     desk.audio.status.lock().running = true;
     ask["at"] = json!(frames);

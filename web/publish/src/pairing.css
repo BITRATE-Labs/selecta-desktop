@@ -1,0 +1,42 @@
+:root {
+  color-scheme: dark;
+  background: #101319;
+  color: #e6ebf5;
+  font:
+    100%/1.55 system-ui,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+}
+
+main {
+  width: min(27rem, 88vw);
+  padding: 1.5rem 0;
+}
+
+h1 {
+  font-size: 1.35rem;
+}
+
+h2 {
+  font-size: clamp(1.25rem, 7vw, 2.25rem);
+  color: #9de3dc;
+  text-align: center;
+  background: #1c212a;
+  padding: 0.65em 0;
+  letter-spacing: 0.045em;
+  border-radius: 0.35rem;
+}
+
+code {
+  user-select: all;
+}
+
+p {
+  color: #c3ccdb;
+}

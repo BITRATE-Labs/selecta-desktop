@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { Person, Role } from "./api";
 import { Icon, type Glyph } from "./icons";
+import { SelectaMark } from "./selecta-mark";
 import { Avatar } from "./room-people";
 import { isMark, SourceMark } from "./source-marks";
 import { isComputer } from "./computer-rows";
@@ -56,6 +57,7 @@ export function SourcePicture({ source }: { source: Source }) {
         />
       </span>
     );
+  if (key === "you") return <SelectaMark className="sourceMark" />;
   if (isMark(key)) return <SourceMark name={key} />;
   const icon = isComputer(key) ? "computer" : (icons[key] ?? "playlist");
   return <Icon name={icon} size={15} />;

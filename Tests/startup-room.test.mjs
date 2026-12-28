@@ -24,6 +24,9 @@ test("startup requires explicit complete settings and strips unrelated fields", 
     { ...preset, version: 2 },
     { ...preset, dj: " " },
     { ...preset, listed: 1 },
+    { ...preset, splitDecks: 1 },
+    { ...preset, offerTheme: 1 },
+    { ...preset, askLibrary: "yes" },
     { ...preset, openControl: undefined },
     { ...preset, requests: false, autoApprove: true },
   ])
@@ -73,10 +76,66 @@ function fixture() {
       Object.assign(settings, { listing: x.name, listed: "Listed" });
     else if (x.action === "listener_code")
       settings.listed = "Listener code active";
+    else if (x.action === "theme") settings.theme = x.theme;
     else settings[x.action] = x.enabled;
   }
   return { settings, s, sent, change };
 }
+test("startup confirms automatic deck assignment before publishing", async () => {
+  const f = fixture();
+  const p = { ...preset, splitDecks: true };
+  assert.deepEqual(readPreset(p), p);
+  await configureRoom(
+    p,
+    "expected",
+    async () => f.s,
+    async (change) => {
+      await f.change(change);
+      if (change.action === "split_decks") f.settings.split_decks = {};
+    },
+  );
+  assert.deepEqual(f.sent.slice(-2), ["split_decks", "listing"]);
+});
+test("a startup room waits for the offered palette before listing", async () => {
+  const opts = { ...preset, offerTheme: true, askLibrary: true };
+  assert.deepEqual(readPreset(opts), opts);
+  const theme = {
+    light: true,
+    colors: null,
+    decks: Array(8).fill([120, 190, 240]),
+    vocal: [55, 167, 210],
+  };
+  const fixtureWithTheme = () => {
+    const f = fixture();
+    f.settings.theme = null;
+    f.settings.ask_library = false;
+    return f;
+  };
+  const f = fixtureWithTheme();
+  const tick = async () => {};
+  await configureRoom(opts, "expected", async () => f.s, f.change, tick, theme);
+  assert.ok(f.sent.indexOf("theme") < f.sent.indexOf("listing"));
+  assert.deepEqual(f.settings.theme, theme);
+  assert.equal(f.settings.ask_library, true);
+  for (const mode of ["missing", "dropped", "disabled"]) {
+    const g = fixtureWithTheme();
+    if (mode === "missing") delete g.settings.theme;
+    const send = async (x) => {
+      if (x.action !== "theme") await g.change(x);
+    };
+    await assert.rejects(
+      configureRoom(
+        mode === "disabled" ? preset : opts,
+        "expected",
+        async () => g.s,
+        send,
+        tick,
+        theme,
+      ),
+    );
+    assert.ok(!g.sent.includes("listing"));
+  }
+});
 test("startup confirms access before either visibility choice", async () => {
   for (const listed of [true, false]) {
     const f = fixture();

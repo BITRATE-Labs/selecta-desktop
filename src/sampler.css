@@ -21,27 +21,6 @@
     border-left: 1px solid #3b4551;
   }
 }
-.instruments .bankModes:not(.extra) {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) 19px 18px 20px;
-}
-/* Keep all four modes text-only, including narrow pad banks. */
-.instruments .bankModes:not(.extra) button span:first-child {
-  display: none;
-}
-.instruments .bankModes:not(.extra) button span + span {
-  display: inline-flex;
-}
-.bankModes .samplerMode {
-  container: sampler-mode / inline-size;
-}
-@container sampler-mode (min-width: 4em) {
-  .instruments .bankModes:not(.extra) .samplerMode span:first-child {
-    display: inline-flex;
-  }
-  .instruments .bankModes:not(.extra) .samplerMode span + span {
-    display: none;
-  }
-}
 .bankKeys .customHit:before,
 .targetPads .customHit:before {
   content: "";
@@ -61,41 +40,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Give Hot Cue the extra space it needs. Stay below the 33rem cap on
-   unnamed pads so the tabs do not shift when the DJ switches pad modes. */
-@container bank (max-width:30rem) {
-  .instruments .bankModes:not(.extra) {
-    grid-template-columns: 1fr 1.5fr 1fr 1fr 17px 17px 18px;
-  }
-}
-@container bank (max-width:156px) {
-  .instruments .bankModes:not(.extra) {
-    grid-template-columns: 1fr 1.5fr 1fr 1fr 15px 15px;
-  }
-  .instruments .bankModes:not(.extra) button {
-    font-size: min(0.9rem, 6.4cqw);
-  }
-  .instruments .bankModes:not(.extra) .bankOptions {
-    display: none;
-  }
-}
 @container bank (max-width:140px) or ((max-width:156px) and (max-width:10rem)) {
-  .instruments .bankModes:not(.extra) {
-    grid-template-columns: 1fr 17px 17px 17px;
-  }
-  .instruments .bankModes:not(.extra) button {
-    font-size: min(0.95rem, 11cqw, 8.1cqh);
-    line-height: 1;
-    padding-bottom: 1px;
-  }
-  .instruments
-    .bankModes:not(.extra)
-    button:not([aria-pressed="true"], .padPage, .bankOptions) {
-    display: none;
-  }
-  .instruments .bankModes:not(.extra) .bankOptions {
-    display: flex;
-  }
   /* A coloured hot cue with room for an icon alone keeps its full name
      in the tooltip. Don't leave half of one letter beside the icon. */
   .instruments .bank.hot .bankKeys button:has(svg) span {
@@ -106,14 +51,6 @@
       display: block;
       font-size: 9px;
     }
-  }
-}
-@container bank (max-width:96px) {
-  .instruments .bankModes:not(.extra) {
-    grid-template-columns: 1fr 15px 15px;
-  }
-  .instruments .bankModes:not(.extra) .bankOptions {
-    display: none;
   }
 }
 dialog:has(.sampleEditor) {

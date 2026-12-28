@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
+import { releaseNotes } from "../Scripts/release-notes.mjs";
 import { viewFixture, openWindow, waitForPaint } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
 import { updates } from "./fake-updates.mjs";
@@ -75,8 +76,19 @@ try {
   assert.equal(await e(has(".audioNotice")), false);
   assert.equal(await e(`calls.includes("asio_drivers")`), false);
   await click("dialog[open] .primary");
+  const feature = "[data-id=feature-vault]";
+  const individual = async () => {
+    await until(has(feature));
+    await click("[data-id=feature-choose]");
+    await until("!" + has("dialog[open]"));
+    assert.equal(
+      await e('localStorage.getItem("selecta.feature.vault-sync-v1")'),
+      "done",
+    );
+  };
   await until(has(".audioNotice") + "&&" + has("[data-id=crash-notice]"));
 
+  assert.equal(await e(has(feature)), false);
   // Welcome asks for the DJ name only. Nothing it does changes Live load.
   const stored = `localStorage.getItem("selecta-room-name")||""`;
   const live = `JSON.parse(localStorage["test.settings"]).values["load.mode"] ?? "default"`;
@@ -110,6 +122,30 @@ try {
   await size(1440, 900);
   let before = await welcome();
   await shot("welcome-empty");
+  const bars = '[...document.querySelectorAll(".welcomeHeading rect")]';
+  const movement = await e(`(()=>{
+    const bars=${bars}, styles=bars.map(b=>getComputedStyle(b));
+    const measure=b=>{const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.height]};
+    const tests=bars.map(b=>{
+      const a=b.getAnimations()[0];
+      if(a?.playState!=="running")return false;
+      const {duration,delay}=a.effect.getTiming();
+      a.pause();
+      a.currentTime=duration+delay;
+      const [x,y,h]=measure(b);
+      a.currentTime=duration*1.5+delay;
+      const [x2,y2,h2]=measure(b);
+      a.play();
+      return delay<0 && Math.abs(x-x2)<.1 && Math.abs(y-y2)<.1 && h2>h*1.1 && h2<h*1.35;
+    });
+    return [tests,new Set(styles.map(s=>s.animationDuration)).size,new Set(styles.map(s=>s.animationDelay)).size];
+  })()`);
+  assert.deepEqual(movement, [[true, true, true, true], 4, 4]);
+  await call("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  await until(`${bars}.every(b=>!b.getAnimations().length)`);
+  await call("Emulation.setEmulatedMedia", { features: [] });
   assert.deepEqual(
     await e(
       `[...document.querySelectorAll("dialog[open] :is(button,input,select):not(.windowTools *)")].map(x=>[x.getAttribute("aria-label")||x.innerText.trim(),x.disabled])`,
@@ -129,8 +165,18 @@ try {
     const layout = await e(`(()=>{
       const form=document.querySelector("dialog[open] .welcome");
       const [primary,customize]=form.querySelectorAll("button");
+      const heading=form.closest("dialog").querySelector("h2");
+      const welcome=heading.querySelector("span");
+      const brand=heading.querySelector("strong");
+      const mark=brand?.querySelector('[data-mark="selecta"]');
+      const name=form.querySelector("input");
+      const rect=el=>el.getBoundingClientRect();
       const a=primary.getBoundingClientRect(),b=customize.getBoundingClientRect();
       return {caption:form.innerText.trim(),prominent:a.width>b.width&&a.height>=44,
+        brand:welcome?.innerText==="Welcome to"&&brand?.innerText==="Selecta"&&!!mark&&
+          rect(welcome).bottom<=rect(brand).top+1&&rect(mark).right<rect(brand).right&&
+          rect(name).top-rect(brand).bottom>=8&&
+          Math.abs(rect(brand).left+rect(brand).width/2-(a.left+a.width/2))<2,
         stacked:a.bottom<=b.top,inside:b.bottom<=innerHeight};
     })()`);
     assert.deepEqual(layout.caption.split(/\s+/), [
@@ -139,7 +185,7 @@ try {
       "Customize",
     ]);
     assert.ok(
-      layout.prominent && layout.stacked && layout.inside,
+      layout.brand && layout.prominent && layout.stacked && layout.inside,
       JSON.stringify(layout),
     );
   };
@@ -153,13 +199,20 @@ try {
 
   // Nothing is cut off in a small window with large text.
   for (const [width, height, scale] of [
+    [1280, 720, 175],
     [1100, 720, 150],
     [760, 400, 225],
   ]) {
     await size(width, height);
     await open("?fresh&text=" + scale);
     await until(has("dialog[open] .welcomeName"));
-    await shot(width === 760 ? "welcome-compact" : "welcome-small");
+    await shot(
+      width === 760
+        ? "welcome-compact"
+        : width === 1280
+          ? "welcome-laptop"
+          : "welcome-small",
+    );
     await welcomeActions();
     assert.deepEqual(
       await e(`(()=>{const d=document.querySelector("dialog[open]"),r=d.getBoundingClientRect();
@@ -191,6 +244,20 @@ try {
   await press("Escape", 27);
   await done("", before);
 
+  await welcome();
+  await button("Customize");
+  await until(has("[data-id=setup-classic]"));
+  await shot("welcome-manual");
+  await click("[data-id=setup-classic]");
+  await until("!" + has("dialog[open]"));
+  await done("", false);
+  assert.deepEqual(
+    await e(
+      '[snap.deck_settings.smart_load,snap.deck_settings.jog_breaks_sync,snap.deck_settings.sync,JSON.parse(localStorage["test.settings"]).values["load.firstAtZero"]]',
+    ),
+    [false, true, false, false],
+  );
+
   // A saved name is filled in, and clearing it is allowed.
   before = await welcome("Alex");
   assert.equal(await e("document.activeElement.value"), "Alex");
@@ -202,19 +269,64 @@ try {
   await button("Open decks");
   await done("", before);
 
-  // Customize keeps the typed name, starts with Live load and does not ask again.
+  // Customize keeps the typed name and shows the existing controls without changing them.
   before = await welcome();
   await type("DJ Honey");
   await shot("welcome-name");
   await button("Customize");
-  await until(has("dialog[open] .setupLiveLoad"));
+  await until(has("dialog[open] .setupGuide"));
   await shot("welcome-customize");
   assert.equal(await e(stored), "DJ Honey");
   assert.deepEqual(
-    await e(`(()=>{const first=document.querySelector("dialog[open] .firstRun").querySelector("button,input,select");
+    await e(
+      '[...document.querySelectorAll("dialog[open] .firstRun .themeChoice option")].map(x=>x.value)',
+    ),
+    ["dark", "light", "system"],
+  );
+  await button("Start wizard");
+  await until(has("[data-id=setup-deck-snap]"));
+  assert.equal(await e(live), before);
+  await button("Continue");
+  await until(has("dialog[open] .setupLiveLoad"));
+  assert.deepEqual(
+    await e(`(()=>{const first=document.querySelector("dialog[open] .setupLiveLoad button");
       return [first.getAttribute("aria-label"),first.getAttribute("aria-pressed"),!!document.querySelector("dialog[open] input:not([type=checkbox])")]})()`),
     ["Live load", "true", false],
   );
+  await button("Skip setup");
+  await done("DJ Honey", before);
+
+  // Reopening Welcome is a visit, never a reset of setup or Live load.
+  const revisit = async () => {
+    await e(
+      `[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="File").click()`,
+    );
+    await until(
+      `[...document.querySelectorAll("button")].some(b=>b.innerText.includes("Settings…"))`,
+    );
+    await e(
+      `[...document.querySelectorAll("button")].find(b=>b.innerText.includes("Settings…")).click()`,
+    );
+    await until(has("[data-id=settings-general]"));
+    await click("[data-id=settings-general]");
+    const row = '[data-id="app.welcome"] .settingLine button';
+    await until(has(row));
+    await shot("settings-welcome");
+    await click(row);
+    await until(`document.activeElement?.matches("dialog[open] .welcomeName")`);
+    assert.equal(await e("document.activeElement.value"), "DJ Honey");
+    assert.equal(await e(`localStorage.getItem("selecta-setup-v1")`), "done");
+  };
+  await revisit();
+  await press("Escape", 27);
+  await done("DJ Honey", before);
+  await revisit();
+  await button("Customize");
+  await until(has("dialog[open] .setupGuide"));
+  await button("Start wizard");
+  await until(has("[data-id=setup-deck-cue]"));
+  await button("Back");
+  await until(has("dialog[open] .setupGuide"));
   await button("Skip setup");
   await done("DJ Honey", before);
 
@@ -224,8 +336,32 @@ try {
   await delay(500);
   assert.ok(await e(has("dialog[open] .welcomeName")));
   await button("Open decks");
-  await until(has("dialog[open]"));
-  assert.equal(await e(has(".welcomeName")), false);
+  await until(has("dialog[open]") + "&&!" + has(".welcomeName"));
+  assert.equal(await e(has(feature)), false);
+
+  // An update can add a feature to existing desks. It must not interrupt
+  // playback or wait for a break in a set. Escape defers to another launch.
+  await e('localStorage.removeItem("selecta.feature.vault-sync-v1")');
+  await open("?features&playing");
+  await delay(450);
+  await e("snap.view.board.decks.forEach(d=>d.playing=false);snap.token++");
+  await delay(500);
+  assert.equal(await e(has(feature)), false);
+  await open("?features");
+  await until(has(feature));
+  await shot("vault-upgrade");
+  assert.ok(
+    await e(
+      'document.querySelector(".featureChoices").clientWidth>document.querySelector("dialog[open]").clientWidth*0.85',
+    ),
+  );
+  await press("Escape", 27);
+  assert.equal(await e(has("dialog[open]")), false);
+  await open("?features");
+  await individual();
+  await open("?features");
+  await delay(650);
+  assert.equal(await e(has("dialog[open]")), false);
 
   // Anyone who finished setup never sees Welcome.
   await open("?");
@@ -236,8 +372,13 @@ try {
   const pill = `document.querySelector("[data-id=title-update]")?.innerText`;
   const offer = "dialog[open] [data-id=update-offer]";
   const count = (action) => `updateCalls.filter(x=>x==="${action}").length`;
-  await open("?update=43&holdLibrary");
+  const { line: summary } = releaseNotes();
+  const withSummary = "&summary=" + encodeURIComponent(summary);
+  const offeredSummary = () =>
+    e(`document.querySelector("${offer} .updateSummary")?.innerText ?? ""`);
+  await open("?update=43&holdLibrary&newer=0.8.2" + withSummary);
   await until(has(offer) + `&&${pill}==="Downloading 43%"`);
+  assert.equal(await offeredSummary(), summary);
   assert.equal(await e("up.pending"), false);
   assert.equal(await e("calls.includes('library')"), false);
   await e("finishLibrary()");
@@ -258,6 +399,7 @@ try {
   // if it became ready between the pointer going down and the click.
   await open("?update=43");
   await until(has(offer));
+  assert.equal(await offeredSummary(), "");
   await button("Not now");
   await e("finish()");
   await until(`${pill}?.startsWith("Update ready")`);
@@ -322,7 +464,7 @@ try {
   // No overlap, no popup at the next check. Test staying in the foreground
   // and returning after sleep, including a failed launch lookup.
   for (const mode of ["later", "offline"]) {
-    await open("?update=43&" + mode);
+    await open("?update=43&" + mode + withSummary);
     await e('window.dispatchEvent(new Event("focus"))');
     assert.equal(await e(count("startup")), 1);
     await e(`advance(${mode === "offline"})`);
@@ -333,6 +475,7 @@ try {
     assert.equal(await e(count("download")), 1);
     await click("[data-id=title-update]");
     await until(has(offer));
+    assert.equal(await offeredSummary(), summary);
     await button("Not now");
     await e("finish()");
     await until(`${pill}?.startsWith("Update ready")`);
@@ -422,6 +565,46 @@ try {
   // The usage switch is shown once, before anything is sent, then the update.
   const usage = "dialog[open] .selectaAnalytics input";
   const rows = `calls.filter(c=>c==="usage-row").length`;
+  // Showing a preset or moving through setup must not override a privacy choice.
+  await size(1100, 720);
+  for (const text of [100, 125]) {
+    await open("?fresh&usage&text=" + text);
+    await until(has("dialog[open] .welcomeName"));
+    await button("Customize");
+    await until(
+      has(usage) + `&&document.documentElement.dataset.textPercent==='${text}'`,
+    );
+    await shot(text === 100 ? "setup-usage" : "setup-usage-large");
+    assert.equal(await e(rows), 0);
+    assert.ok(
+      await e(`(()=>{
+      const page=document.querySelector(".setupPage").getBoundingClientRect();
+      const consent=document.querySelector(".selectaAnalytics").getBoundingClientRect();
+      return consent.top>=page.top && consent.bottom<=page.bottom;
+    })()`),
+      "The sharing controls and disclosure are visible together at " +
+        text +
+        "%",
+    );
+    assert.equal(
+      await e('document.querySelectorAll(".selectaAnalytics input").length'),
+      1,
+    );
+    assert.match(
+      await e('document.querySelector(".selectaAnalytics p").textContent'),
+      /names of settings/,
+    );
+  }
+  await click(usage);
+  await button("Start wizard");
+  await until(has("[data-id=setup-deck-snap]"));
+  await button("Back");
+  await until(has(usage));
+  assert.equal(await e(`document.querySelector('${usage}').checked`), false);
+  await click("[data-id=setup-selecta]");
+  await until("!document.querySelector('dialog[open]')");
+  assert.equal(await e(rows), 0);
+  await size(1440, 900);
   await e(`localStorage.removeItem("selecta.usage.v1")`);
   await open("?usage&update=43");
   await until(has(usage));

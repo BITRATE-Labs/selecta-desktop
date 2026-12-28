@@ -18,6 +18,7 @@ type Edit = {
   list?: string;
   row?: string;
   text: string;
+  stored: string;
 };
 const EditNote = createContext<(edit: Edit) => void>(() => {});
 
@@ -79,7 +80,14 @@ export function LibraryNotes({ children }: { children: ReactNode }) {
               const target = edit.row
                 ? { list: edit.list, row: edit.row }
                 : { id };
-              await send("cues", { action: "note", ...target, ...change });
+              // Imported comments and inherited playlist notes can seed the
+              // draft. Only the stored override belongs in the conflict check.
+              await send("cues", {
+                action: "note",
+                ...target,
+                was: edit.stored,
+                text: change.text,
+              });
             }}
           />
         </dialog>
@@ -112,7 +120,8 @@ export function NoteButton({
   const text = noteText(song, playlist);
   const className =
     "libraryNote" + (deck ? " comment" : "") + (own ? "" : " inherited");
-  if (deck && !text.trim()) return null;
+  const empty = !text.trim();
+  if (deck && empty && !editable) return null;
   if (!editable)
     return (
       <span className={className} data-hint-clip data-agent-secret>
@@ -122,8 +131,8 @@ export function NoteButton({
   return (
     <button
       type="button"
-      className={"bare " + className}
-      aria-label={label}
+      className={"bare " + className + (empty ? " emptyNote" : "")}
+      aria-label={empty ? (playlist ? "Set playlist note" : "Set note") : label}
       data-agent-secret
       data-hint-clip
       onClick={(e) => {
@@ -133,11 +142,12 @@ export function NoteButton({
           id: song.id,
           list: row?.key,
           row: row?.row,
-          text: own ?? "",
+          text: empty ? "" : text,
+          stored: own ?? "",
         });
       }}
     >
-      {text}
+      {empty ? (deck ? "Set note" : "") : text}
     </button>
   );
 }

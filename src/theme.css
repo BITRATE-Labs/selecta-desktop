@@ -1,0 +1,101 @@
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-palette] {
+  --ink: var(--desk-ink);
+  --muted: var(--desk-quiet);
+  --line: var(--desk-line);
+  --dark: var(--desk-base);
+  --panel: var(--desk-panel);
+  --accent: var(--desk-accent);
+  --red: var(--desk-rose);
+  --amber: var(--desk-amber);
+  --green: var(--desk-green);
+  background: var(--dark);
+  color: var(--desk-copy);
+}
+:root[data-palette] button.primary {
+  background: var(--accent);
+  color: var(--desk-onAccent);
+  border-color: var(--desk-link);
+}
+:root[data-palette] button.primary:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--desk-onAccent));
+}
+:root[data-palette] :focus-visible {
+  outline-color: var(--desk-link);
+}
+:root[data-palette] * {
+  scrollbar-color: var(--desk-edge) var(--desk-under);
+}
+:root[data-palette] .wave.loaded {
+  background: #090d13;
+}
+:root[data-palette] .bankKeys button.assigned:not(.hit):not(:active) {
+  color: var(--ink);
+}
+:root[data-palette] .speakerLevel .speakerHint {
+  background: var(--panel);
+  color: var(--amber);
+  border-color: currentColor;
+}
+dialog:has(> .colorSettings) {
+  width: min(41rem, 96vw);
+  padding: 1.75rem 2rem;
+}
+.colorSettings {
+  display: grid;
+  gap: 1rem;
+}
+.colorSettings h3 {
+  font-size: 1.5rem;
+  margin: 1rem 0 0.2rem;
+}
+dialog .colorSettings .themeChoice,
+dialog .firstRun .themeChoice,
+.colorSettings .pickTone,
+.logoChoice {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-direction: row;
+  justify-content: space-between;
+  font-size: 1.35rem;
+  color: var(--ink);
+}
+dialog :is(.colorSettings, .firstRun) .themeChoice select {
+  width: auto;
+}
+.colorSettings .pickTone .chooseSwatch {
+  width: 12rem;
+}
+.colorSettings button.bare {
+  justify-self: end;
+  font-size: 1.2rem;
+}
+.logoChoice {
+  border-block: 1px solid var(--line);
+  margin: 0.45rem 0;
+  padding: 1.4rem 0;
+  flex-wrap: wrap;
+}
+.logoChoice > div {
+  margin-right: auto;
+}
+.logoChoice small,
+.colorSettings > small {
+  color: var(--muted);
+  display: block;
+}
+.logoChoice input[hidden] {
+  display: none;
+}
+.titleImage {
+  object-fit: contain;
+  pointer-events: none;
+}
+.colorSettings > .primary {
+  justify-self: end;
+  min-width: 8rem;
+}

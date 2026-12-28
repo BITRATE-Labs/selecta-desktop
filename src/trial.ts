@@ -175,6 +175,7 @@ export async function trial(name: string) {
   // they never exit.
   if (
     name === "look" ||
+    name === "profiles-one" ||
     name === "internet-voice" ||
     name === "computers" ||
     name === "beatport-signin"

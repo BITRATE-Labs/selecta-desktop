@@ -1,8 +1,13 @@
+import { deckTarget, type DropDeck } from "./track-placement";
+import { deckKey, withKey } from "./shortcuts";
+import { stripTree, leaves } from "./workspace-splits";
 import { useLocked } from "./physical";
+import { useFaderFlash } from "./fader-flash";
 import { useVisibleSides } from "./deck-count";
-import { useDeckPresentation } from "./deck-presentation";
+import { orderedChannels } from "./room-decks";
+import { useDeckPresentation, useRoomView } from "./deck-presentation";
 import { monitoringCue } from "./api";
-import { mixerOrder } from "./deck-order";
+import { mixerOrder, customPositions, validSlots } from "./deck-order";
 import {
   type Snapshot,
   external,
@@ -12,8 +17,8 @@ import {
   db,
   letter,
   meterLevel,
+  channelLevel,
   cssSide,
-  hotkey,
   fxNames,
   effects,
   mayUse,
@@ -56,9 +61,10 @@ export function CueButton({
   return (
     <button
       className={"pfl " + (on ? "lit" : "")}
-      data-hint={
-        "Monitor " + letter(i) + " before its fader · " + hotkey(i, "D", "J")
-      }
+      data-hint={withKey(
+        "Monitor " + letter(i) + " before its fader",
+        deckKey(i, "Phones"),
+      )}
       aria-label={"Headphone cue " + letter(i)}
       aria-pressed={on}
       disabled={!!s.review}
@@ -77,7 +83,9 @@ function Channel({
   i,
   layout,
   cue,
+  drop,
 }: {
+  drop: DropDeck;
   s: Snapshot;
   i: Side;
   layout: Layout;
@@ -87,6 +95,7 @@ function Channel({
     label = letter(i),
     v = meterLevel(s.view.levels, i);
   const muted = !!s.review || !mayUse(d, s);
+  const target = deckTarget(drop, muted, "channel");
   const faderLocked = useLocked(cssSide(i) + ".fader");
   const preset = useContext(DisplayPreset);
   const presentation = useDeckPresentation(i);
@@ -101,14 +110,19 @@ function Channel({
       data-point={"channel" + i}
       className={"channel " + cssSide(i) + (partEQ ? " partEQ" : "")}
       aria-label={"Mixer channel " + label}
+      {...target.handlers}
     >
+      {target.destination}
       <div className="chHeading" aria-label={"Channel " + label}>
         <b>{label}</b>
         <output>{db(v).replace(" dB", "")}</output>
         <CueButton s={s} i={i} cue={cue} />
       </div>
       {(layout.gain || layout.eq || layout.color) && (
-        <div className={"eq " + (layout.knobs ? "rotary" : "linear")}>
+        <div
+          data-pointer-group="eq"
+          className={"eq " + (layout.knobs ? "rotary" : "linear")}
+        >
           {(["trim", "high", "mid", "low"] as const).map(
             (key, n) =>
               (n === 0 ? layout.gain : layout.eq) && (
@@ -191,7 +205,12 @@ function Channel({
         </div>
       )}
       {layout.cross && (
-        <div className="assign" role="group" aria-label={"Route " + label}>
+        <div
+          data-pointer-group="assign"
+          className="assign"
+          role="group"
+          aria-label={"Route " + label}
+        >
           {[-1, 0, 1].map((route) => (
             <button
               key={route}
@@ -220,7 +239,46 @@ function Channel({
   );
 }
 
+function masterGain({ board: { output }, levels }: Snapshot["view"]) {
+  const bypass = output?.limiter === false;
+  const ride = !bypass && output?.rider ? (levels.rider ?? 0) : 0;
+  const reduction =
+    (levels.limiting ?? 0) + (levels.compression ?? 0) + Math.max(0, ride);
+  // Boost is a peak over the display interval. Reserve current slow gain
+  // before combining them, so readings from different instants don't add up.
+  const slow = Math.max(0, -ride);
+  const available = output?.rider ? Math.max(0, output.rider_max - slow) : 12;
+  const boost =
+    slow +
+    (!bypass && output?.upward ? Math.min(available, levels.boost ?? 0) : 0);
+  const lifting = boost >= 0.05;
+  const reducing = reduction >= 0.05 && !bypass;
+  const boostText = "+" + boost.toFixed(1) + " dB";
+  return { bypass, reduction, boost, lifting, reducing, boostText };
+}
+
+function gainHint({
+  bypass,
+  reducing,
+  lifting,
+}: ReturnType<typeof masterGain>) {
+  if (bypass) return "Master peak · Limiter off";
+  if (reducing && lifting) return "Gain reduction · Upward boost, in dB";
+  if (reducing) return "Gain reduction";
+  return lifting ? "Upward boost" : "Master peak";
+}
+function gainClass(
+  { bypass, reducing, lifting }: ReturnType<typeof masterGain>,
+  peak: number,
+) {
+  if (bypass && peak >= 1) return "bad";
+  if (reducing) return "reducing";
+  if (lifting) return "boosting";
+  return peak >= 1 ? "bad" : "";
+}
+
 export function Mixer({
+  dropDeck,
   selectBus,
   s,
   layout,
@@ -228,6 +286,7 @@ export function Mixer({
   phone,
   bass,
 }: {
+  dropDeck: (side: Side) => DropDeck;
   s: Snapshot;
   layout: Layout;
   cue: (i: Side) => void;
@@ -237,23 +296,10 @@ export function Mixer({
 }) {
   const { board: b, levels, phones: h } = s.view;
   const cueActive = monitoringCue(s);
+  const mixer = useFaderFlash();
 
-  const bypass = b.output?.limiter === false;
-  const ride = !bypass && b.output?.rider ? (levels.rider ?? 0) : 0;
-  const reduction =
-    (levels.limiting ?? 0) + (levels.compression ?? 0) + Math.max(0, ride);
-  // Boost is a peak over the display interval. Reserve current slow gain
-  // before combining them, so readings from different instants don't add up.
-  const slow = Math.max(0, -ride);
-  const available = b.output?.rider
-    ? Math.max(0, b.output.rider_max - slow)
-    : 12;
-  const boost =
-    slow +
-    (!bypass && b.output?.upward ? Math.min(available, levels.boost ?? 0) : 0);
-  const lifting = boost >= 0.05;
-  const reducing = reduction >= 0.05 && !bypass;
-  const boostText = "+" + boost.toFixed(1) + " dB";
+  const gain = masterGain(s.view);
+  const { bypass, reduction, boost, lifting, reducing, boostText } = gain;
   const outputLabel = (value: Bus) => {
     const main = value === "master";
     return (
@@ -265,12 +311,12 @@ export function Mixer({
           main
             ? bypass
               ? "Master limiter off · Open sound controls"
-              : "Master EQ, compressor and limiter"
+              : "Master EQ, Auto gain and peak limiter"
             : "Speaker and headphone EQ"
         }
         aria-label={
           main
-            ? "Master EQ, compressor and limiter"
+            ? "Master EQ, Auto gain and peak limiter"
             : "Speaker and headphone EQ"
         }
         aria-haspopup="dialog"
@@ -294,18 +340,228 @@ export function Mixer({
   const inUse = b.decks.findIndex(
     (d) => d.playing && d.color !== 0 && d.owner && !mayUse(d, s),
   );
-  const order = mixerOrder(
-    useVisibleSides(),
-    layout.mirror,
-    layout.alphabetical,
+  const { folded, hideMeters, toggle } = useRoomView();
+  const shown = useVisibleSides();
+  const order = validSlots(layout.channelSlots)
+    ? customPositions(shown, layout.channelSlots)
+    : mixerOrder(
+        orderedChannels(s, shown, layout.deckOrder, layout.deckSlots),
+        layout.mirror && layout.deckOrder !== "custom",
+        layout.alphabetical,
+      );
+  const slim = (i: Side) => !!(folded & (1 << i));
+  const compact = order.filter(slim).length;
+  const band = stripTree(order, layout.mixer);
+  const columns = leaves(band);
+  const strip = (i: Side) => {
+    if (!slim(i))
+      return (
+        <Channel
+          key={i}
+          s={s}
+          layout={layout}
+          i={i}
+          cue={cue}
+          drop={dropDeck(i)}
+        />
+      );
+    if (hideMeters) return null;
+    const locked = !!s.review || !mayUse(b.decks[i], s);
+    const target = deckTarget(dropDeck(i), locked, "channel");
+    return (
+      <div
+        key={i}
+        className={"compactChannel " + cssSide(i)}
+        {...target.handlers}
+      >
+        <button
+          type="button"
+          className={"thinChannel " + cssSide(i)}
+          aria-label={"Expand deck " + letter(i)}
+          data-id={"thin-channel-" + (i + 1)}
+          data-hint={
+            "Deck " + letter(i) + " · After fader · Click for controls"
+          }
+          onClick={() => toggle(i)}
+        >
+          <b>{letter(i)}</b>
+          <Meter
+            v={channelLevel(levels, i)}
+            label={"Deck " + letter(i) + " after fader"}
+          />
+        </button>
+        {target.destination}
+      </div>
+    );
+  };
+  function masterReadout() {
+    return (
+      <output
+        className={gainClass(gain, levels.master)}
+        data-id="reduction-db"
+        data-hint={gainHint(gain)}
+      >
+        {reducing && lifting ? (
+          // Both fit the column only without the unit.
+          <>
+            −{reduction.toFixed(1)} <b>+{boost.toFixed(1)}</b>
+          </>
+        ) : reducing ? (
+          "−" + reduction.toFixed(1) + " dB"
+        ) : lifting ? (
+          boostText
+        ) : (
+          db(levels.master)
+        )}
+      </output>
+    );
+  }
+
+  const monitor = (
+    <section key="monitor" className="monitor">
+      <div
+        className="master"
+        onClick={(event) => {
+          if ((event.target as Element).closest("button, .rotor")) return;
+          selectBus("master");
+        }}
+      >
+        {outputLabel("master")}
+        <Dial
+          signal="master"
+          muted={disabled}
+          name="Level"
+          units="db"
+          zero={0.8}
+          v={b.master}
+          max={1.5}
+          on={(n) => slide(0, b.decks[0], "master", n)}
+        />
+        <div className="masterScale">
+          <div
+            className="lift"
+            data-hint={
+              "Gain reduction · " +
+              (reduction >= 0.05
+                ? "−" + reduction.toFixed(1) + " dB"
+                : "0 dB") +
+              (lifting ? " · Boost · " + boostText : "") +
+              (!bypass && b.output?.rider
+                ? " · Auto gain · " + riderStatus(levels, b.output.rider_max)
+                : "")
+            }
+          >
+            <Reduction value={reduction} />
+            <div
+              className="reduction boost"
+              role="meter"
+              aria-label="Master upward boost"
+              aria-valuemin={0}
+              aria-valuemax={12}
+              aria-valuenow={Math.min(12, boost)}
+              aria-valuetext={lifting ? boostText : "0 dB"}
+            >
+              <i
+                style={{
+                  transform: "scaleY(" + Math.min(boost, 12) / 12 + ")",
+                }}
+              />
+            </div>
+          </div>
+          <Meter
+            bus={s.review ? undefined : "master"}
+            label="Master peak"
+            v={levels.master}
+          />
+          <div className="decibels" aria-hidden="true">
+            {[0, 6, 12, 18, 24, 36, 48].map((db) => (
+              <i key={db} style={{ top: (100 * db) / 48 + "%" }}>
+                {db ? "−" + db : 0}
+              </i>
+            ))}
+          </div>
+        </div>
+        {masterReadout()}
+      </div>
+      {layout.swap && (
+        <button
+          className="bass"
+          data-midi="mix.swap"
+          disabled={disabled}
+          aria-label="Swap bass"
+          data-hint="Swap bass · X"
+          onClick={bass}
+        >
+          <Icon name="swap" size={14} />
+          Low
+        </button>
+      )}
+      {layout.phones && (
+        <div className="headphones">
+          {outputLabel("phones")}
+          <Meter
+            horizontal
+            bus={
+              s.audio.running && !s.review
+                ? cueActive
+                  ? "phones"
+                  : "master"
+                : undefined
+            }
+            v={!s.audio.running ? 0 : cueActive ? levels.phones : levels.master}
+            label={cueActive ? "Cue level" : "Master feed to speakers"}
+          />
+          <Dial
+            name="Mix"
+            signal="blend"
+            v={h.blend}
+            zero={0}
+            on={(n) => phone("blend", n)}
+            muted={disabled}
+            units="blend"
+          />
+          <Dial
+            name="Level"
+            signal="level"
+            v={h.level}
+            zero={0.7}
+            on={(n) => phone("level", n)}
+            muted={disabled}
+          />
+          <button
+            data-midi="mix.mastercue"
+            aria-pressed={h.master}
+            data-hint="Include master in the headphone mix"
+            className={"pfl " + (h.master ? "lit" : "")}
+            disabled={disabled}
+            onClick={() => phone("master")}
+          >
+            <Icon name="phones" size={12} />
+            Master
+          </button>
+        </div>
+      )}
+    </section>
   );
   return (
     <section
       className={
         "mixer " +
         (!layout.mixer ? "meterOnly " : "") +
-        (layout.mirror ? "reverse" : "")
+        (layout.mirror &&
+        layout.deckOrder !== "custom" &&
+        !validSlots(layout.channelSlots)
+          ? "reverse"
+          : "")
       }
+      style={
+        layout.mixer && compact > 0
+          ? {
+              flexBasis: `min(calc(var(--mixer-w) + ${(order.length - 4) * 54 - compact * (hideMeters ? 54 : 32)}px), 40vw)`,
+            }
+          : undefined
+      }
+      ref={mixer}
       data-point="mixer"
       aria-label="Mixer"
       data-section="mixer"
@@ -316,189 +572,30 @@ export function Mixer({
           : layout.knobLabels
       }
     >
-      <div className="mixerColumns">
-        {layout.mixer &&
-          order
-            .slice(0, order.length / 2)
-            .map((i) => (
-              <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
-            ))}
-
-        <section className="monitor">
-          <div
-            className="master"
-            onClick={(event) => {
-              if ((event.target as Element).closest("button, .rotor")) return;
-              selectBus("master");
-            }}
-          >
-            {outputLabel("master")}
-            <Dial
-              signal="master"
-              muted={disabled}
-              name="Level"
-              units="db"
-              zero={0.8}
-              v={b.master}
-              max={1.5}
-              on={(n) => slide(0, b.decks[0], "master", n)}
-            />
-            <div className="masterScale">
-              <div
-                className="lift"
-                data-hint={
-                  "Gain reduction · " +
-                  (reduction >= 0.05
-                    ? "−" + reduction.toFixed(1) + " dB"
-                    : "0 dB") +
-                  (lifting ? " · Boost · " + boostText : "") +
-                  (!bypass && b.output?.rider
-                    ? " · Auto gain · " +
-                      riderStatus(levels, b.output.rider_max)
-                    : "")
-                }
-              >
-                <Reduction value={reduction} />
-                <div
-                  className="reduction boost"
-                  role="meter"
-                  aria-label="Master upward boost"
-                  aria-valuemin={0}
-                  aria-valuemax={12}
-                  aria-valuenow={Math.min(12, boost)}
-                  aria-valuetext={lifting ? boostText : "0 dB"}
-                >
-                  <i
-                    style={{
-                      transform: "scaleY(" + Math.min(boost, 12) / 12 + ")",
-                    }}
-                  />
-                </div>
-              </div>
-              <Meter
-                bus={s.review ? undefined : "master"}
-                label="Master peak"
-                v={levels.master}
-              />
-              <div className="decibels" aria-hidden="true">
-                {[0, 6, 12, 18, 24, 36, 48].map((db) => (
-                  <i key={db} style={{ top: (100 * db) / 48 + "%" }}>
-                    {db ? "−" + db : 0}
-                  </i>
-                ))}
-              </div>
-            </div>
-            <output
-              className={
-                bypass && levels.master >= 1
-                  ? "bad"
-                  : reducing
-                    ? "reducing"
-                    : lifting
-                      ? "boosting"
-                      : levels.master >= 1
-                        ? "bad"
-                        : ""
+      <div
+        className="mixerColumns"
+        data-axis={band.axis}
+        style={
+          layout.mixer && folded
+            ? {
+                gridTemplateColumns: columns
+                  .map((i) =>
+                    i === "monitor"
+                      ? "minmax(74px, 1.16fr)"
+                      : slim(i)
+                        ? hideMeters
+                          ? ""
+                          : "22px"
+                        : "minmax(0,1fr)",
+                  )
+                  .join(" "),
               }
-              data-id="reduction-db"
-              data-hint={
-                bypass
-                  ? "Master peak · Limiter off"
-                  : reducing && lifting
-                    ? "Gain reduction · Upward boost, in dB"
-                    : reducing
-                      ? "Gain reduction"
-                      : lifting
-                        ? "Upward boost"
-                        : "Master peak"
-              }
-            >
-              {reducing && lifting ? (
-                // Both fit the column only without the unit.
-                <>
-                  −{reduction.toFixed(1)} <b>+{boost.toFixed(1)}</b>
-                </>
-              ) : reducing ? (
-                "−" + reduction.toFixed(1) + " dB"
-              ) : lifting ? (
-                boostText
-              ) : (
-                db(levels.master)
-              )}
-            </output>
-          </div>
-          {layout.swap && (
-            <button
-              className="bass"
-              data-midi="mix.swap"
-              disabled={disabled}
-              aria-label="Swap bass"
-              data-hint="Swap bass · X"
-              onClick={bass}
-            >
-              <Icon name="swap" size={14} />
-              Low
-            </button>
-          )}
-          {layout.phones && (
-            <div className="headphones">
-              {outputLabel("phones")}
-              <Meter
-                horizontal
-                bus={
-                  s.audio.running && !s.review
-                    ? cueActive
-                      ? "phones"
-                      : "master"
-                    : undefined
-                }
-                v={
-                  !s.audio.running
-                    ? 0
-                    : cueActive
-                      ? levels.phones
-                      : levels.master
-                }
-                label={cueActive ? "Cue level" : "Master feed to speakers"}
-              />
-              <Dial
-                name="Mix"
-                signal="blend"
-                v={h.blend}
-                zero={0}
-                on={(n) => phone("blend", n)}
-                muted={disabled}
-                units="blend"
-              />
-              <Dial
-                name="Level"
-                signal="level"
-                v={h.level}
-                zero={0.7}
-                on={(n) => phone("level", n)}
-                muted={disabled}
-              />
-              <button
-                data-midi="mix.mastercue"
-                aria-pressed={h.master}
-                data-hint="Include master in the headphone mix"
-                className={"pfl " + (h.master ? "lit" : "")}
-                disabled={disabled}
-                onClick={() => phone("master")}
-              >
-                <Icon name="phones" size={12} />
-                Master
-              </button>
-            </div>
-          )}
-        </section>
+            : undefined
+        }
+      >
+        {columns.map((i) => (i === "monitor" ? monitor : strip(i)))}
         {layout.mixer &&
-          order
-            .slice(order.length / 2)
-            .map((i) => (
-              <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
-            ))}
-        {layout.mixer &&
+          !folded &&
           order.length > 2 &&
           layout.knobLabels === "shared" &&
           !layout.values &&
@@ -518,7 +615,7 @@ export function Mixer({
           ))}
       </div>
       {(layout.cross || layout.color || layout.beatFx) && layout.mixer && (
-        <div className="cross">
+        <div data-pointer-group="cross" className="cross">
           {layout.color ? (
             <ColorPicker
               value={b.fx}

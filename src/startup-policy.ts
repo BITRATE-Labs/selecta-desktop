@@ -1,8 +1,39 @@
+import type { RoomTheme } from "./room-colors";
 import type { Snapshot } from "./api";
 import type { Listing } from "./room-preferences";
 import { djName } from "./shell-rules.ts";
 
-export type Preset = Listing & { version: 1; dj: string; autoApprove: boolean };
+export type Preset = Omit<Listing, "splitDecks"> & {
+  splitDecks?: boolean;
+  version: 1;
+  dj: string;
+  autoApprove: boolean;
+};
+
+function hasName(name: unknown): name is string {
+  return typeof name === "string" && !!djName(name);
+}
+function optionalToggle(value: unknown): value is boolean | undefined {
+  return value === undefined || typeof value === "boolean";
+}
+
+function invitationOptions({
+  askLibrary,
+  offerTheme,
+  splitDecks,
+}: Partial<Preset>) {
+  if (
+    !optionalToggle(askLibrary) ||
+    !optionalToggle(offerTheme) ||
+    !optionalToggle(splitDecks)
+  )
+    return null;
+  return {
+    ...(offerTheme !== undefined && { offerTheme }),
+    ...(askLibrary !== undefined && { askLibrary }),
+    ...(splitDecks !== undefined && { splitDecks }),
+  };
+}
 
 export function readPreset(value: unknown): Preset | null {
   if (!value || typeof value !== "object") return null;
@@ -16,16 +47,16 @@ export function readPreset(value: unknown): Preset | null {
     openControl,
     autoApprove,
   } = value as Partial<Preset>;
+  const options = invitationOptions(value);
   if (
     version !== 1 ||
-    typeof name !== "string" ||
-    !djName(name) ||
-    typeof dj !== "string" ||
-    !djName(dj) ||
+    !hasName(name) ||
+    !hasName(dj) ||
     typeof listed !== "boolean" ||
     typeof requests !== "boolean" ||
     typeof reactions !== "boolean" ||
     typeof openControl !== "boolean" ||
+    !options ||
     typeof autoApprove !== "boolean" ||
     (autoApprove && !requests)
   )
@@ -39,6 +70,7 @@ export function readPreset(value: unknown): Preset | null {
     reactions,
     openControl,
     autoApprove,
+    ...options,
   };
 }
 
@@ -57,52 +89,50 @@ export function idleDesk(s: Snapshot) {
 }
 
 type Change =
+  | { action: "theme"; theme: RoomTheme | null }
   | { action: "settings"; requests: boolean; reactions: boolean }
-  | { action: "auto_approve" | "open_control"; enabled: boolean }
+  | {
+      action: "auto_approve" | "open_control" | "split_decks" | "ask_library";
+      enabled: boolean;
+    }
   | { action: "listing" | "listener_code"; name: string };
 
-// The network acknowledges management commands in a later roster. Never
-// advertise a room on the strength of a successfully enqueued request.
-export async function configureRoom(
-  p: Preset,
-  invite: string,
-  read: () => Promise<Snapshot>,
-  send: (change: Change, publish?: boolean) => Promise<void>,
-  pause = () => new Promise<void>((resolve) => setTimeout(resolve, 150)),
-) {
-  const inspect = async () => {
-    const s = await read();
-    const room = s.room;
-    if (
-      !invite ||
-      !idleDesk(s) ||
-      !room?.online ||
-      room.invite !== invite ||
-      !room.group?.people.some(
-        (person) =>
-          person.role === room.role &&
-          person.access === "owner" &&
-          person.connected &&
-          person.live,
-      )
+type Send = (change: Change, publish?: boolean) => Promise<void>;
+
+function ownerSettings(s: Snapshot, invite: string) {
+  const room = s.room;
+  if (
+    !invite ||
+    !idleDesk(s) ||
+    !room?.online ||
+    room.invite !== invite ||
+    !room.group?.people.some(
+      (person) =>
+        person.role === room.role &&
+        person.access === "owner" &&
+        person.connected &&
+        person.live,
     )
-      throw Error("Room changed");
-    const settings = room.group.settings;
-    if (!settings) throw Error("Room permissions unavailable");
-    return settings;
-  };
-  const matches = (x: Awaited<ReturnType<typeof inspect>>) =>
-    x.requests === p.requests &&
-    x.reactions === p.reactions &&
-    x.open_control === p.openControl &&
-    x.auto_approve === p.autoApprove;
-  const privateRoom = async () => {
-    const settings = await inspect();
-    if (settings.listing !== null || settings.listed !== "Listener code off")
-      throw Error("Check room visibility");
-    return settings;
-  };
-  const initial = await privateRoom();
+  )
+    throw Error("Room changed");
+  const settings = room.group.settings;
+  if (!settings) throw Error("Room permissions unavailable");
+  return settings;
+}
+
+// Compare the actual palette. A retry can follow an acknowledged but outdated offer.
+function paletteId(theme?: RoomTheme | null) {
+  return theme
+    ? JSON.stringify([theme.light, theme.colors, theme.decks, theme.vocal])
+    : "";
+}
+
+async function sendOptions(
+  initial: ReturnType<typeof ownerSettings>,
+  p: Preset,
+  theme: RoomTheme | null,
+  send: Send,
+) {
   if (initial.requests !== p.requests || initial.reactions !== p.reactions)
     await send({
       action: "settings",
@@ -111,8 +141,51 @@ export async function configureRoom(
     });
   if (initial.open_control !== p.openControl)
     await send({ action: "open_control", enabled: p.openControl });
+  if ((initial.split_decks != null) !== !!p.splitDecks)
+    await send({ action: "split_decks", enabled: !!p.splitDecks });
+  if (!!initial.ask_library !== !!p.askLibrary) {
+    if (initial.ask_library == null)
+      throw Error("Room sharing prompt unavailable");
+    await send({ action: "ask_library", enabled: !!p.askLibrary });
+  }
+  if (paletteId(initial.theme) !== paletteId(theme)) {
+    if (initial.theme === undefined) throw Error("Room theme unavailable");
+    await send({ action: "theme", theme });
+  }
   if (initial.auto_approve !== p.autoApprove)
     await send({ action: "auto_approve", enabled: p.autoApprove });
+}
+
+// The network acknowledges management commands in a later roster. Never
+// advertise a room on the strength of a successfully enqueued request.
+export async function configureRoom(
+  p: Preset,
+  invite: string,
+  read: () => Promise<Snapshot>,
+  send: Send,
+  pause = () => new Promise<void>((resolve) => setTimeout(resolve, 150)),
+  theme: RoomTheme | null = null,
+) {
+  if (!!p.offerTheme !== !!theme) throw Error("Room theme unavailable");
+  const inspect = async () => {
+    return ownerSettings(await read(), invite);
+  };
+  const matches = (x: Awaited<ReturnType<typeof inspect>>) =>
+    x.requests === p.requests &&
+    x.reactions === p.reactions &&
+    x.open_control === p.openControl &&
+    (x.split_decks != null) === !!p.splitDecks &&
+    !!x.ask_library === !!p.askLibrary &&
+    paletteId(x.theme) === paletteId(theme) &&
+    x.auto_approve === p.autoApprove;
+  const privateRoom = async () => {
+    const settings = await inspect();
+    if (settings.listing !== null || settings.listed !== "Listener code off")
+      throw Error("Check room visibility");
+    return settings;
+  };
+  const initial = await privateRoom();
+  await sendOptions(initial, p, theme, send);
   for (let i = 0; !matches(await privateRoom()); i++) {
     if (i >= 40) throw Error("Room permissions unconfirmed");
     await pause();

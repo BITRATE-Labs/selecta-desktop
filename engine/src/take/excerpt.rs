@@ -149,6 +149,36 @@ impl RecordingAudio {
     pub fn frames(&self) -> u32 {
         self.frames
     }
+    /// An excerpt can fill missing pieces with silence. For playback, only
+    /// trust silence where the recorded master meter also showed silence.
+    pub(super) fn check_replay(&mut self, rows: &[Row]) -> Result<()> {
+        let quiet = |start: u32, end: u32| {
+            !rows.is_empty()
+                && rows.iter().all(|r| {
+                    r.at >= u64::from(end)
+                        || r.at + u64::from(r.n) <= u64::from(start)
+                        || r.levels.master == 0.
+                })
+        };
+        let mut at = 0u32;
+        for (piece, frames) in &mut self.parts {
+            let end = at.saturating_add(*frames).min(self.frames);
+            if let Some(file) = piece {
+                // Check the declared end without reading the whole file.
+                if end > at {
+                    Self::scan_piece(file, at, end - 1..end, &mut |_, _| Ok(()))?;
+                }
+            } else {
+                ensure!(quiet(at, end), "Part of the recorded master is missing");
+            }
+            at = end;
+        }
+        ensure!(
+            at == self.frames || quiet(at, self.frames),
+            "The recorded master ends early"
+        );
+        Ok(())
+    }
     /// Use a separate offline player and an anonymous temporary file for
     /// replay-only sets. Never seek the live player or touch its source files.
     pub fn render(
@@ -157,6 +187,10 @@ impl RecordingAudio {
         mut file: File,
     ) -> Result<Self> {
         let frames = history.info.frames;
+        ensure!(
+            history.has_timeline(),
+            "Wait for the recording timeline to load."
+        );
         let mut player = Player::new(history, clips);
         ensure!(
             player.complete(),
@@ -403,6 +437,9 @@ struct Playing {
     at: u32,
     end: u32,
     sound: Receiver<Stereo>,
+    /// Preserve a short read until the window's next poll, without allocating
+    /// or doing any I/O on the audio thread.
+    interrupted: Option<&'static str>,
     /// Frames left until the window has to ask for the position again.
     lease: u32,
 }
@@ -413,6 +450,7 @@ impl Playing {
     fn sample(&mut self, filling: &mut Option<Arc<()>>) -> Stereo {
         self.lease -= 1;
         if self.lease == 0 {
+            self.interrupted = Some("Preview timed out. Press Play to try again.");
             self.end = self.at;
             *filling = None;
             return [0.; 2];
@@ -424,7 +462,10 @@ impl Playing {
             }
             Err(TryRecvError::Empty) => [0.; 2],
             Err(TryRecvError::Disconnected) => {
+                self.interrupted =
+                    Some("Preview stopped. The rest of the recording could not be read.");
                 self.end = self.at;
+                *filling = None;
                 [0.; 2]
             }
         }
@@ -443,7 +484,7 @@ pub struct ClipPlayer {
     rest: Stereo,
 }
 impl ClipPlayer {
-    /// Longer than the 12 seconds the set editor plays without asking.
+    /// A closed or unresponsive window must not leave a monitor playing.
     const LEASE: u32 = 15 * RATE;
     /// `sound` carries the frames from `part.start` on. A worker fills it.
     /// Returns the sound it replaces, to drop once the device has the lock.
@@ -465,6 +506,7 @@ impl ClipPlayer {
             at: part.start,
             end: part.end,
             sound,
+            interrupted: None,
             lease: Self::LEASE,
         };
         self.now.replace(next).map(|c| c.sound)
@@ -485,7 +527,10 @@ impl ClipPlayer {
     /// Cut even the short stop tail before another device or source is heard.
     pub fn cancel(&mut self) {
         self.filling = None;
-        if let Some(c) = &mut self.now {
+        if let Some(c) = &mut self.now
+            && c.at < c.end
+        {
+            c.interrupted = Some("Preview stopped because the mix or audio output changed.");
             c.end = c.at;
         }
         self.last = [0.; 2];
@@ -496,6 +541,13 @@ impl ClipPlayer {
     }
     pub fn on_phones(&self) -> bool {
         self.phones
+    }
+    /// A completed selection, an explicit Stop and a different ticket are quiet.
+    pub fn interruption(&self, ticket: u64) -> Option<&'static str> {
+        self.now
+            .as_ref()
+            .filter(|c| c.ticket == ticket)?
+            .interrupted
     }
     /// The next frame to hear. None once the clip is over.
     pub fn position(&mut self, ticket: u64) -> Option<u32> {

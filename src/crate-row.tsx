@@ -1,3 +1,4 @@
+import { borrowedCopy } from "./room-copies";
 import { canDragSong, elsewhere, providerReference } from "./deck-drop";
 import { badgeDetails, type Badge, type DropMatch } from "./discovery";
 import type { useTrackSelection } from "./track-selection";
@@ -17,6 +18,7 @@ import {
 import type { Column } from "./layout";
 import { displayKey, keyHint, djPlays, tempo, type Playlist } from "./music";
 import { cues } from "./markers";
+import { gridHint } from "./room-cues";
 import { SourceMark } from "./source-marks";
 import { WaitingTempo } from "./waiting-tempo";
 import { Icon } from "./icons";
@@ -26,6 +28,7 @@ import { SourcePicture } from "./source-row";
 import { audioFormat, shownTitle, trackColor } from "./track-columns";
 import { isComputer } from "./computer-rows";
 import { offline } from "./computers";
+import { TagChips } from "./track-tag-editor";
 
 export type Field = "title" | Column;
 const tags: Partial<Record<Column, string>> = {
@@ -171,14 +174,27 @@ function rowDetails(
       ? (badge === "marked" ? badgeDetails.marked + " · " : "") +
         dropHint(match)
       : badgeDetails[badge]);
-  const on = sides.filter((i) => loaded[i] === t.id);
+  const copy = borrowedCopy(t);
+  const on = sides.filter((i) => loaded[i] === (copy?.file ?? t.id));
   const label = on.length
     ? "Loaded on " +
       (on.length === 1 ? "deck " : "decks ") +
       on.map(letter).join(", ") +
       " · "
     : "";
-  return { slot, added, badge, reference, far, issue, badgeHint, on, label };
+  const supplier = copy && "Shared by " + copy.name;
+  return {
+    slot,
+    added,
+    badge,
+    reference,
+    far,
+    issue,
+    badgeHint,
+    on,
+    label,
+    supplier,
+  };
 }
 type Details = ReturnType<typeof rowDetails>;
 
@@ -201,7 +217,7 @@ function rowClass(
 function rowLabel(
   t: Song,
   played: ReadonlySet<string>,
-  { label, issue, added }: Details,
+  { label, issue, added, supplier }: Details,
 ) {
   return (
     label +
@@ -209,15 +225,53 @@ function rowLabel(
     shownTitle(t) +
     " · " +
     t.artist +
+    (supplier ? " · " + supplier : "") +
     (issue ? " · " + issue : "") +
     (added ? " · Local addition" : "")
+  );
+}
+
+function sourceMarks(t: Song, supplier: Details["supplier"]) {
+  return (
+    <>
+      {(t.privateList || t.privateTrack) && (
+        <span className="trackPrivacy" data-hint="Private track">
+          <Icon name="lock" size={13} />
+        </span>
+      )}
+      {supplier && (
+        <span
+          className="sharedAudio"
+          role="img"
+          aria-label={supplier}
+          data-hint={supplier}
+          data-hint-soon
+        >
+          <Icon name="people" size={14} />
+        </span>
+      )}
+      {t.vaulted && (
+        <span
+          className="trackPrivacy"
+          role="img"
+          aria-label={t.vaultEntry ? "Vault only" : "In your vault"}
+          data-hint={
+            t.vaultEntry
+              ? "Vault only · Loading downloads a local copy"
+              : "In your vault"
+          }
+        >
+          <Icon name="cloud" size={13} />
+        </span>
+      )}
+    </>
   );
 }
 
 function titleMarks(
   t: Song,
   numbers: boolean,
-  { added, on, reference, badge, badgeHint, issue }: Details,
+  { added, on, reference, badge, badgeHint, issue, supplier }: Details,
 ) {
   return (
     <>
@@ -266,21 +320,7 @@ function titleMarks(
           }
         </span>
       )}
-      {(t.privateList || t.privateTrack) && (
-        <span className="trackPrivacy" data-hint="Private track">
-          <Icon name="lock" size={13} />
-        </span>
-      )}
-      {t.vaulted && (
-        <span
-          className="trackPrivacy"
-          role="img"
-          aria-label="In your vault"
-          data-hint="In your vault"
-        >
-          <Icon name="cloud" size={13} />
-        </span>
-      )}
+      {sourceMarks(t, supplier)}
       {issue && !reference && (
         <span data-hint={issue} aria-label={issue}>
           <Icon
@@ -293,6 +333,25 @@ function titleMarks(
   );
 }
 
+function trackHint(
+  t: Song,
+  k: Field,
+  camelot: boolean,
+  reasons: RowView["reasons"],
+) {
+  if (k === "key") return keyHint(t.key, camelot);
+  if (k === "bpm" && t.tagged)
+    return {
+      "data-hint":
+        gridHint(t, t.onGrid ?? t.has_grid) +
+        (t.analysis && t.analysis.bpm !== t.marks.bpm
+          ? " · Selecta estimate " + t.analysis.bpm + " BPM"
+          : ""),
+    };
+  if (k === "title" && reasons?.has(t.id))
+    return { "data-hint": shownTitle(t) + " · " + reasons.get(t.id) };
+}
+
 function trackCells(
   t: Song,
   n: number,
@@ -303,15 +362,21 @@ function trackCells(
   return keys.map((k) => (
     <span
       key={k}
-      {...(k === "key" ? keyHint(t.key, camelot) : {})}
-      {...(k === "title" && reasons?.has(t.id)
-        ? { "data-hint": shownTitle(t) + " · " + reasons.get(t.id) }
-        : {})}
+      {...trackHint(t, k, camelot, reasons)}
       data-hint-clip={k === "title" || k === "artist" || undefined}
       className={"cell " + k + (k === "title" ? " trackCell" : "")}
     >
       {k === "title" && titleMarks(t, numbers, details)}
+      {k === "title" && !!t.tags?.length && <TagChips tags={t.tags} />}
       {cell(t, k, camelot)}
+      {k === "title" && !!t.copyCount && (
+        <small
+          className="copyCount"
+          data-hint="Plays include all copies. Compare files in Edit track info."
+        >
+          {t.copyCount} copies
+        </small>
+      )}
       {k === "title" && far && n === index && issue && (
         <small className="rowIssue">{issue}</small>
       )}

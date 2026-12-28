@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  moreBanks,
+  moveBank,
+  padNames,
+  visibleBanks,
+} from "../src/pad-banks.ts";
+import { accepts, defaultValue } from "../src/settings-values.ts";
+
+const key = "decks.padTabs";
+const tabs = defaultValue(key);
+test("a temporary pad mode keeps the pinned row and its menu intact", () => {
+  assert.deepEqual(tabs, ["jump", "hot", "loop", "sampler"]);
+  for (const k of Object.keys(padNames)) {
+    const shown = visibleBanks(tabs, k);
+    assert.deepEqual(shown.slice(0, 4), tabs);
+    assert.equal(shown.filter((x) => x === k).length, 1);
+    assert.equal(shown.length, tabs.includes(k) ? 4 : 5);
+  }
+  assert.deepEqual(moreBanks(tabs), ["fx", "fx2", "keyboard", "key"]);
+  assert.deepEqual(visibleBanks([], "hot"), ["hot"]);
+  assert.deepEqual(moreBanks(Object.keys(padNames)), []);
+});
+test("the saved order can include any unique subset of modes", () => {
+  assert.deepEqual(moveBank(tabs, 1, 0), ["hot", "jump", "loop", "sampler"]);
+  assert.deepEqual(moveBank(tabs, 0, -1), tabs);
+  assert.deepEqual(moveBank(tabs, 4, 1), tabs);
+  for (const v of [tabs, [], ["fx2"], Object.keys(padNames)])
+    assert.equal(accepts(key, v), true);
+  for (const v of [
+    null,
+    {},
+    false,
+    ["hot", "hot"],
+    ["unknown"],
+    ["__proto__"],
+    [{}],
+    [null],
+    "jump",
+  ])
+    assert.equal(accepts(key, v), false);
+});

@@ -356,6 +356,10 @@ impl Desk {
                 _ => None,
             };
             if let Some(history) = open {
+                ensure!(
+                    history.has_timeline(),
+                    "Wait for the recording timeline to load."
+                );
                 history.entries.clone()
             } else {
                 History::open(&dir)?.entries

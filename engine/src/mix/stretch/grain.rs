@@ -5,6 +5,52 @@ use super::*;
 // A 1.75 ms search either side of the transport keeps the splice local.
 pub(super) const SEEK: usize = 84;
 const SIDE: usize = H / 4;
+const CANDIDATES: usize = 2 * SEEK + 1;
+type Reference = [Stereo; 2 * SIDE];
+type Search = [Stereo; 2 * SIDE + 2 * SEEK];
+
+// Accumulate neighbouring candidates together. Their dot products are
+// independent, so the compiler can vectorize across offsets while preserving
+// the order of every addition within each candidate.
+fn correlations(a: &Reference, b: &Search) -> [f32; CANDIDATES] {
+    let power: f32 = a.iter().map(|x| x[0] * x[0] + x[1] * x[1]).sum();
+    let mut dot = [0.; CANDIDATES];
+    let mut energy = [0.; CANDIDATES];
+    for (i, x) in a.iter().enumerate() {
+        let offsets = &b[i..i + CANDIDATES];
+        for k in 0..CANDIDATES {
+            let y = offsets[k];
+            dot[k] += x[0] * y[0] + x[1] * y[1];
+            energy[k] += y[0] * y[0] + y[1] * y[1];
+        }
+    }
+    std::array::from_fn(|k| 2. * dot[k] / (power + energy[k] + 1e-10))
+}
+
+fn choose(values: &[f32; CANDIDATES], left: usize, expected: usize) -> (usize, f32) {
+    let mut best = -f32::INFINITY;
+    let mut picked = (expected, 0.);
+    let base = expected.saturating_sub(SEEK);
+    for (k, &rho) in values.iter().enumerate() {
+        let bx = base + k;
+        let error = bx.abs_diff(expected) as f32 / SEEK as f32;
+        // Re-reading the identical interval always gives a perfect
+        // match. Permit it only within 15 samples of the transport.
+        if left == bx && bx.abs_diff(expected) > 15 {
+            continue;
+        }
+        let score = rho - 0.20 * error * error;
+        if score > best {
+            best = score;
+            picked = (bx, rho.max(0.));
+        }
+    }
+    picked
+}
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 pub(super) struct Grain {
     left: usize,
@@ -61,32 +107,7 @@ impl Grain {
         for (i, s) in b.iter_mut().enumerate() {
             *s = residual(base + SIDE + i);
         }
-        let mut best = -f32::INFINITY;
-        let mut right = expected;
-        let mut correlation = 0.;
-        let power: f32 = a.iter().map(|x| x[0] * x[0] + x[1] * x[1]).sum();
-        for (k, segment) in b.windows(a.len()).enumerate() {
-            let bx = base + k;
-            let error = bx.abs_diff(expected) as f32 / SEEK as f32;
-            // Re-reading the identical interval always gives a perfect
-            // match. Permit it only within 15 samples of the transport.
-            if left == bx && bx.abs_diff(expected) > 15 {
-                continue;
-            }
-            let mut dot = 0.;
-            let mut energy = 0.;
-            for (x, y) in a.iter().zip(segment) {
-                dot += x[0] * y[0] + x[1] * y[1];
-                energy += y[0] * y[0] + y[1] * y[1];
-            }
-            let rho = 2. * dot / (power + energy + 1e-10);
-            let score = rho - 0.20 * error * error;
-            if score > best {
-                right = bx;
-                best = score;
-                correlation = rho.max(0.);
-            }
-        }
+        let (right, correlation) = choose(&correlations(&a, &b), left, expected);
         Self {
             left,
             right,

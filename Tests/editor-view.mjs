@@ -138,40 +138,58 @@ try {
     assert.equal(await at(), cues[0].at, label);
   }
   assert.equal(await beats(), 64);
-  for (const deltaY of [-120, 120]) {
+  // A marker under the mouse stays put even though a different one is selected.
+  const fixed = (await box(pin(1, detail))).x;
+  const wheel = async (x, y, deltaY) => {
     await call("Input.dispatchMouseEvent", {
       type: "mouseWheel",
-      x: d.x + d.w * 0.8,
-      y: clear,
+      x,
+      y,
       deltaX: 0,
       deltaY,
     });
-    await delay(200);
+    await delay(230);
+  };
+  for (const delta of [-120, 120]) {
+    await wheel(fixed, clear, delta);
     assert.equal(await at(), cues[0].at, "wheel");
+    const actual = (await box(pin(1, detail))).x;
+    assert.ok(
+      Math.abs(actual - fixed) < 2,
+      "wheel moved the pointer's time by " + (actual - fixed) + " px",
+    );
   }
 
-  // A small slide keeps the time. A long one carries it, and it stays there.
+  // Moving either edge or the whole view never edits the selected time.
   const before = await cueX();
   await drag(...(await middle()), [5], [3]);
   assert.equal(await at(), cues[0].at, "small slide");
   assert.ok((await cueX()) < before, "the view did not slide");
   await drag(...(await middle()), [100], [100], [100]);
-  const carried = await at();
-  assert.ok(carried > HZ * 60, "carried along");
-  await shot("editor-carried");
+  const offscreen = '[data-id="find-selection"]';
+  assert.equal(await at(), cues[0].at, "selection stayed on its cue");
+  assert.ok(
+    await e(
+      '!!document.querySelector(".editorOverview .editorNeedle") && !document.querySelector(".editorDetail .editorNeedle")',
+    ),
+  );
+  await shot("editor-away");
   await drag(...(await middle()), [-8]);
-  assert.equal(await at(), carried, "back inside the view");
+  assert.equal(await at(), cues[0].at, "reverse slide");
+  await button(offscreen);
+  assert.ok(
+    Math.abs((await cueX()) - (d.x + d.w / 2)) < 2,
+    "returned to the same cue",
+  );
   await drag(...(await middle()), [-280]);
-  const back = await at();
-  assert.ok(back > cues[0].at && back < carried, "carried back by the end");
-
-  // Pulling an end does the same.
+  assert.equal(await at(), cues[0].at, "start of track");
   let b = await box(view);
   await drag(b.x + b.w - 5, b.y + b.h / 2, [30], [30]);
-  assert.equal(await at(), back, "wider");
+  assert.equal(await at(), cues[0].at, "wider");
   b = await box(view);
   await drag(b.x + b.w - 5, b.y + b.h / 2, [-200]);
-  assert.ok((await at()) < back, "the end passed it");
+  assert.equal(await at(), cues[0].at, "narrower");
+  await button(offscreen);
 
   // Markers in the overview, also one under the window.
   let o = await box(overview);
@@ -191,7 +209,7 @@ try {
   );
   await send("up", x + 40, y);
   await delay(150);
-  assert.ok((await at()) >= cues[2].at, "slid from a marker");
+  assert.equal(await at(), cues[2].at, "slid from a marker");
   await drag(o.x + o.w * 0.9, o.y + o.h / 2);
   assert.ok((await at()) > HZ * 265, "overview elsewhere");
   // A click on an end pulls nothing and chooses nothing.
@@ -209,15 +227,15 @@ try {
   assert.equal(await selectedMarker(), String(HZ * 66));
 
   // With a marker selected, moving the cursor updates its position below the
-  // waveform. Neither that offset nor switching tabs may shift the waveform.
+  // waveform. Filtering the list or changing the grid must not shift the waveform.
   for (const [width, height] of [
     [3840, 2160],
     [900, 700],
   ]) {
     await viewport(call, width, height);
     await delay(300);
-    const tabs = '[data-id="points0"]';
-    const top = async () => [(await box(detail)).y, (await box(tabs)).y];
+    const controls = '[data-id="pin-grid"]';
+    const top = async () => [(await box(detail)).y, (await box(controls)).y];
     const was = await top();
     const still = async (what) =>
       assert.deepEqual(await top(), was, what + " at " + width);
@@ -226,14 +244,13 @@ try {
     assert.notEqual(await at(), HZ * 66, "the cursor left the marker");
     assert.equal(await selectedMarker(), String(HZ * 66));
     await still("a click beside the marker");
-    await button('[data-id="editor-grid"]');
-    await still("the grid page");
+    await button('[data-id="phrase-markers"]');
+    await still("the phrase filter");
     await button('[data-id="grid-later"]');
     await still("a moved grid");
     await button('[data-id="grid-earlier"]');
-    await button(tabs);
-    await still("the cues page");
-    await button('[data-id="editor-grid"]');
+    await button('[data-id="points0"]');
+    await still("all markers");
     await button(`${overview} [data-pin="${HZ * 66}"]`);
     assert.equal(await at(), HZ * 66, "the cursor returned to the marker");
     await still("the marker again");
@@ -265,7 +282,6 @@ try {
     await delay(150);
   });
   // A new tempo keeps both the time and the view.
-  await button('[data-id="editor-grid"]');
   await held(async () => {
     const time = await at();
     const half = (await beats()) / 2;
@@ -294,12 +310,15 @@ try {
   const [from, to] = await inView(pin(2, detail));
   mid((from + to) / 2, "loop");
   await shot("editor-loop");
-  // Zooming keeps its start, sliding the view its place on the edge.
+  // A detached loop keeps both ends, even when the start is offscreen.
   await button('.editorRail [aria-label="Zoom in"]');
   assert.equal(await at(), cues[2].at, "zoom on a loop");
   await drag(...(await middle()), [60]);
-  assert.ok((await at()) > cues[2].at, "slid off a loop");
-  assert.ok((await inView(".editorDetail .editorNeedle"))[0] < 0.01, "edge");
+  assert.equal(await at(), cues[2].at, "slid off a loop");
+  await button(offscreen);
+  assert.equal(await at(), cues[2].at);
+  const loop = await inView(pin(2, detail));
+  mid((loop[0] + loop[1]) / 2, "return to loop");
   await e(`document.querySelector('[data-id="show-a"]').click()`);
   await delay(200);
   mid((await inView(".editorDetail .editorNeedle"))[0], "cue row");

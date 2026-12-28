@@ -1,3 +1,4 @@
+import { localStorage } from "./window-storage.ts";
 import { getSetting, setSettings } from "./settings-store.ts";
 export type Listing = {
   name: string;
@@ -5,6 +6,9 @@ export type Listing = {
   requests: boolean;
   reactions: boolean;
   openControl: boolean;
+  splitDecks: boolean;
+  askLibrary?: boolean;
+  offerTheme?: boolean;
 };
 const title = "selecta-last-room-title-v2";
 export function roomDefaults(): Listing {
@@ -24,6 +28,9 @@ export function roomDefaults(): Listing {
     requests: getSetting("room.requests"),
     reactions: getSetting("room.reactions"),
     openControl: getSetting("room.openControl"),
+    splitDecks: getSetting("room.splitDecks"),
+    ...(getSetting("room.askLibrary") && { askLibrary: true }),
+    ...(getSetting("room.offerTheme") && { offerTheme: true }),
   };
 }
 export function rememberRoom({ name, ...change }: Partial<Listing>) {

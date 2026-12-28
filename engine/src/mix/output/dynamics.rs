@@ -3,6 +3,9 @@
 //! can be enabled on a live mix without a delay or a phase jump.
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub(super) struct Upward {
     energy: f32,
@@ -20,11 +23,8 @@ impl Upward {
         self.boost == 0. && self.energy == 0. && self.trim == 0.
     }
     #[inline]
-    fn gain(&mut self, s: Stereo, strip: &mut Block) -> f32 {
+    fn target(&mut self, s: Stereo, strip: &Block) -> f32 {
         let p = &strip.params;
-        if !p.upward && self.silent() {
-            return 1.;
-        }
         // A slow power detector avoids tracking individual cycles of bass.
         // Ramp out the lift across the noise floor instead of bringing hiss up.
         let square = 0.5 * (s[0] * s[0] + s[1] * s[1]);
@@ -32,13 +32,21 @@ impl Upward {
         if self.energy < 1e-22 {
             self.energy = 0.;
         }
-        let target = if p.upward && self.energy > 1e-8 {
+        if p.upward && self.energy > 1e-8 && self.energy < strip.lift_cutoff {
             let db = 10. * self.energy.log10();
             let gate = ((db + 76.) / 16.).clamp(0., 1.);
             ((p.lift_threshold - db) * strip.lift_slope).clamp(0., p.lift_max) * gate
         } else {
             0.
-        };
+        }
+    }
+    #[inline]
+    fn gain(&mut self, s: Stereo, strip: &mut Block) -> f32 {
+        let p = &strip.params;
+        if !p.upward && self.silent() {
+            return 1.;
+        }
+        let target = self.target(s, strip);
         let speed = if target < self.boost {
             strip.back_off
         } else {
@@ -65,6 +73,41 @@ impl Upward {
 }
 
 #[inline]
+fn compressor_gain(level: f32, compression: &mut f32, strip: &Block) -> f32 {
+    let opt = &strip.params;
+    let target = if level < strip.below_knee {
+        if compression.to_bits() <= strip.settled_bits {
+            return strip.makeup;
+        }
+        0.
+    } else {
+        let over = 20. * level.max(1e-10).log10() - opt.threshold;
+        let knee = if over <= -3. {
+            0.
+        } else if over >= 3. {
+            over
+        } else {
+            (over + 3.) * (over + 3.) / 12.
+        };
+        knee * strip.slope
+    };
+    let rate = if target > *compression {
+        strip.attack
+    } else {
+        strip.release
+    };
+    *compression += rate * (target - *compression);
+    // Preserve a decaying release in the live state and in checkpoints,
+    // even after the gain rounds back to the configured makeup.
+    let db = opt.makeup - *compression;
+    if db == opt.makeup {
+        strip.makeup
+    } else {
+        linear(db)
+    }
+}
+
+#[inline]
 pub(super) fn process(
     src: Stereo,
     compression: &mut f32,
@@ -75,25 +118,8 @@ pub(super) fn process(
     let lift = upward.gain(src, strip);
     let mut x = src.map(|v| v * strip.level * lift);
     let lifted = peak(x);
-    let opt = &strip.params;
-    if opt.compressor {
-        // Preserve the original full-band transfer curve for previous recordings.
-        let over = 20. * peak(x).max(1e-10).log10() - opt.threshold;
-        let knee = if over <= -3. {
-            0.
-        } else if over >= 3. {
-            over
-        } else {
-            (over + 3.) * (over + 3.) / 12.
-        };
-        let target = knee * strip.slope;
-        let rate = if target > *compression {
-            strip.attack
-        } else {
-            strip.release
-        };
-        *compression += rate * (target - *compression);
-        let make = linear(opt.makeup - *compression);
+    if strip.params.compressor {
+        let make = compressor_gain(lifted, compression, strip);
         x = x.map(|s| s * make);
     } else {
         *compression = 0.;
@@ -160,7 +186,9 @@ impl Split {
             let m = &mut strip.bands[i];
             m[0] = m[0].max(b.gain.boost);
             m[1] = m[1].max(b.compression);
-            m[2] = m[2].max(-20. * b.limiter.gain.max(1e-9).log10());
+            // The lowest linear gain is the largest reduction in dB.
+            // Convert once when the block's meters are read.
+            m[2] = m[2].min(b.limiter.gain);
         }
         self.wet = (self.wet
             + if strip.params.multiband {

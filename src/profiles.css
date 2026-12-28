@@ -1,0 +1,55 @@
+.menuList[aria-label="Profiles"] {
+  width: max-content;
+  max-width: min(40rem, 59vw);
+}
+.menuList[aria-label="Profiles"] button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.menuList[aria-label="Profiles"] :is(i, svg) {
+  flex: none;
+}
+dialog:has(.profileForm) {
+  width: min(43rem, 94vw);
+  overflow-wrap: anywhere;
+}
+.profileForm {
+  display: grid;
+  gap: 1.3rem;
+  padding: 1.8rem;
+  font-size: 1.35rem;
+  line-height: 1.45;
+}
+.profileForm p {
+  margin: 0;
+}
+.profileForm small,
+.profileRestart {
+  color: var(--muted);
+  font-size: 1.25rem;
+}
+.profileForm [role="alert"] {
+  color: var(--warn, #ffbe77);
+}
+.profileName {
+  display: grid;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.profileForm .profileName input {
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  font-weight: 400;
+  padding: 0.7rem;
+  font-size: 1.5rem;
+}
+.profileActions {
+  display: flex;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.profileActions button {
+  padding: 0.65rem 1.25rem;
+}

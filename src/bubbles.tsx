@@ -12,7 +12,9 @@ import {
 
 export function Bubbles({
   listen,
+  compact = false,
 }: {
+  compact?: boolean;
   listen: (show: (r: { kind: string }) => void) => () => void;
 }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -23,19 +25,22 @@ export function Bubbles({
     return listen(({ kind }) => {
       const glyph = reactionKinds[kind as ReactionKind];
       const now = performance.now();
-      const origin = 30 + Math.random() * 40;
-      for (const direction of still.matches ? [0] : [0, -1, 1, -2, 2]) {
+      const quiet = compact || still.matches;
+      const origin = quiet ? 50 : 30 + Math.random() * 40;
+      for (const direction of quiet ? [0] : [0, -1, 1, -2, 2]) {
         const i = claimSlot(ends, now);
         if (!glyph || i < 0) return;
         ends[i] = now + bubbleLife;
         const node = nodes[i];
         node.textContent = glyph;
         node.dataset.kind = kind;
-        node.style.left = origin + "%";
+        node.style.left = compact
+          ? ((i + 0.5) * 100) / nodes.length + "%"
+          : origin + "%";
         const dx = direction * 36;
         const dy = 95 - Math.abs(direction) * 17 + Math.random() * 15;
         node.animate(
-          still.matches
+          quiet
             ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0 }]
             : [
                 { opacity: 0, transform: "translate(-50%,0) scale(.4)" },
@@ -58,10 +63,14 @@ export function Bubbles({
         );
       }
     });
-  }, [listen]);
+  }, [listen, compact]);
   return (
-    <span className="reactions" ref={box} aria-hidden>
-      {Array.from({ length: bubbleCap }, (_, i) => (
+    <span
+      className={compact ? "reactions listenReactions" : "reactions"}
+      ref={box}
+      aria-hidden
+    >
+      {Array.from({ length: compact ? 5 : bubbleCap }, (_, i) => (
         <span key={i} />
       ))}
     </span>

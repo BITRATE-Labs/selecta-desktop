@@ -24,6 +24,19 @@ const heard = (b: Board, d: Deck, line: boolean) =>
   d.fader * crossGain(b.cross, d.assign) > closed &&
   b.master > closed;
 
+// Use the signal path, not a sample of the meters: a quiet beat is still
+// playing. A channel assigned to an external input is not playing its file.
+export function onMaster(b: Board, side: number, line: (i: Side) => boolean) {
+  const d = b.decks[side];
+  return (
+    d.length > 0 &&
+    !d.key_preview &&
+    d.parts !== 0 &&
+    heard(b, d, false) &&
+    !line(side as Side)
+  );
+}
+
 /**
  * Why a playing deck with its fader up can't be heard.
  * `cued` means this DJ hears the deck in the headphones. That explains the

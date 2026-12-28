@@ -22,6 +22,21 @@ fn doubling(ratio: f64) -> Option<i8> {
     (n.abs() <= 2. && (ratio / 2_f64.powi(n as i32) - 1.).abs() <= 0.1).then_some(n as i8)
 }
 
+// A grid crossing between output samples belongs to this frame.
+fn phase_wait(offset: f64, step: f64, speed: f64) -> Result<u64> {
+    if speed <= 0. || (0.0..=speed + 1e-6).contains(&offset) {
+        return Ok(0);
+    }
+    let frames = (-offset).rem_euclid(step) / speed;
+    // A fraction of a millionth of a frame is phase arithmetic noise.
+    let wait = (frames - 1e-6).ceil() as u64;
+    ensure!(
+        wait <= 4 * u64::from(RATE),
+        "The beat is over four seconds away. Raise the tempo or turn off Sync"
+    );
+    Ok(wait)
+}
+
 impl Deck {
     /// Beats of this deck on one beat of its leader.
     pub(super) fn count(&self) -> f64 {
@@ -39,8 +54,11 @@ impl Deck {
             self.looping(),
         )
     }
+    fn running(&self) -> bool {
+        self.ready() && self.playing && !self.holding && !self.key_preview
+    }
     fn phase_ready(&self) -> bool {
-        self.ready() && self.playing && !self.holding && !self.key_preview && !self.jog.moving()
+        self.running() && !self.jog.moving()
     }
     fn phase_unit(&self, beat: f64) -> f64 {
         // Half-beat and shorter pad loops legitimately wrap inside a beat.
@@ -53,7 +71,7 @@ impl Deck {
         }
         1.
     }
-    pub(super) fn matched_position(&self, pos: f64, source: &Deck, before: bool) -> Option<f64> {
+    fn phase_correction(&self, pos: f64, source: &Deck) -> (f64, f64) {
         // One beat of the slower track, in frames of each.
         let count = self.count() / source.count();
         let own = beat(self.marks.bpm) * count.max(1.);
@@ -72,6 +90,10 @@ impl Deck {
         if faster > 1. && between.abs() < 1. {
             correction = between;
         }
+        (correction, step)
+    }
+    pub(super) fn matched_position(&self, pos: f64, source: &Deck, before: bool) -> Option<f64> {
+        let (correction, step) = self.phase_correction(pos, source);
         let bounds = if self.looping() {
             self.loop_in..self.loop_out
         } else {
@@ -159,13 +181,7 @@ impl Board {
     }
     fn live_tempo(&self, i: usize) -> bool {
         let d = &self.decks[i];
-        d.ready()
-            && d.playing
-            && !d.holding
-            && !d.key_preview
-            && d.trim > 0.
-            && d.parts != 0
-            && self.channel_gain(i) > 0.
+        d.running() && d.trim > 0. && d.parts != 0 && self.channel_gain(i) > 0.
     }
     pub(super) fn live_mask(&self) -> u8 {
         (0..DECKS).fold(0, |mask, i| mask | (u8::from(self.live_tempo(i)) << i))
@@ -444,35 +460,138 @@ impl Board {
             return;
         }
         for i in 0..DECKS {
-            let d = &self.decks[i];
-            if self.tempo_master == Some(i)
-                || !d.follows(i)
-                || d.loose
-                || changed & ((1 << i) | (1 << d.leader)) == 0
-            {
-                continue;
-            }
-            let loose = self.decks[d.leader].loose;
-            let source = beat.filter(|_| loose).or_else(|| self.beat(d.leader));
-            let (Some(source), Some(at)) = (source, d.on_beat()) else {
-                continue;
-            };
-            let before = marker == Some(i);
-            let matched = d.matched_position(at.pos, &source, before);
-            let preserve = exact & ((1 << i) | (1 << d.leader)) != 0;
-            if let Some(pos) = matched.filter(|&p| !preserve || p == at.pos) {
-                self.decks[i].place(pos);
-            } else {
-                // An exact hand edit or a protected attack can leave no legal
-                // beat. Keep the tempo without claiming a phase lock.
-                let tempo = self.bpm(i);
-                if before && matched.is_none() {
-                    self.decks[i].pos = if d.looping() { d.loop_in } else { 0. };
-                }
-                self.decks[i].release_sync(tempo);
-            }
+            self.align_follower(i, changed, marker == Some(i), exact, beat);
         }
     }
+    fn align_follower(
+        &mut self,
+        i: usize,
+        changed: u8,
+        before: bool,
+        exact: u8,
+        beat: Option<Deck>,
+    ) {
+        let d = &self.decks[i];
+        if self.tempo_master == Some(i)
+            || !d.follows(i)
+            || d.loose
+            || changed & ((1 << i) | (1 << d.leader)) == 0
+        {
+            return;
+        }
+        let loose = self.decks[d.leader].loose;
+        let source = beat.filter(|_| loose).or_else(|| self.beat(d.leader));
+        let (Some(source), Some(at)) = (source, d.on_beat()) else {
+            return;
+        };
+        let preserve = exact & ((1 << i) | (1 << d.leader)) != 0;
+        if at.pos == 0. {
+            // The first sample is already the closest representable time.
+            let (offset, _) = d.phase_correction(at.pos, &source);
+            if offset.abs() <= self.base_speed(i) + 1e-6 {
+                return;
+            }
+        }
+        let matched = d.matched_position(at.pos, &source, before);
+        if let Some(pos) = matched.filter(|&p| !preserve || p == at.pos) {
+            self.decks[i].place(pos);
+            return;
+        }
+        // An exact hand edit or a protected attack can leave no legal
+        // beat. Keep the tempo without claiming a phase lock.
+        let tempo = self.bpm(i);
+        if before && matched.is_none() {
+            self.decks[i].pos = if d.looping() { d.loop_in } else { 0. };
+        }
+        self.decks[i].release_sync(tempo);
+    }
+    /// A pad recalls the cue on the running clock. A stopped deck can park
+    /// exactly at a cue, and an independent deck still jumps immediately.
+    pub(super) fn pad_clock(&self, m: &Change) -> Option<Deck> {
+        if !m.hot_cue || !matches!(m.op, Op::Seek | Op::CueLoop) {
+            return None;
+        }
+        let i = m.side;
+        let d = self.decks.get(i)?;
+        if !d.running() {
+            return None;
+        }
+        if d.follows(i) {
+            self.beat(d.leader)
+        } else if self.solid(i) != 0 {
+            // Moving the clock must not yank the other decks to a new beat.
+            self.beat(i)
+        } else {
+            None
+        }
+    }
+
+    /// A synced deck at the first sample cannot move earlier to meet the beat.
+    /// Schedule the press instead of seeking forward by almost a whole beat.
+    pub fn press_delay(&self, m: &Change) -> Result<u64> {
+        if m.op == Op::Play
+            && m.place.is_none()
+            && let Some(d) = self.decks.get(m.side)
+            && d.ready()
+            && !d.playing
+            && d.follows(m.side)
+            && !d.loose
+            && !d.looping()
+            && d.pos < d.length as f64
+            && let Some(source) = self.beat(d.leader)
+        {
+            let (offset, step) = d.phase_correction(d.pos, &source);
+            if d.pos == 0. || d.pos + offset < 0. {
+                return phase_wait(offset, step, self.base_speed(m.side));
+            }
+        }
+        if m.next_beat {
+            self.button_delay()
+        } else {
+            self.hot_cue_delay(m)
+        }
+    }
+
+    /// Near the file start there may be no room to lead into the cue. A
+    /// saved loop likewise starts at its first frame. Keep playing until the
+    /// clock reaches that exact phase, including pickups before beat one.
+    pub fn hot_cue_delay(&self, m: &Change) -> Result<u64> {
+        let Some(clock) = self.pad_clock(m) else {
+            return Ok(0);
+        };
+        let mut d = self.decks[m.side];
+        let speed = self.base_speed(m.side);
+        if speed <= 0. || m.place.is_some() {
+            return Ok(0);
+        }
+        d.loop_in = m.value;
+        d.loop_out = m.loop_end.unwrap_or_default() as f64;
+        if d.matched_position(m.value, &clock, true).is_some() {
+            return Ok(0);
+        }
+        let (offset, step) = d.phase_correction(m.value, &clock);
+        phase_wait(offset, step, speed)
+    }
+
+    pub(super) fn recall_on_beat(&mut self, m: &Change, clock: &Deck) {
+        let frame = self.base_speed(m.side);
+        let d = &mut self.decks[m.side];
+        // The grid can fall between two output frames. Do not back up a
+        // whole beat for less than a sample. A deferred room landing already
+        // advanced with the clock while its audio was in transit.
+        let nearest = d.matched_position(d.pos, clock, false);
+        let protect = m.place.is_none() && nearest.is_some_and(|p| p > d.pos + frame);
+        let at = if protect {
+            d.matched_position(d.pos, clock, true).or(nearest)
+        } else {
+            nearest
+        };
+        if let Some(pos) = at {
+            d.place(pos);
+            d.loose = false;
+        }
+    }
+
     /// Playing decks held on this deck's beat.
     pub(super) fn solid(&self, i: usize) -> u8 {
         self.mask(|j, d| d.follows(j) && d.leader == i && !d.loose && d.playing && !d.holding)
@@ -597,6 +716,23 @@ impl Board {
         };
         let beat = others.filter(|_| !d.loose).unwrap_or(home);
         d.matched_position(from, &beat, false)
+    }
+    /// A deliberate start supplies the beat when the previous source is
+    /// parked. Leave an audible handoff to auto_master, including linked Play.
+    pub(super) fn master_on_play(&mut self, m: &Change) {
+        let Some(old) = self.tempo_master else {
+            return;
+        };
+        if self.audible_handoff_only
+            || self.decks[old].running()
+            || self.next_source(old, true).is_some()
+        {
+            return;
+        }
+        let mut started = std::iter::once(m.side).chain(m.partner.map(|_| m.partner_side()));
+        if let Some(i) = started.find(|&i| self.decks[i].running() && !self.decks[i].no_tempo) {
+            self.promote(i);
+        }
     }
     pub(super) fn auto_master(&mut self, was_live: u8, beat: Option<Deck>) {
         let Some(old) = self.tempo_master else {

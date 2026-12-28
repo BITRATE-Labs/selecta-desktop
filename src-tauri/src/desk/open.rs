@@ -170,6 +170,7 @@ impl Desk {
             vault: Default::default(),
             account_work: Default::default(),
             generation: AtomicU64::new(0),
+            profile_revision: AtomicU64::new(0),
             phrase_lines: Default::default(),
             opened: AtomicU64::new(0),
             last_placement: Mutex::new(None),
@@ -183,6 +184,7 @@ impl Desk {
             data: Mutex::new(data),
             room_attempt: AtomicU64::new(0),
             files: Mutex::new(()),
+            review_read: Mutex::new(()),
             unsaved: AtomicBool::new(false),
             saver,
             #[cfg(test)]

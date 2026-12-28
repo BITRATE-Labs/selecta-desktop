@@ -2,6 +2,51 @@ use super::*;
 use tempfile::tempdir;
 
 #[test]
+fn performance_can_only_remember_one_unchanged_destination() -> Result<()> {
+    let folder = tempdir()?;
+    let root = folder.path();
+    let mut book = Book::open(root)?;
+    assert_eq!(
+        book.performance(),
+        json!({"profile":null, "mode":"ask", "revision":0})
+    );
+    let profile =
+        |name: &str| json!({"name":name,"venue":"orbit","key":"first-test-value","kbps":3000});
+    let a = book.save(root, profile("One"))?;
+    let b = book.save(root, profile("Two"))?;
+    let mut on = json!({"id":a,"mode":"always","confirm":true,"revision":book.revision});
+    assert!(book.choose(root, &json!({"id":a,"mode":"always"})).is_err());
+    assert!(book.choose(root, &json!({"id":a+99,"mode":"ask"})).is_err());
+    assert!(book.choose(root, &json!({"id":b,"mode":"bad"})).is_err());
+    assert!(!book.automatic(b));
+    book.choose(root, &on)?;
+    let mut book = Book::open(root)?;
+    assert!(book.automatic(a) && !book.automatic(b));
+    assert_eq!(book.performance()["profile"]["id"], a);
+    assert!(book.performance()["profile"].get("key").is_none());
+    on["revision"] = json!(book.revision);
+    assert!(book.reviewed(&on).is_ok());
+    let mut edit = profile("One");
+    edit["id"] = json!(a);
+    edit["key"] = json!("other-test-value");
+    book.save(root, edit)?;
+    assert!(!book.automatic(a));
+    assert!(book.choose(root, &on).is_err());
+    assert!(book.reviewed(&on).is_err());
+    on["revision"] = json!(book.revision);
+    book.choose(root, &on)?;
+    book.forget(root, a)?;
+    let mut book = Book::open(root)?;
+    assert_eq!(book.performance()["mode"], "ask");
+    assert_eq!(book.performance()["profile"]["id"], b);
+    assert!(!book.automatic(b));
+    book.choose(root, &json!({"id":b,"mode":"off"}))?;
+    book.save(root, profile("Three"))?;
+    assert_eq!(Book::open(root)?.performance()["mode"], "off");
+    Ok(())
+}
+
+#[test]
 fn named_profiles_reopen_without_returning_keys() -> Result<()> {
     let folder = tempdir()?;
     let root = folder.path();

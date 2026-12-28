@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { DialogClose, useDismissal } from "../../src/modal";
 import { browserMusic } from "../../src/browser-music";
 import { Icon } from "../../src/icons";
 import {
@@ -30,6 +31,7 @@ const leave = (event: BeforeUnloadEvent) => {
 };
 
 export let recordingActive = false;
+export let playingRecording = false;
 
 // Only attach the URL once Web Audio has taken ownership. A failed or
 // disconnected monitor must never send a recording to the browser default.
@@ -53,6 +55,7 @@ function recordingMonitor(ctx: AudioContext, desk: AudioWorkletNode) {
       let active = 0;
       function pause() {
         if (active) {
+          playingRecording = false;
           active = 0;
           input.disconnect();
           desk.port.postMessage({
@@ -90,6 +93,7 @@ function recordingMonitor(ctx: AudioContext, desk: AudioWorkletNode) {
         fail("");
         const request = ++ticket;
         active = request;
+        playingRecording = true;
         try {
           input.connect(desk);
           desk.port.postMessage({
@@ -318,6 +322,7 @@ function Review({
   const [id, choose] = useState("");
   const [url, play] = useState("");
   const [error, fail] = useState("");
+  useDismissal(dialog, close);
   const current = takes.find((t) => t.id === id);
   useLayoutEffect(() => {
     if (audio.current && url) return monitor.attach(audio.current, url, fail);
@@ -381,14 +386,11 @@ function Review({
     <dialog
       className="webRecordings"
       ref={dialog}
-      onCancel={close}
       aria-label="Browser recordings"
     >
       <header>
         <strong>Browser recordings</strong>
-        <button className="bare" aria-label="Close" onClick={close}>
-          <Icon name="close" />
-        </button>
+        <DialogClose close={close} />
       </header>
       {error && <p role="alert">{error}</p>}
       {!takes.length ? (

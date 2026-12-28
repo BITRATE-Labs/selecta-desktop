@@ -20,10 +20,11 @@ finally:
         driver.terminate()
     driver.wait(timeout=5)
 
-proof = {key: result[key] for key in ("frames", "drag", "release", "keyboard", "cancelled", "measured", "burst")}
+proof = {key: result[key] for key in ("frames", "drag", "release", "keyboard", "space", "cancelled", "measured", "burst")}
 proof["executable"] = digest((app / "Selecta.exe").read_bytes())
 assert proof["drag"]["target"] == proof["release"]["at"]
 assert proof["release"]["at"] - 1 == proof["keyboard"]
+assert 36_000 <= proof["space"] < proof["frames"]
 assert proof["drag"]["seeks"] == 0 and proof["release"]["seeks"] == 1
 assert proof["burst"]["seeks"] == 1 and proof["cancelled"]
 print(json.dumps(proof))

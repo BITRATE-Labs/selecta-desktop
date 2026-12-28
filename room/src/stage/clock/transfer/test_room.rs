@@ -19,16 +19,54 @@ pub(super) fn room() -> Clock {
     }
     c
 }
+#[test]
+fn a_public_preview_never_supplies_a_private_loads_label() -> Result<()> {
+    let mut c = room();
+    let card = Card {
+        id: Id([97; 32]),
+        title: "Public label".into(),
+        artist: "Artist".into(),
+        key: "4B".into(),
+        sound: Some("alternate label".into()),
+        ..Default::default()
+    };
+    let original = c.reserve(OWNER, card.clone(), Reason::Hover, 1)?;
+    let mut locked = card.clone();
+    locked.masked = true;
+    let hidden = c.reserve(OWNER, locked, Reason::Load, 2)?;
+    assert_ne!(hidden, original);
+    let prepared = &c.cache[&hidden].card;
+    assert_eq!(prepared.title, "Private track");
+    assert!(prepared.artist.is_empty() && prepared.sound.is_none());
+    assert_eq!(prepared.key, card.key);
+    assert_eq!(c.reserve(OWNER, card, Reason::Load, 3)?, original);
+    Ok(())
+}
+
 pub(super) fn select(c: &mut Clock, who: Actor, side: usize, stamp: u8) -> Result<Key> {
+    select_at(c, who, side, stamp, 0)
+}
+pub(super) fn select_at(
+    c: &mut Clock,
+    who: Actor,
+    side: usize,
+    stamp: u8,
+    cue: usize,
+) -> Result<Key> {
     let id = Id([stamp; 32]);
+    let marks = Marks {
+        cue: cue as f64,
+        ..Default::default()
+    };
     let ticket = c.participants[&who].ticket + 1;
     let rev = c.board.decks[side].rev + 1;
     c.command(
         who,
         Msg::Action {
-            m: Box::new(Change::select(side, id, Marks::default(), rev)),
+            m: Box::new(Change::select(side, id, marks, rev)),
             card: Some(Box::new(Card {
                 id,
+                cue,
                 frames: 48 * PAGE,
                 ..Card::default()
             })),

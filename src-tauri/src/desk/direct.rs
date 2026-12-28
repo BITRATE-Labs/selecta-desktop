@@ -13,6 +13,10 @@ pub(super) struct Active {
     live: Weak<LiveMutex>,
 }
 impl Active {
+    pub(super) fn failed(&self) -> bool {
+        self.picture.report()["transport"]["state"] == "failed"
+    }
+
     pub(super) fn follow(&mut self, next: &Arc<LiveMutex>) {
         if let Some(old) = self.live.upgrade() {
             let tap = old.lock().stream_send.take();
@@ -32,6 +36,7 @@ impl Drop for Active {
 
 impl Desk {
     pub(super) fn check_stream(&self) {
+        self.expire_preview();
         if let Some(slot) = self.direct.try_lock()
             && let Some(active) = &*slot
         {
@@ -85,12 +90,14 @@ impl Desk {
         let slot = self.direct.lock();
         let action = request["action"].as_str();
         ensure!(
-            action == Some("list") || slot.is_none(),
+            matches!(action, Some("list" | "performance")) || slot.is_none(),
             "Stop the stream before changing profiles."
         );
         let mut book = Book::open(&self.root)?;
         match action {
             Some("list") => Ok(book.list()),
+            Some("performance") => Ok(book.performance()),
+            Some("choose") => book.choose(&self.root, &request),
             Some("save") => {
                 let id = book.save(&self.root, request["profile"].take())?;
                 Ok(json!({"id":id, "profiles":book.list()}))
@@ -117,7 +124,14 @@ impl Desk {
         let book = Book::open(&self.root)?;
         let mut stage = self.stage.lock();
         let link = stage.as_mut().context("Start Visuals first.")?;
-        let (profile, key) = book.take(field(request, "id")?)?;
+        let id = field(request, "id")?;
+        if request.get("revision").is_some() || request["automatic"] == true {
+            book.reviewed(request)?;
+        }
+        if request["automatic"] == true {
+            ensure!(book.automatic(id), "Review the selected stream again.");
+        }
+        let (profile, key) = book.take(id)?;
         let (picture, tap) = Picture::new(profile, key);
         link.broadcast(&self.root, Some(picture.clone()))?;
         session.live.lock().stream_send = Some(tap);

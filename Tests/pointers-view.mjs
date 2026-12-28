@@ -8,12 +8,15 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { viewFixture, installDesk } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
+import { measureGaps, checkGaps } from "./pointer-gaps.mjs";
 const STEP = 40;
 const suite = viewFixture("pointers", process.argv[2]);
 const lab = `
 {const {mode,...page}=JSON.parse(ask.get("page"));
 localStorage.setItem("selecta-desktop.desk.2",JSON.stringify({mode,pages:{[mode]:page}}));}
 joinRoom();
+snap.pads.banks=n8(()=>"jump");
+catalog.jumps=[-1,1,-4,4,-16,16,-64,64];
 window.out=[];
 {const inner=window.__TAURI_INTERNALS__.invoke;
 window.__TAURI_INTERNALS__.invoke=(cmd,a)=>{
@@ -21,8 +24,8 @@ window.__TAURI_INTERNALS__.invoke=(cmd,a)=>{
  out.push(a.req.point);return Promise.resolve(null)};}
 // What an element is called, without the page's own code.
 const key=(el)=>el.dataset.point??el.dataset.midi??
- (el.parentElement.closest("[data-point]")?.dataset.point??"")+"/"+(el.dataset.id??el.dataset.agent);
-const named="[data-point],[data-midi],[data-id],[data-agent]";
+ (el.parentElement.closest("[data-point]")?.dataset.point??"")+"/"+(el.dataset.pointerGroup?"group:"+el.dataset.pointerGroup:el.dataset.id??el.dataset.agent);
+const named="[data-point],[data-midi],[data-id],[data-agent],[data-pointer-group]";
 // The names under a place, innermost first.
 window.under=(x,y)=>{const all=document.elementsFromPoint(x,y);
  return all.filter(el=>el.matches(named)&&(el.dataset.point||el.contains(all[0]))).flatMap(el=>{
@@ -49,7 +52,7 @@ window.show=async(point,names=[])=>{
   const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;
   // Scrolled away is not there.
   const u=document.elementsFromPoint(r.x+r.width/2,r.y+r.height/2);
-  if(u.some(e=>e===el||el.contains(e)))byName.set(k,[r,el.dataset.point?"area":"control"]);
+  if(u.some(e=>e===el||el.contains(e)))byName.set(k,[r,el.dataset.point||el.dataset.pointerGroup?"area":"control"]);
  }
  const on=names.find(k=>byName.has(k)),[r,kind]=byName.get(on)??[,"window"];
  return {x,y,seen,away:arrow.dataset.away==="true",on,kind,
@@ -84,7 +87,17 @@ const start = async (name, width, height, query, page) => {
     const n = await evaluate("out.length");
     await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     return evaluate(
-      `new Promise(ok=>{const look=()=>out.length>${n}?ok({point:out.at(-1),names:under(${x},${y})}):setTimeout(look,4);look()})`,
+      `new Promise((ok,fail)=>{
+        const deadline=performance.now()+3000;
+        const look=()=>{
+          const point=out.at(-1),win=point?.places.at(-1);
+          // A 500 ms heartbeat may arrive between reading the length and the move.
+          if(out.length>${n}&&win&&Math.abs(win[1]-${x}*1000/innerWidth)<1.5&&Math.abs(win[2]-${y}*1000/innerHeight)<1.5)
+            return ok({point,names:under(${x},${y})});
+          if(performance.now()>deadline)return fail(Error("Missing move at ${x}, ${y}: "+JSON.stringify(point)));
+          setTimeout(look,4);
+        };look();
+      })`,
     );
   };
   const show = (point, names) =>
@@ -165,15 +178,32 @@ try {
   });
   for (const desk of [large, small])
     assert.deepEqual(await desk.evaluate("twice()"), []);
+  const compact = await start("compact", 1060, 738, "decks=2&text=115", {
+    mode: "stack",
+    deckCount: 2,
+    pads: true,
+    parts: true,
+    transport: "snap",
+  });
+  const gaps = [
+    ...(await measureGaps(large, small)),
+    ...(await measureGaps(large, compact)),
+  ];
+  checkGaps(gaps);
   await sweep(large, small);
   await sweep(small, large);
 
   // The bar between the decks and the library.
+  await large.show();
+  await small.show();
   const bar = await large.middle('[data-id="resize-library"]');
   const there = await small.show((await large.move(...bar)).point, [
     "/resize-library",
   ]);
-  assert.ok(there.seen && there.inside && there.kind === "control");
+  assert.ok(
+    there.seen && there.inside && there.kind === "control",
+    JSON.stringify(there),
+  );
   await large.shot("bar-here");
   await small.shot("bar-there");
 

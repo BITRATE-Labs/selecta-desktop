@@ -374,15 +374,14 @@ impl Desk {
                 && d.rev == before,
             "The deck changed. Choose the track again."
         );
-        let approval = v["allowRoom"]
-            .as_str()
-            .zip(field::<Id>(v, "allowEdit").ok());
+        let approval = ShareOnce::requested(v)?;
         let mut change = Change::new(side, Op::Select, 0.);
         change.id = row.id;
         change.empty_only = v["emptyOnly"] == true;
         change.smart_before = (v["smart"] == true).then_some(before);
         change.replace_before = (v["replace"] == true).then_some(before);
         change.mute_on_load = v["muteOnLoad"] == true;
+        change.solo_fader = v["soloFader"] == true;
         change.start_at_zero = v["startAtZero"] == true;
         change.marks = Some(row.marks);
         self.smart_load(v, || self.submit_control(s, change, approval))?;

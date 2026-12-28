@@ -1,10 +1,13 @@
+import { deckKey, withKey } from "./shortcuts";
 import { useState, type ReactNode } from "react";
-import { cssSide, hotkey, slide } from "./api";
+import { cssSide, slide } from "./api";
 import { hint } from "./deck-hints";
 import type { DeckState } from "./deck-state";
 import { TimingTools } from "./deck-tools";
 import { Icon } from "./icons";
 import { TransportSnap } from "./mark-call";
+import { WidePads } from "./wide-pads";
+import { PlayPulse } from "./play-pulse";
 import { PerformancePads } from "./pads";
 import { Fader } from "./widgets";
 
@@ -20,17 +23,17 @@ function cueButton(state: DeckState) {
     transfer,
   } = state;
   const held = d.holding;
+  const key = deckKey(i, "Cue");
   const stopCue = () => go("cue_off");
   return (
     <button
-      data-midi={cssSide(i) + ".hold"}
+      data-midi={
+        state.props.s.deck_settings.snap_cue ? undefined : cssSide(i) + ".hold"
+      }
       hidden={layout.transport === "minimal" || layout.transport === "snap"}
       className={"playRing hold " + (held ? "lit" : "")}
       aria-label={"Hold Cue " + name}
-      {...hint(
-        "Hold Cue · " + hotkey(i, "S", "K"),
-        "On air while the fader is up",
-      )}
+      {...hint(withKey("Hold Cue", key), "On air while the fader is up")}
       disabled={noStart || (d.playing && !d.holding)}
       onPointerDown={(e) => {
         if (noStart || e.button !== 0) return;
@@ -52,7 +55,7 @@ function cueButton(state: DeckState) {
         if (d.holding || transfer?.pending_seek) stopCue();
       }}
     >
-      Cue{layout.keys && <kbd>{hotkey(i, "S", "K")}</kbd>}
+      Cue{layout.keys && key && <kbd>{key}</kbd>}
     </button>
   );
 }
@@ -68,6 +71,7 @@ function playButton(state: DeckState) {
     running,
     interruption,
   } = state;
+  const key = deckKey(i, "Play");
   return (
     <button
       data-midi={cssSide(i) + ".play"}
@@ -75,11 +79,7 @@ function playButton(state: DeckState) {
       className={"playRing play " + (running ? "lit" : "")}
       data-hint={
         interruption ??
-        (d.playing ? "Pause" : "Play") +
-          " " +
-          name +
-          " · " +
-          hotkey(i, "A", "L")
+        withKey((d.playing ? "Pause" : "Play") + " " + name, key)
       }
       aria-label={(interruption ?? (d.playing ? "Pause" : "Play")) + " " + name}
       disabled={noStart || pending}
@@ -93,13 +93,14 @@ function playButton(state: DeckState) {
           go(d.playing ? "pause" : "play");
       }}
     >
+      <PlayPulse state={state} />
       <Icon
-        name={interruption ? "clock" : running ? "pause" : "play"}
+        name={interruption ? "clock" : "play"}
         fill={!interruption}
         size={24}
       />
       <span className="sr">{interruption ?? (running ? "Pause" : "Play")}</span>
-      {layout.keys && <kbd>{hotkey(i, "A", "L")}</kbd>}
+      {layout.keys && key && <kbd>{key}</kbd>}
     </button>
   );
 }
@@ -118,7 +119,7 @@ function LoopPads({ state }: { state: DeckState }) {
   const loop = d.loop_out > d.loop_in;
   if (!layout.loop && !layout.jump) return null;
   return (
-    <div className="loopPads">
+    <div data-pointer-group="loop-jump" className="loopPads">
       {layout.loop && (
         <div className="joined" data-hint="Loop length in bars">
           <button
@@ -226,9 +227,14 @@ export function deckInstruments(state: DeckState, marks: ReactNode) {
           cues={cues}
         />
       )}
+      {layout.pads && layout.widePads && <WidePads state={state} />}
       {!jumpsByTime && marks}
       <LoopPads state={state} />
-      <div className="transport" data-transport={layout.transport}>
+      <div
+        data-pointer-group="transport"
+        className="transport"
+        data-transport={layout.transport}
+      >
         {layout.transport === "snap" && (
           <TransportSnap
             i={i}
@@ -268,7 +274,7 @@ export function tempoRail(state: DeckState) {
       ? NaN
       : (d.held_bpm / d.marks.bpm - 1) * 100;
   return (
-    <div className="tempoRail">
+    <div data-pointer-group="pitch" className="tempoRail">
       <select
         disabled={readOnly}
         data-midi={cssSide(i) + ".range"}

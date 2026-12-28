@@ -99,9 +99,17 @@ It follows the mix, picks a different scene each time and keeps its biggest scen
 
 **Intensity** sets how hard a shader hits. 100% is everything it has. Lower is calmer, with softer hits and slower changes. Each surface remembers its own setting. Screens that show the same shader at the same size and intensity share one picture; at different intensities each costs its own.
 
+The Orbit switcher recognizes older clip layouts that alternated quarter turns across all four pillars. Loading a saved shader or cueing one on those screens restores the upright view. The original clip layout keeps its turns. The front screen still turns clockwise in the packed video so it reads upright in the venue.
+
 In Orbit the four pillars share one wide picture, the front screen gets its own, and the ring wears a band from the pillars. To keep a scene on one screen, select that screen first and click a tile. **Director** under the picture hands the screen back. The bars beside **Director** count for all screens it has. While a clip or a picture without a visual is on, they say **Off**, and a number starts the Director.
 
 The first time a scene appears, the graphics card may need several seconds to prepare it. The standard show fills in until then. It also fills in on a computer without WebGL 2 or a working graphics card. If the card was only busy, the page tries again by itself, and **Visuals** says when its own preview has no card. When the card cannot keep up, the picture gets softer instead of slower. [Shader scenes](Shaders.md) explains how to write one.
+
+### Deck colors and motion
+
+In the switcher, **Deck colors** controls how audible decks share a live shader scene. **Off** keeps one picture. **Fixed** holds the division in place. **Rotate** turns it through the frame and **Drift** moves it back and forth. Choose 8, 16, 32 or 64 bars for the motion. **Tint** controls how strongly each deck colors the picture, and **Edge** chooses no line, a soft line or a bright line. These choices apply across shader screens and are independent of when the Director switches scenes.
+
+To watch the output as you mix, choose **Visuals** beside **Mark mix** in Stacked view. The monitor shows the live program before OBS overlays. Choose **Bars** instead for a master spectrum without opening a video output.
 
 ## Limit flashing
 

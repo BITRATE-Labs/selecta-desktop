@@ -14,6 +14,7 @@ const snapshot={view:{board:{decks:[d]}},audio:{choice:{},running:true,separate:
 const root=createRoot(document.getElementById("app"));
 window.calls=[];
 window.__TAURI_INTERNALS__={invoke:async(command,{req})=>{
+ if(command==="caption") return false;
  if(command==="waveform") return new Uint8Array(6000).buffer;
  if(command!=="request")throw Error(command);
  window.calls.push(req);
@@ -30,7 +31,7 @@ window.__TAURI_INTERNALS__={invoke:async(command,{req})=>{
  } else if(req.cmd!=="edit") throw Error(req.cmd);
 }};
 function render(){
- root.render(<Edit i={0} d={d} song={song} snapshot={{...snapshot}} initialTab="grid"
+ root.render(<Edit i={0} d={d} song={song} snapshot={{...snapshot}}
     updated={()=>{}} close={()=>{window.closedEditor=true;root.unmount()}} />);
 }
 render();
@@ -55,7 +56,7 @@ loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:proc
     try:
         wave=control("editor-wave")
         wave.press("ArrowRight")
-        control("points0").click()
+        assert control("pin-cue").is_visible() and control("store-cue").is_visible()
         assert wave.get_attribute("aria-valuenow")=="48000"
         field=page.get_by_label("Cue name",exact=True)
         field.press("Space")
@@ -67,7 +68,7 @@ loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:proc
         control("phrase-markers").click()
         page.keyboard.press("Space")
         page.wait_for_selector('[data-id=editor-wave][aria-valuenow="48321"]')
-        control("editor-grid").click()
+        control("points0").click()
         page.keyboard.press("Space")
         page.wait_for_selector('[data-id="editor-preview"][aria-pressed=true]')
         assert page.evaluate("calls[2].preview.at")==48321
@@ -79,7 +80,7 @@ loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:proc
         page.wait_for_function("calls.length===6")
         assert page.evaluate("calls.map(c=>c.cmd)")==["cue_listen","cue_stop"]*3
         assert not errors,errors
-        print("Editor cursor, Space, typing, tab continuity, preview pause/resume and close passed")
+        print("Editor cursor, Space, typing, marker filters, preview pause/resume and close passed")
     finally:
         if errors: print(errors)
         browser.close()

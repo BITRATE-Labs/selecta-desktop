@@ -1,12 +1,21 @@
+import { useBarFit } from "./fit-bar";
+import { MonitorPicker } from "./desk-monitor";
+import { InstallStatus } from "./build-status";
+import { autoplayBlock } from "./autoplay";
+import { useSetting, setSetting } from "./settings-store";
 import { AudienceMic } from "./audience-mic";
+import { useChoices, changeChoices } from "./control-choices";
 import { useAutoMix } from "./use-auto-mix";
 import { StreamAlert } from "./obs-connect";
-import { type Side, type Snapshot, db, issue, letter } from "./api";
+import { type Side, type Snapshot, db, external, issue, letter } from "./api";
+import { useEffect, useState } from "react";
+import { SpeakerReminder, mixPlaying } from "./speaker-reminder";
 import { HealthLine } from "./health";
+import { StemActivity } from "./stem-activity";
 import { Icon } from "./icons";
 import { Zoom } from "./deck";
 import { useLayout } from "./layout";
-import { keys } from "./shortcuts";
+import { keys, withKey } from "./shortcuts";
 import { on } from "./flags";
 import { MarkMix } from "./mix-context";
 
@@ -64,33 +73,29 @@ function LibraryControls({
   );
 }
 
-function statusMessage(
-  room: Snapshot["room"],
-  review: Snapshot["review"],
-  show: ShowPanel,
-) {
-  if (review) return "Offline review";
-  if (!room || room.role === "solo") return "Offline";
+function statusMessage(room: NonNullable<Snapshot["room"]>) {
   if (!room.online) return room.group?.phase || "Waiting for a friend";
   if (!room.group)
     return "Connected · " + room.rtt_ms.toFixed(0) + " ms round trip";
-  return (
-    <button className="bare roomStatus" onClick={() => show("room")}>
-      {room.group.transfers.length ? "Sharing audio" : "In sync"}
-    </button>
-  );
+  return room.group.transfers.length ? "Sharing audio" : "In sync";
 }
 
 function RoomStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
   const { room, review } = s;
-  const live = !!room && room.role !== "solo" && !review;
+  if (!room || room.role === "solo" || review) return null;
   return (
     <>
       <span className="state">
-        <i />
-        {statusMessage(room, review, show)}
+        <button
+          className="bare roomStatus"
+          onClick={() => show("room")}
+          data-hint="Open room"
+        >
+          <i />
+          {statusMessage(room)}
+        </button>
       </span>
-      {live && !!s.late && <b className="bad">{s.late} late moves</b>}
+      {!!s.late && <b className="bad">{s.late} late moves</b>}
     </>
   );
 }
@@ -101,12 +106,60 @@ function liveLoadHint(
   muteLoad: boolean,
   s: Snapshot,
 ) {
-  if (!liveLoad) return "Tracks load paused";
+  if (!liveLoad) return "Load tracks paused during a mix";
   if (autoMix.on) return "Paused by Auto Mix";
-  if (muteLoad) return "Starts in sync, fader down · Alt-drag: paused";
+  if (muteLoad)
+    return "Starts in sync with fader down · Alt-drag to load paused";
   return s.deck_settings.smart_load
-    ? "Starts in sync at the fader level · Double-click: fader down · Alt-drag: paused"
-    : "Starts in sync at the fader level · Alt-drag: paused";
+    ? "Double-click starts muted when a match plays · Paused loads keep their level · Alt-drag to load paused"
+    : "Starts in sync at the fader level · Alt-drag to load paused";
+}
+
+function LiveEntry({ paused }: { paused: boolean }) {
+  const { leadIn } = useChoices();
+  return (
+    <button
+      className="bare liveEntry"
+      data-id="live-entry"
+      aria-label="Live load one phrase early"
+      aria-pressed={leadIn}
+      disabled={paused}
+      data-hint={
+        paused
+          ? "Paused by Auto Mix"
+          : leadIn
+            ? "Align the phrase before the incoming drop with the next playing phrase. Click for the drop itself."
+            : "Align the incoming drop with the playing track. Click for a one-phrase lead-in."
+      }
+      onClick={() => changeChoices({ leadIn: !leadIn })}
+    >
+      {leadIn ? "1 phrase early" : "At drop"}
+    </button>
+  );
+}
+
+function Autoplay({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
+  const enabled = useSetting("load.practicePlay");
+  const performance = useSetting("record.performance");
+  const reason = autoplayBlock(s, performance, autoMix);
+  const active = enabled && !reason;
+  return (
+    <button
+      type="button"
+      className="bare liveLoadToggle"
+      data-id="autoplay"
+      aria-label="Autoplay"
+      aria-pressed={active}
+      disabled={!!reason}
+      data-hint={
+        reason ?? "Double-click to start a track when nothing is playing"
+      }
+      onClick={() => setSetting("load.practicePlay", !enabled)}
+    >
+      Autoplay
+      <span aria-hidden="true">{active ? "On" : "Off"}</span>
+    </button>
+  );
 }
 
 export function LibraryBar({
@@ -149,19 +202,26 @@ export function LibraryBar({
         <Zoom layout={layout} patch={patch} maximum={maximumZoom} />
       )}
       {!review && (
-        <button
-          className="bare liveLoadToggle"
-          data-id="live-load"
-          aria-label="Live load"
-          aria-pressed={liveLoad}
-          data-hint={liveLoadHint(liveLoad, autoMix, muteLoad, s)}
-          onClick={() => changeLive(!liveLoad)}
-        >
-          Live load
-          <span aria-hidden="true">{liveLoad ? "On" : "Off"}</span>
-        </button>
+        <div className="liveLoadControls">
+          <button
+            className="bare liveLoadToggle"
+            data-id="live-load"
+            aria-label="Live load"
+            aria-pressed={liveLoad}
+            data-hint={liveLoadHint(liveLoad, autoMix, muteLoad, s)}
+            onClick={() => changeLive(!liveLoad)}
+          >
+            Live load
+            <span aria-hidden="true">{liveLoad ? "On" : "Off"}</span>
+          </button>
+          {liveLoad && <LiveEntry paused={autoMix.on} />}
+        </div>
+      )}
+      {!review && s.room?.role === "solo" && (
+        <Autoplay s={s} autoMix={autoMix.on} />
       )}
       <MarkMix playing={b.decks.some((deck) => deck.playing)} />
+      {view.view === "stack" && layout.detail && <MonitorPicker />}
     </>
   );
 }
@@ -250,12 +310,16 @@ function Speakers({
   s: Snapshot;
   previousSpeakers: RefObject<number>;
 }) {
+  const muted = s.audio.local.speakers === 0;
+  const playing =
+    s.review?.playing ?? mixPlaying(s.view.board, (i) => external(s.audio, i));
+  const [reminder] = useState(() => new SpeakerReminder());
+  const [show, point] = useState(false);
+  useEffect(() => {
+    point(reminder.update(playing, muted, performance.now()));
+  }, [reminder, playing, muted]);
   return (
-    <div
-      className={
-        "speakerLevel" + (s.audio.local.speakers === 0 ? " silent" : "")
-      }
-    >
+    <div className={"speakerLevel" + (muted ? " silent" : "")}>
       <button
         className="bare"
         data-id="speaker-mute"
@@ -309,20 +373,35 @@ function Speakers({
         }
         onDoubleClick={() => void issue("speakers", { value: 1 }, "speakers")}
       />
+      {show && muted && playing && (
+        <button
+          className="speakerHint"
+          data-id="speaker-hint"
+          aria-label="Speakers are muted. Dismiss"
+          onClick={() => {
+            reminder.dismiss(performance.now());
+            point(false);
+          }}
+        >
+          <span role="status">Speakers are muted</span>
+          <Icon name="close" size={13} />
+        </button>
+      )}
     </div>
   );
 }
 
 function AudioStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
   const { review } = s;
+  const problem = s.audio.error || !s.audio.running;
   return (
     <>
-      {review ? (
+      {review && !problem ? (
         <span>Master peak {db(review.inspect.row.levels.master)}</span>
       ) : (
         <button
           data-id="audio-settings"
-          className={"bare audioDetail " + (s.audio.error ? "bad" : "")}
+          className={"bare audioDetail " + (problem ? "bad" : "")}
           onClick={() => show("audio")}
           data-hint={s.audio.error ? undefined : s.audio.detail}
         >
@@ -338,8 +417,9 @@ function AudioStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
         </button>
       )}
       <button
-        className="bare"
-        data-hint={"Keyboard shortcuts · " + keys.help}
+        className="bare shortcutGuide"
+        aria-label="Keyboard shortcuts"
+        data-hint={withKey("Keyboard shortcuts", keys.help)}
         onClick={() => show("help")}
       >
         <Icon name="keyboard" size={17} />
@@ -365,7 +445,9 @@ export function StatusBar({
   const { record: active, review } = s;
   return (
     <>
-      <span className="grow" />
+      <span className="grow stemSlot">
+        <StemActivity activity={s.stems?.activity} decks={s.stems?.decks} />
+      </span>
       <ImportStatus s={s} folder={folder} />
       {on("stage") && <StreamAlert />}
       {active?.[3] ? (
@@ -384,9 +466,12 @@ export function StatusBar({
       {!review && <AudienceMic s={s} setup={() => show("audio")} />}
       <Speakers s={s} previousSpeakers={previousSpeakers} />
       <AudioStatus s={s} show={show} />
+      <InstallStatus open={() => show("updates")} />
     </>
   );
 }
+
+const optional = "help monitor gaps mark audio library padding".split(" ");
 
 export function Footer({
   browsing,
@@ -397,8 +482,16 @@ export function Footer({
   review: Snapshot["review"];
   children: ReactNode;
 }) {
+  const inline = !browsing && !review;
+  const ref = useBarFit(
+    inline ? ".healthNote" : ":scope > .grow",
+    inline ? 34 : 6,
+    optional,
+  );
   return (
     <footer
+      ref={ref}
+      data-inline-health={inline || undefined}
       data-point="footer"
       className={browsing && !review ? "browsing" : undefined}
     >

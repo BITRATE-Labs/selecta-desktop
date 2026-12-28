@@ -20,7 +20,7 @@ fn words(desk: &Desk, id: Id) -> String {
         .unwrap_or_default()
 }
 
-fn eventually(what: &str, ready: impl Fn() -> bool) -> Result<Duration> {
+pub(super) fn eventually(what: &str, ready: impl Fn() -> bool) -> Result<Duration> {
     let start = Instant::now();
     while !ready() {
         ensure!(
@@ -127,6 +127,8 @@ fn check_removal(a: &Arc<Desk>, b: &Arc<Desk>, id: Id, ab: &str, ba: &str) -> Re
     b.remove_computer(ba)?;
     eventually("remove", || !a.paired(ab))?;
     assert!(!a.data.lock().catalog.heard.contains_key(ab));
+    assert!(!a.data.lock().catalog.heard.contains_key(&cursor(ab)));
+    assert!(!b.data.lock().catalog.heard.contains_key(&cursor(ba)));
     assert!(!b.data.lock().catalog.heard.contains_key(ba));
     note(a, id, "Unlinked")?;
     assert_eq!(words(b, id), "Offline");
@@ -217,7 +219,7 @@ fn a_failed_private_mark_refuses_the_copy_then_retry_persists_it() -> Result<()>
     Ok(())
 }
 
-fn isolated(root: &Path, name: &str) -> Result<Arc<Desk>> {
+pub(super) fn isolated(root: &Path, name: &str) -> Result<Arc<Desk>> {
     Desk::open(
         root.join(name),
         root.to_path_buf(),
@@ -255,7 +257,7 @@ fn edit(c: &mut Catalog, id: Id, key: &str, state: State, parts: &[Part], time: 
     )
 }
 
-fn exchange(a: &Desk, b: &Desk) -> Result<usize> {
+pub(super) fn exchange(a: &Desk, b: &Desk) -> Result<usize> {
     let mut pages = 0;
     let mut heard = b
         .data

@@ -39,3 +39,19 @@ test("preview-only rows refuse a deck and say why, even after permission changes
   assert.equal(drops.get(drag), row);
   assert.equal(roomBrowser([]).drops.get(drag), undefined);
 });
+
+test("a submitted row can use the guest, wait in place or switch to a local copy", () => {
+  const list = (supplier, local) => {
+    const t = { ...track, room_row: "0000000000000001", supplier };
+    const browser = roomBrowser([{ ...crate, tracks: [t] }], local);
+    return [...browser.sources.values()][0].tracks[0];
+  };
+  const from = list("dj-2");
+  assert.equal(sharedOrigin(from).owner, "dj-2");
+  const waiting = list("");
+  assert.equal(waiting.unavailable, "Waiting for a shared copy");
+  const here = list("", new Map([[track.id, { ...track, path: "test.wav" }]]));
+  assert.equal(here.path, "test.wav");
+  assert.equal(sharedOrigin(here), undefined);
+  assert.equal(here.room_row, from.room_row);
+});

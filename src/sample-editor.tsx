@@ -6,6 +6,7 @@ import {
   type PadAction,
 } from "./sample-rack";
 import { exactId } from "./rekordbox";
+import { useHidden } from "./use-hidden";
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   cssSide,
@@ -61,6 +62,7 @@ function Search({
 }) {
   const [word, type] = useState("");
   const [search, show] = useState(false);
+  const hidden = useHidden(lib);
   const songs = useMemo(() => {
     const q = word.toLowerCase().trim();
     const found = [];
@@ -68,13 +70,14 @@ function Search({
       if (
         !song.unavailable &&
         !song.remote &&
+        !hidden.has(song) &&
         (!q || (song.title + " " + song.artist).toLowerCase().includes(q))
       )
         found.push(song);
       if (found.length === 8) break;
     }
     return found;
-  }, [lib.songs, word]);
+  }, [lib.songs, word, hidden]);
   return (
     <div
       className="cutFind"
@@ -418,6 +421,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
   return (
     <Pop
       title="Sampler"
+      dismissal="explicit"
       close={close}
       heading={
         <h2 className="cutHeading">

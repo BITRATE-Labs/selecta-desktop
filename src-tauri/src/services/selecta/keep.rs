@@ -15,7 +15,9 @@ use tempfile::NamedTempFile;
 /// first one for something else doesn't stop private tracks.
 const FOLDER: &str = "Selecta";
 const PRIVATE_FOLDER: &str = "Selecta private";
-const PAGES: usize = 500;
+// With library access a page includes display metadata and fits 50 rows.
+const PAGES: usize = 2_000;
+const MAX_ROWS: usize = 100_000;
 /// Only the private upload. The website's other one publishes the title.
 const PRIVATE: &str = "api/vault/private";
 
@@ -30,6 +32,97 @@ pub(crate) struct Stored {
     /// Kept as a private track, or somebody else's.
     #[serde(skip)]
     pub private: bool,
+    #[serde(skip)]
+    purchase: Option<Purchase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credit: Option<Box<Credit>>,
+}
+
+/// Only the display fields of a library copy. Never apply a cloud tempo
+/// to the audio grid when the file arrives.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Credit {
+    artist: String,
+    title: String,
+    musical_key: String,
+    duration_ms: Option<f64>,
+    bpm: Option<f64>,
+}
+impl Credit {
+    fn read(row: &Value) -> Self {
+        Self {
+            artist: named(&row["artist"]),
+            title: named(&row["title"]),
+            musical_key: named(&row["musicalKey"]),
+            duration_ms: row["durationMs"].as_f64(),
+            bpm: row["bpm"].as_f64(),
+        }
+    }
+}
+
+/// The store path identifies a purchase even when an older listing has no
+/// catalogue data. Only use the credit for display or missing file tags.
+#[derive(Clone)]
+struct Purchase {
+    number: String,
+    extension: String,
+    title: String,
+    artist: String,
+}
+impl Purchase {
+    fn read(filename: &str, credit: &Value) -> Option<Self> {
+        let (store, rest) = filename.split_once(['/', '\\'])?;
+        let (number, formats) = rest.split_once('.')?;
+        let extension = formats.rsplit('.').next()?;
+        if !store.eq_ignore_ascii_case("beatport")
+            || number.parse::<u64>().ok()? == 0
+            || !number.bytes().all(|n| n.is_ascii_digit())
+            || formats.contains(['/', '\\'])
+            || extension.is_empty()
+            || extension.len() > 8
+            || !extension.bytes().all(|c| c.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        Some(Self {
+            number: number.to_owned(),
+            extension: extension.to_ascii_lowercase(),
+            artist: named(&credit["artist"]).trim().to_owned(),
+            title: named(&credit["title"]).trim().to_owned(),
+        })
+    }
+    fn title(&self) -> String {
+        if self.title.is_empty() {
+            format!("Beatport track {}", self.number)
+        } else {
+            self.title.clone()
+        }
+    }
+    fn label(&self) -> String {
+        let title = self.title();
+        let ext = &self.extension;
+        if self.artist.is_empty() {
+            format!("{title}.{ext}")
+        } else {
+            format!("{} - {title}.{ext}", self.artist)
+        }
+    }
+}
+
+impl Stored {
+    pub(crate) fn use_local_credit(&mut self, lookup: impl FnOnce(Id) -> Option<Entry>) {
+        if let Some(credit) = &mut self.purchase
+            && credit.title.is_empty()
+            && let Some(entry) = lookup(self.id)
+            && !entry.title.trim().is_empty()
+            && entry.title.split('.').next() != Some(&credit.number)
+        {
+            credit.title = entry.title;
+            credit.artist = entry.artist;
+            self.name = credit.label();
+        }
+    }
 }
 #[derive(Clone, Serialize)]
 pub(crate) struct Folder {
@@ -179,9 +272,21 @@ fn find_files(
             continue;
         };
         if seen.insert(entry.clone()) {
+            let filename = named(&row["filename"]);
+            let purchase = Purchase::read(&filename, &row["purchase"]);
             entries.push(Stored {
                 entry,
-                name: named(&row["filename"]),
+                name: purchase.as_ref().map_or(filename, Purchase::label),
+                credit: if private {
+                    None
+                } else if row["credit"].is_object() {
+                    Some(Box::new(Credit::read(&row["credit"])))
+                } else if purchase.as_ref().is_some_and(|p| !p.title.is_empty()) {
+                    Some(Box::new(Credit::read(&row["purchase"])))
+                } else {
+                    None
+                },
+                purchase,
                 size: row["sizeBytes"].as_u64().unwrap_or(0),
                 id,
                 file,
@@ -224,7 +329,7 @@ impl Services {
             let mut entries = vec![];
             let (mut more_folders, mut more_entries) = (Value::Null, Value::Null);
             loop {
-                if pages == PAGES {
+                if pages == PAGES || seen.len() >= MAX_ROWS {
                     out.complete = false;
                     break;
                 }
@@ -326,6 +431,11 @@ impl Services {
                     "chunkTags":made.chunk_tags,
                 }),
             ] {
+                // Attach the object first so discard can clean it up if
+                // cancellation or privacy now prevents the commit.
+                if body["operation"] == "commit" {
+                    ensure!(step(0), "Transfer stopped");
+                }
                 ensure!(
                     post(&body)?["ok"] == true,
                     "The upload was damaged on the way. Try again."
@@ -377,7 +487,14 @@ impl Services {
             .path()
             .file_stem()
             .is_some_and(|n| n.to_string_lossy() == song.title);
-        if untitled {
+        if let Some(credit) = &item.purchase {
+            if untitled || song.title.trim().is_empty() {
+                song.title = credit.title();
+            }
+            if song.artist.trim().is_empty() {
+                song.artist = credit.artist.clone();
+            }
+        } else if untitled {
             let stem = Path::new(&access.filename)
                 .file_stem()
                 .map(|n| n.to_string_lossy().into_owned())

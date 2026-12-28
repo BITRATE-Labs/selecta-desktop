@@ -1,7 +1,7 @@
 //! Library messages are scoped to the sending DJ in the current room.
 //! Keep incoming requests separate from replies to our own requests.
 use super::*;
-use selecta_desk::sharing::Track;
+use selecta_desk::sharing::{CopyPage, PlaylistChange, PlaylistResult, Track};
 
 struct Remote<'a> {
     desk: &'a Arc<Desk>,
@@ -23,7 +23,7 @@ impl Sharing {
         msg: Message,
         events: &mut Vec<Value>,
     ) -> Result<()> {
-        let mut remote = Remote {
+        let remote = Remote {
             desk,
             room: self.room,
             who,
@@ -31,10 +31,6 @@ impl Sharing {
         };
         let peer = self.peers.get_mut(&who).context("DJ left")?;
         match msg {
-            Message::Refresh => {
-                peer.sent = None;
-                Ok(())
-            }
             Message::Hello { device, challenge } => peer.greet(
                 &remote,
                 self.identity.as_ref().unwrap(),
@@ -54,9 +50,43 @@ impl Sharing {
                 }
                 Ok(())
             }
+            Message::Add { key, ids } => {
+                self.add(&remote, &key, ids)?;
+                self.refresh(desk);
+                Ok(())
+            }
+            Message::Playlist {
+                key,
+                request,
+                revision,
+                change,
+            } => self.playlist_reply(&remote, &key, request, revision, change),
+            Message::Edited { request, result } => {
+                if let Some(ids) = peer.submission(request, &result) {
+                    self.contributions.extend(ids);
+                }
+                remote
+                    .events
+                    .push(json!({"op":"edited","owner":who,"request":request,"result":result}));
+                Ok(())
+            }
+            Message::Withdraw => {
+                self.sources_changed |= peer.withdraw();
+                Ok(())
+            }
+            msg => self.library_message(remote, msg),
+        }
+    }
+    fn library_message(&mut self, mut remote: Remote<'_>, msg: Message) -> Result<()> {
+        let desk = remote.desk;
+        let who = remote.who;
+        match msg {
             Message::More { revision, offset } => {
                 ensure!(revision == self.revision && offset > 0, "List changed");
                 self.index(desk, who, offset)
+            }
+            Message::FindCopies { revision, offset } => {
+                self.offer_copies(desk, who, revision, offset)
             }
             Message::Fetch {
                 key,
@@ -65,10 +95,34 @@ impl Sharing {
             } => self.fetch(&remote, key, revision, offset),
             Message::Listen { id } => self.preview(&remote, id),
             Message::Download { id, offset } => self.download(&remote, id, offset),
-            Message::Add { key, ids } => self.add(&remote, &key, ids),
-            reply => peer.receive(&mut remote, reply),
+            Message::CheckFiles { check, ids } => self.check_files(desk, who, check, ids),
+            reply => self
+                .peers
+                .get_mut(&who)
+                .context("DJ left")?
+                .receive(&mut remote, reply),
         }
     }
+
+    fn playlist_reply(
+        &mut self,
+        remote: &Remote<'_>,
+        key: &str,
+        request: u32,
+        revision: u64,
+        change: PlaylistChange,
+    ) -> Result<()> {
+        let Remote { desk, who, .. } = *remote;
+        let result = self
+            .edit(desk, who, key, request, revision, change)
+            .unwrap_or(PlaylistResult::Failed);
+        self.refresh(desk);
+        if result == PlaylistResult::Stale {
+            self.peers.get_mut(&who).unwrap().sent = None;
+        }
+        remote.send(Message::Edited { request, result })
+    }
+
     fn fetch(
         &mut self,
         remote: &Remote<'_>,
@@ -88,18 +142,21 @@ impl Sharing {
         let ids = self
             .tracks
             .entry(key.clone())
-            .or_insert_with(|| desk.shared_tracks(scope));
+            .or_insert_with(|| collaboration::rows(desk, scope));
         ensure!(offset <= ids.len(), "Invalid offset");
         let (mut end, mut bytes, mut tracks) = (offset, 0, vec![]);
         for row in ids[offset..].iter().take(PAGE_TRACKS) {
-            let track = if let Ok(id) = Id::try_from(row.clone()) {
-                catalogue::song(desk, id)
+            let track = if let Ok(id) = Id::try_from(row.id.clone()) {
+                catalogue::song(desk, id).or_else(|| {
+                    contributions::reference(desk, &self.suppliers, scope, id, row.row.as_deref()?)
+                })
             } else {
-                let id = identity.row(row);
-                self.unread.entry(id).or_insert_with(|| row.clone());
-                desk.unread_track(row, id)
+                let id = identity.row(&row.id);
+                self.unread.entry(id).or_insert_with(|| row.id.clone());
+                desk.unread_track(&row.id, id)
             };
-            if let Some(track) = track {
+            if let Some(mut track) = track {
+                track.room_row.clone_from(&row.row);
                 bytes += serde_json::to_vec(&track)?.len() + 1;
                 if bytes > PAGE_BYTES {
                     break;
@@ -163,6 +220,11 @@ impl Sharing {
 }
 
 impl Peer {
+    fn submission(&mut self, request: u32, result: &PlaylistResult) -> Option<Vec<Id>> {
+        let (at, ids) = self.submitted.remove(&request)?;
+        (result == &PlaylistResult::Saved && at.elapsed() < Duration::from_secs(15)).then_some(ids)
+    }
+
     fn greet(
         &mut self,
         remote: &Remote<'_>,
@@ -206,24 +268,36 @@ impl Peer {
             return false;
         }
         self.device = Some(device);
+        self.offered = None;
         self.sent = None;
+        true
+    }
+    fn withdraw(&mut self) -> bool {
+        if self.accepted.is_empty() {
+            return false;
+        }
+        self.accepted.clear();
+        self.search.refresh = true;
         true
     }
     fn receive(&mut self, remote: &mut Remote<'_>, reply: Message) -> Result<()> {
         match reply {
+            Message::Refresh => self.sent = None,
+            Message::AvailableFiles { check, ids } => return self.search.checked(check, ids),
             Message::Index {
                 revision,
                 offset,
                 lists,
                 more,
-            } => self.index(remote, revision, offset, lists, more)?,
+            } => return self.index(remote, revision, offset, lists, more),
+            Message::Copies(page) => return self.receive_copies(remote, page),
             Message::Page {
                 revision,
                 key,
                 offset,
                 tracks,
                 next,
-            } => self.page(remote, key, revision, offset, tracks, next)?,
+            } => return self.page(remote, key, revision, offset, tracks, next),
             Message::Sound { id, data } => {
                 ensure!(
                     self.preview == Some(id) && data.len() <= 60000,
@@ -240,10 +314,11 @@ impl Peer {
                 ext,
                 total,
                 data,
-            } => self.bytes(remote, id, offset, &ext, total, data)?,
-            Message::Opened { id, file } => self.opened(remote, id, file)?,
+            } => return self.bytes(remote, id, offset, &ext, total, data),
+            Message::Opened { id, file } => return self.opened(remote, id, file),
             Message::Done => remote.events.push(json!({"op":"added"})),
             Message::Denied => {
+                self.copies = CopyRequest::default();
                 self.fetching.clear();
                 remote
                     .events
@@ -253,6 +328,18 @@ impl Peer {
         }
         Ok(())
     }
+    fn receive_copies(&mut self, remote: &mut Remote<'_>, page: CopyPage) -> Result<()> {
+        if self.copies.accept(&page) {
+            remote
+                .events
+                .push(json!({"op":"copies", "owner":remote.who, "page":page}));
+            if let Some(next) = page.following() {
+                remote.send(next)?;
+            }
+        }
+        Ok(())
+    }
+
     fn index(
         &mut self,
         remote: &mut Remote<'_>,
@@ -267,13 +354,17 @@ impl Peer {
         );
         if offset == 0 {
             self.index = 0;
+            self.search.playable = false;
             self.revision = revision;
+            self.copies = CopyRequest::default();
             self.fetching.clear();
         }
         ensure!(
             offset == self.index && revision == self.revision && offset < 20000,
             "Unexpected playlist page"
         );
+        self.search.playable |= lists.iter().any(|l| l.rights.dj);
+        self.search.refresh |= !more;
         self.index += lists.len();
         remote.events.push(json!({"owner":remote.who,"op":"index","offset":offset,"lists":lists,"revision":revision,"more":more}));
         if more && !lists.is_empty() {

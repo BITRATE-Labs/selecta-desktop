@@ -9,7 +9,12 @@
 import { WindowFrames } from "./stage-window";
 import { connectStream, type StreamBridge } from "./stage-broadcast";
 import { analyse, music } from "./stage-music";
-import { LiveProgram, clockFor, prepareScene } from "./stage-live";
+import {
+  LiveProgram,
+  clockFor,
+  prepareScene,
+  withProgress,
+} from "./stage-live";
 import { anchor, now, type Anchor } from "./transport-view";
 import { stageTracks, type Packet } from "./stage-tracks";
 import { beatFrames, demoPacket } from "./stage-demo";
@@ -52,8 +57,19 @@ const demo = !live && !monitor && query.get("demo") === "1";
 const shot = demo && query.has("beat") ? Number(query.get("beat")) : NaN;
 const frozen = Number.isFinite(shot) && shot >= 0 && shot < 64;
 let test = !live && query.get("test") === "1";
+let preparing: { done: number; total: number } | undefined;
+function prepare(raw: unknown, signal: AbortSignal) {
+  return withProgress(
+    signal,
+    (progress) => prepareScene(raw, signal, test, undefined, progress),
+    (next) => {
+      preparing = next;
+      if (next) port?.postMessage({ preparing: next });
+    },
+  );
+}
 const program = new LiveProgram(async (raw, signal) => {
-  const scene = await prepareScene(raw, signal, test);
+  const scene = await prepare(raw, signal);
   if (query.get("titles") === "off") {
     for (const zone of scene.layout.zones) zone.titles = "never";
   }
@@ -88,8 +104,10 @@ function updateScene(p: Packet, at: number) {
   if (live && p.shows) {
     const show = p.shows[venue];
     taken = !!show;
-    if (!show) program.clear();
-    else
+    if (!show) {
+      preparing = undefined;
+      program.clear();
+    } else
       void program.take(show).catch(() => {
         // Retain the last decoded picture. A reconnect can retry this snapshot.
       });
@@ -319,6 +337,8 @@ function paint() {
 }
 function reportPaint(t: number) {
   const stage = {
+    picture: own || embedded ? pictured(t) : undefined,
+    preparing: embedded ? preparing : undefined,
     onScreen: onScreen(),
     standIn: standingIn(),
     logoFault: logoFault(),
@@ -501,8 +521,23 @@ function listenForDraft() {
     preview?.reset();
     if (now() - heardAt >= 180)
       channel.postMessage({ music: clockFor(music, false) });
-    test = event.data.test === true;
-    program.clear();
+    const calibrating = event.data.test === true;
+    // A hidden copy of Program only keeps the phrase clock. It needs no
+    // extra graphics context, media decoder or camera subscription.
+    if (event.data.clockOnly) {
+      program.clear();
+      channel.postMessage({ ok: true });
+      return;
+    }
+    // Keep the last preview up through a shader change, never a private feed.
+    if (
+      test !== calibrating ||
+      program.current?.layout.zones.some(
+        (zone) => zone.content === "webcam" || zone.content === "window",
+      )
+    )
+      program.clear();
+    test = calibrating;
     void program
       .take({
         revision: ++revision,

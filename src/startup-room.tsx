@@ -1,3 +1,4 @@
+import { myRoomTheme } from "./theme-session";
 import { useEffect, useRef, useState } from "react";
 import { send, type Library, type Snapshot } from "./api";
 import { savedName } from "./name-step";
@@ -27,6 +28,7 @@ function defaults(): Preset {
     requests: true,
     autoApprove: false,
     openControl: false,
+    splitDecks: false,
     reactions: true,
   };
 }
@@ -139,6 +141,14 @@ function Editor({
             </select>
           </label>
           <label>
+            Assign decks to each DJ on join
+            <input
+              type="checkbox"
+              checked={!!p.splitDecks}
+              onChange={(e) => set({ ...p, splitDecks: e.target.checked })}
+            />
+          </label>
+          <label>
             Deck control
             <select
               value={p.openControl ? "all" : "assigned"}
@@ -149,6 +159,22 @@ function Editor({
               <option value="assigned">Assigned decks</option>
               <option value="all">All decks</option>
             </select>
+          </label>
+          <label>
+            Offer my theme to guests
+            <input
+              type="checkbox"
+              checked={!!p.offerTheme}
+              onChange={(e) => set({ ...p, offerTheme: e.target.checked })}
+            />
+          </label>
+          <label>
+            Ask joining DJs to share their libraries
+            <input
+              type="checkbox"
+              checked={!!p.askLibrary}
+              onChange={(e) => set({ ...p, askLibrary: e.target.checked })}
+            />
           </label>
           <label>
             Allow reactions
@@ -219,6 +245,38 @@ const messages: Record<Notice, string> = {
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 120));
 const initialLink = !!location.hash;
 const history = setupHistory();
+async function waitForHost(read: () => Promise<Snapshot>, invite: string) {
+  for (let i = 0; i < 50; i++) {
+    const { room } = await read();
+    if (!room || room.invite !== invite) throw Error("Room changed");
+    if (
+      room.online &&
+      room.group?.people.some(
+        (p) => p.role === room.role && p.live && p.connected,
+      )
+    )
+      return;
+    await pause();
+  }
+  throw Error("Room host unavailable");
+}
+
+function startupProblem(
+  room: Snapshot["room"],
+  invite: string,
+  publishing: boolean,
+): Notice {
+  if (room?.role === "solo") return "failed";
+  if (
+    !publishing &&
+    room?.online &&
+    room.invite === invite &&
+    room.group?.settings?.listed === "Listener code off"
+  )
+    return "private";
+  return "check";
+}
+
 export function StartupRoom({
   s,
   lib,
@@ -242,6 +300,34 @@ export function StartupRoom({
     if (id) void send("cancel_room", { attempt: id }).catch(() => {});
     show(undefined);
   }
+  async function canStart(active: () => boolean) {
+    const result = await send<string>("room", { startupCheck: true });
+    if (!active()) return false;
+    if (result === "previous") show("previous");
+    return result === "ready";
+  }
+  async function createRoom(
+    read: () => Promise<Snapshot>,
+    id: number,
+    dj: string,
+    active: () => boolean,
+  ) {
+    if ((await read()).room?.role !== "solo") return false;
+    created.current = "";
+    show("starting");
+    const invite = await send<string>("room", {
+      startup: true,
+      attempt: id,
+      name: dj,
+      profile: null,
+      invite: "",
+      bringTracks: false,
+      replaceDecks: s.view.board.decks.map(() => null),
+    });
+    if (!active()) return false;
+    created.current = invite;
+    return true;
+  }
   async function start(check: boolean, retry = false) {
     if (!preset || unsafe || attempt.current) return;
     const id = Date.now();
@@ -254,52 +340,29 @@ export function StartupRoom({
       return current;
     }
     try {
-      if (check) {
-        const result = await send<string>("room", { startupCheck: true });
-        if (!active() || result !== "ready") {
-          if (active() && result === "previous") show("previous");
-          return;
-        }
-      }
+      if (check && !(await canStart(active))) return;
       if (!retry) {
-        if ((await read()).room?.role !== "solo") return;
-        created.current = "";
-        show("starting");
-        const invite = await send<string>("room", {
-          startup: true,
-          attempt: id,
-          name: preset.dj,
-          profile: null,
-          invite: "",
-          bringTracks: false,
-          replaceDecks: s.view.board.decks.map(() => null),
-        });
-        if (!active()) return;
-        created.current = invite;
+        if (!(await createRoom(read, id, preset.dj, active))) return;
       }
       const invite = created.current;
       show("configuring");
-      for (let i = 0; i < 50; i++) {
-        const { room } = await read();
-        if (!room || room.invite !== invite) throw Error("Room changed");
-        if (
-          room.online &&
-          room.group?.people.some(
-            (p) => p.role === room.role && p.live && p.connected,
-          )
-        )
-          break;
-        await pause();
-      }
-      await configureRoom(preset, invite, read, async (change, publish) => {
-        if (!active()) throw Error("Cancelled");
-        if (publish) publishing = true;
-        await send("manage", {
-          startupInvite: invite,
-          change,
-          ...(publish ? { startupPolicy: preset } : {}),
-        });
-      });
+      await waitForHost(read, invite);
+      await configureRoom(
+        preset,
+        invite,
+        read,
+        async (change, publish) => {
+          if (!active()) throw Error("Cancelled");
+          if (publish) publishing = true;
+          await send("manage", {
+            startupInvite: invite,
+            change,
+            ...(publish ? { startupPolicy: preset } : {}),
+          });
+        },
+        pause,
+        preset.offerTheme ? myRoomTheme() : null,
+      );
       if (active()) show(undefined);
     } catch {
       if (!active()) return;
@@ -307,16 +370,7 @@ export function StartupRoom({
         .then((x) => x.room)
         .catch(() => undefined);
       if (!active()) return;
-      if (room?.role === "solo") show("failed");
-      else if (
-        !publishing &&
-        room &&
-        room.invite === created.current &&
-        room.group?.settings?.listed === "Listener code off" &&
-        room.online
-      )
-        show("private");
-      else show("check");
+      show(startupProblem(room, created.current, publishing));
     } finally {
       if (attempt.current === id) attempt.current = 0;
     }

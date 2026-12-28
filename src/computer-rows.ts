@@ -37,6 +37,7 @@ export function computerOrigin(id: string) {
 export function computerSong(computer: string, row: Listed): Song {
   return {
     id: computerSource(computer) + ":" + row.key,
+    ...(row.id && { fileId: row.id }),
     path: "",
     title: row.title || "Untitled",
     artist: row.artist,

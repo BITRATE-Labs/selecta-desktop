@@ -1,0 +1,67 @@
+import { useLayoutEffect, useRef } from "react";
+import "./fader-flash.css";
+
+const eventName = "selecta-fader-lift";
+
+// A lift can be announced on either side of the snapshot's DOM commit. The
+// CSS waits for the real cap to reach 1 and drops out as soon as it moves.
+function lift(rail: HTMLElement, cap: HTMLElement, done: () => void) {
+  const wake = document.createElement("span");
+  wake.className = "faderFlash";
+  wake.ariaHidden = "true";
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const height = getComputedStyle(cap.parentElement!).height;
+    cap.style.setProperty("--lift-distance", height);
+    for (let i = 0; i < 5; i++) wake.append(document.createElement("i"));
+  }
+  cap.before(wake);
+
+  // A closed, hidden or replaced mixer may never receive animationend.
+  const expiry = window.setTimeout(clear, 450);
+  function clear() {
+    window.clearTimeout(expiry);
+    wake.onanimationend = wake.onanimationcancel = null;
+    rail.removeEventListener("pointerdown", clear, true);
+    rail.removeEventListener("keydown", clear, true);
+    cap.style.removeProperty("--lift-distance");
+    wake.remove();
+    done();
+  }
+  rail.addEventListener("pointerdown", clear, true);
+  rail.addEventListener("keydown", clear, true);
+  wake.onanimationend = wake.onanimationcancel = (event) => {
+    if (event.target === wake) clear();
+  };
+  return clear;
+}
+
+// One listener for the mixer. No per-snapshot tracking and no extra elements
+// on idle channels, including those with a hardware pickup marker.
+export function useFaderFlash() {
+  const mixer = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const active = new Map<number, () => void>();
+    function show(event: Event) {
+      const side = (event as CustomEvent<{ side: number }>).detail?.side;
+      if (!Number.isInteger(side)) return;
+      const rail = mixer.current?.querySelector<HTMLElement>(
+        '.channelGain > .rail[data-signal="' + side + '.fader"]',
+      );
+      const cap = rail?.querySelector<HTMLElement>(
+        ".railBase > .cap:not(.ghostCap)",
+      );
+      if (!rail || !cap) return;
+      active.get(side)?.();
+      active.set(
+        side,
+        lift(rail, cap, () => active.delete(side)),
+      );
+    }
+    window.addEventListener(eventName, show);
+    return () => {
+      window.removeEventListener(eventName, show);
+      active.forEach((clear) => clear());
+    };
+  }, []);
+  return mixer;
+}

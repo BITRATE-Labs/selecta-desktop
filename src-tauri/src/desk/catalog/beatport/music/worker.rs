@@ -434,9 +434,11 @@ impl Pass<'_> {
             rows.iter()
                 .any(|row| library.get(&row.id).is_some_and(|old| old.path != row.path))
         };
-        // The only failure is a pause.
+        // Compare new public files with protected recordings before they
+        // can be listed. Changing the folder policy invalidates this pass.
+        let check_copies = !self.desk.data.lock().catalog.beatport.new_tracks_private();
         self.desk
-            .listen_now(&rows, false, &self.cancellable(), |_, _| Ok(()))
+            .listen_now(&rows, check_copies, &self.cancellable(), |_, _| Ok(()))
             .map_err(|_| anyhow!(CHANGED))?;
         let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
         let new = {
@@ -462,6 +464,57 @@ impl Pass<'_> {
             cache.rebind = true;
         }
         Ok(())
+    }
+
+    // Resolve audio-equivalent copies before acquiring the library write lock.
+    fn protected_copies(&self, cat: &Catalog, rows: &[Entry], keep_private: bool) -> HashSet<Id> {
+        if keep_private || (cat.private_tracks.is_empty() && cat.private_lists.is_empty()) {
+            return HashSet::new();
+        }
+        let protected = cat.private_ids();
+        rows.iter()
+            .filter(|entry| {
+                self.desk
+                    .same_sound(entry.id)
+                    .iter()
+                    .any(|copy| protected.contains(&copy.to_string()))
+            })
+            .map(|entry| entry.id)
+            .collect()
+    }
+    fn merge_entries(
+        &self,
+        cat: &mut Catalog,
+        rows: Vec<Entry>,
+        discovered: bool,
+        keep_private: bool,
+        locked_copies: &HashSet<Id>,
+    ) -> Vec<(Id, Option<Entry>)> {
+        let mut undo = Vec::new();
+        {
+            let mut library = self.desk.lib.entries.write();
+            for row in rows {
+                let id = row.id;
+                if discovered {
+                    cat.linked_only.remove(&id.to_string());
+                }
+                let previous = library.get(&id).cloned();
+                if let Some(entry) = library.get_mut(&id) {
+                    entry.path = row.path;
+                    for (k, v) in row.meta {
+                        entry.meta.entry(k).or_insert(v);
+                    }
+                } else {
+                    if keep_private || locked_copies.contains(&id) {
+                        cat.private_tracks.insert(id.to_string());
+                    }
+                    library.insert(id, row);
+                }
+                cat.beatport.unavailable.remove(&id);
+                undo.push((id, previous));
+            }
+        }
+        undo
     }
 
     pub(super) fn commit(
@@ -510,28 +563,9 @@ impl Pass<'_> {
         if let Some(missing) = missing {
             cat.beatport.unavailable = missing;
         }
-        let mut undo = Vec::new();
-        {
-            let mut library = desk.lib.entries.write();
-            for row in rows {
-                let id = row.id;
-                if discovered {
-                    cat.linked_only.remove(&id.to_string());
-                }
-                let previous = library.get(&id).cloned();
-                if let Some(entry) = library.get_mut(&id) {
-                    entry.path = row.path;
-                    for (k, v) in row.meta {
-                        entry.meta.entry(k).or_insert(v);
-                    }
-                } else {
-                    cat.private_tracks.insert(id.to_string());
-                    library.insert(id, row);
-                }
-                cat.beatport.unavailable.remove(&id);
-                undo.push((id, previous));
-            }
-        }
+        let keep_private = !discovered || cat.beatport.new_tracks_private();
+        let locked_copies = self.protected_copies(cat, &rows, keep_private);
+        let undo = self.merge_entries(cat, rows, discovered, keep_private, &locked_copies);
         cat.beatport.stamps.extend(stamps);
         if let Err(e) = desk.store_collection(&mut data) {
             data.catalog.beatport = old;

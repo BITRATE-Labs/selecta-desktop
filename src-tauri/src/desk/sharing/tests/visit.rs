@@ -1,6 +1,7 @@
 //! One pair of real room sessions for the whole grant and revocation sequence.
 use super::*;
 use std::path::Path;
+mod collaborate;
 
 pub(super) struct Visit<'a> {
     root: &'a Path,
@@ -94,10 +95,13 @@ impl<'a> Visit<'a> {
             .clone())
     }
     fn save(&self, policy: &Policy) -> Result<Value> {
+        self.save_choice(policy, false)
+    }
+    fn save_choice(&self, policy: &Policy, confirm: bool) -> Result<Value> {
         let settings = self
             .owner
             .dispatch(json!({"cmd":"sharing","action":"settings"}))?;
-        self.owner.dispatch(json!({"cmd":"sharing","action":"save","policy":policy,"epoch":settings["settings"]["epoch"]}))
+        self.owner.dispatch(json!({"cmd":"sharing","action":"save","policy":policy,"epoch":settings["settings"]["epoch"],"confirmDownloads":confirm}))
     }
     pub(super) fn temporary_grant(&self) -> Result<()> {
         self.ask("preview")?;
@@ -174,6 +178,22 @@ impl<'a> Visit<'a> {
         }
         Ok(())
     }
+    fn check_download_review(&self, grant: &mut Policy) -> Result<()> {
+        self.ask("download")?;
+        self.event("refused")?;
+        grant.rules[0].rights.download = true;
+        assert_eq!(self.save(grant)?["reviewDownloads"], true);
+        self.ask("download")?;
+        self.event("refused")?;
+        assert!(self.save_choice(grant, true)?["reviewDownloads"].is_null());
+        self.event("index")?;
+        self.ask("download")?;
+        assert_eq!(
+            fs::read(self.event("saved")?["path"].as_str().unwrap())?,
+            self.wav
+        );
+        Ok(())
+    }
     pub(super) fn listen_download_and_load(&self, grant: &mut Policy) -> Result<()> {
         self.ask("preview")?;
         assert_eq!(
@@ -181,16 +201,7 @@ impl<'a> Visit<'a> {
                 .len(),
             8000
         );
-        self.ask("download")?;
-        self.event("refused")?;
-        grant.rules[0].rights.download = true;
-        self.save(grant)?;
-        self.event("index")?;
-        self.ask("download")?;
-        assert_eq!(
-            fs::read(self.event("saved")?["path"].as_str().unwrap())?,
-            self.wav
-        );
+        self.check_download_review(grant)?;
         self.ask("load")?;
         wait(&self.owner, &self.guest, "loaded", &|_, _| {
             self.guest.mode.lock().session().unwrap().planned().decks[0].id == self.id

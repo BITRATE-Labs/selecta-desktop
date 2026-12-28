@@ -1,3 +1,4 @@
+import { localStorage } from "./window-storage.ts";
 import type { Review } from "./api";
 type Pair = [string, string];
 type Overlap = { a: string; b: string; start: number; end: number };
@@ -106,14 +107,41 @@ export function listeningHistory(rows: Saved[]) {
   return { practiced, performed, livePairs, practicePairs };
 }
 export type ListeningHistory = ReturnType<typeof listeningHistory>;
-let cached: (ListeningHistory & { pairs: Pair[] }) | undefined;
+type RecordingId = (id: string) => string;
+type History = ListeningHistory & { pairs: Pair[] };
+let cached:
+  { rows: Saved[]; byRecording: WeakMap<RecordingId, History> } | undefined;
+const original: RecordingId = (id) => id;
+
+// Resolve copies before counting sets. Two encodes in one performance still
+// represent one pairing, and splitting the copies restores the original sets.
+export function historyFor(
+  rows: Saved[],
+  recordingId: RecordingId = original,
+): History {
+  const projected =
+    recordingId === original
+      ? rows
+      : rows.map((row) => ({
+          ...row,
+          tracks: row.tracks?.map(recordingId),
+          pairs: row.pairs.map(([a, b]): Pair => [
+            recordingId(a),
+            recordingId(b),
+          ]),
+        }));
+  return {
+    pairs: learnedPairs(projected).filter(([a, b]) => a !== b),
+    ...listeningHistory(projected),
+  };
+}
 export function subscribeSets(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
-export function recordingHistory() {
+export function recordingHistory(recordingId: RecordingId = original) {
   if (!cached) {
     let rows: Saved[] = [];
     try {
@@ -121,9 +149,14 @@ export function recordingHistory() {
     } catch {
       /* Leave damaged set history untouched. */
     }
-    cached = { pairs: learnedPairs(rows), ...listeningHistory(rows) };
+    cached = { rows, byRecording: new WeakMap() };
   }
-  return cached;
+  let result = cached.byRecording.get(recordingId);
+  if (!result) {
+    result = historyFor(cached.rows, recordingId);
+    cached.byRecording.set(recordingId, result);
+  }
+  return result;
 }
 export function saveSet(
   name: string,

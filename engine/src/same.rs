@@ -124,6 +124,10 @@ impl Verdict {
     /// Where a moment of the first track is in the second. None where the
     /// sound wasn't proved equal: a cue must not move there.
     pub fn carry(&self, t: f64) -> Option<f64> {
+        // Earlier cached verdicts kept a single timing line through a mute.
+        if self.differs.iter().any(|d| (d.from..d.to).contains(&t)) {
+            return None;
+        }
         let s = self
             .stretches
             .iter()
@@ -272,7 +276,7 @@ pub fn compare(a: &Sound, b: &Sound, current: Current) -> Result<Verdict> {
         return apart(a, b, top, current);
     };
     let steady = runs.len() == 1 && found.differs.is_empty();
-    differs.extend(found.differs.into_iter().take(12));
+    differs.extend(found.differs.iter().take(12).cloned());
     fits[main].changes(found.blocks, &mut differs);
     if steady && let Some(away) = twin(a, b, &lines, &fits[main], found.blocks, current)? {
         differs.push(whole(What::Repeats, away));
@@ -298,17 +302,36 @@ pub fn compare(a: &Sound, b: &Sound, current: Current) -> Result<Verdict> {
     remove_repeated(&mut runs, &fits, &active, b, &mut differs);
     Ok(Verdict {
         level: Level::C,
-        stretches: runs
-            .iter()
-            .map(|r| Stretch {
-                from: r.from.max(0.),
-                to: r.to.min(a.secs),
-                offset: fits[r.fit].line.offset,
-                rate: fits[r.fit].line.rate,
-            })
-            .collect(),
+        stretches: matching_parts(&runs, &fits, a.secs, &found.differs),
         differs,
     })
+}
+
+// A replacement can stay perfectly in time. Split the line wherever the
+// audio differs, using all the windows even when the summary lists only 12.
+fn matching_parts(runs: &[Run], fits: &[Fit], end: f64, gaps: &[Difference]) -> Vec<Stretch> {
+    let mut parts = Vec::new();
+    for run in runs {
+        let line = fits[run.fit].line;
+        let mut from = run.from.max(0.);
+        let to = run.to.min(end);
+        let part = |from, to| Stretch {
+            from,
+            to,
+            offset: line.offset,
+            rate: line.rate,
+        };
+        for gap in gaps.iter().take_while(|gap| gap.from < to) {
+            if from < gap.from {
+                parts.push(part(from, gap.from));
+            }
+            from = from.max(gap.to);
+        }
+        if from < to {
+            parts.push(part(from, to));
+        }
+    }
+    parts
 }
 
 /// What either track adds before, between or after the shared spans.

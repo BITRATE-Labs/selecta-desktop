@@ -32,11 +32,23 @@ export function playlistTracks(
   return out;
 }
 
+// Older libraries can contain iTunes playback data from an ID3 comment.
+// Only suppress a complete machine record in the imported field.
+const timing = /^(?:[\da-f]{8}\s+){3}[\da-f]{16}(?:\s+[\da-f]{8}){8}$/i;
+const level = /^[\da-f]{8}(?:\s+[\da-f]{8}){9}$/i;
+export function importedComment(song: Song) {
+  const value = song.meta?.Comments;
+  if (!value) return "";
+  if (value.length < 89) return value;
+  const text = value.trim();
+  return timing.test(text) || level.test(text) ? "" : value;
+}
+
 export function noteText(song: Song, playlist: boolean) {
   const track = song.notes?.track;
   return playlist
     ? song.listRow?.note || track || ""
-    : track || song.meta?.Comments || "";
+    : track || importedComment(song);
 }
 
 /** Store only an address. Reloading even the same file loses the old context. */
@@ -92,6 +104,20 @@ export function restoreRows(list: Playlist, removed: [number, string][]) {
         }),
       ),
   };
+}
+
+/** A local row edit keeps the notes of surviving occurrences only. */
+export function placedRows(
+  list: Playlist,
+  change: Pick<Playlist, "key" | "name" | "ids" | "rows">,
+): Playlist {
+  if (list.key !== change.key) return list;
+  if (!list.notes) return { ...list, ...change };
+  const kept = new Set(change.rows);
+  const notes = Object.fromEntries(
+    Object.entries(list.notes).filter(([key]) => kept.has(key)),
+  );
+  return { ...list, ...change, notes };
 }
 
 export type PlaylistGroup = { key: string; name: string };

@@ -60,6 +60,57 @@ fn ready() -> Core {
 }
 
 #[test]
+fn waveform_uses_full_room_detail_without_replacing_the_playing_clip() -> Result<()> {
+    let core = ready();
+    let id = Id([3; 32]);
+    let n = 480;
+    let partial = Arc::new(Clip::paged(id, n, vec![[1; 4]])?);
+    let full = Arc::new(Clip::paged(id, n, vec![[1; 4]])?);
+    {
+        let mode = core.mode.lock();
+        let session = mode.session()?;
+        session.live.lock().mix.clips[0] = Some(partial.clone());
+        let mut status = session.status.lock();
+        let group = status.group.get_or_insert_default();
+        group.clips.insert(id, full.clone());
+    }
+    assert_eq!(core.waveform(id)?, partial.wave());
+    full.publish(0, vec![[0.25, -0.1]; n].into())?;
+    full.measure(0);
+    assert!(full.picture().whole);
+    assert_eq!(core.waveform(id)?, full.wave());
+    assert!(Arc::ptr_eq(&core.clip(id).unwrap(), &partial));
+    Ok(())
+}
+
+#[test]
+fn a_room_copy_can_extend_a_partial_picture_without_losing_playhead_audio() -> Result<()> {
+    let core = ready();
+    let id = Id([3; 32]);
+    let clip = || Clip::paged(id, 5 * PAGE, vec![[1; 4]]).map(Arc::new);
+    let playing = clip()?;
+    let other = clip()?;
+    {
+        let mode = core.mode.lock();
+        let mut live = mode.session()?.live.lock();
+        live.mix.clips[0] = Some(playing.clone());
+        live.mix.clips[1] = Some(other.clone());
+    }
+    for page in [0, 1, 2] {
+        other.publish(page, vec![[0.25, -0.1]; PAGE].into())?;
+        other.measure(page);
+    }
+    assert!(!other.picture().whole);
+    assert!(core.waveform(id)? == other.wave());
+    for page in [3, 4] {
+        playing.publish(page, vec![[0.25, -0.1]; PAGE].into())?;
+        playing.measure(page);
+    }
+    assert!(core.waveform(id)? == playing.wave());
+    Ok(())
+}
+
+#[test]
 fn only_the_current_owners_channel_gesture_follows_a_new_load() -> Result<()> {
     let core = ready();
     let host = Host::default();
@@ -83,6 +134,65 @@ fn only_the_current_owners_channel_gesture_follows_a_new_load() -> Result<()> {
         (deck.id, deck.rev, InputSource::Midi)
     );
     assert_eq!((notes[1].rev, notes[2].rev), (old.rev, old.rev));
+    Ok(())
+}
+
+#[test]
+fn a_practice_start_cannot_survive_a_mode_or_preference_change() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let mut play = Change::new(0, Op::Play, 0.).on(&core.prepared(0)?);
+    play.play_if_idle = true;
+    assert!(core.preferences.practice_start());
+    core.preferences
+        .request(&json!({"set":{"record.performance":true}}))?;
+    core.control(&host, play)?;
+    assert!(host.noted.borrow().is_empty());
+    core.preferences
+        .request(&json!({"set":{"record.performance":false,"load.practicePlay":false}}))?;
+    core.control(&host, play)?;
+    assert!(host.noted.borrow().is_empty());
+    core.preferences
+        .request(&json!({"set":{"load.practicePlay":true}}))?;
+    core.control(&host, play)?;
+    assert_eq!(host.noted.borrow().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn play_all_only_submits_paused_edits_owned_by_the_dj() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let d = core.prepared(0)?;
+    {
+        let mode = core.mode.lock();
+        let s = mode.session()?;
+        let mut live = s.live.lock();
+        let b = &mut live.mix.board;
+        b.decks[1] = Deck {
+            owner: Some(Actor::Dj(1)),
+            ..d
+        };
+        b.decks[2] = Deck { playing: true, ..d };
+        b.decks[3] = Deck { offered: true, ..d };
+        b.decks[4] = Deck {
+            rev: d.rev + 1,
+            ..d
+        };
+        b.decks[5] = Deck { length: 0, ..d };
+        b.decks[6] = Deck { owner: None, ..d };
+    }
+    let keys: Vec<_> = (0..DECKS).map(|i| (i, d.id, d.rev)).collect();
+    input::from(InputSource::Keyboard, || {
+        core.play_all(&host, &json!({"decks":keys}))
+    })?;
+    let notes = host.noted.borrow();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        (notes[0].side, notes[0].op, notes[0].input),
+        (0, Op::Play, InputSource::Keyboard)
+    );
+    assert!(!notes[0].solo_fader);
     Ok(())
 }
 
@@ -133,6 +243,40 @@ fn a_pad_release_tracks_the_pressed_bank_but_never_a_new_deck() -> Result<()> {
     assert_eq!((notes[0].op, notes[0].value), (Op::PadFx, 27.));
     assert_eq!((notes[1].op, notes[1].value), (Op::PadFx, -27.));
     assert_eq!(core.pads.lock().flash[0], 35);
+    Ok(())
+}
+
+#[test]
+fn separate_pads_leave_controller_bank_and_held_effects_alone() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let d = core.prepared(0)?;
+    core.bank(0, Bank::Fx2, 1)?;
+    core.pad(&host, 0, 2, None, true, false)?;
+    let mut tap = json!({"side":0,"id":d.id,"rev":d.rev,"bank":"jump","page":1,"slot":7});
+    assert!(core.pad_gesture(&host, &tap).is_err());
+    tap["shortcut"] = json!(true);
+    core.pad_gesture(&host, &tap)?;
+    for (key, value) in [
+        ("slot", json!(8)),
+        ("side", json!(DECKS)),
+        ("rev", json!(d.rev + 1)),
+        ("bank", json!("fx")),
+        ("page", json!(2)),
+        ("down", json!(false)),
+    ] {
+        let mut bad = tap.clone();
+        bad[key] = value;
+        assert!(core.pad_gesture(&host, &bad).is_err(), "{key}");
+    }
+    core.pad(&host, 0, 2, None, false, false)?;
+    let p = core.pads.lock();
+    assert_eq!((p.banks[0], p.pages[0], p.flash[0]), (Bank::Fx2, 1, 19));
+    let notes = host.noted.borrow();
+    assert_eq!(notes.len(), 3);
+    assert_eq!((notes[0].op, notes[0].value), (Op::PadFx, 27.));
+    assert_eq!((notes[1].op, notes[1].value), (Op::BeatJump, 128.));
+    assert_eq!((notes[2].op, notes[2].value), (Op::PadFx, -27.));
     Ok(())
 }
 
@@ -195,17 +339,24 @@ fn private_selection_checks_the_room_and_track_before_queueing() -> Result<()> {
         },
         0,
     );
+    let approve = |invite, id| {
+        Some(ShareOnce {
+            invite,
+            id,
+            show_title: false,
+        })
+    };
     assert!(core.submit_control(&host, s, m, None).is_err());
     assert!(
-        core.submit_control(&host, s, m, Some(("", Id::default())))
+        core.submit_control(&host, s, m, approve("", Id::default()))
             .is_err()
     );
     assert!(
-        core.submit_control(&host, s, m, Some(("stale", id)))
+        core.submit_control(&host, s, m, approve("stale", id))
             .is_err()
     );
     assert!(host.noted.borrow().is_empty());
-    core.submit_control(&host, s, m, Some(("", id)))?;
+    core.submit_control(&host, s, m, approve("", id))?;
     let load = host.noted.borrow()[0];
     assert_eq!(
         load.marks,

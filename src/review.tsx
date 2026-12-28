@@ -1,9 +1,12 @@
+import { localStorage } from "./window-storage.ts";
 import { useEffect, useMemo, useState } from "react";
 import { firstAfter } from "./transport-view";
 import { useReplayScrub } from "./replay-scrub";
+import { masterFallback, replayTransport } from "./replay-transport";
 import { fxDestination, laneCount } from "./deck-coverage";
 import {
   type Snapshot,
+  type Listen,
   type Side,
   sides,
   cssSide,
@@ -26,12 +29,11 @@ import {
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import { SetEditor } from "./set-editor";
-import { initialSet, readSets, saveSet } from "./set-history";
+import { initialSet, readSets, saveSet, type SetDraft } from "./set-history";
 import { detectDoubles, mainSet } from "./set-analysis";
 import { Tracklist } from "./tracklist";
 import { ClipEditor } from "./clip-editor";
-import { beatNames, lengths } from "./controller";
-import { partNames } from "./track-parts";
+import { beatNames, lengths, partNames } from "./mix-labels";
 import { padEffects, keyboardNotes } from "./music";
 import { type Layout } from "./layout";
 const partGain = (op: string) =>
@@ -185,6 +187,88 @@ function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
       : "")
   );
 }
+function ReplayControls({
+  r,
+  scrub,
+  complete,
+  range,
+  running,
+}: {
+  r: Listen;
+  scrub: ReturnType<typeof useReplayScrub>;
+  complete: boolean;
+  range: SetDraft;
+  running: boolean;
+}) {
+  const { listen, time } = scrub;
+  const { displayed } = r.inspect;
+  const transport = replayTransport(r, range, running);
+  return (
+    <>
+      <button
+        ref={listen}
+        disabled={!complete}
+        onClick={() => issue("listen", { key: r.key })}
+        aria-keyshortcuts="Space"
+        data-hint={transport.action + " · Space"}
+        data-id="listen"
+      >
+        <Icon name={r.playing ? "pause" : "play"} size={13} fill />
+        {transport.action}
+      </button>
+      <div className="readouts">
+        <strong>
+          <span ref={time} data-id="replay-clock" /> /{" "}
+          {clock(range.frames, true)}
+        </strong>
+        <small className="scrubHint">Hold 1s to preview</small>
+        {transport.notice ? (
+          <small
+            role={transport.error ? "alert" : "status"}
+            className={transport.error ? "bad" : undefined}
+          >
+            {transport.notice}
+          </small>
+        ) : (
+          <small>
+            {displayed
+              ? "Controls shown at " + clock(displayed.at, true)
+              : "Showing audio values"}
+          </small>
+        )}
+      </div>
+    </>
+  );
+}
+
+function recordingDescription(
+  meta: Review,
+  side: Side,
+  cursor: number,
+  audible: number,
+) {
+  if (meta.timeline_error)
+    return (
+      <small role="alert" className="bad">
+        {meta.timeline_error}
+      </small>
+    );
+  if (meta.timeline_loading)
+    return <small role="status">Loading timeline…</small>;
+  const leaders = meta.notes?.leaders;
+  const leader = leaders?.findLast(([at]) => at <= cursor)?.[1] ?? "system";
+  return (
+    <small>
+      Offline review
+      {meta.info.actor !== "solo" && (
+        <> · Saved by {roleName(meta.info.actor, meta.notes)}</>
+      )}
+      {leaders?.length ? <> · Leader · {roleName(leader, meta.notes)}</> : null}{" "}
+      · Deck {letter(side)} on master {(audible / 48000).toFixed(2)}s
+    </small>
+  );
+}
+
 export function Timeline({
   s,
   meta,
@@ -197,23 +281,27 @@ export function Timeline({
   songs: Map<string, Song>;
 }) {
   const r = s.review!,
-    { sound, displayed, row, last } = r.inspect;
+    { sound, row, last } = r.inspect;
   const [filter, choose] = useState("all");
   const [busy, set] = useState(false);
   const [editingSet, editSet] = useState(false);
-  const [range, saveRange] = useState(() => {
+  const [savedRange, saveRange] = useState<SetDraft>();
+  const range = useMemo(() => {
+    if (savedRange) return savedRange;
     try {
       return initialSet(meta, readSets());
     } catch {
       return initialSet(meta, []);
     }
-  });
+  }, [savedRange, meta]);
   const [sharing, share] = useState(false);
   const [clipAt, cut] = useState<number>();
   const label = (e: Event, partEq = e.partEq) =>
     describeMove(e, meta.notes, partEq);
   const total = meta.info.frames;
-  const { line, slider, time, chart } = useReplayScrub(r, total);
+  const fallback = masterFallback(meta);
+  const scrub = useReplayScrub(r, total);
+  const { line, slider, chart } = scrub;
   const [trim, setTrim] = useState<{ start: number; end: number }>();
   const visible = trim ?? range;
   const trimmed = range.start !== 0 || range.end !== total;
@@ -259,8 +347,14 @@ export function Timeline({
     meta.notes?.tracks.find((t) => t.id === id)?.title ??
     "Missing edit";
   const title = (id: string) => name(id) + " · " + id.slice(0, 8);
-  const [side, select] = useState<Side>(() =>
-    meta.passages.some((p) => p.side === 1) ? 1 : (meta.passages[0]?.side ?? 0),
+  const [pickedSide, select] = useState<Side>();
+  const side = useMemo<Side>(
+    () =>
+      pickedSide ??
+      (meta.passages.some((p) => p.side === 1)
+        ? 1
+        : (meta.passages[0]?.side ?? 0)),
+    [pickedSide, meta.passages],
   );
   const lanes = useMemo(
     () =>
@@ -342,48 +436,19 @@ export function Timeline({
   const split = firstAfter(rows, r.cursor);
   const nearby = rows.slice(Math.max(0, split - 4), split + 3);
   return (
-    <section className="timeline">
+    <section className="timeline" data-pending={meta.timeline_loading}>
       <div className="reviewLine">
         <div>
           <h2>{timeLabel(meta.name, meta.info.started)}</h2>
-          <small>
-            Offline review
-            {meta.info.actor !== "solo" && (
-              <> · Saved by {roleName(meta.info.actor, meta.notes)}</>
-            )}
-            {meta.notes?.leaders?.length ? (
-              <>
-                {" "}
-                · Leader ·{" "}
-                {roleName(
-                  meta.notes.leaders.findLast(([at]) => at <= r.cursor)?.[1] ??
-                    "system",
-                  meta.notes,
-                )}
-              </>
-            ) : null}{" "}
-            · Deck {letter(side)} on master {(audible / 48000).toFixed(2)}s
-          </small>
+          {recordingDescription(meta, side, r.cursor, audible)}
         </div>
-        <button
-          disabled={!meta.complete}
-          onClick={() => issue("listen", { key: r.key })}
-          data-id="listen"
-        >
-          <Icon name={r.playing ? "pause" : "play"} size={13} fill />
-          {r.playing ? "Pause" : "Listen"}
-        </button>
-        <div className="readouts">
-          <strong>
-            <span ref={time} data-id="replay-clock" /> / {clock(total, true)}
-          </strong>
-          <small className="scrubHint">Hold 1s to preview</small>
-          <small>
-            {displayed
-              ? "Controls shown at " + clock(displayed.at, true)
-              : "Showing audio values"}
-          </small>
-        </div>
+        <ReplayControls
+          r={r}
+          scrub={scrub}
+          complete={meta.complete}
+          range={range}
+          running={s.audio.running}
+        />
         <button onClick={favoriteHere} data-id="favorite" disabled={saving}>
           <Icon name="star" size={15} fill={favorite} />
           {favorite ? "Unmark" : "Favorite here"}
@@ -392,7 +457,7 @@ export function Timeline({
           <Icon name="note" size={15} /> Notes
         </button>
         <button
-          disabled={!total}
+          disabled={!total || meta.timeline_loading}
           aria-pressed={!!trim}
           className={trim ? "on" : ""}
           onClick={() =>
@@ -403,7 +468,7 @@ export function Timeline({
         </button>
         <button
           data-id="edit-set"
-          disabled={!total}
+          disabled={!total || meta.timeline_loading}
           onClick={() => editSet(true)}
         >
           Edit set
@@ -423,7 +488,7 @@ export function Timeline({
           <Icon name="cut" size={16} />
           Clip
         </button>
-        <button disabled={busy} onClick={exportCSV}>
+        <button disabled={busy || meta.timeline_loading} onClick={exportCSV}>
           <Icon name="export" size={15} />
           {busy ? "Writing…" : "Export CSV"}
         </button>
@@ -461,7 +526,11 @@ export function Timeline({
         />
       )}
       {draft && (
-        <Pop title="Notes and favorites" close={() => writing(null)}>
+        <Pop
+          title="Notes and favorites"
+          close={() => writing(null)}
+          dismissal="explicit"
+        >
           <form
             className="takeNotes"
             onSubmit={(e) => {
@@ -555,13 +624,7 @@ export function Timeline({
           </div>
         </Pop>
       )}
-      {meta.master && (
-        <small className="recordedMaster">
-          {meta.missing_parts
-            ? "WAV only. Some Studio stems are missing."
-            : "WAV only. Re-import the original tracks to mix again."}
-        </small>
-      )}
+      {fallback && <small className="recordedMaster">{fallback}</small>}
       {!meta.complete && (
         <p className="bad">
           {meta.missing_parts

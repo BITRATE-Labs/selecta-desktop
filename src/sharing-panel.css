@@ -80,6 +80,15 @@ dialog:has(> .sharingPanel) {
   color: var(--red);
   overflow-wrap: anywhere;
 }
+.downloadRules {
+  max-height: 38vh;
+  overflow: auto;
+  padding-inline-start: 2rem;
+  overflow-wrap: anywhere;
+}
+.downloadRules li + li {
+  margin-top: 0.6rem;
+}
 .sharingActions {
   display: flex;
   justify-content: flex-end;

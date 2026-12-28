@@ -18,13 +18,30 @@ export class SessionPlays {
   }
 }
 
+type Copies = ReadonlyMap<string, readonly { id: string }[]>;
+type Aliases = Record<string, { id: string }>;
+
+function includeCopies(
+  played: Set<string>,
+  ids: ReadonlySet<string>,
+  groups: Copies,
+  aliases?: Aliases,
+) {
+  for (const id of ids) {
+    const members = groups.get(aliases?.[id]?.id ?? id);
+    if (members) for (const member of members) played.add(member.id);
+  }
+}
+
 export function withAliases(
   ids: ReadonlySet<string>,
-  aliases?: Record<string, { id: string }>,
+  aliases?: Aliases,
+  groups?: Copies,
 ) {
-  if (!ids.size || !aliases) return ids;
+  if (!ids.size || (!aliases && !groups?.size)) return ids;
   const played = new Set(ids);
-  for (const [key, row] of Object.entries(aliases))
-    if (ids.has(row.id)) played.add(key);
+  if (groups?.size) includeCopies(played, ids, groups, aliases);
+  for (const [key, row] of Object.entries(aliases ?? {}))
+    if (played.has(row.id)) played.add(key);
   return played;
 }

@@ -38,19 +38,40 @@ export function PointerToggle() {
 type Point = Pick<RoomPointer, "target" | "x" | "y" | "click" | "places">;
 type Place = [id: number, x: number, y: number];
 const leave: Point = { target: 0, x: 0, y: 0, click: false, places: [] };
-const names = "[data-point],[data-midi],[data-id],[data-agent]";
+const controls = "[data-point],[data-midi],[data-id],[data-agent]";
+// Named groups describe space between controls. They are local fallbacks
+// only, never control targets, pointer captures or new clickable areas.
+const names = controls + ",[data-pointer-group]";
 // A page over the decks. The others learn no more than that.
 const page = "dialog,.vjDesk";
 function code(el: HTMLElement) {
-  const { point, midi, id, agent } = el.dataset;
+  const { point, midi, id, agent, pointerGroup } = el.dataset;
   // Only these two differ in every deck and library pane by themselves.
   const own = point ?? midi;
   if (own) return controlId(own);
   const area = el.parentElement?.closest<HTMLElement>("[data-point]");
-  return controlId((area?.dataset.point ?? "") + "/" + (id ?? agent));
+  const key = pointerGroup ? "group:" + pointerGroup : (id ?? agent);
+  return controlId((area?.dataset.point ?? "") + "/" + key);
 }
 const share = (n: number, start: number, size: number) =>
   Math.round(Math.max(0, Math.min(1, (n - start) / size)) * 1000);
+
+// A tall deck centres its capped rows. Use the same occupied span on
+// either side so that unused padding cannot pull a gap toward the edge.
+function bounds(el: HTMLElement) {
+  const r = el.getBoundingClientRect();
+  const group = el.dataset.pointerGroup;
+  if (group !== "tempo-tools" && group !== "transport") return r;
+  let top = r.bottom,
+    bottom = r.top;
+  for (const child of el.children) {
+    const box = child.getBoundingClientRect();
+    if (!box.height || !box.width) continue;
+    top = Math.min(top, box.top);
+    bottom = Math.max(bottom, box.bottom);
+  }
+  return bottom > top ? new DOMRect(r.left, top, r.width, bottom - top) : r;
+}
 
 function pointerPosition(e: MouseEvent) {
   let { clientX, clientY } = e;
@@ -59,7 +80,7 @@ function pointerPosition(e: MouseEvent) {
     e instanceof PointerEvent &&
     e.target instanceof Element &&
     e.target.hasPointerCapture(e.pointerId) &&
-    e.target.closest<HTMLElement>(names);
+    e.target.closest<HTMLElement>(controls);
   if (held && !held.dataset.point) {
     const r = held.getBoundingClientRect();
     clientX = Math.max(r.left + 1, Math.min(r.right - 1, clientX));
@@ -94,7 +115,7 @@ function placeControls(
     const { point: area, midi } = el.dataset;
     // Below a menu only the area counts, not a control it hides.
     if (!area && !el.contains(top)) continue;
-    const r = el.getBoundingClientRect();
+    const r = bounds(el);
     if (!r.width || !r.height) continue;
     const x = share(clientX, r.left, r.width);
     const y = share(clientY, r.top, r.height);
@@ -198,7 +219,7 @@ type Found = { x: number; y: number };
 // The place inside a control, if any of the control shows. Scrolled away is
 // not here, but the area it is in still is.
 function spot(el: HTMLElement, [, x, y]: Place): Found | undefined {
-  const r = el.getBoundingClientRect();
+  const r = bounds(el);
   if (!r.width || !r.height) return;
   let { left, top, right, bottom } = r;
   const clip = (by: DOMRect) => {

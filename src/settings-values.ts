@@ -1,9 +1,13 @@
 // Data only. The window can recover one old preference without importing
 // controls, starting audio or writing anything back to the old stores.
 import changes from "./settings-changes.json" with { type: "json" };
-import voiceKeys from "./voice-keys.json" with { type: "json" };
+import { validShortcut } from "./keyboard-bindings.ts";
 import { readPreset } from "./startup-policy.ts";
+import { validSlots } from "./deck-order.ts";
 import { rules } from "./settings-registry.ts";
+import { isPadTabs } from "./pad-banks.ts";
+import { isHex } from "./color-value.ts";
+import { validColors } from "./desk-palette.ts";
 import type registry from "./settings-registry.json";
 
 export type Values = Record<string, unknown>;
@@ -113,6 +117,7 @@ function validPaneWidth(value: unknown) {
 function validScalar(name: string, value: unknown) {
   const row = rules[name];
   if (typeof row.default !== typeof value) return false;
+  if (row.hex && isHex(value)) return true;
   if (row.values) return row.values.includes(value);
   if (typeof value !== "number") return true;
   if (name === "display.textSize" && value === 0) return true;
@@ -124,19 +129,27 @@ function validScalar(name: string, value: unknown) {
   );
 }
 
+function validOrder(name: string, value: unknown) {
+  if (name === "view.deckSlots") return validSlots(value);
+  if (name === "view.channelSlots" || name === "view.waveSlots")
+    return value === "auto" || validSlots(value);
+}
+
 /** Validate before reading or sending. One damaged setting can't ruin its neighbours. */
 export function accepts(key: string, value: unknown): boolean {
   const [name] = key.split("@");
   const row = rules[name];
   if (!row || !Object.hasOwn(row, "default") || !validScope(key)) return false;
   if (name === "room.startup") return same(readPreset(value), value);
-  if (name === "voice.key")
-    return typeof value === "string" && Object.hasOwn(voiceKeys, value);
+  if (name === "voice.key" || name.startsWith("shortcut."))
+    return validShortcut(name, value);
+  if (name === "decks.padTabs") return isPadTabs(value);
+  if (name === "display.colors") return validColors(value);
   if (name === "controller.custom") return validPickupMap(value);
   if (name === "browse.columns")
     return same(readColumns(object(value)), value) && value !== undefined;
   if (name === "browse.pct") return validPaneWidth(value);
-  return validScalar(name, value);
+  return validOrder(name, value) ?? validScalar(name, value);
 }
 
 export const choiceKeys = {
@@ -147,6 +160,7 @@ export const choiceKeys = {
   mute: "load.muted",
   live: "load.mode",
   firstAtZero: "load.firstAtZero",
+  leadIn: "load.leadIn",
   assisted: "load.assisted",
   start: "load.start",
 } as const;

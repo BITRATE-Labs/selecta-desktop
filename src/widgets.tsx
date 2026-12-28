@@ -12,11 +12,10 @@ import {
 import { meterHeight, peakColor, meterBands } from "./level-scale";
 import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
 import { listen, watchMeter, type Bus } from "./motion";
-import { Icon } from "./icons";
 
 import { bars, logoPulse } from "./logo-bars";
 import { fitCanvas } from "./fit-canvas";
-import { WindowTools } from "./window-tools";
+export { Pop } from "./pop";
 export function Logo({ live = false }: { live?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
@@ -124,86 +123,6 @@ export function pointOut(spot: HTMLElement) {
   spot.classList.add("found");
   setTimeout(() => spot.classList.remove("found"), 1600);
 }
-export function Pop({
-  closeId,
-  dismissOutside = false,
-  title,
-  heading,
-  close,
-  space,
-  children,
-}: {
-  title: string;
-  heading?: ReactNode;
-  closeId?: string;
-  dismissOutside?: boolean;
-  close: () => void;
-  /** What Space does in this window, in place of the focused control. */
-  space?: () => void;
-  children: ReactNode;
-}) {
-  const r = useRef<HTMLDialogElement>(null);
-  const pressedOutside = useRef(false);
-  const outside = (target: EventTarget, x: number, y: number) => {
-    if (!r.current || target !== r.current) return false;
-    const b = r.current.getBoundingClientRect();
-    return x < b.left || x >= b.right || y < b.top || y >= b.bottom;
-  };
-  useEffect(() => {
-    const el = r.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
-  useEffect(() => {
-    if (!space) return;
-    // On the page: a button that turns off takes the focus out of the window.
-    const press = (e: KeyboardEvent) => {
-      if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey) return;
-      const at = e.target as Node;
-      if (at !== document.body && !r.current!.contains(at)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (!e.repeat) space();
-    };
-    window.addEventListener("keydown", press, true);
-    return () => window.removeEventListener("keydown", press, true);
-  }, [space]);
-  return (
-    <dialog
-      ref={r}
-      // React also reports the Escape that closes a dialog inside this one.
-      onCancel={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-      aria-label={title}
-      onPointerDownCapture={(e) => {
-        pressedOutside.current =
-          dismissOutside &&
-          e.button === 0 &&
-          outside(e.target, e.clientX, e.clientY);
-      }}
-      onClick={(e) => {
-        if (
-          pressedOutside.current &&
-          dismissOutside &&
-          outside(e.target, e.clientX, e.clientY)
-        )
-          close();
-        pressedOutside.current = false;
-      }}
-    >
-      <div className="popHead">
-        {heading ?? <h2>{title}</h2>}
-        <button data-id={closeId} onClick={close} aria-label="Close">
-          <Icon name="close" size={19} />
-        </button>
-      </div>
-      {children}
-      <WindowTools />
-    </dialog>
-  );
-}
-
 export function ChannelMeter({
   s,
   i,
@@ -231,6 +150,7 @@ export function ChannelMeter({
 
 const track = "#323a40";
 const inputBands = meterBands(true),
+  legacyBands = meterBands(true, true),
   outputBands = meterBands(false);
 /** The filled bar with its colour bands, and the held peak line above it. */
 function drawMeter(
@@ -239,6 +159,7 @@ function drawMeter(
   horizontal: boolean,
   level: number,
   peak: number,
+  bands: typeof inputBands,
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -254,7 +175,7 @@ function drawMeter(
   };
   fill(0, length, track);
   let from = 0;
-  for (const { size, color } of channel ? inputBands : outputBands) {
+  for (const { size, color } of bands) {
     if (from >= level) break;
     fill(from * length, Math.min(from + size, level) * length, color);
     from += size;
@@ -281,13 +202,14 @@ export function Meter({
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const shown = useRef([0, 0]);
+  const bands = !channel ? outputBands : rms == null ? legacyBands : inputBands;
   const paint = useCallback(
     (level: number, peak: number) => {
       shown.current = [level, peak];
       const canvas = ref.current;
-      if (canvas) drawMeter(canvas, channel, horizontal, level, peak);
+      if (canvas) drawMeter(canvas, channel, horizontal, level, peak, bands);
     },
-    [channel, horizontal],
+    [channel, horizontal, bands],
   );
   useEffect(
     () =>
@@ -432,9 +354,22 @@ function useGesture({
   };
 }
 
+// The dispatch target can change on a new load even if the displayed
+// value stayed the same. Keep the controls still on unrelated desk ticks.
+function useControlAction<T extends unknown[]>(action?: (...args: T) => void) {
+  const handler = useRef(action);
+  useLayoutEffect(() => {
+    handler.current = action;
+  }, [action]);
+  return useCallback((...args: T) => handler.current?.(...args), []);
+}
+export function Dial({ on, ...props }: Props) {
+  const move = useControlAction(on);
+  return <Knob {...props} on={move} />;
+}
 // A single accessible control works with vertical drag, horizontal drag,
 // keyboard steps and a fine adjustment modifier.
-export function Dial(props: Props) {
+const Knob = memo(function Knob(props: Props) {
   const { name } = props;
   const {
     min,
@@ -448,7 +383,10 @@ export function Dial(props: Props) {
     change,
     attr,
   } = useGesture(props);
-  const { ghost, locked, hint } = usePhysical(attr["data-midi"], fraction);
+  const { ghost, locked, hint, pickup } = usePhysical(
+    attr["data-midi"],
+    fraction,
+  );
   const muted = props.muted || locked;
   const from = useRef({ x: 0, y: 0, v: 0 });
   const end = 134 * (fraction * 2 - 1);
@@ -465,6 +403,7 @@ export function Dial(props: Props) {
       data-disabled={muted || undefined}
       data-hint={hint || attr["data-hint"]}
       data-offset={ghost != null || undefined}
+      data-pickup={pickup}
     >
       <div
         className="rotor"
@@ -476,6 +415,7 @@ export function Dial(props: Props) {
         aria-valuemax={max}
         aria-valuenow={shown}
         aria-valuetext={explain}
+        aria-description={hint || undefined}
         onPointerDown={(e) => {
           if (muted || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -545,7 +485,7 @@ export function Dial(props: Props) {
       </div>
     </div>
   );
-}
+});
 
 type FaderProps = Props & {
   onReset?: () => void;
@@ -555,19 +495,22 @@ type FaderProps = Props & {
   pitch?: boolean;
   small?: boolean;
 };
-// Keep the native range untouched when only the mixer clock or another
-// channel changed. The dispatch target can change on a new load even if
-// the displayed value stayed the same.
-export function Fader({ on, ...props }: FaderProps) {
-  const handler = useRef(on);
-  useLayoutEffect(() => {
-    handler.current = on;
-  }, [on]);
-  const move = useCallback((n: number) => handler.current(n), []);
-  return <Rail {...props} on={move} />;
+export function Fader({ on, onReset, ...props }: FaderProps) {
+  const move = useControlAction(on);
+  const reset = useControlAction(onReset);
+  return <Rail {...props} on={move} onReset={onReset && reset} />;
 }
+function railClass({ vertical, pitch, small }: FaderProps) {
+  return (
+    "rail " +
+    (vertical ? "vertical " : "horizontal ") +
+    (pitch ? "pitch " : "") +
+    (small ? "small " : "")
+  );
+}
+
 const Rail = memo(function Rail(props: FaderProps) {
-  const { vertical, pitch, name, small } = props;
+  const { pitch, name, vertical } = props;
   const {
     min,
     max,
@@ -581,7 +524,7 @@ const Rail = memo(function Rail(props: FaderProps) {
     attr,
   } = useGesture(props);
   const fine = useRef<{ id: number; y: number; start: number } | null>(null);
-  const { ghost, locked, hint } = usePhysical(
+  const { ghost, locked, hint, pickup } = usePhysical(
     attr["data-midi"],
     fraction,
     props.parked,
@@ -596,16 +539,12 @@ const Rail = memo(function Rail(props: FaderProps) {
   const style = { "--fill": fill + "%" } as CSSProperties;
   return (
     <label
-      className={
-        "rail " +
-        (vertical ? "vertical " : "horizontal ") +
-        (pitch ? "pitch " : "") +
-        (small ? "small " : "")
-      }
+      className={railClass(props)}
       {...attr}
       data-disabled={muted || undefined}
       data-hint={hint || attr["data-hint"]}
       data-offset={ghost != null || undefined}
+      data-pickup={pickup}
       aria-description={
         pitch && !muted
           ? (props.pickup != null
@@ -652,6 +591,7 @@ const Rail = memo(function Rail(props: FaderProps) {
           max={max}
           aria-label={name}
           aria-valuetext={explain}
+          aria-description={hint || undefined}
           aria-orientation={vertical ? "vertical" : "horizontal"}
           onPointerDown={(e) => {
             if (!pitch || muted || e.button !== 0 || !e.shiftKey) return;

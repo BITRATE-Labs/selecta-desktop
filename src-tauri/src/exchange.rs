@@ -40,6 +40,8 @@ pub struct Exported {
     pub fields: Fields,
     pub tempos: Vec<Fields>,
     pub cues: Vec<Cue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cue_grid: Option<Box<snapshot::beatgrid::Timing>>,
     // Retain the source attributes as well as the playable interpretation.
     pub markers: Vec<Fields>,
     pub issue: String,
@@ -405,6 +407,14 @@ pub struct Prepared {
     pub source: Linked,
     pub audio: Vec<Entry>,
 }
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub(crate) struct ImportedTiming {
+    pub bpm: Option<f64>,
+    pub grid: Option<f64>,
+    pub cue: Option<u64>,
+    pub drop: Option<u64>,
+}
+
 impl Exported {
     pub fn apply(&self, e: &mut Entry) {
         let a = &self.fields;
@@ -417,28 +427,48 @@ impl Exported {
                 *value = get(a, key).trim().to_string()
             }
         }
+        let limit = number(&e.meta, "TotalTime").map_or(f64::INFINITY, |v| v * HZ);
+        let timing = self.timing(e.marks.bpm, limit);
+        if let Some(bpm) = timing.bpm {
+            e.marks.bpm = bpm;
+            e.tagged = true;
+        }
+        if let Some(grid) = timing.grid {
+            e.marks.grid = grid;
+            e.has_grid = true;
+        }
+        if let Some(at) = timing.cue {
+            e.marks.cue = at as f64;
+        }
+        if let Some(at) = timing.drop {
+            e.marks.drop = at as f64;
+        }
+    }
+
+    // Use the same conversion when showing what a linked program supplied.
+    // An absent position is different from an explicit first beat at zero.
+    pub(crate) fn timing(&self, fallback: f64, limit: f64) -> ImportedTiming {
+        let a = &self.fields;
         let first = self.tempos.first();
         let bpm = first
             .and_then(|m| number(m, "Bpm"))
             .or_else(|| number(a, "AverageBpm"))
             .filter(|n| (30.0..=360.).contains(n));
-        if let Some(bpm) = bpm {
-            e.marks.bpm = bpm;
-            e.tagged = true;
-        }
-        let limit = number(&e.meta, "TotalTime").map_or(f64::INFINITY, |v| v * HZ);
+        let mut timing = ImportedTiming {
+            bpm,
+            ..Default::default()
+        };
         if let Some(g) = first
             && let Some(at) = frame(g, "Inizio")
         {
-            let step = beat(e.marks.bpm);
+            let step = beat(bpm.unwrap_or(fallback));
             let prior = number(g, "Battito").unwrap_or(1.).clamp(1., 4.) - 1.;
             let mut grid = at as f64 - prior * step;
             if grid < 0. {
                 grid += 4. * step
             }
             if grid < limit {
-                e.marks.grid = grid.round();
-                e.has_grid = true;
+                timing.grid = Some(grid.round());
             }
         }
         let valid = |p: &&Cue| (p.at as f64) < limit;
@@ -455,7 +485,7 @@ impl Exported {
             })
             .or_else(|| self.cues.iter().filter(valid).find(|c| c.kind == "cue"))
         {
-            e.marks.cue = c.at as f64;
+            timing.cue = Some(c.at);
         }
         if let Some(c) = self
             .cues
@@ -463,8 +493,9 @@ impl Exported {
             .filter(valid)
             .find(|c| c.name.eq_ignore_ascii_case("drop"))
         {
-            e.marks.drop = c.at as f64;
+            timing.drop = Some(c.at);
         }
+        timing
     }
 }
 

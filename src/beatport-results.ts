@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { songMap, type Library, type Song } from "./api";
 import {
   info,
@@ -12,6 +12,7 @@ import {
 import { localOptions } from "./beatport-matches";
 import { perPage, showRows, type Shown } from "./beatport-view";
 import { useMusicPriority } from "./music-folders";
+import { useHidden } from "./use-hidden";
 
 export type Tab = "local" | "search" | "lists" | "queue" | "account";
 export type Filter =
@@ -58,15 +59,26 @@ export function useTrackResults({
   q,
   filter,
 }: Query) {
+  const hidden = useHidden(lib);
+  const allowed = useCallback(
+    (track: Pick<SourceTrack, "id">) => !hidden.hasId("bp:" + track.id),
+    [hidden],
+  );
+  const remote = useMemo(
+    () => catalog?.rows.filter(allowed) ?? [],
+    [catalog, allowed],
+  );
   const tracks = useMemo(() => {
     if (activeSource) {
       const byId = songMap(lib.songs);
       return activeSource.ids.flatMap((key) => {
         const t = byId.get(key);
-        return t?.beatport ? [info(t)] : [];
+        // Details open the provider's chosen copy, which may differ from this row.
+        if (!t?.beatport || hidden.has(t) || !allowed(t.beatport)) return [];
+        return [info(t)];
       });
     }
-    const mapped = (lib.beatport?.tracks ?? []).map(info);
+    const mapped = hidden.visible(lib.beatport?.tracks ?? []).map(info);
     const compare = new Intl.Collator(undefined, {
       numeric: true,
       sensitivity: "base",
@@ -78,24 +90,26 @@ export function useTrackResults({
         compare(a.id, b.id),
     );
     const extra = recovery ?? initial.item;
-    if (extra && !lib.beatport?.byId.has(extra.id)) mapped.unshift(extra);
+    if (extra && allowed(extra) && !lib.beatport?.byId.has(extra.id))
+      mapped.unshift(extra);
     return mapped;
-  }, [lib, activeSource, initial.item, recovery]);
+  }, [lib, activeSource, initial.item, recovery, hidden, allowed]);
   const optionsFor = useMemo(
-    () => localOptions(lib.songs, lib.catalog?.beatport?.pinned),
-    [lib.songs, lib.catalog?.beatport?.pinned],
+    () =>
+      localOptions(hidden.visible(lib.songs), lib.catalog?.beatport?.pinned),
+    [lib.songs, lib.catalog?.beatport?.pinned, hidden],
   );
   const possible = useMemo(() => {
     const ids = new Set<string>();
     // Search results may not have been saved in a local playlist yet.
-    const visibleTracks = tab === "local" ? tracks : (catalog?.rows ?? []);
+    const visibleTracks = tab === "local" ? tracks : remote;
     for (const track of visibleTracks) {
       const file = lib.beatport?.byId.get(track.id);
       if (!isReady(file) && !needsReview(file) && optionsFor(track).length)
         ids.add(track.id);
     }
     return ids;
-  }, [tracks, lib.beatport, optionsFor, tab, catalog]);
+  }, [tracks, lib.beatport, optionsFor, tab, remote]);
   const local = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const number = /^#([1-9]\d{0,9})$/.exec(needle)?.[1];
@@ -125,10 +139,7 @@ export function useTrackResults({
     }
     return { rows, counts };
   }, [lib.beatport, tracks, q, filter, possible]);
-  const rows = useMemo(
-    () => (tab === "local" ? local.rows : (catalog?.rows ?? [])),
-    [tab, local.rows, catalog],
-  );
+  const rows = tab === "local" ? local.rows : remote;
   const missing = useMemo(
     () => [
       ...new Set(
@@ -143,12 +154,13 @@ export function useTrackResults({
     [rows, lib.beatport, possible],
   );
 
-  return { tracks, local, rows, optionsFor, possible, missing };
+  return { tracks, local, rows, optionsFor, possible, missing, allowed };
 }
 
 type PageInput = {
   tab: Tab;
   rows: SourceTrack[];
+  allowed: (track: SourceTrack) => boolean;
   selection?: string;
   page: PageRequest;
   occurrence: number;
@@ -156,7 +168,18 @@ type PageInput = {
   folders: boolean;
 };
 
-function useHeldPage({ tab, rows, selection, page, sync }: PageInput) {
+// A sync can keep the old page in place unless it would retain a hidden row.
+function keepPage(
+  { sync, rows, allowed }: PageInput,
+  held?: Shown<SourceTrack>,
+) {
+  return (
+    !!sync?.running && (!held || held.from === rows || held.rows.every(allowed))
+  );
+}
+
+function useHeldPage(input: PageInput) {
+  const { tab, rows, selection, page } = input;
   const chosenIndex = selection
     ? rows.findIndex((t) => t.id === selection)
     : -1;
@@ -165,7 +188,7 @@ function useHeldPage({ tab, rows, selection, page, sync }: PageInput) {
   if (tab === "local")
     held.current = showRows(held.current, rows, {
       view: page.view,
-      hold: !!sync?.running,
+      hold: keepPage(input, held.current),
       first: () =>
         page.at ?? Math.floor(Math.max(0, chosenIndex) / perPage) * perPage,
       // When new rows come in, a row in sight stays in its place: the one with

@@ -184,51 +184,42 @@ button.primary {
   color: #071815;
   font-weight: 700;
 }
-/* Bubbles rise in a band above the deck list and never take the pointer. */
-.stage {
-  position: relative;
-}
-.stage .reactions {
-  position: absolute;
-  inset: auto 0 65%;
-  height: 155px;
-  overflow: hidden;
-  pointer-events: none;
-  contain: strict;
-}
-.stage .reactions > span {
-  position: absolute;
-  bottom: 0.4rem;
-  font-size: 2.8rem;
-  line-height: 1;
-  opacity: 0;
-  will-change: transform, opacity;
-}
 .viewChoice {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
   padding: 4px 8px;
 }
 .viewChoice button {
-  min-height: 44px;
+  min-height: 36px;
   font-size: 13px;
-  color: #a5b1c5;
+  color: #b6c4d6;
   background: none;
   border-color: transparent;
-  border-radius: 9px;
+  border-radius: 4px;
 }
-/* The simple view: a short heading, so the music fits a phone screen. */
 main.room.simple {
   .hero {
-    padding: 18px 20px 14px;
+    padding: 18px clamp(13px, 3vw, 24px) 14px;
   }
   .hero h1 {
     max-width: none;
     margin: 6px 0 8px;
-    font-size: clamp(26px, 4vw, 38px);
+    font-size: clamp(23px, 3.5vw, 32px);
   }
   .volume {
     margin-top: 12px;
+  }
+  @media (min-width: 670px) {
+    .hero:has(.volume):not(:has(.start)) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(210px, 32%);
+      gap: 0 18px;
+    }
+    .volume {
+      grid-area: 1 / 2 / 4 / 3;
+      margin-top: 0;
+    }
   }
 }
 .playAsk,
@@ -248,20 +239,39 @@ main.room.simple {
 .stopped {
   gap: 1.6rem;
 }
-dialog.nameGate {
+dialog.nameGate:has(.welcome) {
+  width: min(480px, calc(100vw - 24px));
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
   background: var(--bg, #090b0f);
   color: inherit;
   border: 1px solid var(--line);
   border-radius: 3px;
   padding: 2.4rem;
 }
+dialog.nameGate .welcome {
+  flex: none;
+  padding: 16px 0 0;
+}
+dialog.nameGate .welcome input.welcomeName {
+  font-size: clamp(18px, calc(min(430px, 72vw) / (var(--chars) * 0.66)), 36px);
+}
+dialog.nameGate .welcome input.welcomeName::placeholder {
+  color: #8593a6;
+}
+dialog.nameGate .welcome input.welcomeName:focus {
+  border-bottom-color: var(--mint);
+}
+dialog.nameGate #welcome-lead {
+  font-weight: 700;
+  color: inherit;
+  font-size: 19px;
+}
+dialog.nameGate .welcomeActions {
+  margin-top: 24px;
+}
 dialog.nameGate::backdrop {
   background: #000000b3;
-}
-dialog.nameGate .close {
-  position: absolute;
-  top: 1.6rem;
-  right: 2.4rem;
 }
 .spectatorCursors {
   display: grid;
@@ -410,7 +420,7 @@ main.room {
     align-items: center;
   }
   header {
-    height: 88px;
+    height: 70px;
     justify-content: space-between;
   }
   .brand {
@@ -450,14 +460,13 @@ main.room {
   .player {
     background: var(--panel);
     border: 1px solid #2c384a;
-    border-radius: 19px;
+    border-radius: 4px;
     overflow: hidden;
-    box-shadow: 0 16px 45px #0002;
   }
   .hero {
     position: relative;
-    background: linear-gradient(115deg, #182436 0%, #162235 38%, #111b2b 100%);
-    padding: 31px 34px 24px;
+    background: #151e2a;
+    padding: 20px 24px;
     isolation: isolate;
     overflow: hidden;
   }
@@ -482,13 +491,8 @@ main.room {
     width: 8px;
     height: 8px;
   }
-  .state i {
-    box-shadow:
-      0 0 0 4px #72ebd319,
-      0 0 13px #62f2c948;
-  }
   h1 {
-    font-size: clamp(34px, 5.4vw, 56px);
+    font-size: clamp(26px, 4vw, 38px);
     line-height: 1.07;
     margin: 9px 0 11px;
     font-weight: 750;
@@ -526,8 +530,8 @@ main.room {
   .speaker {
     width: 40px;
     height: 40px;
-    border-radius: 50%;
-    background: #2b3a50;
+    border-radius: 4px;
+    background: #253244;
     color: var(--mint);
   }
   .speaker:hover {
@@ -589,7 +593,7 @@ main.room {
     color: var(--tone);
     display: grid;
     place-items: center;
-    border-radius: 9px;
+    border-radius: 3px;
     border: 1px solid color-mix(in srgb, var(--tone) 27%, transparent);
     font-weight: 750;
     font-size: 18px;
@@ -658,7 +662,7 @@ main.room {
     background: #ffe1a1;
   }
   .radioActions {
-    padding: 22px 0;
+    padding: 14px 0;
     gap: 14px;
     justify-content: space-between;
     border-bottom: 1px solid var(--line);
@@ -668,22 +672,18 @@ main.room {
     position: relative;
   }
   .buttons button {
-    font-size: 23px;
-    width: 48px;
-    height: 46px;
-    background: #161e2b;
-    border: 1px solid #2a3443;
-    border-radius: 13px;
+    font-size: 18px;
+    width: 39px;
+    height: 38px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
     position: relative;
   }
   .buttons button:hover,
   .buttons button:focus-visible {
-    transform: translateY(-4px);
-    border-color: #657992;
-    background: #243244;
-  }
-  .buttons button:active {
-    transform: scale(0.9);
+    border-color: #3e546c;
+    background: #202d40;
   }
   .buttons button:after {
     content: attr(aria-label);
@@ -705,7 +705,7 @@ main.room {
     font-size: 14px;
     gap: 8px;
     height: 44px;
-    border-radius: 10px;
+    border-radius: 4px;
     border: 1px solid #334058;
     padding: 0 16px;
     background: #151d2a;
@@ -779,8 +779,7 @@ main.room {
       width: 0;
       max-width: 65px;
       min-width: 0;
-      font-size: 22px;
-      height: 46px;
+      height: 44px;
     }
     .volume {
       margin-top: 17px;
@@ -794,17 +793,11 @@ main.room {
     .brand span {
       font-size: 15px;
     }
-    .player {
-      border-radius: 15px;
-    }
     .channelState {
       font-size: 12px;
     }
   }
   @media (max-width: 380px) {
-    .buttons button {
-      font-size: 20px;
-    }
     .hero {
       padding-left: 16px;
     }

@@ -104,6 +104,7 @@ type Connection = {
   // How often it stopped by itself, soon after opening, while connected.
   // Set, even to 0: only dead sound still needs the driver.
   stops?: number;
+  unplugging?: Promise<void>;
   declined?: boolean;
 };
 
@@ -125,6 +126,9 @@ function lostDriver(last: Connection) {
   // After a minute of sound, a failure is a new one.
   const soon = Date.now() - (last.opened ?? 0) < 60_000;
   last.stops = (soon ? (last.stops ?? 0) : 0) + 1;
+  // MIDI can disappear after the audio driver. Each loss starts a new
+  // interval, even if sound briefly came back during the previous one.
+  last.unplugging = new Promise((done) => setTimeout(done, UNPLUGGING));
   last.declined = undefined;
 }
 
@@ -205,15 +209,37 @@ export function ControllerAudio({
     close();
     void open(model, driver, false);
   }
+  async function finishDisconnect(model: string) {
+    while (link.current.unplugging) {
+      const pause: Promise<void> = link.current.unplugging;
+      await pause;
+      if (link.current.model !== model) return false;
+      if (link.current.unplugging === pause)
+        link.current.unplugging = undefined;
+    }
+    pending.current = false;
+    return true;
+  }
+
+  function moveOnConnect(model: string, driver: string, now: Snapshot) {
+    return audioMove({
+      preference: preference(model),
+      driver,
+      current: now.audio.choice.asio?.device.driver,
+      busy: !!interruption(now),
+      declined: link.current.declined,
+      dead: dead(now),
+      unsafe: crashedOpening(driver) || (link.current.stops ?? 0) > 1,
+    });
+  }
+
   async function connected(model: string) {
     working.current = true;
     settle(false);
     try {
-      if (link.current.stops) {
-        await new Promise((done) => setTimeout(done, UNPLUGGING));
-        pending.current = false;
-      }
+      if (link.current.unplugging && !(await finishDisconnect(model))) return;
       const drivers = await send<string[]>("asio_drivers");
+      if (link.current.unplugging) return;
       const now = latest.current;
       // Something opened while the drivers were being read. Offer it after.
       if (covered.current || document.querySelector("dialog[open]")) {
@@ -224,15 +250,7 @@ export function ControllerAudio({
       if (link.current.stops !== undefined && !dead(now)) return;
       const driver = controllerDriver(model, drivers);
       if (now.controller !== model || !driver) return;
-      const move = audioMove({
-        preference: preference(model),
-        driver,
-        current: now.audio.choice.asio?.device.driver,
-        busy: !!interruption(now),
-        declined: link.current.declined,
-        dead: dead(now),
-        unsafe: crashedOpening(driver) || (link.current.stops ?? 0) > 1,
-      });
+      const move = moveOnConnect(model, driver, now);
       setAsk(undefined);
       if (move === "switch") await open(model, driver, false);
       else if (move !== "none") {

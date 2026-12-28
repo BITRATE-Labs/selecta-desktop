@@ -6,6 +6,22 @@ export type OrderKeys = {
   values: (string | number)[];
   descending: boolean;
 };
+// An order contains positions, so the original sequence and both tie
+// breakers must match, including repeated occurrences.
+export function sameOrderKeys(a: OrderKeys, b: OrderKeys) {
+  if (a.descending !== b.descending || a.ids.length !== b.ids.length)
+    return false;
+  for (let i = 0; i < a.ids.length; i++) {
+    if (
+      a.ids[i] !== b.ids[i] ||
+      a.titles[i] !== b.titles[i] ||
+      a.values[i] !== b.values[i]
+    )
+      return false;
+  }
+  return true;
+}
+
 const collator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",

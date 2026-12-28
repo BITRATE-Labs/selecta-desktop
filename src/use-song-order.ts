@@ -3,10 +3,22 @@ import type { Song } from "./api";
 import type { Catalog } from "./music";
 import { field, type Sort } from "./crate";
 import { shownTitle } from "./track-columns";
-import { positions, retained, type OrderKeys } from "./track-order";
+import {
+  positions,
+  retained,
+  sameOrderKeys,
+  type OrderKeys,
+} from "./track-order";
 
 const none: Song[] = [];
 type Sorted = { source: string; input: Song[]; result: Song[]; sort: string };
+// Keep the sort keys and positions for one order per collection snapshot.
+// Playlist occurrences and shared lists stay independent.
+const completed = new WeakMap<
+  Song[],
+  { source: string; sort: string; keys: OrderKeys; order: Uint32Array }
+>();
+
 function keys(rows: Song[], sort: Sort, camelot: boolean): OrderKeys {
   const { by, desc } = sort;
   const titles = rows.map(shownTitle);
@@ -16,8 +28,12 @@ function keys(rows: Song[], sort: Sort, camelot: boolean): OrderKeys {
       : rows.map((t) => field(t, by, camelot));
   return { titles, values, ids: rows.map((t) => t.id), descending: desc };
 }
-const arrange = (rows: Song[], order: Uint32Array) =>
-  Array.from(order, (i) => rows[i]);
+function arrange(rows: Song[], order: Uint32Array) {
+  const result = new Array<Song>(order.length);
+  for (let i = 0; i < order.length; i++) result[i] = rows[order[i]];
+  return result;
+}
+
 // Keep the previous visible order while a new column is being sorted.
 // Only re-use current rows. A missing or replaced file cannot be selected
 // just because an older worker had a reference to its identifier.
@@ -38,18 +54,34 @@ export function useSongOrder(
     if (immediate || ready) return;
     let worker: Worker | undefined;
     const table = keys(rows, sort, camelot);
+    const collection = source === "all" || source === "local";
+    const previous = collection ? completed.get(rows) : undefined;
     let current = true;
-    const finish = (order: Uint32Array) => {
-      worker?.terminate();
-      if (current)
-        setDone({
-          source,
-          input: rows,
-          result: arrange(rows, order),
-          sort: spec,
-        });
+    const stop = () => {
+      if (!current) return;
       current = false;
+      worker?.terminate();
     };
+    const finish = (order: Uint32Array) => {
+      if (!current) return;
+      stop();
+      if (collection)
+        completed.set(rows, { source, sort: spec, keys: table, order });
+      setDone({
+        source,
+        input: rows,
+        result: arrange(rows, order),
+        sort: spec,
+      });
+    };
+    if (
+      previous?.source === source &&
+      previous.sort === spec &&
+      sameOrderKeys(previous.keys, table)
+    ) {
+      finish(previous.order);
+      return;
+    }
     const fallback = () => {
       if (current) finish(positions(table));
     };
@@ -66,10 +98,7 @@ export function useSongOrder(
     } catch {
       fallback();
     }
-    return () => {
-      current = false;
-      worker?.terminate();
-    };
+    return stop;
   }, [immediate, ready, rows, sort, spec, camelot, source]);
   const ordered = useMemo(() => {
     if (sort.by === "order") return rows;

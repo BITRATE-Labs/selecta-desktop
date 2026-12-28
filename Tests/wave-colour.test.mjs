@@ -5,7 +5,15 @@ import { renderToString } from "react-dom/server";
 import { runnerImport } from "vite";
 
 globalThis.window = new EventTarget();
-const { module: layout } = await runnerImport("./Tests/settings-harness.ts");
+const styles = {
+  name: "no-styles",
+  enforce: "pre",
+  resolveId: (id) => (id.endsWith(".css") ? "\0none" : null),
+  load: (id) => (id === "\0none" ? "" : null),
+};
+const { module: layout } = await runnerImport("./Tests/settings-harness.ts", {
+  plugins: [styles],
+});
 const { module: wave } = await runnerImport("./src/wave-painter.ts");
 
 async function savedLayout(page) {
@@ -339,6 +347,113 @@ test("RGB and deck colour trace the sound above and below the line", () => {
     assert.deepEqual(trace(old, mode), trace(both, mode));
 });
 
+function rgbTrace(
+  data,
+  visible,
+  width,
+  ghost = false,
+  half = false,
+  scale = 1,
+) {
+  const path = [];
+  const { ctx, fills } = context();
+  const spy = new Proxy(ctx, {
+    get: (o, key) =>
+      key === "lineTo" || key === "moveTo"
+        ? (x, y) => path.push([x, y])
+        : o[key],
+  });
+  wave.drawWave(
+    spy,
+    data,
+    0,
+    visible * 120,
+    data.length * 30,
+    width,
+    100,
+    "#39dce2",
+    "rgb",
+    false,
+    false,
+    data,
+    ghost,
+    half,
+    scale,
+  );
+  assert.equal(fills.length, 1);
+  return path;
+}
+
+test("magnified RGB follows each signed measurement at the centre of its bin", () => {
+  const data = bins(200, 60, 70);
+  const pairs = [
+    200, 170, 255, 75, 166, 22, 220, 30, 198, 77, 215, 26, 250, 83, 171, 52,
+  ];
+  wave.keepSwings(data, new Uint8Array(pairs));
+  for (const ghost of [false, true]) {
+    const points = rgbTrace(data, 8, 50, ghost);
+    for (let i = 0; i < 8; i++) {
+      const x = ((i + 0.5) * 50) / 8;
+      const ys = points.filter(([at]) => at === x).map(([, y]) => y);
+      assert.equal(ys.length, 2, "one high and one low per bin");
+      for (const [side, y] of ys.entries()) {
+        const v = pairs[2 * i + side] - 128;
+        const expected = 50 - (45 * v * Math.abs(v)) / 127 ** 2;
+        assert.ok(Math.abs(expected - y) < 1e-4, "retain the measured extreme");
+      }
+    }
+    assert.ok(points.length <= 20, "no columns repeated across a zoomed bin");
+  }
+});
+
+test("RGB uses device pixels to decide when a full or half lane is magnified", () => {
+  const data = bins(200, 80, 50);
+  wave.keepSwings(data, new Uint8Array(16).fill(192));
+  const compact = rgbTrace(data, 8, 6);
+  // A compact signed trace uses the centre of each rendered column.
+  // At higher density the same data goes through the measured bin centres.
+  assert.deepEqual(
+    [...new Set(compact.map(([x]) => x))],
+    [0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6],
+  );
+  for (const half of [true, false]) {
+    const points = rgbTrace(data, 8, 6, false, half, 1.5);
+    assert.ok(points.some(([x]) => x === 0.375));
+    assert.ok(points.every(([, y]) => y >= 0 && y <= 100));
+  }
+});
+
+test("RGB joins repeated room overview bins but keeps adjacent measured swings", () => {
+  const count = 64000;
+  const raw = new ArrayBuffer(count * 6 + 1);
+  const data = new Uint8Array(raw, 0, count * 4);
+  const ends = new Uint8Array(raw, count * 4, count * 2);
+  for (let i = 0; i < 24; i++) {
+    const peak = i < 8 ? 120 : 240;
+    data.set([peak, 80, 30, 10], 4 * i);
+    const reach = Math.floor((127 * peak) / 255);
+    ends.set(i < 16 ? [128 + reach, 128 - reach] : [170, 105], 2 * i);
+  }
+  wave.keepSwings(data, ends);
+  const points = rgbTrace(data, 24, 240);
+  const at = (x) => points.filter(([column]) => column === x);
+  assert.equal(at(40).length, 2);
+  assert.equal(at(120).length, 2);
+  assert.deepEqual(
+    at(80).map(([, y]) => y),
+    at(40).map(([, y]) => y),
+    "the attack cannot rise in the preceding preview bucket",
+  );
+  assert.equal(at(45).length, 0);
+  for (let i = 16; i < 24; i++) assert.equal(at(i * 10 + 5).length, 2);
+  ends.set([148, 80], 22);
+  const mixed = rgbTrace(data, 24, 240);
+  assert.ok(
+    mixed.some(([x]) => x === 115),
+    "one measured bin breaks the group",
+  );
+});
+
 test("changing the colour mode repaints a cached waveform", () => {
   const strip = context();
   const Row = globalThis.OffscreenCanvas;
@@ -404,7 +519,7 @@ function strips(lane, data) {
         ? () => (path = [])
         : k === "lineTo"
           ? (x, y) => path.push([x, y])
-          : k === "fill"
+          : k === "fill" || k === "clip"
             ? () => painted.push({ paint: o.fillStyle, path })
             : o[k],
     set: (o, k, v) => ((o[k] = v), true),
@@ -461,40 +576,44 @@ const uneven = () => {
   return data;
 };
 
+function upperEdge(path) {
+  const tops = new Map();
+  // The upper edge comes first and runs from left to right.
+  let last = -1;
+  for (const [x, y] of path) {
+    if (x < last) break;
+    last = x;
+    if (!tops.has(x)) tops.set(x, y);
+  }
+  return tops;
+}
+function compareRedraws(data, scale, waveColor) {
+  const seen = new Map();
+  let again = 0;
+  for (const pos of [60000, 60137, 60911, 63333]) {
+    const { painted, first } = strips({ ...lane, scale, waveColor, pos }, data);
+    assert.equal(first % 1, 0, "Between two pixels the strip would blur");
+    const column = Math.round(first / scale);
+    assert.ok(Math.abs(first / scale - column) < 1e-4);
+    const tops = upperEdge(painted[0].path);
+    // Tile edges may be clipped. Interior measurements must match.
+    for (const [x, y] of [...tops].slice(1, -1)) {
+      const key = column + x;
+      if (seen.has(key)) {
+        assert.ok(Math.abs(seen.get(key) - y) < 0.01);
+        again++;
+      }
+      seen.set(key, y);
+    }
+  }
+  assert.ok(again > 100);
+}
+
 test("a redraw at 125% or 150% scaling shows the same columns again", () => {
   const data = uneven();
   for (const scale of [1, Math.fround(1.1), 1.25, 1.5, 1.75, 2])
-    for (const waveColor of ["rgb", "deck", "3band"]) {
-      const seen = new Map();
-      let again = 0;
-      for (const pos of [60000, 60137, 60911, 63333]) {
-        const { painted, first } = strips(
-          { ...lane, scale, waveColor, pos },
-          data,
-        );
-        assert.equal(first % 1, 0, "Between two pixels the strip would blur");
-        const column = Math.round(first / scale);
-        assert.ok(Math.abs(first / scale - column) < 1e-4);
-        const tops = new Map();
-        // The upper edge comes first and runs from left to right.
-        let last = -1;
-        for (const [x, y] of painted[0].path) {
-          if (x < last) break;
-          last = x;
-          if (!tops.has(x)) tops.set(x, y);
-        }
-        // The right edge of one upright column starts the next at the same x.
-        for (const [x, y] of [...tops].slice(1, -1)) {
-          const key = column + x;
-          if (seen.has(key)) {
-            assert.ok(Math.abs(seen.get(key) - y) < 0.01);
-            again++;
-          }
-          seen.set(key, y);
-        }
-      }
-      assert.ok(again > 100);
-    }
+    for (const waveColor of ["rgb", "deck", "3band"])
+      compareRedraws(data, scale, waveColor);
   const classic = { ...lane, waveColor: "3band-classic", scale: 1.5 };
   assert.ok(
     [60137, 60911, 63333].some(
@@ -502,6 +621,20 @@ test("a redraw at 125% or 150% scaling shows the same columns again", () => {
     ),
     "Classic starts on any pixel, as in 0.7.12",
   );
+});
+
+test("zoomed RGB draws continuous edges instead of horizontal stair steps", () => {
+  const { painted } = strips({ ...lane, span: 2000 }, uneven());
+  const path = painted[0].path;
+  const right = path.length / 2;
+  assert.ok(right >= 16, "at least one point for each measured bin in view");
+  const upper = path.slice(0, right);
+  // A 120-frame measurement spans six pixels at this zoom. Each high
+  // should appear exactly once, with no repeated steps at pixel intervals.
+  assert.ok(
+    upper.every(([x], i) => !i || Math.abs(x - upper[i - 1][0] - 6) < 1e-5),
+  );
+  assert.ok(new Set(upper.map(([, y]) => y)).size >= 16);
 });
 
 test("muting a stem keeps the open look on both layers", () => {

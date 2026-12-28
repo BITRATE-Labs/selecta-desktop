@@ -1,9 +1,16 @@
+import { installDesktopInput } from "./desktop-input";
 import "./app/styles";
+import { DeskTheme } from "./theme";
 
 import { analyticsConfigured } from "./analytics-ui";
 import { openSharing } from "./sharing";
 import { desktopSetup } from "./first-run";
-import { openSettings, testingDefaults } from "./settings-store";
+import {
+  getSetting,
+  openSettings,
+  setSetting,
+  testingDefaults,
+} from "./settings-store";
 import { createRoot } from "react-dom/client";
 import { type Side, type Snapshot, send, complain, letter } from "./api";
 import noteLabels from "./notes/labels.json";
@@ -18,69 +25,48 @@ import {
 } from "./layout";
 import { AlignmentProvider } from "./align-wave";
 import { type BrowserApi, splitNames, splits } from "./library";
-import { MenuBar } from "./menus";
+import type { MenuItem } from "./menu-actions";
 import { keys } from "./shortcuts";
 import { buildKind, loadFeatures, on } from "./flags";
 import { TrayPrompt } from "./tray-prompt";
 import { SessionPlays } from "./session-plays";
 
-import type { ComponentProps, RefObject } from "react";
+import type { RefObject } from "react";
 import type { ShowPanel } from "./app/panels";
 import type { useRecording } from "./app/recording";
 import type { deckTracks } from "./app/deck-tracks";
 import { App } from "./app/desk";
 
-type Items = ComponentProps<typeof MenuBar>["items"][string];
+type Items = MenuItem[];
 type ViewControl = ReturnType<typeof useLayout>;
 type Preferences = (pane: Pane) => void;
 type Run = () => void;
 
-function fileMenu(
-  review: boolean,
-  show: ShowPanel,
-  openSettings: Run,
-  openMusic: Run,
-  browseTakes: Run,
-): Items {
+function fileMenu(show: ShowPanel, openSettings: Run): Items {
   return [
     {
       name: "Settings…",
       id: "settings",
       icon: "settings",
       key: keys.settings,
-      run: openSettings,
-    },
-    {
-      name: "Music folders…",
-      run: openMusic,
-      icon: "folder",
-      unavailable: !!review,
-    },
-    {
-      name: "Import folders & playlists…",
-      run: () => show("folders"),
-      icon: "library",
-      unavailable: !!review,
-    },
-    {
-      name: "Open recording",
-      run: browseTakes,
-      icon: "takes",
+      run: () => openSettings(),
     },
     {
       name: "Audio outputs",
+      separate: true,
+      find: "speakers routing headphones sound device",
       run: () => show("audio"),
       icon: "speaker",
-    },
-    {
-      name: "MIDI Learn…",
-      run: () => show("mapping"),
-      icon: "midi",
     },
     {
       name: "Controller settings…",
       id: "midi-settings",
       run: () => show("midi"),
+      icon: "midi",
+    },
+    {
+      name: "MIDI Learn…",
+      run: () => show("mapping"),
       icon: "midi",
     },
   ];
@@ -96,35 +82,10 @@ function viewMenu(
   const viewChoices: View[] = ["stack", "mix", "browse"];
   const views = ["Stacked waveforms", "Waveforms in decks", "Large library"];
   return [
-    ...(on("stage")
-      ? [
-          {
-            name: "Visuals",
-            run: () => window.dispatchEvent(new Event("open-visuals")),
-          },
-        ]
-      : []),
-    ...presets.map((p) => ({
-      name: presetNames[p],
-      selected: preset === p,
-      unavailable: !!review,
-      run: () => selectPreset(p),
-    })),
-    ...viewChoices.map((v, i) => ({
-      name: views[i],
-      selected: v === mode,
-      run: () => selectView(v),
-    })),
     {
       name: "Customize layout…",
       run: () => preferences("Decks"),
       icon: "settings",
-    },
-    {
-      name: "Library",
-      selected: layout.library,
-      unavailable: !!review,
-      run: () => patch({ library: !layout.library }),
     },
     {
       name: "Text size…",
@@ -132,15 +93,28 @@ function viewMenu(
       id: "text-settings",
       icon: "text",
     },
+    ...presets.map((p) => ({
+      name: presetNames[p],
+      separate: p === presets[0] && "Display preset",
+      selected: preset === p,
+      unavailable: !!review,
+      run: () => selectPreset(p),
+    })),
+    ...viewChoices.map((v, i) => ({
+      name: views[i],
+      separate: i === 0 && "View",
+      selected: v === mode,
+      run: () => selectView(v),
+    })),
     {
-      name: s.headset ? "Headset display · On" : "Headset display…",
-      id: "headset-display",
-      hidden: !on("steamvr"),
-      run: () => show("headset"),
-      icon: "headset",
+      name: "Library",
+      selected: layout.library,
+      unavailable: !!review,
+      run: () => patch({ library: !layout.library }),
     },
     {
       name: layout.locked ? "Unlock layout sizes" : "Lock layout sizes",
+      separate: true,
       icon: layout.locked ? "unlock" : "lock",
       run: () => patch({ locked: !layout.locked }),
     },
@@ -149,6 +123,21 @@ function viewMenu(
       unavailable: layout.locked,
       icon: "reset",
       run: () => resetView(preset, mode),
+    },
+    {
+      name: "Visuals",
+      hidden: !on("stage"),
+      separate: true,
+      find: "vj video streaming broadcast obs spout vrcdn",
+      run: () => window.dispatchEvent(new Event("open-visuals")),
+    },
+    {
+      name: s.headset ? "Headset display · On" : "Headset display…",
+      id: "headset-display",
+      hidden: !on("steamvr"),
+      separate: !on("stage"),
+      run: () => show("headset"),
+      icon: "headset",
     },
   ];
 }
@@ -163,18 +152,20 @@ function decksMenu(
   openSampler: Run,
 ): Items {
   return [
-    {
-      name: "Sampler…",
-      icon: "pads",
-      unavailable: !!review,
-      run: openSampler,
-    },
     ...shown.map((i) => ({
       name: "Load selection on " + letter(i),
-      key: String(i + 1),
+      key: keys.load(i),
       unavailable: !can(i) || !layout.library,
       run: () => loadTrack(i),
     })),
+    {
+      name: "Sampler…",
+      separate: true,
+      find: "samples pads sound bank",
+      icon: "pads",
+      unavailable: !!review,
+      run: () => openSampler(),
+    },
     {
       name: "Double countdown",
       selected: layout.guidance,
@@ -187,12 +178,15 @@ function decksMenu(
       run: () => show("jumps"),
     },
     {
-      name: "Waveform settings…",
+      name: "Waveform layout…",
+      separate: true,
+      find: "waves layout appearance",
       icon: "waves",
       run: () => preferences("Waves"),
     },
     {
-      name: "Mixer settings…",
+      name: "Mixer layout…",
+      find: "mixer layout appearance",
       icon: "settings",
       run: () => preferences("Mixer"),
     },
@@ -223,66 +217,6 @@ function libraryMenu(
   preferences: Preferences,
 ): Items {
   return [
-    ...(desktopSetup
-      ? [
-          {
-            name: "Sharing…",
-            run: () => openSharing("all"),
-            unavailable: !!review,
-          },
-        ]
-      : []),
-    {
-      name: "Start new history",
-      id: "reset-play-history",
-      unavailable: !played.size,
-      run: () => {
-        sessionPlays.clear();
-        setPlayed(sessionPlays.ids);
-        complain("New play history started");
-      },
-    },
-    ...(browserMusic.selectaComputer
-      ? [
-          {
-            name: "My computer…",
-            id: "visit-computer",
-            run: browserMusic.selectaComputer,
-            unavailable: !!busy || !!review,
-          },
-        ]
-      : []),
-    ...(browserMusic.selectaVault
-      ? [
-          {
-            name: "Selecta Vault…",
-            id: "vault",
-            run: browserMusic.selectaVault,
-            unavailable: !!busy || !!review,
-          },
-        ]
-      : []),
-    {
-      name: "Music folders…",
-      id: "music-folders-open",
-      icon: "folder",
-      run: openMusic,
-      unavailable: !!review,
-    },
-    {
-      name: "Import folder once…",
-      id: "import",
-      icon: "folder",
-      run: folder,
-      unavailable: !!busy || !!review,
-    },
-    {
-      name: "Import folders & playlists…",
-      id: "folders",
-      icon: "library",
-      run: () => show("folders"),
-      unavailable: !!busy || !!review,
-    },
     {
       name: "Search…",
       icon: "search",
@@ -294,11 +228,70 @@ function libraryMenu(
       name: "Find track",
       icon: "search",
       key: keys.findTrack,
+      find: "filter library",
       unavailable: !!review,
-      run: searchActive,
+      run: () => searchActive(),
     },
     {
+      name: "Music folders…",
+      id: "music-folders-open",
+      separate: true,
+      icon: "folder",
+      run: () => openMusic(),
+      unavailable: !!review,
+    },
+    {
+      name: "Import folder once…",
+      id: "import",
+      find: "add tracks files",
+      icon: "folder",
+      run: () => folder(),
+      unavailable: !!busy || !!review,
+    },
+    {
+      name: "Import folders & playlists…",
+      id: "folders",
+      find: "add tracks files music",
+      icon: "library",
+      run: () => show("folders"),
+      unavailable: !!busy || !!review,
+    },
+    ...(desktopSetup
+      ? [
+          {
+            name: "Sharing…",
+            find: "share playlists tracks computers",
+            run: () => openSharing("all"),
+            unavailable: !!review,
+          },
+        ]
+      : []),
+    ...(browserMusic.selectaComputer
+      ? [
+          {
+            name: "My computer…",
+            id: "visit-computer",
+            find: "connect music",
+            run: browserMusic.selectaComputer,
+            unavailable: !!busy || !!review,
+          },
+        ]
+      : []),
+    ...(browserMusic.selectaVault
+      ? [
+          {
+            name: "Selecta Vault…",
+            id: "vault",
+            find: "cloud music",
+            run: browserMusic.selectaVault,
+            unavailable: !!busy || !!review,
+          },
+        ]
+      : []),
+    {
       name: "Rekordbox…",
+      separate: true,
+      find: "import xml collection",
       id: "xml",
       icon: "link",
       unavailable: !!review,
@@ -327,6 +320,7 @@ function libraryMenu(
     },
     ...splits.map((n) => ({
       name: splitNames[n],
+      separate: n === splits[0],
       icon: n,
       unavailable: !!review,
       run: () => {
@@ -335,9 +329,21 @@ function libraryMenu(
       },
     })),
     {
-      name: "Library settings…",
+      name: "Library layout…",
+      find: "layout columns panes",
       icon: "columns",
       run: () => preferences("Library"),
+    },
+    {
+      name: "Start new history",
+      id: "reset-play-history",
+      separate: true,
+      unavailable: !played.size,
+      run: () => {
+        sessionPlays.clear();
+        setPlayed(sessionPlays.ids);
+        complain("New play history started");
+      },
     },
   ];
 }
@@ -356,6 +362,7 @@ function sessionMenu(
   return [
     {
       name: live ? "Private session" : "Invite or join a friend",
+      find: "room b2b host join invite",
       icon: "room",
       run: () => show("room"),
       unavailable: !!review,
@@ -368,16 +375,18 @@ function sessionMenu(
     },
     {
       name: active ? "Finish recording" : "Record",
+      separate: true,
       hidden: automatic && !active,
       icon: "rec",
       unavailable: !!review,
-      run: capture,
+      run: () => capture(),
     },
     {
       name: "Clip recording…",
+      find: "save excerpt",
       hidden: !active?.[2],
       icon: "cut",
-      key: "Ctrl+Shift+C",
+      key: keys.clip,
       unavailable: active?.[3] || !!busy,
       run: () => show("clip"),
     },
@@ -385,21 +394,26 @@ function sessionMenu(
       name: recording.performance
         ? "Switch to practice mode"
         : "Switch to performance mode",
+      separate: automatic && !active,
       id: "performance-mode",
       icon: "checkpoint",
-      run: () => recording.setPerformance(!recording.performance),
+      run: (gesture) =>
+        recording.setPerformance(!recording.performance, gesture),
       unavailable: !!review,
     },
     {
       name: "Recording settings…",
+      separate: true,
       id: "recording-settings",
       icon: "settings",
       run: () => menuOpen(true),
     },
     {
       name: "Recordings",
+      find: "open recording review takes history",
+      unavailable: !!busy,
       icon: "takes",
-      run: browseTakes,
+      run: () => browseTakes(),
     },
   ];
 }
@@ -419,12 +433,14 @@ function helpMenu(show: ShowPanel, stepSetup: (step: 1 | 2) => void): Items {
       : []),
     {
       name: "Keyboard shortcuts",
+      find: "keys hotkeys help controls",
       icon: "keyboard",
       run: () => show("help"),
       key: keys.help,
     },
     {
       name: "Diagnostics…",
+      separate: true,
       icon: "waves",
       run: () => show("diagnostics"),
     },
@@ -435,12 +451,15 @@ function helpMenu(show: ShowPanel, stepSetup: (step: 1 | 2) => void): Items {
     },
     {
       name: noteLabels.menu,
+      separate: true,
+      find: "changes release notes",
       id: "whats-new",
       icon: "info",
       run: () => show("whats-new"),
     },
     {
       name: "Version and updates…",
+      find: "about check update",
       icon: "update",
       run: () => show("updates"),
     },
@@ -471,26 +490,23 @@ const menus = {
 };
 export type AppMenus = typeof menus;
 
-// The browser menu offers Copy image, Inspect and Reload. Keep it only for
-// editing text. Panes and rows that have their own menu already opened it.
-document.addEventListener("contextmenu", (e) => {
-  if (
-    !(e.target instanceof Element) ||
-    (!e.target.closest("input:not([type=range]),textarea") &&
-      !getSelection()?.toString())
-  )
-    e.preventDefault();
-});
+if (desktopSetup) installDesktopInput();
 let settingsWarning = "";
 void loadFeatures().then(async () => {
   testingDefaults(buildKind() === "testing");
   try {
     await openSettings();
+    // Choose before the first frame, including a session that starts recording
+    // immediately. A manual change during the set lasts until the next launch.
+    const mode = getSetting("record.startMode");
+    if (mode !== "last")
+      setSetting("record.performance", mode === "performance", undefined, true);
   } catch (error) {
     settingsWarning = "Could not load settings. " + String(error);
   }
   createRoot(document.getElementById("root")!).render(
     <AlignmentProvider>
+      <DeskTheme />
       <App menus={menus} settingsWarning={settingsWarning} />
       {"__TAURI_INTERNALS__" in window && <TrayPrompt />}
     </AlignmentProvider>,

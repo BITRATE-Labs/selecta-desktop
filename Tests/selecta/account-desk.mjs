@@ -42,13 +42,26 @@ const signedOut = {
 let account = signedOut;
 let viewer = false;
 let revision = 7;
-const idle = { running: false, paused: false, transfers: [] };
+const idle = { running: false, background: false, transfers: [] };
 const proof = (globalThis.proof = {
   opened: 0,
+  actions: [],
+  approved: false,
+  denyCopy: false,
   reviewed: [],
   kept: [],
   grants: [],
   unexpected: [],
+});
+Object.defineProperty(globalThis.navigator, "clipboard", {
+  value: {
+    async writeText(text) {
+      if (text !== "TEST ONLY") throw Error("Wrong sign-in code");
+      if (proof.denyCopy) throw Error("Clipboard unavailable");
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 30));
+      proof.actions.push("copy");
+    },
+  },
 });
 function unexpected(op) {
   proof.unexpected.push(op);
@@ -63,11 +76,13 @@ function signIn(op) {
       return (account = { ...signedOut, pending: { code: "TEST ONLY" } });
     case "open_page":
       proof.opened++;
+      proof.actions.push("open");
       return null;
     case "cancel_sign_in":
     case "disconnect":
       return (account = signedOut);
     case "poll":
+      if (!proof.approved) return account;
       return (account = {
         ...signedOut,
         configured: true,
@@ -78,8 +93,25 @@ function signIn(op) {
       return unexpected(op);
   }
 }
+const plan = {
+  whole: false,
+  paused: false,
+  playlists: [],
+  uploads: [],
+  downloads: [],
+};
 function vault(req) {
   switch (req.op) {
+    case "plan":
+      if (req.edit) {
+        Object.assign(plan, req.edit);
+        if (req.edit.uploaded)
+          plan.uploads = plan.uploads.filter(
+            (id) => !req.edit.uploaded.includes(id),
+          );
+      }
+      return globalThis.structuredClone(plan);
+    case "stop":
     case "status":
       return idle;
     case "review":
@@ -92,7 +124,27 @@ function vault(req) {
       proof.kept.push(req.ids);
       return idle;
     case "list":
-      return { complete: true, folders: [] };
+      return {
+        complete: true,
+        folders: proof.kept.length
+          ? [
+              {
+                name: "Vault",
+                owner: null,
+                entries: [
+                  {
+                    id: song.id,
+                    entry: "e",
+                    file: "f",
+                    name: song.title,
+                    size: 12345,
+                    here: true,
+                  },
+                ],
+              },
+            ]
+          : [],
+      };
     default:
       return unexpected(req.op);
   }

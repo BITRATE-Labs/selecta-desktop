@@ -13,7 +13,8 @@ import { periodicCheck } from "../../src/activity";
 import { coverCache } from "./cover";
 import { TemporaryFiles, type Source } from "./temporary-files";
 import { TrackLoads } from "./track-loads";
-import { load, keep } from "./saved.ts";
+import { load } from "./saved.ts";
+import { savedTransaction } from "./profile-db.ts";
 import type { Done, Job } from "./decode-worker";
 import workerUrl from "./decode-worker.ts?worker&url";
 
@@ -93,7 +94,7 @@ async function chooseTemporary(
   if (desktop) source.signal.throwIfAborted();
   const name =
     (desktop ? "Computer/" : "Vault/") + file.name.replace(/[\\/]/g, "_");
-  const row = (await job({ kind: "scan", file, name })).info as Row;
+  const row = (await foreground(job({ kind: "scan", file, name }))).info as Row;
   if (row.id !== expected)
     throw Error(
       desktop
@@ -118,7 +119,7 @@ async function chooseTemporary(
 
 let places: Record<string, Place> = {};
 let folders: FolderHandle[] = [];
-const loads = new TrackLoads(loadSource);
+const loads = new TrackLoads((id) => foreground(loadSource(id)));
 let cancelled = false;
 /** For web/check-music.mjs: when each load was wanted, decoded and in. */
 export const timings: {
@@ -135,6 +136,18 @@ const slots = Math.max(
 );
 let running = 0;
 const queue: (() => void)[] = [];
+let loading = 0;
+export const preparingMusic = () => loading > 0;
+// A large pending grid analysis can take much longer than a folder import.
+// Only foreground loads, folder walks and scans need to block switching.
+async function foreground<T>(work: Promise<T>) {
+  loading++;
+  try {
+    return await work;
+  } finally {
+    loading--;
+  }
+}
 async function job(work: Job) {
   if (running >= slots) await new Promise<void>((go) => queue.push(go));
   running++;
@@ -184,7 +197,7 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
   addEventListener("drop", (e) => {
     if (!e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
-    void dropped(e.dataTransfer);
+    void foreground(dropped(e.dataTransfer));
   });
   // Also the way a headless check adds files (DOM.setFileInputFiles).
   const input = document.createElement("input");
@@ -215,6 +228,10 @@ let editorRequest = 0;
 export function closeSample() {
   editorRequest++;
 }
+export async function prepareEditor(id: string) {
+  if (!(await ask<boolean>({ cmd: "sample_cached", id })))
+    await loads.prepare(id);
+}
 export async function openSample<T>(req: { file?: boolean; id?: string }) {
   const ticket = ++editorRequest;
   let id = req.id;
@@ -228,8 +245,9 @@ export async function openSample<T>(req: { file?: boolean; id?: string }) {
       picker.click();
     });
     if (!file) return null;
-    const row = (await job({ kind: "scan", file, name: ADDED + file.name }))
-      .info as Row;
+    const row = (
+      await foreground(job({ kind: "scan", file, name: ADDED + file.name }))
+    ).info as Row;
     (row.meta ??= {}).DateAdded ??= localDay();
     memory.set(row.id, file);
     cover.forget(row.id);
@@ -237,8 +255,7 @@ export async function openSample<T>(req: { file?: boolean; id?: string }) {
     id = row.id;
   }
   if (!id) throw "Choose a sample source";
-  if (!(await ask<boolean>({ cmd: "sample_cached", id })))
-    await loads.prepare(id);
+  await prepareEditor(id);
   if (ticket !== editorRequest) return null;
   return ask<T>({ cmd: "sample_open", id });
 }
@@ -325,10 +342,17 @@ export async function importFolder(o: { nested?: boolean }) {
     // Other browsers: the folder's files, for this visit.
     const files = await choose();
     if (!files) return null;
-    return added(
-      files
-        .filter((f) => o.nested || f.webkitRelativePath.split("/").length <= 2)
-        .map((file) => ({ file, path: file.webkitRelativePath || file.name })),
+    return foreground(
+      added(
+        files
+          .filter(
+            (f) => o.nested || f.webkitRelativePath.split("/").length <= 2,
+          )
+          .map((file) => ({
+            file,
+            path: file.webkitRelativePath || file.name,
+          })),
+      ),
     );
   }
   let dir;
@@ -338,7 +362,10 @@ export async function importFolder(o: { nested?: boolean }) {
     if ((e as Error).name === "AbortError") return null;
     throw e;
   }
-  return added(await walk(dir, !!o.nested, await remember(dir)));
+  return foreground(importDirectory(dir, !!o.nested));
+}
+async function importDirectory(dir: FolderHandle, nested: boolean) {
+  return added(await walk(dir, nested, await remember(dir)));
 }
 export const cancelImport = () => {
   cancelled = true;
@@ -355,8 +382,18 @@ function choose() {
 async function remember(dir: FolderHandle) {
   for (const [i, f] of folders.entries())
     if (await f.isSameEntry(dir)) return i;
-  folders.push(dir);
-  await keep("folders", folders);
+  // Folder positions are permanent. Allocate against the latest array so
+  // concurrent imports in different tabs never assign one index twice.
+  folders = await savedTransaction(
+    ["folders"],
+    "readwrite",
+    (area, [saved]) => {
+      const latest = (saved ?? []) as FolderHandle[];
+      latest.push(dir);
+      area.put(latest, "folders");
+      return latest;
+    },
+  );
   return folders.length - 1;
 }
 async function dropped(data: DataTransfer) {
@@ -416,6 +453,7 @@ export async function added(found: Found[]): Promise<Report> {
     });
   await progress(true);
   const rows: Row[] = [];
+  const located: Record<string, Place> = {};
   const addedOn = localDay();
   const errors: string[] = [];
   try {
@@ -429,7 +467,7 @@ export async function added(found: Found[]): Promise<Report> {
           rows.push(row);
           memory.set(row.id, f.file);
           cover.forget(row.id);
-          if (f.place) places[row.id] = f.place;
+          if (f.place) located[row.id] = f.place;
         } catch (e) {
           errors.push(f.path + " · " + String(e));
         }
@@ -438,7 +476,12 @@ export async function added(found: Found[]): Promise<Report> {
       }),
     );
     if (cancelled) throw "Import stopped";
-    await keep("places", places);
+    if (Object.keys(located).length) {
+      await savedTransaction(["places"], "readwrite", (area, [saved]) => {
+        area.put({ ...(saved as Record<string, Place>), ...located }, "places");
+      });
+      Object.assign(places, located);
+    }
     let fresh = 0;
     // A few hundred rows per request keeps each one short on the audio thread.
     for (let i = 0; i < rows.length || i === 0; i += 200) {

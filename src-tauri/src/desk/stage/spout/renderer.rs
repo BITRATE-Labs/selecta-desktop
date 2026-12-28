@@ -69,7 +69,12 @@ impl Renderer {
 
     fn update_sender(&mut self, plan: &Plan, shared: &Shared) {
         let sharing = shared.share.load(Ordering::Acquire);
-        if !sharing && self.sender.is_some() {
+        let capture = sharing || shared.cast.lock().is_none();
+        if self
+            .sender
+            .as_ref()
+            .is_some_and(|s| !capture || s.sharing() != sharing)
+        {
             (self.capture, self.sender) = (None, None);
             self.seen = Seen::default();
             self.watch.renewed(self.began.elapsed());
@@ -82,8 +87,8 @@ impl Renderer {
                 sender.lose();
             }
         }
-        if sharing && self.sender.is_none() && Instant::now() >= self.retry_sender {
-            match Sender::open(plan, shared, &mut self.graphics) {
+        if capture && self.sender.is_none() && Instant::now() >= self.retry_sender {
+            match Sender::open(plan, shared, &mut self.graphics, sharing) {
                 Ok(sender) => self.sender = Some(sender),
                 Err(e) => {
                     shared.fault(told(&e));

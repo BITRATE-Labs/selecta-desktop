@@ -45,13 +45,15 @@ const fn k(
 }
 use Kind::*;
 use Level::{Full, Play};
-const KEYS: [Key; 23] = [
+const KEYS: [Key; 27] = [
     k("sync", Play, Bool, "", "load-sync"),
     k("lock", Play, Bool, "", "load-lock"),
     k("remember", Play, Bool, "", "remember-decks"),
     // Safety rails for a live set: only the DJ, or an agent at Full.
     k("live_eject", Full, Bool, "", "live-eject"),
     k("smart_load", Play, Bool, "", "smart-load"),
+    k("jog_breaks_sync", Play, Bool, "", "jog-breaks-sync"),
+    k("solo_fader", Full, Bool, "", "solo-fader"),
     k(
         "analysis_bpm",
         Play,
@@ -63,7 +65,9 @@ const KEYS: [Key; 23] = [
     k("stop_hot", Play, Bool, "", "stop-hot"),
     k("stop_loops", Play, Bool, "", "stop-loops"),
     k("stop_sections", Play, Bool, "", "stop-sections"),
+    k("stop_phrases", Play, Bool, "", "stop-phrases"),
     k("stop_notes", Play, Bool, "", "stop-notes"),
+    k("snap_cue", Full, Bool, "", "snap-cue"),
     k("confirm_close", Full, Bool, "", ""),
     k("keep_in_tray", Full, Bool, "", ""),
     k("tray_ask", Full, Bool, "", ""),
@@ -242,6 +246,18 @@ fn stem_cache_command(key: &str, value: &Value, confirm: bool, current: &Value) 
     Ok(json!({"cmd": "stem_cache", "limit": gb}))
 }
 
+fn stop_value(key: &str, stops: &selecta_desk::preferences::Stops) -> Option<Value> {
+    Some(match key {
+        "stop_memory" => json!(stops.stop_memory),
+        "stop_hot" => json!(stops.stop_hot),
+        "stop_loops" => json!(stops.stop_loops),
+        "stop_sections" => json!(stops.stop_sections),
+        "stop_notes" => json!(stops.stop_notes),
+        "stop_phrases" => json!(stops.stop_phrases),
+        _ => return None,
+    })
+}
+
 fn deck_value(key: &str, s: &selecta_desk::preferences::Settings) -> Option<Value> {
     Some(match key {
         "sync" => json!(s.sync),
@@ -249,13 +265,11 @@ fn deck_value(key: &str, s: &selecta_desk::preferences::Settings) -> Option<Valu
         "remember" => json!(s.remember),
         "live_eject" => json!(s.live_eject),
         "smart_load" => json!(s.smart_load),
+        "jog_breaks_sync" => json!(s.jog_breaks_sync),
+        "solo_fader" => json!(s.solo_fader),
         "analysis_bpm" => json!(s.analysis_bpm),
-        "stop_memory" => json!(s.stops.stop_memory),
-        "stop_hot" => json!(s.stops.stop_hot),
-        "stop_loops" => json!(s.stops.stop_loops),
-        "stop_sections" => json!(s.stops.stop_sections),
-        "stop_notes" => json!(s.stops.stop_notes),
-        _ => return None,
+        "snap_cue" => json!(s.snap_cue),
+        _ => return stop_value(key, &s.stops),
     })
 }
 
@@ -475,6 +489,7 @@ mod registry {
             "stop_loops",
             "stop_sections",
             "stop_notes",
+            "stop_phrases",
         ] {
             assert_eq!(listed(key)["section"], "decks");
             for on in [true, false] {

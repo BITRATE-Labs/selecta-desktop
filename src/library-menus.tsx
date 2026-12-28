@@ -194,6 +194,7 @@ export function Flyout({
 export function Columns({
   at,
   fields,
+  automatic,
   numbers,
   choose,
   close,
@@ -203,6 +204,7 @@ export function Columns({
 }: {
   at: Point;
   fields: Column[];
+  automatic: boolean;
   numbers: boolean;
   choose: (c?: Column[], numbers?: boolean) => void;
   close: () => void;
@@ -215,9 +217,20 @@ export function Columns({
       <div className="line">
         <strong>Columns for this pane</strong>
         <span className="grow" />
-        <button className="bare" onClick={() => choose()}>
-          Reset
-        </button>
+        <label
+          className="check"
+          data-hint="Show more columns as the pane gets wider"
+        >
+          <input
+            data-id="fit-columns"
+            type="checkbox"
+            checked={automatic}
+            onChange={() =>
+              automatic ? choose([...fields], numbers) : choose()
+            }
+          />
+          Fit to width
+        </label>
       </div>
       {Object.entries(columnGroups).map(([name, group]) => (
         <div key={name} role="group" aria-label={name} className="fieldChoices">

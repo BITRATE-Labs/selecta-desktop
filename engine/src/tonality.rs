@@ -11,6 +11,35 @@ const MINOR: [&str; 12] = [
     "5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A",
 ];
 
+#[derive(Clone, Copy)]
+struct Candidate {
+    key: &'static str,
+    score: f32,
+    margin: f32,
+    mode_supported: bool,
+}
+
+impl Candidate {
+    fn strong(self) -> bool {
+        self.score > 0.55 && self.margin > 0.045
+    }
+}
+
+fn pitch_classes(block: &[Complex32]) -> [f32; 12] {
+    let mut bins = [0f32; 12];
+    for j in 14..550 {
+        let [a, b, c] = [j - 1, j, j + 1].map(|k| block[k].norm());
+        if b < 0.2 || b <= a || b < c {
+            continue;
+        }
+        let peak = j as f32 + 0.5 * (a - c) / (a - 2. * b + c);
+        let note = 69. + 12. * (peak * HZ as f32 / (N as f32 * 440.)).log2();
+        let weight = (1. - 2. * (note - note.round()).abs()).max(0.);
+        bins[note.round() as usize % 12] += weight * b.sqrt();
+    }
+    bins
+}
+
 pub fn estimate(data: &[Stereo], current: &dyn Fn() -> bool) -> Option<&'static str> {
     if data.len() < N * 4 {
         return None;
@@ -21,45 +50,75 @@ pub fn estimate(data: &[Stereo], current: &dyn Fn() -> bool) -> Option<&'static 
     let window: Vec<_> = (0..N)
         .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())
         .collect();
-    let mut chroma = [0f32; 12];
-    let count = (data.len() / N).min(96);
-    let mut used = 0;
-    for i in 0..count {
-        if !current() {
-            return None;
-        }
-        let start = ((data.len() - N) as u64 * (2 * i + 1) as u64 / (2 * count) as u64) as usize;
-        for ((out, frame), w) in block.iter_mut().zip(&data[start..]).zip(&window) {
-            *out = Complex32::new((frame[0] + frame[1]) * 0.5 * w, 0.);
-        }
-        fft.process_with_scratch(&mut block, &mut scratch);
-        let mut bins = [0f32; 12];
-        for j in 14..550 {
-            let [a, b, c] = [j - 1, j, j + 1].map(|k| block[k].norm());
-            if b < 0.2 || b <= a || b < c {
+    let mut measure = |data: &[Stereo]| {
+        let mut chroma = [0f32; 12];
+        let count = (data.len() / N).min(96);
+        let mut used = 0;
+        for i in 0..count {
+            if !current() {
+                return None;
+            }
+            let start =
+                ((data.len() - N) as u64 * (2 * i + 1) as u64 / (2 * count) as u64) as usize;
+            for ((out, frame), w) in block.iter_mut().zip(&data[start..]).zip(&window) {
+                *out = Complex32::new((frame[0] + frame[1]) * 0.5 * w, 0.);
+            }
+            fft.process_with_scratch(&mut block, &mut scratch);
+            let bins = pitch_classes(&block);
+            let sum = bins.iter().sum::<f32>();
+            if sum < 2. {
                 continue;
             }
-            let peak = j as f32 + 0.5 * (a - c) / (a - 2. * b + c);
-            let note = 69. + 12. * (peak * HZ as f32 / (N as f32 * 440.)).log2();
-            let weight = (1. - 2. * (note - note.round()).abs()).max(0.);
-            bins[note.round() as usize % 12] += weight * b.sqrt();
+            used += 1;
+            for (dest, x) in chroma.iter_mut().zip(bins) {
+                *dest += x / sum;
+            }
         }
-        let sum = bins.iter().sum::<f32>();
-        if sum < 2. {
-            continue;
+        if used < 4 {
+            return None;
         }
-        used += 1;
-        for (dest, x) in chroma.iter_mut().zip(bins) {
-            *dest += x / sum;
-        }
+        classify(chroma)
+    };
+    let best = measure(data)?;
+    if best.strong() {
+        return Some(best.key);
     }
-    if used < 4 {
+    // On a close miss, verify the same key at a finer time resolution.
+    // Keep silence, weak matches and competing keys undecided.
+    if !best.mode_supported || best.score < 0.50 || best.margin < 0.075 || data.len() < N * 6 * 24 {
         return None;
     }
-    classify(chroma)
+    let sections = data.chunks(data.len().div_ceil(6)).map(&mut measure);
+    confirmed(best, sections).then_some(best.key)
 }
 
-fn classify(mut bins: [f32; 12]) -> Option<&'static str> {
+fn confirmed(best: Candidate, sections: impl Iterator<Item = Option<Candidate>>) -> bool {
+    let mut strong = 0;
+    let mut matched = 0;
+    for section in sections {
+        let Some(item) = section else { return false };
+        if item.key != best.key || !item.mode_supported {
+            return false;
+        }
+        matched += 1;
+        strong += usize::from(item.strong());
+    }
+    matched == 6 && strong >= 3
+}
+
+// Require a prominent third before relaxing the whole-track
+// threshold. A repeated root alone cannot identify the mode.
+fn supports_mode(bins: &[f32; 12], root: usize, name: &str) -> bool {
+    let minor = bins[(root + 3) % 12];
+    let major = bins[(root + 4) % 12];
+    if name.ends_with('A') {
+        minor > 0. && minor > major
+    } else {
+        major > 0. && major > minor
+    }
+}
+
+fn classify(mut bins: [f32; 12]) -> Option<Candidate> {
     let mean = bins.iter().sum::<f32>() / 12.;
     if !mean.is_finite() || mean <= 0. || bins.iter().filter(|&&x| x > mean).count() < 3 {
         return None;
@@ -71,7 +130,7 @@ fn classify(mut bins: [f32; 12]) -> Option<&'static str> {
     if norm < mean * 0.45 {
         return None;
     }
-    let mut best = (0f32, "");
+    let mut best = (0f32, "", false);
     let mut runner = 0f32;
     for (names, profile) in [
         (
@@ -103,13 +162,18 @@ fn classify(mut bins: [f32; 12]) -> Option<&'static str> {
                 / scale;
             if score > best.0 {
                 runner = best.0;
-                best = (score, name);
+                best = (score, name, supports_mode(&bins, root, name));
             } else {
                 runner = runner.max(score);
             }
         }
     }
-    (best.0 > 0.55 && best.0 - runner > 0.045).then_some(best.1)
+    Some(Candidate {
+        key: best.1,
+        score: best.0,
+        margin: best.0 - runner,
+        mode_supported: best.2,
+    })
 }
 
 #[cfg(test)]
@@ -139,8 +203,36 @@ mod tests {
             assert_eq!(estimate(&audio, &|| false), None);
         }
         assert_eq!(estimate(&vec![[0.; 2]; N * 6], &|| true), None);
-        assert_eq!(classify([1.; 12]), None);
+        assert!(classify([1.; 12]).is_none());
     }
+    #[test]
+    fn section_agreement_needs_the_third_and_a_clear_winner() {
+        let c = Candidate {
+            key: "8B",
+            score: 0.61,
+            margin: 0.08,
+            mode_supported: true,
+        };
+        let strong = [Some(c); 6];
+        assert!(confirmed(c, strong.into_iter()));
+        for outlier in [
+            None,
+            Some(Candidate { key: "5A", ..c }),
+            Some(Candidate {
+                mode_supported: false,
+                ..c
+            }),
+        ] {
+            let mut mixed = strong;
+            mixed[3] = outlier;
+            assert!(!confirmed(c, mixed.into_iter()));
+        }
+        assert!(!confirmed(
+            c,
+            [Some(Candidate { score: 0.52, ..c }); 6].into_iter()
+        ));
+    }
+
     #[test]
     #[ignore = "local calibration against supplied audio"]
     fn compare_files() {

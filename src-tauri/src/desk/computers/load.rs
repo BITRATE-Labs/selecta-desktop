@@ -149,8 +149,9 @@ impl Desk {
         change.empty_only = v["emptyOnly"] == true;
         change.smart_before = (v["smart"] == true).then_some(r.before);
         change.mute_on_load = v["muteOnLoad"] == true;
+        change.solo_fader = v["soloFader"] == true;
         // The DJ agreed to this row before its exact file was known.
-        let approval = v["allowRoom"].as_str().map(|room| (room, id));
+        let approval = ShareOnce::for_edit(v, id);
         self.smart_load(v, || self.submit_control(s, change, approval))?;
         Ok(json!(id))
     }

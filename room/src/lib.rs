@@ -4,6 +4,8 @@ mod link;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod logs;
 pub mod playlists;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profiles;
 pub mod scheduler;
 mod session;
 pub mod stage;
@@ -103,6 +105,8 @@ pub struct Status {
 #[derive(Clone)]
 struct Request {
     m: Change,
+    // Additional Play presses at the same local render frame.
+    also_play: Box<[Change]>,
     at: Option<u64>,
     retry: bool,
     // Local only. Release on commit, rejection or a full input queue.
@@ -344,7 +348,49 @@ impl Session {
     pub fn request(&self, m: Change) -> Result<()> {
         self.submit(m, None, false)
     }
+    /// A desk gesture. The room clock still authorizes each deck separately.
+    /// Locally all the ready decks start on the same frame, even if the
+    /// audio callback runs between consecutive requests.
+    pub fn play_all(&self, starts: &[Change]) -> Result<()> {
+        ensure!(
+            starts.len() <= DECKS
+                && starts.iter().all(|m| m.side < DECKS
+                    && m.op == Op::Play
+                    && m.partner.is_none()
+                    && !m.next_beat
+                    && !m.solo_fader),
+            "Invalid Play all"
+        );
+        let Some((&m, rest)) = starts.split_first() else {
+            return Ok(());
+        };
+        if rest.is_empty() || self.group.is_some() || self.status.lock().role != Actor::Solo {
+            return starts.iter().try_for_each(|&m| self.request(m));
+        }
+        self.tx
+            .try_send(Request {
+                m,
+                also_play: rest.into(),
+                at: None,
+                retry: false,
+                _sample: None,
+            })
+            .map_err(|_| anyhow!("Input queue full"))
+    }
+    /// Share a single approved load without advertising the library label.
+    pub fn select_without_title(&self, m: Change) -> Result<()> {
+        ensure!(m.op == Op::Select, "Choose a track");
+        self.deliver(m, None, stage::Delivery::HideTitle)
+    }
     pub fn submit(&self, m: Change, at: Option<u64>, retry: bool) -> Result<()> {
+        let delivery = if retry {
+            stage::Delivery::Retry
+        } else {
+            stage::Delivery::Once
+        };
+        self.deliver(m, at, delivery)
+    }
+    fn deliver(&self, m: Change, at: Option<u64>, delivery: stage::Delivery) -> Result<()> {
         ensure!(
             !matches!(m.op, Op::Ready | Op::Resume | Op::Retry),
             "Reserved operation"
@@ -358,7 +404,7 @@ impl Session {
                 "Waiting for the room to catch up. Press again when live"
             );
             return group
-                .try_send(stage::Local::Change(Box::new(m), retry))
+                .try_send(stage::Local::Change(Box::new(m), delivery))
                 .map_err(|_| anyhow!("Room input queue full"));
         }
         let sample = m
@@ -367,8 +413,9 @@ impl Session {
         self.tx
             .try_send(Request {
                 m,
+                also_play: Box::default(),
                 at,
-                retry,
+                retry: delivery == stage::Delivery::Retry,
                 _sample: sample,
             })
             .map_err(|_| anyhow!("Input queue full"))

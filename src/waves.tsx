@@ -1,3 +1,5 @@
+import { SnapLine } from "./snap-line";
+import { defaultValue } from "./settings-values";
 import { waveformObservers } from "./enrichment-data";
 import { MixContext } from "./mix-context";
 import { useTextScale } from "./display";
@@ -7,7 +9,7 @@ import { StemCoverage } from "./track-parts";
 import { usePartLayer } from "./stem-wave";
 import { AlignWave } from "./align-wave";
 import { Screen } from "./wave-screen";
-import { placeCard } from "./deck-hints";
+import { centerCard, placeCard } from "./deck-hints";
 import { landmarks, snapAcrossDecks } from "./smart-snap";
 import {
   waveStart,
@@ -16,15 +18,17 @@ import {
   wavePoints,
   waveNotes,
   waveSections,
+  mixHint,
   nearestNote,
   nearestSection,
 } from "./wave-markers";
 import { sections as songSections } from "./anatomy";
 import { newMarker } from "./marker-edits";
+import { cues } from "./markers";
 import { useAnatomy } from "./use-anatomy";
 import { invoke } from "@tauri-apps/api/core";
 import type { Bands } from "./wave-painter";
-import { readWave } from "./wave-envelope";
+import { waveCache } from "./wave-cache";
 import { current, listen } from "./motion";
 import { atScreen, now } from "./transport-view";
 import {
@@ -36,7 +40,10 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import { type Layout, hues } from "./layout";
+import type { Layout } from "./layout";
+import { deckColor, vocalHues } from "./room-colors";
+import { colorValue } from "./color-value";
+import { useRoomPalette } from "./theme-session";
 import { Icon } from "./icons";
 import {
   type Loading,
@@ -53,64 +60,14 @@ import {
   clock,
 } from "./api";
 
-// Duplicated views of the same clip share a single read. Keep the JS cache bounded.
 const silent: Bands = new Uint8Array();
-const cache = new Map<string, Promise<Bands>>();
-/** Pictures of tracks a room is still sending, and how long each one holds. */
-const arriving = new WeakSet<Bands>();
-const refresh = 1000;
-export function binsFor(id: string) {
-  let rows = cache.get(id);
-  if (!rows) {
-    rows = invoke<ArrayBuffer>("waveform", { id })
-      .then((raw) => {
-        const wave = readWave(raw);
-        if (wave.arriving) {
-          arriving.add(wave.bins);
-          setTimeout(() => {
-            if (cache.get(id) === rows) cache.delete(id);
-          }, refresh);
-        } else for (const observe of waveformObservers) observe(id, wave.bins);
-        return wave.bins;
-      })
-      .catch((e) => {
-        if (cache.get(id) === rows) cache.delete(id);
-        throw e;
-      });
-    if (cache.size >= 10) cache.delete(cache.keys().next().value!);
-    cache.set(id, rows);
-  }
-  return rows;
-}
-/** Show a track's picture, and again while a room is still sending it. */
-export function watchBins(
-  id: string,
-  show: (bins: Bands) => void,
-  fail: (e: unknown) => void,
-) {
-  let open = true,
-    timer = 0,
-    more = false;
-  const read = () =>
-    binsFor(id)
-      .then((bins) => {
-        if (!open) return;
-        show(bins);
-        more = arriving.has(bins);
-      })
-      .catch((e) => {
-        // The deck can change between two reads. The outline is there.
-        if (open && !more) fail(e);
-      })
-      .finally(() => {
-        if (open && more) timer = window.setTimeout(read, refresh);
-      });
-  void read();
-  return () => {
-    open = false;
-    window.clearTimeout(timer);
-  };
-}
+export const { binsFor, watchBins } = waveCache(
+  (id) => invoke<ArrayBuffer>("waveform", { id, detailed: true }),
+  (id, bins) => {
+    for (const observe of waveformObservers) observe(id, bins);
+  },
+);
+
 type Picture = { id: string; data: Bands };
 
 function wavePlayback(
@@ -192,6 +149,57 @@ function useWaveMarkers(
   return { beat, span, points, sections, notes, tagsToPaint };
 }
 
+function useWaveHint<T>(
+  mixTags: T,
+  node: React.RefObject<HTMLDivElement | null>,
+  notes: ReturnType<typeof useWaveMarkers>["notes"],
+) {
+  const tip = useRef<HTMLDivElement>(null);
+  const tipX = useRef(0);
+  const [hint, show] = useState<{
+    notes: typeof notes;
+    tags: typeof mixTags;
+    heading: string;
+    body: string;
+  }>();
+  const hover =
+    hint?.notes === notes && hint?.tags === mixTags ? hint : undefined;
+  useLayoutEffect(() => {
+    if (tip.current && node.current)
+      placeCard(
+        tip.current,
+        node.current.closest<HTMLElement>(".stacked") ?? node.current,
+        tipX.current,
+      );
+  }, [hover, node]);
+  return { tip, tipX, hover, show };
+}
+
+function useVocalRegions(
+  d: Deck,
+  overview: boolean,
+  stems?: StemProgress | null,
+) {
+  const regions =
+    !overview && stems?.id === d.id && stems.rev === d.rev
+      ? stems.vocals
+      : undefined;
+  return useMemo(
+    () =>
+      regions?.map(([start, end]): [number, number] => [
+        (start * HZ) / 2,
+        Math.min(d.length, (end * HZ) / 2),
+      ]),
+    [regions, d.length],
+  );
+}
+function useWaveColors(view: Layout, i: Side) {
+  const palette = useRoomPalette();
+  const vocalColor = palette?.vocal ?? colorValue(view.vocalColor, vocalHues);
+  const color = palette?.decks[i] ?? deckColor(view, i);
+  return { vocalColor, color };
+}
+
 export function Wave({
   board,
   songs,
@@ -208,7 +216,7 @@ export function Wave({
   error,
   load,
   stacked = false,
-  playhead = 0.5,
+  playhead = overview ? 0.5 : view.playhead / 100,
 }: {
   board?: Board;
   songs?: (Song | undefined)[];
@@ -228,7 +236,6 @@ export function Wave({
   playhead?: number;
 }) {
   const node = useRef<HTMLDivElement>(null);
-  const tip = useRef<HTMLDivElement>(null);
   const startPos = useRef(0);
   const screen = useRef<Screen | null>(null);
   const [picture, setPicture] = useState<Picture>();
@@ -242,8 +249,6 @@ export function Wave({
     readonly,
   );
   const { grid, cue } = d.marks;
-  const { tags } = useContext(MixContext);
-  const mixTags = tags.get(d.id);
   const { beat, span, points, sections, notes, tagsToPaint } = useWaveMarkers(
     d,
     song,
@@ -252,33 +257,12 @@ export function Wave({
     overview,
     preparing,
   );
-  const [hint, show] = useState<{
-    notes: typeof notes;
-    heading: string;
-    body: string;
-  }>();
-  const hover = hint?.notes === notes ? hint : undefined;
-  useLayoutEffect(() => {
-    if (tip.current && node.current)
-      placeCard(
-        tip.current,
-        node.current.closest<HTMLElement>(".stacked") ?? node.current,
-      );
-  }, [hover]);
+  const { tags } = useContext(MixContext);
+  const mixTags = tags.get(d.id);
+  const { tip, tipX, hover, show } = useWaveHint(mixTags, node, notes);
   const layer = usePartLayer(d, peaks, span, stacked && !preparing, playhead);
-  const color =
-    hues[
-      [
-        view.colorA,
-        view.colorB,
-        view.colorC,
-        view.colorD,
-        view.colorE,
-        view.colorF,
-        view.colorG,
-        view.colorH,
-      ][i]
-    ];
+  const vocals = useVocalRegions(d, overview, stems);
+  const { vocalColor, color } = useWaveColors(view, i);
   const { active, grab } = useScrub(
     i,
     d,
@@ -362,6 +346,8 @@ export function Wave({
         sections,
         points,
         notes: tagsToPaint,
+        vocals,
+        vocalColor,
         mixTags,
         ruler,
         waveColor,
@@ -395,6 +381,8 @@ export function Wave({
     sections,
     points,
     tagsToPaint,
+    vocals,
+    vocalColor,
     mixTags,
     ruler,
     waveColor,
@@ -496,8 +484,21 @@ export function Wave({
     const origin = overview ? 0 : waveStart(at, span, playhead);
     const x = (frame: number) => ((frame - origin) * bounds[0]) / span;
     const pointer = e.clientX - box.left - e.currentTarget.clientLeft;
+    const y =
+      e.clientY -
+      box.top -
+      e.currentTarget.clientTop -
+      (node.current?.offsetTop ?? 0);
     const nearest =
-      nearestNote(notes, x, pointer, e.clientY - box.top, bounds[1]) ??
+      mixHint(
+        view.markers ? mixTags : undefined,
+        x,
+        bounds,
+        overview,
+        pointer,
+        y,
+      ) ??
+      nearestNote(notes, x, pointer, y, bounds[1]) ??
       nearestSection(
         { points, sections, markers: view.markers, cue, w: box.width },
         x,
@@ -510,8 +511,12 @@ export function Wave({
     const [name, ...lines] = nearest.hint.split("\n");
     const heading = name + " · " + clock(nearest.at, true);
     const body = lines.join("\n");
+    // Stay under the pointer even within a single marker's hit area. Moving
+    // across the same label does not need to render the waveform again.
+    tipX.current = e.clientX;
     if (heading !== hover?.heading || body !== hover.body)
-      show({ notes, heading, body });
+      show({ notes, tags: mixTags, heading, body });
+    else if (tip.current) centerCard(tip.current, e.clientX);
   }
 
   function description() {
@@ -536,10 +541,23 @@ export function Wave({
         (stacked ? " wideWave" : "") +
         (readonly ? " locked" : "") +
         (ready ? " loaded" : ""),
+      "data-playing": stacked && view.playingEdge ? d.playing : undefined,
       "aria-disabled": readonly || undefined,
       "aria-description": description(),
       "aria-label": letter(i) + (overview ? " track overview" : " beat detail"),
     };
+  }
+
+  function identity() {
+    const visible = view.waveNames && !preparing && song?.id === d.id;
+    return (
+      <WaveIdentity
+        i={i}
+        playhead={playhead}
+        back={view.trackOffset}
+        song={visible ? song : undefined}
+      />
+    );
   }
 
   function indicators() {
@@ -571,6 +589,15 @@ export function Wave({
         {!overview && (
           <span className="past" style={{ width: playhead * 100 + "%" }} />
         )}
+        {!readonly && !fixed && (
+          <SnapLine
+            side={i}
+            overview={overview}
+            width={bounds[0]}
+            span={overview ? length : span}
+            playhead={playhead}
+          />
+        )}
         <span
           ref={needle}
           style={{ left: overview ? 0 : playhead * 100 + "%" }}
@@ -586,7 +613,7 @@ export function Wave({
             span={span}
           />
         )}
-        {stacked && <b className="waveId">{letter(i)}</b>}
+        {stacked && identity()}
         {drag != null && <output>{clock(drag)}</output>}
       </>
     );
@@ -635,6 +662,10 @@ export function Wave({
         if (!nearest) return;
         e.preventDefault();
         e.stopPropagation();
+        if (cues(song).some((m) => m.memory && m.at === nearest.at)) {
+          complain("Memory cue already saved · " + clock(nearest.at));
+          return;
+        }
         void send("cues", {
           action: "put",
           side: i,
@@ -687,6 +718,7 @@ export function Wave({
         active.current.end(
           !readonly && ready ? () => clickTarget(e) : undefined,
           e.clientX,
+          overview ? targetRaw(e) : undefined,
         );
         move(undefined);
       }}
@@ -758,7 +790,7 @@ export function PlayheadGrip({
         drag.current = null;
         preview();
       }}
-      onDoubleClick={() => commit(50)}
+      onDoubleClick={() => commit(Number(defaultValue("view.playhead")))}
       onKeyDown={(e) => {
         if (
           ![
@@ -785,5 +817,37 @@ export function PlayheadGrip({
         );
       }}
     />
+  );
+}
+
+function WaveIdentity({
+  i,
+  song,
+  playhead,
+  back,
+}: {
+  i: Side;
+  song?: Song;
+  playhead: number;
+  back: number;
+}) {
+  return (
+    <span
+      className="waveIdentity"
+      style={
+        {
+          "--head": playhead * 100 + "%",
+          "--back": back / 100,
+        } as React.CSSProperties
+      }
+    >
+      {song?.title && (
+        <span className="waveName" aria-hidden>
+          <strong dir="auto">{song.title}</strong>
+          {song.artist && <span dir="auto">{song.artist}</span>}
+        </span>
+      )}
+      <b className="waveId">{letter(i)}</b>
+    </span>
   );
 }

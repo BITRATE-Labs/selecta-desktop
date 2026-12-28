@@ -24,7 +24,6 @@ export const folderSource: Source = { key: "paths", name: "Folders" };
 /** Every source there is, in the order of the row. */
 export function listSources(there: {
   own: number;
-  ownFolders?: boolean;
   people: (Someone & { count: number })[];
   /** Rekordbox first. */
   links: { key: string; name: string; count: number }[];
@@ -37,11 +36,7 @@ export function listSources(there: {
     main: !i,
   }));
   const out: (Source | false | undefined)[] = [
-    (!!there.own || !!there.ownFolders) && {
-      key: "you",
-      name: "My playlists",
-      count: there.own,
-    },
+    { key: "you", name: "Selecta", count: there.own },
     ...there.people.map((p) => ({ ...p, key: personKey(p) })),
     main,
     there.beatport !== undefined && {

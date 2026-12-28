@@ -8,6 +8,7 @@ import type { Music } from "./stage-music";
 
 type Ctx = CanvasRenderingContext2D;
 type Rect = [number, number, number, number];
+type CameraFrame = { canvas: HTMLCanvasElement; number: number };
 /** Without a new picture for this long the layer fades out. */
 const STALE = 1000,
   FADE = 300;
@@ -132,17 +133,19 @@ function sheet(w: number, h: number) {
   canvas.height = Math.max(1, Math.ceil(h));
   return canvas.getContext("2d")!;
 }
-let frame: Ctx | undefined;
-let count = 0;
+let frame: (CameraFrame & { ctx: Ctx }) | undefined;
 const picture = new CameraPicture(
   (blob: Blob) => createImageBitmap(blob),
   (image) => {
-    frame ??= sheet(image.width, image.height);
+    if (!frame) {
+      const ctx = sheet(image.width, image.height);
+      frame = { ctx, canvas: ctx.canvas, number: 0 };
+    }
     if (frame.canvas.width !== image.width) frame.canvas.width = image.width;
     if (frame.canvas.height !== image.height)
       frame.canvas.height = image.height;
-    frame.drawImage(image, 0, 0);
-    count++;
+    frame.ctx.drawImage(image, 0, 0);
+    frame.number++;
     image.close();
   },
 );
@@ -182,6 +185,10 @@ function trace(ctx: Ctx, shape: Zone["shape"], [x, y, w, h]: Rect) {
 /** The line and the glow round the shape. They only change with the layout. */
 type Trim = { line: HTMLCanvasElement; glow: HTMLCanvasElement };
 const trims = new Map<string, Trim>();
+function logoSize(logo?: HTMLImageElement): [number, number] | undefined {
+  return logo && [logo.width, logo.height];
+}
+
 function trim(
   z: Zone,
   w: number,
@@ -202,12 +209,7 @@ function trim(
   ].join();
   let made = trims.get(key);
   if (made) return made;
-  const { box, line, margin } = frameBox(
-    z,
-    w,
-    h,
-    logo && [logo.width, logo.height],
-  );
+  const { box, line, margin } = frameBox(z, w, h, logoSize(logo));
   const layer = (paint: (ctx: Ctx) => void) => {
     const ctx = sheet(w * scale, h * scale);
     ctx.scale(scale, scale);
@@ -268,7 +270,7 @@ function trim(
 export const cameraShows = () => picture.read();
 
 function cameraSource(
-  live: Ctx | false | undefined,
+  live: CameraFrame | false | undefined,
   z: Zone,
   logo: HTMLImageElement | undefined,
 ) {
@@ -276,7 +278,8 @@ function cameraSource(
   if (z.shape === "logo" && !logo) return;
   return !live
     ? sketch()
-    : (z.key && keyed(live.canvas, count, z.key, z.keyStrength)) || live.canvas;
+    : (z.key && keyed(live.canvas, live.number, z.key, z.keyStrength)) ||
+        live.canvas;
 }
 
 function paintCamera(
@@ -345,13 +348,14 @@ export function drawCamera(
   logo: HTMLImageElement | undefined,
   music: Music,
   t: number,
+  local?: CameraFrame,
 ) {
-  const live = shows > 0 && frame;
+  const live = local ?? (shows > 0 && frame);
   const source = cameraSource(live, z, logo);
   if (!source) return;
   const alpha = live ? shows : 1;
   const art = z.shape === "logo" ? logo : undefined;
-  const { box } = frameBox(z, w, h, art && [art.width, art.height]);
+  const { box } = frameBox(z, w, h, logoSize(art));
   const m = ctx.getTransform();
   const scale = Math.hypot(m.a, m.b) || 1;
   const extra = cameraTrim(z, w, h, scale, color, art);

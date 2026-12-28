@@ -26,38 +26,89 @@ struct Head {
     loop_out: f64,
     starts: u32,
 }
+
+// Two partial copies can cover different parts of an edit. Only switch to
+// another partial copy if it includes every page already here and adds more.
+fn extends_picture(current: &Clip, other: &Clip) -> bool {
+    let mut more = false;
+    for i in 0..current.frames().div_ceil(PAGE) {
+        match (current.page(i), other.page(i)) {
+            (Some(_), None) => return false,
+            (None, Some(_)) => more = true,
+            _ => {}
+        }
+    }
+    more
+}
+
 impl Core {
     /// The clip the mix or the replay plays, or the room's before its deck is
     /// ready.
     pub fn clip(&self, id: Id) -> Option<Arc<Clip>> {
-        let mut room = None;
-        let playing = match &*self.mode.lock() {
-            Mode::Review(_, p) => p.lock().source_clip(id),
+        self.clip_sources(id).into_iter().flatten().next()
+    }
+    fn clip_sources(&self, id: Id) -> [Option<Arc<Clip>>; DECKS + 1] {
+        let mut clips = [const { None }; DECKS + 1];
+        match &*self.mode.lock() {
+            Mode::Review(_, p) => clips[0] = p.lock().source_clip(id),
             Mode::Active(s) => {
                 if let Some(group) = &s.status.lock().group {
-                    room = group.clips.get(&id).cloned();
+                    clips[DECKS] = group.clips.get(&id).cloned();
                 }
                 let live = s.live.lock();
-                live.mix
-                    .clips
-                    .iter()
-                    .flatten()
-                    .find(|c| c.id == id)
-                    .cloned()
+                for (slot, clip) in clips.iter_mut().zip(&live.mix.clips) {
+                    *slot = clip.as_ref().filter(|c| c.id == id).cloned();
+                }
             }
-        };
-        playing.or(room)
+        }
+        clips
+    }
+    // During a supplier change the mixer can still hold the earlier clip.
+    // A picture without the trailing "arriving" byte has all its measured bins.
+    fn deck_wave(&self, id: Id, draw: impl Fn(&Clip) -> Vec<u8>) -> Option<Vec<u8>> {
+        let mut clips = self.clip_sources(id).into_iter().flatten();
+        let mut current = clips.next()?;
+        let mut wave = draw(&current);
+        for other in clips {
+            if wave.len().is_multiple_of(6) {
+                break;
+            }
+            if Arc::ptr_eq(&current, &other) || other.frames() != current.frames() {
+                continue;
+            }
+            let candidate = draw(&other);
+            if candidate.len().is_multiple_of(6) || extends_picture(&current, &other) {
+                current = other;
+                wave = candidate;
+            }
+        }
+        Some(wave)
     }
     // A whole file uses at most 64,000 bins of six bytes. Return one contiguous
     // buffer instead of serializing 384,000 JSON numbers, and copy it after
     // releasing every lock.
     pub fn waveform(&self, id: Id) -> Result<Vec<u8>> {
+        self.waveform_with_detail(id, false)
+    }
+    pub fn waveform_with_detail(&self, id: Id, detailed: bool) -> Result<Vec<u8>> {
+        let draw = |clip: &Clip| {
+            if detailed {
+                clip.display_wave()
+            } else {
+                clip.wave()
+            }
+        };
         // This computer's own copy is whole, also while a room sends the same.
         // Another computer of this DJ sends its whole picture first.
-        let arriving = self.lib.arriving(id).map(|track| track.clip.clone());
-        let own = self.lib.cached(id).or(arriving);
-        if let Some(clip) = own.or_else(|| self.clip(id)) {
-            return Ok(clip.wave());
+        let own = self
+            .lib
+            .cached(id)
+            .or_else(|| self.lib.arriving(id).map(|track| track.clip.clone()));
+        if let Some(clip) = own {
+            return Ok(draw(&clip));
+        }
+        if let Some(wave) = self.deck_wave(id, draw) {
+            return Ok(wave);
         }
         // A replay keeps an outline of each track for computers without it.
         let history = match &*self.mode.lock() {
@@ -68,7 +119,7 @@ impl Core {
             let swings = Clip::even_swings(peaks);
             return Ok([peaks.as_flattened(), swings.as_flattened()].concat());
         }
-        Ok(self.lib.load(id)?.wave())
+        Ok(draw(self.lib.load(id)?.as_ref()))
     }
 
     pub fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {

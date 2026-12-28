@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import console from "node:console";
+import { mock } from "./fake-desk.mjs";
+import { openDesk } from "./view-fixture.mjs";
+const { install, navigate, e, shot, until, size, dispose } =
+  await openDesk("build-status");
+const fixture =
+  mock +
+  `
+ const send=__TAURI_INTERNALS__.invoke;
+ __TAURI_INTERNALS__.invoke=async(cmd,params)=>{
+   const r=await send(cmd,params);
+   if(cmd!=="request")return r;
+   const op=params.req.cmd;
+   if(op==="features"&&!ask.has("browser"))return {...r,kind:ask.has("testing")?"testing":"release",installation:ask.has("installed")?"installed":"portable",development:ask.has("trial")};
+   if(op==="library")return {...r,root:"Example profile/Data"};
+   if(op==="updates")return {policy:"off",configured:false,current:{app:"1.0.0"}};
+   return r;
+ };
+ window.bar=()=>document.querySelector("[data-id=development-build]");
+ window.statusButton=()=>document.querySelector("[data-id=install-status]");
+ window.fits=()=>{
+   const f=document.querySelector('footer'),h=document.querySelector('header');
+   const box=f.getBoundingClientRect(),b=bar()?.getBoundingClientRect(),btn=statusButton()?.getBoundingClientRect();
+   const wave=document.querySelector('[data-point="desk"]').getBoundingClientRect();
+   const controls=[...f.children].map(el=>el.getBoundingClientRect()).filter(r=>r.width>0);
+   return {
+     inWindow:box.bottom<=innerHeight+.5 && !controls.some(r=>r.right>innerWidth+.5),
+     last:!btn || (btn.width>30&&innerWidth-btn.right<14&&statusButton().innerText.length>5),
+     stacked:!b || (Math.abs(b.top-h.getBoundingClientRect().bottom)<1&&b.width===innerWidth&&b.height>14&&wave.top>=b.bottom),
+     overlap:controls.some((r,i)=>i>0&&controls[i-1].right>r.left+1)
+   };
+ };
+`;
+async function open(mode) {
+  await navigate("library=90&playing&" + mode);
+  await until(
+    "!!document.querySelector('footer')&&!!document.querySelector('.song')",
+  );
+}
+async function check() {
+  assert.deepEqual(await e("fits()"), {
+    inWindow: true,
+    last: true,
+    stacked: true,
+    overlap: false,
+  });
+}
+try {
+  await install(fixture);
+  await open("trial");
+  await until("!!bar()&&!!statusButton()");
+  assert.match(await e("bar().innerText"), /Development build/);
+  assert.equal(await e("statusButton().innerText"), "Portable");
+  for (const [w, h] of [
+    [1440, 900],
+    [1100, 720],
+    [900, 740],
+    [1920, 1080],
+  ]) {
+    await size(w, h);
+    await shot("portable-" + w);
+    await check();
+  }
+  await e("statusButton().click()");
+  await until("!!document.querySelector('.dataLocation')");
+  await e("document.querySelector('.dataLocation summary').click()");
+  assert.equal(
+    await e("document.querySelector('.dataLocation code').textContent"),
+    "Example profile/Data",
+  );
+  await size(1100, 720);
+  await shot("data");
+  await open("installed");
+  await until("!!statusButton()");
+  assert.equal(await e("statusButton().innerText"), "Installed");
+  assert.equal(await e("!!document.querySelector('footer .state')"), false);
+  assert.equal(await e("!!bar()"), false);
+  await check();
+  await shot("installed");
+  await e("joinRoom();snap.token++");
+  await until(
+    "document.querySelector('footer .roomStatus')?.textContent==='In sync'",
+  );
+  await check();
+  await e("document.querySelector('footer .roomStatus').click()");
+  await until("!!document.querySelector('.roomEmblem')");
+
+  await open("installed&testing&text=150");
+  await until("!!bar()");
+  await shot("large");
+  await check();
+  await open("");
+  await until("!!statusButton()");
+  assert.equal(await e("!!bar()"), false);
+  assert.equal(await e("statusButton().innerText"), "Portable");
+  await open("browser");
+  assert.equal(await e("!!bar() || !!statusButton()"), false);
+  console.log(
+    "Testing, optimized trial, installed and portable release, data path, browser and compact desk passed.",
+  );
+} finally {
+  await dispose();
+}

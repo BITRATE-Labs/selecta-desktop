@@ -17,5 +17,14 @@
     "was": false,
     "tell": true,
     "says": ["Off", "On"]
+  },
+  {
+    "id": "0.8.2-playhead",
+    "key": "view.playhead",
+    "was": 50,
+    "for": "untouched",
+    "after": "default",
+    "tell": true,
+    "says": ["50%", "30%"]
   }
 ]

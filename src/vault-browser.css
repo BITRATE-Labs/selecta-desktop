@@ -1,0 +1,48 @@
+.vaultBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  color: var(--accent);
+  background: #131d26;
+  border-bottom: 1px solid var(--line);
+  container-type: inline-size;
+}
+.vaultBar select,
+.vaultBar button {
+  min-height: 22px;
+  font-size: 1.12rem;
+  padding: 1px 5px;
+}
+.vaultBar select {
+  min-width: 60px;
+  max-width: 16rem;
+  flex: 0 1 auto;
+}
+.vaultBar button {
+  flex: none;
+}
+.vaultBar .vaultOpen {
+  margin-left: auto;
+  color: var(--accent);
+}
+.vaultBar progress {
+  max-width: 14%;
+  accent-color: var(--accent);
+}
+.vaultBar small {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.vaultBar small.bad {
+  color: var(--red);
+}
+@container (max-width:360px) {
+  .vaultBar > svg,
+  .vaultBar button[data-id="vault-get-view"] {
+    display: none;
+  }
+}

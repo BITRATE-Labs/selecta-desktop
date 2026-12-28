@@ -5,7 +5,7 @@ through [Agent control](Agent-control.md):
 
 - **route**: a dedicated endpoint does this, through the same command the app sends.
 - **selector**: a button with a `data-agent` name reaches it at Play (`GET /ui`, `POST /click`).
-- **full**: `POST /do` sends it as the app does, at Full. A request that deletes data, or ends or replaces something in use, needs `"confirm": true`: stop and disarm recording, OBS feed off, OBS forget, controller off, `midi_patch`, `audio`, `review`, `retry`, `join`, `host`, room `transfer`, `revoke` or `propose`, `stem_cache` limits, playlist `replace`, `exclude` or `additions`, updates `restart`, and sharing `save`.
+- **full**: `POST /do` sends it as the app does, at Full. A request that deletes data, or ends or replaces something in use, needs `"confirm": true`: stop and disarm recording, OBS feed off, OBS forget, controller off, `midi_patch`, `midi_decks` assign or reset, `track_tags` (replaces the tag definitions), `audio`, `review`, `retry`, `join`, `host`, room `transfer`, `revoke` or `propose`, `stem_cache` limits, playlist `replace`, `exclude` or `additions`, updates `restart`, and sharing `save`.
   Dialogs, Windows' own included, are read with `GET /dialog` and answered with `POST /dialog`.
 - **ui**: the window answers it itself; the control that sends it is reachable through `POST /act` at Full.
 - **internal**: the window sends it to draw itself. Not an operation.
@@ -22,11 +22,13 @@ row to the agent's command check at Full and fails when the answer differs.
 | `control` | route | `POST /do` and `POST /load` send engine changes (Play). |
 | `phones` | route | `POST /do` named command: cue, master, sample, blend, level. |
 | `midi_view` | route | `POST /do` named command: quantize per deck. |
+| `play_all` | full | `POST /do` at Full with the side, track ID and revision of each ready deck. |
 | `dual` | route | `POST /do` named command. |
 | `snapshot` | route | `GET /state` reads the same desk without draining the screen's levels. `POST /do` is refused. |
 | `library` | route | `GET /library` searches it, without file paths. |
 | `analysis` | route | `GET /track/{id}?analysis=1` measures a loaded track and never saves. |
 | `visuals` | route | `GET /visuals` and `POST /scene`, through the window. `status` in `GET /visuals`, and `visuals` in `GET /state`, say whether they are on screen in OBS. `output` there, and `visuals_output`, say who draws them. |
+| `profiles` | refused | Only the DJ chooses a profile or creates a copy of their setup. |
 | `broadcast` | refused | Only the DJ manages broadcast profiles and starts or stops a live stream. |
 | `camera` | refused | Only the DJ turns the webcam on, with a click in **Visuals**. A webcam layer also needs the DJ's own Take. |
 | `camera_frame` | internal | The window sends each webcam picture to Stage while the DJ has it on. |
@@ -64,6 +66,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `midi` | full | `POST /do` at Full, as the app sends it. |
 | `midi_ports` | full | `POST /do` at Full, as the app sends it. |
 | `midi_patch` | full | `POST /do` at Full, as the app sends it. |
+| `midi_decks` | full | Change controller assignments and select a deck on either side. |
 | `midi_options` | full | `POST /do` at Full, as the app sends it. |
 | `midi_pickup` | full | `POST /do` at Full, as the app sends it. |
 | `midi_check` | full | `POST /do` at Full, as the app sends it. |
@@ -81,6 +84,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `bank` | full | `POST /do` at Full, as the app sends it. |
 | `pad` | full | `POST /do` at Full, as the app sends it. |
 | `playlist` | route | `GET /playlists` reads; `POST /playlists` creates, renames, adds, removes, moves and deletes (Full). Other edits: `POST /do`. |
+| `track_tags` | full | The library editor updates personal tag definitions and selected tracks together. |
 | `playlist_accept` | route | `POST /playlists` `import` reads the file and accepts it (Full). |
 | `playlist_pick` | route | `POST /playlists` `import` takes a path (Full). The file dialog itself is refused in `POST /do`. |
 | `playlist_export` | full | `POST /do` at Full, as the app sends it. |

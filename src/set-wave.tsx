@@ -4,7 +4,7 @@ import { SampleGrid, type Range, type Sound } from "./sample-grid";
 import "./sampler.css";
 import "./clip-editor.css";
 import "./set-wave.css";
-import type { ClipOutput, ClipRoute } from "./clip-output";
+import { followClip, type ClipOutput, type ClipRoute } from "./clip-output";
 
 type Span = { start: number; end: number };
 type Props = Span & {
@@ -79,6 +79,8 @@ function RecordingWave({
   useEffect(() => {
     if (!track || !preview) return;
     let active = true;
+    let stopWatching: (() => void) | undefined;
+    warn("");
     let { start, end } = preview;
     if (preview.tail) start = Math.max(start, end - 12 * HZ);
     else end = Math.min(end, start + 12 * HZ);
@@ -89,11 +91,16 @@ function RecordingWave({
       set: true,
       at: start,
       cut: { ...flat, start, end },
-    }).catch((e) => {
-      if (active) warn(String(e));
-    });
+    })
+      .then(() => {
+        if (active) stopWatching = followClip(track.id, warn);
+      })
+      .catch((e) => {
+        if (active) warn(String(e));
+      });
     return () => {
       active = false;
+      stopWatching?.();
     };
   }, [preview, track]);
 

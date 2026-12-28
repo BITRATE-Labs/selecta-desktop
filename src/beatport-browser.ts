@@ -143,6 +143,7 @@ export function useBeatportBrowser(props: BeatportProps) {
   const visible = useVisiblePage({
     tab,
     rows,
+    allowed: results.allowed,
     selection,
     page,
     occurrence,

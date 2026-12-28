@@ -40,6 +40,15 @@ pub enum Source {
     Review(Arc<Mutex<Player>>),
 }
 impl Source {
+    /// A live mix can continue on the backup clock. A review has no
+    /// destination without the speakers. Keep its place until the next Play.
+    fn pause_review(route: &Route) {
+        let source = route.lock().clone();
+        if let Self::Review(player) = source {
+            player.lock().interrupt_output();
+        }
+    }
+
     fn stop_clip(route: &Route) {
         let source = route.lock().clone();
         match source {
@@ -531,6 +540,8 @@ impl Audio {
                         x.error = format!("{e}. Cue muted. Retry in Audio.");
                         x.choice.asio = None;
                         recoverable = x.keep_trying(&req);
+                        drop(x);
+                        Source::pause_review(&source);
                         controls.lock().mic = 0;
                         req.answer(Err(e));
                     }

@@ -227,7 +227,7 @@ fn long_lists_do_not_block_a_later_valid_playlist() -> Result<()> {
     data.catalog.playlists.push(List {
         key: "mine-0000000000000002".into(),
         name: "Long".into(),
-        ids: vec!["ref:beatport:1".into(); MAX_LIST_ROWS + 1],
+        ids: vec!["ref:beatport:1".into(); LEGACY_ROWS + 1],
         ..Default::default()
     });
     data.catalog.playlists.push(List {
@@ -236,7 +236,12 @@ fn long_lists_do_not_block_a_later_valid_playlist() -> Result<()> {
         ..Default::default()
     });
     data.catalog.settle()?;
-    assert_eq!(counts(&a, &data).1, ["Long"]);
+    assert!(counts(&a, &data).1.is_empty());
+    assert!(
+        sent(&a, &data.catalog, "mine-0000000000000002", true)
+            .and_then(|l| l.encode(true))
+            .is_some()
+    );
     let items = page(&a, &data, 0);
     assert!(!items.iter().any(|l| l.name == "Long"));
     assert!(items.iter().any(|l| l.name == "Next"));

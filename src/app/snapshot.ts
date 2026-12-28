@@ -18,6 +18,7 @@ import { followMotion, wakeMotion } from "../motion";
 import { type BrowserApi } from "../library";
 import { reconcilePlays } from "../music";
 import { roomSnapshot } from "../public-rooms";
+import { roomDeckSync } from "../room-decks";
 import { SessionPlays } from "../session-plays";
 
 import type { RefObject, Dispatch, SetStateAction } from "react";
@@ -51,8 +52,10 @@ function refreshPreferences(
   return revision;
 }
 
+const followRoom = roomDeckSync(send, complain);
 function showRoom(x: Snapshot, last: RefObject<number>) {
   roomSnapshot(x.room);
+  followRoom(x, performance.now());
   voiceSnapshot(x);
   for (const draw of micMeters) draw(x);
   if (x.room && x.room.notice !== last.current) {

@@ -164,6 +164,28 @@ fn prints(path: &Path, current: &dyn Fn() -> bool) -> Result<HashMap<Id, Vec<u32
 }
 
 impl Desk {
+    /// One pass over completed comparisons for All tracks. Do not decode
+    /// files, expose fingerprints or group partial matches and other mixes.
+    pub(super) fn recording_matches(&self, songs: &[Entry]) -> Vec<[Id; 2]> {
+        let index: HashMap<_, _> = songs.iter().map(|e| (e.id, e)).collect();
+        let mut pairs = self.sounds.exact_pairs(&index);
+        for row in self.alike.heard.lock().values() {
+            let Some(a) = index.get(&row.id) else {
+                continue;
+            };
+            for (other, verdict) in &row.others {
+                let (Some(b), Some(v)) = (index.get(other), verdict) else {
+                    continue;
+                };
+                if v.level == Level::A
+                    || v.level == Level::B && v.clone().heed_names(a, b).level == Level::B
+                {
+                    pairs.push([row.id, *other]);
+                }
+            }
+        }
+        pairs
+    }
     /// Every library track that holds this recording (A and B, sure enough to
     /// link without asking) or a version of it (C, only a suggestion). None
     /// while this track hasn't been compared yet.
@@ -269,6 +291,7 @@ pub(super) struct Comparer {
     /// Only in memory while there is something to do.
     prints: Option<HashMap<Id, Vec<u32>>>,
     work: Option<Work>,
+    matches_changed: bool,
 }
 impl Comparer {
     fn plan(&mut self, desk: &Desk) {
@@ -311,6 +334,11 @@ impl Comparer {
         self.plan(desk);
         let Some(id) = self.queue.pop_front() else {
             self.prints = None;
+            // Refresh a large import once, without rebuilding the plan on
+            // every comparison. The next pass skips all completed work.
+            if std::mem::take(&mut self.matches_changed) {
+                desk.generation.fetch_add(1, Ordering::Relaxed);
+            }
             // Renamed files and exact copies may never have needed this work.
             desk.alike.ready.lock().offered.retain(|_, p| p.is_none());
             return false;
@@ -432,6 +460,10 @@ impl Comparer {
         let known = self.prints.get_or_insert_default();
         let new = !known.contains_key(&work.id);
         let items = new.then_some(work.print.as_slice());
+        let matched = work.row.others.iter().any(|(_, v)| {
+            v.as_ref()
+                .is_some_and(|v| matches!(v.level, Level::A | Level::B))
+        });
         let saved = desk.alike.add(&desk.root, work.row, items);
         desk.alike.ready.lock().finish();
         if saved.is_err() {
@@ -439,6 +471,7 @@ impl Comparer {
             self.tried.insert(work.id);
             return Ok(());
         }
+        self.matches_changed |= matched;
         known.insert(work.id, work.print);
         Ok(())
     }

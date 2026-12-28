@@ -160,10 +160,10 @@ impl Room {
         self.commit(Change::new(0, Op::Fader, v.into()), at);
     }
     /// A whole track arrives: its description, then its audio pages.
-    fn track(&mut self, deck: usize, key: Key) {
+    fn track(&mut self, deck: usize, key: Key, hz: f32) {
         let at = self.host();
         self.advance(at);
-        let clip = self.load(deck, key, 97.);
+        let clip = self.load(deck, key, hz);
         self.wire.push_back((
             self.ms,
             Wire::msg(Msg::Prepare(Spec {
@@ -291,7 +291,7 @@ impl Room {
                 loud = loud.max(y.master[0].abs());
             }
         }
-        assert!(loud > 0.05, "a silent reference proves nothing");
+        assert!(loud > 0.05, "reference too quiet (peak {loud})");
         Ok(())
     }
 }
@@ -360,7 +360,7 @@ fn moves_and_a_new_track_that_land_in_a_stall_play_at_their_frames() -> Result<(
         r.fader(0.4 + i as f32 / 20.);
         r.run(50, |_| false, |_| true)?;
     }
-    r.track(1, 2);
+    r.track(1, 2, 97.);
     r.run(100, |_| false, |_| true)?;
     r.run(2000, |_| true, |_| true)?;
     assert_eq!(r.gaps.len(), 1, "{:?} ms", r.gaps);
@@ -642,10 +642,15 @@ fn a_room_that_ends_or_starts_over_saves_the_recording() -> Result<()> {
 fn stretched(r: &mut Room) {
     let at = r.host();
     r.advance(at);
-    r.board.output = MasterBus::performance();
+    // Exercise the history-dependent gain on quiet input even when new
+    // profiles only cut. The reference must be audible before any lift.
+    r.board.output = MasterBus {
+        rider_max: 6.,
+        ..MasterBus::performance()
+    };
     r.board.decks[0].lock = true;
     r.board.decks[0].pitch = 2.;
-    r.board.decks[0].fader = 0.3;
+    r.board.decks[0].fader = 0.4;
     r.commit(Change::new(0, Op::Lock, 1.), at);
 }
 impl Room {
@@ -672,11 +677,16 @@ impl Room {
 #[test]
 fn a_join_long_into_the_set_gets_the_hosts_exact_mix() -> Result<()> {
     let mut r = Room::playing()?;
+    // Keep the loader paused. Neither switch should have to free the
+    // replaced mix before accepting the next pulse.
+    let (retire, retired) = bounded(1);
+    r.c.retired = Some(retire);
     stretched(&mut r);
     r.ms = 25_000;
     r.c.given = 25_000.;
     r.join()?;
     assert!(r.c.live.lock().exact.is_none(), "live before it is exact");
+    assert_eq!(retired.try_recv()?.frame, 0);
     // The lead moves to another DJ's clock meanwhile.
     r.link.pair = 2;
     r.run(120, |_| true, |_| true)?;
@@ -684,6 +694,9 @@ fn a_join_long_into_the_set_gets_the_hosts_exact_mix() -> Result<()> {
     r.fader(0.35);
     r.step = 0.;
     r.settle()?;
+    // The old mixer supplies the five millisecond fade over the new one.
+    let switched = r.c.live.lock().exact.unwrap();
+    assert_eq!(retired.try_recv()?.frame, switched + u64::from(RATE) / 200);
     r.run(200, |_| true, |_| true)?;
     assert!(r.step < CLICK, "{}", r.step);
     r.matches()
@@ -824,7 +837,7 @@ fn track_left_during_join(page: bool) -> Result<()> {
     stretched(&mut r);
     r.c.polled = page;
     r.ms = 10_000;
-    r.track(1, 2);
+    r.track(1, 2, 97.);
     r.c.clips.insert(2, tone(2, 97.));
     r.ms = if page { 15_000 } else { 25_000 };
     r.c.given = r.ms as f64;
@@ -840,7 +853,9 @@ fn track_left_during_join(page: bool) -> Result<()> {
     }
     r.run(500, |_| true, |_| true)?;
     assert!(r.c.replay.is_some(), "waits for the track");
-    r.track(0, 3);
+    // Distinct tones keep both decks audible. Two 97 Hz waves started
+    // 15.5 seconds apart would cancel in the desktop case.
+    r.track(0, 3, 71.);
     r.wire.push_back((r.ms, Wire::msg(Msg::Forget(1))));
     r.run(200, |_| true, |_| true)?;
     r.settle()?;

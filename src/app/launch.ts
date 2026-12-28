@@ -1,6 +1,7 @@
 import { useUsagePending, useUsageUnseen } from "../analytics-ui";
 import { startsRoom } from "../startup-room";
 import { desktopSetup, setupHistory } from "../first-run";
+import { hasFeatureSteps } from "../feature-steps";
 import { offerSetup } from "../first-run-rules";
 import { deskInvite } from "../room-link";
 import { useState, useRef, useEffect } from "react";
@@ -84,11 +85,12 @@ function dismissPrompts(
     may.update = false;
 }
 
-function offerNotes(
+function offerNews(
   may: Prompts,
   mayAsk: boolean,
   updateAnswered: boolean,
   notesDue: boolean,
+  features: boolean,
   show: ShowPanel,
 ) {
   if (
@@ -103,7 +105,7 @@ function offerNotes(
       !document.hidden &&
       !document.querySelector("dialog[open],.menuList,.tempoMenu")
     )
-      show("whats-new");
+      show(features ? "features" : "whats-new");
   }
 }
 
@@ -175,11 +177,11 @@ function useSetupOffer(
         ...priorSetup,
         desktop: desktopSetup,
         invite: !!deskInvite(location.hash),
-        qa: !!lib.qa,
+        qa: !!lib.qa && lib.qa !== "profiles-one",
         active: !!modal || occupied,
       })
     )
-      show("setup");
+      show("welcome");
   }, [
     checkedSetup,
     s,
@@ -248,7 +250,11 @@ export function useLaunch(
   );
   // A new profile has just been through the setup: ask at its next start.
   const returning = !!(priorSetup.seen || priorSetup.previousLayout);
-  const notesDue = useUnseenNotes();
+  const [newFeatures] = useState(
+    () => desktopSetup && returning && hasFeatureSteps(),
+  );
+  const features = newFeatures && !lib.qa;
+  const notesDue = useUnseenNotes() || features;
   const deferNotes = !!(
     occupied ||
     toolsOpen ||
@@ -283,12 +289,13 @@ export function useLaunch(
     } else if (updateFound && may.update && !may.movedOn) {
       may.update = false;
       show("update-offer");
-    } else offerNotes(may, mayAsk, updateAnswered, notesDue, show);
+    } else offerNews(may, mayAsk, updateAnswered, notesDue, features, show);
   }, [
     mayAsk,
     askUsage,
     deferNotes,
     notesDue,
+    features,
     usagePending,
     occupied,
     quiet,

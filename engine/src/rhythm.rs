@@ -1,12 +1,18 @@
 //! Straight 4/4 analysis from the editor's bounded stereo energy envelope.
 //! Run only on a worker. Detection uses no tags, cues or library identity.
 //! Suggestions may also be measured against a DJ's chosen straight grid.
+mod bar;
 mod bounds;
+use bar::first_in_bar;
+mod phase;
+mod tempo;
 use crate::{HZ, beat};
 pub use bounds::{BpmRange, Measured};
+use phase::{RES, phases};
 use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::array::from_fn;
+use tempo::rate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,126 +102,6 @@ fn periodicity(bins: &[Band], dt: f32) -> Vec<f32> {
     planner.plan_fft_inverse(n).process(&mut power);
     let scale = power[0].re.max(1.);
     (0..bins.len()).map(|i| power[i].re / scale).collect()
-}
-
-fn rate(corr: &[f32], dt: f32) -> Option<(f64, f32)> {
-    let at = |lag: f32| {
-        let i = lag as usize;
-        if i + 1 >= corr.len() / 2 {
-            0.
-        } else {
-            corr[i] + (lag - i as f32) * (corr[i + 1] - corr[i])
-        }
-    };
-    let pulse = |bpm: f32| {
-        let step = 60. / (dt * bpm);
-        let mut score = 0.;
-        let mut total = 0f32;
-        for (multiple, w) in [
-            (1., 2.),
-            (2., 1.6),
-            (4., 1.65),
-            (8., 1.4),
-            (16., 1.25),
-            (32., 1.),
-            (64., 0.9),
-            (96., 0.55),
-            (128., 0.7),
-        ] {
-            let lag = step * multiple;
-            if lag >= corr.len() as f32 * 0.48 {
-                continue;
-            }
-            score += at(lag) * w;
-            total += w;
-        }
-        score / total.max(1.0_f32)
-    };
-    let mut best = (0., 0.);
-    for hundredth in 8000..=20000 {
-        let bpm = hundredth as f32 / 100.;
-        let prior = if bpm < 98. {
-            0.66
-        } else if bpm < 112. {
-            0.93
-        } else if bpm > 188. {
-            0.9
-        } else {
-            1.
-        };
-        let score = pulse(bpm) * prior;
-        if score > best.1 {
-            best = (bpm, score);
-        }
-    }
-    if best.1 < 0.043 {
-        return None;
-    }
-    let mut bpm = best.0;
-    if bpm > 187. && pulse(bpm / 2.) > 0.8 * pulse(bpm) {
-        bpm /= 2.;
-    }
-    if bpm <= 94. && pulse(2. * bpm) > pulse(bpm) * 0.47 {
-        bpm *= 2.;
-    }
-    if (104.0..=123.0).contains(&bpm)
-        && pulse(1.5 * bpm) > pulse(bpm) * 0.84
-        && pulse(1.5 * bpm) > 0.15
-    {
-        bpm *= 1.5;
-    }
-    if (bpm.round() - bpm).abs() < 0.031 {
-        bpm = bpm.round();
-    }
-    Some(((bpm as f64 * 100.).round() / 100., pulse(bpm)))
-}
-
-const RES: usize = 128;
-type Profile = [[f32; 3]; RES * 4];
-fn fold(data: &[Band], period: f64) -> Profile {
-    let mut profile = [[0.; 3]; 4 * RES];
-    for (i, b) in data.iter().enumerate() {
-        let at = (i as f64 * RES as f64 / period).round() as usize % (RES * 4);
-        for k in 0..3 {
-            profile[at][k] += b.attack[k];
-        }
-    }
-    for band in 0..3 {
-        let mean = profile.iter().map(|e| e[band]).sum::<f32>() / profile.len() as f32;
-        for row in &mut profile {
-            row[band] = row[band] / mean.max(0.01) - 1.;
-        }
-    }
-    profile
-}
-fn phases(data: &[Band], period: f64) -> (usize, f32) {
-    let profile = fold(data, period);
-    let at = |i: usize| {
-        let p = profile[i % (4 * RES)];
-        p[0] * 0.59 + p[1] * 0.31 + p[2] * 0.10
-    };
-    let smooth = |j: usize| {
-        (0..4)
-            .map(|i| {
-                let n = (i + 4) * RES + j;
-                (at(n - 3) + at(n + 3)) * 0.4
-                    + (at(n - 2) + at(n + 2)) * 0.68
-                    + (at(n - 1) + at(n + 1)) * 0.9
-                    + at(n)
-            })
-            .sum::<f32>()
-    };
-    let mut best = (0, f32::MIN);
-    for phase in 0..RES {
-        let half = phase + RES / 2;
-        // An open hat often repeats almost exactly halfway between kicks.
-        // Prefer a bass transient at the beat while letting subdivisions vote.
-        let x = smooth(phase) + 0.32 * smooth(half);
-        if x > best.1 {
-            best = (phase, x);
-        }
-    }
-    (best.0, best.1 / 20.)
 }
 
 #[derive(Clone, Default)]
@@ -315,36 +201,190 @@ fn choose<const N: usize>(v: [f32; N]) -> (usize, f32) {
         ((v[best] - other) / v[best].abs().max(0.001)).clamp(0., 1.),
     )
 }
-fn first_in_bar(beats: &[Pulse], start: f64) -> (usize, f32) {
-    let mut scores = [0.; 4];
-    let mut avg = [0.; 4];
-    let mut layers = [0.; 64];
-    for (i, b) in beats.iter().enumerate() {
-        let n = i % 4;
-        let kick = b.hit[0] + 0.4 * b.feature[0];
-        let snare = b.hit[1] + 0.45 * b.hit[2];
-        let edge = boundary(beats, i);
-        avg[n] += kick + edge * 0.15;
-        let local = contrast(beats, i, 1);
-        let prominence = (edge - 0.3 * local).max(0.);
-        layers[i % 64] += prominence.powi(2);
-        scores[n] += kick + 0.24 * snare + 0.3 * edge * edge;
-        scores[(n + 3) % 4] += 0.26 * snare;
-        scores[(n + 1) % 4] += 0.26 * snare;
+// A repeated accent one or two bars into a section can outweigh every
+// individual phrase onset. Test that alternative against changes across
+// four and eight bars, independent of the attack at the boundary.
+fn earlier_phrase(beats: &[Pulse], strength: &mut [f32], phase: usize) -> Option<usize> {
+    let first: [f32; 8] = strength.get(..8)?.try_into().ok()?;
+    let (early, _) = choose(first);
+    let offset = (phase + 8 - early) % 8;
+    if !(1..=2).contains(&offset) || first[early] < 1. || strength.len() < 32 {
+        return None;
     }
-    for i in 0..4 {
-        scores[i] += 0.2 * avg[(i + 2) % 4];
+    let mut support = [0.; 8];
+    let sustained: Vec<_> = (0..strength.len())
+        .map(|bar| {
+            let i = bar * 4;
+            let change = contrast(beats, i, 16) + contrast(beats, i, 32);
+            if bar > 0 && bar + 3 < strength.len() {
+                support[bar % 8] += change.powi(2);
+            }
+            change
+        })
+        .collect();
+    if choose(support).0 != early || support[early] <= support[phase % 8] * 1.25 {
+        return None;
     }
-    for (i, s) in scores.iter_mut().enumerate() {
-        let structural = layers[i..].iter().step_by(4).copied().fold(0., f32::max);
-        *s += structural * 0.33;
+    // Use the same evidence to rank candidates. Otherwise the late
+    // accents still crowd out quieter section changes.
+    // Keep the incomplete final bar out of the marker candidates.
+    let complete = strength.len() - 1;
+    for (hit, change) in strength[..complete].iter_mut().zip(sustained) {
+        *hit = 0.3 * *hit + 0.6 * change;
     }
-    let top = scores.into_iter().fold(0., f32::max);
-    // Only the first observed pulse can establish that a cut opens on a beat.
-    if start.abs() < 0.065 * HZ && beats[0].hit.iter().sum::<f32>() > 0.25 {
-        scores[0] += top * 0.065;
+    Some((phase + 16 - offset) % 16)
+}
+
+struct PhraseGrid {
+    strength: Vec<f32>,
+    phase: usize,
+    confidence: f32,
+    pinned: bool,
+    recurring: bool,
+}
+
+impl PhraseGrid {
+    fn new(beats: &[Pulse], pinned: Option<usize>) -> Self {
+        let bars = beats.len() / 4;
+        let mut strength = vec![0.; bars];
+        for (i, v) in strength.iter_mut().enumerate() {
+            let at = i * 4;
+            let hit = beats[at].hit.iter().sum::<f32>();
+            let short = contrast(beats, at, 4);
+            let broad = contrast(beats, at, 16);
+            let near = bars.saturating_sub(i + 1);
+            if near > 0 {
+                *v = (short + 0.55 * broad) * (0.4 + 0.18 * hit);
+            }
+        }
+        let mut weight = [0.; 16];
+        for (i, v) in strength.iter().enumerate() {
+            let w = v.powi(2);
+            weight[i % 16] += w;
+            weight[(i + 15) % 16] += 0.24 * w;
+            weight[(i + 14) % 16] += 0.17 * w;
+        }
+        let votes: [f32; 16] = from_fn(|i| {
+            weight[i]
+                + 0.38 * weight[(i + 8) % 16]
+                + 0.16 * (weight[(i + 4) % 16] + weight[(i + 12) % 16])
+        });
+        let (mut phase, confidence) = choose(votes);
+        // Favour a start on the grid only on a close vote. An extra bar
+        // or two in the intro can shift every later phrase together.
+        if phase <= 2 && votes[0] > votes[phase] * 0.8 {
+            phase = 0;
+        }
+        let earlier = if pinned.is_none() {
+            earlier_phrase(beats, &mut strength, phase)
+        } else {
+            None
+        };
+        Self {
+            strength,
+            phase: pinned.or(earlier).unwrap_or(phase),
+            confidence: if pinned.is_some() { 1. } else { confidence },
+            pinned: pinned.is_some(),
+            recurring: earlier.is_some(),
+        }
     }
-    choose(scores)
+
+    /// Align a nearby accent to the phrase unless both votes are weak.
+    fn anchor(&self, i: usize) -> usize {
+        let span = if self.recurring { 8 } else { 16 };
+        let offset = (i + 16 - self.phase) % span;
+        if (1..=2).contains(&offset)
+            && i >= offset
+            && (self.confidence > 0.08 || self.strength[i - offset] > 0.75)
+        {
+            i - offset
+        } else {
+            i
+        }
+    }
+
+    fn score(&self, i: usize, predicted: bool) -> f32 {
+        let v = self.strength[i];
+        let aligned = (i + 16 - self.phase) % 16;
+        let boost = if predicted {
+            1.48
+        } else if aligned == 8 {
+            1.25
+        } else if aligned.is_multiple_of(4) {
+            1.06
+        } else {
+            0.66
+        };
+        v * boost
+            + if predicted && self.confidence > 0.06 {
+                1.1
+            } else if aligned == 8 && v > 0.58 {
+                0.35
+            } else {
+                0.
+            }
+    }
+}
+
+fn bar_mean(beats: &[Pulse], from: usize, to: usize, feature: fn(&Pulse) -> f32) -> f32 {
+    let v = &beats[(from * 4).min(beats.len())..(to * 4).min(beats.len())];
+    v.iter().map(feature).sum::<f32>() / v.len().max(1) as f32
+}
+
+fn energy(beats: &[Pulse], from: usize, to: usize) -> f32 {
+    bar_mean(beats, from, to, |b| b.feature[0] + 0.38 * b.feature[1])
+}
+
+// A short fill can look like a break followed by another drop.
+// Compare the surrounding groove outside that two-bar window.
+fn same_groove(beats: &[Pulse], i: usize) -> bool {
+    if i < 5 || i + 5 > beats.len() / 4 {
+        return false;
+    }
+    let before = energy(beats, i - 5, i - 2);
+    let after = energy(beats, i + 2, i + 5);
+    before.min(after) > 1.1 && (before - after).abs() < 0.24
+}
+
+// A loud build can hide the jump over the last two bars. Check for a low-end
+// reset and sustained lift at the boundary even when a later accent is louder.
+fn drop_after_build(beats: &[Pulse], anchor: usize) -> bool {
+    let low = |from, to| bar_mean(beats, from, to, |b| b.feature[0]);
+    let high = |from, to| bar_mean(beats, from, to, |b| b.feature[2]);
+    anchor >= 12
+        && anchor + 4 <= beats.len() / 4
+        && energy(beats, anchor, anchor + 2) > 1.1
+        && low(anchor - 1, anchor) < low(anchor, anchor + 4) * 0.66
+        && energy(beats, anchor, anchor + 4) - energy(beats, anchor - 12, anchor - 4) > 0.36
+        && high(anchor, anchor + 4) - high(anchor - 12, anchor - 4) > 0.2
+}
+
+/// The section and, for a delayed bass entry, its bar.
+fn transition(
+    beats: &[Pulse],
+    i: usize,
+    anchor: usize,
+    predicted: bool,
+) -> Option<(Kind, Option<usize>)> {
+    if predicted && drop_after_build(beats, anchor) {
+        return Some((Kind::Drop, None));
+    }
+    if same_groove(beats, i) {
+        return predicted.then_some((Kind::Change, None));
+    }
+    let pre = energy(beats, i.saturating_sub(2), i);
+    let after = energy(beats, i, i + 2);
+    let kind = if anchor == 0 || i < 2 {
+        Kind::Intro
+    } else if after - pre > 0.36 && after > 1.1 {
+        Kind::Drop
+    } else if pre - after > 0.36 {
+        Kind::Break
+    } else {
+        Kind::Change
+    };
+    let bass = (kind == Kind::Drop && i > anchor && energy(beats, anchor, i) < 1.1).then_some(i);
+    Some((kind, bass))
 }
 
 fn phrases(
@@ -353,109 +393,32 @@ fn phrases(
     step: f64,
     pinned_phase: Option<usize>,
 ) -> (usize, Vec<Suggestion>) {
-    let bars = beats.len() / 4;
-    let mut strength = vec![0.; bars];
-    for (i, v) in strength.iter_mut().enumerate() {
-        let at = i * 4;
-        let hit = beats[at].hit.iter().sum::<f32>();
-        let short = contrast(beats, at, 4);
-        let broad = contrast(beats, at, 16);
-        let near = bars.saturating_sub(i + 1);
-        if near > 0 {
-            *v = (short + 0.55 * broad) * (0.4 + 0.18 * hit);
-        }
-    }
-    let mut weight = [0.; 16];
-    for (i, v) in strength.iter().enumerate() {
-        let w = v.powi(2);
-        weight[i % 16] += w;
-        weight[(i + 15) % 16] += 0.24 * w;
-        weight[(i + 14) % 16] += 0.17 * w;
-    }
-    let votes: [f32; 16] = from_fn(|i| {
-        weight[i]
-            + 0.38 * weight[(i + 8) % 16]
-            + 0.16 * (weight[(i + 4) % 16] + weight[(i + 12) % 16])
-    });
-    let (mut phase, confidence) = choose(votes);
-    if phase <= 2 && votes[0] > votes[phase] * 0.58 {
-        phase = 0;
-    }
-    // A chosen first phrase has the same weight for every bar.
-    // A change just off that line is still eligible as a separate cue.
-    let (phase, confidence) = pinned_phase.map_or((phase, confidence), |p| (p, 1.));
-    let energy = |from: usize, to: usize| {
-        let v = &beats[(from * 4).min(beats.len())..(to * 4).min(beats.len())];
-        v.iter()
-            .map(|b| b.feature[0] + 0.38 * b.feature[1])
-            .sum::<f32>()
-            / v.len().max(1) as f32
-    };
+    let phrases = PhraseGrid::new(beats, pinned_phase);
+    let bars = phrases.strength.len();
+    let at = |bar: usize| (grid + bar as f64 * 4. * step).round() as u64;
     let mut candidates = Vec::new();
-    for (i, &v) in strength.iter().enumerate() {
-        let aligned = (i + 16 - phase) % 16;
-        let mut anchor = i;
-        if (1..=2).contains(&aligned)
-            && i >= aligned
-            && (confidence > 0.08 || strength[i - aligned] > 0.75)
-        {
-            anchor = i - aligned;
-        }
-        let boost = if (anchor + 16 - phase) % 16 == 0 {
-            1.48
-        } else if aligned == 8 {
-            1.25
-        } else if aligned % 4 == 0 {
-            1.06
-        } else {
-            0.66
-        };
-        let predicted = (anchor + 16 - phase) % 16 == 0;
-        let score = v * boost
-            + if predicted && confidence > 0.06 {
-                1.1
-            } else if aligned == 8 && v > 0.58 {
-                0.35
-            } else {
-                0.
-            };
-        if v < 0.23 || score < 1.1 || i == 0 {
+    for i in 1..bars {
+        let mut anchor = phrases.anchor(i);
+        let predicted = (anchor + 16 - phrases.phase).is_multiple_of(16);
+        let score = phrases.score(i, predicted);
+        if phrases.strength[i] < 0.23 || score < 1.1 {
             continue;
         }
-        let pre = energy(i.saturating_sub(2), i);
-        let after = energy(i, i + 2);
-        // A short fill can look like a break followed by another drop.
-        // Compare the surrounding groove outside that two-bar window.
-        // A sustained change still gets its own boundary, even off phase.
-        let same_groove = i >= 5 && i + 5 <= bars && {
-            let before_fill = energy(i - 5, i - 2);
-            let after_fill = energy(i + 2, i + 5);
-            before_fill.min(after_fill) > 1.1 && (before_fill - after_fill).abs() < 0.24
-        };
-        // A tonal change alone should not restart the phrase halfway through.
-        if same_groove && !predicted {
+        let Some((kind, mut bass)) = transition(beats, i, anchor, predicted) else {
             continue;
-        }
-        let kind = if same_groove {
-            Kind::Change
-        } else if anchor == 0 || i < 2 {
-            Kind::Intro
-        } else if after - pre > 0.36 && after > 1.1 {
-            Kind::Drop
-        } else if pre - after > 0.36 {
-            Kind::Break
-        } else {
-            Kind::Change
         };
-        let at = |bar: usize| (grid + bar as f64 * 4. * step).round() as u64;
-        let bass_at = (kind == Kind::Drop && i > anchor).then(|| at(i));
+        // With no earlier change or DJ pin, the bass starts the phrase.
+        if bass.is_some() && !phrases.pinned && phrases.strength[anchor] <= 0.75 {
+            anchor = i;
+            bass = None;
+        }
         candidates.push((
             score,
             anchor,
             Suggestion {
                 at: at(anchor),
                 kind,
-                bass_at,
+                bass_at: bass.map(at),
             },
         ));
     }
@@ -470,7 +433,7 @@ fn phrases(
         }
     }
     chosen.sort_by_key(|p| p.0);
-    (phase, chosen.into_iter().map(|p| p.1).collect())
+    (phrases.phase, chosen.into_iter().map(|p| p.1).collect())
 }
 
 fn envelope(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<(Vec<Band>, f32)> {
@@ -515,11 +478,11 @@ pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysi
     let (bpm, pulse) = rate(&corr, dt)?;
     let step = beat(bpm);
     let period = step / stride as f64;
-    let (tick, strength) = phases(&data, period);
+    let (tick, strength) = phases(&data, period, phase::opening_tick(peaks, stride, step));
     if strength < 0.2 {
         return None;
     }
-    let start = tick as f64 / RES as f64 * step - 0.006 * HZ;
+    let start = phase::onset(tick, step);
     let beats = aggregate(&data, start / stride as f64, period);
     let (offset, downbeat) = first_in_bar(&beats, start);
     // Resolve the downbeat before rounding small negative near-zero
@@ -538,7 +501,7 @@ pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysi
     let agreement = (0..3)
         .filter(|i| {
             let at = *i * size;
-            let (x, s) = phases(&data[at..at + size], period);
+            let (x, s) = phases(&data[at..at + size], period, None);
             let delta = at as f64 / period + (x as f64 - tick as f64) / RES as f64;
             s >= 0.2 && (delta - delta.round()).abs() * step < 0.020 * HZ
         })
@@ -563,8 +526,8 @@ impl Analysis {
         marks
     }
     /// The grid for a track that has none, if it is sure. 87 and 174 count
-    /// the same music: a tag keeps its count, and its number unless that
-    /// drifts away from the beat. A tag in a simple ratio to the measured
+    /// the same music. Keep the tag's count and the measured precision.
+    /// A tag in a simple ratio to the measured
     /// tempo leaves the question open: no grid. Any other tag is wrong.
     pub fn grid_on(&self, e: &crate::Entry) -> Option<crate::Marks> {
         if !self.recommended || !e.takes_grid() {
@@ -583,9 +546,6 @@ impl Analysis {
             return Some(found);
         };
         found.bpm = self.bpm * ratio;
-        if (found.bpm - tag).abs() < 0.031 {
-            found.bpm = tag;
-        }
         found.grid = self.downbeat_for(found.bpm);
         Some(found)
     }
@@ -602,6 +562,61 @@ impl Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phrase_starts_with_the_section_before_the_accent() {
+        let mut pulses = vec![Pulse::default(); 64 * 4];
+        for (i, pulse) in pulses.iter_mut().enumerate().skip(4) {
+            let bar = i / 4;
+            pulse.feature[0] = if (bar - 1) / 8 % 2 == 0 { 1.4 } else { 0.15 };
+            if i % 4 == 0 && bar % 8 == 3 {
+                pulse.hit[2] = 20.;
+            }
+        }
+        let mut strength = vec![0.; 64];
+        strength[1] = 2.;
+        strength[3] = 1.;
+        assert_eq!(earlier_phrase(&pulses, &mut strength, 3), Some(1));
+        assert_eq!(strength[63], 0.);
+        assert!(strength[9] > strength[11]);
+        let pinned = PhraseGrid::new(&pulses, Some(3));
+        assert_eq!(pinned.phase, 3);
+        assert!(!pinned.recurring);
+    }
+
+    #[test]
+    fn an_early_hit_without_repeated_section_changes_is_not_a_phrase_grid() {
+        let pulses = vec![Pulse::default(); 64 * 4];
+        let mut strength = vec![0.; 64];
+        strength[1] = 2.;
+        let original = strength.clone();
+        assert_eq!(earlier_phrase(&pulses, &mut strength, 3), None);
+        assert_eq!(strength, original);
+    }
+
+    #[test]
+    fn a_loud_riser_can_mask_the_first_bar_of_a_sustained_drop() {
+        let mut pulses = vec![Pulse::default(); 64 * 4];
+        for (i, pulse) in pulses.iter_mut().enumerate() {
+            let bar = i / 4;
+            let (low, top) = match bar {
+                12..=14 => (1.1, 0.8),
+                15 => (0.55, 1.1),
+                16..=47 => (1.15, 1.25),
+                _ => (0.55, 0.8),
+            };
+            pulse.feature = [low, 1., top, 1., 1., 1.];
+            if i % 4 == 0 {
+                pulse.hit = [1.4, 0.8, 0.7];
+            }
+        }
+        let cues = phrases(&pulses, 0., 100., None).1;
+        assert!(
+            cues.iter().any(|c| c.at == 6400 && c.kind == Kind::Drop),
+            "{cues:?}"
+        );
+        assert!(cues.iter().any(|c| c.at == 19200 && c.kind == Kind::Break));
+    }
 
     #[test]
     fn silence_before_the_first_kick_cannot_vote_for_an_unheard_downbeat() {

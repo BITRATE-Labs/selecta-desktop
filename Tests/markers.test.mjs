@@ -202,15 +202,29 @@ test("a room carries at most 128 stops and no unsupported pad numbers", () => {
   ]);
 });
 
-test("arrow hints use the same five defaults as the controller", () => {
-  assert.equal(stopNames({}), "Memory cues · Loops");
-  const off = { stop_memory: false, stop_loops: false };
+test("arrow hints default to all controller stops and honor each opt-out", () => {
+  const all =
+    "Memory cues · Hot cues · Loops · Section starts · Phrases and bass hits · Notes";
+  assert.equal(stopNames({}), all);
+  assert.equal(
+    stopNames({ stop_memory: false }),
+    all.slice("Memory cues · ".length),
+  );
+  const off = {
+    stop_memory: false,
+    stop_hot: false,
+    stop_loops: false,
+    stop_sections: false,
+    stop_phrases: false,
+    stop_notes: false,
+  };
   assert.equal(stopNames(off), "");
   for (const [name, text] of Object.entries({
     memory: "Memory cues",
     hot: "Hot cues",
     loops: "Loops",
     sections: "Section starts",
+    phrases: "Phrases and bass hits",
     notes: "Notes",
   }))
     assert.equal(stopNames({ ...off, ["stop_" + name]: true }), text);

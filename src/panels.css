@@ -206,6 +206,33 @@ dialog .capture label {
   overflow: auto;
   padding: 8px 15px;
 }
+.screenOrder {
+  margin: 2px 0 7px;
+  padding: 6px 8px 9px;
+  border-radius: 5px;
+  background: #10171f;
+}
+.screenOrder > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.screenOrder .screenSlots {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  margin: 3px 0 6px;
+}
+.screenOrder .screenSlots select {
+  min-width: 0;
+  width: 100%;
+  padding-inline: 3px 0;
+  border-bottom: 2px solid currentColor;
+  font-weight: 800;
+}
+.screenOrder small {
+  color: var(--muted);
+}
 .prefChoice {
   display: flex;
   gap: 6px;
@@ -432,6 +459,9 @@ dialog .capture label {
   cursor: ew-resize;
   touch-action: none;
   height: 16px;
+}
+.timeline[data-pending="true"] :is(.passages, .audit) {
+  display: none;
 }
 .timeline .passages {
   gap: 6px;

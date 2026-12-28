@@ -101,6 +101,7 @@ try {
   await open("?empty&shared=2");
   await share();
   const tree = [
+    "Selecta0",
     ...["AAlex9", "All tracks", "Zero hour", "After dark"],
     ...["Rekordbox", "Sets", "2026", "Peak time", "Openers"],
     ...["Closers", "Warm up", "Archive 0", "Crate 0", "Crate 1"],

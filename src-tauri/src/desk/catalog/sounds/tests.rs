@@ -438,6 +438,73 @@ fn every_format_keeps_its_work_through_real_tag_edits() -> Result<()> {
     Ok(())
 }
 
+fn check_lock_precedence(lab: &Lab, key: &Value, first: Id, copy: Id) -> Result<()> {
+    // A new playlist lock must beat any older exception on another copy.
+    let track = |id, private| {
+        lab.desk
+            .library_request("privacy", &json!({"id":id, "private":private}))
+    };
+    track(first, true)?;
+    track(copy, false)?;
+    assert!(!lab.private(copy));
+    lab.desk
+        .library_request("privacy", &json!({"key":key,"private":true}))?;
+    assert!(
+        lab.private(copy),
+        "a new playlist lock covers an older unlock"
+    );
+    track(copy, true)?;
+    assert!(
+        lab.desk
+            .data
+            .lock()
+            .catalog
+            .private_tracks
+            .contains(&copy.to_string())
+    );
+    track(copy, false)?;
+    assert!(
+        lab.private(copy),
+        "a track unlock leaves playlist coverage intact"
+    );
+    lab.desk
+        .library_request("privacy", &json!({"key":key,"private":false}))?;
+    assert!(lab.private(first), "its separate track lock survived");
+    Ok(())
+}
+
+#[test]
+fn playlist_privacy_covers_exact_sound_copies_only_during_membership() -> Result<()> {
+    let mut lab = Lab::new()?;
+    let pcm = tone(3);
+    let first = lab.add("a.wav", &wav(&pcm, 48000, "First"))?;
+    let copy = lab.add("b.wav", &wav(&pcm, 48000, "Second"))?;
+    let mut other = pcm.clone();
+    other[40] = other[40].wrapping_add(2);
+    let different = lab.add("c.wav", &wav(&other, 48000, "First"))?;
+    lab.listen();
+    let list = lab.desk.library_request(
+        "playlist",
+        &json!({"action":"create","name":"Practice","id":first}),
+    )?;
+    let key = &list["created"];
+    let lock = |locked| {
+        lab.desk
+            .library_request("privacy", &json!({"key":key,"private":locked}))
+    };
+    lock(true)?;
+    assert!(lab.private(first));
+    assert!(lab.private(copy), "another tag on the same audio");
+    assert!(!lab.private(different), "matching title and duration alone");
+    let add = lab.add("d.wav", &wav(&pcm, 48000, "Later"))?;
+    lab.listen();
+    assert!(lab.private(add));
+    lab.desk
+        .library_request("privacy", &json!({"key":key,"private":false}))?;
+    assert!(!lab.private(first) && !lab.private(copy) && !lab.private(add));
+    check_lock_precedence(&lab, key, first, copy)
+}
+
 /// The first start of 0.8.0: the DJ shares both, and one or neither has been
 /// read when they lock the first.
 #[test]

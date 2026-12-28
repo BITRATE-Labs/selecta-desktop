@@ -9,6 +9,30 @@ import { info, isReady, type EntryPoint } from "./beatport";
 import { referenceRows, referenceMatches } from "./reference-matches";
 import { resolveRow, selectedEpoch } from "./rekordbox";
 import { SoundCloudPlayer } from "./soundcloud-player";
+import { useHidden } from "./use-hidden";
+
+function useRecordings(
+  song: Song,
+  lib: Library,
+  enabled: boolean,
+  text: string,
+) {
+  const hidden = useHidden(lib);
+  const id = song.beatport?.id;
+  const beatportId = id && !hidden.hasId("bp:" + id) ? id : undefined;
+  const matched = beatportId ? lib.beatport?.byId.get(beatportId) : undefined;
+  const songs = useMemo(() => hidden.visible(lib.songs), [hidden, lib.songs]);
+  const files = useMemo(
+    () =>
+      enabled
+        ? referenceMatches(song, songs, text).filter(
+            (file) => text.trim() || file.song.id !== matched?.id,
+          )
+        : [],
+    [song, songs, text, enabled, matched?.id],
+  );
+  return { beatportId, matched, files };
+}
 
 export function LinkRecording({
   song,
@@ -27,18 +51,9 @@ export function LinkRecording({
   const [error, warn] = useState("");
   const row = rows[chosen];
   const provider = providerReference(song.id);
-  const matched = song.beatport && lib.beatport?.byId.get(song.beatport.id);
   const [query, search] = useState("");
   const text = useDeferredValue(query);
-  const files = useMemo(
-    () =>
-      row
-        ? referenceMatches(song, lib.songs, text).filter(
-            (file) => text.trim() || file.song.id !== matched?.id,
-          )
-        : [],
-    [song, lib.songs, text, row, matched?.id],
-  );
+  const { beatportId, matched, files } = useRecordings(song, lib, !!row, text);
   async function link(file?: Song) {
     if (!row || busy) return;
     wait(true);
@@ -70,9 +85,8 @@ export function LinkRecording({
   return (
     <Pop
       title={provider + " link"}
-      close={() => {
-        if (!busy) close();
-      }}
+      close={close}
+      dismissal={busy ? "locked" : "any"}
     >
       <div className="playlistReview linkRecording">
         <strong>
@@ -80,7 +94,7 @@ export function LinkRecording({
         </strong>
         {provider === "SoundCloud" && <SoundCloudPlayer song={song} />}
         {provider === "Beatport" &&
-          song.beatport &&
+          beatportId &&
           (matched && isReady(matched) && row ? (
             <button
               className="primary"
@@ -91,11 +105,9 @@ export function LinkRecording({
             </button>
           ) : (
             <BeatportReference
-              id={song.beatport.id}
+              id={beatportId}
               disabled={busy}
-              details={() =>
-                beatport({ track: song.beatport!.id, item: info(song) })
-              }
+              details={() => beatport({ track: beatportId, item: info(song) })}
             />
           ))}
         {rows.length > 1 ? (

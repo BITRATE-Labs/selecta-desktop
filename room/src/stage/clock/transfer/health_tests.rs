@@ -272,6 +272,9 @@ fn a_new_clock_gives_everyone_time_to_settle() -> Result<()> {
     let at = c.now + 3600 * SECOND;
     c.activate(
         crate::stage::bridge::State {
+            visits: Default::default(),
+            split_decks: None,
+            open_control: true,
             loaded_by: Default::default(),
             cue_maps: Default::default(),
             at,

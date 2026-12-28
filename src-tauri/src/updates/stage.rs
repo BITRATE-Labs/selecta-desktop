@@ -193,12 +193,14 @@ fn command(dir: &Path) -> std::process::Command {
 }
 /// `forward` passes `--agent-access` or `--tray` on to the staged version,
 /// which checks it.
-fn spawn_with_invite(dir: &Path, code: Option<String>, forward: bool) -> std::io::Result<()> {
+fn spawn_with_invite(
+    dir: &Path,
+    target: Option<crate::invite::Activation>,
+    forward: bool,
+) -> std::io::Result<()> {
     let mut command = command(dir);
-    if let Some(code) = code {
-        command
-            .arg("--invite")
-            .arg(format!("selecta://join/{code}"));
+    if let Some(target) = target {
+        command.arg("--invite").arg(target.uri());
     } else if forward
         && std::env::args_os()
             .nth(1)

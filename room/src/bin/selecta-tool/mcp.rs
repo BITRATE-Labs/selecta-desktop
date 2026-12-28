@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
     net::{SocketAddr, TcpStream},
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 
@@ -18,11 +18,11 @@ const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const INSTRUCTIONS: &str = "Operates the Selecta DJ desktop app running on this PC through its agent access (Watch reads, Play plays, Full does anything the DJ can except sign-ins). Start with get_state. Decks are 1-based. Changes go through the same path as the mouse, so the DJ sees them at once and can override them. Prefer the dedicated tools; ui reaches every other visible control. Read state back before retrying anything that timed out.";
 
 struct Server {
-    profile: PathBuf,
+    profile: super::Profile,
 }
 
-pub fn run(profile: PathBuf) -> anyhow::Result<()> {
-    let server = Server { profile };
+pub fn run(app: &Path, args: &[String]) -> anyhow::Result<()> {
+    let server = profile(app, args)?;
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -271,7 +271,8 @@ impl Server {
     }
 
     fn address(&self) -> Result<(u16, String), String> {
-        let file = self.profile.join("agent-local.json");
+        self.profile.check_current().map_err(|e| e.to_string())?;
+        let file = self.profile.root().join("agent-local.json");
         let Ok(data) = std::fs::read(&file) else {
             return Err(format!(
                 "Agent control has never been turned on for this Selecta profile. {}",
@@ -296,7 +297,7 @@ impl Server {
         let (port, token) = self.address()?;
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         let down = || {
-            if selecta_room::playlists::in_tray(&self.profile) {
+            if selecta_room::playlists::in_tray(self.profile.base()) {
                 return "Selecta is in the tray, where agent control is off. Ask the DJ to open it from the tray icon.".to_owned();
             }
             "Selecta is not answering: it is not running, or its agent access is Off. Ask the DJ to open Selecta and choose a level in Settings > Privacy > Agent control.".to_owned()
@@ -372,14 +373,43 @@ fn enc(s: &str) -> String {
         .collect()
 }
 
-/// The profile that holds `agent-local.json`: `--profile DIR`, or the one
-/// the desktop beside this executable uses.
-pub fn profile(app: &Path, args: &[String]) -> anyhow::Result<PathBuf> {
-    match args {
-        [] => Ok(selecta_room::version::data_dir(app)),
-        [flag, dir] if flag == "--profile" => Ok(PathBuf::from(dir)),
+/// Pin agent-local.json to one profile while allowing token rotation in it.
+/// An explicit --profile DIR keeps working without a launcher or registry.
+fn profile(app: &Path, args: &[String]) -> anyhow::Result<Server> {
+    let profile = match args {
+        [] => super::current_profile(app)?,
+        [flag, dir] if flag == "--profile" => super::Profile::explicit(Path::new(dir))?,
         _ => anyhow::bail!("Use: SelectaTool mcp [--profile DIR]"),
-    }
+    };
+    Ok(Server { profile })
+}
+
+#[test]
+fn profiles_pin_mcp_to_one_desk_and_keep_explicit_directories_independent() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    let base = app.join("Data");
+    let mut book = selecta_room::profiles::Book::open(&base)?;
+    let id = book.create("Second", |_| Ok(()))?;
+    book.select(&id)?;
+    let server = profile(app, &[])?;
+    assert_eq!(server.profile.root(), book.root());
+    assert_eq!(server.profile.base(), base);
+    let selected = ["--profile".into(), book.root().to_string_lossy().into()];
+    let managed = profile(app, &selected)?;
+    assert_eq!(managed.profile.base(), base.canonicalize()?);
+    assert!(profile(app, &["--profile".into(), base.to_string_lossy().into()]).is_err());
+    book.select("default")?;
+    assert!(server.address().unwrap_err().contains("profile changed"));
+    assert!(managed.address().unwrap_err().contains("profile changed"));
+    assert!(profile(app, &selected).is_err());
+    std::fs::write(base.join("profiles.json"), "{")?;
+    assert!(profile(app, &[]).is_err());
+    let path = dir.path().join("standalone");
+    let explicit = profile(app, &["--profile".into(), path.to_string_lossy().into()])?;
+    assert_eq!(explicit.profile.root(), path);
+    assert_eq!(explicit.profile.base(), path);
+    Ok(())
 }
 
 fn tools() -> Value {

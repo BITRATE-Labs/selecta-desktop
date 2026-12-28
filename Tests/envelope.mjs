@@ -11,6 +11,8 @@ import {
   rgbOverview,
   stackedBands,
   swingColumn,
+  readWave,
+  detailOf,
   swingsOf,
   waveScale,
 } from "../src/wave-envelope.ts";
@@ -176,6 +178,42 @@ assert.equal(swingsOf(swung), undefined, "Swings must fit the bins");
 keepSwings(swung, pairs);
 assert.equal(swingsOf(swung), pairs);
 const [top, bottom] = swingColumn(swung)(3, 4);
+// Signed detail travels beside the original bands. A hit at the end of
+// the first coarse bin must not spread across the other three quarters.
+const display = Uint8Array.of(
+  83,
+  87,
+  86,
+  1,
+  1,
+  0,
+  0,
+  0,
+  255,
+  200,
+  180,
+  100,
+  128,
+  128,
+  128,
+  128,
+  128,
+  128,
+  128,
+  128,
+  255,
+  64,
+);
+const picture = readWave(display.buffer);
+assert.equal(picture.arriving, false);
+assert.deepEqual([...picture.bins], [255, 200, 180, 100]);
+assert.deepEqual([...swingsOf(picture.bins)], [128, 128]);
+assert.equal(detailOf(picture.bins).length, 8);
+const trace = swingColumn(picture.bins);
+assert.deepEqual(trace(0, 0.75), [0, 0]);
+assert.deepEqual(trace(0.75, 1), [top, bottom]);
+assert.deepEqual(trace(0, 1), [top, bottom]);
+assert.throws(() => readWave(display.slice(0, -1).buffer));
 assert.ok(Math.abs(top - 0.9) < 1e-9 && bottom < -0.22 && bottom > -0.24);
 assert.deepEqual(
   swingColumn(swung, 4)(3, 4),
@@ -189,6 +227,26 @@ assert.deepEqual(
   swingColumn(swung)(18, 30),
   [top, bottom],
   "Wide columns still show a hit at their start",
+);
+// A high zoom can spread a single measurement over six screen pixels.
+const fine = swingColumn(swung);
+const slope = Array.from(
+  { length: 6 },
+  (_, i) => fine(19.5 + i / 6, 19.5 + (i + 1) / 6)[0],
+);
+assert.ok(
+  slope.every((v, i) => !i || v < slope[i - 1]),
+  "Zoom interpolates between adjacent peaks",
+);
+assert.ok(slope[0] < top && slope[5] > above[0], "No overshoot");
+const tailBins = new Uint8Array(40).fill(128);
+tailBins.set([255, 64], 38);
+const lateHit = new Uint8Array(80);
+keepSwings(lateHit, tailBins);
+assert.deepEqual(
+  swingColumn(lateHit)(0, 20),
+  [top, bottom],
+  "The last transient in a wide pixel is visible",
 );
 // A stem is raised like the full track behind it, and no further.
 const stem = new Uint8Array(400).fill(60);

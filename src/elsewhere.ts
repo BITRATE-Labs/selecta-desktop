@@ -2,6 +2,7 @@
 import type { Song } from "./api";
 import { computerOrigin, computerSource, isComputer } from "./computer-rows";
 import { lent, sharedOrigin } from "./shared-browser";
+import { roomCopies } from "./room-copies";
 import { deviceOf, roleOf } from "./sharing";
 
 export type Row = [id: string, label: Record<string, string>];
@@ -28,9 +29,10 @@ export function rowOf(song: Song): Row {
   ];
 }
 /** The same row as its owner can supply it now, or the row as it is. */
-export function supplied(song: Song): Song {
+export function supplied(rowInList: Song): Song {
+  const song = roomCopies.resolve(rowInList);
   const { id, away } = song;
-  if (!song.unavailable || !away) return song;
+  if (!song.unavailable || !away || song.roomContribution) return song;
   const row = { ...song, remote: true, unavailable: undefined };
   if (isComputer(away))
     return isComputer(id) ? row : { ...row, id: away + ":" + id };

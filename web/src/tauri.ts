@@ -1,5 +1,19 @@
 import { LibraryRows } from "./library-rows";
-import { hostedEnabled, startHosted, cancelHosted } from "./hosted";
+import { installVisualHost } from "./visual-host";
+import { stageSnapshot, stageLibrary, stageTransport } from "./browser-stage";
+import {
+  hostedEnabled,
+  startHosted,
+  cancelHosted,
+  startingRoom,
+} from "./hosted";
+import {
+  pendingProfileSwitch,
+  profileCommand,
+  requireProfile,
+} from "./browser-profiles";
+import { checkDesk } from "./profile-choice";
+import { connectLibrary } from "./profile-client";
 // `@tauri-apps/api/core` for the practice page (web/vite.config.ts aliases
 // it). The desktop UI in ../../src calls `invoke` exactly as on Windows;
 // this module answers from the practice desk in the AudioWorklet, from the
@@ -7,9 +21,17 @@ import { hostedEnabled, startHosted, cancelHosted } from "./hosted";
 // command's row lives in ../PARITY.md, the only list; so do the menu items
 // that lead to a refused command, which the menus show disabled.
 import parity from "../PARITY.md?raw";
-import { installRecorder, recordingActive } from "./recorder";
+import { installRecorder, playingRecording, recordingActive } from "./recorder";
 import { BrowserOutputs } from "./browser-outputs";
-import { outputs, music, page, readMenu, readTable } from "./commands";
+import {
+  outputs,
+  music,
+  page,
+  profiles,
+  readMenu,
+  readTable,
+  video,
+} from "./commands";
 import type { Done } from "./decode-worker";
 import {
   cancelImport,
@@ -17,13 +39,15 @@ import {
   cover,
   importFolder,
   openSample,
+  prepareEditor,
+  preparingMusic,
   startMusic,
   timings,
 } from "./music";
 import workletUrl from "./practice-worklet.ts?worker&url";
 import { lookupRoom, publicRooms } from "./relay";
 import socketsUrl from "./room-sockets.ts?worker&url";
-import { keep, load, settingsWriter, withPickup } from "./saved";
+import { keep, load, SaveBarrier, settingsWriter, withPickup } from "./saved";
 import type { Snapshot, Library, PickupPreferences } from "../../src/api";
 let routing: BrowserOutputs | undefined;
 let controllers:
@@ -53,7 +77,6 @@ const waiting = new Map<number, (r: Reply) => void>();
 const arriving = new Map<string, (error?: string) => void>();
 
 let stopped = "";
-let stopRecording: (() => void) | undefined;
 function call(kind: string, data: Uint8Array): Promise<Reply> {
   if (stopped) return Promise.reject(stopped);
   if (!node) return Promise.reject("Practice hasn't started");
@@ -75,15 +98,59 @@ async function binary(kind: string, data: Uint8Array) {
   if (!r.ok) throw utf8.decode(r.data);
   return r.data;
 }
-const ask = <T>(req: Record<string, unknown>) =>
-  json<T>("request", bytes(JSON.stringify(req)));
+const reads = new Set(["snapshot", "wanted", "library", "admitted", "row"]);
+const ask = <T>(req: Record<string, unknown>): Promise<T> => {
+  const pending = pendingProfileSwitch();
+  if (pending && (req.cmd === "grid_next" || req.cmd === "grid_done"))
+    return pending.then(() => ask<T>(req));
+  if (pending && !reads.has(String(req.cmd)))
+    return Promise.reject<T>("Switching profiles.");
+  return json<T>("request", bytes(JSON.stringify(req)));
+};
+
+let joining = 0;
+const saves = new SaveBarrier();
+
+async function beforeSwitch() {
+  // Worklet replies follow all earlier saved messages on the same port.
+  // Wait for their database commits too, including controller changes.
+  const snapshot = await ask<Snapshot>({ cmd: "snapshot" });
+  await saves.wait();
+  checkDesk(snapshot);
+  if (joining || startingRoom()) throw Error("Finish joining the room first.");
+  if (recordingActive || playingRecording)
+    throw Error("Stop recording or playback before switching profiles.");
+  if (preparingMusic() || arriving.size)
+    throw Error("Wait for the music to finish loading.");
+  if (document.querySelector("dialog.vault[open], dialog.computerVisit[open]"))
+    throw Error("Close the music connection window before switching profiles.");
+  await video.checkProfile?.();
+}
+
+profiles.run = async (request) => {
+  if (request.action !== "list") {
+    const { settingsSaved } = await import("../../src/settings-store");
+    await settingsSaved();
+  }
+  return profileCommand(request, beforeSwitch);
+};
+
+function commandName(cmd: string, args: Record<string, unknown>) {
+  const name =
+    cmd === "request" ? String((args.req as { cmd: string }).cmd) : cmd;
+  if (
+    pendingProfileSwitch() &&
+    (table.get(name)?.kind === "page" || name === "room")
+  )
+    throw "Switching profiles.";
+  return name;
+}
 
 export async function invoke<T>(
   cmd: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
-  const name =
-    cmd === "request" ? String((args.req as { cmd: string }).cmd) : cmd;
+  const name = commandName(cmd, args);
   if (name === "room" && hostedEnabled)
     return startHosted(
       args.req as Record<string, unknown>,
@@ -98,7 +165,11 @@ export async function invoke<T>(
   if (row.kind === "page") return page[name](args) as T;
   if (cmd === "request")
     return deskRequest<T>(name, args.req as Record<string, unknown>);
-  if (cmd === "transport_view") return json<T>("motion");
+  if (cmd === "transport_view") {
+    const packet = await json<T>("motion");
+    stageTransport(packet);
+    return packet;
+  }
   if (cmd === "waveform")
     return binary("waveform", bytes(String(args.id))) as Promise<T>;
   if (cmd === "part_window")
@@ -144,6 +215,8 @@ async function deskRequest<T>(
 ): Promise<T> {
   checkPreview(name, req);
   if (name === "sample_open") return openSample<T>(req) as Promise<T>;
+  if (name === "analysis" && req.library && typeof req.id === "string")
+    await prepareEditor(req.id);
   if (name === "public_rooms")
     return roomList<T>(req.code as string | undefined);
   if (name === "library") {
@@ -151,17 +224,24 @@ async function deskRequest<T>(
       ask<Library>({ ...req, song_version }),
     );
     controllers?.catalog(library.catalog);
+    stageLibrary(library);
     return library as T;
   }
   if (name === "join") {
     const attempt = req.attempt ?? Date.now();
-    await ask({ ...req, attempt });
-    return admitted(attempt) as T;
+    joining++;
+    try {
+      await ask({ ...req, attempt });
+      return (await admitted(attempt)) as T;
+    } finally {
+      joining--;
+    }
   }
 
   const result = await ask<T>(req);
   if (name === "snapshot") {
     routing?.describe((result as Snapshot).audio);
+    stageSnapshot(result as Snapshot);
     controllers?.observe(result as Snapshot, !!req.navigation);
   }
   return result;
@@ -220,6 +300,7 @@ export type Load = {
  * after a gesture. Resolves once the desk is ready.
  */
 export async function start(onLoad?: (l: Load) => void) {
+  requireProfile();
   const ctx = new AudioContext({
     sampleRate: 48000,
     latencyHint: "interactive",
@@ -228,11 +309,11 @@ export async function start(onLoad?: (l: Load) => void) {
   const wasm = await (
     await fetch(import.meta.env.BASE_URL + "listener.wasm")
   ).arrayBuffer();
-  const module = await WebAssembly.compile(wasm);
-  const [settings, edits, catalog, pickup] = await Promise.all([
+  const [module, settings, edits, library, pickup] = await Promise.all([
+    WebAssembly.compile(wasm),
     load<Uint8Array>("settings"),
     load<Uint8Array>("edits"),
-    load<Uint8Array>("catalog"),
+    connectLibrary(),
     load<PickupPreferences>("midi_pickup"),
     ctx.audioWorklet.addModule(workletUrl),
   ]);
@@ -263,7 +344,7 @@ export async function start(onLoad?: (l: Load) => void) {
       seed: crypto.getRandomValues(new Uint8Array(32)),
       settings: withPickup(settings, pickup),
       edits: edits ?? none,
-      catalog: catalog ?? none,
+      catalog: library.initial ?? none,
       demos: bytes("[]"),
     },
   });
@@ -279,7 +360,12 @@ export async function start(onLoad?: (l: Load) => void) {
   sockets.postMessage({ type: "port", port: net.port1 }, [net.port1]);
   worklet.port.postMessage({ type: "net-port", port: net.port2 }, [net.port2]);
   const writes = new Map<number, Promise<boolean>[]>();
-  const keys = ["", "settings", "edits", "catalog"];
+  const writers = [
+    undefined,
+    writeSettings,
+    (data: Uint8Array) => keep("edits", data),
+    library.save,
+  ];
   function finishRequest(m: Reply & { id: number }) {
     const finish = (ok: boolean) => {
       waiting.get(m.id)?.(
@@ -302,19 +388,22 @@ export async function start(onLoad?: (l: Load) => void) {
   }
   function remember(m: { id: number; kind: number; data: Uint8Array }) {
     const pending = writes.get(m.id) ?? [];
+    const writer = writers[m.kind];
     pending.push(
-      (m.kind === 1 ? writeSettings(m.data) : keep(keys[m.kind], m.data)).then(
-        () => true,
-        () => false,
+      saves.track(
+        m.kind,
+        writer ? writer(m.data) : Promise.reject(Error("Unknown save type.")),
       ),
     );
     writes.set(m.id, pending);
   }
+  // The worklet can fail during startup, before each output has opened.
+  const outputsToClose: Array<() => void> = [library.close];
   function stop(m: { why?: Uint8Array; error: string }) {
     // Every pending and later command gets the same plain answer.
     const why = m.why ? utf8.decode(m.why) : "";
     stopped = "Audio stopped. Reload Selecta to continue.";
-    stopRecording?.();
+    for (const close of outputsToClose.splice(0)) close();
     controllers?.stop();
     console.error("Selecta audio engine stopped", m.error, why);
     arriving.forEach((answer) => answer(stopped));
@@ -326,7 +415,10 @@ export async function start(onLoad?: (l: Load) => void) {
   await new Promise<void>((ok, fail) => {
     worklet.port.onmessage = ({ data: m }) => {
       if (m.type === "open") {
-        if (!m.ok) return fail(Error(utf8.decode(m.error)));
+        if (!m.ok) {
+          library.close();
+          return fail(Error(utf8.decode(m.error)));
+        }
         node = worklet;
         displayed = new LibraryRows();
         ok();
@@ -342,6 +434,7 @@ export async function start(onLoad?: (l: Load) => void) {
         onLoad?.(m);
       } else if (m.type === "failed") {
         stop(m);
+        fail(Error(stopped));
       } else if (m.type === "master") {
         master = m.data;
       } else if (m.type === "first") {
@@ -355,11 +448,13 @@ export async function start(onLoad?: (l: Load) => void) {
       }
     };
   });
-  stopRecording = installRecorder(
-    ctx,
-    worklet,
-    () => ask<void>({ cmd: "stop_previews" }),
-    routes,
+  outputsToClose.push(
+    installRecorder(
+      ctx,
+      worklet,
+      () => ask<void>({ cmd: "stop_previews" }),
+      routes,
+    ),
   );
   await startMusic(ask, deliver, module);
   const { installMidi } = await import("./browser-midi");
@@ -370,6 +465,9 @@ export async function start(onLoad?: (l: Load) => void) {
     mode: values["pickup.mode"] as PickupPreferences["mode"],
     overrides: values["pickup.overrides"] as PickupPreferences["overrides"],
   });
+  outputsToClose.push(
+    installVisualHost(ctx, worklet, () => ask<void>({ cmd: "stop_previews" })),
+  );
   return ctx;
 }
 

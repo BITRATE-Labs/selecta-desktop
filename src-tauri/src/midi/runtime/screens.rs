@@ -61,7 +61,11 @@ fn state(i: usize, b: &Board, key: u8, camelot: bool) -> Packet {
     }
     p
 }
-fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+type Badge = (usize, [u8; 3]);
+fn badge_for(i: usize, source: [usize; 4], palette: Option<[[u8; 3]; 8]>) -> Option<Badge> {
+    palette.map(|colors| (source[i], colors[source[i]]))
+}
+fn artwork(bytes: &[u8]) -> Option<image::RgbImage> {
     if bytes.len() > 2_000_000 {
         return None;
     }
@@ -78,6 +82,73 @@ fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
         .ok()?
         .resize_to_fill(240, 240, FilterType::Triangle)
         .into_rgb8();
+    Some(rgb)
+}
+fn badge_background(rgb: &mut image::RgbImage, color: [u8; 3], ink: image::Rgb<u8>, y: u32) {
+    for dy in -39_i32..=39 {
+        for dx in -39_i32..=39 {
+            let r = dx * dx + dy * dy;
+            if r <= 39 * 39 {
+                rgb.put_pixel(
+                    (120 + dx) as u32,
+                    (y as i32 + dy) as u32,
+                    if r <= 36 * 36 { image::Rgb(color) } else { ink },
+                );
+            }
+        }
+    }
+}
+
+fn digit_block(rgb: &mut image::RgbImage, ink: image::Rgb<u8>, x0: u32, y0: u32, scale: u32) {
+    for py in y0..y0 + scale {
+        for px in x0..x0 + scale {
+            rgb.put_pixel(px, py, ink);
+        }
+    }
+}
+
+// The platter has a circular viewport. Keep the whole badge inside its
+// safe area. Draw on a temporary thumbnail, leaving the source art alone.
+fn stamp(rgb: &mut image::RgbImage, (side, color): Badge, has_art: bool) {
+    const DIGITS: [[u8; 7]; 8] = [
+        [4, 12, 20, 4, 4, 4, 31],
+        [14, 17, 1, 2, 4, 8, 31],
+        [30, 1, 1, 14, 1, 1, 30],
+        [2, 6, 10, 18, 31, 2, 2],
+        [31, 16, 16, 30, 1, 1, 30],
+        [6, 8, 16, 30, 17, 17, 14],
+        [31, 1, 2, 4, 8, 8, 8],
+        [14, 17, 17, 14, 17, 17, 14],
+    ];
+    let ink = image::Rgb([8, 13, 19]);
+    let (y, scale) = if has_art { (62, 7) } else { (120, 20) };
+    if has_art {
+        badge_background(rgb, color, ink, y);
+    }
+    for (row, bits) in DIGITS[side].iter().enumerate() {
+        for col in 0..5 {
+            if bits & (16 >> col) == 0 {
+                continue;
+            }
+            let x0 = 120 - 5 * scale / 2 + col * scale;
+            let y0 = y - 7 * scale / 2 + row as u32 * scale;
+            digit_block(rgb, ink, x0, y0, scale);
+        }
+    }
+}
+fn thumbnail(bytes: &[u8], badge: Option<Badge>) -> Option<Vec<u8>> {
+    let art = artwork(bytes);
+    let rgb = match (art, badge) {
+        (Some(rgb), None) => rgb,
+        (None, None) => return None,
+        (art, Some(b)) => {
+            let has_art = art.is_some();
+            let mut rgb =
+                art.unwrap_or_else(|| image::RgbImage::from_pixel(240, 240, image::Rgb(b.1)));
+            stamp(&mut rgb, b, has_art);
+            rgb
+        }
+    };
     for quality in [78, 55, 35, 20, 10] {
         let mut jpeg = Vec::new();
         JpegEncoder::new_with_quality(&mut jpeg, quality)
@@ -89,36 +160,76 @@ fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     }
     None
 }
-// Selecta packs square roots of sample peaks and band RMS. Decode those
-// before quantizing to 5-bit height. A limiter can pin the sample peak for
-// an entire drop, so let sustained energy carry most of the contour.
-fn wave_word(bins: &[[u8; 4]]) -> u16 {
-    let mut peak = 0f32;
-    let mut power = [0f32; 3];
-    for &[p, low, mid, high] in bins {
-        peak = peak.max((f32::from(p) / 255.).powi(2));
-        for (sum, v) in power.iter_mut().zip([low, mid, high]) {
-            *sum += (f32::from(v) / 255.).powi(4);
+// Each platter column spans 1/150 s. Share the energy of source bins that
+// straddle column boundaries. Rounding each boundary to a whole bin made
+// a steady bass note change colour with the phase of its waveform.
+#[derive(Clone, Copy, Default)]
+struct Column {
+    peak: f32,
+    power: [f32; 3],
+}
+impl Column {
+    fn sample(bins: &[[u8; 4]], count: usize, i: usize) -> Self {
+        let (start, end) = (i * bins.len(), (i + 1) * bins.len());
+        let mut out = Self::default();
+        let first = start / count;
+        for (j, &[p, l, m, h]) in bins[first..end.div_ceil(count)].iter().enumerate() {
+            let pos = (first + j) * count;
+            let overlap = end.min(pos + count) - start.max(pos);
+            let weight = overlap as f32 / bins.len() as f32;
+            // Source peak and RMS are each stored under a square root.
+            out.peak = out.peak.max((f32::from(p) / 255.).powi(2));
+            for (sum, v) in out.power.iter_mut().zip([l, m, h]) {
+                *sum += weight * (f32::from(v) / 255.).powi(4);
+            }
         }
+        out
     }
-    let [low, mid, high] = power.map(|v| (v / bins.len() as f32).sqrt());
-    let rms = (low * low + mid * mid + high * high).sqrt();
-    let height = (31. * (0.35 * peak + 0.65 * (1.5 * rms).min(1.))).round() as u16;
+}
+
+fn wave_word(cols: &[Column], i: usize) -> u16 {
+    let col = cols[i];
+    let power = col.power.iter().sum::<f32>();
+    if col.peak == 0. && power == 0. {
+        return 0;
+    }
+    // Average colour over 33 ms. Only the current column can cause an
+    // attack, so the smoothed colour never draws a hit early or fills a gap.
+    let mut bands = [0f32; 3];
+    let mut total = 0.;
+    for j in i.saturating_sub(2)..=(i + 2).min(cols.len() - 1) {
+        let weight = [4., 3., 1.][i.abs_diff(j)];
+        for (sum, p) in bands.iter_mut().zip(cols[j].power) {
+            *sum += weight * p;
+        }
+        total += weight;
+    }
+    let average = bands.iter().sum::<f32>() / total;
+    let body = (0.60 * power + 0.40 * average.min(2. * power)).sqrt();
+    // Leave the top few rows for transients. A heavily limited track can
+    // have identical full-scale sample peaks across the entire drop.
+    let level = 0.12 * col.peak + 1.23 * body;
+    let over = (level - 0.70).max(0.);
+    let sustained = level.min(0.70) + 0.23 * over / (0.23 + over);
+    let attack = (power.sqrt() - average.sqrt()).clamp(0., 0.3);
+    let height = (31. * (sustained + 0.43 * attack)).round().min(31.) as u16;
     if height == 0 {
         return 0;
     }
-    // One RGB value per column. Match the desk's blue bass, orange mids
-    // and white highs. Keep hue independent of brightness and height.
+    // Blue bass, amber midrange and white highs, with less light on the
+    // quiet parts. Preserve the three-bit channels and five-bit height.
+    let [l, m, h] = bands;
     let rgb = [
-        low + 7. * mid + 7. * high,
-        4. * low + 4. * mid + 7. * high,
-        7. * low + mid + 7. * high,
+        l + 7. * m + 7. * h,
+        4. * l + 4. * m + 7. * h,
+        7. * l + m + 7. * h,
     ];
     let max = rgb.into_iter().fold(0f32, f32::max);
+    let light = 3. + 4. * (average.sqrt() / 0.4).min(1.);
     let [r, g, b] = if max > 0. {
-        rgb.map(|v| (v * 7. / max).round() as u16)
+        rgb.map(|v| (v * light / max).round() as u16)
     } else {
-        [7; 3]
+        [light.round() as u16; 3]
     };
     (r << 13) | (g << 10) | (b << 7) | (height << 2)
 }
@@ -149,15 +260,14 @@ fn encode(i: usize, length: usize, peaks: &[u8], jpeg: &[u8]) -> Vec<Packet> {
     let mut header = packet(i, 0x35);
     header[2..4].copy_from_slice(&(count as u16).to_le_bytes());
     out.extend([header; 3]);
+    let bins = peaks.as_chunks::<4>().0;
+    let cols: Vec<_> = (0..count).map(|i| Column::sample(bins, count, i)).collect();
     for start in (0..count).step_by(19) {
         let mut p = packet(i, 0x36);
         p[6] = 19;
         p[10..14].copy_from_slice(&(start as u32).to_le_bytes());
         for j in 0..19.min(count - start) {
-            let bins = peaks.as_chunks::<4>().0;
-            let first = (start + j) * bins.len() / count;
-            let end = ((start + j + 1) * bins.len() / count).max(first + 1);
-            let v = wave_word(&bins[first..end]);
+            let v = wave_word(&cols, start + j);
             p[14 + j * 2..16 + j * 2].copy_from_slice(&v.to_le_bytes());
         }
         out.push(p);
@@ -191,18 +301,21 @@ fn write(device: &HidDevice, p: &Packet) -> Result<()> {
 #[derive(Default)]
 struct DeckUpload {
     track: Option<(Id, u64)>,
+    badge: Option<Badge>,
     key: u8,
     packets: Vec<Packet>,
     sent: usize,
     first_wave: usize,
     last_position: Option<usize>,
+    partial: bool,
 }
 impl DeckUpload {
-    fn update(&mut self, i: usize, b: &Board, desk: &Desk, refresh: bool) {
+    fn update(&mut self, i: usize, b: &Board, desk: &Desk, refresh: bool, badge: Option<Badge>) {
         let d = &b.decks[i];
         let id = d.ready().then_some(d.id);
         let track = id.map(|id| (id, d.rev));
-        if self.track == track {
+        let same = self.track == track && self.badge == badge;
+        if same {
             // Analysis and manual key changes can arrive after the first load.
             if refresh
                 && let Some(id) = id
@@ -210,21 +323,29 @@ impl DeckUpload {
             {
                 self.key = entries.get(&id).map_or(0, |e| feedback::key(&e.key));
             }
-            return;
+            if !refresh || !self.partial || self.sent < self.packets.len() {
+                return;
+            }
         }
-        self.track = track;
-        self.sent = 0;
         let wave = id
             .and_then(|key| desk.waveform(key).ok())
             .unwrap_or_default();
+        // An arriving track carries one extra byte until all its audio
+        // has landed. Replace the preview once, after the bulk transfer.
+        let partial = id.is_some() && (wave.is_empty() || !wave.len().is_multiple_of(6));
+        if same && partial && (wave.is_empty() || self.first_wave < self.packets.len()) {
+            return;
+        }
+        self.track = track;
+        self.badge = badge;
+        self.partial = partial;
+        self.sent = 0;
         // Four of the six bytes for each bin.
         let peaks = &wave[..wave.len() / 6 * 4];
         let entry = id.and_then(|key| desk.lib.lookup(key).ok());
         self.key = entry.as_ref().map_or(0, |e| feedback::key(&e.key));
-        let art = entry
-            .and_then(|entry| embedded_cover(&entry.path))
-            .and_then(|raw| thumbnail(&raw))
-            .unwrap_or_default();
+        let raw = entry.and_then(|entry| embedded_cover(&entry.path));
+        let art = thumbnail(raw.as_deref().unwrap_or_default(), badge).unwrap_or_default();
         self.packets = encode(i, d.length, peaks, &art);
         self.first_wave = self
             .packets
@@ -240,7 +361,9 @@ impl DeckUpload {
             return None;
         }
         let waves = &self.packets[self.first_wave..];
-        let at = ((position * 150. / HZ) as usize).min(waves.len() * 19 - 1);
+        let header = &self.packets[self.first_wave - 1];
+        let count = u16::from_le_bytes([header[2], header[3]]) as usize;
+        let at = ((position * 150. / HZ) as usize).min(count.saturating_sub(1));
         if self.last_position == Some(at) {
             return None;
         }
@@ -268,16 +391,21 @@ fn slice(
     refresh: bool,
     mut send: impl FnMut(&Packet) -> Result<()>,
 ) -> Result<()> {
-    let camelot = !desk.pads.lock().classic;
-    let board = desk
+    let (camelot, palette) = {
+        let pads = desk.pads.lock();
+        (!pads.classic, pads.palette)
+    };
+    let mut board = desk
         .mode
         .lock()
         .session()
         .ok()
         .map(|s| s.live.lock().mix.board)
         .unwrap_or_default();
+    let sources = desk.midi.channels();
+    feedback::project(&mut board.decks, sources);
     for (i, deck) in decks.iter_mut().enumerate() {
-        deck.update(i, &board, desk, refresh);
+        deck.update(i, &board, desk, refresh, badge_for(i, sources, palette));
         send(&state(i, &board, deck.key, camelot))?;
         if let Some(window) = deck.scroll(board.decks[i].pos) {
             send(&window)?;
@@ -511,13 +639,17 @@ mod tests {
     #[test]
     fn limited_peaks_keep_dynamics_and_match_the_desk_palette() {
         // Three similarly limited peaks, very different sustained energy.
-        let peaks = [
-            255, 60, 0, 0, 255, 160, 0, 0, 255, 0, 160, 0, 255, 0, 0, 160,
-        ];
-        let packets = encode(0, 1280, &peaks, &[]);
-        let words: [u16; 4] = std::array::from_fn(|i| {
-            u16::from_le_bytes(packets[4][14 + i * 2..16 + i * 2].try_into().unwrap())
-        });
+        let peaks: Vec<_> = [
+            [255, 60, 0, 0],
+            [255, 160, 0, 0],
+            [255, 0, 160, 0],
+            [255, 0, 0, 160],
+        ]
+        .into_iter()
+        .flat_map(|p| [p; 12])
+        .collect();
+        let waveform = jog_words(&peaks);
+        let words: [u16; 4] = std::array::from_fn(|i| waveform[12 * i + 6]);
         let height = |n: u16| (n >> 2) & 31;
         let rgb = |n: u16| [n >> 13, (n >> 10) & 7, (n >> 7) & 7];
         assert!(height(words[0]) + 6 < height(words[1]), "{words:?}");
@@ -527,6 +659,58 @@ mod tests {
         assert!(mid[0] > mid[1] && mid[1] > mid[2]);
         assert_eq!(high, [7; 3]);
         assert_eq!(&encode(0, 320, &[0; 4], &[])[4][14..16], &[0, 0]);
+    }
+    fn jog_words(peaks: &[[u8; 4]]) -> Vec<u16> {
+        encode(0, peaks.len() * 320, peaks.as_flattened(), &[])
+            .into_iter()
+            .filter(|p| p[1] == 0x36)
+            .flat_map(|p| {
+                std::array::from_fn::<_, 19, _>(|i| {
+                    u16::from_le_bytes([p[14 + i * 2], p[15 + i * 2]])
+                })
+            })
+            .take(peaks.len())
+            .collect()
+    }
+    #[test]
+    fn platter_keeps_a_quiet_lead_in_dim_and_a_limited_drop_below_the_roof() {
+        let bins = [
+            [0, 0, 0, 0],
+            [255, 55, 18, 6],
+            [255, 142, 80, 22],
+            [255, 212, 130, 54],
+            [0, 0, 0, 0],
+        ];
+        let input: Vec<_> = bins.into_iter().flat_map(|b| [b; 18]).collect();
+        let wave = jog_words(&input);
+        let height = |i: usize| (wave[i] >> 2) & 31;
+        assert_eq!(wave[0], 0);
+        assert_eq!(wave[72], 0);
+        assert!(height(26) <= 8 && height(44) >= height(26) + 7, "{wave:?}");
+        assert!(height(62) >= height(44) + 5 && height(62) < 30);
+        assert!(
+            ((wave[26] >> 7) & 7) < ((wave[62] >> 7) & 7),
+            "quiet bass must be dimmer"
+        );
+    }
+    #[test]
+    fn platter_smooths_sub_cycle_jitter_without_losing_a_drum_hit() {
+        let mut bins: Vec<_> = (0..80)
+            .map(|i| {
+                if i % 2 == 0 {
+                    [241, 162, 89, 33]
+                } else {
+                    [241, 102, 136, 47]
+                }
+            })
+            .collect();
+        bins[40] = [255, 185, 222, 65];
+        let wave = jog_words(&bins);
+        let hue = |i: usize| wave[i] >> 7;
+        let height = |i: usize| (wave[i] >> 2) & 31;
+        assert_eq!(hue(12), hue(13), "alternating bins must not flicker");
+        assert!(height(12).abs_diff(height(13)) <= 2);
+        assert!(height(40) >= height(39) + 4 && height(40) >= height(41) + 4);
     }
     #[test]
     fn highly_detailed_cover_fits_the_jog_transfer() {
@@ -541,7 +725,7 @@ mod tests {
         image::DynamicImage::ImageRgb8(rgb)
             .write_to(&mut Cursor::new(&mut input), image::ImageFormat::Png)
             .unwrap();
-        let cover = thumbnail(&input).expect("valid cover should not vanish");
+        let cover = thumbnail(&input, None).expect("valid cover should not vanish");
         assert!(cover.len() <= 255 * 122 - 3);
     }
     #[test]
@@ -632,9 +816,35 @@ mod tests {
                         .map(u16::from_le_bytes),
                 );
             }
-            assert_eq!(&wave[..75], &[0x33fc; 75]);
-            assert_eq!(&wave[75..150], &[0xffdc; 75]);
+            assert_eq!(&wave[..73], &[0x33ec; 73]);
+            assert_eq!(&wave[77..150], &[0xffec; 73]);
+            assert!(wave[74] < wave[75]);
             assert_eq!(&wave[150..], &[0; 2]);
+        }
+    }
+    #[test]
+    fn platter_badge_tracks_the_routed_deck_and_uses_its_local_colour() {
+        let mut palette = [[90, 20, 180]; 8];
+        palette[7] = [58, 220, 226];
+        let source = [4, 7, 0, 3];
+        let badge = badge_for(1, source, Some(palette));
+        assert_eq!(badge, Some((7, palette[7])));
+        assert_eq!(badge_for(0, source, None), None);
+        let blank = thumbnail(&[], badge).expect("badge without art");
+        let image = image::load_from_memory(&blank).unwrap().to_rgb8();
+        assert!(image.get_pixel(30, 120)[1] > 190);
+        assert!(image.get_pixel(120, 120)[1] < 60);
+        let other = thumbnail(&[], Some((0, palette[7]))).unwrap();
+        assert_ne!(other, blank);
+        for (n, &color) in palette.iter().enumerate() {
+            let stamped = thumbnail(&blank, Some((n, color))).unwrap();
+            assert!(stamped.len() <= 255 * 122 - 3);
+            let rgb = image::load_from_memory(&stamped).unwrap().to_rgb8();
+            assert_eq!(rgb.dimensions(), (240, 240));
+            assert!(
+                rgb.get_pixel(25, 120)[1] > 185,
+                "original art is still visible"
+            );
         }
     }
     #[test]
@@ -647,8 +857,10 @@ mod tests {
         assert!(d.scroll(0.).is_none());
         d.sent = d.packets.len();
         let p = d.scroll(74. * HZ / 150.).unwrap();
-        assert_eq!(&p[14..18], &[0xfc, 0x33, 0xdc, 0xff]);
+        assert_eq!(&p[14..18], &d.packets[7][48..52]);
+        assert_eq!(&p[18..52], &d.packets[8][14..48]);
         assert!(d.scroll(74. * HZ / 150.).is_none());
+        assert_eq!(d.scroll(HZ).unwrap()[10..14], [149, 0, 0, 0]);
         assert_eq!(d.scroll(0.).unwrap()[10..14], [0; 4]);
     }
     #[test]
@@ -656,7 +868,7 @@ mod tests {
         let source = image::RgbImage::from_pixel(480, 300, image::Rgb([12u8, 145, 226]));
         let mut bytes = Vec::new();
         JpegEncoder::new(&mut bytes).encode_image(&source).unwrap();
-        let cover = thumbnail(&bytes).unwrap();
+        let cover = thumbnail(&bytes, None).unwrap();
         assert_eq!(
             image::load_from_memory(&cover)
                 .unwrap()
@@ -678,7 +890,7 @@ mod tests {
             );
             assert_eq!(&combined[3..3 + data.len()], data);
         }
-        assert!(thumbnail(b"broken").is_none());
+        assert!(thumbnail(b"broken", None).is_none());
         assert!(
             !encode(0, 0, &[], &[])
                 .iter()

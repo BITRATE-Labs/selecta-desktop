@@ -205,7 +205,11 @@ impl Desk {
                     settings.listing.is_none()
                         && settings.listed == "Listener code off"
                         && policy["openControl"] == settings.open_control
+                        && (policy["splitDecks"] == true) == settings.split_decks.is_some()
                         && policy["autoApprove"] == settings.auto_approve
+                        && policy["askLibrary"].as_bool().unwrap_or(false) == settings.ask_library
+                        && policy["offerTheme"].as_bool().unwrap_or(false)
+                            == settings.theme.is_some()
                         && policy["requests"] == settings.requests
                         && policy["reactions"] == settings.reactions,
                     "Room permissions changed"
@@ -222,6 +226,48 @@ impl Desk {
         }
     }
 }
+#[test]
+#[ignore = "real loopback room with paced output"]
+fn optional_theme_arrives_in_a_new_djs_roster_and_can_be_withdrawn() -> Result<()> {
+    use super::sharing::tests::{enter, relay};
+    use std::time::{Duration, Instant};
+
+    fn wait_for(desk: &Arc<Desk>, expected: &Value) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            let current = desk.dispatch(json!({"cmd":"snapshot"}))?;
+            if current["room"]["group"]["settings"].get("theme") == Some(expected) {
+                return Ok(());
+            }
+            ensure!(start.elapsed().as_secs() < 10, "Room colors did not arrive");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let host = computers::tests::home(1);
+    let guest = computers::tests::home(1);
+    enter(&host.desk, "Host", &relay()?)?;
+    wait_for(&host.desk, &Value::Null)?;
+    let change = |theme| json!({"cmd":"manage","change":{"action":"theme","theme":theme}});
+    let colors = json!({"light":true,"colors":[[235,245,255],[26,29,45],[76,23,155]],
+                        "decks":([[40,100,244];8]),"vocal":[31,120,255]});
+    host.desk.dispatch(change(colors.clone()))?;
+    wait_for(&host.desk, &colors)?;
+    let invite = host
+        .desk
+        .mode
+        .lock()
+        .session()?
+        .status
+        .lock()
+        .invite
+        .clone();
+    enter(&guest.desk, "Guest", &invite)?;
+    wait_for(&guest.desk, &colors)?;
+    host.desk.dispatch(change(Value::Null))?;
+    wait_for(&guest.desk, &Value::Null)
+}
+
 // The clock is its own program. What it knows about a room must reach the
 // same log as the app, and must still do so after the app has gone.
 #[cfg(all(test, windows))]

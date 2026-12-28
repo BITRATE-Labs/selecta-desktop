@@ -1,0 +1,63 @@
+main[data-development] {
+  --dev-height: max(19px, 1.6rem);
+}
+.devBanner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  height: var(--dev-height);
+  flex: none;
+  color: #241d05;
+  background: #f7cf51;
+  font:
+    700 max(12px, 1.1rem)/1.1 "Segoe UI",
+    sans-serif;
+}
+footer .installStatus.bare {
+  flex: none;
+  padding: 0 3px 0 8px;
+  color: var(--muted);
+  gap: 5px;
+  border-left: 1px solid #424d5b;
+  border-radius: 0;
+  font-size: max(11px, 1.1rem);
+}
+footer .installStatus.bare:hover {
+  color: var(--ink);
+}
+footer:has(.installStatus) {
+  gap: clamp(4px, 2vw - 20px, 14px);
+}
+@media (max-width: 1300px) {
+  footer:has(.installStatus) > .shortcutGuide span {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  footer .installStatus.bare {
+    padding-left: 4px;
+  }
+  footer .installStatus.bare svg {
+    display: none;
+  }
+}
+.dataLocation {
+  font-size: 1.3rem;
+  color: var(--muted);
+}
+.dataLocation summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.dataLocation summary:hover {
+  color: var(--accent);
+}
+.dataLocation code {
+  display: block;
+  padding: 8px;
+  user-select: text;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  color: var(--ink);
+}

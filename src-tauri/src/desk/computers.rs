@@ -188,6 +188,7 @@ pub(super) struct Computers {
     waiting: Mutex<Option<(u64, notes::Waiting)>>,
     book: Mutex<()>,
     serving: Mutex<HashMap<String, Serving>>,
+    sending: replies::Sending,
     offer: Mutex<Option<Offer>>,
     browser: Mutex<Option<Offer>>,
     /// When the next block of any file is due during a set.
@@ -369,6 +370,7 @@ impl Transfer {
 }
 /// One connection from a paired computer. Nothing here outlives it.
 struct Reader {
+    notes: notes::Exchange,
     computer: String,
     desk: std::sync::Weak<Desk>,
     offered: Offered,
@@ -476,7 +478,7 @@ impl Desk {
         let names = self.computers.names.lock();
         names
             .iter()
-            .map(|(id, name)| json!({"id":id,"name":name,"online":self.online(id),"synced":self.computers.sync.time(id)}))
+            .map(|(id, name)| json!({"id":id,"name":name,"online":self.online(id),"synced":self.computers.sync.time(id),"legacyLists":self.computers.sync.legacy(id)}))
             .collect()
     }
     fn online(&self, id: &str) -> bool {
@@ -673,6 +675,32 @@ impl Desk {
             self.computers.ready.lock().insert(id.into(), open);
         }
     }
+    // An idle paired link reconnects by itself. Browser visits, active
+    // copies and pairing decisions would be lost on a restart.
+    pub(super) fn check_computer_work(&self) -> Result<()> {
+        use selecta_room::stage::computers::Pairing;
+        let pending = |slot: &Mutex<Option<Offer>>| {
+            matches!(
+                slot.lock().as_ref().map(Offer::state),
+                Some(Pairing::Asking { .. } | Pairing::Sharing { .. })
+            )
+        };
+        ensure!(
+            !pending(&self.computers.browser),
+            "End the browser visit before switching profiles."
+        );
+        ensure!(
+            !self.computers.sending.busy(Instant::now()),
+            "Wait for the other computer to finish copying music before switching profiles."
+        );
+        ensure!(
+            !pending(&self.computers.offer)
+                && self.computers.jobs.lock().is_empty()
+                && self.computers.coming.lock().iter().all(Option::is_none),
+            "Finish linking or copying music from another computer before switching profiles."
+        );
+        Ok(())
+    }
     /// Say goodbye, so the other computers know at once.
     pub(crate) fn leave_computers(&self) {
         self.computers.browser.lock().take();
@@ -753,7 +781,8 @@ impl Desk {
             let mut data = self.data.lock();
             for id in ids {
                 self.computers.sync.remove(id);
-                if data.catalog.heard.remove(id).is_some() {
+                let full = data.catalog.heard.remove(&notes::cursor(id));
+                if data.catalog.heard.remove(id).is_some() || full.is_some() {
                     self.save_soon();
                 }
             }

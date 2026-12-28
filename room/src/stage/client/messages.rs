@@ -13,27 +13,49 @@ impl Client {
             self.timing_copy(copy);
             return Ok(());
         }
-        let (key, page) = media::inspect(&b)?;
+        let (key, _) = media::inspect(&b)?;
+        if !self.specs.contains_key(&key) {
+            return Ok(());
+        }
+        self.downloaded(link, media::Download::read(&b, digest)?)
+    }
+
+    pub(super) fn downloaded(&mut self, link: &SessionLink, audio: media::Download) -> Result<()> {
+        let media::Download {
+            key,
+            page,
+            digest,
+            bytes: size,
+            ..
+        } = audio;
         let Some(spec) = self.specs.get(&key) else {
             return Ok(());
         };
-        media::valid(&b, spec)?;
+        audio.check(spec)?;
         let clip = &self.clips[&key];
-        if clip.page(page).is_none() {
-            clip.publish(page, media::unpack(&b)?)?;
-            clip.measure(page);
+        if let Some(sent) = clip.page(page) {
+            ensure!(
+                media::digest(&media::pack(key, page, sent)) == digest,
+                "Changed page"
+            )
+        } else {
+            clip.publish(page, audio.samples)?;
+            // Browser rooms run without workers. A full queue also falls
+            // back to measuring here so the picture always fills in.
+            if !self
+                .waveforms
+                .as_ref()
+                .is_some_and(|tx| tx.try_send((Arc::downgrade(clip), page)).is_ok())
+            {
+                clip.measure(page);
+            }
             let (pages, bytes) = self.fetched.entry(key).or_default();
-            (*pages, *bytes) = (*pages + 1, *bytes + b.len() as u64);
+            (*pages, *bytes) = (*pages + 1, *bytes + size);
             if *pages == spec.frames.div_ceil(PAGE) {
                 obtained(&self.fetched, key, "downloaded");
             }
-        } else {
-            ensure!(
-                media::digest(&media::pack(key, page, clip.page(page).unwrap())) == digest,
-                "Changed page"
-            )
         }
-        self.status.lock().group.as_mut().unwrap().received += b.len() as u64;
+        self.status.lock().group.as_mut().unwrap().received += size;
         link.control.send(&Msg::Have(key, page, digest))
     }
 
@@ -198,6 +220,9 @@ impl Client {
     }
     fn room_update(&mut self, msg: Msg) -> Result<()> {
         match msg {
+            Msg::Visits(entries) => {
+                self.status.lock().group.as_mut().unwrap().visits = entries;
+            }
             Msg::Library(from, body) => self.library_mail.lock().receive(from, body),
             Msg::LibraryRequest(from, side, id, _) => {
                 self.library_mail.lock().request(from, side, id)

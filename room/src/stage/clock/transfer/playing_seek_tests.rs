@@ -420,6 +420,62 @@ fn a_quantized_play_survives_the_arrival_and_keeps_its_beat() -> Result<()> {
     Ok(())
 }
 
+fn synced_at_start() -> Result<Clock> {
+    let (mut c, first) = rolling()?;
+    arrive(&mut c, first);
+    let second = select(&mut c, OWNER, 1, 72)?;
+    publish(&mut c, second, 0..48)?;
+    act(&mut c, OWNER, 1, Op::Sync, 1.)?;
+    Ok(c)
+}
+
+#[test]
+fn play_from_zero_waits_for_the_clock_instead_of_skipping_the_attack() -> Result<()> {
+    for quantize in [false, true] {
+        let mut c = synced_at_start()?;
+        c.advance(6_000)?;
+        let mut play = Change::new(1, Op::Play, 1.).on(&c.board.decks[1]);
+        play.next_beat = quantize;
+        let wait = c.board.press_delay(&play)?;
+        assert!(wait > 0 && wait < u64::from(RATE));
+        let lands = c.now + wait;
+        let before = c.seq;
+        send(&mut c, play)?;
+        c.advance(lands - 1)?;
+        assert!(!c.board.decks[1].playing);
+        c.advance(lands)?;
+        let d = c.board.decks[1];
+        assert_eq!((c.seq, d.pos, d.starts), (before + 1, 0., 1));
+        assert!(d.follows(1) && d.playing && !d.loose);
+        assert_eq!(c.board.decks[0].pos, lands as f64);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_synced_hot_cue_at_zero_keeps_the_attack_in_the_room() -> Result<()> {
+    let mut c = synced_at_start()?;
+    act(&mut c, OWNER, 1, Op::Play, 0.)?;
+    c.advance(6_000)?;
+    let mut pad = Change::new(1, Op::Seek, 0.).on(&c.board.decks[1]);
+    pad.hot_cue = true;
+    let wait = c.board.hot_cue_delay(&pad)?;
+    assert!(wait > 0);
+    let lands = c.now + wait;
+    let before = c.seq;
+    send(&mut c, pad)?;
+    c.advance(lands - 1)?;
+    assert_eq!(c.seq, before);
+    let mut expected = c.board;
+    expected.advance(1);
+    c.advance(lands)?;
+    assert_eq!(c.seq, before + 1);
+    assert_eq!(c.board.decks[0], expected.decks[0]);
+    let d = c.board.decks[1];
+    assert!(d.follows(1) && d.playing && d.pos < 1.001);
+    Ok(())
+}
+
 #[test]
 fn a_slip_return_waits_without_a_deadline() -> Result<()> {
     let (mut c, key) = rolling_to(8)?;

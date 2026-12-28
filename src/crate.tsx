@@ -1,4 +1,7 @@
+import { columnWidth, type ColumnSizes } from "./column-fit";
+export type { ColumnSizes } from "./column-fit";
 import { useTrackSelection } from "./track-selection";
+import { Pop } from "./widgets";
 import { PlayedContext } from "./mix-context";
 import { useTextScale } from "./display";
 import {
@@ -17,7 +20,15 @@ import { type Song, complain } from "./api";
 import { type Column, columnName } from "./layout";
 import type { Playlist } from "./music";
 import { Icon } from "./icons";
-import { acceptsPlaylist, movingRow, placeTrack } from "./track-drag";
+import {
+  acceptsPlaylist,
+  movingRow,
+  placeTrack,
+  draggedSongs,
+} from "./track-drag";
+import { canContribute, contribute } from "./collaborative-playlist";
+import { sharedMove } from "./sharing";
+import { roomOccurrence, type RoomSource } from "./shared-browser";
 import { playlistPositions } from "./playlist-additions";
 import { MissingTracks } from "./missing-tracks";
 import { useComputers } from "./computers";
@@ -26,24 +37,6 @@ export { field } from "./crate-row";
 
 export type Sort = { by: Field | "order"; desc: boolean };
 const names = { title: "Title", ...columnName };
-const widths: Partial<Record<Field, number>> = {
-  title: 120,
-  artist: 75,
-  bpm: 50,
-  key: 43,
-  plays: 71,
-  length: 60,
-  rating: 62,
-  year: 54,
-  count: 82,
-  colour: 52,
-  from: 62,
-  kind: 88,
-  comments: 180,
-  playlistNote: 180,
-  info: 230,
-};
-export type ColumnSizes = Partial<Record<Field, number>>;
 function ColumnGrip({
   field,
   onSize,
@@ -105,6 +98,14 @@ export function here(e: MouseEvent<HTMLElement>): Point {
     : { x: r.left, y: r.bottom };
 }
 
+const columnWeights: Partial<Record<Field, number>> = {
+  title: 2.2,
+  artist: 1.35,
+  album: 1.05,
+  label: 0.8,
+  genre: 0.8,
+  comments: 1.1,
+};
 function columnStyle(
   sizes: ColumnSizes,
   keys: Field[],
@@ -115,8 +116,7 @@ function columnStyle(
   row: number,
   head: number,
 ) {
-  const width = (k: Field) =>
-    sizes[k] ?? Math.ceil((widths[k] ?? 111) * (1 + (scale - 1) * 0.83));
+  const width = (k: Field) => columnWidth(k, scale, sizes);
   const digits = String(displayed?.ids.length ?? tracks).length;
   const gutter = numbers
     ? Math.ceil(
@@ -130,11 +130,7 @@ function columnStyle(
         .map((k) =>
           sizes[k]
             ? width(k) + "px"
-            : "minmax(" +
-              width(k) +
-              "px," +
-              (k === "title" ? 2.2 : k === "artist" ? 1.35 : 0.45) +
-              "fr)",
+            : "minmax(" + width(k) + "px," + (columnWeights[k] ?? 0.45) + "fr)",
         )
         .join(" "),
     "--min": keys.reduce((n, k) => n + width(k), gutter) + "px",
@@ -256,11 +252,13 @@ export const CrateRows = memo(function CrateRows({
   dropMatches,
   source,
   playlist: displayed,
+  remote,
   sorting,
   sizes,
   resize,
   numbers,
   emptyMessage,
+  afterRows,
   rows,
   all,
   missing,
@@ -280,7 +278,9 @@ export const CrateRows = memo(function CrateRows({
     pane: number;
     source: string;
     emptyMessage?: ReactNode;
+    afterRows?: ReactNode;
     playlist?: Playlist;
+    remote?: RoomSource;
     sorting: boolean;
     /** The rows before missing tracks were left out. */
     all: Song[];
@@ -306,6 +306,24 @@ export const CrateRows = memo(function CrateRows({
     const after = y - n * row >= row / 2;
     return { n, after, gap: Math.min(rows.length, n + Number(after)) };
   }
+  function roomDrop(data: DataTransfer) {
+    if (!remote || sorting) return;
+    const songs = draggedSongs(data);
+    if (!songs.length) return;
+    const origin = roomOccurrence(songs[0]);
+    if (origin?.source === remote.source) {
+      if (
+        remote.organize &&
+        remote.loaded &&
+        songs.length === 1 &&
+        songs[0].room_row &&
+        origin.version === remote.version &&
+        sort.by === "order" &&
+        !sort.desc
+      )
+        return "move";
+    } else if (canContribute(remote, songs)) return "copy";
+  }
   const showingLine = line != null;
   useLayoutEffect(() => {
     if (!showingLine) return;
@@ -321,12 +339,23 @@ export const CrateRows = memo(function CrateRows({
     return () => observer.disconnect();
   }, []);
   const selected = rows[index]?.id;
+  const geometry = useRef({ row, head, height });
   useLayoutEffect(() => {
-    const n = root.current!,
-      y = index * row;
-    if (y < n.scrollTop) n.scrollTop = y;
-    if (y + row + head > n.scrollTop + n.clientHeight)
-      n.scrollTop = y + row + head - n.clientHeight;
+    const n = root.current!;
+    if (n.clientHeight <= head) return;
+    const prior = geometry.current;
+    const resized =
+      prior.row !== row || prior.height !== height || prior.head !== head;
+    geometry.current = { row, head, height };
+    // A partial row at both edges can cost a whole track after a resize.
+    // Reveal the selection in whole rows. Scrolling stays pixel-precise.
+    const top = resized
+      ? Math.round(n.scrollTop / prior.row) * row
+      : n.scrollTop;
+    const available = Math.max(1, Math.floor((n.clientHeight - head) / row));
+    const start = Math.max(0, index - available + 1) * row;
+    const next = Math.max(start, Math.min(top, Math.max(0, index) * row));
+    if (next !== n.scrollTop) n.scrollTop = next;
     scroll(n.scrollTop);
   }, [index, row, head, height, selected]);
   // Missing rows went or came back, by a click or with their drive. The rest
@@ -367,6 +396,7 @@ export const CrateRows = memo(function CrateRows({
     positions,
     sorting,
     select,
+    remote,
   );
   const position = (n: number) => positions?.[n] ?? n;
   const keys: Field[] = ["title", ...show];
@@ -419,6 +449,13 @@ export const CrateRows = memo(function CrateRows({
       style={style}
       onScroll={(e) => scroll(e.currentTarget.scrollTop)}
       onDragOver={(e) => {
+        const drop = roomDrop(e.dataTransfer);
+        if (drop) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = drop;
+          insertion(drop === "move" ? destination(e).gap : rows.length);
+          return;
+        }
         if (!playlist || !acceptsPlaylist(e.dataTransfer, playlist)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = movingRow(e.dataTransfer, playlist)
@@ -432,6 +469,22 @@ export const CrateRows = memo(function CrateRows({
       }}
       onDrop={(e) => {
         insertion(undefined);
+        const drop = roomDrop(e.dataTransfer);
+        if (remote && drop) {
+          e.preventDefault();
+          const songs = draggedSongs(e.dataTransfer);
+          const { n, after } = destination(e);
+          const anchor = rows[n] ?? rows.at(-1);
+          if (drop === "copy") void contribute(remote, songs).catch(complain);
+          else if (anchor)
+            void sharedMove(
+              remote,
+              songs[0],
+              anchor,
+              n >= rows.length || after,
+            ).catch(complain);
+          return;
+        }
         if (!playlist || !acceptsPlaylist(e.dataTransfer, playlist)) return;
         e.preventDefault();
         const { n, after } = destination(e);
@@ -458,7 +511,7 @@ export const CrateRows = memo(function CrateRows({
           .catch(complain);
       }}
     >
-      {playlist && line != null && (
+      {(playlist || remote) && line != null && (
         <div
           className="insertionLine"
           aria-hidden
@@ -482,6 +535,47 @@ export const CrateRows = memo(function CrateRows({
       </div>
       {!rows.length && !missing && (emptyMessage ?? <p>No tracks</p>)}
       <MissingTracks id={String(pane)} count={missing} />
+      {afterRows}
+      {selection.removal && <RemoveTracks {...selection.removal} />}
     </div>
   );
 });
+
+function RemoveTracks({
+  list,
+  shared,
+  count,
+  title,
+  cancel,
+  confirm,
+}: NonNullable<ReturnType<typeof useTrackSelection>["removal"]>) {
+  return (
+    <Pop
+      title={shared ? "Remove from shared playlist?" : "Remove from playlist?"}
+      close={cancel}
+    >
+      <div className="duplicateTracks">
+        <p>
+          {count === 1 ? `“${title}”` : `${count} tracks`} will be removed from{" "}
+          “{list}”{shared ? " for everyone" : ""}. Your files will stay where
+          they are.
+        </p>
+        <div className="line">
+          <button
+            type="button"
+            data-id="cancel-remove-rows"
+            ref={(node) => {
+              if (node) node.autofocus = true;
+            }}
+            onClick={cancel}
+          >
+            Cancel
+          </button>
+          <button type="button" data-id="confirm-remove-rows" onClick={confirm}>
+            Remove
+          </button>
+        </div>
+      </div>
+    </Pop>
+  );
+}

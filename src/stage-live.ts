@@ -2,6 +2,28 @@ import { parseLayout, type Zone } from "./stage-layout.ts";
 import { frameKey } from "./stage-frame.ts";
 import type { Music } from "./stage-music";
 
+import type { VisualProgress } from "./stage-live-adapter";
+
+// A quick return to the current Take cancels a pending load without
+// starting another one. Clear its indicator immediately in that case.
+export async function withProgress<T>(
+  signal: AbortSignal,
+  load: (progress: (done: number, total: number) => void) => Promise<T>,
+  update: (progress?: VisualProgress) => void,
+) {
+  signal.throwIfAborted();
+  const clear = () => update();
+  signal.addEventListener("abort", clear, { once: true });
+  try {
+    return await load((done, total) => {
+      if (!signal.aborted) update({ done, total });
+    });
+  } finally {
+    signal.removeEventListener("abort", clear);
+    if (!signal.aborted) clear();
+  }
+}
+
 export type Show = { revision: number; layout: unknown; fadeMs: number };
 type Slot = { revision: number; controller: AbortController };
 
@@ -58,12 +80,20 @@ export class LiveProgram<T> {
     return this.active?.revision ?? 0;
   }
 
+  get outgoingRevision() {
+    return this.previous?.revision;
+  }
+
+  finishFade() {
+    this.previous?.controller.abort();
+    this.previous = this.outgoing = undefined;
+  }
+
   mix() {
     if (!this.previous) return 1;
     const elapsed = this.now() - this.start;
     if (elapsed < this.duration) return elapsed / this.duration;
-    this.previous.controller.abort();
-    this.previous = this.outgoing = undefined;
+    this.finishFade();
     return 1;
   }
 
@@ -140,6 +170,7 @@ function masksFor(zones: Zone[]) {
 
 function loadImage(
   src: string,
+  url: string,
   images: Map<string, HTMLImageElement>,
   signal: AbortSignal,
 ) {
@@ -148,7 +179,7 @@ function loadImage(
   signal.addEventListener("abort", () => img.removeAttribute("src"), {
     once: true,
   });
-  img.src = "image/" + encodeURIComponent(src);
+  img.src = url;
   return img.decode().catch(() => {
     throw Error("Cannot load " + src);
   });
@@ -192,12 +223,16 @@ export async function prepareScene(
   raw: unknown,
   signal: AbortSignal,
   calibration = false,
+  local?: (name: string, signal: AbortSignal) => Promise<string>,
+  progress?: (done: number, total: number) => void,
 ) {
   const layout = parseLayout(raw);
   const images = new Map<string, HTMLImageElement>();
   const videos = new Map<string, HTMLVideoElement>();
   const loads: Promise<void>[] = [];
   const zones = calibration ? [] : layout.zones;
+  if (local && zones.some((z) => z.content === "chrome"))
+    throw Error("This 3D logo layer needs the desktop app.");
   const masks = masksFor(zones);
   const chrome = zones.some((z) => z.content === "chrome")
     ? await import("./stage-brand").then((m) => m.loadChrome())
@@ -206,15 +241,28 @@ export async function prepareScene(
     zones.filter((z) => z.content === "shader").map((z) => z.scene),
   );
   if (shaders.size) {
-    const { checkShader } = await import("./shader/stage");
-    for (const id of shaders) loads.push(checkShader(id));
+    const { checkShaders } = await import("./shader/stage");
+    loads.push(checkShaders(shaders, signal, progress));
+  }
+  // Reserve each decoder before awaiting a browser object URL. A ribbon or
+  // repeated mask may reference the same file several times in one scene.
+  const requested = new Set<string>();
+  async function load(content: "clip" | "image", src: string) {
+    signal.throwIfAborted();
+    const url = local
+      ? await local(src, signal)
+      : (content === "clip" ? "media/" : "image/") + encodeURIComponent(src);
+    signal.throwIfAborted();
+    return content === "clip"
+      ? loadVideo(src, url, videos, signal)
+      : loadImage(src, url, images, signal);
   }
   for (const { content, src } of [...zones, ...masks]) {
-    const url = "media/" + encodeURIComponent(src);
-    if (content === "image" && !images.has(src))
-      loads.push(loadImage(src, images, signal));
-    if (content === "clip" && !videos.has(src))
-      loads.push(loadVideo(src, url, videos, signal));
+    if (content !== "image" && content !== "clip") continue;
+    const key = content + "/" + src;
+    if (requested.has(key)) continue;
+    requested.add(key);
+    loads.push(load(content, src));
   }
   if (loads.length) {
     let timeout: number | undefined;
@@ -232,11 +280,33 @@ export async function prepareScene(
       clearTimeout(timeout);
     }
   }
+  let visible = true;
+  let attempt = 0;
+  let failed = false;
   return {
     layout,
     chrome,
+    // A private preview remains mounted offscreen for phrase cues. Keep its
+    // first decoded picture but don't decode a second movie behind Program.
+    show(on: boolean) {
+      if (visible === on || signal.aborted) return;
+      visible = on;
+      const play = ++attempt;
+      for (const video of videos.values()) {
+        if (!on) video.pause();
+        else
+          void video.play().catch(() => {
+            if (attempt === play && !signal.aborted) failed = true;
+          });
+      }
+    },
     image: (src: string) => images.get(src),
-    clip: (src: string) => videos.get(src)!,
+    clip: (src: string) => {
+      const video = videos.get(src)!;
+      if (local && (failed || video.error))
+        throw Error("The video stopped decoding.");
+      return video;
+    },
   };
 }
 

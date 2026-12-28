@@ -6,6 +6,7 @@ use super::{
     *,
 };
 mod http;
+mod monitor;
 mod spout;
 use http::{image_type, missing, reply, serve};
 mod window;
@@ -102,6 +103,8 @@ pub(super) struct Link {
     outputs: Vec<spout::Output>,
     direct: Option<Arc<direct::Picture>>,
     requested: ([Need; 2], u32, bool),
+    preview: Option<monitor::Warm>,
+    temporary: bool,
     /// Why Selecta could not start one of them.
     short: [Option<String>; 2],
     /// Stands in for a graphics card without memory for a second one.
@@ -247,6 +250,8 @@ impl Link {
             outputs: vec![],
             direct: None,
             requested: ([Need::Nobody; 2], 30, false),
+            preview: None,
+            temporary: false,
             short: [None, None],
             #[cfg(test)]
             full: false,
@@ -255,25 +260,42 @@ impl Link {
     /// Draws and sends each of `VENUES` that somebody needs, and no others. If
     /// the graphics card has no memory for both, the one in use goes first.
     pub(super) fn send(&mut self, root: &Path, needs: [Need; 2], rate: u32, clear: bool) {
+        // Opening the confirmation must not activate saved Spout preferences.
+        let needs = if self.temporary {
+            [Need::Nobody; 2]
+        } else {
+            needs
+        };
         self.requested = (needs, rate, clear);
+        let preview = self.preview.as_ref().map(|p| p.venue);
         let direct = self.direct.as_ref().map(|p| p.venue);
         let mut order = [0, 1];
         order.sort_by_key(|i| std::cmp::Reverse((Some(*i) == direct, needs[*i])));
-        let wanted = |i: usize| needs[i] != Need::Nobody || Some(i) == direct;
+        let wanted = |i: usize| needs[i] != Need::Nobody || Some(i) == direct || Some(i) == preview;
         self.outputs.retain(|o| wanted(o.plan.index()));
         for i in order {
             let plan = json!({"venue":VENUES[i],"on":wanted(i),"rate":rate,"clear":clear,
                 "spout":needs[i]!=Need::Nobody});
             let mut done = self.output(root, &plan);
+            let private = needs[i] == Need::Nobody && Some(i) != direct;
+            let other = 1 - i;
             if done.is_err()
-                && direct.is_none()
-                && needs[i] > needs[1 - i]
+                && !private
                 && !self.outputs.is_empty()
+                && ((direct.is_none() && needs[i] > needs[other])
+                    || (preview == Some(other)
+                        && needs[other] == Need::Nobody
+                        && direct != Some(other)))
             {
                 self.outputs.clear();
                 done = self.output(root, &plan);
             }
-            self.short[i] = done.err().map(|e| e.to_string());
+            // Preview problems belong to the dialog, never the OBS status.
+            self.short[i] = if private {
+                None
+            } else {
+                done.err().map(|e| e.to_string())
+            };
         }
     }
     /// Changing destinations leaves the page drawing. An extra destination
@@ -454,7 +476,7 @@ impl Desk {
                                 artist: c.artist.clone(),
                                 key: c.key.clone(),
                                 loaded_by: row.loaded_by.clone(),
-                                ..Song::default()
+                                private: c.masked,
                             });
                         }
                     }
@@ -467,7 +489,27 @@ impl Desk {
                     (p.history.clone(), p.cursor)
                 };
                 let heard = history.inspect(cursor);
-                Some((heard.sound, heard.row.levels, vec![]))
+                let titles = heard
+                    .sound
+                    .decks
+                    .iter()
+                    .map(|d| {
+                        let label = history
+                            .notes
+                            .as_ref()?
+                            .tracks
+                            .iter()
+                            .find(|t| t.id == d.id && t.masked)?;
+                        Some(Song {
+                            id: d.id,
+                            title: label.title.clone(),
+                            key: label.key.clone(),
+                            private: true,
+                            ..Song::default()
+                        })
+                    })
+                    .collect();
+                Some((heard.sound, heard.row.levels, titles))
             }
         }
     }
@@ -483,6 +525,9 @@ impl Desk {
         );
         self.agent.check_action(v)?;
         let mut slot = self.stage.lock();
+        if v.get("preview").is_some() || v.get("dismiss").is_some() {
+            return self.preview_request(&mut slot, v, assets, app);
+        }
         if let Some(enable) = v.get("enable").and_then(Value::as_bool) {
             if !enable {
                 ensure!(
@@ -490,7 +535,9 @@ impl Desk {
                     "Stop the VRCDN stream first."
                 );
                 slot.take();
-            } else if slot.is_none() {
+            } else if let Some(link) = slot.as_mut() {
+                link.temporary = false;
+            } else {
                 *slot = Some(Link::start(
                     &self.root,
                     Arc::downgrade(self),
@@ -499,7 +546,7 @@ impl Desk {
                 )?);
             }
         }
-        Ok(match &*slot {
+        Ok(match slot.as_ref().filter(|s| !s.temporary) {
             None => json!({"enabled": false}),
             Some(link) => json!({"enabled": true, "url": link.addr, "clients": link.clients()}),
         })
@@ -513,15 +560,22 @@ impl Desk {
         venue: &str,
         rate: u32,
         first: bool,
+        lease: Option<u64>,
     ) -> Result<String> {
         let index = VENUES.iter().position(|v| *v == venue);
         let index = index.context("Unknown venue")?;
         if first {
             spout::share(window, index)?;
         }
-        let slot = self.stage.lock();
+        let mut slot = self.stage.lock();
+        if let Some(id) = lease {
+            slot.as_mut()
+                .context("Preview closed.")?
+                .watching(id, index)?;
+        }
         let mut outputs = slot.iter().flat_map(|link| &link.outputs);
         let output = outputs.find(|o| o.plan.index() == index);
+        ensure!(lease.is_none() || output.is_some(), "Preview unavailable.");
         Ok(output.map(|o| o.look(rate)).unwrap_or_default())
     }
     pub(crate) fn stop_stage(&self) {
@@ -568,6 +622,9 @@ impl Source for Desk {
                     None => old(i, d).is_none_or(|s| s.private),
                 };
                 let shared = room.get_mut(i).and_then(Option::take);
+                if let Some(masked) = shared.as_ref().filter(|s| s.private) {
+                    return masked.clone();
+                }
                 if let Some(e) = mine {
                     Song {
                         id: d.id,

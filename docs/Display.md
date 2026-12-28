@@ -22,15 +22,17 @@ Under **View → Text size**, choose a preset or move the slider from 80% to 225
 
 Library rows and headings grow together. Deck names and times get more room where possible. Short channel labels, pad text and transport icons have size limits so the controls still fit. For a compact screen try a single library pane. For a controller-only session try **Fill window** below.
 
-
-
 ## Read the mix in a headset
 
-1. Choose **View → Headset display**. The preview works without a headset. Choose all four decks or a pair, try **Larger text** and set **Waveforms** to 8, 16 or 32 beats.
-2. On the desktop, **Fill window** expands the preview. Press **Esc** to return to its settings.
-3. With a headset tracked in SteamVR, face where you want the display and choose **Show in SteamVR**. Use **Width**, **Distance** and **Above eye level** to position it. **Recenter** places it in front of you again.
-4. Close the settings and mix from your controller or the desktop. Return to this panel and choose **Hide panel** to stop the overlay.
+1. Open **View → Headset display**. The preview works without a headset. Choose four decks or a pair, try **Larger text** and set **Waveforms** to 8, 16 or 32 beats. **Fill window** expands the preview. Press **Esc** to return.
+2. Choose **Move & resize**. Drag the panel to move it left, right, up or down. Drag the lower right corner to resize around its center. With the panel focused, use the arrows to move and **+** or **−** to resize. Hold **Shift** for 1 cm steps. The sliders also let you set the distance. Press **Esc** or choose **Done positioning** to return to the preview.
+3. With a headset tracked in SteamVR, face where you want the display and choose **Show in SteamVR**. Adjustments take effect as you make them. **Recenter** moves the panel directly ahead of you, keeping its height, width and distance.
+4. Choose **Done** and mix from your controller or the desktop. Return to **View → Headset display → Hide panel** to stop the overlay.
 
-The panel draws directly from the mixer. It stays upright at a fixed place in your play area. It ignores grabbing, touching and pointing. No desktop capture, browser, SteamVR startup registration or game integration is required. Showing it requires a compatible running SteamVR environment and the included **OpenVR** folder. The overlay starts off each launch.
+The top strip follows the clock deck through four groups of four beats. **MASTER** marks the tempo master, **SYNC** follows the beat and **TEMPO** means the tempo is synced but the deck has moved off the beat. Key follows transposition and keyboard pads. The drop countdown switches from bars to beats in the last bar.
+
+Below each waveform, the thin strip shows the whole track. White marks your position, mint the start cue and gold the drop or loop. In a two-deck view, the footer also identifies other decks that are live or cued to headphones.
+
+The panel draws directly from the mixer. It stays upright at a fixed place in your play area and faces the position you chose when you showed or recentered it. Use the desktop preview for adjustments. The panel ignores grabbing, touching and pointing in VR. No desktop capture, browser, SteamVR startup registration or game integration is required. Showing it requires a compatible running SteamVR environment and the included **OpenVR** folder. Selecta leaves the overlay off each time it starts.
 
 The desktop preview and graphics path have software checks. The in-headset position, tracking, clarity, speed and compatibility with other overlays still need a headset test.

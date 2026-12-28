@@ -170,7 +170,7 @@ impl Book {
         };
         let before = existing.cloned();
         let prior = digest(&self.data)?;
-        let seed = digest(&json!([self.root, prior, request]))?;
+        let seed = digest(&json!([self.profile.root(), prior, request]))?;
         let key = if let Some(list) = existing {
             ensure!(
                 locked.contains(&list.key)
@@ -215,7 +215,7 @@ impl Book {
         if result != prior {
             self.save()?;
         }
-        let saved = Book::open(app.to_path_buf())?;
+        let saved = Book::open(app, &self.profile)?;
         ensure!(
             digest(&saved.data)? == result && saved.lists()?.0.contains(after),
             "Readback failed. Inspect playlists before retrying"
@@ -265,7 +265,7 @@ impl Book {
         let added = after.ids.len() - initial;
         self.data["catalog"]["playlists"] = json!(lists);
         let result = digest(&self.data)?;
-        let preview = digest(&json!([seed, result]))?;
+        let preview = digest(&json!([self.profile.revision(), seed, result]))?;
         if let Some(t) = token {
             ensure!(t == preview, "Input or collection changed. Preview again");
             self.save_ingest(&app, &prior, &result, &after)?;
@@ -285,7 +285,8 @@ fn ingest_keeps_repeated_rows_and_leaves_notes_out_of_the_reply() -> Result<()> 
     let root = app.join("Data");
     assert_eq!(selecta_room::version::data_dir(&app), root);
     fs::create_dir(&root)?;
-    let mut book = Book::open(app.clone())?;
+    let profile = super::current_profile(&app)?;
+    let mut book = Book::open(&app, &profile)?;
     let mut list = List {
         key: "mine-a".into(),
         name: "Mix".into(),
@@ -305,13 +306,13 @@ fn ingest_keeps_repeated_rows_and_leaves_notes_out_of_the_reply() -> Result<()> 
     ]});
     let preview = book.ingest(app.clone(), batch.clone(), None)?;
     let token = preview["preview"].as_str().unwrap();
-    let result = Book::open(app.clone())?.ingest(app.clone(), batch, Some(token))?;
+    let result = Book::open(&app, &profile)?.ingest(app.clone(), batch, Some(token))?;
     assert_eq!(result["added"], 1);
     assert_eq!(result["verified"], true);
     for reply in [preview, result] {
         assert!(!reply.to_string().contains("private text"));
     }
-    let saved = Book::open(app)?;
+    let saved = Book::open(&app, &profile)?;
     let after = &saved.lists()?.0[0];
     assert_eq!(after.rows.len(), 3);
     assert_eq!(&after.rows[..2], list.rows);

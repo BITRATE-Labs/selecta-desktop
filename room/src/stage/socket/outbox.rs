@@ -26,6 +26,7 @@ enum State {
     Ping,
     Pong,
     Roster,
+    Visits,
     Progress,
 }
 impl Kind {
@@ -35,6 +36,7 @@ impl Kind {
             Msg::Ping(_) => State::Ping,
             Msg::Pong(_) => State::Pong,
             Msg::Roster { .. } => State::Roster,
+            Msg::Visits(_) => State::Visits,
             Msg::Progress { .. } => State::Progress,
             Msg::History(_) | Msg::Spoken(_) => return Self::History,
             // The room's own moves (Commit) all arrive, or two mixes differ.
@@ -180,7 +182,12 @@ impl Outbox {
                     }
                 }
                 fixed |= waiting.kind.fixed();
-                if fixed && !matches!(p.kind, Kind::State(State::Roster | State::Progress)) {
+                if fixed
+                    && !matches!(
+                        p.kind,
+                        Kind::State(State::Roster | State::Visits | State::Progress)
+                    )
+                {
                     break;
                 }
             }
@@ -195,7 +202,10 @@ impl Outbox {
             (Kind::State(_) | Kind::Timing, [Some((i, false)), _]) => q.replace(i, p),
             // Large, and one comes with every move. The oldest keeps its
             // turn, so on a slow link one still gets through.
-            (Kind::State(State::Roster | State::Progress), [Some((i, _)), Some(_)]) => {
+            (
+                Kind::State(State::Roster | State::Visits | State::Progress),
+                [Some((i, _)), Some(_)],
+            ) => {
                 q.remove(i);
                 q.add(p);
             }
@@ -458,12 +468,15 @@ mod tests {
         let [Some(a), Some(b)] = ports else {
             bail!("Both lanes open")
         };
-        let bytes: Bytes = Arc::from(vec![7; PAGE * 8]);
+        // Use full-size float pages. The guest socket validates and unpacks
+        // audio before handing it to the reader, including pages in flight.
+        let samples = vec![[0.1; 2]; PAGE];
         for seq in 1..=2000 {
             a.send(&commit(seq))?;
             a.send(&progress())?;
             a.send(&Msg::Pulse(seq))?;
             if seq % 10 == 0 {
+                let bytes = media::pack(seq, 0, &samples);
                 for _ in 0..media::DEPTH {
                     b.bytes(Packet::page(seq, bytes.clone()))?;
                 }
@@ -471,7 +484,8 @@ mod tests {
             }
         }
         thread::sleep(Duration::from_millis(3500));
-        b.bytes(Packet::page(9999, Arc::from([9])))?;
+        let last = media::pack(9999, 0, &[[0.5; 2]]);
+        b.bytes(Packet::page(9999, last.clone()))?;
         let (mut seq, mut pulse, mut progress, mut pages) = (0, 0, 0, 0);
         while seq < 2000 || pulse < 2000 || pages == 0 {
             match guest.recv_timeout(Duration::from_secs(20))? {
@@ -487,8 +501,12 @@ mod tests {
                     Msg::Progress { .. } => progress += 1,
                     _ => {}
                 },
-                Input::Page(_, b, _) if *b == [9] => pages += 1,
-                Input::Page(..) => {}
+                Input::Download(_, audio) if audio.key == 9999 => {
+                    assert_eq!(audio.digest, media::digest(&last));
+                    assert_eq!(&*audio.samples, &[[0.5; 2]]);
+                    pages += 1;
+                }
+                Input::Download(_, audio) => assert_eq!(&*audio.samples, samples.as_slice()),
                 _ => bail!("The link ended"),
             }
         }

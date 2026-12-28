@@ -114,7 +114,8 @@ fn roots_scan_in_background_and_restart_without_rehashing() -> Result<()> {
     assert_eq!(state["compared"], 1);
     let list = || desk.collection()["catalog"]["linked"]["lists"][0]["ids"].clone();
     assert_eq!(list(), json!([best, second, best, first]));
-    assert!(desk.data.lock().catalog.protected(best));
+    assert_eq!(state["private"], false);
+    assert!(!desk.data.lock().catalog.protected(best));
     let look = trigger(&desk, "music_prefer", json!({"enabled":false}))?;
     assert_eq!(look["prefer"], false);
     assert_eq!(list(), json!([first, second, first, first]));
@@ -533,15 +534,27 @@ fn queued_work_reorders_by_id_and_embedded_title() {
     assert!(q.next().unwrap().1);
 }
 
+fn retag(path: &Path) -> Result<Id> {
+    let mut bytes = fs::read(path)?;
+    bytes.extend(b"id3 \x04\0\0\0tags");
+    let mut out = fs::File::create(path)?;
+    out.write_all(&bytes)?;
+    out.set_times(fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(9)))?;
+    drop(out);
+    Ok(scan(path)?.id)
+}
+
 #[test]
 fn a_retagged_file_in_a_watched_folder_keeps_its_cues_and_stays_shared() -> Result<()> {
     let (_dir, desk, _) = lab()?;
     let mut listener = sounds::Listener::default();
     let path = desk.root.join("LibraryOne/Tracks/Cove - Rain.wav");
     let old = signal(&path, 24, true)?;
+    desk.music_request("music_privacy", &json!({"enabled":true}))?;
     desk.music_request("music_add", &Value::Null)?;
     wait(&desk)?;
-    // Selecta locks what it finds by itself. The DJ shares this one.
+    assert!(desk.data.lock().catalog.protected(old));
+    // Keep new files private, except for this one deliberately shared track.
     desk.library_request("privacy", &json!({"id":old,"private":false}))?;
     desk.library_request(
         "playlist",
@@ -550,13 +563,7 @@ fn a_retagged_file_in_a_watched_folder_keeps_its_cues_and_stays_shared() -> Resu
     desk.change(|data| data.catalog.local_cue(old, 4800, Some(1), "In".into()))?;
     while listener.turn(&desk) {}
 
-    let mut bytes = fs::read(&path)?;
-    bytes.extend(b"id3 \x04\0\0\0tags");
-    let mut out = fs::File::create(&path)?;
-    out.write_all(&bytes)?;
-    out.set_times(fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(9)))?;
-    drop(out);
-    let new = scan(&path)?.id;
+    let new = retag(&path)?;
     assert_ne!(new, old);
     trigger(&desk, "music_check", Value::Null)?;
     {
@@ -583,4 +590,27 @@ fn music_status_omits_offline_and_unresolved_copies_from_both_counts() {
     bp.review.extend(["3".into(), "5".into()]);
     bp.unavailable.extend([Id([4; 32]), Id([5; 32])]);
     assert_eq!(match_counts(&bp), (2, 1));
+}
+
+#[test]
+fn old_folders_keep_their_policy_and_changing_it_does_not_unlock_existing_files() -> Result<()> {
+    let (_dir, desk, _) = lab()?;
+    desk.data
+        .lock()
+        .catalog
+        .beatport
+        .roots
+        .push(desk.root.join("LibraryOne"));
+    assert_eq!(desk.music_status()["private"], true);
+    let prior = signal(&desk.root.join("LibraryOne/Tracks/One.wav"), 16, true)?;
+    trigger(&desk, "music_check", Value::Null)?;
+    assert!(desk.data.lock().catalog.protected(prior));
+    let changed = trigger(&desk, "music_privacy", json!({"enabled":false}))?;
+    assert_eq!(changed["private"], false);
+    let other = signal(&desk.root.join("LibraryOne/Tracks/Two.wav"), 16, false)?;
+    trigger(&desk, "music_check", Value::Null)?;
+    let data = desk.data.lock();
+    assert!(data.catalog.protected(prior));
+    assert!(!data.catalog.protected(other));
+    Ok(())
 }

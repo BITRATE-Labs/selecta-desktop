@@ -41,7 +41,7 @@ impl Client {
             s.3.is_some() || now - s.2 < SETTLE_MS
         });
         for m in due {
-            if let Err(e) = self.action(link, Local::Change(Box::new(m), false)) {
+            if let Err(e) = self.action(link, Local::Change(Box::new(m), Delivery::Once)) {
                 self.notice(e)
             }
         }
@@ -59,6 +59,7 @@ impl Client {
                 m => self.message(link, m)?,
             },
             Input::Page(n, b, digest) if n == link.pair => self.receive_page(link, b, digest)?,
+            Input::Download(n, audio) if n == link.pair => self.downloaded(link, audio)?,
             Input::End(n) if n == link.pair => bail!("Connection lost"),
             _ => {}
         }
@@ -185,6 +186,7 @@ impl Client {
         let (running, gaps, held, ppm) = (g.running, g.gaps, g.held, (g.ratio() - 1.) * 1e6);
         let waits = g.waits;
         let during_play = g.during_play;
+        let waiting_for_timing = g.waiting_for_timing();
         let recovered = g.recovered;
         drop(l);
         let mut s = self.status.lock();
@@ -192,6 +194,7 @@ impl Client {
         // Browser rooms supply their own monotonic clock. std::time::Instant traps in WASM.
         v.expire_pointers(self.now());
         v.gaps = gaps;
+        v.waiting_for_timing = waiting_for_timing;
         v.waits.clear();
         v.waits
             .extend(waits.into_iter().take_while(|item| item.frames > 0));

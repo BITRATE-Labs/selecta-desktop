@@ -140,6 +140,9 @@ export function MyComputers() {
               : "Waiting"}
           </small>
           {!c.online && <small>Offline</small>}
+          {c.legacyLists && (
+            <small>Update Selecta on {c.name} to sync large playlists.</small>
+          )}
           {removing === c.id ? (
             <>
               <button onClick={() => remove(undefined)}>Keep</button>
@@ -271,7 +274,7 @@ function SyncStatus({
       )}
       {longLists > 0 && (
         <p>
-          Too long to sync ·{" "}
+          Split into smaller playlists to sync ·{" "}
           {longListNames.length
             ? longListNames.join(", ")
             : longLists.toLocaleString()}

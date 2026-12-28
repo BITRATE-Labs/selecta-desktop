@@ -16,6 +16,11 @@
   .crate {
     transition: transform 180ms ease-out;
   }
+  @starting-style {
+    .crate.enter {
+      transform: translateY(100%);
+    }
+  }
 }
 .browserTools,
 .paneCounts,
@@ -137,13 +142,17 @@ footer .paneCounts button[aria-pressed="true"] {
   color: #081816;
   background: var(--accent);
 }
-.paneGrid {
-  position: relative;
+.paneGrid,
+.paneBand {
   display: grid;
   flex: 1;
   gap: 4px;
   min-height: 0;
+  min-width: 0;
   background: #090b10;
+}
+.paneGrid {
+  position: relative;
 }
 .grip {
   position: absolute;
@@ -709,6 +718,19 @@ main[data-pane-rows][data-pane-rows] {
 .trackInfo .libraryNote.inherited {
   color: var(--muted);
 }
+.trackInfo button.libraryNote.emptyNote {
+  flex: 0 0 auto;
+  font-size: 0.93em;
+  padding-inline: 2px;
+}
+.song:is(:hover, :focus-within) .libraryNote.emptyNote::before {
+  content: "Set note";
+}
+:is(.trackInfo, .song .cell) button.libraryNote:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .libraryNoteCard {
   position: fixed;
   margin: 0;
@@ -810,6 +832,12 @@ main[data-pane-rows][data-pane-rows] {
   padding-left: 10px;
   position: relative;
 }
+.song .copyCount {
+  margin-left: 0.75em;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.9em;
+}
 .song .sleeve {
   display: inline-block;
   width: calc(var(--row-height) - 6px);
@@ -870,6 +898,22 @@ main[data-pane-rows][data-pane-rows] {
   vertical-align: calc(0.35em - 7px);
   margin-right: 4px;
 }
+.songs .resetResults {
+  position: sticky;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  padding-block: 8px 12px;
+}
+.songs .resetResults button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
 .songs p {
   font-size: 1.2rem;
   color: var(--muted);
@@ -925,6 +969,19 @@ dialog.libraryMenu {
 }
 .fieldChoices label:hover {
   background: #27323c;
+}
+.unlockTracks {
+  width: min(48rem, 76vw);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.unlockTracks p {
+  margin: 1.3rem 0;
+  line-height: 1.5;
+}
+.unlockTracks .line {
+  margin-top: 2rem;
 }
 .trackOptions {
   display: flex;
@@ -1480,6 +1537,12 @@ dialog:has(.duplicateTracks) {
   border-radius: 3px;
   min-width: 18px;
   text-align: center;
+}
+.sharedAudio {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--accent);
 }
 .libraryMenu [data-id="private-track"] svg,
 .libraryMenu [data-id="private-list"] svg,

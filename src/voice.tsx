@@ -6,7 +6,9 @@ import { Icon } from "./icons";
 import { Avatar } from "./room-people";
 import { canPickOutput, voiceDevices } from "./voice-audio";
 import { sameDevice, type Device } from "./voice-settings";
-import { eventCode, keyName, refusedKey } from "./voice-talk";
+import { backgroundKey } from "./keyboard-bindings";
+import { labelFor, useKeymap, withKey } from "./shortcuts";
+import { TalkAssignment } from "./shortcut-editor";
 import { voiceRoster } from "./voice-policy";
 import {
   blocked,
@@ -27,7 +29,6 @@ import {
   openMic,
   openOutput,
   openSheet,
-  pickKey,
   playToCrowd,
   press,
   setDeaf,
@@ -52,6 +53,7 @@ const desktop = "__TAURI_INTERNALS__" in window;
 const go = (work: Promise<unknown>) => void work.catch(complain);
 
 function TalkButton() {
+  const map = useKeymap();
   useVoice();
   const label = talk.onAir ? "On air" : blocked ? "You’re muted" : "Talk";
   const toggle = settings.style === "toggle";
@@ -69,7 +71,7 @@ function TalkButton() {
       data-hint={
         talk.onAir
           ? "Voice chat mic paused"
-          : (toggle ? "Press · " : "Hold · ") + keyName(settings.key)
+          : withKey(toggle ? "Press" : "Hold", labelFor("talk", map))
       }
       onPointerDown={(e) => {
         if (e.button !== 0 || !e.isPrimary || !byHand(e)) return;
@@ -449,52 +451,6 @@ function Pick({
     </label>
   );
 }
-function KeyPicker() {
-  const [waiting, wait] = useState(false);
-  const [error, say] = useState("");
-  useEffect(() => {
-    if (!waiting) return;
-    pickKey(true);
-    const take = (e: KeyboardEvent | MouseEvent) => {
-      // Left click still works the sheet.
-      if ("button" in e && e.button === 0) return wait(false);
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const code = eventCode(e as KeyboardEvent & MouseEvent);
-      wait(false);
-      if (code === "Escape") return;
-      if (keyName(code)) {
-        say("");
-        change({ key: code });
-      } else say(refusedKey);
-    };
-    window.addEventListener("keydown", take, true);
-    window.addEventListener("mousedown", take, true);
-    return () => {
-      pickKey(false);
-      window.removeEventListener("keydown", take, true);
-      window.removeEventListener("mousedown", take, true);
-    };
-  }, [waiting]);
-  return (
-    <div className="voiceRow">
-      <span>Key</span>
-      <button
-        type="button"
-        data-id="voice-key"
-        aria-live="polite"
-        onClick={() => wait(true)}
-      >
-        {waiting ? "Press a key or mouse button…" : keyName(settings.key)}
-      </button>
-      {error && (
-        <small className="bad" role="alert">
-          {error}
-        </small>
-      )}
-    </div>
-  );
-}
 function Range({
   label,
   value,
@@ -634,6 +590,57 @@ function VoiceSheet({ s }: { s: Snapshot }) {
     if (!joining && ready) change({ ready: true });
     openSheet("");
   };
+  function outputChoices() {
+    return (
+      <>
+        {pickOutput ? (
+          <div className="voiceRow">
+            <Pick
+              label="Headphones"
+              id="voice-output"
+              empty="Pick your headphones"
+              list={outputs}
+              value={settings.output}
+              onChange={(output) => {
+                change({ output });
+                if (call) go(openOutput());
+              }}
+            />
+            <button
+              type="button"
+              disabled={!settings.output}
+              onClick={() =>
+                go(openOutput().then((ok) => ok && sound().testSound()))
+              }
+            >
+              Play test sound
+            </button>
+          </div>
+        ) : null}
+        {(nameless || (pickOutput && !outputs.length)) && (
+          <div className="voiceRow">
+            <button
+              type="button"
+              onClick={(e) => {
+                if (byHand(e))
+                  showDevices()
+                    .then(() =>
+                      navigator.mediaDevices.dispatchEvent(
+                        new Event("devicechange"),
+                      ),
+                    )
+                    .catch(() =>
+                      say("Allow the microphone to see device names."),
+                    );
+              }}
+            >
+              Show device names
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <Pop title="Voice chat · DJs only" close={close}>
       <div className="voiceSheet" data-agent-secret>
@@ -660,51 +667,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
         </div>
         <fieldset>
           <legend>Where you hear friends</legend>
-          {pickOutput ? (
-            <div className="voiceRow">
-              <Pick
-                label="Headphones"
-                id="voice-output"
-                empty="Pick your headphones"
-                list={outputs}
-                value={settings.output}
-                onChange={(output) => {
-                  change({ output });
-                  if (call) go(openOutput());
-                }}
-              />
-              <button
-                type="button"
-                disabled={!settings.output}
-                onClick={() =>
-                  go(openOutput().then((ok) => ok && sound().testSound()))
-                }
-              >
-                Play test sound
-              </button>
-            </div>
-          ) : null}
-          {(nameless || (pickOutput && !outputs.length)) && (
-            <div className="voiceRow">
-              <button
-                type="button"
-                onClick={(e) => {
-                  if (byHand(e))
-                    showDevices()
-                      .then(() =>
-                        navigator.mediaDevices.dispatchEvent(
-                          new Event("devicechange"),
-                        ),
-                      )
-                      .catch(() =>
-                        say("Allow the microphone to see device names."),
-                      );
-                }}
-              >
-                Show device names
-              </button>
-            </div>
-          )}
+          {outputChoices()}
           {crowd && (
             <div className="voiceRow">
               <p className="amber" role="alert">
@@ -831,26 +794,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
               </div>
               {settings.mode === "push" ? (
                 <>
-                  <KeyPicker />
-                  <div className="voiceRow">
-                    {(
-                      [
-                        ["hold", "Hold"],
-                        ["toggle", "Press on, press off"],
-                      ] as const
-                    ).map(([style, title]) => (
-                      <label key={style} className="voiceCheck">
-                        <input
-                          type="radio"
-                          name="voice-style"
-                          data-id={"voice-style-" + style}
-                          checked={settings.style === style}
-                          onChange={() => change({ style })}
-                        />
-                        {title}
-                      </label>
-                    ))}
-                  </div>
+                  <TalkAssignment />
                   <details>
                     <summary>More key options</summary>{" "}
                     {settings.style === "hold" && (
@@ -864,7 +808,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                         onChange={(tail) => change({ tail })}
                       />
                     )}
-                    {desktop ? (
+                    {desktop && backgroundKey(settings.key) ? (
                       <>
                         <Check
                           label="Works in other windows"

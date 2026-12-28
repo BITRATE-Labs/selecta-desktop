@@ -5,7 +5,7 @@
 import { logoPulse } from "../logo-bars.ts";
 import type { Music } from "../stage-music";
 import { bassIn, mixer, nextLanding, type Moment } from "./mix.ts";
-import type { cells } from "./cells.ts";
+import type { cells, DeckSplit } from "./cells.ts";
 import weights from "./onset-weights.json" with { type: "json" };
 
 export type Sound = { hops: number[][]; fine: number[]; wave: number[] };
@@ -395,12 +395,12 @@ export function listener() {
     }
   }
 
-  function hearMix(ms: number, m: Music) {
+  function hearMix(ms: number, m: Music, division?: DeckSplit) {
     const ears = {
       ...{ low: lowNow, mean: lowMean, dropped: s.drops > dropsSeen },
       sinceDrop: s.dropAge,
     };
-    if (mix.frame(ms, m, ears)) {
+    if (mix.frame(ms, m, ears, division)) {
       s.drops++;
       s.dropAge = quietFor = 0;
       ownDue = 99;
@@ -541,12 +541,12 @@ export function listener() {
       for (let i = 0; i < 256; i++) feed.wave[i] = (sound.wave[i] ?? 0) / 127;
     },
     /** Call once per picture, after stage-music has read the same decks. */
-    frame(t: number, m: Music): Feed {
+    frame(t: number, m: Music, division?: DeckSplit): Feed {
       const ms = Number.isFinite(last) ? clamp(t - last, 0, 200) : 0;
       last = t;
       const gridded = grid(m);
       fillGaps(t, ms, m);
-      hearMix(ms, m);
+      hearMix(ms, m, division);
       bands(ms);
       const energy = motion(ms);
       breakdown(ms, m);

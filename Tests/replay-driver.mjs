@@ -39,6 +39,17 @@ try {
       windowsVirtualKeyCode: 37,
     });
   }
+  for (const step of ["space-play", "space-pause"]) {
+    await stage(step);
+    const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+    await call("Input.dispatchKeyEvent", { ...space, type: "rawKeyDown" });
+    await call("Input.dispatchKeyEvent", {
+      ...space,
+      type: "rawKeyDown",
+      autoRepeat: true,
+    });
+    await call("Input.dispatchKeyEvent", { ...space, type: "keyUp" });
+  }
 } finally {
   socket.close();
 }

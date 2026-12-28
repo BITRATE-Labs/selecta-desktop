@@ -67,7 +67,11 @@ function playhead(d: Deck, i: number, t: number, frame?: Anchor) {
     : d.pos;
 }
 
-export function stageTracks(demo: boolean) {
+type LocalArt = { bins?: Uint8Array; cover?: CanvasImageSource };
+export function stageTracks(
+  demo: boolean,
+  local?: (id: string) => LocalArt | undefined,
+) {
   // --- Per-deck smoothing: attack ~60 ms, release ~350 ms. No strobing.
   const level: number[] = [],
     glow: number[] = [];
@@ -148,8 +152,7 @@ export function stageTracks(demo: boolean) {
 
   const tints = new Map<string, number[] | undefined>();
   /** Two colours of a cover, once it has arrived. */
-  function tintsFor(id: string) {
-    const cover = covers.get(id);
+  function tintsFor(id: string, cover: CanvasImageSource | undefined) {
     if (cover && !tints.has(id)) {
       const small = new OffscreenCanvas(16, 16).getContext("2d")!;
       small.drawImage(cover, 0, 0, 16, 16);
@@ -189,6 +192,14 @@ export function stageTracks(demo: boolean) {
 
   function view(p: Packet, i: number, t: number, frame?: Anchor): DeckView {
     const d = p.decks[i];
+    const art = local?.(d.id);
+    // A web desk already owns these images and waveforms. Missing local art
+    // must never become a request to a relative desktop server URL.
+    const cover = local
+      ? art?.cover
+      : d.id && d.length
+        ? picture(covers, d.id, "cover/" + d.id)
+        : undefined;
     return {
       index: i,
       id: d.id,
@@ -216,10 +227,9 @@ export function stageTracks(demo: boolean) {
       low: d.eq?.[0],
       parts: d.parts,
       hasGrid: d.has_grid,
-      tints: d.private ? undefined : tintsFor(d.id),
-      bins: d.id && d.length ? binsFor(d.id) : undefined,
-      cover:
-        d.id && d.length ? picture(covers, d.id, "cover/" + d.id) : undefined,
+      tints: d.private ? undefined : tintsFor(d.id, cover),
+      bins: local ? art?.bins : d.id && d.length ? binsFor(d.id) : undefined,
+      cover,
       loop_in: d.loop_in,
       loop_out: d.loop_out,
     };

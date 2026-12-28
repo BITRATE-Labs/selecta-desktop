@@ -124,6 +124,45 @@ impl Library {
     ) -> Result<()> {
         self.prepare(entry, Some(preferred), current).map(drop)
     }
+
+    fn prepared_or_decode(
+        &self,
+        entry: &Entry,
+        speculative: bool,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(Arc<Clip>, Option<FileState>)> {
+        let staged = {
+            let mut cache = self.cache.lock();
+            cache
+                .ahead
+                .iter()
+                .position(|r| r.clip.id == entry.id)
+                .and_then(|i| cache.ahead.remove(i))
+        };
+        let stamp = if speculative || staged.is_some() {
+            Some(FileState::read(&entry.path)?)
+        } else {
+            None
+        };
+        let clip = if let Some(r) = staged.filter(|r| Some(&r.stamp) == stamp.as_ref()) {
+            r.clip
+        } else {
+            let clip = if speculative {
+                decode_bounded_while(entry, MAX_AHEAD, current)?
+            } else {
+                decode_deck(entry, current)?
+            };
+            if let Some(before) = &stamp {
+                ensure!(
+                    FileState::read(&entry.path)? == *before,
+                    "The track changed during preparation"
+                );
+            }
+            clip
+        };
+        Ok((clip, stamp))
+    }
+
     pub(super) fn prepare(
         &self,
         entry: &Entry,
@@ -155,36 +194,7 @@ impl Library {
             return Ok(c);
         }
         let needed = || current() || Arc::strong_count(&gate) > 1;
-        let staged = {
-            let mut cache = self.cache.lock();
-            cache
-                .ahead
-                .iter()
-                .position(|r| r.clip.id == id)
-                .and_then(|i| cache.ahead.remove(i))
-        };
-        let stamp = if ahead.is_some() || staged.is_some() {
-            Some(FileState::read(&entry.path)?)
-        } else {
-            None
-        };
-        let clip = if let Some(r) = staged.filter(|r| Some(&r.stamp) == stamp.as_ref()) {
-            r.clip
-        } else {
-            let limit = if ahead.is_some() {
-                MAX_AHEAD
-            } else {
-                MAX_FRAMES
-            };
-            let clip = decode_bounded_while(entry, limit, &needed)?;
-            if let Some(before) = &stamp {
-                ensure!(
-                    FileState::read(&entry.path)? == *before,
-                    "The track changed during preparation"
-                );
-            }
-            clip
-        };
+        let (clip, stamp) = self.prepared_or_decode(entry, ahead.is_some(), &needed)?;
         ensure!(needed(), "Selection changed");
         if entry.takes_grid() {
             self.measure(&clip);

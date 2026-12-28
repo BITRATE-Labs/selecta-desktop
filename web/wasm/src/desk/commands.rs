@@ -12,16 +12,15 @@ impl Desk {
             }
             "sample_open" | "sample_wave" | "sample_edit" | "sample_listen" | "sample_stop"
             | "sample_cached" => self.sample_command(cmd, v),
-            "dual" | "load_empty" | "control" => self.decks(cmd, v),
+            "dual" | "load_empty" | "control" | "play_all" => self.decks(cmd, v),
             "settings" | "midi_pickup" | "deck_setting" | "speakers" | "pads" => {
                 self.preferences(cmd, v)
             }
             "bank" | "pad" | "midi_view" => self.pad_input(cmd, v),
             "library" | "add_rows" | "desktop_closed" | "importing" | "grid_next" | "grid_done"
             | "row" | "demos" | "wanted" | "refuse" => self.files(cmd, v),
-            "edit" | "cues" | "playlist" | "analysis" | "record_phrases" | "cancel_grids" => {
-                self.markers(cmd, v)
-            }
+            "edit" | "cues" | "playlist" | "track_tags" | "analysis" | "record_phrases"
+            | "cancel_grids" => self.markers(cmd, v),
             "join" | "admitted" | "cancel_room" | "offline" => self.connection(cmd, v),
             "privacy" | "previews" | "public_rooms" | "sharing" | "pointer" | "manage" | "lead"
             | "preview" | "react" => self.room_command(cmd, v),
@@ -52,7 +51,7 @@ impl Desk {
             "build" => json!(selecta_room::version::Build::default()),
             // Desktop-only panels stay hidden: stems, ASIO, FLX, SteamVR
             // and Beatport sign-in are all off.
-            "features" => json!({"kind": "release", "on": {}, "list": []}),
+            "features" => json!({"kind": "release", "on": {"stage":true}, "list": []}),
             _ => bail!(LATER),
         })
     }
@@ -98,7 +97,12 @@ impl Desk {
             session.status.lock().role == Actor::Solo,
             "Leave the room to preview auto cues"
         );
-        session.live.lock().listen_to_cue(preview)?;
+        if v["library"] == true {
+            let clip = self.core.lib.load(preview.id)?;
+            session.live.lock().listen_to_library_cue(preview, clip)?;
+        } else {
+            session.live.lock().listen_to_cue(preview)?;
+        }
         Ok(Value::Null)
     }
 
@@ -110,8 +114,16 @@ impl Desk {
                 Value::Null
             }
             "load_empty" => return self.load_empty(v),
+            "play_all" => {
+                core.play_all(self, v)?;
+                Value::Null
+            }
             "control" => {
-                core.control(self, field(v, "change")?)?;
+                core.control_in(
+                    self,
+                    field(v, "change")?,
+                    selecta_desk::ShareOnce::requested(v)?,
+                )?;
                 Value::Null
             }
             _ => bail!(LATER),
@@ -130,6 +142,17 @@ impl Desk {
             }
             "deck_setting" => {
                 core.deck_setting(v)?;
+                Value::Null
+            }
+            "speakers" if v["listener"] == true => {
+                let value = field::<Option<f32>>(v, "value")?;
+                ensure!(
+                    value.is_none_or(|x| (0.0..=2.0).contains(&x)),
+                    "Invalid listener level"
+                );
+                self.listener_volume = value;
+                self.speakers
+                    .set(value.unwrap_or_else(|| core.preferences.get().speakers));
                 Value::Null
             }
             "speakers" => {
@@ -211,23 +234,7 @@ impl Desk {
     }
 
     fn pad_gesture(&mut self, v: &Value) -> Result<Value> {
-        let side = field(v, "side")?;
-        let slot = field(v, "slot")?;
-        // Reject a gesture that was aimed at another edit or pad page.
-        let displayed = (
-            field(v, "id")?,
-            field(v, "rev")?,
-            field(v, "bank")?,
-            field(v, "page").unwrap_or(0),
-        );
-        self.core.pad(
-            self,
-            side,
-            slot,
-            Some(displayed),
-            field(v, "down").unwrap_or(true),
-            field(v, "shift").unwrap_or(false),
-        )?;
+        self.core.pad_gesture(self, v)?;
         Ok(Value::Null)
     }
 }

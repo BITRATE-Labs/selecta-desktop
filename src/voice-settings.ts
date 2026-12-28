@@ -1,4 +1,5 @@
 // Voice chat choices on this computer. Never sent to a room.
+import { localStorage } from "./window-storage.ts";
 import { rules } from "./settings-registry.ts";
 import { accepts, defaultValue } from "./settings-values.ts";
 import { getSetting, setSettings } from "./settings-store.ts";

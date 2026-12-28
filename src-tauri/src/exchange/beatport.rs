@@ -26,6 +26,9 @@ pub struct Choices {
     pub purchases: Option<PathBuf>,
     // Existing one-time imports never opt a folder into recursive indexing.
     pub roots: Vec<PathBuf>,
+    /// Older setups added watched folders on the understanding that new
+    /// files were locked. Preserve that until the DJ changes the policy.
+    pub private_imports: Option<bool>,
     pub original_only: bool,
     pub unavailable: HashSet<Id>,
     pub automatic: BTreeMap<String, matching::Pick>,

@@ -1,39 +1,41 @@
 import {
+  createContext,
   useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import {
-  DisplayPreset,
-  presetDefaults,
-  type Layout,
-  type Update,
-  type View,
-} from "./layout";
+import { DisplayPreset, type Layout, type Update, type View } from "./layout";
+import type { LibraryPlacement } from "./workspace-splits";
 
-/** `shown` also while a closed library slides out. `away` is below the window. */
+import { layoutKey } from "./settings-values";
+import { reset } from "./reset-setting";
+
+export const SideLibrary = createContext(false);
+
+/** Keep the library mounted for the exit transition. CSS starts the entry
+ * on the first layout, so opening never waits for two more frames to paint. */
 export function useSlide(open: boolean) {
-  const [here, set] = useState(open);
+  const [state, set] = useState<"initial" | "closed" | "enter">(
+    open ? "initial" : "closed",
+  );
+  if (open && state === "closed") set("enter");
   useLayoutEffect(() => {
-    if (open) {
-      // The decks take their new size first. It moves when that is done.
-      let id = requestAnimationFrame(() => {
-        id = requestAnimationFrame(() => set(true));
-      });
-      return () => cancelAnimationFrame(id);
-    }
+    if (open || state === "closed") return;
     let waiting = true;
     const slides = document.querySelector(".crate")?.getAnimations() ?? [];
     void Promise.allSettled(slides.map((a) => a.finished)).then(
-      () => waiting && set(false),
+      () => waiting && set("closed"),
     );
     return () => {
       waiting = false;
     };
-  }, [open]);
-  return { shown: open || here, away: open !== here };
+  }, [open, state]);
+  return {
+    shown: open || state !== "closed",
+    slide: !open ? "away" : state === "initial" ? "" : "enter",
+  } as const;
 }
 
 // Stored sizes are at the default text size.
@@ -48,27 +50,67 @@ type Drag = {
   saved: number;
   grip: HTMLElement;
 };
+function dividerAxis(side: boolean, stack: boolean, upper: boolean) {
+  if (side)
+    return {
+      key: "libraryWidth",
+      min: 20,
+      max: 48,
+      label: "Resize library width",
+    } as const;
+  const label = upper
+    ? "Resize waveforms"
+    : stack
+      ? "Resize library and waveforms"
+      : "Resize library and decks";
+  return stack
+    ? ({ key: "waveHeight", min: 84, max: 360, label } as const)
+    : ({ key: "height", min: 266, max: 750, label } as const);
+}
+function dragDirection(
+  upper: boolean,
+  waveDock: Layout["waveDock"],
+  dock: LibraryPlacement,
+) {
+  return (upper ? waveDock === "below" : dock === "above" || dock === "right")
+    ? -1
+    : 1;
+}
+
 export function LibraryDivider({
   layout,
   mode,
   patch,
+  dock = "below",
   upper = false,
 }: {
   layout: Layout;
   mode: View;
   patch: Update;
+  dock?: LibraryPlacement;
   upper?: boolean;
 }) {
   const drag = useRef<Drag | null>(null);
   const preset = useContext(DisplayPreset);
   const stack = mode === "stack" && layout.detail;
-  const key = stack ? "waveHeight" : "height";
-  const min = stack ? 84 : 266,
-    max = stack ? 360 : 750;
+  const side = !upper && (dock === "left" || dock === "right");
+  const { key, min, max, label } = dividerAxis(side, stack, upper);
+  const sign = dragDirection(upper, layout.waveDock, dock);
+  const position = (e: { clientX: number; clientY: number }) =>
+    side ? e.clientX : e.clientY;
   const size = layout[key];
   const set = (v: number) =>
     patch({ [key]: Math.max(min, Math.min(max, Math.round(v))) });
   const actual = (el: HTMLElement) => {
+    if (side) {
+      const body = el.parentElement;
+      const crate = body?.querySelector(".crate");
+      return body && crate
+        ? (crate.getBoundingClientRect().width /
+            body.getBoundingClientRect().width) *
+            100
+        : size;
+    }
     const panel = el
       .closest("main")
       ?.querySelector(stack ? ".stacked" : ".performance");
@@ -87,12 +129,7 @@ export function LibraryDivider({
       stop();
       window.removeEventListener("blur", stop);
     };
-  }, [layout.locked, stack]);
-  const label = upper
-    ? "Resize waveforms"
-    : stack
-      ? "Resize library and waveforms"
-      : "Resize library and decks";
+  }, [layout.locked, stack, dock, sign]);
   const name = upper ? "resize-waves" : "resize-library";
   if (layout.locked)
     return <div aria-hidden className="divider fixed" data-id={name} />;
@@ -102,11 +139,15 @@ export function LibraryDivider({
       role="separator"
       data-id={name}
       aria-label={label}
-      aria-orientation="horizontal"
+      aria-orientation={side ? "vertical" : "horizontal"}
       aria-valuenow={size}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuetext={size + " px " + (stack ? "waveform stack" : "decks")}
+      aria-valuetext={
+        side
+          ? size + "% library"
+          : size + " px " + (stack ? "waveform stack" : "decks")
+      }
       tabIndex={0}
       onPointerDown={(e) => {
         if (e.button !== 0 || drag.current) return;
@@ -117,7 +158,7 @@ export function LibraryDivider({
         drag.current = {
           id: e.pointerId,
           grip,
-          start: e.clientY,
+          start: position(e),
           size: actual(grip),
           saved: size,
         };
@@ -125,7 +166,14 @@ export function LibraryDivider({
       onPointerMove={(e) => {
         const d = drag.current;
         if (d?.id === e.pointerId && !layout.locked)
-          set(d.size + (e.clientY - d.start) / scale());
+          set(
+            d.size +
+              (sign * (position(e) - d.start)) /
+                (side
+                  ? (d.grip.parentElement?.getBoundingClientRect().width ??
+                      window.innerWidth) / 100
+                  : scale()),
+          );
       }}
       onPointerUp={(e) => {
         if (drag.current?.id === e.pointerId) stop();
@@ -138,16 +186,22 @@ export function LibraryDivider({
           stop();
         } else if (e.key === "Home") set(min);
         else if (e.key === "End") set(max);
-        else if (e.key === "ArrowDown" || e.key === "ArrowUp")
+        else if (
+          side
+            ? e.key === "ArrowLeft" || e.key === "ArrowRight"
+            : e.key === "ArrowDown" || e.key === "ArrowUp"
+        )
           set(
             actual(e.currentTarget) +
-              (e.key === "ArrowDown" ? 1 : -1) * (e.shiftKey ? 1 : 12),
+              sign *
+                (e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1) *
+                (e.shiftKey ? 1 : side ? 3 : 12),
           );
         else return;
         e.preventDefault();
         e.stopPropagation();
       }}
-      onDoubleClick={() => set(presetDefaults(preset, mode)[key])}
+      onDoubleClick={() => reset([layoutKey(key, preset, mode)])}
     >
       <i />
     </div>

@@ -95,8 +95,13 @@ fn can_start_room(v: &Value) -> bool {
         })
     };
     v.is_null()
-        || (v.as_object().is_some_and(|o| o.len() == 8)
-            && v["version"] == 1
+        || (v.as_object().is_some_and(|o| {
+            let optional = ["askLibrary", "offerTheme", "splitDecks"];
+            o.len() == 8 + optional.iter().filter(|k| o.contains_key(**k)).count()
+                && optional
+                    .iter()
+                    .all(|k| o.get(*k).is_none_or(Value::is_boolean))
+        }) && v["version"] == 1
             && name("name")
             && name("dj")
             && [
@@ -111,14 +116,76 @@ fn can_start_room(v: &Value) -> bool {
             && (v["autoApprove"] != true || v["requests"] == true))
 }
 
+// Keep the list of allowed non-letter keys and reserved chords in one place
+// with the browser and desktop shortcut picker.
+fn valid_shortcut(name: &str, s: &str) -> bool {
+    static KEYS: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/voice-keys.json")).unwrap()
+    });
+    static EXTRA: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/shortcut-keys.json")).unwrap()
+    });
+    if s.is_empty() {
+        return true;
+    }
+    let mut code = s;
+    for m in ["Ctrl+", "Alt+", "Shift+"] {
+        code = code.strip_prefix(m).unwrap_or(code);
+    }
+    if (name.starts_with("shortcut.deck") && s != code)
+        || (code.starts_with("Mouse") && !matches!(name, "voice.key" | "shortcut.audience"))
+        || EXTRA["reserved"].as_array().unwrap().iter().any(|v| v == s)
+    {
+        return false;
+    }
+    KEYS.get(code).is_some()
+        || EXTRA["names"].get(code).is_some()
+        || code
+            .strip_prefix("Key")
+            .is_some_and(|c| matches!(c.as_bytes(), [b'A'..=b'Z']))
+        || code
+            .strip_prefix("Digit")
+            .is_some_and(|c| matches!(c.as_bytes(), [b'0'..=b'9']))
+}
+
+fn palette(v: &Value) -> bool {
+    v.as_object().is_some_and(|groups| {
+        groups.iter().all(|(key, group)| {
+            matches!(key.as_str(), "light" | "dark")
+                && group.as_object().is_some_and(|colors| {
+                    colors.iter().all(|(part, value)| {
+                        matches!(part.as_str(), "background" | "text" | "accent")
+                            && serde_json::from_value::<crate::Rgb>(value.clone()).is_ok()
+                    })
+                })
+        })
+    })
+}
+
 fn accepts(key: &str, v: &Value, row: &Value) -> bool {
     match base(key) {
-        "room.startup" => return can_start_room(v),
-        "voice.key" => {
-            static KEYS: LazyLock<Value> = LazyLock::new(|| {
-                serde_json::from_str(include_str!("../../../src/voice-keys.json")).unwrap()
+        "display.colors" => return palette(v),
+        "decks.padTabs" => {
+            return v.as_array().is_some_and(|tabs| {
+                let mut seen = BTreeSet::new();
+                tabs.len() <= crate::Bank::MODES.len()
+                    && tabs.iter().all(|tab| {
+                        tab.as_str().is_some_and(|name| seen.insert(name))
+                            && serde_json::from_value::<crate::Bank>(tab.clone()).is_ok()
+                    })
             });
-            return v.as_str().is_some_and(|s| KEYS.get(s).is_some());
+        }
+        name @ ("view.deckSlots" | "view.channelSlots" | "view.waveSlots") => {
+            return v.as_str().is_some_and(|s| {
+                if s == "auto" {
+                    return name != "view.deckSlots";
+                }
+                s.len() == 8 && (b'1'..=b'8').all(|d| s.as_bytes().contains(&d))
+            });
+        }
+        "room.startup" => return can_start_room(v),
+        name if name == "voice.key" || name.starts_with("shortcut.") => {
+            return v.as_str().is_some_and(|s| valid_shortcut(name, s));
         }
         "controller.custom" => {
             return v.as_object().is_some_and(|map| {
@@ -154,6 +221,14 @@ fn accepts(key: &str, v: &Value, row: &Value) -> bool {
         }
         "headset.pair" if !v.is_u64() => return false,
         _ => {}
+    }
+    scalar(key, v, row)
+}
+
+/// Apply the registry's ordinary field type, range and choices.
+fn scalar(key: &str, v: &Value, row: &Value) -> bool {
+    if row["hex"] == true && serde_json::from_value::<crate::Rgb>(v.clone()).is_ok() {
+        return true;
     }
     let valid = match &row["default"] {
         Value::Bool(_) => v.is_boolean(),
@@ -529,6 +604,13 @@ impl State {
 }
 
 impl Profile {
+    pub(crate) fn practice_start(&self) -> bool {
+        let state = self.current.lock();
+        let values = &state.saved.values;
+        state.settings.smart_load
+            && values.get("record.performance") != Some(&Value::Bool(true))
+            && values.get("load.practicePlay") != Some(&Value::Bool(false))
+    }
     pub fn section<T: Serialize + Default + DeserializeOwned>(&self, prefix: &str) -> T {
         let mut now = self.current.lock();
         for (k, v) in json!(T::default()).as_object().unwrap() {

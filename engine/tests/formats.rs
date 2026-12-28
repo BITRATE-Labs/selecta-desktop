@@ -6,6 +6,29 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[test]
+fn display_wave_keeps_short_hits_between_the_regular_swings() {
+    let mut audio = vec![[0.; 2]; 48000];
+    audio[1] = [1.; 2];
+    audio[119] = [-1.; 2];
+    let clip = Clip::new(Id::default(), audio);
+    // Both hits fall outside the old 84-frame glimpse in this bin.
+    assert_eq!(clip.swings[0], [128, 128]);
+    let original = clip.wave();
+    let display = clip.display_wave();
+    assert_eq!(&display[..4], b"SWV\x01");
+    assert_eq!(
+        u32::from_le_bytes(display[4..8].try_into().unwrap()) as usize,
+        clip.peaks.len()
+    );
+    assert_eq!(display[8..8 + original.len()], original);
+    let detail = &display[8 + original.len()..];
+    assert!(detail.len() <= 512000 * 2);
+    assert_eq!(&detail[..2], &[255, 128]);
+    assert!(detail[2..10].contains(&1));
+    assert_eq!(clip.wave(), original);
+}
+
 fn chunk(buf: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
     buf.extend(name);
     buf.extend((data.len() as u32).to_be_bytes());
@@ -75,6 +98,56 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+fn float_wave(channels: u16, damage: Option<usize>) -> Result<(Vec<u8>, Vec<[f32; 2]>)> {
+    let mut file = std::io::Cursor::new(Vec::new());
+    let mut audio = hound::WavWriter::new(
+        &mut file,
+        hound::WavSpec {
+            channels,
+            sample_rate: RATE,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )?;
+    let mut expected = Vec::new();
+    for i in 0..16_417 {
+        let l = (1 + i % 31) as f32 / 32.;
+        let r = if channels == 1 { l } else { -l * 0.5 };
+        audio.write_sample(if damage == Some(i) { f32::NAN } else { l })?;
+        if channels == 2 {
+            audio.write_sample(r)?;
+        }
+        expected.push([l, r]);
+    }
+    audio.finalize()?;
+    Ok((file.into_inner(), expected))
+}
+
+#[test]
+fn short_final_packets_and_damaged_float_samples_keep_their_positions() -> Result<()> {
+    const BAD: usize = 8192;
+    for channels in [1, 2] {
+        for damaged in [false, true] {
+            let (bytes, mut expected) = float_wave(channels, damaged.then_some(BAD))?;
+            let entry = scan_bytes(Path::new("float.wav"), bytes.clone())?;
+            let clip = decode_bytes(&entry, bytes, &|| true)?;
+            assert_eq!(clip.frames(), expected.len());
+            if damaged {
+                // Keep the full packet silent, even for an error in one channel.
+                let first = clip.data.iter().position(|x| *x == [0.; 2]).unwrap();
+                let end = first + clip.lost;
+                assert!(first > 0 && end < expected.len() && (first..end).contains(&BAD));
+                assert!(clip.lost > 1);
+                expected[first..end].fill([0.; 2]);
+            } else {
+                assert_eq!(clip.lost, 0);
+            }
+            assert!(clip.data == expected);
+        }
+    }
+    Ok(())
 }
 
 #[test]

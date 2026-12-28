@@ -1,200 +1,209 @@
-// The listener's lane: the songs they can hear, and nothing about decks.
-// Shared by the desk a room link opens (listen-desk.tsx) and the radio page
-// (web/src/main.tsx), which give it their own clock, names and pictures.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// The desktop listener and the radio page share the same audible mix,
+// overview and clock. A muted deck never enters the list.
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Heard,
-  heights,
   labelled,
-  nameplate,
-  ROW,
+  lanePosition,
   RULE,
   type Channel,
+  type HeardTrack,
 } from "./heard";
-import { Sea } from "./listen-sea";
+import { showPicture, type WatchPicture } from "./listen-picture";
 import { now } from "./transport-view";
 import "./listen-waves.css";
 
 export type Heading = Channel & { pos: number; length: number };
-type Named = Parameters<typeof labelled>[0];
 export type ListenSource = {
-  /** Every deck at time `t`, or undefined while no music is arriving. */
   read: (t: number) => { decks: Heading[]; master: number } | undefined;
-  /** A track's names, or undefined when the page has none for it now. */
-  song: (id: string) => Named;
-  /** Its four-byte picture. */
-  picture: (id: string) => Promise<Uint8Array>;
+  song: (id: string) => Parameters<typeof labelled>[0];
+  watch: WatchPicture;
 };
-type Row = {
-  id: string;
-  color: string;
-  label: string;
-  title: string;
-  artist: string;
-};
-// "music" is heard, but from no deck: the DJ's sampler, for example.
-type Note = "joining" | "quiet" | "music";
-type Words = { title: string; artist: string; secret?: true };
+
+type Row = Pick<HeardTrack, "id" | "label" | "color"> &
+  ReturnType<typeof labelled>;
 const say = (r: Row) =>
   r.label + ": " + r.title + (r.artist ? " by " + r.artist : "");
+const messages = {
+  joining: "Waiting for the mix…",
+  quiet: "Waiting for music",
+  music: "Live audio",
+};
+
+function Track({
+  row,
+  watch,
+  lanes,
+}: {
+  row: Row;
+  watch: WatchPicture;
+  lanes: Map<string, HTMLElement>;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const { id, color } = row;
+  const attach = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) return;
+      lanes.set(id, node);
+      return () => void lanes.delete(id);
+    },
+    [lanes, id],
+  );
+  useEffect(
+    () => showPicture(canvas.current!, id, color, watch),
+    [id, color, watch],
+  );
+  return (
+    <div
+      className="listenTrack"
+      ref={attach}
+      style={{ "--tone": color } as React.CSSProperties}
+    >
+      <div className="listenTrackHead">
+        <strong dir="auto">{row.title}</strong>
+        <span className="listenLabel">{row.label}</span>
+        {row.artist && <bdi>{row.artist}</bdi>}
+        <span className="listenTimes">
+          <span className="listenElapsed" />
+          <span className="listenDuration" />
+        </span>
+      </div>
+      <div className="listenStrip" aria-hidden>
+        <canvas ref={canvas} />
+        <div className="listenPast" />
+      </div>
+    </div>
+  );
+}
+
+function progress(node: HTMLElement, k: HeardTrack, d?: Heading) {
+  const opacity = Math.max(0.02, k.grow).toFixed(2);
+  if (Number(node.style.opacity) !== Number(opacity))
+    node.style.opacity = opacity;
+  // Keep the last actual time when this deck is ejected or replaced.
+  if (d?.id !== k.id) return;
+  const { progress, elapsed, duration } = lanePosition(d.pos, d.length);
+  const place = Math.round(progress * 10000) / 100 + "%";
+  if (node.style.getPropertyValue("--at") !== place)
+    node.style.setProperty("--at", place);
+  const time = node.querySelector(".listenElapsed")!;
+  if (time.textContent !== elapsed) time.textContent = elapsed;
+  const end = node.querySelector(".listenDuration")!;
+  if (end.textContent !== duration) end.textContent = duration;
+  // Activity follows the mix. The waveform and its scale stay fixed.
+  const level = String(Math.round(16 * k.size) / 16);
+  if (node.style.getPropertyValue("--level") !== level)
+    node.style.setProperty("--level", level);
+}
+
+function sameRows(shown: Row[], next: Row[]) {
+  return (
+    next.length === shown.length &&
+    next.every((r, i) => {
+      const old = shown[i];
+      return (
+        old.id === r.id &&
+        old.label === r.label &&
+        old.color === r.color &&
+        old.title === r.title &&
+        old.artist === r.artist
+      );
+    })
+  );
+}
 
 export function ListenWaves(source: ListenSource) {
-  const lane = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const names = useRef(new Map<string, HTMLElement>());
+  const [lanes] = useState(() => new Map<string, HTMLElement>());
   const latest = useRef(source);
   const [rows, setRows] = useState<Row[]>([]);
-  const [note, setNote] = useState<Note>("joining");
+  const [note, setNote] = useState<keyof typeof messages>("joining");
   const [spoken, speak] = useState("");
   useLayoutEffect(() => {
     latest.current = source;
   });
+  const watch = useCallback<WatchPicture>(
+    (...args) => latest.current.watch(...args),
+    [],
+  );
 
   useEffect(() => {
     const heard = new Heard();
-    const sea = new Sea(canvas.current!);
-    const calm = matchMedia("(prefers-reduced-motion: reduce)");
-    const places = new Map<string, { pos: number; length: number }>();
-    const words = new Map<string, Words>();
-    const waves = new Map<string, Float32Array | undefined>();
     let silent: Heading[] = [];
-    let mood: Note = "joining";
+    let mood: keyof typeof messages = "joining";
     let shown: Row[] = [];
-    let frame = 0,
-      last = now(),
-      empty = 0,
-      loud = 0,
-      closed = false;
-
-    function fetchWave(id: string, length: number) {
-      if (waves.has(id)) return;
-      if (waves.size >= 16) waves.delete(waves.keys().next().value!);
-      waves.set(id, undefined);
-      latest.current
-        .picture(id)
-        .then((bins) => {
-          if (!bins.length) throw Error("No picture yet");
-          waves.set(id, heights(bins, length / 48000));
-        })
-        // The wave rolls gently without one.
-        .catch(() => window.setTimeout(() => waves.delete(id), 3000));
-    }
-    function name(id: string) {
-      const song = latest.current.song(id);
-      if (song || !words.has(id)) words.set(id, labelled(song));
-      return words.get(id)!;
-    }
+    let timer = 0,
+      empty = now(),
+      loud = empty;
     function tell(next: Row[]) {
-      if (JSON.stringify(next) === JSON.stringify(shown)) return;
-      // Speak arrivals and new labels, not songs that have gone.
+      if (sameRows(shown, next)) return;
       const old = shown.map(say);
       const fresh = next.map(say).filter((x) => !old.includes(x));
-      if (fresh.length) speak(fresh.join(". "));
+      if (fresh.length || !next.length) speak(fresh.join(". "));
       shown = next;
       setRows(next);
     }
-
+    function updateNote(t: number, master: number | undefined) {
+      if (shown.length || master === undefined) empty = loud = t;
+      if (master !== undefined && master > RULE.on) loud = t;
+      if (shown.length) return;
+      let state = mood;
+      if (master === undefined) state = "joining";
+      else if (t - loud > 1500) state = "quiet";
+      else if (t - empty > 1500) state = "music";
+      if (state !== mood) setNote((mood = state));
+    }
     function step() {
-      frame = requestAnimationFrame(step);
       const t = now();
-      const dt = Math.max(0, Math.min(100, t - last));
-      last = t;
       const sound = latest.current.read(t);
       if (sound) silent = sound.decks.map((d) => ({ ...d, level: 0 }));
       heard.step(sound?.decks ?? silent, sound?.master ?? 0, t);
-      for (const d of sound?.decks ?? [])
-        if (d.id && d.playing && d.length) fetchWave(d.id, d.length);
-      for (const id of places.keys())
-        if (!heard.tracks.has(id)) {
-          places.delete(id);
-          words.delete(id);
-        }
-      const songs = [...heard.tracks].map(([id, k]) => {
-        const d = sound?.decks[k.deck];
-        const p = places.get(id) ?? { pos: 0, length: 0 };
-        // Its deck may already hold another song: let this one roll on out.
-        if (d?.id === id) Object.assign(p, { pos: d.pos, length: d.length });
-        else if (k.leaving) p.pos += 48 * dt;
-        places.set(id, p);
-        return Object.assign(k, p, {
-          wave: waves.get(id),
-          secret: !!name(id).secret,
+      const next: Row[] = [];
+      for (const [id, k] of heard.tracks) {
+        const node = lanes.get(id);
+        if (node) progress(node, k, sound?.decks[k.deck]);
+        // Refresh privacy as well as spelling, including on the way out.
+        next.push({
+          id,
+          color: k.color,
+          label: k.label,
+          ...labelled(latest.current.song(id)),
         });
-      });
-      tell(
-        songs.map(({ id, color, label }) => {
-          const { title, artist } = name(id);
-          return { id, color, label, title, artist };
-        }),
-      );
-      let top = ROW.top;
-      for (const k of songs) {
-        const { room, alpha } = nameplate(k.grow, calm.matches);
-        const el = names.current.get(k.id);
-        if (el) {
-          el.style.opacity = alpha.toFixed(3);
-          el.style.transform = `translate3d(0,${top.toFixed(1)}px,0)`;
-        }
-        top += room * ROW.height;
       }
-      sea.draw(songs, top, t, dt, calm.matches);
-      if (songs.length || !sound) empty = loud = t;
-      if (sound && sound.master > RULE.on) loud = t;
-      if (!songs.length) {
-        const next = !sound
-          ? "joining"
-          : t - loud > 1500
-            ? "quiet"
-            : t - empty > 1500
-              ? "music"
-              : mood;
-        if (next !== mood) setNote((mood = next));
-      }
+      tell(next);
+      updateNote(t, sound?.master);
+      timer = window.setTimeout(step, shown.length ? 50 : 100);
     }
     function wake() {
-      cancelAnimationFrame(frame);
-      if (!closed && !document.hidden) step();
+      window.clearTimeout(timer);
+      if (!document.hidden) step();
     }
-    const sizes = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      sea.size(width, height);
-    });
-    sizes.observe(lane.current!);
     document.addEventListener("visibilitychange", wake);
     wake();
     return () => {
-      closed = true;
-      cancelAnimationFrame(frame);
-      sizes.disconnect();
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, []);
+  }, [lanes]);
 
   return (
-    <div ref={lane} className="listenWaves" data-id="listen-waves">
-      <canvas ref={canvas} aria-hidden="true" />
-      <div className="riders" aria-hidden="true">
-        {rows.map((r) => (
-          <div
-            key={r.id}
-            className="rider"
-            ref={(el) => {
-              if (!el) return;
-              names.current.set(r.id, el);
-              el.style.setProperty("--rider", r.color);
-              return () => void names.current.delete(r.id);
-            }}
-          >
-            <strong dir="auto">{r.title}</strong>
-            <span>
-              <b>{r.label}</b>
-              {r.artist && <bdi>{r.artist}</bdi>}
-            </span>
-          </div>
-        ))}
-      </div>
-      {!rows.length && note === "joining" && (
-        <p className="seaNote">Getting the music…</p>
+    <div
+      className="listenWaves"
+      data-id="listen-waves"
+      data-count={rows.length}
+    >
+      {rows.map((row) => (
+        <Track key={row.id} row={row} watch={watch} lanes={lanes} />
+      ))}
+      {!rows.length && (
+        <p className="listenNote" role="status">
+          {messages[note]}
+        </p>
       )}
       <p className="spoken" aria-live="polite">
         {spoken}

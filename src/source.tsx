@@ -310,7 +310,11 @@ export function FolderSetup({
             />
             Keep these tracks private
           </label>
-          {!locked && <p>Room previews can send these tracks.</p>}
+          <p>
+            {locked
+              ? "Locks the tracks found in this import, including files already in the library, and any playlists copied with them."
+              : "Room previews can send these tracks. Existing locks stay in place."}
+          </p>
         </fieldset>
         <div className="line">
           {progress.active && progress.folder ? (

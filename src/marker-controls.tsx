@@ -1,3 +1,4 @@
+import type { MoveScope, MarkerDraft } from "./anatomy-edits";
 import { clock, type PhraseMarker } from "./api";
 import type { Marker } from "./markers";
 
@@ -6,6 +7,7 @@ type RangeProps = {
   at: number;
   length: number;
   fixed: boolean;
+  library?: boolean;
   go: () => void;
   move: () => void;
   setEnd: (end: number | null) => void;
@@ -16,6 +18,7 @@ export function MarkerRange({
   at,
   length,
   fixed,
+  library,
   go,
   move,
   setEnd,
@@ -31,7 +34,7 @@ export function MarkerRange({
           disabled={unavailable || m.off === "hidden"}
           onClick={go}
         >
-          Go
+          {library ? "Find" : "Go"}
         </button>
         <button
           disabled={
@@ -72,6 +75,7 @@ type DropProps = {
   at: number;
   end: number;
   primary: boolean;
+  removeBass: () => void;
   revise: (next: PhraseMarker, primary?: boolean) => void;
 };
 
@@ -80,6 +84,7 @@ export function DropControls({
   at,
   end,
   primary,
+  removeBass,
   revise,
 }: DropProps) {
   return (
@@ -91,9 +96,7 @@ export function DropControls({
         Set bass
       </button>
       {p.bass_at != null && (
-        <button
-          onClick={() => revise({ at: p.at, kind: p.kind, origin: "manual" })}
-        >
+        <button data-agent-confirm onClick={removeBass}>
           Clear bass
         </button>
       )}
@@ -101,5 +104,69 @@ export function DropControls({
         {primary ? "Primary" : "Make primary"}
       </button>
     </div>
+  );
+}
+
+export function PhrasePosition({
+  p,
+  end,
+  library,
+  go,
+  at,
+  moved,
+  move,
+  scope,
+  setScope,
+}: {
+  p: PhraseMarker;
+  end: number;
+  library?: boolean;
+  go: () => void;
+  at: number;
+  moved?: MarkerDraft;
+  move: (draft: MarkerDraft) => void;
+  scope: MoveScope;
+  setScope: (value: MoveScope) => void;
+}) {
+  return (
+    <>
+      <div className="markerRow">
+        <span>Start</span>
+        <time>{clock(p.at, true)}</time>
+        <button onClick={go}>{library ? "Find" : "Go"}</button>
+      </div>
+      <div className="markerRow">
+        <span>End</span>
+        <time>{clock(end, true)}</time>
+        {(p.origin === "detected" || p.origin === "estimated") && (
+          <small>Found by Selecta</small>
+        )}
+      </div>
+      <div className="markerRow">
+        <select
+          aria-label="Move scope"
+          value={scope}
+          onChange={(e) => setScope(e.target.value as MoveScope)}
+        >
+          <option value="one">This marker</option>
+          <option value="following">Following markers</option>
+          <option value="all">Entire track</option>
+        </select>
+        <button
+          disabled={!moved}
+          onClick={() => {
+            if (moved) {
+              move(moved);
+              setScope("one");
+            }
+          }}
+        >
+          Move here
+        </button>
+      </div>
+      {at !== p.at && !moved && (
+        <small>Move would cross another marker or the track edge.</small>
+      )}
+    </>
   );
 }

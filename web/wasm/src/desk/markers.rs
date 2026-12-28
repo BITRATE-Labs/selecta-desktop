@@ -15,6 +15,7 @@ impl Desk {
                 json!(rows.iter().map(own).collect::<Vec<_>>())
             }
             "playlist" => return self.playlist(v),
+            "track_tags" => return self.track_tags(v),
             "analysis" => self.analysis(v)?,
             "record_phrases" => return self.record_phrases(v),
             "cancel_grids" => {
@@ -23,6 +24,22 @@ impl Desk {
             }
             _ => bail!(LATER),
         })
+    }
+
+    fn track_tags(&mut self, v: &Value) -> Result<Value> {
+        let change: catalog::tags::Change = serde_json::from_value(v.clone())?;
+        let shelf = self.shelf.get_mut();
+        for track in &change.tracks {
+            let id = Id::try_from(track.key.clone()).context("Choose a local track")?;
+            ensure!(
+                !shelf.temporary.contains_key(&id),
+                "Import a local copy before tagging this track"
+            );
+        }
+        shelf.track_tags = shelf.track_tags.apply(change)?;
+        let revision = shelf.track_tags.revision;
+        self.changed();
+        Ok(json!(revision))
     }
 
     fn record_phrases(&mut self, v: &Value) -> Result<Value> {
@@ -126,6 +143,9 @@ impl Desk {
         if v["action"] == "note" {
             return self.track_note(v);
         }
+        if v["library"] == true {
+            return self.library_cues(v);
+        }
         let i = field::<usize>(v, "side")?;
         let d = self.core.prepared(i)?;
         if v["action"] == "adjacent" {
@@ -140,15 +160,24 @@ impl Desk {
                 self.row_changed(d.id);
             }
             Some("put") => return self.apply_cues(v, &d),
-            Some("go") => {
-                let key = v["key"].as_str().context("Cue not found")?;
-                let jump =
-                    catalog::cue_jump(&self.shelf.lock().local, std::iter::empty(), i, &d, key)?;
-                self.core.control(self, jump)?;
-            }
+            Some("go") => return self.go_to_cue(v, i, &d),
             _ => bail!("Unknown cue action"),
         }
         Ok(Value::Null)
+    }
+
+    fn go_to_cue(&mut self, v: &Value, i: usize, d: &Deck) -> Result<Value> {
+        let key = v["key"].as_str().context("Cue not found")?;
+        let jump = catalog::cue_jump(&self.shelf.lock().local, std::iter::empty(), i, d, key)?;
+        self.core.control(self, jump)?;
+        Ok(Value::Null)
+    }
+
+    fn library_cues(&mut self, v: &Value) -> Result<Value> {
+        ensure!(v["action"] == "put", "Load this track to use deck controls");
+        let (d, _) = self.core.library_editor(v)?;
+        Self::check_edit(v, &d)?;
+        self.apply_cues(v, &d)
     }
 
     fn check_edit(v: &Value, d: &Deck) -> Result<()> {
@@ -176,6 +205,11 @@ impl Desk {
     /// the clip when it decoded it, so nothing heavy runs here.
     fn analysis(&mut self, v: &Value) -> Result<Value> {
         let id: Id = field(v, "id")?;
+        if v["library"] == true {
+            let inputs =
+                catalog::PhraseInputs::new(self.shelf.lock().local.get(&id), std::iter::empty());
+            return self.core.library_analysis(v, inputs);
+        }
         let rev: u64 = field(v, "rev")?;
         let side: usize = field(v, "side")?;
         ensure!(side < DECKS, "Choose a deck");

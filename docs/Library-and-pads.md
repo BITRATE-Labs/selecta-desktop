@@ -25,8 +25,8 @@ flowchart TD
     G --> I[Refresh the original and keep local additions]
 ```
 
-- **My playlists** carry the music-list icon. Linked Rekordbox playlists carry a blue list-and-link icon. Selecta never changes the linked XML.
-- **My playlists** let you move any row. Right-click and choose **Remove this row** to remove just one occurrence. **Undo**, or **Ctrl+Z**, puts removed rows back while the message shows.
+- Choose the **Selecta** logo above the playlist search to jump to your playlists. If you have none yet, click **+** on the Selecta row to create one. Linked Rekordbox playlists have a blue list-and-link icon. Selecta leaves the linked XML unchanged.
+- In a **Selecta** playlist, select tracks, press **Delete** and choose **Remove**. **Escape** cancels. To remove one occurrence, right-click and choose **Remove this row**. **Undo** or **Ctrl+Z** puts the removed rows back while the message shows.
 - **Linked playlists** show a **+** for each track you add in Selecta. Drag those rows to reposition them or right-click and choose **Remove local addition**. Your original library stays unchanged. A row from the list itself cannot be dropped back into it, so no duplicate appears. To rearrange the original rows too, choose **Copy to my playlists** from the Rekordbox playlist menu.
 - **#** shows the position in the playlist, including repeated tracks. Sorting and searching keep these numbers. Click **#** to return to playlist order. Placing a track between rows also returns that pane to playlist order and keeps its filters. Right-click the header and clear **# Position** to hide the numbers in that pane.
 
@@ -40,13 +40,13 @@ Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Tu
 
 The top row of Beat Jump page 1 jumps back or forward one beat and four beats. The second row does the same for 16 and 64. The unit is a **beat**. A jump of 16 moves four bars in 4/4. Page 2 starts at ±2, ±8, ±32 and ±128. The editor saves both sets separately. Eight modes and two pages share these pads. The [DDJ-FLX10 guide](DDJ-FLX10.md) covers the physical shortcuts and on-screen equivalents. Switching banks changes the labels without starting a track.
 
-The first press on an empty hot cue stores the current position. Pressing a saved pad jumps to that position. A paused deck stays paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
+The first press on an empty hot cue stores the current position. Pressing a saved pad plays from that position. Hold **Shift** to jump there and keep a paused deck paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
 
 The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Smart Snap sits above Play by default. Change it under Layout → Play and Cue. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
 
 ## Cut a sample
 
-1. Select a track and open **Decks → Sampler**. Or use **Open file**, search your library or choose a deck under **From deck** to begin near its playhead. The highlighted deck and track name show which source you picked. Use the original file on this computer. Check its tempo and first beat in **Grid & cues** if the lines miss the downbeat.
+1. Select a track and open **Decks → Sampler**. Or use **Open file**, search your library or choose a deck under **From deck** to begin near its playhead. The highlighted deck and track name show which source you picked. Use the original file on this computer. Check its tempo and first beat in **Edit track → Beatgrid** if the lines miss the downbeat.
 2. Click **In** and **Out** in turn. Drag each edge or move the selected one with the arrow buttons. Scroll over the waveform to zoom or use **−** and **+** beside the beat count. Drag either end of the small viewing window for finer zoom. Drag its middle sideways to scan, up to zoom in and down to zoom out. These controls leave In and Out in place. **Snap** moves in steps of 64, 16, 4 or 1 beat as you zoom in. Shift-drag to pan. Use **Free** between beats or **Whole file** for a short sound. A sound can last up to 128 seconds.
 3. Press **Preview in cue** to listen through separate headphones. On a single output, preview only while practicing with the mix stopped and recording off.
 4. Pick **1–8** or **9–16**, then a pad. Name the cut and choose **Save to pad**. Select **Sampler** on any deck and tap the pad to play. Use **Edit cut** to change it or **Clear pad** to remove it. Pressing an empty pad opens the editor. The sampler has a shared level, its own headphone cue and a **Stop all** button.
@@ -152,7 +152,7 @@ Use local folders on their own or follow a [Rekordbox collection](Rekordbox.md).
 | You hide an imported hot cue | That pad stays hidden for this edit until you restore it. The source is unchanged. |
 | A memory cue moves upstream | Its new position is a new mark. A rename at the same position preserves its hidden state. |
 | You change only the starting cue | That starting point stays local. The artist, key and unedited fields follow the next refresh. Tempo and the first beat stay together as a grid. |
-| You hide an imported cue used as a start | The cue leaves the pad. The starting position is a separate setting in **Grid & cues**. |
+| You hide an imported cue used as a start | The cue leaves the pad. The starting position is a separate setting in **Edit track → Beatgrid**. |
 | A source playlist changes | Your additions follow the original row you chose, or go to the end if it disappears. An independent copy keeps its own order. |
 | You replace a file with a different edit | The new audio gets its own identity. Old cues and recordings keep referring to the original bytes. |
 | A refresh fails | The last successful collection remains available. Missing or unsupported tracks are identified. |

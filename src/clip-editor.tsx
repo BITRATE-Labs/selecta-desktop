@@ -9,7 +9,7 @@ import {
   type Range,
 } from "./sample-grid";
 import "./clip-editor.css";
-import { clipOutput, type ClipOutput } from "./clip-output";
+import { clipOutput, followClip, type ClipOutput } from "./clip-output";
 
 type Recording = Sound & { focus: number; started?: number | null };
 type Output = { path: string; frames: number; attenuation: number };
@@ -115,23 +115,21 @@ export function ClipEditor({ name, at, s, close }: Props) {
     if (range) void play(playing ? undefined : range.start);
   };
   useEffect(() => {
-    if (!started) return;
-    let active = true;
-    let timer = 0;
-    const read = () =>
-      void send<number | null>("clip_at", { id })
-        .catch(() => null)
-        .then((at) => {
-          if (!active) return;
-          seek(at ?? undefined);
-          if (at == null) watch(0);
-          else timer = window.setTimeout(read, 32);
-        });
-    read();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
+    if (!started || !id) return;
+    return followClip(
+      id,
+      (message) => {
+        if (started !== turn.current) return;
+        warn(message);
+        seek(undefined);
+        watch(0);
+      },
+      (at) => {
+        if (started !== turn.current) return;
+        seek(at ?? undefined);
+        if (at == null) watch(0);
+      },
+    );
   }, [started, id]);
   function changed() {
     void play();
@@ -160,7 +158,12 @@ export function ClipEditor({ name, at, s, close }: Props) {
     }
   }
   return (
-    <Pop title="Clip recording" close={busy ? () => {} : close} space={toggle}>
+    <Pop
+      title="Clip recording"
+      close={close}
+      dismissal={busy ? "locked" : "explicit"}
+      space={toggle}
+    >
       <div
         className="sampleEditor recordingClip"
         onKeyDown={(e) => {

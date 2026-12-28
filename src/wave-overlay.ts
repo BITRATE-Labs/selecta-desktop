@@ -1,5 +1,6 @@
+import { phraseSymbols, phraseBar } from "./phrase-symbol";
 import type { Lane } from "./wave-painter";
-import { cueColors, cuePaths, type CueArt } from "./cue-art";
+import { cueColor, cueText, cuePaths, type CueArt } from "./cue-art";
 import {
   mixDiamonds,
   noteFont,
@@ -49,6 +50,7 @@ function sameSection(a: WaveSection, b: WaveSection) {
     a.at === b.at &&
     a.label === b.label &&
     a.kind === b.kind &&
+    a.phase === b.phase &&
     a.origin === b.origin &&
     a.diamond === b.diamond &&
     a.bass_at === b.bass_at
@@ -73,6 +75,8 @@ function sameOverlay(a: Lane, b: Lane) {
     a.loopPin === b.loopPin &&
     a.loop_in === b.loop_in &&
     a.loop_out === b.loop_out &&
+    a.vocalColor === b.vocalColor &&
+    sameRows(a.vocals, b.vocals, (x, y) => x[0] === y[0] && x[1] === y[1]) &&
     sameRows(a.notes, b.notes, sameNote) &&
     sameRows(a.sections, b.sections, sameSection) &&
     sameRows(a.points, b.points, samePoint)
@@ -160,14 +164,16 @@ export class WaveOverlay {
     const x = (v: number) => ((v - from) * w) / span;
     const view = { ctx, lane, x };
     paintLoop(view, from);
+    if (lane.vocals?.length) paintVocals(view, lane.vocals);
     paintPin(view, from);
     const marks = this.marks(lane, from);
+    // Cues and notes at the same beat stay above the phrase line.
+    paintSections(view, marks, this.labels);
     if (markers) {
       if (marks.notes) paintNotes(view, marks.notes);
       else paintPoints(view, marks.points);
       paintCue(view);
     }
-    paintSections(view, marks, this.labels);
     if (!markers) return;
     if (!lane.overview && marks.notes)
       for (const n of marks.notes) {
@@ -197,7 +203,7 @@ function cueSymbol(
   ctx.fillStyle = "#080d13ed";
   if (!onTag) ctx.fillRect(-1, -1, size + 2, size + 2);
   ctx.scale(size / 24, size / 24);
-  ctx.strokeStyle = onTag ? "#0b1019" : cueColors[art.ink];
+  ctx.strokeStyle = onTag ? cueText(art.ink) : cueColor(art.ink);
   ctx.lineWidth = 2.6;
   ctx.lineJoin = ctx.lineCap = "round";
   ctx.stroke(path);
@@ -212,19 +218,37 @@ function drawTag(ctx: Context, n: Tag, px: number, h: number) {
     mid = y + height / 2 + 0.5;
   ctx.fillStyle = "#0b1019";
   ctx.fillRect(x - 1, y - 1, n.width + 3, height + 2);
-  ctx.fillStyle = cueColors[n.art.ink];
+  ctx.fillStyle = cueColor(n.art.ink);
   ctx.fillRect(x, y, n.head, height);
   cueSymbol(ctx, n.art, x + 4, y + (height - size) / 2, size, true);
   ctx.textBaseline = "middle";
   if (n.name) {
     ctx.font = noteFont(thin, true);
-    ctx.fillStyle = "#0b1019";
+    ctx.fillStyle = cueText(n.art.ink);
     ctx.fillText(n.name, x + size + 8, mid);
   }
   if (n.note) {
     ctx.font = noteFont(thin, false);
     ctx.fillStyle = "#f3f5ff";
     ctx.fillText(n.note, x + n.head + 6, mid);
+  }
+}
+
+// Give the pink strip a dark edge in both RGB and three-band views. Keep
+// the body of the trace clear even on a compact stack of eight decks.
+function paintVocals(
+  { ctx, lane: { w, h, vocalColor }, x }: View,
+  ranges: [number, number][],
+) {
+  const height = h < 32 ? 2 : 3;
+  for (const [start, end] of ranges) {
+    const left = Math.max(0, Math.floor(x(start)));
+    const right = Math.min(w, Math.ceil(x(end)));
+    if (left >= right) continue;
+    ctx.fillStyle = "#080f18";
+    ctx.fillRect(left, 0, right - left, height + 1);
+    ctx.fillStyle = vocalColor ?? "#469fff";
+    ctx.fillRect(left, 0, right - left, height);
   }
 }
 
@@ -303,53 +327,55 @@ function paintBass(ctx: Context, px: number, bass: number, h: number) {
   ctx.fillRect(Math.max(0, px), h - 2, bass - Math.max(0, px), 1);
 }
 
-function paintDiamond(
-  { ctx, lane: { overview, w } }: View,
+function paintPhrase(
+  { ctx, lane: { overview, w, h } }: View,
   px: number,
   ink: string,
   p: WaveSection,
 ) {
-  const r = overview ? 3.5 : 5;
-  const cx = Math.min(w - r - 1, Math.max(r + 1, px));
-  ctx.beginPath();
-  ctx.moveTo(cx, 1);
-  ctx.lineTo(cx + r, 1 + r);
-  ctx.lineTo(cx, 1 + 2 * r);
-  ctx.lineTo(cx - r, 1 + r);
-  ctx.closePath();
-  ctx.fillStyle = p.origin === "manual" ? ink : "#08101a";
-  ctx.fill();
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-}
-
-function coveredDiamond(
-  { x, lane: { h } }: View,
-  notes: Tag[] | undefined,
-  px: number,
-) {
-  return notes?.some(
-    (n) =>
-      n.width &&
-      (!n.bottom || h < 30) &&
-      x(n.at) - 6 < px &&
-      x(n.at) + n.width + 6 > px,
-  );
+  const { left, thickness, arm } = phraseBar(p.phase, px, w, overview);
+  const alpha = ctx.globalAlpha;
+  // A narrow dark edge keeps even a one-pixel phrase visible on white peaks.
+  ctx.fillStyle = "#070d18a6";
+  ctx.fillRect(left - 1, 0, thickness + 2, h);
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = alpha * (p.origin === "manual" ? 1 : arm ? 0.96 : 0.8);
+  ctx.fillRect(left, 0, thickness, h);
+  if (arm) {
+    const start = arm > 0 ? left + thickness : left;
+    ctx.fillRect(start, 0, arm, thickness);
+    ctx.fillRect(start, h - thickness, arm, thickness);
+  }
+  ctx.globalAlpha = alpha;
 }
 
 function coveredLabel(
   { x, lane: { h } }: View,
   notes: Tag[] | undefined,
-  p: WaveSection,
   left: number,
+  right: number,
 ) {
   return notes?.some(
     (n) =>
       (!n.bottom || h < 34) &&
-      n.at < p.at &&
+      x(n.at) - 4 < right &&
       x(n.at) + Math.max(6, n.width) + 4 > left,
   );
+}
+
+function sectionLabelX(lane: Lane, p: WaveSection, px: number, width: number) {
+  const { w, h } = lane;
+  // On short stacked lanes a label can cover much of a beat. Keep
+  // labels whole and leave the needle clear without moving the marker.
+  const needle =
+    !lane.overview && h < 50 ? w * (lane.playhead ?? 0.5) : -Infinity;
+  const fits = (left: number) =>
+    left >= 0 &&
+    left + width <= w &&
+    (left >= needle + 6 || left + width <= needle - 6);
+  let left = px - width - (p.phase === "end" ? 11 : 7);
+  if (!fits(left)) left = px + (p.phase === "start" ? 11 : 7);
+  return fits(left) ? left : undefined;
 }
 
 function paintSections(view: View, marks: Marks, labels: Map<string, number>) {
@@ -361,20 +387,24 @@ function paintSections(view: View, marks: Marks, labels: Map<string, number>) {
   ctx.textBaseline = "top";
   let previous = -Infinity;
   for (const { p, px, bass } of visibleSections(marks, x)) {
-    const ink = p.kind === "drop" ? "#e2baff" : "#aee6f0";
+    const ink = phraseSymbols[p.phase].ink;
     if (bass != null) paintBass(ctx, px, bass, h);
     if (px < 0 || px > w) continue;
-    if (p.diamond && !coveredDiamond(view, notes, px))
-      paintDiamond(view, px, ink, p);
+    if (p.diamond) paintPhrase(view, px, ink, p);
     if (!p.label || h < 20) continue;
     const width = labels.get(p.label)!;
-    const left = px - width - 7;
-    if (left < previous + 4 || coveredLabel(view, notes, p, left)) continue;
+    const left = sectionLabelX(lane, p, px, width);
+    if (
+      left === undefined ||
+      left < previous + 4 ||
+      coveredLabel(view, notes, left, left + width)
+    )
+      continue;
     ctx.fillStyle = "#08101aeb";
     ctx.fillRect(left, 0, width, font + 4);
     ctx.fillStyle = ink;
     ctx.fillText(p.label, left + 3, 1);
-    previous = px;
+    previous = Math.max(px, left + width);
   }
 }
 
@@ -439,7 +469,7 @@ function paintNotes(view: View, notes: Tag[]) {
   const { ctx, lane, x } = view;
   const { w, h } = lane;
   for (const n of notes) {
-    const color = cueColors[n.art.ink];
+    const color = cueColor(n.art.ink);
     const px = x(n.at);
     const end = n.end != null ? x(n.end) : 0;
     if (!lane.overview && n.end != null && n.end > n.at && px < w && end > 0) {
@@ -454,7 +484,7 @@ function paintNotes(view: View, notes: Tag[]) {
 }
 
 function pointColor({ art, hot }: Point) {
-  if (art) return cueColors[art.ink];
+  if (art) return cueColor(art.ink);
   return hot ? "#ffa849" : "#ff516d";
 }
 
@@ -485,17 +515,22 @@ function paintPoints(view: View, points: Point[]) {
 function paintMix({ ctx, lane, x }: View, tags: NonNullable<Lane["mixTags"]>) {
   const { w, h } = lane;
   const dots = mixDiamonds(tags, x, w, h, lane.overview ? 3.5 : 5);
-  for (const { x: px, y: py, radius, color } of dots) {
+  for (const { x: px, y: py, radius, color, offMaster } of dots) {
     ctx.beginPath();
     ctx.moveTo(px, py - radius);
     ctx.lineTo(px + radius, py);
     ctx.lineTo(px, py + radius);
     ctx.lineTo(px - radius, py);
     ctx.closePath();
-    ctx.fillStyle = color;
+    ctx.fillStyle = offMaster ? "#080b10" : color;
     ctx.strokeStyle = "#080b10";
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = offMaster ? 3 : 1.5;
     ctx.fill();
     ctx.stroke();
+    if (offMaster) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
   }
 }

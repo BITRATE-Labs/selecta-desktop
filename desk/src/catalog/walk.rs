@@ -31,19 +31,38 @@ impl Walk<'_> {
         (cue.slot.is_some() && self.stops.stop_hot) || (cue.is_memory() && memory)
     }
 
-    fn landmarks(&self, d: &Deck, mut seek: impl FnMut(f64)) {
+    fn landmarks(&self, d: &Deck, mine: Option<&Edits>, mut seek: impl FnMut(f64)) {
         if self.stops.stop_memory {
-            seek(d.marks.cue);
+            // An import can also seed the start and drop. Do not visit the
+            // same memory twice. A separately set transport mark stays exact.
+            let stop = |field, at: f64| {
+                if mine.is_some_and(|edits| {
+                    edits.pinned.contains(&Field::Grid) && !edits.pinned.contains(&field)
+                }) && let Some(beat) = self
+                    .phrases
+                    .and_then(|p| p.memory_beat(d, at.round() as u64))
+                {
+                    return beat as f64;
+                }
+                at
+            };
+            seek(stop(Field::Cue, d.marks.cue));
             if d.marks.drop > 0. {
-                seek(d.marks.drop);
+                seek(stop(Field::Drop, d.marks.drop));
             }
         }
-        if self.stops.stop_sections
-            && let Some(p) = self.phrases
+        if let Some(p) = self.phrases
             && (p.id, p.rev) == (d.id, d.rev)
         {
-            for &at in &p.sections {
-                seek(at as f64);
+            for (enabled, marks) in [
+                (self.stops.stop_sections, &p.sections),
+                (self.stops.stop_phrases, &p.phrases),
+            ] {
+                if enabled {
+                    for &at in marks {
+                        seek(at as f64);
+                    }
+                }
             }
         }
     }
@@ -106,7 +125,7 @@ pub fn adjacent<'a>(
         }
     }
     if !hot_only {
-        walk.landmarks(d, |at| offer(at, None));
+        walk.landmarks(d, mine, |at| offer(at, None));
     }
     if let Some(notes) = notes {
         note_positions(notes, mine, missing, |at| offer(at, None));

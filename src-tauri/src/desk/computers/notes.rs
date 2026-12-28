@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 mod items;
 mod links;
 mod pages;
+mod pieces;
+pub(super) use pieces::{Exchange, cursor};
+#[cfg(test)]
+mod large_tests;
 #[cfg(test)]
 mod tests;
 use items::Track;
@@ -17,6 +21,10 @@ pub(super) type Waiting = (usize, usize, Vec<String>);
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Page {
     heard: Mark,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    full: Option<Mark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    piece: Option<pieces::Piece>,
     upto: Mark,
     tracks: Vec<Item>,
     lists: Vec<lists::SentList>,

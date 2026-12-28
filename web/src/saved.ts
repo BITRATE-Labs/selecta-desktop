@@ -1,23 +1,20 @@
-// What practice keeps in this browser's IndexedDB: deck settings, edited
-// demo rows, the catalogue, the demo rows, and where your music is (folder
-// and file handles). Nothing leaves the browser.
+import { profileDatabase } from "../../src/window-storage.ts";
+import { database, savedTransaction } from "./profile-db.ts";
+
 const STORE = "saved";
-let opened: Promise<IDBDatabase> | undefined;
-const database = () =>
-  (opened ??= new Promise<IDBDatabase>((ok, fail) => {
-    const r = indexedDB.open("selecta-practice", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => fail(r.error);
-  }));
-export async function load<T>(key: string): Promise<T | undefined> {
-  const db = await database();
-  return new Promise((ok) => {
-    const r = db.transaction(STORE).objectStore(STORE).get(key);
-    r.onsuccess = () => ok(r.result as T | undefined);
-    r.onerror = () => ok(undefined);
-  });
+function keyFor(key: string) {
+  return key === "settings" || key === "midi_pickup"
+    ? profileDatabase(key)
+    : key;
 }
+export function load<T>(key: string): Promise<T | undefined> {
+  return savedTransaction(
+    [keyFor(key)],
+    "readonly",
+    (_, [value]) => value as T | undefined,
+  );
+}
+
 export async function keep(key: string, value: unknown) {
   const db = await database();
   await new Promise<void>((resolve, reject) => {
@@ -25,8 +22,32 @@ export async function keep(key: string, value: unknown) {
     tx.oncomplete = () => resolve();
     tx.onabort = () =>
       reject(tx.error ?? new Error("Could not save this browser's changes."));
-    tx.objectStore(STORE).put(value, key);
+    tx.objectStore(STORE).put(value, keyFor(key));
   });
+}
+
+// A request's "saved" messages precede its reply, but writes for an earlier
+// request can still be pending. A failed save is cleared by a successful
+// replacement for that same record, never by an unrelated command.
+export class SaveBarrier {
+  private latest = new Map<number, Promise<boolean>>();
+
+  track(kind: number, write: Promise<void>) {
+    const saved = write.then(
+      () => true,
+      () => false,
+    );
+    this.latest.set(kind, saved);
+    return saved;
+  }
+
+  async wait() {
+    const results = await Promise.all(this.latest.values());
+    if (!results.every(Boolean))
+      throw Error(
+        "Could not save changes. Check browser storage and try again.",
+      );
+  }
 }
 
 type Fields = Record<string, unknown>;
@@ -128,6 +149,7 @@ export function mergeSettings(
 }
 
 export function settingsWriter(initial?: Uint8Array) {
+  const key = keyFor("settings");
   let before = initial;
   let prior = Promise.resolve();
   return (next: Uint8Array) => {
@@ -136,9 +158,9 @@ export function settingsWriter(initial?: Uint8Array) {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
         const store = tx.objectStore(STORE);
-        const read = store.get("settings");
+        const read = store.get(key);
         read.onsuccess = () =>
-          store.put(mergeSettings(read.result, before, next), "settings");
+          store.put(mergeSettings(read.result, before, next), key);
         tx.oncomplete = () => resolve();
         tx.onabort = () =>
           reject(tx.error ?? new Error("Could not save settings."));

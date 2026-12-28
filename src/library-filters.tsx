@@ -1,5 +1,9 @@
+import { ariaKeys, keys, withKey } from "./shortcuts";
+import { RecommendationFilters } from "./discovery-bar";
+import { contribute } from "./library-parts";
 import {
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +23,8 @@ import {
 import { placeCard } from "./deck-hints";
 import { MasterFilterContext } from "./mix-context";
 import { genres } from "./mix-marks";
+import { OpenTrackTags } from "./track-tag-editor";
+import { groupTags, isTagOption, tagOption } from "./track-tags";
 import { addTracks } from "./track-selection";
 import { displayKey } from "./music";
 import { KeyPicker } from "./key-picker";
@@ -27,7 +33,12 @@ import { showMissing } from "./missing-tracks";
 import { DropPreview } from "./drop-preview";
 import { queueKey } from "./smart-load";
 import type { PaneView } from "./library-pane-model";
-import { hasTempo, percent, type Shelf } from "./library-state";
+import {
+  clearBrowseFilters,
+  hasTempo,
+  percent,
+  type Shelf,
+} from "./library-state";
 
 const tolerances = ["0", "1", "2", "3", "4", "5", "6"];
 function MasterFilter({
@@ -116,24 +127,61 @@ function Tolerance({
   );
 }
 
+function filtersActive({
+  settings: { p },
+  source: { source },
+  tracks: { setFilter, missingShown },
+}: PaneView) {
+  return !!(
+    setFilter !== "all" ||
+    (source === "recommended" && (p.rankingMode ?? "normal") !== "normal") ||
+    p.followKey ||
+    p.followTempo ||
+    p.key ||
+    p.tempo ||
+    p.gridReview ||
+    missingShown ||
+    p.localOnly ||
+    p.genre ||
+    p.energy ||
+    p.period !== "any" ||
+    p.quality !== "any"
+  );
+}
+
 function useFilterControls(view: PaneView) {
   const { number, camelot } = view.props;
+  const editTags = useContext(OpenTrackTags);
+  const definitions = view.props.lib.catalog?.track_tags?.definitions;
   const { p, update } = view.settings;
   const { source } = view.source;
-  const { sourceRows, setFilter, missingShown } = view.tracks;
+  const { sourceRows } = view.tracks;
   const filterId = "filter-pane-" + number;
   const dropPreview = useLab("dropPreview");
   const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [showOptions, show] = useState(false);
+  const personal = useMemo(
+    () => (definitions ? groupTags(definitions) : []),
+    [definitions],
+  );
+  useEffect(() => {
+    if (
+      definitions &&
+      isTagOption(p.genre) &&
+      !definitions.some((t) => tagOption(t.id) === p.genre)
+    )
+      update({ genre: "" });
+  }, [definitions, p.genre, update]);
   const styles = useMemo(() => {
     if (!showOptions) return [];
     const labels = new Map<string, string>();
     for (const song of sourceRows)
       for (const name of genres(song.meta?.Genre))
         labels.set(name.toLowerCase(), name);
-    if (p.genre) labels.set(p.genre.toLowerCase(), p.genre);
+    if (p.genre && !isTagOption(p.genre))
+      labels.set(p.genre.toLowerCase(), p.genre);
     return [...labels.values()].sort((a, b) => a.localeCompare(b));
   }, [showOptions, sourceRows, p.genre]);
   const settings = () => panel.current?.showPopover();
@@ -151,36 +199,15 @@ function useFilterControls(view: PaneView) {
       window.removeEventListener("resize", place);
     };
   }, [showOptions]);
-  const enabled = !!(
-    setFilter !== "all" ||
-    p.followKey ||
-    p.followTempo ||
-    p.key ||
-    p.tempo ||
-    p.gridReview ||
-    missingShown ||
-    p.localOnly ||
-    p.genre ||
-    p.energy ||
-    p.period !== "any" ||
-    p.quality !== "any"
-  );
+  const enabled = filtersActive(view);
   const clearFilters = () => {
     showMissing(false);
     update({
-      ...(source === "recommended" ? { setFilter: "all" as const } : {}),
-      tempo: "",
-      key: "",
-      followKey: false,
-      followTempo: false,
+      ...(source === "recommended"
+        ? { setFilter: "all" as const, rankingMode: "normal" as const }
+        : {}),
+      ...clearBrowseFilters,
       pct: "6",
-      localOnly: false,
-      gridReview: false,
-      genre: "",
-      energy: 0,
-      quality: "any",
-      period: "any",
-      dateField: "added",
     });
   };
   const master = (field: "key" | "tempo", expanded = false) => (
@@ -203,6 +230,8 @@ function useFilterControls(view: PaneView) {
     showOptions,
     show,
     styles,
+    personal,
+    editTags,
     settings,
     enabled,
     clearFilters,
@@ -211,17 +240,62 @@ function useFilterControls(view: PaneView) {
 }
 type FilterControls = ReturnType<typeof useFilterControls>;
 
+function addPlaying(view: PaneView) {
+  const { playlist, remote } = view.source;
+  const { addingPlaying, playingTracks, setAddingPlaying } = view.tracks;
+  if (!playingTracks) return null;
+  const label = "Add tracks on master to this playlist";
+  return (
+    <button
+      type="button"
+      className="bare"
+      data-id="add-playing"
+      aria-label={label}
+      data-hint={remote ? "Add tracks on master to the shared playlist" : label}
+      disabled={addingPlaying || !playingTracks.length}
+      onClick={() => {
+        setAddingPlaying(true);
+        const add = remote
+          ? contribute(remote, playingTracks)
+          : addTracks(playlist!, playingTracks, "skip");
+        void add.catch(complain).finally(() => setAddingPlaying(false));
+      }}
+    >
+      <Icon name="addPlaying" size={17} />
+    </button>
+  );
+}
+
+function suggestTracks({
+  source: { playlist },
+  tracks: { recommendFor },
+}: PaneView) {
+  if (!playlist?.ids.length) return null;
+  const label = "Recommend tracks for " + playlist.name;
+  return (
+    <button
+      className="bare"
+      type="button"
+      data-id="recommend-playlist"
+      data-hint={label}
+      aria-label={label}
+      onClick={() => recommendFor(playlist.key)}
+    >
+      <Icon name="smartSnap" size={16} />
+    </button>
+  );
+}
+
 function searchField(view: PaneView) {
   const { active, number, activate } = view.props;
   const { search, p, update } = view.settings;
-  const { playlist } = view.source;
-  const { addingPlaying, playingTracks, setAddingPlaying } = view.tracks;
   return (
     <>
       <button
         className="shelfNo"
         aria-label={"Search pane " + (number + 1)}
-        data-hint={"Search pane " + (number + 1) + " · Alt + " + (number + 1)}
+        data-hint={withKey("Search pane " + (number + 1), keys.pane(number))}
+        aria-keyshortcuts={ariaKeys(keys.pane(number))}
         aria-pressed={active}
         onClick={() => {
           activate(number);
@@ -247,30 +321,15 @@ function searchField(view: PaneView) {
       >
         <Icon name="sidebar" size={16} />
       </button>
-      {playlist && (playlist.key.startsWith("mine-") || playlist.overlay) && (
-        <button
-          type="button"
-          className="bare"
-          data-id="add-playing"
-          aria-label="Add playing tracks to this playlist"
-          data-hint="Add playing tracks"
-          disabled={addingPlaying || !playingTracks.length}
-          onClick={() => {
-            setAddingPlaying(true);
-            void addTracks(playlist, playingTracks, "skip")
-              .catch(complain)
-              .finally(() => setAddingPlaying(false));
-          }}
-        >
-          <Icon name="addPlaying" size={17} />
-        </button>
-      )}
+      {addPlaying(view)}
+      {suggestTracks(view)}
       <div className="search">
         <Icon name="search" size={15} />
         <input
           ref={search}
           placeholder="Title, artist or note"
           aria-label="Search"
+          aria-keyshortcuts={active ? ariaKeys(keys.findTrack) : undefined}
           value={p.search}
           onChange={(e) => update({ search: e.target.value })}
         />
@@ -284,7 +343,7 @@ function searchField(view: PaneView) {
             <Icon name="close" size={13} />
           </button>
         ) : (
-          <kbd aria-hidden={!active}>F</kbd>
+          keys.findTrack && <kbd aria-hidden={!active}>{keys.findTrack}</kbd>
         )}
       </div>
     </>
@@ -395,7 +454,7 @@ function playlistControls(view: PaneView, syncButton: ReactNode) {
             (queueHead
               ? "Load " + queueHead.title
               : playlist.ids.length
-                ? "First track unavailable"
+                ? "No tracks to load"
                 : "Queue empty")
           }
           onClick={() => queueHead && put(undefined, queueHead, "queue")}
@@ -553,16 +612,33 @@ function filterCard(view: PaneView, controls: FilterControls) {
             </select>
           </div>
           <div className="audioFilters">
-            {styles.length > 0 && (
+            {(styles.length > 0 || controls.personal.length > 0) && (
               <select
                 aria-label="Genre"
                 value={p.genre}
                 onChange={(e) => update({ genre: e.target.value })}
               >
-                <option value="">All genres</option>
-                {styles.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
+                <option value="">
+                  {controls.personal.length
+                    ? "All tags & genres"
+                    : "All genres"}
+                </option>
+                {controls.personal.length > 0 && (
+                  <optgroup label="Tags">
+                    {controls.personal.map(({ tag, path }) => (
+                      <option key={tag.id} value={tagOption(tag.id)}>
+                        {path}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {!!styles.length && (
+                  <optgroup label="Genres">
+                    {styles.map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             )}
             <select
@@ -578,7 +654,24 @@ function filterCard(view: PaneView, controls: FilterControls) {
               ))}
             </select>
           </div>
+          {view.source.source === "recommended" && (
+            <RecommendationFilters view={view} />
+          )}
           <div className="filterButtons">
+            {controls.editTags && (
+              <button
+                type="button"
+                className="bare"
+                data-id="manage-tags"
+                onClick={() => {
+                  panel.current?.hidePopover();
+                  controls.editTags?.([]);
+                }}
+              >
+                <Icon name="tag" size={14} />
+                Tags…
+              </button>
+            )}
             <button onClick={clearFilters}>Clear filters</button>
             <span className="grow" />
             <button
@@ -595,6 +688,29 @@ function filterCard(view: PaneView, controls: FilterControls) {
   );
 }
 
+function resetResults(view: PaneView, controls: FilterControls) {
+  const { checking, number } = view.props;
+  const { sorting } = view.tracks;
+  // The crossed funnel keeps the search term. With just a search left,
+  // offer the same action as the X in the input.
+  const { p, update } = view.settings;
+  const filtered = controls.enabled || p.pct !== "6";
+  return !checking && !sorting && (filtered || p.search) ? (
+    <div className="resetResults">
+      <button
+        className="bare"
+        data-id={"reset-results-" + number}
+        onClick={
+          filtered ? controls.clearFilters : () => update({ search: "" })
+        }
+      >
+        <Icon name={filtered ? "clearFilter" : "close"} size={15} />
+        {filtered ? "Clear filters" : "Clear search"}
+      </button>
+    </div>
+  ) : null;
+}
+
 export function usePaneFilters(view: PaneView, syncButton: ReactNode) {
   const controls = useFilterControls(view);
   const { checking, active, number, put } = view.props;
@@ -602,7 +718,7 @@ export function usePaneFilters(view: PaneView, syncButton: ReactNode) {
   const { sorting, rows } = view.tracks;
   const { index } = view;
   const { dropPreview, setPreviewSlot, previewSlot } = controls;
-  return (
+  const bar = (
     <>
       <div className="filters" data-point={"filters-" + number}>
         {searchField(view)}
@@ -636,4 +752,5 @@ export function usePaneFilters(view: PaneView, syncButton: ReactNode) {
       {filterCard(view, controls)}
     </>
   );
+  return { bar, reset: resetResults(view, controls) };
 }

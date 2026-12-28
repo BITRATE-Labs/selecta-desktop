@@ -118,6 +118,10 @@ test("a later version of a private file shows its lock", () => {
     songs.map((s) => s.privateTrack),
     [true, true, false],
   );
+  assert.deepEqual(
+    songs.map((s) => s.inheritedLock),
+    [false, true, false],
+  );
 });
 
 test("a track that only its private playlist covers has no lock to remove", () => {
@@ -127,12 +131,23 @@ test("a track that only its private playlist covers has no lock to remove", () =
       local: {},
       playlists: [list],
       private_lists: ["dubs"],
-      private_from: { a: "rb:1" },
+      private_from: { a: "rb:1", copy: "a" },
     },
-    songs: [{ id: "a", title: "a", artist: "", path: "", meta: {} }],
+    songs: ["a", "copy"].map((id) => ({
+      id,
+      title: "a",
+      artist: "",
+      path: "",
+      meta: {},
+    })),
   });
   assert.equal(songs[0].privateList, true);
   assert.equal(songs[0].privateTrack, false);
+  assert.equal(songs[1].privateList, true);
+  assert.equal(songs[1].privateTrack, false);
+  assert.equal(songs[0].inheritedLock, false);
+  // The other file can be unlocked explicitly without removing the list lock.
+  assert.equal(songs[1].inheritedLock, true);
 });
 
 test("a track of another DJ or computer keeps its details until its file is here", async () => {

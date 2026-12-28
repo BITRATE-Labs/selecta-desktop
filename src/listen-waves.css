@@ -1,64 +1,163 @@
+/* A lane maps the whole track. Colour shows this song's place in the mix.
+   The level above the time changes with the blend, not the picture. */
 .listenWaves {
+  --lane-pad: clamp(13px, 3vw, 24px);
   position: relative;
-  height: 390px;
-  overflow: hidden;
-  background: #121924;
-  contain: strict;
+  container: listen / inline-size;
+  background: #101720;
+  color: #f2f6ff;
   font:
     14px/1.3 "Segoe UI Variable Text",
     "Segoe UI",
     system-ui,
     sans-serif;
+  border-block: 1px solid #2c384a;
 }
-.listenWaves canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-/* One line and one place for each song, 42px apart (`ROW` in heard.ts). */
-.listenWaves .riders {
-  position: absolute;
-  inset: 0 16px auto;
-  pointer-events: none;
-}
-.listenWaves .rider {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 42px;
-  text-align: center;
+.listenTrack {
+  --at: 0%;
+  --level: 0;
+  padding: 16px var(--lane-pad) 20px;
   opacity: 0;
-  will-change: transform, opacity;
 }
-.listenWaves .rider > * {
-  display: block;
+.listenTrack + .listenTrack {
+  border-top: 1px solid #2c384a;
+}
+.listenTrackHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.listenTrackHead strong,
+.listenTrackHead bdi {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.listenWaves .rider strong {
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 21px;
-  color: #fff;
+.listenTrackHead strong {
+  font-size: clamp(17px, 3cqw, 23px);
+  font-weight: 650;
+  letter-spacing: -0.018em;
 }
-.listenWaves .rider span {
+.listenTrackHead bdi {
+  color: #bccbdd;
+  grid-column: 1;
+  font-size: 15px;
+}
+.listenLabel {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--tone);
   font-size: 13px;
-  line-height: 17px;
-  color: #b7c3d6;
+  font-weight: 600;
 }
-.listenWaves .rider b {
-  margin-right: 8px;
-  color: var(--rider);
+.listenLabel::before {
+  content: "";
+  width: 38px;
+  height: 5px;
+  background: linear-gradient(
+    to right,
+    var(--tone) calc(var(--level) * 100%),
+    #303d4f 0
+  );
+  mask-image: repeating-linear-gradient(
+    to right,
+    #000 0 3px,
+    transparent 3px 5px
+  );
 }
-.listenWaves .seaNote {
+.listenTimes {
+  grid-column: 2;
+  justify-self: end;
+  color: #ecf4ff;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.listenDuration {
+  color: #a3b5cb;
+}
+.listenDuration:not(:empty)::before {
+  content: "/";
+  margin-inline: 5px;
+  color: #7d90a9;
+}
+.listenStrip {
+  position: relative;
+  height: clamp(70px, 14cqw, 116px);
+  isolation: isolate;
+  background:
+    linear-gradient(#394554, #394554) center / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, #202d3c 0 1px, transparent 1px 5%),
+    #0a1019;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #283547;
+}
+.listenStrip canvas {
   position: absolute;
-  inset: 36% 24px auto;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+}
+.listenPast {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: clamp(2px, var(--at), 100%);
+  background: #060e1994;
+  border-right: 2px solid #faffff;
+  box-sizing: border-box;
+  box-shadow: 1px 0 2px #0008;
+}
+.listenPast::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -6px;
+  border-inline: 5px solid transparent;
+  border-top: 6px solid #faffff;
+}
+.listenWaves[data-count="2"] .listenStrip {
+  height: clamp(54px, 10cqw, 82px);
+}
+.listenWaves:is([data-count="3"], [data-count="4"]) {
+  .listenTrack {
+    padding-block: 9px 12px;
+  }
+  .listenTrackHead {
+    margin-bottom: 7px;
+  }
+  .listenTrackHead strong {
+    font-size: 17px;
+  }
+  .listenTrackHead bdi {
+    font-size: 13px;
+  }
+  .listenStrip {
+    height: 45px;
+  }
+}
+@container listen (width < 445px) {
+  .listenLabel::before {
+    display: none;
+  }
+  .listenTrackHead {
+    gap: 3px 7px;
+  }
+  .listenTrackHead bdi {
+    font-size: 13px;
+  }
+  .listenLabel,
+  .listenTimes {
+    font-size: 12px;
+  }
+}
+.listenNote {
   margin: 0;
   text-align: center;
-  text-wrap: balance;
-  font-size: 17px;
-  color: #b7c3d6;
+  padding: 44px var(--lane-pad);
+  color: #b8c6db;
 }
 .listenWaves .spoken {
   position: absolute;
@@ -68,4 +167,22 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+.listenReactions {
+  flex: 1;
+  max-width: 172px;
+  min-width: 0;
+  height: 32px;
+  overflow: hidden;
+  position: relative;
+  pointer-events: none;
+  contain: strict;
+}
+.listenReactions > span {
+  opacity: 0;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 17px;
+  line-height: 1;
 }

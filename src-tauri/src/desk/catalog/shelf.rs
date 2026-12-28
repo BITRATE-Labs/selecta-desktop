@@ -238,7 +238,7 @@ impl Catalog {
 impl Desk {
     /// Keep the browser's edit and the saved shelf together. A controller
     /// may edit a cue while the file is being written, so only undo this list.
-    pub(super) fn change_playlists<T>(
+    pub(in crate::desk) fn change_playlists<T>(
         &self,
         edit: impl FnOnce(&mut Catalog) -> Result<T>,
     ) -> Result<T> {

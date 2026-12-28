@@ -225,6 +225,10 @@ struct AppRequest {
     reply: std::sync::mpsc::Sender<Value>,
 }
 impl Agent {
+    pub(super) fn action_pending(&self) -> bool {
+        self.leaving.load(Ordering::Acquire) || self.inner.lock().pending.is_some()
+    }
+
     pub(super) fn check_action(&self, v: &Value) -> Result<()> {
         if let Some(id) = v.get("agentRequest") {
             let inner = self.inner.lock();

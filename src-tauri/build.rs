@@ -39,5 +39,9 @@ fn main() {
         println!("cargo:rustc-link-lib=d3d11");
         println!("cargo:rustc-link-lib=dxgi");
     }
-    tauri_build::build()
+    // Keep the common-controls dependency and use the same heap as the room clock.
+    let windows = tauri_build::WindowsAttributes::new()
+        .app_manifest(include_str!("../Scripts/windows.manifest"));
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+        .expect("build desktop resources");
 }

@@ -10,37 +10,41 @@ for (const input of [true, false]) {
     prev = level;
   }
 }
-// Every dB step stays the same height from -45 to +3 dBFS.
+// Every dB step stays the same height from -45 to +8 dBFS.
 const at = (db, channel = true) => meterHeight(10 ** (db / 20), channel);
-for (let db = -45; db <= 3; db += 1)
-  assert.ok(Math.abs(at(db) - (db + 45) / 48) < 1e-10, "Height at " + db);
-assert.equal(at(0), 15 / 16);
-assert.equal(at(6), 1);
+for (let db = -45; db <= 8; db += 1)
+  assert.ok(Math.abs(at(db) - (db + 45) / 53) < 1e-10, "Height at " + db);
+assert.equal(at(0), 45 / 53);
+assert.equal(at(8), 1);
 assert.equal(at(-50), 0);
 
 // The colour under the bar's top, which shows short-term RMS.
-const band = (db) => {
+const band = (db, peakOnly = false) => {
   let top = 0;
-  for (const b of meterBands(true)) if (at(db) <= (top += b.size)) return b;
+  for (const b of meterBands(true, peakOnly))
+    if (at(db) <= (top += b.size)) return b;
 };
 const [, , , yellow, amber, orange, red] = meterBands(true).map((b) => b.color);
-assert.equal(meterBands(true).at(-1).size, 6 / 48);
-// Measured 80 ms RMS of a loud synthetic master (peaks -0.3 dBFS): median
-// -8.7, 95th percentile -6.6 dB at unity. Each trim step adds its gain.
 assert.equal(band(-8.7).color, yellow);
 assert.equal(band(-6.6).color, amber);
-assert.equal(band(-5.7).color, amber); // about +3 dB trim
-assert.equal(band(-3.6).color, orange);
-assert.equal(band(-2.7).color, red); // full trim, +6 dB
-assert.ok(at(-2.7) > 0.85);
-assert.notEqual(band(-15).color, yellow); // a quiet master stays green
+assert.equal(band(-5.7).color, orange);
+assert.equal(band(-2.7).color, orange);
+assert.equal(band(-0.6).color, orange);
+assert.equal(band(-0.4).color, red);
+assert.notEqual(band(-15).color, yellow);
 
-// The peak line: orange from -1 dBFS, red past full scale.
-assert.equal(peakColor(at(-0.3), true), "#ff9f50");
+// Unity trim can produce positive sample peaks during decoding. Both a
+// held line and the peak-only fallback should keep those peaks orange.
+for (const db of [-0.3, 0, 1.8, 3, 4.9, 5.49]) {
+  assert.equal(peakColor(at(db), true), "#ff9f50");
+  assert.equal(band(db, true).color, orange);
+}
 assert.equal(peakColor(at(-3), true), "#ffe090");
 assert.equal(peakColor(at(-12), true), "#a2f6ce");
-assert.equal(peakColor(at(0), true), red);
-assert.equal(peakColor(at(3), true), red);
+assert.equal(peakColor(at(5.5), true), red);
+assert.equal(peakColor(meterHeight(0.98 * 2, true), true), red);
+assert.equal(band(5.51, true).color, red);
+assert.equal(peakColor(at(8), true), red);
 
 // Master and headphones keep -48..0 dB and now hold a coloured peak line.
 assert.equal(meterHeight(1, false), 1);

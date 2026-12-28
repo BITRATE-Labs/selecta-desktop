@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { ListenerVolume } from "../../src/listener-volume";
 import type { DeckView } from "./room";
 import { trackTitle, type RadioFrame } from "./radio";
 
@@ -111,38 +111,13 @@ export function RadioVolume({
   volume: number;
   change: (value: number) => void;
 }) {
-  const remembered = useRef(0.5);
-  function adjust(value: number) {
-    if (value > 0) remembered.current = value;
-    change(value);
-  }
-  const percent = Math.round(volume * 100) + "%";
   return (
-    <div className="volume controls">
-      <button
-        className="speaker"
-        aria-label={volume ? "Mute" : "Unmute"}
-        onClick={() => adjust(volume ? 0 : remembered.current)}
-      >
-        <RadioIcon name={volume ? "speaker" : "muted"} />
-      </button>
-      <input
-        type="range"
-        aria-label="Volume"
-        aria-valuetext={percent}
-        min={0}
-        max={1}
-        step={0.01}
-        value={volume}
-        ref={(el) => {
-          el?.style.setProperty("--pct", percent);
-        }}
-        onChange={(e) => adjust(+e.target.value)}
-      />
-      <span className="percent" aria-hidden="true">
-        {percent}
-      </span>
-    </div>
+    <ListenerVolume
+      volume={volume}
+      change={change}
+      className="volume controls"
+      speaker={<RadioIcon name={volume ? "speaker" : "muted"} />}
+    />
   );
 }
 

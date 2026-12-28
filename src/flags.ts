@@ -5,12 +5,17 @@ export type Flag =
   "flx" | "asio" | "steamvr" | "beatport_signin" | "stems" | "stage" | "agent";
 type Features = {
   kind: "release" | "testing";
+  development?: boolean;
+  installation?: "portable" | "installed";
   on: Partial<Record<Flag, boolean>>;
   list: { name: Flag; label: string; next: boolean }[];
 };
 let features: Features = { kind: "release", on: {}, list: [] };
 export const on = (flag: Flag) => !!features.on[flag];
 export const buildKind = () => features.kind;
+export const developmentBuild = () =>
+  features.kind === "testing" || !!features.development;
+export const installation = () => features.installation;
 export const loadFeatures = () =>
   send<Features>("features").then((f) => void (features = f), complain);
 // An agent may change an override: read the list again.

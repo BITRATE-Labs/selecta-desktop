@@ -1,3 +1,5 @@
+import { DataLocation } from "./build-status";
+import { localStorage } from "./window-storage.ts";
 import { touchSetting } from "./settings-store";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
@@ -317,6 +319,9 @@ export function UpdateOffer({
       close={close}
     >
       <div className="updatePanel" data-id="update-offer">
+        {state.update.notes && (
+          <p className="updateSummary">{state.update.notes}</p>
+        )}
         {!state.update.compatible && <OldRooms />}
         {warning && <p>{warning}</p>}
         {message && (
@@ -472,9 +477,11 @@ function UpdateOptions({
 export function Updates({
   close,
   installed,
+  dataFolder,
 }: {
   close: () => void;
   installed: boolean;
+  dataFolder?: string;
 }) {
   const { state } = useUpdates();
   const streaming = useBroadcastActive();
@@ -492,6 +499,7 @@ export function Updates({
   return (
     <Pop title="Version and updates" close={close}>
       <section className="updatePanel">
+        <DataLocation path={dataFolder} />
         {state && (
           <>
             <div className="updateBuilds" data-id="update-build">

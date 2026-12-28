@@ -72,6 +72,8 @@ export type DeckView = {
   loop_out: number;
 };
 export type Scene = {
+  /** Separate GPU history for surfaces drawn in the same browser document. */
+  shaderScope?: object;
   performance?: PreviewPerformance;
   frame?: Anchor;
   t: number;
@@ -82,7 +84,9 @@ export type Scene = {
   /** Leave out the layout's background colour. */
   clear?: boolean;
   chrome?: ReturnType<typeof chromeRenderer>;
-  windowFrame?: ImageBitmap;
+  /** A null local capture is explicitly off. Never consult the desktop feed. */
+  windowFrame?: ImageBitmap | HTMLCanvasElement | null;
+  webcamFrame?: { canvas: HTMLCanvasElement; number: number } | null;
   image: (src: string) => CanvasImageSource | undefined;
   /** A playing clip with a frame to show, or why there is none. */
   clip: (src: string) => HTMLVideoElement | "loading" | "missing";
@@ -299,9 +303,10 @@ function media(
       );
     }
     case "window": {
-      ctx.fillStyle = "#080d14";
+      ctx.fillStyle = s.windowFrame === null ? "#000" : "#080d14";
       ctx.fillRect(0, 0, w, h);
       const image = s.windowFrame;
+      if (image === null) return;
       if (!image)
         return centred(
           ctx,
@@ -350,6 +355,7 @@ function shader(
   const made = shaderPicture(
     ...([zone.scene, wide * size, h * size, s.t, music] as const),
     zone.intensity,
+    s.shaderScope,
   );
   if (!made)
     return zone.id.startsWith("ring-")
@@ -416,7 +422,11 @@ function camera(
   h: number,
   layout: Layout,
 ) {
-  const shows = cameraShows();
+  if (s.webcamFrame === null) {
+    ctx.fillStyle = "#000";
+    return ctx.fillRect(0, 0, w, h);
+  }
+  const shows = s.webcamFrame ? 1 : cameraShows();
   // A venue screen plays the standard show wherever the DJ is not.
   if (!zone.overlay && (shows < 1 || zone.shape !== "full" || zone.key)) {
     ctx.save();
@@ -433,6 +443,7 @@ function camera(
     s.image(zone.src) as HTMLImageElement | undefined,
     music,
     s.t,
+    s.webcamFrame,
   );
 }
 

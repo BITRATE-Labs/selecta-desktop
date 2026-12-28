@@ -476,17 +476,17 @@ fn only_an_older_recording_lets_go_of_sync_beyond_the_range() {
     let late = (n + n / 2) as u64;
     let bpm = || {
         let h = History::open(&root).unwrap();
-        (h.info.version, h.inspect(late).sound.bpm(1))
+        let board = h.inspect(late).sound;
+        (h.info.version, board.bpm(1), board.audible_handoff_only)
     };
-    assert_eq!(bpm(), (8, 128.));
+    assert_eq!(bpm(), (9, 128., false));
     let info = root.join("take.json");
-    let text = fs::read_to_string(&info).unwrap();
-    fs::write(
-        &info,
-        text.replacen(": 8", ": 7", 1).replacen(":8", ":7", 1),
-    )
-    .unwrap();
-    assert_eq!(bpm(), (7, 174.));
+    let mut fields: serde_json::Value = serde_json::from_slice(&fs::read(&info).unwrap()).unwrap();
+    for (version, speed) in [(8, 128.), (7, 174.)] {
+        fields["version"] = version.into();
+        fs::write(&info, serde_json::to_vec(&fields).unwrap()).unwrap();
+        assert_eq!(bpm(), (version, speed, true));
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

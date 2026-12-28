@@ -77,8 +77,8 @@ pub fn add_cue(
     notes.cues.sort_by_key(|c| c.at);
     Ok(())
 }
-/// A hot cue pad: jump to its cue (Some), or save one at the playhead
-/// (None; the host saves the catalogue).
+/// A filled pad plays from its cue. Shift recalls without starting playback.
+/// An empty pad just saves the playhead (None; the host saves the catalogue).
 pub fn hot_pad(
     local: &mut Local,
     imported: &[Cue],
@@ -88,7 +88,10 @@ pub fn hot_pad(
     shift: bool,
 ) -> Result<Option<Change>> {
     if let Some(p) = point(local, imported.iter(), d.id, pad) {
-        return Ok(Some(select_point(i, d, p)?));
+        return Ok(Some(Change {
+            hot_cue: !shift,
+            ..select_point(i, d, p)?
+        }));
     }
     ensure!(!shift, "No cue saved here");
     ensure!(

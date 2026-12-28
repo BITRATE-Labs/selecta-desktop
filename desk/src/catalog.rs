@@ -5,6 +5,7 @@
 //! linked library) arrive as a plain list.
 mod cues;
 mod markers;
+pub mod tags;
 mod walk;
 use crate::{field, preferences::Stops, written::When};
 use anyhow::{Context, Result, bail, ensure};
@@ -16,6 +17,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub use walk::{Walk, adjacent, check_walk};
+
+/// Unlock only the exact files in the confirmation. A row added while the
+/// dialog is open is never part of that decision.
+pub fn confirmed_unlock(v: &Value, members: impl Iterator<Item = String>) -> Result<Vec<Id>> {
+    ensure!(
+        v["private"] == false && v["action"] == "unlock_tracks",
+        "Confirm which tracks to unlock"
+    );
+    let ids: Vec<Id> = field(v, "ids")?;
+    ensure!(!ids.is_empty(), "Choose tracks to unlock");
+    let mut pending: std::collections::HashSet<_> = ids.iter().map(Id::to_string).collect();
+    ensure!(pending.len() == ids.len(), "Choose each track once");
+    for member in members {
+        pending.remove(&member);
+        if pending.is_empty() {
+            return Ok(ids);
+        }
+    }
+    bail!("Playlist changed. Review the track locks again.")
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Cue {
@@ -62,6 +83,8 @@ pub enum Ink {
     Violet,
     Pink,
     Light,
+    #[serde(untagged)]
+    Custom(crate::Rgb),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -126,6 +149,24 @@ pub struct Note {
     pub cue: Option<Cue>,
 }
 
+/// The grid a DJ chose for linked cue times. Later manual grid nudges
+/// leave the resulting audio positions alone.
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CueGrid {
+    pub bpm: f64,
+    pub grid: f64,
+    pub length: u64,
+}
+
+/// Before adopting a measurement, retain the file's timing for comparison.
+/// A tempo tag by itself is not a confirmed downbeat at frame zero.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SourceGrid {
+    pub bpm: f64,
+    pub grid: f64,
+    pub has_grid: bool,
+}
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Edits {
     // Older profiles only recorded that an edit was made. In this case
@@ -145,6 +186,14 @@ pub struct Edits {
     pub primary_drop: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrase_anchor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_grid: Option<CueGrid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_grid: Option<SourceGrid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub follows_linked: BTreeSet<Field>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub selecta_grid: bool,
 }
 impl Edits {
     /// Add what an older version of the same recording had and this one
@@ -253,6 +302,7 @@ pub struct TrackEdit {
     primary: Option<u64>,
     phrases_only: bool,
     anchor: Option<Option<u64>>,
+    length: u64,
 }
 
 impl TrackEdit {
@@ -297,16 +347,58 @@ impl TrackEdit {
             primary,
             phrases_only,
             anchor,
+            length: d.length as u64,
         })
+    }
+    fn follow_linked(&self, before: &Entry, notes: &mut Edits, v: &Value) {
+        for (field, changed) in [
+            (Field::Cue, before.marks.cue != self.marks.cue),
+            (Field::Drop, before.marks.drop != self.marks.drop),
+        ] {
+            if v["alignLinked"] == false || (changed && v["alignLinked"] != true) {
+                notes.follows_linked.remove(&field);
+            } else if v["alignLinked"] == true && changed && !notes.keeps(field) {
+                notes.follows_linked.insert(field);
+            }
+        }
+    }
+    fn apply_grid(&self, e: &mut Entry, notes: &mut Edits, v: &Value) {
+        let before = e.clone();
+        if v["selectaGrid"] == true && !notes.keeps(Field::Grid) && e.has_tempo() {
+            notes.source_grid.get_or_insert(SourceGrid {
+                bpm: e.marks.bpm,
+                grid: e.marks.grid,
+                has_grid: e.gridded(),
+            });
+        }
+        self.follow_linked(&before, notes, v);
+        crate::edited(e, self.marks, v);
+        if v["restoreGrid"] == true
+            && let Some(source) = notes.source_grid
+            && source.grid == e.marks.grid
+            && source.bpm == e.marks.bpm
+        {
+            e.has_grid = source.has_grid;
+            notes.source_grid = None;
+        }
+        notes.remember(&before, e);
+        if crate::sets_grid(before.marks, self.marks, v) || before.marks.bpm != self.marks.bpm {
+            notes.selecta_grid = v["selectaGrid"] == true;
+        }
+        if let Some(enabled) = v["alignLinked"].as_bool() {
+            notes.linked_grid = enabled.then_some(CueGrid {
+                grid: self.marks.grid,
+                bpm: self.marks.bpm,
+                length: self.length,
+            });
+        }
     }
     pub fn apply(self, e: &mut Entry, notes: &mut Edits, v: &Value) {
         if self.phrases_only {
             // A cue correction must not adopt a recalled grid or tag an unmeasured file.
             e.marks.drop = self.marks.drop;
         } else {
-            let before = e.clone();
-            crate::edited(e, self.marks, v);
-            notes.remember(&before, e);
+            self.apply_grid(e, notes, v);
         }
         if let Some(edits) = self.phrases {
             notes.phrase_anchor = self
@@ -366,6 +458,13 @@ pub struct PhraseLines {
     pub rev: u64,
     pub lines: Vec<u64>,
     pub sections: Vec<u64>,
+    /// Actual in-section markers, including delayed bass hits. Do not turn
+    /// estimated guide ticks between markers into extra stops.
+    pub phrases: Vec<u64>,
+    /// Half-open drop sections, including their intervening phrase lines.
+    pub drops: Vec<[u64; 2]>,
+    /// The deck's imported memory positions, before and after alignment.
+    pub memory_beats: BTreeMap<u64, u64>,
 }
 impl PhraseLines {
     pub fn read(deck: &Deck, v: &Value) -> Result<Option<Self>> {
@@ -374,16 +473,67 @@ impl PhraseLines {
         if !deck.ready() || (deck.id, deck.rev) != (id, rev) {
             return Ok(None);
         }
+        let sections: Vec<u64> = v
+            .get("sections")
+            .map(|_| field(v, "sections"))
+            .transpose()?
+            .unwrap_or_default();
+        let mut phrases: Vec<_> = v
+            .get("markers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|p| [p["at"].as_u64(), p["bass_at"].as_u64()])
+            .flatten()
+            .filter(|at| !sections.contains(at) && *at < deck.length as u64)
+            .collect();
+        phrases.sort_unstable();
+        phrases.dedup();
         Ok(Some(Self {
             id,
             rev,
+            sections,
+            phrases,
             lines: field(v, "lines")?,
-            sections: v
-                .get("sections")
-                .map(|_| field(v, "sections"))
+            memory_beats: v
+                .get("memory_beats")
+                .map(|_| field(v, "memory_beats"))
+                .transpose()?
+                .unwrap_or_else(Vec::<(u64, u64)>::new)
+                .into_iter()
+                .collect(),
+            drops: v
+                .get("drops")
+                .map(|_| field(v, "drops"))
                 .transpose()?
                 .unwrap_or_default(),
         }))
+    }
+
+    fn memory_beat(&self, d: &Deck, from: u64) -> Option<u64> {
+        let &at = self.memory_beats.get(&from)?;
+        let window = (HZ * 0.05).min(beat(d.marks.bpm) / 6.);
+        ((self.id, self.rev) == (d.id, d.rev)
+            && d.has_grid != Some(false)
+            && at < d.length as u64
+            && from < d.length as u64
+            && from.abs_diff(at) as f64 <= window
+            && (d.marks.snap(from as f64).round() - at as f64).abs() <= 1.)
+            .then_some(at)
+    }
+
+    /// Work on the deck's copy only. Marker edits and restore always read
+    /// the unmodified import, even while auditioning a different grid.
+    pub fn align_memories(&self, d: &Deck, cues: &mut [Cue]) {
+        for cue in cues {
+            if cue.slot.is_none()
+                && cue.end.is_none()
+                && !matches!(cue.kind.as_str(), "loop" | "load")
+                && let Some(at) = self.memory_beat(d, cue.at)
+            {
+                cue.at = at;
+            }
+        }
     }
 }
 
@@ -636,9 +786,13 @@ mod marker_tests {
         let mut msg = json!({"id":deck.id,"rev":2,"lines":[0,64,128,192,256]});
         assert!(PhraseLines::read(&deck, &msg)?.unwrap().sections.is_empty());
         msg["sections"] = json!([0, 192]);
+        msg["markers"] = json!([{"at":32}, {"at":96,"bass_at":104}, {"at":192}]);
+        msg["drops"] = json!([[0, 192]]);
         let lines = PhraseLines::read(&deck, &msg)?.unwrap();
         assert_eq!(lines.lines, vec![0, 64, 128, 192, 256]);
         assert_eq!(lines.sections, vec![0, 192]);
+        assert_eq!(lines.drops, [[0, 192]]);
+        assert_eq!(lines.phrases, vec![32, 96, 104]);
         deck.rev += 1;
         assert!(PhraseLines::read(&deck, &msg)?.is_none());
         deck.rev -= 1;

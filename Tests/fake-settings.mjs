@@ -1,8 +1,13 @@
+import pkg from "../package.json" with { type: "json" };
+
 // Minimal desk for headless view checks. Rust tests exercise the real migration,
 // change list, native guards and disk persistence.
-export function fakeSettings(op, storage = globalThis.localStorage) {
+export function fakeSettings(
+  op,
+  storage = globalThis.localStorage,
+  version = pkg.version,
+) {
   const key = "test.settings";
-  const version = "0.8.1";
   const state = JSON.parse(storage.getItem(key) || "null") ?? {
     version,
     defaults: { analysis_bpm: { min: 90, max: 200 } },
@@ -51,3 +56,6 @@ export function fakeSettings(op, storage = globalThis.localStorage) {
   }
   return state;
 }
+
+// View fixtures evaluate this code in the app, without Node imports.
+export const browserSettings = `(op)=> (${fakeSettings})(op,localStorage,${JSON.stringify(pkg.version)})`;

@@ -9,7 +9,7 @@ pub enum Access {
     Moderator,
     Owner,
     /// Joined from the public list. Receives the mix, can't control it.
-    /// A named listener may ask to play or react.
+    /// Anyone listening may react. Asking to play requires a name.
     Listener,
 }
 
@@ -31,6 +31,12 @@ pub enum Manage {
     },
     OpenControl {
         enabled: bool,
+    },
+    SplitDecks {
+        enabled: bool,
+    },
+    RequestDecks {
+        preferred: Vec<usize>,
     },
     Grant {
         target: Actor,
@@ -60,6 +66,14 @@ pub enum Manage {
     ListenerCode {
         name: Option<String>,
     },
+    /// A snapshot of the owner's colors. Each desk chooses whether to use it.
+    Theme {
+        theme: Option<RoomTheme>,
+    },
+    /// Invite joining DJs to share. Each DJ answers on their own desk.
+    AskLibrary {
+        enabled: bool,
+    },
     /// Only the owner can turn on automatic acceptance of future requests.
     AutoApprove {
         enabled: bool,
@@ -78,6 +92,18 @@ pub enum Manage {
     },
 }
 
+/// Only fixed-size sRGB colors cross the wire. A missing palette uses the
+/// stock light or dark theme. Logos and settings stay on the owner's device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomTheme {
+    pub light: bool,
+    /// Background, text, accent.
+    pub colors: Option<[[u8; 3]; 3]>,
+    pub decks: [[u8; 3]; 8],
+    pub vocal: [u8; 3],
+}
+
 /// Room settings everyone sees in the roster.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -86,8 +112,16 @@ pub struct Settings {
     /// The relay's answer to the latest listing: "Listed" or a reason.
     pub listed: String,
     pub open_control: bool,
+    /// Ordered physical channel destinations for each DJ. A live track can
+    /// change hands without moving anyone's mixer or controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_decks: Option<BTreeMap<Actor, Vec<usize>>>,
     pub deck_grants: Vec<Actor>,
     pub auto_approve: bool,
+    #[serde(default)]
+    pub ask_library: bool,
+    #[serde(default)]
+    pub theme: Option<RoomTheme>,
     pub requests: bool,
     pub reactions: bool,
 }
@@ -102,8 +136,11 @@ impl Default for Settings {
             listing: None,
             listed: String::new(),
             open_control: true,
+            split_decks: None,
             deck_grants: Vec::new(),
             auto_approve: false,
+            ask_library: false,
+            theme: None,
             requests: true,
             reactions: true,
         }

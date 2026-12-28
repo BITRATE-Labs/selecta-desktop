@@ -78,17 +78,61 @@ pub(super) fn pack(key: Key, page: usize, data: &[Stereo]) -> Bytes {
 }
 pub(super) fn valid(b: &[u8], spec: &Spec) -> Result<usize> {
     let (key, i) = inspect(b)?;
+    check_page(spec, key, i, page_frames(b)?)?;
+    Ok(i)
+}
+
+fn page_frames(b: &[u8]) -> Result<usize> {
+    let stride = usize::from(b[12]) * 2;
+    let bytes = b.len() - 13;
     ensure!(
-        spec.key == key && i < spec.frames.div_ceil(PAGE),
+        matches!(stride, 4 | 8)
+            && bytes > 0
+            && bytes.is_multiple_of(stride)
+            && bytes <= PAGE * stride,
+        "Page length mismatch"
+    );
+    Ok(bytes / stride)
+}
+
+fn check_page(spec: &Spec, key: Key, page: usize, frames: usize) -> Result<()> {
+    ensure!(
+        spec.key == key && page < spec.frames.div_ceil(PAGE),
         "Obsolete page"
     );
     ensure!(
-        matches!(b[12], 2 | 4)
-            && b.len() == 13 + (spec.frames - i * PAGE).min(PAGE) * usize::from(b[12]) * 2,
+        frames == (spec.frames - page * PAGE).min(PAGE),
         "Page length mismatch"
     );
-    Ok(i)
+    Ok(())
 }
+
+/// The desktop audio socket can unpack the samples without waiting for
+/// the control thread. Only the latter knows which track the page belongs to.
+pub(super) struct Download {
+    pub key: Key,
+    pub page: usize,
+    pub digest: Id,
+    pub bytes: u64,
+    pub samples: Box<[Stereo]>,
+}
+impl Download {
+    pub fn read(b: &[u8], digest: Id) -> Result<Self> {
+        let (key, page) = inspect(b)?;
+        page_frames(b)?;
+        Ok(Self {
+            key,
+            page,
+            digest,
+            bytes: b.len() as u64,
+            samples: unpack(b)?,
+        })
+    }
+    pub fn check(&self, spec: &Spec) -> Result<()> {
+        check_page(spec, self.key, self.page, self.samples.len())
+    }
+}
+
 pub(super) fn unpack(b: &[u8]) -> Result<Box<[Stereo]>> {
     let pcm = &b[13..];
     let samples: Vec<Stereo> = match b[12] {
@@ -224,8 +268,10 @@ mod tests {
             let b = pack(4, 0, &data);
             assert_eq!(valid(&b, &spec).unwrap(), 0);
             assert!(valid(&b[..b.len() - 1], &spec).is_err());
-            let got = unpack(&b).unwrap();
-            for (a, b) in data.iter().flatten().zip(got.iter().flatten()) {
+            let got = Download::read(&b, digest(&b)).unwrap();
+            got.check(&spec).unwrap();
+            assert_eq!(got.bytes, b.len() as u64);
+            for (a, b) in data.iter().flatten().zip(got.samples.iter().flatten()) {
                 assert_eq!(a.to_bits(), b.to_bits())
             }
         }
@@ -235,5 +281,19 @@ mod tests {
         assert_eq!(clip.sample(PAGE as f64 - 0.5), [0.5; 2]);
         assert!(clip.publish(1, vec![[0.; 2]; 10].into()).is_err());
         assert_eq!(clip.misses(), 0)
+    }
+
+    #[test]
+    fn a_download_is_bounded_before_the_track_is_known() {
+        let page = pack(1, 0, &[[0.5; 2]; 2]);
+        let invalid = |b: &[u8]| assert!(Download::read(b, digest(b)).is_err());
+        invalid(&page[..12]);
+        invalid(&page[..13]);
+        invalid(&page[..page.len() - 1]);
+        invalid(&pack(1, 0, &vec![[0.; 2]; PAGE + 1]));
+        invalid(&pack(1, 0, &[[f32::NAN, 0.]]));
+        let mut unknown = page.to_vec();
+        unknown[12] = 0;
+        invalid(&unknown);
     }
 }

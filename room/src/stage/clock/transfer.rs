@@ -160,7 +160,9 @@ impl Clock {
         if let Some((&key, s)) = self
             .cache
             .iter_mut()
-            .find(|(_, s)| s.card.id == card.id && !s.failed)
+            // A warm public preview must never supply the label of a private
+            // selection. A later, deliberate public load has its own label too.
+            .find(|(_, s)| s.card.id == card.id && s.card.masked == card.masked && !s.failed)
         {
             if selected {
                 for peer in self.participants.values_mut() {

@@ -371,7 +371,7 @@ export async function checkDrag(
         ?.naturalWidth,
     "embedded sleeve",
   );
-  check(!document.querySelector(".deck.over"), "ring left behind");
+  check(!document.querySelector(".deck[data-track-hover]"), "ring left behind");
   check(!start(get(deck(3) + ".eject")).ok, "drag started from Eject");
   const title = start(get(deck(3) + "h2"));
   check(

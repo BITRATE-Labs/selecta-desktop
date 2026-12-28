@@ -1,3 +1,5 @@
+import { FeatureSteps } from "../feature-steps";
+import type { SetupTransport } from "../setup-style";
 import { desktopSetup, FirstRun, finishSetup } from "../first-run";
 import {
   type Song,
@@ -7,7 +9,10 @@ import {
   external,
 } from "../api";
 import { SampleEditor } from "../sample-editor";
+import type { QuickPreferences } from "../quick-control";
 import { QuickFind } from "../quick-find";
+import type { MenuItems } from "../menu-actions";
+import type { Section } from "../settings-registry";
 import { Pop } from "../widgets";
 import { MusicFolders } from "../music-folders";
 import { type EntryPoint } from "../beatport";
@@ -15,6 +20,7 @@ import { LinkRecording } from "../link-recording";
 import { type Found } from "../settings";
 import { JumpSetup } from "../pads";
 import { Edit } from "../track-editor";
+import type { TagSource } from "../tag-review";
 import { LinkedLibraries } from "../linked-libraries";
 import { SourceSetup, FolderSetup } from "../source";
 import { canRequestLoad } from "../panels";
@@ -29,6 +35,7 @@ type Selection = ReturnType<typeof useDeckSelection>;
 
 export function DeckEditors({
   s,
+  tags,
   lib,
   selection: { sample, editSample, jumpPage },
   modal,
@@ -37,6 +44,7 @@ export function DeckEditors({
   reload,
 }: {
   s: Snapshot;
+  tags: TagSource;
   lib: Library;
   selection: Selection;
   modal: Panel;
@@ -64,10 +72,10 @@ export function DeckEditors({
             d={b.decks[focus]}
             i={focus}
             snapshot={s}
+            tags={tags}
             song={songs[focus]!}
             close={close}
             updated={reload}
-            initialTab={modal.startsWith("edit") ? "grid" : "saved"}
           />
         )}
       {modal === "jumps" && (
@@ -85,6 +93,7 @@ export function ImportPanels({
   close,
   reference,
   openBeatport,
+  transport,
   setup: { setupStep, stepSetup, returnSetup },
 }: {
   s: Snapshot;
@@ -94,16 +103,24 @@ export function ImportPanels({
   close: () => void;
   reference?: Song;
   openBeatport: (entry?: EntryPoint) => void;
+  transport: SetupTransport;
   setup: ReturnType<typeof useSetup>;
 }) {
   return (
     <>
-      {modal === "setup" && desktopSetup && (
+      {modal === "features" && desktopSetup && (
+        <FeatureSteps close={close} notes={() => show("whats-new")} />
+      )}
+      {(modal === "welcome" || modal === "setup") && desktopSetup && (
         <FirstRun
+          transport={transport}
           s={s}
           lib={lib}
-          step={setupStep}
-          next={stepSetup}
+          step={modal === "welcome" ? "welcome" : setupStep}
+          next={(step) => {
+            stepSetup(step);
+            if (modal === "welcome") show("setup");
+          }}
           open={(tool) => {
             returnSetup.current = true;
             if (tool === "beatport") openBeatport();
@@ -149,6 +166,9 @@ export function ImportPanels({
 }
 
 export function SearchPanel({
+  view,
+  items,
+  openTab,
   s,
   lib,
   modal,
@@ -168,11 +188,17 @@ export function SearchPanel({
   put: ReturnType<typeof useLoads>["put"];
   openPlaylist: (source: string) => void;
   openSetting: (setting: Found) => void;
+  view: Pick<QuickPreferences, "layout" | "patch">;
+  items: MenuItems;
+  openTab: (tab: Section) => void;
 }) {
   return (
     <>
       {modal === "quick-find" && (
         <QuickFind
+          prefs={{ ...view, decks: s.deck_settings }}
+          items={items}
+          openTab={openTab}
           lib={lib}
           keepInTray={s.deck_settings.keep_in_tray}
           shown={shown}

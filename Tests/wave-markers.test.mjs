@@ -4,6 +4,7 @@ import {
   waveStart,
   playheadPercent,
   mixDiamonds,
+  mixHint,
   nearestSection,
   waveClick,
   wavePoints,
@@ -206,6 +207,36 @@ test("stacked playhead keeps the playing sample under the same pixel at every zo
   }
 });
 
+test("a drop has one opening and closing edge across repeated drops, half lines and a rest", () => {
+  const rows = [
+    "intro",
+    "drop",
+    "phrase",
+    "drop",
+    "break",
+    "phrase",
+    "drop",
+    "break",
+  ].map((kind, i) => ({ at: 32 * i, kind, origin: "detected" }));
+  const map = waveSections(rows, true, false, sections(rows, 256, 1));
+  assert.deepEqual(
+    map.map((p) => p.phase),
+    ["rest", "start", "inside", "inside", "end", "rest", "start", "end"],
+  );
+  assert.match(sectionHint(map[1]), /^Drop starts · Drop 1/);
+  assert.match(sectionHint(map[4]), /^Drop ends · Break 1/);
+  assert.match(sectionHint(map.at(-1)), /^Drop ends · Outro 1/);
+  assert.equal(map[1].label, undefined);
+  assert.deepEqual(
+    map.map((p) => p.at),
+    rows.map((p) => p.at),
+  );
+  assert.equal(
+    waveSections([{ ...rows[1], origin: "estimated" }], true, false)[0].phase,
+    "rest",
+  );
+});
+
 // Fixed glyph sizes make these geometry checks independent of installed fonts.
 const plan = (song, h = 72, span = 500, overview = false) =>
   waveNotes(song, 500, h, span, overview, (s) => 7 * s.length);
@@ -326,4 +357,26 @@ test("wave labels use the shared section boundaries, including half phrases", ()
     labels.map((p) => p.label),
     ["Drop 1/2", "Drop 1/2", "Drop 2/2"],
   );
+});
+
+test("overlapping mix marks identify the original route at their individual positions", () => {
+  const tags = [
+    { at: 0, color: "red" },
+    { at: 0, color: "blue", offMaster: true },
+  ];
+  const project = (at) => at;
+  for (const overview of [true, false]) {
+    const dots = [...mixDiamonds(tags, project, 100, 26, overview ? 3.5 : 5)];
+    const hints = dots.map(({ x, y }) =>
+      mixHint(tags, project, [100, 26], overview, x, y),
+    );
+    assert.deepEqual(hints, [
+      { at: 0, hint: "Mix mark · On master" },
+      { at: 0, hint: "Mix mark · Off master" },
+    ]);
+    assert.equal(
+      mixHint(tags, project, [100, 26], overview, 35, 15),
+      undefined,
+    );
+  }
 });

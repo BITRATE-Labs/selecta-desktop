@@ -94,12 +94,9 @@ footer:not(.browsing) {
   > :not(.audioDetail) {
     flex-shrink: 0;
   }
-  > :is(.pair, .guide, .state) {
+  > :is(.guide, .state) {
     flex-shrink: 100;
     overflow: hidden;
-  }
-  > .pair {
-    flex-shrink: 10000;
   }
 }
 .streamAlert.severe {

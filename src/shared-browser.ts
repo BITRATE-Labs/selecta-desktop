@@ -6,6 +6,8 @@ import { computerList, isComputer } from "./computer-rows.ts";
 // Keep provenance off local recordings, even if the same ID occurs in both
 // libraries. Only a current row may resolve a drag on the desk.
 const origins = new WeakMap<Song, { owner: Role; token: string }>();
+const occurrences = new WeakMap<Song, { source: string; version: number }>();
+export const roomOccurrence = (song: Song) => occurrences.get(song);
 export const sharedOrigin = (song: Song) => origins.get(song);
 /** Mark a row as one that this DJ in the room can supply. */
 export function lent(row: Song, owner: Role, token = "") {
@@ -30,7 +32,16 @@ export type ElsewhereList = {
   folder?: string[];
   offline?: boolean;
 } & Partial<
-  Pick<SharedCrate, "preview" | "dj" | "download" | "contribute" | "loaded">
+  Pick<
+    SharedCrate,
+    | "preview"
+    | "dj"
+    | "download"
+    | "contribute"
+    | "organize"
+    | "loaded"
+    | "version"
+  >
 >;
 export const roomSource = ({
   owner,
@@ -39,7 +50,10 @@ export const roomSource = ({
   isComputer(owner)
     ? computerList(owner, key)
     : "room:" + JSON.stringify([owner, key]);
-export function roomBrowser(crates: SharedCrate[]) {
+export function roomBrowser(
+  crates: SharedCrate[],
+  local?: ReadonlyMap<string, Song>,
+) {
   const sources = new Map<string, RoomSource>();
   const drops = new Map<string, Song>();
   for (const crate of crates) {
@@ -50,19 +64,27 @@ export function roomBrowser(crates: SharedCrate[]) {
     const tracks = crate.tracks.map((t) => {
       const id = fileOf(t.id);
       const token = "room:" + JSON.stringify([owner, key, id]);
-      const row = lent(
-        {
-          ...t,
-          id,
-          remote: true,
-          from,
-          unavailable: crate.dj
-            ? t.unavailable
-            : "The owner has disabled deck loading",
-        },
-        owner,
-        token,
-      );
+      const mine = t.supplier !== undefined ? local?.get(id) : undefined;
+      const row =
+        mine && !mine.remote && !mine.unavailable
+          ? { ...mine, room_row: t.room_row, supplier: t.supplier, from }
+          : lent(
+              {
+                ...t,
+                id,
+                remote: true,
+                from,
+                unavailable:
+                  t.supplier === ""
+                    ? "Waiting for a shared copy"
+                    : crate.dj
+                      ? t.unavailable
+                      : "The owner has disabled deck loading",
+              },
+              t.supplier || owner,
+              token,
+            );
+      occurrences.set(row, { source, version: crate.version });
       drops.set(token, row);
       items.set(row.id, row);
       return row;
@@ -75,7 +97,7 @@ export function roomBrowser(crates: SharedCrate[]) {
  * library waits in `waiting` until its last page, then replaces the old one. */
 export function indexCrates(
   crates: SharedCrate[],
-  { owner, offset, lists, more }: SharedIndex,
+  { owner, offset, lists, more, revision: version }: SharedIndex,
   people: ReadonlyMap<Role, string>,
   revision: number,
   waiting: Map<Role, SharedIndex["lists"]>,
@@ -119,6 +141,7 @@ export function indexCrates(
       loading: false,
       loaded: false,
       revision,
+      version,
     });
   }
   // The room's order, whoever sent a list last. A DJ's own order stays as sent.

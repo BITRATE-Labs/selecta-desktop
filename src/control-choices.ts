@@ -42,8 +42,13 @@ export function targets(s: Snapshot | undefined) {
   if (s?.controller_aside) return [];
   return s?.midi_targets ?? Object.keys(s?.midi_positions ?? {});
 }
+let solo = false;
 export function setMapped(s: Snapshot | undefined) {
   mapped = targets(s);
+  solo = !!s?.deck_settings?.solo_fader && !s.review && s.room?.role === "solo";
+}
+export function softwareFader() {
+  return solo && !mapped.some((key) => /^[a-h]\.fader$/.test(key));
 }
 export function isLocked(key: string) {
   return lockedTarget(policyFor(choices, key), mapped, key);

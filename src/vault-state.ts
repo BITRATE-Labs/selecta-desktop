@@ -1,0 +1,315 @@
+import { useSyncExternalStore } from "react";
+import { send, type Song } from "./api";
+import { exactId } from "./rekordbox";
+import { readVault } from "./selecta-data";
+import type { Status } from "./selecta-account";
+import type { Moves } from "./selecta-vault";
+import { readLibrary, shareable, sync } from "./selecta-sync";
+import {
+  emptyPlan,
+  pending,
+  reconcile,
+  type Plan,
+  type PlanEdit,
+  type Shelf,
+} from "./vault-work";
+
+export type Progress = {
+  running: boolean;
+  bytes: number;
+  total: number;
+  count: number;
+  failed: number;
+  complete: number;
+  current: string;
+  background: boolean;
+};
+type Cloud = {
+  member?: string;
+  plan: Plan;
+  planReady: boolean;
+  ready: boolean;
+  shelf?: Shelf;
+  listing: boolean;
+  problem: string;
+  note: string;
+  working: boolean;
+  fetching: number;
+};
+const initial: Cloud = {
+  member: undefined,
+  shelf: undefined,
+  plan: emptyPlan,
+  planReady: false,
+  ready: false,
+  listing: false,
+  problem: "",
+  note: "",
+  working: false,
+  fetching: 0,
+};
+let cloud = initial,
+  generation = 0;
+const observers = new Set<() => void>();
+function subscribe(fn: () => void) {
+  observers.add(fn);
+  return () => void observers.delete(fn);
+}
+function publish(next: Partial<Cloud>) {
+  cloud = { ...cloud, ...next };
+  for (const fn of observers) fn();
+}
+export const useVault = () => useSyncExternalStore(subscribe, () => cloud);
+// Only mounted panes showing the Vault need to repaint for a listing change.
+export const useShelf = (active: boolean) =>
+  useSyncExternalStore(subscribe, () => (active ? cloud.shelf : undefined));
+async function request<T>(member: string, op: string, body: object = {}) {
+  const current = generation;
+  try {
+    return await send<T>("selecta_vault", { op, member, ...body });
+  } catch (error) {
+    // A bridge call can be the first to learn that this computer was revoked.
+    if (current === generation && member === cloud.member) {
+      const info = await send<Status>("selecta", { op: "session" }).catch(
+        () => undefined,
+      );
+      if (current === generation && info) vaultAccount(info);
+    }
+    throw error;
+  }
+}
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const report = (e: unknown) => publish({ problem: message(e) });
+const libraryChanged = () => window.dispatchEvent(new Event("vault-library"));
+let trial: AbortController | undefined;
+let clock: number | undefined;
+let listing: Promise<Shelf> | undefined;
+let again = false;
+let editing = 0;
+function schedule(delay = 0) {
+  if (editing || !cloud.member || !pending(cloud.plan) || cloud.plan.paused)
+    return;
+  if (trial) {
+    if (delay === 0) again = true;
+    return;
+  }
+  clearTimeout(clock);
+  clock = window.setTimeout(() => void run(), delay);
+}
+export function checkVault() {
+  schedule();
+}
+export function libraryForVaultChanged() {
+  schedule(8000);
+}
+
+function reset() {
+  generation++;
+  editing = 0;
+  clearTimeout(clock);
+  trial?.abort();
+  trial = undefined;
+  again = false;
+  listing = undefined;
+  publish(initial);
+}
+
+export function vaultAccount(info: Status) {
+  const member =
+    (info.configured && info.vault && !info.lab && info.member) || undefined;
+  if (member === cloud.member && cloud.ready) return;
+  reset();
+  publish({ member, ready: true });
+  loadVaultPlan();
+}
+export function loadVaultPlan() {
+  const { member } = cloud;
+  if (!member) return;
+  publish({ problem: "" });
+  const current = generation;
+  void changePlan(member).then(
+    () => {
+      if (current === generation) schedule(1500);
+    },
+    (e) => {
+      if (current === generation) report(e);
+    },
+  );
+}
+
+/** Only the live desktop owns background work. Reading session and plan is local. */
+export function startVault() {
+  const current = generation;
+  void send<Status>("selecta", { op: "session" }).then(
+    (info) => {
+      if (current === generation && info) vaultAccount(info);
+    },
+    () => {
+      if (current === generation) publish({ ready: true });
+    },
+  );
+  window.addEventListener("online", checkVault);
+  return () => {
+    window.removeEventListener("online", checkVault);
+    reset();
+  };
+}
+
+// Apply edits in submission order, including completions racing new selections.
+let saved = Promise.resolve();
+function changePlan(member: string, edit?: PlanEdit) {
+  const current = generation;
+  const ticket = saved.then(async () => {
+    if (generation !== current || member !== cloud.member)
+      throw new Error("The Selecta account changed.");
+    const plan = await request<Plan>(member, "plan", edit ? { edit } : {});
+    if (current === generation) publish({ plan, planReady: true });
+  });
+  saved = ticket.catch(() => {});
+  return ticket;
+}
+export async function chooseVault(edit: PlanEdit) {
+  const member = cloud.member;
+  if (!member) throw new Error("Sign in to Selecta to sync your Vault.");
+  const current = generation;
+  const stop =
+    edit.paused ||
+    edit.clear ||
+    edit.whole === false ||
+    !!edit.unfollow?.length;
+  const interrupt = stop && (!!trial || !!edit.paused || !!edit.clear);
+  editing++;
+  if (stop) {
+    clearTimeout(clock);
+    trial?.abort();
+    again = false;
+  }
+  try {
+    if (interrupt) await request(member, "stop");
+    if (generation !== current) return;
+    await changePlan(member, edit);
+    if (generation === current) publish({ problem: "", note: "" });
+  } finally {
+    if (generation === current) {
+      editing--;
+      schedule();
+    }
+  }
+}
+
+export function refreshVault() {
+  if (listing) return listing;
+  const { member } = cloud;
+  if (!member) return Promise.reject(new Error("Sign in to Selecta first."));
+  const current = generation;
+  publish({ listing: true });
+  listing = request(member, "list")
+    .then((raw) => {
+      if (current !== generation)
+        throw new Error("The Selecta account changed.");
+      const shelf = readVault(raw);
+      publish({ shelf, problem: "" });
+      return shelf;
+    })
+    .catch((e) => {
+      if (current === generation) report(e);
+      throw e;
+    })
+    .finally(() => {
+      if (current === generation) {
+        listing = undefined;
+        publish({ listing: false });
+      }
+    });
+  return listing;
+}
+
+async function run() {
+  const { plan, member } = cloud;
+  if (editing || !member || trial || plan.paused || !pending(plan)) return;
+  const token = (trial = new AbortController());
+  const { signal } = token;
+  let retry = 15 * 60_000;
+  publish({ working: true, problem: "", note: "Checking Vault…" });
+  try {
+    await reconcile(plan, {
+      signal,
+      message: (note) => {
+        if (!signal.aborted) publish({ note });
+      },
+      list: refreshVault,
+      read: readLibrary,
+      resolve: exactId,
+      change: (edit) => changePlan(member, edit),
+      transfer: async (job) => {
+        let moves = await request<Moves>(member, job.op, job);
+        while (moves.running) {
+          signal.throwIfAborted();
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          moves = await request<Moves>(member, "status");
+        }
+        if (!signal.aborted) libraryChanged();
+        return moves;
+      },
+      lists: shareable,
+      follow: (keys) => sync(libraryChanged, keys, { member, signal }),
+    });
+    if (!signal.aborted) publish({ note: "Up to date" });
+  } catch (e) {
+    if (!signal.aborted) {
+      report(e);
+      retry = 5 * 60_000;
+    }
+  } finally {
+    if (trial === token) {
+      trial = undefined;
+      publish({ working: false });
+      schedule(again ? 0 : retry);
+      again = false;
+    }
+  }
+}
+
+export function vaultProgress(member: string) {
+  return request<Progress>(member, "progress");
+}
+
+/** Download and verify an exact edit through the same queue used by Sync. */
+export async function fetchVaultTrack(song: Song) {
+  const { member } = cloud;
+  const current = generation;
+  if (!member || !song.vaultEntry)
+    throw new Error("Refresh your Vault and try again.");
+  publish({ fetching: cloud.fetching + 1 });
+  try {
+    const file = await request<{ id: string; private: boolean }>(
+      member,
+      "fetch",
+      { id: song.id, entry: song.vaultEntry },
+    );
+    if (current !== generation || file.id !== song.id)
+      throw new Error("The Vault selection changed.");
+    libraryChanged();
+    if (cloud.shelf) {
+      publish({
+        shelf: {
+          ...cloud.shelf,
+          folders: cloud.shelf.folders.map((folder) => ({
+            ...folder,
+            entries: folder.entries.map((row) =>
+              row.id === song.id ? { ...row, here: true } : row,
+            ),
+          })),
+        },
+      });
+    }
+    return {
+      ...song,
+      vaultEntry: undefined,
+      remote: false,
+      privateTrack: file.private,
+    };
+  } finally {
+    if (current === generation) publish({ fetching: cloud.fetching - 1 });
+  }
+}

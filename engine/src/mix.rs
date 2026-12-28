@@ -1,5 +1,6 @@
 use crate::*;
 
+mod ahead;
 pub(crate) mod continuation;
 mod controls;
 pub mod detail;
@@ -17,10 +18,13 @@ mod output;
 mod render;
 mod resample;
 mod sampler;
+mod solo_fader;
+pub use solo_fader::SoloFader;
 mod stretch;
 mod tempo;
 mod transport;
-pub use output::{MasterBus, MonitorEq, Point as EqPoint, Shape as EqShape, Tone};
+mod validate;
+pub use output::{GainResponse, MasterBus, MonitorEq, Point as EqPoint, Shape as EqShape, Tone};
 pub use performance::{KEYS, PADS};
 pub use sampler::{SAMPLER, SampleCut, Sampler};
 pub use tempo::LoadOptions;
@@ -187,6 +191,10 @@ pub enum Op {
     RiderMax,
     /// A room's audience mic: 0 = off, 1 = on, 2 = talkover.
     Mic,
+    RiderResponse,
+    RiderAttack,
+    RiderRecovery,
+    RiderHold,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Alignment {
@@ -251,6 +259,18 @@ pub struct Change {
     pub point: Option<EqPoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_end: Option<u64>,
+    /// A performance pad launches its saved seek or loop in the same move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hot_cue: bool,
+    /// The DJ's wheel setting. Earlier takes have no rim grace period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jog_breaks_sync: Option<bool>,
+    /// Final pointer target. Cancelled gestures and older takes release in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrub_end: Option<u64>,
+    /// A newly measured grid is valid only for the unstarted load.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_grid: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<Partner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +297,12 @@ pub struct Change {
     pub replace_before: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mute_on_load: bool,
+    /// A direct software gesture on a desk without a channel fader.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo_fader: bool,
+    /// A Practice double-click may start only its own fresh load, while idle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play_if_idle: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start_at_zero: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,6 +386,10 @@ impl Change {
             marks: None,
             point: None,
             loop_end: None,
+            hot_cue: false,
+            jog_breaks_sync: None,
+            scrub_end: None,
+            automatic_grid: false,
             partner: None,
             destination: None,
             cut: None,
@@ -374,6 +404,8 @@ impl Change {
             smart_before: None,
             replace_before: None,
             mute_on_load: false,
+            solo_fader: false,
+            play_if_idle: false,
             start_at_zero: false,
             source_rev: None,
             place: None,
@@ -442,6 +474,8 @@ pub struct Deck {
     #[serde(default)]
     pub color: f32,
     pub fader: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solo_fader: Option<SoloFader>,
     pub owner: Option<Actor>,
     pub offered: bool,
     // Handoff state travels with the sounding deck, including an empty
@@ -500,6 +534,7 @@ impl Default for Deck {
             high: 1.,
             color: 0.,
             fader: 1.,
+            solo_fader: None,
             owner: None,
             offered: false,
             recipient: None,
@@ -592,6 +627,9 @@ pub struct Board {
     /// A recording from before 0.8.1: Sync ended outside the fader's range.
     #[serde(skip)]
     pub range_ends_sync: bool,
+    /// In replay formats through 8, a closed channel could not take Master on Play.
+    #[serde(skip)]
+    pub audible_handoff_only: bool,
     /// Who speaks to the audience of a room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic: Option<OnAir>,
@@ -614,6 +652,7 @@ impl Default for Board {
             master: 0.8,
             output: MasterBus::default(),
             range_ends_sync: false,
+            audible_handoff_only: false,
             mic: None,
         }
     }
@@ -968,76 +1007,6 @@ pub struct Prepared {
     pub event: Event,
     pub clips: [Option<Arc<Clip>>; DECKS],
 }
-impl Board {
-    fn validate_tempo(&self) -> Result<()> {
-        ensure!(
-            self.tempo_master
-                .is_none_or(|i| i < DECKS && self.decks[i].ready() && !self.decks[i].follows(i)),
-            "Invalid tempo master"
-        );
-        for (i, d) in self.decks.iter().enumerate() {
-            ensure!(
-                // A promoted follower keeps the master's effective tempo.
-                // At Wide a validated 30..360 BPM edit can run at 0..720.
-                d.held_bpm.is_none_or(|bpm| (0.0..=720.).contains(&bpm))
-                    && (-2..=2).contains(&d.doubling)
-                    && (1.0..=100.).contains(&d.range)
-                    && (-100.0..=100.).contains(&d.pitch),
-                "Invalid tempo"
-            );
-            if d.follows(i) {
-                ensure!(
-                    d.leader < DECKS
-                        && self.decks[d.leader].ready()
-                        && !self.decks[d.leader].follows(d.leader),
-                    "Invalid sync source"
-                );
-            }
-        }
-        Ok(())
-    }
-}
-impl Prepared {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(self.event.board.sampler.valid(), "Invalid sampler state");
-        let b = &self.event.board;
-        ensure!(b.output.valid(), "Invalid master controls");
-        b.validate_tempo()?;
-        ensure!(self.event.board.beat_fx.valid(), "Invalid Beat FX settings");
-        for (d, c) in self.event.board.decks.iter().zip(self.clips.iter()) {
-            ensure!(
-                parts::valid(d.parts)
-                    && d.key_pad <= 16
-                    && d.pad_fx <= 32
-                    && (-12..=12).contains(&d.key_shift),
-                "Invalid pad state"
-            );
-            ensure!(
-                d.detail
-                    .is_none_or(|s| c.as_ref().is_some_and(|clip| clip.id == d.id
-                        && s.available_for(clip, d.parts, self.event.board.beat_fx.parts))),
-                "This stem region is not ready for the selected recording"
-            );
-            ensure!(d.jog.validate(d.length), "Invalid wheel state");
-            ensure!(
-                d.leader < DECKS && (-1..=1).contains(&d.assign) && (-1.0..=1.0).contains(&d.color),
-                "Invalid routing"
-            );
-            if d.ready() {
-                ensure!(
-                    c.as_ref()
-                        .is_some_and(|a| a.id == d.id && a.frames() == d.length),
-                    "Missing exact edit or playable range mismatch"
-                );
-                d.marks.validate(d.length)?;
-                ensure!(d.pos >= 0. && d.pos <= d.length as f64, "Invalid playhead");
-            } else {
-                ensure!(!d.playing, "Unprepared playback")
-            }
-        }
-        Ok(())
-    }
-}
 
 // At unity EQ the crossover residuals recombine exactly. Use the same filters on both channels.
 pub const BASS_ALPHA: f32 = 0.020727342;
@@ -1346,6 +1315,7 @@ pub struct Mixer {
     mic: external::LiveMic,
     room_mic: mic::RoomMic,
     processors: output::Processors,
+    feedback_only: bool,
     line_on: [bool; DECKS],
     routes: [Option<(u8, u8, bool)>; DECKS],
     kit: sampler::Kit,
@@ -1359,6 +1329,7 @@ pub struct Mixer {
 }
 impl Mixer {
     pub(crate) fn replay_version(&mut self, version: u32) {
+        self.feedback_only = version < 9;
         for reader in &mut self.readers {
             reader.legacy = version < 3;
             reader.modern = version >= 4;
@@ -1427,6 +1398,7 @@ impl Mixer {
     }
     pub fn install(&mut self, p: Prepared) {
         let e = p.event;
+        self.processors.forget_plan();
         for (i, next) in e.board.decks.iter().enumerate() {
             if next.id != self.board.decks[i].id || next.rev != self.board.decks[i].rev {
                 self.meter_power[i] = 0.;

@@ -73,10 +73,76 @@ fn dot(samples: &[Stereo], taps: &[f32]) -> Stereo {
             sum[i][1] += chunk[i][1] * w[i];
         }
     }
+    reduce_taps(&sum)
+}
+
+// Keep the same pairwise rounding for a single stereo frame and a group
+// of four output frames.
+#[inline]
+fn reduce_taps<const N: usize>(sum: &[[f32; N]; 8]) -> [f32; N] {
     std::array::from_fn(|k| {
         ((sum[0][k] + sum[1][k]) + (sum[2][k] + sum[3][k]))
             + ((sum[4][k] + sum[5][k]) + (sum[6][k] + sum[7][k]))
     })
+}
+
+/// Four neighboring 44.1 kHz file outputs share one vector of four
+/// coefficients per tap. The 147/160 input clock repeats after 40 groups.
+type Taps = [[f32; 4]; 128];
+pub(crate) struct Groups44100(Vec<Taps>);
+
+impl Groups44100 {
+    pub(crate) fn new(rate: usize, kernel: &Kernel) -> Option<Self> {
+        if rate != 44_100 || kernel.phases != 160 || kernel.width != 128 {
+            return None;
+        }
+        let rows = kernel.weights.as_chunks::<128>().0;
+        let groups = (0..40)
+            .map(|group| {
+                std::array::from_fn(|tap| {
+                    std::array::from_fn(|i| rows[((group * 4 + i) * 147) % 160][tap])
+                })
+            })
+            .collect();
+        Some(Self(groups))
+    }
+
+    /// The four windows start at most three samples apart. The caller
+    /// uses the ordinary filter for a short group or an unaligned start.
+    #[inline]
+    pub(crate) fn at(&self, planes: &[f32], offset: usize, frame: usize) -> Option<[Stereo; 4]> {
+        debug_assert!(frame.is_multiple_of(4));
+        let (left, right) = planes.split_at(planes.len() / 2);
+        let group = frame / 4 % 40;
+        let taps = &self.0[group];
+        // Adding 147/160 advances one input unless the phase is below
+        // 13/160. At most one pair repeats an input in a group of four.
+        let apply = |input: &[f32; 131]| match (group * 4 * 147) % 160 {
+            0..13 => four::<1>(input, taps),
+            13..26 => four::<2>(input, taps),
+            26..39 => four::<3>(input, taps),
+            _ => four::<4>(input, taps),
+        };
+        let l = apply(left.get(offset..)?.first_chunk()?);
+        let r = apply(right.get(offset..)?.first_chunk()?);
+        Some(std::array::from_fn(|i| [l[i], r[i]]))
+    }
+}
+
+// Each lane is an independent output. Preserve dot's eight accumulators
+// and reduction order. REPEAT = 4 means all four input offsets differ.
+#[inline]
+fn four<const REPEAT: usize>(samples: &[f32; 131], taps: &Taps) -> [f32; 4] {
+    let mut sum = [[0.; 4]; 8];
+    for i in (0..128).step_by(8) {
+        for j in 0..8 {
+            for k in 0..4 {
+                let offset = k - usize::from(k >= REPEAT);
+                sum[j][k] += samples[i + j + offset] * taps[i + j][k];
+            }
+        }
+    }
+    reduce_taps(&sum)
 }
 
 /// Short, buffered analysis regions use the same compensated sinc filter

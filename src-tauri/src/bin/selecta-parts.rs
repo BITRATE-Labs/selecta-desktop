@@ -20,7 +20,7 @@ fn verify(path: &Path, digest: &str) -> Result<()> {
     );
     Ok(())
 }
-fn open(root: &Path) -> Result<Session> {
+fn open(root: &Path, automatic: bool) -> Result<Session> {
     let dll = root.join("onnxruntime.dll");
     let model = root.join("htdemucs_fixed.onnx");
     verify(
@@ -34,10 +34,14 @@ fn open(root: &Path) -> Result<Session> {
     ort::init_from(dll)?
         .with_name("Selecta local separation")
         .commit();
-    session(&model)
+    session(&model, automatic)
 }
-fn session(model: &Path) -> Result<Session> {
-    let threads = std::thread::available_parallelism().map_or(1, |v| (v.get() / 3).clamp(1, 4));
+fn thread_count(logical: usize, automatic: bool) -> usize {
+    (logical / 3).clamp(1, if automatic { 2 } else { 4 })
+}
+fn session(model: &Path, automatic: bool) -> Result<Session> {
+    let logical = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = thread_count(logical, automatic);
     // On this fixed graph, the default runtime optimizer uses several GiB
     // more working memory than direct evaluation. The expensive constant
     // window sum is already baked into the artifact at packaging time.
@@ -117,10 +121,10 @@ fn prepared_model_matches_original_at_the_first_drop() -> Result<()> {
         Ok(())
     })?;
     let before = Instant::now();
-    let packaged = estimate(&mut open(&root)?, &input)?;
+    let packaged = estimate(&mut open(&root, false)?, &input)?;
     let faster = before.elapsed();
     let reference = Instant::now();
-    let original = estimate(&mut session(&source)?, &input)?;
+    let original = estimate(&mut session(&source, false)?, &input)?;
     assert_eq!(original.len(), BYTES);
     ensure!(
         packaged == original,
@@ -134,13 +138,22 @@ fn prepared_model_matches_original_at_the_first_drop() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+fn automatic_stems_leave_room_for_live_playback() {
+    for (logical, background, full) in [(1, 1, 1), (4, 1, 1), (8, 2, 2), (9, 2, 3), (32, 2, 4)] {
+        assert_eq!(thread_count(logical, true), background);
+        assert_eq!(thread_count(logical, false), full);
+    }
+}
+
 fn main() -> Result<()> {
     ensure!(
         std::env::args().nth(1).as_deref() == Some("--local-stems-v2"),
         "Start from the deck's Stems menu"
     );
     let exe = std::env::current_exe()?;
-    let mut session = open(exe.parent().context("Missing directory")?)?;
+    let automatic = std::env::args().nth(2).as_deref() == Some("--automatic");
+    let mut session = open(exe.parent().context("Missing directory")?, automatic)?;
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut bytes = vec![0; WINDOW * 8];

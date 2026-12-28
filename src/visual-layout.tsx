@@ -8,9 +8,21 @@ import {
   type ReactNode,
 } from "react";
 import { LayoutExchange } from "./visual-layout-exchange";
-import { StageMonitor } from "./stage-live-monitor";
+import { LayoutLibrary } from "./visual-layout-library";
+import type { VisualDesk } from "./visuals-control";
+import {
+  browserVisualMedia,
+  isVisualClip,
+  isVisualImage,
+} from "./visual-media";
+import {
+  DraftMonitor,
+  StageMonitor,
+  VisualLoading,
+} from "./stage-live-monitor";
 import type { VisualScene } from "./visual-show";
 import { camera } from "./webcam";
+import { browserCapture } from "./visual-capture";
 import {
   assignContent,
   snapDrag,
@@ -22,6 +34,7 @@ import {
 import "./visual-layout.css";
 
 type Props = {
+  desk: VisualDesk;
   effects: ReactNode;
   take: ReactNode;
   layout: VisualScene;
@@ -117,6 +130,7 @@ function InspectorHeader({
   surface,
   base,
   test,
+  defer,
   simple,
   zones,
   primary,
@@ -127,6 +141,7 @@ function InspectorHeader({
   surface: VisualScene;
   base: string;
   test: boolean;
+  defer: boolean;
   simple: boolean;
   zones: VisualScene["zones"];
   primary: VisualScene["zones"][number];
@@ -137,7 +152,11 @@ function InspectorHeader({
     <>
       <h3>{count === 1 ? primary.id : count + " surfaces"}</h3>
       <div className="vlIsolated">
-        <StageMonitor layout={surface} base={base} test={test} />
+        {defer && !test ? (
+          <VisualLoading />
+        ) : (
+          <StageMonitor layout={surface} base={base} test={test} />
+        )}
       </div>
       {(count > 1 || surface.zones.length > 1) && (
         <small>{surface.zones.length > 1 ? "Joined ring" : primary.id}</small>
@@ -159,6 +178,7 @@ function InspectorHeader({
 }
 
 export function VisualLayout({
+  desk,
   effects,
   take,
   layout,
@@ -171,7 +191,7 @@ export function VisualLayout({
   const [test, setTest] = useState(false);
   const [uv, setUV] = useState(false);
   const [error, setError] = useState("");
-  const [previewError, setPreviewError] = useState("");
+  const [primed, setPrimed] = useState(false);
   const snap = useSetting("visuals.snap");
   const [preview, setGhost] = useState<ReturnType<typeof snapDrag>>();
   const ghost = preview?.layout;
@@ -270,10 +290,11 @@ export function VisualLayout({
   }
   const files = (kind: string) =>
     media.filter((name) =>
-      kind === "clip"
-        ? /\.webm$/i.test(name)
-        : /\.(png|webp|jpe?g)$/i.test(name),
+      kind === "clip" ? isVisualClip(name) : isVisualImage(name),
     );
+  const missingClip = browserVisualMedia()
+    ? "Import a WebM or MP4 clip first."
+    : "Import a WebM clip first.";
   const simple = !layout.zones.some((z) => z.id === "dmx");
   function addLayer(kind: LayerKind, click: Event) {
     const src =
@@ -283,11 +304,7 @@ export function VisualLayout({
           ? files("clip")[0]
           : undefined;
     if (!src && (kind === "Logo" || kind === "Clip")) {
-      setError(
-        kind === "Logo"
-          ? "Import a logo image first."
-          : "Import a WebM clip first.",
-      );
+      setError(kind === "Logo" ? "Import a logo image first." : missingClip);
       return;
     }
     let n = 1;
@@ -300,7 +317,7 @@ export function VisualLayout({
     }
     onChange({ ...layout, zones: [...layout.zones, layer] });
     select([id]);
-    if (kind === "Webcam") void camera.added(click);
+    if (kind === "Webcam" && !browserCapture()) void camera.added(click);
   }
   function duplicate() {
     try {
@@ -324,14 +341,12 @@ export function VisualLayout({
     const src = asset ? files(c)[0] : undefined;
     if (asset && !src) {
       setError(
-        c === "clip"
-          ? "Import a WebM clip first."
-          : "Import a PNG or WebP image first.",
+        c === "clip" ? missingClip : "Import a PNG or WebP image first.",
       );
       return;
     }
     commit(() => assignContent(layout, ids, c, src));
-    if (c === "webcam") void camera.added(click);
+    if (c === "webcam" && !browserCapture()) void camera.added(click);
   }
   return (
     <div
@@ -355,6 +370,7 @@ export function VisualLayout({
       }}
     >
       <div className="vlList">
+        <LayoutLibrary key={desk.venue} desk={desk} />
         <LayoutExchange
           key={w}
           layout={layout}
@@ -367,7 +383,8 @@ export function VisualLayout({
             <div className="layerTools">
               {kinds.map((kind) =>
                 kind === "Chrome" &&
-                !media.includes("chrome-logo.png") ? null : (
+                (browserVisualMedia() ||
+                  !media.includes("chrome-logo.png")) ? null : (
                   <button
                     key={kind}
                     onClick={(e) => addLayer(kind, e.nativeEvent)}
@@ -436,12 +453,10 @@ export function VisualLayout({
               width: "min(100cqw, " + (100 * w) / h + "cqh)",
             }}
           >
-            <StageMonitor
-              layout={layout}
-              base={base}
-              test={test}
-              onReady={(_, message) => setPreviewError(message ?? "")}
-            />
+            <div className="vlScene" hidden={test}>
+              <DraftMonitor desk={desk} prepared={() => setPrimed(true)} />
+            </div>
+            {test && <StageMonitor layout={layout} base={base} test />}
             {(ghost ?? layout).zones.map((z) => {
               const [x, y, rw, rh] = pixels(z, layout.size);
               const style = {
@@ -507,7 +522,6 @@ export function VisualLayout({
             )}
           </div>
         </div>
-        {previewError && <div role="alert">{previewError}</div>}
         {error && <div role="alert">{error}</div>}
       </div>
       <div className="vlInspector" key={ids.join(",")}>
@@ -516,6 +530,10 @@ export function VisualLayout({
             <InspectorHeader
               count={ids.length}
               surface={surface}
+              defer={
+                !primed &&
+                surface.zones.some((zone) => zone.content === "shader")
+              }
               base={base}
               test={test}
               simple={simple}

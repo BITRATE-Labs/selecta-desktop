@@ -7,6 +7,7 @@ import "./music-folders.css";
 export type MusicStatus = {
   roots: string[];
   prefer: boolean;
+  private: boolean;
   matches: number;
   compared: number;
   progress: {
@@ -91,6 +92,52 @@ type Props = {
   once?: () => void;
   disabled?: boolean;
 };
+function FolderImport({
+  state,
+  pending,
+  change,
+}: {
+  state?: MusicStatus;
+  pending?: boolean;
+  change: (op: string, params?: Record<string, unknown>) => Promise<void>;
+}) {
+  return (
+    <div className="musicIntro">
+      <button
+        className="primary"
+        data-id="music-add"
+        disabled={!state || pending}
+        onClick={() => change("add")}
+      >
+        <Icon name="folder" />
+        {state?.roots.length ? "Add folders…" : "Choose folders…"}
+      </button>
+      {state && (
+        <label className="folderPrivacy">
+          <input
+            type="checkbox"
+            data-id="music-private"
+            disabled={pending}
+            checked={state.private}
+            onChange={(e) =>
+              change("privacy", { enabled: e.currentTarget.checked })
+            }
+          />
+          <span>
+            Keep new tracks private
+            <small>
+              {state.private
+                ? "Applies to new files in watched folders."
+                : "Room previews can include new tracks."}{" "}
+              Existing locks stay in place.
+            </small>
+          </span>
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function MusicFolders({ back, once, disabled }: Props) {
   const [state, set] = useState<MusicStatus>();
   const [busy, wait] = useState(false);
@@ -146,17 +193,7 @@ export function MusicFolders({ back, once, disabled }: Props) {
           <h3>Music folders</h3>
         </div>
       )}
-      <div className="musicIntro">
-        <button
-          className="primary"
-          data-id="music-add"
-          disabled={pending}
-          onClick={() => change("add")}
-        >
-          <Icon name="folder" />
-          {any ? "Add folders…" : "Choose folders…"}
-        </button>
-      </div>
+      <FolderImport state={state} pending={pending} change={change} />
       {state && (any || p?.error) && (
         <section className="musicSources">
           {state.roots.map((path, index) => {

@@ -8,6 +8,7 @@ import process from "node:process";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { viewFixture, installDesk, waitForDesk } from "./view-fixture.mjs";
+import { selectionOutline } from "./selection-outline.mjs";
 import { mock } from "./fake-desk.mjs";
 const suite = viewFixture("row", process.argv[2]);
 const server = await suite.serve(process.argv[3]);
@@ -18,7 +19,13 @@ const store = "selecta-desktop.browser.2";
 try {
   edge = await suite.open();
   const { call, evaluate: e, shot } = edge.page;
-  await installDesk(call, mock);
+  await installDesk(
+    call,
+    mock +
+      `
+    if(ask.has("oneList"))catalog.playlists.length=1;
+  `,
+  );
   const motion = (value) =>
     call("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value }],
@@ -88,7 +95,7 @@ try {
       `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]')?.dataset.pick`,
     );
   // The rows from the heading in view on, without those under it.
-  const seen = `(()=>{const n=document.querySelector("#sources-0"),end=n.getBoundingClientRect().bottom;
+  const seen = `(()=>{const n=document.querySelector("#sources-0"),end=n.getBoundingClientRect().bottom-(n.querySelector(".sourceEdge.bottom")?.offsetHeight??0);
     return [...n.querySelectorAll(".sourceItem")].filter(r=>{const b=r.getBoundingClientRect(),y=b.y+b.height/2;
       return y>=end||r.contains(document.elementFromPoint(b.x+b.width/2,y))})})()`;
   const rows = (n = 99) =>
@@ -144,19 +151,43 @@ try {
     );
   };
 
-  // A profile with no folders or linked libraries has no empty headings.
+  // A fresh profile can create its first playlist in Selecta.
   await open("");
   same(await row(), []);
   same(
     await e(`document.querySelector("#sources-0 .listHeading").textContent`),
     "Playlists",
   );
-  same(await rows(), []);
+  same(await rows(), ["Selecta | 0"]);
+  await click('#sources-0 [data-section="you"]');
+  await until('!!document.querySelector("[data-id=playlist-name]")');
+
+  // A single local list has the same Selecta mark in both places.
+  await open("&linked&clean&more&oneList");
+  await width(230);
+  await click('#sources-0 [data-source="mine-1"]');
+  same((await row()).slice(0, 3), ["you", "xml", "beatport"]);
+  same((await rows()).slice(0, 2), ["Selecta | 1", "Friday night"]);
+  for (const selector of ['[data-pick="you"]', '[data-section="you"]'])
+    same(
+      await e(
+        `document.querySelectorAll('#sources-0 ${selector} [data-mark="selecta"] rect').length`,
+      ),
+      4,
+    );
+  same(
+    await e(
+      'document.querySelector("#sources-0").innerText.includes("Other copies")',
+    ),
+    false,
+  );
+  await shot("one-local-playlist");
 
   // Back skips the source row unless the DJ asks for it.
   await open(linked);
   await burst(["backview"], ["backview"]);
   same(await driven("controllerPane"), "0");
+  await selectionOutline(edge.page, ".shelf.controllerPane");
   await sourceOption(true);
   await open(linked);
   await click('#sources-0 [data-section="xml"]');
@@ -209,16 +240,23 @@ try {
   same(await at(), "you");
   const all = await rows();
   same(all.slice(0, 4), [
-    ...["My playlists | 14", "Friday night", "Warm up", "Peak time"],
+    ...["Selecta | 14", "Friday night", "Warm up", "Peak time"],
   ]);
   same(all.slice(14, 19), [
     ...["Requests", "Rekordbox | 600", "All Rekordbox", "Year 0", "Year 1"],
   ]);
-  // The row is no higher than the old heading.
+  // The Vault adds exactly one shortcut. Keep the rest within the old height.
+  const vault = await e(
+    `document.querySelector("#sources-0 [data-source=vault]").getBoundingClientRect().height`,
+  );
+  same(vault, 22);
   const top = `document.querySelector("#sources-0 .sourcesWindow").getBoundingClientRect().top-document.querySelector("#sources-0").getBoundingClientRect().top`;
-  const height = await e(top);
+  const height = await e(
+    top +
+      "-(document.querySelector('#sources-0 .sourceEdge.top')?.offsetHeight??0)",
+  );
   console.log("The first source starts at " + height + " px");
-  same(height <= 96, true);
+  same(height - vault <= 96, true);
   await shot("alone");
 
   // A click scrolls to a source. Only real folders indent.
@@ -243,7 +281,33 @@ try {
   await scrolled(from + 100);
   same([await at(), (await rows())[0]], ["xml", "Rekordbox | 600"]);
   await scrolled(from - 100);
-  same([await at(), (await rows())[0]], ["you", "My playlists | 14"]);
+  same([await at(), (await rows())[0]], ["you", "Selecta | 14"]);
+  // Selecting a row below another source must keep it under the pointer.
+  const chooseVisible = async (key) => {
+    const spot = `(()=>{const b=document.querySelector('#sources-0 [data-source="${key}"]');const {x,y,width,height}=b.getBoundingClientRect();return {x:x+width/2,y:y+height/2}})()`;
+    const point = await e(spot);
+    const offset = await scrolled();
+    await call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    for (const type of ["mousePressed", "mouseReleased"])
+      await call("Input.dispatchMouseEvent", {
+        type,
+        button: "left",
+        clickCount: 1,
+        ...point,
+      });
+    await until(
+      `document.querySelector('#sources-0 [data-source="${key}"]')?.getAttribute("aria-pressed")==="true"`,
+    );
+    await delay(220);
+    same([await scrolled(), await e(spot), await at()], [offset, point, "you"]);
+  };
+  await chooseVisible("xml");
+  await branch("Year 0");
+  await branch("Month 0");
+  await scrolled(from - 64);
+  await chooseVisible("rk-list-0");
+  await branch("Month 0");
+  await branch("Year 0");
   await scrolled(1e6);
   same(await at(), "paths");
   await scrolled(0);
@@ -528,6 +592,12 @@ try {
     `[...document.querySelectorAll("#sources-0 .sourceRow button svg")].map(s=>s.innerHTML)`,
   );
   same([art.length, new Set(art).size], [15, 15]);
+  same(
+    await e(
+      `document.querySelectorAll('#sources-0 [data-pick="you"][aria-label="Selecta"] [data-mark="selecta"] rect').length`,
+    ),
+    4,
+  );
   // Two letters say nothing. Only a person's initials are text.
   same(
     await e(

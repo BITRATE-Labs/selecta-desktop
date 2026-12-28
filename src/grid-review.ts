@@ -1,4 +1,10 @@
-import type { Marks, Song } from "./api";
+import { linkedCues } from "./linked-cues.ts";
+import {
+  browserTracks,
+  localStorage,
+  watchTrackStorage,
+} from "./window-storage.ts";
+import type { Deck, Marks, Song } from "./api";
 import { compareGrids } from "./editor-time.ts";
 import { gridOrigin } from "./room-cues.ts";
 
@@ -6,27 +12,55 @@ type Timing = Pick<Marks, "grid" | "bpm">;
 /** What a DJ refuses: this measured grid, whatever becomes of their own. */
 export const gridKey = ({ grid, bpm }: Timing) => grid + "/" + bpm;
 
-export function gridReview(song: Song, marks: Timing, hz: number) {
-  const draft = song.analysis;
-  if (!draft || song.remote || "roomGrid" in song) return;
+// Tiny tempo differences can still accumulate into audible drift. Compare
+// the same downbeat at both ends of a straight grid, including late anchors.
+function aligned(current: Timing, next: Timing, hz: number, frames: number) {
+  const step = (hz * 60) / next.bpm;
+  const rate = current.bpm / next.bpm;
+  const delta = next.grid - current.grid * rate;
+  const bar = 4 * step;
+  const start = delta - bar * Math.round(delta / bar);
+  const end = start + frames * (rate - 1);
+  return Math.max(Math.abs(start), Math.abs(end)) <= hz * 0.02;
+}
+
+function reviewSource(song: Song, multiple: boolean) {
   // Legacy manual edits protected every field before individual pins existed.
   const pins = song.mine?.pinned;
   if (song.mine?.manual && !pins?.length) return;
   const origin = gridOrigin(song);
-  const imported =
-    origin && ["rekordbox", "provider", "rebased", "linked"].includes(origin);
+  if (origin && ["rekordbox", "provider", "rebased", "linked"].includes(origin))
+    return origin;
+  if (multiple && song.tagged && !origin && !pins?.includes("bpm"))
+    return "tag";
+}
+
+export function gridReview(
+  song: Song,
+  marks: Timing,
+  hz: number,
+  frames?: number,
+) {
+  const draft = song.analysis;
+  if (!draft || song.remote || "roomGrid" in song) return;
   // Integer tags can truncate a half beat (87 for a 175 BPM track).
   const multiple =
     Math.abs(
       Math.min(marks.bpm, draft.bpm) * 2 - Math.max(marks.bpm, draft.bpm),
     ) <= 1;
-  if (
-    !imported &&
-    !(multiple && song.tagged && !origin && !pins?.includes("bpm"))
-  )
-    return;
+  const origin = reviewSource(song, multiple);
+  if (!origin) return;
   const comparison = compareGrids(marks, draft, hz);
   if (!comparison) return;
+  // Keep the exact numbers available for a deliberate comparison in Grid.
+  if (
+    !multiple &&
+    comparison.unit === "BPM" &&
+    frames &&
+    frames > 0 &&
+    aligned(marks, draft, hz, frames)
+  )
+    return;
   if (multiple) {
     comparison.label = marks.bpm + " → " + draft.bpm + " BPM";
     comparison.detail =
@@ -45,48 +79,65 @@ export function gridReview(song: Song, marks: Timing, hz: number) {
   }
   return {
     ...comparison,
-    source: origin ? undefined : "File BPM tag",
+    source: origin === "tag" ? "File BPM tag" : undefined,
     key: gridKey(draft),
   };
 }
 type Review = { key: string };
-export function reviewStore(storage?: Pick<Storage, "getItem" | "setItem">) {
-  const key = "selecta.gridReviews.v1";
+const key = "selecta.gridReviews.v1";
+function readReviews(raw: string) {
+  const saved: unknown = JSON.parse(raw);
+  const rows = new Map<string, string>();
+  if (Array.isArray(saved)) {
+    for (const row of saved) {
+      if (!Array.isArray(row)) continue;
+      const [id, choice] = row;
+      // 0.8.0 also kept the DJ's own grid and two phrase offsets.
+      if (typeof id === "string" && typeof choice === "string")
+        rows.set(id, choice.replace(/^(\?*).*:(.*)\/\d\/\d$/, "$1$2"));
+    }
+  }
+  return rows;
+}
+export function reviewStore(
+  storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
+) {
   const listeners = new Set<() => void>();
   let rows = new Map<string, string>();
-  try {
-    storage ??= window.localStorage;
-    const saved = JSON.parse(storage.getItem(key) ?? "[]");
-    if (Array.isArray(saved))
-      rows = new Map(
-        saved
-          .filter(
-            (r) =>
-              Array.isArray(r) &&
-              typeof r[0] === "string" &&
-              typeof r[1] === "string",
-          )
-          // 0.8.0 also kept the DJ's own grid, and two phrase offsets.
-          .map(([id, key]) => [
-            id,
-            key.replace(/^(\?*).*:(.*)\/\d\/\d$/, "$1$2"),
-          ]),
-      );
-  } catch {
-    /* In-memory decisions still work without storage. */
-  }
+  let saved: string | undefined;
   let revision = 0;
+  function publish() {
+    revision++;
+    listeners.forEach((fn) => fn());
+  }
+  function read() {
+    try {
+      const raw = storage.getItem(key) ?? "[]";
+      if (raw === saved) return false;
+      rows = readReviews(raw);
+      saved = raw;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  read();
+  // Another tab can write before its storage event reaches this desk.
+  function refresh() {
+    if (browserTracks && read()) publish();
+  }
   function change(id: string, value?: string) {
     if (rows.get(id) === value) return;
     if (value) rows.set(id, value);
     else rows.delete(id);
     try {
-      storage?.setItem(key, JSON.stringify([...rows]));
+      const raw = JSON.stringify([...rows]);
+      storage.setItem(key, raw);
+      saved = raw;
     } catch {
       /* Session only. */
     }
-    revision++;
-    listeners.forEach((fn) => fn());
+    publish();
   }
   return {
     subscribe(fn: () => void) {
@@ -96,24 +147,29 @@ export function reviewStore(storage?: Pick<Storage, "getItem" | "setItem">) {
       };
     },
     snapshot: () => revision,
+    refresh,
     pending: (id: string) => rows.get(id)?.startsWith("?") ?? false,
-    deferred: (id: string, r: Review) => rows.get(id) === "??" + r.key,
-    defer: (id: string, r: Review) => change(id, "??" + r.key),
     kept: (id: string, r: Review) => rows.get(id) === r.key,
     record(id: string, r: Review) {
+      refresh();
       if ([r.key, "?" + r.key, "??" + r.key].includes(rows.get(id) ?? ""))
         return false;
       change(id, "?" + r.key);
       return true;
     },
-    keep: (id: string, r: Review) => change(id, r.key),
+    keep(id: string, r: Review) {
+      refresh();
+      change(id, r.key);
+    },
     // A refusal stays.
     clear(id: string) {
+      refresh();
       if (rows.get(id)?.startsWith("?")) change(id);
     },
   };
 }
 export const reviews = reviewStore();
+watchTrackStorage(key, reviews.refresh);
 
 export function suggestedMarks(
   current: Marks,
@@ -121,60 +177,55 @@ export function suggestedMarks(
 ): Marks {
   return { ...current, grid: draft.grid, bpm: draft.bpm };
 }
-export const gridChoices = ["accept", "compare", "later", "keep"] as const;
-export type GridChoice = (typeof gridChoices)[number];
+function inUse(d: Deck) {
+  return !!(
+    !d.length ||
+    d.starts ||
+    d.playing ||
+    d.holding ||
+    d.offered ||
+    d.jog?.touch ||
+    d.jog?.frames ||
+    d.loop_out > d.loop_in
+  );
+}
 
-// FLX browse turns are global. Presses carry a deck number. Keep selection
-// synchronous because a turn and a press may arrive in one MIDI snapshot.
-export function gridSelector() {
-  type Notice = {
-    id: string;
-    visible: () => boolean;
-    choose: (choice: GridChoice) => void;
-    highlight: (choice: GridChoice) => void;
-    index: number;
-  };
-  const notices = new Map<number, Notice>();
-  const reset = (notice: Notice) => {
-    notice.index = 0;
-    notice.highlight(gridChoices[0]);
-  };
+function matchesOriginal(file: Song, d: Deck) {
+  if (!d.has_grid && !file.onGrid && !file.tagged) return false;
+  return (["bpm", "grid", "cue", "drop"] as const).every(
+    (k) => file.marks[k] === d.marks[k],
+  );
+}
+
+/** Only a cross-checked beat measurement can replace imported timing.
+ * A live performance or recalled deck must never be re-gridded as a side
+ * effect of its waveform finishing in the background. */
+export function automaticGrid(
+  file: Song,
+  d: Deck,
+  hz: number,
+  store = reviews,
+) {
+  const draft = file.analysis;
+  const m = d.marks;
+  if (
+    !draft?.recommended ||
+    file.id !== d.id ||
+    file.unavailable ||
+    inUse(d) ||
+    !matchesOriginal(file, d)
+  )
+    return;
+  const comparison = gridReview(file, m, hz);
+  if (!comparison || store.kept(file.id, comparison)) return;
+  const target = suggestedMarks(m, draft);
+  const aligned = linkedCues(file, target, "suggested");
   return {
-    register(
-      side: number,
-      id: string,
-      visible: Notice["visible"],
-      choose: Notice["choose"],
-      highlight: Notice["highlight"] = () => {},
-    ) {
-      const notice = { id, visible, choose, highlight, index: 0 };
-      for (const prior of notices.values()) reset(prior);
-      notices.set(side, notice);
-      reset(notice);
-      return () => {
-        if (notices.get(side) === notice) notices.delete(side);
-      };
-    },
-    turn(delta: number) {
-      const notice = Array.from(notices.values()).findLast((n) => n.visible());
-      if (!notice) return false;
-      notice.index = Math.max(
-        0,
-        Math.min(gridChoices.length - 1, notice.index + Math.trunc(delta)),
-      );
-      notice.highlight(gridChoices[notice.index]);
-      return true;
-    },
-    press(side: number, id: string) {
-      const notice = notices.get(side);
-      if (!notice?.visible()) return false;
-      const choice = gridChoices[notice.index];
-      reset(notice);
-      // The next snapshot can already describe a different track. Swallow
-      // the press rather than deciding for it or starting a library load.
-      if (notice.id === id) notice.choose(choice);
-      return true;
-    },
+    from: m,
+    marks: aligned?.marks ?? target,
+    automatic: true,
+    selectaGrid: true,
+    gridSet: true,
+    ...(aligned && { alignLinked: true }),
   };
 }
-export const gridBrowse = gridSelector();

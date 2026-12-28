@@ -30,7 +30,7 @@ type LibraryProps = {
   browser: Pick<
     BrowserProps,
     | "layoutSlot"
-    | "away"
+    | "slide"
     | "bridge"
     | "lib"
     | "layout"
@@ -96,7 +96,7 @@ export function TimelinePane({
   byId: Map<string, Song>;
   layout: BrowserProps["layout"];
 }) {
-  return meta ? (
+  return meta && meta.name === s.review?.key ? (
     <Timeline key={meta.name} s={s} meta={meta} songs={byId} layout={layout} />
   ) : (
     <div className="loading">Opening timeline…</div>

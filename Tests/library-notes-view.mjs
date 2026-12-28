@@ -217,14 +217,28 @@ try {
   assert.equal(await text(track(3)), "Play late");
   assert.equal(await text(track(2)), "Imported comment");
   assert.equal(await e(node(track(2)) + ".matches('.inherited')"), true);
-  await open(track(2), "");
+  const before = await e("ops.length");
+  await open(track(2), "Imported comment");
+  await click(byId("note-done"));
+  assert.equal(
+    await e("ops.length"),
+    before,
+    "Viewing a comment must not copy it into the library",
+  );
+  await open(track(2), "Imported comment");
   await input(card, "Buildup");
   await key("Escape", 27);
   assert.equal(await text(track(2)), "Imported comment");
-  await open(track(2), "");
+  await click(row(2));
+  await e("snap.navigation=[{op:'load',side:0,value:0}];wake()");
+  await shows(deck, "Imported comment");
+  await open(deck, "Imported comment");
   await input(card, "Buildup");
   await key("Enter", 13, 2);
   await shows(note(2), "Buildup");
+  assert.equal((await last()).was, "");
+  await open(note(2), "Buildup");
+  await key("Escape", 27);
   assert.equal(await e(node(note(2)) + ".matches('.inherited')"), true);
   assert.equal((await last()).id, await e("cat.playlists[0].ids[1]"));
   await click(pane + byId("sort-playlistNote"));
@@ -283,12 +297,23 @@ try {
   assert.equal(await text(deck), "Reprise");
   await e("snap.view.board.decks[0].rev++;wake()");
   await shows(deck, "Play late");
+  await e("cat.notes[cat.playlists[0].ids[0]].track='';edit()");
+  await shows(deck, "Set note");
+  assert.equal(await e(node(deck) + ".getAttribute('aria-label')"), "Set note");
+  await open(deck, "");
+  await input(card, "Play late");
+  await key("Enter", 13, 2);
+  await shows(deck, "Play late");
+  assert.equal((await last()).was, "");
+  assert.equal((await last()).id, await e("cat.playlists[0].ids[0]"));
   await shot("notes");
   await input(search, "reprise");
   await wait("document.querySelectorAll('" + pane + ".song').length===1");
   await click(row(1));
   const removedId = await e(node(row(1)) + ".dataset.track");
   await key("Delete", 46);
+  await wait(node(byId("confirm-remove-rows")));
+  await click(byId("confirm-remove-rows"));
   await wait(node(byId("undo")));
   const removed = await last();
   assert.equal(removed.action, "remove_rows");

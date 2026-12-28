@@ -134,7 +134,14 @@ const server = createServer((req, res) => {
 await new Promise((ok) => server.once("listening", ok));
 const bridge = `{
   const old=window.__TAURI_INTERNALS__.invoke;
+  window.readBands=0;
+  window.startedStage=0;
   window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+    if(cmd==="request"&&a.req.cmd==="spectrum"&&a.req.phones===false&&a.req.speakers===false){
+      window.readBands++;
+      return {rms:-14,peak:-2.6,bands:Array.from({length:30},(_,i)=>-8-i*1.1-14*Math.sin(.3*i)**2)};
+    }
+    if(cmd==="request"&&a.req.cmd==="stage"&&a.req.enable)window.startedStage++;
     if(cmd==="request"&&a.req.cmd==="visuals")return (await fetch("/desk",{method:"POST",body:JSON.stringify(a.req)})).json();
     if(cmd==="request"&&a.req.cmd==="stage")return {url:location.origin+"${token}",clients:0};
     return old(cmd,a);
@@ -172,6 +179,51 @@ try {
   };
   const scenes = readdirSync("src/shader/scenes").map((f) => f.slice(0, -3));
 
+  await suite.open(1366, 768);
+  const monitor = (mode) =>
+    e(`document.querySelector('[data-id="monitor-${mode}"]').click()`);
+  await until('!!document.querySelector("[data-id=monitor-bars]")');
+  await monitor("bars");
+  await until(
+    'window.readBands>2 && document.querySelector(".deckProgram .masterBars path[fill]")?.getAttribute("d")?.split("M").length===31',
+  );
+  same(await e("window.startedStage"), 0);
+  for (const width of [1366, 1024, 1920]) {
+    await suite.resize(width, 800);
+    await delay(200);
+    ok(
+      await e(`(()=>{
+      const rect=q=>document.querySelector(q).getBoundingClientRect();
+      const m=rect(".deckProgram"),w=rect(".stacked > :first-child"),f=document.querySelector("footer");
+      return m.width>140 && m.x>w.x && m.x>=w.right-.5 && w.width>innerWidth*.7 && f.scrollWidth<=f.clientWidth+1
+    })()`),
+      "Monitor and footer at " + width,
+    );
+    if (width === 1366) await shot("visuals-bars");
+  }
+  await monitor("visuals");
+  await until(
+    `!!document.querySelector('.deckProgram iframe[aria-label="Program output"]')`,
+  );
+  const stopped = await e("window.readBands");
+  await delay(220);
+  same(await e("window.readBands"), stopped);
+  await e(
+    "document.querySelector('[aria-label=\"Swap monitor side\"]').click()",
+  );
+  await until('!!document.querySelector(".deckProgram.left")');
+  ok(
+    await e(`(() => {
+    const box=q=>document.querySelector(q).getBoundingClientRect();
+    const grip=box(".stacked .playheadGrip"), lane=box(".stacked > :first-child"), panel=box(".deckProgram.left");
+    return panel.right<=lane.left && Math.abs((grip.left+grip.right-lane.left-lane.right)/2)<2;
+  })()`),
+    "The playhead stays centred in the remaining lane",
+  );
+  await monitor("bars");
+  await until('!!document.querySelector(".deckProgram.left .masterBars")');
+  await monitor("off");
+  await until('!document.querySelector(".deckProgram")');
   await open(1440, 900);
   await streamingUI(suite);
   // Every visual starts enabled and has a picture.
@@ -188,6 +240,36 @@ try {
   const all = await tiles();
   same(all.map((t) => t.id).sort(), scenes.sort());
   same(all.filter((t) => t.on && t.drawn).length, scenes.length);
+  const divide = async (field, value) =>
+    (
+      await says("director", () =>
+        e(
+          `(()=>{const s=document.querySelector('[data-agent="visuals.split-${field}"]');s.value='${value}';s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+        ),
+      )
+    ).division;
+  same(await divide("mode", "rotate"), {
+    mode: "rotate",
+    bars: 16,
+    edge: 100,
+    tint: 100,
+  });
+  await divide("edge", 0);
+  await divide("bars", 8);
+  same(await divide("tint", 50), {
+    mode: "rotate",
+    bars: 8,
+    edge: 0,
+    tint: 50,
+  });
+  await divide("mode", "off");
+  await until(`!document.querySelector('[data-agent="visuals.split-tint"]')`);
+  same(await divide("mode", "drift"), {
+    mode: "drift",
+    bars: 8,
+    edge: 0,
+    tint: 50,
+  });
   // A click shows it now: the Director gets it, and the picture is its own.
   same(
     await says("director", () => press("show-lens")).then((v) => v.scene),
@@ -219,7 +301,10 @@ try {
       .find(b=>b.textContent.includes("with-waveform")).click()`),
   );
   same(taken.layout.name, "with-waveform");
-  same(await e(`document.querySelectorAll(".vjSwitch select").length`), 1);
+  same(
+    await e(`document.querySelectorAll(".vjSwitch .vjLeft select").length`),
+    1,
+  );
 
   // Selecta's own mark has its switch beside the logo.
   const mark = `[...document.querySelectorAll(".vjRight button")]
@@ -371,11 +456,15 @@ try {
     ok(seen.tiles[3] > height * 0.6 && seen.bank[3] > height * 0.95, label);
   }
   if (gpu) {
+    // Do not assume which scene the Director reached during the size checks.
+    await says("director", () => press("every-off"));
+    await says("director", () => press("show-star"));
     // The tile of the visual that is on says so, also when OBS leads.
     await suite.expect(
       `document.querySelector('[data-agent="visuals.show-star"]').textContent.includes("On screen")`,
     );
     leader = { scene: "orrery", next: "lens" };
+    await says("director", () => press("every-16"));
     await suite.expect(
       `document.querySelector('[data-agent="visuals.show-orrery"]').textContent.includes("On screen")
        &&document.querySelector('[data-agent="visuals.show-lens"]').textContent.includes("Next")`,

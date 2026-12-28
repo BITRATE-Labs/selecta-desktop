@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { HZ, slide, act, type Deck, type Side } from "./api";
+import { HZ, slide, act, issue, type Deck, type Side } from "./api";
 import type { Layout, Update } from "./layout";
 
 import { changeScale } from "./visible-audio";
@@ -53,7 +53,11 @@ export function useWaveZoom(
 type Grip = {
   pointer: number;
   move: (x: number, at: number) => void;
-  end: (click?: () => number | undefined, releaseX?: number) => void;
+  end: (
+    click?: () => number | undefined,
+    releaseX?: number,
+    releaseAt?: number,
+  ) => void;
 };
 export function useScrub(
   i: Side,
@@ -143,20 +147,31 @@ export function useScrub(
           when = performance.now() - 16;
           tick();
         },
-        end(click, releaseX) {
+        end(click, releaseX, releaseAt) {
           if (active.current !== grip) return;
           active.current = undefined;
           cancelAnimationFrame(scheduled);
           commands.abort();
-          // Only the mixer knows how far it played before release.
-          if (scratching) {
-            void act(i, d, "end_scrub");
+          // Cancellation releases the audio wherever the engine got to.
+          // Normal release lands precisely, even after a fast backspin.
+          if (
+            scratching ||
+            (!passive && releaseX != null && Math.abs(releaseX - start) >= 3)
+          ) {
+            if (releaseX == null || !click) void act(i, d, "end_scrub");
+            else
+              void issue("control", {
+                change: {
+                  op: "end_scrub",
+                  side: i,
+                  id: d.id,
+                  rev: d.rev,
+                  value: 0,
+                  scrub_end: overview ? releaseAt : travel.finish(x - releaseX),
+                },
+              });
             return;
           }
-          // A stalled WebView can deliver pointerup before any move.
-          // Never reinterpret that drag as a click on a distant marker.
-          if (!passive && releaseX != null && Math.abs(releaseX - start) >= 3)
-            return;
           const target = click?.();
           if (target !== undefined) void act(i, d, "seek", target);
         },

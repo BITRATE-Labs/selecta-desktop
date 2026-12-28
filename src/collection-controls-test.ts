@@ -457,8 +457,11 @@ async function padBanks(
     "set hot cue",
   );
   await seek(0);
-  await pad(0);
-  await until("go to hot cue", (s) => s.view.board.decks[0].pos === start);
+  await pad(0, true);
+  await until("recall hot cue without playing", (s) => {
+    const d = s.view.board.decks[0];
+    return !d.playing && d.pos === start;
+  });
   await mode("jump");
   right(".deck.a .bank");
   await wait(() => document.querySelector(".jumpSetup"), "settings");

@@ -175,37 +175,58 @@ header .playRequest > b {
   white-space: nowrap;
 }
 
+header .deskSearch {
+  gap: 6px;
+  height: 28px;
+  border-color: #373d48;
+  background: #0d1016;
+  color: var(--ink);
+}
+header .deskSearch kbd {
+  background: transparent;
+  padding: 0 3px;
+  color: var(--muted);
+}
 .presetPicker {
   position: relative;
   display: flex;
   align-items: center;
   color: var(--ink);
-  margin-right: 4px;
+  margin-left: 4px;
 }
 .presetPicker svg {
   position: absolute;
-  left: 6px;
+  left: 7px;
   pointer-events: none;
 }
+.presetPicker svg:last-child {
+  left: auto;
+  right: 5px;
+}
 .presetPicker select {
+  appearance: none;
+  width: 46px;
   height: 28px;
-  padding: 0 3px 2px 26px;
-  font-size: 1.15rem;
+  padding: 0;
+  font-size: 0;
+}
+.presetPicker select:enabled:hover {
+  background: #353e4b;
+  border-color: #586575;
+}
+.presetPicker select:disabled ~ svg {
+  opacity: 0.47;
 }
 
 /* What gives way when the bar is full. Caption adds these one by one, in this
    order, until the rest fits. */
 header[data-without~="names"] {
-  & :is(.roomLeader, .updateButton, .voiceJoin) > span,
+  & :is(.roomLeader, .updateButton, .voiceJoin, .deskSearch) > span,
   & .recordModes span {
     display: none;
   }
   & .recordModes small {
     display: inline;
-  }
-  & .presetPicker select {
-    width: 44px;
-    font-size: 0;
   }
 }
 header[data-without~="words"] {
@@ -233,6 +254,19 @@ header[data-without~="words"] {
 .menuTrigger {
   display: none;
 }
+.menuList hr {
+  border: 0;
+  border-top: 1px solid #373e48;
+  margin: 4px 6px;
+}
+.menuList .menuGroup {
+  margin: 4px 6px 0;
+  border-top: 1px solid #373e48;
+  padding: 7px 4px 3px;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--muted);
+}
 header[data-without~="menus"] {
   & .brand small {
     display: none;
@@ -246,6 +280,10 @@ header[data-without~="menus"] {
   & .expanded > .menuBar {
     display: flex;
     position: absolute;
+    inset-inline: 0;
+    margin-inline: auto;
+    width: max-content;
+    max-width: 100%;
     top: 100%;
     background: #1e232d;
     box-shadow:
@@ -258,10 +296,12 @@ header[data-without~="menus"] {
 }
 header[data-without~="clip"] .liveClip,
 header[data-without~="panels"] nav [data-panel],
+header[data-without~="visuals"] .deskSearch kbd,
 header[data-without~="visuals"] .vjQuick,
 header[data-without~="modes"]
   :is(.recordModes, .practiceTools, .presetPicker, .roomLeader, .reactButton),
-header[data-without~="clock"] .performanceClock {
+header[data-without~="clock"] .performanceClock,
+header[data-without~="clock"] .deskSearch {
   display: none;
 }
 /* The words left stop growing with the text size. */
@@ -357,10 +397,13 @@ header[data-without~="icons"] {
     line-height: 1;
     white-space: normal;
   }
-  header .expanded .menuBar > div:nth-last-child(-n + 2) > .menuList {
-    left: auto;
-    right: 0;
-  }
+}
+
+/* The wider Library, Session and Help menus fit to the left of their
+   triggers even with enlarged text in the smallest window. */
+header .expanded .menuBar > div:nth-child(n + 4) > .menuList {
+  left: auto;
+  right: 0;
 }
 
 /* Collapse profile details inside the free drag area. */

@@ -27,6 +27,17 @@ def example(cues, estimates=(drop,), missing=False, late=0, tests=10, bpm=120):
 
 
 class Scoring(unittest.TestCase):
+    def test_partial_cues_only_measure_known_times(self):
+        ref = {"frames": drop + step, "bpm": 120, "cues": [pickup, drop]}
+        sparse = [{"at": pickup, "kind": "intro"}, {"at": drop, "kind": "drop"}]
+        other = [{"at": pickup, "kind": "change"}, {"at": drop, "kind": "break"},
+                 {"at": pickup + 8 * step, "kind": "drop"}]
+        for rows in (sparse, other):
+            result = coverage["score_rows"](ref, rows)
+            self.assertEqual(result["primaryMatches"], 2)
+            self.assertEqual(result["referenceCues"], 2)
+            self.assertEqual(result["primaryRows"], len(rows))
+
     def test_each_point_can_only_be_used_once(self):
         m = example([drop - 100, drop + 100])
         for key in ("atPip", "nearPip"):

@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { listenStorage, localStorage } from "./window-storage.ts";
 import { accountIdentity, subscribeAccount } from "./account";
 import {
   accountKey,
@@ -258,16 +259,15 @@ export function toggleUsage(option: UsageKey, checked: boolean) {
   switch (option) {
     case "usage.selecta":
       next.enabled = checked;
-      next.settings = false;
+      // Only the DJ app shows the notice covering changed setting names.
+      next.settings = checked && !!settingsSource;
       break;
     case "usage.named":
       if (windows) return false;
       next.named = checked;
       break;
-    case "usage.settings":
-      if (!settingsSource) return false;
-      next.settings = checked;
-      break;
+    default:
+      return false;
   }
   if (!configure(next)) return false;
   settingsSource?.touch(option);
@@ -275,7 +275,8 @@ export function toggleUsage(option: UsageKey, checked: boolean) {
 }
 /** The switch was on screen and left on. */
 export function seen() {
-  if (ui.unseen) configure({ enabled: true, named: true, settings: false });
+  if (ui.unseen)
+    configure({ enabled: true, named: true, settings: !!settingsSource });
 }
 let active = false;
 export function activate(page: Surface, source?: UsageSettings) {
@@ -284,9 +285,10 @@ export function activate(page: Surface, source?: UsageSettings) {
   surface = page;
   settingsSource = page === "desk" ? source : undefined;
   let closed = false;
-  function storage(e: StorageEvent) {
-    if (e.key === key || e.key === null) sync(true);
-    else if (e.key === "selecta-room-name") update();
+  let stopListening: (() => void) | undefined;
+  function storage(changed: string | null) {
+    if (changed === key || changed === null) sync(true);
+    else if (changed === "selecta-room-name") update();
   }
   const unsubscribe = subscribeAccount(() => {
     if (!ui.ready) return;
@@ -319,7 +321,7 @@ export function activate(page: Surface, source?: UsageSettings) {
       if (!(await native("available")) || closed) return;
     }
     if (closed) return;
-    window.addEventListener("storage", storage);
+    stopListening = listenStorage(storage);
     window.addEventListener("selecta-profile", update);
     sync(false);
   }
@@ -336,7 +338,7 @@ export function activate(page: Surface, source?: UsageSettings) {
     active = false;
     checking = analyticsConfigured && windows;
     unsubscribe();
-    window.removeEventListener("storage", storage);
+    stopListening?.();
     window.removeEventListener("selecta-profile", update);
     metrics?.flush(performance.now());
     reset();

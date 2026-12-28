@@ -19,7 +19,11 @@ Selecta tracks sustained notes together across both channels. For the sound betw
 
 The Windows audio callback runs the Rust mixer. Library reads, network transfers and saving the replay have separate work queues. The moving waveforms use a small stream of positions and a separate drawing worker when the display supports it. New tracks send four bytes per waveform point, one each for the peak, lows, mids and highs. The deck labels update on changes such as a beat or a second rolling over.
 
-During a replay drag, the slider, clock and line move together. Selecta rebuilds the mix once when you release. Rebuilding can take longer for a section with echo or Key Lock. The saved timeline and recording stay unchanged.
+During a replay drag, the slider, clock and line move together. When you release, Selecta reads the new position from the recorded WAV. With replay data alone, it rebuilds the mix at that position. Rebuilding can take longer for a section with echo or Key lock. The saved timeline and recording stay unchanged.
+
+**Key lock** uses the normal playback path at the original tempo when the key is unchanged. Changing tempo while holding the key takes extra processing.
+
+**Settings → Decks → Prepare Studio stems** can keep the processor busy even while a track is paused. Turn it off to prepare stems only when you need them. You can still use the instant split.
 
 Opening a large collection unpacks it in the background. When you sort a large list, you can keep browsing the current order while the app prepares the new one. A library search need not redraw a strip of music.
 
@@ -29,9 +33,9 @@ A late frame cannot move an audio cue. The display estimates the playhead only b
 
 The **Load** meter in the bottom bar shows how much of the time for each piece of audio the mix takes. At the end of the meter the sound cuts out. The thin mark is the worst of the last ten seconds. It stays grey below 70%, then turns amber, and red from 100%.
 
-While something is wrong, one line grows out of the meter: above it, or to its left without the library. An amber line can be hidden until it happens again. In a very narrow window the line shortens, down to its warning sign.
+A warning appears above the meter, or to its left when the library is closed. Click **×** to dismiss the current warning, including a red one. If there are several, the next one takes its place. You can also choose **Dismiss all warnings** in **Performance**. Dismissing a warning leaves monitoring and the readings in Performance running. A new incident or a more serious warning can appear again.
 
-Click the meter or the line for **Performance**. It shows what is wrong and what to do, load over five minutes, room delay and buffer, and the processor and memory for Selecta and the whole PC. Late frames, power and recording space (under two hours) appear only when they matter. **Diagnostics…** there has the report to save. To hide the meter, turn off **Load meter in the bottom bar** under **Layout → Decks**. Warnings still appear.
+Click the meter or the warning text to open **Performance**. It shows what is wrong and what to do, load over five minutes, room delay and buffer, and the processor and memory for Selecta and the whole PC. Late frames, power and recording space (under two hours) appear only when they matter. **Diagnostics…** there has the report to save. To hide the meter, turn off **Load meter in the bottom bar** under **Layout → Decks**. Warnings still appear.
 
 | Line                                | Appears when                                                                                                                                        |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -69,15 +73,25 @@ The spectrum combines energy from both channels into bands spaced by a third of 
 
 **Upward compression** measures the stereo signal before the master fader. **Below** sets an RMS threshold from −54 to 0 dBFS. A 2:1 ratio lifts a passage 6 dB below that threshold by 3 dB once it settles. **Max boost** caps this lift. The boost meter shows only the changing part. A 1:1 ratio leaves that part at zero.
 
-**Attack** sets how quickly lift builds as the music gets quieter. **Release** sets how quickly it backs off as the level returns. The detector smooths the signal over 28 ms. New profiles use a 300 ms attack, 4 ms release, -36 dBFS threshold, 1.5:1 ratio and 2 dB maximum boost. **Makeup** adds or subtracts up to 12 dB across this stage before the regular compressor, including during loud passages. Negative values help compare the two settings at a similar loudness. Bypassing upward compression also bypasses its makeup.
+**Attack** sets how quickly lift builds as the music gets quieter. **Release** sets how quickly it backs off as the level returns. The detector smooths the signal over 28 ms. Upward compression starts off. Its initial settings are a 300 ms attack, 4 ms release, −36 dBFS threshold, 1.5:1 ratio and 2 dB maximum boost. **Makeup** adds or subtracts up to 12 dB across this stage before the regular compressor, including during loud passages. Negative values help compare the two settings at a similar loudness. Bypassing upward compression also bypasses its makeup.
 
 With three-band dynamics a bass hit can trigger compression in the lows independently of the highs. The final stereo limiter still catches the combined peaks when enabled. Bypassing it requires confirmation. Peaks above full scale can survive in the floating-point master WAV and clip at the audio device. Turn the limiter back on before raising the output.
 
-New profiles start with a 2:1 compressor at −12 dBFS, 8 ms attack, 160 ms release and 2.5 dB of makeup gain. A −1.5 dBFS ceiling leaves room above the mix. Headroom takes 5 dB off the summed mix first, ahead of the master chain and the booth feed; channel outputs and deck meters are unaffected. Soft clip is on: the limiter aims 1.5 dB under the ceiling with a 2 ms attack, and a tanh soft clipper between that knee and the ceiling catches what gets through. Rendered samples still never exceed the ceiling. The aim is to control overlapping tracks while leaving quieter sections quieter.
+New profiles use full-mix compression with a 4:1 ratio, a −1 dBFS threshold, a 6 dB soft knee, 1.5 ms attack, 160 ms release and 0 dB makeup. The summed signal loses 4 dB before the master chain and booth feed. A full-scale sample from one deck at unity trim and flat EQ therefore reaches the bottom of the knee. Compression follows the level of the sum. Channel outputs and deck meters are unaffected by master headroom.
 
-Auto gain is on in new profiles. Whenever the limiter takes off more than 0.3 dB, a slow rider lowers the summed mix at the Headroom point, master and booth alike, by about 1 dB per 0.75 s for each dB of excess, to at most 12 dB. Otherwise it gives the level back at 0.5 dB per second, up to unity, but only while the mix is loud enough to test it: while the limiter input's slowly falling peak (10 dB per second), with the rider's cut removed, is within 10 dB of the limiter threshold. Quieter, as in a breakdown, it holds its level, so the stack comes back without slamming the limiter; after 20 seconds of quiet it gives the level back anyway. With four loud tracks stacked it settles near 4 dB within 6 seconds and keeps the limiter under about 0.5 dB on average, rippling by under 0.4 dB within any second; a track left alone afterwards is back within 0.5 dB about 7 seconds later. It updates per sample, so the output does not depend on the audio block size. Turning Auto gain or the limiter off returns it to unity at once.
+Auto gain reduces the level by up to 12 dB when sustained limiting exceeds 0.3 dB. The rate depends on the excess. **Attack** sets the time to remove roughly 1 dB for 1 dB of excess. **Recovery** sets the return rate. The detector follows a peak that decays at 10 dB per second. When that peak, corrected for Auto gain, falls more than 10 dB below the limiter threshold, **Quiet hold** delays recovery through a breakdown.
 
-Auto gain can also lift master and booth at 0.5 dB per second. The lift limit defaults to 6 dB and ranges from 0 to 12 dB. It measures stereo RMS before headroom and master level in 100 ms windows. After three seconds above the -40 dBFS noise floor, it uses smoothed energy to lift toward -18 dBFS. Loud passages do not restart the measurement or block lift on a timer. The 20-second hold applies only to releasing an existing cut. With both processors enabled, each upward compressor can use the lift limit remaining after slow gain. Manual makeup stays separate. Excess lift normally falls at 4 dB per second. When a window reaches about -12 dBFS RMS or the limiter input reaches 90% of threshold amplitude, lift falls at 240 dB per second (about 50 ms for 12 dB). A returning hit can still carry existing gain while it falls. The peak limiter stays active on master.
+| Response | Attack | Recovery | Quiet hold |
+| --- | ---: | ---: | ---: |
+| Gentle | 1500 ms | 0.3 dB/s | 30 s |
+| Balanced | 750 ms | 0.5 dB/s | 20 s |
+| Fast | 250 ms | 2 dB/s | 5 s |
+
+Auto gain can also anticipate a sustained rise using audio already available ahead of the playhead. It reduces existing boost or reserves up to 2.5 dB for the rise without delaying playback. It falls back to the measured signal when a prediction is unavailable. This adjustment uses the same gain control as the feedback from the limiter.
+
+For quieter tracks, set **Boost limit** above zero. The engine measures stereo RMS before headroom and master level in 100 ms windows. After three seconds above the −40 dBFS noise floor, it follows the average toward −18 dBFS, subject to the chosen limit. Upward compression can use any remaining allowance while both are active. Manual makeup is separate.
+
+Soft clip starts on. The limiter aims 1.5 dB under the sample ceiling with a 2 ms attack. A soft clipper rounds the remaining peaks between the knee and ceiling. Turning off Auto gain or the peak limiter returns the automatic adjustment to unity.
 
 The limiter follows both stereo channels together. A large sample in either channel reduces both. This preserves the stereo image. The ceiling applies at the 48 kHz mix point. Later conversion, encoding or playback can produce higher peaks. The software makes no guarantee about an analog output or a platform’s loudness target.
 

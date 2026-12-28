@@ -183,7 +183,7 @@ try {
   ]);
   desks.push(host, friend, radio);
   // Pictures without asking VRDex: a drawn face for each profile.
-  for (const desk of [host, friend])
+  for (const desk of [host, friend]) {
     await desk.evaluate(`(()=>{
       const real=window.fetch;
       window.fetch=async(url,o)=>{
@@ -194,9 +194,17 @@ try {
           {headers:{"Tauri-Response":"ok","content-type":"application/json"}});
       };
       localStorage.setItem("selecta-setup-v1","done");
-      localStorage.setItem("selecta.vrdex.pictures.v1","true");
-      dispatchEvent(new Event("selecta-profile"));
     })()`);
+    await desk.press("menu-Session");
+    await desk.press("vrdex-open");
+    await desk.press("vrdex-person");
+    await desk.press("vrdex-pictures");
+    await desk.until(
+      "picture consent",
+      `document.querySelector('[data-id="vrdex-pictures"]').checked`,
+    );
+    await desk.press("vrdex-done");
+  }
   results.names = await host.evaluate(
     `navigator.mediaDevices.enumerateDevices().then(l=>l.map(d=>[d.kind,!!d.label]))`,
   );

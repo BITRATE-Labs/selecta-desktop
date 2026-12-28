@@ -22,6 +22,8 @@ pub struct Options {
     width: f32,
     distance: f32,
     height: f32,
+    #[serde(default)]
+    offset: f32,
     large: bool,
     pair: u8,
     beats: usize,
@@ -32,6 +34,7 @@ impl Default for Options {
             width: 1.45,
             distance: 1.45,
             height: 0.04,
+            offset: 0.,
             large: false,
             pair: 0,
             beats: 16,
@@ -43,6 +46,7 @@ impl Options {
         (0.65..=2.8).contains(&self.width)
             && (0.65..=3.5).contains(&self.distance)
             && (-0.7..=0.9).contains(&self.height)
+            && (-1.5..=1.5).contains(&self.offset)
             && self.pair <= 6
             && matches!(self.beats, 8 | 16 | 32)
     }
@@ -58,7 +62,8 @@ impl Options {
         }
     }
     fn placement_changed(&self, old: &Self) -> bool {
-        (self.width, self.distance, self.height) != (old.width, old.distance, old.height)
+        (self.width, self.distance, self.height, self.offset)
+            != (old.width, old.distance, old.height, old.offset)
     }
 }
 #[derive(Default)]
@@ -67,6 +72,8 @@ pub(crate) struct Frame {
     pub phones: Phones,
     pub levels: Levels,
     pub songs: [(String, String); DECKS],
+    pub keys: [String; DECKS],
+    pub classic: bool,
     pub clips: [Option<Arc<Clip>>; DECKS],
     pub review: Option<Arc<selecta_engine::take::History>>,
     pub separate: bool,
@@ -150,6 +157,9 @@ impl Monitor {
         let mut req = self.pipe.request.lock();
         ensure!(!req.stop, "Closing the display");
         let show = show.unwrap_or(req.show);
+        // Dragging can produce far more updates than the display needs.
+        // Apply the latest position on the next frame at the usual cadence.
+        let wake = req.preview != preview || req.show != show || recenter;
         let mut status = self.pipe.status.lock();
         if req.show != show {
             status.error.clear();
@@ -185,7 +195,9 @@ impl Monitor {
                     })?,
             );
         }
-        self.pipe.wake.notify_one();
+        if wake {
+            self.pipe.wake.notify_one();
+        }
         Ok(())
     }
     pub fn stop(&self) {
@@ -276,7 +288,7 @@ fn worker(pipe: &Shared, desk: Weak<Desk>, root: &Path, lab: bool) -> Result<()>
         drop(handle);
         if let Some(mut view) = view {
             if fresh {
-                meters = Levels::default();
+                meters = view.levels;
                 fresh = false;
             } else {
                 meters.merge(view.levels);
@@ -348,10 +360,26 @@ mod tests {
                 ..cfg
             },
             Options { height: -1., ..cfg },
+            Options {
+                offset: -1.51,
+                ..cfg
+            },
+            Options {
+                offset: 1.51,
+                ..cfg
+            },
+            Options {
+                offset: f32::NAN,
+                ..cfg
+            },
             Options { pair: 7, ..cfg },
             Options { beats: 0, ..cfg },
         ] {
             assert!(!bad.valid())
+        }
+        for offset in [-1.5, 1.5] {
+            let moved = Options { offset, ..cfg };
+            assert!(moved.valid() && moved.placement_changed(&cfg));
         }
         for pair in 1..=6 {
             let view = Options { pair, ..cfg };

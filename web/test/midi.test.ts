@@ -111,6 +111,37 @@ test("ordinary cue calls use the deck preferences and hot calls stay separate", 
     ],
   );
 });
+test("transport Cue either holds a preview or requests one timely Smart Snap", () => {
+  const { controller, snapshot, requests, send } = pickupRig();
+  const cue = (down: boolean, at: number) =>
+    controller.accept(
+      { target: "a.hold", down, value: +down, bank: null, fine: false },
+      at,
+    );
+  cue(true, 0);
+  snapshot.deck_settings = { snap_cue: true } as Snapshot["deck_settings"];
+  cue(false, 5);
+  assert.deepEqual(
+    requests.splice(0).map((r) => (r.change as { op: string }).op),
+    ["cue_on", "cue_off"],
+  );
+  cue(true, 10);
+  cue(false, 18);
+  controller.observe(snapshot, 20);
+  assert.deepEqual(snapshot.navigation, [
+    { op: "smart_snap", side: 0, value: 0, track: ["track", 1] },
+  ]);
+  assert.equal(requests.length, 0);
+  delete snapshot.navigation;
+  cue(true, 25);
+  controller.observe(snapshot, 520);
+  assert.equal(snapshot.navigation, undefined);
+  send("a.start", 1);
+  send("a.cue", 1);
+  assert.equal((requests[0].change as { op: string }).op, "seek");
+  assert.equal(requests[1].cmd, "phones");
+});
+
 function jumpRig() {
   const rig = pickupRig();
   const deck = rig.snapshot.view.board.decks[0];
@@ -209,8 +240,13 @@ test("Instant is the default and reports normalized physical positions", () => {
   controller.observe(snapshot);
   assert.equal(requests.length, 3);
   assert.deepEqual(snapshot.midi_positions, {
-    "a.fader": { value: 0.1, waiting: false, moving: true },
-    "mix.cross": { value: 0.2, waiting: false, moving: true },
+    "a.fader": { value: 0.1, pickup: "instant", waiting: false, moving: true },
+    "mix.cross": {
+      value: 0.2,
+      pickup: "instant",
+      waiting: false,
+      moving: true,
+    },
   });
   controller.release();
   controller.observe(snapshot);
@@ -247,6 +283,7 @@ test("Catch blocks distant controls, accepts crossings and rearms after a softwa
   assert.equal(requests.length, 2);
   assert.deepEqual(snapshot.midi_positions?.["a.fader"], {
     value: 0.1,
+    pickup: "catch",
     waiting: true,
     moving: false,
   });
@@ -549,6 +586,64 @@ function rig() {
   );
   return { input, output, access, session, sent, received, changes };
 }
+test("a handoff releases holds and makes a new strip meet each level once", () => {
+  const { controller, deck, snapshot, requests, send } = pickupRig();
+  snapshot.view.board.decks = Array.from({ length: 8 }, (_, i) => ({
+    ...deck,
+    id: "track-" + i,
+  })) as unknown as Snapshot["view"]["board"]["decks"];
+  controller.setPickup({ mode: "instant", overrides: {} });
+  send("a.touch", 1);
+  send("h.fader", 0.95);
+  send("a.load", 1);
+  controller.handoff({ release: 1, pickup: 128, moved: 1 });
+  assert.equal((requests.at(-1)?.change as { op: string }).op, "let_go");
+  const count = requests.length;
+  send("h.fader", 0.05);
+  assert.equal(requests.length, count);
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions?.["h.fader"]?.waiting, true);
+  assert.equal(snapshot.navigation?.length ?? 0, 0);
+  send("h.fader", 0.8);
+  send("h.fader", 0.9);
+  assert.equal(requests.length, count + 2);
+  const targets = midiTargets("FLX4", [7, 3, 0, 1]);
+  assert.ok(targets.includes("h.fader") && targets.includes("d.low"));
+  assert.ok(!targets.includes("a.fader"));
+  const paired = (target: string, other: number, value = 1) =>
+    controller.accept({
+      target,
+      other,
+      value,
+      bank: null,
+      fine: false,
+      down: true,
+    });
+  paired("h.copydeck", 3);
+  assert.deepEqual(requests.at(-1)?.change, {
+    op: "copy_deck",
+    side: 3,
+    id: "track-3",
+    rev: 1,
+    destination: 7,
+    input: "midi",
+    partner: { id: "track-7", rev: 1 },
+  });
+  paired("h.splitvocal", 0);
+  assert.deepEqual(requests.at(-1)?.change, {
+    op: "split",
+    side: 7,
+    id: "track-7",
+    rev: 1,
+    destination: 0,
+    input: "midi",
+    value: 2,
+    partner: { id: "track-0", rev: 1 },
+  });
+  paired("mix.beattarget", 7, 0);
+  assert.equal((requests.at(-1)?.change as { value: number }).value, 7);
+});
+
 test("input, feedback and shutdown use only the selected endpoints", async () => {
   const { input, access, session, sent, received, changes } = rig();
   await session.enable(access as unknown as MIDIAccess);
@@ -624,91 +719,68 @@ test("deck actions carry edit identity, center EQ is neutral and disconnect rele
 
 import { readFileSync } from "node:fs";
 import { PracticeDesk } from "../src/practice-wasm.ts";
-import type { Request, Response } from "../src/midi-ports.ts";
-test("the shipped WASM maps all three controllers onto checked desk commands and returns real lights", () => {
-  const module = new WebAssembly.Module(
-    readFileSync(new URL("../public/listener.wasm", import.meta.url)),
+test("the browser remembers the order for each input and keeps selection local", async () => {
+  const { access, input } = rig();
+  const saved = new Map<string, import("../../src/api").DeckLayout>();
+  const handoffs: number[] = [];
+  const gestures: string[] = [];
+  const map = new PracticeDesk(
+    new WebAssembly.Module(
+      readFileSync(new URL("../public/listener.wasm", import.meta.url)),
+    ),
+    new Uint8Array(32),
   );
-  const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
-  const parse = (r: { ok: boolean; data: Uint8Array }) => {
-    const value = new TextDecoder().decode(r.data);
-    assert.ok(r.ok, value);
-    return JSON.parse(value);
-  };
-  const desk = new PracticeDesk(module, new Uint8Array(32));
-  const none = new Uint8Array();
-  assert.ok(desk.open(none, none, none, json([])).ok);
-  const ask = (r: Record<string, unknown>) => parse(desk.request(json(r)));
-  const control = new Controller(ask);
-  const map = new PracticeDesk(module, new Uint8Array(32));
-  const decode = (r: Request): Response => parse(map.midi(json(r)));
-  for (const model of ["FLX4", "FLX6", "FLX10"]) {
-    const name = "DDJ-" + model;
-    assert.equal(decode({ op: "detect", name }).model, model);
-    assert.equal(decode({ op: "connect", name }).model, model);
-    if (model === "FLX10") {
-      for (const [note, target] of [
-        [112, "a.repeatleft"],
-        [113, "a.repeatright"],
-      ] as const) {
-        for (const down of [true, false]) {
-          const event = decode({
-            op: "input",
-            bytes: [down ? 0x90 : 0x80, note, down ? 127 : 70],
-            now: 0,
-          }).gesture!;
-          assert.equal(event.target, target);
-          assert.equal(event.down, down);
-        }
-      }
-    }
-    const snapshot = ask({ cmd: "snapshot", navigation: true });
-    const panel = control.observe(snapshot);
-    assert.ok(decode({ op: "feedback", panel }).messages.length > 0);
-    const gesture = decode({
-      op: "input",
-      bytes: [144, 84, 127],
-      now: 1,
-    }).gesture!;
-    assert.equal(gesture.target, "a.cue");
-    control.accept(gesture);
-    assert.equal(
-      ask({ cmd: "snapshot" }).view.phones.cue[0],
-      !snapshot.view.phones.cue[0],
-    );
-    control.setPickup({ mode: "catch", overrides: {} });
-    const low = () => {
-      const snap = ask({ cmd: "snapshot" });
-      return (snap.plan ?? snap.view.board).decks[0].low;
-    };
-    const initial = low();
-    const knob = (msb: number) => {
-      decode({ op: "input", bytes: [0xb0, 0x0f, msb], now: 2 });
-      const event = decode({
-        op: "input",
-        bytes: [0xb0, 0x2f, 0],
-        now: 3,
-      }).gesture!;
-      assert.equal(event.target, "a.low");
-      control.accept(event);
-    };
-    knob(10);
-    assert.equal(low(), initial);
-    knob(90);
-    assert.ok(
-      low() > 1,
-      model +
-        " expected high EQ after crossing " +
-        initial +
-        " but got " +
-        low(),
-    );
-    control.release();
-    control.setPickup({ mode: "instant", overrides: {} });
-    knob(64);
-    control.release();
-    assert.ok(decode({ op: "disconnect" }).messages.length > 0);
-  }
+  const ports = new MidiPorts(
+    (request) => {
+      const r = map.midi(new TextEncoder().encode(JSON.stringify(request)));
+      const body = new TextDecoder().decode(r.data);
+      if (!r.ok) throw Error(body);
+      return JSON.parse(body);
+    },
+    (g) => gestures.push(g.target),
+    () => {},
+    () => {},
+    (h) => handoffs.push(h.release),
+    {
+      read: async (k) => saved.get(k),
+      write: async (k, v) => {
+        if (v) saved.set(k, v);
+        else saved.delete(k);
+      },
+    },
+  );
+  const connect = () => ports.enable(access as unknown as MIDIAccess);
+  const press = (v: number) =>
+    input.onmidimessage!({ data: new Uint8Array([144, 11, v]), timeStamp: 10 });
+  await connect();
+  const layout = { left: [4, 8], right: [3] };
+  await ports.change({ action: "assign", layout });
+  assert.equal(handoffs.at(-1), 3);
+  press(127);
+  assert.equal(gestures.at(-1), "d.play");
+  await ports.change({ action: "next", side: 0 });
+  assert.equal(handoffs.at(-1), 8);
+  press(0);
+  press(127);
+  assert.equal(gestures.at(-1), "h.play");
+  assert.deepEqual(ports.routing?.slots.slice(0, 2), [7, 2]);
+  await assert.rejects(
+    ports.change({ action: "assign", layout: { left: [9], right: [2] } }),
+  );
+  assert.deepEqual(ports.routing?.layout, layout);
+  ports.stop();
+  await connect();
+  assert.deepEqual(ports.routing?.slots.slice(0, 2), [3, 2]);
+  ports.stop();
+  input.id = "other";
+  await connect();
+  assert.deepEqual(ports.routing?.slots.slice(0, 2), [0, 1]);
+  ports.stop();
+  input.id = "i";
+  await connect();
+  await ports.change({ action: "reset" });
+  assert.equal(saved.size, 0);
+  ports.stop();
 });
 
 test("reading initial positions requires an explicit opt-in as well as permission", async () => {
@@ -795,6 +867,7 @@ test("extra MIDI channels can move faders without stealing the FLX master target
   controller.observe(snapshot);
   assert.deepEqual(snapshot.midi_positions?.["h.fader"], {
     value: 0.25,
+    pickup: "instant",
     waiting: false,
     moving: true,
   });

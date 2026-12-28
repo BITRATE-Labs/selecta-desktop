@@ -2,9 +2,16 @@
 // contains a reconnect credential and must stay out of links and storage.
 export const hostedEnabled = import.meta.env?.VITE_SELECTA_HOSTED === "1";
 const pending = new Map<unknown, AbortController>();
+export const startingRoom = () => pending.size > 0;
 
 export function cancelHosted(attempt: unknown) {
   pending.get(attempt)?.abort();
+}
+
+function checkStart(req: Record<string, unknown>) {
+  if (!hostedEnabled) throw "Hosted rooms are unavailable.";
+  if (req.bringTracks) throw "Start with empty decks in a hosted room.";
+  if (startingRoom()) throw "Already starting a room.";
 }
 
 export async function startHosted(
@@ -12,9 +19,7 @@ export async function startHosted(
   ask: (req: Record<string, unknown>) => Promise<unknown>,
   admitted: (attempt: unknown) => Promise<unknown>,
 ) {
-  if (!hostedEnabled) throw "Hosted rooms are unavailable.";
-  if (req.bringTracks) throw "Start with empty decks in a hosted room.";
-  if (pending.size) throw "Already starting a room.";
+  checkStart(req);
   const attempt = req.attempt ?? Date.now();
   const controller = new AbortController();
   pending.set(attempt, controller);

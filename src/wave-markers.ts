@@ -1,7 +1,9 @@
+import { boundaryName, phrasePhase, type Phase } from "./phrase-symbol.ts";
 import type { PhraseMarker, Song } from "./api";
 import { sectionAt, type sections } from "./anatomy.ts";
 import { label, look, markers, ownFirst, type Marker } from "./markers.ts";
 import type { Lane } from "./wave-painter";
+import { snapshotHint } from "./mix-snapshot.ts";
 
 export function waveStart(position: number, span: number, playhead = 0.5) {
   return position - span * playhead;
@@ -21,17 +23,17 @@ export function* mixDiamonds(
   height: number,
   size: number,
 ) {
-  const groups = new Map<number, string[]>();
-  for (const { at, color } of tags) {
-    const px = project(at);
+  const groups = new Map<number, typeof tags>();
+  for (const tag of tags) {
+    const px = project(tag.at);
     if (px < 0 || px > width) continue;
     const group = groups.get(px);
-    if (group) group.push(color);
-    else groups.set(px, [color]);
+    if (group) group.push(tag);
+    else groups.set(px, [tag]);
   }
-  for (const [px, colors] of groups) {
-    const cols = Math.ceil(colors.length / 2);
-    const rows = Math.min(colors.length, 2);
+  for (const [px, points] of groups) {
+    const cols = Math.ceil(points.length / 2);
+    const rows = Math.min(points.length, 2);
     // Allow two pixels per diamond for its outline and separation.
     const step = Math.min(size * 2 + 2, height / rows, width / cols);
     const radius = Math.max(0, step / 2 - 1);
@@ -39,17 +41,52 @@ export function* mixDiamonds(
       0,
       Math.min(width - cols * step, px - (cols * step) / 2),
     );
-    for (const [i, color] of colors.entries()) {
-      const solo = i % 2 === 0 && i === colors.length - 1;
+    for (const [i, tag] of points.entries()) {
+      const solo = i % 2 === 0 && i === points.length - 1;
       const x = left + (Math.floor(i / 2) + 0.5) * step;
       const y = height / 2 + (solo ? 0 : i % 2 ? step / 2 : -step / 2);
-      yield { x, y, radius, color };
+      yield {
+        x,
+        y,
+        radius,
+        color: tag.color,
+        offMaster: tag.offMaster,
+        mix: tag.mix,
+        at: tag.at,
+      };
     }
+  }
+}
+
+export function mixHint(
+  tags: Lane["mixTags"],
+  project: (at: number) => number,
+  [width, height]: readonly number[],
+  overview: boolean,
+  x: number,
+  y: number,
+) {
+  if (!tags?.length) return;
+  for (const dot of mixDiamonds(
+    tags,
+    project,
+    width,
+    height,
+    overview ? 3.5 : 5,
+  )) {
+    if (Math.abs(dot.x - x) + Math.abs(dot.y - y) <= dot.radius + 1)
+      return {
+        at: dot.at,
+        hint:
+          (dot.offMaster ? "Mix mark · Off master" : "Mix mark · On master") +
+          snapshotHint(dot.mix),
+      };
   }
 }
 
 export type WaveSection = PhraseMarker & {
   diamond: boolean;
+  phase: Phase;
   label?: string;
   section?: string;
 };
@@ -67,12 +104,22 @@ export function waveSections(
     const section = s && s.name + " " + s.phrase + "/" + s.of;
     const name =
       section ?? "P" + (i + 1) + (row.kind === "drop" ? " · D" + ++drop : "");
-    return { ...row, diamond, section, label: labels ? name : undefined };
+    return {
+      ...row,
+      diamond,
+      phase: phrasePhase(row, parts),
+      section,
+      label: labels ? name : undefined,
+    };
   });
 }
 
-export function sectionHint(p: PhraseMarker & { section?: string }) {
+export function sectionHint(
+  p: PhraseMarker & { section?: string; phase?: Phase },
+) {
+  const edge = boundaryName(p.phase);
   return (
+    (edge ? edge + " · " : "") +
     (p.section ?? p.kind) +
     " · " +
     (p.origin === "estimated" ? "estimated by counting beats" : p.origin)
