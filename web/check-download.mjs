@@ -36,7 +36,9 @@ try {
   await click("summary");
   assert.ok(await evaluate("document.querySelector('details').open"));
   const links = await evaluate("Array.from(document.links, a => a.href)");
-  const release = "https://github.com/BITRATE-Labs/selecta-desktop/releases/";
+  const repository = "https://github.com/BITRATE-Labs/selecta-desktop";
+  const release = repository + "/releases/";
+  assert.ok(links.includes(repository));
   const version = await evaluate(
     "document.querySelector('small').innerText.split(' ')[1]",
   );

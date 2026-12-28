@@ -844,6 +844,25 @@ main.room {
     }
   }
 }
+.siteLinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin-top: 1.6rem;
+  font-size: 1.4rem;
+}
+main .siteLinks details {
+  margin-top: 0;
+}
+.siteLinks a {
+  color: var(--muted);
+  text-underline-offset: 0.25em;
+}
+.siteLinks a:hover {
+  color: var(--accent);
+}
 .appLinks.ctas {
   display: flex;
   align-items: center;

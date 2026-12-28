@@ -240,7 +240,16 @@ function Footer() {
           <RadioIcon name="download" />
         </a>
       </footer>
-      <AnalyticsPreferences />
+      <div className="siteLinks">
+        <a
+          href="https://github.com/BITRATE-Labs/selecta-desktop"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Selecta on GitHub
+        </a>
+        <AnalyticsPreferences />
+      </div>
     </>
   );
 }
