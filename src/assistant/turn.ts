@@ -79,7 +79,7 @@ const options = {
   inspect:
     "track, offset?, limit? Read grid, phrase markers, cue, primary drop and bass timing without listening.",
   drops:
-    "action:compare|cue|start, decks:number[], phrasesBeforeDrop?:0-8 default 1. Compare reads current timing only. Cue pauses and positions all named loaded decks for simultaneous drops. Start does that and starts them together. Use one call for all relevant decks. No audio or separate seeks. Lead in phrases at the first deck's tempo.",
+    "action:compare|cue|start, decks:number[], phrasesBeforeDrop?:0-8 default 1. Compare reads current timing only. Cue pauses and positions all named loaded decks for simultaneous drops. Start does that and starts them together. Use one call for all relevant decks. No audio or separate seeks. To fix decks that should keep playing use realign. Lead in phrases at the first deck's tempo.",
   set_drop:
     "track, offsetPhrases?:signed integer (-1 for one 64-beat phrase earlier), OR at?:source seconds, keepOriginal?:boolean (default true). Directly set the primary drop, reusing an existing phrase or drop. Use once for an explicit edit, no listening required.",
   listen:
@@ -114,6 +114,8 @@ const options = {
     "deck:number (or 'all' only for pause to stop all your playing decks in one step), action:play|pause|return_cue|seek|sync|unload|fader|low|mid|high|trim|pitch, value?:source seconds for seek, 0 or 1 for sync, level or pitch percent.",
   align:
     "sourceDeck, targetDeck, sourceAt, targetAt (source seconds), transition?:together|bass_swap. Start a paused track aligned with a playing deck. Use upcoming points from mix marks or the analysis.",
+  realign:
+    "action:smart|phrase|bar|beat|match|points|shift, deck?:number to move, reference?:playing deck that stays, only when the DJ names it. Fix the alignment of a loaded deck without pausing any deck. smart is the Smart Sync button, also called Smart Snap: it pairs upcoming cues, or uses phrase when none match. phrase, bar, beat: nearest alignment on the grid. match: same moment together, the same position when both decks hold the same track, otherwise primary drops. points: referenceAt and deckAt in source seconds. shift: amount?:1-64, unit:beat|bar|phrase, direction:later|earlier. Later delays this deck's music, earlier skips it ahead. A paused deck starts. Without deck it fixes the only one that is off.",
   bass_swap:
     "sourceDeck, targetDeck. Lower bass on source, raise on target at next beat.",
   queue: "tracks:track[] in play order. Append to the DJ's queue.",
@@ -151,6 +153,7 @@ const titles: Record<keyof typeof options, string> = {
   load: "Preparing decks",
   control: "Checking the deck",
   align: "Checking timing",
+  realign: "Lining up the decks",
   bass_swap: "Checking bass levels",
   queue: "Checking the queue",
   auto_mix: "Checking Auto Mix",
@@ -399,7 +402,7 @@ function commandFailure(tool: string, e: unknown) {
     )
   )
     return new Guidance(stepIssue(e));
-  if (["drops", "control", "load", "align"].includes(tool))
+  if (["drops", "control", "load", "align", "realign"].includes(tool))
     return new Guidance(
       "The desk could not confirm the deck move. Check playback and deck ownership.",
     );
@@ -515,7 +518,7 @@ export async function runTurn(
       results,
       stepsLeft: limit - i,
       instructions:
-        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. For a live or autonomous set use live.start with a theme or playlist. A set draft alone never starts playback. For timed changes use schedule. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
+        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. For a live or autonomous set use live.start with a theme or playlist. A set draft alone never starts playback. For timed changes use schedule. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Tempo sync, beat alignment and phrase alignment are separate: tempoSync only matches speed. Off phrase, off beat, line them up, get it synced up and smart sync on running decks mean fix the alignment now with realign. Do not ask which deck when the DJ named one, else move the deck just loaded or started, else the one whose timing is off. If tempoMatched is false turn on control sync first. Desk timing gives beats late against a reference, negative is early. Afterwards state the remaining offset from the result, never assume it. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
     });
     const response = await ask(host, { context: request, clips });
     state.heard.push(...clips);

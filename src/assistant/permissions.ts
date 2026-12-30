@@ -143,6 +143,7 @@ export function automatic(
       "load",
       "drops",
       "align",
+      "realign",
       "bass_swap",
       "auto_mix",
       "schedule",

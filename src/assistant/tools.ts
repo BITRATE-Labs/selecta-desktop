@@ -8,6 +8,7 @@ import { markerTools } from "./markers";
 import { editList, editMetadata } from "./edits";
 import { settingTools } from "./settings";
 import { autoMix, control, drops, load, mix } from "./play";
+import { realign } from "./realign";
 import { account, type Account, type useAssistantSession } from "./session";
 import type { Approval, Host } from "./turn";
 import type { Permission } from "./permissions";
@@ -106,6 +107,8 @@ export function connect(
         return drops(desk, a, approve);
       case "load":
         return load(desk, a, approve);
+      case "realign":
+        return realign(desk, a, approve);
       case "align":
       case "bass_swap":
         return mix(desk, a, approve, tool === "bass_swap");

@@ -21,7 +21,7 @@ import { nameOf, playable } from "./library";
 import { receipt, stale, type Desk, type State } from "./desk";
 import type { Approval } from "./turn";
 
-const sideOf = (n: unknown) => (count(n, 1, 8) - 1) as Side;
+export const sideOf = (n: unknown) => (count(n, 1, 8) - 1) as Side;
 export const edit = (side: Side, d: Deck) => ({ side, id: d.id, rev: d.rev });
 const pairEdit = (side: Side, d: Deck) => [side, d.id, d.rev];
 const same = (a: Deck, b: Deck) => a.id === b.id && a.rev === b.rev;
@@ -86,6 +86,7 @@ export async function moves(
     align?: object;
     expected_mix?: number[];
     expected_playing: boolean;
+    expected_reference?: boolean;
   })[],
   revision?: number,
 ) {

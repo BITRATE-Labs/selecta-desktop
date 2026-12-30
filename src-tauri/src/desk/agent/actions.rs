@@ -33,15 +33,21 @@ fn check_playback(a: &Value, m: &Change, trial: &Board) -> Result<()> {
                 .get(point.leader)
                 .context("Choose a reference deck")?;
             let follower = &trial.decks[m.side];
+            // Without this the DJ agreed to start against a playing deck.
+            let rolling = a["expected_reference"].as_bool().unwrap_or(true);
             ensure!(
-                leader.playing && !follower.playing && leader.pos < point.at,
+                leader.playing == rolling && (m.overview_snap.is_some() || leader.pos < point.at),
                 "The deck or alignment point changed"
             );
-            let expected: [f32; 4] = field(a, "expected_mix")?;
-            ensure!(
-                [leader.fader, leader.low, follower.fader, follower.low] == expected,
-                "A fader or bass level changed"
-            );
+            // Starting a deck is heard at these levels. Moving one that
+            // already plays changes no level.
+            if !follower.playing {
+                let expected: [f32; 4] = field(a, "expected_mix")?;
+                ensure!(
+                    [leader.fader, leader.low, follower.fader, follower.low] == expected,
+                    "A fader or bass level changed"
+                );
+            }
         }
     }
     Ok(())

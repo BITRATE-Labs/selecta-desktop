@@ -512,3 +512,102 @@ fn app_actions_require_play_are_claimed_once_and_expire_on_stop() {
     assert_ne!(client.join().unwrap().0, 200);
     assert!(desk.agent.pending_id().is_none());
 }
+
+#[test]
+fn assistant_moves_a_playing_deck_without_pausing_or_touching_the_others() -> Result<()> {
+    let (_root, desk) = desk("assistant-realign");
+    let ids: Vec<_> = desk.lib.entries.read().keys().copied().collect();
+    // Two decks hold the same track, as in a double.
+    let tracks = [ids[0], ids[1], ids[0]];
+    let mut revs = vec![];
+    for (side, id) in tracks.into_iter().enumerate() {
+        revs.push(load_for_assistant(&desk, id, side)?);
+    }
+    let decks = || desk.mode.lock().session().unwrap().planned().decks;
+    let on = |side: usize| json!({"side":side,"id":tracks[side],"rev":revs[side]});
+    let with = |mut a: Value, b: Value| {
+        a.as_object_mut()
+            .unwrap()
+            .extend(b.as_object().unwrap().clone());
+        a
+    };
+    let play: Vec<_> = (0..3)
+        .map(|i| {
+            with(
+                on(i),
+                json!({"op":"play","value":0,"expected_playing":false}),
+            )
+        })
+        .collect();
+    assert_eq!(desk.assistant_moves(&json!({"actions":play}))?["ok"], true);
+    let realign = |from: &[Deck], value: f64| {
+        with(
+            on(2),
+            json!({"op":"align_point","value":value,"expected_playing":true,
+                "expected_reference":true,"overview_snap":"playing",
+                "align":{"leader":0,"id":tracks[0],"rev":revs[0],"at":from[0].pos}}),
+        )
+    };
+    // Together, then apart on purpose. The fixtures last two seconds.
+    for offset in [0., 12000., 9000.] {
+        let from = decks();
+        let change = realign(&from, from[0].pos + offset);
+        // No level guard: a DJ may ride the faders while this happens.
+        let result = desk.assistant_moves(&json!({"actions":[change]}))?;
+        assert_eq!(result["ok"], true, "{result}");
+        let to = decks();
+        assert!((to[2].pos - to[0].pos - offset).abs() < 2., "{offset}");
+        for i in 0..3 {
+            assert!(to[i].playing);
+            assert_eq!(to[i].starts, from[i].starts);
+            assert_eq!((to[i].fader, to[i].low), (from[i].fader, from[i].low));
+        }
+        let apart = |d: &[Deck]| d[1].pos - d[0].pos;
+        assert!((apart(&to) - apart(&from)).abs() < 2.);
+    }
+    let from = decks();
+    let fine = realign(&from, from[0].pos);
+    for (field, value) in [
+        ("expected_playing", json!(false)),
+        ("expected_reference", json!(false)),
+        ("rev", json!(9999)),
+        ("overview_snap", json!("paused")),
+    ] {
+        let mut wrong = fine.clone();
+        wrong[field] = value;
+        assert!(
+            desk.assistant_moves(&json!({"actions":[wrong]})).is_err(),
+            "{field}"
+        );
+    }
+    // A loop on the moving deck wins over the request.
+    let holding = with(on(2), json!({"op":"loop","value":0.25}));
+    let (answer, _) = desk.agent_do(&json!({"actions":[holding]}))?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(desk.assistant_moves(&json!({"actions":[fine]})).is_err());
+    // Starting a paused deck still needs the reviewed levels.
+    let pause = with(
+        on(1),
+        json!({"op":"pause","value":0,"expected_playing":true}),
+    );
+    assert_eq!(
+        desk.assistant_moves(&json!({"actions":[pause]}))?["ok"],
+        true
+    );
+    let now = decks();
+    let start = with(
+        on(1),
+        json!({"op":"align_point","value":now[1].pos,"expected_playing":false,
+            "overview_snap":"paused",
+            "align":{"leader":0,"id":tracks[0],"rev":revs[0],"at":now[0].pos}}),
+    );
+    assert!(desk.assistant_moves(&json!({"actions":[start]})).is_err());
+    let levels = [now[0].fader, now[0].low, now[1].fader, now[1].low];
+    let start = with(start, json!({"expected_mix":levels}));
+    assert_eq!(
+        desk.assistant_moves(&json!({"actions":[start]}))?["ok"],
+        true
+    );
+    assert!(decks()[1].playing);
+    Ok(())
+}

@@ -36,6 +36,8 @@ Open **Reviewed by Astra** in the marker list for the evidence. This note belong
 
 Ask “Are the drops on decks 2 and 3 a beat apart?” to check the difference at the current tempos. Ask “Cue both one phrase before the drop” to pause and line them up. Add “and start them together” for group playback. Selecta uses the first deck’s tempo to calculate the lead time and checks every selected deck before starting.
 
+Ask “Smart sync deck 3” or “3 is off phrase” to fix a deck while everything keeps playing. Smart Sync uses the same cue pair as the deck’s button and falls back to the phrase grid. You can also ask for the nearest beat, bar or phrase, line up two chosen points, or put a double exactly together and then “one beat later”. Later delays that deck’s music. Ask reads the decks again and reports what is left. Tempo sync only matches speed, so decks can share a tempo and still be off phrase. A looping deck or one you don’t control stays where it is.
+
 Ask to load up to four tracks on empty decks, optionally a phrase before each drop, and start them together. Check that each track has a beatgrid and enough lead-in. Staging will stop if someone takes a deck.
 
 Ask for recommendations from the playing track to see why a pair fits. With an outgoing track playing and the next track paused, specify a future point on the first and the matching point on the second. You can also request a bass swap there or on the next beat. Check the decks, times and levels before choosing **Run now**.

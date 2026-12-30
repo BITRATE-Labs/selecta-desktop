@@ -1,4 +1,4 @@
-import type { Side, Song, Library, Snapshot } from "../api";
+import type { Deck, Side, Song, Library, Snapshot } from "../api";
 import { blank, bpm, external, mayUse } from "../api";
 import { libraryIndex } from "../library-parts";
 import { onMaster } from "../silence-rule";
@@ -10,6 +10,7 @@ import type { useLoads } from "../app/loads";
 import type { useAutoMix } from "../use-auto-mix";
 import { visible, Directory, type Index } from "./library";
 import { requireThat, seconds } from "./input";
+import { anchor, timing, type Music } from "./alignment";
 import type { Account } from "./session";
 import type { Observation } from "./events";
 export type State = {
@@ -79,6 +80,44 @@ export function observe(state: State): Observation {
     ].join("/"),
   };
 }
+export type DeckRow = Music & { side: Side };
+export const deckRow = ({ s, songs }: State, side: Side): DeckRow => ({
+  side,
+  deck: s.view.board.decks[side],
+  song: songs[side],
+  tempo: bpm(s.view.board, side),
+});
+export const looping = (d: Deck) => d.loop_out > d.loop_in;
+export const gridded = (d: Deck) =>
+  d.has_grid !== false && !d.no_tempo && d.marks.bpm > 0;
+const steady = (d: Deck) =>
+  !looping(d) &&
+  !(d.holding || d.jog?.touch || d.jog?.frames || d.jog?.reverse);
+/** Another DJ's deck may be a timing reference. It never moves. */
+export function usableDeck({ s, shown }: State, i: Side) {
+  const d = s.view.board.decks[i];
+  return (
+    shown.includes(i) &&
+    d.length > 0 &&
+    gridded(d) &&
+    steady(d) &&
+    !external(s.audio, i) &&
+    !s.copying?.[i] &&
+    !s.checking?.[i]
+  );
+}
+export const playingDecks = (state: State) =>
+  state.shown
+    .filter((i) => state.s.view.board.decks[i].playing && usableDeck(state, i))
+    .map((i) => deckRow(state, i));
+/** Beats late against the decks that agree. */
+function deckTiming(state: State, side: Side) {
+  const rows = playingDecks(state);
+  const target = rows.find((r) => r.side === side);
+  const base = anchor(rows, state.s.view.board.tempo_master);
+  if (!target || !base || base === target) return;
+  return { reference: base.side + 1, ...timing(base, target) };
+}
 export function deskSummary({ read, dir }: Desk) {
   const state = read(),
     { s, shown } = state,
@@ -127,8 +166,9 @@ export function deskSummary({ read, dir }: Desk) {
                     firstBarAt: seconds(d.marks.grid),
                   }
                 : {}),
-              sync: d.sync,
+              tempoSync: d.sync,
               pitch: d.pitch,
+              timing: deckTiming(state, i),
             }
           : {}),
       };
