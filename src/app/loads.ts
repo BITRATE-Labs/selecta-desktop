@@ -37,13 +37,7 @@ import { offline, seeComputers } from "../computers";
 import { providerReference } from "../deck-drop";
 import { browserMusic } from "../browser-music";
 import { type BrowserApi } from "../library";
-import {
-  load,
-  asksFirst,
-  canRequestLoad,
-  loadBlock,
-  firstFreeDeck,
-} from "../panels";
+import { load, asksFirst, loadBlock, firstFreeDeck } from "../panels";
 import { asDj, runWish } from "../public-rooms";
 import { rememberRow, type LoadedRow } from "../library-notes";
 
@@ -287,15 +281,12 @@ function requestDeck(
   ask: () => boolean,
   askReplace: AskReplace,
 ) {
-  const d = (now.plan ?? now.view.board).decks[requested];
-  if (
-    !canRequestLoad(d, now) ||
-    now.checking?.[requested] ||
-    external(now.audio, requested)
-  ) {
-    complain(loadBlock(d, now, requested) || "Deck unavailable");
+  const blocked = loadBlock(now, requested);
+  if (blocked) {
+    complain(blocked);
     return "blocked";
   }
+  const d = (now.plan ?? now.view.board).decks[requested];
   const oldClock = (now.room?.group?.network?.minor ?? Infinity) < 24;
   if (d.playing && sharedOrigin(t) && oldClock) {
     complain("Pause this deck to load a shared track in an older room");
@@ -594,6 +585,41 @@ class PendingSources {
   }
 }
 
+// Staging several tracks targets specific empty decks. Reserve emptiness
+// through the engine too, even if another load arrives after this check.
+function canStage(
+  now: Snapshot | undefined,
+  t: Song,
+  requested: Side | undefined,
+) {
+  return (
+    !!now &&
+    requested !== undefined &&
+    firstFreeDeck(now, [requested]) === requested &&
+    !!t.path &&
+    !t.unavailable &&
+    !t.vaultEntry &&
+    !t.friendPlay &&
+    !t.remote &&
+    !sharedOrigin(t) &&
+    !isComputer(t.id) &&
+    !asksFirst(t, now)
+  );
+}
+
+function resolveLoad(
+  now: Snapshot | undefined,
+  row: Song | undefined,
+  requested: Side | undefined,
+  gesture: Gesture | undefined,
+  recovery: Recovery,
+) {
+  if (!row || !acceptsGesture(gesture, now)) return;
+  const t = supplied(row);
+  if (gesture === "stage" && !canStage(now, t, requested)) return;
+  if (!recover(row, t, requested, now, recovery)) return t;
+}
+
 export function useLoads(
   s: Snapshot | undefined,
   latest: RefObject<Snapshot | undefined>,
@@ -630,57 +656,41 @@ export function useLoads(
       previous?: Pick<Intent, "swap">,
       controllerState?: Snapshot,
     ): boolean | undefined => {
-      const t = row && supplied(row);
       const now = controllerState ?? latest.current;
-      if (!acceptsGesture(gesture, now)) return;
-      // Staging several tracks targets specific empty decks. Reserve emptiness
-      // through the engine too, even if another load arrives after this check.
-      if (
-        gesture === "stage" &&
-        (!now ||
-          requested === undefined ||
-          firstFreeDeck(now, [requested]) !== requested ||
-          !t?.path ||
-          !!t.unavailable ||
-          t.vaultEntry ||
-          t.friendPlay ||
-          t.remote ||
-          sharedOrigin(t) ||
-          isComputer(t.id) ||
-          asksFirst(t, now))
-      )
-        return;
-      if (
-        t &&
-        recover(row, t, requested, now, { linkRecording, show, openBeatport })
-      )
-        return;
+      const t = resolveLoad(now, row, requested, gesture, {
+        linkRecording,
+        show,
+        openBeatport,
+      });
       if (!now || !t || now.review) return;
       autoplay();
       const intent = loadIntent(t, requested, gesture, prepareLoad);
       const ask = () =>
         asDj(t.title, "load", () => put(requested, row, gesture));
-      if (requested !== undefined) {
-        const result = requestDeck(
+      const chooseTarget = () => {
+        if (requested !== undefined) {
+          const result = requestDeck(
+            now,
+            t,
+            requested,
+            intent,
+            ask,
+            previous ? askAfterFetch : askReplace,
+          );
+          if (result === "handled") fetching.cancel(requested);
+          if (result) return result;
+        }
+        if (!previous) askReplace(undefined);
+        return destination(
           now,
-          t,
-          requested,
           intent,
+          shown,
+          mixHistory,
+          smartPicks.current,
           ask,
-          previous ? askAfterFetch : askReplace,
         );
-        if (result === "handled") fetching.cancel(requested);
-        if (result) return result === "handled" ? true : undefined;
-      }
-      if (!previous) askReplace(undefined);
-      const target = destination(
-        now,
-        intent,
-        shown,
-        mixHistory,
-        smartPicks.current,
-        ask,
-      );
+      };
+      const target = chooseTarget();
       if (typeof target === "string")
         return target === "handled" ? true : undefined;
       const { i } = target;

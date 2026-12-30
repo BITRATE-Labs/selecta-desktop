@@ -19,6 +19,10 @@ import {
   sides,
 } from "./api";
 
+function jogActive(d: Deck) {
+  return d.jog?.touch || d.jog?.frames || d.jog?.reverse;
+}
+
 export function canLoad(d: Deck, s: Snapshot) {
   return !d.playing && canRequestLoad(d, s);
 }
@@ -26,25 +30,31 @@ export function canRequestLoad(d: Deck, s: Snapshot) {
   return (
     (!d.playing || (d.length > 0 && !d.offered)) &&
     !d.holding &&
-    !d.jog?.touch &&
-    !d.jog?.frames &&
-    !d.jog?.reverse &&
+    !jogActive(d) &&
     (mayUse(d, s) || mayAsk(d, s)) &&
     s.room?.online
   );
 }
-// Say why, so a refused drop is never silent.
-export function loadBlock(d: Deck, s: Snapshot, i: Side) {
+// Check the request here. Replacing a playing track still requires a decision
+// about the signal on Master, and a revision check when the choice arrives.
+export function loadBlock(s: Snapshot, i: Side) {
+  if (s.review) return "Exit review before loading a track";
+  if (s.checking?.[i])
+    return (
+      "Deck " + letter(i) + " is checking a file. Try again when it finishes."
+    );
+  if (external(s.audio, i))
+    return "Turn off the line input on deck " + letter(i) + " before loading";
+  const d = (s.plan ?? s.view.board).decks[i];
+  if (canRequestLoad(d, s)) return "";
   const deck = "Deck " + letter(i);
-  return canLoad(d, s)
-    ? ""
-    : d.holding
-      ? deck + " is held on Cue. Release it before loading"
-      : d.jog?.touch || d.jog?.frames || d.jog?.reverse
-        ? deck + " is still moving from the jog wheel. Try again"
-        : d.owner && d.owner !== s.room?.role
-          ? deck + " belongs to another DJ"
-          : deck + " cannot load a track right now";
+  return d.holding
+    ? deck + " is held on Cue. Release it before loading"
+    : jogActive(d)
+      ? deck + " is still moving from the jog wheel. Try again"
+      : d.owner && d.owner !== s.room?.role
+        ? deck + " belongs to another DJ"
+        : deck + " cannot load a track right now";
 }
 // All entry points use the same rule. The desk checks again when accepting
 // a request, including reservations for files still being read.

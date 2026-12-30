@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MixHistory } from "../src/smart-load.ts";
+import { SmartSwap } from "../src/smart-swap.ts";
 
 const deck = (playing = false, fader = 1) => ({
   id: "song",
@@ -84,4 +85,55 @@ test("planned and live decks must agree even when an eight-deck view is changing
   h.observe(b, 100);
   assert.equal(pick(h, b), 7);
   assert.equal(pick(h, b, board()), undefined);
+});
+
+function swappedLayout() {
+  // Deliberately put decks 2 and 4 on the left.
+  return {
+    view: { board: board() },
+    midi_layout: { left: [2, 4], right: [1, 3] },
+    midi_sides: [1, 0],
+    room: { invite: "test" },
+  };
+}
+
+test("Smart Swap follows the selected side exactly once, in either reply order", () => {
+  const s = swappedLayout(),
+    swaps = new SmartSwap(),
+    changes = [];
+  const settle = () => swaps.settle(s, true, (c) => changes.push(c));
+  const left = swaps.begin(s, 3, true),
+    right = swaps.begin(s, 2, true);
+  left("next");
+  settle();
+  assert.deepEqual(changes, []);
+  for (const target of s.view.board.decks.slice(2))
+    Object.assign(target, { rev: 2, id: "next" });
+  settle();
+  assert.deepEqual(changes, [{ action: "follow", side: 0, deck: 4, from: 2 }]);
+  right("next");
+  settle();
+  settle();
+  assert.equal(changes.length, 2);
+  assert.deepEqual(changes[1], { action: "follow", side: 1, deck: 3, from: 1 });
+});
+
+test("A late load cannot reclaim a deck after a manual choice or room change", () => {
+  for (const change of [
+    (s) => (s.midi_sides[0] = 3),
+    (s) => (s.room.invite = "other"),
+    (s) => (s.view.board.decks[1].jog = { touch: true }),
+    (s) => (s.view.board.decks[1].holding = true),
+    (s) => (s.view.board.decks[3].id = "another"),
+    (s) => (s.controller_aside = true),
+  ]) {
+    const s = swappedLayout(),
+      swaps = new SmartSwap();
+    swaps.begin(s, 3, true)("next");
+    Object.assign(s.view.board.decks[3], { rev: 2, id: "next" });
+    const original = structuredClone(s);
+    change(s);
+    swaps.settle(s, true, () => assert.fail("unexpected switch"));
+    swaps.settle(original, true, () => assert.fail("stale switch"));
+  }
 });

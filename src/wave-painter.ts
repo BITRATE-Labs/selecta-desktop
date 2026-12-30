@@ -7,6 +7,8 @@ import {
   bandLevels,
   bandReach,
   classicBands,
+  columnHeight,
+  overviewHeight,
   detailOf,
   heldBands,
   keepSwings,
@@ -153,6 +155,27 @@ function liftDarkInk(ink: number[], amount: number) {
   for (let i = 0; i < 3; i++) ink[i] += (255 - ink[i]) * lift;
 }
 
+function waveContours(
+  data: Bands,
+  reference: Bands | undefined,
+  gain: number,
+  mode: WaveColor,
+  tiny: boolean,
+  step: number,
+  deviceScale: number,
+) {
+  // The sound itself differs above and below the middle line.
+  const swing =
+    !tiny && (mode === "rgb" || mode === "deck")
+      ? swingColumn(data, gain, reference)
+      : undefined;
+  const rgb = mode === "rgb";
+  const detail = rgb ? detailOf(data) : undefined;
+  const stride = detail ? (step * (2 * detail.length)) / data.length : step;
+  const magnified = rgb && stride < deviceScale && swing;
+  return { swing, magnified };
+}
+
 export function drawWave(
   ctx: Context,
   data: Bands,
@@ -183,15 +206,16 @@ export function drawWave(
   const first = Math.max(0, Math.floor(-origin / step)),
     end = Math.min(n, Math.ceil((count - origin) / step));
   if (first >= end) return;
-  // The sound itself differs above and below the middle line.
-  const swing =
-    !tiny && (mode === "rgb" || mode === "deck")
-      ? swingColumn(data, gain, reference)
-      : undefined;
   const rgb = mode === "rgb";
-  const detail = rgb ? detailOf(data) : undefined;
-  const stride = detail ? (step * (2 * detail.length)) / data.length : step;
-  const magnified = rgb && stride < deviceScale && swing;
+  const { swing, magnified } = waveContours(
+    data,
+    reference,
+    gain,
+    mode,
+    tiny,
+    step,
+    deviceScale,
+  );
   const outer = magnified ? noLayer : new Float32Array(n);
   const under = swing && !half && !magnified ? new Float32Array(n) : outer;
   const { lows, mids, highs } = bandLayers(n, mode);
@@ -228,17 +252,26 @@ export function drawWave(
     under[x] = Math.max(least, -base * bottom);
   }
 
+  function sampleShape() {
+    // The magnified ghost uses traceSwings directly.
+    if (magnified) return;
+    const heightAt = tiny ? overviewHeight : columnHeight;
+    for (let x = first; x < end; x++) {
+      const a = origin + x * step,
+        b = a + step;
+      if (swing) sampleSwing(x, swing(a, b));
+      else outer[x] = base * heightAt(data, a, b, gain);
+    }
+  }
+
   function sampleWave() {
-    // The magnified ghost uses traceSwings directly and needs no colour row.
-    if (magnified && !inks) return;
+    if (!inks) return sampleShape();
     const envelope = magnified ? undefined : swing;
-    const shapeOnly = !!swing && !inks;
     const sampleColor: typeof rgbColumn = tiny ? rgbOverview : rgbColumn;
     for (let x = first; x < end; x++) {
       const a = origin + x * step,
         b = a + step;
       if (envelope) sampleSwing(x, envelope(a, b));
-      if (shapeOnly) continue;
       const { height, ink } = sampleColor(
         data,
         a,
@@ -249,7 +282,6 @@ export function drawWave(
         !!body,
       );
       if (!swing) outer[x] = base * height;
-      if (!inks) continue;
       if (body) body[x] = base * height;
       if (shade.lift && height) liftDarkInk(ink, shade.lift);
       inks.data.set(ink, x * 4);

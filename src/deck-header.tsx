@@ -398,13 +398,26 @@ function trackDetails(state: DeckState) {
   );
 }
 
+function emptyTrack({ props: { i, canLoad, load }, name, locked }: DeckState) {
+  if (!canLoad || locked) return <span className="vacant">Empty deck</span>;
+  return (
+    <button
+      type="button"
+      className="bare emptyLoad"
+      aria-label={"Load selection on deck " + name}
+      data-hint={"Drop a track or press " + name}
+      onClick={() => load(i)}
+    >
+      <Icon name="plus" size={14} /> Load track
+    </button>
+  );
+}
+
 function trackInfo(state: DeckState) {
   const {
-    props: { s, i, song, canLoad, load, trackActions },
+    props: { s, i, song, trackActions },
     empty,
-    name,
     ready,
-    locked,
   } = state;
   const room = s.room;
   return (
@@ -422,19 +435,7 @@ function trackInfo(state: DeckState) {
       data-midi={cssSide(i) + ".load"}
     >
       {empty ? (
-        canLoad && !locked ? (
-          <button
-            type="button"
-            className="bare emptyLoad"
-            aria-label={"Load selection on deck " + name}
-            data-hint={"Drop a track or press " + name}
-            onClick={() => load(i)}
-          >
-            <Icon name="plus" size={14} /> Load track
-          </button>
-        ) : (
-          <span className="vacant">Empty deck</span>
-        )
+        emptyTrack(state)
       ) : (
         <>
           <h2 data-hint-clip>

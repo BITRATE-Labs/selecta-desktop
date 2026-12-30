@@ -7,7 +7,7 @@ import {
   external,
   mayUse,
 } from "../api";
-import { canRequestLoad } from "../deck-load";
+import { loadBlock } from "../deck-load";
 import { onMaster } from "../silence-rule";
 
 export type Replacement = {
@@ -40,15 +40,12 @@ export function stale(s: Snapshot | undefined, request: Replacement) {
   const d = s && (s.plan ?? s.view.board).decks[request.side];
   return (
     !s ||
-    !!s.review ||
     !d?.playing ||
     d.id !== request.id ||
     d.rev !== request.before ||
     s.room?.invite !== request.invite ||
-    !canRequestLoad(d, s) ||
-    !mayUse(d, s) ||
-    !!s.checking?.[request.side] ||
-    external(s.audio, request.side)
+    !!loadBlock(s, request.side) ||
+    !mayUse(d, s)
   );
 }
 

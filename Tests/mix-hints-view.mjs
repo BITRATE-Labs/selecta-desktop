@@ -97,6 +97,16 @@ try {
         bounds.text.includes("muted"),
       JSON.stringify(bounds),
     );
+    if (width <= 1366) {
+      // Only the mute control loses its optional label, even when the footer
+      // hides monitor names to make room for another control.
+      assert.equal(
+        await e(
+          'document.querySelector("[data-id=speaker-mute] span").getClientRects().length',
+        ),
+        0,
+      );
+    }
     if (width === 1366 || width === 760) await shot("notice-" + width);
   }
   await e("speakerTip().click()");

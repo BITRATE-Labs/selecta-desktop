@@ -22,6 +22,19 @@ function handOf(s: Snapshot, deck: Side) {
   if (l !== r) return l ? 0 : 1;
 }
 
+function staleSwap(s: Snapshot, req: Request) {
+  const { side, deck, from, id, before } = req;
+  const d = s.view.board.decks[deck];
+  return (
+    s.midi_sides?.[side] !== from ||
+    handOf(s, deck) !== side ||
+    s.controller !== req.controller ||
+    s.room?.invite !== req.invite ||
+    performance.now() > req.until ||
+    (id && d.rev !== before && d.length && d.id !== id)
+  );
+}
+
 // Resolve a drop against the local controller, never room deck parity. The
 // request can finish before or after the file address is resolved.
 export class SmartSwap {
@@ -65,14 +78,7 @@ export class SmartSwap {
     for (const [side, req] of this.pending) {
       const { deck, from, id, before } = req;
       const d = s.view.board.decks[deck];
-      if (
-        s.midi_sides?.[side] !== from ||
-        handOf(s, deck) !== side ||
-        s.controller !== req.controller ||
-        s.room?.invite !== req.invite ||
-        performance.now() > req.until ||
-        (id && d.rev !== before && d.length && d.id !== id)
-      ) {
+      if (staleSwap(s, req)) {
         this.pending.delete(side);
         continue;
       }

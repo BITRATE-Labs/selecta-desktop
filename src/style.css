@@ -592,9 +592,6 @@ header nav {
   border-top: none;
   border-left: none;
 }
-.speakerLevel .speakerHint span {
-  display: inline;
-}
 .speakerLevel input[type="range"] {
   width: clamp(52px, 7vw, 118px);
   min-width: 45px;
@@ -604,7 +601,7 @@ header nav {
   cursor: ew-resize;
 }
 @media (max-width: 1450px) {
-  .speakerLevel button span {
+  .speakerLevel [data-id="speaker-mute"] > span {
     display: none;
   }
 }
@@ -1075,7 +1072,7 @@ footer .guide.bare {
 /* Keep the whole pair and mic state readable ahead of optional labels. */
 footer[data-without~="help"] > .shortcutGuide span,
 footer[data-without~="monitor"] .monitorPicker span,
-footer[data-without~="monitor"] .speakerLevel button span,
+footer[data-without~="monitor"] .speakerLevel [data-id="speaker-mute"] > span,
 footer[data-without~="mark"] > [data-id="mark-mix"] span,
 footer[data-without~="library"] .librarySwitch span {
   display: none;

@@ -63,7 +63,7 @@ export function roomState(s: Snapshot) {
   const live = !!room && room.role !== "solo" && !review;
   const listener = live && !!listening(s);
   const joined = live && room?.group && !room.group.ended ? room : undefined;
-  return { live, listener, joined };
+  return { live, listener, joined, canEditTracks: !review && !listener };
 }
 
 export function Listener({

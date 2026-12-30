@@ -7,14 +7,13 @@ import {
   type Library,
   complain,
   roomTrack,
-  external,
   incoming,
 } from "../api";
 import { isComputer } from "../computer-rows";
 import { draggedRow, draggedVaultTrack } from "../track-drag";
 import { deckTrack } from "../deck-drop";
 import { type BrowserApi } from "../library";
-import { canRequestLoad, loadBlock } from "../panels";
+import { loadBlock } from "../panels";
 import { libraryIndex } from "../library-parts";
 import { atDeck, fromList } from "../library-notes";
 
@@ -104,23 +103,16 @@ export function deckTracks(
 ) {
   const { review } = s,
     b = s.view.board;
-  const can = (i: Side) =>
-    !!canRequestLoad((s.plan || b).decks[i], s) &&
-    !review &&
-    !s.checking?.[i] &&
-    !external(s.audio, i);
+  const can = (i: Side) => !loadBlock(s, i);
   const loadTrack = (
     i: Side,
     id?: string,
     align?: boolean,
     drag?: DataTransfer,
   ) => {
-    if (id !== undefined && !can(i)) {
-      complain(
-        review
-          ? "Exit review before loading a track"
-          : loadBlock((s.plan || b).decks[i], s, i),
-      );
+    const blocked = id !== undefined && loadBlock(s, i);
+    if (blocked) {
+      complain(blocked);
       return;
     }
     const t = dropSong(id, browser, byId, lib);

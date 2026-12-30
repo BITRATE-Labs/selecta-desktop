@@ -166,6 +166,8 @@ function useWaveHint<T>(
   const [hint, show] = useState<{
     notes: typeof notes;
     tags: typeof mixTags;
+    at: number;
+    raw: string;
     heading: string;
     body: string;
     mark?: MixMark;
@@ -180,7 +182,40 @@ function useWaveHint<T>(
         tipX.current,
       );
   }, [hover, node]);
-  return { tip, tipX, hover, show };
+  function describe(
+    nearest: { at: number; hint: string } | undefined,
+    mark: MixMark | undefined,
+    clientX: number,
+  ) {
+    if (!nearest) {
+      if (hover) show(undefined);
+      return;
+    }
+    // Reposition a card without reformatting the time and text on every move.
+    tipX.current = clientX;
+    if (
+      hover &&
+      nearest.at === hover.at &&
+      nearest.hint === hover.raw &&
+      mark?.mix === hover.mark?.mix
+    ) {
+      if (tip.current) centerCard(tip.current, clientX);
+      return;
+    }
+    const [name, ...lines] = nearest.hint.split("\n");
+    const heading = name + " · " + clock(nearest.at, true);
+    const body = lines.join("\n");
+    show({
+      notes,
+      tags: mixTags,
+      at: nearest.at,
+      raw: nearest.hint,
+      heading,
+      body,
+      mark,
+    });
+  }
+  return { tip, hover, show, describe };
 }
 
 function useVocalRegions(
@@ -282,7 +317,7 @@ export function Wave({
   );
   const { tags } = useContext(MixContext);
   const mixTags = tags.get(d.id);
-  const { tip, tipX, hover, show } = useWaveHint(mixTags, node, notes);
+  const { tip, describe, hover, show } = useWaveHint(mixTags, node, notes);
   const hintHover = useHoverTarget(i, d.id, d.rev);
   const layer = usePartLayer(d, peaks, span, stacked && !preparing, playhead);
   const vocals = useVocalRegions(d, overview, stems);
@@ -558,23 +593,7 @@ export function Wave({
         x,
         pointer,
       );
-    if (!nearest) {
-      if (hover) show(undefined);
-      return;
-    }
-    const [name, ...lines] = nearest.hint.split("\n");
-    const heading = name + " · " + clock(nearest.at, true);
-    const body = lines.join("\n");
-    // Stay under the pointer even within a single marker's hit area. Moving
-    // across the same label does not need to render the waveform again.
-    tipX.current = e.clientX;
-    if (
-      heading !== hover?.heading ||
-      body !== hover.body ||
-      mix?.mark?.mix !== hover.mark?.mix
-    )
-      show({ notes, tags: mixTags, heading, body, mark: mix?.mark });
-    else if (tip.current) centerCard(tip.current, e.clientX);
+    describe(nearest, mix?.mark, e.clientX);
   }
 
   function description() {

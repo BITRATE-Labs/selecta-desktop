@@ -111,6 +111,32 @@ import { LibraryEditor } from "./library-editor";
 import { OpenTrack } from "../track-handle";
 import { TrackSharing } from "../share-track";
 
+function soloPlayback(s?: Snapshot) {
+  return !!s && !s.review && (!s.room || s.room.role === "solo");
+}
+
+function useLibraryTabs(
+  { layout, patch }: ReturnType<typeof useDeskView>["view"],
+  modal: Panel,
+  setPanel: (panel: Panel) => void,
+  review: Snapshot["review"],
+) {
+  const { shown: browsing, slide } = useSlide(layout.library);
+  const cloudOpen = modal === "selecta";
+  // Account and Vault shortcuts can also arrive while the library is folded.
+  useLayoutEffect(() => {
+    if (cloudOpen && !layout.library && !review) patch({ library: true }, true);
+  }, [cloudOpen, layout.library, patch, review]);
+  const selectLibrary = (tab: "library" | "cloud") => {
+    const cloud = tab === "cloud";
+    const fold = layout.library && cloud === cloudOpen;
+    if (cloud && !fold) setPanel("selecta");
+    else if (cloudOpen) setPanel("");
+    if (fold || !layout.library) patch({ library: !fold });
+  };
+  return { browsing, slide, cloudOpen, selectLibrary };
+}
+
 export function App({
   menus,
   settingsWarning,
@@ -122,10 +148,7 @@ export function App({
   const [s, set] = useState<Snapshot>();
   const collection = useLibrary(s);
   const { lib: collectionLibrary, library } = collection;
-  const lib = usePlayableLibrary(
-    collectionLibrary,
-    !!s && !s.review && (!s.room || s.room.role === "solo"),
-  );
+  const lib = usePlayableLibrary(collectionLibrary, soloPlayback(s));
   const [reference, linkRecording] = useState<Song>();
   const [tagSelection, reviewTags] = useState<Song[]>([]);
   const setup = useSetup();
@@ -199,20 +222,12 @@ export function App({
   const { customize, preferences, settings, setSettings, openSettings } = prefs;
   const selection = useDeckSelection(pairOptions);
   const { pair, editSample, editPage } = selection;
-  const { shown: browsing, slide } = useSlide(layout.library);
-  const cloudOpen = modal === "selecta";
-  // Account and Vault shortcuts can also arrive while the library is folded.
-  useLayoutEffect(() => {
-    if (cloudOpen && !layout.library && !s?.review)
-      patch({ library: true }, true);
-  }, [cloudOpen, layout.library, patch, s?.review]);
-  const selectLibrary = (tab: "library" | "cloud") => {
-    const cloud = tab === "cloud";
-    const fold = layout.library && cloud === cloudOpen;
-    if (cloud && !fold) setPanel("selecta");
-    else if (cloudOpen) setPanel("");
-    if (fold || !layout.library) patch({ library: !fold });
-  };
+  const { browsing, slide, cloudOpen, selectLibrary } = useLibraryTabs(
+    deskView,
+    modal,
+    setPanel,
+    s?.review,
+  );
   const openXml = useCallback(() => show("xml"), [show]);
   const openMusic = useCallback(() => show("music"), [show]);
   const closePrefs = useCallback(() => preferences(undefined), [preferences]);
@@ -406,7 +421,7 @@ export function App({
   const leftReview = () => history(undefined);
   const titleOf = (id: string) => byId.get(id)?.title;
   const browseTakes = () => show("takes");
-  const { live, listener, joined } = roomState(s);
+  const { live, listener, joined, canEditTracks } = roomState(s);
 
   const songs = deckSongs(s, analyzed, byId, meta);
   const roomPrompts = (
@@ -669,7 +684,7 @@ export function App({
                         muteLoad={muteLoad}
                         changeLive={changeLive}
                       />
-                      {!review && !listener && (
+                      {canEditTracks && (
                         <Assistant
                           s={s}
                           lib={lib}
@@ -880,13 +895,13 @@ export function App({
                 songs={songs}
                 modal={modal}
                 show={show}
-                enabled={!review && !listener}
+                enabled={canEditTracks}
                 reload={reload}
               >
                 <OpenTrack.Provider
-                  value={review || listener ? null : trackMenu.showTrackMenu}
+                  value={canEditTracks ? trackMenu.showTrackMenu : null}
                 >
-                  <TrackSharing room={s.room} enabled={!review && !listener}>
+                  <TrackSharing room={s.room} enabled={canEditTracks}>
                     <LibraryNotes>{desk}</LibraryNotes>
                   </TrackSharing>
                 </OpenTrack.Provider>

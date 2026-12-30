@@ -1,13 +1,7 @@
 import { FeatureSteps } from "../feature-steps";
 import type { SetupTransport } from "../setup-style";
 import { desktopSetup, FirstRun, finishSetup } from "../first-run";
-import {
-  type Song,
-  type Side,
-  type Snapshot,
-  type Library,
-  external,
-} from "../api";
+import { type Song, type Side, type Snapshot, type Library } from "../api";
 import { SampleEditor } from "../sample-editor";
 import type { QuickPreferences } from "../quick-control";
 import { QuickFind } from "../quick-find";
@@ -23,7 +17,7 @@ import { Edit } from "../track-editor";
 import type { TagSource } from "../tag-review";
 import { LinkedLibraries } from "../linked-libraries";
 import { SourceSetup, FolderSetup } from "../source";
-import { canRequestLoad } from "../panels";
+import { loadBlock } from "../panels";
 
 import type { Panel, ShowPanel } from "./panels";
 import type { useDeckSelection } from "./view";
@@ -204,11 +198,7 @@ export function SearchPanel({
           shown={shown}
           close={close}
           camelot={camelot}
-          available={(i) =>
-            canRequestLoad((s.plan ?? s.view.board).decks[i], s) &&
-            !s.checking?.[i] &&
-            !external(s.audio, i)
-          }
+          available={(i) => !loadBlock(s, i)}
           load={(song, i) => put(i, song, "double")}
           openPlaylist={openPlaylist}
           openSetting={openSetting}

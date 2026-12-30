@@ -133,6 +133,11 @@ function canNavigate(state: Snapshot, blocked: boolean) {
   );
 }
 
+// While browsing the cloud there is no visible local selection to load.
+function visibleCommand(modal: Panel, op: Navigation["op"]) {
+  return modal !== "selecta" || op === "smart_snap" || op === "swap";
+}
+
 export function useController(
   navigate: RefObject<(state: Snapshot) => void>,
   { modal, menu, customize }: { modal: Panel; menu: boolean; customize?: Pane },
@@ -152,9 +157,7 @@ export function useController(
         const { op, side } = command,
           api = browser.current;
         if (actions.navigateLoad(command, state)) continue;
-        // While browsing the cloud there is no visible local selection to load.
-        if (modal === "selecta" && op !== "smart_snap" && op !== "swap")
-          continue;
+        if (!visibleCommand(modal, op)) continue;
         switch (op) {
           case "prevpane":
           case "nextpane":

@@ -215,6 +215,23 @@ function rgbBody(now: Levels, tint: Levels, scale: number) {
   return Math.min(0.97, (2.14 * rms) / (1 + 0.94 * rms));
 }
 
+function peakHeight(all: Levels, scale: number) {
+  return Math.min(
+    1,
+    1.4 * scale * Math.sqrt(all.low ** 2 + all.mid ** 2 + all.high ** 2),
+  );
+}
+
+// Single-colour waveforms only need the outline, not the bass hold or tint.
+export function columnHeight(
+  raw: Uint8Array,
+  first: number,
+  end: number,
+  scale = 1,
+) {
+  return peakHeight(linear(raw, first, end), scale);
+}
+
 /** Rekordbox's RGB: bass drives red, mids green and treble blue. Each is
  * measured against the level of the whole moment, then clips, so a steady
  * mix goes pale and one band alone goes pure. Mids stop at 0.7. Fitted to
@@ -233,12 +250,7 @@ export function rgbColumn(
   // A colour needs about 12 ms of sound, or every wiggle gets its own.
   const from = Math.min(first, end - tintSpan);
   const tint = from < first ? linear(raw, from, end) : all;
-  const height = shade
-    ? rgbBody(all, tint, scale)
-    : Math.min(
-        1,
-        1.4 * scale * Math.sqrt(all.low ** 2 + all.mid ** 2 + all.high ** 2),
-      );
+  const height = shade ? rgbBody(all, tint, scale) : peakHeight(all, scale);
   const low = heldBass(raw, first, end, all.low, bassSpan);
   // Undo the overlap between Selecta's gentle band filters.
   const l = Math.max(0, low - 0.28 * tint.mid),
@@ -278,7 +290,7 @@ const overviewParts = (raw: Uint8Array, first: number, end: number) => {
  * tallest band sets the height and the others mix in by their share. The
  * height is a mean over fixed slices of the track, or a narrow overview
  * would catch a hit in every pixel and stand at full height throughout. */
-export function rgbOverview(
+export function overviewHeight(
   raw: Uint8Array,
   first: number,
   end: number,
@@ -298,10 +310,19 @@ export function rgbOverview(
     height += weight * ((1.85 * v) / (1 + 0.85 * v));
     covered += weight;
   }
+  return height / (covered || 1);
+}
+
+export function rgbOverview(
+  raw: Uint8Array,
+  first: number,
+  end: number,
+  scale = 1,
+) {
   const inks = overviewParts(raw, first, end);
   const full = Math.min(1, Math.max(...inks)) || 1;
   return {
-    height: height / (covered || 1),
+    height: overviewHeight(raw, first, end, scale),
     ink: inks.map((v) => 0.94 * share(Math.min(1, v / full) ** 0.69)),
   };
 }

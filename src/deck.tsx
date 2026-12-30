@@ -52,6 +52,14 @@ export function Zoom({
   );
 }
 
+function localLoad({ props: { s, i, song }, d }: DeckState) {
+  const source = incoming(s.room, i);
+  // A failed load can already be represented by a room card without a path.
+  return source?.id === d.id && source.source
+    ? source.source === s.room?.role
+    : song?.id === d.id && song.path && !song.remote && !song.unavailable;
+}
+
 function LoadFailure({
   state,
   message,
@@ -61,19 +69,13 @@ function LoadFailure({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const {
-    props: { s, i, song, canLoad, dropFiles },
+    props: { s, i, canLoad, dropFiles },
     d,
     mine,
     interruption,
   } = state;
-  const source = incoming(s.room, i);
-  // A failed load can already be represented by a room card without a path.
-  const local =
-    source?.id === d.id && source.source
-      ? source.source === s.room?.role
-      : song?.id === d.id && song.path && !song.remote && !song.unavailable;
   const choose =
-    local &&
+    localLoad(state) &&
     mine &&
     canLoad &&
     !interruption &&

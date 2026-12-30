@@ -32,6 +32,22 @@ type LibraryTabs = {
   selectLibrary: (tab: "library" | "cloud") => void;
 };
 
+function AutoMixButton({ autoMix }: { autoMix: AutoMix }) {
+  if (!autoMix.visible) return null;
+  return (
+    <button
+      type="button"
+      data-id="auto-mix"
+      aria-pressed={autoMix.on}
+      className={autoMix.on ? "lit" : "bare"}
+      onClick={autoMix.toggle}
+      data-hint={autoMix.on ? undefined : "Fades through the queue"}
+    >
+      {autoMix.on ? "Stop Auto Mix" : "Auto Mix"}
+    </button>
+  );
+}
+
 function LibraryControls({
   review,
   browsing,
@@ -47,59 +63,44 @@ function LibraryControls({
   view: DeskView;
   setLayoutSlot: RefCallback<HTMLDivElement>;
 }) {
+  if (review) return null;
   return (
     <>
-      {autoMix.visible && !review && (
+      <AutoMixButton autoMix={autoMix} />
+      <div
+        className="joined librarySwitch"
+        role="group"
+        aria-label="Library panel"
+      >
         <button
-          type="button"
-          data-id="auto-mix"
-          aria-pressed={autoMix.on}
-          className={autoMix.on ? "lit" : "bare"}
-          onClick={autoMix.toggle}
-          data-hint={autoMix.on ? undefined : "Fades through the queue"}
+          className="bare"
+          data-id="toggleLibrary"
+          data-agent="toggleLibrary"
+          aria-label="Library"
+          data-hint={
+            layout.library && !cloudOpen ? "Hide library" : "Show library"
+          }
+          aria-pressed={layout.library && !cloudOpen}
+          onClick={() => selectLibrary("library")}
         >
-          {autoMix.on ? "Stop Auto Mix" : "Auto Mix"}
+          <Icon name="library" />
+          <span>Library</span>
         </button>
-      )}
-      {!review && (
-        <div
-          className="joined librarySwitch"
-          role="group"
-          aria-label="Library panel"
-        >
+        {(!browserMusic.selectaFiles || browserMusic.selectaVaultAvailable) && (
           <button
             className="bare"
-            data-id="toggleLibrary"
-            data-agent="toggleLibrary"
-            aria-label="Library"
-            data-hint={
-              layout.library && !cloudOpen ? "Hide library" : "Show library"
-            }
-            aria-pressed={layout.library && !cloudOpen}
-            onClick={() => selectLibrary("library")}
+            data-id="toggleCloud"
+            aria-label="Selecta Cloud"
+            data-hint={cloudOpen ? "Hide Selecta Cloud" : "Show Selecta Cloud"}
+            aria-pressed={layout.library && cloudOpen}
+            onClick={() => selectLibrary("cloud")}
           >
-            <Icon name="library" />
-            <span>Library</span>
+            <Icon name="cloud" />
+            <span>Cloud</span>
           </button>
-          {(!browserMusic.selectaFiles ||
-            browserMusic.selectaVaultAvailable) && (
-            <button
-              className="bare"
-              data-id="toggleCloud"
-              aria-label="Selecta Cloud"
-              data-hint={
-                cloudOpen ? "Hide Selecta Cloud" : "Show Selecta Cloud"
-              }
-              aria-pressed={layout.library && cloudOpen}
-              onClick={() => selectLibrary("cloud")}
-            >
-              <Icon name="cloud" />
-              <span>Cloud</span>
-            </button>
-          )}
-        </div>
-      )}
-      {browsing && !review && !cloudOpen && (
+        )}
+      </div>
+      {browsing && !cloudOpen && (
         <div className="libraryLayoutSlot" ref={setLayoutSlot} />
       )}
     </>

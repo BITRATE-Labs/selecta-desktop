@@ -8,6 +8,8 @@ import {
   envelope,
   heldBands,
   keepSwings,
+  columnHeight,
+  overviewHeight,
   rgbColumn,
   rgbOverview,
   stackedBands,
@@ -165,6 +167,26 @@ const mean = (width) => {
 };
 assert.ok(mean(1788) < 0.4);
 assert.ok(Math.abs(mean(300) - mean(1788)) < 0.02);
+
+// Muted stem outlines and deck colour skip unused RGB calculations.
+for (const [a, b] of [
+  [0, 0.5],
+  [0.9, 3],
+  [4.5, 38.75],
+  [90, 340.75],
+  [17879, 17881],
+]) {
+  for (const gain of [0.55, 1, 1.6]) {
+    assert.equal(
+      columnHeight(beats, a, b, gain),
+      rgbColumn(beats, a, b, gain, 20, 14).height,
+    );
+    assert.equal(
+      overviewHeight(beats, a, b, gain),
+      rgbOverview(beats, a, b, gain).height,
+    );
+  }
+}
 
 // A short percussion hit can tint nearby sound, but the RGB shading may
 // neither lead the hit nor leave a trail in the silence after it.

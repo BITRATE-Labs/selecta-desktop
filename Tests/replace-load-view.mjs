@@ -13,6 +13,8 @@ const source =
 const {invoke}=window.__TAURI_INTERNALS__;
 snap.room.online=true;
 window.asked=[];
+window.notices=[];
+window.addEventListener("notice",e=>notices.push(e.detail));
 window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
  const c=a?.req?.change;
  if(a?.req?.cmd==="control"&&c?.op==="select"){asked.push(c);return null;}
@@ -71,6 +73,13 @@ try {
   );
   await until("selectedRow()==='2'");
 
+  // The load button and turn-and-press path consult the same pending selection.
+  await e("snap.checking[0]=true");
+  await midi(load);
+  await until("notices.some(text=>text.includes('Deck 1 is checking a file'))");
+  assert.equal(await e("asked.length"), 0);
+  assert.equal(await e("!!menu()"), false);
+  await e("snap.checking[0]=false");
   // The crossfader cuts deck 1 even when it leads the tempo.
   await midi(load);
   await checkRequest(1, false, true);
