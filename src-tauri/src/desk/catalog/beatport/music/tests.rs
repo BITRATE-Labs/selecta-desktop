@@ -524,6 +524,54 @@ fn verified_copy_keeps_the_reference_cue_loop_and_bar_across_rebinds() -> Result
 }
 
 #[test]
+fn automatic_matches_respect_private_audio_without_locking_unrelated_tracks() -> Result<()> {
+    let (_dir, desk, _) = lab()?;
+    let pass = Pass {
+        desk: &desk,
+        epoch: desk.beatport.music.epoch.load(Ordering::Acquire),
+    };
+    let admit = |files| {
+        pass.commit(
+            files,
+            Some(worker::Decisions {
+                automatic: BTreeMap::new(),
+                review: HashSet::new(),
+            }),
+            None,
+            Some(desk.generation.load(Ordering::Acquire)),
+        )
+    };
+    let example = |name: &str, damaged| -> Result<Entry> {
+        let path = desk.root.join("LibraryTwo").join(name);
+        signal(&path, 24, damaged)?;
+        scan(&path)
+    };
+    let source = example("source.wav", true)?;
+    let id = source.id;
+    admit(vec![source.clone()])?;
+    assert!(!desk.data.lock().catalog.protected(id));
+    desk.library_request("privacy", &json!({"id":id,"private":true}))?;
+    let protected = example("copy.wav", true)?;
+    retag(&protected.path)?;
+    let protected = scan(&protected.path)?;
+    let copy = protected.id;
+    assert_ne!(copy, id);
+    let other = example("other.wav", false)?;
+    let unrelated = other.id;
+    admit(vec![source, protected, other])?;
+    let view = desk.collection();
+    let locks = &view["catalog"]["lock_sources"];
+    assert_eq!(locks[id.to_string()], "track");
+    assert_eq!(locks[copy.to_string()], "copy");
+    assert!(locks[unrelated.to_string()].is_null());
+    assert!(!desk.data.lock().catalog.protected(unrelated));
+    desk.library_request("privacy", &json!({"id":copy,"private":false}))?;
+    assert!(desk.collection()["catalog"]["lock_sources"][copy.to_string()].is_null());
+    assert!(desk.data.lock().catalog.protected(id));
+    Ok(())
+}
+
+#[test]
 fn a_library_edit_during_a_pass_restarts_it_without_an_error() -> Result<()> {
     let (_dir, desk, _) = lab()?;
     let pass = Pass {
@@ -590,6 +638,10 @@ fn a_retagged_file_in_a_watched_folder_keeps_its_cues_and_stays_shared() -> Resu
     desk.music_request("music_add", &Value::Null)?;
     wait(&desk)?;
     assert!(desk.data.lock().catalog.protected(old));
+    assert_eq!(
+        desk.collection()["catalog"]["lock_sources"][old.to_string()],
+        "music_folder"
+    );
     // Keep new files private, except for this one deliberately shared track.
     desk.library_request("privacy", &json!({"id":old,"private":false}))?;
     desk.library_request(

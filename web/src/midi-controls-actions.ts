@@ -20,6 +20,7 @@ export const fixed: Record<string, [string, number]> = {
   syncmaster: ["tempo_master", 1],
   loop: ["toggle_loop", 4],
   four: ["toggle_loop", 1],
+  eight: ["toggle_loop", 2],
   loopin: ["loop_in", 0],
   loopout: ["loop_out", 0],
   half: ["resize_loop", 0.5],
@@ -178,6 +179,9 @@ const actions: Record<string, Action> = {
   bend: wheel,
   scan,
   beatwheel: ({ x, go }) => go("beat_jump", x),
+  needle: ({ go, d, x }) => {
+    if (d.length) go("seek", x * (d.length - 1));
+  },
   return: ({ go, d }) => go("seek", d.marks.cue),
   drop: ({ go, d }) => go("seek", d.marks.drop),
   memory: ({ identity, send }) =>

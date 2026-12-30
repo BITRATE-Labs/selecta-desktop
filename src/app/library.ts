@@ -43,20 +43,19 @@ export function useLibrary() {
       watchTrackStorage("selecta-track-tags-v1", () => setTags(savedTags())),
     [],
   );
-  const enriched = useEnrichment(rawLibrary);
-  const ids = enriched.catalog?.native_ids;
+  const ids = rawLibrary.catalog?.native_ids;
   const songs = useMemo(() => {
-    if (!tags.size) return enriched.songs;
-    const edits = linkedTags(tags, ids, songMap(enriched.songs));
-    return enriched.songs.map((song) => applyTags(song, edits));
-  }, [enriched.songs, ids, tags]);
-  const lib = useMemo(
-    () =>
-      withTrackTags(
-        songs === enriched.songs ? enriched : { ...enriched, songs },
-      ),
-    [enriched, songs],
+    if (!tags.size) return rawLibrary.songs;
+    const edits = linkedTags(tags, ids, songMap(rawLibrary.songs));
+    return rawLibrary.songs.map((song) => applyTags(song, edits));
+  }, [rawLibrary.songs, ids, tags]);
+  // Match store listings against the credits the DJ sees, including corrections.
+  const tagged = useMemo(
+    () => (songs === rawLibrary.songs ? rawLibrary : { ...rawLibrary, songs }),
+    [rawLibrary, songs],
   );
+  const enriched = useEnrichment(tagged);
+  const lib = useMemo(() => withTrackTags(enriched), [enriched]);
   return { lib, rawLibrary, library, setTags };
 }
 

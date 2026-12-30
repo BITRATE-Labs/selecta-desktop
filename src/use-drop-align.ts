@@ -236,7 +236,7 @@ export function useDropAlign(
       if (!planned.sync || planned.leader !== r.leader) continue;
       const reference = board.decks[pair.side];
       void issue("control", {
-        catch: r.smartMute,
+        catch: r.mute,
         change: {
           ...target,
           op: "align_point",

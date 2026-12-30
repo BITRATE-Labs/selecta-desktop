@@ -1,4 +1,6 @@
 import { importedComment } from "./library-notes";
+import { displayName } from "./room-identity";
+import type { MidiModel } from "./midi-models";
 import { trackJoin } from "./analytics-join";
 import { sharedControl } from "./room-control";
 import { blocked, softwareFader } from "./control-choices";
@@ -48,9 +50,15 @@ export function roleName(
   id: Role,
   group?: { people: Pick<Person, "name" | "role">[] } | null,
 ) {
-  const label = group?.people.find((p) => p.role === id)?.name;
+  const person = group?.people.find((p) => p.role === id);
+  const label = person && displayName(person, group?.people);
   const dj = id === "dj-0" ? "Joining" : id.replace("dj-", "DJ ");
-  if (label && group?.people.some((p) => p.name === label && p.role !== id))
+  if (
+    label &&
+    group?.people.some(
+      (p) => p.role !== id && displayName(p, group.people) === label,
+    )
+  )
     return label + " · " + dj;
   return label || names[id] || dj;
 }
@@ -88,14 +96,15 @@ export function roomTrack(card: RoomCard, d: Deck): Song {
     remote: true,
   };
 }
-// Only the waveform can use a provisional length. Transport always reads the
-// real deck and requires a new Play gesture after the room has caught up.
+// The clock can lift the waiting flag a few frames before the audio transport
+// reaches the scheduled load. Keep its exact picture across that handoff.
+// Only the waveform gets a provisional length. Play reads the real deck.
 export function waveDeck(d: Deck, progress?: Loading | null): Deck {
   if (
     !progress ||
     d.id !== progress.id ||
     !progress.frames ||
-    !progress.waiting
+    (!progress.waiting && (progress.failed || d.length > 0))
   )
     return d;
   return { ...d, pos: progress.focus, length: progress.frames };
@@ -183,7 +192,13 @@ export type Review = {
   favorite: number | null;
   info: Info;
   events: Event[];
-  passages: { side: Side; id: string; start: number; end: number }[];
+  passages: {
+    side: Side;
+    id: string;
+    start: number;
+    end: number;
+    bars?: number;
+  }[];
   complete: boolean;
 };
 export type ControllerSettings = {
@@ -218,7 +233,7 @@ export type JumpCheck = {
   beats: number[];
   taps: Tap[];
 };
-export type MidiModel = "FLX4" | "FLX6" | "FLX10";
+export type { MidiModel };
 export type DeckLayout = { left: number[]; right: number[] };
 export type DeckRouting = {
   layout: DeckLayout;
@@ -305,7 +320,7 @@ export function issue(
   signal?: AbortSignal,
 ) {
   params = stamp(cmd, params);
-  if (slider && tail?.slider === slider) {
+  if (slider && tail?.slider === slider && !tail.signal?.aborted) {
     tail.params = params;
     tail.signal = signal;
     return tail.done;
@@ -353,7 +368,7 @@ window.addEventListener("error", (e) =>
 window.addEventListener("unhandledrejection", (e) =>
   note("unhandled: " + String(e.reason?.stack ?? e.reason)),
 );
-const show = (e: unknown) =>
+export const show = (e: unknown) =>
   window.dispatchEvent(
     new CustomEvent("notice", {
       detail: e instanceof Error ? e.message : String(e),

@@ -1,4 +1,5 @@
 import type { PadBank, Progress } from "./music";
+import type { MidiModel } from "./midi-models";
 import type { Marks, Song } from "./library-data";
 
 export type Side = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -28,6 +29,8 @@ export type NetworkVersion = {
 };
 export type BuildInfo = { app: string; network: NetworkVersion };
 export type Person = {
+  contact?: string;
+  color?: [number, number, number];
   build: BuildInfo;
   profile?: { id: string; slug: string };
   access: Access;
@@ -80,6 +83,30 @@ export type RoomPointer = {
   pulse: number;
   seq: number;
 };
+export type RoomAnnotation =
+  | { kind: "chat"; text: string }
+  | { kind: "clear_drawings"; all: boolean }
+  | { kind: "dismiss"; id: number }
+  | { kind: "set_pin"; id: number; pinned: boolean }
+  | {
+      kind: "note";
+      text: string;
+      places: RoomPointer["places"];
+      pinned?: boolean;
+    }
+  | {
+      kind: "drawing";
+      pinned?: boolean;
+      places: RoomPointer["places"];
+      points: [number, number][];
+    }
+  | { kind: "cut"; deck: import("./shell-rules").DeckTarget };
+export type RoomMessage = {
+  id: number;
+  role: Role;
+  message: Extract<RoomAnnotation, { kind: "note" | "drawing" | "cut" }>;
+};
+export type ChatLine = { id: number; role: Role; text: string };
 export type RoomGroup = {
   visits?: {
     kind: "created" | "joined" | "left";
@@ -88,6 +115,8 @@ export type RoomGroup = {
     listener: boolean;
   }[];
   pointers?: RoomPointer[];
+  annotations?: RoomMessage[];
+  chat?: ChatLine[];
   network: NetworkVersion;
   samples: SamplePad[];
   people: Person[];
@@ -112,20 +141,18 @@ export type RoomGroup = {
     yes: number;
     needed: number;
   };
-  settings?: {
-    listing: string | null;
-    listed: string;
-    requests: boolean;
-    reactions: boolean;
-    open_control?: boolean;
+  settings?: Omit<import("./shell-rules").RoomSettings, "split_decks"> & {
     split_decks?: Partial<Record<Role, Side[]>>;
     deck_grants: Role[];
     auto_approve: boolean;
-    ask_library?: boolean;
-    theme?: import("./room-colors").RoomTheme | null;
   };
   requests?: Role[];
-  reactions?: { id: number; role: Role; kind: Reaction }[];
+  reactions?: {
+    id: number;
+    role: Role;
+    kind: Reaction;
+    deck?: import("./shell-rules").DeckTarget;
+  }[];
   ended:
     | null
     | "removed"
@@ -471,6 +498,7 @@ export type DeckSettings = {
   jog_breaks_sync: boolean;
   solo_fader?: boolean;
   snap_cue?: boolean;
+  phrase_call?: boolean;
   confirm_close: boolean;
   keep_in_tray: boolean;
   tray_ask: boolean;
@@ -549,13 +577,14 @@ export type Health = {
 };
 export type Snapshot = {
   // The recognized controller on this computer. Never sent to a room.
-  controller?: "FLX4" | "FLX6" | "FLX10" | null;
+  controller?: MidiModel | null;
   /** Current left and right platters. Indexed like the board, local to this DJ. */
   midi_sides?: [Side, Side];
   midi_channels?: { preferred: Side[]; custom: boolean; room?: Side[] };
   midi_positions?: Record<string, MidiPosition>;
   /** MIDI Learn or a check has the controller. It moves nothing meanwhile. */
   controller_aside?: boolean;
+  controller_review?: number;
   midi_targets?: string[];
   obs?: { connected: boolean; missed: number };
   stems?: {
@@ -603,8 +632,16 @@ export type Snapshot = {
   importing: Progress;
   computers?: { id: string; name: string; online: boolean }[];
   library_paused?: boolean;
+  preloading?: boolean;
   library_scanning?: boolean;
-  grids?: { done: number; total: number; paused: boolean; now?: string };
+  grids?: {
+    done: number;
+    total: number;
+    paused: boolean;
+    now?: string;
+    requested?: string[];
+  };
+  reanalysis?: string;
   late?: number;
   view: Frame;
   plan?: Board;

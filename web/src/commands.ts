@@ -70,6 +70,7 @@ export const outputs: {
 } = {};
 export const music: {
   cover?: (id: string) => Promise<string | null>;
+  xml?: (request: Record<string, unknown>) => Promise<unknown>;
   import?: (o: { nested?: boolean }) => Promise<unknown>;
   cancel?: () => void;
 } = {};
@@ -114,6 +115,7 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
     import: (args) => music.import!(args.req as { nested?: boolean }),
     cancel_import: () => void music.cancel?.(),
     cover: (args) => music.cover!((args.req as { id: string }).id),
+    xml: (args) => music.xml!(args.req as Record<string, unknown>),
     log: (args) => {
       const req = args.req as { action?: string; text?: string };
       if (req.action === "crashed") return false;

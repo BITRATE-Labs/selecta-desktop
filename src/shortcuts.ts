@@ -101,9 +101,25 @@ function capture(e: KeyboardEvent | MouseEvent) {
   if (!picker || ("button" in e && (e.button === 0 || e.button === 2))) return;
   e.preventDefault();
   e.stopImmediatePropagation();
+  if ("button" in e) consumeNavigation(e);
   if (!("repeat" in e && e.repeat)) picker(e);
 }
+// Back and Forward navigate on release, after the picker has closed.
+// Consume only the side press we used. Leave normal browsing alone.
+const claimed = new Set<number>();
+export function consumeNavigation(e: MouseEvent) {
+  if (e.button === 3 || e.button === 4) claimed.add(e.button);
+}
+function releaseNavigation(e: MouseEvent) {
+  if (!claimed.has(e.button)) return;
+  e.preventDefault();
+  if (e.type === "auxclick") claimed.delete(e.button);
+}
 if (typeof window !== "undefined") {
+  window.addEventListener("mousedown", (e) => claimed.delete(e.button), true);
+  window.addEventListener("mouseup", releaseNavigation, true);
+  window.addEventListener("auxclick", releaseNavigation, true);
+  window.addEventListener("blur", () => claimed.clear());
   window.addEventListener("keydown", capture, true);
   window.addEventListener("mousedown", capture, true);
 }

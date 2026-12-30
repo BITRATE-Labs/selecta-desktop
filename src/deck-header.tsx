@@ -17,7 +17,6 @@ import {
 import { Cover } from "./cover";
 import { NoteButton } from "./library-note-card";
 import { useVisibleSides } from "./deck-count";
-import { useRoomView } from "./deck-presentation";
 import type { DeckState } from "./deck-state";
 import type { gridReview } from "./grid-review";
 import { Icon } from "./icons";
@@ -366,7 +365,9 @@ function trackDetails(state: DeckState) {
   return (
     <div>
       <SharedAudio state={state} />
-      <span>{song?.artist || "Unknown artist"}</span>
+      <span className="trackArtist" data-hint-clip>
+        {song?.artist || "Unknown artist"}
+      </span>
       <b {...keyHint(key, layout.camelot, shift)}>
         {displayKey(key, layout.camelot, shift) || "–"}
       </b>
@@ -427,7 +428,7 @@ function trackInfo(state: DeckState) {
         )
       ) : (
         <>
-          <h2>
+          <h2 data-hint-clip>
             {song?.title || (room?.group ? "Preparing track…" : "Edit missing")}
           </h2>
           {(ready || song) && trackDetails(state)}
@@ -451,7 +452,14 @@ function tempoAndGrid(state: DeckState, pendingGrid: Grid) {
     <>
       <div
         className={"tempo" + (ready ? "" : " unset")}
-        data-hint={ready ? gridHint(song, d.has_grid) : undefined}
+        data-hint={
+          ready
+            ? (d.no_tempo
+                ? ""
+                : "Original tempo " + tempo(d.marks.bpm) + " BPM · ") +
+              gridHint(song, d.has_grid)
+            : undefined
+        }
       >
         {ready ? (
           <strong>{tempo(knownBpm(b, i))}</strong>
@@ -478,7 +486,7 @@ function tempoAndGrid(state: DeckState, pendingGrid: Grid) {
         data-agent={"deck." + (i + 1) + ".grid"}
         onClick={edit}
       >
-        <Icon name="mark" size={15} /> Grid
+        <Icon name="mark" size={15} /> <span>Grid</span>
       </button>
     </>
   );
@@ -499,9 +507,6 @@ export function DeckHeader({
     ready,
   } = state;
   const sides = useVisibleSides();
-  const density = useRoomView();
-  const folded = !!(density.folded & (1 << i));
-  const viewHint = (folded ? "Expand deck " : "Collapse deck ") + (i + 1);
   const pressedControl = useRef(false);
   const eject = useEject(state);
   const draggableSong =
@@ -540,18 +545,6 @@ export function DeckHeader({
         {trackInfo(state)}
         {ejectButton(state, eject)}
         {tempoAndGrid(state, pendingGrid)}
-        {!!(density.others & (1 << i)) && (
-          <button
-            className="bare gridEdit deckFold"
-            aria-expanded={!folded}
-            data-id={"deck-fold-" + (i + 1)}
-            aria-label={viewHint}
-            data-hint={viewHint}
-            onClick={() => density.toggle(i)}
-          >
-            <Icon name={folded ? "plus" : "minus"} size={14} />
-          </button>
-        )}
       </div>
     </>
   );

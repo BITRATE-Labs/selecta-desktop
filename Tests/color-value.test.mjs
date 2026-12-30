@@ -25,6 +25,12 @@ test("custom colors keep every channel through HSV, including black and gray", (
 });
 
 test("settings accept named colors and full hex only for a color control", () => {
+  for (const key of ["view.barColor", "view.needleColor"]) {
+    assert.ok(accepts(key, "White"));
+    assert.ok(accepts(key, "Gold"));
+    assert.ok(accepts(key, "#987ABC"));
+    assert.ok(!accepts(key, "transparent"));
+  }
   assert.ok(accepts("view.vocalColor", "Blue"));
   assert.ok(accepts("view.vocalColor", "#012345"));
   assert.ok(accepts("view.colorA@keyboard.mix", "#123aFF"));

@@ -45,9 +45,7 @@ export type SettingsProps = {
 };
 
 export type Found = Setting & { field?: ToggleKey; pane?: Pane };
-const extra = rows.filter(
-  (x) => "pane" in x || x.key.startsWith("labs."),
-) as Found[];
+const extra = rows.filter((x) => "pane" in x) as Found[];
 /** Everything a search can find. Only one close question applies at a time,
  * so the other has no row. */
 export const findable = (keepInTray: boolean): Found[] =>
@@ -65,6 +63,11 @@ export const layoutTab = (x: Setting): Pane =>
   [
     "view.waveColor",
     "view.vocalColor",
+    "view.barColor",
+    "view.needleColor",
+    "gesture.fine",
+    "gesture.scratchLevel",
+    "gesture.backspin",
     "view.overviewHeight",
     "view.waveHeight",
     "view.playhead",
@@ -153,7 +156,7 @@ function Navigation({
         className="settingsFind"
         data-id="settings-search"
         aria-label="Search settings"
-        placeholder="Search"
+        placeholder="Search settings"
         value={query}
         onChange={(e) => find(e.currentTarget.value)}
         onKeyDown={(e) => {

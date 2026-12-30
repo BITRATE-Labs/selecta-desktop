@@ -25,7 +25,9 @@ const { outputFiles } = await build({
       name: "desk",
       setup(b) {
         b.onLoad({ filter: /src[\\/]api\.ts$/ }, () =>
-          stub("export const send = (cmd, req) => globalThis.desk(cmd, req)"),
+          stub(`export const send = (cmd, req) => globalThis.desk(cmd, req);
+            export function complain(error){throw error}
+            export function issue(error){throw error}`),
         );
         // Outside a window nothing subscribes. The test reads the state.
         b.onResolve({ filter: /^react$/ }, ({ importer }) =>

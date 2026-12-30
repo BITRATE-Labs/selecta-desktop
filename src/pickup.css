@@ -1,5 +1,6 @@
 .pickupSettings {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -36,19 +37,21 @@ dialog .pickupSettings label:not(.check) {
 }
 .pickupLegend {
   display: flex;
-  gap: 6px 14px;
+  gap: 7px 20px;
   flex-wrap: wrap;
-  margin-left: 23px;
+  margin: 0 0 4px 26px;
 }
 .pickupLegend small {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
+  margin: 0;
 }
 .pickupLegend small::before {
   content: "";
-  width: 13px;
-  height: 5px;
+  flex: 0 0 16px;
+  box-sizing: border-box;
+  height: 8px;
   border: 2px var(--pickup-line) var(--pickup);
   border-radius: 2px;
 }

@@ -22,8 +22,10 @@ export function stageSnapshot(snapshot: Snapshot) {
   if (
     browserStage?.listenerRoom &&
     browserStage.listenerRoom !== publicListenerRoom(snapshot)
-  )
+  ) {
     browserStage.listenerRoom = undefined;
+    browserStage.listenerJoin = undefined;
+  }
   feed.snapshot = snapshot;
   feed.snapshotAt = performance.now();
 }

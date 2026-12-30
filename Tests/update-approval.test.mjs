@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptUpdate } from "../src/update-approval.ts";
+import {
+  acceptUpdate,
+  localSession,
+  updateBlock,
+} from "../src/update-approval.ts";
 
 function offer(transfer) {
   const calls = [];
@@ -47,7 +51,7 @@ test("closing during transfer withdraws restart approval even when the files bec
   assert.deepEqual(calls, []);
 });
 
-test("a deferred, withdrawn or superseded offer cannot start a manual update", async () => {
+test("a deferred, withdrawn or superseded offer cannot start an idle update", async () => {
   for (const patch of [
     { deferred: true },
     { policy: "off" },
@@ -58,6 +62,55 @@ test("a deferred, withdrawn or superseded offer cannot start a manual update", a
     Object.assign(state, patch);
     await click();
     assert.deepEqual(calls, [], JSON.stringify(patch));
+  }
+});
+
+test("a requested download can run during a set but does not end it", async () => {
+  for (const pending of [false, true]) {
+    const { request, state, click, calls } = offer();
+    request.duringSession = true;
+    state.deferred = !pending;
+    state.pending = pending;
+    await click();
+    assert.deepEqual(calls, pending ? [] : [["prepare", "seen"]]);
+  }
+});
+
+test("session downloads still honor a withdrawn offer or changed version", async () => {
+  for (const patch of [{ policy: "off" }, { update: { digest: "new" } }]) {
+    const { request, state, click, calls } = offer();
+    request.duringSession = true;
+    Object.assign(state, patch, { deferred: true });
+    await click();
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("confirmation captures exactly the playing decks and the current take", () => {
+  const deck = { id: "clip", rev: 2, starts: 3, playing: false };
+  const s = { view: { board: { decks: [deck] } } };
+  assert.equal(localSession(s), undefined);
+  deck.playing = true;
+  assert.deepEqual(localSession(s), {
+    decks: [["clip", 2, 3, true]],
+    recording: null,
+  });
+  s.record = [48000, true, true, false, 0];
+  assert.match(updateBlock(s, false), /recording status/);
+  for (const automatic of [true, false]) {
+    s.recordings = { active: "take-1", automatic };
+    assert.equal(updateBlock(s, false), "");
+    assert.deepEqual(localSession(s).recording, ["take-1", automatic]);
+  }
+  assert.match(updateBlock(s), /stream status/);
+  assert.match(updateBlock(s, true), /VRCDN/);
+  assert.match(updateBlock({ ...s, review: {} }, false), /decks/);
+  assert.match(
+    updateBlock({ ...s, importing: { active: true } }, false),
+    /import/,
+  );
+  for (const room of [{ role: "host" }, { role: "solo", group: {} }]) {
+    assert.match(updateBlock({ ...s, room }, false), /room/);
   }
 });
 

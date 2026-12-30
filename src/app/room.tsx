@@ -17,7 +17,7 @@ export function useListener() {
   const [visit] = useState(() => new Visit());
   // A six-character room link always joins as a listener.
   const [invited] = useState(() => deskInvite(location.hash)?.length === 6);
-  // The link opens on decks for this visit only. Radio keeps its own preference.
+  // The link opens on decks for this visit only. Radio has a separate inline track list.
   const [simple, setSimple] = useState(() => !invited && simpleWanted());
   return { simple, setSimple, visit, invited };
 }

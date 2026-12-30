@@ -61,7 +61,7 @@ export type SharingState = {
   friends: Friend[];
   rules: ShareRule[];
   people: { role: Role; name: string; device?: string }[];
-  lists: { key: string; title: string }[];
+  lists: { key: string; title: string; folder?: string[]; entries?: number }[];
 };
 export type SharedIndex = {
   op: "index";

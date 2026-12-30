@@ -22,11 +22,10 @@
 }
 .audioTabs {
   align-items: stretch;
-  gap: 14px;
 }
 .audioTabs button,
 .audioTabs button:enabled:active {
-  padding: 7px 4px 9px;
+  padding: 7px 8px 9px;
   font-size: 1.35rem;
   border: 0;
   border-radius: 0;

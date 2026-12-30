@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { HZ, slide, act, issue, type Deck, type Side } from "./api";
+import { act, issue, type Deck, type Side } from "./api";
 import type { Layout, Update } from "./layout";
 
 import { changeScale } from "./visible-audio";
-import { chase, scrubLeaseMs } from "./scratch";
-import { current } from "./motion";
-import { now, position } from "./transport-view";
+import { pointerTravel } from "./scratch";
+import { followPointer } from "./wave-follow";
+import { getSetting } from "./settings-store";
 export function useWaveZoom(
   { zoom, detail }: Layout,
   patch: Update,
@@ -24,7 +24,7 @@ export function useWaveZoom(
     const wheel = (e: WheelEvent) => {
       if (
         !(e.target instanceof Element) ||
-        !e.target.closest(".wave.detail,.wave.overview") ||
+        !e.target.closest(".wave.detail") ||
         e.buttons ||
         !e.deltaY
       )
@@ -50,13 +50,18 @@ export function useWaveZoom(
   }, [detail]);
 }
 
+type Position = Pick<PointerEvent, "clientX" | "clientY">;
 type Grip = {
   pointer: number;
-  move: (x: number, at: number) => void;
+  fine: boolean;
+  move: (position: Position, at: number) => void;
   end: (
-    click?: () => number | undefined,
-    releaseX?: number,
+    click?: (
+      playing: boolean,
+    ) => number | { at: number; done: Promise<true | void> } | undefined,
+    release?: Position,
     releaseAt?: number,
+    snap?: (at: number) => number | undefined,
   ) => void;
 };
 export function useScrub(
@@ -79,101 +84,138 @@ export function useScrub(
   }, [d.id, d.rev, i, disabled, overview, passive]);
   return {
     active,
-    grab(pointer: number, start: number, framesPerPixel: number, from: number) {
+    grab(
+      {
+        pointerId: pointer,
+        clientX: start,
+        clientY: top,
+        shiftKey: shift,
+      }: Position & Pick<PointerEvent, "pointerId" | "shiftKey">,
+      framesPerPixel: number,
+      from: number,
+    ) {
       active.current?.end();
-      let x = start,
-        when = performance.now(),
-        scheduled = 0;
-      let scratching = false,
-        lastSent = -1,
-        at = -1;
-      const travel = chase(from, d.length, framesPerPixel, HZ);
-      let lastObservation = -Infinity;
-      let interval = 16;
+      const fine = getSetting("gesture.fine") !== shift;
+      const level = getSetting("gesture.scratchLevel");
+      const spin = getSetting("gesture.backspin");
+      const travel = pointerTravel(
+        start,
+        from,
+        d.length,
+        framesPerPixel,
+        overview,
+        fine,
+        performance.now(),
+      );
+      // A paused overview is a position picker. No jog command, preview
+      // sound or keepalive, even if the track starts during the gesture.
+      const silent = overview && !d.playing;
+      // A vertical flick in a paused overview must never become a live start.
+      const moved = (p: Position) =>
+        Math.abs(p.clientX - start) >= 3 ||
+        (silent && Math.abs(p.clientY - top) >= 3);
+      const follow = followPointer(i, d);
       const commands = new AbortController();
+      let dragged = false,
+        sent = false,
+        scheduled = 0;
+      let at = from,
+        lastAt = -1,
+        when = -Infinity,
+        interval = 16;
       const tick = () => {
-        // Animation frame timestamps can predate a long main-thread task.
-        const t = performance.now();
+        scheduled = 0;
         if (active.current !== grip) return;
-        if (t - when >= 15) {
-          // The engine lease ends a speed after 90 ms on its own.
-          const ran = t - when;
-          interval = Math.min(scrubLeaseMs, Math.max(ran, interval * 0.85));
+        follow.move(at);
+        if (silent) return;
+        const t = performance.now(),
+          elapsed = t - when;
+        // An unmoving hand only needs to renew the engine's 90ms lease.
+        if (elapsed >= (at === lastAt ? 40 : 15)) {
+          if (sent && at !== lastAt)
+            interval = Math.min(48, Math.max(elapsed, interval * 0.85));
+          lastAt = at;
           when = t;
-          if (overview) {
-            if (at !== lastSent) {
-              void slide(i, d, "scrub_to", at, commands.signal);
-              lastSent = at;
-            } else void slide(i, d, "scrub", 0, commands.signal);
-          } else {
-            // Aim a little past the next tick so jitter undershoots
-            // instead of rocking back and forth around the target.
-            const frame = current(),
-              head = frame?.decks[i],
-              time = now();
-            const observed =
-              frame &&
-              head &&
-              frame.review === undefined &&
-              frame.when > lastObservation &&
-              time - frame.when <= scrubLeaseMs &&
-              head.id === d.id &&
-              head.rev === d.rev
-                ? {
-                    pos: position(head, time - frame.when, d.length),
-                    speed: head.speed,
-                    remaining: head.remaining,
-                  }
-                : undefined;
-            if (observed && frame) lastObservation = frame.when;
-            const speed = travel.tick(
-              ran,
-              Math.max(16, interval) * 1.25,
-              observed,
-            );
-            void slide(i, d, "scrub", speed, commands.signal);
-          }
+          sent = true;
+          const pointer_move = {
+            frames: Math.round(60 * interval),
+            level,
+            overview,
+          };
+          void issue(
+            "control",
+            {
+              change: {
+                op: "scrub_to",
+                side: i,
+                id: d.id,
+                rev: d.rev,
+                value: at,
+                pointer_move,
+              },
+            },
+            [i, d.id, d.rev, "scrub_to"].join("."),
+            commands.signal,
+          );
         }
         scheduled = requestAnimationFrame(tick);
       };
       const grip: Grip = {
         pointer,
-        move(next, frame) {
-          travel.drag(x - next);
-          x = next;
-          at = frame;
-          if (passive || scratching || Math.abs(x - start) < 3) return;
-          scratching = true;
-          when = performance.now() - 16;
-          tick();
+        fine,
+        move(next, absolute) {
+          if (passive || (!dragged && !moved(next))) return;
+          at = travel.move(next.clientX, absolute, performance.now());
+          dragged = true;
+          if (!scheduled) {
+            if (!sent && !silent) tick();
+            else scheduled = requestAnimationFrame(tick);
+          }
         },
-        end(click, releaseX, releaseAt) {
+        end(click, release, absolute, snap) {
           if (active.current !== grip) return;
           active.current = undefined;
           cancelAnimationFrame(scheduled);
           commands.abort();
-          // Cancellation releases the audio wherever the engine got to.
-          // Normal release lands precisely, even after a fast backspin.
-          if (
-            scratching ||
-            (!passive && releaseX != null && Math.abs(releaseX - start) >= 3)
-          ) {
-            if (releaseX == null || !click) void act(i, d, "end_scrub");
-            else
-              void issue("control", {
-                change: {
-                  op: "end_scrub",
-                  side: i,
-                  id: d.id,
-                  rev: d.rev,
-                  value: 0,
-                  scrub_end: overview ? releaseAt : travel.finish(x - releaseX),
-                },
-              });
+          if (!click || !release) {
+            follow.clear();
+            if (sent) void act(i, d, "end_scrub");
             return;
           }
-          const target = click?.();
-          if (target !== undefined) void act(i, d, "seek", target);
+          if (!passive && (dragged || moved(release))) {
+            const now = performance.now();
+            at = travel.move(release.clientX, absolute ?? at, now);
+            if (silent) {
+              if (!fine) at = snap?.(at) ?? at;
+              follow.release(at, act(i, d, "seek", at));
+              return;
+            }
+            const speed = spin ? travel.coast(now) : 0;
+            const done = issue("control", {
+              change: {
+                op: "end_scrub",
+                side: i,
+                id: d.id,
+                rev: d.rev,
+                value: speed,
+                scrub_end: at,
+                ...(speed && {
+                  pointer_move: { frames: 0, level, overview: false },
+                }),
+              },
+            });
+            if (speed || (d.jog?.slip && d.playing)) follow.clear();
+            else follow.release(at, done);
+            return;
+          }
+          const target = click(d.playing);
+          if (target !== undefined) {
+            const { at, done } =
+              typeof target === "number"
+                ? { at: target, done: act(i, d, "seek", target) }
+                : target;
+            if (!passive) follow.release(at, done);
+          }
         },
       };
       active.current = grip;

@@ -8,6 +8,7 @@ export type Take = {
   frames: number;
   flags: number[];
   complete: boolean;
+  passages?: import("../../src/session-label").SessionTake["passages"];
 };
 
 // Audio and its index advance in one transaction. A tab crash leaves a playable prefix.

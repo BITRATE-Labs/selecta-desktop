@@ -100,6 +100,9 @@ const desk = `(()=>{
       look(a);
       return JSON.stringify({onScreen:{scene:"lens",next:"ink"}});
     }
+    if(a?.req?.cmd==="broadcast"&&a.req.action==="status"&&window.testStream){
+      return window.testStream;
+    }
     if(a?.req?.cmd==="obs_control"&&a.req.action!=="watch"){
       if(a.req.action==="startup")return {stage:false,sound:false};
       window.asked.push(a.req);
@@ -327,6 +330,29 @@ try {
   same((await look()).buttons, ["*Spout", "Web page"]);
   await shot("output-8-without-obs");
   same(await e("window.firsts"), 1, "one memory for all of it");
+  // Reattach to a native stream without OBS. Only the matching venue can
+  // reuse the outgoing buffer, and ending the stream restores the web view.
+  await suite.call("Page.addScriptToEvaluateOnNewDocument", {
+    source: `window.testStream={profile:{id:1,name:"Rehearsal",venue:"simple",kbps:3000},transport:{state:"live",kbps:3000,audio_kbps:320,live_ms:5000}};`,
+  });
+  await e("location.reload()");
+  await until(
+    "!!window.testStream && !!document.querySelector('[data-id=visuals]')",
+  );
+  await e(
+    `void(window.output=${JSON.stringify(page)},window.visuals=${JSON.stringify(live)},document.querySelector('[data-id=visuals]').click())`,
+  );
+  const nativePicture =
+    'document.querySelector(".sentPicture")?.dataset.shown==="true"';
+  const pagePicture = `!!document.querySelector("iframe[aria-label='Program output']")`;
+  await suite.expect(nativePicture);
+  same(await e(pagePicture), false, "no second render for a direct stream");
+  await e('window.testStream.profile.venue="orbit"');
+  await suite.expect(pagePicture);
+  await e('window.testStream.profile.venue="simple"');
+  await suite.expect(nativePicture);
+  await e('window.testStream.transport.state="stopped"');
+  await suite.expect(pagePicture);
   suite.finish();
 } finally {
   suite.close();

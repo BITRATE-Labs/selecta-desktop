@@ -47,8 +47,60 @@ pub(super) fn idle(obs: &mut impl Obs) -> Result<bool> {
     let outputs = reply["outputs"].as_array().context(INVALID)?;
     Ok(!outputs.is_empty() && outputs.iter().all(|o| o["outputActive"] == false))
 }
-/// Brings a picture from an older build up to date. Never while OBS is live:
-/// the picture goes away for a moment.
+/// Only the port may change. The path includes this profile's output token.
+/// Keep the original query intact, including options this build doesn't know.
+fn same_output<'a>(now: &'a str, address: &str) -> Option<&'a str> {
+    fn path(url: &str) -> Option<&str> {
+        let (port, path) = url.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
+        let token = path.split_once('/')?.0;
+        (port.parse::<u16>().ok()? >= 1024
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && token.len() == 32
+            && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(path)
+    }
+    let query = path(now)?.strip_prefix(path(address)?)?;
+    (query.is_empty() || query.starts_with('?')).then_some(query)
+}
+
+fn update_source(obs: &mut impl Obs, id: &str, fields: Value) -> Result<()> {
+    // Changing even just the port briefly interrupts the source.
+    ensure!(
+        idle(obs)?,
+        "OBS has an active output. Choose Repair in Visuals → OBS when you’re ready."
+    );
+    obs.call(
+        "SetInputSettings",
+        json!({"inputUuid":id,"overlay":true,"inputSettings":fields}),
+    )?;
+    Ok(())
+}
+
+pub(super) fn refresh_sound(obs: &mut impl Obs, address: &str) -> Result<()> {
+    let list = obs.call("GetInputList", json!({"inputKind":"ffmpeg_source"}))?;
+    if let Some(row) = own(&list, "ffmpeg_source", SOUND) {
+        let id = string(row, "inputUuid")?;
+        let reply = obs.call("GetInputSettings", json!({"inputUuid":id}))?;
+        let settings = &reply["inputSettings"];
+        let now = settings["input"].as_str().unwrap_or("");
+        if settings["is_local_file"] != true
+            && now != address
+            && same_output(now, address) == Some("")
+        {
+            update_source(obs, id, json!({"input":address}))?;
+        }
+    }
+    Ok(())
+}
+
+fn without_build(url: &str) -> &str {
+    url.rsplit_once("&build=")
+        .filter(|(_, build)| !build.contains(['&', '#']))
+        .map_or(url, |(page, _)| page)
+}
+
+/// Refresh the port for a matching page. Only upgrade the build on the
+/// standard live view. A fixed layout stays on the DJ's chosen layout.
 pub(super) fn refresh_stage(obs: &mut impl Obs, base: &str, clear: bool) -> Result<()> {
     let list = obs.call("GetInputList", json!({"inputKind":"browser_source"}))?;
     for (venue, (_, name)) in MADE.iter().enumerate() {
@@ -56,23 +108,24 @@ pub(super) fn refresh_stage(obs: &mut impl Obs, base: &str, clear: bool) -> Resu
             continue;
         };
         let id = string(row, "inputUuid")?;
-        let settings = obs.call("GetInputSettings", json!({"inputUuid":id}))?;
-        let now = settings["inputSettings"]["url"].as_str().unwrap_or("");
-        // Not in use, and OBS has unloaded it.
-        if settings["inputSettings"]["shutdown"] == true {
+        let reply = obs.call("GetInputSettings", json!({"inputUuid":id}))?;
+        let settings = &reply["inputSettings"];
+        if settings["shutdown"] == true || settings["is_local_file"] == true {
             continue;
         }
-        let url = stage_url(base, venue, clear);
-        let live = |url: &str| url.split("&build=").next().map(str::to_owned);
-        if now != url && live(now) == live(&url) {
-            ensure!(
-                idle(obs)?,
-                "OBS is live with the visuals of an older Selecta. Press Repair to update them."
-            );
-            obs.call(
-                "SetInputSettings",
-                json!({"inputUuid":id,"overlay":true,"inputSettings":{"url":url}}),
-            )?;
+        let now = settings["url"].as_str().unwrap_or("");
+        let Some(query) = same_output(now, base) else {
+            continue;
+        };
+        let page = format!("{base}{query}");
+        let live = stage_url(base, venue, clear);
+        let url = if without_build(&page) == without_build(&live) {
+            live
+        } else {
+            page
+        };
+        if now != url {
+            update_source(obs, id, json!({"url":url}))?;
         }
     }
     Ok(())

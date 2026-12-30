@@ -127,6 +127,16 @@ dialog .shortcutEditor label.keyFilter {
 .keyRow > small {
   grid-column: 1/-1;
 }
+.mouseBindings {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mouseBindings button {
+  padding: 4px 8px;
+  font-size: 1.12rem;
+}
 @media (max-width: 580px) {
   dialog:has(.shortcutEditor) {
     padding: 14px;

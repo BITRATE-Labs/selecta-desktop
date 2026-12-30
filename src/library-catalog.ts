@@ -5,6 +5,7 @@ import {
   type Source,
 } from "./source-sections.ts";
 import { computersSource, isComputer } from "./computer-rows.ts";
+import { providerReference } from "./deck-drop.ts";
 
 export type Cue = {
   origin?: string;
@@ -64,6 +65,8 @@ export function freeName(
 
 export type Fields = Record<string, string>;
 export type Imported = {
+  /** Original Rekordbox on-beat positions, before any local alignment. */
+  cue_grid?: import("./linked-cues").CueTiming;
   /** Loaded deck only. Original memory cue frame to its matching phrase. */
   memoryBeats?: ReadonlyMap<number, number>;
   fields: Fields;
@@ -154,6 +157,7 @@ export type Catalog = {
       key?: string;
       bpm?: string;
       seconds?: string;
+      isrc?: string;
       from?: string;
     }
   >;
@@ -162,6 +166,7 @@ export type Catalog = {
   selecta_files?: Record<string, string>;
   selecta_vault?: string[];
   private_tracks?: string[];
+  lock_sources?: Record<string, keyof typeof lockLabels>;
   /** Later versions of private files, and linked rows that hold one. */
   private_from?: Record<string, string>;
   previews_off?: boolean;
@@ -271,10 +276,9 @@ function importedTracks(sources: Sources) {
 
 type Reference = NonNullable<Catalog["playlist_references"]>[string];
 function providerRow(id: string, label?: Reference): Song | undefined {
-  const match = /^ref:(beatport|soundcloud):([1-9]\d{0,18})$/.exec(id);
-  if (!match) return;
-  const [, service, number] = match;
-  const provider = service === "beatport" ? "Beatport" : "SoundCloud";
+  const provider = providerReference(id);
+  if (!provider) return;
+  const number = id.split(":")[2];
   return {
     id,
     path: "",
@@ -283,10 +287,11 @@ function providerRow(id: string, label?: Reference): Song | undefined {
     key: label?.key || "",
     tagged: !!Number(label?.bpm),
     marks: { bpm: Number(label?.bpm) || 120, grid: 0, cue: 0, drop: 0 },
-    meta:
-      service === "beatport"
-        ? { BeatportID: number }
-        : { SoundCloudID: number },
+    meta: {
+      [provider + "ID"]: number,
+      ...(label?.isrc ? { ISRC: label.isrc } : {}),
+      ...(label?.seconds ? { TotalTime: label.seconds } : {}),
+    },
     unavailable: provider + " link · No local audio",
   };
 }
@@ -305,9 +310,12 @@ function referenceRow(id: string, label?: Reference): Song | undefined {
       key: label.key || "",
       tagged: !!Number(label.bpm),
       marks: { bpm: Number(label.bpm) || 120, grid: 0, cue: 0, drop: 0 },
-      meta: label.seconds ? { TotalTime: label.seconds } : {},
+      meta: {
+        ...(label.seconds ? { TotalTime: label.seconds } : {}),
+        ...(label.isrc ? { ISRC: label.isrc } : {}),
+      },
       unavailable: "No local audio",
-      away: label.from,
+      away: label.from || undefined,
       ...(Object.keys(label).some((k) => k.startsWith("submitted:mine-")) && {
         roomContribution: true,
         unavailable: "Waiting for a shared copy",
@@ -334,33 +342,74 @@ function playlistSongs(lib: Library) {
   return songs;
 }
 
+const lockLabels = {
+  track: "Marked private in the track menu",
+  copy: "Same audio as a private track",
+  earlier_version: "An earlier version was private",
+  private_import: "Imported with private tracks enabled",
+  music_folder: "New tracks in this folder were set to private",
+  beatport: "Added privately from Beatport",
+  transfer: "Copied from a private track on another computer",
+  download: "Saved as a private download",
+  profile: "Kept private from another profile",
+  unverified: "Couldn’t rule out a copy of a private track",
+  unknown: "File lock · Reason not recorded",
+};
+
 export function privateTracks(catalog: Catalog | undefined, sources: Sources) {
   const locked = new Set(catalog?.private_lists);
   const privateMarks = new Set(catalog?.private_tracks);
   // Covered by an earlier version, or kept from its private playlist.
   const covered = new Set(Object.keys(catalog?.private_from ?? {}));
-  const privateFromList = new Set(
-    [
-      ...(catalog?.playlists ?? []),
-      ...sources.flatMap(({ link }) => link.lists),
-    ]
-      .filter((l) => locked.has(l.key))
-      .flatMap((l) => l.ids),
-  );
+  const lists = new Map<string, string>();
+  const membership = new Map<string, string>();
+  for (const list of [
+    ...(catalog?.playlists ?? []),
+    ...sources.flatMap(({ link }) => link.lists),
+  ]) {
+    if (!locked.has(list.key)) continue;
+    lists.set(list.key, list.name);
+    for (const id of list.ids) membership.set(id, list.key);
+  }
   for (const list of catalog?.additions ?? []) {
     if (locked.has(list.key))
-      for (const row of list.rows) privateFromList.add(row.id);
+      for (const row of list.rows) membership.set(row.id, list.key);
   }
   // An identical recording elsewhere can be covered without being a member.
   // Unlike a member, that version can be explicitly unlocked on its own.
   const protectedByList = (id: string) => {
     const source = catalog?.private_from?.[id];
     return (
-      privateFromList.has(id) ||
-      (!!source && (locked.has(source) || privateFromList.has(source)))
+      membership.has(id) ||
+      (!!source && (locked.has(source) || membership.has(source)))
     );
   };
-  return { privateMarks, covered, privateFromList, protectedByList };
+  const reason = (id: string, privateList: boolean) => {
+    const file = privateMarks.has(id);
+    if (!file && !privateList && !covered.has(id)) return;
+    const how = catalog?.lock_sources?.[id];
+    const explanation =
+      file && how && Object.hasOwn(lockLabels, how)
+        ? lockLabels[how]
+        : lockLabels.unknown;
+    if (!privateList)
+      return file ? explanation : "Inherited from a private file";
+    const source = catalog?.private_from?.[id] ?? "";
+    const name = lists.get(
+      membership.get(id) ?? membership.get(source) ?? source,
+    );
+    const list = name
+      ? "Private playlist · " + name
+      : "Protected by a private playlist";
+    return file ? explanation + " · " + list : list;
+  };
+  return {
+    privateMarks,
+    covered,
+    privateFromList: new Set(membership.keys()),
+    protectedByList,
+    reason,
+  };
 }
 
 function addMissingImports(songs: Song[], raw: Record<string, Imported>) {
@@ -390,7 +439,7 @@ export function decorate(lib: Library): Library {
   lib = withShelf(lib, sources);
   const { raw, from } = importedTracks(sources);
   const songs = playlistSongs(lib);
-  const { privateMarks, covered, privateFromList, protectedByList } =
+  const { privateMarks, covered, privateFromList, protectedByList, reason } =
     privateTracks(lib.catalog, sources);
   const vault = new Set(lib.catalog?.selecta_vault);
   addMissingImports(songs, raw);
@@ -418,6 +467,7 @@ export function decorate(lib: Library): Library {
         privateTrack:
           privateMarks.has(s.id) || (covered.has(s.id) && !privateList),
         privateList,
+        lockReason: reason(s.id, privateList),
         inheritedLock:
           covered.has(s.id) &&
           !privateMarks.has(s.id) &&
@@ -433,6 +483,15 @@ export function decorate(lib: Library): Library {
     }),
   };
 }
+// Only a change to play counts can reuse row positions and recording matches.
+// Share an opaque key, so a long session never retains earlier song arrays.
+const editions = new WeakMap<Song[], object>();
+export function songLayout(songs: Song[]) {
+  let key = editions.get(songs);
+  if (!key) editions.set(songs, (key = {}));
+  return key;
+}
+
 export function reconcilePlays(lib: Library, recent: [string, number][]) {
   // The recent window overlaps older snapshots. A newer play on one
   // deck must not roll another deck's running total backwards.
@@ -442,12 +501,14 @@ export function reconcilePlays(lib: Library, recent: [string, number][]) {
       (map ??= new Map()).set(id, n);
   }
   if (!map) return lib;
+  const songs = lib.songs.map((s) =>
+    map.has(s.id) ? { ...s, localPlays: map.get(s.id) } : s,
+  );
+  editions.set(songs, songLayout(lib.songs));
   return {
     ...lib,
     totals: { ...lib.totals, ...Object.fromEntries(map) },
-    songs: lib.songs.map((s) =>
-      map.has(s.id) ? { ...s, localPlays: map.get(s.id) } : s,
-    ),
+    songs,
   };
 }
 export const djPlays = (s: Song) =>

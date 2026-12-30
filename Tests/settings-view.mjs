@@ -4,7 +4,12 @@ import console from "node:console";
 import process from "node:process";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { viewFixture, openWindow, viewport } from "./view-fixture.mjs";
+import {
+  buttonInsets,
+  viewFixture,
+  openWindow,
+  viewport,
+} from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
 
 const suite = viewFixture("preferences", process.argv[2]);
@@ -75,6 +80,26 @@ try {
   });
   await wait(node(".mixer"));
   await settings();
+  await click(byId("settings-controller"));
+  await wait(node(".pickupLegend small"));
+  const legend =
+    await e(`[...document.querySelectorAll('.pickupLegend small')].map(label=>{
+    const style=getComputedStyle(label), mark=getComputedStyle(label,'::before');
+    return [style.display,parseFloat(style.columnGap),parseFloat(mark.width),mark.borderTopStyle];
+  })`);
+  assert.deepEqual(
+    legend.map((item) => item[3]),
+    ["dashed", "solid"],
+  );
+  for (const [display, gap, width] of legend) {
+    assert.ok(["flex", "inline-flex"].includes(display));
+    assert.ok(
+      gap >= 6 && width >= 12,
+      "Leave space between each position marker and its label",
+    );
+  }
+  await noOverflow(".pickupLegend");
+  await shot("controller-positions");
   await click(byId("settings-general"));
   const notation = node('[data-id="view.camelot"] select');
   assert.equal(await e("!!" + byId("reset-view.camelot")), false);
@@ -195,6 +220,19 @@ try {
   for (const page of ["general", "recording", "advanced", "layout.Waves"])
     assert.ok(history.seen[page], page);
   assert.deepEqual(history.touched, []);
+  await viewport(call, 760, 400);
+  await call("Page.navigate", {
+    url: "http://127.0.0.1:" + server.address().port + "/index.html?text=225",
+  });
+  await wait('document.documentElement.dataset.textPercent==="225"');
+  await click(byId("title-settings"));
+  await wait(byId("reset-page"));
+  assert.ok(
+    Math.min(...(await e(buttonInsets('[data-id="reset-page"]')))) >= 10,
+  );
+  await noOverflow(".settingsBody, .settingsHeading, .settingLine");
+  await click(byId("settings-decks"));
+  await noOverflow(".settingsBody, .pickupSettings");
   assert.deepEqual(edge.logs, []);
   console.log("Settings reset and page history checks passed.");
 } finally {

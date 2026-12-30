@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { historyGroup, useHistoryLists } from "./history-library";
 import type { Library, Role } from "./api";
 import {
   links,
@@ -22,6 +23,7 @@ import {
 } from "./source-sections";
 
 export type Entry =
+  | { kind: "history"; key: string; name: string; depth: number }
   | { kind: "room"; key: string; crate: ElsewhereList; depth: number }
   // All tracks of a library.
   | {
@@ -61,7 +63,7 @@ export type Entry =
       key: string;
       depth: 0;
     };
-const lists = ["room", "list", "demo", "bpSet"];
+const lists = ["room", "list", "demo", "bpSet", "history"];
 export const section = "section:";
 export const groupKey = (key: string) => "group:" + key;
 const noFolds: ReadonlyMap<string, boolean> = new Map();
@@ -196,9 +198,30 @@ export function useSourceEntries(
 ) {
   const query = find.trim().toLowerCase();
   const searching = !!query;
+  const history = useHistoryLists(
+    searching || !!folds.get(section + "history"),
+  );
   const index = useMemo(
-    () => (searching ? listIndex(lib, [...room.values()]) : []),
-    [searching, lib, room],
+    () =>
+      searching
+        ? [
+            ...listIndex(lib, [...room.values()]),
+            ...[...history.sets, ...history.sessions].map(({ key, name }) => {
+              const text = name.toLowerCase();
+              const place =
+                historyGroup(key) === "history-sets" ? "Sets" : "Sessions";
+              return {
+                key,
+                name,
+                text,
+                words: " " + text,
+                place: "History › " + place,
+                all: text + " " + place.toLowerCase(),
+              };
+            }),
+          ]
+        : [],
+    [searching, lib, room, history],
   );
   const total = listCount(lib, practice, room);
   const connected = lib.catalog?.linked,
@@ -240,7 +263,7 @@ export function useSourceEntries(
       count: link.lists.length,
     }));
     const { beatport, discovery } = lib;
-    return listSources({
+    const list = listSources({
       own: (natives?.length ?? 0) + practice.length,
       people: people.flatMap((key) => {
         const p = crowd.get(key);
@@ -260,6 +283,8 @@ export function useSourceEntries(
       ),
       folders: folders.length > 0,
     });
+    list.push({ key: "history", name: "History" });
+    return list;
   }, [lib, natives, practice, people, crowd, folders]);
   // The rows of each source, flat from the left edge.
   const parts = useMemo(() => {
@@ -316,8 +341,33 @@ export function useSourceEntries(
     }
     parts.set("beatport", beatportEntries(lib.beatport, calm, isOpen));
     parts.set("paths", folderEntries(folders, isOpen));
+    const historyRows: Entry[] = [];
+    for (const [name, rows] of [
+      ["Sets", history.sets],
+      ["Sessions", history.sessions],
+    ] as const) {
+      const key = "history-" + name.toLowerCase();
+      const open = isOpen(key, true);
+      historyRows.push({
+        kind: "branch",
+        key,
+        name: name + " · " + rows.length,
+        depth: 0,
+        open,
+      });
+      if (open)
+        for (const item of rows)
+          historyRows.push({
+            kind: "history",
+            key: item.key,
+            name: item.name,
+            depth: 1,
+          });
+    }
+    parts.set("history", historyRows);
     return parts;
   }, [
+    history,
     searching,
     crowd,
     natives,
@@ -358,7 +408,7 @@ export function useSourceEntries(
     }
     for (const source of sources) {
       const key = section + source.key;
-      const open = folds.get(key) ?? true;
+      const open = folds.get(key) ?? source.key !== "history";
       entries.push({ kind: "section", key, source, depth: 0, open });
       if (open) entries.push(...(parts.get(source.key) ?? []));
     }

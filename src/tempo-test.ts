@@ -138,7 +138,15 @@ export async function tempoTest(
     await resize("+", "NumpadAdd", base);
     await resize("=", "Equal", base + 10);
     await resize("0", "Digit0", base);
-    notes.text = { base, originalZoom, shortcuts: 6 };
+    await click("size-up");
+    await wait(() => magnification() === base + 10, "increase text size");
+    await resize("-", "Minus", base);
+    await click("size-down");
+    await wait(() => magnification() === base - 10, "decrease text size");
+    await click("size-reset");
+    await wait(() => magnification() === base, "reset text size");
+    check(zoom() === originalZoom, "text size changed waveform zoom");
+    notes.text = { base, originalZoom, shortcuts: 7, buttons: 3 };
     await click("record");
     for (const i of decks) await click("play" + i);
     await until("four decks", (s) =>
@@ -620,6 +628,20 @@ export async function tempoTest(
   notes.key = true;
   const deck1 = find(".wave.detail.loaded");
   const zoom = Number(deck1.dataset.beats);
+  const overview = find(".wave.overview.loaded");
+  for (const deltaY of [-100, 100]) {
+    check(
+      overview.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY }),
+      ),
+      "The full-track overview must leave the detail zoom alone",
+    );
+    await sleep(40);
+    check(
+      Number(deck1.dataset.beats) === zoom,
+      "Overview moved the beat range",
+    );
+  }
   for (const deltaY of [100, -100]) {
     const used = !deck1.dispatchEvent(
       new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY }),
@@ -692,20 +714,23 @@ export async function tempoTest(
         if (mode === "detail") {
           pointer(surface, "move", origin - 186, true, true);
           const moving = await until(
-            "continuous scrub",
-            (s) => s.view.board.decks[i].jog?.velocity === 3.5,
+            "held jog",
+            (s) => !!s.view.board.decks[i].jog?.touch,
           );
           await sleep(175);
+          const held = (await snap()).view.board.decks[i];
           check(
-            (await snap()).view.board.decks[i].pos -
-              moving.view.board.decks[i].pos >
-              12000,
-            "stopped scanning",
+            held.jog?.touch &&
+              held.jog.velocity === 0 &&
+              Math.abs(held.pos - moving.view.board.decks[i].pos) < 12000,
+            "pointer drifted while held",
           );
           pointer(surface, "move", origin, true, true);
           await until(
             "fine scrub",
-            (s) => s.view.board.decks[i].jog?.velocity === 0,
+            (s) =>
+              s.view.board.decks[i].jog?.velocity === 0 &&
+              s.view.board.decks[i].pos < held.pos,
           );
         } else {
           pointer(surface, "move", origin - 41, true, true);

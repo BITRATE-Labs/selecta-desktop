@@ -1,5 +1,6 @@
-// The B2B welcome: one large name field, then start, join or listen.
+// Browse and listen before choosing a DJ name.
 import { useEffect, useState } from "react";
+import { RoomVisibility } from "./room-visibility";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import { NameStep } from "./name-step";
@@ -27,23 +28,28 @@ export function NameGate({
   );
 }
 
+import { InviteFriends } from "./room-social";
 export function StartOptions({
+  showFriends,
+  share,
   value,
   change,
   disabled,
 }: {
   value: Listing;
+  showFriends: boolean;
+  share: (value: boolean) => void;
   change: (next: Listing) => void;
   disabled: boolean;
 }) {
   const check = (
     key:
-      | "listed"
       | "requests"
       | "reactions"
       | "openControl"
       | "splitDecks"
       | "askLibrary"
+      | "allowCursors"
       | "offerTheme",
     label: string,
   ) => (
@@ -70,20 +76,26 @@ export function StartOptions({
           onChange={(e) => change({ ...value, name: e.target.value })}
         />
       </label>
-      {check("listed", "List publicly")}
+      <RoomVisibility
+        listed={value.listed}
+        change={(listed) => change({ ...value, listed })}
+      />
+      {!value.listed && <InviteFriends checked={showFriends} change={share} />}
       {check("splitDecks", "Assign decks to each DJ on join")}
       {check("openControl", "Let all DJs control every deck")}
-      {check("offerTheme", "Offer my theme to guests")}
-      {check("askLibrary", "Ask joining DJs to share their libraries")}
-      {check("requests", "Allow requests to play")}
-      {check("reactions", "Allow reactions")}
+      <details className="moreRoomSettings">
+        <summary>Room options</summary>
+        {check("allowCursors", "Allow room cursors")}
+        {check("offerTheme", "Offer my theme to guests")}
+        {check("askLibrary", "Ask joining DJs to share their libraries")}
+        {check("requests", "Allow requests to play")}
+        {check("reactions", "Allow reactions")}
+      </details>
     </fieldset>
   );
 }
 
-// Mounted only on the B2B dialog's second step, so the list loads when someone
-// asks for rooms: never at app start and never behind the name step. It
-// refreshes every 10 seconds while the desk and the list are active.
+// Refresh only while the discovery page is open and visible.
 export function PublicRooms({
   join,
   busy,
@@ -113,23 +125,30 @@ export function PublicRooms({
   }, []);
   return (
     <section className="publicRooms" aria-labelledby="public-rooms">
-      <h3 id="public-rooms">Public rooms</h3>
+      <h3 id="public-rooms">
+        Public rooms{rooms && rooms.length > 0 && <small>{rooms.length}</small>}
+      </h3>
       {failed && !rooms ? (
         <p role="alert">Public rooms unavailable</p>
       ) : !rooms ? (
         <p aria-live="polite">Looking for rooms…</p>
       ) : !rooms.length ? (
-        <p>No public rooms</p>
+        <p>No one’s playing in public right now.</p>
       ) : (
         <ul data-id="public-room-list">
           {rooms.map((room) => (
             <li key={room.room} data-room={room.name}>
+              <b className="roomInitial" aria-hidden="true">
+                {Array.from(room.dj || room.name)[0]?.toUpperCase()}
+              </b>
               <span>
                 <strong data-hint-clip>{room.name}</strong>
-                {room.dj} ·{" "}
-                {room.listeners === 1
-                  ? "1 listening"
-                  : room.listeners + " listening"}
+                <span>
+                  {room.dj} · {room.listeners} listening
+                </span>
+                <small>
+                  {room.requests ? "DJ requests open" : "Listen only"}
+                </small>
                 {room.problem && <small>{room.problem}</small>}
               </span>
               <button

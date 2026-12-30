@@ -277,17 +277,6 @@ function libraryMenu(
           },
         ]
       : []),
-    ...(browserMusic.selectaVault
-      ? [
-          {
-            name: "Selecta Vault…",
-            id: "vault",
-            find: "cloud music",
-            run: browserMusic.selectaVault,
-            unavailable: !!busy || !!review,
-          },
-        ]
-      : []),
     {
       name: "Rekordbox…",
       separate: true,
@@ -312,10 +301,11 @@ function libraryMenu(
       run: () => openBeatport(),
     },
     {
-      name: "Selecta account…",
-      id: "selecta-open",
-      icon: "playlist",
-      unavailable: !!review,
+      name: "Selecta Cloud",
+      id: browserMusic.selectaService ? "vault" : "selecta-open",
+      find: "vault music playlists sign in account",
+      icon: "cloud",
+      unavailable: !!review || (!!browserMusic.selectaService && !!busy),
       run: () => show("selecta"),
     },
     ...splits.map((n) => ({

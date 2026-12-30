@@ -1,7 +1,8 @@
 import { useState, useEffect, useSyncExternalStore, useMemo } from "react";
 import type { Library, Song } from "./api";
-import { LabMark, useLab } from "./labs";
+import { useSetting } from "./settings-store";
 import { tagKey } from "./local-tags";
+import { listingIndex, savedListings } from "./beatport-listings";
 import {
   catalogHints,
   scanSongs,
@@ -181,10 +182,11 @@ async function infer(songs: Song[], signal: AbortSignal) {
 }
 
 export function useEnrichment(lib: Library) {
-  const enabled = useLab("enrichment");
+  const enabled = useSetting("labs.enrichment");
   const [view, update] = useState<{ projected: WeakMap<Song, Song> }>();
   const songs = lib.songs,
-    shelf = lib.catalog?.beatport;
+    shelf = lib.catalog?.beatport,
+    references = lib.catalog?.playlist_references;
   useEffect(() => {
     if (!enabled || !songs.length) return;
     const ctrl = new AbortController();
@@ -208,7 +210,12 @@ export function useEnrichment(lib: Library) {
           if (next) {
             rows.set(key, next);
             additions.set(key, next);
-            projected.set(song, project(song, next));
+            const beatportListings = projected.get(song)?.beatportListings;
+            const updated = project(song, next);
+            projected.set(
+              song,
+              beatportListings ? { ...updated, beatportListings } : updated,
+            );
           }
         }
         pending.clear();
@@ -231,6 +238,11 @@ export function useEnrichment(lib: Library) {
             return new Map<string, Enrichment>();
           });
       if (ctrl.signal.aborted) return;
+      const findListings = listingIndex(
+        savedListings(shelf, references, songs),
+        shelf,
+      );
+      let matched = 0;
       const next = await scanSongs(
         songs,
         catalogHints(shelf),
@@ -247,7 +259,14 @@ export function useEnrichment(lib: Library) {
         idle,
         (song, row) => {
           if (!song.remote) byId.set(song.id, song);
-          if (row) projected.set(song, project(song, row));
+          const entries = findListings(song);
+          if (entries.length === 1) matched++;
+          if (entries.length)
+            projected.set(song, {
+              ...project(song, row),
+              beatportListings: entries,
+            });
+          else if (row) projected.set(song, project(song, row));
         },
       );
       if (!next) return;
@@ -259,7 +278,10 @@ export function useEnrichment(lib: Library) {
           songs.length.toLocaleString() +
           " tracks checked · " +
           next.size.toLocaleString() +
-          " with details",
+          " with details" +
+          (matched
+            ? " · " + matched.toLocaleString() + " Beatport matches"
+            : ""),
       });
       const changes = new Map(
         [...next].filter(([k, v]) => previous.get(k) !== v),
@@ -279,7 +301,7 @@ export function useEnrichment(lib: Library) {
       waveformObservers.delete(observe);
       runModel = undefined;
     };
-  }, [enabled, songs, shelf]);
+  }, [enabled, songs, shelf, references]);
   const projected = useMemo(
     () =>
       enabled && view
@@ -312,15 +334,13 @@ export function EnrichmentSettings() {
   );
 }
 export function useFindings(song?: Song) {
-  const enabled = useLab("enrichment");
+  const enabled = useSetting("labs.enrichment");
   return enabled && song ? rows.get(tagKey(song)) : undefined;
 }
 export function Findings({ row }: { row: Enrichment }) {
   return (
     <details>
-      <summary>
-        <LabMark feature="enrichment" /> Suggested details
-      </summary>
+      <summary>Suggested details</summary>
       {Object.entries(row.fields).map(([key, field]) => (
         <div key={key}>
           <strong>{key}</strong> {field.value} · {field.source}

@@ -120,6 +120,26 @@ try {
     if (w === 1920) await checkTail();
     if (w === 1366) await shot("play");
   }
+  const point = await e(
+    "(()=>{const r=face().getBoundingClientRect();window.hoverSpin=spin();return {x:r.x+r.width/2,y:r.y+r.height/2}})()",
+  );
+  await call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await until(
+    'getComputedStyle(face().querySelector(".pauseHint")).opacity==="1"',
+  );
+  assert.ok(
+    await e(`(()=>{
+    const hint=face().querySelector(".pauseHint"), r=face().getBoundingClientRect(), c=hint.getBoundingClientRect();
+    return getComputedStyle(face().querySelector(":scope > svg")).opacity==="0" &&
+      hoverSpin===spin() && c.width<r.width*.8 && c.height<r.height*.8 &&
+      hint.querySelector("svg").getBoundingClientRect().height>=12;
+  })()`),
+  );
+  await capture("pause");
+  await call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await until(
+    'getComputedStyle(face().querySelector(".pauseHint")).opacity==="0"',
+  );
   const glyph = await e("face().querySelector(':scope > svg').innerHTML");
   assert.match(await e("face().ariaLabel"), /^Pause /);
   const first = await e("spin().currentTime");
@@ -134,6 +154,7 @@ try {
   await until("spin()?.playbackRate===-1.08");
   await e("changeDeck({playing:false,jog:null})");
   await until("!spin() && !face().querySelector('.playPulse')");
+  assert.equal(await e("face().querySelector('.pauseHint')===null"), true);
   assert.equal(
     await e("face().querySelector(':scope > svg').innerHTML"),
     glyph,

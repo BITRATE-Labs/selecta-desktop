@@ -3,12 +3,34 @@
 //! displacement if another pulse arrives before that span has ended.
 use super::*;
 
+/// The pointer sends an absolute frame and a small interpolation window.
+/// A release may instead request a short reverse coast at the supplied speed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PointerMove {
+    pub frames: u16,
+    pub level: u8,
+    pub overview: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PointerTail {
+    level: u8,
+    rest: u16,
+    coast: u8,
+}
+
+const LEASE: u32 = 4320;
+const SPIN_STEP: u32 = 240;
+const SPIN_STEPS: u8 = 80;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Jog {
     pub touch: bool,
     pub scratch: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pointer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<PointerTail>,
     pub frames: u32,
     pub velocity: f64,
     pub reverse: bool,
@@ -46,6 +68,12 @@ impl Hand {
 }
 
 impl Jog {
+    pub(super) fn pointer_gain(self) -> f32 {
+        match self.tail {
+            Some(t) => f32::from(t.level) * 0.01,
+            None => 0.25,
+        }
+    }
     pub fn empty(&self) -> bool {
         *self == Self::default()
     }
@@ -57,6 +85,16 @@ impl Jog {
     }
     pub(super) fn validate(self, len: usize) -> bool {
         self.frames <= 4800
+            && self.tail.is_none_or(|t| {
+                self.pointer
+                    && self.touch
+                    && self.scratch
+                    && self.frames != 0
+                    && t.level <= 100
+                    && t.coast <= SPIN_STEPS
+                    && self.frames + u32::from(t.rest) <= LEASE
+                    && (t.coast == 0 || (self.frames <= SPIN_STEP && t.rest == 0))
+            })
             && self.velocity.abs() <= 16.001
             && self.ghost.is_none_or(|p| (0.0..=len as f64).contains(&p))
             && self.pin.is_none_or(|p| (0.0..len as f64).contains(&p))
@@ -161,8 +199,66 @@ impl Deck {
             self.jog.pointer = true;
         }
         self.jog.scratch = true;
-        self.jog.frames = 4320;
+        self.jog.frames = LEASE;
+        self.jog.tail = None;
         self.jog.velocity = x;
+        Ok(())
+    }
+    pub(super) fn pointer_target(&mut self, target: f64, p: PointerMove) -> Result<()> {
+        ensure!(
+            p.level <= 100 && (384..=2880).contains(&p.frames),
+            "Invalid pointer timing"
+        );
+        // A pause can overtake an overview drag in transit. Its release
+        // still carries the final position, but it must not audition audio.
+        if p.overview && !self.playing {
+            return Ok(());
+        }
+        let frames = f64::from(p.frames);
+        // Resolve from the *current* audio position. A delayed UI clock can
+        // never make a stationary finger reverse direction or overshoot.
+        let distance = target - self.pos;
+        let distant = p.overview && distance.abs() > frames * 3.;
+        let speed = if distance.abs() < 0.5 {
+            0.
+        } else if distant {
+            distance.signum()
+        } else {
+            (distance / frames).clamp(-7., 7.)
+        };
+        self.wheel(Op::Scrub, speed, false)?;
+        // A large move in a whole-track view auditions the destination, not
+        // all the intervening minutes. In detail, travel under the finger.
+        if distant {
+            self.pos = target - speed * frames;
+        }
+        self.jog.frames = u32::from(p.frames);
+        self.jog.tail = Some(PointerTail {
+            level: p.level,
+            rest: (LEASE - self.jog.frames) as u16,
+            coast: 0,
+        });
+        Ok(())
+    }
+
+    pub(super) fn backspin(&mut self, at: u64, speed: f64, level: u8) -> Result<()> {
+        ensure!(
+            level <= 100 && (-7.0..=-1.0).contains(&speed),
+            "Invalid backspin"
+        );
+        ensure!(at < self.length as u64, "Outside the track");
+        ensure!(
+            self.jog.pointer || !self.jog.moving(),
+            "Release the jog wheel first"
+        );
+        self.wheel(Op::Scrub, speed, false)?;
+        self.pos = at as f64;
+        self.jog.frames = SPIN_STEP;
+        self.jog.tail = Some(PointerTail {
+            level,
+            rest: 0,
+            coast: SPIN_STEPS,
+        });
         Ok(())
     }
     fn turn_wheel(&mut self, x: f64, continuous: bool) {
@@ -363,6 +459,25 @@ impl Deck {
     }
     #[inline]
     fn end_wheel_motion(&mut self) {
+        if let Some(mut tail) = self.jog.tail {
+            if tail.rest != 0 {
+                // Hold still for the remainder of the normal pointer lease.
+                // A missed event still releases on the same sample clock.
+                self.jog.frames = u32::from(tail.rest);
+                tail.rest = 0;
+                self.jog.tail = Some(tail);
+                self.jog.velocity = 0.;
+                return;
+            }
+            if tail.coast > 1 && self.pos > 0. {
+                self.jog.velocity *= f64::from(tail.coast - 1) / f64::from(tail.coast);
+                tail.coast -= 1;
+                self.jog.frames = SPIN_STEP;
+                self.jog.tail = Some(tail);
+                return;
+            }
+            self.jog.tail = None;
+        }
         if self.jog.pointer {
             self.jog.touch = false;
             self.jog.pointer = false;

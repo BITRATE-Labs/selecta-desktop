@@ -79,7 +79,9 @@ try {
   );
   assert.equal(play.id, await e('controls("select")[0].id'));
   await select(1);
-  assert.equal(await e('controls("select")[1].mute_on_load'), true);
+  // Live Load mutes only when alignment succeeds (see smart-load-view).
+  // Selection itself must never close an idle channel.
+  assert.equal(await e('controls("select")[1].mute_on_load'), false);
   await e("land(1)");
   await delay(300);
   assert.equal(await e('controls("play").length'), 1);
@@ -124,7 +126,7 @@ try {
   await e("land()");
   await quiet();
   console.log(
-    "Autoplay on one double-click, mix muted, off persisted, mode, cue, competing Play and Shift stayed paused.",
+    "Autoplay starts one track. Mode changes, cue, competing Play and Shift stayed paused.",
   );
 } finally {
   await dispose();

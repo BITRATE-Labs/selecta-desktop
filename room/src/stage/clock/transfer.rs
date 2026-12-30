@@ -5,7 +5,9 @@ mod admission;
 mod delivery;
 mod handoff;
 mod priority;
+mod regions;
 use handoff::Page;
+pub(super) use regions::Regions;
 #[cfg(test)]
 mod tests;
 pub(super) struct Slot {
@@ -54,7 +56,7 @@ impl Slot {
         self.pages.get(i).is_some_and(Option::is_some)
     }
     pub(super) fn range(&self, at: usize) -> std::ops::Range<usize> {
-        media::around(self.card.frames, at, media::LOOKBACK, media::LEAD)
+        landing_pages(self.card.frames, at)
     }
     fn recent(&self, page: usize, now: u64) -> bool {
         // Keep one extra page across the boundary between guard ticks.
@@ -77,6 +79,7 @@ fn spare_pages(
     focus: usize,
     marks: Marks,
     hints: predict::Hints,
+    regions: Regions,
 ) -> impl Iterator<Item = usize> {
     let windows = std::iter::once(focus)
         .chain(predict::landmarks(marks, frames, hints))
@@ -84,6 +87,7 @@ fn spare_pages(
         .flat_map(|r| r.start / PAGE..r.end.div_ceil(PAGE));
     media::near(frames, focus, 16, false)
         .chain(windows)
+        .chain(regions.pages())
         .chain(media::near(frames, focus, frames.div_ceil(PAGE), false))
 }
 

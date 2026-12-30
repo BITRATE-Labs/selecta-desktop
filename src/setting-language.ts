@@ -70,7 +70,7 @@ function terms(phrase: string) {
 }
 
 // One nearby key, skipped letter or transposition, for longer words only.
-function similar(a: string, b: string) {
+export function similar(a: string, b: string) {
   if (
     a.length < 5 ||
     b.length < 5 ||

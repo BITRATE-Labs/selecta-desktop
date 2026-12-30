@@ -56,6 +56,20 @@ if(some)for(let i=3;i<=+(ask.get("djs")??2);i++)snap.room.group.people.push({...
   });
   await go("&djs=2");
   await until("no call", `!!document.querySelector('[data-id="voice-join"]')`);
+  const invite = `document.querySelector('[data-id="voice-invite"]')`;
+  await until("no voice invitation", `!!${invite}`);
+  const anchored = await evaluate(
+    `(()=>{const hint=${invite}.getBoundingClientRect(),join=document.querySelector('header [data-id="voice-join"]').getBoundingClientRect();return hint.y>join.bottom&&hint.left>=0&&hint.right<=innerWidth&&Math.abs((hint.left+hint.right-join.left-join.right)/2)<2})()`,
+  );
+  assert.ok(anchored, "invitation isn't below its button");
+  await shot("voice-invite");
+  await evaluate(`${invite}.querySelector('[aria-label^="Dismiss"]').click()`);
+  await delay(2220);
+  assert.equal(
+    await evaluate(`!!${invite}`),
+    false,
+    "hello repeated the invite",
+  );
   await click("voice-join");
   const outputs = `[...document.querySelector('[data-id="voice-output"]')?.options??[]].filter(o=>o.value&&o.value!=="x")`;
   await until("no outputs", outputs + ".length>0");
@@ -63,6 +77,62 @@ if(some)for(let i=3;i<=+(ask.get("djs")??2);i++)snap.room.group.people.push({...
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,o.value);
     s.dispatchEvent(new Event("change",{bubbles:true}));return o.textContent})()`);
   await delay(200);
+  const push = `document.querySelector('[data-id="voice-push"]')`;
+  await until("no push switch", `${push}?.checked`);
+  assert.equal(
+    await evaluate(
+      `document.querySelector('[data-id="voice-confirm"]').textContent`,
+    ),
+    "Join",
+  );
+  assert.doesNotMatch(
+    await evaluate(`document.querySelector('.voiceSheet').textContent`),
+    /on speakers|Uses push to talk|network address|desktop capture/,
+  );
+  await click("voice-push");
+  await until(
+    "voice activity still shows a shortcut",
+    `!document.querySelector('[data-id="voice-key"]')`,
+  );
+  await click("voice-push");
+  const keyButton = `document.querySelector('[data-id="voice-key"]')`;
+  for (const [button, mask, text] of [
+    ["middle", 4, "Middle mouse button"],
+    ["back", 8, "Mouse button 4"],
+    ["forward", 16, "Mouse button 5"],
+  ]) {
+    await click("voice-key");
+    for (const [type, buttons] of [
+      ["mousePressed", mask],
+      ["mouseReleased", 0],
+    ])
+      await call("Input.dispatchMouseEvent", {
+        type,
+        button,
+        buttons,
+        x: 400,
+        y: 300,
+        clickCount: 1,
+      });
+    await until(
+      "wrong " + button + " label",
+      `${keyButton}?.textContent===${JSON.stringify(text)}`,
+      2000,
+    );
+  }
+  await click("voice-key");
+  await evaluate(
+    `document.querySelector('.mouseBindings [data-key="Mouse3"]').click()`,
+  );
+  await until(
+    "no manual Mouse 4",
+    `${keyButton}?.textContent==="Mouse button 4"`,
+  );
+  await evaluate(
+    `${keyButton}.closest('.keyRow').querySelector('[aria-label^="Reset"]').click()`,
+  );
+  await until("missing F8", `${keyButton}?.textContent==="F8"`);
+  await shot("voice-push");
   await click("voice-confirm");
   await until("not in voice", `!!document.querySelector(".voiceBar")`);
   await click("room");

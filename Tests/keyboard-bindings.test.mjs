@@ -101,6 +101,17 @@ test("shortcut capture honors AltGr and releases when a modifier or the main key
   assert.equal(combo(e), "");
   assert.equal(combo({ ...e, getModifierState: () => false }), "Ctrl+Alt+KeyP");
   assert.equal(combo({ button: 3, shiftKey: true }), "Shift+Mouse3");
+  for (const [button, buttons, code, label] of [
+    [1, 4, "Mouse1", "Middle mouse button"],
+    [3, 8, "Mouse3", "Mouse button 4"],
+    [4, 16, "Mouse4", "Mouse button 5"],
+  ]) {
+    assert.equal(combo({ button, buttons }), code);
+    assert.equal(combo({ button: 1, buttons }), code);
+    assert.equal(display(code), label);
+    assert.ok(heldKey(code, { button: 1, buttons: 0 }));
+  }
+  assert.equal(heldKey("Mouse4", { button: 1, buttons: 16 }), false);
   assert.equal(combo({ key: "?", shiftKey: true }), "Shift+Slash");
   assert.equal(
     combo({ key: "K", code: "KeyK", ctrlKey: true, shiftKey: true }),

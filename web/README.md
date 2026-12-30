@@ -4,6 +4,12 @@ Watch a live room in a desktop browser or take a deck as a DJ. The six-character
 
 From B2B, use **Compact decks** for a smaller view or **Listen only** for the player. **Open Decks** invites someone to enter a DJ name and ask to play. The host controls admission. Private DJ invitations still grant immediate access. From **Practice**, use **B2B** to join with a code or pick a public room. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
 
+## Link previews
+
+The DJ app, room directory and download page each have a title, description and image that work without JavaScript. A short link can show the room and host when the room is publicly listed. Unlisted rooms, expired rooms, ambiguous codes and directory timeouts use the same generic card. Browser navigation skips the preview lookup. The Worker returns room pages with `noindex` and `no-store`. A chat app can keep a copy of a card it already fetched.
+
+The deploy workflow runs `node web/check-hosting.mjs` with the directory containing its Wrangler installation. The check uses the built site, the configured Worker runtime and simulated services. It never joins a room or contacts a member account.
+
 ## Windows download
 
 The room footer and shared links lead to `/download`. The page links directly to the Windows installer and portable ZIP on GitHub. Before deploying, check that the `%WINDOWS_RELEASE%` replacement in `web/vite.config.ts` names a published release with both files and `SHA256SUMS`. The desktop package version may be ahead of the public release.
@@ -104,7 +110,7 @@ The job compares the live home page, `/app`, `/download`, `/listener.wasm` and t
 
 If the deployment credential is unavailable, use the website artifact from a successful main push. Confirm that main still points at the run’s commit and that the desktop downloads are public. Verify the artifact digest, extract it into an empty `web/dist` at that commit and run `node Scripts/notes.mjs --check-web`. If Vault is enabled, check `vault-transfer.js` against the pinned digest and pass that same value with `--var "SELECTA_VAULT_SHA256:<digest>"` to Wrangler. Deploy using an authorized local sign-in. Compare the live pages and binaries with the artifact as in the workflow. Never copy a personal sign-in into CI.
 
-The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `selecta-web`, custom domain `selecta.basicbit.net`).
+The site uses a Cloudflare Worker with static assets (`web/wrangler.jsonc`, Worker `selecta-web`, custom domain `selecta.basicbit.net`). The Worker upgrades HTTP page requests to HTTPS, renders short links and handles the Vault metadata route. Unrecognized paths return a 404 page.
 
 1. Deploy the relay (`Rooms/worker.mjs`, browser close codes and `v=1` lanes) to `selecta-rooms.basicbit.net`, and make sure its `ORIGINS` lists the site.
 2. Build and deploy the site from the repository root after [approving the release notes](../docs/BUILD.md#publish-a-release). Wrangler checks that the site was built with that approval. Local builds and development still work before approval.
@@ -131,7 +137,8 @@ The site uses no third-party scripts. Optional usage reporting requires a config
 ## Known limits
 
 - A browser can join a room as a DJ, not start one or keep its time (`PARITY.md`, Hosting). A clock offered to a browser DJ is declined with that reason.
-- Your own music: WAV, FLAC and MP3. A remembered folder (Chromium) needs **Reconnect your music folder** once per visit; in other browsers, and for files dropped one by one, tracks are for that visit only. No playlists, sampler, cover art or rekordbox, Serato or VirtualDJ libraries yet.
+- Add WAV, FLAC or MP3 files. A remembered folder (Chromium) needs **Reconnect your music folder** once per visit. In other browsers, or for individual files, pick the audio again after reloading.
+- **Library → Music libraries** accepts a VirtualDJ folder or a `database.xml` and selected lists. The current profile saves a read-only snapshot, including cues and history. The browser can only match music you add separately, by unique file name and exact size. Choose the VirtualDJ files again to refresh. The browser accepts up to 128 MB of selected data and 32 MB per list. Live database discovery, Rekordbox and Serato links need the Windows app.
 - Listeners are sent away before a clock handoff, as on the desktop (the next clock has a new code); a browser DJ follows the room to the next clock. A listener that joined with the room code follows it when the code changes.
 - The browser's mix is not bit-identical to the desktop's (a different maths library). The envelopes agree to a few parts in a million: for a DJ once it has caught up with the set, for a listener without key lock and with Auto gain settled.
 - Desktop browsers only. Safari is untested.

@@ -13,6 +13,16 @@ const strip = streamLayout.zones.find((z) => z.content === "waveform");
 assert.ok(strip);
 const legacy = { id: strip.id, content: strip.content, rect: strip.rect };
 assert.equal(parseLayout({ zones: [legacy] }).zones[0].waveStyle, "standard");
+assert.equal(
+  parseLayout({ zones: [legacy] }).zones[0].waveBackground,
+  undefined,
+);
+for (const waveBackground of [-1, 1.01, "0", false, null]) {
+  assert.throws(
+    () => parseLayout({ zones: [{ ...strip, waveBackground }] }),
+    /waveBackground/,
+  );
+}
 assert.throws(
   () => parseLayout({ zones: [{ ...strip, waveStyle: "other" }] }),
   /waveStyle/,
@@ -159,11 +169,11 @@ await component(
     for (const work of [program, monitor]) {
       assert.ok(work.first > 0 && work.steady);
       assert.equal(work.reads, work.first, "Fit unchanged credits only once");
-      assert.deepEqual(work.changed.slice(0, 3), ["1", "New title", "DJ Two"]);
+      assert.deepEqual(work.changed.slice(0, 3), ["1", "New title", "Two"]);
       assert.equal(work.hidden.length, 3);
       assert.equal(work.hidden[0], "2");
       assert.match(work.hidden[1], /^Example title/);
-      assert.match(work.hidden[2], /^DJ Example/);
+      assert.match(work.hidden[2], /^Example/);
       assert.ok(work.resized, "Resizing the strip refits the credit");
       assert.equal(work.ink, "#ffffff");
     }

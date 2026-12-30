@@ -30,6 +30,16 @@ export function Logo({ live = false }: { live?: boolean }) {
     let drawn = resting;
     const draw = () => {
       const { width, height } = canvas;
+      if (live) {
+        canvas.toggleAttribute(
+          "data-pulse",
+          state !== still && !ctx.isContextLost?.(),
+        );
+        if (state === still) {
+          ctx.reset();
+          return;
+        }
+      }
       // The mark sits in a 41 by 40 box around (-4, -8).
       const scale = Math.min(width / 41, height / 40);
       ctx.reset();
@@ -39,6 +49,9 @@ export function Logo({ live = false }: { live?: boolean }) {
     };
     const unfit = fitCanvas(canvas, draw);
     if (!live) return unfit;
+    const lost = () => canvas.removeAttribute("data-pulse");
+    canvas.addEventListener("contextlost", lost);
+    canvas.addEventListener("contextrestored", draw);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let pulse = logoPulse("header");
     let frame: number | undefined;
@@ -81,6 +94,8 @@ export function Logo({ live = false }: { live?: boolean }) {
     return () => {
       off();
       unfit();
+      canvas.removeEventListener("contextlost", lost);
+      canvas.removeEventListener("contextrestored", draw);
       if (frame !== undefined) cancelAnimationFrame(frame);
       reduced.removeEventListener("change", restart);
     };

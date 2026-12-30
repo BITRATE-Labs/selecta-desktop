@@ -36,6 +36,7 @@ import {
 } from "./shader/stage";
 import { cornerMark } from "./stage-brand";
 import { drawListenerLink } from "./stream-layout";
+import { drawDmx, supportsDmx } from "./dmx";
 import { FlashLimiter } from "./shader/limiter";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
@@ -337,9 +338,22 @@ function paint() {
       !packet.review &&
       t - heardAt < 250
     )
-      drawListenerLink(ctx, packet.listenerCode);
-    if (!test && packet?.logo?.mark !== false)
+      drawListenerLink(ctx, packet.listenerCode, packet.listenerJoin, t, music);
+    else if (!test && packet?.logo?.mark !== false)
       cornerMark(ctx, program.current?.layout ?? layout!, t, music);
+    // Lighting is video data. Apply after fades, logos and flash limiting,
+    // only to the live packed output, never a layout draft or a replay.
+    if (
+      venue === "orbit" &&
+      !embedded &&
+      !test &&
+      packet?.dmx &&
+      packet.review === undefined &&
+      t - heardAt < 250 &&
+      program.current &&
+      supportsDmx(program.current.layout)
+    )
+      drawDmx(ctx, packet.dmx, t, true);
     encode?.(canvas, t - performance.timeOrigin);
   }
   paints++;

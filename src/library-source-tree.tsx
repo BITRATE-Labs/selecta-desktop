@@ -1,3 +1,4 @@
+import { ListEdge } from "./list-edge";
 import type { ElsewhereList } from "./shared-browser";
 import { queueKey } from "./smart-load";
 import {
@@ -239,21 +240,14 @@ function playlistSearch(tree: SourceTreeModel, addButton: ReactNode) {
 
 function listEdge({ view, id }: SourceTreeModel, end = false) {
   if (view.edges === "short") return null;
-  const position = end ? "bottom" : "top";
-  const label = "Scroll to " + position + " of playlists";
   const button = (
-    <button
-      type="button"
-      aria-label={label}
-      aria-controls={id}
+    <ListEdge
+      id={id}
+      list="playlists"
+      end={end}
       disabled={view.edges === (end ? "end" : "start")}
-      data-id={id + "-" + position}
-      className={"sourceEdge " + position}
-      data-hint={label}
-      onClick={() => view.jumpTo(end)}
-    >
-      <Icon name="toTop" size={14} />
-    </button>
+      jump={() => view.jumpTo(end)}
+    />
   );
   return end ? <div className="sourceFoot">{button}</div> : button;
 }
@@ -294,9 +288,7 @@ function sourceBar(tree: SourceTreeModel, newFolder: ReactNode) {
     </button>
   );
   // In the row, import and create share one button to leave room.
-  const addButton = browserMusic.selectaFiles ? (
-    newButton
-  ) : (
+  const addButton = (
     <button
       className="bare"
       data-id="add-list"
@@ -323,16 +315,15 @@ function sourceBar(tree: SourceTreeModel, newFolder: ReactNode) {
           <Icon name="cloud" size={14} />
         </button>
       )}
-      {!browserMusic.selectaFiles && (
-        <button
-          className="bare importLists"
-          aria-label="Import playlist"
-          data-hint="Import playlist"
-          onClick={() => showReview("source")}
-        >
-          <Icon name="update" size={14} />
-        </button>
-      )}
+      <button
+        className="bare importLists"
+        data-id="import-list"
+        aria-label="Import playlist"
+        data-hint="Import playlist"
+        onClick={() => showReview("source")}
+      >
+        <Icon name="update" size={14} />
+      </button>
       {!showSearch && searchButton}
       {newFolder}
       {newButton}
@@ -398,7 +389,15 @@ function playlistDialogs({
         />
       )}
       {review === "source" ? (
-        <PlaylistSource close={() => showReview(null)} preview={showReview} />
+        <PlaylistSource
+          lib={lib}
+          imported={(key) => {
+            searchLists(null);
+            select(key);
+          }}
+          close={() => showReview(null)}
+          preview={showReview}
+        />
       ) : (
         review && (
           <PlaylistImport

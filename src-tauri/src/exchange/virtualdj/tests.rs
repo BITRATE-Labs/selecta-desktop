@@ -46,9 +46,9 @@ fn library() -> Result<(tempfile::TempDir, PathBuf, PathBuf, PathBuf)> {
             <Scan Bpm="0.5" Key="F"/>
             <Comment>Keep &amp; trim &#x2192; <![CDATA[< and >]]></Comment>
             <Poi Type="beatgrid" Pos="0.125"/>
-            <Poi Type="cue" Name="Start" Num="1"/>
+            <Poi Type="cue" Name="Start" Num="1" Color="4294901760"/>
             <Poi Name="Drop" Num="8" Pos="1.12501"/>
-            <Poi Type="loop" Pos="3" Size="4" Num="-1" Slot="3" Name="Break"/>
+            <Poi Type="loop" Pos="3" Size="4" Num="-1" Slot="3" Name="Break" Color="4278190080"/>
             <Poi Type="loop" Pos="5.25" Seconds="1.625" Size="16" Num="3"/>
             <Poi Type="action" Pos="1" Num="5" Action="never copy"/>
             <Poi Type="automix" Point="realStart" Pos="1"/>
@@ -100,6 +100,15 @@ fn database_to_engine_keeps_seconds_pads_tags_and_edit_identity() -> Result<()> 
     }
     let c = &item.cues;
     assert_eq!(c.len(), 4);
+    assert_eq!(
+        serde_json::to_value(c[0].art)?,
+        serde_json::json!({"ink":"#ff0000","icon":"mark"})
+    );
+    assert!(c[1].art.is_none());
+    assert_eq!(
+        serde_json::to_value(c[2].art)?,
+        serde_json::json!({"ink":"#000000","icon":"loop"})
+    );
     assert_eq!((c[0].at, c[0].slot), (0, Some(0)));
     assert_eq!((c[1].at, c[1].slot), (54_000, Some(7)));
     assert_eq!(
@@ -265,6 +274,7 @@ fn refuse_truncated_wrong_root_or_hostile_xml_and_changed_snapshots() -> Result<
         "<VirtualDJ_Database/><other/>",
         "<VirtualDJ_Database/>trailing",
         "<VirtualFolder/>",
+        "<VirtualDJ_Database Version=\"7.0\"/>",
         "<VirtualDJ_Database><Song FilePath=\"a\"></VirtualDJ_Database>",
     ] {
         fs::write(&db, data)?;
@@ -497,6 +507,21 @@ fn the_scanned_tempo_and_first_beat_win_over_older_copies() -> Result<()> {
     assert_eq!(row.fields["AverageBpm"], "76.8");
     assert_eq!(row.tempos.len(), 1);
     assert_eq!(row.tempos[0]["Inizio"], "0.5");
+    Ok(())
+}
+
+#[test]
+fn a_negative_phase_and_a_negative_grid_mark_name_the_same_downbeat() -> Result<()> {
+    let legacy = one(
+        "",
+        r#"<Scan Bpm="0.5"/><Poi Type="beatgrid" Pos="-0.125"/>"#,
+    )?;
+    let current = one(
+        "",
+        r#"<Scan Bpm="0.5" Phase="-0.125"/><Poi Type="beatgrid" Pos="0.5"/>"#,
+    )?;
+    assert_eq!(current.tempos, legacy.tempos);
+    assert_eq!(current.tempos[0]["Inizio"], "1.875");
     Ok(())
 }
 
@@ -869,5 +894,65 @@ fn a_macs_leftover_files_are_left_out() -> Result<()> {
     let ids = [&b, &a, &b].map(|p| id(&p.to_string_lossy()));
     assert_eq!(index.lists[0].ids, ids);
     assert_eq!(index.skipped_refs, 0);
+    Ok(())
+}
+
+#[test]
+fn dated_history_preserves_plays_separate_from_lists_and_never_opens_foreign_audio() -> Result<()> {
+    let (home, db, a, b) = library()?;
+    let modern = home.path().join("MyLists");
+    fs::create_dir_all(&modern)?;
+    saved(&modern.join("Warm.xml"), &[(&b, 0)])?;
+    saved(&modern.join("After.xml"), &[(&a, 0)])?;
+    fs::write(modern.join("order"), "Warm.xml\nAfter.xml")?;
+    let dir = home.path().join("History").join("Calendar");
+    fs::create_dir_all(&dir)?;
+    let before = fingerprint(&db)?;
+    let file = dir.join("2024-03-01.m3u");
+    let body = format!(
+        "#EXTM3U\r\n#EXTVDJ:<time>19:21</time><filesize>128044</filesize>\r\n{}\
+        \r\n#EXTVDJ:<filesize>128044</filesize>\r\n../moved/Copper & Rain.wav\
+        \r\n#EXTVDJ:<filesize>128044</filesize><artist>Lost &amp; Found</artist><title>Unset</title>\
+        \r\nhttps://example.invalid/Copper & Rain.wav\r\n../../Copper & Rain.wav\
+        \r\n#EXTVDJ:<filesize>20000</filesize>\r\n{}\r\n",
+        b.display(),
+        a.display()
+    );
+    fs::write(&file, body.as_bytes())?;
+    let index = load(&db)?;
+    assert_ne!(before, fingerprint(&db)?);
+    assert_eq!(index.lists.len(), 3);
+    assert_eq!(index.lists[0].name, "Warm");
+    let list = &index.lists[2];
+    assert_eq!(list.name, "2024-03-01");
+    assert_eq!(list.folder, ["VirtualDJ history", "Calendar"]);
+    assert_eq!(list.ids.len(), 5);
+    assert_eq!(list.ids[0], id(&b.to_string_lossy()));
+    assert_eq!(list.ids[1], id(&a.to_string_lossy()));
+    assert_eq!(list.ids[1], list.ids[3]);
+    let missing = &index.items[&list.ids[2]];
+    assert!(!missing.issue.is_empty());
+    assert_eq!(missing.fields["Artist"], "Lost & Found");
+    assert_eq!(missing.fields["Name"], "Unset");
+    assert!(!index.items[&list.ids[4]].issue.is_empty());
+    assert_eq!(fs::read_to_string(file)?, body);
+    assert_eq!(load(&db)?.lists[2].key, list.key);
+    Ok(())
+}
+
+#[test]
+fn legacy_windows_playlists_preserve_non_ascii_punctuation() -> Result<()> {
+    let (home, db, a, _) = library()?;
+    let song = home.path().join("A DJ’s Theme.wav");
+    fs::rename(&a, &song)?;
+    fs::write(
+        &db,
+        fs::read_to_string(&db)?.replace(&escaped(&a), &escaped(&song)),
+    )?;
+    let dir = home.path().join("Playlists");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("Test.m3u"), b"../A DJ\x92s Theme.wav\r\n")?;
+    let index = load(&db)?;
+    assert_eq!(index.lists[0].ids, [id(&song.to_string_lossy())]);
     Ok(())
 }

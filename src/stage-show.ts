@@ -1,15 +1,6 @@
 // The music clock drives the shared show, level displays and track announcements.
-import {
-  centred,
-  colorOf,
-  dark,
-  dim,
-  face,
-  ink,
-  label,
-  type Ctx,
-} from "./stage-canvas";
-import { wave } from "./stage-decks";
+import { centred, colorOf, ink, label, type Ctx } from "./stage-canvas";
+import { laptopDesk } from "./stage-laptop";
 import type { DeckView, Scene } from "./stage-draw";
 import { fabric } from "./stage-fabric";
 import type { Layout, Zone } from "./stage-layout";
@@ -31,7 +22,7 @@ export function performanceView(
   const split = mirror && z.split === "dj|vj";
   const width = split ? w / 2 : w;
   if (mirror && z.split !== "vj") {
-    mirrorDecks(ctx, z, s, width, h, layout);
+    laptopDesk(ctx, z, s, width, h, layout);
     if (!split) return;
     ctx.translate(width, 0);
   }
@@ -40,42 +31,6 @@ export function performanceView(
   fabric(ctx, s.t, width, h, mirror ? "mirror" : z.style, z.variant);
   if (mirror || z.style === "pillar" || !v) return;
   announce(ctx, z, v, w, h);
-}
-
-function mirrorDecks(
-  ctx: Ctx,
-  z: Zone,
-  s: Scene,
-  width: number,
-  h: number,
-  layout: Layout,
-) {
-  ctx.fillStyle = dark;
-  ctx.fillRect(0, 0, width, h);
-  ctx.globalAlpha = 0.45 + 0.55 * music.brightness;
-  const row = h / Math.max(1, music.count);
-  music.decks.forEach(({ v: d }, i) => {
-    const color = colorOf(layout, i);
-    ctx.fillStyle = d?.playing ? color : dim;
-    ctx.font = face(Math.min(28, row * 0.4), 700);
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(i + 1), 8, (i + 0.5) * row);
-    if (d?.id)
-      wave(
-        ctx,
-        z.id + "-deck" + i,
-        d,
-        s,
-        36,
-        i * row + 4,
-        width - 42,
-        row - 8,
-        12,
-        color,
-      );
-  });
-  ctx.globalAlpha = 1;
 }
 
 function levels(ctx: Ctx, z: Zone, w: number, h: number, accent: string) {

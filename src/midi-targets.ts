@@ -16,6 +16,14 @@ export const modeOf = (target: string) => {
 export const midiNames: Record<string, string> = {
   nextleft: "Next deck on left",
   nextright: "Next deck on right",
+  ...Object.fromEntries(
+    ["left", "right"].flatMap((hand) =>
+      Array.from({ length: 8 }, (_, i) => [
+        "select" + hand + (i + 1),
+        "Select deck " + (i + 1) + " on " + hand,
+      ]),
+    ),
+  ),
   play: "Play / pause",
   nudgeback: "Nudge back",
   nudgeahead: "Nudge ahead",
@@ -110,6 +118,8 @@ export const midiNames: Record<string, string> = {
   left16: "Jump back 16 beats",
   right16: "Jump forward 16 beats",
   four: "Loop four beats",
+  eight: "Loop eight beats",
+  needle: "Seek on waveform",
   slip: "Slip",
   reverse: "Slip Reverse",
   quantize: "Quantize transport",

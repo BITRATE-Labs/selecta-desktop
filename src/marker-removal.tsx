@@ -35,7 +35,7 @@ function removalDetail(m: Marker, imported: boolean, keepNote: boolean) {
 export function cueRemoval(
   song: Song,
   m: Marker,
-  mode: "row" | "card" | "memory",
+  mode: "row" | "card" | "memory" | "pad",
   memory: Put[] | undefined,
   remove: (puts: Put[]) => void,
 ): Removal {
@@ -45,8 +45,14 @@ export function cueRemoval(
   const pair = m.slot != null && m.memory && (!imported || !!m.with);
   const choose = pair && mode === "row";
   const type = mode === "memory" ? "memory cue" : pair ? "cues" : cueType(m);
-  const title = "Remove " + type + "?";
-  const detail = removalDetail(m, imported, keepNote);
+  const title =
+    mode === "pad"
+      ? "Delete hot cue " + (m.slot! + 1) + "?"
+      : "Remove " + type + "?";
+  const detail =
+    mode === "pad" && pair
+      ? "The memory cue stays here."
+      : removalDetail(m, imported, keepNote);
   const apply = (part: Part) => {
     if (part === "memory" && memory) return remove(memory);
     if (imported) {
@@ -73,6 +79,7 @@ export function cueRemoval(
     detail,
     pad: choose ? m.slot! + 1 : undefined,
     apply: (part) => {
+      if (mode === "pad") return apply("pad");
       if (choose) return apply(part);
       const memoryOnly =
         mode === "memory" || (mode === "row" && memory && !pair);

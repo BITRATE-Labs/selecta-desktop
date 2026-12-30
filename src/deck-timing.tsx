@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { bpm, clock, external, HZ, type Deck } from "./api";
 import { DeckSilence } from "./deck-silence";
+import type { useRoomView } from "./deck-presentation";
 import type { DeckState } from "./deck-state";
 import { Icon } from "./icons";
 import { CueButton } from "./mixer";
@@ -119,7 +120,11 @@ function beatPhase(d: Deck) {
   );
 }
 
-export function deckTiming(state: DeckState, marks: ReactNode) {
+export function deckTiming(
+  state: DeckState,
+  marks: ReactNode,
+  density: ReturnType<typeof useRoomView>,
+) {
   const {
     props: { s, i, layout, cue },
     d,
@@ -129,6 +134,8 @@ export function deckTiming(state: DeckState, marks: ReactNode) {
     jumpsByTime,
   } = state;
   const room = s.room;
+  const folded = !!(density.folded & (1 << i));
+  const viewHint = (folded ? "Expand deck " : "Collapse deck ") + (i + 1);
   return (
     <div className={timingClass(state)}>
       <span
@@ -154,6 +161,18 @@ export function deckTiming(state: DeckState, marks: ReactNode) {
           <ChannelMeter horizontal s={s} i={i} />
           <CueButton s={s} i={i} cue={cue} />
         </div>
+      )}
+      {!!(density.others & (1 << i)) && (
+        <button
+          className="bare deckFold"
+          aria-expanded={!folded}
+          data-id={"deck-fold-" + (i + 1)}
+          aria-label={viewHint}
+          data-hint={viewHint}
+          onClick={() => density.toggle(i)}
+        >
+          <Icon name={folded ? "plus" : "minus"} size={14} />
+        </button>
       )}
     </div>
   );

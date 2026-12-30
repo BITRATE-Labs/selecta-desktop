@@ -147,11 +147,55 @@ impl Desk {
         Ok((key, rec))
     }
 
+    /// A deliberate set boundary must not close a newer recording if the
+    /// dialog was left open during an automatic split. Prepare off the mixer
+    /// lock, swap at a render boundary, then flush the old writer separately.
+    pub(in crate::desk) fn finish_set(&self, v: &Value) -> Result<Value> {
+        let key = v["key"]
+            .as_str()
+            .context("Choose the recording to finish")?;
+        let mut next_problem = None;
+        let rec = {
+            let mode = self.mode.lock();
+            let s = mode.session()?;
+            let check = |live: &Live| -> Result<()> {
+                ensure!(
+                    live.recorder.as_ref().is_some_and(|r| {
+                        r.root.file_name().and_then(|n| n.to_str()) == Some(key)
+                    }),
+                    "The recording changed. Check Recordings before ending the set."
+                );
+                Ok(())
+            };
+            check(&s.live.lock())?;
+            let next = if v["arm"] == true {
+                match self.new_recorder(s, field(v, "replay")?, field(v, "wav")?, true) {
+                    Ok((_, rec)) => Some(rec),
+                    Err(error) => {
+                        next_problem = Some(error.to_string());
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let mut live = s.live.lock();
+            check(&live)?;
+            takes::roll(s, &mut live, next)
+        };
+        let saved = self.finish_detached(rec)?;
+        Ok(json!({"saved":saved,"problem":next_problem}))
+    }
+
     pub fn finish(&self) -> Result<Option<String>> {
         let rec = match &*self.mode.lock() {
             Mode::Active(s) => takes::detach(&mut s.live.lock()),
             _ => None,
         };
+        self.finish_detached(rec)
+    }
+
+    pub(in crate::desk) fn finish_detached(&self, rec: Option<Recorder>) -> Result<Option<String>> {
         if let Some(rec) = rec {
             let key = rec.root.file_name().unwrap().to_string_lossy().into_owned();
             // An automatic recording without a sound is not kept.

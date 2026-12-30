@@ -1,4 +1,10 @@
 import {
+  type Change,
+  saveMarkers,
+  phraseDraft,
+  revisePhrase,
+} from "./marker-actions";
+import {
   cueRemoval,
   CueRowAction,
   MarkerTrash,
@@ -6,6 +12,8 @@ import {
   type Removal,
 } from "./marker-removal";
 import { PhrasePin } from "./phrase-pin";
+import { CueMenu, type CueHit } from "./cue-menu";
+import type { MouseEvent } from "react";
 import { RestoreImport, type SourceTiming } from "./restore-import";
 import {
   filters,
@@ -22,7 +30,6 @@ import {
   kinds,
   reviseMarker,
   shiftMarkers,
-  type MarkerDraft,
   type MoveScope,
 } from "./anatomy-edits";
 import { sectionAt, sections } from "./anatomy";
@@ -31,7 +38,6 @@ import { label, look, markers, plainMemory, type Marker } from "./markers";
 import {
   assignPad,
   changeMarker,
-  inverse,
   memoryEdit,
   moveMarker,
   newMarker,
@@ -48,14 +54,14 @@ import type { useCursor, EditorProps } from "./editor-wave";
 import type { useMarkerAudition } from "./marker-audition";
 import "./phrase-markers.css";
 
-type Change = Put[] | MarkerDraft;
 export type { MarkerFilter } from "./marker-spots";
 type Undo = { change: Change; selection?: string; filter: MarkerFilter };
-export function useMarkerSession() {
+export function useMarkerSession(initial?: string) {
   const [history, remember] = useState<Undo[]>([]);
-  const [selection, select] = useState<string>();
+  const [selection, select] = useState(initial);
   const [busy, pending] = useState(false);
-  return { history, remember, selection, select, busy, pending };
+  const [menu, menuAt] = useState<CueHit>();
+  return { history, remember, selection, select, busy, pending, menu, menuAt };
 }
 type Props = EditorProps &
   ReturnType<typeof useMarkerSession> & {
@@ -78,20 +84,6 @@ const options = kinds.map((k) => (
   </option>
 ));
 const empty = { edits: [], primary: null, anchor: null };
-
-function phraseDraft(
-  song: EditorProps["song"],
-  edits: MarkerDraft["edits"],
-  drop: number,
-): MarkerDraft {
-  return {
-    edits,
-    primary:
-      song.mine?.primary_drop ??
-      (song.mine?.phrases == null && drop > 0 ? drop : null),
-    anchor: song.mine?.phrase_anchor ?? null,
-  };
-}
 
 function rangeSource(saved: Put[], m: Marker) {
   // The loop on a paired import can belong to the memory cue alone.
@@ -154,6 +146,8 @@ export function MarkerList({
   remember,
   busy,
   pending,
+  menu,
+  menuAt,
   previewSource,
   previewGrid,
 }: Props) {
@@ -262,24 +256,15 @@ export function MarkerList({
     warn("");
     pending(true);
     try {
-      let previous: Change;
-      if (Array.isArray(change)) {
-        const result = await send<Put[]>("cues", {
-          ...base,
-          action: "put",
-          puts: change,
-        });
-        previous = inverse(result);
-      } else {
-        await send("cues", {
-          ...base,
-          action: "phrases",
-          phrases: change.edits,
-          primary_drop: change.primary,
-          phrase_anchor: change.anchor,
-        });
-        previous = draft;
-      }
+      const previous = await saveMarkers(
+        song,
+        d,
+        i,
+        library,
+        draft,
+        change,
+        !!undo,
+      );
       remember(
         undo
           ? history.slice(0, -1)
@@ -494,15 +479,7 @@ export function MarkerList({
   }
   function revise(row?: PhraseMarker, next?: PhraseMarker, primary = false) {
     edit(
-      {
-        edits: reviseMarker(edits, row, next),
-        primary: primary
-          ? next!.at
-          : row?.at === draft.primary && next?.kind !== "drop"
-            ? null
-            : draft.primary,
-        anchor: !next && row?.at === draft.anchor ? null : draft.anchor,
-      },
+      revisePhrase(draft, row, next, primary),
       next ? phraseKey(next.at) : "",
     );
   }
@@ -648,6 +625,18 @@ export function MarkerList({
       .join(" · ");
   }
 
+  function context(e: MouseEvent, at: number) {
+    if (readOnly || busy) return;
+    e.preventDefault();
+    e.stopPropagation();
+    menuAt({
+      x: e.clientX,
+      y: e.clientY,
+      parent: e.currentTarget.closest("dialog"),
+      cue: at,
+      section: at,
+    });
+  }
   function cueRow(m: Marker) {
     const key = markerKey(m);
     const info = cueSummary(m);
@@ -657,6 +646,7 @@ export function MarkerList({
       <div className="cueChoice" key={key}>
         <button
           data-cue={m.key}
+          onContextMenu={m.off ? undefined : (e) => context(e, m.at)}
           data-agent-secret={isPlace(m) || undefined}
           className={
             "bare editorShow" + (m.off === "hidden" ? " mutedCue" : "")
@@ -716,6 +706,7 @@ export function MarkerList({
       <div key={key + (bass ? ":bass" : "")} className="cueChoice">
         <button
           data-phase={phase}
+          onContextMenu={(e) => context(e, frame)}
           className="bare editorShow"
           aria-label={name + " at " + time(frame)}
           aria-expanded={selection === key && !bass}
@@ -963,6 +954,22 @@ export function MarkerList({
         </div>
         {selectedCard()}
       </div>
+      {menu && (
+        <CueMenu
+          hit={menu}
+          draft={draft}
+          rows={rows}
+          focus={({ key, at, end }) => {
+            filterBy("All");
+            show(key, at, end);
+          }}
+          save={edit}
+          close={() => menuAt(undefined)}
+          song={song}
+          fixed={fixedPhrases}
+          disabled={busy}
+        />
+      )}
       {removal && (
         <RemovalDialog
           request={removal}

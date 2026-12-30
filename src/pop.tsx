@@ -7,12 +7,15 @@ export function Pop({
   dismissal = "any",
   title,
   heading,
+  scrollBody,
   close,
   space,
   children,
 }: {
   title: string;
   heading?: ReactNode;
+  /** Keep the header and its controls above the content scrollbar. */
+  scrollBody?: boolean;
   closeId?: string;
   dismissal?: Dismissal;
   close: () => void;
@@ -47,7 +50,7 @@ export function Pop({
         {heading ?? <h2>{title}</h2>}
         <DialogClose id={closeId} close={close} policy={dismissal} />
       </div>
-      {children}
+      {scrollBody ? <div className="popScroll">{children}</div> : children}
       <WindowTools />
     </dialog>
   );

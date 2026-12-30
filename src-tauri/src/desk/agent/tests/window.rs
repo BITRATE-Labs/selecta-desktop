@@ -137,6 +137,13 @@ fn settings_are_typed_checked_and_gated_by_key() {
         (json!(true), json!(true))
     );
     assert!(desk.preferences.get().sync);
+    for value in [
+        json!({"record.minimumBars":2}),
+        json!({"record.review":false}),
+    ] {
+        let (status, body) = call(&url, "POST", "settings", Some(value), None);
+        assert_eq!(status, 403, "{body}");
+    }
     // The DJ's view of agent moves is not the agent's to hide at Play.
     let (status, body) = call(
         &url,

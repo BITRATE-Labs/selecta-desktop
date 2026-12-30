@@ -7,6 +7,7 @@ export { validMedia };
 export type Venue = "simple" | "orbit";
 export type VisualScene = {
   name: string;
+  cornerMark?: false;
   streamPreset?: boolean;
   sceneMix?: SceneMix;
   size: [number, number];
@@ -73,14 +74,22 @@ export function introducesCapture(
 /** A reserved strip and old name plates are not editable picture layers. */
 export const layersOf = (s: VisualScene) =>
   s.zones.filter((z) => z.id !== "dmx" && z.content !== "badge");
+export const usesCornerMark = (s: VisualScene) =>
+  s.cornerMark !== false && !s.zones.some((z) => z.content === "mark");
 export const sceneTargets = (s: VisualScene) =>
   layersOf(s)
     .filter(
       (z) =>
         !(s.streamPreset && z.overlay && z.content === "waveform") &&
-        !["deck", "mirror", "window", "blank", "chrome", "webcam"].includes(
-          z.content,
-        ) &&
+        ![
+          "deck",
+          "mirror",
+          "window",
+          "blank",
+          "chrome",
+          "mark",
+          "webcam",
+        ].includes(z.content) &&
         !(z.overlay && z.content === "image"),
     )
     .map((z) => z.id);
@@ -160,7 +169,9 @@ export function assign(
 ): VisualScene {
   // A cue never takes the DJ's own place. Layout can still change it.
   ids = ids.filter((id) =>
-    s.zones.some((z) => z.id === id && z.content !== "webcam"),
+    s.zones.some(
+      (z) => z.id === id && z.content !== "webcam" && z.content !== "mark",
+    ),
   );
   const scene = shaderId(file);
   if (scene) {

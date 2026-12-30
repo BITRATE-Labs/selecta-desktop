@@ -12,7 +12,7 @@ const edge = await browser(join(run, "profile"), run, ["--mute-audio"]);
 const server = await serve(site);
 const { call, evaluate } = edge.page;
 const { size, click, key, read } = controls(edge.page);
-const add = '[data-pane="0"] [data-id=new-list]';
+const add = '[data-pane="0"] :is([data-id=add-list],[data-id=new-list])';
 async function until(condition) {
   for (let i = 0; i < 120; i++) {
     if (await evaluate(condition)) return;
@@ -30,6 +30,14 @@ async function launch() {
 }
 async function create() {
   await click(add);
+  if (
+    await evaluate(
+      "!!document.querySelector('[data-pane=\"0\"] [data-id=add-list]')",
+    )
+  ) {
+    await until("!!document.querySelector('[data-id=new-list]')");
+    await click("[data-id=new-list]");
+  }
   const name = await evaluate(`(() => {
     const f = document.activeElement;
     return f.dataset.id === "playlist-name" && f.selectionStart === 0 &&

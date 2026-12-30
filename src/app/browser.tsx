@@ -29,6 +29,7 @@ type LibraryProps = {
   openingSources: boolean;
   browser: Pick<
     BrowserProps,
+    | "libraryHost"
     | "layoutSlot"
     | "slide"
     | "bridge"

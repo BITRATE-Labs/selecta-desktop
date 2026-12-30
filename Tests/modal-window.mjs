@@ -89,13 +89,21 @@ await component(
     await read(x + ".click()");
     await count(1);
     await show();
-    const corner = await read(
-      "(()=>{const r=" +
-        x +
-        ".getBoundingClientRect(),d=document.querySelector('dialog').getBoundingClientRect();return [d.right-r.right,r.y-d.y]})()",
-    );
-    assert.ok(corner.every((n) => n >= 0 && n <= 10));
-    await read(x + ".click()");
+    const corner = await read(`(()=>{
+      const button=${x}, dialog=button.closest("dialog");
+      const r=button.getBoundingClientRect(), d=dialog.getBoundingClientRect();
+      const radius=parseFloat(getComputedStyle(button).borderBottomLeftRadius);
+      return {
+        top:r.top-d.top-dialog.clientTop,
+        right:d.left+dialog.clientLeft+dialog.clientWidth-r.right,
+        roundedRectangle:r.width>r.height && radius>0 && radius<r.height/2,
+        point:[r.right-5,r.top+5],
+      };
+    })()`);
+    assert.equal(corner.top, 0);
+    assert.equal(corner.right, 0);
+    assert.ok(corner.roundedRectangle);
+    await press(corner.point);
     await count(0);
     assert.deepEqual(await read("closedBy"), [
       "inner",

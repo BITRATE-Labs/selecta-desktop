@@ -106,13 +106,13 @@ Agents that speak MCP (Claude Code, Codex, T3 Code, Executor's local
 connections) can use `SelectaTool mcp`, a stdio MCP server installed beside
 Selecta. It finds the running desktop through `agent-local.json` in the
 profile, never shows the address or token, and needs the same access levels
-as the endpoints below. Its tools: `get_state`, `describe_controls`,
-`search_library`, `get_track`, `load_track` (waits until the deck is ready),
-`act`, `playlists`, `record`, `dialog`, `quit`, `visuals`, `room`, `settings` (every key, with discovery by section),
-`ui` (list, click, set, choose, type, key, drag), `sharing`,
-`lower_access`, `get_events` and `wait_for`.
-When Selecta is not running, access is Off or a call needs a higher level,
-the tool says so and how to fix it.
+as the endpoints below. Run `SelectaTool help mcp` to list tools and
+`SelectaTool help mcp load_track` to see one tool's arguments. Both work offline.
+
+For controller mapping, ask the DJ to open MIDI Learn. The `midi_learn` tool
+lists targets with `{"action":"targets"}`. With Full access, read `{"action":"status"}`,
+then pass the current `session.ticket` in `{"action":"select","target":"a.play","ticket":1}`.
+The DJ moves a hardware control and confirms the binding in Selecta.
 
 Claude Code, for every project:
 
@@ -481,6 +481,10 @@ talk or change its settings. Answers the changed keys read back. A changed contr
 screen flashes.
 
     curl $A/settings -d '{"sync":true,"view.zoom":16}'
+
+With Full access, use `record.minimumBars` for the [set tracklist](manual.md#what-counts-as-a-play-in-a-set) threshold. Use a whole number from 0 (any time on Master) through 16. The default is 1. `record.review` controls the prompt after a set ends. Both settings belong to the current profile and require an open window.
+
+    curl $A/settings -d '{"record.minimumBars":2,"record.review":true}'
 
 ### `GET $A/library?q=&limit=` (Watch)
 

@@ -420,7 +420,23 @@ try {
   await enablePair();
 
   // Nothing in the footer lies over anything else, whatever is in it.
-  const clear = `(()=>{const f=document.querySelector("footer"),x=[...f.querySelectorAll("button,select,input,.state")].filter(b=>b.getBoundingClientRect().width&&!(b.closest(".healthNote")&&f.querySelector(".libraryLayoutSlot"))&&!b.contains(b.parentElement)).map(b=>[b,b.getBoundingClientRect()]);const bad=[];x.forEach(([a,r],i)=>x.slice(i+1).forEach(([b,q])=>{if((a.closest(".health")&&b.closest(".health"))||a.contains(b)||b.contains(a))return;if(r.right>q.left+1&&q.right>r.left+1)bad.push([a.innerText||a.ariaLabel,b.innerText||b.ariaLabel])}));const last=x.at(-1)[1];if(last.right>innerWidth)bad.push("past the edge "+last.right);return bad})()`;
+  const clear = `(() => {
+    const footer = document.querySelector("footer");
+    const controls = [...footer.querySelectorAll("button,select,input,.state")]
+      .filter(b => b.getBoundingClientRect().width && !(b.closest(".healthNote") && footer.querySelector(".libraryLayoutSlot")))
+      .map(b => [b, b.getBoundingClientRect()]);
+    const bad = [];
+    controls.forEach(([a, r], i) => {
+      if (r.left < -1 || r.right > innerWidth + 1) bad.push("past the edge " + (a.innerText || a.ariaLabel));
+      controls.slice(i + 1).forEach(([b, q]) => {
+        if (a.contains(b) || b.contains(a)) return;
+        if (r.right > q.left + 1 && q.right > r.left + 1 &&
+            r.bottom > q.top + 1 && q.bottom > r.top + 1)
+          bad.push([a.innerText || a.ariaLabel, b.innerText || b.ariaLabel]);
+      });
+    });
+    return bad;
+  })()`;
   const footers = async (name) => {
     for (const [w, h] of [
       [1100, 720],
@@ -529,8 +545,8 @@ try {
   await e("void (load=[12,31])");
   await footers("well");
 
-  // Hidden by choice, the warning still comes, at the same place.
-  const at = await box(meter);
+  // Hiding the meter lets other labels return. The warning stays anchored
+  // to its place in the refitted footer without displacing those controls.
   await e(`document.querySelector(".layoutButton").click()`);
   await until(`!!document.querySelector("[data-id=pref-loadMeter]")`);
   assert.equal(
@@ -539,9 +555,12 @@ try {
   );
   await e(`document.querySelector("[data-id=pref-loadMeter]").click()`);
   await until(`!${meter}`);
+  const at = await box(`document.querySelector("footer .health")`);
+  const withoutMeter = await e(places);
   await say([behind]);
   await until(`!!${line}`);
   assert.equal((await box(note))[2], at[2]);
+  assert.equal(await e(places), withoutMeter);
   await shot("health-meter-hidden");
   await e(`document.querySelector("[data-id=pref-loadMeter]").click()`);
   await until(`!!${meter}`);

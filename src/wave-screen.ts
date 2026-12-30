@@ -1,4 +1,4 @@
-import { current, listen } from "./motion";
+import { waveFrame as current, listenWaves as listen } from "./wave-follow";
 import {
   Painter,
   sameDrawing,

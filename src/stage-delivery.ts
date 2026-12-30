@@ -1,5 +1,7 @@
 export const defaultVideoRate = 3000;
 export const videoRates = [2500, defaultVideoRate, 3500, 5000];
+export const defaultStreamFps = 30;
+export const streamFrameRates = [15, 20, 24, 25, defaultStreamFps];
 export const rates = [24, 25, 30, 50, 60];
 export function frameGate(fps: number) {
   const period = 1000 / fps;

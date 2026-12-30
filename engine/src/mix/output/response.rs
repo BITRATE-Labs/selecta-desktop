@@ -25,6 +25,12 @@ impl Default for GainResponse {
 }
 
 impl GainResponse {
+    pub(super) const FAST: Self = Self {
+        attack_ms: 250.,
+        recovery_db_s: 2.,
+        hold_s: 5.,
+    };
+
     pub(super) fn valid(self) -> bool {
         (100. ..=3000.).contains(&self.attack_ms)
             && (0.1..=4.).contains(&self.recovery_db_s)
@@ -42,11 +48,7 @@ impl GainResponse {
                         hold_s: 30.,
                     },
                     1. => Self::default(),
-                    2. => Self {
-                        attack_ms: 250.,
-                        recovery_db_s: 2.,
-                        hold_s: 5.,
-                    },
+                    2. => Self::FAST,
                     _ => bail!("Unknown Auto gain response"),
                 }
             }

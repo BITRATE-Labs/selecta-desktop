@@ -206,12 +206,29 @@ fn a_response_choice_changes_timing_together_and_preserves_the_signal_path() {
             }
         );
     }
+    assert_eq!(
+        original.response,
+        GainResponse {
+            attack_ms: 250.,
+            recovery_db_s: 2.,
+            hold_s: 5.,
+        }
+    );
+    // A saved strip from before timing controls still plays as recorded.
     let mut saved = serde_json::to_value(original).unwrap();
     saved.as_object_mut().unwrap().remove("response");
     assert_eq!(
         serde_json::from_value::<MasterBus>(saved).unwrap(),
-        original
+        m.board.output
     );
+    m.board.output.set(Op::RiderRecovery, 1.4).unwrap();
+    let custom = serde_json::to_value(m.board.output).unwrap();
+    assert_eq!(
+        serde_json::from_value::<MasterBus>(custom).unwrap(),
+        m.board.output
+    );
+    m.board.output.set(Op::ResetOutput, 0.).unwrap();
+    assert_eq!(m.board.output, original);
 }
 
 #[test]
@@ -581,6 +598,7 @@ fn saved_lift() -> MasterBus {
         attack_ms: 8.,
         rider_max: 6.,
         lift_max: 2.,
+        response: GainResponse::default(),
         ..MasterBus::performance()
     }
 }
@@ -639,17 +657,49 @@ fn rider_can_lift_quiet_beats_with_short_peaks() {
 
 #[test]
 fn combined_audio_stays_inside_lift_limit_sample_by_sample() {
-    let mut m = playing(17 * 48000, |_| [0.03; 2]);
-    m.board.output.rider = true;
-    m.board.output.upward = true;
-    m.board.output.lift_threshold = -14.;
-    let mut buf = vec![Output::default(); 4800];
-    let maximum = 0.03 * 10_f32.powf(6. / 20.);
-    for _ in 0..160 {
-        m.render(&mut buf);
-        assert!(buf.iter().all(|frame| frame.master[0] <= maximum + 1e-6));
+    for response in [GainResponse::default(), MasterBus::performance().response] {
+        let mut m = playing(17 * 48000, |_| [0.03; 2]);
+        m.board.output.rider = true;
+        m.board.output.upward = true;
+        m.board.output.lift_threshold = -14.;
+        m.board.output.response = response;
+        let mut buf = vec![Output::default(); 4800];
+        let maximum = 0.03 * 10_f32.powf(6. / 20.);
+        for _ in 0..160 {
+            m.render(&mut buf);
+            assert!(buf.iter().all(|frame| frame.master[0] <= maximum + 1e-6));
+        }
+        close(buf.last().unwrap().master[0], maximum);
     }
-    close(buf.last().unwrap().master[0], maximum);
+}
+
+#[test]
+fn fast_lift_keeps_the_shared_budget_and_never_clips_a_short_kick() {
+    for split in [false, true] {
+        let mut m = playing(12 * SECOND, |i| {
+            let kick = i % 16552 < 240;
+            let a = if kick { 0.58 } else { 0.06 };
+            [a * (i as f32 * TAU * 100. / RATE as f32).sin(); 2]
+        });
+        m.board.output = MasterBus {
+            multiband: split,
+            ..MasterBus::performance()
+        };
+        let cap = m.board.output.rider_max;
+        let ceiling = 10_f32.powf(m.board.output.ceiling / 20.);
+        let mut buf = [Output::default(); STEP];
+        let mut lift = 0_f32;
+        for _ in 0..1100 {
+            let levels = m.render(&mut buf);
+            lift = lift.max(-levels.rider);
+            assert!(levels.rider >= -cap - 1e-4 && levels.boost <= cap + 1e-4);
+            assert!(
+                buf.iter()
+                    .all(|f| f.master.iter().all(|v| v.abs() <= ceiling + 1e-6))
+            );
+        }
+        assert!(lift > 0.9 * cap, "lift {lift}");
+    }
 }
 
 #[test]

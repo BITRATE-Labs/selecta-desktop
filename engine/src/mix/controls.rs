@@ -367,10 +367,25 @@ impl Board {
         let reference = self.decks.get(lead).context("Invalid reference deck")?;
         let target = &self.decks[i];
         reference.check_alignment(target, i, point)?;
-        let earliest = target.alignment_start(i, reference, m.mute_on_load)?;
+        let (from, earliest) = if let Some(expected) = m.overview_snap {
+            ensure!(
+                reference.playing
+                    && target.playing == (expected == OverviewSnap::Playing)
+                    && !(target.playing && m.mute_on_load),
+                "Playback changed. Pick the position again"
+            );
+            // A gesture may intentionally go back. Either reference can be
+            // in the past, but the computed position must still be on tape.
+            (0., 0.)
+        } else {
+            (
+                reference.pos,
+                target.alignment_start(i, reference, m.mute_on_load)?,
+            )
+        };
         let at = point.at;
         ensure!(
-            (reference.pos..reference.length as f64).contains(&at)
+            (from..reference.length as f64).contains(&at)
                 && (earliest..target.length as f64).contains(&m.value),
             "Choose upcoming cues on both decks"
         );
@@ -729,6 +744,9 @@ impl Deck {
     }
 
     fn finish_drag(&mut self, m: &Change) -> Result<()> {
+        if let (Some(at), Some(p)) = (m.scrub_end, m.pointer_move) {
+            return self.backspin(at, m.value, p.level);
+        }
         if let Some(at) = m.scrub_end
             && !(self.jog.slip && self.playing)
             && (self.jog.pointer || !self.jog.moving())
@@ -757,6 +775,9 @@ impl Deck {
             "Release the jog wheel first"
         );
         ensure!((0.0..self.length as f64).contains(&x), "Outside the track");
+        if let Some(p) = m.pointer_move {
+            return self.pointer_target(x, p);
+        }
         let speed = if x < self.pos { -1. } else { 1. };
         self.wheel(Scrub, speed, false)?;
         self.pos = x;

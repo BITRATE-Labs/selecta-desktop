@@ -296,6 +296,21 @@ pub(super) fn detach(live: &mut Live) -> Option<Recorder> {
     live.recorder.take()
 }
 
+// The audio callback attaches the prepared recorder on the next slice of
+// master audio. Empty time between sets does not create an empty take.
+fn roll(s: &Session, live: &mut Live, next: Option<Recorder>) -> Option<Recorder> {
+    let old = detach(live);
+    if let Some(mut next) = next {
+        next.origin = live.mix.frame;
+        next.notes.origin = next.origin;
+        if let Some(group) = &s.status.lock().group {
+            group.remember(&mut next, live.mix.frame);
+        }
+        live.armed = Some(next);
+    }
+    old
+}
+
 impl Desk {
     /// Where new recordings go.
     pub(super) fn take_folder(&self) -> PathBuf {
@@ -350,24 +365,57 @@ impl Desk {
         if info.actor.is_none() {
             return Ok(Value::Null);
         }
-        let passages = if info.replay {
+        let mut result = json!({"name":key, "info":info, "passages":[]});
+        if info.replay {
             let open = match &*self.mode.lock() {
                 Mode::Review(name, player) if name == key => Some(player.lock().history.clone()),
                 _ => None,
             };
-            if let Some(history) = open {
+            let history = if let Some(history) = open {
                 ensure!(
                     history.has_timeline(),
                     "Wait for the recording timeline to load."
                 );
-                history.entries.clone()
+                history
             } else {
-                History::open(&dir)?.entries
+                Arc::new(History::open(&dir)?)
+            };
+            result["passages"] = json!(history.entries);
+            if v["includeLoads"] == true {
+                // A deck can be loaded, previewed and replaced without ever
+                // contributing samples to the master mix.
+                let mut previous = [None; DECKS];
+                let mut loads = Vec::new();
+                for event in &history.events {
+                    for (last, deck) in previous.iter_mut().zip(event.board.decks.iter()) {
+                        let current = deck.ready().then_some((deck.id, deck.rev));
+                        if current.is_some() && *last != current {
+                            loads.push(deck.id);
+                        }
+                        *last = current;
+                    }
+                }
+                result["loads"] = json!(loads);
+                if let Some(notes) = &history.notes {
+                    result["credits"] = json!(notes.tracks);
+                }
             }
         } else {
-            vec![]
-        };
-        Ok(json!({"name":key, "info":info, "passages":passages}))
+            let path = dir.join("master-tracks.json");
+            if let Ok(meta) = path.symlink_metadata()
+                && meta.is_file()
+                && meta.len() <= (4 << 20)
+                && let Ok(bytes) = fs::read(path)
+                && let Ok(rows) = serde_json::from_slice::<Vec<Passage>>(&bytes)
+                && rows.iter().all(|p| {
+                    p.start < p.end && p.end <= info.frames && p.side < DECKS && p.bars > 0.
+                })
+                && rows.is_sorted_by_key(|p| p.start)
+            {
+                result["passages"] = json!(rows);
+            }
+        }
+        Ok(result)
     }
 
     /// Choose, reset or close: `{"action":"choose"|"default"|"dismiss"}`.
@@ -465,7 +513,7 @@ impl Desk {
         };
         // Without one, as while a room reconnects, this one stays open. Silence
         // costs nothing, and no sound falls between them.
-        let Ok((_, mut next)) = self.new_recorder(s, replay, wav, true) else {
+        let Ok((_, next)) = self.new_recorder(s, replay, wav, true) else {
             return;
         };
         let mut live = s.live.lock();
@@ -473,13 +521,7 @@ impl Desk {
         if !live.recorder.as_ref().is_some_and(Recorder::over) {
             return;
         }
-        saving.1 = detach(&mut live);
-        next.origin = live.mix.frame;
-        next.notes.origin = next.origin;
-        if let Some(group) = &s.status.lock().group {
-            group.remember(&mut next, live.mix.frame);
-        }
-        live.armed = Some(next);
+        saving.1 = roll(s, &mut live, Some(next));
     }
     /// The recordings part of a snapshot. A recording that failed, or whose
     /// drive is nearly full, stops here and its notice stays until closed.
@@ -597,6 +639,16 @@ pub(super) mod tests {
         let result = read()?;
         assert_eq!(result["name"], key);
         assert_eq!(result["passages"][0]["id"], json!(id));
+        assert!(
+            result["passages"][0]["bars"]
+                .as_f64()
+                .is_some_and(|n| n > 0.)
+        );
+        assert!(result.get("loads").is_none());
+        let with_loads = desk.dispatch(
+            json!({"cmd":"recordings","action":"passages","key":key,"includeLoads":true}),
+        )?;
+        assert_eq!(with_loads["loads"], json!([id]));
         // The lab clock may have rendered a partial block before finish.
         assert!(result["info"]["frames"].as_u64().unwrap() >= (10 * BLOCK) as u64);
         assert_eq!(
@@ -619,6 +671,92 @@ pub(super) mod tests {
         live.recorder = Some(rec);
         live.render(&mut [Output::default(); BLOCK]);
         Ok(folder)
+    }
+    #[test]
+    fn wav_only_tracks_time_on_master_and_skips_closed_faders() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let desk = Desk::new(
+            base.path().join("Data"),
+            base.path().to_owned(),
+            "wav-list".into(),
+        )?;
+        let key = "take-1000-aa12";
+        let rec = Recorder::prepare_session(desk.take_dir(key)?, false, true, Actor::Solo, true)?;
+        let session = desk.mode.lock().session()?.live.clone();
+        {
+            let mut live = session.lock();
+            for i in 0..2 {
+                let id = Id([i as u8 + 1; 32]);
+                let length = RATE as usize * 5;
+                live.mix.clips[i] = Some(Arc::new(Clip::new(id, vec![[0.12; 2]; length])));
+                live.mix.board.decks[i] = Deck {
+                    id,
+                    length,
+                    playing: true,
+                    fader: if i == 0 { 1. } else { 0. },
+                    ..Default::default()
+                };
+            }
+            live.armed = Some(rec);
+            for _ in 0..20 {
+                live.render(&mut [Output::default(); BLOCK]);
+            }
+        }
+        assert_eq!(desk.finish()?.as_deref(), Some(key));
+        let result = desk.dispatch(json!({"cmd":"recordings","action":"passages","key":key}))?;
+        assert_eq!(result["info"]["replay"], false);
+        assert_eq!(result["passages"].as_array().unwrap().len(), 1);
+        let row = &result["passages"][0];
+        assert_eq!(row["id"], json!(Id([1; 32])));
+        assert_eq!(row["end"], result["info"]["frames"]);
+        assert!(row["bars"].as_f64().unwrap() > 0.);
+        Ok(())
+    }
+    #[test]
+    fn end_set_keeps_the_next_master_block_and_rejects_stale_confirmation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let desk = Desk::new(
+            dir.path().join("Data"),
+            dir.path().to_owned(),
+            "set-roll".into(),
+        )?;
+        desk.audio.status.lock().running = true;
+        let key = "take-1001-abcd";
+        let session = desk.mode.lock().session()?.live.clone();
+        {
+            let mut live = session.lock();
+            let id = Id([4; 32]);
+            let length = RATE as usize * 120;
+            live.mix.clips[0] = Some(Arc::new(Clip::new(id, vec![[0.12; 2]; length])));
+            live.mix.board.decks[0] = Deck {
+                id,
+                length,
+                playing: true,
+                fader: 1.,
+                ..Default::default()
+            };
+        }
+        let folder = record(&desk, key, true)?;
+        let origin = session.lock().recorder.as_ref().unwrap().origin;
+        let req =
+            json!({"cmd":"stop","finishSet":true,"key":key,"arm":true,"replay":true,"wav":false});
+        let result = desk.dispatch(req.clone())?;
+        assert_eq!(result["saved"], key);
+        assert!(result["problem"].is_null(), "{result}");
+        let took = History::open(&folder)?.info.frames;
+        {
+            let mut live = session.lock();
+            live.render(&mut [Output::default(); BLOCK]);
+            let active = live.recorder.as_ref().expect("a new session");
+            assert_ne!(active.root, folder);
+            assert_eq!(active.origin, origin + took);
+            assert!(active.accepted_frames() >= BLOCK as u64);
+            assert!(live.mix.board.decks[0].playing);
+        }
+        assert!(desk.dispatch(req).is_err());
+        assert!(session.lock().recorder.is_some());
+        desk.finish()?;
+        Ok(())
     }
     #[test]
     fn changing_rooms_saves_an_open_recording_and_carries_on() -> Result<()> {

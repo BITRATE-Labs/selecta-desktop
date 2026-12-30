@@ -170,6 +170,15 @@ export function recordingCopies(
   songs: Song[],
   matches: readonly [string, string][] = [],
 ) {
+  return indexRecordings(songs, matches)(songs);
+}
+
+// Keep positions, not the old rows. Each play refreshes per-file and combined
+// counts without comparing the paths and credits of every song again.
+export function indexRecordings(
+  songs: Song[],
+  matches: readonly [string, string][] = [],
+) {
   const parent = songs.map((_, i) => i);
   function root(i: number) {
     while (i !== parent[i]) {
@@ -194,7 +203,7 @@ export function recordingCopies(
   for (const rows of credits.values()) {
     if (typeof rows !== "number") matchCredit(songs, rows, join);
   }
-  return collectCopies(songs, root);
+  return (rows: Song[]) => collectCopies(rows, root);
 }
 
 function playCount(

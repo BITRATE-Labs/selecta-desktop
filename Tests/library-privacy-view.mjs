@@ -42,7 +42,10 @@ const source =
       if(q.room!==serial)throw Error("Stale room");
       sharing=q.enabled;
     }
-    const settings={epoch:1,rules:[],friends:[],people:[],device:"",lists:[]};
+    const lists=[{key:"mine-main",title:"Late shift",entries:21},
+      {key:"ref-alt",title:"Late shift",folder:["Imported","Autumn"],entries:33},
+      ...Array.from({length:600},(_,i)=>({key:"mine-"+i,title:"Session "+i,entries:i}))];
+    const settings={epoch:1,rules:[],friends:[],people:[],device:"",lists};
     return {room:serial,roomShare:sharing,people:[],events:[],settings,
       reviewDownloads:q.action==="save"&&!q.confirmDownloads};
   };
@@ -111,6 +114,52 @@ async function privateTrack() {
   assert.equal(await e('actions.some(q=>q.cmd==="privacy")'), false);
 }
 
+async function scopePicker() {
+  const scope = find("sharing-scope");
+  const search = `document.querySelector('.sharingScope [role="combobox"]')`;
+  const key = async (key) =>
+    e(
+      `${search}.dispatchEvent(new KeyboardEvent("keydown",{key:${JSON.stringify(key)},bubbles:true,cancelable:true}))`,
+    );
+  await click("sharing-scope");
+  await until(`document.activeElement===${search}`);
+  assert.ok(
+    await e(
+      `document.querySelectorAll('.sharingScope [role="option"]').length<=10`,
+    ),
+  );
+  await shot("share-playlists");
+  await e(
+    `(()=>{const field=${search};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,"autumn late");field.dispatchEvent(new Event("input",{bubbles:true}))})()`,
+  );
+  await until(
+    `document.querySelectorAll('.sharingScope [role="option"]').length===1`,
+  );
+  await key("Enter");
+  await until(`document.activeElement===${scope}&&!${search}`);
+  assert.match(
+    await e(scope + ".textContent"),
+    /Late shift.*Autumn.*33 tracks/,
+  );
+  assert.equal(
+    await e(`!!document.querySelector('[aria-label^="Add tracks for"]')`),
+    false,
+  );
+  await click("sharing-scope");
+  await key("Home");
+  await key("ArrowDown");
+  await key("Enter");
+  await until(`!!document.querySelector('[aria-label^="Add tracks for"]')`);
+  await click("sharing-scope");
+  await key("Escape");
+  await until(`document.activeElement===${scope}&&!${search}`);
+  assert.match(await e(scope + ".textContent"), /21 tracks/);
+  await click("sharing-scope");
+  await key("Home");
+  await key("Enter");
+  await until(`${scope}.textContent==="All tracks"`);
+  assert.ok(await e('!actions.some(q=>q.action==="save")'));
+}
 async function download() {
   await e(
     'window.dispatchEvent(new CustomEvent("selecta-sharing",{detail:"all"}))',
@@ -118,6 +167,7 @@ async function download() {
   const grant =
     "document.querySelector('input[aria-label^=\"Download for All room DJs\"]')";
   await until("!!" + grant);
+  await scopePicker();
   await e(grant + ".click()");
   const save = 'document.querySelector(".sharingPanel .primary")';
   await e(save + ".click()");

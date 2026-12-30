@@ -161,6 +161,38 @@ export function indirectPairs(
   return result;
 }
 
+// Credits and actual mixes are independent. Never let a remix credit turn
+// into a played pairing or a route through somebody's saved performance.
+export function contributorLinks(credits: Iterable<readonly string[]>) {
+  const links: Links = new Map();
+  for (const names of credits) {
+    // A long compilation credit is poor evidence for any particular pair.
+    if (names.length < 2 || names.length > 6) continue;
+    const strength = 1 / Math.sqrt(names.length - 1);
+    for (const a of names)
+      for (const b of names) if (a !== b) remember(links, a, b, strength);
+  }
+  return links;
+}
+
+export function contributorPaths(anchors: ReadonlySet<string>, links: Links) {
+  const seen = new Set(anchors);
+  let layer: Layer = new Map();
+  for (const id of anchors) if (links.has(id)) add(layer, id, 1);
+  const result = new Map<string, Relation>();
+  for (const [cap, reason] of [
+    [4, "Artists share a credit"],
+    [2, "Linked through one artist"],
+    [1, "Linked through two artists"],
+  ] as const) {
+    if (!layer.size) break;
+    layer = expand(links, layer, seen);
+    for (const [id, { strength }] of layer)
+      result.set(id, { reason, score: cap * Math.min(1, 2 * strength) });
+  }
+  return result;
+}
+
 export function energyFit(a?: number, b?: number) {
   return a && b ? Math.max(0, 5 - 2.5 * Math.abs(a - b)) : 0;
 }

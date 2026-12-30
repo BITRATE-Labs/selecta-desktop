@@ -239,7 +239,7 @@ export function VaultOptions({
             <button onClick={loadVaultPlan}>Retry</button>
           </>
         ) : (
-          <small>Reading sync choices…</small>
+          <small>Loading sync settings…</small>
         )}
         {open && (
           <button className="bare" onClick={() => edit(false)}>

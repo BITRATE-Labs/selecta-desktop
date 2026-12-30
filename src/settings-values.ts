@@ -4,6 +4,7 @@ import changes from "./settings-changes.json" with { type: "json" };
 import { validShortcut } from "./keyboard-bindings.ts";
 import { readPreset } from "./startup-policy.ts";
 import { validSlots } from "./deck-order.ts";
+import { midiModels } from "./midi-models.ts";
 import { rules } from "./settings-registry.ts";
 import { isPadTabs } from "./pad-banks.ts";
 import { isHex } from "./color-value.ts";
@@ -33,7 +34,7 @@ const scopes: Record<string, readonly string[]> = {
   pane: ["0", "1", "2", "3"],
   deck: [..."01234567"],
   venue: ["simple", "orbit"],
-  model: ["FLX4", "FLX6", "FLX10"],
+  model: midiModels,
 };
 export const validScope = (key: string) => {
   const [name, at, extra] = key.split("@");
@@ -121,7 +122,11 @@ function validScalar(name: string, value: unknown) {
   if (row.values) return row.values.includes(value);
   if (typeof value !== "number") return true;
   if (name === "display.textSize" && value === 0) return true;
-  if (name === "headset.pair" && !Number.isInteger(value)) return false;
+  if (
+    (name === "headset.pair" || name === "record.minimumBars") &&
+    !Number.isInteger(value)
+  )
+    return false;
   return (
     Number.isFinite(value) &&
     value >= (row.min ?? -Infinity) &&
@@ -295,7 +300,8 @@ function readScalars({ raw, put }: Legacy) {
   scalar("record.auto", "selecta-desktop.auto-record", toggle("1", "0"));
   scalar("record.performance", "selecta-desktop.performance", toggle("1", "0"));
   scalar("record.format", "selecta-desktop.recording-format");
-  scalar("room.cursors", "selecta.roomPointers", toggle("on", "off"));
+  scalar("room.shareCursor", "selecta.roomPointers", toggle("on", "off"));
+  scalar("room.showCursors", "selecta.roomPointers", toggle("on", "off"));
   scalar("room.hideReactions", "selecta-hide-reactions", toggle("1", ""));
   scalar(
     "vrdex.pictures",

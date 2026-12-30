@@ -74,7 +74,57 @@ enum Note {
     End(u64),
 }
 
+/// WAV recordings have no replay journal. Keep only the track identities
+/// and the intervals that reached Master. Allocate before the audio callback.
+struct WavTracks {
+    last: [Option<usize>; DECKS],
+    rows: Vec<Passage>,
+    overflow: bool,
+}
+
+impl WavTracks {
+    fn new() -> Self {
+        Self {
+            last: [None; DECKS],
+            rows: Vec::with_capacity(GAPS),
+            overflow: false,
+        }
+    }
+    fn observe(&mut self, at: u64, board: &Board, row: &Row, input: LineFeed<'_>) {
+        if self.overflow || board.master <= 0. {
+            return;
+        }
+        for (side, level) in row.levels.channels().into_iter().enumerate() {
+            let deck = &board.decks[side];
+            if level <= 0. || input.replacing(side) || !deck.ready() {
+                continue;
+            }
+            let index = match self.last[side] {
+                Some(i) if self.rows[i].id == deck.id && self.rows[i].end == at => i,
+                _ => {
+                    if self.rows.len() == GAPS {
+                        self.overflow = true;
+                        return;
+                    }
+                    let i = self.rows.len();
+                    self.rows.push(Passage {
+                        side,
+                        id: deck.id,
+                        start: at,
+                        end: at,
+                        bars: 0.,
+                    });
+                    self.last[side] = Some(i);
+                    i
+                }
+            };
+            self.rows[index].extend(board, row.n);
+        }
+    }
+}
+
 pub struct Recorder {
+    tracks: Option<Box<WavTracks>>,
     pub automatic: bool,
     pub notes: RoomNotes,
     pub previews: HashMap<Id, Vec<[u8; 4]>>,
@@ -190,6 +240,7 @@ impl Recorder {
             previews: HashMap::new(),
             origin: 0,
             initial: replay.then(Pointer::initial),
+            tracks: (!replay).then(|| Box::new(WavTracks::new())),
             next_mark: 0,
             replay,
             wav,
@@ -475,6 +526,12 @@ impl Recorder {
             return self.flush_batch();
         }
         true
+    }
+
+    pub(super) fn track_master(&mut self, board: &Board, row: &Row, input: LineFeed<'_>) {
+        if let Some(tracks) = &mut self.tracks {
+            tracks.observe(self.written, board, row, input);
+        }
     }
 
     pub fn block(&mut self, mut row: Row, samples: &[Output]) {

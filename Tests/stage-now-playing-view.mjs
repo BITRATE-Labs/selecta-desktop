@@ -86,7 +86,7 @@ await component(
       const rows = await paint({ width, decks: pair, bright: width === 1920 });
       assert.deepEqual(
         rows.map((r) => r.text),
-        ["1", "Midnight Circuit", "DJ Second", "2", "Echo Chamber", "DJ First"],
+        ["1", "Midnight Circuit", "Second", "2", "Echo Chamber", "First"],
       );
       assert.equal(rows[1].color, "#39dce2");
       assert.equal(rows[4].color, "#ff9853");

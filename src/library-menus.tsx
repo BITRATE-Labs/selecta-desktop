@@ -126,11 +126,13 @@ export function Flyout({
   at,
   label,
   close,
+  parent,
   children,
 }: {
   at: Point;
   label: string;
   close: () => void;
+  parent?: HTMLDialogElement | null;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -162,18 +164,22 @@ export function Flyout({
         close();
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(":modal")) {
+      if (
+        e.key === "Escape" &&
+        (parent?.matches(":modal") || !document.querySelector(":modal"))
+      ) {
         e.preventDefault();
+        e.stopPropagation();
         close();
       }
     };
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", escape, true);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", escape, true);
     };
-  }, [close]);
+  }, [close, parent]);
   return createPortal(
     <dialog
       className="libraryMenu"
@@ -187,7 +193,7 @@ export function Flyout({
     >
       <div>{children}</div>
     </dialog>,
-    document.body,
+    parent ?? document.body,
   );
 }
 

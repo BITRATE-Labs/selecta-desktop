@@ -1,12 +1,18 @@
 # Controller profiles
 
-Selecta recognizes DDJ-FLX4, DDJ-FLX6, DDJ-FLX6-GT and [DDJ-FLX10](DDJ-FLX10.md) MIDI ports on Windows. Physical response and latency still need testing on each model.
+Selecta connects automatically when you plug in a recognized USB controller. Choose the device for your speakers and headphones in **Audio**.
+
+| Compatibility | Controllers |
+| --- | --- |
+| Verified on hardware | [DDJ-FLX10](DDJ-FLX10.md) |
+| Built in, awaiting hardware confirmation | DDJ-FLX4, DDJ-FLX6, DDJ-FLX6-GT |
+| Preliminary profiles in development | DDJ-FLX2, DDJ-GRV6, DDJ-400, DDJ-1000, [XDJ-AZ](#xdj-az) |
 
 ## Connect
 
 Open **File → Controller settings**. Auto-connect uses one recognized controller. If Windows lists several or gives yours a generic name, open **MIDI ports**. Choose the input, select the model if prompted, then choose its light output or **Input only**. **Apply ports** saves the choice. **Auto-detect** returns to automatic selection.
 
-Use **Audio** to choose your sound device and output pairs. Connecting MIDI does not change your audio routing.
+The DDJ-FLX6-GT uses the DDJ-FLX6 profile. You can also use [MIDI Learn](MIDI%20Learn.md) for other controllers.
 
 ## Assign decks and check physical positions
 
@@ -14,7 +20,28 @@ Use **Deck Select → Edit assignments** to set the software deck for each physi
 
 ## Test the controls
 
-Open **Check controls** and let Selecta stop your decks if it asks. You can see the incoming messages without moving a deck. In **Beat Jump**, tap and release each pad. Check that one press and one release register per pad. The light buttons address two decks on the FLX4 and four on the FLX6 and FLX10. Select **Clear** before finishing. A successful send cannot tell you whether a light came on.
+If a control doesn’t respond, open **Check controls** and pause playback if prompted. Tap and release a pad. You should see one press and one release without moving a deck. To check the lights, pick a deck and look at the controller. Select **Clear** when you finish.
+
+## Preliminary profiles
+
+The Windows and browser apps share these mappings. Each includes Play, Cue, Sync, jog wheels, tempo, channel faders, EQ, headphone cue, pads and basic lights. These controls have been tested with MIDI messages. Physical jog response, lights and audio routing still need checking on each model.
+
+- **DDJ-FLX2** controls two decks. Load tracks from the library on screen.
+- **DDJ-400** adds browsing, loading, loop controls and cue recall on two decks.
+- **DDJ-GRV6** controls four decks. In Stems mode, pads 1 to 3 toggle vocal, instruments and drums. Pads 5 to 7 toggle their FX sends. Groove Circuit is unassigned.
+- **DDJ-1000** controls four decks and both pages of Hot Cues. The jog displays and DDJ-1000SRT are outside this profile.
+
+## XDJ-AZ
+
+Connect by USB. On the XDJ-AZ, press **Source**, select **Software Control**, then press **Load** for each deck you want to use. Loading music from another source takes that deck out of software control. [AlphaTheta’s setup guide](https://downloads.support.alphatheta.com/manuals/all-in-one-dj-systems/XDJ-AZ/html/en/000COV_en/Using_DJ_software/Using_DJ_software.htm?rhtocid=_28) covers the Windows audio driver. Select your audio outputs separately.
+
+- Turn the selector to browse tracks. Press **Load** on the destination deck. Hold **Shift** while turning to zoom the waveforms.
+- Beat Jump moves four beats, or 16 with **Shift**. The 4 and 8 Beat buttons loop those lengths. The pads follow Hot Cue, both Beat Loop and Beat Jump pages, Key Shift and Pad FX. The Slip Loop bank sends Pad FX to third-party software.
+- The jog displays show the playback position and cue marker. Selecta sends deck and pad lights. The XDJ-AZ controls its own jog rings and Deck Select lights.
+
+Key Sync and Booth level work in the desktop app. Selecta leaves Gate Cue, microphone switches and effects without a matching control unassigned. The profile sends no track titles or waveforms to the main display and still needs testing on hardware.
+
+## Browse and load
 
 Turn Browse to select a track and press its deck's Load button. In a list sorted by **#**, the next track is then selected. **Select the next track after loading** in Settings, Controller turns this off. Use **MIDI Learn** for [a spare fader or another controller](MIDI%20Learn.md). The replacement takes over from the original. Fader start is off by default.
 

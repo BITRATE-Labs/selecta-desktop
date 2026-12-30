@@ -44,6 +44,7 @@ type Stroke = {
   key?: string;
   code?: string;
   button?: number;
+  buttons?: number;
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
@@ -52,6 +53,10 @@ type Stroke = {
   getModifierState?: (key: string) => boolean;
 };
 export function baseCode(e: Stroke) {
+  // Some embedded views report an auxiliary press as middle while the
+  // depressed button mask still identifies a single side button.
+  if (e.button === 1 && (e.buttons === 8 || e.buttons === 16))
+    return e.buttons === 8 ? "Mouse3" : "Mouse4";
   if (e.button != null) return "Mouse" + e.button;
   const key = e.key ?? "";
   if (/^[A-Za-z]$/.test(key)) return "Key" + key.toUpperCase();
@@ -76,7 +81,9 @@ export function combo(e: Stroke) {
 }
 /** Releasing any part ends the original hold, even if focus or the layer changed. */
 export function heldKey(key: string, e: Stroke) {
-  const code = baseCode(e);
+  const code = e.button == null ? baseCode(e) : "Mouse" + e.button;
+  if (e.button === 1 && e.buttons === 0 && /(?:^|\+)Mouse[34]$/.test(key))
+    return true;
   if (e.key === "?" && key.endsWith("Slash")) return true;
   if (/^(?:Control|Meta)(Left|Right)?$/.test(code))
     return key.startsWith("Ctrl+");

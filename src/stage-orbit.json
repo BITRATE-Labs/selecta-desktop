@@ -1,6 +1,6 @@
 {
   "name": "orbit",
-  "note": "BITRATE Orbit, Advanced UV (packed) mode. Rects from orbit-video-layout.json (orbit-advanced-1080-v3, 2026-12-19). Gutters and the DMX strip stay black. Laptop alternatives (clip, real window under a transparent zone) are in docs/Stage.md.",
+  "note": "BITRATE Orbit, Advanced UV (packed) mode. Rects from orbit-video-layout.json (orbit-advanced-1080-v3, 2026-12-19). Gutters stay black. The lighting strip stays black until you choose Send DMX. See docs/Stage.md for laptop options.",
   "size": [1920, 1080],
   "background": "#000000",
   "deck_colors": ["#39dce2", "#ff9853", "#bd9aff", "#61e3a2"],
@@ -50,7 +50,7 @@
       "rect": [0, 780, 512, 300],
       "inset": 0,
       "content": "mirror",
-      "split": "dj|vj"
+      "split": "dj"
     },
     {
       "id": "deck-1",

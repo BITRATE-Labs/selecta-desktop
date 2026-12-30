@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { URL } from "node:url";
 import { parseLayout } from "../src/stage-layout.ts";
 import {
+  addMark,
+  editableLayout,
+  layoutAfterEdit,
   toUV,
   pixels,
   editZones,
@@ -14,10 +18,66 @@ import {
   assignContent,
 } from "../src/visual-geometry.ts";
 import { exportLayout, readLayout, relink } from "../src/visual-exchange.ts";
+import { assign, sceneTargets } from "../src/visual-show.ts";
 
 const orbit = JSON.parse(
   readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
 );
+test("old marks keep their setting until edited, then travel with the layout", () => {
+  const base = { id: "Selecta", content: "shader", rect: [0, 0, 1280, 720] };
+  const wave = {
+    id: "strip",
+    overlay: true,
+    content: "waveform",
+    rect: [0, 0, 1280, 90],
+  };
+  const old = { name: "Layers", size: [1280, 720], zones: [base, wave] };
+  assert.equal(editableLayout(old, false), old);
+  assert.equal(editableLayout(orbit, true), orbit);
+  const editor = editableLayout(old, true);
+  assert.equal(editor.zones.length, 3);
+  const mark = editor.zones.at(-1);
+  assert.equal(mark.id, "Selecta1");
+  assert.equal(mark.content, "mark");
+  assert.deepEqual(
+    layoutAfterEdit(
+      old,
+      editor,
+      editZones(editor, ["strip"], { waveBackground: 0 }),
+    ),
+    { ...old, zones: [base, { ...wave, waveBackground: 0 }] },
+  );
+  assert.equal(parseLayout(isolate(old, "strip")).cornerMark, false);
+  const moved = dragZones(editor, [mark.id], -120, -120, false);
+  const resized = layoutAfterEdit(
+    old,
+    editor,
+    dragZones(moved, [mark.id], 50, 60, true),
+  );
+  assert.deepEqual(
+    resized.zones.at(-1).rect,
+    mark.rect.map((n, i) => n + [-120, -120, 50, 60][i]),
+  );
+  assert.equal(parseLayout(resized).cornerMark, false);
+  assert.equal(editableLayout(resized, true), resized);
+  assert.ok(!sceneTargets(resized).includes(mark.id));
+  assert.deepEqual(assign(resized, [mark.id], "+lens"), resized);
+  assert.deepEqual(
+    readLayout(exportLayout(resized), resized.size).layout.zones,
+    resized.zones,
+  );
+  const lower = layoutAfterEdit(old, editor, moveLayer(editor, mark, -1));
+  assert.equal(lower.zones[1], mark);
+  assert.equal(lower.cornerMark, false);
+  const removed = layoutAfterEdit(old, editor, { ...editor, zones: old.zones });
+  assert.equal(editableLayout(removed, true), removed);
+  assert.equal(
+    readLayout(exportLayout(removed), removed.size).layout.cornerMark,
+    false,
+  );
+  assert.deepEqual(addMark(removed), editor);
+  assert.equal(old.zones.length, 2);
+});
 test("Unity UVs start at bottom left and round-trip fractional pixels", () => {
   assert.deepEqual(toUV([0, 0, 960, 540], orbit.size), [0, 0.5, 0.5, 1]);
   for (const rect of [

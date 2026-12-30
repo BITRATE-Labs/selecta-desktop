@@ -1,3 +1,7 @@
+.tagReview .audioId {
+  color: var(--muted);
+  user-select: text;
+}
 dialog:has(.tagReview):not(:has(.editorHeading)) {
   width: min(480px, 92vw);
 }
@@ -64,17 +68,52 @@ dialog:has(.tagReview):not(:has(.editorHeading)) {
   border-top: 1px solid #344353;
   padding-top: var(--space);
 }
+.trackSources,
 .compareCopies {
   padding-block: 6px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
+.trackSources summary,
 .compareCopies summary,
 .libraryPrivacy summary {
   color: var(--accent);
   cursor: pointer;
   padding: 6px 0;
+}
+.trackSources {
+  max-height: max(140px, 28vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.trackSources .sourceRow {
+  display: flex;
+  gap: 4px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 3px 0;
+  color: #b8c6d8;
+}
+.trackSources .sourceRow strong {
+  color: #edf4ff;
+}
+.trackSources .sourceRow button {
+  gap: 5px;
+  color: var(--accent);
+}
+.listingReview {
+  padding-block: 3px 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.listingReview .sourceRow input {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+.trackSources + [role="status"]:empty + .compareCopies {
+  margin-top: calc(-1 * var(--space, 12px));
+  border-top: 0;
 }
 .compareCopies ul {
   padding: 0;

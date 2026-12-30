@@ -25,6 +25,8 @@ pub(in crate::desk) struct Offered {
     pub key: String,
     pub title: String,
     pub folder: Vec<String>,
+    /// Local row count for the owner's permissions picker only.
+    pub entries: usize,
 }
 /// In the order of the DJ's own tree. Folders with nothing to share are left out.
 pub(in crate::desk) fn lists(catalog: &catalog::Catalog) -> Vec<Offered> {
@@ -36,12 +38,14 @@ pub(in crate::desk) fn lists(catalog: &catalog::Catalog) -> Vec<Offered> {
         key: "all".into(),
         title: "All tracks".into(),
         folder: vec![],
+        entries: 0,
     }];
     for (source, list) in catalog.public_tree() {
         let around = list.folder.iter().filter(|_| source.is_some());
         result.push(Offered {
             key: list.key.clone(),
             title: named(&list.name, "Playlist"),
+            entries: list.ids.len(),
             folder: source
                 .map(String::from)
                 .into_iter()

@@ -1,6 +1,6 @@
 # Feature flags
 
-Selecta builds in two kinds. A **release** build can hide a feature that is not yet confirmed on real hardware or accounts. A **testing** build keeps everything on. Right now every flag is on in both, so a release build hides nothing in this table. It only leaves out the **Development** menu, and the Labs features start off. Help → Diagnostics shows which kind is running.
+Selecta builds in two kinds. A **release** build can hide a feature that is not yet confirmed on real hardware or accounts. A **testing** build keeps everything on. Right now every flag is on in both, so a release build hides nothing in this table. Release builds leave out the **Development** menu. Controls under **Candidates** start off. Help → Diagnostics shows which kind is running.
 
 The only list is the table in [flags.rs](../src-tauri/src/flags.rs). The frontend asks the backend for the resolved flags once at startup (`features` request) and keeps only the type in [flags.ts](../src/flags.ts).
 

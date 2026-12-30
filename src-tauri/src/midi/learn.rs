@@ -21,6 +21,9 @@ pub struct Binding {
     pub key: Key,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reverse: bool,
+    /// This assignment was made or kept with this profile already installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) profile: Option<Model>,
 }
 
 pub(crate) fn shape(target: &str) -> Option<&'static str> {
@@ -46,10 +49,10 @@ fn alias(target: &str) -> Option<String> {
     };
     Some(format!("{deck}.{other}{id}"))
 }
-fn matches_action(a: &str, b: &str) -> bool {
+pub(super) fn matches_action(a: &str, b: &str) -> bool {
     a == b || alias(a).is_some_and(|v| v == b)
 }
-fn ticket() -> u32 {
+pub(super) fn ticket() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -124,10 +127,20 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
     static FOUR: Controls = OnceLock::new();
     static SIX: Controls = OnceLock::new();
     static TEN: Controls = OnceLock::new();
+    static TWO: Controls = OnceLock::new();
+    static GRV6: Controls = OnceLock::new();
+    static DDJ400: Controls = OnceLock::new();
+    static DDJ1000: Controls = OnceLock::new();
+    static XDJAZ: Controls = OnceLock::new();
     let cache = match model {
         Model::Flx4 => &FOUR,
         Model::Flx6 => &SIX,
         Model::Flx10 => &TEN,
+        Model::Flx2 => &TWO,
+        Model::Grv6 => &GRV6,
+        Model::Ddj400 => &DDJ400,
+        Model::Ddj1000 => &DDJ1000,
+        Model::XdjAz => &XDJAZ,
     };
     cache.get_or_init(|| {
         let mut map = BTreeMap::new();
@@ -152,15 +165,14 @@ impl Mapping {
         if !m.listening || (!m.source.is_empty() && m.source != key.port) {
             return;
         }
-        if self
-            .flx
-            .get(&key.port)
-            .is_some_and(|d| d.model().decks() == 4)
-            && matches!(
-                (key.status, key.number),
-                (0x90..=0x93, 60) | (0x92 | 0x93, 114)
-            )
-        {
+        if self.flx.get(&key.port).is_some_and(|d| {
+            let address = (key.status, key.number);
+            if d.model() == Model::XdjAz {
+                matches!(address, (0x90..=0x93, 21) | (0xb0..=0xb3, 100))
+            } else {
+                d.model().decks() == 4 && matches!(address, (0x90..=0x93, 60) | (0x92 | 0x93, 114))
+            }
+        }) {
             m.notice =
                 "Deck Select follows the order in Deck assignments. Choose another button here.";
             return;
@@ -238,6 +250,7 @@ impl Mapping {
             Binding {
                 key: c.key.clone(),
                 reverse,
+                profile: self.flx.get(&c.key.port).map(|d| d.model()),
             },
         );
         Ok(next)
@@ -276,6 +289,7 @@ impl Midi {
                     .unwrap_or_default()
             );
             result["selected"] = json!(state.routing.selected());
+            result["layout"] = json!(state.routing.layout);
         }
         result
     }
@@ -287,6 +301,9 @@ impl Midi {
         }
         if action == "inspect" {
             return Ok(self.binding_state(true));
+        }
+        if matches!(action, "keep_profile" | "use_profile") {
+            return self.choose_profile(desk, v);
         }
         let mut serial = self.serial.lock();
         if action == "open" {
@@ -314,8 +331,18 @@ impl Midi {
             let port = v["port"].as_str().unwrap_or("");
             let connected = |id: &str| self.ports.lock().iter().any(|p| p.id == id);
             match action {
-                "select" => {
+                "select" | "point" => {
                     let target = v["target"].as_str().unwrap_or("");
+                    let port = if action == "point" {
+                        ensure!(!target.is_empty(), "Choose a MIDI target");
+                        ensure!(
+                            previous.candidate.is_none(),
+                            "Finish the pending binding first"
+                        );
+                        &previous.source
+                    } else {
+                        port
+                    };
                     ensure!(
                         target.is_empty() || shape(target).is_some(),
                         "Unknown MIDI control"
@@ -372,6 +399,7 @@ impl Midi {
                     }
                     drop(pickup);
                     m.controls = next;
+                    m.check_profile(&self.path);
                     m.learn = Some(selected);
                 }
                 _ => bail!("Unknown MIDI Learn action"),
@@ -379,7 +407,7 @@ impl Midi {
         }
         *serial = Instant::now();
         drop(serial);
-        Ok(self.binding_state(true))
+        Ok(self.binding_state(action != "point"))
     }
 }
 #[cfg(test)]

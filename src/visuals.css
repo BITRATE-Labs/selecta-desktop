@@ -35,9 +35,24 @@
 .vjBar:empty {
   display: none;
 }
-.vjBar strong {
-  font-size: 1.55rem;
-  margin-right: 10px;
+.vjBar .vjReturn,
+header button[data-id="visuals"][aria-expanded="true"] {
+  color: var(--accent);
+  background: #163b3b;
+  border-color: var(--accent);
+}
+.vjBar .vjReturn {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding-inline: 0.85rem;
+  white-space: nowrap;
+  font-weight: 700;
+  min-height: 32px;
+}
+.vjBar .vjReturn:hover,
+header button[data-id="visuals"][aria-expanded="true"]:hover {
+  background: #245252;
 }
 .vjEffects,
 .vjEffects label {
@@ -313,7 +328,10 @@
   object-fit: contain;
   pointer-events: none;
 }
-.vjDesk label.streamListener {
+.vjDesk .streamListener label.check {
+  margin: 0;
+}
+.vjDesk .streamListener {
   display: flex;
   gap: 0.8rem;
   align-items: center;

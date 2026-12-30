@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { runnerImport } from "vite";
 
-globalThis.window = new EventTarget();
+globalThis.window = new globalThis.EventTarget();
 const styles = {
   name: "no-styles",
   enforce: "pre",
@@ -167,13 +167,6 @@ function context() {
         Array.from({ length: data.length / 4 }, (_, x) => [
           ...data.subarray(x * 4, x * 4 + 3),
         ]),
-      createLinearGradient: (...line) => ({
-        line,
-        stops: [],
-        addColorStop(at, color) {
-          this.stops.push([at, color]);
-        },
-      }),
     },
     { get: (o, k) => (k in o ? o[k] : () => {}) },
   );
@@ -285,22 +278,12 @@ test("RGB paints a whole tile with one fill and leaves the ghost plain", () => {
   assert.deepEqual(paint(bins(200, 160, 120), "rgb", true), ["#a8c4df"]);
 });
 
-test("only the RGB overview darkens, from its base line out to the tips", () => {
-  const data = bins(200, 160, 120);
-  // The middle stop must land on the base line: the centre, or the bottom
-  // edge when only the upper half shows.
-  for (const [half, reach] of [
-    [false, 40],
-    [true, 80],
-  ]) {
-    const [, fade, ...rest] = paint(data, "rgb", false, true, half);
-    assert.deepEqual(fade.line, [0, 0, 0, reach]);
-    assert.deepEqual(fade.stops, [
-      [0, "#0000005c"],
-      [0.5, "#00000000"],
-      [1, "#0000005c"],
-    ]);
-    assert.equal(rest.length, 0);
+test("RGB overview uses one row of solid spectral colours in either height", () => {
+  for (const half of [false, true]) {
+    const fills = paint(bins(200, 160, 120), "rgb", false, true, half);
+    assert.equal(fills.length, 1);
+    assert.equal(fills[0].length, 8);
+    assert.ok(fills[0].every((rgb) => rgb.some((channel) => channel > 0)));
   }
 });
 

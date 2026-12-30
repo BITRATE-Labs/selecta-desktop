@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { send, type Midi, type MidiModel } from "./api";
+import { midiModels, midiModelLabel, preliminary } from "./midi-models";
 type Endpoint = { label: string; id: string };
 type Choices = {
   inputs: Endpoint[];
@@ -125,9 +126,12 @@ export function MidiPorts({ m, onApply }: { m: Midi; onApply: () => void }) {
                   <option value="" disabled>
                     Choose model
                   </option>
-                  <option value="FLX4">DDJ-FLX4</option>
-                  <option value="FLX6">DDJ-FLX6 / GT</option>
-                  <option value="FLX10">DDJ-FLX10</option>
+                  {midiModels.map((id) => (
+                    <option value={id} key={id}>
+                      {midiModelLabel(id)}
+                      {preliminary(id) ? " (preliminary)" : ""}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}

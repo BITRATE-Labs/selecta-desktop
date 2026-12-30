@@ -1,0 +1,73 @@
+dialog.vault[open]:has(.vaultSharing) {
+  width: min(780px, 94vw);
+}
+.vaultSharing,
+.vaultSharing .sharingList {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 0.65em;
+}
+.vaultSharing .sharingRow {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  flex-wrap: wrap;
+}
+.vaultSharing .sharingRow > span:not(.sharingChoice),
+.vaultSharing .sharingRow > strong,
+.vaultSharing .sharingRow > p {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vaultSharing small,
+.vaultSharing p {
+  display: block;
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.45;
+}
+.vaultSharing .sharingChoice {
+  min-width: 0;
+}
+.vaultSharing .sharingChoice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.vaultSharing .sharingChoice button {
+  padding: 0.35em 0.55em;
+}
+.vaultSharing .sharingChoice button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--dark);
+  border-color: var(--accent);
+}
+.vaultSharing .sharingRow input[type="search"] {
+  width: min(100%, 16em);
+}
+.vaultSharing section.sharingList {
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+.vaultSharing .sharingList .sharingRow {
+  padding: 0.5em 0;
+  border-bottom: 1px solid var(--line);
+}
+.vaultSharing .sharingList > p {
+  padding: 0.6em 0;
+}
+.vaultSharing .sharingRow button.bare {
+  color: var(--accent);
+}
+@media (max-width: 480px) {
+  .vaultSharing .sharingChoice {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    width: 100%;
+  }
+  .vaultSharing .sharingChoice button:last-child:nth-child(3) {
+    grid-column: 1/-1;
+  }
+}

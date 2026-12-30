@@ -12,6 +12,7 @@ pub(super) mod offer;
 mod originals;
 pub(super) mod playlist_package;
 mod privacy;
+use privacy::LockSource;
 pub(crate) mod rekordbox;
 mod shelf;
 pub(super) mod single;
@@ -88,6 +89,9 @@ pub(super) struct Catalog {
     pub(super) playlist_references: Labels,
     pub(super) private_lists: BTreeSet<String>,
     private_tracks: BTreeSet<String>,
+    /// Explanations for local file locks. Never used to grant access.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    lock_sources: BTreeMap<String, LockSource>,
     /// Later versions of private files, and linked rows, each with the
     /// private track or playlist that covers it. See `privacy`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -148,6 +152,7 @@ impl Default for Catalog {
             playlist_references: HashMap::new(),
             private_lists: BTreeSet::new(),
             private_tracks: BTreeSet::new(),
+            lock_sources: BTreeMap::new(),
             private_from: BTreeMap::new(),
             unlocked_tracks: BTreeSet::new(),
             marks_for_older: BTreeSet::new(),
@@ -557,6 +562,9 @@ impl Catalog {
         if v["action"] == "duplicate" && v["key"].as_str().is_some_and(|k| self.is_private(k)) {
             self.private_lists.insert(key.clone());
         }
+        if v["action"] == "create" && v["private"] == true {
+            self.private_lists.insert(key.clone());
+        }
         self.playlist_references.extend(labels);
         // Keep the link when a playlist is deleted here. Sync can then
         // distinguish a local deletion from a new playlist on the website.
@@ -653,7 +661,7 @@ impl Plays {
 }
 
 impl Desk {
-    pub(super) fn panel(&self, v: &mut Value) {
+    pub(super) fn panel(&self, v: &mut Value, navigation: bool) {
         v["pads"] = json!(*self.pads.lock());
         let pending = *self.native.pending.lock();
         if pending.iter().any(Option::is_some) {
@@ -668,7 +676,13 @@ impl Desk {
             v["computers"] = json!(computers);
         }
         v["importing"] = json!(*self.importing.lock());
-        self.grid_jobs.lock().snapshot(v);
+        {
+            let mut jobs = self.grid_jobs.lock();
+            jobs.snapshot(v);
+            if navigation && let Some(message) = jobs.reanalysis.take() {
+                v["reanalysis"] = message.into();
+            }
+        }
         if self.scanning_music() {
             v["library_scanning"] = true.into();
         }
@@ -785,12 +799,21 @@ impl Desk {
         self.walk(i, &d, forward, hot_only)
     }
     fn walk(&self, i: usize, d: &Deck, forward: bool, hot_only: bool) -> Result<()> {
-        let stops = self.preferences.get().stops;
+        self.control(self.marker_change(i, d, forward, hot_only)?)
+    }
+    pub(super) fn marker_change(
+        &self,
+        i: usize,
+        d: &Deck,
+        forward: bool,
+        hot_only: bool,
+    ) -> Result<Change> {
+        let prefs = self.preferences.get();
         let data = self.data.lock();
         let cat = &data.catalog;
         let lines = self.phrase_lines.lock();
         let imported = cat.deck_imports(d, &lines[i]);
-        let m = shared::adjacent(
+        shared::adjacent(
             &cat.local,
             imported.iter(),
             i,
@@ -798,14 +821,12 @@ impl Desk {
             forward,
             hot_only,
             shared::Walk {
-                stops,
+                stops: prefs.stops,
+                phrase_call: prefs.phrase_call,
                 notes: cat.notes.get(&d.id.to_string()),
                 phrases: Some(&lines[i]),
             },
-        )?;
-        drop(lines);
-        drop(data);
-        self.control(m)
+        )
     }
     pub(super) fn remember_beat(&self, i: usize, id: Id, rev: u64) -> Result<()> {
         // Capture the audio position before taking the library lock. A repeated

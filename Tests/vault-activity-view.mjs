@@ -74,7 +74,8 @@ const source =
       pending.transfers[0].step="working";
       return structuredClone(pending);
     }
-    if(r.op==="progress")return {running:pending.running,bytes:0,total:0};
+    if(r.op==="progress")return {running:pending.running,bytes:0,total:0,count:pending.transfers.length,
+      up:true,complete:1,failed:0,currentSize:100,currentBytes:pending.transfers[0]?.done};
     // The account can observe a running chunk before the worker yields.
     if(r.op==="status" && yielding){
       yielding=false;
@@ -90,15 +91,17 @@ const source =
       pending.running=true;
       pending.transfers=r.ids.map((id,i)=>({id,number:i,name:"File "+i,up:true,
         step:i===0?"working":i===1?"done":"waiting",done:i===0?35:i===1?100:0,size:100,note:""}));
+      if(ask.has("slow"))await new Promise(done=>window.releaseBatch=done);
     }
     if(r.op==="keep"||r.op==="status")return structuredClone(pending);
     throw Error("Unexpected Vault operation");
   };
   window.badge=()=>document.querySelector('[data-id="vault-activity"]');
+  window.workButton=()=>document.querySelector('[data-id="background-work"]');
   window.work=id=>document.querySelector('.workPanel:popover-open [data-id="work-'+id+'"]');
   window.tip=()=>document.querySelector(".deckHint")?.textContent;
   window.where=el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
-  window.pins=()=>[...document.querySelectorAll("footer > *,.vaultSlot")].map(where);
+  window.pins=()=>[...document.querySelectorAll("footer > *,.stemSlot > button")].map(where);
 `;
 try {
   const { e, install, navigate, call, until, shot, edge, key } = desk;
@@ -106,7 +109,7 @@ try {
   const open = async (mode) => {
     await navigate("library=2&" + mode);
     await until(
-      `location.search.endsWith("&${mode}") && window.seen?.includes("plan") && !!document.querySelector("footer .vaultSlot")`,
+      `location.search.endsWith("&${mode}") && window.seen?.includes("plan") && !!window.badge?.()`,
     );
     if (mode !== "idle") await e('dispatchEvent(new Event("online"))');
   };
@@ -128,13 +131,13 @@ try {
     });
   };
   const panel = async () => {
-    await e("badge().click()");
+    await e("workButton().click()");
     await until('!!work("open-vault")');
   };
   const close = async () => {
     await key("Escape", "Escape");
     await until(
-      '!work("open-vault") && !document.querySelector("dialog[open]")',
+      '!work("open-vault") && !document.querySelector("dialog[open],.cloudLibrary")',
     );
   };
   const toggle = async (paused, control = "vault") => {
@@ -147,18 +150,24 @@ try {
 
   for (const mode of ["off", "paused"]) {
     await open(mode);
-    assert.equal(await e("!!badge()"), false);
+    assert.equal(await e("!!badge().dataset.paused"), mode === "paused");
     assert.deepEqual(await e("seen"), ["plan"]);
     await e('document.querySelector("[data-id=background-work]").click()');
     await until('!!work("open-vault")');
-    assert.ok(await e('!work("vault")'));
+    if (mode === "paused") {
+      assert.equal(await e('work("vault").innerText'), "Resume");
+      await e('work("vault").click()');
+      await until('work("vault").innerText==="Pause"');
+      assert.deepEqual(await e("edits"), [{ paused: false }]);
+      assert.deepEqual(await e("holds"), []);
+    } else assert.ok(await e('!work("vault")'));
     await close();
   }
 
   await open("idle");
   await e('document.querySelector("[data-id=background-work]").click()');
   await until('!!work("vault")');
-  assert.equal(await e("!!badge()"), false);
+  assert.equal(await e("!!badge().dataset.running"), false);
   await toggle(true, "all");
   await e('dispatchEvent(new Event("online"))');
   await e("new Promise(done=>setTimeout(done,1650))");
@@ -188,16 +197,31 @@ try {
   await e(
     'snap.stems={available:true,decks:n8(()=>null),activity:{cpu:8}};snap.token++;dispatchEvent(new Event("desk-changed"))',
   );
-  await until('!!document.querySelector("[data-id=stem-activity]")');
+  await until("!!workButton()?.dataset.stems");
   assert.deepEqual(await e("pins()"), before);
   assert.ok(
     await e(
-      'document.querySelector("[data-id=stem-activity]").ariaLabel==="Generating stems" && badge().ariaLabel==="Open background work"',
+      'document.querySelectorAll(".stemSlot > button").length === 2 && workButton().ariaDescription.includes("8% of total CPU") && badge().ariaDescription.includes("Checking whole library")',
+    ),
+  );
+  assert.ok(
+    await e(
+      'getComputedStyle(badge().querySelector("path")).stroke.startsWith("rgb") && !badge().querySelector("linearGradient,radialGradient")',
     ),
   );
   await shot("vault-and-stems");
   await panel();
   await toggle(true);
+  await until('badge().ariaDescription.includes("Sync paused")');
+  // Stems still own the orbit until their worker goes idle.
+  assert.ok(
+    await e(
+      'workButton().getAnimations({subtree:true}).some(a=>a.playState==="running")',
+    ),
+  );
+  await e(
+    'snap.stems.activity=null;snap.token++;dispatchEvent(new Event("desk-changed"))',
+  );
   await until('badge().ariaDescription==="Sync paused"');
   assert.ok(
     await e(
@@ -244,7 +268,7 @@ try {
   assert.deepEqual(await e("edits"), []);
   assert.equal(await e('seen.filter(op=>op==="keep").length'), 1);
   await e("finish()");
-  await until("!badge() && !tip()");
+  await until('badge().ariaDescription==="Cloud storage" && !tip()');
   assert.deepEqual(await e("pins()"), before);
   assert.ok(await e("!seen.includes('progress')"));
 
@@ -277,13 +301,43 @@ try {
   assert.deepEqual(await e("edits"), []);
   await until('badge()?.ariaDescription.includes("Uploading to Vault")');
   await e("finish()");
-  await until("!badge()");
+  await until('badge().ariaDescription==="Cloud storage"');
+
+  // The native keep call normally blocks until the entire batch completes.
+  await open("slow");
+  await until("!!window.resume");
+  // The earlier exercise left a Vault pane visible. Return to the library
+  // so closing Background work leaves no transfer view on screen.
+  await e('document.querySelector(".current [data-source=all]").click()');
+  await until('!document.querySelector(".vaultBar")');
+  await e("resume()");
+  await until("!!window.releaseBatch");
+  assert.ok(await e("!seen.includes('progress')"));
+  await panel();
+  await until(
+    'work("vault")?.parentElement.innerText.includes("1 of 7 files complete")',
+  );
+  await e("pending.transfers[0].done=63");
+  await until(
+    'work("vault")?.parentElement.innerText.includes("63% of current file")',
+  );
+  await shot("vault-live-counts");
+  await e('work("open-vault").click()');
+  await until(
+    'document.querySelector("[data-id=vault-transfers]")?.innerText.includes("1 of 7 files complete · 63% of current file")',
+  );
+  await close();
+  const polls = await e('seen.filter(op=>op==="progress").length');
+  await e("new Promise(done=>setTimeout(done,650))");
+  assert.equal(await e('seen.filter(op=>op==="progress").length'), polls);
+  await e("finish();releaseBatch()");
+  await until('badge().ariaDescription==="Cloud storage"');
 
   await open("fail");
   await until("badge()?.dataset.problem==='true'");
   assert.equal(await e("badge().getAnimations({subtree:true}).length"), 0);
-  await panel();
-  await e('work("open-vault").click()');
+  assert.ok(await e('!badge().querySelector(".stemRibbon,.vaultRibbon")'));
+  await e("badge().click()");
   await until(
     'document.querySelector(".vaultPolicy")?.innerText.includes("List unavailable")',
   );

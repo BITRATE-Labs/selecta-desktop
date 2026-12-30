@@ -2,9 +2,12 @@
 //! The renderer receives neither the authorization code nor the session grant.
 use crate::oauth::{self, Provider};
 use anyhow::{Context, Result, ensure};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde::Deserialize;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 use zeroize::Zeroizing;
 
 struct Session {
@@ -12,7 +15,25 @@ struct Session {
     until: Instant,
 }
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
-static SIGNING_IN: Mutex<()> = Mutex::new(());
+static ACCOUNT: Mutex<()> = Mutex::new(());
+static OVERRIDE_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Don't let a new browser grant replace the account during a transfer.
+pub(crate) fn account() -> Result<MutexGuard<'static, ()>> {
+    ACCOUNT
+        .try_lock()
+        .context("Finish the current SoundCloud request first.")
+}
+
+pub(crate) fn testing_grant() -> bool {
+    std::env::var_os("SELECTA_SOUNDCLOUD_ACCESS_TOKEN").is_some()
+}
+
+pub(crate) fn configured() -> bool {
+    testing_grant()
+        || (std::env::var_os("SELECTA_SOUNDCLOUD_CLIENT_ID").is_some()
+            && std::env::var_os("SELECTA_SOUNDCLOUD_CLIENT_SECRET").is_some())
+}
 
 fn checked(value: String) -> Result<Zeroizing<String>> {
     let value = Zeroizing::new(value);
@@ -44,7 +65,9 @@ impl Session {
 }
 
 pub(crate) fn token() -> Result<Zeroizing<String>> {
-    if let Ok(raw) = std::env::var("SELECTA_SOUNDCLOUD_ACCESS_TOKEN") {
+    if !OVERRIDE_OFF.load(Ordering::Acquire)
+        && let Ok(raw) = std::env::var("SELECTA_SOUNDCLOUD_ACCESS_TOKEN")
+    {
         return checked(raw);
     }
     let mut session = SESSION.lock();
@@ -52,15 +75,14 @@ pub(crate) fn token() -> Result<Zeroizing<String>> {
         return Ok(valid.access.clone());
     }
     *session = None;
-    anyhow::bail!("Connect to SoundCloud to browse your playlists.")
+    anyhow::bail!("Connect with SoundCloud to continue.")
 }
 
 pub(crate) fn connect() -> Result<()> {
-    let _guard = SIGNING_IN
-        .try_lock()
-        .context("Finish signing in to SoundCloud in your browser.")?;
+    let _guard = account()?;
     if let Ok(raw) = std::env::var("SELECTA_SOUNDCLOUD_ACCESS_TOKEN") {
         checked(raw)?;
+        OVERRIDE_OFF.store(false, Ordering::Release);
         return Ok(());
     }
     let config = "SoundCloud sign-in needs a local app registration. Configure the client ID and secret or import a playlist file.";
@@ -75,6 +97,22 @@ pub(crate) fn connect() -> Result<()> {
     );
     let session = Session::parse(&body)?;
     *SESSION.lock() = Some(session);
+    Ok(())
+}
+
+/// Caller holds the account lock. Remove local access even when revocation
+/// fails. An externally issued test grant does not belong to this app.
+pub(crate) fn disconnect() -> Result<()> {
+    OVERRIDE_OFF.store(true, Ordering::Release);
+    let Some(session) = SESSION.lock().take() else {
+        return Ok(());
+    };
+    let endpoint = url::Url::parse("https://api.soundcloud.com/disconnect")?;
+    let response = crate::https::bytes(&endpoint, Some(&[]), Some(&session.access), 4096);
+    ensure!(
+        matches!(response, Ok((204, _))),
+        "Disconnected here. Remove Selecta in SoundCloud’s connected apps to finish revoking access."
+    );
     Ok(())
 }
 

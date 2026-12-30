@@ -101,6 +101,7 @@ type Props = {
   songs: Map<string, Song>;
   close: () => void;
   range?: { start: number; end: number };
+  verified?: number[];
 };
 
 function titleFor(meta: Review, songs: Map<string, Song>, id: string) {
@@ -116,6 +117,7 @@ export const Tracklist = memo(function Tracklist({
   songs,
   close,
   range,
+  verified,
 }: Props) {
   const key = meta.name;
   const [indices, allow] = useState<number[]>();
@@ -157,7 +159,9 @@ export const Tracklist = memo(function Tracklist({
     end <= frames;
   const groups = new Map<string, number[]>();
   const choices: { index: number; label: string }[] = [];
+  const confirmed = verified && new Set(verified);
   const allowed = (indices ?? []).filter((index) => {
+    if (confirmed && !confirmed.has(index)) return false;
     const song = songs.get(meta.passages[index].id);
     return !song?.privateTrack && !song?.privateList;
   });

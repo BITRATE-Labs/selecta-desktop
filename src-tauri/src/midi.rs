@@ -2,11 +2,17 @@
 mod bench;
 #[cfg(test)]
 mod browser;
+mod ddj;
 pub mod feedback;
 pub mod flx10;
 mod flx4;
 mod flx6;
 mod profile;
+#[cfg(test)]
+mod tests_ddj;
+#[cfg(test)]
+mod tests_xdj_az;
+mod xdj_az;
 use profile::Model;
 mod assignments;
 mod learn;
@@ -17,6 +23,7 @@ mod sweep;
 #[cfg(test)]
 mod tests_flx6;
 mod trace;
+mod upgrade;
 pub(crate) use runtime::Setting;
 pub use runtime::{Nav, Preferences};
 #[cfg(test)]
@@ -47,6 +54,8 @@ pub(crate) use pickup::{board_axis, local_axis};
 #[derive(Default, Serialize)]
 pub struct Mapping {
     pub controls: BTreeMap<String, learn::Binding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upgrade: Option<upgrade::Review>,
     routing: routing::Routing,
     learn: Option<learn::Session>,
     #[serde(skip)]
@@ -88,14 +97,38 @@ impl Mapping {
                 .target(&self.flx.get(&key.port)?.native(key, &wire)?.target, true),
         )
     }
+    // A physical pad carries its mode and page on the wire. Learn replaces
+    // the routed action, so retain those bits for pad-to-pad bindings only.
+    fn pad_bank(&self, key: &Key) -> Option<(u8, u8)> {
+        let wire = flx10::Wire::plain(key.number, 127);
+        let pad = self.flx.get(&key.port)?.native(key, &wire)?;
+        Self::is_pad(&pad.target).then_some(pad.bank).flatten()
+    }
+    fn is_pad(target: &str) -> bool {
+        let Some((_, action)) = target.split_once('.') else {
+            return false;
+        };
+        ["padhold", "shiftpad", "pad"].iter().any(|p| {
+            action
+                .strip_prefix(p)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'8']))
+        })
+    }
     fn overridden(&self, native: &str) -> bool {
+        self.replaced(native, None)
+    }
+    fn replaced(&self, native: &str, bank: Option<(u8, u8)>) -> bool {
         if self.controls.is_empty() {
             return false;
         }
-        if self
-            .controls
-            .contains_key(&self.routing.target(native, true))
-        {
+        let covers = |target: &str| {
+            self.controls.get(target).is_some_and(|binding| {
+                // Generic keys follow the on-screen mode. A factory pad has
+                // a distinct note per bank, and replaces just that bank.
+                bank.is_none_or(|b| self.pad_bank(&binding.key).is_none_or(|v| v == b))
+            })
+        };
+        if covers(&self.routing.target(native, true)) {
             return true;
         }
         let Some((letter, action)) = native.split_once('.') else {
@@ -105,7 +138,7 @@ impl Mapping {
             return false;
         };
         let side = if p % 2 == 0 { "left" } else { "right" };
-        self.routing.active[p % 2] == p && self.controls.contains_key(&format!("{side}.{action}"))
+        self.routing.active[p % 2] == p && covers(&format!("{side}.{action}"))
     }
     /// The controller joins or leaves the mix here. Buttons that are down do
     /// nothing more until they are let go. Switches and layers are not held.
@@ -146,7 +179,12 @@ impl Mapping {
         if let Some((target, binding)) = self.controls.iter().find(|(_, b)| b.key == k) {
             let shape = learn::shape(target)?;
             let button = shape != "axis";
-            if button && (old == down || (!down && shape != "hold")) {
+            let bank = if Self::is_pad(target) {
+                self.pad_bank(&k)
+            } else {
+                None
+            };
+            if button && (old == down || (!down && shape != "hold" && bank.is_none())) {
                 return None;
             }
             let mut g = Gesture {
@@ -158,7 +196,7 @@ impl Mapping {
                     wire.amount
                 },
                 down,
-                bank: None,
+                bank,
                 fine: wire.fine,
             };
             self.routing.route(&mut g, false);
@@ -181,10 +219,10 @@ impl Mapping {
             && self.overridden("d.fader");
         if fader_start
             || sample_fader
-            || self.overridden(&g.target)
+            || self.replaced(&g.target, g.bank.filter(|_| Self::is_pad(&g.target)))
             || g.target
                 .split_once(".pad")
-                .is_some_and(|(side, slot)| self.overridden(&format!("{side}.padhold{slot}")))
+                .is_some_and(|(side, slot)| self.replaced(&format!("{side}.padhold{slot}"), g.bank))
         {
             return None;
         }

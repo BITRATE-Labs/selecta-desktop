@@ -182,10 +182,12 @@ try {
       b.map((row) => row.tabs),
       name + " pad mode buttons moved",
     );
-    if (width === 1920 && text === 100) {
-      assert.ok(a[0].tools < 110);
-      assert.ok(jump[0].bank < a[0].bank);
-    }
+    assert.deepEqual(
+      jump.map((row) => row.bank),
+      b.map((row) => row.bank),
+      name + " Jump and Hot Cue should fill the same space",
+    );
+    if (width === 1920 && text === 100) assert.ok(a[0].tools < 110);
     await e("layers(-1,-1)");
     await until(
       '!document.querySelector(".deck[data-jog], .stacked [data-jog]")',

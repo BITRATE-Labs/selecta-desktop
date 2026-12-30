@@ -17,6 +17,7 @@ import { beatportFolder, parentFolders, searchFrom } from "./playlist-tree";
 import { roomLists, type ElsewhereList } from "./shared-browser";
 import { turn } from "./browse-focus";
 import { beside, personKey } from "./source-sections";
+import { historyGroup, historyKey } from "./history-library";
 import {
   useSourceEntries,
   groupKey,
@@ -223,7 +224,7 @@ export function useSources(
       if (query) search(null);
       // The knob goes on from here.
       aim(section + key);
-      if (open && folds.get(section + key) === false)
+      if (open && !(folds.get(section + key) ?? key !== "history"))
         save((last) => ({ ...last, [section + key]: true }));
       want(section + key);
     },
@@ -253,6 +254,7 @@ export function useSources(
       }
       if (practice.some((l) => l.key === key))
         parents.push(section + "you", "practice");
+      if (historyKey(key)) parents.push(section + "history", historyGroup(key));
       const set = lib.beatport?.lists.find((l) => l.key === key);
       if (set)
         parents.push(section + "beatport", "bp-group-" + beatportFolder(set));

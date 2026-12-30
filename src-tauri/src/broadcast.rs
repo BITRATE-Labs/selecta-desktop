@@ -31,6 +31,10 @@ pub const SERVER: &str = "rtmp://ingest.vrcdn.live/live";
 pub type Block = [[f32; 2]; 480];
 pub const TAP_BLOCKS: usize = 20;
 
+pub fn valid_fps(fps: u32) -> bool {
+    matches!(fps, 15 | 20 | 24 | 25 | 30)
+}
+
 pub fn video_size(kbps: u32) -> Option<(u32, u32)> {
     match kbps {
         2500 | 3000 | 3500 => Some((1280, 720)),
@@ -295,6 +299,7 @@ impl Broadcast {
         audio: Receiver<Block>,
         width: u32,
         height: u32,
+        fps: u32,
         kbps: u32,
     ) -> Result<Self> {
         Self::run(
@@ -304,7 +309,7 @@ impl Broadcast {
             Size {
                 width,
                 height,
-                fps: 30,
+                fps,
                 kbps,
             },
         )
@@ -321,7 +326,7 @@ impl Broadcast {
             "Use a bounded master tap."
         );
         ensure!(
-            video_size(size.kbps) == Some((size.width, size.height)) && size.fps == 30,
+            video_size(size.kbps) == Some((size.width, size.height)) && valid_fps(size.fps),
             "Choose a supported stream format."
         );
         let stream = Self {

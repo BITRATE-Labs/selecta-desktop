@@ -291,7 +291,7 @@ export function rgbOverview(
   };
 }
 
-type Swings = { bins: Uint8Array; detail?: Uint8Array; top: number };
+type Swings = { bins: Uint8Array; detail?: Uint8Array; top?: number };
 const swings = new WeakMap<Uint8Array, Swings>();
 const signed = (v: number) =>
   (Math.max(-127, v - 128) * Math.abs(v - 128)) / 127 ** 2;
@@ -303,14 +303,20 @@ export function keepSwings(
   detail?: Uint8Array,
 ) {
   if (!bins?.length || bins.length * 2 !== raw.length) return;
-  const trace = detail ?? bins;
+  swings.set(raw, { bins, detail });
+}
+// Only a magnified, gain-corrected signed trace needs the amplitude histogram.
+// Keep it off the initial desk and worker paths for the other colour modes.
+function swingTop(source: Swings) {
+  if (source.top != null) return source.top;
+  const trace = source.detail ?? source.bins;
   const seen = new Uint32Array(129);
   for (let i = 0; i < trace.length; i += 2)
     seen[Math.max(Math.abs(trace[i] - 128), Math.abs(trace[i + 1] - 128))]++;
   let top = 127;
   for (let left = 0.005 * (trace.length / 2); top > 1; top--)
     if ((left -= seen[top]) < 0) break;
-  swings.set(raw, { bins, detail, top: (top / 127) ** 2 });
+  return (source.top = (top / 127) ** 2);
 }
 // Compare both the four peak bytes and the two signed extremes of each bin.
 // The last byte of an unfinished picture is status, never part of the drawing.
@@ -418,7 +424,7 @@ export function swingColumn(raw: Uint8Array, scale = 1, reference = raw) {
   if (!known) return;
   const bins = known.detail ?? known.bins,
     ratio = bins.length / known.bins.length,
-    { top } = swings.get(reference) ?? known;
+    top = scale > 1 ? swingTop(swings.get(reference) ?? known) : 1;
   // Raise a quiet track no further than its own loudest moments allow.
   const reach = 0.9 * Math.max(1, Math.min(scale, 1 / top));
   const level = (v: number) => Math.max(-1, Math.min(1, reach * signed(v)));
@@ -470,6 +476,9 @@ const reachOf = (levels: number[], gain = 1) =>
 const usualReach = reachOf(usualLevels);
 type TrackScale = { gain: number; levels: number[]; reach: number[] };
 const scales = new WeakMap<Uint8Array, TrackScale>();
+// Packed band values are bytes. Decode their fourth powers once instead of
+// repeating three exponentiations for every bin of every arriving picture.
+const energy = Float64Array.from({ length: 256 }, (_, value) => value ** 4);
 const loudest = (values: number[]) =>
   values.sort((a, b) => a - b)[Math.floor(0.95 * values.length)] ?? 0;
 // One visual scale for the entire edit. Do not pump the wave up and down
@@ -487,9 +496,9 @@ function trackScale(raw: Uint8Array) {
     const power = [0, 0, 0];
     const end = Math.min(n, start + stride);
     for (let at = start * 4; at < end * 4; at += 4) {
-      const a = raw[at + 1] ** 4,
-        b = raw[at + 2] ** 4,
-        c = raw[at + 3] ** 4;
+      const a = energy[raw[at + 1]],
+        b = energy[raw[at + 2]],
+        c = energy[raw[at + 3]];
       const mag =
         (0.12 * raw[at] ** 2 + 1.53 * Math.sqrt(a + b + c)) / (255 * 255);
       sum += mag * mag;

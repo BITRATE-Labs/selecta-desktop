@@ -259,6 +259,7 @@ mod tests {
             id: Id([id; 32]),
             start,
             end,
+            bars: 0.,
         }
     }
     fn draft(start: u64, end: u64, labels: &[(usize, &str)]) -> Draft {

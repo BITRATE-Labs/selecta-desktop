@@ -20,12 +20,7 @@ pub enum Flag {
 
 // Same order as Flag: name, menu label, release default, testing default.
 const TABLE: [(&str, &str, bool, bool); 7] = [
-    (
-        "flx",
-        "Pioneer DDJ-FLX4, FLX6 and FLX10 profiles",
-        true,
-        true,
-    ),
+    ("flx", "Built-in DDJ controller profiles", true, true),
     ("asio", "ASIO output", true, true),
     ("steamvr", "SteamVR headset display", true, true),
     ("beatport_signin", "Beatport sign-in", true, true),
@@ -82,6 +77,7 @@ fn development(release: bool, distribution: Option<&str>, debug: bool, version: 
 
 pub fn desktop_report(root: &Path, app_dir: &Path) -> Value {
     let mut info = report(root);
+    info["candidate"] = json!(crate::candidate::active());
     info["development"] = json!(development(
         release(),
         option_env!("SELECTA_DISTRIBUTION"),

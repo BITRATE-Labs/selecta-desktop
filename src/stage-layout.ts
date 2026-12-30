@@ -21,6 +21,7 @@ export const contents = [
   "mirror",
   "window",
   "chrome",
+  "mark",
   // The DJ's camera. The layout says how it looks, never which camera it is.
   "webcam",
   // Reserved: parsed and shown as a labelled placeholder.
@@ -77,11 +78,16 @@ export type Zone = {
   scroll: "left" | "down";
   /** Stream a selected deck or follow the two loudest decks in the mix. */
   waveStyle: "standard" | "stream" | "mix";
+  /** Only the dark backing, independent of the waveform and its titles. */
+  waveBackground?: number;
   /** ring: which piece of the strip this zone shows, left to right. */
   part: number;
   parts: number;
   titles: "audible" | "always" | "never";
   display: "standard" | "track" | "playing";
+  artSize: number;
+  titleScale: number;
+  titleLines: number;
   text: string;
   src: string;
   effects: VisualEffect;
@@ -119,6 +125,8 @@ export type Zone = {
 };
 export type Layout = {
   name: string;
+  /** False once a layout manages its own Selecta mark, even after removal. */
+  cornerMark?: false;
   streamPreset?: boolean;
   sceneMix?: SceneMix;
   w: number;
@@ -137,6 +145,32 @@ const quad = (v: unknown): v is [number, number, number, number] =>
 type RawZone = Record<string, unknown>;
 type Report = (message: string) => void;
 type Rect = [number, number, number, number];
+// Four bars at full height plus room for their glow within the layer's clip.
+export const markBox = [49, 48] as const;
+export function markRect(w: number, h: number, legacy = false): Rect {
+  const scale = Math.max(h, (w * 9) / 16) / 480;
+  // Retain the corner's original offsets in units of the 24px logo.
+  const right = 2.05 * 24 - 16.5,
+    bottom = 1.25 * 24;
+  const unit = legacy
+    ? scale
+    : Math.min(
+        scale,
+        w / (right + markBox[0] / 2),
+        h / (bottom + markBox[1] / 2),
+      );
+  const width = markBox[0] * unit,
+    height = markBox[1] * unit;
+  const x = w - right * unit - width / 2,
+    y = h - bottom * unit - height / 2;
+  return [
+    legacy ? x : Math.max(0, x),
+    legacy ? y : Math.max(0, y),
+    width,
+    height,
+  ];
+}
+
 const whole = (n: unknown): n is number =>
   finite(n) && Number.isInteger(n) && n >= 0;
 
@@ -210,6 +244,10 @@ function deckFor(z: RawZone, at: Report) {
   return deck;
 }
 
+export function defaultWaveBackground(style: string) {
+  return style === "mix" || style === "stream" ? 0.75 : 1;
+}
+
 function waveform(z: RawZone, content: Content, at: Report) {
   const deck = deckFor(z, at);
   const beats = z.beats ?? (content === "deck" ? 8 : 16);
@@ -221,11 +259,18 @@ function waveform(z: RawZone, content: Content, at: Report) {
   const waveStyle = z.waveStyle ?? "standard";
   if (waveStyle !== "standard" && waveStyle !== "stream" && waveStyle !== "mix")
     at('waveStyle must be "standard", "stream" or "mix".');
+  const { waveBackground } = z;
+  if (
+    waveBackground !== undefined &&
+    (!finite(waveBackground) || waveBackground < 0 || waveBackground > 1)
+  )
+    at("waveBackground must be between 0 and 1.");
   return {
     deck,
     beats: finite(beats) ? beats : 16,
     scroll: scroll === "down" ? "down" : "left",
     waveStyle: waveStyle as Zone["waveStyle"],
+    waveBackground: waveBackground as number | undefined,
   } as const;
 }
 
@@ -237,6 +282,31 @@ function strip(z: RawZone, content: Content, at: Report) {
   return {
     part: whole(part) ? part : 0,
     parts: whole(parts) && parts >= 1 ? parts : 1,
+  };
+}
+
+export const trackCardDefaults = {
+  artSize: 0.18,
+  titleScale: 1,
+  titleLines: 2,
+};
+
+function cardSettings(z: RawZone, at: Report) {
+  const {
+    artSize = trackCardDefaults.artSize,
+    titleScale = trackCardDefaults.titleScale,
+    titleLines = trackCardDefaults.titleLines,
+  } = z;
+  if (!finite(artSize) || artSize < 0 || artSize > 0.4)
+    at("artSize must be between 0 and 0.4.");
+  if (!finite(titleScale) || titleScale < 0.65 || titleScale > 1.5)
+    at("titleScale must be between 0.65 and 1.5.");
+  if (!whole(titleLines) || titleLines < 1 || titleLines > 3)
+    at("titleLines must be 1, 2 or 3.");
+  return {
+    artSize: artSize as number,
+    titleScale: titleScale as number,
+    titleLines: titleLines as number,
   };
 }
 
@@ -252,6 +322,7 @@ function captions(z: RawZone, content: Content, at: Report) {
     at("text must be up to 80 characters.");
   else if (content === "text" && !text.trim()) at("needs some text.");
   return {
+    ...cardSettings(z, at),
     titles: titles as Zone["titles"],
     display: display as Zone["display"],
     text: typeof text === "string" ? text : "",
@@ -618,6 +689,9 @@ export function parseLayout(input: unknown): Layout {
   if (problems.length) throw Error(problems.join("\n"));
   return {
     name: typeof o.name === "string" ? o.name : "layout",
+    ...((o.cornerMark === false || zones.some((z) => z.content === "mark")) && {
+      cornerMark: false as const,
+    }),
     ...(w === 1280 &&
       h === 720 &&
       o.streamPreset === true && { streamPreset: true }),

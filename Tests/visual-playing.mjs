@@ -74,10 +74,14 @@ export async function checkPlaying({ suite, desk, open, asked, says }) {
   await click('[data-agent="visuals.open"]');
   await expect('!!document.querySelector(".vjVisuals")');
   await click(editor);
-  await click(".vlList .vlItem:last-child .vlPick");
+  await click('.vlItem:has([aria-label="Hide layer Playing1"]) .vlPick');
   await e(
     `[...document.querySelectorAll(".vlInspector button")].find(b=>b.innerText==="Remove layer").click()`,
   );
+  await expect(
+    'document.querySelector("dialog[open] p")?.textContent.includes("Playing1")',
+  );
+  await click("dialog[open] .vlDelete");
   await expect(ready);
   same(desk.shows.simple.layout.zones.length, 2);
   same(actions("solo_dj").at(-1).name, "Solo Three");

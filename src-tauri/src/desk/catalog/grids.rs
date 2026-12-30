@@ -3,7 +3,7 @@
 //! else this computer does. It never moves a deck, writes a music file or
 //! touches the live clip cache.
 use super::*;
-use selecta_desk::grids::{fill, wanted};
+use selecta_desk::grids::{fill, refill, retry_candidate, wanted};
 use selecta_engine::rhythm::Measured;
 use std::{
     cell::Cell,
@@ -17,6 +17,13 @@ const LOAD: u16 = 55;
 /// Each save makes the window read the whole library again.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(500);
+const UNAVAILABLE: &str = "Reanalysis needs a local audio file in your library.";
+
+struct Measurements {
+    grid: Option<Measured>,
+    // The outer option says whether the key was requested.
+    key: Option<Option<&'static str>>,
+}
 
 impl Catalog {
     /// Up to 0.8.0 any saved edit made the tempo the DJ's own, also the
@@ -43,8 +50,43 @@ impl Catalog {
         let key = id.to_string();
         self.sources().any(|s| s.items.contains_key(&key))
     }
+    fn can_reanalyze(&self, id: Id) -> bool {
+        !self.linked_row(id) && !self.retired(id) && !self.beatport.unavailable.contains(&id)
+    }
 }
 impl Desk {
+    fn reanalysis_job(&self, id: Id) -> Result<(Entry, [bool; 2])> {
+        let data = self.data.lock();
+        ensure!(
+            !self.demo_ids.contains(&id)
+                && !self.practice_ids.contains(&id)
+                && data.catalog.can_reanalyze(id),
+            UNAVAILABLE
+        );
+        let entry = self.lib.lookup(id)?;
+        let job = retry_candidate(entry, data.catalog.local.get(&id));
+        ensure!(
+            job.1.contains(&true),
+            "Kept the current grid and key. To adjust the beatgrid, open Grid & cues."
+        );
+        Ok(job)
+    }
+
+    pub(in crate::desk) fn reanalyze(&self, id: Id) -> Result<Value> {
+        self.mode.lock().session()?;
+        let (entry, _) = self.reanalysis_job(id)?;
+        ensure!(preload::local_file(&entry.path), UNAVAILABLE);
+        let mut jobs = self.grid_jobs.lock();
+        let queued = jobs.request(id);
+        Ok(json!(if jobs.user_paused {
+            "Reanalysis queued. Resume track analysis in Background work."
+        } else if queued {
+            "Reanalysis queued."
+        } else {
+            "Reanalysis already queued."
+        }))
+    }
+
     // A deck load or an edit can finish a queued job before its turn.
     // Check both sources of user overrides before doing any file work.
     pub(super) fn pending_measurements(&self, id: Id) -> Option<(Entry, [bool; 2])> {
@@ -66,6 +108,17 @@ impl Desk {
             .filter(|id| !catalog.linked_row(*id))
             .collect()
     }
+    fn next_analysis(&self, read: &mut Option<u64>) -> (Option<Id>, bool) {
+        let generation = self.generation.load(Ordering::Acquire);
+        if *read != Some(generation) && !self.grid_jobs.lock().user_paused {
+            let ids = self.unmeasured();
+            self.grid_jobs.lock().add(ids);
+            *read = Some(generation);
+        }
+        let mut jobs = self.grid_jobs.lock();
+        let next = jobs.up_next();
+        (next, next.is_some_and(|id| jobs.requested(id)))
+    }
     pub(in crate::desk) fn analyze_tracks(self: &Arc<Self>) -> Result<()> {
         let weak = Arc::downgrade(self);
         thread::Builder::new()
@@ -74,13 +127,7 @@ impl Desk {
                 let mut read = None;
                 let mut unsaved: Option<Instant> = None;
                 while let Some(desk) = weak.upgrade() {
-                    let generation = desk.generation.load(Ordering::Acquire);
-                    if read != Some(generation) && !desk.grid_jobs.lock().user_paused {
-                        let ids = desk.unmeasured();
-                        desk.grid_jobs.lock().add(ids);
-                        read = Some(generation);
-                    }
-                    let next = desk.grid_jobs.lock().up_next();
+                    let (next, explicit) = desk.next_analysis(&mut read);
                     if unsaved.is_some_and(|t| next.is_none() || t.elapsed() > SAVE_EVERY) {
                         unsaved = None;
                         desk.save_soon();
@@ -90,7 +137,13 @@ impl Desk {
                         desk.grid_jobs.lock().paused = changed.is_none();
                     }
                     if changed == Some(true) {
-                        unsaved.get_or_insert_with(Instant::now);
+                        if explicit {
+                            // The DJ is waiting for this result, even with a long backlog.
+                            unsaved = None;
+                            desk.save_soon();
+                        } else {
+                            unsaved.get_or_insert_with(Instant::now);
+                        }
                     }
                     drop(desk);
                     if changed.is_none() {
@@ -107,13 +160,41 @@ impl Desk {
     /// the same track comes again.
     pub(super) fn analyze(&self, id: Id, headroom: impl Fn(u64) -> bool) -> Option<bool> {
         // Browsing must not wake a network drive or fetch from a cloud folder.
-        let job = self.pending_measurements(id);
-        let Some((entry, [need_grid, need_key])) =
-            job.filter(|(e, _)| preload::local_file(&e.path))
-        else {
-            self.grid_jobs.lock().done(id);
-            return Some(false);
+        let requested = self.grid_jobs.lock().requested(id);
+        let job = if requested {
+            self.reanalysis_job(id)
+        } else {
+            self.pending_measurements(id).context(UNAVAILABLE)
         };
+        let (entry, fields) = match job {
+            Ok(job) if preload::local_file(&job.0.path) => job,
+            other => {
+                let mut jobs = self.grid_jobs.lock();
+                // A click may have promoted an automatic job during lookup.
+                if !requested && jobs.requested(id) {
+                    return None;
+                }
+                if jobs.done(id) && requested {
+                    jobs.reanalysis = Some(
+                        other
+                            .err()
+                            .map_or_else(|| UNAVAILABLE.into(), |e| e.to_string()),
+                    );
+                }
+                return Some(false);
+            }
+        };
+        let measured = self.measure_track(&entry, fields, headroom)?;
+        Some(self.finish_analysis(&entry, fields, requested, measured))
+    }
+
+    /// None means the worker yielded and must retry the same file.
+    fn measure_track(
+        &self,
+        entry: &Entry,
+        [need_grid, need_key]: [bool; 2],
+        headroom: impl Fn(u64) -> bool,
+    ) -> Option<Result<Measurements>> {
         let seconds: f64 = entry
             .meta
             .get("TotalTime")
@@ -147,7 +228,7 @@ impl Desk {
         let measured = selecta_room::scheduler::behind(|| {
             // Many files do not say how long they are.
             let limit = (Entry::MEASURED.1 * HZ) as usize;
-            let clip = decode_bounded_while(&entry, limit, &current)?;
+            let clip = decode_bounded_while(entry, limit, &current)?;
             let grid = if need_grid {
                 rhythm::detect(&clip.peaks, Clip::peak_stride(clip.frames()), clip.frames())
             } else {
@@ -156,16 +237,70 @@ impl Desk {
             let key = need_key.then(|| tonality::estimate(&clip.data, &current));
             if current() && self.music_idle() {
                 let idle = beatport::music::polled(|| self.music_idle());
-                self.alike.offer(id, &clip, &idle);
+                self.alike.offer(entry.id, &clip, &idle);
             }
-            anyhow::Ok((grid.and_then(|a| range.measured(a)), key))
+            anyhow::Ok(Measurements {
+                grid: grid.and_then(|a| range.measured(a)),
+                key,
+            })
         });
-        if short.get() {
-            return None;
+        (!short.get()).then_some(measured)
+    }
+
+    fn finish_analysis(
+        &self,
+        entry: &Entry,
+        fields: [bool; 2],
+        requested: bool,
+        measured: Result<Measurements>,
+    ) -> bool {
+        let id = entry.id;
+        let mut jobs = self.grid_jobs.lock();
+        let explicit = jobs.requested(id);
+        if explicit && !requested && measured.is_ok() && fields.contains(&false) {
+            // A request joined an automatic pass after work began. A key-only
+            // pass cannot satisfy a new grid request, or vice versa. Keep the
+            // same job at the front only if it needs the other measurement.
+            drop(jobs);
+            if let Ok((_, wanted)) = self.reanalysis_job(id)
+                && wanted
+                    .into_iter()
+                    .zip(fields)
+                    .any(|(want, tried)| want && !tried)
+            {
+                return false;
+            }
+            jobs = self.grid_jobs.lock();
         }
-        let (grid, key) = measured.unwrap_or((None, Some(None)));
-        let accepted = self.grid_jobs.lock().done(id);
-        Some(accepted && self.keep_measured(id, grid.as_ref(), key))
+        if !jobs.done(id) {
+            return false;
+        }
+        drop(jobs);
+        if !explicit {
+            let Measurements { grid, key } = measured.unwrap_or(Measurements {
+                grid: None,
+                key: Some(None),
+            });
+            return self.keep_measured(id, grid.as_ref(), key);
+        }
+        let (changed, notice) = match measured {
+            Err(_) => (
+                false,
+                "Could not read the audio. Check the local file and try again.",
+            ),
+            Ok(Measurements { grid, key }) => {
+                let data = self.data.lock();
+                let mut entries = self.lib.entries.write();
+                match entries.get_mut(&id) {
+                    Some(e) if data.catalog.can_reanalyze(id) && e.path == entry.path => {
+                        refill(e, data.catalog.local.get(&id), fields, grid.as_ref(), key)
+                    }
+                    _ => (false, UNAVAILABLE),
+                }
+            }
+        };
+        self.grid_jobs.lock().reanalysis = Some(notice.into());
+        changed
     }
     /// Values the DJ or a linked library set meanwhile win.
     pub(super) fn keep_measured(

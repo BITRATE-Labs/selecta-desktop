@@ -17,6 +17,7 @@ export function drawLogoBars(
   ctx: CanvasRenderingContext2D,
   state: typeof stillBars,
   scale: number,
+  spectrum?: Float32Array,
 ) {
   ctx.translate(3.8 - 16.5, -12);
   ctx.transform(1, 0, Math.tan((-16 * Math.PI) / 180), 1, 0, 0);
@@ -29,7 +30,31 @@ export function drawLogoBars(
       ctx.fill();
     }
   };
-  if (light > 0.01) {
+  if (spectrum) {
+    // Bass, low mids, high mids and treble. Use one small edge and one
+    // additive fill per bar. The static lettering stays at full contrast.
+    row();
+    const cuts = [0, 6, 14, 22, 30];
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < state.length; i++) {
+      const bar = state[i];
+      let level = 0;
+      for (let j = cuts[i]; j < cuts[i + 1]; j++)
+        level = Math.max(level, spectrum[j] || 0);
+      const gain = Math.min(0.83, light * 0.56 + level * 0.54);
+      if (gain < 0.015) continue;
+      ctx.fillStyle = ctx.strokeStyle = bar.color;
+      ctx.beginPath();
+      ctx.roundRect(bar.x, bar.y, 4, bar.height, 0.85);
+      ctx.globalAlpha = gain * 0.22;
+      ctx.stroke();
+      ctx.globalAlpha = gain;
+      ctx.fill();
+    }
+    return;
+  }
+  if (scale > 0 && light > 0.01) {
     ctx.shadowColor = "rgba(150,120,255," + light + ")";
     ctx.shadowBlur = 4 * scale;
     row();

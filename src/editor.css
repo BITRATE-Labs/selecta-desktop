@@ -1,18 +1,16 @@
 dialog:has(.editorHeading) {
   --edge: clamp(12px, 1.5vw, 22px);
+  --pop-inset: var(--edge);
+  --pop-top: var(--edge);
   --space: clamp(8px, 1.6vh, 15px);
   --well: #0b1018;
   --control: max(29px, 1.95em);
   background: #161c25;
   border-color: #435064;
-  padding: var(--edge);
   width: min(1120px, max(870px, 74vw), 96vw);
   max-width: 96vw;
   /* Keep the waveform under the pointer when its marker opens a taller card. */
   margin-block: max(4px, (100vh - var(--bar) - 900px) / 2) auto;
-  scrollbar-gutter: stable;
-  /* Keep a selected marker above the sticky save bar. */
-  scroll-padding-bottom: calc(var(--control) + 2 * var(--space) + 2px);
   font-size: 1.3rem;
   /* Held at the top. Centred, every line that comes or goes below would move
      the waveform under the pointer. */
@@ -20,8 +18,14 @@ dialog:has(.editorHeading) {
   margin-top: var(--top);
   max-height: calc(100vh - var(--bar) - var(--top) - 8px);
 }
-dialog:has(.editorHeading) .popHead {
+dialog:has(.editorHeading) > .popHead {
   margin: 0 0 var(--space);
+}
+.popHead:has(.editorHeading) + .popScroll {
+  scrollbar-gutter: stable;
+  padding-bottom: var(--edge);
+  /* Keep a selected marker above the sticky save bar. */
+  scroll-padding-bottom: calc(var(--control) + 2 * var(--space) + 2px);
 }
 .editorHeading,
 .editorRail,
@@ -36,7 +40,6 @@ dialog:has(.editorHeading) .popHead {
 .editorHeading {
   flex: 1;
   gap: 12px;
-  margin-right: 10px;
   flex-wrap: wrap;
 }
 .editorMeta {
@@ -99,19 +102,38 @@ dialog .editorMeta label:focus-within input:not([type="checkbox"]) {
   font-size: 1.8rem;
   white-space: nowrap;
 }
-dialog:has(.editorHeading) button {
+dialog:has(.editorHeading) :where(.editorWorkspace, .editorHeading) button {
   padding: 4px 9px;
   min-height: var(--control);
 }
-dialog:has(.editorHeading) .popHead button {
-  min-height: 28px;
-  padding: 4px 6px;
-  border-color: transparent;
-  box-shadow: none;
-  background: transparent;
+.editorHeading .tabs {
+  gap: 0;
+  flex: none;
+  align-self: stretch;
 }
-dialog:has(.editorHeading) .popHead button:hover {
-  background: #424d60;
+.editorHeading .tabs button {
+  font-size: 1em;
+  font-weight: 600;
+  flex: none;
+}
+.editorHeading .tabs button[aria-pressed="true"] {
+  background: #1e303d;
+}
+.reviewCueTimes {
+  max-width: 34em;
+}
+.reviewCueTimes p {
+  line-height: 1.5;
+  margin: 0 0 1em;
+}
+.reviewCueTimes > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reviewCueTimes .bare {
+  margin-right: auto;
 }
 .editorWorkspace,
 .editorGrid,
@@ -142,10 +164,23 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   font-variant-numeric: tabular-nums;
   color: #e4ecf5;
 }
-.gridSource code {
-  margin-left: auto;
-  font-size: 0.92em;
-  user-select: text;
+.gridComparison {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  border-top: 1px solid #303b4a;
+  padding-top: 8px;
+}
+.gridChanges:empty {
+  display: none;
+}
+.gridChanges > :is(small, [role="alert"]) {
+  display: block;
+  padding-block: 4px;
+}
+.gridChanges .gridMarkerChoice + .gridMarkerChoice {
+  border-top: 1px solid #334049;
 }
 .editorGrid time,
 .editorCues time {
@@ -336,11 +371,26 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   padding: 0 6px;
   font-weight: 650;
 }
-.editorRail > div:nth-child(2) button:nth-child(2) {
+.editorRail .stepGrid button:nth-child(2) {
   order: 1;
 }
-.editorRail > button {
+.editorRail .zoomGrid {
   margin-left: auto;
+}
+.setDownbeat [data-id="pin-grid"] {
+  background: #193b3e;
+  border-color: #418984;
+  color: #91fff0;
+}
+.editorRail .tempoScale {
+  font-weight: 600;
+  color: var(--muted);
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.editorRail .zoomCount {
+  text-align: center;
+  min-width: 2ch;
 }
 .editorHint {
   color: var(--muted);
@@ -473,6 +523,14 @@ dialog .editorRail .tempoScale input {
   .editorRail {
     padding-block: 4px;
   }
+  /* Keep the metadata on one row below the actions at large text sizes. */
+  :root:is([data-text="large"], [data-text="largest"]) .editorMeta {
+    order: 1;
+    flex-basis: 100%;
+  }
+  :root[data-text="largest"] .editorActions {
+    position: static;
+  }
 }
 @media (max-width: 1020px) {
   dialog:has(.editorHeading) button {
@@ -587,11 +645,15 @@ dialog .editorRail .tempoScale input {
   gap: 6px;
   flex-wrap: wrap;
   padding: 6px 10px;
-  background: #15272d;
-  border-radius: 4px;
+  background: #131b24;
+  border-left: 2px solid var(--accent);
 }
 .gridMarkerChoice strong {
   margin-right: auto;
+}
+.gridMarkerChoice .cueOffset {
+  margin-right: auto;
+  color: var(--amber);
 }
 .gridMarkerChoice button[aria-pressed="true"] {
   color: var(--accent);

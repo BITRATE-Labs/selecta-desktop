@@ -1,4 +1,5 @@
 import { PhysicalRange } from "./physical";
+import { midiModelLabel, preliminary } from "./midi-models";
 import { useRef, useEffect, useState } from "react";
 import {
   act,
@@ -231,8 +232,11 @@ export function ControllerProfile({
       <header>
         <Icon name="midi" size={21} />
         <strong>
-          {profile.model ? "DDJ-" + profile.model : "DDJ-FLX4 / 6 / 10"}
+          {profile.model ? midiModelLabel(profile.model) : "DJ controller"}
         </strong>
+        {profile.model && preliminary(profile.model) && (
+          <small>Preliminary profile</small>
+        )}
         <span className={"hardwareStatus" + (online ? " present" : "")}>
           {online?.includes("simulated")
             ? "Simulated input"
@@ -247,6 +251,12 @@ export function ControllerProfile({
                   : "Manual MIDI"}
         </span>
       </header>
+      {profile.model === "XDJ-AZ" && (
+        <p>
+          On the XDJ-AZ, choose Source → Software Control and press Load on each
+          deck you want to use. Choose your outputs in Audio.
+        </p>
+      )}
       <fieldset disabled={!!turn} className="flxOptions">
         <label className="check">
           <input
@@ -265,7 +275,7 @@ export function ControllerProfile({
             checked={settings.feedback}
             onChange={(e) => change({ feedback: e.target.checked })}
           />
-          {profile.model === "FLX10"
+          {profile.model === "FLX10" || profile.model === "XDJ-AZ"
             ? "Lights & jog screens"
             : "Controller lights"}
         </label>
@@ -301,16 +311,22 @@ export function ControllerProfile({
         )}
       {profile.notice && <p className="bad">{profile.notice}</p>}
       <details>
-        <summary>Fader start and jog sensitivity</summary>
-        <label className="check faderOption">
-          <input
-            type="checkbox"
-            data-id="flx-fader"
-            checked={settings.fader_start}
-            onChange={(e) => change({ fader_start: e.target.checked })}
-          />
-          Enable fader start
-        </label>
+        <summary>
+          {profile.model === "XDJ-AZ"
+            ? "Jog sensitivity"
+            : "Fader start and jog sensitivity"}
+        </summary>
+        {profile.model !== "XDJ-AZ" && (
+          <label className="check faderOption">
+            <input
+              type="checkbox"
+              data-id="flx-fader"
+              checked={settings.fader_start}
+              onChange={(e) => change({ fader_start: e.target.checked })}
+            />
+            Enable fader start
+          </label>
+        )}
         {turn ? (
           <div className="reading">
             <p role="status">Turn one jog wheel once</p>

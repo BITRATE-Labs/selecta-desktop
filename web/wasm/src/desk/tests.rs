@@ -328,6 +328,91 @@ fn disconnecting_the_desktop_preserves_local_and_vault_matches_in_either_order()
 }
 
 #[test]
+fn cloud_rejected_import_does_not_relabel_other_playlists() -> Result<()> {
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    let id = "waiting:0123456789abcdef";
+    let request = |title: &str| {
+        json!({
+            "cmd":"playlist", "action":"create", "ids":[id], "name":"Reference",
+            "labels":{(id):{"title":title}, "extra":{"title":"Ignored"}}
+        })
+    };
+    desk.request(request("First"))?;
+    assert!(desk.request(request("Second")).is_err());
+    let shelf = desk.shelf.lock();
+    assert_eq!(shelf.playlist_references.len(), 1);
+    assert_eq!(shelf.playlist_references[id]["title"], "First");
+    Ok(())
+}
+
+#[test]
+fn cloud_lists_are_tab_only_and_indexing_does_not_request_audio() -> Result<()> {
+    let (a, _) = study(0)?;
+    let (b, _) = study(1)?;
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    desk.request(json!({"cmd":"add_rows","vault":true,"index":true,"rows":[a,b]}))?;
+    desk.request(json!({"cmd":"add_rows","rows":[b]}))?;
+    assert!(desk.request(json!({"cmd":"grid_next"}))?.is_null());
+    assert_eq!(desk.request(json!({"cmd":"wanted"}))?, json!([]));
+    let key = "mine-cloud-123";
+    let list =
+        json!({"key":key,"name":"Tab only","ids":[a.id,b.id],"rows":["one","two"],"folder":[]});
+    let mount =
+        json!({"cmd":"cloud","action":"replace","key":key,"expected":null,"list":list,"labels":{}});
+    assert_eq!(desk.request(mount.clone())?, true);
+    let edit = json!({"cmd":"playlist","action":"rename","key":key,"name":"From this tab"});
+    assert!(desk.request(edit.clone()).is_err());
+    desk.request(json!({"cmd":"cloud","action":"configure","edit":true}))?;
+    desk.request(edit)?;
+    assert_eq!(desk.request(mount)?, false);
+    let changes = desk.request(json!({"cmd":"cloud","action":"changes"}))?;
+    assert_eq!(changes["lists"][0]["list"]["name"], "From this tab");
+    let (_, saved) = desk.store().unwrap();
+    let text = String::from_utf8(saved.clone())?;
+    assert!(
+        !text.contains("From this tab") && !text.contains(key) && !text.contains(&a.id.to_string())
+    );
+    let reopened = Desk::open(b"", b"", &saved, b"[]")?;
+    assert!(reopened.core.lib.lookup(b.id).is_ok());
+    Ok(())
+}
+
+#[test]
+fn cloud_preparation_rejects_stale_positions_and_ignores_local_copies() -> Result<()> {
+    let (a, _) = study(0)?;
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    desk.request(json!({"cmd":"add_rows","vault":true,"index":true,"rows":[a]}))?;
+    let read = json!({"cmd":"cloud","action":"prepared","id":a.id});
+    assert!(desk.request(read.clone())?.is_null());
+    desk.request(json!({"cmd":"cloud","action":"hydrate","row":a}))?;
+    let before = desk.request(read.clone())?;
+    let mut after = before.clone();
+    after["marks"]["grid"] = json!(12.25);
+    after["cues"] = json!([{"key":"pad","name":"Entry","kind":"cue","at":360,"slot":0,"end":null,"memory":true}]);
+    let mut apply = json!({"cmd":"cloud","action":"prepare","expected":before,"preparation":after,"length":360,"id":a.id});
+    assert!(desk.request(apply.clone()).is_err());
+    assert_eq!(desk.request(read.clone())?, before);
+    apply["length"] = json!(10_000_000);
+    assert_eq!(desk.request(apply.clone())?, true);
+    assert!(desk.request(apply)?.is_null());
+    assert_eq!(desk.request(read.clone())?, after);
+    desk.request(json!({"cmd":"cloud","action":"configure","edit":true}))?;
+    desk.request(json!({"cmd":"cues","action":"note","id":a.id,"text":"visit","was":""}))?;
+    assert_eq!(
+        desk.request(json!({"cmd":"cloud","action":"changes"}))?["tracks"],
+        json!([])
+    );
+    desk.timing_changed(a.id);
+    assert_eq!(
+        desk.request(json!({"cmd":"cloud","action":"changes"}))?["tracks"],
+        json!([a.id])
+    );
+    desk.request(json!({"cmd":"add_rows","rows":[a]}))?;
+    assert!(desk.request(read)?.is_null());
+    Ok(())
+}
+
+#[test]
 fn vault_cannot_replace_or_redirect_an_explicit_deck_load() -> Result<()> {
     let (row, _) = study(1)?;
     let mut desk = Desk::open(b"", b"", b"", b"[]")?;
@@ -602,6 +687,40 @@ fn marker_browser_put_and_undo_persist_without_an_audio_device() -> Result<()> {
         json!({"track":"Track text"})
     );
     assert_eq!(catalog["local"], json!({}));
+    Ok(())
+}
+
+#[test]
+fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<()> {
+    let (row, clip) = study(1)?;
+    let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+    let id = Id([101; 32]);
+    let offer = json!({"borrowed":row,"side":1,"analysis":null});
+    let p = desk.clip_begin(clip.data.len())?;
+    // SAFETY: the page writes the same number of complete stereo frames.
+    unsafe { std::ptr::copy_nonoverlapping(clip.data.as_ptr().cast(), p, clip.data.len() * 2) };
+    desk.clip_fill(clip.data.len())?;
+    desk.clip_end(id, &clip.wave(), &serde_json::to_vec(&offer)?)?;
+    let borrowed = desk.request(json!({"cmd":"borrowed_row","id":id,"side":1}))?;
+    assert_eq!(borrowed["path"], "");
+    assert!(borrowed["meta"].is_null());
+    assert!(desk.core.lib.lookup(id).is_err());
+    assert!(desk.core.lib.borrowed_entry(0, id).is_none());
+    let select = Change::select(1, id, row.marks, 0);
+    desk.request(json!({"cmd":"control","change":select}))?;
+    for _ in 0..200 {
+        desk.render(128, 0.);
+    }
+    let d = desk.core.mode.lock().session()?.planned().decks[1];
+    assert!(d.ready() && d.id == id);
+    assert_eq!(desk.waveform(id)?, clip.wave());
+    assert!(desk.core.lib.borrowed_entry(1, id).is_none());
+    assert!(desk.core.lib.cached(id).is_none());
+    assert!(desk.core.lib.lookup(id).is_err());
+    assert!(
+        desk.request(json!({"cmd":"control","change":select}))
+            .is_err()
+    );
     Ok(())
 }
 

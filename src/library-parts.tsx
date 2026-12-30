@@ -14,11 +14,14 @@ import {
 export { contribute };
 import type { RoomSource } from "./shared-browser";
 import { isComputer } from "./computer-rows";
+import { sourceAccess } from "./playable-sources";
 import { offline } from "./computers";
 import { addTracks, removeRows } from "./track-selection";
 import { OpenTags } from "./tag-review";
 import { OpenTrackTags } from "./track-tag-editor";
 import { taggable } from "./track-tags";
+import { Analysis } from "./waiting-tempo";
+import { canReanalyze, reanalysisStatus } from "./reanalysis";
 import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import { useState, type ReactNode, useContext } from "react";
@@ -27,6 +30,7 @@ import {
   letter,
   cssSide,
   send,
+  show,
   complain,
   type Song,
   type Library,
@@ -34,26 +38,26 @@ import {
   type Side,
 } from "./api";
 import { browserMusic } from "./browser-music";
-import { recordingCopies, recordingStats } from "./recording-copies";
-import { callBP, OpenBeatport, info } from "./beatport";
+import { tracksFor } from "./library-tracks";
+import { openStore, OpenBeatport, info } from "./beatport";
+import { savedChoice, suggestedId } from "./beatport-choice";
 import type { Point } from "./crate";
 import { saveAddition } from "./track-drag";
 import { supplied } from "./elsewhere";
 import { withAdditions } from "./playlist-additions";
 import { playlistTracks } from "./library-notes";
-import { folderTree } from "./folder-tree";
 import { exactId, rowSource } from "./rekordbox";
 import { practiceLists } from "./demo-library";
 import { links, type Playlist } from "./music";
 import { Icon } from "./icons";
 import { OpenSampler } from "./sample-editor";
-import { elsewhere, providerReference } from "./deck-drop";
+import { providerReference } from "./deck-drop";
 import { Flyout, PlaylistPicker } from "./library-menus";
 
 export { Columns, ListEdit, type EditList } from "./library-menus";
 export { SourceTree } from "./library-source-tree";
 
-export const folder = (path: string) => path.replace(/[/\\][^/\\]+$/, "");
+export { folder } from "./library-tracks";
 const catalogCache = new WeakMap<Library, ReturnType<typeof buildIndex>>();
 export function libraryIndex(lib: Library) {
   let index = catalogCache.get(lib);
@@ -62,63 +66,6 @@ export function libraryIndex(lib: Library) {
     catalogCache.set(lib, index);
   }
   return index;
-}
-// Playlist edits keep the same song objects. Do not walk every path and
-// compare recording metadata again just to move one playlist row.
-const trackIndexes = new WeakMap<Song[], ReturnType<typeof buildTracks>>();
-function buildTracks({
-  songs,
-  demos,
-  practice,
-  catalog,
-  recording_matches,
-}: Library) {
-  const roots = catalog?.beatport?.roots;
-  const copies = recordingCopies(
-    songs.filter((t) => !elsewhere(t)),
-    recording_matches,
-  );
-  const stats = recordingStats(copies, catalog?.replaced);
-  const rows = stats.rows(songs);
-  const builtIn = new Set([...demos, ...(practice ?? [])]);
-  const local = rows.filter(
-    (t) => !builtIn.has(t.id) && !t.unavailable && !t.remote,
-  );
-  const added = browserMusic.selectaFiles
-    ? local.flatMap(({ path }) => path.match(/^[^/]+(?=\/)/)?.[0] ?? [])
-    : roots;
-  return {
-    demos,
-    practice,
-    roots,
-    builtIn,
-    local,
-    stats,
-    rows,
-    replaced: catalog?.replaced,
-    copies,
-    recording_matches,
-    tree: folderTree(
-      local,
-      [...new Set(added)].filter((name) => name !== "Added files"),
-    ),
-    folders: [...new Set(local.map((t) => folder(t.path)))].sort(),
-  };
-}
-function tracksFor(lib: Library) {
-  const cached = trackIndexes.get(lib.songs);
-  if (
-    cached &&
-    cached.demos === lib.demos &&
-    cached.practice === lib.practice &&
-    cached.recording_matches === lib.recording_matches &&
-    cached.replaced === lib.catalog?.replaced &&
-    cached.roots === lib.catalog?.beatport?.roots
-  )
-    return cached;
-  const tracks = buildTracks(lib);
-  trackIndexes.set(lib.songs, tracks);
-  return tracks;
 }
 function buildIndex(lib: Library) {
   const { stats, rows, copies, builtIn, local, tree, folders } = tracksFor(lib);
@@ -377,8 +324,41 @@ function sharedPlaylistPicker({ room, bulk, song, close }: TrackActions) {
   );
 }
 
+function Reanalyze({ song, close }: Pick<TrackActions, "song" | "close">) {
+  const analysis = useContext(Analysis);
+  const queued = !!analysis?.requested?.has(song.id);
+  const status = reanalysisStatus(
+    song,
+    queued,
+    analysis?.now === song.id,
+    !!analysis?.paused,
+  );
+  return (
+    <>
+      {status && <small role="status">{status}</small>}
+      <button
+        type="button"
+        className="bare"
+        data-id="reanalyze-track"
+        data-hint="Check the beatgrid and key again. Keeps your edits, cues and any playing deck unchanged."
+        disabled={queued}
+        onClick={() => {
+          close();
+          void send<string>("analysis", { action: "reanalyze", id: song.id })
+            .then(show)
+            .catch(complain);
+        }}
+      >
+        <Icon name="waves" size={14} />
+        Reanalyze
+      </button>
+    </>
+  );
+}
+
 function trackTools({
   song,
+  lib,
   bulk,
   put,
   close,
@@ -432,6 +412,9 @@ function trackTools({
             {bulk ? "Review track info…" : "Edit track info…"}
           </button>
         )}
+      {!bulk && !browserMusic.selectaFiles && canReanalyze(song, lib) && (
+        <Reanalyze song={song} close={close} />
+      )}
       {!song.unavailable && !song.remote && (
         <button
           type="button"
@@ -602,13 +585,22 @@ function availableTrack(actions: TrackActions) {
           Unlock this version
         </button>
       )}
-      {song.privateList && <small>Protected by a private playlist</small>}
+      {(song.privateList || song.privateTrack) && (
+        <small className="lockReason">
+          {song.lockReason ||
+            (song.privateList
+              ? "Protected by a private playlist"
+              : "Private track")}
+        </small>
+      )}
     </>
   );
 }
 
 function trackDetails(actions: TrackActions, removeRow: ReactNode) {
   const { song, playlist, occurrence, openBeatport, close } = actions;
+  const listing = savedChoice(localStorage, song);
+  const storeId = suggestedId(song, listing);
   return (
     <>
       {playlist?.overlay &&
@@ -627,24 +619,18 @@ function trackDetails(actions: TrackActions, removeRow: ReactNode) {
             Remove local addition
           </button>
         )}
-      {song.beatport && /^[1-9]\d{0,9}$/.test(song.beatport.id) && (
+      {storeId && (
         <button
           className="bare"
           onClick={() => {
-            const id = song.beatport!.id;
             close();
-            if (browserMusic.selectaFiles)
-              window.open(
-                "https://www.beatport.com/track/-/" + id,
-                "_blank",
-                "noopener,noreferrer",
-              );
-            else
-              void callBP("open", { page: "store", track: id }).catch(complain);
+            openStore(storeId);
           }}
         >
           <Icon name="disc" size={14} />
-          Open in Beatport
+          {listing || song.beatport
+            ? "Open in Beatport"
+            : "Open suggested Beatport link"}
         </button>
       )}
       {song.beatport && openBeatport && (
@@ -695,14 +681,14 @@ function hiddenActions(actions: TrackActions) {
   );
 }
 
-function vaultActions(
-  { at, close, bulk, song }: TrackActions,
-  downloads: string[],
-) {
+function vaultActions(actions: TrackActions, downloads: string[]) {
+  const { at, close, bulk, song } = actions;
   return (
     <Flyout at={at} label="Vault track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        {!bulk && loadButtons(actions)}
+        {playlistPicker(actions)}
         <button
           type="button"
           className="bare"
@@ -716,7 +702,7 @@ function vaultActions(
           Keep {downloads.length > 1 ? downloads.length + " tracks " : ""}on
           this computer
         </button>
-        {!bulk && song.vaultFile && <CheckRelease song={song} close={close} />}
+        {!bulk && <CheckRelease song={song} close={close} />}
       </div>
     </Flyout>
   );
@@ -728,7 +714,7 @@ function keepTracksButton(
 ) {
   return (
     keepInVault &&
-    (bulk ?? [song]).some((t) => !t.unavailable && !t.remote) && (
+    (bulk ?? [song]).some((t) => sourceAccess(t).canKeep) && (
       <button
         type="button"
         className="bare"
@@ -737,8 +723,12 @@ function keepTracksButton(
         onClick={() => {
           close();
           keepInVault({
-            name: bulk ? bulk.length + " tracks" : song.title,
-            ids: (bulk ?? [song]).map((t) => t.id),
+            name: bulk
+              ? bulk.filter((t) => sourceAccess(t).canKeep).length + " tracks"
+              : song.title,
+            ids: (bulk ?? [song])
+              .filter((t) => sourceAccess(t).canKeep)
+              .map((t) => t.id),
           });
         }}
       >

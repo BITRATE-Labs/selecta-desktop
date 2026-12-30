@@ -255,7 +255,7 @@ export function AudioSetup({
 
   const outputs = useAudioRoute(s, tab === "devices");
   return (
-    <Pop title="Audio" close={close} closeId="bus-close">
+    <Pop title="Audio" close={close} closeId="bus-close" scrollBody>
       {outputs.prompt}
       <OutputNav s={s} tab={tab} choose={choose} />
       {(tab === "master" || tab === "phones") && (

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "./icons";
 import { bindingName, targets, modeOf } from "./midi-targets";
+import { similar } from "./setting-language";
 export { zoneName } from "./midi-targets";
 
 export type Input = {
@@ -26,6 +27,7 @@ export type Selection = {
 };
 export type MapStatus = {
   selected?: number[];
+  layout?: { left: number[]; right: number[] };
   session: Selection | null;
   ports: { id: string; label: string }[];
   bindings: Record<string, Input>;
@@ -93,6 +95,27 @@ export function Address({
 }
 
 export const zones = ["", "left", "right", ..."abcdefgh", "mix"];
+const switches = ["mix.nextleft", "mix.nextright"];
+const isDirect = (k: string) => /^mix\.select(left|right)[1-8]$/.test(k);
+const ordered = [
+  ...switches,
+  ...targets.filter(isDirect),
+  ...targets.filter((k) => !switches.includes(k) && !isDirect(k)),
+];
+function matchesBinding(needle: string, k: string, label: string) {
+  const text = (
+    label +
+    " " +
+    k +
+    (switches.includes(k) || isDirect(k)
+      ? " switch swap cycle select layer change decks button"
+      : "")
+  ).toLowerCase();
+  const words = text.split(/[^a-z0-9]+/);
+  return needle
+    .split(/\s+/)
+    .every((t) => text.includes(t) || words.some((w) => similar(t, w)));
+}
 function hiddenPad(status: MapStatus, k: string, assigned: boolean) {
   if (!k.includes(".pad")) return false;
   if (modeOf(k) === "button" && !status.bindings[k] && assigned) return true;
@@ -112,12 +135,26 @@ export function Bindings({
   const [kind, filter] = useState("assigned");
   const selected = status.session?.target;
   const needle = search.toLowerCase().trim();
-  const byName = targets
-    .filter((k) => !zone || k.startsWith(zone + "."))
+  const byName = ordered
+    .filter(
+      (k) =>
+        !zone ||
+        k.startsWith(zone + ".") ||
+        k === "mix.next" + zone ||
+        (isDirect(k) && k.startsWith("mix.select" + zone)),
+    )
     .flatMap((k) => {
       const binding = custom(status, k),
         factory = native(status, k);
       const entry = binding || factory;
+      if (
+        isDirect(k) &&
+        !binding &&
+        !status.layout?.[
+          k.startsWith("mix.selectleft") ? "left" : "right"
+        ].includes(Number(k.slice(-1)))
+      )
+        return [];
       if (hiddenPad(status, k, !!entry)) return [];
       if (
         (kind === "factory" && (!factory || binding)) ||
@@ -135,13 +172,7 @@ export function Bindings({
       const label2 = entry ? device(status, entry) + " · " + wire(entry) : "";
       if (
         needle &&
-        !needle
-          .split(/\s+/)
-          .every((s) =>
-            (label + " " + label2 + " " + origin + " " + k)
-              .toLowerCase()
-              .includes(s),
-          )
+        !matchesBinding(needle, k, label + " " + label2 + " " + origin)
       )
         return [];
       return [{ k, label, entry, label2, origin, binding }];

@@ -124,6 +124,31 @@ test("the private margin is fixed across text changes, but absent on short and o
   }
 });
 
+test("an overview keeps its peaks through cue arrival and a warm reload", () => {
+  const audio = new Canvas(),
+    marks = new Canvas();
+  const painter = new Painter(audio, marks);
+  const current = { ...lane, overview: true, span: lane.length };
+  const cleared = [];
+  audio.ctx.clearRect = () => cleared.push("audio");
+  marks.ctx.clearRect = () => cleared.push("marks");
+  const draw = (change, bins) => {
+    cleared.length = 0;
+    Object.assign(current, change);
+    painter.setup({ ...current }, bins);
+    painter.draw(undefined, 0);
+    return [...cleared];
+  };
+  assert.deepEqual(draw({}, new Uint8Array(40)), ["audio", "marks"]);
+  assert.deepEqual(draw({ cue: 150, beat: 33, grid: 35 }), ["marks"]);
+  assert.deepEqual(draw({ rev: 2 }), []);
+  assert.deepEqual(draw({}, new Uint8Array(80)), ["audio"]);
+  assert.deepEqual(draw({ text: 1.5 }), ["marks"]);
+  assert.deepEqual(draw({ scale: 1.5 }), ["audio", "marks"]);
+  assert.equal(marks.width, audio.width);
+  assert.deepEqual(draw({ h: 28 }), ["audio", "marks"]);
+});
+
 test("a stopped deck repaints for a changed note or look without measuring at every frame", () => {
   const painter = new Painter(new Canvas());
   const current = {

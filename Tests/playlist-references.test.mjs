@@ -148,6 +148,30 @@ test("a track that only its private playlist covers has no lock to remove", () =
   assert.equal(songs[0].inheritedLock, false);
   // The other file can be unlocked explicitly without removing the list lock.
   assert.equal(songs[1].inheritedLock, true);
+  assert.equal(songs[0].lockReason, songs[1].lockReason);
+  assert.match(songs[1].lockReason, /private playlist/i);
+});
+
+test("a missing lock reason is not evidence of a manual lock", () => {
+  const { songs } = decorate({
+    catalog: {
+      local: {},
+      playlists: [],
+      private_tracks: ["old", "copy", "folder"],
+      lock_sources: { copy: "copy", folder: "music_folder", open: "track" },
+    },
+    songs: ["old", "copy", "folder", "open"].map((id) => ({
+      id,
+      title: id,
+      artist: "",
+      path: "",
+      meta: {},
+    })),
+  });
+  assert.match(songs[0].lockReason, /reason not recorded/i);
+  assert.match(songs[1].lockReason, /same audio/i);
+  assert.match(songs[2].lockReason, /folder/i);
+  assert.equal(songs[3].lockReason, undefined);
 });
 
 test("a track of another DJ or computer keeps its details until its file is here", async () => {

@@ -493,7 +493,7 @@ impl Desk {
     /// OBS's own settings, read again for each connection. A test launch looks
     /// in its own profile, so that it never meets the DJ's OBS.
     fn obs_settings(&self) -> Result<Option<(Login, bool)>> {
-        let file = if cfg!(test) || !self.qa.is_empty() {
+        let file = if cfg!(test) || !self.qa.is_empty() || crate::candidate::active() {
             self.root.join("obs-websocket.json")
         } else if let Some(base) = std::env::var_os("APPDATA") {
             Path::new(&base).join("obs-studio/plugin_config/obs-websocket/config.json")
@@ -554,7 +554,13 @@ impl Desk {
             "refreshStage" => {
                 let base = self.obs_address("stage-local.json")?;
                 let clear = self.visuals.output(&self.root).clear;
+                state.listed = None;
                 refresh_stage(state.socket.as_mut().context(OFFLINE)?, &base, clear)?;
+                return Ok(Value::Null);
+            }
+            "refreshSound" => {
+                let sound = self.obs_address("obs-local.json")? + "master.wav";
+                refresh_sound(state.socket.as_mut().context(OFFLINE)?, &sound)?;
                 return Ok(Value::Null);
             }
             "setup" => {

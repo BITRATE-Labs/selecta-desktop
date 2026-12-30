@@ -15,7 +15,7 @@ export function StageOutput() {
   const [address, select] = useState("");
   const [preset, choose] = useState("simple");
   const [titles, setTitles] = useState(true);
-  const [laptop, setLaptop] = useState("dj|vj");
+  const [laptop, setLaptop] = useState("dj");
   const [test, calibrate] = useState(false);
   const query = new URLSearchParams();
   if (preset !== "profile") query.set("preset", preset);

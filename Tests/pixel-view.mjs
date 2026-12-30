@@ -244,6 +244,9 @@ async function desk(site) {
         `void(snap.obs={connected:true,missed:0},snap.pads.layer=[true,true,false,false,false,false,false,false],snap.token++)`,
       );
       await delay(1000);
+      // The controller prompt covers part of a library row. Decline it before
+      // measuring the full height of the letters in both panes.
+      await e(`document.querySelector("[data-id=asio-offer-no]")?.click()`);
     },
     size,
     deck: (height) =>

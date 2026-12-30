@@ -265,10 +265,9 @@ export async function servicesTest(
     "/" +
     (build.network.major + 1) +
     ".0-0";
-  document.querySelector<HTMLButtonElement>('[data-room-tab="join"]')!.click();
   await sleep(100);
   input(el("enter-invite"), testInvite);
-  await click("enter-room");
+  await click("join-room");
   const failure = await wait(
     () => document.querySelector("dialog [role=alert]")?.textContent,
     "version recommendation",
@@ -279,7 +278,6 @@ export async function servicesTest(
   );
   notes.incompatible = failure;
   await photo("incompatible");
-  document.querySelector<HTMLButtonElement>('[data-room-tab="room"]')!.click();
   await sleep(120);
   check(el("share-profile")?.checked, "chosen profile attach");
   input(el("dj-name"), "Practice DJ");

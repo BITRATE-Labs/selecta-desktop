@@ -7,6 +7,7 @@ import { BroadcastButton, StreamControls } from "./streaming";
 import { PerformancePrompt } from "./perform-live";
 import { browserStage } from "./stage-live-adapter";
 import { Destinations } from "./destinations";
+import { Icon } from "./icons";
 import { VisualsWord } from "./visuals-status";
 import { visualsName } from "./visuals-text";
 import { MonitorPicker, showsProgram, WaveMonitor } from "./desk-monitor";
@@ -16,6 +17,7 @@ import { CameraButton, CameraProblem } from "./camera-controls";
 import { browserCapture, hasCapture } from "./visual-capture";
 import { useVisuals, type VisualDesk } from "./visuals-control";
 import { VisualSwitcher } from "./visuals-switcher";
+import { LightingPanel, useLighting } from "./lighting-panel";
 import { VisualEffects } from "./visuals-effects";
 import { VisualRecovery } from "./visual-recovery";
 import "./visuals.css";
@@ -23,7 +25,8 @@ import "./visuals.css";
 function useWorkspace(listenerRoom?: string) {
   const desk = useVisuals(listenerRoom);
   const previewRate = useMonitorRate();
-  const [page, setPage] = useState<"switch" | "layout">("switch");
+  const lighting = useLighting(desk);
+  const [page, setPage] = useState<"switch" | "layout" | "dmx">("switch");
   const [obs, showObs] = useState(false);
   const [stream, showStream] = useState(false);
   const streaming = () => {
@@ -33,7 +36,8 @@ function useWorkspace(listenerRoom?: string) {
   return {
     desk,
     previewRate,
-    page,
+    lighting,
+    page: page === "dmx" && desk.venue !== "orbit" ? ("switch" as const) : page,
     setPage,
     obs,
     showObs,
@@ -169,7 +173,13 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
   } = desk;
   return (
     <div className="vjBar">
-      <strong>Visuals</strong>
+      <button
+        className="vjReturn"
+        data-agent="visuals.close"
+        onClick={() => display(false)}
+      >
+        <Icon name="back" /> Back to decks
+      </button>
       <Destinations
         value={venue}
         disabled={pending}
@@ -189,6 +199,16 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
           {["Switcher", "Layout"][i]}
         </button>
       ))}
+      {venue === "orbit" && (
+        <button
+          data-agent-secret
+          aria-label="Orbit DMX"
+          aria-pressed={page === "dmx"}
+          onClick={() => setPage("dmx")}
+        >
+          {workspace.lighting.on ? "DMX · On" : "DMX"}
+        </button>
+      )}
       <BroadcastButton open={streaming} />
       {!browserStage && (
         <div className="vjObsMenu">
@@ -225,9 +245,6 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
       </button>
       <button disabled={!loaded || saved} onClick={() => void save()}>
         {saved ? "Saved" : "Save draft"}
-      </button>
-      <button data-agent="visuals.close" onClick={() => display(false)}>
-        Back to decks
       </button>
     </div>
   );
@@ -280,7 +297,10 @@ function Panels({
     <>
       <VisualSwitcher
         desk={desk}
-        visible={page === "switch"}
+        visible={page !== "layout"}
+        lighting={
+          page === "dmx" ? <LightingPanel {...workspace.lighting} /> : undefined
+        }
         output={output}
         previewRate={previewRate}
         controls={<Controls desk={desk} />}
@@ -351,8 +371,10 @@ function OpenVisuals({ workspace }: { workspace: Workspace }) {
       className="bare"
       data-id="visuals"
       data-agent="visuals.open"
-      aria-label={visualsName(status)}
-      data-hint={visualsName(status)}
+      aria-label={open ? "Back to decks" : visualsName(status)}
+      aria-description={open ? visualsName(status) : undefined}
+      aria-expanded={open}
+      data-hint={open ? "Back to decks" : visualsName(status)}
       data-state={status?.state ?? "off"}
       onClick={() => {
         if (open) return display(false);
@@ -360,17 +382,21 @@ function OpenVisuals({ workspace }: { workspace: Workspace }) {
         void start();
       }}
     >
-      <svg
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      >
-        <rect x="2" y="4" width="20" height="14" rx="2" />
-        <path d="M8 21h8M4 13l3-3 3 3 4-6 3 5 3-2" />
-      </svg>
+      {open ? (
+        <Icon name="back" size={18} />
+      ) : (
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+        >
+          <rect x="2" y="4" width="20" height="14" rx="2" />
+          <path d="M8 21h8M4 13l3-3 3 3 4-6 3 5 3-2" />
+        </svg>
+      )}
       <span>Visuals</span>
       <VisualsWord status={status} />
     </button>
@@ -424,6 +450,14 @@ export function Visuals({
       <PerformancePrompt />
       <DeckMonitor desk={desk} output={output} host={monitorHost} />
       <OpenVisuals workspace={workspace} />
+      {!open && workspace.lighting.on && (
+        <button
+          className="vjStopWindow"
+          onClick={workspace.lighting.session.stop}
+        >
+          Stop DMX
+        </button>
+      )}
       {!open && <BroadcastButton compact open={streaming} />}
       {stream &&
         createPortal(

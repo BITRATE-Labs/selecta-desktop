@@ -107,6 +107,44 @@
     "usage": true,
     "values": ["3band", "3band-classic", "rgb", "deck"]
   },
+  "view.barColor": {
+    "hex": true,
+    "label": "Bar colour",
+    "words": "waveform bar color grid beatgrid lines downbeat downbeats numbers contrast white visible beats hard to see read bars",
+    "section": "general",
+    "open": "layout",
+    "default": "White",
+    "page": "layout.Waves",
+    "values": [
+      "White",
+      "Gold",
+      "Rose",
+      "Lagoon",
+      "Jade",
+      "Violet",
+      "Tangerine",
+      "Ice"
+    ]
+  },
+  "view.needleColor": {
+    "hex": true,
+    "label": "Playhead colour",
+    "words": "waveform center line playback cursor needle color white contrast hard to see playhead",
+    "section": "general",
+    "open": "layout",
+    "default": "White",
+    "page": "layout.Waves",
+    "values": [
+      "White",
+      "Gold",
+      "Rose",
+      "Lagoon",
+      "Jade",
+      "Violet",
+      "Tangerine",
+      "Ice"
+    ]
+  },
   "view.vocalColor": {
     "hex": true,
     "label": "Vocal bar colour",
@@ -177,8 +215,8 @@
     "usage": true
   },
   "load.muted": {
-    "label": "Start muted",
-    "words": "fader down silent",
+    "label": "Smart mute",
+    "words": "start muted live load waveform snap fader down silent catch volume zero",
     "section": "decks",
     "default": false,
     "page": "decks",
@@ -234,6 +272,14 @@
   "jog_breaks_sync": {
     "label": "Turn off Sync when I turn the jog wheel",
     "words": "jogwheel platter pitch bend scratch manual rekordbox",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "phrase_call": {
+    "label": "Jump one phrase with Previous and Next during playback",
+    "words": "cue call stay on beat smart snap sync back forward playing memory 16 bars 64 beats controller",
     "section": "decks",
     "page": "decks",
     "usage": true,
@@ -320,7 +366,7 @@
   },
   "audio.master": {
     "label": "Master EQ and dynamics",
-    "words": "limiter compressor auto gain max boost headroom gentle balanced fast response attack recovery quiet hold ceiling soft clip",
+    "words": "limiter compressor auto gain max boost headroom fast response speed reactivity attack recovery quiet hold ceiling soft clip",
     "section": "audio",
     "open": "master"
   },
@@ -430,6 +476,22 @@
     "usage": true,
     "browser": false
   },
+  "record.minimumBars": {
+    "label": "Minimum time on Master",
+    "words": "history audible set list tracklist played bars grace period accidental",
+    "section": "recording",
+    "default": 1,
+    "page": "recording",
+    "min": 0,
+    "max": 16
+  },
+  "record.review": {
+    "label": "Offer to review a finished set",
+    "words": "performance stop recording prompt end stream",
+    "section": "recording",
+    "page": "recording",
+    "default": true
+  },
   "record.format": {
     "label": "Save as",
     "words": "wav replay stereo mix format",
@@ -478,9 +540,9 @@
     "open": "vrdex"
   },
   "account.selecta": {
-    "label": "Selecta account",
-    "words": "account sign in friends",
-    "section": "rooms",
+    "label": "Selecta Cloud",
+    "words": "account sign in friends groups Selecta Cloud storage shared playlists Vault sync",
+    "section": "library",
     "open": "selecta"
   },
   "usage_analytics": {
@@ -537,15 +599,6 @@
     "section": "controller",
     "advanced": true,
     "open": "mapping"
-  },
-  "view.readAhead": {
-    "label": "Preload local tracks",
-    "words": "read ahead prepare",
-    "section": "library",
-    "advanced": true,
-    "default": true,
-    "page": "advanced",
-    "usage": true
   },
   "account.beatport": {
     "label": "Beatport",
@@ -637,6 +690,32 @@
     "at": {
       "stack": 16
     }
+  },
+  "gesture.fine": {
+    "section": "general",
+    "open": "layout",
+    "label": "Waveform drag",
+    "words": "fine jog wheel scrub coarse track drag waveform mouse shift precision",
+    "default": false,
+    "page": "layout.Waves"
+  },
+  "gesture.scratchLevel": {
+    "section": "general",
+    "open": "layout",
+    "label": "Scratch volume",
+    "words": "sound quiet loud waveform scrub level audition mouse",
+    "default": 20,
+    "min": 0,
+    "max": 100,
+    "page": "layout.Waves"
+  },
+  "gesture.backspin": {
+    "section": "general",
+    "open": "layout",
+    "label": "Backspin on flick",
+    "words": "scratch release reverse momentum drag throw vinyl mouse",
+    "default": false,
+    "page": "layout.Waves"
   },
   "view.overviewHeight": {
     "section": "general",
@@ -1582,7 +1661,8 @@
     "hold": true
   },
   "voice.mode": {
-    "label": "Talk with",
+    "label": "Use push to talk",
+    "words": "voice activity PTT microphone",
     "default": "push",
     "page": "voice",
     "hold": true,
@@ -1878,7 +1958,7 @@
     "usage": true
   },
   "voice.speakers": {
-    "label": "I’m on speakers",
+    "label": "Legacy push to talk override",
     "default": false,
     "page": "voice",
     "hold": true
@@ -1898,7 +1978,7 @@
     "max": 2
   },
   "room.listed": {
-    "label": "List publicly",
+    "label": "Start new rooms in public",
     "default": false,
     "hold": true
   },
@@ -1937,9 +2017,42 @@
     "default": "auto",
     "values": ["auto", "full", "compact", "focus"]
   },
-  "room.cursors": {
-    "label": "Show and share room cursors",
+  "room.allowCursors": {
+    "label": "Allow cursors in new rooms I host",
+    "words": "mouse pointer guest B2B default",
+    "section": "rooms",
+    "page": "rooms",
+    "default": true
+  },
+  "room.shareCursor": {
+    "label": "Share my cursor",
+    "words": "mouse pointer send visible B2B guests",
+    "section": "rooms",
+    "page": "rooms",
     "default": true,
+    "hold": true
+  },
+  "room.showCursors": {
+    "label": "Show other people’s cursors",
+    "words": "mouse pointer hide other DJs B2B guests",
+    "section": "rooms",
+    "page": "rooms",
+    "default": true,
+    "hold": true
+  },
+  "room.showAnnotations": {
+    "label": "Show DJ messages and drawings",
+    "words": "notes chat message DJs smiley annotate point deck cut B2B draw sketch pen ink highlight alt click drag shift pin clear drawings",
+    "section": "rooms",
+    "page": "rooms",
+    "default": true,
+    "hold": true
+  },
+  "room.chatDock": {
+    "label": "DJ chat position",
+    "words": "chat sidebar messages left right beside library full height",
+    "default": "menu",
+    "values": ["menu", "left", "right", "library-left", "library-right"],
     "hold": true
   },
   "room.hideReactions": {
@@ -1963,49 +2076,21 @@
     "default": false,
     "usage": true
   },
-  "labs.discover": {
-    "label": "Discover",
-    "default": false,
-    "page": "advanced",
-    "usage": true,
-    "testing": true,
-    "words": "labs experiment",
-    "section": "library",
-    "advanced": true,
-    "desktop": false
-  },
-  "labs.dropPreview": {
-    "label": "Drop Preview",
-    "default": false,
-    "page": "advanced",
-    "usage": true,
-    "testing": true,
-    "words": "labs experiment",
-    "section": "library",
-    "advanced": true,
-    "desktop": true
-  },
   "labs.controllerBack": {
-    "label": "Controller Back selects playlist sources",
+    "label": "Use Back to browse playlist sources",
     "default": false,
-    "page": "advanced",
+    "page": "controller",
     "usage": true,
-    "testing": false,
-    "words": "labs experiment browse knob pane",
-    "section": "library",
-    "advanced": true,
-    "desktop": true
+    "words": "controller midi back selects source tabs library browse knob panes folders",
+    "section": "controller"
   },
   "labs.enrichment": {
     "label": "Library enrichment",
     "default": false,
-    "page": "advanced",
+    "page": "library",
     "usage": true,
-    "testing": true,
-    "words": "labs experiment",
-    "section": "library",
-    "advanced": true,
-    "desktop": true
+    "words": "missing metadata artist title suggest genre energy credits tag suggestions Beatport store link match catalogue ISRC",
+    "section": "library"
   },
   "labs.deckPresentation": {
     "label": "Per-deck controls",

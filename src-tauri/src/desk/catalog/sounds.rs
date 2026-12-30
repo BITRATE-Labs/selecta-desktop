@@ -452,32 +452,59 @@ impl Desk {
     /// be read now, as with its drive away or little memory left.
     pub(super) fn private_sound(&self, file: &Entry) -> Result<bool> {
         self.listen_now(std::slice::from_ref(file), true, &|| true, |_, _| Ok(()))?;
-        let copies = self.same_sound(file.id);
         let data = self.data.lock();
-        let c = &data.catalog;
-        if c.unlocked(file.id) || !audio_id::has_sound(&file.path) {
-            return Ok(false);
-        }
-        if copies.iter().any(|id| c.protected(*id)) {
-            return Ok(true);
-        }
-        let mut unheard = Outlines::default();
-        let known = &self.sounds.book.lock().known;
-        for e in self.lib.entries.read().values() {
-            if !(known.contains_key(&file.id) && known.contains_key(&e.id))
-                && audio_id::has_sound(&e.path)
-            {
-                unheard.add(Outline::new(e, false));
-            }
-        }
-        let outline = Outline::new(file, false);
+        let matches = self.protected_sounds(&data.catalog, std::slice::from_ref(file));
         ensure!(
-            !unheard
-                .like(&outline)
-                .any(|o| o.same_length(&outline) && c.protected(o.id)),
+            matches.get(&file.id) != Some(&LockSource::Unverified),
             "That track may be private"
         );
-        Ok(false)
+        Ok(matches.contains_key(&file.id))
+    }
+
+    /// Compare one batch after listen_now. Never grant access based on a
+    /// provider match if a same-length private file couldn't be compared.
+    pub(super) fn protected_sounds(&self, c: &Catalog, files: &[Entry]) -> HashMap<Id, LockSource> {
+        let mut locks = HashMap::new();
+        if files.is_empty()
+            || (c.private_tracks.is_empty()
+                && c.private_lists.is_empty()
+                && c.private_from.is_empty())
+        {
+            return locks;
+        }
+        let protected = c.private_ids();
+        let mut possible = Outlines::default();
+        let book = self.sounds.book.lock();
+        let library = self.lib.entries.read();
+        for e in library.values() {
+            if protected.contains(&e.id.to_string()) && audio_id::has_sound(&e.path) {
+                possible.add(Outline::new(e, true));
+            }
+        }
+        for file in files {
+            if c.unlocked(file.id) || !audio_id::has_sound(&file.path) {
+                continue;
+            }
+            let sound = book.known.get(&file.id);
+            if sound
+                .and_then(|s| book.by_sound.get(s))
+                .is_some_and(|copies| {
+                    copies
+                        .iter()
+                        .any(|id| *id != file.id && protected.contains(&id.to_string()))
+                })
+            {
+                locks.insert(file.id, LockSource::Copy);
+                continue;
+            }
+            let outline = Outline::new(file, false);
+            if possible.like(&outline).any(|o| {
+                (sound.is_none() || !book.known.contains_key(&o.id)) && o.same_length(&outline)
+            }) {
+                locks.insert(file.id, LockSource::Unverified);
+            }
+        }
+        locks
     }
     /// The DJ just marked this track private. Library files that could hold
     /// the same sound, but can't be compared until one of the two is read,

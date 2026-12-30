@@ -1,4 +1,6 @@
 import type { DeckView, RoomView } from "./room";
+import { meterBars } from "../../src/heard.ts";
+export { meterBars };
 import type { Levels } from "../../src/api";
 import { anchor, position, type Anchor } from "../../src/transport-view.ts";
 
@@ -47,12 +49,6 @@ export type RadioFrame = {
 
 function clamp(level: number) {
   return Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
-}
-
-export function meterBars(level: number) {
-  const peak = clamp(level);
-  if (peak <= 0.001) return 0;
-  return Math.max(1, Math.round(17 * (1 + Math.log10(peak) / 3)));
 }
 
 // The listener receives post-fader peaks every 100 ms. Bridge the gaps between

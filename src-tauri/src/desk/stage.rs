@@ -78,6 +78,9 @@ pub(super) trait Source: Send + Sync + 'static {
     fn director(&self) -> Arc<Value> {
         Arc::default()
     }
+    fn dmx(&self) -> Option<Arc<Value>> {
+        None
+    }
 }
 
 struct Shared {
@@ -381,6 +384,12 @@ pub(super) fn for_test(root: &Path) -> (Arc<dyn std::any::Any>, Link) {
     (desk, link)
 }
 type RoomTitles = Vec<Option<Song>>;
+
+#[derive(Default)]
+struct Audience {
+    listener: Option<(String, bool)>,
+    multiple_djs: bool,
+}
 /// Track metadata, original room selection and current DJ for one deck.
 #[derive(Clone, Default)]
 struct Song {
@@ -470,10 +479,7 @@ fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs:
 impl Desk {
     /// Board, post-fader levels and room titles, or None while the engine
     /// is busy. Same rule as the headset: audio never waits for drawing.
-    fn stage_board(
-        &self,
-        listener: &mut Option<String>,
-    ) -> Option<(Board, Levels, RoomTitles, bool)> {
+    fn stage_board(&self, audience: &mut Audience) -> Option<(Board, Levels, RoomTitles, bool)> {
         let mode = self.mode.try_lock()?;
         match &*mode {
             Mode::Active(s) => {
@@ -483,7 +489,7 @@ impl Desk {
                 };
                 let mut room = vec![None; board.decks.len()];
                 let status = s.status.try_lock()?;
-                *listener = self.visuals.listener_code(|| {
+                audience.listener = self.visuals.listener_code(|| {
                     let group = status.group.as_ref()?;
                     if !status.online
                         || group.ended.is_some()
@@ -495,6 +501,13 @@ impl Desk {
                     selecta_room::stage::public_id(&status.invite)
                 });
                 if let Some(g) = &status.group {
+                    audience.multiple_djs = status.online
+                        && g.ended.is_none()
+                        && g.people
+                            .iter()
+                            .filter(|p| p.live && p.access != selecta_room::stage::Access::Listener)
+                            .nth(1)
+                            .is_some();
                     for (i, d) in g.decks.iter().enumerate() {
                         if let Some(row) = d
                             && row.card.id == board.decks[i].id
@@ -624,12 +637,14 @@ impl Source for Desk {
         // A busy engine may repeat titles. A listener code needs a fresh listing.
         if let Some(state) = prev.as_object_mut() {
             state.remove("listenerCode");
+            state.remove("listenerJoin");
+            state.remove("multipleDjs");
         }
         let Some(motion) = self.motion().and_then(|m| serde_json::to_value(m).ok()) else {
             return;
         };
-        let mut listener = None;
-        let Some((board, levels, mut room, solo)) = self.stage_board(&mut listener) else {
+        let mut audience = Audience::default();
+        let Some((board, levels, mut room, solo)) = self.stage_board(&mut audience) else {
             return;
         };
         let solo_dj = if solo {
@@ -696,8 +711,14 @@ impl Source for Desk {
             .try_lock()
             .map_or(prev["camelot"] != false, |p| !p.classic);
         *prev = state_json(&motion, &board, &levels.channels(), levels.master, &songs);
-        if let Some(code) = listener {
+        if audience.multiple_djs {
+            prev["multipleDjs"] = json!(true);
+        }
+        if let Some((code, join)) = audience.listener {
             prev["listenerCode"] = json!(code);
+            if join {
+                prev["listenerJoin"] = json!(true);
+            }
         }
         prev["camelot"] = json!(camelot);
         for (i, p) in self.phrase_lines.lock().iter().enumerate() {
@@ -738,6 +759,9 @@ impl Source for Desk {
     }
     fn director(&self) -> Arc<Value> {
         self.visuals.director()
+    }
+    fn dmx(&self) -> Option<Arc<Value>> {
+        self.visuals.dmx()
     }
 }
 

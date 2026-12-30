@@ -526,6 +526,7 @@ impl Desk {
     }
     fn snapshot(&self, navigation: bool) -> Value {
         let (mut result, active) = self.view();
+        result["preloading"] = self.preload.busy().into();
         let mut local = *self.audio.local.lock();
         if let Some((room, board)) = active {
             local.mic = self.mic_mode(&room, &board);
@@ -565,7 +566,7 @@ impl Desk {
             self.midi.follow_room(&room);
             self.midi.telemetry(&mut result, &board, &local);
         }
-        self.panel(&mut result);
+        self.panel(&mut result, navigation);
         self.settings(&mut result);
         self.recordings_view(&mut result);
         if let Some(health) = self.health.view() {
@@ -608,6 +609,9 @@ impl Desk {
         result["settings_rev"] = json!(self.agent.revision());
         result["start_with_windows"] = json!(self.start_with_windows.load(Ordering::Relaxed));
         if navigation {
+            if let Some(ticket) = self.midi.profile_offer() {
+                result["controller_review"] = json!(ticket);
+            }
             result["navigation"] = json!(self.midi.drain(result["review"].is_null()));
             result["press"] = json!(self.press.lock().take());
         }

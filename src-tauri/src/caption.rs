@@ -62,7 +62,9 @@ pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
         Toggle => toggle(&window),
         Drag => window.start_dragging(),
         // Go through CloseRequested, including the clock guard and recording flush.
-        Close => window.close(),
+        Close => window.close().inspect_err(|_| {
+            window.state::<Arc<Desk>>().updates.keep_running();
+        }),
         KeepInTray(_) | Quit => {
             // The same CloseRequested path. It reads this answer once.
             *window.state::<Arc<Desk>>().closing.lock() = Some(match action {

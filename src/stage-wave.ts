@@ -3,6 +3,24 @@ import { Painter, type Lane } from "./wave-painter";
 
 const silent = new Uint8Array();
 
+/** Keep the enclosing layer's opacity for the trace, playhead and lettering. */
+export function waveBackdrop(
+  ctx: CanvasRenderingContext2D,
+  alpha: number,
+  fill: string | CanvasGradient,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
+  if (alpha <= 0) return;
+  const previous = ctx.globalAlpha;
+  ctx.globalAlpha = previous * alpha;
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, y, w, h);
+  ctx.globalAlpha = previous;
+}
+
 /** Keep the scroll tile and the deck transport in sync on every Stage surface. */
 export class DeckWave {
   private readonly canvas = new OffscreenCanvas(1, 1);

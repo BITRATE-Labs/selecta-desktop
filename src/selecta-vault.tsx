@@ -5,6 +5,7 @@ import { exactId } from "./rekordbox";
 import type { Stored } from "./selecta-data";
 import { VaultOptions } from "./vault-options";
 import { chooseVault, refreshVault, useVault } from "./vault-state";
+import { transferNote, type Batch } from "./sync-pause";
 
 /** Tracks someone asked to keep, as the library shows them. */
 export type Keep = {
@@ -60,7 +61,7 @@ function reasonsFor(rows: Moves["transfers"]) {
   return reasons;
 }
 
-function transferProgress(moves: Moves) {
+function transferProgress(moves: Moves, batch?: Batch) {
   const rows = moves.transfers;
   const now = rows.find((t) => t.step === "working");
   const done = rows.filter((t) => t.step === "done");
@@ -73,13 +74,8 @@ function transferProgress(moves: Moves) {
         " of " +
         files(rows.length) +
         (left.length ? " done" : rows[0].up ? " kept" : " saved")
-      : now?.note ||
-        (now?.up === false ? "Getting " : "Keeping ") +
-          Math.min(done.length + 1, rows.length) +
-          " of " +
-          rows.length +
-          (now ? " · " + now.name : "");
-  return { left, reasons, label };
+      : (transferNote(moves, batch) ?? "Preparing files…");
+  return { left, reasons, label, now };
 }
 
 /** Progress of the queue, whichever tab is open. */
@@ -87,15 +83,17 @@ export function Transfers({
   moves,
   act,
   syncing,
+  batch,
 }: {
   moves: Moves;
   act: (request: object) => void;
   /** Sync has its own Stop. */
   syncing: boolean;
+  batch?: Batch;
 }) {
   const rows = moves.transfers;
   if (!rows.length) return null;
-  const { left, reasons, label } = transferProgress(moves);
+  const { left, reasons, label, now } = transferProgress(moves, batch);
   const moved = rows.reduce(
     (sum, t) => sum + (t.step === "done" ? t.size : t.done),
     0,
@@ -127,6 +125,18 @@ export function Transfers({
           )
         )}
       </div>
+      {moves.running && now && (
+        <small>
+          {now.name}
+          {now.note && " · " + now.note}
+        </small>
+      )}
+      {moves.running && batch && batch.total > 1 && (
+        <small>
+          Checking {batch.candidates.toLocaleString()} tracks in {batch.total}{" "}
+          batches. The file count covers this batch only.
+        </small>
+      )}
       {(moves.running || moves.held) && (
         <progress
           aria-label="Transfer progress"
@@ -135,11 +145,7 @@ export function Transfers({
         />
       )}
       {moves.running && (
-        <small>
-          {moves.background
-            ? "Transferring in the background to leave room for audio. You can close this window."
-            : "You can close this window. Saved sync choices resume next time you open Selecta."}
-        </small>
+        <small>You can close this window while your files sync.</small>
       )}
       {!moves.running && reasons.size > 0 && (
         <ul className="selHistory" tabIndex={0}>
@@ -317,6 +323,7 @@ function KeepReview({
 }
 
 export function VaultPanel({
+  openTracks,
   reviewWhole,
   endReview,
   keep: chosen,
@@ -327,6 +334,7 @@ export function VaultPanel({
   act,
   landed,
 }: {
+  openTracks?: () => void;
   reviewWhole: boolean;
   endReview: () => void;
   keep?: Keep;
@@ -396,6 +404,11 @@ export function VaultPanel({
     <>
       <div className="selLine selTitle">
         <h3>Vault</h3>
+        {openTracks && (
+          <button data-id="vault-browse-tracks" onClick={openTracks}>
+            <Icon name="library" /> Browse tracks
+          </button>
+        )}
         <button
           className="bare"
           data-id="vault-list"
@@ -406,7 +419,7 @@ export function VaultPanel({
         </button>
       </div>
       {options}
-      {!filled.length && <p>Empty</p>}
+      {!filled.length && complete && <p>Your Vault is empty.</p>}
       {!complete && <small>Shortened list</small>}
       <div className="selVault">
         {filled.map((folder, i) => {

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { send } from "./api";
 import { Icon } from "./icons";
+import { FriendSharing } from "./friend-sharing";
+import { refreshFriends } from "./friend-client";
 import {
   readFriends,
   SelectaError,
@@ -135,7 +137,9 @@ export function FriendsPanel({
   member,
   refused,
   playlists,
-}: Panel & { playlists: (friend: Person) => void }) {
+  close,
+}: Panel & { playlists: (friend: Person) => void; close: () => void }) {
+  const [access, showAccess] = useState(false);
   const friends = useRemote(true, true, () => askFriends(member), refused);
   const [code, paste] = useState("");
   const [leaving, ask] = useState("");
@@ -147,6 +151,7 @@ export function FriendsPanel({
       );
       ask("");
       if (request.op === "friend_request") paste("");
+      void refreshFriends();
     }, ok);
   const row = (p: Request, incoming: boolean) => (
     <li key={p.request}>
@@ -181,6 +186,8 @@ export function FriendsPanel({
       )}
     </li>
   );
+  if (access)
+    return <FriendSharing back={() => showAccess(false)} close={close} />;
   return (
     <Nothing from={friends}>
       {(state) => (
@@ -211,6 +218,13 @@ export function FriendsPanel({
               disabled={busy || !code.trim()}
             >
               Add friend
+            </button>
+            <button
+              type="button"
+              data-id="friend-vault"
+              onClick={() => showAccess(true)}
+            >
+              Vault access
             </button>
             {state.link ? (
               <button

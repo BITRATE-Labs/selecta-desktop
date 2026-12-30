@@ -8,6 +8,8 @@ import {
   passes,
   opacityBands,
   defaultOpacityDepth,
+  defaultWaveBackground,
+  trackCardDefaults,
   blends,
   contents,
   styles,
@@ -30,7 +32,7 @@ type Fields = {
   size: VisualScene["size"];
   uv: boolean;
   setUV: (show: boolean) => void;
-  patch: (change: Parameters<typeof editZones>[2]) => void;
+  patch: (change: Parameters<typeof editZones>[2], undo?: boolean) => void;
   effects: ReactNode;
   files: (kind: string) => string[];
   media: string[];
@@ -251,6 +253,7 @@ function Source({
         options={contents.filter(
           (c) =>
             c !== "video" &&
+            (c !== "mark" || content === "mark") &&
             (c !== "chrome" ||
               (!browserVisualMedia() && media.includes("chrome-logo.png"))) &&
             (c !== "window" ||
@@ -303,6 +306,44 @@ export function LayerVisibility({
   );
 }
 
+function PercentSlider({
+  label,
+  value,
+  min = 0,
+  max = 1,
+  apply,
+}: {
+  label: string;
+  value: number | "";
+  min?: number;
+  max?: number;
+  apply: (amount: number, undo: boolean) => void;
+}) {
+  const dragging = useRef(false);
+  const end = () => {
+    dragging.current = false;
+  };
+  return (
+    <label>
+      {label} · {value === "" ? "Mixed" : Math.round(value * 100) + "%"}
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step="0.01"
+        value={value}
+        onChange={(e) => {
+          apply(e.currentTarget.valueAsNumber, !dragging.current);
+          dragging.current = e.currentTarget.matches(":active");
+        }}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onBlur={end}
+      />
+    </label>
+  );
+}
+
 /** Direct controls shared by the switcher and the layout inspector. */
 export function LayerMixFields({
   layer,
@@ -316,11 +357,6 @@ export function LayerMixFields({
     undo?: boolean,
   ) => void;
 }) {
-  const dragging = useRef(false);
-  const end = () => {
-    dragging.current = false;
-  };
-  const opacity = Number(layer.opacity ?? 1);
   return (
     <>
       <Choice
@@ -329,26 +365,11 @@ export function LayerMixFields({
         options={blends}
         onPick={(blend) => patch({ blend })}
       />
-      <label>
-        Opacity · {Math.round(opacity * 100)}%
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-          value={opacity}
-          onChange={(e) => {
-            patch(
-              { opacity: e.currentTarget.valueAsNumber },
-              !dragging.current,
-            );
-            dragging.current = e.currentTarget.matches(":active");
-          }}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onBlur={end}
-        />
-      </label>
+      <PercentSlider
+        label="Opacity"
+        value={Number(layer.opacity ?? 1)}
+        apply={(opacity, undo) => patch({ opacity }, undo)}
+      />
       <Choice
         label="Mask"
         options={[
@@ -475,6 +496,10 @@ function Compositing({ editor, media }: { editor: Editors; media: string[] }) {
 function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
   const style = same("waveStyle", "standard");
   const titles = same("titles", "audible");
+  const background = same(
+    "waveBackground",
+    style ? defaultWaveBackground(style) : "",
+  );
   return (
     <>
       <label>
@@ -493,6 +518,12 @@ function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
           <option value="mix">Stream · mix</option>
         </select>
       </label>
+      <PercentSlider
+        label="Background"
+        value={background === "" ? "" : Number(background)}
+        apply={(waveBackground, undo) => patch({ waveBackground }, undo)}
+      />
+      <small>0% transparent · 100% dark</small>
       {(style === "stream" || style === "mix") && (
         <>
           <small>
@@ -513,8 +544,43 @@ function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
   );
 }
 
+function CardOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
+  const value = (key: "artSize" | "titleScale") => {
+    const v = same(key, trackCardDefaults[key]);
+    return v === "" ? "" : Number(v);
+  };
+  return (
+    <>
+      <PercentSlider
+        label="Artwork width"
+        value={value("artSize")}
+        max={0.4}
+        apply={(artSize, undo) => patch({ artSize }, undo)}
+      />
+      <PercentSlider
+        label="Title size"
+        value={value("titleScale")}
+        min={0.65}
+        max={1.5}
+        apply={(titleScale, undo) => patch({ titleScale }, undo)}
+      />
+      <Choice
+        label="Title lines"
+        value={same("titleLines", trackCardDefaults.titleLines)}
+        options={["1", "2", "3"]}
+        onPick={(v) => patch({ titleLines: Number(v) })}
+      />
+      <button onClick={() => patch({ ...trackCardDefaults })}>
+        Reset track card
+      </button>
+    </>
+  );
+}
+
 function DeckOptions({ content, option, same, patch, number }: Editors) {
   const playing = content === "deck" && same("display") === "playing";
+  const track =
+    (content === "deck" || content === "mirror") && same("display") === "track";
   const mix = content === "waveform" && same("waveStyle") === "mix";
   return (
     <>
@@ -542,13 +608,14 @@ function DeckOptions({ content, option, same, patch, number }: Editors) {
             : ["standard", "track"],
           "standard",
         )}
+      {track && <CardOptions same={same} patch={patch} />}
       {playing && (
         <small>
           Playing decks show the current DJ, or the DJ who loaded the track.
           Private tracks stay hidden.
         </small>
       )}
-      {(content === "deck" || content === "mirror") &&
+      {(content === "deck" || track) &&
         option(
           "Track titles",
           "titles",
@@ -556,11 +623,15 @@ function DeckOptions({ content, option, same, patch, number }: Editors) {
           "audible",
         )}
       {!playing &&
-        ["deck", "waveform"].includes(content) &&
+        ((content === "deck" && !track) ||
+          content === "waveform" ||
+          (content === "mirror" && track)) &&
         number("Beats", "beats", content === "deck" ? 8 : 16)}
       {content === "waveform" &&
         option("Scroll", "scroll", ["left", "down"], "left")}
-      {content === "mirror" && option("View", "split", splits, "dj|vj")}
+      {content === "mirror" &&
+        !track &&
+        option("View", "split", splits, "dj|vj")}
     </>
   );
 }

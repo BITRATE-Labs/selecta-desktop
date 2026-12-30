@@ -19,11 +19,13 @@ function optionalToggle(value: unknown): value is boolean | undefined {
 
 function invitationOptions({
   askLibrary,
+  allowCursors,
   offerTheme,
   splitDecks,
 }: Partial<Preset>) {
   if (
     !optionalToggle(askLibrary) ||
+    !optionalToggle(allowCursors) ||
     !optionalToggle(offerTheme) ||
     !optionalToggle(splitDecks)
   )
@@ -31,6 +33,7 @@ function invitationOptions({
   return {
     ...(offerTheme !== undefined && { offerTheme }),
     ...(askLibrary !== undefined && { askLibrary }),
+    ...(allowCursors !== undefined && { allowCursors }),
     ...(splitDecks !== undefined && { splitDecks }),
   };
 }
@@ -92,7 +95,12 @@ type Change =
   | { action: "theme"; theme: RoomTheme | null }
   | { action: "settings"; requests: boolean; reactions: boolean }
   | {
-      action: "auto_approve" | "open_control" | "split_decks" | "ask_library";
+      action:
+        | "auto_approve"
+        | "open_control"
+        | "split_decks"
+        | "ask_library"
+        | "cursors";
       enabled: boolean;
     }
   | { action: "listing" | "listener_code"; name: string };
@@ -141,6 +149,11 @@ async function sendOptions(
     });
   if (initial.open_control !== p.openControl)
     await send({ action: "open_control", enabled: p.openControl });
+  if ((initial.cursors ?? true) !== (p.allowCursors ?? true)) {
+    if (initial.cursors == null)
+      throw Error("This room version can’t turn off cursors for everyone.");
+    await send({ action: "cursors", enabled: p.allowCursors ?? true });
+  }
   if ((initial.split_decks != null) !== !!p.splitDecks)
     await send({ action: "split_decks", enabled: !!p.splitDecks });
   if (!!initial.ask_library !== !!p.askLibrary) {
@@ -174,6 +187,7 @@ export async function configureRoom(
     x.requests === p.requests &&
     x.reactions === p.reactions &&
     x.open_control === p.openControl &&
+    (x.cursors ?? true) === (p.allowCursors ?? true) &&
     (x.split_decks != null) === !!p.splitDecks &&
     !!x.ask_library === !!p.askLibrary &&
     paletteId(x.theme) === paletteId(theme) &&

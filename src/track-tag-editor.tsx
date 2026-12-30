@@ -15,6 +15,7 @@ import {
   emptyTags,
   groupTags,
   styleKey,
+  sourceTagDraft,
   swatches,
   starterStyles,
   tagChanges,
@@ -27,9 +28,9 @@ import {
 } from "./track-tags";
 import "./track-tag-editor.css";
 
-export const OpenTrackTags = createContext<((rows: Song[]) => void) | null>(
-  null,
-);
+export const OpenTrackTags = createContext<
+  ((rows: Song[], source?: string) => void) | null
+>(null);
 
 export function PersonalTags({
   lib,
@@ -42,12 +43,16 @@ export function PersonalTags({
   review: boolean;
   children: ReactNode;
 }) {
-  const [editing, edit] = useState<{ rows: Song[]; lib: Library }>();
+  const [editing, edit] = useState<{
+    rows: Song[];
+    lib: Library;
+    source?: string;
+  }>();
   const open = useMemo(
     () =>
       review
         ? null
-        : (rows: Song[]) => {
+        : (rows: Song[], source?: string) => {
             const items = songMap(lib.songs);
             const unique = new Map<string, Song>();
             for (const row of rows) {
@@ -55,7 +60,7 @@ export function PersonalTags({
               if (taggable(current)) unique.set(tagKey(current), current);
             }
             if (rows.length && !unique.size) return;
-            edit({ rows: [...unique.values()], lib });
+            edit({ rows: [...unique.values()], lib, source });
           },
     [lib, review],
   );
@@ -152,19 +157,22 @@ function tagSubtitle(rows: Song[]) {
 function TagEditor({
   lib,
   rows,
+  source,
   close,
   refresh,
 }: {
   lib: Library;
   rows: Song[];
+  source?: string;
   close: () => void;
   refresh: () => Promise<unknown>;
 }) {
   const state = lib.catalog?.track_tags ?? emptyTags;
   const selected = rows.length > 0;
-  const [labels, setLabels] = useState(state.definitions);
+  const [draftTags] = useState(() => sourceTagDraft(state.definitions, source));
+  const [labels, setLabels] = useState(draftTags.labels);
   const [draft, write] = useState(() => fresh(labels.length));
-  const [choices, choose] = useState<Membership>({});
+  const [choices, choose] = useState<Membership>(draftTags.choices);
   const [search, filter] = useState("");
   const [removing, remove] = useState(false);
   const [saving, busy] = useState(false);

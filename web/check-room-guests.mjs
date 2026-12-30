@@ -377,6 +377,12 @@ export async function checkGuests(scenario, { origin, bStart, GUEST, SECOND }) {
         await P.shot("listener-theme");
         await p.click("[data-id=theme-keep]");
       }
+      if (
+        await P.evaluate(
+          "!!document.querySelector('[data-id=track-details][aria-expanded=false]')",
+        )
+      )
+        await p.click("[data-id=track-details]");
       if (await P.evaluate("!!document.querySelector('[data-id=dj-view]')"))
         await p.click("[data-id=dj-view]");
       await waitFor("deck view", () =>

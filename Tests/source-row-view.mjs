@@ -132,8 +132,8 @@ try {
   const sourceOption = async (on) => {
     await click("[data-id=menu-File]");
     await click("[data-id=settings]");
-    await click("[data-id=settings-advanced]");
-    const box = "[data-id=lab-controllerBack]";
+    await click("[data-id=settings-controller]");
+    const box = "[data-id=controller-back-sources]";
     same(await e(`document.querySelector("${box}")?.checked`), !on);
     await click(box);
     same(await e(`document.querySelector("${box}").checked`), on);

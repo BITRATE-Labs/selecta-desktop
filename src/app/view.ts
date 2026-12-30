@@ -203,6 +203,8 @@ export function deskClasses(
     browsing || review ? "" : "full",
     layout.mixer ? "" : "externalMixer",
     stacked ? "stacking" : "",
+    layout.overview ? "deckOverview" : "",
+    layout.detail && !stacked ? "deckDetail" : "",
   ].join(" ");
 }
 

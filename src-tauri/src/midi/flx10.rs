@@ -56,14 +56,27 @@ fn pair(status: u8, n: u8) -> bool {
 }
 impl Decoder {
     pub(super) fn decode(&mut self, status: u8, n: u8, v: u8, now: Instant) -> Option<Wire> {
-        if pair(status, n) {
+        self.decode_with(status, n, v, now, |n| pair(status, n))
+    }
+    pub(super) fn decode_with(
+        &mut self,
+        status: u8,
+        n: u8,
+        v: u8,
+        now: Instant,
+        paired: impl Fn(u8) -> bool,
+    ) -> Option<Wire> {
+        if n >= 128 || v >= 128 {
+            return None;
+        }
+        if paired(n) {
             self.msb.insert((status, n), (v, now));
             return None;
         }
         // Deck 1..4 CC 0x21-23 and 0x26 are relative jog messages.
-        if n >= 32 && pair(status, n - 32) {
+        if n >= 32 && paired(n - 32) {
             let (high, at) = self.msb.remove(&(status, n - 32))?;
-            if now.saturating_duration_since(at) > Duration::from_millis(60) {
+            if now.checked_duration_since(at)? > Duration::from_millis(60) {
                 return None;
             }
             let raw = u16::from(high) * 128 + u16::from(v);

@@ -466,29 +466,12 @@ impl Pass<'_> {
         Ok(())
     }
 
-    // Resolve audio-equivalent copies before acquiring the library write lock.
-    fn protected_copies(&self, cat: &Catalog, rows: &[Entry], keep_private: bool) -> HashSet<Id> {
-        if keep_private || (cat.private_tracks.is_empty() && cat.private_lists.is_empty()) {
-            return HashSet::new();
-        }
-        let protected = cat.private_ids();
-        rows.iter()
-            .filter(|entry| {
-                self.desk
-                    .same_sound(entry.id)
-                    .iter()
-                    .any(|copy| protected.contains(&copy.to_string()))
-            })
-            .map(|entry| entry.id)
-            .collect()
-    }
     fn merge_entries(
         &self,
         cat: &mut Catalog,
         rows: Vec<Entry>,
         discovered: bool,
-        keep_private: bool,
-        locked_copies: &HashSet<Id>,
+        locked_copies: &HashMap<Id, LockSource>,
     ) -> Vec<(Id, Option<Entry>)> {
         let mut undo = Vec::new();
         {
@@ -505,8 +488,17 @@ impl Pass<'_> {
                         entry.meta.entry(k).or_insert(v);
                     }
                 } else {
-                    if keep_private || locked_copies.contains(&id) {
-                        cat.private_tracks.insert(id.to_string());
+                    if cat.beatport.new_tracks_private()
+                        && (discovered
+                            || cat
+                                .beatport
+                                .roots
+                                .iter()
+                                .any(|root| row.path.starts_with(root)))
+                    {
+                        cat.lock_file(id.to_string(), LockSource::MusicFolder);
+                    } else if let Some(source) = locked_copies.get(&id) {
+                        cat.lock_file(id.to_string(), *source);
                     }
                     library.insert(id, row);
                 }
@@ -527,6 +519,22 @@ impl Pass<'_> {
         self.check()?;
         let desk = self.desk;
         let discovered = choices.is_none();
+        // Automatic matches can materialize a linked file before its first
+        // load. Match the normal import privacy check without marking every
+        // new file as a private download. Never read audio under a write lock.
+        if !discovered {
+            let fresh = {
+                let library = desk.lib.entries.read();
+                rows.iter()
+                    .filter(|r| !library.contains_key(&r.id))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            if !fresh.is_empty() {
+                desk.listen_now(&fresh, true, &self.cancellable(), |_, _| Ok(()))
+                    .map_err(|_| anyhow!(CHANGED))?;
+            }
+        }
         let mut stamps = HashMap::new();
         let mut copies = vec![];
         for row in &mut rows {
@@ -552,6 +560,7 @@ impl Pass<'_> {
         let cat = &mut data.catalog;
         let old = cat.beatport.clone();
         let locked = cat.private_tracks.clone();
+        let sources = cat.lock_sources.clone();
         let linked = cat.linked_only.clone();
         for (id, other, kept) in copies {
             cat.also_at(id, &other, &kept);
@@ -563,13 +572,13 @@ impl Pass<'_> {
         if let Some(missing) = missing {
             cat.beatport.unavailable = missing;
         }
-        let keep_private = !discovered || cat.beatport.new_tracks_private();
-        let locked_copies = self.protected_copies(cat, &rows, keep_private);
-        let undo = self.merge_entries(cat, rows, discovered, keep_private, &locked_copies);
+        let locked_copies = desk.protected_sounds(cat, &rows);
+        let undo = self.merge_entries(cat, rows, discovered, &locked_copies);
         cat.beatport.stamps.extend(stamps);
         if let Err(e) = desk.store_collection(&mut data) {
             data.catalog.beatport = old;
             data.catalog.private_tracks = locked;
+            data.catalog.lock_sources = sources;
             data.catalog.linked_only = linked;
             let mut library = desk.lib.entries.write();
             for (id, prev) in undo.into_iter().rev() {

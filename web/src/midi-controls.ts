@@ -125,6 +125,9 @@ export class Controller {
   private blocked = false;
 
   private pickup = new Pickup();
+  softwareMove(change: unknown, pickup: boolean) {
+    this.pickup.softwareMove(change, pickup);
+  }
   setPickup(input: PickupPreferences) {
     this.pickup.configure(input, this.snapshot);
   }

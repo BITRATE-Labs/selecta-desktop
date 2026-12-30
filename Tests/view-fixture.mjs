@@ -101,6 +101,18 @@ export async function installDesk(call, source, width = 1440, height = 900) {
   await viewport(call, width, height);
 }
 
+// Flex items can lose visible space even when computed padding stays unchanged.
+export function buttonInsets(selector) {
+  return `(() => {
+    const button = document.querySelector(${JSON.stringify(selector)});
+    const box = button.getBoundingClientRect();
+    const content = document.createRange();
+    content.selectNodeContents(button);
+    const label = content.getBoundingClientRect();
+    return [label.left - box.left, box.right - label.right];
+  })()`;
+}
+
 // Library requests settle independently of painting. Keep the screenshot and
 // any extra diagnostics attached to the condition that failed.
 export function waitForDesk(

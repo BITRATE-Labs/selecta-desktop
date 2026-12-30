@@ -3,7 +3,12 @@
 import type { Library, Song } from "./api";
 import type { Folder, Stored } from "./selecta-data";
 import type { Moves } from "./selecta-vault";
-import { checkpoint, type FileBatch } from "./sync-pause.ts";
+import {
+  checkpoint,
+  transferLabel,
+  type Batch,
+  type FileBatch,
+} from "./sync-pause.ts";
 
 export type Plan = {
   whole: boolean;
@@ -61,7 +66,7 @@ type Work = {
   list: () => Promise<Shelf>;
   resolve: (id: string) => Promise<string>;
   change: (edit: PlanEdit) => Promise<void>;
-  transfer: (job: FileBatch) => Promise<Moves>;
+  transfer: (job: FileBatch, batch: Batch) => Promise<Moves>;
   lists: (lib: Library) => { key: string; ids: string[] }[];
   follow: (keys: string[]) => Promise<void>;
 };
@@ -138,9 +143,10 @@ export async function reconcile(plan: Plan, work: Work) {
   await checkpoint(signal);
   let failed = 0,
     missing = 0;
-  const transfer = async (job: FileBatch) => {
+  const transfer = async (job: FileBatch, batch: Batch) => {
     await checkpoint(signal);
-    const state = await work.transfer(job);
+    message(transferLabel(batch));
+    const state = await work.transfer(job, batch);
     await checkpoint(signal);
     if (state.transfers.some((t) => t.step === "stopped"))
       throw new Error("Sync stopped");
@@ -157,8 +163,15 @@ export async function reconcile(plan: Plan, work: Work) {
       (key) => byEntry.has(key) && !byEntry.get(key)!.here,
     );
     if (entries.length) {
-      message("Downloading from Vault…");
-      await transfer({ op: "get", entries });
+      await transfer(
+        { op: "get", entries },
+        {
+          up: false,
+          number: 1,
+          total: 1,
+          candidates: entries.length,
+        },
+      );
     }
     const here = new Set(
       shelf.folders.flatMap((f) =>
@@ -179,9 +192,17 @@ export async function reconcile(plan: Plan, work: Work) {
     missing += unresolved;
     const send = [...ids];
     // Bound the queue and its progress reports for a large collection.
-    for (let i = 0; i < send.length; i += 500) {
-      message("Uploading to Vault · " + (i + 1) + " of " + send.length);
-      await transfer({ op: "keep", ids: send.slice(i, i + 500) });
+    const limit = 500;
+    for (let i = 0; i < send.length; i += limit) {
+      await transfer(
+        { op: "keep", ids: send.slice(i, i + limit) },
+        {
+          up: true,
+          number: i / limit + 1,
+          total: Math.ceil(send.length / limit),
+          candidates: send.length,
+        },
+      );
     }
     const present = owns(shelf);
     const uploaded = plan.uploads.filter((id) => present.has(id));

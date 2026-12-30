@@ -42,7 +42,8 @@ export const control = <T,>(
 async function restoreOutputs() {
   const used = await control<{ stage: boolean; sound: boolean }>("startup");
   await Promise.all([
-    used.sound && send("obs", { enable: true }),
+    used.sound &&
+      send("obs", { enable: true }).then(() => control("refreshSound")),
     used.stage &&
       send("stage", { enable: true }).then(() => {
         window.dispatchEvent(new Event("stage-change"));

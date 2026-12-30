@@ -370,7 +370,7 @@ try {
   );
   await delay(300);
   assert.equal(
-    await e(`document.querySelector(".roomLeader").ariaLabel`),
+    await e(`document.querySelector('[data-id="room"]').dataset.hint`),
     "Hosted by Selecta",
   );
   await click("unload-all");

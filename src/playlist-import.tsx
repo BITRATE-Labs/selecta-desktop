@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { complain, send } from "./api";
+import { browserMusic } from "./browser-music";
+import { SpotifyFiles, SpotifyPlaylists } from "./spotify-import";
+import type { SpotifyList } from "./spotify-playlists";
+import { complain, send, type Library } from "./api";
 import type { PlaylistReview } from "./explorer";
 import { Pop } from "./widgets";
 import { SoundCloudPlayer } from "./soundcloud-player";
@@ -8,12 +11,17 @@ import { SoundCloudPlayer } from "./soundcloud-player";
 type SetInfo = { id: string; name: string; count: number | null };
 
 export function PlaylistSource({
+  lib,
+  imported,
   close,
   preview,
 }: {
   close: () => void;
   preview: (review: PlaylistReview) => void;
+  lib: Library;
+  imported: (key: string) => void;
 }) {
+  const [files, open] = useState<SpotifyList[]>();
   const [sets, show] = useState<SetInfo[]>();
   const [link, edit] = useState("");
   const [busy, wait] = useState("");
@@ -45,81 +53,115 @@ export function PlaylistSource({
   }
   return createPortal(
     <Pop
-      title="Import playlist"
+      title={files ? "Spotify playlists" : "Import playlist"}
+      dismissal={busy === "Creating playlist…" ? "locked" : "any"}
       close={() => {
         dismissed.current = true;
         close();
       }}
     >
-      <div className="playlistReview">
-        <button
-          className="primary"
-          disabled={!!busy}
-          onClick={() => void load("Choosing a file…", () => pick())}
-        >
-          Choose file…
-        </button>
-        <strong>SoundCloud</strong>
-        <div className="line">
-          <button
-            disabled={!!busy}
-            onClick={() => void load("Loading playlists…", () => browse(false))}
-          >
-            {sets ? "Refresh playlists" : "My playlists"}
-          </button>
-          <button
-            disabled={!!busy}
-            data-agent-secret
-            onClick={() =>
-              void load("Finish sign-in in your browser…", () => browse(true))
-            }
-          >
-            Connect with SoundCloud
-          </button>
-        </div>
-        {sets &&
-          (sets.length ? (
-            <div
-              className="referenceMatches"
-              aria-label="My SoundCloud playlists"
-              role="group"
-            >
-              {sets.map((set) => (
-                <button
-                  key={set.id}
-                  disabled={!!busy}
-                  onClick={() =>
-                    void load("Checking tracks…", () => pick({ id: set.id }))
-                  }
-                >
-                  <strong>{set.name}</strong>
-                  <span>{set.count}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p>No playlists</p>
-          ))}
-        <form
-          className="line"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!busy && link.trim())
-              void load("Checking tracks…", () => pick({ link }));
-          }}
-        >
-          <input
-            className="grow"
-            aria-label="Public SoundCloud playlist link"
-            placeholder="Public SoundCloud playlist link"
-            disabled={!!busy}
-            value={link}
-            maxLength={2048}
-            onChange={(e) => edit(e.target.value)}
+      <div
+        className={files ? "playlistReview spotifyReview" : "playlistReview"}
+      >
+        {files ? (
+          <SpotifyPlaylists
+            lists={files}
+            back={() => {
+              open(undefined);
+              warn("");
+            }}
+            lib={lib}
+            busy={!!busy}
+            run={load}
+            imported={(key) => {
+              imported(key);
+              close();
+            }}
           />
-          <button disabled={!!busy || !link.trim()}>Review</button>
-        </form>
-        <SoundCloudPlayer key={link} playlist={link} />
+        ) : (
+          <>
+            <SpotifyFiles run={load} open={open} busy={!!busy} />
+            {!browserMusic.selectaFiles && (
+              <>
+                <strong>Other playlist files</strong>
+                <button
+                  className="primary"
+                  disabled={!!busy}
+                  onClick={() => void load("Choosing a file…", () => pick())}
+                >
+                  Choose file…
+                </button>
+                <strong>SoundCloud</strong>
+                <div className="line">
+                  <button
+                    disabled={!!busy}
+                    onClick={() =>
+                      void load("Loading playlists…", () => browse(false))
+                    }
+                  >
+                    {sets ? "Refresh playlists" : "My playlists"}
+                  </button>
+                  <button
+                    disabled={!!busy}
+                    data-agent-secret
+                    onClick={() =>
+                      void load("Finish sign-in in your browser…", () =>
+                        browse(true),
+                      )
+                    }
+                  >
+                    Connect with SoundCloud
+                  </button>
+                </div>
+                {sets &&
+                  (sets.length ? (
+                    <div
+                      className="referenceMatches"
+                      aria-label="My SoundCloud playlists"
+                      role="group"
+                    >
+                      {sets.map((set) => (
+                        <button
+                          key={set.id}
+                          disabled={!!busy}
+                          onClick={() =>
+                            void load("Checking tracks…", () =>
+                              pick({ id: set.id }),
+                            )
+                          }
+                        >
+                          <strong>{set.name}</strong>
+                          <span>{set.count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p>No playlists</p>
+                  ))}
+                <form
+                  className="line"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!busy && link.trim())
+                      void load("Checking tracks…", () => pick({ link }));
+                  }}
+                >
+                  <input
+                    className="grow"
+                    aria-label="Public SoundCloud playlist link"
+                    placeholder="Public SoundCloud playlist link"
+                    disabled={!!busy}
+                    value={link}
+                    maxLength={2048}
+                    onChange={(e) => edit(e.target.value)}
+                  />
+                  <button disabled={!!busy || !link.trim()}>Review</button>
+                </form>
+                <SoundCloudPlayer key={link} playlist={link} />
+              </>
+            )}
+          </>
+        )}
         {busy && <span role="status">{busy}</span>}
         {error && (
           <span className="bad" role="alert">

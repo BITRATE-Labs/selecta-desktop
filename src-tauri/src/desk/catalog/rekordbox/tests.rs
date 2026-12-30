@@ -122,7 +122,28 @@ fn linked_cue_timing_survives_reload_and_can_return_to_source() -> Result<()> {
     desk.read_native("refresh", &Value::Null)?;
     assert_eq!(pad(0), 0);
     assert_eq!(desk.lib.lookup(id)?.marks, next);
-    save(next, Marks { cue: 6000., ..next }, false)?;
+    let manual = Marks {
+        grid: 12000.,
+        cue: 12000.,
+        ..next
+    };
+    let snapshot = desk.collection();
+    let source = &snapshot["catalog"]["linked"]["items"][id.to_string()]["cue_grid"];
+    assert_eq!(source["pins"]["rb-cue-1"][0]["original"], 6000);
+    desk.dispatch(json!({
+        "cmd":"edit", "library":true, "id":id, "marks":manual,
+        "from":next, "alignLinked":true, "gridSet":true
+    }))?;
+    assert_eq!((pad(0), pad(1)), (12000, 18000));
+    assert_eq!(
+        read()?["linked_cues"]["current"]["rb-cue-1"],
+        json!([12000, null])
+    );
+    assert_eq!(
+        read()?["linked_cues"]["original"]["rb-cue-1"],
+        json!([6000, null])
+    );
+    save(manual, Marks { cue: 6000., ..next }, false)?;
     assert_eq!((pad(0), pad(1)), (6000, 18000));
     assert_eq!(fs::read(&db)?, bytes);
     assert_eq!(fs::read(db.with_file_name("ANLZ0001.DAT"))?, dat);

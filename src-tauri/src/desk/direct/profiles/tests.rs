@@ -73,8 +73,8 @@ fn named_profiles_reopen_without_returning_keys() -> Result<()> {
     assert_eq!(
         read.list(),
         json!([
-            {"id":first,"name":"Club","venue":"orbit","kbps":5000},
-            {"id":second,"name":"Practice","venue":"simple","kbps":2500}
+            {"id":first,"name":"Club","venue":"orbit","kbps":5000,"fps":30},
+            {"id":second,"name":"Practice","venue":"simple","kbps":2500,"fps":30}
         ])
     );
     read.save(
@@ -93,6 +93,38 @@ fn named_profiles_reopen_without_returning_keys() -> Result<()> {
     )?;
     assert_ne!(first, third);
     assert_ne!(second, third);
+    Ok(())
+}
+
+#[test]
+fn an_older_profile_stays_at_30_and_only_the_edited_destination_changes_rate() -> Result<()> {
+    let folder = tempdir()?;
+    let root = folder.path();
+    let mut book: Book = serde_json::from_value(json!({
+        "last":1, "profiles":[{
+            "profile":{"id":1,"name":"Original","venue":"orbit","kbps":5000},
+            "key":"test-value"
+        }]
+    }))?;
+    assert_eq!(book.list()[0]["fps"], 30);
+    let id = book.save(
+        root,
+        json!({"name":"Second","key":"other-value","venue":"simple","kbps":3000,"fps":24}),
+    )?;
+    for fps in [15, 20, 24, 25, 30] {
+        book.save(
+            root,
+            json!({"id":id,"name":"Second","venue":"simple","kbps":3000,"fps":fps}),
+        )?;
+        let saved = Book::open(root)?;
+        assert_eq!(saved.list()[0]["fps"], 30);
+        assert_eq!(saved.performance()["profile"]["fps"], fps);
+        let (profile, key) = saved.take(id)?;
+        assert_eq!(key, "other-value");
+        let (picture, _tap) = Picture::new(profile, key);
+        assert_eq!(picture.command(), format!("cast {} 3000 {fps}", picture.id));
+        assert_eq!(picture.report()["profile"]["fps"], fps);
+    }
     Ok(())
 }
 
@@ -146,6 +178,8 @@ fn invalid_input_cannot_disclose_keys_or_replace_another_profile() -> Result<()>
         json!({"name":"New","key":"test-value","venue":"other","kbps":3500}),
         json!({"name":"New","key":"test-value","venue":"simple","kbps":6000}),
         json!({"name":"New","key":"test-value","venue":"simple","kbps":5000}),
+        json!({"name":"New","key":"test-value","venue":"simple","kbps":3000,"fps":0}),
+        json!({"name":"New","key":"test-value","venue":"orbit","kbps":5000,"fps":60}),
         json!({"name":"New","key":"test-value","venue":"simple","kbps":3500,"server":"other"}),
         json!({"name":"New","key":"test-value\nextra","venue":"simple","kbps":3500}),
         json!({"name":"New","key":"rtmp://example.invalid/test-value","venue":"simple","kbps":3500}),

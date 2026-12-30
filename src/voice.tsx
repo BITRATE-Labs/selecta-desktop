@@ -18,9 +18,9 @@ import {
   change,
   crowdHears,
   cueHeadphones,
+  dismissVoiceInvite,
   heardSound,
   inVoice,
-  isPublic,
   join,
   justListen,
   leave,
@@ -43,6 +43,7 @@ import {
   trouble,
   useVoice,
   voiceCount,
+  voiceInvite,
   voiceSupported,
   warn,
 } from "./voice-store";
@@ -164,7 +165,31 @@ export function VoiceBar({ s }: { s: Snapshot }) {
   if (!voiceSupported) return null;
   if (!call)
     return voiceRoster(s.room)?.length ? (
-      <JoinButton className="bare voiceJoin" />
+      <div className="voiceEntry">
+        <JoinButton className="bare voiceJoin" />
+        {voiceInvite && !sheet && (
+          <div className="voiceInvite" data-id="voice-invite">
+            <button
+              type="button"
+              className="bare"
+              data-agent-secret
+              onClick={(e) => {
+                if (byHand(e)) go(join());
+              }}
+            >
+              <span role="status">Voice chat started. Click to join</span>
+            </button>
+            <button
+              type="button"
+              className="bare"
+              aria-label="Dismiss voice chat invitation"
+              onClick={dismissVoiceInvite}
+            >
+              <Icon name="close" size={13} />
+            </button>
+          </div>
+        )}
+      </div>
     ) : null;
   const problem = trouble();
   return (
@@ -694,12 +719,6 @@ function VoiceSheet({ s }: { s: Snapshot }) {
               Audio › Computer audio in headphones.
             </p>
           )}
-          <Check
-            label="I’m on speakers"
-            checked={settings.speakers}
-            onChange={(speakers) => change({ speakers })}
-          />
-          {settings.speakers && <small>Uses push to talk</small>}
         </fieldset>
         {chosen && !settings.listen && (
           <>
@@ -768,30 +787,21 @@ function VoiceSheet({ s }: { s: Snapshot }) {
 
             <fieldset>
               <legend>How you talk</legend>
-              <div className="voiceWays" role="radiogroup">
-                {(
-                  [
-                    ["push", "Push to talk"],
-                    ["voice", "Voice activity"],
-                  ] as const
-                ).map(([mode, title]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    data-id={"voice-mode-" + mode}
-                    disabled={mode === "voice" && settings.speakers}
-                    aria-checked={settings.mode === mode}
-                    onClick={() => {
-                      change({ mode });
-                      // Never open to the room by a change of setting.
-                      if (call && mode === "voice") go(setMuted(true, false));
-                    }}
-                  >
-                    <b>{title}</b>
-                  </button>
-                ))}
-              </div>
+              <label className="voiceCheck">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  data-id="voice-push"
+                  checked={settings.mode === "push"}
+                  onChange={(e) =>
+                    change({
+                      mode: e.currentTarget.checked ? "push" : "voice",
+                      speakers: false,
+                    })
+                  }
+                />
+                Use push to talk
+              </label>
               {settings.mode === "push" ? (
                 <>
                   <TalkAssignment />
@@ -872,12 +882,6 @@ function VoiceSheet({ s }: { s: Snapshot }) {
           </p>
         )}
         <div className="voiceRow voiceEnd">
-          {(joining || !settings.ready) && (
-            <p>
-              The other DJs{isPublic() ? " in this public room" : ""} can see
-              your network address. OBS desktop capture can pick up voices.
-            </p>
-          )}
           {joining && captures.length > 0 && (
             <p className="amber" role="alert">
               OBS may capture this output ({captures.join(", ")}). Your stream
@@ -898,7 +902,7 @@ function VoiceSheet({ s }: { s: Snapshot }) {
                   if (byHand(e)) go(join(true));
                 }}
               >
-                {captures.length || crowd ? "Join anyway" : "Join"}
+                Join
               </button>
             </>
           ) : (

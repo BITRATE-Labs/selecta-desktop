@@ -13,15 +13,16 @@ function desk(t, source) {
     errors = [];
   let reads = 0;
   const cache = waveCache(
-    async (id) => source(++reads, id),
+    async (id, detailed) => source(++reads, id, detailed),
     (id, bins) => complete.push({ id, bins }),
   );
-  const view = (id = "track") => {
+  const view = (id = "track", detailed = false) => {
     const seen = [];
     const stop = cache.watchBins(
       id,
       (b) => seen.push(b),
       (e) => errors.push(e),
+      detailed,
     );
     return { seen, stop };
   };
@@ -34,6 +35,65 @@ function desk(t, source) {
   };
   return { ...cache, complete, errors, view, advance, reads: () => reads };
 }
+
+test("reloading the same recording can paint synchronously before a new subscription", async (t) => {
+  const d = desk(t, () => picture(180, 200, false));
+  const first = d.view();
+  await d.advance();
+  first.stop();
+  assert.equal(d.peekBins("track"), first.seen[0]);
+  assert.equal(d.peekBins("another"), undefined);
+  const again = d.view();
+  await d.advance();
+  assert.equal(again.seen[0], first.seen[0]);
+  assert.equal(d.reads(), 1);
+  again.stop();
+});
+
+test("the PCM scan is opt-in and coalesces across the overview and zoom", async (t) => {
+  const requests = [];
+  const d = desk(t, (_, id, detail) => {
+    requests.push([id, detail]);
+    return picture(180, 200, false);
+  });
+  const basic = d.view();
+  await d.advance();
+  const other = d.view("other");
+  const zoom = d.view("other", true);
+  await d.advance();
+  assert.deepEqual(requests, [
+    ["track", false],
+    ["other", true],
+  ]);
+  const upgrade = d.view("track", true);
+  await d.advance();
+  assert.equal(upgrade.seen[0], basic.seen[0]);
+  assert.deepEqual(requests.at(-1), ["track", true]);
+  assert.equal(d.reads(), 3);
+  assert.equal(d.complete.length, 2);
+  for (const v of [basic, other, zoom, upgrade]) v.stop();
+});
+
+test("fresh room pages wake a backed-off picture once and bound the refresh rate", async (t) => {
+  let peak = 140;
+  const d = desk(t, () => picture(peak, 200));
+  const v = d.view();
+  await d.advance(3000);
+  const before = d.reads();
+  peak++;
+  for (let i = 0; i < 40; i++) d.waveProgress("track");
+  await d.advance(200);
+  assert.equal(v.seen.at(-1)[0], peak);
+  assert.equal(d.reads(), before + 1);
+  for (let i = 0; i < 20; i++) {
+    peak++;
+    d.waveProgress("track");
+    await d.advance(50);
+  }
+  assert.ok(d.reads() - before <= 6);
+  assert.ok(v.seen.at(-1)[0] >= peak - 4);
+  v.stop();
+});
 
 test("overview and zoom share the early upgrade, including signed detail alone", async (t) => {
   const d = desk(t, (n) =>

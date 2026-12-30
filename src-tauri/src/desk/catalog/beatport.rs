@@ -270,6 +270,7 @@ impl Desk {
             let cat = &mut data.catalog;
             let old = cat.beatport.clone();
             let locked = cat.private_tracks.clone();
+            let sources = cat.lock_sources.clone();
             let linked = cat.linked_only.clone();
             if let Some((id, value)) = choice {
                 if let Some(value) = value {
@@ -306,7 +307,7 @@ impl Desk {
                     }
                     let previous = library.get(&id).cloned();
                     if previous.is_none() {
-                        cat.private_tracks.insert(id.to_string());
+                        cat.lock_file(id.to_string(), LockSource::Beatport);
                     }
                     if let Some(e) = library.get_mut(&id) {
                         e.path = entry.path;
@@ -321,6 +322,7 @@ impl Desk {
             if let Err(error) = self.store_collection(&mut data) {
                 data.catalog.beatport = old;
                 data.catalog.private_tracks = locked;
+                data.catalog.lock_sources = sources;
                 data.catalog.linked_only = linked;
                 let mut library = self.lib.entries.write();
                 for (id, prev) in undo.into_iter().rev() {

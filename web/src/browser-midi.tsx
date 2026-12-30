@@ -33,7 +33,7 @@ function ControllerStatus({ ports }: { ports: MidiPorts }) {
           ? "Reconnecting…"
           : ports.choices().length
             ? "Choose a controller"
-            : "Connect a DDJ-FLX4, FLX6 or FLX10."}
+            : "Connect a supported controller by USB."}
       </p>
       {ports.choices().map(({ input, output }, index, list) => (
         <button
@@ -163,7 +163,7 @@ export function installMidi(
                 <ControllerStatus ports={ports} />
               ) : (
                 <>
-                  <p>Connect a DDJ-FLX4, FLX6 or FLX10.</p>
+                  <p>Connect a supported controller by USB.</p>
                   <label>
                     <input
                       type="checkbox"
@@ -207,6 +207,7 @@ export function installMidi(
   return {
     stop,
     catalog: control.setCatalog.bind(control),
+    softwareMove: control.softwareMove.bind(control),
     observe(s: Snapshot, navigation = true) {
       s.midi_targets = targets;
       s.midi_channels = ports.channels;

@@ -105,11 +105,21 @@ export function label(m: Marker) {
   return m.end == null ? "Memory cue" : "Loop";
 }
 
+const padInks = [
+  "mint",
+  "red",
+  "sky",
+  "gold",
+  "violet",
+  "orange",
+  "pink",
+  "#b6eb58",
+] as const;
 export function look(m: Marker): CueArt {
   if (m.look) return m.look;
   if (!m.memory && m.slot == null) return { ink: "light", icon: "note" };
   return {
-    ink: m.slot == null ? "red" : "orange",
+    ink: m.slot == null ? "red" : padInks[m.slot % padInks.length],
     icon: m.end == null ? "mark" : "loop",
   };
 }

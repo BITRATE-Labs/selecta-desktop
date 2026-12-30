@@ -8,10 +8,15 @@
   pointer-events: none;
   color: var(--color);
 }
-.channelGain .rail[data-shown="1"] .faderFlash {
+.faderFlash.lower {
+  transform: scaleY(-1);
+}
+.channelGain .rail[data-shown="0"] .faderFlash.lower,
+.channelGain .rail[data-shown="1"] .faderFlash:not(.lower) {
   display: block;
 }
-.channelGain .rail[data-shown="1"] .faderFlash + .cap::before {
+.channelGain .rail[data-shown="0"] .faderFlash.lower + .cap::before,
+.channelGain .rail[data-shown="1"] .faderFlash:not(.lower) + .cap::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -23,10 +28,12 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .channelGain .rail[data-shown="1"] .faderFlash + .cap {
+  .channelGain .rail[data-shown="0"] .faderFlash.lower + .cap,
+  .channelGain .rail[data-shown="1"] .faderFlash:not(.lower) + .cap {
     animation: faderLift 160ms cubic-bezier(0.3, 0.04, 0.18, 1);
   }
-  .channelGain .rail[data-shown="1"] .faderFlash + .cap::before {
+  .channelGain .rail[data-shown="0"] .faderFlash.lower + .cap::before,
+  .channelGain .rail[data-shown="1"] .faderFlash:not(.lower) + .cap::before {
     animation: faderGlimmer 320ms both;
   }
   .faderFlash::before {
@@ -35,12 +42,8 @@
     left: calc(50% - 1.5px);
     width: 3px;
     height: 100%;
-    background: linear-gradient(
-      to top,
-      transparent 8%,
-      currentColor 86%,
-      white
-    );
+    background: currentColor;
+    box-shadow: 0 0 4px currentColor;
     border-radius: 2px;
     transform-origin: top;
     animation: faderTrail 320ms both;

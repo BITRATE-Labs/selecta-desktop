@@ -41,19 +41,17 @@ assert.equal(staged.label, "Update ready");
 assert.equal(staged.ready, true);
 assert.equal(updateButton(state("auto", true), true).label, "Restarting…");
 
-assert.equal(restartWarning(false, false, "solo"), "");
-assert.equal(restartWarning(true, true, "keeper"), "");
 assert.equal(
-  restartWarning(true, false, "solo"),
-  "Restarting now will stop playback of all tracks.",
+  restartWarning(true),
+  "This will end your session, stop playback and restart Selecta.",
 );
 assert.equal(
-  restartWarning(false, true, "member"),
-  "Restarting now will save your current recording and disconnect you from the room.",
+  restartWarning(false, "background"),
+  "This will end your session, save your background recording and restart Selecta.",
 );
 assert.equal(
-  restartWarning(true, true, "member"),
-  "Restarting now will stop playback of all tracks, save your current recording and disconnect you from the room.",
+  restartWarning(true, "manual"),
+  "This will end your session, stop playback, save your recording, and restart Selecta.",
 );
 
 assert.equal(djName("  DJ   Shadow \n"), "DJ Shadow");
@@ -95,6 +93,27 @@ r = readRoom(r.feed, room("dj-2", [host, anon, named], { reactions: more }));
 assert.deepEqual(r.bubbles, [{ kind: "wave", from: "Ana" }]);
 r = readRoom(r.feed, room("dj-2", [host, anon, named], { reactions: more }));
 assert.equal(r.bubbles.length, 0, "each reaction once");
+const load = { side: 0, id: "song", rev: 2 };
+const aimed = room("dj-2", [host, anon, named], {
+  reactions: [...more, { id: 6, role: "dj-3", kind: "fire", deck: load }],
+});
+const playing = { id: "song", rev: 2, playing: true };
+assert.deepEqual(readRoom(r.feed, aimed, [playing]).bubbles, [
+  { kind: "fire", from: "Ana", deck: load },
+]);
+for (const other of [
+  { ...playing, rev: 3 },
+  { ...playing, playing: false },
+  { ...playing, id: "next" },
+]) {
+  const stale = readRoom(r.feed, aimed, [other]);
+  assert.equal(stale.bubbles.length, 0);
+  assert.equal(
+    readRoom(stale.feed, aimed, [playing]).bubbles.length,
+    0,
+    "a stale reaction never replays",
+  );
+}
 let first = readRoom(outside, room("dj-1", [host]));
 first = readRoom(
   first.feed,

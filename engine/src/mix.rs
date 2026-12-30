@@ -28,7 +28,7 @@ pub use output::{GainResponse, MasterBus, MonitorEq, Point as EqPoint, Shape as 
 pub use performance::{KEYS, PADS};
 pub use sampler::{SAMPLER, SampleCut, Sampler};
 pub use tempo::LoadOptions;
-pub use transport::{Hand, Jog};
+pub use transport::{Hand, Jog, PointerMove, PointerTail};
 
 pub const DECKS: usize = 8;
 pub const MIC: usize = SAMPLER + 1;
@@ -196,6 +196,14 @@ pub enum Op {
     RiderRecovery,
     RiderHold,
 }
+/// Expected transport at an explicit overview click. An automatic load
+/// must still pass the stricter guard for a fresh, untouched deck.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum OverviewSnap {
+    Paused,
+    Playing,
+}
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Alignment {
     pub leader: usize,
@@ -268,6 +276,9 @@ pub struct Change {
     /// Final pointer target. Cancelled gestures and older takes release in place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scrub_end: Option<u64>,
+    /// Sample-clock timing for mouse or pen gestures. Older takes supply speeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer_move: Option<PointerMove>,
     /// A newly measured grid is valid only for the unstarted load.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic_grid: bool,
@@ -313,6 +324,8 @@ pub struct Change {
     /// Chosen point on the clock deck, in its own source frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<Alignment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_snap: Option<OverviewSnap>,
     /// Optional timing waits for the next grid beat after a button press.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub next_beat: bool,
@@ -389,6 +402,7 @@ impl Change {
             hot_cue: false,
             jog_breaks_sync: None,
             scrub_end: None,
+            pointer_move: None,
             automatic_grid: false,
             partner: None,
             destination: None,
@@ -410,6 +424,7 @@ impl Change {
             source_rev: None,
             place: None,
             align: None,
+            overview_snap: None,
         }
     }
     pub fn on(mut self, deck: &Deck) -> Self {

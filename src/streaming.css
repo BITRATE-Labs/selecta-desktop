@@ -1,3 +1,35 @@
+.castEnd,
+.endSetButton {
+  color: #ffaca7;
+  border: 1px solid #88504f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding-inline: 0.65rem;
+  flex: none;
+}
+button.castEnd {
+  width: 3.4rem;
+  height: 3.2rem;
+  min-width: 30px;
+  min-height: 28px;
+  color: #ffaaa5;
+  padding: 0;
+  background: #421f27;
+}
+button.castEnd:hover {
+  background: #81363b;
+  color: #fff;
+}
+.finishSet p {
+  line-height: 1.5;
+}
+@media (max-width: 1500px) {
+  .endSetButton span {
+    display: none;
+  }
+}
 .recordModes button[data-stream-ready],
 .castButton[data-state] {
   color: var(--amber);

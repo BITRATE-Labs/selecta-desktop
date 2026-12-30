@@ -71,6 +71,50 @@
 .roomFaces > span:nth-child(n + 5)[data-speaking] ~ span {
   display: none;
 }
+.voiceEntry {
+  position: relative;
+}
+.voiceInvite {
+  position: absolute;
+  top: calc(100% + 13px);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: min(46vw, 24rem);
+  padding: 3px;
+  background: #163332;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  border-radius: 5px;
+  box-shadow: 0 3px 12px #0007;
+  z-index: 9;
+}
+.voiceInvite::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  rotate: 45deg;
+  background: inherit;
+  border-top: inherit;
+  border-left: inherit;
+  pointer-events: none;
+}
+header .voiceInvite button.bare {
+  color: inherit;
+  padding: 4px 6px;
+  height: auto;
+  min-height: 26px;
+  text-align: left;
+  white-space: normal;
+}
+header .voiceInvite button:last-child {
+  flex: none;
+}
 .voiceBar {
   display: flex;
   align-items: center;

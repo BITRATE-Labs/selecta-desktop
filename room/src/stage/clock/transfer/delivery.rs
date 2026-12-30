@@ -148,6 +148,15 @@ impl Clock {
         }
     }
 
+    // A landing needs a handful of audio pages. Only expand a stable
+    // prediction into a full stem input, which can cost over 30 pages.
+    pub(super) fn stem_hints(&self, side: usize) -> predict::Hints {
+        std::array::from_fn(|i| {
+            self.hints[side][i]
+                .filter(|_| self.now.saturating_sub(self.hint_since[side][i]) >= u64::from(RATE))
+        })
+    }
+
     // Rotate across decks. Issue at most one background download each
     // interval per receiver, without waiting for the previous acknowledgement.
     pub(super) fn fill_spare(&mut self, period: u64) {
@@ -162,12 +171,15 @@ impl Clock {
                 continue;
             }
             let focus = self.focus(side);
+            let stable = self.stem_hints(side);
+            let regions = self.active_regions(side, s);
             let near = || {
                 spare_pages(
                     s.card.frames,
                     focus,
                     self.board.decks[side].marks,
-                    self.hints[side],
+                    stable,
+                    regions,
                 )
             };
             if let Some((from, j)) = self.spare_pull(key, near) {

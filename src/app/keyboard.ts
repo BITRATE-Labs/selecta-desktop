@@ -27,6 +27,7 @@ function libraryKey(
   browser: BrowserApi | null,
   commands: Commands,
 ) {
+  if (document.querySelector(".cloudLibrary") && id !== "help") return false;
   if (id.startsWith("load")) {
     const side = (Number(id.slice(4)) - 1) as Side;
     if (!shown.includes(side)) return false;
@@ -142,7 +143,10 @@ export function useKeyboard(
         e.defaultPrevented ||
         picking() ||
         (canSimplify && simple) ||
-        modal ||
+        (modal &&
+          (modal !== "selecta" ||
+            !document.querySelector(".cloudLibrary") ||
+            document.querySelector("dialog[open]"))) ||
         menu ||
         !s
       )
@@ -155,7 +159,13 @@ export function useKeyboard(
         performance,
         getKeymap(),
       );
-      if (key !== undefined) globalKey(e, key, browser.current, commands);
+      if (key !== undefined)
+        globalKey(
+          e,
+          key,
+          modal === "selecta" ? null : browser.current,
+          commands,
+        );
       else if (!s.review)
         deskKey(e, s, shown, held.current, browser.current, commands);
     },

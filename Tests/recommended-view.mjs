@@ -33,9 +33,6 @@ window.result=i=>first(i)===songs[4].id;
 window.eligible=i=>[...document.querySelectorAll('[data-pane="'+i+'"] .song[data-track]')].every(r=>!board.decks.some(d=>d.length&&d.id===r.dataset.track));
 window.fits=()=>[...document.querySelectorAll('.discoveryBar')].every(r=>r.scrollWidth<=r.clientWidth+1);
 if (ask.has("discover")) {
- const settings=JSON.parse(localStorage.getItem("test.settings"));
- settings.values["labs.discover"]=true;
- localStorage.setItem("test.settings",JSON.stringify(settings));
  songs.forEach((s,i)=>s.path=(i===8?"Music/Singles/":"Music/Albums/")+i+".wav");
  catalog.linked.lists.at(-1).ids=[songs[6].id];
  for(let i=0;i<400;i++)catalog.playlists.push({key:"list-"+i,name:"Collection "+i,folder:[],ids:[songs[7].id]});

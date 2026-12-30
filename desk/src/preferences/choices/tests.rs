@@ -14,6 +14,20 @@ fn migrated() -> Saved {
 }
 
 #[test]
+fn old_cursor_opt_out_becomes_two_independent_choices() -> Result<()> {
+    let mut old = migrated();
+    old.values.insert("room.cursors".into(), json!(false));
+    let mut split = Saved::parse(&serde_json::to_vec(&old)?)?;
+    assert_eq!(split.values["room.shareCursor"], false);
+    assert_eq!(split.values["room.showCursors"], false);
+    split.set("room.showCursors", &json!(true), false);
+    let again = Saved::parse(&serde_json::to_vec(&split)?)?;
+    assert_eq!(again.values["room.shareCursor"], false);
+    assert_eq!(again.values["room.showCursors"], true);
+    Ok(())
+}
+
+#[test]
 fn change_rows_cover_missing_automatic_and_chosen_values_exactly_once() {
     for start in ["missing", "app", "chosen"] {
         for who in ["untouched", "everyone"] {
@@ -382,7 +396,7 @@ fn shortcuts_can_be_reassigned_or_cleared_and_mics_keep_separate_modes() {
 fn joining_prompts_are_optional_and_boolean() {
     let mut v = json!({"version":1,"listed":false,"requests":false,"reactions":true,"openControl":false,"autoApprove":false,"name":"Room","dj":"DJ"});
     assert!(can_start_room(&v));
-    for key in ["askLibrary", "offerTheme", "splitDecks"] {
+    for key in ["askLibrary", "offerTheme", "splitDecks", "allowCursors"] {
         for value in [true, false] {
             v[key] = value.into();
             assert!(can_start_room(&v));

@@ -322,16 +322,18 @@ export function Mixer({
         aria-haspopup="dialog"
         onClick={() => selectBus(value)}
       >
-        {main
-          ? "Master"
-          : s.audio.separate
-            ? "Phones"
-            : cueActive
-              ? "Cue"
-              : "Spk"}
+        <span>
+          {main
+            ? "Master"
+            : s.audio.separate
+              ? "Phones"
+              : cueActive
+                ? "Cue"
+                : "Spk"}
+        </span>
         {main && bypass && <strong aria-label="Limiter off">!</strong>}
         {main && s.record?.[2] && <i aria-label="Recording master" />}
-        <Icon name="settings" size={12} />
+        <Icon name="settings" size={14} />
       </button>
     );
   };

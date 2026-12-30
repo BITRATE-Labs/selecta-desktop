@@ -275,9 +275,17 @@ try {
   await shows(deck, "Finale");
   assert.ok(
     await e(
+      "(() => {const el=" +
+        node(deck) +
+        "; const text=document.createRange(); text.selectNodeContents(el); return el.offsetWidth <= text.getBoundingClientRect().width + 12})()",
+    ),
+    "Short notes only occupy the text and button padding",
+  );
+  assert.ok(
+    await e(
       node(deck) +
         ".offsetHeight<=" +
-        node(".deck.a .trackInfo .originalBpm") +
+        node(".deck.a .trackInfo .trackArtist") +
         ".offsetHeight+1",
     ),
     "The note must fit on the artist line",

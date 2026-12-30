@@ -21,8 +21,7 @@ dialog:has(.selConnect) {
   width: min(43rem, 580px, 94vw);
   border: 1px solid #3c495a;
   border-radius: 14px;
-  background:
-    radial-gradient(ellipse at top left, #242b42, transparent 66%), #181e28;
+  background: #181e28;
   padding: clamp(18px, 3.5vmin, 30px);
 }
 dialog:has(.selConnect) .popHead {
@@ -102,11 +101,35 @@ dialog:has(.selConnect) .popHead {
   background: #11161f;
   min-height: 9em;
 }
-.selLists:empty {
-  display: none;
-}
-.selPanes:has(.selLists:empty) {
+.selecta .selPanes[data-list-only],
+.selecta .selPanes:not(:has(.selLists)) {
   grid-template-columns: 100%;
+  grid-template-rows: minmax(0, 1fr);
+}
+.selPanes[data-list-only] .selLists {
+  border: 0;
+}
+.selPanes[data-list-only] input[type="search"],
+.selPanes .selReview input[type="search"] {
+  width: min(100%, 32em);
+}
+.cloudPlaylist {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.cloudPlaylist > button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.cloudPlaylist .cloudOpenLocal {
+  width: auto;
+  color: var(--accent);
+}
+@container browser (width < 670px) {
+  .cloudPlaylist .cloudOpenLocal span {
+    display: none;
+  }
 }
 .selLists,
 .selReview {
@@ -368,7 +391,7 @@ dialog .selecta .selConnect .selContinue {
     grid-template-columns: 100%;
     grid-template-rows: minmax(0, 1fr);
   }
-  .selPanes:has(.selLists:not(:empty)) {
+  .selPanes:has(.selLists:not(:empty)):not([data-list-only]) {
     grid-template-rows: minmax(7em, 34%) minmax(9em, 1fr);
     min-height: 16em;
   }

@@ -38,6 +38,31 @@ impl Desk {
     pub fn clip_end(&mut self, id: Id, wave: &[u8], analysis: &[u8]) -> Result<()> {
         let data = self.incoming.take().context("No clip arriving")?;
         ensure!(data.len() == data.capacity(), "Audio incomplete");
+        #[derive(serde::Deserialize)]
+        struct Borrowed {
+            borrowed: Entry,
+            side: usize,
+            analysis: Option<rhythm::Analysis>,
+        }
+        if let Ok(offer) = serde_json::from_slice::<Borrowed>(analysis) {
+            ensure!(
+                self.core.mode.lock().session()?.status.lock().role == Actor::Solo,
+                "Friend playback is for solo decks"
+            );
+            let mut entry = offer.borrowed;
+            let clip = Clip::with_wave(entry.id, data, wave)?;
+            if let Some(marks) = offer
+                .analysis
+                .and_then(|a| self.core.lib.borrowed_grid(&entry, a))
+            {
+                entry.marks = marks;
+                entry.has_grid = true;
+            }
+            self.core
+                .lib
+                .offer_borrowed(offer.side, entry, Arc::new(clip), id)?;
+            return Ok(());
+        }
         // A visit may have ended while the page was transferring slices.
         ensure!(
             self.core.lib.entries.read().contains_key(&id),

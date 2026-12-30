@@ -1,4 +1,5 @@
 import { describeRoutes } from "./mix-connections.ts";
+import { artistNetwork } from "./artist-network.ts";
 import { energyFit, indirectPairs } from "./pair-network.ts";
 import { dropPairs, timingKey, knownDrops } from "./drop-timing.ts";
 import { landmarks } from "./smart-snap.ts";
@@ -150,7 +151,7 @@ export function matchesGenre(song: Song, genre: string) {
 // the native reading on a tie. Drop intervals still use the actual grid.
 function paceFit(bpm: number, song: Song) {
   const rate =
-    bpm > 0 && song.tagged !== false && Number.isFinite(song.marks.bpm)
+    bpm > 0 && song.tagged !== false && Number.isFinite(song.marks?.bpm)
       ? song.marks.bpm / bpm
       : 0;
   const factor = rate < 0.75 ? 0.5 : rate > 1.5 ? 2 : 1;
@@ -295,9 +296,28 @@ function harmonicFit(
   return { relation, weight };
 }
 
+type MatchOptions = Discovery & { referenceSong?: Song };
+
+function deckArtists(
+  rows: Song[],
+  loaded: Set<string>,
+  artist: string,
+  options?: MatchOptions,
+) {
+  const hidden = options?.hidden;
+  if (hidden && [...loaded].some(hidden)) return () => undefined;
+  const anchor =
+    options?.referenceSong ??
+    (artist ? rows.find((s) => loaded.has(s.recordingId ?? s.id)) : undefined);
+  const reference = anchor?.artist
+    ? anchor
+    : { ...anchor, artist, title: anchor?.title ?? "" };
+  return artistNetwork(rows, [reference], hidden);
+}
+
 function musicalFit(
   key: string,
-  artist: string,
+  artists: ReturnType<typeof artistNetwork>,
   genre: string,
   wheel: (s: Song) => string,
   discovery?: Discovery,
@@ -305,19 +325,9 @@ function musicalFit(
   const styles = new Set(
     [...genres(genre), ...(discovery?.styles ?? [])].map(styleKey),
   );
-  const artists = new Set(
-    artist
-      .toLowerCase()
-      .split(/[,;&]/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
   return (s: Song, pace: Pace, delayed: boolean) => {
     const energy = energyFit(discovery?.energy, s.energy);
-    const same = s.artist
-      .toLowerCase()
-      .split(/[,;&]/)
-      .some((a) => artists.has(a.trim()));
+    const credit = artists(s);
     const style = styles.size
       ? (s.tags?.find((t) => styles.has(styleKey(t.name)))?.name ??
         genres(s.meta?.Genre).find((t) => styles.has(styleKey(t))) ??
@@ -328,9 +338,9 @@ function musicalFit(
       weight +
       (style ? 6 : 0) +
       pace.weight +
-      (same ? 5 : 0) +
+      (credit?.score ?? 0) +
       (delayed ? 12 : 0);
-    return { relation, fit, energy, same, style };
+    return { relation, fit, energy, credit, style };
   };
 }
 
@@ -349,7 +359,7 @@ function describeMatch(
   debut: boolean,
   delayed: boolean,
 ) {
-  const { relation, same, style, energy } = fit;
+  const { relation, credit, style, energy } = fit;
   return [
     p.marked && "Marked mix",
     p.live > 0 && "Played together live",
@@ -361,7 +371,7 @@ function describeMatch(
     keyReason(relation),
     pace.weight > 0 && s.marks.bpm + " BPM" + pace.label,
     energy > 0 && (energy === 5 ? "Same energy" : "Similar energy"),
-    same && "Same artist",
+    credit?.reason,
     style,
   ]
     .filter(Boolean)
@@ -411,7 +421,7 @@ export function recommend(
   played?: ReadonlySet<string>,
   genre = "",
   recorded: Recorded = [],
-  discovery?: Discovery,
+  discovery?: MatchOptions,
 ) {
   const badges = new Map<string, Badge>();
   const dropMatches = new Map<string, DropMatch>();
@@ -483,7 +493,8 @@ export function recommend(
     discovery,
   );
   const timing = dropTiming(delays, previous, discovery);
-  const music = musicalFit(key, artist, genre, wheel, discovery);
+  const artists = deckArtists(rows, loaded, artist, discovery);
+  const music = musicalFit(key, artists, genre, wheel, discovery);
   const bonus = discoveryBonus(bpm, loaded.size > 0, discovery);
   const ranked = rows
     .filter(eligible)

@@ -271,7 +271,10 @@ try {
       const o=[...s.options].find(o=>o.value);
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,o.value);
       s.dispatchEvent(new Event("change",{bubbles:true}))})()`);
-    await desk.press("voice-mode-" + mode);
+    const push = await desk.evaluate(
+      `document.querySelector('[data-id="voice-push"]').checked`,
+    );
+    if (push !== (mode === "push")) await desk.press("voice-push");
   };
   await setUp(host, "push");
   const meter = `parseFloat(document.querySelector(".voiceMeter").style.getPropertyValue("--level"))>40`;
@@ -281,6 +284,16 @@ try {
     `document.querySelector('[data-id="voice-style-toggle"]').click()`,
   );
   await host.press("voice-confirm");
+  await friend.until(
+    "voice invitation",
+    `!!document.querySelector('[data-id="voice-invite"]')`,
+  );
+  assert.equal(
+    await radio.evaluate(
+      `!!document.querySelector('[data-id="voice-invite"]')`,
+    ),
+    false,
+  );
   await setUp(friend, "voice");
   await friend.press("voice-confirm");
   for (const [desk, other] of [
@@ -415,7 +428,7 @@ try {
   await host.until("a moving meter", meter);
   await host.shot("voice-6-settings-1440");
   await host.evaluate(
-    `document.querySelector('[data-id="voice-mode-voice"]').click()`,
+    `document.querySelector('[data-id="voice-push"]').click()`,
   );
   // Choosing voice activity mutes, and a muted meter rests.
   await host.press("voice-unmute");

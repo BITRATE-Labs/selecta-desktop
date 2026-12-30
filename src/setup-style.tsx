@@ -16,7 +16,12 @@ export type SetupTransport = {
   change: (style: Transport) => void;
 };
 
-const switches = ["smart_load", "snap_cue", "solo_fader"] as const;
+const switches = [
+  "smart_load",
+  "snap_cue",
+  "solo_fader",
+  "phrase_call",
+] as const;
 function change(setting: (typeof switches)[number], on: boolean) {
   void issue("deck_setting", { setting, on });
 }
@@ -81,30 +86,43 @@ export function DeckButtons({ transport }: { transport: SetupTransport }) {
 export function SetupCue({ s }: { s: Snapshot }) {
   const snap = !!s.deck_settings.snap_cue;
   return (
-    <div
-      className="setupStyles"
-      role="group"
-      aria-label="Controller CUE button"
-    >
-      <Choice
-        id="setup-snap-cue"
-        selected={snap}
-        title="Smart Snap"
-        detail="Tap CUE to move this track so its cue lands with one on the playing deck."
-        choose={() => !snap && change("snap_cue", true)}
+    <>
+      <div
+        className="setupStyles"
+        role="group"
+        aria-label="Controller CUE button"
       >
-        <CueDemo snap />
-      </Choice>
-      <Choice
-        id="setup-preview-cue"
-        selected={!snap}
-        title="Cue preview"
-        detail="Tap to pause and return to the cue. Hold while paused to preview from there."
-        choose={() => snap && change("snap_cue", false)}
-      >
-        <CueDemo snap={false} />
-      </Choice>
-    </div>
+        <Choice
+          id="setup-snap-cue"
+          selected={snap}
+          title="Smart Snap"
+          detail="Tap CUE to move this track so its cue lands with one on the playing deck."
+          choose={() => !snap && change("snap_cue", true)}
+        >
+          <CueDemo snap />
+        </Choice>
+        <Choice
+          id="setup-preview-cue"
+          selected={!snap}
+          title="Cue preview"
+          detail="Tap to pause and return to the cue. Hold while paused to preview from there."
+          choose={() => snap && change("snap_cue", false)}
+        >
+          <CueDemo snap={false} />
+        </Choice>
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          data-id="setup-phrase-call"
+          checked={!!s.deck_settings.phrase_call}
+          onChange={(event) =>
+            change("phrase_call", event.currentTarget.checked)
+          }
+        />
+        Previous and Next jump 16 bars while playing. Pause to visit markers.
+      </label>
+    </>
   );
 }
 

@@ -4,16 +4,17 @@ import { InstallStatus } from "./build-status";
 import { autoplayBlock } from "./autoplay";
 import { useSetting, setSetting } from "./settings-store";
 import { AudienceMic } from "./audience-mic";
-import { useChoices, changeChoices } from "./control-choices";
+import { useChoices, changeChoices, targets } from "./control-choices";
 import { useAutoMix } from "./use-auto-mix";
 import { StreamAlert } from "./obs-connect";
 import { type Side, type Snapshot, db, external, issue, letter } from "./api";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { SpeakerReminder, mixPlaying } from "./speaker-reminder";
 import { HealthLine } from "./health";
 import { BackgroundWork } from "./background-work";
 import { Icon } from "./icons";
 import { Zoom } from "./deck";
+import { InterfaceZoom } from "./display";
 import { useLayout } from "./layout";
 import { keys, withKey } from "./shortcuts";
 import { on } from "./flags";
@@ -165,6 +166,87 @@ function LiveEntry({ paused }: { paused: boolean }) {
   );
 }
 
+function FaderChoices({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
+  const id = useId();
+  const { mute, live } = useChoices();
+  const solo = s.room?.role === "solo";
+  const hardware = targets(s).some((k) => /^[a-h]\.fader$/.test(k));
+  const lift = !!s.deck_settings.solo_fader;
+  if (!solo && !live) return null;
+  const items = [
+    ...(live
+      ? [
+          {
+            label: "Smart mute",
+            on: mute,
+            disabled: autoMix,
+            hint: autoMix
+              ? "Paused by Auto Mix"
+              : "Start a live load or a paused waveform snap with the channel fader down. Move the controller fader to zero to take over.",
+            action: () => changeChoices({ mute: !mute }),
+          },
+        ]
+      : []),
+    ...(solo
+      ? [
+          {
+            label: "Raise fader",
+            on: lift && !hardware,
+            disabled: hardware,
+            hint: hardware
+              ? "Your controller sets the channel level."
+              : "When nothing else is playing, raise a closed fader on load or first Play. Moving it yourself cancels the lift.",
+            action: () =>
+              void issue("deck_setting", { setting: "solo_fader", on: !lift }),
+          },
+        ]
+      : []),
+  ];
+  const choices = items.map(({ label, on, disabled, hint, action }) => (
+    <button
+      key={label}
+      type="button"
+      className="bare liveLoadToggle"
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={on}
+      data-hint={hint}
+      aria-description={hint}
+      onClick={action}
+    >
+      {label}
+      <span aria-hidden="true">{on ? "On" : "Off"}</span>
+    </button>
+  ));
+  return (
+    <>
+      <div className="faderChoices" role="group" aria-label="Automatic faders">
+        {choices}
+      </div>
+      <button
+        type="button"
+        className="bare faderMenu"
+        aria-label="Automatic faders"
+        popoverTarget={id}
+        data-hint={items
+          .map((x) => x.label + (x.on ? " on" : " off"))
+          .join(" · ")}
+      >
+        <Icon name="settings" size={15} />
+      </button>
+      <div
+        id={id}
+        className="faderOptions"
+        popover="auto"
+        role="group"
+        aria-label="Automatic faders"
+      >
+        {choices}
+      </div>
+    </>
+  );
+}
+
 function Autoplay({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
   const enabled = useSetting("load.practicePlay");
   const performance = useSetting("record.performance");
@@ -244,6 +326,7 @@ export function LibraryBar({
           {liveLoad && <LiveEntry paused={autoMix.on} />}
         </div>
       )}
+      {!review && <FaderChoices s={s} autoMix={autoMix.on} />}
       {!review && s.room?.role === "solo" && (
         <Autoplay s={s} autoMix={autoMix.on} />
       )}
@@ -491,14 +574,16 @@ export function StatusBar({
       {!review && <AudienceMic s={s} setup={() => show("audio")} />}
       <Speakers s={s} previousSpeakers={previousSpeakers} />
       <AudioStatus s={s} show={show} />
-      <InstallStatus open={() => show("updates")} />
+      <div className="footerDisplay">
+        <InterfaceZoom />
+        <InstallStatus open={() => show("updates")} />
+      </div>
     </>
   );
 }
 
-const optional = "help monitor gaps mark audio library timing padding".split(
-  " ",
-);
+const optional =
+  "help monitor gaps faders mark audio library timing padding".split(" ");
 
 export function Footer({
   browsing,
@@ -512,9 +597,9 @@ export function Footer({
   const inline = !browsing && !review;
   const ref = useBarFit(
     inline ? ".healthNote" : ":scope > .grow",
-    // Both activity icons keep their space while idle. Leave a little
-    // more than their minimum width before restoring optional labels.
-    inline ? 34 : 50,
+    // Leave room for the warning and its dismiss button, or both activity
+    // icons, before restoring optional labels.
+    inline ? 54 : 50,
     optional,
   );
   return (

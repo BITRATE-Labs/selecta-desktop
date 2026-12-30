@@ -66,6 +66,17 @@ try {
   );
   await type(0, "Search", "Orchard Wire");
   for (const i of [0, 1]) await type(i, "Target BPM", "174");
+  const sizes = await e(`[0,1].map(i=>{
+    const field = find(i,".quick .bpmFilter input"), key=find(i,".quick button.keyTrigger");
+    return [field.clientWidth,field.scrollWidth,key.clientWidth,key.scrollWidth];
+  })`);
+  for (const [bpm, needed, key, expanded] of sizes) {
+    assert.ok(bpm > 0 && bpm <= 48 && needed <= bpm + 1, JSON.stringify(sizes));
+    assert.ok(
+      key > 0 && key <= 80 && expanded <= key + 1,
+      JSON.stringify(sizes),
+    );
+  }
   await until(`[0,1].every(i=>reset(i)?.innerText==="Clear filters")`);
   // Keep a single result in the first pane and scroll the second one to
   // where losing the footer would move the list by exactly one pixel.
@@ -139,6 +150,20 @@ try {
   await type(0, "Search", "No such artist");
   await results(0, 3, "Clear search");
   assert.ok(await e('find(0,".songs").innerText.includes("No matches")'));
+  assert.ok(
+    await e(`(() => {
+    const box = q => find(0, q).getBoundingClientRect();
+    const label = box(".trackFooter > p");
+    const count = box(".resetResults > span");
+    const clear = box(".resetResults button");
+    const mid = r => r.y + r.height / 2;
+    return Math.abs(mid(label) - mid(clear)) < 2 &&
+      Math.abs(mid(count) - mid(clear)) < 2 && label.right < count.left &&
+      count.right < clear.left && count.left - label.right < 22;
+  })()`),
+    "the empty result, count and reset action form one compact row",
+  );
+  await shot("empty-filter-results");
   await e("reset(0).click()");
   await results(3, 0, "Clear filters", true);
   await e('find(0,"[data-id=missing-0]").click()');

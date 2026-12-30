@@ -93,11 +93,11 @@ button.trackDestination[data-place^="channel-"] span {
   font-size: 1rem;
   box-shadow: none;
 }
-button.trackDestination:is(:hover, :focus-visible) {
+button.trackDestination:is(:hover, :focus-visible, [data-place-hover]) {
   box-shadow: inset 0 0 0 2px var(--destination);
   background: color-mix(in srgb, var(--destination) 12%, transparent);
 }
-button.trackDestination:is(:hover, :focus-visible) span {
+button.trackDestination:is(:hover, :focus-visible, [data-place-hover]) span {
   color: #0f1c24;
   background: var(--destination);
   border-color: var(--destination);

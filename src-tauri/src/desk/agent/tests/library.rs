@@ -111,6 +111,14 @@ fn full_reaches_app_commands_and_deletions_need_confirm() {
         confirmed["confirm"] = json!(true);
         assert!(named(cmd, &confirmed, Full).is_ok(), "{cmd} {v}");
     }
+    assert!(
+        named(
+            "updates",
+            &json!({"action":"restart","endSession":{},"confirm":true}),
+            Full
+        )
+        .is_err()
+    );
     for keep in [
         json!({"cmd": "obs", "enable": true}),
         json!({"cmd": "obs"}),

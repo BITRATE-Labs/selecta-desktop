@@ -687,17 +687,17 @@ impl Desk {
         };
         ensure!(
             !pending(&self.computers.browser),
-            "End the browser visit before switching profiles."
+            "End the browser visit first."
         );
         ensure!(
             !self.computers.sending.busy(Instant::now()),
-            "Wait for the other computer to finish copying music before switching profiles."
+            "Wait for the other computer to finish copying music."
         );
         ensure!(
             !pending(&self.computers.offer)
                 && self.computers.jobs.lock().is_empty()
                 && self.computers.coming.lock().iter().all(Option::is_none),
-            "Finish linking or copying music from another computer before switching profiles."
+            "Finish linking or copying music from another computer first."
         );
         Ok(())
     }

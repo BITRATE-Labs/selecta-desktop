@@ -1,3 +1,4 @@
+import { RoomVisibility } from "./room-visibility";
 import { myRoomTheme } from "./theme-session";
 import { useEffect, useRef, useState } from "react";
 import { send, type Library, type Snapshot } from "./api";
@@ -29,6 +30,7 @@ function defaults(): Preset {
     autoApprove: false,
     openControl: false,
     splitDecks: false,
+    allowCursors: getSetting("room.allowCursors"),
     reactions: true,
   };
 }
@@ -111,18 +113,10 @@ function Editor({
               onChange={(e) => set({ ...p, name: e.target.value })}
             />
           </label>
-          <label>
-            Who can listen
-            <select
-              value={p.listed ? "public" : "code"}
-              onChange={(e) =>
-                set({ ...p, listed: e.target.value === "public" })
-              }
-            >
-              <option value="code">Unlisted with a code</option>
-              <option value="public">Public</option>
-            </select>
-          </label>
+          <RoomVisibility
+            listed={p.listed}
+            change={(listed) => set({ ...p, listed })}
+          />
           <label>
             Requests to DJ
             <select
@@ -174,6 +168,14 @@ function Editor({
               type="checkbox"
               checked={!!p.askLibrary}
               onChange={(e) => set({ ...p, askLibrary: e.target.checked })}
+            />
+          </label>
+          <label>
+            Allow room cursors
+            <input
+              type="checkbox"
+              checked={p.allowCursors ?? true}
+              onChange={(e) => set({ ...p, allowCursors: e.target.checked })}
             />
           </label>
           <label>

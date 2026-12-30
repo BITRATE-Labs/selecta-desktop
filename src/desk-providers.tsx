@@ -17,8 +17,20 @@ export function DeskProviders({
   children: ReactNode;
 }) {
   const queued = !!s.grids,
-    now = s.grids?.now;
-  const analysis = useMemo(() => (queued ? { now } : undefined), [queued, now]);
+    now = s.grids?.now,
+    requested = s.grids?.requested?.join(" "),
+    paused = s.grids?.paused;
+  const analysis = useMemo(
+    () =>
+      queued
+        ? {
+            now,
+            paused,
+            requested: requested ? new Set(requested.split(" ")) : undefined,
+          }
+        : undefined,
+    [queued, now, paused, requested],
+  );
   return (
     <DisplayPreset.Provider value={preset}>
       <VisibleSides.Provider value={shown}>

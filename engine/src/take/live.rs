@@ -380,6 +380,7 @@ impl Live {
             r.open_input = on_air.is_some()
                 || !self.mix.lockstep && input.mic && input.controls.mic != 0
                 || (0..DECKS).any(|i| input.replacing(i));
+            r.track_master(&self.mix.board, &row, input);
             r.block(row, out)
         }
         if self.clock.is_some() {

@@ -1,4 +1,5 @@
 // Deck panels, track cards and waveform strips use the same scrolling painter.
+import { cardInfo } from "./stage-track-card";
 import { drawPlayer } from "./stage-booth";
 import { nowPlaying } from "./stage-now-playing";
 import {
@@ -17,7 +18,7 @@ import {
 } from "./stage-canvas";
 import type { DeckView, Scene } from "./stage-draw";
 import type { Layout, Zone } from "./stage-layout";
-import { DeckWave } from "./stage-wave";
+import { DeckWave, waveBackdrop } from "./stage-wave";
 import { inlineDecks, streamWave } from "./stage-stream-wave";
 
 const painters = new Map<string, DeckWave>();
@@ -33,6 +34,8 @@ export function wave(
   h: number,
   beats: number,
   color: string,
+  background = 1,
+  playheadWidth?: number,
 ) {
   w = Math.floor(w);
   h = Math.floor(h);
@@ -43,13 +46,13 @@ export function wave(
     painters.set(key, slot);
   }
   const canvas = slot.draw(d, s, w, h, beats, color);
-  ctx.fillStyle = "#0b1118";
-  ctx.fillRect(x, y, w, h);
+  waveBackdrop(ctx, background, "#0b1118", x, y, w, h);
   ctx.drawImage(canvas, x, y, w, h);
   // Dark keylines keep the playhead apart from bright music.
-  const bar = Math.max(6, Math.round(w / 160));
+  const bar = playheadWidth ?? Math.max(6, Math.round(w / 160));
+  const keyline = Math.min(3, bar / 2);
   ctx.fillStyle = dark;
-  ctx.fillRect(x + w / 2 - bar / 2 - 3, y, bar + 6, h);
+  ctx.fillRect(x + w / 2 - bar / 2 - keyline, y, bar + keyline * 2, h);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(x + w / 2 - bar / 2, y, bar, h);
 }
@@ -329,7 +332,12 @@ function progress(
   ctx.fillRect(x, y, w, h);
   if (!d.length) return;
   ctx.fillStyle = color;
-  ctx.fillRect(x, y, (w * Math.min(d.pos, d.length)) / d.length, h);
+  ctx.fillRect(
+    x,
+    y,
+    (w * Math.max(0, Math.min(d.pos, d.length))) / d.length,
+    h,
+  );
 }
 
 // Track identity follows the same reveal rules on the booth and the laptop.
@@ -348,96 +356,43 @@ function trackCard(
   const loaded = !!d?.length && !!d.id;
   const show = loaded && visible(d, zone);
   const color = loaded ? colorOf(layout, index) : dim;
-  const pad = Math.max(3, Math.round(h * 0.07));
-  const art = Math.min(h - 2 * pad, w * (laptop ? 0.15 : 0.32));
-  const x = art + 2 * pad,
-    right = w - pad;
-  const textWidth = (laptop ? w * 0.62 : w) - x - pad;
-  const textHeight = laptop ? h : art + 2 * pad;
+  const pad = Math.max(1, Math.round(h * 0.04));
+  const area = laptop ? w * 0.64 : w;
   ctx.fillStyle = "#0b1118";
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "#202936";
-  ctx.fillRect(pad, pad, art, art);
-  if (show && d.cover) ctx.drawImage(d.cover, pad, pad, art, art);
-  else {
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = color;
-    ctx.font = face(art * 0.52, 700);
-    ctx.fillText(String(index + 1), pad + art / 2, pad + art / 2);
-  }
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  const sz = Math.min(laptop ? 21 : 19, h * 0.26);
-  label(
+  const stripe = Math.max(1, Math.round(h * 0.035));
+  const credit =
+    show && d.multipleDjs ? d.loadedBy?.trim() || d.dj?.trim() || "" : "";
+  cardInfo(
     ctx,
+    zone,
+    area,
+    h - stripe,
+    color,
     loaded ? title(d, zone).text : "Empty",
-    x,
-    textHeight * 0.22,
-    textWidth,
-    sz,
-    ink,
-    sz * 0.8,
-    700,
+    show ? d.artist || "" : "",
+    credit,
+    show ? d.cover : undefined,
   );
   if (loaded) {
-    trackCredits(ctx, d, show, index, x, textHeight, textWidth, sz, color);
+    progress(ctx, d, color, 0, h - stripe, w, stripe);
     if (laptop)
       wave(
         ctx,
         zone.id + "-card-" + index,
         d,
         s,
-        w * 0.62,
+        area,
         pad,
-        right - w * 0.62,
+        w - area - pad,
         h - 2 * pad,
-        12,
+        zone.beats,
         color,
-      );
-    else
-      wave(
-        ctx,
-        zone.id + "-card",
-        d,
-        s,
-        pad,
-        art + 2 * pad,
-        w - 2 * pad,
-        h - art - 3 * pad,
-        8,
-        color,
+        1,
+        2,
       );
   }
   ctx.restore();
-}
-
-function trackCredits(
-  ctx: Ctx,
-  d: DeckView,
-  show: boolean,
-  index: number,
-  x: number,
-  textHeight: number,
-  textWidth: number,
-  sz: number,
-  color: string,
-) {
-  const line = show && d.artist ? d.artist : "";
-  label(ctx, line, x, textHeight * 0.49, textWidth, sz * 0.84, soft, sz * 0.68);
-  const name = show && d.loadedBy ? "DJ " + d.loadedBy : "";
-  const tempo = d.bpm > 0 ? Math.round(d.bpm) + " BPM" : "";
-  label(
-    ctx,
-    "D" + (index + 1) + "  " + (name || tempo),
-    x,
-    textHeight * 0.76,
-    textWidth,
-    sz * 0.85,
-    color,
-    sz * 0.7,
-    700,
-  );
 }
 
 export function mirrorTracks(
@@ -480,14 +435,16 @@ export function drawWaveform(
     return streamWave(ctx, zone, s, w, h, layout);
   const d = s.deck(zone);
   if (zone.overlay && !d?.id) return;
-  ctx.fillStyle = "#0b1118";
-  ctx.fillRect(0, 0, w, h);
-  if (!d) return centred(ctx, "No deck", w, h, Math.max(MIN, h / 5), dim);
+  const background = zone.waveBackground ?? 1;
+  if (!d) {
+    waveBackdrop(ctx, background, "#0b1118", 0, 0, w, h);
+    return centred(ctx, "No deck", w, h, Math.max(MIN, h / 5), dim);
+  }
   const color = colorOf(layout, d.index);
   if (zone.scroll === "left")
-    return wave(ctx, zone.id, d, s, 0, 0, w, h, zone.beats, color);
+    return wave(ctx, zone.id, d, s, 0, 0, w, h, zone.beats, color, background);
   // Upright zone, music moving down: the future enters at the top.
   ctx.translate(0, h);
   ctx.rotate(-Math.PI / 2);
-  return wave(ctx, zone.id, d, s, 0, 0, h, w, zone.beats, color);
+  return wave(ctx, zone.id, d, s, 0, 0, h, w, zone.beats, color, background);
 }

@@ -70,8 +70,9 @@ function deckWaves(state: DeckState, folded: boolean) {
         <Wave
           board={b}
           songs={songs}
-          key={d.id + "detail"}
+          key="detail"
           stems={s.stems?.decks[i]}
+          transfer={transfer}
           preparing={waiting && !transfer?.pages}
           d={wave}
           song={song}
@@ -86,7 +87,7 @@ function deckWaves(state: DeckState, folded: boolean) {
         <Wave
           board={b}
           songs={songs}
-          key={d.id + "all"}
+          key="all"
           preparing={waiting && !transfer?.pages}
           d={wave}
           song={song}
@@ -123,7 +124,8 @@ function markButtons(state: DeckState) {
 export function Strip(props: StripProps) {
   const { i, layout } = props;
   const presentation = useDeckPresentation(i);
-  const folded = !!(useRoomView().folded & (1 << i));
+  const density = useRoomView();
+  const folded = !!(density.folded & (1 << i));
   const state = deckState(props);
   const { name, locked, jog, error, noWave } = state;
   const target = deckTarget(props, locked, "deck");
@@ -142,14 +144,16 @@ export function Strip(props: StripProps) {
       {...target.handlers}
     >
       {target.destination}
-      <div className="deckBody">
-        <DeckHeader state={state} pendingGrid={pendingGrid} />
-        {deckTiming(state, marks)}
-        {deckWaves(state, folded)}
-        {error && noWave && <small className="bad warning">{error}</small>}
-        {!folded && deckInstruments(state, marks)}
+      <DeckHeader state={state} pendingGrid={pendingGrid} />
+      <div className="deckRow">
+        <div className="deckBody">
+          {deckTiming(state, marks, density)}
+          {deckWaves(state, folded)}
+          {error && noWave && <small className="bad warning">{error}</small>}
+          {!folded && deckInstruments(state, marks)}
+        </div>
+        {!folded && pitch && tempoRail(state)}
       </div>
-      {!folded && pitch && tempoRail(state)}
     </section>
   );
 }

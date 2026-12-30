@@ -1,5 +1,6 @@
 import { atScreen, horizon, type WaveId, type Anchor } from "./transport-view";
 import type { CueArt } from "./cue-art";
+import { swatchInk, type Hex } from "./color-value.ts";
 import {
   bandHeights,
   bandLevels,
@@ -45,8 +46,9 @@ export type Lane = WaveId & {
   /** Locally detected vocal regions, in source frames. */
   vocals?: [number, number][];
   vocalColor?: string;
+  barColor?: Hex;
   half?: boolean;
-  points: { at: number; hot: boolean; art?: CueArt }[];
+  points: { at: number; hot: boolean; art?: CueArt; ink?: CueArt["ink"] }[];
   /** Only the DJ's desk supplies this layer. Public pictures stay full height. */
   notes?: Tag[];
   ruler: boolean;
@@ -264,7 +266,7 @@ export function drawWave(
   }
   function band(
     points: Float32Array,
-    paint: string | CanvasPattern | CanvasGradient,
+    paint: string | CanvasPattern,
     opacity: number,
     below = points,
   ) {
@@ -311,14 +313,6 @@ export function drawWave(
     const colors = ctx.createPattern(row, "repeat-y")!;
     if (magnified) columns(colors, 1);
     else band(outer, colors, 1, under);
-    if (tiny) {
-      // Rekordbox's overview darkens from the middle line out to the tips.
-      const fade = ctx.createLinearGradient(0, 0, 0, 2 * base);
-      fade.addColorStop(0, "#0000005c");
-      fade.addColorStop(0.5, "#00000000");
-      fade.addColorStop(1, "#0000005c");
-      band(outer, fade, 1);
-    }
     return;
   }
   if (nested) {
@@ -357,18 +351,20 @@ export function drawWave(
 function unchanged(a: Lane, b: Lane) {
   return (
     a.id === b.id &&
-    a.rev === b.rev &&
+    a.split === b.split &&
     a.length === b.length &&
     a.w === b.w &&
     a.h === b.h &&
     a.scale === b.scale &&
-    a.text === b.text &&
-    a.beat === b.beat &&
     a.span === b.span &&
-    a.grid === b.grid &&
     a.color === b.color &&
     a.half === b.half &&
-    a.ruler === b.ruler &&
+    (a.overview ||
+      (a.text === b.text &&
+        a.beat === b.beat &&
+        a.grid === b.grid &&
+        a.ruler === b.ruler &&
+        a.barColor === b.barColor)) &&
     a.waveColor === b.waveColor &&
     a.fitQuiet === b.fitQuiet &&
     margin(a) === margin(b) &&
@@ -381,7 +377,8 @@ export function sameDrawing(a: Lane, b: Lane) {
     a.side === b.side &&
     a.fixed === b.fixed &&
     a.playhead === b.playhead &&
-    a.split === b.split &&
+    a.rev === b.rev &&
+    a.text === b.text &&
     unchanged(a, b) &&
     sameOverlay(a, b)
   );
@@ -405,6 +402,7 @@ export class Painter {
   private data?: Bands;
   private first = 0;
   private drawn = -Infinity;
+  private marksChanged = true;
   private current?: Lane;
   private readonly overlay = new WaveOverlay();
   private bins: Bands = new Uint8Array();
@@ -423,8 +421,10 @@ export class Painter {
       this.bins = data;
       this.halves = undefined;
     }
-    if (this.overlay.setup(this.ctx, lane, this.current))
-      this.drawn = -Infinity;
+    if (this.overlay.setup(this.ctx, lane, this.current)) {
+      this.marksChanged = true;
+      if (this.marks === this.canvas) this.drawn = -Infinity;
+    }
     this.current = lane;
   }
   draw(frame: Anchor | undefined, t: number) {
@@ -435,6 +435,10 @@ export class Painter {
       height = Math.max(1, Math.round(h * scale));
     const pixels = w * scale;
     const p = atScreen(frame, lane, t);
+    if (overview && this.marks !== this.canvas) {
+      const painted = this.overview(lane, width, height);
+      return { moving: false, painted, p, side };
+    }
     const from = overview ? 0 : waveStart(p, span, lane.playhead);
     const start = (from * pixels) / Math.max(1, span);
     const guard = overview ? 0 : Math.min(width, 4096);
@@ -471,9 +475,11 @@ export class Painter {
       if (this.canvas.width !== width) this.canvas.width = width;
       if (this.canvas.height !== height) this.canvas.height = height;
       const tile = (this.tile ??= surface(width + guard, height));
-      tile.width = width + guard;
-      tile.height = height;
+      if (tile.width !== width + guard) tile.width = width + guard;
+      if (tile.height !== height) tile.height = height;
       const off = tile.getContext("2d")! as Context;
+      off.clearRect(0, 0, tile.width, tile.height);
+      off.save();
       off.setTransform(scale, 0, 0, scale, 0, 0);
       this.strip(
         off,
@@ -482,22 +488,47 @@ export class Painter {
         (span * tile.width) / pixels,
         tile.width / scale,
       );
+      off.restore();
     }
     this.drawn = start;
     ctx.resetTransform();
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(this.tile!, this.first - start, 0);
-    let top = ctx;
-    if (this.marks !== this.canvas) {
-      this.marks.width = width;
-      this.marks.height = height;
-      top = this.marks.getContext("2d")! as Context;
-    }
     if (length) {
-      top.setTransform(scale, 0, 0, scale, 0, 0);
-      this.overlay.draw(top, lane, from);
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      this.overlay.draw(ctx, lane, from);
     }
     return { moving, painted: true, p, side };
+  }
+  // A whole-track view never scrolls. Keep the two visible canvases as its
+  // cache so adding a cue cannot clear the peaks, or vice versa.
+  private overview(lane: Lane, width: number, height: number) {
+    const audioChanged =
+      !this.last || !unchanged(this.last, lane) || this.data !== this.bins;
+    if (!audioChanged && !this.marksChanged) return false;
+    const begin = (surface: Surface) => {
+      if (surface.width !== width) surface.width = width;
+      if (surface.height !== height) surface.height = height;
+      const ctx = surface.getContext("2d")! as Context;
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.scale(lane.scale, lane.scale);
+      return ctx;
+    };
+    if (audioChanged) {
+      const ctx = begin(this.canvas);
+      this.strip(ctx, lane, 0, lane.span, lane.w);
+      ctx.restore();
+      this.data = this.bins;
+      this.last = lane;
+    }
+    if (this.marksChanged) {
+      const ctx = begin(this.marks);
+      if (lane.length) this.overlay.draw(ctx, lane, 0);
+      ctx.restore();
+      this.marksChanged = false;
+    }
+    return true;
   }
   // A split layer holds the full track first and then the chosen stems.
   private parts() {
@@ -582,6 +613,7 @@ export class Painter {
     const fs = Math.max(span, 1) / w;
     const beatWidth = beat / fs;
     const first = Math.floor((from - grid) / beat);
+    const contrast = lane.barColor ? swatchInk(lane.barColor) : undefined;
     ctx.textBaseline = "top";
     for (let b = first; b <= first + span / beat + 1; b++) {
       const t = grid + b * beat;
@@ -590,12 +622,18 @@ export class Painter {
       // Thin by level when zoomed out: beats need 8 px, bars 6 px.
       if (bar ? 4 * beatWidth < 6 : beatWidth < 8) continue;
       const x = Math.round((t - from) / fs);
-      const ink = bar ? "#e4edf8" : "#8fa6bf";
+      const ink = bar ? (lane.barColor ?? "#e4edf8") : "#8fa6bf";
+      if (bar && contrast) {
+        // Keep the downbeat distinct through both peaks and silence.
+        ctx.fillStyle = contrast;
+        ctx.globalAlpha = 0.65;
+        ctx.fillRect(x - 2, 0, 4, h);
+      }
       ctx.fillStyle = ink;
       // Full-height lines, faint for beats and stronger for bars, each
       // capped at both edges by a flat-tipped wedge.
       const line = bar ? 2 : 1;
-      ctx.globalAlpha = bar ? 0.72 : 0.34;
+      ctx.globalAlpha = bar ? (contrast ? 1 : 0.72) : 0.34;
       ctx.fillRect(x - (line >> 1), 0, line, h);
       const cap = bar ? 4 : 2,
         depth = bar ? 6 : 3;
@@ -616,8 +654,8 @@ export class Painter {
         ctx.font = "600 " + size + "px Segoe UI";
         const label = String(1 + b / 4);
         const left = x + cap + 2;
-        ctx.globalAlpha = 0.8;
-        ctx.fillStyle = "#090f18";
+        ctx.globalAlpha = contrast ? 1 : 0.8;
+        ctx.fillStyle = contrast ?? "#090f18";
         ctx.fillRect(left - 1, 1, ctx.measureText(label).width + 3, size + 2);
         ctx.fillStyle = ink;
         ctx.fillText(label, left, 2);

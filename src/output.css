@@ -1,15 +1,26 @@
 .monitor .smallLabel.fxRoute {
-  padding: 0 1px;
-  gap: 4px;
+  container: route / inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: clamp(3px, 1cqw, 6px);
+  padding: 0 2px;
   border: 0;
   border-radius: 4px;
-  min-height: 0;
+  min-height: clamp(26px, 7.5cqh, 34px);
   background: transparent;
   box-shadow: none;
   font-weight: 700;
   letter-spacing: 0.01em;
   color: #dde4ef;
-  line-height: 1.5;
+  line-height: 1;
+}
+.monitor .fxRoute span {
+  font-size: clamp(10px, min(1.1rem, 15cqw), 15px);
+}
+.monitor .fxRoute > * {
+  flex: none;
 }
 
 dialog:has(.outputNav) {
@@ -55,18 +66,6 @@ dialog:has(.outputNav) .outputNav {
 }
 .advancedDynamics h3 + .stripControl {
   margin-top: 0.5rem;
-}
-.eqHeader.gainResponse {
-  margin: 1rem 0;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-.gainResponse small {
-  display: block;
-  color: var(--accent);
-}
-.gainResponse .busChoices {
-  flex-wrap: wrap;
 }
 .riderStatus {
   font-size: 1.12rem;
@@ -353,8 +352,8 @@ dialog:has(.outputNav) .outputNav {
   }
 }
 .monitor .fxRoute i {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   background: #ff7587;
   border-radius: 50%;
 }
@@ -393,12 +392,14 @@ dialog:has(.outputNav) .outputNav {
   font-size: min(3cqw, 1.12rem);
   white-space: nowrap;
 }
-@container mixer (max-width:352px) {
+@container route (max-width:79px) {
   .monitor .fxRoute svg {
     display: none;
   }
-  .monitor .smallLabel.fxRoute {
-    font-size: min(2.9cqw, 1.1rem);
+}
+@container route (max-width:95px) {
+  .monitor .fxRoute.bypass svg {
+    display: none;
   }
 }
 .outputPanel {

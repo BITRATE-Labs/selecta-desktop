@@ -14,6 +14,7 @@ import {
 import { observeJoins } from "./analytics-join";
 import { nearMiss, type Point } from "./control-stats";
 import type { Snapshot } from "./api";
+import type { CueReport } from "./cue-report.ts";
 import { version } from "../package.json";
 
 const destination = project(
@@ -39,7 +40,12 @@ export function subscribe(fn: () => void) {
     listeners.delete(fn);
   };
 }
-type Choice = { enabled: boolean; named: boolean; settings: boolean };
+type Choice = {
+  enabled: boolean;
+  named: boolean;
+  settings: boolean;
+  cues?: boolean;
+};
 // The desktop shares unless the DJ turns it off, with the DJ name. Nothing is
 // sent while `unseen`: the switch has not been shown here yet. The website
 // shares only after a visitor turns it on.
@@ -59,6 +65,23 @@ let settingsSource: UsageSettings | undefined;
 // Kept until the visit ends, even after revocation. Turning the switch back
 // on must not send a second snapshot in the same visit.
 let settingsReport: AbortController | undefined;
+let cueReports: AbortController | undefined;
+
+// Capture consent at the start of a save. Ignore the result if the user
+// changes account, session or permission while the write is in flight.
+export function cueReporter() {
+  const permission = cueReports;
+  if (!permission || !metrics) return;
+  return (build: () => CueReport | undefined) => {
+    if (permission !== cueReports || permission.signal.aborted) return;
+    try {
+      const value = build();
+      if (value) metrics?.correction(value);
+    } catch {
+      // The edit is already saved. A failed report cannot affect it.
+    }
+  };
+}
 let layout = "",
   lastPlay = -Infinity,
   attempt = 0;
@@ -94,6 +117,8 @@ function reset() {
   pending = undefined;
   settingsReport?.abort();
   settingsReport = undefined;
+  cueReports?.abort();
+  cueReports = undefined;
   stopControls?.();
   stopControls = undefined;
   if (metrics && native) void native("stop");
@@ -118,6 +143,7 @@ function shareSettings() {
   }
 }
 function delivery(row?: Capture) {
+  if (row?.event === "cue_edit") return cueReports;
   return row?.event === "settings_changed" ? settingsReport : pending;
 }
 function deliver(row: Capture) {
@@ -167,7 +193,15 @@ function currentChoice(
     enabled,
     named: enabled && saved.named === true,
     settings: enabled && saved.scope === profile && saved.settings === true,
+    cues: enabled && saved.scope === profile && saved.cues === true,
   };
+}
+
+function shareCues() {
+  if (!!cueReports === (consent.cues === true && surface === "desk")) return;
+  cueReports?.abort();
+  cueReports = consent.cues ? new AbortController() : undefined;
+  if (native) void native("cues");
 }
 
 function changeConsent(active: ReturnType<typeof reporter>, next: Choice) {
@@ -179,6 +213,7 @@ function changeConsent(active: ReturnType<typeof reporter>, next: Choice) {
     if (native) void native("settings");
   }
   shareSettings();
+  shareCues();
 }
 
 function startReporting(next: Choice, savedGuest: string, late: boolean) {
@@ -192,6 +227,7 @@ function startReporting(next: Choice, savedGuest: string, late: boolean) {
     observeJoins(metrics);
     stopControls = controls(metrics);
     shareSettings();
+    shareCues();
   }
   if (consent.named && name() === ui.name && ui.name) metrics.label(ui.name);
 }
@@ -230,6 +266,9 @@ export function configure(requested: Choice) {
     settings:
       requested.enabled &&
       (settingsSource ? requested.settings === true : consent.settings),
+    cues:
+      requested.enabled &&
+      (settingsSource ? requested.cues === true : consent.cues === true),
   };
   try {
     if (!next.enabled && !windows) localStorage.removeItem(key);
@@ -309,7 +348,12 @@ export function activate(page: Surface, source?: UsageSettings) {
       let tail = Promise.resolve(false);
       native = (action, row) => {
         const epoch = delivery(row);
-        const enabled = action === "settings" ? consent.settings : undefined;
+        const enabled =
+          action === "settings"
+            ? consent.settings
+            : action === "cues"
+              ? !!cueReports
+              : undefined;
         tail = tail.then(() => {
           if (epoch?.signal.aborted) return false;
           return invoke<boolean>("request", {

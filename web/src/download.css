@@ -99,6 +99,33 @@
 .guide p {
   margin-top: 0.8rem;
 }
+.controllerSupport {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.6rem 1.6rem;
+  margin: 1.6rem 0;
+  font-size: 1.5rem;
+}
+.controllerSupport dt {
+  font-weight: 600;
+  color: var(--ink);
+}
+.controllerSupport dt:first-child {
+  color: var(--accent);
+}
+.controllerSupport dd {
+  margin: 0;
+  text-wrap: pretty;
+}
+@media (max-width: 430px) {
+  .controllerSupport {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .controllerSupport dd + dt {
+    margin-top: 0.9rem;
+  }
+}
 .guide summary {
   margin-top: 1.2rem;
   color: var(--accent);

@@ -13,6 +13,20 @@ fn eight() -> Result<Arc<Desk>> {
     }
     Ok(desk)
 }
+
+#[test]
+fn az_hardware_can_switch_from_jump_to_hot_cues_and_back_on_both_layers() -> Result<()> {
+    let desk = eight()?;
+    connect(&desk, "XDJ-AZ")?;
+    for i in 0..4 {
+        for (n, expected) in [(37, "jump"), (34, "hot"), (37, "jump"), (34, "hot")] {
+            desk.midi
+                .test_message(&desk, "lab-alt", vec![[0x90 + i as u8, n, 127]])?;
+            assert_eq!(desk.snapshot(false)["pads"]["banks"][i], expected);
+        }
+    }
+    Ok(())
+}
 pub(super) fn connect(desk: &Arc<Desk>, model: &str) -> Result<Value> {
     let ports = desk.dispatch(json!({"cmd":"midi_ports"}))?;
     desk.dispatch(json!({"cmd":"midi_patch","patch":{
@@ -198,7 +212,15 @@ fn learn_buttons(desk: &Arc<Desk>) -> Result<()> {
         desk.midi
             .test_message(desk, "lab-spare", vec![[0x9f, n, v]])
     };
-    for (n, target) in [(41, "mix.nextleft"), (42, "left.play"), (43, "d.play")] {
+    for (n, target) in [
+        (41, "mix.nextleft"),
+        (42, "left.play"),
+        (43, "d.play"),
+        (44, "mix.selectleft8"),
+        (45, "mix.selectright7"),
+        (46, "mix.selectleft4"),
+        (47, "mix.nextright"),
+    ] {
         let open = desk.midi.binding(desk, &json!({"action":"open"}))?;
         let chosen = desk.midi.binding(
             desk,
@@ -211,6 +233,25 @@ fn learn_buttons(desk: &Arc<Desk>) -> Result<()> {
             &json!({"action":"assign","ticket":chosen["session"]["ticket"]}),
         )?;
         desk.midi.binding(desk, &json!({"action":"close"}))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn separate_buttons_select_a_specific_deck_on_either_side() -> Result<()> {
+    let desk = assigned_flx4(&[4, 8, 2], &[3, 7])?;
+    learn_buttons(&desk)?;
+    for (note, decks) in [
+        (44, [7, 2]),
+        (44, [7, 2]),
+        (45, [7, 6]),
+        (46, [3, 6]),
+        (47, [3, 2]),
+        (41, [7, 2]),
+    ] {
+        desk.midi
+            .test_message(&desk, "lab-spare", vec![[0x9f, note, 127], [0x8f, note, 0]])?;
+        assert_eq!(desk.snapshot(false)["midi_sides"], json!(decks));
     }
     Ok(())
 }

@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
 import {
+  liveLoadMode,
   lockedTarget,
   policyFor,
   controlKey,
   type ControlChoices,
 } from "./pickup-rules.ts";
-import type { Snapshot } from "./api";
+import type { Snapshot, Side } from "./api";
 import {
   getSetting,
   setSettings,
@@ -41,6 +42,13 @@ export function targets(s: Snapshot | undefined) {
   // Out of the mix, the controller can't be the only way to move a control.
   if (s?.controller_aside) return [];
   return s?.midi_targets ?? Object.keys(s?.midi_positions ?? {});
+}
+export function snapStart(s: Snapshot | undefined, i: Side, autoMix: boolean) {
+  const mode =
+    !s || s.review || autoMix || s.view.board.decks[i].playing
+      ? "paused"
+      : liveLoadMode(getChoices(), targets(s), i);
+  return { live: mode !== "paused", muted: mode === "muted" };
 }
 let solo = false;
 export function setMapped(s: Snapshot | undefined) {

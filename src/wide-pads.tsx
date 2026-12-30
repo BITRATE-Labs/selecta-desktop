@@ -1,12 +1,6 @@
-import {
-  memo,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { issue, letter, type Side, type Song } from "./api";
-import { cueColor, cueText } from "./cue-art";
+import { useHotPads } from "./deck-cue-menu";
 import type { DeckState } from "./deck-state";
 import { useTextScale } from "./display";
 import { Icon } from "./icons";
@@ -14,6 +8,7 @@ import { padPayload, type PadBank } from "./music";
 import { extraBanks, padNames } from "./pad-banks";
 import { shortcutFace } from "./pad-face";
 import { usePadTabs } from "./pad-tabs";
+import { useJumpHints } from "./navigation-hints";
 import "./wide-pads.css";
 
 const units = { hot: "", jump: "beats", loop: "beats", key: "semitones" };
@@ -52,10 +47,17 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
     pitch,
   } = props;
   const host = useRef<HTMLDivElement>(null);
+  const padProps = useHotPads(i, song, rev, disabled);
   const scale = useTextScale();
   const order = extraBanks(usePadTabs(), main);
   const enabled = order.length > 0;
   const [count, setCount] = useState(0);
+  useJumpHints(
+    i,
+    !disabled && order.slice(0, count).includes("jump"),
+    jumps,
+    shifted,
+  );
   useLayoutEffect(() => {
     if (!enabled) return;
     const element = host.current!;
@@ -101,6 +103,7 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
                 shifted,
               );
               const art = hot?.look;
+              const pad = padProps(hot);
               const press = (shift: boolean) => {
                 if (!disabled)
                   issue("pad", {
@@ -114,14 +117,7 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
                   key={index}
                   type="button"
                   className={hot || selected ? "assigned" : ""}
-                  style={
-                    art
-                      ? ({
-                          "--color": cueColor(art.ink),
-                          "--color-ink": cueText(art.ink),
-                        } as CSSProperties)
-                      : undefined
-                  }
+                  {...pad}
                   aria-label={"Deck " + letter(i) + " · " + hint}
                   aria-pressed={
                     bank === "loop" || bank === "key" ? selected : undefined

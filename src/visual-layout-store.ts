@@ -1,4 +1,5 @@
 import { parseLayout, type Zone } from "./stage-layout.ts";
+import { hasDmxStrip } from "./dmx.ts";
 import {
   sceneTargets,
   type Inventory,
@@ -61,18 +62,7 @@ export function snapshot(raw: unknown, venue: Venue) {
 }
 
 export function assertOrbitStrip(zones: Zone[]) {
-  const strip = zones.at(-1);
-  if (
-    strip?.id !== "dmx" ||
-    strip.content !== "blank" ||
-    strip.color !== "#000000" ||
-    strip.x !== 1712 ||
-    strip.y !== 0 ||
-    strip.w !== 208 ||
-    strip.h !== 1080 ||
-    zones.slice(0, -1).some((zone) => zone.x + zone.w > 1712.000001)
-  )
-    throw Error("Keep the Orbit DMX strip reserved.");
+  if (!hasDmxStrip(zones)) throw Error("Keep the Orbit DMX strip reserved.");
 }
 
 /** Recalling a copy changes the draft and layer selection together. */

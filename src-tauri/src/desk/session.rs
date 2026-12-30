@@ -208,6 +208,8 @@ impl Desk {
                         && (policy["splitDecks"] == true) == settings.split_decks.is_some()
                         && policy["autoApprove"] == settings.auto_approve
                         && policy["askLibrary"].as_bool().unwrap_or(false) == settings.ask_library
+                        && policy["allowCursors"].as_bool().unwrap_or(true)
+                            == settings.cursors_allowed()
                         && policy["offerTheme"].as_bool().unwrap_or(false)
                             == settings.theme.is_some()
                         && policy["requests"] == settings.requests

@@ -432,6 +432,17 @@ impl Clock {
                     self.roster_changed = true;
                 }
             }
+            Manage::Cursors { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can change room cursors"
+                );
+                if !enabled {
+                    self.pointers = Default::default();
+                }
+                self.settings.cursors = Some(enabled);
+                self.roster_changed = true;
+            }
             Manage::AskLibrary { enabled } => {
                 ensure!(
                     access == Access::Owner,
@@ -497,6 +508,43 @@ impl Clock {
                     self.settings.deck_grants.clear();
                 }
                 self.settings.open_control = enabled;
+                self.roster_changed = true;
+            }
+            Manage::Contact { card } => {
+                ensure!(
+                    access != Access::Listener,
+                    "Only DJs can share a friend card"
+                );
+                ensure!(
+                    card.as_ref().is_none_or(|value| value.len() == 48
+                        && value
+                            .bytes()
+                            .all(|x| x.is_ascii_digit() || (b'a'..=b'f').contains(&x))),
+                    "Invalid friend card"
+                );
+                let peer = self.participants.get_mut(&who).unwrap();
+                if peer.contact != card {
+                    peer.contact = card;
+                    self.roster_changed = true;
+                }
+            }
+            Manage::DjColor { color } => {
+                ensure!(access != Access::Listener, "Only DJs have a room color");
+                let peer = self.participants.get_mut(&who).unwrap();
+                if peer.person.color != color {
+                    peer.person.color = color;
+                    self.roster_changed = true;
+                }
+            }
+            Manage::Annotations { enabled } => {
+                ensure!(
+                    matches!(access, Access::Owner | Access::Moderator),
+                    "Only the owner or a moderator can change this"
+                );
+                self.settings.annotations = Some(enabled);
+                if !enabled {
+                    self.remove_marks(|_| true);
+                }
                 self.roster_changed = true;
             }
             Manage::Settings {

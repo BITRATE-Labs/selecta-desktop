@@ -87,7 +87,13 @@ pub(super) fn open(
         .shadow(true)
         .title(format!(
             concat!("Selecta ", env!("CARGO_PKG_VERSION"), "{}"),
-            if trial { " | isolated rehearsal" } else { "" }
+            if crate::candidate::active() {
+                " | Candidate"
+            } else if trial {
+                " | isolated rehearsal"
+            } else {
+                ""
+            }
         ))
         .inner_size(width, height)
         .min_inner_size(min_width, min_height)

@@ -6,9 +6,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
+import type { CueHit } from "./cue-menu";
 import {
   clock,
   cssSide,
@@ -76,13 +78,13 @@ export function EditorWindow({
 }) {
   return (
     <Pop
+      scrollBody
       dismissal="explicit"
       title={library ? title : "Deck " + letter(i) + " · " + title}
       close={close}
       heading={
         <div className={"editorHeading " + cssSide(i)}>
           {!library && <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>}
-          <h2 tabIndex={-1}>{title}</h2>
           {track}
         </div>
       }
@@ -274,6 +276,7 @@ export function EditorWave({
   cursor,
   anatomy,
   selectMarker,
+  openMenu,
   selectedMarker,
   previewAt,
   beats,
@@ -285,6 +288,7 @@ export function EditorWave({
   beats: boolean;
   selectedMarker?: string;
   selectMarker?: (key: string) => void;
+  openMenu?: (hit: CueHit) => void;
   marks: Marks;
   cursor: Cursor;
   children?: ReactNode;
@@ -395,7 +399,7 @@ export function EditorWave({
     const markers = [...points, ...sections]
       .map((p) => p.at)
       .filter((n) => n >= start && n < Math.min(start + span, length));
-    const frameAt = (e: PointerEvent) => {
+    const frameAt = (e: MouseEvent) => {
       const box = strips.current[+overview]!.getBoundingClientRect();
       const ratio = (e.clientX - box.left) / box.width;
       return {
@@ -404,7 +408,7 @@ export function EditorWave({
       };
     };
     // The line within a few pixels, a chevron or a label. Alt places freely.
-    function hit(e: PointerEvent) {
+    function hit(e: MouseEvent) {
       if (e.altKey) return;
       const top = document.elementFromPoint(e.clientX, e.clientY);
       const pin = top?.closest<HTMLElement>("[data-pin]");
@@ -457,6 +461,25 @@ export function EditorWave({
         aria-valuenow={at}
         aria-valuetext={clock(at, true)}
         onKeyDown={key}
+        onContextMenu={(e) => {
+          if (!openMenu || song.remote || "roomGrid" in song) return;
+          const frame = hit(e);
+          if (frame == null) return;
+          const cue = notes.find((n) => n.at === frame);
+          const section = sections.find(
+            (p) => p.at === frame || p.bass_at === frame,
+          );
+          if (!cue && !section) return;
+          e.preventDefault();
+          e.stopPropagation();
+          openMenu({
+            x: e.clientX,
+            y: e.clientY,
+            parent: e.currentTarget.closest("dialog"),
+            cue: cue?.at,
+            section: section && frame,
+          });
+        }}
         onPointerDownCapture={(e) =>
           e.currentTarget.removeAttribute("data-hit")
         }
@@ -622,7 +645,8 @@ export function EditorWave({
         </div>
       </div>
       <div className="editorRail">
-        <div>
+        {children}
+        <div className="zoomGrid">
           <button
             type="button"
             aria-label="Zoom out"
@@ -643,7 +667,7 @@ export function EditorWave({
             <Icon name="plus" />
           </button>
         </div>
-        <div>
+        <div className="stepGrid">
           {([-1, 1] as const).map((direction) => (
             <button
               key={direction}
@@ -660,7 +684,6 @@ export function EditorWave({
           ))}
           <time data-id="editor-position">{clock(at, true)}</time>
         </div>
-        {children}
         <button
           type="button"
           aria-pressed={library ? undefined : cursor.following}

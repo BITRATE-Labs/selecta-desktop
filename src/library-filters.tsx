@@ -28,7 +28,6 @@ import { groupTags, isTagOption, tagOption } from "./track-tags";
 import { addTracks } from "./track-selection";
 import { displayKey } from "./music";
 import { KeyPicker } from "./key-picker";
-import { useLab } from "./labs";
 import { showMissing } from "./missing-tracks";
 import { DropPreview } from "./drop-preview";
 import { queueKey } from "./smart-load";
@@ -157,7 +156,6 @@ function useFilterControls(view: PaneView) {
   const { source } = view.source;
   const { sourceRows } = view.tracks;
   const filterId = "filter-pane-" + number;
-  const dropPreview = useLab("dropPreview");
   const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -222,7 +220,6 @@ function useFilterControls(view: PaneView) {
 
   return {
     filterId,
-    dropPreview,
     previewSlot,
     setPreviewSlot,
     filterButton,
@@ -498,9 +495,11 @@ function filterCard(view: PaneView, controls: FilterControls) {
             <strong>
               <Icon name="filter" size={14} /> Filters
             </strong>
-            <span>
-              {rows.length} {rows.length === 1 ? "track" : "tracks"}
-            </span>
+            {view.source.source !== "recommended" && (
+              <span>
+                {rows.length} {rows.length === 1 ? "track" : "tracks"}
+              </span>
+            )}
           </div>
           <div className="masterShortcuts">
             <span>Use master</span>
@@ -696,7 +695,8 @@ function resetResults(view: PaneView, controls: FilterControls) {
   const { p, update } = view.settings;
   const filtered = controls.enabled || p.pct !== "6";
   const clearSearch = !filtered && !!p.search;
-  const countId = "filtered-out-" + number;
+  const countId =
+    view.source.source === "recommended" ? undefined : "filtered-out-" + number;
   return (
     <div className="resetResults">
       <button
@@ -711,7 +711,9 @@ function resetResults(view: PaneView, controls: FilterControls) {
         <Icon name={clearSearch ? "close" : "clearFilter"} size={15} />
         {clearSearch ? "Clear search" : "Clear filters"}
       </button>
-      <span id={countId}>{filteredOut.toLocaleString()} hidden</span>
+      {countId && (
+        <span id={countId}>{filteredOut.toLocaleString()} hidden</span>
+      )}
     </div>
   );
 }
@@ -719,34 +721,34 @@ function resetResults(view: PaneView, controls: FilterControls) {
 export function usePaneFilters(view: PaneView, syncButton: ReactNode) {
   const controls = useFilterControls(view);
   const { checking, active, number, put } = view.props;
-  const { remote } = view.source;
+  const { remote, source } = view.source;
   const { sorting, rows } = view.tracks;
   const { index } = view;
-  const { dropPreview, setPreviewSlot, previewSlot } = controls;
+  const { setPreviewSlot, previewSlot } = controls;
   const bar = (
     <>
       <div className="filters" data-point={"filters-" + number}>
         {searchField(view)}
         {quickFilters(view, controls)}
         {playlistControls(view, syncButton)}
-        <span
-          className="rowCount"
-          data-hint={sorting ? "Sorting tracks…" : "Matches"}
-        >
-          {checking && rows.length > 0 && (
-            <span
-              className="libraryBusy"
-              role="status"
-              aria-label="Loading tracks"
-            />
-          )}
-          {rows.length}
-        </span>
-        {dropPreview && !remote && (
-          <span className="previewSlot" ref={setPreviewSlot} />
+        {source !== "recommended" && (
+          <span
+            className="rowCount"
+            data-hint={sorting ? "Sorting tracks…" : "Matches"}
+          >
+            {checking && rows.length > 0 && (
+              <span
+                className="libraryBusy"
+                role="status"
+                aria-label="Loading tracks"
+              />
+            )}
+            {rows.length}
+          </span>
         )}
+        {!remote && <span className="previewSlot" ref={setPreviewSlot} />}
       </div>
-      {dropPreview && !remote && previewSlot && (
+      {!remote && previewSlot && (
         <DropPreview
           active={active}
           song={rows[index]}

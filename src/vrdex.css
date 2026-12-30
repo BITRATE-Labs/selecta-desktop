@@ -243,8 +243,12 @@ dialog:has(.vrdexBox) .popHead {
 }
 @media (max-height: 680px), (max-height: 47rem) {
   dialog:has(.vrdexBox) {
+    --pop-top: 12px;
+    --pop-inset: 18px;
     width: min(92vw, max(720px, 54rem));
-    padding: 12px 18px 14px;
+  }
+  .popScroll:has(> .vrdexBox) {
+    padding-bottom: 14px;
   }
   dialog:has(.vrdexBox) .popHead {
     margin-bottom: 0.52em;

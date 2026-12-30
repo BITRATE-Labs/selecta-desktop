@@ -1,8 +1,8 @@
 //! The desk's three local services keep independent, durable addresses.
-use anyhow::{Context, Result};
+use anyhow::{Result, anyhow};
 use std::{
     fs,
-    io::Read,
+    io::{self, ErrorKind, Read},
     net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
     time::{Duration, Instant},
@@ -16,16 +16,46 @@ pub(super) enum Service {
 }
 
 pub(super) fn bind(root: &Path, service: Service) -> Result<(TcpListener, SocketAddr, String)> {
-    let (name, busy) = match service {
-        Service::Agent { .. } => ("agent-local.json", "The agent address is busy"),
-        Service::Stage => (
-            "stage-local.json",
-            "The local stage address is busy. Close the other copy and try again.",
-        ),
-        Service::Obs => (
-            "obs-local.json",
-            "The local OBS address is busy. Close the other output and try again.",
-        ),
+    bind_with(root, service, |port| {
+        let listen = |p| TcpListener::bind(("127.0.0.1", p));
+        if port == 0 && matches!(service, Service::Obs | Service::Stage) {
+            return new_output(listen);
+        }
+        listen(port)
+    })
+}
+
+// Port zero normally draws from the same high range as temporary Windows
+// reservations. OBS remembers its URL across boots. For a new address try
+// a few lower ports, keeping the successful socket so there's no race.
+fn new_output(mut listen: impl FnMut(u16) -> io::Result<TcpListener>) -> io::Result<TcpListener> {
+    use rand::Rng;
+    let mut rng = rand::thread_rng();
+    for _ in 0..8 {
+        match listen(rng.gen_range(20000..48000)) {
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::AddrInUse | ErrorKind::PermissionDenied
+                ) =>
+            {
+                continue;
+            }
+            result => return result,
+        }
+    }
+    listen(0)
+}
+
+fn bind_with(
+    root: &Path,
+    service: Service,
+    mut listen: impl FnMut(u16) -> io::Result<TcpListener>,
+) -> Result<(TcpListener, SocketAddr, String)> {
+    let (name, label) = match service {
+        Service::Agent { .. } => ("agent-local.json", "Agent control"),
+        Service::Stage => ("stage-local.json", "Visuals"),
+        Service::Obs => ("obs-local.json", "OBS audio"),
     };
     let file = root.join(name);
     let saved = fs::read(&file)
@@ -35,13 +65,27 @@ pub(super) fn bind(root: &Path, service: Service) -> Result<(TcpListener, Socket
             *port >= 1024 && token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())
         });
     let port = saved.as_ref().map_or(0, |s| s.0);
-    // OBS sources have a fixed URL. Only the agent can discover a new port.
-    let socket = TcpListener::bind(("127.0.0.1", port))
-        .or_else(|err| match service {
-            Service::Agent { .. } => TcpListener::bind(("127.0.0.1", 0)),
-            _ => Err(err),
+    // Windows can reserve a previously working port between sessions (10013).
+    // Allocate a replacement. Keep the token so managed OBS sources
+    // can recognize this output. A live listener still owns a busy address.
+    let socket = listen(port)
+        .or_else(|err| {
+            if port != 0
+                && (matches!(service, Service::Agent { .. })
+                    || err.kind() == ErrorKind::PermissionDenied)
+            {
+                listen(0)
+            } else {
+                Err(err)
+            }
         })
-        .context(busy)?;
+        .map_err(|err| match err.kind() {
+            ErrorKind::AddrInUse => anyhow!("The local port for {label} is already in use."),
+            ErrorKind::PermissionDenied => {
+                anyhow!("Windows couldn’t open a local port for {label}.")
+            }
+            _ => anyhow!(err).context(format!("Couldn’t start {label}")),
+        })?;
     socket.set_nonblocking(true)?;
     let addr = socket.local_addr()?;
     let rotate = matches!(service, Service::Agent { rotate: true });
@@ -121,7 +165,7 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn obs_and_stage_keep_distinct_saved_addresses_and_refuse_to_move() -> Result<()> {
+    fn obs_and_stage_keep_distinct_addresses_while_busy() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let root = folder.path();
         let (obs, obs_addr, obs_token) = bind(root, Service::Obs)?;
@@ -139,6 +183,76 @@ mod tests {
             assert_eq!(addr, reopened);
             assert_eq!(token, saved);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_outputs_avoid_dynamic_ports_without_requiring_a_fixed_range() -> Result<()> {
+        let mut attempts = vec![];
+        let socket = new_output(|port| {
+            attempts.push(port);
+            if port == 0 {
+                TcpListener::bind(("127.0.0.1", port))
+            } else {
+                Err(ErrorKind::AddrInUse.into())
+            }
+        })?;
+        assert!(socket.local_addr()?.ip().is_loopback());
+        assert_eq!(attempts.len(), 9);
+        assert!(attempts[..8].iter().all(|p| (20000..48000).contains(p)));
+        assert_eq!(attempts[8], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn an_excluded_port_moves_once_and_preserves_the_output_token() -> Result<()> {
+        for service in [Service::Stage, Service::Obs] {
+            let folder = tempfile::tempdir()?;
+            let root = folder.path();
+            let (_held, old, token) = bind(root, service)?;
+            let mut attempts = vec![];
+            let (socket, addr, kept) = bind_with(root, service, |port| {
+                attempts.push(port);
+                if port == 0 {
+                    TcpListener::bind(("127.0.0.1", 0))
+                } else if cfg!(windows) {
+                    Err(io::Error::from_raw_os_error(10013))
+                } else {
+                    Err(ErrorKind::PermissionDenied.into())
+                }
+            })?;
+            assert_eq!(attempts, [old.port(), 0]);
+            assert!(addr.ip().is_loopback());
+            assert_ne!(old, addr);
+            assert_eq!(kept, token);
+            drop(socket);
+            let (_socket, reopened, same) = bind(root, service)?;
+            assert_eq!((reopened, same), (addr, token));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_fallback_keeps_the_saved_address_and_never_blames_another_copy() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("stage-local.json");
+        let mut attempts = vec![];
+        let mut denied = |port| {
+            attempts.push(port);
+            Err(ErrorKind::PermissionDenied.into())
+        };
+        let error = bind_with(folder.path(), Service::Stage, &mut denied).unwrap_err();
+        assert!(!file.exists());
+        assert_eq!(
+            error.to_string(),
+            "Windows couldn’t open a local port for Visuals."
+        );
+        let (_socket, addr, _) = bind(folder.path(), Service::Stage)?;
+        let saved = fs::read(&file)?;
+        let error = bind_with(folder.path(), Service::Stage, denied).unwrap_err();
+        assert!(!error.to_string().contains("copy"));
+        assert_eq!(attempts, [0, addr.port(), 0]);
+        assert_eq!(saved, fs::read(file)?);
         Ok(())
     }
 

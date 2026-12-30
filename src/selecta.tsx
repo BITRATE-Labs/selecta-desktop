@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EntryPoint } from "./beatport";
 import { send, type Library } from "./api";
 import { Icon } from "./icons";
-import { Pop, Logo } from "./widgets";
+import { BackToLibrary, SelectaSurface } from "./selecta-surface";
 import {
   SelectaSignIn,
   useAccountSelection,
@@ -32,7 +32,12 @@ import {
   type Person,
   type Row,
 } from "./selecta-data";
-import { vaultAccount, chooseVault, useVault } from "./vault-state";
+import {
+  vaultAccount,
+  chooseVault,
+  useVault,
+  toggleVaultPause,
+} from "./vault-state";
 import { resetSync, stopSync, sync, useSync } from "./selecta-sync";
 import { PlaylistSave } from "./selecta-save";
 import { FriendsPanel } from "./selecta-people";
@@ -80,19 +85,26 @@ async function playlistPage(
 }
 
 export function Selecta({
+  libraryHost,
   close,
   reload,
   recording,
   catalog,
   openPlaylist,
 }: {
+  libraryHost?: HTMLElement | null;
   close: () => void;
   reload: () => void;
   recording: (entry: EntryPoint, back: () => void) => ReactNode;
   catalog: Library["catalog"];
   openPlaylist: (key: string) => void;
 }) {
-  const selection = useAccountSelection();
+  const selection = useAccountSelection((request) => {
+    if (!request.vault || kind === "vault") return;
+    if (job && job !== "browse" && job !== "match") return;
+    stop();
+    showPanel("vault");
+  });
   const [reviewWhole, review] = useState(!!selection?.whole);
   const [keep, chooseKeep] = useState<Keep | undefined>(selection?.keep);
   const dropKeep = () => chooseKeep(undefined);
@@ -341,7 +353,7 @@ export function Selecta({
     run("browse", async (signal) => {
       if (!more) {
         choose(tab);
-        if (tab !== "groups") listGroups(undefined);
+        if (!selectedGroup) listGroups(undefined);
         selectGroup(selectedGroup);
         showFriend(from);
         search("");
@@ -355,7 +367,15 @@ export function Selecta({
           cursor: more ? groups?.cursor : null,
         });
         signal.throwIfAborted();
-        listGroups(readGroups(raw, more ? groups : undefined));
+        const next = readGroups(raw, more ? groups : undefined);
+        listGroups(next);
+        if (more && group) return;
+        // Fetch summaries only. Matching files can wait for a playlist click.
+        const first = next.rows.find((g) => !g.closed) ?? next.rows[0];
+        if (first) {
+          selectGroup(first);
+          setPage(await playlistPage(signal, tab, first));
+        }
         return;
       }
       const next = await playlistPage(
@@ -516,6 +536,7 @@ export function Selecta({
     if (kind === "friends" && state.member)
       return (
         <FriendsPanel
+          close={close}
           member={state.member}
           refused={refused}
           playlists={(person) => browse("shared", false, undefined, person)}
@@ -524,6 +545,7 @@ export function Selecta({
     if (kind === "vault")
       return (
         <VaultPanel
+          openTracks={state.lab ? undefined : () => openPlaylist("vault")}
           reviewWhole={reviewWhole}
           endReview={() => review(false)}
           keep={keep}
@@ -575,11 +597,13 @@ export function Selecta({
           </>
         ) : (
           <>
-            <Icon name="playlist" size={30} />
+            <Icon name={kind === "groups" ? "people" : "playlist"} size={24} />
             <h3>
-              {kind === "groups" && !group
-                ? "Choose a Group"
-                : "Choose a playlist"}
+              {problem
+                ? "Couldn’t open playlists"
+                : kind === "groups" && groups && !group
+                  ? "No group playlists yet"
+                  : "Choose a playlist"}
             </h3>
             {selected && (
               <button
@@ -597,70 +621,83 @@ export function Selecta({
     );
   }
 
+  const host =
+    !keep && !reviewWhole && (!state || state.configured) ? libraryHost : null;
+  const listing = !!page && !selected;
+  const paused = cloud.sessionPaused || cloud.plan.paused;
   return (
-    <Pop
+    <SelectaSurface
+      host={host}
+      signIn={!!state && !state.configured && !state.lab}
       close={close}
-      title="Selecta account"
-      heading={
-        state && !state.configured && !state.lab ? (
-          <h2 className="selBrand">
-            <Logo />
-            Selecta account
-          </h2>
-        ) : undefined
-      }
     >
       <section className="selecta">
+        {host && !state?.configured && (
+          <div className="selLine selToolbar">
+            <BackToLibrary close={close} />
+          </div>
+        )}
         {state?.configured ? (
           <>
-            <div className="selLine">
+            <div className="selLine selToolbar">
+              {host && <BackToLibrary close={close} />}
               <AccountTabs
                 {...{ state, kind, browse, showPanel, disconnect }}
                 busy={!!job}
-                running={syncing.running || cloud.working}
+                syncAction={
+                  paused
+                    ? "Resume sync"
+                    : cloud.working
+                      ? "Pause sync"
+                      : syncing.running
+                        ? "Stop sync"
+                        : "Sync"
+                }
                 changeSync={() =>
-                  cloud.working
-                    ? void chooseVault({ paused: true }).catch((e) =>
-                        warn(String(e)),
-                      )
+                  paused || cloud.working
+                    ? void toggleVaultPause().catch((e) => warn(String(e)))
                     : syncing.running
                       ? stopSync()
                       : void sync(reload)
                 }
               />
             </div>
-            <div className="selPanes">
-              <div className="selLists">
-                <PlaylistNav
-                  {...{
-                    kind,
-                    groups,
-                    group,
-                    page,
-                    friend,
-                    selected,
-                    filter,
-                    search,
-                    browse,
-                    open,
-                    showPanel,
-                  }}
-                  busy={!!job}
-                  back={() => {
-                    selectGroup(undefined);
-                    setPage(undefined);
-                    show(undefined);
-                    select(undefined);
-                    warn("");
-                    result("");
-                  }}
-                />
-              </div>
-              <div className="selReview">{reviewPanel(state)}</div>
+            <div
+              className="selPanes"
+              data-list-only={(listing && !groups) || undefined}
+            >
+              <PlaylistNav
+                {...{
+                  kind,
+                  groups,
+                  group,
+                  page,
+                  friend,
+                  selected,
+                  filter,
+                  search,
+                  browse,
+                  open,
+                  showPanel,
+                }}
+                catalog={catalog}
+                openPlaylist={openPlaylist}
+                busy={!!job}
+                back={() => {
+                  search("");
+                  show(undefined);
+                  select(undefined);
+                  warn("");
+                  result("");
+                }}
+              />
+              {!listing && (
+                <div className="selReview">{reviewPanel(state)}</div>
+              )}
             </div>
             {syncing.text && (
               <div className="selSync" data-id="sync-state" role="status">
-                <b>{syncing.text}</b>
+                <b>Playlists · {syncing.text}</b>
                 {syncing.problems.map((p, i) => (
                   <small className="selBad" key={i}>
                     {p}
@@ -669,7 +706,12 @@ export function Selecta({
               </div>
             )}
             {moves && (
-              <Transfers moves={moves} act={act} syncing={syncing.running} />
+              <Transfers
+                moves={moves}
+                act={act}
+                syncing={syncing.running}
+                batch={cloud.batch}
+              />
             )}
             <PlaylistSave
               {...{
@@ -720,6 +762,6 @@ export function Selecta({
           </div>
         )}
       </section>
-    </Pop>
+    </SelectaSurface>
   );
 }

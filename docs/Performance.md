@@ -81,17 +81,15 @@ New profiles compress bass, mids and highs separately with a 4:1 ratio, a −1 d
 
 Auto gain reduces the level by up to 12 dB when sustained limiting exceeds 0.3 dB. The rate depends on the excess. **Attack** sets the time to remove roughly 1 dB for 1 dB of excess. **Recovery** sets the return rate. The detector follows a peak that decays at 10 dB per second. When that peak, corrected for Auto gain, falls more than 10 dB below the limiter threshold, **Quiet hold** delays recovery through a breakdown.
 
-| Response | Attack | Recovery | Quiet hold |
-| --- | ---: | ---: | ---: |
-| Gentle | 1500 ms | 0.3 dB/s | 30 s |
-| Balanced | 750 ms | 0.5 dB/s | 20 s |
-| Fast | 250 ms | 2 dB/s | 5 s |
+New profiles and **Reset master** use a 250 ms attack, 2 dB/s recovery and a 5 second quiet hold. **Advanced** lets you adjust these independently. Saved timing values still apply when you reopen a profile.
 
 Auto gain can also anticipate a sustained rise using audio already available ahead of the playhead. It reduces existing boost or reserves up to 2.5 dB for the rise without delaying playback. It falls back to the measured signal when a prediction is unavailable. This adjustment uses the same gain control as the feedback from the limiter.
 
 For quieter tracks, set **Boost limit** above zero. The engine measures stereo RMS before headroom and master level in 100 ms windows. After three seconds above the −40 dBFS noise floor, it follows the average toward −18 dBFS, subject to the chosen limit. Upward compression can use any remaining allowance while both are active. Manual makeup is separate.
 
 Soft clip starts on. The limiter aims 1.5 dB under the sample ceiling with a 2 ms attack. A soft clipper rounds the remaining peaks between the knee and ceiling. Turning off Auto gain or the peak limiter returns the automatic adjustment to unity.
+
+With both the limiter and Soft clip on, a sharp attack near the ceiling can briefly reduce both channels together. A second high sample on the same side can increase the correction. It releases within 12 frames after the attack and adds no playback delay. This reduces the risk of peaks between samples. The ceiling still applies to the rendered samples, and conversion or encoding can produce higher peaks.
 
 The limiter follows both stereo channels together. A large sample in either channel reduces both. This preserves the stereo image. The ceiling applies at the 48 kHz mix point. Later conversion, encoding or playback can produce higher peaks. The software makes no guarantee about an analog output or a platform’s loudness target.
 

@@ -279,6 +279,11 @@ impl Coordinator {
             return Ok(());
         }
         if self.role == Actor::Solo
+            && let Some(clip) = self.lib.take_borrowed(i, d.id)
+        {
+            return self.completed_side(i, d, Ok(clip));
+        }
+        if self.role == Actor::Solo
             && let Some(track) = self.lib.arriving(d.id)
         {
             // Ready once the audio around its start is here. See `stream`.

@@ -3,6 +3,7 @@ import type { Keep } from "./selecta-vault";
 import { send } from "./api";
 import { startVault } from "./vault-state";
 import { Icon } from "./icons";
+import { browserMusic } from "./browser-music";
 
 export type Status = {
   configured: boolean;
@@ -237,6 +238,7 @@ export function useSelectaAccount(open: () => void, available: boolean) {
     select = (request) => {
       chosen = request;
       latest.current();
+      publish();
     };
     const idle = () => !document.querySelector("dialog[open]");
     const resume = () => {
@@ -270,20 +272,35 @@ export function useSelectaAccount(open: () => void, available: boolean) {
     };
   }, [available]);
 }
+export function openFriends() {
+  if (browserMusic.selectaService)
+    return browserMusic.selectaService("selecta");
+  select?.({ friends: true });
+}
 export function openVault({ whole = false }: { whole?: boolean } = {}) {
+  if (browserMusic.selectaService)
+    return browserMusic.selectaService("selecta");
   select?.({ vault: true, whole });
 }
 export function openCloudPlaylists(playlistKey?: string) {
+  if (browserMusic.selectaService)
+    return browserMusic.selectaService("selecta");
   select?.({ playlistKey });
 }
 export function useVaultPicker() {
   const launch = useSyncExternalStore(subscribe, () => select);
   return launch ? (keep: Keep) => launch({ keep }) : undefined;
 }
-export function useAccountSelection() {
+export function useAccountSelection(navigate: (request: Selection) => void) {
+  const request = useSyncExternalStore(subscribe, () => chosen);
   const [initial] = useState(chosen);
+  // The footer and decks remain accessible while the library shows cloud
+  // playlists. A second shortcut should switch tabs on this same visit.
   useEffect(() => {
-    if (chosen === initial) chosen = undefined;
-  }, [initial]);
+    if (!request || chosen !== request) return;
+    chosen = undefined;
+    publish();
+    if (request !== initial) navigate(request);
+  }, [initial, request, navigate]);
   return initial;
 }

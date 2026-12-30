@@ -150,6 +150,11 @@ await component(
         render();
         return await frame(122);
       };
+      window.palette=async change=>{
+        Object.assign(view,change);
+        render();
+        return await frame(122);
+      };
       window.recolor=async ()=>{
         tags.set(decks[0].id,[{at:192000,color:"#bb88ff"}]);
         render();
@@ -201,6 +206,15 @@ await component(
     assert.deepEqual(await read("draw({pos:345600})"), [[0, 345600]]);
     assert.notEqual(await read(cursor), before);
     assert.equal((await read("zoom()")).length, 4);
+    assert.equal((await read('palette({barColor:"Gold"})')).length, 4);
+    assert.deepEqual(await read('palette({needleColor:"#11aa33"})'), []);
+    assert.equal(
+      await read(
+        '[...document.querySelectorAll(".needle")].filter(el=>el.style.color === "rgb(17, 170, 51)").length',
+      ),
+      8,
+    );
+    assert.deepEqual(await read('palette({barColor:"Gold"})'), []);
     assert.deepEqual(await read("draw({loop_in:345600,loop_out:369600})"), [
       [0, 345600],
     ]);

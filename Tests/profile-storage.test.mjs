@@ -45,6 +45,7 @@ const ui = {
   "selecta.hiddenTracks.v1": '["track-a"]',
   "selecta-setup-v1": "done",
   "selecta-room-name": "DJ",
+  "selecta-dj-color": "#2468ac",
   "selecta-desktop.desk.2.preset": "controller",
   "selecta-desktop.desk.2.mode": "browse",
   "selecta-desktop.desk.2.controller.mode": "mix",

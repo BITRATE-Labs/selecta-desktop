@@ -714,6 +714,374 @@ fn an_accepted_listeners_desk_gets_its_audio_again() -> Result<()> {
 }
 
 #[test]
+fn deck_reactions_follow_one_load_and_share_the_room_limit() -> Result<()> {
+    let mut c = setup(3);
+    listen(&mut c, 9, "");
+    let (mut port, sent) = Port::queued(false, Build::default(), 0)?;
+    port.callouts = true;
+    c.participants.get_mut(&OWNER).unwrap().ports.control = Some(port);
+    let (legacy, old) = Port::queued(false, Build::default(), 0)?;
+    c.participants.get_mut(&MOD).unwrap().ports.control = Some(legacy);
+    let deck = DeckTarget {
+        side: 7,
+        id: Id([1; 32]),
+        rev: 9,
+    };
+    let react = |deck| Msg::ReactOn(Reaction::Fire, deck);
+    c.command(LISTENER, react(deck))?;
+    let d = &mut c.board.decks[deck.side];
+    d.id = deck.id;
+    d.rev = deck.rev;
+    d.length = 64_000;
+    c.command(LISTENER, react(deck))?;
+    c.board.decks[deck.side].playing = true;
+    c.command(LISTENER, react(DeckTarget { rev: 8, ..deck }))?;
+    c.command(
+        LISTENER,
+        react(DeckTarget {
+            id: Id([2; 32]),
+            ..deck
+        }),
+    )?;
+    c.command(
+        LISTENER,
+        react(DeckTarget {
+            side: DECKS,
+            ..deck
+        }),
+    )?;
+    assert_eq!(sent.len(), 0);
+    c.command(LISTENER, react(deck))?;
+    c.command(LISTENER, Msg::React(Reaction::Heart))?;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(old.len(), 0);
+    let bytes = sent.try_iter().next().unwrap();
+    assert!(
+        matches!(serde_json::from_slice(&bytes)?, Msg::ReactedOn(LISTENER,Reaction::Fire, target) if target == deck)
+    );
+    c.command(DJ, Msg::React(Reaction::Heart))?;
+    assert_eq!(old.len(), 1);
+    c.settings.reactions = false;
+    c.command(OWNER, react(deck))?;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(c.seq, 0);
+    Ok(())
+}
+
+#[test]
+fn temporary_friend_cards_only_reach_connected_djs() -> Result<()> {
+    let mut c = setup(3);
+    listen(&mut c, 9, "Guest");
+    let card = "b7".repeat(24);
+    let publish = || Manage::Contact {
+        card: Some(card.clone()),
+    };
+    assert!(c.manage(LISTENER, publish()).is_err());
+    assert!(
+        c.manage(
+            DJ,
+            Manage::Contact {
+                card: Some("bad".into())
+            }
+        )
+        .is_err()
+    );
+    c.manage(DJ, publish())?;
+    c.roster_changed = false;
+    c.manage(DJ, publish())?;
+    assert!(!c.roster_changed);
+    let inspect = |c: &mut Clock, who| -> Result<_> {
+        let (port, out) = Port::queued(false, Build::default(), 0)?;
+        c.participants.get_mut(&who).unwrap().ports.control = Some(port);
+        c.roster();
+        for bytes in out.try_iter() {
+            if let Msg::Roster { people, .. } = serde_json::from_slice(&bytes)? {
+                assert!(people.iter().all(|p| p.role == DJ || p.contact.is_none()));
+                return Ok(people.into_iter().find(|p| p.role == DJ).unwrap().contact);
+            }
+        }
+        anyhow::bail!("Missing roster")
+    };
+    assert_eq!(inspect(&mut c, OWNER)?, Some(card.clone()));
+    assert_eq!(inspect(&mut c, LISTENER)?, None);
+    c.manage(DJ, Manage::Contact { card: None })?;
+    assert_eq!(inspect(&mut c, OWNER)?, None);
+    c.manage(DJ, publish())?;
+    c.disconnect(c.participants[&DJ].pair.unwrap(), false);
+    assert_eq!(inspect(&mut c, OWNER)?, None);
+    Ok(())
+}
+
+#[test]
+fn djs_can_only_color_themselves_and_can_return_to_the_default() -> Result<()> {
+    let mut c = setup(3);
+    listen(&mut c, 9, "Guest");
+    let color = Some([0, 50, 255]);
+    let set = Manage::DjColor { color };
+    assert!(c.manage(LISTENER, set.clone()).is_err());
+    c.roster_changed = false;
+    c.manage(DJ, set.clone())?;
+    assert!(c.roster_changed);
+    assert_eq!(c.participants[&DJ].person.color, color);
+    assert_eq!(c.participants[&OWNER].person.color, None);
+    c.roster_changed = false;
+    c.manage(DJ, set)?;
+    assert!(!c.roster_changed);
+    c.manage(DJ, Manage::DjColor { color: None })?;
+    assert_eq!(c.participants[&DJ].person.color, None);
+    Ok(())
+}
+
+#[test]
+fn only_djs_can_send_and_receive_temporary_messages_and_cut_is_not_a_command() -> Result<()> {
+    let mut c = setup(3);
+    listen(&mut c, 9, "");
+    let mut attach = |who, supported| -> Result<_> {
+        let (mut port, out) = Port::queued(false, Build::default(), 0)?;
+        port.callouts = supported;
+        c.participants.get_mut(&who).unwrap().ports.control = Some(port);
+        Ok(out)
+    };
+    let owner = attach(OWNER, true)?;
+    let listener = attach(LISTENER, true)?;
+    let old = attach(MOD, false)?;
+    let note = || {
+        Msg::Annotate(Annotation::Note {
+            pinned: false,
+            places: vec![(123, 200, 10), (0, 170, 340)],
+            text: "Great pick!".into(),
+        })
+    };
+    let switch = |enabled| Manage::Annotations { enabled };
+    let draw = || {
+        Msg::Annotate(Annotation::Drawing {
+            places: vec![(0, 300, 210)],
+            points: vec![(-102, 73), (102, -73)],
+            pinned: false,
+        })
+    };
+    assert!(c.manage(DJ, switch(false)).is_err());
+    c.command(LISTENER, note())?;
+    c.command(LISTENER, draw())?;
+    c.manage(OWNER, switch(false))?;
+    c.command(DJ, note())?;
+    c.command(DJ, draw())?;
+    assert_eq!(owner.len(), 0);
+    c.manage(OWNER, switch(true))?;
+    c.settings.cursors = Some(false);
+    let mut strokes = 0;
+    for _ in 0..9 {
+        c.command(DJ, draw())?;
+        strokes += owner.try_iter().count();
+    }
+    assert_eq!(strokes, 5);
+    c.command(DJ, note())?;
+    c.command(DJ, note())?;
+    assert_eq!(owner.len(), 1);
+    let bytes = owner.try_iter().next().unwrap();
+    assert!(
+        matches!(serde_json::from_slice(&bytes)?, Msg::Annotated(DJ, Annotation::Note { text, .. }) if text == "Great pick!")
+    );
+    c.now += 2 * u64::from(RATE);
+    let d = &mut c.board.decks[1];
+    d.id = Id([4; 32]);
+    d.rev = 3;
+    d.playing = true;
+    d.length = 64_000;
+    let deck = DeckTarget {
+        side: 1,
+        id: d.id,
+        rev: d.rev,
+    };
+    c.command(
+        DJ,
+        Msg::Annotate(Annotation::Cut {
+            deck: DeckTarget { rev: 1, ..deck },
+        }),
+    )?;
+    assert_eq!(owner.len(), 0);
+    c.command(DJ, Msg::Annotate(Annotation::Cut { deck }))?;
+    assert_eq!(owner.len(), 1);
+    assert_eq!(listener.len(), 0);
+    assert_eq!(old.len(), 0);
+    assert!(c.board.decks[1].playing);
+    assert_eq!(c.seq, 0);
+    assert!(c.journal.is_empty());
+    Ok(())
+}
+
+#[test]
+fn everyone_can_dismiss_after_the_author_or_a_moderator_unpins() -> Result<()> {
+    let mut c = setup(4);
+    c.participants.get_mut(&MOD).unwrap().person.access = Access::Moderator;
+    listen(&mut c, 9, "");
+    let mut attach = |who, supported| -> Result<_> {
+        let (mut port, out) = Port::queued(false, Build::default(), 0)?;
+        port.callouts = true;
+        port.chat_and_pins = supported;
+        c.participants.get_mut(&who).unwrap().ports.control = Some(port);
+        Ok(out)
+    };
+    let owner = attach(OWNER, true)?;
+    let peer = attach(DJ, true)?;
+    let old = attach(EXTRA, false)?;
+    let listener = attach(LISTENER, true)?;
+    let draw = || {
+        Msg::Annotate(Annotation::Drawing {
+            places: vec![(0, 333, 666)],
+            points: vec![(-102, 72), (102, -72)],
+            pinned: true,
+        })
+    };
+    let clear = |all| Msg::Annotate(Annotation::ClearDrawings { all });
+    let release = |id| Msg::Annotate(Annotation::SetPin { id, pinned: false });
+    let dismiss = |id| Msg::Annotate(Annotation::Dismiss { id });
+    let chat = || {
+        Msg::Annotate(Annotation::Chat {
+            text: "Ready?".into(),
+        })
+    };
+    c.command(LISTENER, draw())?;
+    c.command(LISTENER, chat())?;
+    assert!(owner.is_empty());
+    c.command(DJ, draw())?;
+    c.command(OWNER, draw())?;
+    c.command(DJ, chat())?;
+    c.command(DJ, clear(true))?;
+    c.command(LISTENER, clear(true))?;
+    c.command(DJ, clear(false))?;
+    c.command(OWNER, clear(true))?;
+    c.command(MOD, dismiss(1))?;
+    c.command(DJ, release(2))?;
+    c.command(DJ, dismiss(2))?;
+    c.command(OWNER, dismiss(1))?;
+    c.command(DJ, dismiss(1))?;
+    assert_eq!(c.mark_revision, 2);
+    assert!(
+        matches!(serde_json::from_slice(&owner.try_iter().next().unwrap())?,
+        Msg::Marks(layer) if layer.len() == 2 && layer[0].role == DJ && layer[1].role == OWNER && layer.iter().all(|m| m.message.pinned()))
+    );
+    assert!(
+        matches!(serde_json::from_slice(&owner.try_iter().next().unwrap())?,
+        Msg::Annotated(DJ, Annotation::Chat { text }) if text == "Ready?")
+    );
+    assert!(owner.is_empty());
+    assert!(old.is_empty() && listener.is_empty());
+    c.command(DJ, release(1))?;
+    c.command(DJ, release(1))?;
+    assert_eq!(c.mark_revision, 3);
+    c.command(LISTENER, dismiss(1))?;
+    assert_eq!(c.marks.len(), 2);
+    c.command(EXTRA, dismiss(1))?;
+    assert!(
+        matches!(serde_json::from_slice(&owner.try_iter().next().unwrap())?,
+        Msg::Marks(layer) if layer.len() == 1 && layer[0].role == OWNER)
+    );
+    assert!(old.is_empty() && listener.is_empty());
+    peer.try_iter().for_each(drop);
+    c.sync_marks();
+    assert!(peer.is_empty(), "no resend on an ordinary roster refresh");
+    // A refreshed connection sees the current layer, without past chat.
+    c.participants.get_mut(&DJ).unwrap().mark_revision = 0;
+    c.sync_marks();
+    assert!(
+        matches!(serde_json::from_slice(&peer.try_iter().next().unwrap())?,
+        Msg::Marks(layer) if layer.len() == 1 && layer[0].role == OWNER)
+    );
+    assert!(peer.is_empty());
+    c.command(MOD, release(2))?;
+    c.command(DJ, clear(true))?;
+    assert_eq!(c.marks.len(), 1);
+    c.command(MOD, clear(true))?;
+    assert!(
+        matches!(serde_json::from_slice(&peer.try_iter().next().unwrap())?,
+        Msg::Marks(layer) if layer.is_empty())
+    );
+    assert!(old.is_empty() && listener.is_empty());
+    c.command(DJ, draw())?;
+    c.command(OWNER, draw())?;
+    let id = c.marks[0].id;
+    assert!(id > 2);
+    c.disconnect(2, false);
+    assert_eq!(c.marks.len(), 2, "a momentary drop preserves both drawings");
+    c.depart(DJ);
+    assert_eq!(c.marks.len(), 2);
+    c.command(OWNER, release(id))?;
+    c.command(EXTRA, dismiss(1))?;
+    assert_eq!(c.marks.len(), 2, "an old click cannot dismiss a new mark");
+    c.command(EXTRA, dismiss(id))?;
+    assert_eq!(c.marks[0].role, OWNER);
+    c.manage(OWNER, Manage::Annotations { enabled: false })?;
+    c.command(OWNER, draw())?;
+    assert!(c.marks.is_empty());
+    assert!(c.journal.is_empty());
+    Ok(())
+}
+
+#[test]
+fn note_expiry_is_shared_and_restarts_after_unpin() -> Result<()> {
+    let mut c = setup(3);
+    let note = |pinned| {
+        Msg::Annotate(Annotation::Note {
+            pinned,
+            text: "Try this".into(),
+            places: vec![(0, 250, 250)],
+        })
+    };
+    let pin = |pinned| Msg::Annotate(Annotation::SetPin { id: 1, pinned });
+    c.command(DJ, note(false))?;
+    c.command(MOD, pin(true))?;
+    assert!(!c.marks[0].message.pinned());
+    c.command(DJ, pin(true))?;
+    c.command(OWNER, note(true))?;
+    c.now += u64::from(RATE) * 9;
+    c.expire_marks();
+    assert_eq!(c.marks.len(), 2);
+    c.command(OWNER, pin(false))?;
+    c.now += u64::from(RATE) * 6;
+    c.expire_marks();
+    assert_eq!(c.marks.len(), 2);
+    c.now += u64::from(RATE);
+    c.expire_marks();
+    assert_eq!(c.marks.len(), 1);
+    assert_eq!(c.marks[0].role, OWNER);
+    Ok(())
+}
+
+#[test]
+fn short_strokes_and_full_boards_never_evict_pinned_marks() -> Result<()> {
+    let mut c = setup(3);
+    let stroke = |pinned| {
+        Msg::Annotate(Annotation::Drawing {
+            places: vec![(0, 500, 500)],
+            points: vec![(-2, 1), (2, -1)],
+            pinned,
+        })
+    };
+    for who in [OWNER, DJ, MOD] {
+        for _ in 0..15 {
+            c.now += u64::from(RATE);
+            c.command(who, stroke(true))?;
+            c.command(who, stroke(false))?;
+        }
+    }
+    let pins = c.marks.iter().filter(|m| m.message.pinned());
+    assert_eq!(pins.clone().count(), annotations::MAX_PINS);
+    assert_eq!(c.marks[0].id, 1);
+    assert_eq!(
+        pins.filter(|d| d.role == DJ).count(),
+        annotations::PINS_PER_DJ
+    );
+    c.command(
+        OWNER,
+        Msg::Annotate(Annotation::ClearDrawings { all: true }),
+    )?;
+    assert_eq!(c.marks.len(), annotations::MAX_PINS);
+    assert!(c.marks.iter().all(|m| m.message.pinned()));
+    Ok(())
+}
+
+#[test]
 fn anonymous_and_named_reactions_share_the_same_limits() -> Result<()> {
     let mut c = setup(2);
     listen(&mut c, 9, "Sam");
@@ -927,6 +1295,41 @@ fn open_control_defaults_on_only_owner_can_disable_and_listeners_are_excluded() 
     );
     c.manage(OWNER, Manage::OpenControl { enabled: false })?;
     assert!(c.commit(DJ, m).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_the_owner_can_stop_cursors_and_pending_clicks_do_not_return() -> Result<()> {
+    let mut c = setup(3);
+    let allow = |enabled| Manage::Cursors { enabled };
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    listen(&mut c, 9, "Guest");
+    for actor in [DJ, MOD, LISTENER] {
+        assert!(c.command(actor, Msg::Manage(allow(false))).is_err());
+    }
+    let point = Pointer {
+        target: 42,
+        click: true,
+        places: vec![(0, 250, 500)],
+        ..Default::default()
+    };
+    let initial = c.settings.clone();
+    assert_eq!(initial.cursors, Some(true));
+    c.command(DJ, Msg::Pointer(point.clone()))?;
+    c.manage(OWNER, allow(false))?;
+    assert!(!c.settings.cursors_allowed());
+    for actor in [OWNER, DJ, LISTENER] {
+        c.command(actor, Msg::Pointer(point.clone()))?;
+    }
+    c.manage(OWNER, allow(true))?;
+    assert_eq!(c.settings, initial);
+    assert!(c.pointers.take(1920).is_none());
+    c.command(DJ, Msg::Pointer(point.clone()))?;
+    assert_eq!(c.pointers.take(3840), Some(vec![(DJ, point)]));
+    let mut old = serde_json::to_value(&initial)?;
+    old.as_object_mut().unwrap().remove("cursors");
+    let settings: Settings = serde_json::from_value(old)?;
+    assert!(settings.cursors_allowed() && settings.cursors.is_none());
     Ok(())
 }
 

@@ -63,6 +63,8 @@ impl Shelf {
     /// permissions. A later sign-in must not inherit them via IndexedDB.
     fn for_storage(&self) -> Self {
         let mut copy = Self {
+            cloud: Default::default(),
+            virtualdj: Default::default(),
             samples: std::array::from_fn(|i| {
                 let saved = &self.samples[i].as_ref()?.saved;
                 Some(sampler::Pad::pending(saved.clone()))
@@ -184,6 +186,15 @@ impl Desk {
             "grid_next" => json!(self.grids.lock().up_next()),
             "grid_done" => return self.grid_done(v),
             "row" => json!(core.lib.lookup(field(v, "id")?)?),
+            "borrowed_row" => json!(
+                core.lib
+                    .borrowed_entry(field(v, "side")?, field(v, "id")?)
+                    .context("Choose this track again.")?
+            ),
+            "borrowed_discard" => {
+                core.lib.discard_borrowed(field(v, "id")?);
+                Value::Null
+            }
             "demos" => {
                 self.demos(field(v, "rows")?);
                 Value::Null
@@ -206,7 +217,12 @@ impl Desk {
         // A loaded deck owns its clip. Withdraw the source without
         // ejecting it or making its edits eligible for storage.
         let mut ids: HashSet<Id> = field(v, "ids")?;
-        ids.retain(|id| self.shelf.get_mut().temporary.get(id) == Some(&Temporary::Desktop));
+        let source = if v["vault"] == true {
+            Temporary::Vault
+        } else {
+            Temporary::Desktop
+        };
+        ids.retain(|id| self.shelf.get_mut().temporary.get(id) == Some(&source));
         if ids.is_empty() {
             return Ok(Value::Null);
         }
@@ -250,6 +266,9 @@ impl Desk {
             let mut selected = Vec::new();
             for row in rows {
                 let id = row.id;
+                if source == Some(Temporary::Vault) && v["index"] == true {
+                    shelf.cloud.include(id, !entries.contains_key(&id));
+                }
                 if !shelf.admit_source(&mut entries, &row, source) {
                     continue;
                 }
@@ -269,6 +288,7 @@ impl Desk {
             } else {
                 selected.extend(entries.values().filter(|e| missing(e)).map(|e| e.id));
             }
+            selected.retain(|id| !shelf.cloud.waiting(id));
             self.grids.lock().add(selected);
         }
         if source.is_none() {
@@ -324,6 +344,7 @@ impl Desk {
                 "private_tracks": hidden, "previews_off": shelf.previews_off},
             "discovery": {"installed": false, "files": [], "personal": false},
         });
+        shelf.cloud.include_playlists(&mut view["catalog"]);
         if !shelf.notes.is_empty() {
             view["catalog"]["notes"] = json!(shelf.notes);
         }
@@ -356,12 +377,13 @@ impl Desk {
             // thread; a few thousand rows is tens of milliseconds. Save rows
             // apart from notes, or from a Worker, when libraries get large.
             let mut live = self.shelf.lock();
+            let mut rows = self.core.lib.list();
+            for row in &mut rows {
+                live.virtualdj.restore(row, live.local.get(&row.id));
+            }
             let mut local = (!live.temporary.is_empty()).then(|| live.for_storage());
             let shelf = local.as_mut().unwrap_or(&mut live);
-            shelf.entries = self
-                .core
-                .lib
-                .list()
+            shelf.entries = rows
                 .into_iter()
                 .filter(|e| {
                     !self.core.demo_ids.contains(&e.id) && !shelf.temporary.contains_key(&e.id)

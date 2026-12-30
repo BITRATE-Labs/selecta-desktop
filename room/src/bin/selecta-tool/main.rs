@@ -1,5 +1,6 @@
 //! Local, portable library access. No internet or audio. `mcp` is the only
 //! live control surface: it forwards to the desktop's loopback agent API.
+mod help;
 mod ingest;
 mod mcp;
 mod moments;
@@ -391,15 +392,11 @@ fn run() -> Result<()> {
         .parent()
         .context("Missing application directory")?
         .to_path_buf();
-    if command == "mcp" {
-        return mcp::run(&app, rest);
-    }
     let mut warning = String::new();
-    let mut output = if matches!(command, "help" | "--help" | "-h") {
-        json!({"read":["version","tracks [text]","playlists","history","overlaps TAKE","moves TAKE","inspect TAKE FRAME"],
-        "preview":"playlist ACTION ...","live":"mcp [--profile DIR] (stdio MCP server for agents; see docs/Agent-control.md)","apply":"playlist --apply PREVIEW ACTION ...",
-        "actions":["create NAME [ID ...]","copy KEY NAME","rename KEY NAME","delete KEY","add KEY ID","remove KEY ID","move KEY FROM TO","replace KEY [ID ...]","json (stdin)","ingest (stdin, private local playlist)"],
-        "notes":"Run beside Selecta.exe. Close the app to apply a playlist edit. Positions start at 1. Times are frames, ends exclusive. See docs/Local tool.md."})
+    let mut output = if let Some((name, args)) = help::query(command, rest) {
+        help::explain(name, args)?
+    } else if command == "mcp" {
+        return mcp::run(&app, rest);
     } else if command == "version" && rest.is_empty() {
         json!({"build":selecta_room::version::Build::default()})
     } else if command == "playlist" {

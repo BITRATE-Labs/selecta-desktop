@@ -1,4 +1,5 @@
 import { localStorage } from "./window-storage.ts";
+import { newPractice } from "./end-request";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   performanceMode,
@@ -32,6 +33,7 @@ export function useSessionLabels(
 ) {
   const ready = !!s?.recordings && "__TAURI_INTERNALS__" in window;
   const active = s?.recordings?.active ?? undefined;
+  performance = performance && !newPractice(active);
   const seen = useRef(new Set<string>());
   const previous = useRef<{ name: string; performance: boolean }>(undefined);
   const frame = s?.record?.[0];
@@ -219,7 +221,7 @@ export function RecordingMode({
             i === 1 && mode === "always" && !performance ? true : undefined
           }
           data-hint={
-            i === 1 ? goLive || "In set history" : "Not in set history"
+            i === 1 ? goLive || "Record a set" : "Record a practice session"
           }
           onClick={(e) => setPerformance(i === 1, e.nativeEvent)}
         >

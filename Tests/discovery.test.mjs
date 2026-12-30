@@ -117,15 +117,16 @@ test("Saved set history includes solo passages, honors trims, and can be reclass
       data = value;
     },
   };
+  const hz = 48000;
   const draft = {
-    ...initialSet({ name: "a", info: { frames: 100 } }, []),
-    start: 25,
-    end: 75,
+    ...initialSet({ name: "a", info: { frames: 100 * hz } }, []),
+    start: 25 * hz,
+    end: 75 * hz,
   };
   const passages = [
-    { id: "before", start: 0, end: 25 },
-    { id: "during", start: 24, end: 36 },
-    { id: "later", start: 75, end: 90 },
+    { id: "before", start: 0, end: 25 * hz },
+    { id: "during", start: 24 * hz, end: 36 * hz },
+    { id: "later", start: 75 * hz, end: 90 * hz },
   ];
   saveSet("a", { ...draft, mode: "Practice" }, [], db, passages);
   const practice = listeningHistory(readSets(db));

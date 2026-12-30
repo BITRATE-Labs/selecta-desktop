@@ -1,4 +1,5 @@
 import { useAutoplay } from "../autoplay";
+import { playFromFriend } from "../friend-client";
 import { isLocked, softwareFader } from "../control-choices";
 import { controlKey } from "../pickup-rules";
 import { MixHistory, loadedPick } from "../smart-load";
@@ -262,7 +263,8 @@ function loadIntent(
   gesture: Gesture | undefined,
   prepareLoad: boolean,
 ): Intent {
-  const elsewhere = !!sharedOrigin(t) || isComputer(t.id) || !!t.vaultEntry;
+  const elsewhere =
+    !!sharedOrigin(t) || isComputer(t.id) || !!t.vaultEntry || !!t.friendPlay;
   const align = prepareLoad && gesture !== "paused" && !elsewhere;
   return { requested, gesture, align, elsewhere };
 }
@@ -589,17 +591,21 @@ export function useLoads(
         return target === "handled" ? true : undefined;
       const { i } = target;
       fetching.current.delete(i);
-      if (t.vaultEntry) {
+      if (t.friendPlay && now.room && now.room.role !== "solo") {
+        complain("You can play a friend’s Vault track on solo decks.");
+        return;
+      }
+      if (t.vaultEntry || t.friendPlay) {
         const before = (now.plan ?? now.view.board).decks[i];
         const token = {};
         fetching.current.set(i, token);
-        void fetchVaultTrack(t)
+        void (t.friendPlay ? playFromFriend(t, i) : fetchVaultTrack(t))
           .then((song) => {
             if (fetching.current.get(i) !== token) return;
             fetching.current.delete(i);
             if (!sameDestination(now, latest.current, i, before)) {
               complain(
-                "Track downloaded. The deck changed, so choose it again.",
+                "The deck changed while the track was loading. Choose it again.",
               );
               return;
             }

@@ -70,6 +70,13 @@ impl Services {
     pub fn selecta_ready(&self) -> bool {
         self.selecta.active()
     }
+    pub fn friend_audio(&self, target: &Value) -> Result<(String, Vec<u8>)> {
+        ensure!(
+            matches!(self.mode, Mode::Online),
+            "Test profiles stay offline"
+        );
+        self.selecta.friend_audio(target)
+    }
     /// A member request for the rest of the desk. A refusal downcasts to
     /// `Refusal`.
     pub fn selecta_post(&self, path: &str, body: &Value) -> Result<Value> {

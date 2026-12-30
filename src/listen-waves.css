@@ -185,4 +185,9 @@
   transform: translate(-50%, -50%);
   font-size: 17px;
   line-height: 1;
+  white-space: nowrap;
+}
+.listenReactions > span[data-targeted] {
+  font-size: 14px;
+  font-weight: 650;
 }

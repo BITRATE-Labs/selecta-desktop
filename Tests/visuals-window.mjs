@@ -18,8 +18,10 @@ import { controls } from "../web/cdp.mjs";
 import { visualDesk } from "./visuals-harness.mjs";
 import { checkLayerMixer, mixerMedia } from "./visual-mixer.mjs";
 import { checkVisibility } from "./visual-visibility.mjs";
+import { checkLayerEdit } from "./visual-layer-edit.mjs";
 import { checkPlaying } from "./visual-playing.mjs";
 import { checkStream } from "./visual-stream.mjs";
+import { checkLighting } from "./lighting-view.mjs";
 import { checkTransitions } from "./visual-transitions.mjs";
 import { checkMonitors } from "./wave-monitors.mjs";
 import { fakeBroadcast, streamingUI } from "./streaming-ui.mjs";
@@ -70,10 +72,15 @@ const asked = [];
 let slow = 0;
 let soloDj = "";
 let listenerCode;
+const lighting = {};
 function command(v) {
   asked.push(v);
   const { action, ...rest } = v;
   if (action === "list") return desk;
+  if (action === "dmx") {
+    lighting.dmx = v.state ?? undefined;
+    return null;
+  }
   if (action === "listener_link") {
     listenerCode = v.code;
     return null;
@@ -113,6 +120,8 @@ function packet() {
   return {
     ...{ ...p, at: t * 48, count: 2, decks, shows: desk.shows, leader },
     ...{ logo: desk.logo, director: desk.director },
+    dmx: lighting.dmx,
+    review: lighting.review,
     listenerCode,
   };
 }
@@ -136,7 +145,9 @@ const server = createServer((req, res) => {
   }
   if (stage && name === "state") {
     res.writeHead(200, { "content-type": "text/event-stream" });
-    const send = () => res.write(`data: ${JSON.stringify(packet())}\n\n`);
+    const send = () => {
+      if (!lighting.stalled) res.write(`data: ${JSON.stringify(packet())}\n\n`);
+    };
     const timer = setInterval(send, 33);
     return res.on("close", () => clearInterval(timer));
   }
@@ -462,8 +473,10 @@ try {
   await checkLayerMixer({ suite, desk, open, asked });
   await checkTransitions({ suite, desk, open, asked, gpu });
   await checkVisibility({ suite, desk, open, asked });
+  await checkLayerEdit({ suite, desk, open, asked, says });
   await checkPlaying({ suite, desk, open, asked, says });
   await checkStream({ suite, desk, open, asked, says, token });
+  await checkLighting({ suite, desk, open, asked, says, token, lighting });
   suite.finish();
 } finally {
   suite.close();

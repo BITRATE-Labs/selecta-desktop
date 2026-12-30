@@ -1,14 +1,3 @@
-footer .stemSlot .workButton {
-  width: 22px;
-  padding: 0;
-  color: var(--muted);
-}
-.stemSlot:has(.stemActivity) .workButton {
-  display: none;
-}
-footer .stemSlot .workButton[data-state] {
-  color: var(--accent);
-}
 .workPanel {
   --width: min(34rem, 94vw);
   position: fixed;

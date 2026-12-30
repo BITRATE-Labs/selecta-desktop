@@ -1,6 +1,14 @@
 # Use your set history
 
-Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no network listener. Its only live commands are in `mcp`, the [agent MCP server](Agent-control.md#mcp-server), which goes through Agent control. A local agent can use the same commands you run in PowerShell.
+Run **SelectaTool.exe** beside **Selecta.exe**. Run `SelectaTool help` for library and recording commands. To connect an agent, choose **Settings → Privacy → Agent control** and start with **Watch**. Set the client's stdio command to the full path of **SelectaTool.exe** with the argument `mcp`.
+
+```powershell
+./SelectaTool help mcp
+./SelectaTool help mcp load_track
+./SelectaTool help midi
+```
+
+Help works with Selecta closed. To connect to a candidate, add `--profile` and the data folder printed by the first-run launcher after `mcp`.
 
 ## Take a playlist to another computer
 

@@ -1,7 +1,10 @@
 import { PerformanceClock } from "../performance-clock";
+import { askToEnd } from "../end-request";
+import { useBroadcastActive } from "../broadcast";
 import { VoiceBar } from "../voice";
 import {
   wavOnly,
+  type Song,
   type Snapshot,
   send,
   complain,
@@ -126,6 +129,9 @@ function RoomButton({
     <button
       data-id="room"
       aria-description={roomDescription(room, session, DJs)}
+      data-hint={
+        session && !session.ended ? leaderLabel(session, room) : undefined
+      }
       className={"bare room " + (live && room.online ? "online" : "")}
       onClick={() => show("room")}
     >
@@ -142,38 +148,16 @@ function RoomButton({
   );
 }
 
-function RoomLeadership({ s, show }: { s: Snapshot; show: ShowPanel }) {
-  const { room, review } = s;
-  const live = !!room && room.role !== "solo" && !review;
-  const session = live ? room.group : undefined;
-  const ended = room?.group?.ended,
-    leaderText = leaderLabel(session, room);
-  return (
-    <>
-      {live && <VoiceBar s={s} />}
-      {live && session && !ended && (
-        <button
-          className="bare roomLeader"
-          aria-label={leaderText}
-          data-hint={leaderText}
-          onClick={() => show("room")}
-        >
-          <Icon name="clock" size={14} />
-          <span>{leaderText}</span>
-        </button>
-      )}
-    </>
-  );
-}
-
 export function RoomControls({
   s,
+  songs,
   show,
   listener,
   canSimplify,
   chooseSimple,
 }: {
   s: Snapshot;
+  songs: (Song | undefined)[];
   show: ShowPanel;
   listener: boolean;
   canSimplify: boolean;
@@ -181,18 +165,18 @@ export function RoomControls({
 }) {
   return (
     <>
-      <ReactionMenu />
+      <ReactionMenu s={s} songs={songs} />
       {canSimplify && (
         <button
           data-id="simple-view"
           className="simpleView"
           onClick={() => chooseSimple(true)}
         >
-          Show simple view
+          Back to player
         </button>
       )}
       <RoomButton s={s} show={show} listener={listener} />
-      <RoomLeadership s={s} show={show} />
+      {s.room && s.room.role !== "solo" && !s.review && <VoiceBar s={s} />}
     </>
   );
 }
@@ -318,6 +302,8 @@ export function RecordingControls({
 }) {
   const { automatic, recording } = recorder,
     active = s.record;
+  const live = useBroadcastActive();
+  const finish = !listener && (recording.performance || !!live);
   return (
     <>
       <RecordMode
@@ -328,14 +314,28 @@ export function RecordingControls({
         stopAll={stopAll}
       />
       {browserMusic.selectaRecorder && <browserMusic.selectaRecorder />}
-      {(!automatic || (active && !s.recordings?.automatic)) && (
-        <RecordButton
-          s={s}
-          recording={recording}
-          busy={busy}
-          capture={capture}
-        />
+      {finish && !live && (
+        <button
+          data-id="end-set"
+          className="endSetButton"
+          disabled={!!busy}
+          onClick={askToEnd}
+          aria-label="End set"
+          data-hint="End set"
+        >
+          <Icon name="stop" size={15} fill />
+          <span>End set</span>
+        </button>
       )}
+      {!(finish && active) &&
+        (!automatic || (active && !s.recordings?.automatic)) && (
+          <RecordButton
+            s={s}
+            recording={recording}
+            busy={busy}
+            capture={capture}
+          />
+        )}
       {active && <LiveFlag disabled={active[3] || !!busy} />}
       {active?.[2] && !recording.performance && (
         <button

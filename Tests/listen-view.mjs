@@ -19,7 +19,7 @@ async function browserDesk(dir) {
   return outDir;
 }
 
-const { install, navigate, size, shot, e, until, dispose, edge } =
+const { install, navigate, size, shot, e, until, dispose, edge, key } =
   await openDesk("listen-view", undefined, browserDesk);
 const scene =
   mock +
@@ -54,7 +54,7 @@ const scene =
  songs[2].title="Must never appear";
  window.bounds=()=>{
     const root=document.querySelector(".listenPage");
-    const issue=[...root.querySelectorAll(".listenTrack, .listenTrackHead, .listenStrip, .listenMore, .listenerActions")].find(x=>x.scrollWidth>x.clientWidth+1);
+    const issue=[...root.querySelectorAll(".listenTrack, .listenTrackHead, .listenStrip, .listenerTools, .listenerDetails, .listenerActions")].find(x=>x.scrollWidth>x.clientWidth+1);
     const rail=document.querySelector(".listenReactions").getBoundingClientRect();
     const box=document.querySelector(".listenWaves").getBoundingClientRect();
     return [root.scrollWidth-root.clientWidth, issue?.className??"",rail.top>=box.bottom-1];
@@ -69,7 +69,7 @@ const scene =
  __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
    if(cmd==="waveform"){
      countPictures++;
-     const pixels=fixtureWaveform();
+     const pixels=fixtureWave(a?.id);
      const bytes=new Uint8Array(pixels);
      for(let i=0;i<45000;i++){
        const value=[.15,.3,.7,.98,.97,.47,.31,.69,.99,.9,.6,.32][Math.floor(i/3750)];
@@ -133,6 +133,57 @@ try {
     text.includes("Secret song") && !text.includes("Must never appear"),
   );
   await shot("four");
+  await e(`window.kept = document.querySelector(".listenStrip canvas");
+    document.querySelector('[data-id=track-details]').click()`);
+  await until('document.querySelectorAll(".listenerDetails li").length === 4');
+  assert.ok(
+    await e(`document.querySelector(".listenerDetails").textContent.includes("Secret song") &&
+    !document.querySelector(".listenPage").textContent.includes("Must never appear")`),
+  );
+  assert.deepEqual(await e("bounds()"), [0, "", true]);
+  await e(`const react = document.querySelector('[data-id=listen-react]');
+    react.scrollIntoView({block:"center"}); react.click()`);
+  await until(
+    'document.querySelector(".listenerPicker:popover-open")?.style.top',
+  );
+  assert.ok(
+    await e(`(() => {
+    const picker=document.querySelector(".listenerPicker");
+    const r=picker.getBoundingClientRect();
+    return picker.querySelectorAll("button").length===6 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
+  })()`),
+  );
+  await shot("reactions");
+  await key("Escape", "Escape");
+  await until('!document.querySelector(".listenerPicker:popover-open")');
+  await e("snap.room.group.settings.deck_reactions=true; mix([.6,.33,.4,.16])");
+  await e('document.querySelector("[data-id=listen-react]").click()');
+  await until(
+    '!!document.querySelector(".listenerPicker:popover-open [data-id=react-deck-2]")',
+  );
+  await e('document.querySelector("[data-id=react-deck-2]").click()');
+  await until(
+    'document.querySelector(".reactionTitle")?.textContent.includes("Secret song")',
+  );
+  assert.ok(
+    await e(
+      '!document.querySelector(".listenerPicker").outerHTML.includes("Must never appear")',
+    ),
+  );
+  await shot("private-reaction");
+  await key("Escape", "Escape");
+  await until('!document.querySelector(".listenerPicker:popover-open")');
+  await e(
+    'snap.room.group.reactions.push({id:4,role:"dj-2",kind:"heart",deck:{side:2,id:snap.view.board.decks[2].id,rev:snap.view.board.decks[2].rev}});mix([.6,.33,.4,.16])',
+  );
+  await until('!!document.querySelector(".listenReactions [data-targeted]")');
+  assert.ok(
+    await e(
+      '(()=>{const bubble=document.querySelector(".listenReactions [data-targeted]");const r=bubble.getBoundingClientRect(), rail=bubble.parentElement.getBoundingClientRect();return r.left>=rail.left&&r.right<=rail.right&&r.height<20&&bubble.textContent.startsWith("3 ")})()',
+    ),
+    "The compact player keeps the deck number and emoji together",
+  );
+  assert.ok(await e('kept===document.querySelector(".listenStrip canvas")'));
   await size(1366, 768);
   await readMix(4);
   await shot("wide");

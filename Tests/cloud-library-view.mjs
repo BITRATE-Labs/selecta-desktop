@@ -1,0 +1,138 @@
+// Real library and controller surfaces, with a read-only in-memory account.
+import assert from "node:assert/strict";
+import console from "node:console";
+import { setTimeout as delay } from "node:timers/promises";
+import { openDesk } from "./view-fixture.mjs";
+import { mock } from "./fake-desk.mjs";
+
+const desk = await openDesk("cloud-library");
+const { install, navigate, until, e, shot, key, size, edge } = desk;
+const source =
+  mock +
+  `
+{
+ const prior=__TAURI_INTERNALS__.invoke;
+ const me={member:"self",name:"Test DJ",configured:true,lab:false,vault:true,stays:true};
+ const summary=(id,name,itemCount=1)=>({id,name,itemCount,revision:1});
+ const shared=summary("shared","Shared picks");
+ const here=summary("here",catalog.playlists[0].name,40);
+ const plan={whole:false,paused:false,uploads:[],downloads:[],playlists:[]};
+ const page=(...values)=>({page:values,isDone:true});
+ const list=window.cloudReads=[];
+ const unexpected=window.unexpected=[];
+ const group=(groupId,name)=>({groupId,name,closed:false});
+ catalog.selecta_links={"mine-1":{source:"here",revision:1,rows:[]}};
+ window.el=id=>document.querySelector('[data-id="'+id+'"]');
+ window.q=s=>document.querySelector(s);
+ window.input=(el,val)=>{
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,val);
+  el.dispatchEvent(new Event("input",{bubbles:true}));
+ };
+ window.libraryState=()=>[q(".search input").value,q(".songs").scrollTop,q('.song[tabindex="0"]')?.dataset.track];
+ __TAURI_INTERNALS__.invoke=async(cmd,args)=>{
+  const r=args?.req;
+  if(cmd!=="request"||!r?.cmd?.startsWith("selecta")||r.cmd==="selecta_analytics")return prior(cmd,args);
+  list.push(r.op);
+  if(r.cmd==="selecta"){
+    if(["session","account"].includes(r.op))return me;
+    if(r.op==="groups")return page(group("g1","Club nights"),group("g2","New releases"));
+    if(r.op==="group")return r.groupId==="g1" ? page(shared,here) : page(summary("new","New picks"));
+    if(r.op==="list")return r.kind==="shared" ? page(shared) : page(here,summary("practice","Practice list",16));
+    if(r.op==="friends")return {me:{memberId:"self",displayName:"Test DJ"},friends:[],incoming:[],outgoing:[]};
+    if(r.op==="get"&&r.crateId==="shared"){
+      const ref={kind:"file",fileId:"f1"};
+      return {...shared,groupId:"g1",targets:[{ref,title:"Example track", artist:"Test artist"}],
+        items:[{ref,position:0,entryId:"e1",groupEntryId:"a1",fileSha:songs[0].id,sizeBytes:128,available:true}]};
+    }
+  }
+  if(r.cmd==="selecta_vault"){
+    if(r.op==="plan"&&!r.edit)return plan;
+    if(r.op==="list")return {complete:true,folders:[]};
+    if(r.op==="status")return {transfers:[],running:false};
+  }
+  unexpected.push(r.cmd+" "+r.op);
+  throw Error("Unexpected cloud request");
+ };
+}
+`;
+const click = async (id) => {
+  await until(`!!window.el?.("${id}") && !el("${id}").disabled`);
+  await e(`el("${id}").click()`);
+};
+try {
+  await install(source);
+  await navigate("library=300&playing");
+  await until(
+    '!!window.el?.("vault-activity") && !!el("cloud-playlists") && !!q(".song")',
+  );
+  await e('input(q(".search input"),"Night Drive")');
+  await until('q(".song").getAttribute("aria-setsize")==="300"');
+  await e('q(".songs").scrollTop=1100');
+  await until("!!q('.song[data-position=\"55\"]')");
+  await e("q('.song[data-position=\"55\"]').click()");
+  await delay(100);
+  const before = await e("libraryState()");
+  assert.ok(before[1] > 0 && before[2]);
+  await click("cloud-playlists");
+  await until('!!el("cloud-show-0")');
+  assert.ok(
+    await e(
+      'q(".crate > .cloudLibrary") && q(".paneGrid").inert && getComputedStyle(q(".paneGrid")).opacity === "0" && !q("dialog[open]")',
+    ),
+  );
+  await click("selecta-groups");
+  await until(
+    'el("selecta-group-0")?.ariaPressed==="true" && !!el("selecta-open-0")',
+  );
+  assert.ok(await e('!cloudReads.includes("get") && !!el("cloud-show-1")'));
+  await shot("groups");
+  await click("selecta-group-1");
+  await until('el("selecta-open-0")?.innerText.includes("New picks")');
+  await click("selecta-group-0");
+  await click("selecta-open-0");
+  await until('el("selecta-count")?.textContent==="1 ready"');
+  await shot("group-review");
+  await click("selecta-group-back");
+  await until('!!el("selecta-group-0") && !!el("selecta-open-0")');
+  await click("vault-activity");
+  await until(
+    'el("selecta-vault")?.ariaPressed==="true" && !!el("vault-list")',
+  );
+  assert.equal(await e('document.querySelectorAll(".cloudLibrary").length'), 1);
+  await shot("vault");
+  await key("Escape", "Escape");
+  await until('!q(".cloudLibrary") && !q(".paneGrid").inert');
+  assert.deepEqual(await e("libraryState()"), before);
+  await click("vault-activity");
+  await until('!!el("vault-list")');
+  await click("selecta-shared");
+  await until('el("selecta-open-0")?.innerText.includes("Shared picks")');
+  await click("selecta-groups");
+  await until('!!el("cloud-show-1")');
+  for (const [w, h] of [
+    [1024, 768],
+    [760, 640],
+    [1440, 900],
+  ]) {
+    await size(w, h);
+    await delay(150);
+    assert.ok(
+      await e('q(".selecta").clientWidth>=q(".selecta").scrollWidth-1'),
+    );
+    assert.ok(await e('el("selecta-library").getBoundingClientRect().width>0'));
+    await shot("cloud-" + w);
+  }
+  await click("cloud-show-1");
+  await until('!q(".cloudLibrary") && !!q(\'.songs[data-playlist="mine-1"]\')');
+  await click("vault-activity");
+  await click("vault-browse-tracks");
+  await until('!q(".cloudLibrary") && !!q(".vaultBar")');
+  assert.ok(await e("snap.view.board.decks[0].playing"));
+  assert.deepEqual(await e("unexpected"), []);
+  assert.deepEqual(edge.logs, []);
+  console.log(
+    "Cloud library, group switching, linked playlists, direct Vault and return state passed.",
+  );
+} finally {
+  await desk.dispose();
+}

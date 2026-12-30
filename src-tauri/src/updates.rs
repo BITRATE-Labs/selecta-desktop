@@ -148,7 +148,19 @@ struct Local {
     /// Per cent, while an update downloads.
     progress: Option<u8>,
     generation: u64,
-    restart: bool,
+    restart: Option<Restart>,
+}
+
+/// A restart is never persisted. An ordinary Update only applies to an idle
+/// desk. The DJ can also approve ending the exact local session on screen.
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Restart {
+    Idle,
+    EndSession {
+        decks: Box<[(selecta_engine::Id, u64, u32, bool); selecta_engine::DECKS]>,
+        recording: Option<(String, bool)>,
+    },
 }
 /// The release, signed notice and cancellation generation stay together from
 /// discovery to selection. Only a deferred transfer stores the notice for later.
@@ -255,7 +267,7 @@ impl Updates {
                 checked: false,
                 progress: None,
                 generation: 0,
-                restart: false,
+                restart: None,
             }),
             job: Mutex::new(()),
         }
@@ -281,10 +293,17 @@ impl Updates {
                     !self.isolated && self.origin.is_some(),
                     "Open Selecta again to finish updating"
                 );
-                ensure!(v["whenIdle"] != true || idle(), "Try again between sets.");
+                ensure!(idle(), "The session changed. Review the update again.");
                 let mut state = self.state.lock();
                 ensure!(state.pending, "No update is ready");
-                state.restart = true;
+                ensure!(
+                    state
+                        .available
+                        .as_ref()
+                        .is_some_and(|r| v["digest"] == r.selection()),
+                    "The release changed. Review the new version first."
+                );
+                state.restart = Some(serde_json::from_value(v["endSession"].clone())?);
             }
             "check" | "prepare" | "startup" | "download" => {
                 let _guard = self
@@ -317,25 +336,28 @@ impl Updates {
             state.mode = mode;
         }
         if !state.pending {
-            state.restart = false;
+            state.restart = None;
         }
         state.deferred = None;
         state.generation += 1;
         Ok(())
     }
     pub fn restarting(&self) -> bool {
-        self.state.lock().restart
+        self.state.lock().restart.is_some()
+    }
+    pub(crate) fn restart_request(&self) -> Option<Restart> {
+        self.state.lock().restart.clone()
     }
     /// The window stayed open after a restart request, so finish normally.
     pub fn keep_running(&self) {
-        self.state.lock().restart = false;
+        self.state.lock().restart = None;
     }
     /// On exit after a restart request, the original launcher boots the
     /// pending version with the usual one-attempt rollback.
     /// Returns whether the launcher was started.
     pub fn relaunch(&self) -> Result<bool> {
         let state = self.state.lock();
-        if !(state.restart && state.pending) {
+        if !(state.restart.is_some() && state.pending) {
             return Ok(false);
         }
         let (_, store) = self.origin.as_ref().context("No update channel")?;
@@ -437,7 +459,7 @@ impl Updates {
                 state.deferred = Some(receipt);
                 return Ok(());
             }
-            bail!("To update, stop playback, finish recording and leave the room.");
+            bail!("The session changed. Open the update from the title bar and try again.");
         }
         let ready = checked?;
         state.downloaded = true;

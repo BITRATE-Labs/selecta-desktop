@@ -1,7 +1,14 @@
 import { Friends } from "./friends";
+import { candidateBuild } from "./flags";
 import { version as appVersion } from "../package.json";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Avatar } from "./room-people";
 import {
   getVrdexProfile,
@@ -26,6 +33,47 @@ function isBar(e: MouseEvent) {
   return (
     t instanceof Element &&
     (t === e.currentTarget || !!t.closest("[data-drag]"))
+  );
+}
+
+// Keep the window menu on click. Once the pointer travels, hand the move
+// to the same native title-bar drag as the rest of the caption.
+function WindowMenu() {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const moved = useRef(false);
+  return (
+    <button
+      type="button"
+      aria-label="Window menu"
+      data-id="window-menu"
+      onPointerDown={(e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        start.current = { x: e.clientX, y: e.clientY };
+        moved.current = false;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const at = start.current;
+        if (!at || !e.isPrimary || !(e.buttons & 1)) return;
+        if (Math.hypot(e.clientX - at.x, e.clientY - at.y) < 4) return;
+        start.current = null;
+        moved.current = true;
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        request("drag");
+      }}
+      onLostPointerCapture={() => {
+        start.current = null;
+      }}
+      onClick={(e) => {
+        if (!moved.current || e.detail === 0) request("menu");
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        request("contextMenu");
+      }}
+    >
+      <TitleLogo />
+    </button>
   );
 }
 
@@ -73,6 +121,7 @@ export function Caption({
   openNotes: () => void;
 }) {
   const unread = useUnseenNotes();
+  const desktop = "__TAURI_INTERNALS__" in window;
   const notesLabel = "What’s new in Selecta " + appVersion;
   const group = s.room?.group;
   const title =
@@ -94,6 +143,7 @@ export function Caption({
   }, [title]);
   const header = useBarFit(".captionSpace", s?.review ? 56 : 96, spare);
   useEffect(() => {
+    if (!desktop) return;
     const altSpace = (e: KeyboardEvent) => {
       // The desktop title bar has its own menu. Keep left Alt from
       // activating the host menu, leaving AltGr and chord events alone.
@@ -103,8 +153,7 @@ export function Caption({
         !e.ctrlKey &&
         !e.shiftKey &&
         !e.metaKey &&
-        !e.isComposing &&
-        "__TAURI_INTERNALS__" in window
+        !e.isComposing
       ) {
         e.preventDefault();
         return;
@@ -117,39 +166,35 @@ export function Caption({
     };
     window.addEventListener("keydown", altSpace, true);
     return () => window.removeEventListener("keydown", altSpace, true);
-  }, []);
+  }, [desktop]);
   return (
     <header
       data-point="title"
       ref={header}
       onMouseDown={(e) => {
-        if (e.button !== 0 || !isBar(e)) return;
+        if (!desktop || e.button !== 0 || !isBar(e)) return;
         e.preventDefault();
         request(e.detail === 2 ? "toggle" : "drag");
       }}
       onContextMenu={(e) => {
-        if (!isBar(e)) return;
+        if (!desktop || !isBar(e)) return;
         e.preventDefault();
         request("contextMenu");
       }}
     >
       <div className="brand">
-        <button
-          type="button"
-          aria-label="Window menu"
-          data-id="window-menu"
-          onClick={() => request("menu")}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            request("contextMenu");
-          }}
-        >
-          <TitleLogo />
-        </button>
+        {desktop ? (
+          <WindowMenu />
+        ) : (
+          <span className="webMark" aria-hidden="true">
+            <TitleLogo />
+          </span>
+        )}
         <strong data-drag>Selecta</strong>
         <button
           type="button"
           className="titleVersion"
+          data-candidate={candidateBuild() || undefined}
           data-id="title-version"
           aria-label={notesLabel}
           data-hint={notesLabel}
@@ -157,6 +202,7 @@ export function Caption({
           onClick={openNotes}
         >
           {appVersion}
+          {candidateBuild() && " Candidate"}
         </button>
       </div>
       {children}

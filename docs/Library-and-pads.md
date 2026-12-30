@@ -34,7 +34,7 @@ flowchart TD
 
 Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Turn it down for closer matches or use **Custom** to choose a fractional tolerance. Each pane remembers its own range when you clear the tempo. Use the filter icon if a narrow pane only has space for search.
 
-**Settings → Library & storage → Preload local tracks** is on by default. In solo practice, the selected track, a track you hover over and nearby tracks in the visible order can be prepared in the background. Filtering or changing the sort changes what comes next. The app keeps up to three waiting tracks in memory and checks each file again before using it. This sends nothing to a room.
+When you play solo on desktop, Selecta automatically prepares up to three local tracks based on your selection, the pointer and the current sort order. It checks each file again before loading it. To stop these reads for the session, open **Background work** in the bottom bar and pause **Local track preloading**. You can still load tracks immediately. Room previews have their own sharing controls.
 
 ## Where do the beats and cues go?
 
@@ -171,10 +171,14 @@ To load a deck, choose a matching recording from your library or pick a local fi
 
 In **Playlists → Import playlist**, choose **Connect with SoundCloud**. Use **My playlists** for your own sets or paste a public `https://soundcloud.com/artist/sets/name` link and choose **Review**. Selecta shows the running order and flags previews and blocked tracks. Choose **Import privately** to save the references. A missing page or track count mismatch stops the import so the list cannot silently lose tracks. Importing an identical private list opens the existing one.
 
-Selecta Desktop can read playlist metadata using your own [SoundCloud application registration](https://developers.soundcloud.com/docs/api/guide). Register the exact callback `http://127.0.0.1:41769/soundcloud`. Supply `SELECTA_SOUNDCLOUD_CLIENT_ID` and `SELECTA_SOUNDCLOUD_CLIENT_SECRET` to the local process through your secret manager. Keep both out of the source tree and installer.
+Selecta Desktop can read playlist metadata and [link or upload your recordings](Connections.md#link-or-upload-a-recording-on-soundcloud) using your own [SoundCloud application registration](https://developers.soundcloud.com/docs/api/guide). SoundCloud [requires Artist Pro to register a new application](https://developers.soundcloud.com/docs/api/register-app).
+
+Register the exact callback `http://127.0.0.1:41769/soundcloud`. Supply `SELECTA_SOUNDCLOUD_CLIENT_ID` and `SELECTA_SOUNDCLOUD_CLIENT_SECRET` to the local process through your secret manager. Keep both out of the source tree and installer.
 
 Choose **Connect with SoundCloud** to approve access in the system browser. Selecta checks the callback state and uses PKCE. The callback times out after three minutes. Only one Beatport or SoundCloud browser sign-in can use this port at a time. The native app keeps the access token in memory. Connect again after expiry or restart.
 
 For testing with an existing user grant, `SELECTA_SOUNDCLOUD_ACCESS_TOKEN` takes precedence over browser sign-in. Remove it from the launch environment and restart to switch accounts. An expired override must be replaced or removed. Never paste any credentials into a playlist URL.
+
+Choose **SoundCloud → Disconnect…** on a saved recording to remove this profile’s set links and revoke the desktop sign-in. A test grant issued elsewhere is disabled for this run only. Remove it from the launch environment to stay disconnected.
 
 These settings are for an individual developer's machine. A distributed sign-in needs a server to hold the app secret. A playlist entry identifies a track. Importing it gives Selecta no audio file or rights to stream it into a deck.

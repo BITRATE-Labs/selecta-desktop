@@ -194,6 +194,51 @@ fn private_crates_block_the_same_edit_from_any_view_and_survive_restart() {
 }
 
 #[test]
+fn spotify_export_keeps_case_order_and_labels_without_reading_a_stream() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let desk = Desk::new(
+        root.path().join("Data"),
+        root.path().to_owned(),
+        "playlist-test".into(),
+    )?;
+    let xml = root.path().join("example.xml");
+    let code = "AbCdEfGhIjKlMnOpQrStUv";
+    let key = format!("ref:spotify:{code}");
+    fs::write(
+        &xml,
+        format!(
+            r#"<DJ_PLAYLISTS><COLLECTION Entries="1">
+        <TRACK TrackID="1" Name="Example" Artist="Test" Location="file://localhost/spotify:track:{code}"/>
+        </COLLECTION><PLAYLISTS><NODE Name="ROOT" Type="0">
+        <NODE Type="1" Name="Sample list"><TRACK Key="1"/><TRACK Key="1"/></NODE>
+        </NODE></PLAYLISTS></DJ_PLAYLISTS>"#
+        ),
+    )?;
+    let plan = desk.preview_playlist(xml)?;
+    assert_eq!(plan["lists"][0]["missing"], 0);
+    assert_eq!(plan["lists"][0]["references"], 2);
+    accept(&desk, &plan, 0)?;
+    let data = desk.data.lock();
+    assert_eq!(data.catalog.playlists[0].ids, [key.as_str(), key.as_str()]);
+    assert_eq!(data.catalog.playlist_references[&key]["artist"], "Test");
+    assert!(desk.lib.list().is_empty());
+    assert_eq!(
+        crate::exchange::spotify_track(&format!(
+            "https://open.spotify.com/track/{code}?si=example"
+        )),
+        Some(code)
+    );
+    for wrong in [
+        "spotify:track:bad",
+        "spotify:album:AbCdEfGhIjKlMnOpQrStUv",
+        "https://example.invalid/track/AbCdEfGhIjKlMnOpQrStUv",
+    ] {
+        assert!(crate::exchange::spotify_track(wrong).is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn single_playlist_review_keeps_order_refs_and_imports_only_the_selection() -> Result<()> {
     let root = tempfile::tempdir()?;
     let audio = root.path().join("Sea Æ.wav");

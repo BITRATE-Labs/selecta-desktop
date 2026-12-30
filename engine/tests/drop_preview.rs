@@ -41,6 +41,40 @@ fn setup() -> (Live, Arc<Clip>, DropRequest) {
 }
 
 #[test]
+fn worklet_and_native_auditions_match_across_small_render_blocks() {
+    let (mut native, next, mut req) = setup();
+    let (mut web, _, _) = setup();
+    req.offset = 811;
+    req.tempo = 124.;
+    req.candidate.bpm = 127.;
+    req.blend = 0.65;
+    let first = req.reference_clip(&native.mix).unwrap();
+    let second = Arc::new(Clip::new(
+        next.id,
+        (0..next.frames())
+            .map(|n| [0., (n % 701) as f32 / 1402.])
+            .collect(),
+    ));
+    native.drop_preview = Some(DropPreview::prepare(req, first.clone(), second.clone()).unwrap());
+    web.drop_preview = Some(DropPreview::for_worklet(req, first, second).unwrap());
+    let mut audible = false;
+    for i in 0..8 {
+        let mut a = [Output::default(); 128];
+        let mut b = a;
+        if i == 3 {
+            for d in [&mut web, &mut native] {
+                d.drop_preview.as_mut().unwrap().levels(0.8, 0.2).unwrap();
+            }
+        }
+        native.render(&mut a);
+        web.render(&mut b);
+        assert_eq!(a.map(|x| x.phones), b.map(|x| x.phones));
+        audible |= b.iter().any(|x| x.phones[0] > 0. && x.phones[1] > 0.);
+    }
+    assert!(audible);
+}
+
+#[test]
 fn preview_is_exclusive_to_headphones_and_never_moves_a_live_deck() {
     let (mut live, next, req) = setup();
     let (mut control, _, _) = setup();

@@ -88,8 +88,29 @@ try {
   );
   for (const place of ["deck-0", "wave-1", "channel-2", "pane-0", "pane-1"])
     assert.ok(destinations.includes(place), place);
+  const highlighted = `[...document.querySelectorAll("[data-place-hover]")]
+    .filter(t=>getComputedStyle(t).boxShadow.includes("2px"))
+    .map(t=>t.dataset.place).sort()`;
+  for (const where of ["channel-1", "wave-1", "deck-0", "pane-1"]) {
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...(await spot("[data-place=" + where + "]")),
+    });
+    const side = where.slice(-1);
+    assert.deepEqual(
+      await e(highlighted),
+      where.startsWith("pane")
+        ? []
+        : ["channel-", "deck-", "wave-"].map((name) => name + side),
+      where,
+    );
+    if (where === "channel-1") await shot("matched-targets");
+  }
+  await e('document.querySelector("[data-place=deck-2]").focus()');
+  assert.deepEqual(await e(highlighted), ["channel-2", "deck-2", "wave-2"]);
   await key("Escape");
   await until('!document.querySelector(".placingTrack")');
+  assert.deepEqual(await e(highlighted), []);
   await pick("f");
   await press(await spot("[data-place=pane-0]"));
   await until(

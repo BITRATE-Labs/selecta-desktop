@@ -1,9 +1,50 @@
-import { parseLayout } from "./stage-layout.ts";
+import { markRect, parseLayout } from "./stage-layout.ts";
 import { ringMedia } from "./stage-live.ts";
-import { layersOf, type VisualScene } from "./visual-show.ts";
+import { layersOf, usesCornerMark, type VisualScene } from "./visual-show.ts";
 
 type Surface = VisualScene["zones"][number];
 type Size = VisualScene["size"];
+
+export function addMark(scene: VisualScene): VisualScene {
+  if (scene.zones.length >= 64) throw Error("Remove a layer first.");
+  let id = "Selecta";
+  for (let i = 1; scene.zones.some((z) => z.id === id); i++) id = "Selecta" + i;
+  const mark = {
+    id,
+    content: "mark",
+    rect: markRect(...scene.size),
+    overlay: true,
+    inset: 0,
+  };
+  return { ...scene, cornerMark: false, zones: [...scene.zones, mark] };
+}
+
+/** Give the legacy corner graphic handles without rewriting the saved layout. */
+export function editableLayout(scene: VisualScene, markEnabled: boolean) {
+  if (
+    !markEnabled ||
+    !usesCornerMark(scene) ||
+    scene.zones.length >= 64 ||
+    scene.zones.some((z) => z.id === "dmx")
+  )
+    return scene;
+  return addMark(scene);
+}
+
+/** Keep using the global setting until the mark itself is edited or reordered. */
+export function layoutAfterEdit(
+  stored: VisualScene,
+  editor: VisualScene,
+  next: VisualScene,
+): VisualScene {
+  if (
+    editor !== stored &&
+    next.zones.at(-1) === editor.zones.at(-1) &&
+    layersOf(next).length > 1
+  )
+    return { ...stored, zones: next.zones.slice(0, -1) };
+  return usesCornerMark(editor) ? next : { ...next, cornerMark: false };
+}
 
 /** Move within the paint order, leaving reserved and retired zones in place. */
 export function moveLayer(layout: VisualScene, layer: Surface, delta: number) {
@@ -140,6 +181,7 @@ export function isolate(
   return {
     ...layout,
     size,
+    cornerMark: false,
     zones: pieces.map((z) => {
       const rect = [left, 0, z.lw * scale, z.lh * scale];
       left += rect[2];

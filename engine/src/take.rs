@@ -133,6 +133,19 @@ pub struct Passage {
     pub id: Id,
     pub start: u64,
     pub end: u64,
+    /// Sum elapsed musical time at the recorded deck tempo, including Sync.
+    #[serde(default)]
+    pub bars: f64,
+}
+impl Passage {
+    fn extend(&mut self, board: &Board, frames: u32) {
+        let bpm = board
+            .tempo(self.side)
+            .filter(|v| v.is_finite() && *v > 0.)
+            .unwrap_or(120.);
+        self.end += u64::from(frames);
+        self.bars += f64::from(frames) * bpm / (240. * RATE as f64);
+    }
 }
 #[derive(Serialize, Deserialize, Default)]
 pub struct RoomNotes {

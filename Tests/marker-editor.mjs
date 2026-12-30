@@ -67,6 +67,16 @@ function fixture() {
     );
   window.input = () => q(".markerTitle input");
   window.last = () => requests.at(-1);
+  window.placeHotPair = () => {
+    mine.cues.push(
+      { ...cue("both", "Keep memory", 67, 5), memory: true },
+      cue("neighbor", "Keep pad", 67, 6),
+    );
+    snap.pads.banks[0] = "hot";
+    snap.pads.pages[0] = 0;
+    snap.token++;
+    dispatchEvent(new Event("desk-changed"));
+  };
   function applyPut({ key, now: s }) {
     const remove = (c) => c.key !== key;
     delete notes.on[key];
@@ -664,7 +674,8 @@ try {
   await id("go-alt");
   assert.deepEqual(await read("[last().action,last().key]"), ["go", "alt"]);
 
-  // The overview saves the hit under the pointer, not the playhead.
+  // One saved cue and an automatic phrase share a few pixels. Opening
+  // either menu and cancelling a removal must never create a new cue.
   await until(
     '!q(".editorWorkspace") && q("[data-point=overview0]")?.clientWidth > 0',
   );
@@ -672,16 +683,37 @@ try {
   const saveAt = (seconds) =>
     read(`(() => {
     const wave = q("[data-point=overview0]");
-    const { left, width } = wave.getBoundingClientRect();
+    const { left, width, top, height } = wave.getBoundingClientRect();
     wave.dispatchEvent(new MouseEvent("contextmenu", {
       bubbles: true, cancelable: true, button: 2,
       clientX: Math.ceil(left + width * ${seconds} * 48000 / snap.view.board.decks[0].length),
+      clientY: top + height / 2,
     }));
   })()`);
   await saveAt(60);
-  await until('document.body.innerText.includes("Memory cue already saved")');
+  await until('by("context-edit-cue") && by("context-section-type")');
+  assert.equal(await read('!!by("context-add-memory")'), false);
+  await id("context-section-type");
+  await until('q(".cueTypes")?.children.length===5');
+  await shot("cue-context");
+  await id("context-remove-cue");
+  await id("cancel-remove-marker");
+  await until('!q(".cueMenu")');
+  assert.equal(await read("requests.length"), count);
+  await saveAt(60);
+  await id("context-edit-cue");
+  await until('by("show-near")?.getAttribute("aria-expanded")==="true"');
+  await read(
+    'by("show-near").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:360,clientY:520}))',
+  );
+  await until('q(".editorWorkspace")&&by("context-remove-cue")');
+  await id("context-remove-cue");
+  await id("cancel-remove-marker");
+  await click('q("dialog:modal .modalDismiss")');
+  await until('!q(".editorWorkspace")');
   assert.equal(await read("requests.length"), count);
   await saveAt(41);
+  await id("context-add-memory");
   await until("requests.length > " + count);
   const request = await read("last()");
   assert.equal(request.action, "put");
@@ -697,6 +729,55 @@ try {
   assert.notEqual(put.now.at, await read("snap.view.board.decks[0].pos"));
   assert.equal(put.now.memory, true);
   assert.equal(put.now.pad, null);
+  await read("placeHotPair()");
+  await saveAt(60);
+  await id("context-section-type");
+  await click('q(".cueTypes button:first-child")');
+  await until('last()?.action==="phrases"');
+  assert.deepEqual(await read("last().phrases[0].replacement"), {
+    kind: "intro",
+    at: 60 * 48000,
+    origin: "manual",
+  });
+  await until(
+    'by("pad-0-5")?.classList.contains("assigned") && by("pad-0-6")?.classList.contains("assigned")',
+  );
+  const colors = await read(
+    '[5,6].map(n=>getComputedStyle(by("pad-0-"+n)).color)',
+  );
+  assert.notEqual(colors[0], colors[1]);
+  const menu = async () => {
+    await read(
+      'by("pad-0-5").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2}))',
+    );
+    await until(
+      'by("context-remove-cue")?.innerText.includes("Delete hot cue")',
+    );
+    assert.equal(
+      await read(
+        'document.querySelectorAll("[data-id=context-remove-cue]").length',
+      ),
+      1,
+    );
+    await id("context-remove-cue");
+    await until('q(".markerRemoval")?.innerText.includes("memory cue stays")');
+  };
+  const countBefore = await read("requests.length");
+  await menu();
+  await id("cancel-remove-marker");
+  await until('!q(".cueMenu")');
+  assert.equal(await read("requests.length"), countBefore);
+  await menu();
+  await id("confirm-remove-marker");
+  await until('last()?.puts?.[0].key==="both"');
+  assert.deepEqual(
+    await read("last().puts.map(p=>[p.key,p.now.pad,p.now.memory])"),
+    [["both", null, true]],
+  );
+  await until(
+    '!by("pad-0-5")?.classList.contains("assigned") && by("pad-0-6")?.classList.contains("assigned")',
+  );
+  await shot("hot-after-delete");
   assert.deepEqual(
     edge.logs.filter((l) => /Uncaught|Maximum update/.test(l)),
     [],

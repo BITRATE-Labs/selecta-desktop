@@ -1,5 +1,6 @@
 import { deckTarget } from "../track-placement";
 import { WaveMonitor } from "../desk-monitor";
+import { ChatHost, useChatDock } from "../room-chat-dock";
 import { jogLayer } from "../deck-order";
 import { AgentFlashes } from "../agent-flash";
 import {
@@ -145,6 +146,7 @@ export function StackedWaves({
       {mapSplit<Side, ReactNode>(
         lanes,
         (i) => {
+          const transfer = incoming(room, i);
           const target = deckTarget(
             { i, canLoad: can(i), load: loadTrack, dropFiles },
             !owned(s, i),
@@ -152,7 +154,7 @@ export function StackedWaves({
           );
           return (
             <div
-              key={i + "-" + b.decks[i].id}
+              key={i}
               className={cssSide(i)}
               data-jog={
                 jogLayer(i, s.pads.layer, !!s.review, s.midi_sides) || undefined
@@ -163,11 +165,13 @@ export function StackedWaves({
               <Wave
                 board={b}
                 songs={songs}
-                d={waveDeck(b.decks[i], incoming(room, i))}
+                d={waveDeck(b.decks[i], transfer)}
+                transfer={transfer}
                 song={songs[i]}
                 preparing={
-                  incoming(room, i)?.id === b.decks[i].id &&
-                  !incoming(room, i)?.pages
+                  transfer?.id === b.decks[i].id &&
+                  !!transfer?.waiting &&
+                  !transfer.pages
                 }
                 i={i}
                 view={layout}
@@ -233,9 +237,17 @@ export function Workspace({
   const windowWidth = useSyncExternalStore(subscribeWidth, width, width);
   const minDesk =
     (layout.mixer ? 980 : 810) + Math.max(0, order.length - 4) * 54;
+  const wide = windowWidth >= minDesk + 380;
+  const chat = useChatDock(
+    s,
+    windowWidth,
+    minDesk,
+    layout.library && browsing,
+    wide && (layout.libraryDock === "left" || layout.libraryDock === "right"),
+  );
   const dock = libraryPlacement(
     layout.libraryDock,
-    windowWidth >= minDesk + 380,
+    windowWidth - (chat.zone === "full" ? chat.width : 0) >= minDesk + 380,
     !!s.review,
   );
   const side = dock === "left" || dock === "right";
@@ -276,7 +288,10 @@ export function Workspace({
         <Fragment key={key}>{slots[key]}</Fragment>
       ),
     ({ key, axis }, children) => {
-      if (key === "workspace") return <>{children}</>;
+      if (key === "workspace")
+        return (
+          <ChatHost.Provider value={chat.host}>{children}</ChatHost.Provider>
+        );
       if (key === "body")
         return (
           <div
@@ -284,16 +299,27 @@ export function Workspace({
             className="workspaceBody"
             data-axis={axis}
             data-library={dock}
+            data-chat={chat.zone}
+            data-chat-side={chat.side}
             style={
-              side
-                ? ({
-                    "--shelf-width": layout.libraryWidth + "%",
-                    "--min-performance": minDesk + "px",
-                  } as CSSProperties)
-                : undefined
+              {
+                ...(side && {
+                  "--shelf-width": layout.libraryWidth + "%",
+                  "--min-performance": minDesk + "px",
+                }),
+                ...(chat.zone && { "--chat-width": chat.width + "px" }),
+              } as CSSProperties
             }
           >
             {children}
+            {chat.zone && (
+              <aside
+                className="chatDock"
+                ref={chat.mount}
+                aria-label="DJ chat"
+                data-agent-secret
+              />
+            )}
           </div>
         );
       const column = key === "left" || key === "right";

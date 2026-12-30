@@ -1,6 +1,6 @@
 //! Common wire validation, physical key state and gesture mapping. Web MIDI
 //! supplies its monotonic packet time. WinMM supplies a native instant.
-use super::{Instant, Model, flx10, profile};
+use super::{Instant, Model, flx10, profile, xdj_az};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Hash)]
@@ -55,7 +55,7 @@ pub(super) fn decode(
     } else {
         flx10::Wire::plain(msg[1], value)
     };
-    if matches!(model, Some(Model::Flx6 | Model::Flx10))
+    if matches!(model, Some(Model::Flx6 | Model::Flx10 | Model::Grv6))
         && (0x90..=0x93).contains(&status)
         && wire.number == 60
         && value == 0
@@ -65,6 +65,26 @@ pub(super) fn decode(
         held.retain(|k| {
             k.port != port || !(k.status == status || k.status == pad || k.status == pad + 1)
         });
+    }
+    if model == Some(Model::XdjAz) {
+        // Mode buttons are mutually exclusive. A missing Note Off on the old
+        // mode must not block a return to it. Never clear actual pad holds.
+        if matches!(status, 0x90..=0x93) && matches!(wire.number, 34..=41) && value != 0 {
+            held.retain(|k| {
+                k.port != port
+                    || k.status != status
+                    || !(34..=41).contains(&k.number)
+                    || k.number == wire.number
+            });
+        }
+        let leaving = match (status, wire.number, value) {
+            (0x90..=0x93, 21, 127) => Some((status & 3) ^ 2),
+            (0xb0..=0xb3, 100, 0) => Some(status & 3),
+            _ => None,
+        };
+        if let Some(i) = leaving {
+            held.retain(|k| k.port != port || ![0x90 + i, 0x95 + i, 0x99 + i].contains(&k.status));
+        }
     }
     let k = Key {
         port: port.to_owned(),
@@ -87,7 +107,9 @@ pub(super) fn native(
     old: bool,
     down: bool,
 ) -> Option<Gesture> {
-    if k.status < 0xb0 && old == down && !decoder.model().continuous(k) {
+    let az_button =
+        decoder.model() == Model::XdjAz && k.status == 0xb4 && xdj_az::cc_button(k.number);
+    if (k.status < 0xb0 || az_button) && old == down && !decoder.model().continuous(k) {
         return None;
     }
     decoder.native(k, wire)

@@ -4,6 +4,8 @@ use super::*;
 impl Desk {
     pub(super) fn command(&mut self, cmd: &str, v: &Value) -> Result<Value> {
         match cmd {
+            "cloud" => self.cloud(v),
+            "virtualdj" => self.virtualdj(v),
             "snapshot" | "shown" | "buffer_hints" | "notice" | "proofs" | "build" | "features" => {
                 self.display(cmd, v)
             }
@@ -12,18 +14,23 @@ impl Desk {
             }
             "sample_open" | "sample_wave" | "sample_edit" | "sample_listen" | "sample_stop"
             | "sample_cached" => self.sample_command(cmd, v),
+            "drop_open" | "drop_listen" | "drop_stop" | "drop_status" | "drop_mix" => {
+                self.drop_command(cmd, v)
+            }
             "dual" | "load_empty" | "control" | "play_all" => self.decks(cmd, v),
             "settings" | "midi_pickup" | "deck_setting" | "speakers" | "pads" => {
                 self.preferences(cmd, v)
             }
             "bank" | "pad" | "midi_view" => self.pad_input(cmd, v),
             "library" | "add_rows" | "desktop_closed" | "importing" | "grid_next" | "grid_done"
-            | "row" | "demos" | "wanted" | "refuse" => self.files(cmd, v),
+            | "row" | "demos" | "wanted" | "refuse" | "borrowed_row" | "borrowed_discard" => {
+                self.files(cmd, v)
+            }
             "edit" | "cues" | "playlist" | "track_tags" | "analysis" | "record_phrases"
             | "cancel_grids" => self.markers(cmd, v),
             "join" | "admitted" | "cancel_room" | "offline" => self.connection(cmd, v),
             "privacy" | "previews" | "public_rooms" | "sharing" | "pointer" | "manage" | "lead"
-            | "preview" | "react" => self.room_command(cmd, v),
+            | "preview" | "react" | "annotate" => self.room_command(cmd, v),
             _ => bail!(LATER),
         }
     }
@@ -60,7 +67,11 @@ impl Desk {
         let core = &self.core;
         Ok(match cmd {
             "stop_previews" => {
-                self.session(|s| s.live.lock().audition = None)?;
+                self.session(|s| {
+                    let mut live = s.live.lock();
+                    live.audition = None;
+                    live.drop_preview = None;
+                })?;
                 Value::Null
             }
             "cue_listen" => return self.listen_to_cue(v),
@@ -70,6 +81,9 @@ impl Desk {
             }
             "cue_route" => {
                 self.separate = field(v, "separate")?;
+                if !self.separate {
+                    self.session(|s| s.live.lock().drop_preview = None)?;
+                }
                 Value::Null
             }
             "phones" => {
@@ -226,16 +240,10 @@ impl Desk {
     }
 
     fn buffer_hints(&mut self, v: &Value) -> Result<Value> {
-        let core = &self.core;
-        if v["share"] == true {
-            let positions: Vec<usize> = field(v, "positions")?;
-            core.mode.lock().session()?.buffer_hints(
-                field(v, "side")?,
-                field(v, "id")?,
-                field(v, "rev")?,
-                &positions,
-            );
-        }
+        let hints = selecta_desk::buffer::Hints::read(v)?;
+        hints.offer(&self.core, |d, forward| {
+            self.marker_change(hints.side, d, forward, false)
+        })?;
         Ok(Value::Null)
     }
 

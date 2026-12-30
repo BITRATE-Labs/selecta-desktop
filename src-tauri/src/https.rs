@@ -68,6 +68,10 @@ pub(crate) fn open_in_browser(url: &Url) -> Result<()> {
                 .as_str()
                 .starts_with("https://soundcloud.com/search/sounds?q=")
                 && url.fragment().is_none())
+            || (url
+                .as_str()
+                .starts_with("https://www.discogs.com/search/?q=")
+                && url.fragment().is_none())
             || (url.scheme() == "https"
                 && url.port().is_none()
                 && url.username().is_empty()
@@ -312,6 +316,40 @@ pub fn beatport_form(body: &[u8]) -> Result<(u32, Vec<u8>)> {
 pub fn soundcloud_form(body: &[u8]) -> Result<(u32, Vec<u8>)> {
     oauth_form("https://secure.soundcloud.com/oauth/token", body)
 }
+
+/// The audio stream and the user's grant have exactly one destination.
+/// Never forward either to a redirect, even one on the same host.
+pub fn soundcloud_upload(
+    token: &str,
+    boundary: &str,
+    body: &mut dyn Read,
+    size: u32,
+) -> Result<(u32, Vec<u8>)> {
+    let target = Url::parse("https://api.soundcloud.com/tracks")?;
+    validate(&target, Some(token))?;
+    ensure!(
+        (1..=70).contains(&boundary.len()) && boundary.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "Invalid upload boundary"
+    );
+    #[cfg(windows)]
+    {
+        let mut response = Vec::new();
+        let ask = windows::Ask {
+            body: windows::Body::Track(body, size, boundary),
+            token: Some(token),
+            patient: true,
+            ..Default::default()
+        };
+        let status = windows::transfer(&target, ask, 1024 * 1024, &mut response)?;
+        Ok((status, response))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (body, size);
+        anyhow::bail!("SoundCloud uploads are available on Windows")
+    }
+}
+
 fn oauth_form(endpoint: &str, body: &[u8]) -> Result<(u32, Vec<u8>)> {
     #[cfg(windows)]
     {
@@ -334,6 +372,8 @@ fn oauth_form(endpoint: &str, body: &[u8]) -> Result<(u32, Vec<u8>)> {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    #[cfg(test)]
+    mod soundcloud;
     use std::{
         ffi::c_void,
         ptr::{null, null_mut},
@@ -348,6 +388,7 @@ mod windows {
         Json(&'a [u8]),
         Form(&'a [u8]),
         File(&'a mut dyn Read, u32),
+        Track(&'a mut dyn Read, u32, &'a str),
     }
     #[derive(Default)]
     pub(super) struct Ask<'a> {
@@ -435,7 +476,11 @@ mod windows {
         ) -> Result<(Handle, u32)> {
             let start = Instant::now();
             let path = wide(path);
-            let mut headers = Zeroizing::new(String::from("Accept: */*\r\n"));
+            let mut headers = Zeroizing::new(String::from(if self.soundcloud {
+                "Accept: application/json\r\n"
+            } else {
+                "Accept: */*\r\n"
+            }));
             let (method, kind, payload, size, file) = match body {
                 Body::None => (w!("GET"), "", &[][..], 0, None),
                 Body::Json(b) => (w!("POST"), "json", b, u32::try_from(b.len())?, None),
@@ -447,6 +492,12 @@ mod windows {
                     None,
                 ),
                 Body::File(f, size) => (w!("POST"), "octet-stream", &[][..], size, Some(f)),
+                Body::Track(f, size, boundary) => {
+                    headers.push_str(&format!(
+                        "Content-Type: multipart/form-data; boundary={boundary}\r\n"
+                    ));
+                    (w!("POST"), "", &[][..], size, Some(f))
+                }
             };
             if !kind.is_empty() {
                 headers.push_str(&format!("Content-Type: application/{kind}\r\n"));
@@ -509,6 +560,9 @@ mod windows {
                     connection_error
                 );
                 if let Some(file) = file {
+                    // Vault has a short total deadline. A WAV may take much
+                    // longer; the per-write socket timeout still applies.
+                    let start = (!self.soundcloud).then_some(start);
                     write_upload(&request, file, size, start)?;
                 }
                 ensure!(
@@ -537,7 +591,7 @@ mod windows {
         request: &Handle,
         file: &mut dyn Read,
         size: u32,
-        start: Instant,
+        start: Option<Instant>,
     ) -> Result<()> {
         let mut buf = vec![0u8; 256 * 1024];
         let mut left = size as usize;
@@ -553,11 +607,13 @@ mod windows {
                 && wrote as usize == part;
             // Near the service's own limit a broken connection
             // means the same thing.
-            ensure!(
-                start.elapsed() < UPLOAD_LIMIT - Duration::from_secs(8)
-                    || (ok && start.elapsed() < UPLOAD_LIMIT),
-                "This file is too large for your connection right now"
-            );
+            if let Some(start) = start {
+                ensure!(
+                    start.elapsed() < UPLOAD_LIMIT - Duration::from_secs(8)
+                        || (ok && start.elapsed() < UPLOAD_LIMIT),
+                    "This file is too large for your connection right now"
+                );
+            }
             ensure!(ok, CONNECTION_ERROR);
             left -= part;
         }
@@ -611,7 +667,9 @@ mod windows {
         };
         let conn = Connection::open(target, receive)?;
         let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
+        let track = matches!(ask.body, Body::Track(..));
         let (request, status) = conn.start(path, ask.body, ask.token, ask.follow, ask.from)?;
+        let start = if track { Instant::now() } else { start };
         if status == 429
             && let Some(out) = ask.retry
         {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { browserMusic } from "./browser-music";
 import { complain, send, type Library, type SourceSummary } from "./api";
 import {
   providers,
@@ -71,6 +72,7 @@ export function LinkedLibraries({
   const [otherDrive, chooseDrive] = useState(false);
   const [error, warn] = useState<{ provider: Provider; message: string }>();
   const busy = progress.active || !!pending;
+  const browser = !!browserMusic.selectaFiles;
   async function run(provider: Provider, method: Request) {
     if (busy) return;
     start(provider);
@@ -87,25 +89,28 @@ export function LinkedLibraries({
   return (
     <Pop title="Music libraries" close={close}>
       <div className="xmlSetup collectionSetup">
-        <section className="sourceStatus">
-          <div className="sourceTitle">
-            <Icon name="library" size={19} />
-            <div>
-              <strong>Rekordbox</strong>
-              <p>
-                {lib.native
-                  ? describe(lib.native, "rekordbox")
-                  : lib.catalog?.linked
-                    ? "Linked"
-                    : ""}
-              </p>
+        {!browser && (
+          <section className="sourceStatus">
+            <div className="sourceTitle">
+              <Icon name="library" size={19} />
+              <div>
+                <strong>Rekordbox</strong>
+                <p>
+                  {lib.native
+                    ? describe(lib.native, "rekordbox")
+                    : lib.catalog?.linked
+                      ? "Linked"
+                      : ""}
+                </p>
+              </div>
+              <button disabled={busy} onClick={openRekordbox}>
+                Manage…
+              </button>
             </div>
-            <button disabled={busy} onClick={openRekordbox}>
-              Manage…
-            </button>
-          </div>
-        </section>
-        {[...providers]
+          </section>
+        )}
+        {providers
+          .filter((key) => !browser || key === "virtualdj")
           .sort(
             (a, b) =>
               Number(!!lib.catalog?.collections?.[b]) -
@@ -136,7 +141,26 @@ export function LinkedLibraries({
                     Music is on another drive
                   </label>
                 )}
+                {browser && (
+                  <p>
+                    Choose your VirtualDJ folder for playlists and history, or
+                    select database.xml and individual lists. Add your music
+                    files separately. Selecta matches them by file name and
+                    size.
+                  </p>
+                )}
                 <div className="line">
+                  {browser && (
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      data-id="virtualdj-folder"
+                      onClick={() => run(provider, "folder")}
+                    >
+                      <Icon name="folder" />
+                      Choose VirtualDJ folder…
+                    </button>
+                  )}
                   {serato && (
                     <button
                       disabled={busy}
@@ -155,7 +179,9 @@ export function LinkedLibraries({
                     {serato
                       ? "Choose one crate or database…"
                       : provider === "virtualdj"
-                        ? "Choose database.xml…"
+                        ? browser
+                          ? "Choose files…"
+                          : "Choose database.xml…"
                         : "Choose file…"}
                   </button>
                 </div>
@@ -181,7 +207,7 @@ export function LinkedLibraries({
                             : hints[provider]}
                     </p>
                   </div>
-                  {!saved && !serato && pick}
+                  {!saved && !serato && !browser && pick}
                   {!saved && serato && (
                     <button
                       className="primary"
@@ -192,7 +218,7 @@ export function LinkedLibraries({
                       Find my crates
                     </button>
                   )}
-                  {saved && (
+                  {saved && !browser && (
                     <button
                       disabled={busy}
                       data-id={provider + "-refresh"}
@@ -203,10 +229,21 @@ export function LinkedLibraries({
                     </button>
                   )}
                 </div>
+                {browser && !saved && pick}
+                {browser && saved && (
+                  <p>
+                    Choose your folder or files again to refresh the saved copy
+                    in this browser profile.
+                  </p>
+                )}
                 {saved ? (
                   <div>
                     <details>
-                      <summary>Change library</summary>
+                      <summary>
+                        {browser
+                          ? "Refresh or remove library"
+                          : "Change library"}
+                      </summary>
                       <p className="sourcePath">{saved.link.file}</p>
                       {saved.volume && (
                         <p className="sourcePath">Music · {saved.volume}</p>

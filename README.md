@@ -38,3 +38,4 @@ Report problems or ask questions in [GitHub Issues](https://github.com/BITRATE-L
 - [Privacy](docs/Privacy.md)
 - [Installation and updates](docs/Installation.md)
 - [Build on Windows](docs/BUILD.md) · [Credits](docs/ORIGINS.md) · [License](LICENSE)
+- [Test a fresh profile](docs/BUILD.md#test-the-first-launch) · [Connect a local agent](docs/Agent-control.md#mcp-server)

@@ -5,14 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="%SELECTA_CSP%" />
     <meta name="referrer" content="no-referrer" />
-    <meta
-      name="description"
-      content="Download Selecta for Windows. Play solo on up to eight decks or go back to back with friends online."
-    />
+    <!--page-metadata-->
     <link rel="icon" href="/selecta.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/web.css" />
     <link rel="stylesheet" href="/src/download.css" />
-    <title>Download Selecta for Windows</title>
   </head>
   <body>
     <main class="download">
@@ -27,8 +23,8 @@
         <div>
           <h1>Selecta for Windows</h1>
           <p>
-            Play on up to eight decks. Invite a friend to go back to back
-            online and build a playlist together as you play.
+            Play on up to eight decks. Invite a friend to go back to back online
+            and build a playlist together as you play.
           </p>
           <a
             class="setup"
@@ -63,9 +59,7 @@
               href="https://github.com/BITRATE-Labs/selecta-desktop/releases/tag/v%WINDOWS_RELEASE%"
               >Release notes</a
             >
-            <a href="https://github.com/BITRATE-Labs/selecta-desktop"
-              >GitHub</a
-            >
+            <a href="https://github.com/BITRATE-Labs/selecta-desktop">GitHub</a>
           </div>
         </div>
         <img
@@ -94,24 +88,37 @@
           </details>
         </div>
         <div>
-          <h2>Using a DDJ-FLX4?</h2>
+          <h2>DJ controllers</h2>
           <p>
-            Connect it by USB. With the decks paused, open
-            <strong>File → Controller settings → Check controls</strong> and tap
-            a pad. Choose your outputs separately in <strong>Audio</strong>.
+            Plug in a supported controller by USB. Selecta connects
+            automatically.
           </p>
+          <dl class="controllerSupport">
+            <dt>Verified</dt>
+            <dd>DDJ-FLX10</dd>
+            <dt>Unconfirmed</dt>
+            <dd>DDJ-FLX4, DDJ-FLX6, DDJ-FLX6-GT</dd>
+            <dt>Coming soon</dt>
+            <dd>DDJ-FLX2, DDJ-GRV6, DDJ-400, DDJ-1000, XDJ-AZ</dd>
+          </dl>
           <details>
             <summary>What if the controller doesn’t respond?</summary>
             <p>
-              In <strong>Controller settings → MIDI ports</strong>, choose the
-              input and FLX4 profile, then select <strong>Apply ports</strong>.
-              The mapping follows Pioneer’s MIDI chart and still needs testing
-              on a physical FLX4.
+              On an XDJ-AZ, select
+              <strong>Source → Software Control</strong> and press
+              <strong>Load</strong> for each deck.
+            </p>
+            <p>
+              Open <strong>File → Controller settings → MIDI ports</strong>.
+              Choose your input and model, then select
+              <strong>Apply ports</strong>. Use
+              <strong>Check controls</strong> to test a button without starting
+              playback.
             </p>
           </details>
         </div>
       </section>
-    <div id="usage-preferences"></div>
+      <div id="usage-preferences"></div>
     </main>
     <script type="module" src="/src/analytics-download.tsx"></script>
   </body>

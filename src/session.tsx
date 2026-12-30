@@ -1,3 +1,5 @@
+import { contacts } from "./room-social-session";
+import { FriendRooms } from "./room-social";
 import { Activity, RoomHeader } from "./room-activity";
 import { SaveStartupRoom } from "./startup-room";
 import { guestPreview, initialRoomVolume } from "./guest-preview";
@@ -82,7 +84,8 @@ function Invite({ room }: { room: Room }) {
   const selected =
     surface === "join" && !settings?.requests ? "watch" : surface;
   const link = id && roomLink(id, undefined, selected);
-  const changeCode = (enabled: boolean) =>
+  const changeCode = (enabled: boolean) => {
+    if (!enabled) void contacts.discover();
     void issue("manage", {
       change: {
         action: "listener_code",
@@ -91,6 +94,7 @@ function Invite({ room }: { room: Room }) {
           : null,
       },
     });
+  };
   function button(
     text: string,
     value: string,
@@ -460,12 +464,10 @@ export function RoomSetup({
   const [profile] = useState(getVrdexProfile);
   const [shareProfile, share] = useState(!!profile);
   const [name, rename] = useState(savedName);
-  // Welcome with the big name field once. Lab runs keep the original form.
-  const [step, go] = useState<"name" | "rooms">(
-    name || lib.qa || invite ? "rooms" : "name",
-  );
+  const [step, go] = useState<"name" | "rooms">("rooms");
   const [after, then] = useState<"room" | "join">();
   const [listing, list] = useState<Listing>(roomDefaults);
+  const [showFriends, setShowFriends] = useState(false);
   const [pending, setPending] = useState<{
     cmd: string;
     code: string;
@@ -486,9 +488,6 @@ export function RoomSetup({
   ).selectaUnavailable?.("start-room");
   const hosted = !!(globalThis as { selectaHosted?: boolean }).selectaHosted;
   const cantStart = hosted ? undefined : browserOnly;
-  const [tab, select] = useState<"room" | "join">(
-    cantStart || invite ? "join" : "room",
-  );
   useEffect(() => {
     if (deskInvite(location.hash))
       history.replaceState(null, "", location.pathname);
@@ -588,7 +587,7 @@ export function RoomSetup({
       const task = cmd === "room" ? "start a room" : "join the room";
       if (!(await stopFirst(task, () => send(cmd, request)))) return;
       // Listing and settings are room commands, sent once the owner is live.
-      if (cmd === "room") startWith(listing);
+      if (cmd === "room") startWith(listing, showFriends && !listing.listed);
       if (cmd === "join") joinedWith(code.startsWith("listen/") ? code : "");
       if (djName(who)) saveName(djName(who));
       if (cmd === "join") setJoining(true);
@@ -605,6 +604,7 @@ export function RoomSetup({
   return (
     <Pop
       title="B2B room"
+      scrollBody={!!r.group && !r.group.ended}
       dismissal={
         !busy &&
         !joining &&
@@ -635,7 +635,7 @@ export function RoomSetup({
             rename(next);
             go("rooms");
             then(undefined);
-            if (after) void enter(after, invite, next);
+            if (after) void enter(after, after === "join" ? invite : "", next);
           }}
         />
       ) : r.role === "solo" && pending ? (
@@ -692,126 +692,139 @@ export function RoomSetup({
           className="roomSetup roomStart"
           onSubmit={(event) => {
             event.preventDefault();
-            void enter(tab);
+            if (!cantStart) void enter("room", "");
           }}
         >
-          <input
-            className="nameLine"
-            data-id="dj-name"
-            aria-label="DJ name"
-            placeholder="Add your DJ name"
-            autoComplete="nickname"
-            spellCheck={false}
-            maxLength={nameLimit}
-            value={name}
-            disabled={busy}
-            onChange={(e) => rename(e.target.value)}
-          />
-          <div className="roomTabs" role="group" aria-label="Room">
-            {(["room", "join"] as const).map((x) => (
-              <button
-                key={x}
-                type="button"
-                disabled={busy || (x === "room" && !!cantStart)}
-                data-room-tab={x}
-                autoFocus={x === tab}
-                aria-pressed={tab === x}
-                onClick={() => {
-                  warn("");
-                  select(x);
-                }}
-              >
-                {x === "room" ? "Start a room" : "Join with a code"}
-              </button>
-            ))}
-          </div>
-          {cantStart && <p className="roomHint">{cantStart}</p>}
-          {tab === "room" && (
-            <StartOptions
-              value={listing}
-              change={(next) => {
-                list(next);
-                rememberRoom(next);
-              }}
-              disabled={busy}
-            />
-          )}
-          {tab === "room" && !browserOnly && (
-            <SaveStartupRoom listing={listing} name={name} />
-          )}
-          {tab === "room" && hosted && (
-            <p className="roomHint">
-              Shared tracks pass through Selecta’s server.
-            </p>
-          )}
-          {tab === "join" && (
+          <section className="roomActions">
             <label>
-              Room code
+              DJ name
               <input
-                disabled={busy}
-                data-id="enter-invite"
-                className="codeEntry"
-                placeholder="Paste a link or enter a code"
-                autoComplete="off"
+                data-id="dj-name"
+                placeholder="Only needed to DJ"
+                autoComplete="nickname"
                 spellCheck={false}
-                maxLength={256}
-                value={invite}
-                autoFocus
-                onChange={(e) => {
-                  warn("");
-                  token(pastedCode(e.target.value));
-                }}
-                required
+                maxLength={nameLimit}
+                value={name}
+                disabled={busy}
+                onChange={(e) => rename(e.target.value)}
               />
             </label>
-          )}
-          {profile && (
-            <label className="attachProfile">
-              <input
-                data-id="share-profile"
-                type="checkbox"
-                checked={shareProfile}
-                onChange={(e) => share(e.target.checked)}
-              />
-              <span>Share vrdex.net/{profile.slug}</span>
-            </label>
-          )}
-          {localTrial && tab === "room" && (
-            <select
-              hidden
-              aria-label="Test buffer"
-              data-id="room-buffer"
-              value={buffer}
-              onChange={(e) => setBuffer(e.target.value)}
-            >
-              <option value="standard">20 ms</option>
-              <option value="short">12 ms</option>
-              <option value="extra">40 ms</option>
-            </select>
-          )}
-          <div className="roomButtons">
-            <button
-              className="primary"
-              type="submit"
-              disabled={busy || (tab === "join" && !invite.trim())}
-              data-id="enter-room"
-            >
-              <Icon name={tab === "join" ? "people" : "plus"} size={16} />
-              {busy
-                ? tab === "join"
-                  ? "Joining…"
-                  : "Starting…"
-                : tab === "join"
-                  ? "Join room"
-                  : hosted
-                    ? "Start hosted room"
-                    : "Start room"}
-            </button>
+            {profile && (
+              <label className="attachProfile">
+                <input
+                  data-id="share-profile"
+                  type="checkbox"
+                  disabled={busy}
+                  checked={shareProfile}
+                  onChange={(e) => share(e.target.checked)}
+                />
+                <span>Share vrdex.net/{profile.slug}</span>
+              </label>
+            )}
+            <section className="joinRoom">
+              <h3>
+                <label htmlFor="room-code">Join with a code</label>
+              </h3>
+              <div className="roomCodeRow">
+                <input
+                  id="room-code"
+                  disabled={busy}
+                  data-id="enter-invite"
+                  className="codeEntry"
+                  placeholder="Paste a link or enter a code"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={256}
+                  value={invite}
+                  autoFocus
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault();
+                      if (invite.trim()) void enter("join");
+                    }
+                  }}
+                  onChange={(e) => {
+                    warn("");
+                    token(pastedCode(e.target.value));
+                  }}
+                />
+                <button
+                  type="button"
+                  className={invite.trim() ? "primary" : ""}
+                  data-id="join-room"
+                  disabled={busy || !invite.trim()}
+                  onClick={() => void enter("join")}
+                >
+                  Join
+                </button>
+              </div>
+            </section>
+            <section className="hostRoom">
+              <h3>Start a room</h3>
+              {cantStart ? (
+                <p className="roomHint">{cantStart}</p>
+              ) : (
+                <>
+                  <StartOptions
+                    value={listing}
+                    showFriends={showFriends}
+                    share={setShowFriends}
+                    change={(next) => {
+                      if (next.listed) setShowFriends(false);
+                      list(next);
+                      rememberRoom(next);
+                    }}
+                    disabled={busy}
+                  />
+                  {hosted && (
+                    <p className="roomHint">
+                      Shared tracks pass through Selecta’s server.
+                    </p>
+                  )}
+                  <div className="roomButtons">
+                    {!browserOnly && (
+                      <SaveStartupRoom listing={listing} name={name} />
+                    )}
+                    <button
+                      className="primary"
+                      type="submit"
+                      disabled={busy}
+                      data-id="enter-room"
+                    >
+                      <Icon name="plus" size={16} />
+                      {hosted ? "Start hosted room" : "Start room"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+            {localTrial && (
+              <select
+                hidden
+                aria-label="Test buffer"
+                data-id="room-buffer"
+                value={buffer}
+                onChange={(e) => setBuffer(e.target.value)}
+              >
+                <option value="standard">20 ms</option>
+                <option value="short">12 ms</option>
+                <option value="extra">40 ms</option>
+              </select>
+            )}
+          </section>
+          <div className="roomDiscovery">
+            <FriendRooms
+              busy={busy}
+              join={(code) => void enter("join", code, name, true)}
+            />
+            <PublicRooms
+              busy={busy}
+              join={(room) => void enter("join", room.invite, name, true)}
+            />
           </div>
-          <PublicRooms
-            busy={busy}
-            join={(room) => void enter("join", room.invite, name, true)}
-          />
         </form>
       ) : (
         <>

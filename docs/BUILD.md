@@ -16,6 +16,20 @@ npm run check
 ./Scripts/installer.ps1
 ~~~
 
+## Test the first launch
+
+Run any line again for a fresh profile. Desktop uses your local release build. Pass `-Executable` to try a different candidate. Website and WebApp open separate Edge profiles on the public site. Add `-Site http://localhost:5173` to test a local site.
+
+~~~powershell
+./Scripts/first-run.ps1 Desktop
+./Scripts/first-run.ps1 Website
+./Scripts/first-run.ps1 WebApp
+~~~
+
+Desktop shows **Candidate** above the decks. It runs normal setup with an empty library, keeps hardware MIDI disconnected and skips updates and usage reports. The launcher prints the folder for each run. Keep it to investigate a bug or delete it after closing the test window. Signing in still connects to the account you choose.
+
+## Test a change
+
 While editing, run the test for the behavior that changed. Run **npm run check** once for the batch. Reserve the long rehearsals below for release milestones or an explicit request. They do not block ordinary development.
 
 **npm run check** is the fast check. It runs Prettier, TypeScript, ESLint, rustfmt, workspace Clippy and the Rust tests including a generated 174 BPM double. The negative test contaminates a copy of the master with headphone-only playback and requires the signal check to reject it. A second check simulates a change of tempo master. It rejects a one-sample error even if another playing deck lands on the beat. The first run compiles dependencies. The check caches formatter, linter and TypeScript results under work. The Rust tests run every time. `npm run check -- web`, `shaders`, `lint` or `test` runs one part. GitHub runs the parts side by side on every pushed branch, together with the two-process checks.
@@ -120,7 +134,7 @@ The first run checks the desktop, controller learning, library, sampler, graphic
 | engine | Standalone Rust mixer, decoders, SHA-256 edit identity, synthesis, sample clock, transport, event history, WAV writer, part separation, paired transport, Color and Beat FX, source positions for continuing DSP state and isolated offline player |
 | Rooms | Cloudflare relay for outbound desktop sockets, and the public room list. The module, rate limits and Durable Object bindings live together here. |
 | room | Shared coordinator for offline and private sessions, WebSocket, a standalone private room clock, seek-prioritized transfer, exact edit checks, ownership, network and rehearsal executables, common playlist editor and the local SelectaTool command line |
-| src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX4, FLX6 and FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
+| src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, [DDJ controller](Controllers.md) input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
 | src | React and TypeScript decks, stacked waveform drawing, four-channel mixer, switchable pad banks, split library, saved layouts, replay and an isolated desktop test driver |
 | Tests | Independent Node signal, CSV and screen assertions plus Windows process launchers |
 | Scripts | Build, licenses, artwork, checks, set rehearsal and evidence extraction |

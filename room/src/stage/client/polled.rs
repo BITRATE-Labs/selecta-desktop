@@ -225,6 +225,8 @@ impl PolledRoom {
                 name: self.client.name.clone(),
                 skip: true,
                 backfill: false,
+                callouts: true,
+                chat_and_pins: true,
             },
             route,
             opened: now,

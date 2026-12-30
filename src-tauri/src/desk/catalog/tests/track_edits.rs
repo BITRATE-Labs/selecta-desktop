@@ -576,6 +576,191 @@ fn library_pause_keeps_analysis_queued_and_the_editor_available() -> Result<()> 
     Ok(())
 }
 
+fn playing_retry_track(desk: &Desk, path: &Path) -> Result<(Entry, Edits, Marks)> {
+    let mut song = drums(path);
+    let id = song.id;
+    song.tagged = true;
+    song.marks.bpm = 174.;
+    song.marks.cue = 1280.;
+    song.marks.drop = 32000.;
+    song.meta
+        .insert(Entry::GRID_TRIED.into(), Entry::GRID_UNCERTAIN.into());
+    song.key = "4B".into();
+    let notes = Edits {
+        manual: true,
+        pinned: [shared::Field::Cue, shared::Field::Drop, shared::Field::Key].into(),
+        cues: [false, true]
+            .into_iter()
+            .enumerate()
+            .map(|(i, memory)| shared::Cue {
+                key: format!("test-{i}"),
+                at: 1024 + 2000 * i as u64,
+                memory,
+                slot: Some(i),
+                ..Default::default()
+            })
+            .collect(),
+        phrase_anchor: Some(4500),
+        primary_drop: Some(32000),
+        ..Default::default()
+    };
+    desk.data.lock().catalog.local.insert(id, notes.clone());
+    desk.lib.entries.write().insert(id, song.clone());
+    // The same file is already playing on its own grid in the virtual session.
+    let live_marks = Marks {
+        bpm: 132.,
+        grid: 400.,
+        ..song.marks
+    };
+    {
+        let mode = desk.mode.lock();
+        let mut live = mode.session()?.live.lock();
+        let length = 1_440_000;
+        live.mix.clips[1] = Some(Arc::new(Clip::new(id, vec![[0.; 2]; length])));
+        let deck = &mut live.mix.board.decks[1];
+        deck.id = id;
+        deck.rev = 5;
+        deck.length = length;
+        deck.marks = live_marks;
+        deck.playing = true;
+    }
+    Ok((song, notes, live_marks))
+}
+
+fn check_paused_reanalysis(desk: &Arc<Desk>, song: &Entry) -> Result<()> {
+    let id = song.id;
+    let request = || desk.dispatch(json!({"cmd":"analysis","action":"reanalyze","id":id}));
+    let snapshot = || desk.dispatch(json!({"cmd":"snapshot","navigation":true}));
+    let pause =
+        |paused| desk.dispatch(json!({"cmd":"analysis","action":"pause_work","paused":paused}));
+    pause(true)?;
+    assert!(request()?.as_str().unwrap().contains("Resume"));
+    request()?;
+    assert_eq!(snapshot()?["grids"]["requested"], json!([id]));
+    assert_eq!(snapshot()?["grids"]["total"], 1);
+    assert_eq!(desk.grid_jobs.lock().up_next(), None);
+    pause(false)?;
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(desk.analyze(id, |_| false), None);
+    assert_eq!(json!(desk.lib.lookup(id)?), json!(song));
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(desk.analyze(id, |_| true), Some(true));
+    assert!(
+        desk.dispatch(json!({"cmd":"snapshot"}))?
+            .get("reanalysis")
+            .is_none()
+    );
+    assert!(
+        snapshot()?["reanalysis"]
+            .as_str()
+            .unwrap()
+            .contains("measured")
+    );
+    assert!(snapshot()?.get("reanalysis").is_none());
+    Ok(())
+}
+
+#[test]
+fn reanalyze_respects_pause_backpressure_cues_and_the_playing_copy() -> Result<()> {
+    let (root, desk) = crate::desk::agent::tests::desk("reanalyze");
+    let path = root.path().join("Retry.wav");
+    let (song, notes, live_marks) = playing_retry_track(&desk, &path)?;
+    let bytes = fs::read(&path)?;
+    let id = song.id;
+    check_paused_reanalysis(&desk, &song)?;
+    let measured = desk.lib.lookup(id)?;
+    assert!(measured.has_grid && (measured.marks.bpm - 174.).abs() < 0.02);
+    assert!(!measured.meta.contains_key(Entry::GRID_TRIED));
+
+    // Revisit a successful automatic pass under a different counting preference.
+    desk.dispatch(
+        json!({"cmd":"deck_setting","setting":"analysis_bpm","value":{"min":null,"max":120}}),
+    )?;
+    desk.dispatch(json!({"cmd":"analysis","action":"reanalyze","id":id}))?;
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(desk.analyze(id, |_| true), Some(true));
+    let row = desk.lib.lookup(id)?;
+    assert!((row.marks.bpm - 87.).abs() < 0.02);
+    assert_eq!(row.key, song.key);
+    assert_eq!(
+        (row.marks.cue, row.marks.drop),
+        (song.marks.cue, song.marks.drop)
+    );
+    assert_eq!(json!(desk.data.lock().catalog.local[&id]), json!(notes));
+    assert!(desk.lib.cached(id).is_none());
+    assert_eq!(fs::read(&path)?, bytes);
+    let mode = desk.mode.lock();
+    let live = mode.session()?.live.lock();
+    let playing = &live.mix.board.decks[1];
+    assert!(playing.playing && playing.id == id && playing.rev == 5);
+    assert_eq!(playing.marks, live_marks);
+    Ok(())
+}
+
+#[test]
+fn reanalyze_reports_uncertainty_and_skips_unavailable_or_newly_linked_tracks() -> Result<()> {
+    let (root, desk) = crate::desk::agent::tests::desk("reanalyze-quiet");
+    let mut song = scan(&root.path().join("One.wav"))?;
+    song.meta.remove("TotalTime");
+    song.tagged = true;
+    song.marks.bpm = 123.;
+    song.meta
+        .insert(Entry::GRID_TRIED.into(), "uncertain".into());
+    song.key = "9B".into();
+    let id = song.id;
+    desk.lib.entries.write().insert(id, song.clone());
+    let request = || desk.dispatch(json!({"cmd":"analysis","action":"reanalyze","id":id}));
+    for changed in [true, false] {
+        request()?;
+        assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+        assert_eq!(desk.analyze(id, |_| true), Some(changed));
+        let row = desk.lib.lookup(id)?;
+        assert!(row.tagged && !row.gridded() && !row.wants_grid());
+        assert_eq!(row.marks, song.marks);
+        assert_eq!(row.meta[Entry::GRID_TRIED], Entry::GRID_UNCERTAIN);
+        let result = desk.dispatch(json!({"cmd":"snapshot","navigation":true}))?;
+        assert!(
+            result["reanalysis"]
+                .as_str()
+                .unwrap()
+                .contains("Grid & cues")
+        );
+    }
+    desk.lib.entries.write().get_mut(&id).unwrap().path = root.path().join("Absent.wav");
+    assert!(request().is_err());
+    // A failed decode cannot turn a readable file's previous result into
+    // an inconclusive measurement, even after this ID was tried before.
+    let broken = root.path().join("Broken.wav");
+    fs::write(&broken, b"invalid audio")?;
+    desk.lib.entries.write().get_mut(&id).unwrap().path = broken;
+    let before = json!(desk.lib.lookup(id)?);
+    request()?;
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(desk.analyze(id, |_| true), Some(false));
+    assert_eq!(json!(desk.lib.lookup(id)?), before);
+    let result = desk.dispatch(json!({"cmd":"snapshot","navigation":true}))?;
+    assert!(
+        result["reanalysis"]
+            .as_str()
+            .unwrap()
+            .contains("Could not read")
+    );
+    desk.lib.entries.write().insert(id, song.clone());
+    request()?;
+    desk.data.lock().catalog.linked = Some(Linked {
+        items: [(id.to_string(), Default::default())].into(),
+        ..Default::default()
+    });
+    assert_eq!(desk.grid_jobs.lock().up_next(), Some(id));
+    assert_eq!(
+        desk.analyze(id, |_| panic!("Linked row reached decode")),
+        Some(false)
+    );
+    assert_eq!(json!(desk.lib.lookup(id)?), json!(song));
+    assert!(request().is_err());
+    Ok(())
+}
+
 #[test]
 fn queued_analysis_skips_tracks_completed_or_linked_before_their_turn() -> Result<()> {
     let (root, desk) = crate::desk::agent::tests::desk("analysis-current");

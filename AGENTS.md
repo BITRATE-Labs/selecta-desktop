@@ -16,6 +16,10 @@ Selecta itself and its website are not private. Their design, features, structur
 
 Private notes belong outside this repository, in the owner's private notes. If you do not know where, ask. Do not commit them here "for now".
 
+## Interface design
+
+Use solid colors throughout the app, website, prototypes and link previews. No gradients. Keep the logo's four colors distinct. Use spacing, contrast, borders and type to separate controls and show state.
+
 ## Before a push
 
 1. Once per clone: `node Scripts/check-private.mjs --install`. Every push is then checked, old commits included. The same check runs in `npm run check` and on GitHub.

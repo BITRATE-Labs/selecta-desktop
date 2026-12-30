@@ -63,7 +63,7 @@ export async function checkWatch({
     s.view.board.decks[0].playing;
 
   async function checkRadio({ name, p, c, sees, requests, markReady }, radio) {
-    const room = radio === "compact" ? ".room:not(.simple)" : ".room.simple";
+    const room = ".room";
     await waitFor("the radio player", () => sees(room + " .start"));
     markReady();
     check(
@@ -85,6 +85,30 @@ export async function checkWatch({
         !requests().length,
       "Radio should stay in its selected view as an anonymous listener",
     );
+    const details = "[data-id=track-details]";
+    const expanded = () =>
+      p.evaluate(
+        "document.querySelector('[data-id=track-details]')?.ariaExpanded",
+      );
+    check(
+      (await expanded()) === String(radio === "compact"),
+      "Unexpected track detail state",
+    );
+    await p.evaluate(
+      "window.waves = document.querySelector('.listenWaves'); true",
+    );
+    await c.click(details);
+    await waitFor(
+      "inline track details",
+      async () => (await expanded()) === String(radio !== "compact"),
+    );
+    check(
+      await p.evaluate(
+        "!!window.waves && window.waves === document.querySelector('.listenWaves')",
+      ),
+      "The player was replaced",
+    );
+    await c.click(details);
     await p.shot(name + "-listening");
   }
 

@@ -42,7 +42,13 @@ export function demoPacket(at: number): Packet {
       level: playing ? row.gain * gain * breakLevel : 0,
     };
   });
-  return { at, count: decks.length, decks, master: beat < 60 ? breakLevel : 0 };
+  return {
+    at,
+    multipleDjs: true,
+    count: decks.length,
+    decks,
+    master: beat < 60 ? breakLevel : 0,
+  };
 }
 
 export function fakeBins(id: string) {

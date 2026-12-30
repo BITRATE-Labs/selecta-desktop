@@ -77,7 +77,10 @@ fn clean_ports(ports: &mut Value) -> Result<()> {
     keep(ports, &["model", "input", "output"])?;
     ensure!(
         ports["model"].is_null()
-            || matches!(ports["model"].as_str(), Some("FLX4" | "FLX6" | "FLX10")),
+            || matches!(
+                ports["model"].as_str(),
+                Some("FLX2" | "FLX4" | "FLX6" | "FLX10" | "GRV6" | "400" | "1000" | "XDJ-AZ")
+            ),
         "Unknown controller model."
     );
     for end in ["input", "output"] {

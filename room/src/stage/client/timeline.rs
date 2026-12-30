@@ -193,6 +193,7 @@ impl Client {
         let v = s.group.as_mut().unwrap();
         // Browser rooms supply their own monotonic clock. std::time::Instant traps in WASM.
         v.expire_pointers(self.now());
+        v.expire_annotations(self.now());
         v.gaps = gaps;
         v.waiting_for_timing = waiting_for_timing;
         v.waits.clear();

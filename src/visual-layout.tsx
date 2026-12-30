@@ -1,7 +1,9 @@
 import { useSetting, setSetting } from "./settings-store";
 import { LayerFields, LayerVisibility } from "./visual-layer-fields";
 import { Icon } from "./icons";
+import { Pop } from "./widgets";
 import {
+  useId,
   useMemo,
   useRef,
   useState,
@@ -27,7 +29,10 @@ import { layersOf, type VisualScene } from "./visual-show";
 import { camera } from "./webcam";
 import { browserCapture } from "./visual-capture";
 import {
+  addMark,
   assignContent,
+  editableLayout,
+  layoutAfterEdit,
   snapDrag,
   duplicateLayers,
   editZones,
@@ -110,10 +115,12 @@ function LayerOrder({
   zones,
   primary,
   moveLayer,
+  remove,
 }: {
   zones: VisualScene["zones"];
   primary: VisualScene["zones"][number];
   moveLayer: (delta: number) => void;
+  remove?: () => void;
 }) {
   return (
     <div className="layerTools">
@@ -126,9 +133,56 @@ function LayerOrder({
       >
         Forward
       </button>
-      {primary.overlay === true && zones.length > 1 && (
-        <button onClick={() => moveLayer(0)}>Remove layer</button>
+      {remove && (
+        <button aria-keyshortcuts="Delete" onClick={remove}>
+          Remove layer
+        </button>
       )}
+    </div>
+  );
+}
+
+function RemoveLayers({
+  ids,
+  cancel,
+  confirm,
+}: {
+  ids: string[];
+  cancel: () => void;
+  confirm: () => void;
+}) {
+  const details = useId();
+  return (
+    <div className="vlLayoutPrompt" onKeyDown={(e) => e.stopPropagation()}>
+      <Pop
+        title={ids.length === 1 ? "Remove layer?" : "Remove layers?"}
+        close={cancel}
+      >
+        <p id={details}>
+          Remove {ids.join(", ")} from Preview? Live output stays unchanged
+          until Take.
+        </p>
+        <div className="line">
+          <button
+            type="button"
+            ref={(node) => {
+              if (node) node.autofocus = true;
+            }}
+            aria-describedby={details}
+            onClick={cancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="vlDelete"
+            aria-describedby={details}
+            onClick={confirm}
+          >
+            Remove
+          </button>
+        </div>
+      </Pop>
     </div>
   );
 }
@@ -199,6 +253,7 @@ function InspectorHeader({
   primary,
   duplicate,
   moveLayer,
+  remove,
 }: {
   count: number;
   surface: VisualScene;
@@ -210,6 +265,7 @@ function InspectorHeader({
   primary: VisualScene["zones"][number];
   duplicate: () => void;
   moveLayer: (delta: number) => void;
+  remove?: () => void;
 }) {
   return (
     <>
@@ -241,7 +297,17 @@ function InspectorHeader({
         </button>
       )}
       {simple && count === 1 && (
-        <LayerOrder zones={zones} primary={primary} moveLayer={moveLayer} />
+        <LayerOrder
+          zones={zones}
+          primary={primary}
+          moveLayer={moveLayer}
+          remove={remove}
+        />
+      )}
+      {remove && count > 1 && (
+        <button aria-keyshortcuts="Delete" onClick={remove}>
+          Remove {count} layers
+        </button>
       )}
     </>
   );
@@ -251,7 +317,7 @@ export function VisualLayout({
   desk,
   effects,
   take,
-  layout,
+  layout: stored,
   onChange,
   selected,
   onSelect,
@@ -262,6 +328,15 @@ export function VisualLayout({
   const [uv, setUV] = useState(false);
   const [error, setError] = useState("");
   const [primed, setPrimed] = useState(false);
+  const [removing, askRemove] = useState<{
+    layout: VisualScene;
+    ids: string[];
+  }>();
+  const enabled = desk.library.data.logo?.mark !== false;
+  const layout = useMemo(
+    () => editableLayout(stored, enabled),
+    [stored, enabled],
+  );
   const snap = useSetting("visuals.snap");
   const [preview, setGhost] = useState<ReturnType<typeof snapDrag>>();
   const ghost = preview?.layout;
@@ -293,17 +368,20 @@ export function VisualLayout({
   function toggle(id: string) {
     select(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
   }
-  function commit(change: () => VisualScene) {
+  function commit(change: () => VisualScene, undo = true) {
     try {
       const next = change();
       setError("");
-      if (next !== layout) onChange(next);
+      if (next === layout) return;
+      const draft = layoutAfterEdit(stored, layout, next);
+      if (undo) onChange(draft);
+      else desk.patch({ draft }, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   }
-  function patch(change: Parameters<typeof editZones>[2]) {
-    commit(() => editZones(layout, ids, change));
+  function patch(change: Parameters<typeof editZones>[2], undo = true) {
+    commit(() => editZones(layout, ids, change), undo);
   }
   function start(e: PointerEvent<HTMLButtonElement>, id: string) {
     if (e.button !== 0 || !e.isPrimary) return;
@@ -381,30 +459,44 @@ export function VisualLayout({
     while (layout.zones.some((z) => z.id === kind + n)) n++;
     const id = kind + n;
     const layer = newLayer(kind, id, src, w, h);
-    if (layout.zones.length >= 64) {
+    if (stored.zones.length >= 64) {
       setError("Remove a layer first.");
       return;
     }
-    onChange({ ...layout, zones: [...layout.zones, layer] });
+    onChange({ ...stored, zones: [...stored.zones, layer] });
     select([id]);
     if (kind === "Webcam" && !browserCapture()) void camera.added(click);
   }
+  function restoreMark() {
+    const next = addMark(stored);
+    onChange(next);
+    select([next.zones.at(-1)!.id]);
+  }
   function duplicate() {
     try {
-      const next = duplicateLayers(layout, ids);
+      const source = picked.some((z) => z.content === "mark") ? layout : stored;
+      const next = duplicateLayers(source, ids);
       onChange(next.layout);
       select(next.ids);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   }
-  function moveLayer(delta: number) {
-    if (delta) return onChange(reorder(layout, primary, delta));
+  const remove =
+    simple &&
+    ids.length > 0 &&
+    ids.length < zones.length &&
+    picked.every((z) => z.overlay === true)
+      ? () => askRemove({ layout, ids })
+      : undefined;
+  function confirmRemove() {
+    if (!removing || removing.layout !== layout) return;
+    askRemove(undefined);
     const next = {
       ...layout,
-      zones: layout.zones.filter((z) => z !== primary),
+      zones: layout.zones.filter((z) => !removing.ids.includes(z.id)),
     };
-    onChange(next);
+    commit(() => next);
     select([layersOf(next)[0].id]);
   }
   function selectContent(c: string, click: Event) {
@@ -424,20 +516,23 @@ export function VisualLayout({
       className="visualLayout"
       onKeyDown={(e) => {
         if (
-          simple &&
-          ids.length &&
-          (e.ctrlKey || e.metaKey) &&
-          e.key.toLowerCase() === "d" &&
-          !e.altKey &&
-          !e.shiftKey &&
-          !(e.target as HTMLElement).closest(
-            "input,textarea,select,[contenteditable]",
+          !simple ||
+          !ids.length ||
+          e.altKey ||
+          e.shiftKey ||
+          (e.target as HTMLElement).closest(
+            "input,textarea,select,[contenteditable],dialog",
           )
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!e.repeat && !drag.current) duplicate();
-        }
+        )
+          return;
+        const action =
+          e.ctrlKey || e.metaKey
+            ? e.key.toLowerCase() === "d" && duplicate
+            : (e.key === "Delete" || e.key === "Backspace") && remove;
+        if (!action) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat && !drag.current) action();
       }}
     >
       <div className="vlList">
@@ -467,6 +562,14 @@ export function VisualLayout({
           <>
             <h3>Add layer</h3>
             <div className="layerTools">
+              {!zones.some((z) => z.content === "mark") && (
+                <button
+                  disabled={stored.zones.length >= 64}
+                  onClick={restoreMark}
+                >
+                  Selecta mark
+                </button>
+              )}
               {kinds.map((kind) =>
                 kind === "Chrome" &&
                 (browserVisualMedia() ||
@@ -506,10 +609,17 @@ export function VisualLayout({
         <LayoutLibrary key={desk.venue} desk={desk} />
         <LayoutExchange
           key={w}
-          layout={layout}
+          layout={stored}
           media={media}
-          apply={(scene) => commit(() => scene)}
+          apply={onChange}
         />
+        {removing?.layout === layout && (
+          <RemoveLayers
+            ids={removing.ids}
+            cancel={() => askRemove(undefined)}
+            confirm={confirmRemove}
+          />
+        )}
       </div>
       <div className="vlWork">
         <div className="vlRow">
@@ -540,7 +650,7 @@ export function VisualLayout({
             <div className="vlScene" hidden={test}>
               <DraftMonitor desk={desk} prepared={() => setPrimed(true)} />
             </div>
-            {test && <StageMonitor layout={layout} base={base} test />}
+            {test && <StageMonitor layout={stored} base={base} test />}
             {(ghost ?? layout).zones.map((z) => {
               if (z.content === "badge" || z.bypassed) return null;
               const [x, y, rw, rh] = pixels(z, layout.size);
@@ -560,6 +670,7 @@ export function VisualLayout({
                 <button
                   key={z.id}
                   className="vlZone"
+                  data-mark={z.content === "mark" || undefined}
                   style={style}
                   aria-label={"Edit " + z.id}
                   aria-pressed={ids.includes(z.id)}
@@ -626,7 +737,10 @@ export function VisualLayout({
               zones={zones}
               primary={primary}
               duplicate={duplicate}
-              moveLayer={moveLayer}
+              moveLayer={(delta) =>
+                commit(() => reorder(layout, primary, delta))
+              }
+              remove={remove}
             />
             <LayerFields
               picked={picked}

@@ -1,0 +1,238 @@
+.reactButton[data-unread] {
+  position: relative;
+}
+.reactButton[data-unread]::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  top: 2px;
+  right: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.listenerPicker:popover-open:has(.djChat) {
+  width: min(max(310px, 29rem), calc(100vw - 16px));
+  overflow-y: auto;
+  grid-auto-rows: max-content;
+  overscroll-behavior: contain;
+}
+.djChat {
+  display: grid;
+  gap: 6px;
+  border-bottom: 1px solid var(--line, #36465a);
+  padding: 2px 2px 8px;
+  min-width: 0;
+  font-size: 1.35rem;
+}
+.djChat form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 5px;
+}
+.djChat input {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  font-size: inherit;
+}
+.djChat button {
+  font-weight: 600;
+  padding-inline: 12px;
+}
+.chatPosition {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  color: var(--ink);
+}
+.chatPosition strong {
+  flex: 1;
+  white-space: nowrap;
+  font-size: clamp(12px, 1.3rem, 16px);
+}
+.chatPosition button.bare {
+  width: 26px;
+  min-width: 0;
+  min-height: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--muted);
+}
+.chatPosition button.bare:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+/* Keep one body and one library mounted while chat moves. The tracks and
+   waveforms occupy the same cells as before when chat only shares a row. */
+main:not(.mapping) .workspaceBody[data-axis="y"][data-chat] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--chat-width);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  --chat-column: 2;
+  --library-row: 3;
+}
+main:not(.mapping) .workspaceBody[data-axis="y"][data-chat-side="left"] {
+  grid-template-columns: var(--chat-width) minmax(0, 1fr);
+  --chat-column: 1;
+}
+main:not(.mapping)
+  .workspaceBody[data-axis="y"][data-chat][data-library="above"] {
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  --library-row: 1;
+}
+main.full:not(.mapping) .workspaceBody[data-axis="y"][data-chat] {
+  grid-template-rows: minmax(0, 1fr);
+}
+main.full:not(.mapping) .workspaceBody[data-chat] > .performance {
+  height: auto;
+}
+.workspaceBody[data-axis="y"][data-chat="library"]
+  > :is(.performance, .divider) {
+  grid-column: 1 / -1;
+}
+.chatDock {
+  min-height: 0;
+  min-width: 0;
+  background: var(--panel);
+  color: var(--ink);
+  grid-row: 1 / -1;
+  grid-column: var(--chat-column);
+  border-inline-start: 1px solid var(--line, #36465a);
+  overflow: hidden;
+}
+.workspaceBody[data-chat="library"] > .chatDock {
+  grid-row: var(--library-row);
+}
+.workspaceBody[data-chat-side="left"] > .chatDock {
+  border-inline-start: none;
+  border-inline-end: 1px solid var(--line, #36465a);
+  order: -1;
+}
+.workspaceBody[data-axis="x"] > .chatDock {
+  flex: 0 0 var(--chat-width);
+}
+.mapping .chatDock {
+  display: none;
+}
+.chatDock .djChat {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  padding: 6px 8px 8px;
+  gap: 6px;
+  border: 0;
+}
+.chatDock .djLog {
+  min-height: 0;
+  max-height: none;
+  border-block: 1px solid var(--line, #36465a);
+  padding: 6px 0;
+}
+.chatDock .djLog p {
+  color: var(--muted);
+  margin: 6px;
+}
+.chatDock .djLog > div {
+  padding-block: 4px;
+}
+.djLog {
+  max-height: min(8em, 20dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.djLog > div {
+  padding: 2px 6px;
+}
+.chatNotice {
+  position: fixed;
+  top: max(46px, 5.6rem);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 997;
+  max-width: min(28em, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  font-size: clamp(13px, 1.35rem, 19px);
+  background: var(--panel);
+  color: var(--ink);
+  padding: 7px 11px;
+  border: 1px solid var(--speaker);
+  border-radius: 4px;
+  pointer-events: none;
+  box-shadow: 0 3px 13px #0008;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chatNotice {
+    animation: roomMessageLife 7s ease-out forwards;
+  }
+}
+.chatNotice bdi:first-child,
+.djLog bdi:first-child {
+  font-weight: 700;
+  padding-right: 4px;
+  color: color-mix(in srgb, var(--speaker) 42%, var(--ink));
+}
+.djMessages button:disabled {
+  cursor: default;
+  background: none;
+}
+.djMessages kbd {
+  white-space: nowrap;
+}
+.confirmInk {
+  padding: 5px 6px;
+  border-block: 1px solid var(--line, #36465a);
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  font-size: 1.3rem;
+}
+.confirmInk button:last-child {
+  color: var(--danger, #ff8c92);
+}
+.inkList {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-block: 1px solid var(--line, #36465a);
+  font-size: 1.3rem;
+  margin: 3px 0;
+  min-width: 0;
+}
+.inkList summary {
+  padding: 7px 10px;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 600;
+}
+.inkList summary:is(:focus-visible, :hover) {
+  color: var(--accent);
+}
+.inkList > div {
+  max-height: min(160px, 24vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.inkRow {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 3px 6px;
+  gap: 10px;
+}
+.inkRow > svg {
+  width: 40px;
+  height: 21px;
+  overflow: visible;
+}
+.inkRow > bdi {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}

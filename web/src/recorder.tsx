@@ -5,6 +5,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { activeBrowserTake, askToEnd } from "../../src/end-request";
+import { onAir } from "../../src/broadcast";
+import { getSetting } from "../../src/settings-store";
+import { localStorage } from "../../src/window-storage";
+import { labelSet } from "../../src/session-label";
+import { send, type Library } from "../../src/api";
+import { AudioTracklist } from "../../src/wav-review";
+import { takeTitle } from "../../src/recording-title";
+import { browserTimeline, recordingMeta } from "./record-tracklist";
 import { DialogClose, useDismissal } from "../../src/modal";
 import { browserMusic } from "../../src/browser-music";
 import { Icon } from "../../src/icons";
@@ -139,6 +148,7 @@ export function installRecorder(
     busy: false,
     active: false,
     seconds: 0,
+    review: undefined as string | undefined,
     flags: 0,
     error: "",
     output: monitor.output,
@@ -160,7 +170,11 @@ export function installRecorder(
     recordingActive = status.active || status.busy;
     listeners.forEach((notify) => notify());
   }
+  let acknowledge: ((error: string) => void) | undefined;
   function finish(error = "") {
+    activeBrowserTake();
+    acknowledge?.(error);
+    acknowledge = undefined;
     if (sink) {
       // Storage failures can end the take before the user presses Stop.
       // Tell the processor to release its render callback in that case too.
@@ -228,10 +242,24 @@ export function installRecorder(
         try {
           void append(database, take, data.bytes).then(() => {
             pending--;
-            if (data.done && sink === node)
-              finish(
-                status.busy ? "" : "Recording saved at the WAV size limit.",
-              );
+            if (data.done && sink === node) {
+              const limit = !status.busy;
+              finish();
+              try {
+                labelSet(
+                  localStorage,
+                  recordingMeta(take),
+                  getSetting("record.performance") ? "Performance" : "Practice",
+                  true,
+                );
+                if (limit)
+                  update({ error: "Recording saved at the WAV size limit." });
+              } catch {
+                update({
+                  error: "Recording saved. Couldn’t save the set label.",
+                });
+              }
+            }
           }, failed);
         } catch {
           failed();
@@ -240,6 +268,18 @@ export function installRecorder(
       // The other outputs include local volume, EQ and cue.
       source.connect(node, 2, 0);
       sink = node;
+      const sample = browserTimeline(take, ctx.currentTime);
+      activeBrowserTake({
+        sample: (s) => sample(s, ctx.currentTime),
+        finish: () =>
+          new Promise<void>((resolve, reject) => {
+            if (sink !== node || status.busy)
+              return reject(Error("The recording has changed."));
+            acknowledge = (error) => (error ? reject(Error(error)) : resolve());
+            stop();
+          }),
+        review: () => update({ review: take.id }),
+      });
       window.addEventListener("beforeunload", leave);
       update({ busy: false, active: true });
     } catch {
@@ -251,14 +291,21 @@ export function installRecorder(
   }
   function Recorder() {
     const state = useSyncExternalStore(subscribe, () => status);
-    const [open, show] = useState(false);
+    const open = state.review !== undefined;
     return (
       <>
         <button
           className={"captureButton" + (state.active ? " recording" : "")}
           data-id="web-record"
           disabled={state.busy}
-          onClick={state.active ? stop : start}
+          onClick={
+            state.active
+              ? () =>
+                  onAir() || getSetting("record.performance")
+                    ? askToEnd()
+                    : stop()
+              : start
+          }
         >
           <Icon name={state.active ? "stop" : "rec"} size={14} fill />{" "}
           {state.active ? "Stop " + time(state.seconds) : "Record"}
@@ -276,7 +323,7 @@ export function installRecorder(
             className="bare"
             data-id="web-takes"
             aria-label="Browser recordings"
-            onClick={() => show(true)}
+            onClick={() => update({ review: "" })}
           >
             <Icon name="folder" />
           </button>
@@ -284,7 +331,8 @@ export function installRecorder(
         {open && (
           <Review
             store={store}
-            close={() => show(false)}
+            requested={state.review}
+            close={() => update({ review: undefined })}
             monitor={monitor}
             output={state.output}
           />
@@ -306,11 +354,13 @@ export function installRecorder(
 }
 
 function Review({
+  requested,
   store,
   close,
   monitor,
   output,
 }: {
+  requested?: string;
   store: () => Promise<IDBDatabase>;
   close: () => void;
   monitor: ReturnType<typeof recordingMonitor>;
@@ -320,6 +370,7 @@ function Review({
   const audio = useRef<HTMLAudioElement>(null);
   const [takes, set] = useState<Take[]>([]);
   const [id, choose] = useState("");
+  const [lib, library] = useState<Library>();
   const [url, play] = useState("");
   const [error, fail] = useState("");
   useDismissal(dialog, close);
@@ -335,12 +386,20 @@ function Review({
       .then(
         (rows) => {
           set(rows);
-          choose(rows[0]?.id ?? "");
+          choose(
+            requested && rows.some((t) => t.id === requested)
+              ? requested
+              : (rows[0]?.id ?? ""),
+          );
+          if (rows.some((t) => t.passages?.length))
+            void send<Library>("library").then(library, () =>
+              fail("Couldn’t read track details."),
+            );
         },
         () => fail("Could not open browser recordings."),
       );
     return () => modal.close();
-  }, [store]);
+  }, [store, requested]);
   useEffect(() => {
     if (!current) return;
     let cancelled = false;
@@ -404,8 +463,9 @@ function Review({
           >
             {takes.map((t) => (
               <option key={t.id} value={t.id}>
-                {new Date(t.started).toLocaleString()} ·{" "}
-                {time(t.frames / t.rate)}
+                {takeTitle(recordingMeta(t)) ||
+                  new Date(t.started).toLocaleString()}{" "}
+                · {time(t.frames / t.rate)}
                 {!t.complete ? " · Incomplete" : ""}
               </option>
             ))}
@@ -455,6 +515,16 @@ function Review({
                 Download WAV
               </a>
             </>
+          )}
+          {current && (
+            <AudioTracklist
+              key={current.id}
+              take={recordingMeta(current)}
+              lib={lib ?? { songs: [] }}
+              jump={(frame) => {
+                if (audio.current) audio.current.currentTime = frame / 48000;
+              }}
+            />
           )}
           <button onClick={remove}>Delete recording</button>
         </>

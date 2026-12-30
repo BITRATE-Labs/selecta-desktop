@@ -15,12 +15,12 @@ function words(s?: string) {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
-function credits(raw?: string) {
+export function credits(raw?: string) {
   return [...new Set((raw ?? "").split(/[,;]/).map(words).filter(Boolean))]
     .sort()
     .join(",");
 }
-function title(name: string, mix?: string) {
+export function title(name: string, mix?: string) {
   const text = words(name),
     version = words(mix);
   return (text.endsWith(version) ? text : text + version).replace(

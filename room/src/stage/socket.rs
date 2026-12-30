@@ -36,6 +36,11 @@ pub(super) struct Hello {
     /// Only a guest that opts in understands Msg::Settle.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub backfill: bool,
+    /// Older desks cannot decode the two additional kinds of room feedback.
+    #[serde(default)]
+    pub callouts: bool,
+    #[serde(default)]
+    pub chat_and_pins: bool,
 }
 
 pub(super) enum Input {
@@ -63,6 +68,8 @@ pub(super) struct Port {
     /// See `Hello::skip`.
     pub skip: bool,
     pub backfill: bool,
+    pub callouts: bool,
+    pub chat_and_pins: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
     /// Pages leave in slices on this lane.
@@ -127,6 +134,8 @@ impl Port {
             relay_admission: None,
             skip: true,
             backfill: false,
+            callouts: false,
+            chat_and_pins: false,
             local: Ipv4Addr::LOCALHOST,
             remote: Ipv4Addr::LOCALHOST,
             paced: false,
@@ -228,6 +237,8 @@ fn lane(
         relay_admission: None,
         skip,
         backfill: false,
+        callouts: false,
+        chat_and_pins: false,
         paced: bulk && stream.relayed(),
         outbox: Arc::new(Outbox::new(bulk)),
         close: Default::default(),
@@ -280,6 +291,8 @@ fn accept_lane<S: Transport>(
     )?;
     port.relay_admission = relay_admission;
     port.backfill = hello.backfill && !hello.skip && !port.listener;
+    port.callouts = hello.callouts;
+    port.chat_and_pins = hello.chat_and_pins;
     let pump = Pump::new(&port, hello.pair, tx.clone(), Duration::ZERO);
     let pair = hello.pair;
     let what = if hello.bulk { "audio" } else { "controls" };
@@ -313,6 +326,8 @@ pub(super) fn dial(
             name: name.to_string(),
             skip: false,
             backfill: true,
+            callouts: true,
+            chat_and_pins: true,
         };
         if route.remote() {
             let stream = edge::guest(&route.relay_room())?;

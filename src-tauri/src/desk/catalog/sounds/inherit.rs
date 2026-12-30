@@ -167,7 +167,7 @@ impl Catalog {
             self.private_from.insert(was, now);
         }
         if plan.found.contains(&pair.new) && !private.contains(&pair.new) {
-            self.private_tracks.remove(&pair.new.to_string());
+            self.unlock_file(&pair.new.to_string());
         }
     }
 }
@@ -191,7 +191,7 @@ impl Data {
             .map(|p| p.new)
             .collect();
         for id in &plan.lifted {
-            cat.private_tracks.remove(&id.to_string());
+            cat.unlock_file(&id.to_string());
         }
         let own = cat.own_marks();
         let mut kept = 0;
@@ -206,7 +206,12 @@ impl Data {
         // Another copy of a private track is private too.
         for id in private.iter().chain(&plan.locks) {
             if !cat.protected(*id) && !cat.unlocked(*id) {
-                cat.private_tracks.insert(id.to_string());
+                let source = if private.contains(id) {
+                    LockSource::EarlierVersion
+                } else {
+                    LockSource::Copy
+                };
+                cat.lock_file(id.to_string(), source);
             }
         }
         Ok(kept)

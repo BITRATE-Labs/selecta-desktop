@@ -135,7 +135,10 @@ export async function testPointers(
     await mark("settings");
     await see("seen-settings");
     await click("room-pointers");
+    await click("show-room-cursors");
     await wait(() => !cursor(), "pointer removed");
+    await click("share-my-cursor");
+    await click("room-pointers");
     await click("back-decks");
     gesture("a.play", true);
     await mark("hidden");

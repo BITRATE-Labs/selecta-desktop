@@ -38,6 +38,7 @@ window.here=+(ask.get("here")??0);window.reads=0;window.lost=0;window.fail=0;
 const inner=window.__TAURI_INTERNALS__.invoke;
 window.motionChanges=[];
 window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+ if(cmd==="transport_view")return {at:0,seeks:motionChanges.length,levels:snap.view.levels,decks:snap.view.board.decks.map(d=>({...d,speed:0,remaining:0}))};
  if(cmd==="request"&&a.req.cmd==="control")motionChanges.push(a.req.change);
  if(cmd==="waveform"){reads++;if(fail>0){fail--;throw "Track missing"}const all=draw(0,bins,n=>n<here?sound(n):outline(n));if(a.detailed && ask.has("detail"))return detailed(all);return (here<bins?new Uint8Array([...all,0]):all).buffer}
  if(cmd==="part_window"){const {offset,count}=a.query;return offset+count>here?new ArrayBuffer(0):draw(offset,count,n=>sound(n).map((v,i)=>i<4?v>>1:64+(v>>1))).buffer}
@@ -52,6 +53,7 @@ try {
     const page = encodeURIComponent(
       JSON.stringify({
         "view.waveColor": waveColor,
+        "view.waveNames": true,
         "view.zoom@keyboard.stack": beats,
         "view.deckCount": 2,
       }),
@@ -91,6 +93,18 @@ try {
     return out;
   };
   await installDesk(call, mock + waves);
+  await open("rgb", 64000, 0, 16);
+  const beatsShown =
+    "+document.querySelector('[data-point=wave0]').dataset.beats";
+  const wheel = (i, deltaY) =>
+    e(
+      `document.querySelector('${decks[i]}').dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,deltaY:${deltaY}}))`,
+    );
+  assert.equal(await wheel(1, -100), true, "overview consumed wheel");
+  await delay(90);
+  assert.equal(await e(beatsShown), 16, "overview changed detail zoom");
+  assert.equal(await wheel(0, -100), false, "detail ignored wheel");
+  await until(beatsShown + "<16");
   const threeBand = new Map();
   for (const color of ["3band", "rgb"])
     for (const parts of [0, 1]) {
@@ -161,6 +175,47 @@ try {
     (await pixels())[0] === beforeVocals[0],
     "stale vocals on another load",
   );
+  // A reload starts a new transport before the room supplies its first
+  // audio page. Both pictures and the track label should stay in place.
+  await e(`(()=>{
+    const d=snap.view.board.decks[0];
+    window.priorLength=d.length;
+    window.heldViews=[...document.querySelectorAll('[data-point=wave0],[data-point=overview0]')];
+    window.missing=0;
+    window.observer=new MutationObserver(()=>{
+      if(heldViews.some(el=>!el.isConnected || !el.dataset.bins))missing++;
+    });
+    for(const el of heldViews) observer.observe(el,{attributes:true});
+    d.rev++;d.length=0;
+    snap.room.arriving=[{id:d.id,title:titles[0],artist:"Guest",frames:priorLength,focus:d.pos,waiting:true,prepared:0,pages:0,available:[0,0]}];
+    snap.token++;dispatchEvent(new Event('desk-changed'));return true;
+  })()`);
+  await until("heldViews.every(el=>el.dataset.preparing)");
+  assert.equal(await e("heldViews.length"), 2);
+  assert.equal(
+    await e("!!document.querySelector('[data-point=wave0] .waveName')"),
+    true,
+  );
+  assert.equal(
+    await e("document.querySelector('[data-id=play0]').disabled"),
+    true,
+  );
+  await e(
+    `Object.assign(snap.room.arriving[0],{waiting:false,pages:1200});snap.token++;dispatchEvent(new Event('desk-changed'));true`,
+  );
+  await until("heldViews.every(el=>!el.dataset.preparing)");
+  assert.equal(await e("heldViews.every(el=>+el.dataset.bins===64000)"), true);
+  assert.equal(
+    await e("document.querySelector('[data-id=play0]').disabled"),
+    true,
+  );
+  await e(
+    `snap.view.board.decks[0].length=priorLength;snap.room.arriving=[];snap.token++;dispatchEvent(new Event('desk-changed'));true`,
+  );
+  await until("heldViews.every(el=>!el.dataset.preparing)");
+  await delay(100);
+  assert.equal(await e("observer.disconnect();missing"), 0);
+  assert.equal(await e("reads"), 1);
   // A fast rewind may finish between paints. Release must carry the whole
   // distance, and the overview uses an absolute source position.
   for (const [index, view] of decks.entries()) {
@@ -169,11 +224,26 @@ try {
     );
     const start = Math.round(x + w * (index ? 0.8 : 0.2));
     const end = Math.round(x + w * (index ? 0.25 : 0.65));
+    const needle = `document.querySelector('${decks[1]} .needle').style.transform`;
+    const before = await e(needle);
     for (const [type, clientX] of [
       ["mousePressed", start],
       ["mouseMoved", end],
       ["mouseReleased", end],
     ]) {
+      if (index && type === "mouseReleased") {
+        await delay(115);
+        assert.deepEqual(
+          await e("motionChanges"),
+          [],
+          "paused overview sent audio commands",
+        );
+        assert.notEqual(
+          await e(needle),
+          before,
+          "playhead did not follow the pointer",
+        );
+      }
       await call("Input.dispatchMouseEvent", {
         type,
         x: clientX,
@@ -183,15 +253,23 @@ try {
         clickCount: 1,
       });
     }
-    await until('motionChanges.some(c=>c.op==="end_scrub")');
-    const release = await e('motionChanges.find(c=>c.op==="end_scrub")');
+    const op = index ? "seek" : "end_scrub";
+    await until(`motionChanges.some(c=>c.op==="${op}")`);
+    const release = await e(`motionChanges.find(c=>c.op==="${op}")`);
+    if (index) assert.deepEqual(await e("motionChanges"), [release]);
+    else
+      assert.equal(
+        await e('motionChanges.find(c=>c.op==="scrub_to")?.pointer_move.level'),
+        20,
+      );
     const position = index
       ? ((end - x) / w) * 300 * 48000
       : 40 * 48000 + (((start - end) / w) * 4 * 60 * 48000) / 174;
     assert.ok(
-      Math.abs(release.scrub_end - position) < 1,
+      Math.abs((index ? release.value : release.scrub_end) - position) < 1,
       JSON.stringify({ view, release, position }),
     );
+    await delay(625);
   }
   // The grid and cue editor, opened early. A read that fails on the way, as
   // when a deck changes, is no news and does not end the updates.

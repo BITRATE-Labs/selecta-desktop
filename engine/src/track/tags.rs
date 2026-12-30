@@ -127,7 +127,8 @@ impl Entry {
         let key = tag.key.to_ascii_lowercase();
         let key = key.strip_prefix("txxx:").unwrap_or(&key).trim();
         self.identify_tag(key, &value);
-        if tag.std_key == Some(Key::Comment) && playback_comment(&value) {
+        if tag.std_key == Some(Key::Comment) && (playback_comment(&value) || store_receipt(&value))
+        {
             return;
         }
         if let Some(column) = library_column(tag.std_key) {
@@ -177,6 +178,27 @@ impl Entry {
             self.meta.insert("ReleaseDate".into(), day.to_owned());
         }
     }
+}
+
+// Leave the comment slot free for a real note in a later tag.
+fn store_receipt(value: &str) -> bool {
+    let mut words = value.split_whitespace();
+    let (Some(first), Some(at), Some(store), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return false;
+    };
+    let store = store.strip_suffix('.').unwrap_or(store);
+    first.eq_ignore_ascii_case("purchased")
+        && at.eq_ignore_ascii_case("at")
+        && [
+            "beatport",
+            "beatport.com",
+            "www.beatport.com",
+            "www.beatport",
+        ]
+        .iter()
+        .any(|name| store.eq_ignore_ascii_case(name))
 }
 
 // ID3 stores gapless timing (iTunSMPB) and level data (iTunNORM) in
@@ -243,6 +265,10 @@ mod tests {
 
     #[test]
     fn player_data_is_not_a_dj_comment() {
+        assert!(store_receipt("Purchased at Beatport"));
+        assert!(store_receipt("  purchased  at  Beatport.com. "));
+        assert!(!store_receipt("Purchased at Beatport - start on 16"));
+        assert!(!store_receipt("Purchased at Beatport Live"));
         let mut fields = ["0000000a"; 12];
         fields[3] = "0000000000012345";
         let timing = fields.join(" ");

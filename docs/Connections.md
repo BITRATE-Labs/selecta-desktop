@@ -221,6 +221,29 @@ In the development build, **Copy JSON** puts the same reviewed text on the clipb
 
 The packaged desktop uses offline examples of [Selecta playlists](https://github.com/BITRATE-Labs/selecta/blob/b20be14eaa1ab6fd9e7c9b97f169c44a3733ceb8/packages/schema/convex/lib/playlists.ts#L142-L169), [Group file access](https://github.com/BITRATE-Labs/selecta/pull/153) and VRDex public responses in its test profiles. The Group tests cover exact files, repeated rows, corruption and withdrawal during a download. Live account access, identity verification, world connections and paid services remain unverified.
 
+## Link or upload a recording on SoundCloud
+
+On Windows, [configure SoundCloud sign-in](Library-and-pads.md#soundcloud-sign-in-for-local-development) and choose **SoundCloud** on a finished recording or in Review. Choose **Connect with SoundCloud** if needed. Check the account shown above your uploads.
+
+```mermaid
+flowchart TD
+    A[Recordings or Review] --> B[SoundCloud]
+    B -->|Sign in if needed| C[Approve in browser]
+    B -->|Connected| D[Your uploads]
+    C --> D
+    D -->|Existing track| E[Confirm link]
+    D -->|New track| F[Check title, range and permission]
+    F -->|Upload privately| G[SoundCloud accepts the audio]
+    E --> H[Linked recording]
+    G --> H
+```
+
+To link an existing upload, search by title or page through your uploads, choose **Link…** and confirm **Link upload**. **Open on SoundCloud** opens the track in your browser. For a private upload, sign in to the same account there. Use **Unlink…** to remove the local link. Linking and unlinking leave SoundCloud unchanged.
+
+To send audio, choose **Upload this set…** on an unlinked recording. Check the title and range. If necessary, adjust the range in Review first. A saved WAV can upload from Recordings. A replay without a WAV needs Review and the original tracks to recreate the mix. The resulting WAV must fit within 4 GB.
+
+Confirm you have permission to share all of the audio, then choose **Upload privately**. SoundCloud processes the mix after accepting it. You can publish it later on SoundCloud. If the connection drops, check **Refresh uploads** before trying again. Link any copy already accepted.
+
 ## Recording backup is a future option
 
-Keep each DJ’s recording and replay local by default. If enabled later, the app could give each recording its own ID, upload the audio once to private storage and retry with that ID. Selecta could analyze the music. A separate publishing choice could let VRDex use the same recording and an audible-only track timeline on the event page. This build uploads no recordings.
+Keep each DJ’s recording and replay local by default. If enabled later, the app could give each recording its own ID, upload the audio once to private storage and retry with that ID. Selecta could analyze the music. A separate publishing choice could let VRDex use the same recording and an audible-only track timeline on the event page. This build has no automatic cloud backup. The optional SoundCloud upload above sends only the set you choose.

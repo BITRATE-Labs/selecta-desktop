@@ -178,13 +178,34 @@ function playlistStatus(
   if (lib.songs.length !== 0) return undefined;
   if (browserMusic.selectaFiles)
     return (
-      <div className="emptyLibrary">
-        <button onClick={browserMusic.selectaFiles}>Add music files</button>
+      <div className="emptyLibrary musicSources">
+        {browserMusic.selectaService && browserMusic.selectaVaultAvailable && (
+          <button
+            data-id="library-cloud"
+            onClick={() => browserMusic.selectaService?.("selecta")}
+          >
+            <Icon name="cloud" /> Selecta Cloud
+          </button>
+        )}
+        <button onClick={browserMusic.selectaFiles}>
+          <Icon name="folder" /> Add music files
+        </button>
+        {browserMusic.selectaService && (
+          <button
+            data-id="library-beatport"
+            onClick={() => browserMusic.selectaService?.("beatport")}
+          >
+            <Icon name="disc" /> Beatport
+          </button>
+        )}
         {browserMusic.selectaComputer && (
           <button onClick={browserMusic.selectaComputer}>My computer</button>
         )}
-        {browserMusic.selectaVault && (
-          <button onClick={browserMusic.selectaVault}>Open Vault</button>
+        {browserMusic.selectaVaultAvailable && (
+          <small>
+            Sign in to Selecta to open your Vault, or add files from this
+            device.
+          </small>
         )}
       </div>
     );

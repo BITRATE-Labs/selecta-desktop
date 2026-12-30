@@ -1,6 +1,4 @@
 import { ListenerVolume } from "../../src/listener-volume";
-import type { DeckView } from "./room";
-import { trackTitle, type RadioFrame } from "./radio";
 
 const glyphs = {
   exit: (
@@ -87,17 +85,10 @@ export function PeakHistory({ history }: { history: number[] }) {
       className="radioScope"
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient id="signalTint">
-          <stop stopColor="#906fff" />
-          <stop offset=".54" stopColor="#61a9fd" />
-          <stop offset="1" stopColor="#6bf6da" />
-        </linearGradient>
-      </defs>
       <path
         d={path}
         strokeWidth="2.5"
-        stroke="url(#signalTint)"
+        stroke="var(--mint)"
         strokeLinecap="round"
       />
     </svg>
@@ -118,59 +109,5 @@ export function RadioVolume({
       className="volume controls"
       speaker={<RadioIcon name={volume ? "speaker" : "muted"} />}
     />
-  );
-}
-
-export function Tracks({
-  decks,
-  frame,
-}: {
-  decks: DeckView[];
-  frame?: RadioFrame;
-}) {
-  return (
-    <ul className="tracklist decks" aria-label="Tracks on deck">
-      {!decks.some((d) => d.title) && (
-        <li className="quiet">No tracks loaded yet.</li>
-      )}
-      {decks.map((d, i) => {
-        if (!d.title) return null;
-        const channel = frame?.channels[i];
-        const label = channel?.label ?? "Waiting";
-        const letter = String.fromCharCode(65 + i);
-        return (
-          <li
-            key={i}
-            data-index={i}
-            className={label === "In mix" ? "deck active live" : "deck"}
-          >
-            <span className="letter" aria-label={"Deck " + letter}>
-              {letter}
-            </span>
-            <div className="song">
-              <strong>{trackTitle(d.title, d.artist)}</strong>
-              <div className="by">
-                {d.artist && <span>{d.artist}</span>}
-                {d.dj && <span>{d.dj}</span>}
-              </div>
-            </div>
-            <div className="status">
-              <span className="channelState">
-                <i />
-                {label}
-              </span>
-              <span className="signal" aria-hidden="true">
-                {Array.from({ length: 17 }, (_, j) => (
-                  <i
-                    key={j}
-                    className={j < (channel?.bars ?? 0) ? "on" : undefined}
-                  />
-                ))}
-              </span>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
   );
 }

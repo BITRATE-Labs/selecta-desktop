@@ -1,39 +1,70 @@
-/* Reserve space even when a custom heading fills the full width. */
-dialog[data-dismissal] > .popHead {
-  padding-inline-end: max(26px, 1.5rem);
+dialog[data-dismissal] {
+  --dismiss-width: 42px;
+  --dismiss-space: calc(var(--dismiss-width) + 10px);
+}
+
+/* Normal dialogs already inset the heading. Full-width headers reserve the
+   whole corner, including the gap before the last action. */
+dialog[data-dismissal] > :where(.popHead, header) {
+  padding-inline-end: calc(var(--dismiss-space) - 20px);
+}
+/* Browser dialogs also match the desk caption's positioned header. */
+dialog[data-dismissal] > header:has(> .modalDismiss) {
+  position: static;
+}
+dialog[open]:has(> .popScroll) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+dialog:has(> .popScroll) > .popHead {
+  flex: none;
+  padding-inline: var(--pop-inset, 25px) var(--dismiss-space);
+  padding-top: var(--pop-top, 22px);
+}
+.popScroll {
+  overflow: auto;
+  padding: 0 var(--pop-inset, 25px) 26px;
 }
 
 dialog[data-dismissal] button.modalDismiss {
   position: absolute;
-  inset-block-start: 5px;
-  inset-inline-end: 5px;
+  inset-block-start: 0;
+  inset-inline-end: 0;
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 34px;
-  min-width: 34px;
+  width: var(--dismiss-width);
   height: 34px;
-  min-height: 34px;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: #b5c4d7;
+  border-inline-start: 1px solid #435060;
+  border-block-end: 1px solid #435060;
+  border-radius: 0;
+  border-end-start-radius: 8px;
+  background: #293340;
+  color: #d3dbe6;
   box-shadow: none;
 }
 dialog[data-dismissal] button.modalDismiss:is(:hover, :focus-visible):enabled {
-  background: #c4dcff18;
+  background: #3a4859;
   color: #fff;
 }
 dialog[data-dismissal] button.modalDismiss:focus-visible {
   outline: 2px solid var(--accent, #7de9dc);
-  outline-offset: -1px;
+  outline-offset: -2px;
 }
+
+/* Full-screen dialogs share the top edge with the window controls. */
 dialog[data-dismissal]:has(> .settingsPage) > .popHead,
 dialog.mapDesk[data-dismissal] .mapTitle {
-  padding-inline-end: calc(var(--window-tools, 0px) + 46px);
+  padding-inline-end: calc(var(--window-tools, 0px) + var(--dismiss-space));
 }
-dialog[data-dismissal]:is(:has(> .settingsPage), .mapDesk) button.modalDismiss {
-  inset-inline-end: calc(var(--window-tools, 0px) + 5px);
+dialog[data-dismissal]:has(> .settingsPage) > .popHead > .modalDismiss,
+dialog.mapDesk[data-dismissal] .mapTitle > .modalDismiss {
+  inset-inline-end: var(--window-tools, 0px);
+  height: var(--bar);
 }

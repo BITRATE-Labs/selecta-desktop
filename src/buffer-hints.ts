@@ -1,10 +1,27 @@
 import type { Deck, Song } from "./api";
 import { isDrop } from "./drop-timing.ts";
-import { anatomy } from "./anatomy.ts";
+import { anatomy, phraseStart } from "./anatomy.ts";
 import { preparedPosition } from "./drop-align.ts";
 import type { Group } from "./mix-marks";
 import { landmarks } from "./smart-snap.ts";
 import type { StartChoice } from "./start-choice";
+
+// Live Load can be set to a later drop. The opening build remains a useful
+// place to start, including a shorter lead-in after the last full phrase.
+export function firstDropRange(
+  deck: Deck,
+  song: Song | undefined,
+  hz: number,
+): [number, number] | undefined {
+  const bpm = deck.marks.bpm;
+  if (deck.has_grid === false || !(bpm >= 30 && bpm <= 360)) return;
+  const rows = anatomy(song, deck, hz);
+  const drop = rows.find(isDrop)?.at;
+  if (drop == null || !(drop > 0 && drop < deck.length)) return;
+  const beat = (60 * hz) / bpm;
+  const start = phraseStart(rows, drop, 1, beat) ?? drop - 64 * beat;
+  return [Math.max(0, Math.round(start)), Math.round(drop)];
+}
 
 export function predictionFrames(
   deck: Deck,

@@ -3,6 +3,8 @@
 use std::{cell::RefCell, time::Duration};
 #[path = "../../../src-tauri/src/midi/browser.rs"]
 mod browser;
+#[path = "../../../src-tauri/src/midi/ddj.rs"]
+mod ddj;
 #[expect(dead_code, reason = "The desktop jog screens also parse musical keys")]
 #[path = "../../../src-tauri/src/midi/feedback.rs"]
 mod feedback;
@@ -30,6 +32,8 @@ mod profile;
 )]
 #[path = "../../../src-tauri/src/midi/routing.rs"]
 mod routing;
+#[path = "../../../src-tauri/src/midi/xdj_az.rs"]
+mod xdj_az;
 use packet::{Gesture, Key};
 use profile::Model;
 #[derive(Clone, Copy, Default)]
@@ -41,9 +45,6 @@ struct Instant(Duration);
 impl Instant {
     fn checked_duration_since(self, at: Self) -> Option<Duration> {
         self.0.checked_sub(at.0)
-    }
-    fn saturating_duration_since(self, at: Self) -> Duration {
-        self.0.saturating_sub(at.0)
     }
 }
 thread_local! {

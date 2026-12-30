@@ -1,0 +1,103 @@
+.lightingDesk {
+  padding: 0 8px 16px 2px;
+  gap: 12px;
+  scrollbar-gutter: stable;
+}
+.lightingDesk > * {
+  flex: none;
+}
+.lightingHeader,
+.lightingLooks form,
+.lightingSaved,
+.lightingOptions {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lightingHeader {
+  justify-content: space-between;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  background: #0e1218;
+}
+.lightingHeader strong {
+  font-size: 1.5rem;
+}
+.lightingHeader .lightingStop {
+  color: var(--amber);
+  border-color: currentColor;
+}
+.lightingDesk p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.lightingDesk fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.lightingDesk legend,
+.lightingLooks h3 {
+  padding: 0;
+  margin: 0 0 5px;
+  font-size: inherit;
+  font-weight: 600;
+}
+.lightingOptions button {
+  flex: 1 0 auto;
+}
+.lightingPalette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: 5px;
+}
+.lightingPalette button,
+.lightingSaved button:first-child {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.lightingDesk button i {
+  display: inline-block;
+  width: 1.5em;
+  height: 1em;
+  border-radius: 2px;
+  flex: none;
+}
+.lightingDesk > label {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr) 4em;
+  align-items: center;
+  gap: 6px;
+}
+.lightingDesk input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  min-width: 0;
+}
+.lightingDesk > label span {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.lightingLooks {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.lightingLooks input,
+.lightingSaved > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.lightingSaved {
+  margin-top: 5px;
+}
+.lightingSaved > :first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}

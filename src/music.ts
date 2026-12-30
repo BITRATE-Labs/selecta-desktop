@@ -91,6 +91,7 @@ function parseKey(value: string) {
 }
 
 export function displayKey(raw: string, camelot = true, shift = 0) {
+  if (camelot && shift === 0 && /^(?:[1-9]|1[0-2])[AB]$/.test(raw)) return raw;
   const text = raw.trim();
   const value = text
     .replace(/\s+/g, "")

@@ -66,7 +66,7 @@ How it is built:
 - **One room member, two drivers** (`room/src/stage/client.rs`). The desktop's member was split into steps (`linked`, `local`, `input`, `periodic`, `closed`) that its thread runs as before, and that `client/polled.rs` (`PolledRoom`) runs without threads: the page owns the WebSockets (`Action::Dial`/`Send`/`Close` out, `receive`/`closed` in), `tick` steps the keepalives, loads, the join's warm-up and the room's own checks, and every message is handled by the same `Client`. Time is milliseconds from the caller (the desktop reads its clock as before). The guest handshake of both lanes moved from the listener into `stage/guest.rs`, shared by the listener and the polled member.
 - **Handoffs.** A clock handoff asks every DJ to open a second pair of sockets to the next clock: the polled member opens it through the page, waits for the next clock to confirm it, and moves at the cut, as the desktop does. Asked to become the clock itself, it says it can't, so the handoff is aborted and the room stays where it is.
 - **Supplying a deck.** As on the desktop, the DJ who loads a track supplies its audio pages; the others play from those pages. The page decodes the track on a Worker when the room asks for it (`wanted`), the member publishes it and serves pages from it, paced as the desktop's pump paces them (one page every 36 ms on a relayed link). The member holds the decoded clip while the room uses it, so the tab's memory rule (drop clips no deck holds) never drops a clip the room still needs. Previews (next and hovered track) and private tracks work as on the desktop; private tracks are kept in the browser's catalogue.
-- **Session glue moved, not copied** (`desk/src/session.rs`, `Core::enter`): what joining waits for (`admitted`), the room's own requests (`preview`, `lead`, `manage`, `react`) with the privacy check, previews on and off, and switching to a new session. `src-tauri/src/desk/session.rs` keeps only what is about Windows: starting `SelectaClock.exe` and the QA hooks.
+- **Session glue moved, not copied** (`desk/src/session.rs`, `Core::enter`): what joining waits for (`admitted`), the room's own requests (`preview`, `lead`, `manage`, `react`, `annotate`) with the privacy check, previews on and off, and switching to a new session. `src-tauri/src/desk/session.rs` keeps only what is about Windows: starting `SelectaClock.exe` and the QA hooks.
 - **The browser desk** (`web/wasm/src/desk.rs`) runs a polled room session in the AudioWorklet; in a room its output follows the room clock with the desktop renderer's rate follower (`listen::Device`, shared with the listener). The room's sockets live on a dedicated Worker (`web/src/room-sockets.ts`) wired to the worklet by a `MessageChannel`, so work on the page's main thread (the desk UI, a second tab of the same site) never holds up the room's timing reports: with the sockets on the main thread a 5-minute check reconnected five times.
 - **Joining at "now".** Like the listener, the browser DJ joins with `Hello::skip`: the clock admits it with the audio around each playhead, and it warms its mixer from the last move before then, a bounded step per audio callback. Once live, it asks for the room's older moves, eight per answer. When it also has every page of the tracks the room had loaded, it mixes the set again, three times as fast as the room plays or as fast as two thirds of the audio thread's time allow, and takes over with the desktop's code (`room/src/stage/client/exact.rs`).
 
@@ -155,6 +155,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `reference_file` | later | Select a local file for a reference in a private desktop playlist. |
 | `soundcloud_search` | never | The desktop opens SoundCloud search in the default browser. |
 | `soundcloud_connect` | later | SoundCloud account connection uses the desktop sign-in callback. |
+| `soundcloud_set` | later | Linking or uploading a recording needs the desktop sign-in and local set files. |
 | `soundcloud_playlists` | later | The desktop reads SoundCloud playlist metadata for private import. |
 | `playlist_pick` | later | The single-playlist file picker uses the desktop library index. |
 | `playlist_accept` | later | Importing one reviewed XML, M3U, SoundCloud or Selecta playlist is desktop-only. |
@@ -167,12 +168,12 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `cover` | page | Reads embedded pictures from local MP3, FLAC and WAV tags. Browsing never downloads audio for artwork. |
 | `analysis` | desk | Tempo, grid and cue suggestions for a loaded track, measured by the Worker that decoded it. |
 | `cancel_grids` | desk | Stops filling in missing grids. |
-| `native_resolve` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
-| `xml` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
-| `cancel_xml` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `native_resolve` | later | Automatic library discovery and live database links need Selecta for Windows. |
+| `xml` | page | Choose a read-only VirtualDJ database and saved lists. Only music added locally can play. |
+| `cancel_xml` | later | Automatic library discovery and live database links need Selecta for Windows. |
 | `cancel_import` | page | Stops reading a folder before anything is added. |
-| `pick_native` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
-| `library_index` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `pick_native` | later | Automatic library discovery and live database links need Selecta for Windows. |
+| `library_index` | later | Automatic library discovery and live database links need Selecta for Windows. |
 | `cues` | desk | Memory cues, saved and hot cues, names and colours (the shared `catalog` module), saved in IndexedDB. |
 | `pads` | desk | Beat jump sizes, saved in IndexedDB. |
 | `play_all` | desk | Starts the selected ready decks together through the shared transport. A changed track cancels the whole request. |
@@ -189,11 +190,11 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `clip_save` | later | Samples and clips are not available in the browser yet. |
 | `clip_copy` | later | Samples and clips are not available in the browser yet. |
 | `sample_open` | desk | Open a library track or picked file through the decoder worker. |
-| `drop_open` | later | Drop Preview needs Selecta for desktop. |
-| `drop_listen` | later | Drop Preview needs Selecta for desktop. |
-| `drop_mix` | later | Drop Preview needs Selecta for desktop. |
-| `drop_status` | later | Drop Preview needs Selecta for desktop. |
-| `drop_stop` | later | Drop Preview needs Selecta for desktop. |
+| `drop_open` | desk | Open a local track through the decoder worker for Drop Preview. |
+| `drop_listen` | desk | Align two drops on the private headphone output. A separate cue route is required. |
+| `drop_mix` | desk | Adjust preview volume and blend independently of the playing decks. |
+| `drop_status` | desk | Read the audition position and renew its playback lease. |
+| `drop_stop` | desk | Stop only the requested audition, including one waiting for a decode. |
 | `sample_wave` | desk | Show the selected range at frame precision. |
 | `sample_edit` | desk | Save a cut by source and range or share it with the room. Restore needs the original file. |
 | `sample_listen` | desk | Preview on separate headphones or on idle speakers in solo mode. |
@@ -227,7 +228,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `cancel_room` | desk | Stops a join that is still connecting. |
 | `manage` | desk | Room roles, requests to play, votes, listing and settings: the shared `selecta-desk` room requests. |
 | `lead` | desk | Answer or cancel a clock handoff. Taking the clock is refused: keeping the room's time needs Selecta for Windows. |
-| `react` | desk | Reactions, as on the desktop. |
+| `react` | desk | React to the room or a playing track. |
+| `annotate` | desk | Chat with DJs, Alt-click to annotate a control, Alt-drag to draw or add Shift to pin. Clear your drawings from the smiley menu. Owners and moderators can clear the room’s drawings. |
 | `preview` | desk | Previews of your next or hovered track, as on the desktop. |
 | `pointer` | desk | Shared pointers, as on the desktop. |
 | `public_rooms` | desk | The page reads the relay's list; the desk says which rooms this build can join. |
@@ -309,8 +311,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | --- | --- |
 | `music-folders-open` | `beatport` |
 | `MIDI Learn…` | `binding` |
-| `xml` | `xml` |
-| `linked-libraries` | `xml` |
+| `xml` | `pick_native` |
 | `beatport-open` | `beatport` |
 | `selecta-open` | `selecta` |
 | `vrdex-open` | `vrdex` |
@@ -326,7 +327,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 
 | Area | Commands | What the browser needs |
 | --- | --- | --- |
-| Rooms | `host` `room` `join` `offline` `cancel_room` `manage` `lead` `react` `preview` `pointer` `public_rooms` | Listening, reactions and requests to play: **done** (sans-IO `listen.rs`). Taking a deck: **done** (S3: the desktop's member run by `PolledRoom`, sockets on a Worker). Hosting a clock in a tab: not planned (see Hosting). |
+| Rooms | `host` `room` `join` `offline` `cancel_room` `manage` `lead` `react` `annotate` `preview` `pointer` `public_rooms` | Listening, reactions and requests to play: **done** (sans-IO `listen.rs`). Taking a deck: **done** (S3: the desktop's member run by `PolledRoom`, sockets on a Worker). Hosting a clock in a tab: not planned (see Hosting). |
 | Decks and mixer | `control` `play_all` `phones` `edit` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. The page connects the private headphone bus only after output selection. |
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_at` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |

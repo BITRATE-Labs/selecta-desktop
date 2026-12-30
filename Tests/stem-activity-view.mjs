@@ -17,7 +17,7 @@ const source =
     snap.token++;
     window.dispatchEvent(new Event("desk-changed"));
   };
-  window.badge=()=>document.querySelector('[data-id="stem-activity"]');
+  window.badge=()=>document.querySelector('[data-id="background-work"][data-stems]');
   window.tip=()=>document.querySelector(".deckHint")?.textContent;
   window.pos=el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
   window.placement=()=>[...document.querySelector(".stemSlot").parentElement.children].filter(el=>!el.matches(".stemSlot")).map(pos);
@@ -48,6 +48,15 @@ try {
       ),
     );
     assert.deepEqual(await e("placement()"), before);
+    assert.ok(
+      await e(`(() => {
+      const icon=badge().querySelector("svg");
+      return icon.contains(badge().querySelector(".stemRibbon")) &&
+        icon.contains(badge().querySelector(".stemOrbit")) &&
+        getComputedStyle(icon.querySelector(".stemRibbon")).fill.startsWith("url(");
+    })()`),
+      "The S and ring scale together in the same coordinate system",
+    );
     assert.equal(await e("badge().getAnimations({subtree:true}).length"), 2);
     await call("Input.dispatchMouseEvent", {
       type: "mouseMoved",
@@ -61,8 +70,8 @@ try {
     // Keep a stationary hover over a short handoff. A queued deck alone
     // does not imply that the helper is using any CPU.
     await e("window.firstBadge=badge();activity(null,true)");
-    await until("badge()?.dataset.queued && tip()==='Stems queued'");
-    assert.equal(await e("badge().hasAttribute('aria-description')"), false);
+    await until("badge()?.dataset.queued && tip()?.includes('Stems queued')");
+    assert.equal(await e("badge().ariaDescription.includes('CPU')"), false);
     await until(
       "badge()?.getAnimations({subtree:true}).every(a=>a.playState==='paused')",
     );
@@ -88,6 +97,24 @@ try {
       width,
       "px, stable controls, hover, live CPU, reduced motion, idle",
     );
+  }
+  await size(1920, 1080);
+  await e("activity({cpu:8})");
+  await until("!!badge()");
+  for (let pct = 110; pct <= 180; pct += 10) {
+    for (const type of ["keyDown", "keyUp"])
+      await call("Input.dispatchKeyEvent", { type, key: "+", modifiers: 2 });
+    await until("document.documentElement.dataset.textPercent==" + pct);
+    const aligned = await e(`(() => {
+      const icon=badge().querySelector('svg');
+      const ring=icon.querySelector('circle').getBoundingClientRect();
+      const path=icon.querySelector('clipPath path');
+      const points=Array.from({length:81},(_,i)=>path.getPointAtLength(i*path.getTotalLength()/80).matrixTransform(icon.getScreenCTM()));
+      const center=k=>(Math.min(...points.map(p=>p[k]))+Math.max(...points.map(p=>p[k])))/2;
+      return Math.abs(center('x')-ring.x-ring.width/2)<1&&Math.abs(center('y')-ring.y-ring.height/2)<1;
+    })()`);
+    assert.ok(aligned, "The S drifted away from the ring at " + pct + "%");
+    if (pct === 120 || pct === 180) await shot("stem-text-" + pct);
   }
 } finally {
   await dispose();

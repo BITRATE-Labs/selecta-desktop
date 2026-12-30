@@ -481,7 +481,7 @@ fn spare_transfer_fills_the_predicted_stem_context_before_the_background_sweep()
     let n = 200 * PAGE;
     let mut hints = [None; 8];
     hints[0] = Some(132 * PAGE);
-    let pages: Vec<_> = spare_pages(n, 0, Marks::default(), hints).collect();
+    let pages: Vec<_> = spare_pages(n, 0, Marks::default(), hints, Regions::default()).collect();
     let background = pages.iter().position(|&p| p == 60).unwrap();
     assert_eq!(pages[0], 0);
     // Pages 120 through 143 form chunk 5, with 0.9s of context either side.
@@ -514,6 +514,85 @@ fn predictors_never_claim_urgent_credits_or_jump_the_playing_guard() -> Result<(
     assert!(needs.iter().any(|n| n.page == 39 && !n.urgent));
     Ok(())
 }
+#[test]
+fn predictions_rotate_by_rank_and_only_stable_landmarks_expand_to_stems() -> Result<()> {
+    let mut c = room();
+    let mut keys = Vec::new();
+    for (side, source) in [OWNER, FRIEND].into_iter().enumerate() {
+        let key = select(&mut c, source, side, 11 + side as u8)?;
+        publish(&mut c, key, 0..8)?;
+        keys.push(key);
+        let d = &mut c.board.decks[side];
+        d.starts = 1;
+        let (id, rev) = (d.id, d.rev);
+        c.command(
+            source,
+            Msg::BufferHints {
+                side,
+                id,
+                rev,
+                regions: BufferRegions::default(),
+                positions: [
+                    Some(24 * PAGE),
+                    Some(38 * PAGE),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
+            },
+        )?;
+        assert_eq!(c.stem_hints(side), [None; 8]);
+    }
+    for first in [0, 1] {
+        c.rotation = first;
+        let needs = c.priority();
+        let rank = |deck: usize, page| {
+            needs
+                .iter()
+                .position(|n| n.key == keys[deck] && n.page == page)
+                .unwrap()
+        };
+        assert!(rank(first, 24) < rank(1 - first, 24));
+        assert!(rank(1 - first, 24) < rank(first, 38));
+        assert!(rank(first, 24) < rank(first, 22));
+        assert!(
+            needs
+                .iter()
+                .filter(|n| n.page >= 22)
+                .all(|n| n.spare && !n.urgent)
+        );
+    }
+    c.now += u64::from(RATE);
+    assert_eq!(c.stem_hints(0)[0], Some(24 * PAGE));
+    let d = c.board.decks[0];
+    let update = || Msg::BufferHints {
+        side: 0,
+        id: d.id,
+        rev: d.rev,
+        regions: BufferRegions::default(),
+        positions: [
+            Some(38 * PAGE),
+            Some(25 * PAGE),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ],
+    };
+    c.command(OWNER, update())?;
+    assert_eq!(c.stem_hints(0)[..2], [Some(38 * PAGE), None]);
+    c.now += u64::from(RATE) / 2;
+    c.command(OWNER, update())?;
+    c.now += u64::from(RATE) / 2;
+    assert_eq!(c.stem_hints(0)[1], Some(25 * PAGE));
+    Ok(())
+}
+
 #[test]
 fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     let mut c = room();
@@ -614,6 +693,7 @@ fn buffer_hints_belong_to_one_current_deck_and_supplier() -> Result<()> {
         side: 0,
         id: d.id,
         rev,
+        regions: BufferRegions::default(),
         positions: [Some(PAGE * 36); 8],
     };
     c.command(FRIEND, hints(d.rev))?;
@@ -623,6 +703,119 @@ fn buffer_hints_belong_to_one_current_deck_and_supplier() -> Result<()> {
     assert_eq!(c.hints[0][0], Some(PAGE * 36));
     select(&mut c, OWNER, 0, 6)?;
     assert_eq!(c.hints[0], [None; 8]);
+    Ok(())
+}
+
+#[test]
+fn hover_uses_spare_credits_and_expires_even_without_a_leave_packet() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 70)?;
+    publish(&mut c, key, 0..8)?;
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    let d = c.board.decks[0];
+    let hover = |rev| Msg::BufferHints {
+        side: 0,
+        id: d.id,
+        rev,
+        positions: [None; 8],
+        regions: BufferRegions {
+            hover: Some(39 * PAGE),
+            first_drop: None,
+        },
+    };
+    let rank = |clock: &Clock| {
+        clock
+            .priority()
+            .iter()
+            .position(|n| n.key == key && n.page == 39)
+    };
+    c.settings.open_control = false;
+    c.command(FRIEND, hover(d.rev))?;
+    c.command(OWNER, hover(d.rev + 1))?;
+    assert_eq!(rank(&c), None);
+    c.command(OWNER, hover(d.rev))?;
+    let needs = c.priority();
+    let i = rank(&c).unwrap();
+    assert!(needs[i].spare && !needs[i].urgent);
+    assert!(needs[..i].iter().any(|n| n.page == 16 && !n.spare));
+    assert_eq!(c.board.decks[0], d);
+    assert!(c.waiting(0).is_none());
+    c.now += u64::from(RATE);
+    assert_eq!(c.stem_hints(0), [None; 8]);
+    c.command(OWNER, hover(d.rev))?;
+    c.now += u64::from(RATE);
+    assert!(rank(&c).is_some(), "same-page renewal");
+    c.participants.get_mut(&OWNER).unwrap().person.connected = false;
+    assert_eq!(rank(&c), None);
+    c.participants.get_mut(&OWNER).unwrap().person.connected = true;
+    c.now += u64::from(RATE);
+    assert_eq!(rank(&c), None);
+    Ok(())
+}
+
+#[test]
+fn hover_follows_deck_permission_without_replacing_the_suppliers_cues() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 88)?;
+    publish(&mut c, key, 0..8)?;
+    let d = c.board.decks[0];
+    let hint = |at: usize, rev| Msg::BufferHints {
+        side: 0,
+        id: d.id,
+        rev,
+        positions: [Some(at * PAGE); 8],
+        regions: BufferRegions {
+            hover: Some(at * PAGE),
+            first_drop: None,
+        },
+    };
+    let targets = |c: &Clock| {
+        c.active_regions(0, &c.cache[&key])
+            .landings(None)
+            .take(2)
+            .collect::<Vec<_>>()
+    };
+    c.settings.open_control = true;
+    c.command(OWNER, hint(23, d.rev))?;
+    c.command(FRIEND, hint(40, d.rev + 1))?;
+    assert!(!targets(&c).contains(&(40 * PAGE)));
+    c.command(FRIEND, hint(40, d.rev))?;
+    assert_eq!(targets(&c), [23 * PAGE, 40 * PAGE]);
+    assert_eq!(c.hints[0][0], Some(23 * PAGE));
+    c.command(OWNER, hint(24, d.rev))?;
+    assert_eq!(targets(&c), [24 * PAGE, 40 * PAGE]);
+    c.settings.open_control = false;
+    assert!(!targets(&c).contains(&(40 * PAGE)));
+    c.board.decks[0].owner = Some(FRIEND);
+    c.command(FRIEND, hint(44, d.rev))?;
+    assert!(targets(&c).contains(&(44 * PAGE)));
+    c.participants.get_mut(&FRIEND).unwrap().person.access = Access::Listener;
+    assert!(!targets(&c).contains(&(44 * PAGE)));
+    c.participants.get_mut(&FRIEND).unwrap().person.access = Access::Member;
+    c.command(FRIEND, hint(47, d.rev))?;
+    c.participants.get_mut(&FRIEND).unwrap().person.connected = false;
+    assert!(!targets(&c).contains(&(47 * PAGE)));
+    c.now += 2 * u64::from(RATE);
+    c.participants.get_mut(&FRIEND).unwrap().person.connected = true;
+    assert!(targets(&c).is_empty());
+    Ok(())
+}
+
+#[test]
+fn prefetch_regions_remain_optional_on_the_wire() -> Result<()> {
+    let packet = Msg::BufferHints {
+        side: 0,
+        id: Id([2; 32]),
+        rev: 1,
+        positions: [None; 8],
+        regions: BufferRegions::default(),
+    };
+    let json = serde_json::to_value(packet)?;
+    assert!(json["BufferHints"].get("regions").is_none());
+    let Msg::BufferHints { regions, .. } = serde_json::from_value(json)? else {
+        unreachable!()
+    };
+    assert_eq!(regions, BufferRegions::default());
     Ok(())
 }
 

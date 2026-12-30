@@ -1,0 +1,60 @@
+.cueMenu {
+  width: min(19em, 76vw);
+  display: grid;
+  gap: 5px;
+  font-size: 1.25rem;
+}
+.cueMenu > * + * {
+  border-top: 1px solid var(--line);
+  padding-top: 5px;
+}
+.cueMenu .cueHeadline {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 8px 7px;
+  font-weight: 650;
+}
+.cueHeadline > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cueHeadline time {
+  font: 0.95em var(--mono);
+  color: var(--muted);
+}
+.cueMenu button.bare {
+  justify-content: flex-start;
+  font-size: inherit;
+  min-height: 2.35em;
+  padding-inline: 8px;
+  width: 100%;
+  gap: 8px;
+}
+.cueMenu .removeMarker:hover:enabled {
+  color: var(--bad);
+}
+.cueMenu [aria-expanded] svg:last-child {
+  margin-left: auto;
+}
+.cueMenu [aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.cueMenu .cueTypes {
+  background: var(--well, #10161d);
+  margin-block: 3px;
+}
+.cueTypes button.bare {
+  padding-left: 32px;
+}
+.cueTypes [aria-pressed="true"]:disabled {
+  opacity: 1;
+  color: var(--accent);
+}
+.cueMenu small {
+  display: block;
+  padding: 6px 8px;
+  color: var(--muted);
+}

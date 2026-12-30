@@ -59,6 +59,7 @@ await component(
       window.paths=()=>[...document.querySelectorAll("figure")].map(el=>
         [...el.querySelectorAll("path")].map(p=>p.getAttribute("d")));
       window.labels=()=>[...document.querySelectorAll("output")].map(o=>o.textContent);
+      window.hot=()=>document.querySelectorAll("output.bad").length;
       window.writes=0;
       new MutationObserver(rows=>writes+=rows.length).observe(document.querySelector("main"),
         {subtree:true,attributes:true,attributeFilter:["d"]});
@@ -78,24 +79,31 @@ await component(
     assert.ok(a.every((path) => path.split(" Q").length === 31));
     assert.deepEqual(await read("pending()"), [1, 0]);
     await read("commits=writes=0");
+    let writes = 0;
     for (let n = 1; n <= 20; n++) {
       await read(`next(${n / 10})`);
       await until(`labels()[0]==="${(n / 10).toFixed(1)}"`);
       await read("paint(4)");
+      const painted = await read("writes");
+      assert.ok(painted > writes, "each moving sample repaints the graph");
+      writes = painted;
     }
-    const moving = await read("({commits,writes,requests})");
-    assert.equal(moving.requests, 21);
-    assert.equal(moving.commits, 0);
-    assert.ok(moving.writes > 0);
+    assert.deepEqual(await read("[commits,requests]"), [0, 21]);
     assert.deepEqual(await read("labels()"), ["2.0", "-2.0", "2.0"]);
-    assert.equal(
-      await read('document.querySelectorAll("output.bad").length'),
-      2,
+    assert.equal(await read("hot()"), 2);
+    const hints = Array.from(
+      { length: 30 },
+      (_, i) =>
+        Math.round(20 * 2 ** ((i + 0.5) / 3)) +
+        " Hz · " +
+        (-22 + i / 10).toFixed(1) +
+        " dBFS",
     );
-    assert.equal(await read('document.querySelectorAll("i").length'), 60);
-    assert.match(
-      await read('document.querySelector("i").dataset.hint'),
-      /22 Hz · -22.0 dBFS/,
+    assert.deepEqual(
+      await read(
+        '[...document.querySelectorAll("i")].map(el=>el.dataset.hint)',
+      ),
+      [...hints, ...hints],
     );
     const before = await read("paint();paths()[0]");
     await read("show(2,1)");
@@ -117,20 +125,16 @@ await component(
     assert.deepEqual(await read("labels()"), ["2.0", "-2.0", "2.0"]);
     await read("next(0.04)");
     assert.equal(await read("labels()[0]"), "0.0");
-    assert.equal(
-      await read('document.querySelectorAll("output.bad").length'),
-      2,
-    );
+    assert.equal(await read("hot()"), 2);
     await read("next(0)");
-    assert.equal(
-      await read('document.querySelectorAll("output.bad").length'),
-      0,
-    );
+    assert.equal(await read("hot()"), 0);
     await read("next(null)");
     await until("labels().every(s=>s==='−∞')");
-    assert.equal(
-      await read('document.querySelectorAll("output.bad").length'),
-      0,
+    assert.equal(await read("hot()"), 0);
+    assert.ok(
+      await read(
+        '[...document.querySelectorAll("i")].every(el=>el.dataset.hint.endsWith("−∞ dBFS"))',
+      ),
     );
     await read("show(1)");
     await read("next(-3)");

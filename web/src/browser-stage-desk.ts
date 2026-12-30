@@ -229,6 +229,11 @@ export class StageDesk {
     return {
       t,
       listenerCode,
+      listenerJoin: !!listenerCode && browserStage?.listenerJoin,
+      lighting:
+        feed.snapshot && !feed.snapshot.review && t - feed.snapshotAt < 500
+          ? browserStage?.lighting
+          : undefined,
       deck,
       count: packet.count,
       frame: this.frame,

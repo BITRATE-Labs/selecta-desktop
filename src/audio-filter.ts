@@ -1,6 +1,7 @@
 import type { Song } from "./api";
 import { audioFormat } from "./track-columns.ts";
 
+import { onDevice } from "./playable-sources.ts";
 export const qualities = {
   any: "Any quality",
   lossless: "Lossless",
@@ -17,8 +18,7 @@ export function matchesAudio(
 ) {
   if (
     local &&
-    (song.unavailable ||
-      song.remote ||
+    (!onDevice(song) ||
       !song.path ||
       /^(?:https?|beatport|spotify|tidal):/i.test(song.path) ||
       (song.beatport && !["matched", "linked"].includes(song.beatport.state)))

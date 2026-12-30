@@ -1,0 +1,89 @@
+.crate:has(> .cloudLibrary) > .paneGrid {
+  visibility: hidden;
+  /* Sticky headings can set their own visibility. Hide the entire layer. */
+  opacity: 0;
+  pointer-events: none;
+}
+.cloudLibrary {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  color: var(--ink);
+  outline: none;
+}
+.cloudLibrary .selecta {
+  flex: 1;
+  overflow: auto;
+  font-size: min(1.28rem, 17px);
+  gap: 0;
+  padding: 0;
+}
+.cloudLibrary .selecta :is(input:not([type="checkbox"]), button) {
+  font-size: 1em;
+  min-height: 2em;
+}
+.cloudLibrary .selecta button {
+  padding: 0.24em 0.62em;
+}
+.cloudLibrary .selToolbar {
+  padding: 4px 6px;
+  gap: 5px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.cloudLibrary .selToolbar .joined {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.cloudLibrary .selToolbar .joined > button {
+  flex: none;
+  white-space: nowrap;
+}
+.cloudLibrary .selPanes {
+  border: 0;
+  border-radius: 0;
+  background: var(--dark);
+  grid-template-columns: clamp(14em, 24%, 30em) minmax(0, 1fr);
+}
+.cloudLibrary :is(.selLists, .selReview) {
+  padding: 0.55em;
+  gap: 0.45em;
+}
+.cloudLibrary .selTracks li {
+  padding-block: 0.32em;
+}
+.cloudLibrary .selecta > :not(.selPanes, .selToolbar) {
+  margin: 4px 8px;
+}
+.cloudLibrary .selSave label:not(.check) {
+  display: flex;
+  flex: 1 0 12em;
+  gap: 0.55em;
+  align-items: center;
+}
+.cloudLibrary .selSave input {
+  min-width: 0;
+  flex: 1;
+}
+@container browser (width < 920px) {
+  .cloudLibrary .cloudBack span,
+  .cloudLibrary .selToolbar .joined > button svg {
+    display: none;
+  }
+}
+@container browser (width < 600px) {
+  .cloudLibrary .selPanes:has(.selLists:not(:empty)):not([data-list-only]) {
+    grid-template-columns: 100%;
+    grid-template-rows: minmax(7em, 34%) minmax(9em, 1fr);
+    min-height: 18em;
+  }
+  .cloudLibrary .selLists {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}

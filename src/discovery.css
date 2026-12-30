@@ -147,6 +147,9 @@
   text-align: center;
 }
 @container shelf (width < 620px) {
+  .recommendationModes ~ .recommendationReason {
+    display: none;
+  }
   .discoveryBar:has(.recommendationModes) .heldTarget span {
     position: absolute;
     clip-path: inset(50%);

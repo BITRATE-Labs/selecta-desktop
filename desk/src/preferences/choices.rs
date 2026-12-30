@@ -69,7 +69,9 @@ fn window_key(key: &str) -> Result<&'static Value> {
             .split_once('.')
             .is_some_and(|(p, v)| preset(p) && matches!(v, "stack" | "mix" | "browse")),
         (Some("venue"), Some("simple" | "orbit"))
-        | (Some("model"), Some("FLX4" | "FLX6" | "FLX10")) => true,
+        | (Some("model"), Some("FLX2" | "FLX4" | "FLX6" | "FLX10" | "GRV6" | "400" | "1000")) => {
+            true
+        }
         (Some("deck" | "pane"), Some(index)) => {
             index.len() == 1
                 && index
@@ -97,7 +99,7 @@ fn can_start_room(v: &Value) -> bool {
     };
     v.is_null()
         || (v.as_object().is_some_and(|o| {
-            let optional = ["askLibrary", "offerTheme", "splitDecks"];
+            let optional = ["askLibrary", "offerTheme", "splitDecks", "allowCursors"];
             o.len() == 8 + optional.iter().filter(|k| o.contains_key(**k)).count()
                 && optional
                     .iter()
@@ -258,6 +260,13 @@ impl Saved {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut file: Self = serde_json::from_slice(bytes)?;
         file.values.remove("seek_timeout_ms");
+        // The old switch applied to both directions. Migrate the saved choice
+        // once so a later change to one direction never affects the other.
+        if let Some(value) = file.values.remove("room.cursors").filter(Value::is_boolean) {
+            for key in ["room.shareCursor", "room.showCursors"] {
+                file.values.entry(key).or_insert_with(|| value.clone());
+            }
+        }
         if let Some(last) = file.values.get_mut("last").and_then(Value::as_array_mut)
             && last.len() == 4
         {
@@ -601,6 +610,16 @@ impl State {
             })
         {
             saved.settle(&CHANGES);
+            store.changed(&saved);
+        }
+        // Existing Selecta presets paired Smart Snap with live loading.
+        // Leave a custom CUE mapping alone and honor an explicit opt-out.
+        if !saved.values.contains_key("phrase_call")
+            && ["snap_cue", "load.mode"]
+                .iter()
+                .all(|k| saved.values.get(*k) == Some(&Value::Bool(true)))
+        {
+            saved.set("phrase_call", &Value::Bool(true), true);
             store.changed(&saved);
         }
         let settings = saved.section::<Settings>("").repaired();

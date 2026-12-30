@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { browser, compare, controls, serve } from "./cdp.mjs";
+import { checkSeek } from "./check-seek.mjs";
 
 const root = join(import.meta.dirname, "..");
 const run = join(
@@ -115,6 +116,15 @@ async function open() {
     await delay(50);
   }
   const usable = Math.round(performance.now() - t);
+  if (
+    !(await evaluate(`(() => {
+      const mark = document.querySelector("header .brand .logo");
+      const key = new KeyboardEvent("keydown", {code:"Space", altKey:true, cancelable:true});
+      return mark?.clientWidth > 0 && !mark.closest("button, a, [tabindex]") &&
+        !document.querySelector("[data-id=window-menu]") && window.dispatchEvent(key);
+    })()`))
+  )
+    throw Error("The browser logo must not offer Windows menu controls");
   if (deployed) {
     const lib = await read("library");
     if (lib.demos.length || lib.songs.length)
@@ -185,7 +195,15 @@ try {
       s.view.board.decks[1].length > 0,
   );
   note("both loaded");
-  // B starts closed (a new deck's fader is down), with no bass.
+  if (process.argv.includes("--seek")) {
+    const deck = (await read("snapshot")).view.board.decks[0];
+    const seekMs = await checkSeek(edge.page, 0, deck.length);
+    console.log({ seekMs });
+    edge.close();
+    server?.close();
+    process.exit(0);
+  }
+  // Auto fader can open a channel during load. Close B before starting A.
   if ((await read("snapshot")).view.board.decks[1].fader > 0) await key("m");
   await evaluate(
     `document.querySelector('section[aria-label="Mixer channel 2"] [role=slider][aria-label="Low"]').focus(); true`,
@@ -382,12 +400,17 @@ check(on(result.score.b_play_bar, 16), "B did not start on bar 16");
 const matches = (moves, expected) =>
   moves.length === expected.length &&
   expected.every(([bar, v], n) => on(moves[n][0], bar) && moves[n][1] === v);
+// As with the initial EQ setting below, distinguish the setup gesture from
+// the performance. The snapshot and measured audio also check B starts shut.
 check(
-  matches(result.score.b_fader_bars, [
-    [32, 1],
-    [40, 0],
-    [44, 1],
-  ]),
+  matches(
+    result.score.b_fader_bars.filter(([bar]) => bar >= 0),
+    [
+      [32, 1],
+      [40, 0],
+      [44, 1],
+    ],
+  ),
   "B fader moves are not on bars 32, 40 and 44",
 );
 // Ignore the initial setting of B's low EQ before A starts.

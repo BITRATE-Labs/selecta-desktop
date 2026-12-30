@@ -136,14 +136,14 @@ export class WaveOverlay {
       this.widestLabel = 0;
     }
     if (resize || previous.sections !== lane.sections) this.measure(ctx, lane);
-    const changed = !previous || !sameOverlay(lane, previous);
-    if (
+    const changed =
       resize ||
-      changed ||
       previous.w !== lane.w ||
-      previous.span !== lane.span
-    )
-      this.window = undefined;
+      previous.span !== lane.span ||
+      previous.length !== lane.length ||
+      previous.scale !== lane.scale ||
+      !sameOverlay(lane, previous);
+    if (changed) this.window = undefined;
     return changed;
   }
 
@@ -488,8 +488,9 @@ function paintNotes(view: View, notes: Tag[]) {
   }
 }
 
-function pointColor({ art, hot }: Point) {
+function pointColor({ art, ink, hot }: Point) {
   if (art) return cueColor(art.ink);
+  if (ink) return cueColor(ink);
   return hot ? "#ffa849" : "#ff516d";
 }
 

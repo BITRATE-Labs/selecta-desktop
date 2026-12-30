@@ -1,7 +1,31 @@
 .playPulse {
   display: none;
 }
+.playRing .pauseHint {
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 15% 13%;
+  border-radius: 4px;
+  background: #082c2340;
+  opacity: 0;
+}
+[data-transport="traditional"] .playRing .pauseHint {
+  inset: 15%;
+  border-radius: 50%;
+}
+.playRing.play.lit:enabled:is(:hover, :focus-visible) > svg {
+  opacity: 0;
+}
+.playRing.play.lit:enabled:is(:hover, :focus-visible) .pauseHint {
+  opacity: 1;
+}
 @media (prefers-reduced-motion: no-preference) {
+  .playRing.play.lit > svg,
+  .playRing .pauseHint {
+    transition: opacity 110ms ease-out;
+  }
   /* The soft edge follows the button, including the corners. Only the
      light underneath moves, so the triangle and the hit target stay put. */
   .playPulse {
@@ -12,32 +36,36 @@
     overflow: hidden;
     container-type: size;
     pointer-events: none;
-    --spill: #000 1.5px, #000e 6%, #0006 15%, #0001 25%, transparent 35%;
-    mask-image:
-      linear-gradient(to bottom, var(--spill)),
-      linear-gradient(to top, var(--spill)),
-      linear-gradient(to right, var(--spill)),
-      linear-gradient(to left, var(--spill));
+  }
+  .playPulse::after {
+    content: "";
+    position: absolute;
+    inset: clamp(5px, 14cqmin, 9px);
+    border-radius: inherit;
+    background: var(--light);
+    box-shadow: 0 0 4px 1px var(--light);
   }
   .playGlint {
     position: absolute;
-    inset: 50% auto auto 50%;
-    margin: -72cqmax;
-    width: 144cqmax;
-    height: 144cqmax;
-    background: conic-gradient(
-      transparent 0turn 0.46turn,
-      #94ffce26 0.55turn,
-      #afffd85c 0.64turn,
-      #c4ffdc80 0.71turn,
-      #d2ffedce 0.78turn,
-      #faffff 0.818turn,
-      #fff 0.85turn,
-      #d1ffedb0 0.868turn,
-      #a0ffe143 0.894turn,
-      transparent 0.93turn
-    );
+    inset: 0;
     animation: sweepPlay 1800ms linear infinite;
+  }
+  .playGlint::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 50%;
+    width: clamp(5px, 12cqmin, 10px);
+    height: 76cqmax;
+    translate: -50% 0;
+    rotate: -77deg;
+    transform-origin: 50% 100%;
+    background: white;
+    box-shadow:
+      -4px 0 6px 2px #ffffffb0,
+      -10px 0 10px 4px #ffffff55,
+      -20px 0 14px 7px #ffffff26,
+      2px 0 4px 0 #ffffff90;
   }
   .playRing.play:has(.playPulse) > svg {
     position: relative;

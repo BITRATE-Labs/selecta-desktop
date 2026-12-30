@@ -93,9 +93,61 @@ pub(super) fn opening_tick(peaks: &[[u8; 4]], stride: usize, step: f64) -> Optio
     Some((((i * stride) as f64 + DELAY) * RES as f64 / step).round() as usize % RES)
 }
 
+pub(super) fn confirmed(
+    data: &[Band],
+    period: f64,
+    step: f64,
+    tick: usize,
+    pulse: f32,
+    downbeat: f32,
+) -> bool {
+    if downbeat <= 0.075 || pulse < 0.12 {
+        return false;
+    }
+    let size = data.len() / 3;
+    let offsets = std::array::from_fn(|i| {
+        let at = i * size;
+        let (x, strength) = phases(&data[at..at + size], period, None);
+        let delta = at as f64 / period + (x as f64 - tick as f64) / RES as f64;
+        let seconds = (delta - delta.round()).abs() * step / HZ;
+        (strength, seconds)
+    });
+    consistent(offsets, pulse, downbeat)
+}
+
+fn consistent(offsets: [(f32, f64); 3], pulse: f32, downbeat: f32) -> bool {
+    let votes = |min, max| {
+        offsets
+            .iter()
+            .filter(|&&(strength, error)| strength >= min && error < max)
+            .count()
+    };
+    if pulse >= 0.13 {
+        return votes(0.2, 0.020) >= 2;
+    }
+    // A less regular pattern can still keep excellent time. Require a clear
+    // bar, three strong sections in phase and two within half the tolerance.
+    downbeat > 0.15 && votes(0.3, 0.020) == 3 && votes(0.3, 0.010) >= 2
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marginal_pulse_needs_stronger_independent_evidence() {
+        let mut offsets = [(0.7, 0.002), (0.4, 0.004), (0.5, 0.018)];
+        assert!(consistent(offsets, 0.125, 0.2));
+        assert!(!consistent(offsets, 0.125, 0.1));
+        offsets[1].1 = 0.013;
+        assert!(!consistent(offsets, 0.125, 0.2));
+        offsets[1].1 = 0.003;
+        offsets[2].0 = 0.25;
+        assert!(!consistent(offsets, 0.125, 0.2));
+        offsets[2] = (0.8, 0.024);
+        assert!(!consistent(offsets, 0.125, 0.2));
+        assert!(consistent(offsets, 0.2, 0.1));
+    }
 
     #[test]
     fn a_close_offbeat_loses_to_a_clear_opening_but_a_pickup_cannot_move_a_strong_beat() {

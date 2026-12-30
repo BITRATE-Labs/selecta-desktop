@@ -345,8 +345,12 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
         false
     );
     // Restart only after a real request, and not after a refused close.
-    let restart = json!({"action":"restart"});
+    let restart = json!({"action":"restart","digest":u.settings()["update"]["digest"]});
     assert!(!u.relaunch().unwrap());
+    let mut stale = restart.clone();
+    stale["digest"] = json!("superseded");
+    assert!(u.handle(&stale, idle).is_err());
+    assert!(!u.restarting());
     u.handle(&restart, idle).unwrap();
     u.keep_running();
     assert!(!u.relaunch().unwrap());
@@ -363,6 +367,87 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
         f.store.pending().is_none(),
         "cancel lasts through the next poll"
     );
+}
+
+#[test]
+fn local_update_stages_during_a_take_and_only_saves_the_confirmed_session() -> Result<()> {
+    use selecta_engine::{
+        Actor, BLOCK, Output,
+        take::{History, Recorder},
+    };
+    use std::sync::Arc;
+
+    for automatic in [true, false] {
+        let f = Fixture::new();
+        let (updates, release, _) = f.transfer_case();
+        let root = f.dir.path();
+        // The tray fixture has no devices or services. Its only update source
+        // is the signed package in this temporary directory.
+        let mut desk =
+            crate::Desk::open(root.join("Data"), root.into(), "auto-update".into(), true)?;
+        Arc::get_mut(&mut desk).unwrap().updates = updates;
+        let live = desk.mode.lock().session()?.live.clone();
+        let key = "take-1000-aaaa";
+        let folder = root.join(key);
+        {
+            let mut rec =
+                Recorder::prepare_session(folder.clone(), true, false, Actor::Solo, automatic)?;
+            let mut live = live.lock();
+            rec.attach(&live.mix);
+            rec.flag();
+            live.recorder = Some(rec);
+            live.render(&mut [Output::default(); BLOCK]);
+            live.mix.board.decks[0].playing = !automatic;
+        }
+        let digest = release.selection();
+        desk.dispatch(json!({"cmd":"updates","action":"policy","policy":"auto"}))?;
+        desk.dispatch(json!({"cmd":"updates","action":"startup"}))?;
+        let deferred =
+            desk.dispatch(json!({"cmd":"updates","action":"download","duringSession":true}))?;
+        assert_eq!(deferred["deferred"], true, "automatic transfer still waits");
+        let staged = desk.dispatch(
+            json!({"cmd":"updates","action":"prepare","digest":digest,"duringSession":true}),
+        )?;
+        assert_eq!(staged["pending"], true);
+        assert!(live.lock().recorder.is_some());
+        assert!(!desk.updates.restarting());
+
+        let mut restart =
+            json!({"cmd":"updates","action":"restart","digest":digest,"whenIdle":false});
+        assert!(desk.dispatch(restart.clone()).is_err());
+        let decks = live
+            .lock()
+            .mix
+            .board
+            .decks
+            .map(|d| (d.id, d.rev, d.starts, d.playing));
+        restart["endSession"] = json!({"decks":decks,"recording":[key,!automatic]});
+        assert!(
+            desk.dispatch(restart.clone()).is_err(),
+            "different kind of take"
+        );
+        restart["endSession"]["recording"] = json!(["take-1001-bbbb", automatic]);
+        assert!(desk.dispatch(restart.clone()).is_err(), "different take");
+        assert!(!desk.updates.restarting());
+        restart["endSession"]["recording"] = json!([key, automatic]);
+        desk.dispatch(restart.clone())?;
+        let intent = desk.updates.restart_request().unwrap();
+        live.lock().mix.board.decks[1].starts += 1;
+        assert!(
+            desk.finish_update_session(&intent).is_err(),
+            "late controller action"
+        );
+        desk.updates.keep_running();
+        assert!(live.lock().recorder.is_some());
+        assert!(!folder.join("take.json").exists());
+        restart["endSession"]["decks"][1][2] = json!(live.lock().mix.board.decks[1].starts);
+        desk.dispatch(restart)?;
+        desk.finish_update_session(&desk.updates.restart_request().unwrap())?;
+        assert!(live.lock().recorder.is_none());
+        assert!(folder.join("take.json").is_file());
+        History::open(&folder)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -393,10 +478,10 @@ fn automatic_transfer_yields_to_the_set_and_uses_the_original_notice() {
     assert!(!interrupted["busy"].as_bool().unwrap());
     assert!(f.store.pending().is_none());
     assert_eq!(u.handle(&download, idle).unwrap()["pending"], true);
-    assert!(
-        u.handle(&json!({"action":"restart","whenIdle":true}), || false)
-            .is_err()
-    );
+    for when_idle in [true, false] {
+        let restart = json!({"action":"restart","whenIdle":when_idle,"digest":u.settings()["update"]["digest"]});
+        assert!(u.handle(&restart, || false).is_err());
+    }
     assert!(!u.restarting());
 }
 

@@ -7,13 +7,10 @@ mod tests;
 
 use super::{snapshot::Index, *};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, io::Read};
+use std::collections::HashSet;
 
-const DATABASE: &str = "VirtualDJ_Database";
+use selecta_desk::virtualdj::{self as vdj, DATABASE, MAX_DATABASE, MAX_LIST};
 const FILE: &str = "database.xml";
-const LIST: &str = "VirtualFolder";
-const MAX_DATABASE: u64 = 512 * 1024 * 1024;
-const MAX_LIST: u64 = 32 * 1024 * 1024;
 
 fn hash(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
@@ -254,7 +251,7 @@ fn inventory(db: &Path, others: &[PathBuf]) -> Result<Inventory> {
     };
     lists.sources.sort();
     let mut digest = Sha256::new();
-    digest.update(b"virtualdj-library-2\0");
+    digest.update(b"virtualdj-library-3\0");
     for home in &unread {
         digest.update(b"unread\0");
         digest.update(home.as_os_str().as_encoded_bytes());
@@ -280,117 +277,13 @@ pub fn fingerprint(db: &Path) -> Result<String> {
     Ok(inventory(db, &companions(db))?.stamp)
 }
 
-// Reports the root attributes. Song callbacks run at the closing tag so a
-// large database does not retain a second copy of every track's XML.
-fn xml(
-    file: &Path,
-    expected: &str,
-    mut emit: impl FnMut(song::Raw) -> Result<()>,
-) -> Result<Option<Fields>> {
-    let limit = if expected == DATABASE {
-        MAX_DATABASE
-    } else {
-        MAX_LIST
-    };
+fn database(file: &Path, emit: impl FnMut(vdj::Raw) -> Result<()>) -> Result<Option<Fields>> {
     let source = fs::File::open(file)?;
     ensure!(
-        source.metadata()?.len() <= limit,
+        source.metadata()?.len() <= MAX_DATABASE,
         "This VirtualDJ file is too large to import"
     );
-    let mut reader = Reader::from_reader(BufReader::new(source.take(limit + 1)));
-    let mut buf = Vec::new();
-    let mut root = None;
-    let mut depth = 0_usize;
-    let mut row = None::<song::Raw>;
-    let mut comment = false;
-    let row_name = if expected == DATABASE { "Song" } else { "song" };
-    loop {
-        let event = reader.read_event_into(&mut buf)?;
-        ensure!(
-            reader.buffer_position() <= limit,
-            "VirtualDJ file grew during import"
-        );
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(ref tag) | Event::Empty(ref tag) => {
-                let key = tag.name();
-                let name = key.as_ref();
-                ensure!(depth < 32, "VirtualDJ XML is too deeply nested");
-                if depth == 0 {
-                    ensure!(root.is_none(), "Multiple XML roots");
-                    // Filters, favorite folders and other live views.
-                    if expected == LIST && name != LIST && name.ends_with("Folder") {
-                        return Ok(None);
-                    }
-                    ensure!(name == expected, "Expected VirtualDJ {expected} XML");
-                    root = Some(fields(tag)?);
-                } else if depth == 1 && name == row_name {
-                    row = Some(song::Raw {
-                        attrs: fields(tag)?,
-                        ..Default::default()
-                    });
-                    if empty {
-                        emit(row.take().unwrap())?;
-                    }
-                } else if depth == 2
-                    && expected == DATABASE
-                    && let Some(song) = &mut row
-                {
-                    match name {
-                        "Tags" => song.tags = fields(tag)?,
-                        "Infos" => song.infos = fields(tag)?,
-                        "Scan" => song.scan = fields(tag)?,
-                        "Poi" => song.point(fields(tag)?)?,
-                        "Comment" => comment = !empty,
-                        _ => (),
-                    }
-                }
-                if !empty {
-                    depth += 1;
-                }
-            }
-            Event::End(_) => {
-                depth = depth.checked_sub(1).context("Unbalanced VirtualDJ XML")?;
-                if depth == 2 {
-                    comment = false;
-                } else if depth == 1
-                    && let Some(song) = row.take()
-                {
-                    emit(song)?;
-                }
-            }
-            Event::DocType(_) => bail!("VirtualDJ XML cannot have a document type"),
-            Event::CData(_) | Event::GeneralRef(_) if depth == 0 => {
-                bail!("Unexpected data outside VirtualDJ XML")
-            }
-            Event::Text(ref text) if depth == 0 => {
-                ensure!(
-                    text.xml10_content().trim().is_empty(),
-                    "Unexpected text outside VirtualDJ XML"
-                );
-            }
-            Event::Eof => break,
-            _ if comment && depth == 3 => {
-                let text = &mut row.as_mut().context("Missing song")?.comment;
-                match event {
-                    Event::Text(s) => text.push_str(&s.xml10_content()),
-                    Event::CData(s) => text.push_str(&s.xml10_content()),
-                    Event::GeneralRef(s) => {
-                        let reference = format!("&{};", s.xml10_content());
-                        text.push_str(&quick_xml::escape::unescape(&reference)?);
-                    }
-                    _ => (),
-                }
-            }
-            _ => (),
-        }
-        buf.clear();
-    }
-    ensure!(
-        root.is_some() && depth == 0,
-        "Incomplete VirtualDJ XML. Refresh after saving."
-    );
-    Ok(root)
+    vdj::xml(source, DATABASE, emit)
 }
 
 /// Songs by file name and size. `None` when several songs share both.
@@ -417,6 +310,7 @@ fn reference(index: &mut Index, moved: &Moved, row: &Fields) -> Option<String> {
     }
     // VirtualDJ also finds a moved file by its name and size.
     if found.is_none()
+        && vdj::local_reference(path)
         && let Some(Some(key)) = size
             .and_then(|n| moved_key(path, n))
             .and_then(|k| moved.get(&k))
@@ -488,7 +382,7 @@ fn read_all(
         let mut songs = HashMap::<String, Exported>::new();
         let mut skipped = 0;
         let mut cancelled = false;
-        let result = xml(source, DATABASE, |mut raw| {
+        let result = database(source, |mut raw| {
             if songs.len().is_multiple_of(64) {
                 progress(0, 0).inspect_err(|_| cancelled = true)?;
             }
@@ -506,7 +400,7 @@ fn read_all(
             }
             match songs.entry(key) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(raw.export(&mut checked));
+                    entry.insert(song::export(raw, &mut checked));
                 }
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
                     entry.get_mut().issue =

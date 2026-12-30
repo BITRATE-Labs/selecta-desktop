@@ -22,7 +22,10 @@ export const updates = `if(ask.has("update")){
     if(held&&a?.req?.cmd==="library")await held;
     return original(cmd,a);
   };
-  if(ask.has("recording"))snap.record=[48000,true,true,false,0];
+  if(ask.has("recording")){
+    snap.record=[48000,true,true,false,0];
+    snap.recordings={...snap.recordings,active:"take-1",automatic:ask.has("automatic")};
+  }
   if(ask.has("inroom"))joinRoom();
   const actions=window.updateCalls=[];
   const report=()=>{
@@ -50,8 +53,13 @@ export const updates = `if(ask.has("update")){
     if(a==="download"&&up.deferred)return transfer(false);
     if(a==="prepare"){
       if(req.digest!==up.update.digest)throw "Wrong release";
+      if(snap.record&&!req.duringSession)throw "Recording in progress";
       if(up.downloaded)up.pending=true;
       else return transfer(true);
     }
-    if(a==="restart")window.restarted=true;
+    if(a==="restart"){
+      if(req.digest!==up.update.digest)throw "Wrong release";
+      window.approvedSession=req.endSession;
+      window.restarted=true;
+    }
     return {...up}}}`;

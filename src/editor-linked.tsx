@@ -1,7 +1,11 @@
-import { useState } from "react";
-import { linkedCues } from "./linked-cues";
-import { clock, type Deck, type Marks, type Song } from "./api";
+import { compareGrids, gridDifference } from "./editor-time";
+import { gridKey, gridReview, reviews } from "./grid-review";
+import type { TrackFields } from "./track-editor";
+import { useState, useSyncExternalStore } from "react";
+import { linkedCues, projectCues } from "./linked-cues";
+import { clock, HZ, type Deck, type Marks, type Song } from "./api";
 import { gridHint } from "./room-cues";
+import { Pop } from "./pop";
 
 function sameGrid(
   marks: Marks,
@@ -17,9 +21,12 @@ function alignToGrid(
   raw: Marks,
   usingDraft: boolean,
   savedGrid: boolean,
+  length: number,
 ) {
   if (usingDraft) return linkedCues(song, raw, "suggested");
   if (savedGrid) return linkedCues(song, raw, "current");
+  const moved = projectCues(song.source?.cue_grid, raw, length);
+  if (moved) return linkedCues(song, raw, moved);
 }
 
 export function linkedDraft(
@@ -37,7 +44,7 @@ export function linkedDraft(
   const usingDraft = beforePreview && sameGrid(raw, draft);
   const restoring = sourcePreview && sameGrid(raw, sourceGrid);
   const savedGrid = hasGrid && sameGrid(raw, d.marks);
-  const canAlign = alignToGrid(song, raw, usingDraft, savedGrid);
+  const canAlign = alignToGrid(song, raw, usingDraft, savedGrid, d.length);
   const original = song.mine?.linked_grid && linkedCues(song, raw, "original");
   const align = timing === "align" || (!timing && usingDraft);
   const adjusted = align
@@ -51,12 +58,76 @@ export function linkedDraft(
         cue: !editedCue ? adjusted.marks.cue : raw.cue,
       }
     : raw;
-  return { marks, adjusted, usingDraft, restoring, canAlign, original, align };
+  const ask = !!canAlign && !usingDraft && !savedGrid && !restoring && !timing;
+  return {
+    marks,
+    adjusted,
+    usingDraft,
+    restoring,
+    canAlign,
+    original,
+    align,
+    ask,
+  };
+}
+
+export function CueReview({
+  cues,
+  cancel,
+  confirm,
+}: {
+  cues: NonNullable<ReturnType<typeof linkedDraft>["canAlign"]>;
+  cancel: () => void;
+  confirm: (mode: "align" | "keep") => void;
+}) {
+  const { count, halfBeat } = cues;
+  return (
+    <Pop title="Align Rekordbox cues?" close={cancel}>
+      <div className="reviewCueTimes">
+        <p>
+          {count === 1 ? "One cue can move" : count + " cues can move"} with the
+          new grid.
+          {!!halfBeat && (
+            <>
+              {" "}
+              {halfBeat === 1 ? "One is" : halfBeat + " are"} about half a beat
+              off.
+            </>
+          )}{" "}
+          Manually edited and off-beat cues stay where they are.
+        </p>
+        <div>
+          <button
+            type="button"
+            className="bare"
+            data-id="cue-back"
+            onClick={cancel}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            data-id="cue-keep"
+            onClick={() => confirm("keep")}
+          >
+            Keep times and save
+          </button>
+          <button
+            type="button"
+            className="primary"
+            data-id="cue-align-save"
+            onClick={() => confirm("align")}
+          >
+            Align and save
+          </button>
+        </div>
+      </div>
+    </Pop>
+  );
 }
 
 export function GridSource({ song, d }: { song: Song; d: Deck }) {
   const draft = song.analysis;
-  const { id } = song;
   const hasGrid = d.has_grid || !!song.onGrid;
   return (
     <div className="gridSource" data-id="grid-source">
@@ -73,9 +144,6 @@ export function GridSource({ song, d }: { song: Song; d: Deck }) {
         <span>
           Selecta estimate · <strong>{draft.bpm} BPM</strong>
         </span>
-      )}
-      {/^[0-9a-f]{64}$/i.test(id) && (
-        <code data-hint={"Audio ID · " + id}>Audio ID {id.slice(0, 12)}</code>
       )}
     </div>
   );
@@ -98,7 +166,6 @@ export function LinkedTiming({
   const { adjusted, canAlign, original, align } = links;
   return (
     <>
-      {" "}
       {(canAlign || original) && (
         <div
           className="gridMarkerChoice"
@@ -106,9 +173,16 @@ export function LinkedTiming({
           aria-label="Rekordbox cue timing"
         >
           <strong>Rekordbox cues</strong>
+          {!!canAlign?.halfBeat && !adjusted && (
+            <span className="cueOffset" data-id="cue-offset">
+              {canAlign.halfBeat}{" "}
+              {canAlign.halfBeat === 1 ? "cue is" : "cues are"} about half a
+              beat off this grid
+            </span>
+          )}
           <button
             type="button"
-            aria-pressed={!adjusted}
+            aria-pressed={!adjusted && !links.ask}
             disabled={busy}
             onClick={() => chooseTiming("keep")}
           >
@@ -172,6 +246,94 @@ export function OriginalGrid({
         onClick={toggleSource}
       >
         {active ? "Undo preview" : "Preview original"}
+      </button>
+    </div>
+  );
+}
+
+function useGridReview(
+  song: Song,
+  d: Deck,
+  fields: TrackFields["fields"],
+  marks: Marks,
+  beforePreview: TrackFields["beforePreview"],
+) {
+  const draft = song.analysis;
+  const hasGrid = d.has_grid || !!song.onGrid;
+  useSyncExternalStore(reviews.subscribe, reviews.snapshot);
+  const suggestion =
+    draft &&
+    (!hasGrid || compareGrids(d.marks, draft, HZ)) &&
+    !reviews.kept(song.id, { key: gridKey(draft) })
+      ? draft
+      : undefined;
+  const own = beforePreview
+    ? {
+        ...beforePreview,
+        bpm: Number(beforePreview.bpm),
+        grid: Math.round(Number(beforePreview.grid) * HZ),
+      }
+    : marks;
+  const difference =
+    gridReview(song, own, HZ)?.detail ??
+    (draft && (hasGrid || fields.gridSet)
+      ? gridDifference(own, draft, HZ)
+      : undefined);
+  return { hasGrid, suggestion, difference };
+}
+
+export function ReviewGrid({
+  edit,
+  song,
+  d,
+  busy,
+}: {
+  edit: TrackFields;
+  song: Song;
+  d: Deck;
+  busy: boolean;
+}) {
+  const {
+    fields,
+    beforePreview,
+    togglePreview,
+    timing: { marks },
+  } = edit;
+  const { suggestion, difference, hasGrid } = useGridReview(
+    song,
+    d,
+    fields,
+    marks,
+    beforePreview,
+  );
+  if (!suggestion || edit.original) return null;
+  return (
+    <div className="gridDraft">
+      {beforePreview && <strong>Previewing Selecta grid</strong>}
+      <span>
+        {difference ??
+          suggestion.bpm + " BPM · Downbeat " + clock(suggestion.grid, true)}
+      </span>
+      <button
+        type="button"
+        data-id="grid-keep"
+        disabled={busy}
+        // Saves the choice.
+        data-agent-confirm
+        onClick={() => {
+          if (beforePreview) togglePreview();
+          reviews.keep(song.id, { key: gridKey(suggestion) });
+        }}
+      >
+        {hasGrid ? "Keep grid" : "Keep BPM"}
+      </button>
+      <button
+        type="button"
+        data-id="grid-preview"
+        disabled={busy}
+        onClick={togglePreview}
+      >
+        {beforePreview ? "Undo preview" : "Preview grid & markers"}
       </button>
     </div>
   );

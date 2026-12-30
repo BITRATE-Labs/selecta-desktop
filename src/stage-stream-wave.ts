@@ -1,8 +1,8 @@
 import { dark, face, fit, ink, type Ctx } from "./stage-canvas";
 import type { DeckView, Scene } from "./stage-draw";
-import type { Layout, Zone } from "./stage-layout";
+import { defaultWaveBackground, type Layout, type Zone } from "./stage-layout";
 import { deckInk, nowPlaying } from "./stage-now-playing";
-import { DeckWave } from "./stage-wave";
+import { DeckWave, waveBackdrop } from "./stage-wave";
 
 // A draft and the two sides of a Take may all use the same layer id.
 // Keep at most two scroll tiles per layer, released with its parsed layout.
@@ -74,6 +74,7 @@ function caption(
   color: string,
   cache: Caption[],
   row: number,
+  backing: number,
 ) {
   const size = Math.min(w * 0.023, h * 0.74);
   const name = d.title?.trim();
@@ -90,11 +91,12 @@ function caption(
     line = cache[row] = { name, font, width: w, title, end };
   }
   const { title, end } = line;
-  const shade = ctx.createLinearGradient(end, 0, end + w * 0.085, 0);
-  shade.addColorStop(0, "#060b14fa");
-  shade.addColorStop(1, "#060b1400");
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, end + w * 0.085, h);
+  if (backing) {
+    const shade = ctx.createLinearGradient(end, 0, end + w * 0.085, 0);
+    shade.addColorStop(0, "#060b14fa");
+    shade.addColorStop(1, "#060b1400");
+    waveBackdrop(ctx, backing, shade, 0, 0, end + w * 0.085, h);
+  }
   ctx.fillStyle = color;
   ctx.fillRect(inset / 2, (h - size) / 2, inset / 5, size);
   ctx.fillStyle = ink;
@@ -145,8 +147,10 @@ export function streamWave(
   const scale = s.monitorScale ?? 1;
   const width = Math.max(1, Math.min(1920, Math.ceil(Math.floor(w) * scale)));
   const height = Math.max(1, Math.min(160, Math.ceil(trace * scale)));
-  ctx.fillStyle = "#040913bf";
-  ctx.fillRect(0, 0, w, h);
+  const normal = defaultWaveBackground(zone.waveStyle);
+  const alpha = zone.waveBackground ?? normal;
+  const backing = Math.min(1, alpha / normal);
+  waveBackdrop(ctx, alpha, "#040913", 0, 0, w, h);
   ctx.save();
   for (const [i, d] of tracks.entries()) {
     const { titleColor } = deckInk(layout, d.index);
@@ -161,8 +165,7 @@ export function streamWave(
       "deck",
     );
     ctx.drawImage(image, 0, inset, w, trace);
-    ctx.fillStyle = "#02071655";
-    ctx.fillRect(0, 0, w / 2, row);
+    waveBackdrop(ctx, backing, "#02071655", 0, 0, w / 2, row);
     if (zone.titles !== "never") {
       if (
         layout.streamPreset &&
@@ -186,10 +189,10 @@ export function streamWave(
           const width = w * 0.26;
           const height = Math.min(width * 0.195, row);
           ctx.translate(w * 0.035, (row - height) / 2);
-          nowPlaying(ctx, [d], width, height, layout);
+          nowPlaying(ctx, [d], width, height, layout, backing);
           ctx.restore();
         }
-      } else caption(ctx, d, w, row, titleColor, strip.captions, i);
+      } else caption(ctx, d, w, row, titleColor, strip.captions, i, backing);
     }
     ctx.translate(0, row);
   }

@@ -265,9 +265,9 @@ impl Mixer {
         let (mut sample, processed) =
             feed.beat_effect(&mut self.beat_delays[i], b.beat_fx, routing, i, routed);
         let scratch_gain = if d.jog.pointer {
-            const GAIN: f32 = 0.25;
-            sample = sample.map(|x| x * GAIN);
-            GAIN
+            let gain = d.jog.pointer_gain();
+            sample = sample.map(|x| x * gain);
+            gain
         } else {
             1.
         };

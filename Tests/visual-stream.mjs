@@ -87,6 +87,12 @@ export async function checkStream({ suite, desk, open, asked, says, token }) {
   await expect('!!document.querySelector(".vjDesk:not(.vjHidden)")');
   await click(editor);
   await expect(checkbox + ".checked===true");
+  await click('.vlWork [data-id="stream-join"]');
+  await expect(ready);
+  same(requests("listener_link").length, 1);
+  const openDex = await says("listener_link", () => click(".vlWork .vjTake"));
+  same([openDex.code, openDex.join], [code, true]);
+  await expect(checkbox + ".disabled===false");
   // Revoke on room switch even when both rooms are publicly listed.
   const change = await says("listener_link", () =>
     e('snap.room.public_id="b".repeat(64);snap.token++'),
@@ -114,5 +120,5 @@ export async function checkStream({ suite, desk, open, asked, says, token }) {
   await expect(checkbox + ".disabled");
   same(await e(checkbox + ".checked"), false);
   same(await e('!!document.querySelector(".vlScene .streamPreview")'), false);
-  same(requests("take").length, 4);
+  same(requests("take").length, 5);
 }

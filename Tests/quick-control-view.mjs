@@ -64,6 +64,14 @@ async function setupLayout(page) {
       outside:bounds.top<0 || bounds.left<0 || bounds.right>innerWidth || bounds.bottom>innerHeight ||
         button.bottom>bounds.bottom };
   })()`);
+  if (layout.clipped || layout.outside) {
+    await shot("failed-step-" + page);
+    console.log(
+      await e(
+        `[document.querySelector("dialog[open]"),document.querySelector(".setupPage"),...document.querySelector(".setupPage").children].map(el=>[el.className,el.clientWidth,el.scrollWidth,el.clientHeight,el.scrollHeight])`,
+      ),
+    );
+  }
   assert.deepEqual(
     layout,
     { clipped: false, outside: false },
@@ -163,9 +171,16 @@ async function express(id, preferred) {
     `!document.querySelector('dialog[open]') && byId('autoplay').disabled===${!preferred}`,
   );
   assert.deepEqual(
-    await e(`[snap.deck_settings.smart_load, !!snap.deck_settings.snap_cue, !!snap.deck_settings.solo_fader,
+    await e(`[snap.deck_settings.smart_load, !!snap.deck_settings.snap_cue, !!snap.deck_settings.solo_fader, !!snap.deck_settings.phrase_call,
       document.querySelector(".deck .transport").dataset.transport, localStorage.getItem("selecta-setup-v1")]`),
-    [preferred, preferred, preferred, preferred ? "snap" : "wide", "done"],
+    [
+      preferred,
+      preferred,
+      preferred,
+      preferred,
+      preferred ? "snap" : "wide",
+      "done",
+    ],
   );
   assert.equal(await e("sent.length"), 0);
 }

@@ -9,7 +9,7 @@ import {
   readingTime,
 } from "../src/transport-view.ts";
 import { DeskRefresh } from "../src/desk-view.ts";
-import { chase, SCRUB_MAX, SCRUB_MULTIPLIER } from "../src/scratch.ts";
+import { pointerTravel } from "../src/scratch.ts";
 import { checkRoomLoad } from "./player.mjs";
 const head = {
   id: "cut",
@@ -313,111 +313,33 @@ for (const fault of [
     assert.AssertionError,
   );
 
-// The detail drag is a position target: a still pointer stops the music, and
-// every dragged pixel is paid in full, even past the speed clamp.
+// Pointer distance, including the last movement before release, is applied
+// once. These positions remain independent of delayed transport readings.
 {
-  const fpp = 180;
-  const run = (moves) => {
-    const travel = chase(240000, 480000, fpp, 48000);
-    let moved = 0,
-      top = 0,
-      speed = 0;
-    for (let t = 0; t < 400; t++) {
-      travel.drag(moves[t] ?? 0);
-      // The engine ran the last speed for 17 ms of a 16 ms prediction.
-      moved += (speed * 48000 * 17) / 1000;
-      speed = travel.tick(17, 20);
-      top = Math.max(top, Math.abs(speed));
-    }
-    return { moved, top, speed };
-  };
-  const slow = run(Array(50).fill(-4));
-  assert.ok(Math.abs(slow.moved + 200 * fpp * SCRUB_MULTIPLIER) < 1);
-  assert.ok(slow.top < 1 && slow.speed === 0);
-  const flick = run([300, 300, 300]);
-  assert.ok(Math.abs(flick.moved - 900 * fpp * SCRUB_MULTIPLIER) < 1);
-  assert.equal(flick.top, SCRUB_MAX);
-  assert.equal(flick.speed, 0);
-  // Held still far from the grab: nothing owed, nothing moves.
-  const held = chase(240000, 480000, fpp, 48000);
-  held.drag(-400);
-  for (let t = 0; t < 100; t++) held.tick(17, 20);
-  const still = [0, 1, 2].map(() => held.tick(17, 20));
-  assert.deepEqual(still, [0, 0, 0]);
-  // Owing past the start of the track would only leave a dead zone.
-  const edge = chase(1000, 480000, fpp, 48000);
-  edge.drag(-500);
-  assert.equal(edge.owed, -1000);
-  edge.drag(500);
-  assert.equal(edge.owed, 500 * fpp - 1000);
-  // A fast rewind can outrun the 7x audio preview. Pointerup includes the
-  // final movement even when no animation frame ran for it.
-  const rewind = chase(310000, 480000, 400, 48000);
-  rewind.drag(-400);
-  assert.equal(rewind.tick(16, 20), -SCRUB_MAX);
-  assert.equal(rewind.finish(-80), 118000);
-  assert.equal(rewind.finish(-2000), 0);
-  assert.equal(rewind.finish(2000), 479999);
-
-  // The track keeps playing between pointer-down and the drag threshold.
-  // A 4 ms dispatch delay also lets the previous speed run into each tick.
-  const playing = chase(head.pos, wave.length, fpp, 48000);
-  playing.drag(40);
-  let actual = head.pos + 80 * 48,
-    previous = 1;
-  for (let t = 0; t < 24; t++) {
-    const report = anchor(
-      undefined,
-      tick(t * 768, {
-        pos: actual - previous * 48 * 3,
-        speed: previous,
-        remaining: t ? 4000 : 0,
-      }),
-      100 + t * 16 - 3,
-    );
-    const rendered = atScreen(report, wave, 100 + t * 16);
-    assert.ok(Math.abs(rendered - actual) < 0.01);
-    const speed = playing.tick(16, 20, { ...report.decks[0], pos: rendered });
-    actual += 48 * (previous * 4 + speed * 12);
-    previous = speed;
-  }
-  assert.ok(
-    Math.abs(actual - (head.pos + 40 * fpp)) < 1,
-    "a held drag must settle at the grabbed frame despite ongoing playback",
-  );
-  assert.equal(previous, 0);
-  // A blocked renderer can miss the entire mixer lease. A fresh report
-  // after expiry can show normal playback or a stationary deck.
-  const stalled = chase(head.pos, wave.length, fpp, 48000);
-  stalled.drag(40);
-  assert.equal(stalled.tick(16, 20), SCRUB_MAX);
-  const stopped = { pos: head.pos + 40 * fpp, speed: 0, remaining: 0 };
-  assert.equal(
-    stalled.tick(208, 90, stopped),
-    0,
-    "a delayed tick must not reverse from the target",
-  );
-  const stale = chase(head.pos, wave.length, fpp, 48000);
-  stale.drag(40);
-  stale.tick(16, 20);
-  assert.equal(
-    stale.tick(200, 90),
-    0,
-    "hold instead of extrapolating beyond the lease",
-  );
-  assert.equal(stale.tick(16, 20, stopped), 0, "resume from actual position");
-  // A report for the previous velocity can arrive after the pointer turns.
-  // It must not drive a second correction in the old direction.
-  const reversing = chase(head.pos, wave.length, fpp, 48000);
-  reversing.drag(40);
-  assert.equal(reversing.tick(16, 20), SCRUB_MAX);
-  reversing.drag(-40);
-  const reverse = reversing.tick(16, 20, {
-    pos: head.pos - 2000,
-    speed: -1,
-    remaining: 4000,
-  });
-  assert.ok(reverse < 0);
+  const detail = (fine = false) =>
+    pointerTravel(400, 240000, 480000, 180, false, fine, 0);
+  const a = detail(),
+    b = detail();
+  for (let x = 400; x <= 600; x += 5) a.move(x, 0, x * 6);
+  assert.equal(a.move(603, 0, 4000), b.move(603, 0, 11));
+  assert.equal(a.move(603, 0, 4050), 240000 - 203 * 180);
+  assert.equal(a.coast(4050), 0);
+  assert.equal(b.coast(11), -5);
+  assert.equal(b.coast(100), 0);
+  assert.equal(b.move(2400, 0, 104), 0);
+  assert.equal(b.move(2399, 0, 107), 180);
+  assert.equal(b.move(-9999, 0, 108), 479999);
+  assert.equal(b.move(-9998, 0, 119), 479819);
+  const precise = detail(true);
+  assert.equal(precise.move(500, 0, 20), 237840);
+  assert.equal(precise.coast(20), 0);
+  assert.equal(precise.move(400, 0, 400), 240000);
+  const absolute = pointerTravel(10, 10, 480000, 8000, true, false, 0);
+  assert.equal(absolute.move(50, 299999, 20), 299999);
+  assert.equal(absolute.coast(20), 0);
+  const small = pointerTravel(10, 10, 480000, 8000, true, true, 0);
+  assert.equal(small.move(50, 299999, 20), 1930);
+  assert.equal(small.move(10, 1000, 1000), 10);
 }
 
 console.log(

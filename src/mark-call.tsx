@@ -25,6 +25,7 @@ import { SetAlignment } from "./align-wave";
 import { landmarks, smartSnap, snapLeader } from "./smart-snap";
 import { hint } from "./deck-hints";
 import { stopNames } from "./markers";
+import { phraseCall, phraseBeats } from "./call-positions";
 
 type Props = {
   i: Side;
@@ -280,6 +281,7 @@ export function MarkJumps(props: Props) {
   const { s, i, disabled } = props,
     d = s.view.board.decks[i];
   const stops = stopNames(s.deck_settings);
+  const phrases = phraseCall(d, s.deck_settings);
   const looping = d.loop_out > d.loop_in,
     pin = d.jog?.pin;
   const size = ((d.loop_out - d.loop_in) * d.marks.bpm) / (HZ * 60);
@@ -292,17 +294,37 @@ export function MarkJumps(props: Props) {
     >
       <MemoryButton key={d.id + "/" + d.rev} {...props} />
       {[false, true].map((forward) => {
-        const action = forward ? "Next marker" : "Previous marker";
+        const action = phrases
+          ? forward
+            ? "Next phrase"
+            : "Previous phrase"
+          : forward
+            ? "Next marker"
+            : "Previous marker";
+        const target =
+          d.pos + ((forward ? 1 : -1) * phraseBeats * HZ * 60) / d.marks.bpm;
+        const available = phrases ? target >= 0 && target < d.length : !!stops;
+        const detail = phrases
+          ? available
+            ? "Jump 16 bars and stay on beat"
+            : "No full phrase in that direction"
+          : stops || "No stops selected";
         return (
           <button
-            key={action}
-            disabled={disabled || !d.length || !stops}
+            key={String(forward)}
+            disabled={disabled || !d.length || !available}
             aria-label={action + " on deck " + letter(i)}
             data-midi={"abcdefgh"[i] + (forward ? ".next" : ".prev")}
             data-id={(forward ? "memory-next" : "memory-prev") + i}
-            {...hint(action, stops || "No stops selected")}
+            {...hint(action, detail)}
             onClick={() =>
-              void issue("cues", { action: "adjacent", side: i, forward })
+              void issue("cues", {
+                action: "adjacent",
+                side: i,
+                forward,
+                id: d.id,
+                rev: d.rev,
+              })
             }
           >
             <Icon name="arrow" reverse={!forward} size={13} />

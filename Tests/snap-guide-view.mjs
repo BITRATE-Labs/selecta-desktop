@@ -8,6 +8,11 @@ const code =
   mock +
   `
 const b=snap.view.board,[lead,follow]=b.decks;
+const invoke=window.__TAURI_INTERNALS__.invoke;
+window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+ if (cmd==="request"&&a.req.cmd==="cues"){sent.push(a.req);return null;}
+ return invoke(cmd,a);
+};
 snap.room.online=true;b.tempo_master=0;
 lead.playing=true;follow.pos=40*48000;
 for(let i=2;i<8;i++)b.decks[i].length=0;
@@ -15,9 +20,9 @@ for(const [i,song] of songs.entries()){
  song.phrases=[{at:48000*(48+.5*i),kind:"drop",origin:"manual"}];delete song.primary_drop;
  song.mine={cues:[{at:48000*(48+.5*i),key:"first"}]};
 }
-window.land=which=>{
+window.land=(which,selector=".snapLanding")=>{
  const box=document.querySelector('[data-point='+which+']');
- const mark=box?.querySelector('.snapLanding:not([hidden])');
+ const mark=box?.querySelector(selector+':not([hidden])');
  if(!mark)return null;
  const rect=box.getBoundingClientRect();
  return {position:mark.getBoundingClientRect().x-rect.x, width:rect.width, beats: Number(box.dataset.beats), head: box.querySelector(".needle").getBoundingClientRect().x-rect.x+1, inert:getComputedStyle(mark).pointerEvents==="none"};
@@ -91,6 +96,48 @@ try {
   await until('!land("wave1")&&!land("overview1")');
   console.log(
     "Line tracks the button landing. Passed cues and loops remove both lines.",
+  );
+  await e(`snap.view.board.decks[0].loop_out=0;
+    snap.deck_settings.phrase_call=true; snap.token++`);
+  await until(`document.querySelector('[data-id=memory-next0]')?.ariaLabel.startsWith("Next phrase")
+    && !!land("overview0",".previousCall") && !!land("overview0",".nextCall")`);
+  for (const [selector, beats] of [
+    [".previousCall", -64],
+    [".nextCall", 64],
+  ]) {
+    const line = await e(`land("overview0","${selector}")`);
+    assert.ok(line.inert);
+    assert.ok(
+      Math.abs(line.position - ((40 + (beats * 60) / 174) / 300) * line.width) <
+        1.5,
+      JSON.stringify(line),
+    );
+  }
+  await shot("phrase-call");
+  await e(`document.querySelector('[data-id=memory-next0]').click()`);
+  await until(
+    `sent.some(x=>x.action==="adjacent"&&x.forward&&x.side===0&&x.rev===snap.view.board.decks[0].rev)`,
+  );
+  await e("runTo(290)");
+  await until(
+    `!land("overview0",".nextCall")&&document.querySelector('[data-id=memory-next0]').disabled`,
+  );
+  await e("snap.view.board.decks[0].playing=false; runTo(40)");
+  await until(`document.querySelector('[data-id=memory-next0]')?.ariaLabel.startsWith("Next marker")
+    && !!land("overview0",".nextCall")`);
+  const paused = await e('land("overview0",".nextCall")');
+  assert.ok(
+    Math.abs(paused.position - (48 / 300) * paused.width) < 1.5,
+    JSON.stringify(paused),
+  );
+  await e(
+    "snap.deck_settings.phrase_call=false; snap.view.board.decks[0].playing=true; snap.token++",
+  );
+  await until(
+    `document.querySelector('[data-id=memory-next0]')?.ariaLabel.startsWith("Next marker")`,
+  );
+  console.log(
+    "Call on the master follows 16 bars. Pause and marker mode use the cue.",
   );
 } finally {
   await dispose();

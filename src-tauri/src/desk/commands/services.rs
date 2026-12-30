@@ -32,6 +32,10 @@ impl Desk {
     }
 
     pub(super) fn connect_soundcloud(self: &Arc<Self>) -> Result<Value> {
+        ensure!(
+            self.qa.is_empty(),
+            "Connect to SoundCloud outside the test session."
+        );
         crate::soundcloud::connect()?;
         Ok(Value::Null)
     }
@@ -67,6 +71,28 @@ impl Desk {
         self.services.handle(cmd, v)
     }
 
+    fn borrow_track(&self, v: &Value) -> Result<Value> {
+        let side = field::<usize>(v, "side")?;
+        ensure!(
+            side < DECKS && self.mode.lock().session()?.status.lock().role == Actor::Solo,
+            "Friend playback is for solo decks"
+        );
+        let (ext, bytes) = self.services.friend_audio(&v["args"])?;
+        let name = format!("Friend.{ext}");
+        let mut row = scan_bytes(std::path::Path::new(&name), bytes.clone())?;
+        let clip = decode_bytes(&row, bytes, &|| true)?;
+        if let Some(marks) = self.lib.measure(&clip).and_then(|m| m.grid_on(&row)) {
+            row.marks = marks;
+            row.has_grid = true;
+        }
+        ensure!(
+            self.mode.lock().session()?.status.lock().role == Actor::Solo,
+            "A room has opened. Choose the track again later."
+        );
+        let id = Id(rand::random());
+        Ok(json!(self.lib.offer_borrowed(side, row, clip, id)?))
+    }
+
     pub(super) fn account_action(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
         let _working = self.account_work.read();
         if let Some(owner) = v["member"].as_str() {
@@ -76,6 +102,15 @@ impl Desk {
             );
         }
         let result = match cmd {
+            "selecta" if v["op"] == "friend_vault_refresh" => {
+                self.check_friend_page(v)?;
+                self.services.handle(cmd, v)
+            }
+            "selecta" if v["op"] == "friend_vault_play" => self.borrow_track(v),
+            "selecta" if v["op"] == "friend_vault_discard" => {
+                self.lib.discard_borrowed(field(v, "id")?);
+                Ok(Value::Null)
+            }
             "selecta_apply" => self.apply_selecta(v),
             "selecta_send" => self.send_selecta(v),
             "selecta_download" => self.get_group_file(v),

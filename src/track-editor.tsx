@@ -1,6 +1,11 @@
+import { cueReporter } from "./analytics-runtime";
+import { useInitialCue } from "./deck-cue-menu";
+import { gridReport } from "./cue-report";
 import { TrackDetails, useTrackInfo, type TagSource } from "./tag-review";
 import {
+  CueReview,
   GridSource,
+  ReviewGrid,
   OriginalGrid,
   LinkedTiming,
   linkedDraft,
@@ -15,8 +20,8 @@ import {
   gridMarkerDraft,
   trackOverrides,
 } from "./anatomy-edits";
-import { gridKey, gridReview, reviews } from "./grid-review";
-import { useState, useEffect, useSyncExternalStore } from "react";
+import { gridKey, reviews } from "./grid-review";
+import { useState, useEffect } from "react";
 import {
   clock,
   HZ,
@@ -29,13 +34,7 @@ import {
   type Snapshot,
 } from "./api";
 import { Icon } from "./icons";
-import {
-  scaleTempo,
-  compareGrids,
-  cueShift,
-  gridDifference,
-  shiftGrid,
-} from "./editor-time";
+import { scaleTempo, cueShift, shiftGrid } from "./editor-time";
 import {
   EditorWave,
   EditorWindow,
@@ -109,37 +108,6 @@ function readTiming(
     if (outside) return "Place " + outside.name + " inside this track.";
   }
   return { marks, bpm, beat, validTempo, validFrame, changesGrid, saveWarning };
-}
-
-function useGridReview(
-  song: Song,
-  d: Deck,
-  fields: Fields,
-  marks: Marks,
-  beforePreview?: BeforePreview,
-) {
-  const draft = song.analysis;
-  const hasGrid = d.has_grid || !!song.onGrid;
-  useSyncExternalStore(reviews.subscribe, reviews.snapshot);
-  const suggestion =
-    draft &&
-    (!hasGrid || compareGrids(d.marks, draft, HZ)) &&
-    !reviews.kept(song.id, { key: gridKey(draft) })
-      ? draft
-      : undefined;
-  const own = beforePreview
-    ? {
-        ...beforePreview,
-        bpm: Number(beforePreview.bpm),
-        grid: Math.round(Number(beforePreview.grid) * HZ),
-      }
-    : marks;
-  const difference =
-    gridReview(song, own, HZ)?.detail ??
-    (draft && (hasGrid || fields.gridSet)
-      ? gridDifference(own, draft, HZ)
-      : undefined);
-  return { hasGrid, suggestion, difference };
 }
 
 function moveReferences(
@@ -278,15 +246,17 @@ function useTrackFields(song: Song, d: Deck) {
     initial,
     original ? sourceGrid : beforePreview ? draft : undefined,
   );
-  const links = linkedDraft(
-    song,
-    d,
-    raw.marks,
-    !!beforePreview,
-    !!original,
-    choice,
-    fields.cue !== initial.cue,
-  );
+  const project = (mode = choice) =>
+    linkedDraft(
+      song,
+      d,
+      raw.marks,
+      !!beforePreview,
+      !!original,
+      mode,
+      fields.cue !== initial.cue,
+    );
+  const links = project();
   const timing = { ...raw, marks: links.marks };
   function toggleSource() {
     if (!sourceGrid) return;
@@ -417,12 +387,13 @@ function useTrackFields(song: Song, d: Deck) {
     original,
     toggleSource,
     links,
+    project,
     chooseTiming,
     reset,
   };
 }
 
-type TrackFields = ReturnType<typeof useTrackFields>;
+export type TrackFields = ReturnType<typeof useTrackFields>;
 
 function GridToolbar({
   edit,
@@ -456,7 +427,7 @@ function GridToolbar({
   };
   return (
     <>
-      <div>
+      <div className="setDownbeat">
         <button type="button" data-id="pin-grid" disabled={busy} onClick={pin}>
           <Icon name="grid" />
           Downbeat here
@@ -468,6 +439,7 @@ function GridToolbar({
         {nudgeButton(1)}
       </div>
       <div className="tempoScale">
+        <span>BPM</span>
         <input
           form="editor-form"
           name="bpm"
@@ -480,7 +452,6 @@ function GridToolbar({
           value={fields.bpm}
           onChange={(e) => change("bpm", e.target.value)}
         />
-        <span>BPM</span>
         {([0.5, 2] as const).map((factor) => {
           const next = scaleTempo(bpm, factor);
           return (
@@ -502,65 +473,6 @@ function GridToolbar({
         })}
       </div>
     </>
-  );
-}
-function ReviewGrid({
-  edit,
-  song,
-  d,
-  busy,
-}: {
-  edit: TrackFields;
-  song: Song;
-  d: Deck;
-  busy: boolean;
-}) {
-  const {
-    fields,
-    beforePreview,
-    togglePreview,
-    timing: { marks },
-  } = edit;
-  const { suggestion, difference, hasGrid } = useGridReview(
-    song,
-    d,
-    fields,
-    marks,
-    beforePreview,
-  );
-  if (!suggestion) return null;
-  return (
-    <div className="gridDraft">
-      <span className="phraseDiamond" aria-hidden="true" />
-      <strong>
-        {beforePreview ? "Previewing Selecta grid" : "Selecta grid"}
-      </strong>
-      <span>
-        {difference ??
-          suggestion.bpm + " BPM · Downbeat " + clock(suggestion.grid, true)}
-      </span>
-      <button
-        type="button"
-        data-id="grid-keep"
-        disabled={busy}
-        // Saves the choice.
-        data-agent-confirm
-        onClick={() => {
-          if (beforePreview) togglePreview();
-          reviews.keep(song.id, { key: gridKey(suggestion) });
-        }}
-      >
-        {hasGrid ? "Keep grid" : "Keep BPM"}
-      </button>
-      <button
-        type="button"
-        data-id="grid-preview"
-        disabled={busy}
-        onClick={togglePreview}
-      >
-        {beforePreview ? "Undo preview" : "Preview grid & markers"}
-      </button>
-    </div>
   );
 }
 function PreviewStatus({
@@ -642,11 +554,12 @@ export function Edit({
     next: close,
   });
   const inInfo = details && info.available && !song.remote;
-  const session = useMarkerSession();
+  const initialCue = useInitialCue(i, d, library);
+  const session = useMarkerSession(initialCue?.key);
   const { selection, select } = session;
   const [filter, filterBy] = useState<MarkerFilter>("All");
   const { busy, pending: saving } = session;
-  const location = useCursor(d, undefined, library);
+  const location = useCursor(d, initialCue?.at, library);
   const audition = useMarkerAudition(
     i,
     snapshot,
@@ -681,7 +594,8 @@ export function Edit({
   } = edit;
   const { marks, beat, validTempo, saveWarning } = timing;
   const dirty = gridDirty || info.dirty;
-  const { usingDraft, restoring, adjusted, align } = edit.links;
+  const { restoring, adjusted } = edit.links;
+  const [review, ask] = useState(false);
   const plan = planMarkers(song, d, timing, resnap);
   const { applySnap, markerFields } = plan;
   const preview = useGridPreview(
@@ -694,8 +608,10 @@ export function Edit({
     beforePreview,
   );
   const { shown, editorSong, previewingGrid, awaiting } = preview;
-  function saveGrid() {
-    return send("edit", {
+  async function saveGrid(links: typeof edit.links) {
+    const { marks, usingDraft, adjusted, align } = links;
+    const report = cueReporter();
+    await send("edit", {
       ...(library ? { library, from: d.marks } : { side: i }),
       id: song.id,
       rev: d.rev,
@@ -710,6 +626,15 @@ export function Edit({
       gridSet: fields.gridSet || !!beforePreview,
       tempoSet: fields.bpm !== initial.bpm,
     });
+    report?.(() =>
+      gridReport(
+        song,
+        d.marks,
+        marks,
+        links,
+        applySnap ? markerFields : undefined,
+      ),
+    );
   }
   function updateReview() {
     if (
@@ -723,7 +648,7 @@ export function Edit({
       reviews.keep(song.id, { key: gridKey(song.analysis) });
   }
 
-  async function save() {
+  async function save(mode?: "align" | "keep") {
     if (busy || info.busy || awaiting) return;
     if (info.dirty && !info.valid) {
       showInfo(true);
@@ -731,9 +656,13 @@ export function Edit({
     }
     const warning = saveWarning();
     if (warning) return warn(warning);
+    if (!mode && timing.changesGrid && edit.links.ask) return ask(true);
+    ask(false);
+    const links = mode ? edit.project(mode) : edit.links;
+    if (mode) edit.chooseTiming(mode);
     saving(true);
     try {
-      if (gridDirty || !info.dirty) await saveGrid();
+      if (gridDirty || !info.dirty) await saveGrid(links);
       updateReview();
       if (info.dirty) info.persist();
       if (gridDirty) await updated();
@@ -746,28 +675,29 @@ export function Edit({
   function trackHeading() {
     return (
       <>
-        {!inInfo && <TrackDetails edit={info} />}
-        {info.available && !song.remote && (
-          <>
-            {inInfo && (
-              <button
-                type="button"
-                data-id="editor-grid"
-                onClick={() => showInfo(false)}
-              >
-                Grid & cues
-              </button>
-            )}
+        {info.available && !song.remote ? (
+          <div role="group" className="tabs" aria-label="Track editor">
+            <button
+              type="button"
+              data-id="editor-grid"
+              aria-pressed={!inInfo}
+              onClick={() => showInfo(false)}
+            >
+              Grid & cues
+            </button>
             <button
               type="button"
               data-id="editor-info"
               aria-pressed={!!inInfo}
-              onClick={() => showInfo(!inInfo)}
+              onClick={() => showInfo(true)}
             >
-              {inInfo ? "Done editing info" : "Track info"}
+              Track info
             </button>
-          </>
+          </div>
+        ) : (
+          <h2 tabIndex={-1}>Grid & cues</h2>
         )}
+        {!inInfo && <TrackDetails edit={info} />}
       </>
     );
   }
@@ -782,29 +712,6 @@ export function Edit({
           void save();
         }}
       >
-        <GridSource song={song} d={d} />
-        {!beforePreview && (
-          <OriginalGrid
-            song={song}
-            active={!!edit.original}
-            busy={busy}
-            toggleSource={edit.toggleSource}
-          />
-        )}
-        {!edit.original && (
-          <ReviewGrid edit={edit} song={song} d={d} busy={busy} />
-        )}
-        <LinkedTiming
-          links={edit.links}
-          busy={busy}
-          chooseTiming={edit.chooseTiming}
-        />
-        <PreviewStatus
-          busy={busy}
-          preview={preview}
-          plan={plan}
-          setResnap={setResnap}
-        />
         <div className="editorControls">
           <div className="editorPrecision">
             {positions.map(({ id, name }) => (
@@ -859,6 +766,31 @@ export function Edit({
             {audition.route}
             {audition.previewButton}
           </div>
+        </div>
+        <div className="gridChanges">
+          <LinkedTiming
+            links={edit.links}
+            busy={busy}
+            chooseTiming={edit.chooseTiming}
+          />
+          <PreviewStatus
+            busy={busy}
+            preview={preview}
+            plan={plan}
+            setResnap={setResnap}
+          />
+        </div>
+        <div className="gridComparison">
+          <GridSource song={song} d={d} />
+          <ReviewGrid edit={edit} song={song} d={d} busy={busy} />
+          {!beforePreview && (
+            <OriginalGrid
+              song={song}
+              active={!!edit.original}
+              busy={busy}
+              toggleSource={edit.toggleSource}
+            />
+          )}
         </div>
         {error && (
           <div role="alert" className="bad">
@@ -949,15 +881,18 @@ export function Edit({
             filterBy("All");
           }}
           selectedMarker={selection}
+          openMenu={inInfo ? undefined : session.menuAt}
         >
-          <GridToolbar
-            edit={edit}
-            busy={busy}
-            pin={() => {
-              edit.setDownbeat(cursor.at);
-              cursor.move(cursor.at);
-            }}
-          />
+          {!inInfo && (
+            <GridToolbar
+              edit={edit}
+              busy={busy}
+              pin={() => {
+                edit.setDownbeat(cursor.at);
+                cursor.move(cursor.at);
+              }}
+            />
+          )}
         </EditorWave>
         {inInfo ? (
           info.form({
@@ -974,6 +909,13 @@ export function Edit({
           </>
         )}
       </div>
+      {review && edit.links.canAlign && (
+        <CueReview
+          cues={edit.links.canAlign}
+          cancel={() => ask(false)}
+          confirm={save}
+        />
+      )}
     </EditorWindow>
   );
 }

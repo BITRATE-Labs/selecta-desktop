@@ -157,13 +157,14 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
           />
           {wizard ? (
             <span>
-              Start muted
+              Smart mute
               <small>
-                Selecta lowers the fader on load. Raise it to hear the track.
+                Live Load and waveform snaps start with the fader down. Raise it
+                when you’re ready.
               </small>
             </span>
           ) : (
-            "Start muted"
+            "Smart mute"
           )}
         </label>
       )}

@@ -2,6 +2,7 @@
 // memory goes back): read a file's tags and edit ID, decode and measure a
 // track, or make one demo study. The Rust is the desktop's (engine::track,
 // engine::demo), from the same module the AudioWorklet runs.
+import { snapshot, type Pick } from "./virtualdj-data.ts";
 type Exports = {
   memory: WebAssembly.Memory;
   alloc(n: number): number;
@@ -12,10 +13,12 @@ type Exports = {
   work_scan(np: number, nl: number, bp: number, bl: number): number;
   work_decode(ep: number, el: number, bp: number, bl: number): number;
   work_study(n: number): number;
+  work_virtualdj(kind: number, p: number, n: number): number;
   work_samples(): number;
   work_wave(): void;
 };
 export type Job =
+  | { kind: "virtualdj"; files: Pick[] }
   | { kind: "scan"; file: Blob; name: string }
   | { kind: "decode"; file: Blob; row: string; measure?: boolean }
   | { kind: "study"; n: number; rowOnly?: boolean };
@@ -58,15 +61,25 @@ export async function run(module: WebAssembly.Module, job: Job): Promise<Done> {
     return p;
   };
   x.seed(put(crypto.getRandomValues(new Uint8Array(32))));
-  const out = () =>
-    new Uint8Array(x.memory.buffer, x.out_ptr(), x.out_len()).slice();
-  const text = () => new TextDecoder().decode(out());
+  const reply = () => new Uint8Array(x.memory.buffer, x.out_ptr(), x.out_len());
+  const out = () => reply().slice();
+  // TextDecoder consumes the bytes synchronously, before the next WASM call.
+  const decoder = new TextDecoder();
+  const text = () => decoder.decode(reply());
   // The file's bytes are handed to Rust, which frees them.
   const file = async (blob: Blob) => {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     return [put(bytes), bytes.length];
   };
   let code;
+  if (job.kind === "virtualdj") {
+    const info = await snapshot(job.files, async (pick) => {
+      const [bp, bl] = await file(pick.file);
+      if (x.work_virtualdj(pick.kind, bp, bl)) throw Error(text());
+      return JSON.parse(text());
+    });
+    return { ok: true, info };
+  }
   if (job.kind === "scan") {
     const name = new TextEncoder().encode(job.name);
     const np = put(name);

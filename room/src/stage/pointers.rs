@@ -4,6 +4,10 @@ use super::*;
 /// src/pointers.tsx sends no more.
 const PLACES: usize = 8;
 
+pub(super) fn valid_places(places: &[(u32, u16, u16)]) -> bool {
+    places.len() <= PLACES && places.iter().all(|p| p.1 <= 1000 && p.2 <= 1000)
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Pointer {
@@ -24,8 +28,7 @@ impl Pointer {
         self.x <= 1000
             && self.y <= 1000
             && (!self.gone() || !self.click)
-            && self.places.len() <= PLACES
-            && self.places.iter().all(|p| p.1 <= 1000 && p.2 <= 1000)
+            && valid_places(&self.places)
     }
     pub(super) fn gone(&self) -> bool {
         self.places.is_empty()
@@ -44,6 +47,10 @@ impl Pending {
     pub(super) fn put(&mut self, role: Actor, p: Pointer) {
         if !p.valid() {
             return;
+        }
+        if p.gone() {
+            // An opt-out supersedes even a click waiting for the next batch.
+            self.clicks.remove(&role);
         }
         if p.click {
             self.clicks.insert(role, p);
@@ -97,7 +104,7 @@ impl View {
         frame: Vec<(Actor, Pointer)>,
     ) {
         // The local roster supplies the display name, never a cursor message.
-        if frame.len() > self.people.len() {
+        if !self.settings.cursors_allowed() || frame.len() > self.people.len() {
             return;
         }
         for (role, point) in frame {
@@ -142,6 +149,7 @@ mod tests {
             target: 1,
             x,
             y: 500,
+            places: vec![(0, x, 500)],
             ..Default::default()
         };
         let me = Actor::Dj(1);
@@ -150,7 +158,6 @@ mod tests {
         }
         let click = Pointer {
             click: true,
-            places: vec![(0, 500, 500)],
             ..p(500)
         };
         queue.put(me, click.clone());
@@ -167,6 +174,22 @@ mod tests {
         queue.forget(me);
         assert_eq!(queue.take(4010), Some(vec![(Actor::Dj(3), p(11))]));
         assert_eq!(queue.take(6010), None);
+    }
+    #[test]
+    fn leaving_supersedes_a_queued_click() {
+        let mut pending = Pending::default();
+        let who = Actor::Dj(2);
+        pending.put(
+            who,
+            Pointer {
+                click: true,
+                places: vec![(4, 10, 10)],
+                ..Default::default()
+            },
+        );
+        pending.put(who, Pointer::default());
+        assert_eq!(pending.take(0), Some(vec![(who, Pointer::default())]));
+        assert_eq!(pending.take(1920), None);
     }
     #[test]
     fn roster_filter_and_expiry_prevent_ghosts() {

@@ -1,6 +1,11 @@
 import { combo, hit, type CommandId } from "./keyboard-bindings";
 import { ShortcutPress, type Activate } from "./shortcut-hold";
-import { getKeymap, onPickingChange, picking } from "./shortcuts";
+import {
+  consumeNavigation,
+  getKeymap,
+  onPickingChange,
+  picking,
+} from "./shortcuts";
 import { subscribeSettings } from "./settings-store";
 
 /** Shared, trusted local input for actions with hold and toggle modes.
@@ -25,6 +30,7 @@ export function listenForActivation(
     )
       return;
     e.preventDefault();
+    if ("button" in e) consumeNavigation(e);
     e.stopPropagation();
     if (!("repeat" in e && e.repeat))
       press.down(b, activate, "code" in e ? e.code : undefined);

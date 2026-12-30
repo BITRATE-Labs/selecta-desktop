@@ -43,7 +43,7 @@ impl Catalog {
     fn unlock_files(&mut self, ids: &[Id]) {
         for id in ids {
             let exact = id.to_string();
-            self.private_tracks.remove(&exact);
+            self.unlock_file(&exact);
             // This file may also be covered by an older version on the
             // same path. Leave that older mark in place for its other copies.
             self.unlocked_tracks.insert(exact);
@@ -65,11 +65,13 @@ impl Desk {
             }
         };
         let locked = c.private_tracks.clone();
+        let sources = c.lock_sources.clone();
         let unlocked = c.unlocked_tracks.clone();
         c.unlock_files(&ids);
         if let Err(error) = self.store_collection(&mut data) {
             let c = &mut data.catalog;
             c.private_tracks = locked;
+            c.lock_sources = sources;
             c.unlocked_tracks = unlocked;
             before.put_back(c);
             self.settle_privacy(&mut data);

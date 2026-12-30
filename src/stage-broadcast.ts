@@ -1,4 +1,9 @@
-import { frameGate, videoRates } from "./stage-delivery.ts";
+import {
+  defaultStreamFps,
+  frameGate,
+  streamFrameRates,
+  videoRates,
+} from "./stage-delivery.ts";
 
 /** Only the private WebView2 that draws Program gets this bridge. The page
  * receives an encoder format and a generation number, never a destination. */
@@ -20,13 +25,13 @@ function base64(bytes: Uint8Array) {
   return btoa(text);
 }
 
-function config(kbps: number): VideoEncoderConfig {
+function config(kbps: number, fps: number): VideoEncoderConfig {
   const full = kbps === 5000;
   return {
     codec: full ? "avc1.640028" : "avc1.64001f",
     width: full ? 1920 : 1280,
     height: full ? 1080 : 720,
-    framerate: 30,
+    framerate: fps,
     bitrate: kbps * 1000,
     bitrateMode: "constant",
     hardwareAcceleration: "prefer-hardware",
@@ -42,7 +47,8 @@ export function connectStream(
   sourceRate = 60,
   render?: (fps: number, transparent: boolean) => void,
 ) {
-  let due = frameGate(30);
+  let fps = defaultStreamFps;
+  let due = frameGate(fps);
   let id = 0,
     rate = 0,
     keyAt = -Infinity,
@@ -58,7 +64,7 @@ export function connectStream(
     if (old && old.state !== "closed") old.close();
     pending.clear();
     keyAt = -Infinity;
-    due = frameGate(30);
+    due = frameGate(fps);
   }
   function fail() {
     if (id) host.postMessage("video " + id + " error 0 0 -");
@@ -67,25 +73,33 @@ export function connectStream(
   }
   host.addEventListener?.("message", ({ data }) => {
     if (typeof data !== "string") return;
-    const [op, gen, arg, key] = data.split(" ");
+    const [op, gen, arg, extra] = data.split(" ");
     // Spout's output controls can change while VRCDN stays on air. Keep the
     // encoder and its timestamps alive while the renderer changes cadence.
     if (op === "render") {
-      if ((gen !== "30" && gen !== "60") || (arg !== "0" && arg !== "1"))
+      const next = Number(gen);
+      if (
+        (next !== 60 && !streamFrameRates.includes(next)) ||
+        (arg !== "0" && arg !== "1")
+      )
         return;
-      if (sourceRate !== Number(gen)) due = frameGate(30);
-      sourceRate = Number(gen);
+      if (sourceRate !== next) due = frameGate(fps);
+      sourceRate = next;
       render?.(sourceRate, arg === "1");
       return;
     }
     if (op === "ack" && Number(gen) === id && pending.delete(Number(arg))) {
-      if (key === "1") keyAt = -Infinity;
+      if (extra === "1") keyAt = -Infinity;
       resets = 0;
     }
     if (op !== "cast") return;
+    fps = Number(extra ?? defaultStreamFps);
     close();
     rate = Number(arg);
-    id = videoRates.includes(rate) ? Number(gen) : 0;
+    id =
+      videoRates.includes(rate) && streamFrameRates.includes(fps)
+        ? Number(gen)
+        : 0;
     skipped = resets = 0;
   });
   function send(kind: string, timestamp: number, bytes: Uint8Array) {
@@ -119,11 +133,11 @@ export function connectStream(
       },
     });
     encoder = current;
-    current.configure(config(rate));
+    current.configure(config(rate, fps));
     return current;
   }
   return (canvas: HTMLCanvasElement, t: number) => {
-    if (!id || (sourceRate > 30 && !due(t))) return;
+    if (!id || (sourceRate > fps && !due(t))) return;
     const timestamp = Math.round(t * 1000);
     const oldest = pending.values().next().value;
     // On a cold Windows driver the first hardware callback can take several

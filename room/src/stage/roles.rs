@@ -74,6 +74,21 @@ pub enum Manage {
     AskLibrary {
         enabled: bool,
     },
+    /// The owner can stop the clock relaying cursor packets for this room.
+    Cursors {
+        enabled: bool,
+    },
+    Annotations {
+        enabled: bool,
+    },
+    /// Always applies to the sender, including when the owner sends it.
+    DjColor {
+        color: Option<[u8; 3]>,
+    },
+    /// Temporary account contact for other DJs during this room.
+    Contact {
+        card: Option<String>,
+    },
     /// Only the owner can turn on automatic acceptance of future requests.
     AutoApprove {
         enabled: bool,
@@ -120,12 +135,29 @@ pub struct Settings {
     pub auto_approve: bool,
     #[serde(default)]
     pub ask_library: bool,
+    /// Older clocks omit this field and have no room-wide switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursors: Option<bool>,
+    /// A clock that doesn't advertise this only understands room reactions.
+    #[serde(default)]
+    pub deck_reactions: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<bool>,
+    #[serde(default)]
+    pub chat_and_pins: bool,
+    #[serde(default)]
+    pub dj_colors: bool,
+    #[serde(default)]
+    pub friend_cards: bool,
     #[serde(default)]
     pub theme: Option<RoomTheme>,
     pub requests: bool,
     pub reactions: bool,
 }
 impl Settings {
+    pub fn cursors_allowed(&self) -> bool {
+        self.cursors.unwrap_or(true)
+    }
     pub fn controls_all(&self, who: Actor) -> bool {
         self.open_control || self.deck_grants.contains(&who)
     }
@@ -140,6 +172,12 @@ impl Default for Settings {
             deck_grants: Vec::new(),
             auto_approve: false,
             ask_library: false,
+            cursors: Some(true),
+            deck_reactions: true,
+            annotations: Some(true),
+            chat_and_pins: true,
+            dj_colors: true,
+            friend_cards: true,
             theme: None,
             requests: true,
             reactions: true,
@@ -164,6 +202,27 @@ pub struct Reacted {
     pub id: u64,
     pub role: Actor,
     pub kind: Reaction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck: Option<DeckTarget>,
+}
+impl Reacted {
+    pub(super) fn push(
+        queue: &mut VecDeque<Self>,
+        role: Actor,
+        kind: Reaction,
+        deck: Option<DeckTarget>,
+    ) {
+        let id = queue.back().map_or(1, |r| r.id + 1);
+        queue.push_back(Self {
+            id,
+            role,
+            kind,
+            deck,
+        });
+        if queue.len() > 32 {
+            queue.pop_front();
+        }
+    }
 }
 
 // The room only sends each voter their own answer and the aggregate

@@ -9,6 +9,7 @@
 //   join      the link, a name, Join room
 //   watch     a public link opens the decks as a listener, with or without autoplay
 //   point     cursors both ways
+//   messages  deck reactions, DJ messages and expiry with a browser guest
 //   load      a file of its own, loaded on deck B from the library, synced
 //   listen    someone else listens in another browser, by code
 //   wave      the host's track looks like its file once all of it is here, across
@@ -37,6 +38,10 @@
 //
 // Writes work/room-check/<run>/: result.json, screenshots at 1440x900.
 import { startLocalRelay } from "./check-local-relay.mjs";
+import { Buffer } from "node:buffer";
+import console from "node:console";
+import process from "node:process";
+import { setTimeout, clearTimeout } from "node:timers";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -138,7 +143,7 @@ const sharedId =
 const server = await serve(site);
 const origin = `http://127.0.0.1:${server.address().port}`;
 const up = () =>
-  fetch(`http://${relay}/health`).then(
+  globalThis.fetch(`http://${relay}/health`).then(
     (r) => r.ok,
     () => false,
   );
@@ -454,6 +459,83 @@ try {
     const cleared = hostLine(/^POINTER CLEAR$/, 3500);
     await move(-5, 100);
     await cleared;
+    const visible = '.friendPointer:not([hidden])[data-peer="dj-1"]';
+    const myPointer = /^POINTER \d+ \d+ \d+ (?:true|false) /;
+    const toggle = async (id) => {
+      const selector = '[data-id="' + id + '"]';
+      // Closed popovers stay mounted. A zero-sized box would put a real
+      // click on the backdrop, which dismisses the entire room dialog.
+      await waitFor(id, () =>
+        D.evaluate(`(() => {
+          const el=document.querySelector('${selector}');
+          if(!el || el.disabled || !el.offsetWidth) return false;
+          const r=el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        })()`),
+      );
+      await d.click(selector);
+    };
+    const cursorPolicy = (enabled) =>
+      d.until(
+        "the host's cursor setting",
+        (s) => room(s)?.group?.settings?.cursors === enabled,
+      );
+    await toggle("room");
+    await toggle("room-pointers");
+    check(
+      !(await sees(D, "[data-id=room-allow-cursors]")),
+      "A guest can change the room setting",
+    );
+    await toggle("show-room-cursors");
+    await toggle("room-pointers");
+    await toggle("back-decks");
+    const sharing = hostLine(new RegExp("^POINTER " + target + " "));
+    await move(x, y);
+    await sharing;
+    await say("pointer " + target);
+    await d.until(
+      "a hidden host pointer",
+      (s) => room(s).group.pointers?.length > 0,
+    );
+    check(!(await sees(D, visible)), "Hiding cursors left the host visible");
+    await toggle("room");
+    await toggle("room-pointers");
+    const leave = hostLine(/^POINTER CLEAR$/, 3500);
+    await toggle("share-my-cursor");
+    await leave;
+    const privateFrom = hostLog.length;
+    await toggle("show-room-cursors");
+    await toggle("room-pointers");
+    await toggle("back-decks");
+    await move(x, y);
+    await say("pointer " + target);
+    await waitFor("a host cursor while mine is private", () =>
+      sees(D, visible),
+    );
+    await say("cursors off");
+    await cursorPolicy(false);
+    await waitFor(
+      "room cursors to clear",
+      async () => !(await sees(D, visible)),
+    );
+    await say("cursors on");
+    await cursorPolicy(true);
+    await move(x + 3, y + 1);
+    await say("pointer " + target);
+    await waitFor("cursors to resume", () => sees(D, visible));
+    await delay(650);
+    check(
+      !hostLog.slice(privateFrom).some((l) => myPointer.test(l)),
+      "The host received a private gesture",
+    );
+    await toggle("room");
+    await toggle("room-pointers");
+    await toggle("share-my-cursor");
+    await toggle("room-pointers");
+    await toggle("back-decks");
+    const resumed = hostLine(new RegExp("^POINTER " + target + " "));
+    await move(x, y);
+    await resumed;
   });
 
   let bStart = 0;
@@ -469,6 +551,38 @@ try {
     await d.click(row, "right");
     await waitFor("the menu", () => sees(D, '[data-load="1"]:enabled'));
     await D.shot("load");
+    // Measure the first visible result separately from room readiness. Both
+    // lanes should keep the first picture while more pages are received.
+    await D.evaluate(`(() => {
+      window.loadTiming = { gaps: 0, changes:[] };
+      const stats=window.loadTiming;
+      const id=${JSON.stringify(idB)};
+      let begin=performance.now(), last;
+      document.addEventListener("click",()=>begin=performance.now(),{once:true,capture:true});
+      function observe(){
+        const elapsed=Math.round(performance.now()-begin);
+        const waves=[...document.querySelectorAll('.wave[data-loaded-id="'+id+'"]')];
+        const state=waves.map(w=>[w.dataset.point,w.dataset.bins??"-",w.classList.contains("loaded"),!!w.dataset.preparing].join("/")).join(" ");
+        if(last!==state && stats.changes.length<20){
+          last=state;
+          const entry={elapsed,state};
+          stats.changes.push(entry);
+          selectaRead("request",{req:{cmd:"snapshot"}}).then(s=>{
+            const group=s.room?.group?.decks[1];
+            Object.assign(entry,{length:s.view.board.decks[1].length,frames:group?.frames,waiting:group?.waiting,pages:group?.pages});
+          });
+        }
+        if(waves.length){
+          stats.selected_ms??=elapsed;
+          if(waves.every(w=>+w.dataset.bins>0)) stats.waveform_ms??=elapsed;
+          else if(stats.waveform_ms!=null)stats.gaps++;
+          if(document.querySelector('[data-id=play1]:enabled')) stats.play_enabled_ms??=elapsed;
+        }
+        if(!stats.done && elapsed<60000)requestAnimationFrame(observe);
+      }
+      requestAnimationFrame(observe);
+      return true;
+    })()`);
     await d.click('[data-load="1"]');
     await d.until(
       "B ready",
@@ -478,6 +592,15 @@ try {
         !room(s).group.decks[1]?.waiting,
       60000,
     );
+    await waitFor("first waveform and Play", () =>
+      D.evaluate(
+        "loadTiming.waveform_ms!=null && loadTiming.play_enabled_ms!=null",
+      ),
+    );
+    const timing = await D.evaluate(`(() => {
+      loadTiming.done=true;
+      return loadTiming;
+    })()`);
     await waitFor("B synced", async () => {
       if (deck(await online(D), 1).sync) return true;
       await d.click('[data-midi="b.sync"]');
@@ -488,10 +611,217 @@ try {
     bStart = events.find((e) => e.side === 1 && e.op === "play").at;
     await delay(1500);
     await D.shot("playing-over-A");
+    check(
+      timing.gaps === 0,
+      "The loaded waveform disappeared " + JSON.stringify(timing),
+    );
+    return timing;
   });
 
   const L = other.page;
   await step("listen", () => listen(L, collector));
+
+  await step("messages", async () => {
+    const target =
+      [..."a.fader"].reduce(
+        (n, c) => Math.imul(n ^ c.charCodeAt(0), 16777619),
+        2166136261,
+      ) >>> 0;
+    const choose = async (id) => {
+      const selector = '[data-id="' + id + '"]';
+      await waitFor(id, () => sees(D, selector));
+      await d.click(selector);
+    };
+    const pick = async () => {
+      await choose("reactions-menu");
+      await choose("react-deck-0");
+    };
+    const from = hostLog.length;
+    const roster = room(await online(D));
+    const me = roster.role;
+    const owner = roster.group.people.find((p) => p.access === "owner");
+    await choose("room");
+    const other = '[data-manage="' + owner.role + '"]';
+    await waitFor("host actions", () => sees(D, other));
+    await d.click(other);
+    await choose("room-nickname");
+    await D.call("Input.insertText", { text: "Local partner" });
+    await choose("nickname-save");
+    const self = '[data-manage="' + me + '"]';
+    await waitFor("own color button", () => sees(D, self));
+    await d.click(self);
+    await d.click('.roomIdentity button[aria-label="Rose"]');
+    await d.until("color in the roster", (s) =>
+      room(s).group.people.some(
+        (p) => p.role === me && p.color?.join() === "255,115,141",
+      ),
+    );
+    await choose("back-decks");
+    await say("color");
+    await pick();
+    await choose("react-hands");
+    await hostLine(/^DECK_REACTION 0 Hands Web DJ$/, 10000, from);
+    await pick();
+    await choose("react-cut");
+    await hostLine(/^CUT 0 Web DJ$/, 10000, from);
+    await say("cheer 1");
+    await waitFor("host cheer", () =>
+      D.evaluate(
+        'document.querySelector(".deckCheer")?.textContent.includes("Deck 2")',
+      ),
+    );
+    await say("note " + target);
+    await waitFor("host message", () =>
+      D.evaluate(
+        'document.querySelector(".notePin")?.textContent.includes("Here on the fader")',
+      ),
+    );
+    await D.shot("dj-messages");
+    check(
+      await D.evaluate(
+        'document.querySelector(".notePin strong")?.textContent==="Local partner"',
+      ),
+      "Host message lost its local nickname",
+    );
+    const names = await people();
+    check(
+      names.includes(owner.name) && !names.includes("Local partner"),
+      "A private nickname changed the host roster",
+    );
+    check(
+      await D.evaluate(
+        'document.querySelector(".notePin")?.style.getPropertyValue("--tone").trim()==="#33cc77"',
+      ),
+      "Message lost the host color",
+    );
+    await say("chat");
+    await waitFor("DJ chat banner", () =>
+      D.evaluate(
+        'document.querySelector(".chatNotice")?.textContent.includes("Ready for the next track?")',
+      ),
+    );
+    await choose("reactions-menu");
+    await choose("chat-library-right");
+    await waitFor("docked chat", () => sees(D, ".chatDock .djChat"));
+    await choose("dj-chat");
+    await D.call("Input.insertText", { text: "All set 👍🏿" });
+    await choose("dj-chat-send");
+    await hostLine(/^CHAT Web DJ 10$/, 10000, from);
+    await waitFor("DJ chat echo", () =>
+      D.evaluate(
+        'document.querySelector(".djLog")?.textContent.includes("All set 👍🏿")',
+      ),
+    );
+    await D.shot("dj-chat");
+    await choose("chat-menu");
+    await delay(2200);
+    const spot = await d.hover('[data-midi="a.fader"]');
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await D.call("Input.dispatchMouseEvent", {
+        type,
+        x: spot.x,
+        y: spot.y,
+        button: "left",
+        buttons: type === "mousePressed" ? 1 : 0,
+        clickCount: 1,
+        modifiers: 1,
+      });
+    }
+    await waitFor("a place for a message", () =>
+      D.evaluate('document.activeElement?.dataset.id==="annotation-text"'),
+    );
+    await D.call("Input.insertText", { text: "Bring this up" });
+    await choose("annotation-send");
+    await hostLine(new RegExp("^NOTE " + target + " Web DJ$"), 10000, from);
+    await d.until("browser note echoed", (s) =>
+      room(s).group.annotations?.some(
+        (m) => m.role === me && m.message.kind === "note",
+      ),
+    );
+    const ownNote = (await online(D)).room.group.annotations.find(
+      (m) => m.role === me && m.message.kind === "note",
+    );
+    await say("dismiss " + ownNote.id);
+    await d.until(
+      "host dismissed the other DJ's note",
+      (s) => !room(s).group.annotations?.some((m) => m.id === ownNote.id),
+    );
+    const { x, y } = await d.hover('[data-midi="a.play"]');
+    const mark = async (modifiers) => {
+      for (const [type, dx, dy] of [
+        ["mousePressed", 0, 0],
+        ["mouseMoved", 20, -15],
+        ["mouseReleased", 40, 0],
+      ]) {
+        await D.call("Input.dispatchMouseEvent", {
+          type,
+          x: x + dx,
+          y: y + dy,
+          button: "left",
+          buttons: type === "mouseReleased" ? 0 : 1,
+          clickCount: 1,
+          modifiers: type === "mousePressed" ? modifiers : 0,
+        });
+      }
+    };
+    await mark(1);
+    await hostLine(/^DRAWING 3 Web DJ Some\(\[255, 115, 141\]\)$/, 10000, from);
+    await waitFor("own stroke echo", () => sees(D, ".sharedInk"));
+    await mark(9);
+    await hostLine(/^PINS 1$/, 10000, from);
+    await say("pin");
+    await hostLine(/^PINS 2$/, 10000, from);
+    await waitFor("both pinned strokes", () =>
+      D.evaluate('document.querySelectorAll(".pinnedInk").length===2'),
+    );
+    await waitFor("messages expire", async () => {
+      const s = await online(D);
+      return (
+        room(s).group.annotations?.every((m) => m.message.pinned) &&
+        !(await D.evaluate(
+          '!!document.querySelector(".roomPin:not(.pinnedInk)")',
+        ))
+      );
+    });
+    check(
+      await D.evaluate('document.querySelectorAll(".pinnedInk").length===2'),
+      "A pinned stroke expired with the messages",
+    );
+    const clearing = hostLog.length;
+    await choose("reactions-menu");
+    await choose("manage-drawings");
+    check(
+      await D.evaluate(
+        'document.querySelectorAll(".inkRow button").length===1 && document.querySelector(\'[data-id="clear-drawings"]\').disabled',
+      ),
+      "A guest could change the host's pin",
+    );
+    await choose("unpin-annotation");
+    await hostLine(/^PINS 1$/, 10000, clearing);
+    await d.click('.inkRow [data-id="dismiss-annotation"]');
+    await d.until("only host drawing remains", (s) => {
+      const pins = room(s).group.annotations;
+      return pins?.length === 1 && pins[0].role === owner.role;
+    });
+    const hostPin = room(await online(D)).group.annotations[0].id;
+    await say("clear-pins");
+    await say("unpin " + hostPin);
+    await hostLine(/^PINS 0$/, 10000, clearing);
+    await waitFor("a guest may now dismiss the host's drawing", () =>
+      sees(D, '.inkRow [data-id="dismiss-annotation"]'),
+    );
+    await d.click('.inkRow [data-id="dismiss-annotation"]');
+    await waitFor("drawing layer cleared", () =>
+      D.evaluate('!document.querySelector(".sharedInk")'),
+    );
+    await choose("reactions-menu");
+    const s = await online(D);
+    check(room(s).group.chat?.length === 2, "Clearing drawings lost DJ chat");
+    check(
+      deck(s, 0).playing && deck(s, 1).playing,
+      "message interrupted playback",
+    );
+  });
 
   const scenario = {
     step,

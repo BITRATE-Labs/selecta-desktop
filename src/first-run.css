@@ -10,11 +10,6 @@ dialog[data-dismissal]:has(.setupWelcome) > .popHead {
   flex: none;
   margin: auto 0 0;
 }
-dialog:has(.setupWelcome) .popHead > button {
-  position: absolute;
-  right: min(3vw, 25px);
-  top: min(3.5vh, 22px);
-}
 .popHead .welcomeHeading {
   display: grid;
   justify-items: center;
@@ -191,13 +186,13 @@ dialog .deckPresets input[type="radio"] {
 }
 .setupWelcome .welcomeActions {
   flex-direction: column;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.6em;
   margin-top: min(1.5em, 3vh);
 }
 .setupWelcome .welcomeActions button,
-.setupGuide button,
-.setupControls button {
+.setupGuide button {
   border-radius: 5px;
   padding-inline: 1.2em;
 }
@@ -235,10 +230,6 @@ dialog:has(.firstRun) .popHead h2 {
   font-size: 1.05em;
   color: var(--muted);
 }
-dialog:has(.firstRun) .popHead button {
-  border-radius: 5px;
-  padding-inline: 6px;
-}
 .setupProgress,
 .setupProgress span:last-child {
   display: flex;
@@ -249,6 +240,7 @@ dialog:has(.firstRun) .popHead button {
   font-size: 0.9em;
   gap: 0.9em;
   margin-left: auto;
+  white-space: nowrap;
 }
 .setupProgress span:last-child {
   gap: 4px;
@@ -277,6 +269,9 @@ dialog:has(.firstRun) .popHead button {
   overflow: auto;
   padding: 4px;
   margin: -4px;
+}
+.setupPage:has(.setupSkipController) {
+  gap: min(10px, var(--setup-gap));
 }
 .setupPage h3 {
   font-size: 1.72em;
@@ -502,7 +497,8 @@ dialog .firstRun select {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 0.7em;
+  flex-wrap: wrap;
+  gap: min(0.7em, 12px);
   padding-top: var(--setup-gap);
   border-top: 1px solid var(--line);
   margin-top: min(1.5em, 3vh);
@@ -511,10 +507,13 @@ dialog .firstRun select {
   flex: 1;
 }
 .setupControls button {
-  min-height: 2.8em;
+  border-radius: 5px;
+  min-height: min(2.8em, 48px);
+  padding-inline: clamp(10px, 1.8vw, 1.2em);
 }
 .setupControls .primary {
-  min-width: 9em;
+  min-width: min(9em, 30vw);
+  margin-left: auto;
 }
 /* Keep both sharing choices in view on a small display with larger text. */
 @media (max-height: 820px) {
@@ -541,6 +540,11 @@ dialog .firstRun select {
     margin-top: 0;
   }
 }
+@media (max-width: 900px) {
+  :root[data-text="largest"] .setupProgress span:last-child {
+    display: none;
+  }
+}
 @media (max-width: 680px) {
   .setupGuide,
   .setupConnections,
@@ -552,8 +556,5 @@ dialog .firstRun select {
   }
   .setupProgress span:last-child {
     display: none;
-  }
-  .setupControls {
-    flex-wrap: wrap;
   }
 }

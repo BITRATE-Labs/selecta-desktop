@@ -21,6 +21,7 @@ import { startRowDrag } from "./row-drag";
 import { SourceMark } from "./source-marks";
 import { SourcePicture } from "./source-row";
 import { Icon, type Glyph } from "./icons";
+import { openCloudPlaylists } from "./selecta-account";
 import { hint as card } from "./deck-hints";
 import type { SourceTreeModel } from "./library-source-tree";
 
@@ -412,6 +413,12 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
   }
   function render(row: (typeof view.entries)[number]) {
     switch (row.kind) {
+      case "history":
+        return item(
+          row.key,
+          row.name,
+          row.key.startsWith("set:") ? "check" : "clock",
+        );
       case "room":
         return roomRow(row);
       case "section":
@@ -449,6 +456,18 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         {item("recommended", "Recommended", "smartSnap")}
         {(hidden.size > 0 || source === "hidden") &&
           item("hidden", "Hidden", "hide")}
+        {tree.keepInVault && tree.choosing && (
+          <button
+            type="button"
+            className="bare"
+            data-id="cloud-playlists"
+            data-hint="Cloud playlists, shared playlists, groups and friends"
+            onClick={() => openCloudPlaylists()}
+          >
+            <Icon name="playlist" />
+            <span>Cloud playlists</span>
+          </button>
+        )}
         {tree.keepInVault &&
           item(
             "vault",

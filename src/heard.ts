@@ -283,6 +283,12 @@ export function lanePosition(pos: number, length: number) {
   };
 }
 
+export function meterBars(level: number) {
+  const peak = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+  if (peak <= 0.001) return 0;
+  return Math.max(1, Math.round(17 * (1 + Math.log10(peak) / 3)));
+}
+
 /** A song's words. Nothing of a private or untitled one leaves here. */
 export function labelled(song?: {
   title?: string | null;

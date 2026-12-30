@@ -1,29 +1,83 @@
-//! Keep downloads and restarts out of a set, including silent streams.
+//! Automatic transfers wait for idle. A requested transfer can continue
+//! during a local set, but only an explicit confirmation can end that set.
 use super::*;
+use crate::updates::Restart;
 
-fn idle_for_update(s: &Session) -> bool {
-    if s.status.lock().role != Actor::Solo {
+fn can_transfer(s: &Session, during_session: bool) -> bool {
+    let status = s.status.lock();
+    if status.role != Actor::Solo || status.group.is_some() {
         return false;
     }
+    drop(status);
     let live = s.live.lock();
-    live.recorder.is_none()
+    live.clock.is_none()
+        && live.master_send.is_none()
         && live.stream_send.is_none()
-        && live.mix.board.decks.iter().all(|d| !d.playing)
+        && (during_session || (live.recorder.is_none() && live.idle_for_preview()))
+}
+
+impl Restart {
+    /// Cover both audible and queued playback. A controller may have started
+    /// another track after the DJ confirmed in the window.
+    pub(super) fn covers(&self, live: &Live) -> bool {
+        let matches = |board: &Board| {
+            board.sampler.mask == 0
+                && board.decks.iter().all(|d| !d.jog.moving())
+                && match self {
+                    Self::Idle => board.decks.iter().all(|d| !d.playing && !d.sounding()),
+                    Self::EndSession { decks, .. } => {
+                        **decks == board.decks.map(|d| (d.id, d.rev, d.starts, d.playing))
+                    }
+                }
+        };
+        let recording = match self {
+            Self::Idle => None,
+            Self::EndSession { recording, .. } => recording.as_ref(),
+        };
+        let same_take = match (&live.recorder, recording) {
+            (None, None) => true,
+            (Some(rec), Some((id, automatic))) => {
+                rec.automatic == *automatic
+                    && rec.root.file_name().and_then(|n| n.to_str()) == Some(id.as_str())
+            }
+            _ => false,
+        };
+        same_take
+            && live.clock.is_none()
+            && live.master_send.is_none()
+            && live.stream_send.is_none()
+            && matches(&live.mix.board)
+            && matches(&live.mix.forecast().2)
+    }
 }
 
 impl Desk {
     // Go live also takes mode before checking the restart flag. Neither
     // operation can slip between the other one's check and its state change.
     fn restart_update(&self, v: &Value) -> Result<Value> {
-        let mode = self.mode.lock();
-        ensure!(
-            self.direct.lock().is_none(),
-            "Stop the VRCDN stream before restarting Selecta."
-        );
+        let intent: Restart = serde_json::from_value(v["endSession"].clone())?;
+        let mode = self.restart_mode(Some(&intent))?;
         self.updates.handle(v, || {
             !selecta_room::stage::keeping_time_for_others()
-                && mode.session().is_ok_and(idle_for_update)
+                && mode.session().is_ok_and(|s| intent.covers(&s.live.lock()))
         })
+    }
+
+    /// Called from CloseRequested. Never stop a recording during transfer or
+    /// while the DJ can still cancel. Release audio locks before flushing it.
+    pub(crate) fn finish_update_session(&self, intent: &Restart) -> Result<()> {
+        let rec = {
+            let mode = self.restart_mode(Some(intent))?;
+            let mut live = mode.session()?.live.lock();
+            ensure!(
+                intent.covers(&live),
+                "The session changed. Review the update again."
+            );
+            takes::detach(&mut live)
+        };
+        self.finish_detached(rec)
+            .context("The recording could not be saved. Selecta stayed open.")?;
+        Ok(())
     }
 
     pub(super) fn update_request(&self, v: &Value) -> Result<Value> {
@@ -33,9 +87,15 @@ impl Desk {
         let result = if v["action"] == "restart" {
             self.restart_update(v)
         } else {
+            let during_session = v["action"] == "prepare" && v["duringSession"] == true;
             self.updates.handle(v, || {
                 !selecta_room::stage::keeping_time_for_others()
-                    && self.mode.lock().session().is_ok_and(idle_for_update)
+                    && self.room_attempt.load(Ordering::Acquire) == 0
+                    && self
+                        .mode
+                        .lock()
+                        .session()
+                        .is_ok_and(|s| can_transfer(s, during_session))
             })
         };
         if let (Some(before), Ok(after)) = (old_policy, &result)
@@ -59,18 +119,26 @@ impl Desk {
 
 #[test]
 fn updates_wait_for_solo_idle_with_no_active_recording() -> Result<()> {
+    let idle_for_update = |s: &Session| can_transfer(s, false);
     let s = Session::polled(Library::default(), Live::default(), Faults::default());
     assert!(idle_for_update(&s));
     s.status.lock().role = Actor::Host;
     assert!(!idle_for_update(&s));
+    assert!(!can_transfer(&s, true));
     s.status.lock().role = Actor::Solo;
     let (tx, _rx) = crossbeam_channel::bounded(1);
     s.live.lock().stream_send = Some(Box::new(MasterSend::new(tx, Default::default())));
     assert!(!idle_for_update(&s), "a silent stream is still on air");
+    assert!(!can_transfer(&s, true));
     s.live.lock().stream_send = None;
+    let (tx, _rx) = crossbeam_channel::bounded(1);
+    s.live.lock().master_send = Some(MasterSend::new(tx, Default::default()));
+    assert!(!can_transfer(&s, true), "OBS audio is still on");
+    s.live.lock().master_send = None;
     assert!(idle_for_update(&s));
     s.live.lock().mix.board.decks[1].playing = true;
     assert!(!idle_for_update(&s));
+    assert!(can_transfer(&s, true));
     s.live.lock().mix.board.decks[1].playing = false;
     for automatic in [true, false] {
         let dir = tempfile::tempdir()?;
@@ -82,8 +150,41 @@ fn updates_wait_for_solo_idle_with_no_active_recording() -> Result<()> {
             automatic,
         )?);
         assert!(!idle_for_update(&s));
+        assert!(can_transfer(&s, true));
         s.live.lock().recorder = None;
         assert!(idle_for_update(&s));
     }
+    Ok(())
+}
+
+#[test]
+fn a_failed_recording_save_prevents_update_close() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let desk = Desk::open(
+        dir.path().join("Data"),
+        dir.path().into(),
+        "auto-update-save".into(),
+        true,
+    )?;
+    let key = "take-1000-aaaa";
+    let folder = takes::tests::record(&desk, key, true)?;
+    fs::create_dir(folder.join("take.tmp"))?;
+    let decks = desk
+        .mode
+        .lock()
+        .session()?
+        .live
+        .lock()
+        .mix
+        .board
+        .decks
+        .map(|d| (d.id, d.rev, d.starts, d.playing));
+    let intent = Restart::EndSession {
+        decks: Box::new(decks),
+        recording: Some((key.into(), true)),
+    };
+    let error = desk.finish_update_session(&intent).unwrap_err();
+    assert!(error.to_string().contains("could not be saved"), "{error}");
+    assert!(!folder.join("take.json").is_file());
     Ok(())
 }

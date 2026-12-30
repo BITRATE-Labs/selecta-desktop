@@ -1,7 +1,14 @@
 import { DialogClose, useDismissal } from "../../src/modal";
-import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
+import { musicDialog } from "./music-source";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  currentCloud,
+  mountCloud,
+  stopCloud,
+  type CloudLibrary,
+} from "./cloud-library";
 import { chooseVault, hasVaultTracks } from "./music";
+import { FriendSharing } from "../../src/friend-sharing";
 import {
   download,
   list,
@@ -12,13 +19,50 @@ import {
   type Approval,
   type Entry,
   type Folder,
+  type LoginChoice,
   type Page,
 } from "./vault-account";
-import "./vault.css";
+
+// Open in the click handler. Once the account service answers the browser may
+// no longer consider this a user gesture. The manual link works either way.
+function approvalTab() {
+  let target: Window | null = null;
+  try {
+    target = window.open("about:blank", "_blank");
+    if (target) {
+      target.opener = null;
+      target.document.title = "Selecta Cloud";
+      target.document.body.textContent = "Connecting to Selecta…";
+    }
+  } catch {
+    target = null;
+  }
+  return {
+    navigate(url: string) {
+      if (!target || target.closed) return false;
+      try {
+        target.location.replace(url);
+        target = null;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    close() {
+      try {
+        if (target?.location.href === "about:blank") target.close();
+      } catch {
+        // The visitor navigated the tab elsewhere.
+      }
+    },
+  };
+}
 
 function Vault({ dialog }: { dialog: HTMLDialogElement }) {
   const [account, setAccount] = useState(signedIn);
-  const [write, setWrite] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [flow, setFlow] = useState<LoginChoice["flow"]>("sign-in");
+  const [opened, setOpened] = useState(false);
   const [approval, setApproval] = useState<Approval>();
   const login = useRef<AbortController | undefined>(undefined);
   const [page, setPage] = useState<Page>();
@@ -75,19 +119,23 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
     // Opening the dialog refreshes the first page once. Paging is explicit.
   }, []);
 
-  function connect() {
+  function connect(method: LoginChoice["method"]) {
     void run("Starting sign-in…", async () => {
       login.current = new AbortController();
+      const popup = approvalTab();
       const who = await signIn(
         (pending) => {
           setApproval(pending);
-          setNotice("Waiting for approval…");
+          setOpened(popup.navigate(pending.page));
+          setNotice("");
         },
         login.current.signal,
-        write,
-      );
-      setWrite(false);
+        true,
+        true,
+        { method, flow },
+      ).finally(popup.close);
       setApproval(undefined);
+      mountCloud(who);
       setAccount(who);
       setNotice("Loading…");
       await browse(undefined, false, who);
@@ -95,8 +143,10 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
   }
   function disconnect() {
     void run("Signing out…", async () => {
+      const reload = hasVaultTracks();
+      stopCloud();
       const revoked = await signOut();
-      if (hasVaultTracks()) {
+      if (reload) {
         // This also releases any decoded clips, sampler cuts, in-flight jobs
         // and room audio. A second member never inherits the first desk.
         location.replace(location.pathname);
@@ -125,6 +175,7 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
     if (!account) return;
     void run("Uploading " + file.name + "…", async () => {
       const result = await upload(account, file);
+      currentCloud()?.refresh();
       const entry = { ...result, filename: file.name, sizeBytes: file.size };
       try {
         await chooseVault(file, entry.fileSha, () => download(account, entry));
@@ -146,54 +197,68 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
 
   function signInControls() {
     return approval ? (
-      <section data-agent-secret>
+      <section className="cloudApproval" data-agent-secret>
         <p>
-          Enter this code on Selecta. Check that the request says
-          <strong> Selecta in this browser</strong> and allows
-          <strong> Download audio</strong>
-          {write ? " and Upload audio" : ""}. The approval page may call this a
-          desktop sign-in.
+          {opened
+            ? "Enter this code in the Selecta tab that opened."
+            : "Open Selecta and enter this code."}{" "}
+          Review access there, then return to your decks.
         </p>
         <output data-id="vault-code">{approval.code}</output>
         <div>
           <button onClick={() => login.current?.abort()}>Cancel</button>
           <a href={approval.page} target="_blank" rel="noopener noreferrer">
-            Continue to Selecta
+            {opened ? "Open Selecta again" : "Open Selecta"}
           </a>
         </div>
       </section>
     ) : (
-      <>
+      <section className="cloudLogin">
+        <div role="group" aria-label="Selecta account">
+          {(["sign-in", "sign-up"] as const).map((intent) => (
+            <button
+              key={intent}
+              data-id={"vault-" + intent + "-mode"}
+              disabled={busy}
+              aria-pressed={flow === intent}
+              onClick={() => setFlow(intent)}
+            >
+              {intent === "sign-in" ? "Sign in" : "Create account"}
+            </button>
+          ))}
+        </div>
         <p>
-          Open music from your Vault or upload a track privately. This sign-in
-          lasts for this tab.
+          {flow === "sign-in"
+            ? "Open your tracks, playlists and cues on these decks."
+            : "Keep your playlists, beatgrids and cues in sync across devices."}
         </p>
-        <label className="vaultWrite">
-          <input
-            type="checkbox"
-            data-id="vault-write"
-            checked={write}
-            disabled={busy}
-            onChange={(e) => setWrite(e.target.checked)}
-          />
-          Also let me upload music
-        </label>
         <button
           className="primary"
           disabled={busy}
           data-id="vault-sign-in"
-          onClick={connect}
+          onClick={() => connect("google")}
         >
-          Sign in to Selecta
+          Continue with Google
         </button>
-      </>
+        <button
+          disabled={busy}
+          data-id="vault-email"
+          onClick={() => connect("email")}
+        >
+          Continue with email
+        </button>
+        <small>
+          Access lasts for this tab. Only music you choose to upload goes to
+          your Vault.
+        </small>
+      </section>
     );
   }
 
   return (
     <>
       <header>
-        <strong>Selecta Vault</strong>
+        <strong>Selecta Cloud</strong>
         <DialogClose close={close} policy={dismissal} />
       </header>
       {leaving ? (
@@ -202,6 +267,12 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
             Signing out clears Vault tracks from this tab, closes the decks and
             leaves any room.
           </p>
+          {currentCloud()?.unsaved && (
+            <p>
+              Changes that haven’t synced will be lost. Cancel to finish
+              syncing.
+            </p>
+          )}
           <div>
             {account && (
               <button disabled={busy} onClick={() => leave(false)}>
@@ -215,10 +286,22 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
         </>
       ) : !account ? (
         signInControls()
+      ) : sharing && account.friends ? (
+        <FriendSharing back={() => setSharing(false)} close={close} />
       ) : (
         <>
           <div>
             <strong>{account.name || "My Vault"}</strong>
+            {account.friends && (
+              <button
+                type="button"
+                disabled={busy}
+                data-id="friend-vault"
+                onClick={() => setSharing(true)}
+              >
+                Vault access
+              </button>
+            )}
             <button
               disabled={busy}
               onClick={() => (hasVaultTracks() ? leave(true) : disconnect())}
@@ -226,6 +309,9 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
               Sign out
             </button>
           </div>
+          {account.sync && currentCloud() && (
+            <CloudStatus library={currentCloud()!} />
+          )}
           {account.write ? (
             <label>
               Upload a track to Selecta private
@@ -261,6 +347,80 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
       )}
       <p role="status">{notice}</p>
     </>
+  );
+}
+
+function CloudStatus({ library }: { library: CloudLibrary }) {
+  useSyncExternalStore(library.subscribe, library.revision);
+  const { lists, tracks } = library.conflicts;
+  const count = library.count;
+  const disabled = library.paused || library.busy;
+  return (
+    <section className="cloudStatus">
+      <div>
+        <span>
+          <b data-id="cloud-status">{library.message}</b>
+          <small>
+            {count.files} {count.files === 1 ? "track" : "tracks"} ·{" "}
+            {count.lists} {count.lists === 1 ? "playlist" : "playlists"}
+          </small>
+        </span>
+        <button data-id="cloud-pause" onClick={() => library.pause()}>
+          {library.paused ? "Resume" : "Pause"}
+        </button>
+        <button
+          data-id="cloud-refresh"
+          disabled={disabled}
+          onClick={() => library.refresh()}
+        >
+          Sync now
+        </button>
+      </div>
+      {lists.map(({ key, name, copy }) => (
+        <div key={key}>
+          <span>{name} changed on another device.</span>
+          <button
+            disabled={disabled}
+            onClick={() =>
+              library.resolve({ kind: "playlist", key, keep: false })
+            }
+          >
+            Use cloud playlist
+          </button>
+          {copy && (
+            <button
+              disabled={disabled}
+              onClick={() =>
+                library.resolve({ kind: "playlist", key, keep: true })
+              }
+            >
+              Keep both
+            </button>
+          )}
+        </div>
+      ))}
+      {tracks.map(({ id, name }) => (
+        <div key={id}>
+          <span>Grid or cues changed on another device for {name}.</span>
+          <button
+            disabled={disabled}
+            onClick={() =>
+              library.resolve({ kind: "track", key: id, keep: false })
+            }
+          >
+            Use cloud on next load
+          </button>
+          <button
+            disabled={disabled}
+            onClick={() =>
+              library.resolve({ kind: "track", key: id, keep: true })
+            }
+          >
+            Keep this tab’s edits
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -330,22 +490,13 @@ function VaultTracks({
 }
 
 export function openVault() {
-  if (document.querySelector("dialog.vault")) return;
-  const dialog = document.createElement("dialog");
-  dialog.className = "vault";
-  document.body.append(dialog);
-  const root = createRoot(dialog);
-  dialog.onclose = () => {
-    root.unmount();
-    dialog.remove();
-  };
-  root.render(<Vault dialog={dialog} />);
-  dialog.showModal();
+  musicDialog("Selecta Cloud", (dialog) => <Vault dialog={dialog} />);
 }
 
 let signedOutOnHide = false;
 window.addEventListener("pagehide", () => {
   signedOutOnHide = !!signedIn() || hasVaultTracks();
+  stopCloud();
   void signOut();
 });
 window.addEventListener("pageshow", (e) => {

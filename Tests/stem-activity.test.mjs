@@ -11,41 +11,61 @@ const styles = {
   load: (id) => (id === "\0none" ? "" : null),
 };
 const {
-  module: { StemActivity },
+  module: { BackgroundActivity },
 } = await runnerImport("./src/stem-activity.tsx", { plugins: [styles] });
-const badge = (activity, decks) =>
-  renderToStaticMarkup(createElement(StemActivity, { activity, decks }));
+const idle = { active: false, paused: false, status: "", problem: "" };
+const badge = (activity, decks, props) =>
+  renderToStaticMarkup(
+    createElement(BackgroundActivity, {
+      activity,
+      decks,
+      library: idle,
+      vault: idle,
+      onOpen() {},
+      ...props,
+    }),
+  );
 
-test("only running stem generation adds a focusable footer hint", () => {
-  assert.equal(badge(undefined), "");
-  assert.equal(badge(null), "");
-  assert.equal(badge(null, [{ preparing: true }]), "");
+test("the same footer button works while idle and only claims CPU for running stems", () => {
+  for (const html of [
+    badge(undefined),
+    badge(null),
+    badge(null, [{ preparing: true }]),
+  ]) {
+    assert.match(html, /data-idle="true"/);
+    assert.doesNotMatch(html, /CPU|Generating/);
+  }
   const active = badge({ cpu: 17 });
-  assert.match(active, /tabindex="0"/);
-  assert.match(active, /aria-label="Generating stems"/);
-  assert.match(active, /data-hint="Generating stems"/);
-  assert.match(active, /aria-description="Using 17% of total CPU"/);
+  assert.match(active, /aria-label="Background work"/);
+  assert.match(active, /aria-haspopup="dialog"/);
+  assert.match(
+    active,
+    /aria-description="Generating stems · Using 17% of total CPU"/,
+  );
 });
 
 test("a pending or unavailable CPU sample differs from a measured zero", () => {
-  assert.match(badge({}), /aria-description="Measuring CPU usage…"/);
+  assert.match(
+    badge({}),
+    /aria-description="Generating stems · Measuring CPU usage…"/,
+  );
   assert.match(
     badge({ cpu: null }),
-    /aria-description="CPU usage unavailable"/,
+    /aria-description="Generating stems · CPU usage unavailable"/,
   );
-  assert.match(badge({ cpu: 0 }), /aria-description="Using 0% of total CPU"/);
+  assert.match(
+    badge({ cpu: 0 }),
+    /aria-description="Generating stems · Using 0% of total CPU"/,
+  );
 });
 
 test("the paused badge remains a button between sections", () => {
-  const render = (activity) =>
-    renderToStaticMarkup(
-      createElement(StemActivity, { activity, paused: true, onOpen() {} }),
-    );
+  const render = (activity) => badge(activity, [], { paused: true });
   assert.match(render({ cpu: 4 }), /Finishing current stem section/);
   assert.match(render({ cpu: 4 }), /Using 4% of total CPU/);
   const paused = render(null);
   assert.match(paused, /^<button type="button"/);
-  assert.match(paused, /aria-label="Stem generation paused"/);
+  assert.match(paused, /aria-description="Stem generation paused"/);
   assert.match(paused, /data-queued="true"/);
   assert.doesNotMatch(paused, /role="img"|CPU/);
 });

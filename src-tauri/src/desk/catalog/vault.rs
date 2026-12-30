@@ -23,6 +23,9 @@ pub(in crate::desk) struct Vault {
     count: u64,
     /// What the window last saw, so it can only ask for an entry by name.
     shelf: Vec<Stored>,
+    /// Exact local copies checked during the last complete listing. A shared
+    /// folder or a private upload must never become a friend playback offer.
+    checked: BTreeMap<String, Id>,
 }
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -131,18 +134,22 @@ impl Vault {
     }
     fn progress(&self) -> Value {
         let (mut bytes, mut total, mut complete, mut failed) = (0u64, 0u64, 0, 0);
-        let mut current = "";
+        let mut current = None;
         for t in &self.list {
             bytes += t.done;
             total += t.size;
             match t.step {
-                Step::Working => current = &t.name,
+                Step::Working => current = Some(t),
                 Step::Done => complete += 1,
                 Step::Failed => failed += 1,
                 _ => {}
             }
         }
-        json!({"running":self.running,"background":self.background,"bytes":bytes,"total":total,"count":self.list.len(),"complete":complete,"failed":failed,"current":current})
+        json!({"running":self.running,"background":self.background,"bytes":bytes,"total":total,
+            "count":self.list.len(),"complete":complete,"failed":failed,
+            "current":current.map_or("", |t| t.name.as_str()),
+            "up":current.map(|t| t.up),"currentBytes":current.map(|t| t.done),
+            "currentSize":current.map(|t| t.size)})
     }
     fn status(&self) -> Value {
         let held = !self.running && self.list.iter().any(|t| t.sync && t.step == Step::Waiting);
@@ -363,6 +370,7 @@ impl Desk {
     fn vault_listing(&self) -> Result<Value> {
         let listing = self.vault_refresh()?;
         let mut out = json!(listing);
+        let mut checked = BTreeMap::new();
         for (folder, view) in listing
             .folders
             .iter()
@@ -373,10 +381,58 @@ impl Desk {
                 .iter()
                 .zip(view["entries"].as_array_mut().into_iter().flatten())
             {
-                view["here"] = json!(self.has(entry.id));
+                let here = self.has(entry.id);
+                if here && listing.complete && !entry.private && folder.owner.is_none() {
+                    checked.insert(entry.entry.clone(), entry.id);
+                }
+                view["here"] = json!(here);
             }
         }
+        self.vault.lock().checked = checked;
         Ok(out)
+    }
+
+    /// A library edit can land between the window building a page and sending
+    /// it. Recheck the live locks here too, without disk or network I/O under
+    /// the catalogue lock. Empty pages can withdraw access even while paused.
+    pub(in crate::desk) fn check_friend_page(&self, v: &Value) -> Result<()> {
+        let owner: String = field(v, "member")?;
+        ensure!(
+            self.services.selecta_member().as_ref() == Some(&owner),
+            "Selecta account changed."
+        );
+        let rows = v["args"]["tracks"]
+            .as_array()
+            .context("Check your Vault again.")?;
+        ensure!(rows.len() <= 48, "Check your Vault again.");
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut ids = Vec::with_capacity(rows.len());
+        {
+            let vault = self.vault.lock();
+            for row in rows {
+                let entry: String = field(row, "entryId")?;
+                let id: Id = field(row, "fileSha")?;
+                ensure!(
+                    vault.checked.get(&entry) == Some(&id),
+                    "Refresh your Vault to check local copies."
+                );
+                ids.push(id);
+            }
+        }
+        ensure!(
+            ids.iter()
+                .all(|id| self.lib.entries.read().contains_key(id)),
+            "A local copy changed. Refresh your Vault."
+        );
+        let data = self.data.lock();
+        ensure!(
+            data.catalog.selecta_owner.as_ref() == Some(&owner)
+                && ids.iter().all(|&id| !data.catalog.protected(id)),
+            "Track access changed. Check your Vault again."
+        );
+        Ok(())
     }
     fn queue_selected(&self, v: &Value) -> Result<()> {
         self.vault_ready()?;
@@ -494,6 +550,7 @@ impl Desk {
             let mut q = self.vault.lock();
             q.list.clear();
             q.shelf.clear();
+            q.checked.clear();
             q.sync_paused = false;
         }
         // A failed write must never put a signed-out member's cache back.

@@ -7,6 +7,23 @@ use super::*;
 use folders::lookup_key;
 use rekordbox::Edition;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LockSource {
+    Track,
+    Copy,
+    Unverified,
+    EarlierVersion,
+    PrivateImport,
+    MusicFolder,
+    Beatport,
+    Transfer,
+    Download,
+    Profile,
+    #[serde(other)]
+    Unknown,
+}
+
 /// Paths and linked rows no friend may see, each with what covers it: a
 /// private track or playlist or, for a path, the row of a private playlist.
 pub(super) struct Cover {
@@ -53,19 +70,32 @@ impl Cover {
 }
 
 impl Catalog {
+    pub(super) fn lock_file(&mut self, id: String, source: LockSource) -> bool {
+        if !self.private_tracks.insert(id.clone()) {
+            return false;
+        }
+        self.lock_sources.insert(id, source);
+        true
+    }
+
+    pub(super) fn unlock_file(&mut self, id: &str) {
+        self.private_tracks.remove(id);
+        self.lock_sources.remove(id);
+    }
+
     /// Privacy follows exact files even if the playlist or source protecting
     /// them does not. Do not carry the other profile's list keys or peer IDs.
     pub(super) fn take_track_privacy(&mut self, active: &Self) {
         self.private_tracks.clone_from(&active.private_tracks);
+        self.lock_sources.clone_from(&active.lock_sources);
         self.unlocked_tracks.clone_from(&active.unlocked_tracks);
         let held = self.marked();
         let protected = active.private_ids();
-        self.private_tracks.extend(
-            protected
-                .difference(&held)
-                .filter(|id| Id::try_from((*id).clone()).is_ok())
-                .cloned(),
-        );
+        for id in protected.difference(&held) {
+            if Id::try_from(id.clone()).is_ok() {
+                self.lock_file(id.clone(), LockSource::Profile);
+            }
+        }
         self.versions_covered = true;
     }
 
@@ -208,7 +238,10 @@ impl Catalog {
     /// Whether a track is private: in rooms, on Stage, in exports, for
     /// agents and for paired computers.
     pub(in crate::desk) fn protected(&self, id: Id) -> bool {
-        if self.private_lists.is_empty() && self.private_tracks.is_empty() {
+        if self.private_lists.is_empty()
+            && self.private_tracks.is_empty()
+            && self.private_from.is_empty()
+        {
             return false;
         }
         if self
@@ -498,7 +531,7 @@ impl Catalog {
             let entries = lib.entries.read();
             if private {
                 self.relock(&entries, std::slice::from_ref(&id));
-                self.private_tracks.insert(id);
+                self.lock_file(id, LockSource::Track);
             } else {
                 // Another version of this file may hold the mark. It stays if
                 // that version was also seen at a path this doesn't open.
@@ -509,6 +542,8 @@ impl Catalog {
                     *old != id && (places.is_empty() || places.iter().any(|p| *p != path))
                 };
                 self.private_tracks = marks.into_iter().filter(stays).collect();
+                self.lock_sources
+                    .retain(|key, _| self.private_tracks.contains(key));
                 self.settle_privacy(&entries, editions);
                 // Removing an independent track lock cannot also lift the
                 // playlist lock. An explicit unlock of an inherited version

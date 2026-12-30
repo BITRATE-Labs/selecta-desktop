@@ -66,6 +66,7 @@ fn hint(c: &mut Clock, source: Actor, at: usize) -> Result<()> {
             id: d.id,
             rev: d.rev,
             positions,
+            regions: BufferRegions::default(),
         },
     )
 }
@@ -75,6 +76,56 @@ fn advance_link(c: &mut Clock, mail: &mut Mail) -> Result<()> {
     c.advance(c.now + 2 * MS)?;
     assert!(c.board.decks[0].playing);
     assert_eq!(c.board.decks[0].pos, c.now as f64);
+    Ok(())
+}
+
+#[test]
+fn a_hovered_landing_arrives_sooner_without_seeking_or_interrupting_the_live_deck() -> Result<()> {
+    fn elapsed(source: Actor, hover: bool) -> Result<u64> {
+        let (mut c, key) = playing_room(source)?;
+        // The ordinary sweep needs a bulk output even in the simulated room.
+        let receiver = if source == OWNER { FRIEND } else { OWNER };
+        let (bulk, _pages) = Port::queued(true, Build::default(), 0)?;
+        c.participants.get_mut(&receiver).unwrap().ports.bulk = Some(bulk);
+        let mut mail = Mail::new();
+        while !c.board.decks[1].ready() {
+            ensure!(c.now < u64::from(RATE), "Cue did not arrive");
+            advance_link(&mut c, &mut mail)?;
+        }
+        let start = c.now;
+        let at = PAGE * 42;
+        let d = c.board.decks[1];
+        c.command(
+            source,
+            Msg::BufferHints {
+                side: 1,
+                id: d.id,
+                rev: d.rev,
+                positions: [None; 8],
+                regions: BufferRegions {
+                    hover: hover.then_some(at),
+                    first_drop: None,
+                },
+            },
+        )?;
+        while !c.ready_at(key, at) {
+            ensure!(
+                c.now < start + 3 * u64::from(RATE),
+                "Landing did not arrive for {source:?} (hover {hover}), received {:?}",
+                c.loading(1).unwrap().available_ranges
+            );
+            advance_link(&mut c, &mut mail)?;
+            assert_eq!(c.board.decks[1].pos, CUE as f64);
+            assert!(!c.board.decks[1].playing && c.waiting(1).is_none());
+        }
+        Ok((c.now - start) / MS)
+    }
+    for source in [OWNER, FRIEND] {
+        let ordinary = elapsed(source, false)?;
+        let hovered = elapsed(source, true)?;
+        eprintln!("{source:?} simulated ms after Ready: ordinary {ordinary}, hover {hovered}");
+        assert!(hovered < ordinary);
+    }
     Ok(())
 }
 

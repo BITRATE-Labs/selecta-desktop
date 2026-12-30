@@ -197,7 +197,7 @@ Layouts are JSON files in the `Stage` folder of your profile. Selecta writes `si
 }
 ```
 
-`size` sets the frame (default `[1280, 720]`); the page draws at exactly that size. `orbit.json` is Orbit's packed layout at 1920 × 1080 (`orbit-advanced-1080-v3`): four pillar TVs with mirrored folds, the DJ front screen (picture turned 90° clockwise into its tile), the laptop view, the four CDJ screens (decks 3, 1, 2, 4 from the DJ's left), the ring strip split across `ring-a` and `ring-b`, and the reserved DMX strip kept black. Gutters between tiles stay black.
+`size` sets the frame (default `[1280, 720]`). Orbit packs four pillar TVs, a rotated front screen, a laptop, four decks and a ring into a 1920 × 1080 frame. The gutters stay black. Keep the last layer, `dmx`, clear for [lighting](#orbit-lighting).
 
 Each zone:
 
@@ -238,11 +238,23 @@ A mistake in a layout (bad JSON, a zone outside the frame, a repeated id) is sho
 
 Add `&demo=1` to a preset address for a silent 64-beat loop. The fabric narrows during the build and opens into an iris at the drop. Add `&beat=28` to hold the build or `&beat=32.5` to inspect the drop. Remove both parameters before the set.
 
+## Orbit lighting
+
+Choose **Visuals → Orbit → DMX**. Take an Orbit layout to Program and send that picture to the world. On the world's lighting desk, select **DMX** and enable the banks you want to use. Back in Selecta, choose a look and click **Send DMX**.
+
+The lighting desk reads the packed video. It accepts room motion, laser motion, laser grouping, palette, cycle length and separate levels for the room and lasers. **Send DMX** puts those values into the picture. It cannot tell you whether a world is receiving them. The video needs to reach the receiver uncropped.
+
+If the venue provides a [lighting profile](Lighting.md) and a matching receiver, choose **Add lighting profile** while stopped. Extra controls follow the world until you change them. **Release** hands a control back to the venue.
+
+While sending, each change goes straight to Program. **Save look** keeps the settings in this profile. A saved look never starts output. **Stop DMX** is also available from the decks. Stopping or losing the signal returns lighting to the world's own settings. A zero level can shift during video compression. Use the venue's own controls to turn lights off.
+
+The [video patch](../src/dmx-profile.json) lists the 13 cells, selector values, heartbeat and palettes. Selecta writes the cells after effects and fades. Private previews and recording playback do not send lighting.
+
 ## Orbit laptop
 
 In **Visuals → Orbit**, choose the **Selecta window** tile under **Laptop**, then **Take & share window**. On Windows the live Orbit source fits the main Selecta view into the laptop, including your library, private titles and settings. Other apps stay out. The in-app monitors show a placeholder to avoid a repeating picture. Press **Stop sharing window** to switch the laptop back to DJ view. Restarting Selecta also stops sharing.
 
-**Track cards** puts the cover, title, artist and a three-band waveform on the laptop and each deck. The loading DJ appears in B2B when known. The cards reveal details once the track is heard and hide private tracks. **Track list** changes only the laptop and keeps its title policy.
+**DJ view** draws four scrolling waveforms, four decks and a mixer above a simulated library. It uses deck positions, levels and playback state. Library entries are fictional and no window capture is needed. **Deck track cards** changes the four deck screens independently. In **Layout**, select one or more of those screens to adjust artwork width, title size and the number of title lines. Set artwork width to zero for text alone. Cards reveal details once a track is heard and hide private tracks. The loading DJ appears when multiple DJs are in the room. **Track list** changes only the laptop and keeps its title policy.
 
 The static source defaults to DJ and VJ views side by side. For manual OBS compositing, choose **Selecta window via OBS** and paste the updated address. Put a **Window Capture** restricted to Selecta below Stage. Fit the capture into a 512 × 300 box at x 0, y 780. Leave the rest of the background black. Check a local recording after minimizing or reopening Selecta. Any dialog in the captured window could appear on screen.
 

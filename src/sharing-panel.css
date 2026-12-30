@@ -3,9 +3,80 @@ dialog:has(> .sharingPanel) {
   padding: 18px 22px;
 }
 .sharingPanel {
+  margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
+}
+.sharingScope {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--muted);
+  gap: 5px;
+}
+.sharingScope > button {
+  width: 100%;
+  display: flex;
+  padding: 7px 10px;
+  min-height: 36px;
+  gap: 10px;
+  font-size: 1.35rem;
+  align-items: center;
+  text-align: left;
+  background: #11161e;
+  color: var(--ink);
+}
+.sharingScope > button:is([aria-expanded="true"], :hover) {
+  border-color: var(--accent);
+}
+.sharingScope > button > span {
+  flex: 1;
+  min-width: 0;
+}
+.sharingScope > button > span > * {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.sharingScope > button small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.sharingScope > button > svg,
+.sharingScope .playlistChoices .listStatus {
+  color: var(--accent);
+}
+.sharingScope > button[aria-expanded="true"] > svg:last-child {
+  rotate: 180deg;
+}
+.sharingScope .playlistChoices {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--line);
+  padding: 7px;
+  background: #11161e;
+  gap: 4px;
+}
+.sharingScope .playlistChoices [role="listbox"] {
+  max-height: min(24vh, 22rem);
+  scrollbar-gutter: stable;
+}
+.sharingScope .playlistChoices [role="option"] {
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+}
+.sharingScope .playlistChoices [aria-current="true"] > svg {
+  color: var(--accent);
+}
+.sharingScope .playlistChoices .listCount {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 6rem;
+}
+.sharingPanel:has(.sharingScope [aria-expanded="true"]) .sharingScroll {
+  max-height: 28vh;
 }
 .sharingPanel p {
   margin: 7px 0;
@@ -72,9 +143,6 @@ dialog:has(> .sharingPanel) {
 }
 .sharingPanel .assigned td select {
   color: var(--accent);
-}
-.sharingPanel .sharingNotice {
-  color: var(--amber);
 }
 .sharingPanel [role="alert"] {
   color: var(--red);

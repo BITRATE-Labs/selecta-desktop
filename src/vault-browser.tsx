@@ -10,9 +10,9 @@ import {
   toggleVaultPause,
   useShelf,
   useVault,
-  vaultProgress,
-  type Progress,
 } from "./vault-state";
+import { useVaultProgress } from "./vault-progress";
+import { transferLabel } from "./sync-pause";
 import { vaultRows } from "./vault-rows";
 import "./vault-browser.css";
 
@@ -86,35 +86,6 @@ function folderControls({ folders, view, filter }: Source, listing: boolean) {
   );
 }
 
-function useVaultProgress(
-  member: ReturnType<typeof useVault>["member"],
-  busy: boolean,
-) {
-  const [progress, setProgress] = useState<Progress>();
-  useEffect(() => {
-    if (!member || !busy) return;
-    let active = true,
-      timer: number;
-    const read = () =>
-      void vaultProgress(member)
-        .then(
-          (p) => {
-            if (active) setProgress(p);
-          },
-          () => {},
-        )
-        .finally(() => {
-          if (active) timer = window.setTimeout(read, 550);
-        });
-    read();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [member, busy]);
-  return busy && progress?.running ? progress : undefined;
-}
-
 export function VaultBar({ source }: { source: Source }) {
   const vault = useVault();
   const { member, working, fetching, listing, plan, problem, sessionPaused } =
@@ -125,13 +96,16 @@ export function VaultBar({ source }: { source: Source }) {
   useEffect(() => {
     if (member) void refreshVault().catch(() => {});
   }, [member]);
-  const reading = useVaultProgress(member, !!fetching || (working && !paused));
+  const reading = useVaultProgress(vault, !!fetching || (working && !paused));
   const { entries, tracks } = source;
   const bytes = useMemo(
     () => size(entries.reduce((n, t) => n + t.size, 0)),
     [entries],
   );
-  const status = vaultStatus(vault, tracks.length);
+  const status =
+    vault.batch && reading && !problem
+      ? transferLabel(vault.batch, reading)
+      : vaultStatus(vault, tracks.length);
   return (
     <div className="vaultBar">
       <Icon name="cloud" size={16} />

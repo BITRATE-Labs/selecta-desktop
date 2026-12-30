@@ -304,12 +304,28 @@ impl Listener {
         )
     }
 
-    /// One of the room's fixed reactions, by its wire name ("fire", ...).
+    /// The player sends a fixed reaction name, or the same name with the
+    /// particular deck load selected in the player.
     /// The clock drops it if reactions are off or it comes too fast.
     pub fn react(&mut self, kind: &str, now: f64) -> Result<()> {
-        let kind: Reaction = serde_json::from_value(kind.into()).context("Unknown reaction")?;
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Targeted {
+            kind: Reaction,
+            deck: DeckTarget,
+        }
+        let msg = if kind.starts_with('{') {
+            let target: Targeted = serde_json::from_str(kind).context("Unknown reaction")?;
+            ensure!(
+                self.settings.deck_reactions && self.settings.reactions,
+                "Deck reactions are off in this room"
+            );
+            Msg::ReactOn(target.kind, target.deck)
+        } else {
+            Msg::React(serde_json::from_value(kind.into()).context("Unknown reaction")?)
+        };
         ensure!(self.online, "Room is catching up");
-        self.send(&Msg::React(kind), now)
+        self.send(&msg, now)
     }
 
     /// Ask the host to play. The answer arrives in the roster.
@@ -357,6 +373,8 @@ impl Listener {
             name: self.name.clone(),
             skip: !self.exact,
             backfill: false,
+            callouts: true,
+            chat_and_pins: false,
         };
         let Some(bytes) = self
             .guest
@@ -612,8 +630,31 @@ mod tests {
         assert_eq!(ear.view()["pointers"][0]["target"], 123);
         ear.tick(1900.).unwrap();
         assert_eq!(ear.view()["pointers"], serde_json::json!([]));
-        ear.message(Msg::Pointers(vec![(who, point)]), 2000.)
+        ear.message(Msg::Pointers(vec![(who, point.clone())]), 2000.)
             .unwrap();
+        ear.message(
+            Msg::Roster {
+                people: ear.people.clone(),
+                settings: Settings {
+                    cursors: Some(false),
+                    ..Settings::default()
+                },
+                timing: Default::default(),
+                first_seq: 0,
+                voting: false,
+                requests: vec![],
+            },
+            2001.,
+        )
+        .unwrap();
+        assert!(ear.pointers.is_empty());
+        ear.message(Msg::Pointers(vec![(who, point.clone())]), 2002.)
+            .unwrap();
+        assert!(ear.pointers.is_empty());
+        ear.settings.cursors = Some(true);
+        ear.message(Msg::Pointers(vec![(who, point)]), 2003.)
+            .unwrap();
+        assert!(!ear.pointers.is_empty());
         ear.restart(2010.);
         assert_eq!(ear.view()["pointers"], serde_json::json!([]));
     }

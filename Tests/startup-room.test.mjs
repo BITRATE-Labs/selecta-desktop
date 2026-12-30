@@ -27,6 +27,7 @@ test("startup requires explicit complete settings and strips unrelated fields", 
     { ...preset, splitDecks: 1 },
     { ...preset, offerTheme: 1 },
     { ...preset, askLibrary: "yes" },
+    { ...preset, allowCursors: "yes" },
     { ...preset, openControl: undefined },
     { ...preset, requests: false, autoApprove: true },
   ])
@@ -81,6 +82,20 @@ function fixture() {
   }
   return { settings, s, sent, change };
 }
+test("startup disables cursors before listing and detects older room clocks", async () => {
+  const f = fixture();
+  const p = { ...preset, allowCursors: false };
+  assert.deepEqual(readPreset(p), p);
+  await assert.rejects(
+    configureRoom(p, "expected", async () => f.s, f.change),
+    /cursors/,
+  );
+  assert.ok(!f.sent.includes("listing"));
+  f.settings.cursors = true;
+  await configureRoom(p, "expected", async () => f.s, f.change);
+  assert.deepEqual(f.sent.slice(-2), ["cursors", "listing"]);
+  assert.equal(f.settings.cursors, false);
+});
 test("startup confirms automatic deck assignment before publishing", async () => {
   const f = fixture();
   const p = { ...preset, splitDecks: true };

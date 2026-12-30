@@ -6,6 +6,7 @@ mod connect;
 mod dispatch;
 mod handoff;
 mod health;
+mod marks;
 mod members;
 mod mic;
 pub(super) use mic::{keep, prune};
@@ -188,6 +189,8 @@ struct Peer {
     library_requests: [Option<LibraryRequest>; DECKS],
     studio: [Option<StudioReport>; DECKS],
     person: Person,
+    // Only included in the roster sent to DJs, never in a saved profile.
+    contact: Option<String>,
     vote_after: u64,
     ports: Channel,
     pair: Option<u64>,
@@ -214,6 +217,11 @@ struct Peer {
     rtt_usual: Option<u32>,
     transfer: Option<(Key, usize, Instant)>,
     reacted: Option<u64>,
+    annotated: Option<u64>,
+    chatted: Option<u64>,
+    mark_edits: (u64, u32),
+    drawn: (u64, u32),
+    mark_revision: u64,
     /// A listener who joined with the room code, not from the public list.
     coded: bool,
     /// They were a listener when the current connection opened.
@@ -281,6 +289,8 @@ struct Clock {
     next_key: Key,
     waits: Vec<Wait>,
     hints: [predict::Hints; DECKS],
+    hint_since: [[u64; 8]; DECKS],
+    regions: [transfer::Regions; DECKS],
     journal: VecDeque<Move>,
     air: mic::Air,
     future: BTreeMap<(u64, u64), (Actor, Change)>,
@@ -300,6 +310,10 @@ struct Clock {
     asks: Vec<Actor>,
     cooldown: HashMap<Actor, u64>,
     reactions: (u64, u32),
+    annotations: (u64, u32),
+    drawings: (u64, u32),
+    marks: VecDeque<RoomMessage>,
+    mark_revision: u64,
 }
 /// Each listener costs the leader's upload and relay messages. See
 /// docs/Rooms.md before raising this.
@@ -410,6 +424,7 @@ impl Clock {
                 self.roster();
             }
             if self.load_changed || now >= self.last_load + 7200 {
+                self.expire_marks();
                 self.last_load = now;
                 self.load_changed = false;
                 self.watch();
@@ -497,7 +512,10 @@ impl Clock {
         let people = self
             .participants
             .values()
-            .map(|p| p.person.clone())
+            .map(|p| Person {
+                contact: None,
+                ..p.person.clone()
+            })
             .collect();
         let mut settings = self.settings.clone();
         if let Some(door) = &self.registration {
@@ -526,22 +544,49 @@ impl Clock {
                     }),
             );
         }
-        self.broadcast(
-            &Msg::Roster {
-                people,
-                voting: self.members.poll.is_some(),
-                timing: self.turn.timing,
-                first_seq: self.journal.front().map_or(0, |item| item.event.seq),
-                settings,
-                requests: self.asks.clone(),
-            },
-            false,
-        );
-        self.ballots()
+        let mut roster = Msg::Roster {
+            people,
+            voting: self.members.poll.is_some(),
+            timing: self.turn.timing,
+            first_seq: self.journal.front().map_or(0, |item| item.event.seq),
+            settings,
+            requests: self.asks.clone(),
+        };
+        self.send_roster(&mut roster);
+        self.ballots();
+        self.sync_marks();
     }
+    fn send_roster(&self, roster: &mut Msg) {
+        let Ok(public) = socket::pack(roster) else {
+            return;
+        };
+        let mut changed = false;
+        if let Msg::Roster { people, .. } = roster {
+            for person in people {
+                if person.access != Access::Listener && person.connected && person.live {
+                    person
+                        .contact
+                        .clone_from(&self.participants[&person.role].contact);
+                    changed |= person.contact.is_some();
+                }
+            }
+        }
+        let performers = changed.then(|| socket::pack(roster).ok()).flatten();
+        for peer in self.participants.values().filter(|p| p.person.connected) {
+            if peer.person.live && peer.person.access != Access::Listener {
+                peer.ports.bytes(performers.as_ref().unwrap_or(&public));
+            } else {
+                peer.ports.bytes(&public);
+            }
+        }
+    }
+
     /// Reactions are decoration. Drop any above one per second per person
     /// or eight per second in the room, and never queue them behind music.
-    fn react(&mut self, who: Actor, kind: Reaction) {
+    fn react(&mut self, who: Actor, kind: Reaction, deck: Option<DeckTarget>) {
+        if deck.is_some_and(|d| !self.settings.deck_reactions || !d.playing(&self.board)) {
+            return;
+        }
         let second = self.now / u64::from(RATE);
         if self.reactions.0 != second {
             self.reactions = (second, 0);
@@ -551,6 +596,7 @@ impl Clock {
         };
         if !self.settings.reactions
             || !p.person.live
+            || !p.person.connected
             || p.reacted.is_some_and(|t| t + u64::from(RATE) > self.now)
             || self.reactions.1 >= 8
         {
@@ -558,13 +604,11 @@ impl Clock {
         }
         p.reacted = Some(self.now);
         self.reactions.1 += 1;
-        if let Ok(bytes) = socket::pack(&Msg::Reacted(who, kind)) {
-            for peer in self.participants.values().filter(|p| p.person.connected) {
-                if let Some(port) = &peer.ports.control {
-                    port.pointer(&bytes);
-                }
-            }
-        }
+        let msg = match deck {
+            Some(d) => Msg::ReactedOn(who, kind, d),
+            None => Msg::Reacted(who, kind),
+        };
+        self.send_feedback(msg);
     }
     fn disconnect(&mut self, pair: u64, leave: bool) {
         self.pending.remove(&pair);
@@ -594,6 +638,7 @@ impl Clock {
         p.ports = Channel::default();
         p.person.live = false;
         p.person.connected = false;
+        p.contact = None;
         p.pair = None;
         p.joining = false;
         p.left = Some(Instant::now());
@@ -651,6 +696,9 @@ impl Clock {
         let Some(peer) = self.participants.remove(&who) else {
             return;
         };
+        // Pins belong to this room until explicitly unpinned. Moderators
+        // can release them even after the DJ who made them has left.
+        self.remove_marks(|entry| entry.role == who && !entry.message.pinned());
         self.visits.departed(&peer.person);
         if self.turn.timing.leader == Some(who) {
             self.turn.timing.leader = None;

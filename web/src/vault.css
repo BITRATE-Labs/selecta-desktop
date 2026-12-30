@@ -59,7 +59,56 @@ dialog.vault input[type="file"] {
   max-width: 100%;
   width: 100%;
 }
-dialog.vault label.vaultWrite {
-  display: flex;
-  align-items: center;
+dialog.vault[open]:has(.cloudLogin, .cloudApproval) {
+  width: min(400px, 92vw);
+  gap: 16px;
+}
+dialog.vault .cloudLogin div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border-bottom: 1px solid var(--line);
+}
+dialog.vault .cloudLogin div button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+}
+dialog.vault .cloudLogin div button:hover {
+  color: var(--accent);
+}
+dialog.vault .cloudLogin button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+dialog.vault .cloudLogin button {
+  min-height: 36px;
+}
+dialog.vault .cloudLogin small {
+  line-height: 1.5;
+  color: var(--muted);
+}
+dialog.vault .cloudApproval output {
+  padding: 12px;
+  color: var(--accent);
+  background: var(--dark);
+  border: 1px solid var(--line);
+  user-select: all;
+}
+dialog.vault p[role="status"]:empty {
+  display: none;
+}
+dialog.vault .cloudStatus {
+  padding: 10px 0;
+  border-block: 1px solid var(--line);
+}
+dialog.vault .cloudStatus span {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 160px;
+}
+dialog.vault .cloudStatus small {
+  color: var(--muted);
 }

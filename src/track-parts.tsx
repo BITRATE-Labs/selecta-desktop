@@ -270,6 +270,8 @@ export function TrackParts({
   const studio = studioHere(d);
   const buttons = parts(studio || bits > 7);
   const solo = (bit: number) => act(i, d, "parts", bits === bit ? 7 : bit);
+  const toggle = (bit: number, shift: boolean) =>
+    shift ? solo(bit) : act(i, d, "toggle_part", bit);
   const direct = external(s.audio, i);
   const blocked = readOnly || direct;
   const busy = other.playing || other.jog?.touch || other.jog?.reverse;
@@ -335,9 +337,7 @@ export function TrackParts({
             }
             data-stem={bit}
             aria-pressed={activePart(bits, bit)}
-            onClick={(e) =>
-              e.shiftKey ? solo(bit) : act(i, d, "toggle_part", bit)
-            }
+            onClick={(e) => toggle(bit, e.shiftKey)}
           >
             <Icon name={icon} size={16} />
           </button>
@@ -378,6 +378,11 @@ export function TrackParts({
           }}
         >
           {dual && <Icon name="link" size={13} />}
+          {!dual && (
+            <span className="partSymbol">
+              <Icon name="drums" size={14} />
+            </span>
+          )}
           <Icon name="down" size={13} />
         </button>
       </div>
@@ -406,6 +411,31 @@ export function TrackParts({
           {bits > 7 && !studio && <small>Bass is in Inst here</small>}
         </fieldset>
         <fieldset disabled={blocked}>
+          <div
+            className="partStrip partSwitches"
+            role="group"
+            aria-label="Track parts"
+          >
+            {buttons.map(({ name, short, bit }) => (
+              <button
+                key={name}
+                type="button"
+                disabled={bit === BASS && !studio}
+                aria-label={name + " on deck " + letter(i)}
+                aria-pressed={activePart(bits, bit)}
+                onClick={(e) => toggle(bit, e.shiftKey)}
+              >
+                {short}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={bits === 7 || !d.length}
+              onClick={() => act(i, d, "parts", 7)}
+            >
+              Restore
+            </button>
+          </div>
           <div className="partStrip" role="group" aria-label="Solo a part">
             {buttons.map(({ name, short, bit }) => (
               <button

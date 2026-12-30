@@ -100,8 +100,9 @@ impl Desk {
             if cmd == "privacy" {
                 data.catalog
                     .privacy(v, &self.lib, &self.native.editions())?;
-                let copies = copies.iter().map(Id::to_string);
-                data.catalog.private_tracks.extend(copies);
+                for id in &copies {
+                    data.catalog.lock_file(id.to_string(), LockSource::Copy);
+                }
             } else {
                 data.catalog.previews_off = !field::<bool>(v, "enabled")?;
             }

@@ -2,10 +2,27 @@
 // The tab identifier lives only here. The Worker holds the account credentials
 // in a sealed HttpOnly cookie that also needs this identifier.
 export type Approval = { code: string; page: string };
-export type Account = { name: string; write: boolean };
+export type LoginChoice = {
+  method: "google" | "email";
+  flow: "sign-in" | "sign-up";
+};
+export type Account = {
+  name: string;
+  write: boolean;
+  sync?: "read" | "edit";
+  friends?: "read" | "edit";
+};
 export type Folder = { folderId: string; name: string; owner: string | null };
 export type Entry = {
   entryId: string;
+  fileId?: string;
+  credit?: {
+    title?: string;
+    artist?: string;
+    musicalKey?: string;
+    bpm?: number;
+  };
+  purchase?: { title?: string; artist?: string };
   filename: string;
   fileSha: string;
   sizeBytes: number;
@@ -58,9 +75,29 @@ async function startApproval(
   tab: string,
   upload: boolean,
   signal: AbortSignal,
+  sync: boolean,
+  choice?: LoginChoice,
 ): Promise<Approval> {
-  const response = await request("connect", tab, { upload }, signal);
-  if (!response.ok) throw Error("Could not start sign-in. Try again.");
+  const response = await request(
+    "connect",
+    tab,
+    sync ? { upload, sync } : { upload },
+    signal,
+  ).catch(() => {
+    signal.throwIfAborted();
+    throw Error(
+      "Selecta Cloud didn’t respond. Check your connection and try again.",
+    );
+  });
+  if (!response.ok) {
+    if (response.status === 429)
+      throw Error("Too many sign-in requests. Wait a minute and try again.");
+    if (response.status === 403)
+      throw Error("Open Selecta in its own tab to sign in.");
+    if (response.status === 503)
+      throw Error("This DJ app isn’t set up for Selecta Cloud.");
+    throw Error("Selecta Cloud couldn’t start sign-in. Try again in a moment.");
+  }
   const { userCode, token } = await response.json();
   if (
     typeof userCode !== "string" ||
@@ -70,19 +107,24 @@ async function startApproval(
     !/^[\w-]+\.[\w-]+$/.test(token)
   )
     throw Error("Could not confirm this sign-in request.");
-  return {
-    code: userCode,
-    page: SITE + "/library/keys/connect?request=" + encodeURIComponent(token),
-  };
+  const page = new URL(choice ? "/connect" : "/library/keys/connect", SITE);
+  if (choice) {
+    page.searchParams.set("method", choice.method);
+    page.searchParams.set("flow", choice.flow);
+  }
+  page.hash = "request=" + encodeURIComponent(token);
+  return { code: userCode, page: page.href };
 }
 
 export async function signIn(
   show: (a: Approval) => void,
   signal: AbortSignal,
   upload: boolean,
+  sync = false,
+  choice?: LoginChoice,
 ) {
   const tab = crypto.randomUUID().replaceAll("-", "");
-  const approval = await startApproval(tab, upload, signal);
+  const approval = await startApproval(tab, upload, signal, sync, choice);
   const deadline = Date.now() + 305_000;
   try {
     signal.throwIfAborted();
@@ -98,15 +140,26 @@ export async function signIn(
         throw Error("Could not confirm approval. Try signing in again.");
       const result = await request("account", tab, {}, signal);
       if (!result.ok) throw Error(AGAIN);
-      const { name, write } = await result.json();
+      const { name, write, sync: granted, friends } = await result.json();
       if (
         typeof name !== "string" ||
         typeof write !== "boolean" ||
-        (write && !upload)
+        (write && !upload) ||
+        (friends !== undefined &&
+          (!sync ||
+            !["read", "edit"].includes(friends) ||
+            (friends === "edit" && !write))) ||
+        (granted !== undefined &&
+          (!sync || !["read", "edit"].includes(granted)))
       )
         throw Error(AGAIN);
       signal.throwIfAborted();
-      const account: Account = { name, write };
+      const account: Account = {
+        name,
+        write,
+        sync: granted,
+        ...(friends && { friends }),
+      };
       current = { tab, account };
       return account;
     }
@@ -115,6 +168,75 @@ export async function signIn(
     void revoke(tab);
     throw e;
   }
+}
+
+export type CloudAction =
+  | "friend-room-list"
+  | "friend-room-update"
+  | "friend-room-identify"
+  | "friend-room-request"
+  | "friend-state"
+  | "friend-set"
+  | "friend-list"
+  | "friend-match"
+  | "list"
+  | "playlists"
+  | "playlist"
+  | "create"
+  | "edit"
+  | "trash"
+  | "preparation"
+  | "sources"
+  | "save-preparation";
+export class CloudError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+// Metadata uses the same tab-bound session as Vault transfers. An expired or
+// replaced account must never finish installing its rows in a different desk.
+export async function libraryRequest<T>(
+  account: Account,
+  action: CloudAction,
+  args: object,
+): Promise<T> {
+  const response = await approvedRequest(account, action, args);
+  const value = await response.json();
+  if (current?.account !== account) throw Error(AGAIN);
+  return value;
+}
+export async function approvedRequest(
+  account: Account,
+  action: CloudAction | "friend-play",
+  args: object,
+) {
+  const grant = current;
+  if (
+    !grant ||
+    grant.account !== account ||
+    !(action.startsWith("friend-") ? account.friends : account.sync)
+  )
+    throw Error(AGAIN);
+  const response = await request(action, grant.tab, args);
+  if (current !== grant) throw Error(AGAIN);
+  if (!response.ok) {
+    if (response.status === 401) current = undefined;
+    const messages: Record<number, string> = {
+      401: AGAIN,
+      403: "This sign-in doesn’t allow that change.",
+      404: "This item is no longer available.",
+      409: "This changed on another device. Your edits are still here.",
+      413: "Too much data to sync in one change.",
+      429: "Selecta Cloud is busy. Try again shortly.",
+    };
+    throw new CloudError(
+      response.status,
+      messages[response.status] ?? "Couldn’t sync with Selecta. Try again.",
+    );
+  }
+  return response;
 }
 
 function transfer<T>(account: Account, op: string, args: unknown): Promise<T> {

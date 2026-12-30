@@ -88,7 +88,7 @@ try {
   assert.ok(await e('floating("top")'), "small floating top button");
   assert.ok(
     await e(
-      'Math.abs(tree().querySelector("[data-list=mine-4999]").getBoundingClientRect().bottom-tree().getBoundingClientRect().top-tree().clientHeight)<2',
+      'Math.abs(tree().querySelector("[data-section=history]").getBoundingClientRect().bottom-tree().getBoundingClientRect().top-tree().clientHeight)<2',
     ),
     "last row uses the full height",
   );

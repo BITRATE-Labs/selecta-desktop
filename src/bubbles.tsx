@@ -7,6 +7,7 @@ import {
   bubbleLife,
   claimSlot,
   reactionKinds,
+  type ReactionBubble,
   type ReactionKind,
 } from "./shell-rules";
 
@@ -15,27 +16,38 @@ export function Bubbles({
   compact = false,
 }: {
   compact?: boolean;
-  listen: (show: (r: { kind: string }) => void) => () => void;
+  listen: (show: (r: ReactionBubble) => void) => () => void;
 }) {
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const nodes = Array.from(box.current!.children) as HTMLElement[];
     const ends = nodes.map(() => 0);
     const still = matchMedia("(prefers-reduced-motion: reduce)");
-    return listen(({ kind }) => {
+    return listen(({ kind, deck }) => {
+      // The full desk places targeted reactions beside the matching deck.
+      if (deck && !compact) return;
       const glyph = reactionKinds[kind as ReactionKind];
       const now = performance.now();
       const quiet = compact || still.matches;
       const origin = quiet ? 50 : 30 + Math.random() * 40;
+      // A phone may only have space between the two buttons for one
+      // reaction. Leave room for the deck number next to the emoji.
+      const slots = compact
+        ? Math.max(
+            1,
+            Math.min(nodes.length, Math.floor(box.current!.clientWidth / 34)),
+          )
+        : nodes.length;
       for (const direction of quiet ? [0] : [0, -1, 1, -2, 2]) {
         const i = claimSlot(ends, now);
-        if (!glyph || i < 0) return;
+        if (!glyph || i < 0 || i >= slots) return;
         ends[i] = now + bubbleLife;
         const node = nodes[i];
-        node.textContent = glyph;
+        node.textContent = deck ? deck.side + 1 + " " + glyph : glyph;
         node.dataset.kind = kind;
+        node.toggleAttribute("data-targeted", !!deck);
         node.style.left = compact
-          ? ((i + 0.5) * 100) / nodes.length + "%"
+          ? ((i + 0.5) * 100) / slots + "%"
           : origin + "%";
         const dx = direction * 36;
         const dy = 95 - Math.abs(direction) * 17 + Math.random() * 15;

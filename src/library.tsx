@@ -17,6 +17,7 @@ import {
 } from "react";
 import type { Song, Library, Side, DeckSlots } from "./api";
 import type { Layout } from "./layout";
+import { usePreloadPaused } from "./preload-work";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import { paneOrder } from "./pane-order";
@@ -24,7 +25,6 @@ import { back, fit, press as descend, turn, type Level } from "./browse-focus";
 import { libraryIndex } from "./library-parts";
 import { roomBrowser, roomSource, type ElsewhereList } from "./shared-browser";
 import { computerRow, useComputerLists } from "./computers";
-import { useLab } from "./labs";
 import { useSharedCrates } from "./sharing";
 import { controllerLoads } from "./select-next";
 import { setSetting, useSetting } from "./settings-store";
@@ -70,6 +70,7 @@ type Props = {
   checking: boolean;
   preview: boolean;
   bridge: Ref<BrowserApi>;
+  libraryHost?: Ref<HTMLElement>;
   layoutSlot: HTMLElement | null;
   slide: "enter" | "away" | "";
   lib: Library;
@@ -87,6 +88,7 @@ type Props = {
   demo: () => void;
 };
 export const Browser = memo(function Browser({
+  libraryHost,
   checking,
   preview,
   bridge,
@@ -128,7 +130,7 @@ export const Browser = memo(function Browser({
   // The ref answers a burst of controller input before React commits.
   const [level, showLevel] = useState<Level>();
   const levelRef = useRef<Level>(undefined);
-  const sourceBack = useLab("controllerBack");
+  const sourceBack = useSetting("labs.controllerBack");
   const canChoose = useCallback(
     () => sourceBack && !!apis.current[active.current]?.hasSources(),
     [sourceBack],
@@ -140,10 +142,14 @@ export const Browser = memo(function Browser({
     showLevel(l);
   }, []);
   const [hover, point] = useState("");
-  const local = !shared && layout.readAhead;
+  const preloadPaused = usePreloadPaused();
+  const local = !shared && !preloadPaused && "__TAURI_INTERNALS__" in window;
   const [held, hoverLocal] = useState("");
   useEffect(() => {
-    if (!local) return;
+    if (!local) {
+      hoverLocal("");
+      return;
+    }
     const timer = window.setTimeout(() => hoverLocal(hover), hover ? 250 : 140);
     return () => window.clearTimeout(timer);
   }, [hover, local]);
@@ -480,6 +486,7 @@ export const Browser = memo(function Browser({
   }
   return (
     <section
+      ref={libraryHost}
       className={"crate" + (slide ? " " + slide : "")}
       data-point="library"
       inert={!layout.library}

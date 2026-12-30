@@ -16,10 +16,9 @@
   flex-wrap: wrap;
 }
 .gridDraft {
-  background: #0e2026;
-  color: #d8f3ed;
-  padding: 0.3em 0.5em 0.3em 1em;
-  border-radius: 4px;
+  flex: 1 1 auto;
+  color: #bcd2db;
+  gap: 6px;
 }
 .gridDraft strong {
   color: #84ead1;
@@ -57,8 +56,15 @@
   gap: 8px;
 }
 .editorAdd {
-  flex: 1;
+  flex: 1 1 15em;
   max-width: 32em;
+}
+.editorAdd > input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.editorAdd > button {
+  flex: none;
 }
 .markerFilters {
   gap: 0;

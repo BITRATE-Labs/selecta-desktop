@@ -143,7 +143,9 @@ impl Client {
             s.lead_ms = playout.frames() as f64 / 48.;
             // Public codes have no version suffix. Use the actual
             // leader's authenticated version after connecting.
-            s.group.as_mut().unwrap().network = link.control.peer.network;
+            let g = s.group.as_mut().unwrap();
+            g.network = link.control.peer.network;
+            g.annotations.clear();
         }
         if who != self.role {
             self.clips.clear();
@@ -194,10 +196,24 @@ impl Client {
         }
         let g = s.group.as_mut().unwrap();
         g.pointers.retain(|entry| {
+            settings.cursors_allowed()
+                && people
+                    .iter()
+                    .any(|p| p.live && p.connected && p.role == entry.role)
+        });
+        let dj = |who| {
             people
                 .iter()
-                .any(|p| p.live && p.connected && p.role == entry.role)
-        });
+                .any(|p| p.role == who && p.live && p.connected && p.access != Access::Listener)
+        };
+        if settings.annotations != Some(true) || !dj(self.role) {
+            g.annotations.clear();
+            g.chat.clear();
+        } else if !settings.chat_and_pins {
+            g.annotations
+                .retain(|entry| entry.seen_ms.is_some() && dj(entry.role));
+            g.chat.clear();
+        }
         g.people = people;
         g.timing = timing;
         g.settings = settings;
@@ -227,13 +243,23 @@ impl Client {
             Msg::LibraryRequest(from, side, id, _) => {
                 self.library_mail.lock().request(from, side, id)
             }
-            Msg::Reacted(role, kind) => {
+            Msg::Reacted(role, kind) | Msg::ReactedOn(role, kind, _) => {
+                let deck = match msg {
+                    Msg::ReactedOn(_, _, deck) => Some(deck),
+                    _ => None,
+                };
                 let mut s = self.status.lock();
                 let g = s.group.as_mut().unwrap();
-                let id = g.reactions.back().map_or(1, |r| r.id + 1);
-                g.reactions.push_back(Reacted { id, role, kind });
-                if g.reactions.len() > 32 {
-                    g.reactions.pop_front();
+                Reacted::push(&mut g.reactions, role, kind, deck);
+            }
+            Msg::Marks(layer) => {
+                if let Some(group) = self.status.lock().group.as_mut() {
+                    group.receive_marks(self.role, layer);
+                }
+            }
+            Msg::Annotated(role, message) => {
+                if let Some(group) = self.status.lock().group.as_mut() {
+                    group.receive_annotation(self.now(), self.role, role, message);
                 }
             }
             Msg::Pointers(frame) => {

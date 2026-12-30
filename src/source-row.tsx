@@ -37,6 +37,7 @@ export function RoomProfiles({
 
 // Plain pictures: what has no mark of its own, or none that can be shown here.
 const icons: Record<string, Glyph> = {
+  history: "clock",
   paths: "folder",
   computers: "computer",
   usb: "usb",

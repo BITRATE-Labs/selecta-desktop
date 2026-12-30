@@ -21,9 +21,10 @@ export const surfaces = {
   join: "j/",
 } as const;
 export type RoomSurface = keyof typeof surfaces;
+export const roomOrigin = "https://selecta.basicbit.net";
 export function roomLink(
   id: string,
-  origin = "https://selecta.basicbit.net",
+  origin = roomOrigin,
   view: RoomSurface = "watch",
 ) {
   const short = publicCode(id);

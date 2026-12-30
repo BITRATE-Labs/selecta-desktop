@@ -1,16 +1,28 @@
 // Audience, reactions and requests to play. Fed by public-rooms.ts.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useSetting, setSetting } from "./settings-store";
+import { LiveFriends } from "./room-social";
+import { LiveVisibility } from "./room-visibility";
 import { rememberRoom, roomDefaults } from "./room-preferences";
 import { Icon } from "./icons";
-import { complain } from "./api";
+import {
+  complain,
+  roleName,
+  type RoomPointer,
+  type Snapshot,
+  type Song,
+} from "./api";
+import { labelled } from "./heard";
+import { ReactionPicker } from "./reaction-picker";
+import { AnnotationComposer } from "./room-annotations";
+import { RoomPen, type DrawingMode } from "./room-drawing";
+import { DrawingActions, DjChat } from "./room-chat";
+import { ChatHost } from "./room-chat-dock";
+import { djColor } from "./room-identity";
+import { ListenerPanel, type ListenerTrack } from "./listener-panel";
 import { Bubbles } from "./bubbles";
 import { Pop } from "./widgets";
-import {
-  reactionKinds,
-  type ReactionKind,
-  type RoomSettings,
-} from "./shell-rules";
+import { type RoomSettings } from "./shell-rules";
 import {
   dropWish,
   hideReactions,
@@ -19,6 +31,8 @@ import {
   request,
   respond,
   sendReaction,
+  sendAnnotation,
+  setAnnotations,
   setListing,
   setOpenControl,
   setSplitDecks,
@@ -29,15 +43,6 @@ import {
   useRoomFeed,
 } from "./public-rooms";
 import { NameGate } from "./welcome";
-
-const reactionNames: Record<ReactionKind, string> = {
-  fire: "Fire",
-  hands: "Hands up",
-  heart: "Heart",
-  wow: "Wow",
-  laugh: "Laugh",
-  wave: "Wave",
-};
 
 // A listener chooses a name before asking to play.
 function ListenerName({ close, run }: { close: () => void; run: () => void }) {
@@ -58,63 +63,127 @@ export function Reactions({ compact = false }: { compact?: boolean }) {
 }
 
 // A quick reaction without covering the mixer.
-export function ReactionMenu() {
+export function ReactionMenu({
+  s,
+  songs,
+}: {
+  s: Snapshot;
+  songs: (Song | undefined)[];
+}) {
   const feed = useRoomFeed();
-  if (!feed.live || !feed.settings?.reactions) return null;
+  const { settings } = feed;
+  const messages = settings?.annotations && feed.access !== "listener";
+  if (!feed.live || !settings || !(settings.reactions || messages)) return null;
+  return (
+    <DeskFeedback
+      key={messages ? (settings.chat_and_pins ? "chat" : "dj") : "react"}
+      s={s}
+      songs={songs}
+      settings={settings}
+      messages={!!messages}
+    />
+  );
+}
+
+function DeskFeedback({
+  s,
+  songs,
+  settings,
+  messages,
+}: {
+  s: Snapshot;
+  songs: (Song | undefined)[];
+  settings: RoomSettings;
+  messages: boolean;
+}) {
+  const [writing, compose] = useState<"aim" | RoomPointer["places"] | null>(
+    null,
+  );
+  const [drawing, arm] = useState<DrawingMode | null>(null);
+  const group = s.room?.group;
+  const me = group?.people.find((p) => p.role === s.room?.role);
+  const extended = messages && settings.chat_and_pins && group && me;
+  const dock = useContext(ChatHost);
+  const show = useSetting("room.showAnnotations");
+  const latest = group?.chat?.at(-1);
+  const tracks = () =>
+    s.view.board.decks.map((deck, i) => {
+      if (!deck.length || !deck.playing) return null;
+      const card = group?.decks[i];
+      const song = songs[i]?.id === deck.id ? songs[i] : undefined;
+      return {
+        id: deck.id,
+        rev: deck.rev,
+        playing: deck.playing,
+        title: labelled(
+          card?.id === deck.id ? (card.masked ? undefined : card) : song,
+        ).title,
+        dj: deck.owner ? roleName(deck.owner, group) : undefined,
+      };
+    });
   return (
     <>
-      <button
-        className="bare reactButton"
-        aria-label="React"
-        data-id="reactions-menu"
-        data-hint="React"
-        popoverTarget="room-reactions"
-        onClick={(e) => {
-          const box = e.currentTarget.getBoundingClientRect();
-          const menu = document.getElementById("room-reactions")!;
-          menu.style.left =
-            Math.max(
-              8,
-              Math.min(window.innerWidth - 228, box.left + box.width / 2 - 110),
-            ) + "px";
-          menu.style.top = box.bottom + 6 + "px";
-        }}
-      >
-        <svg
-          width="19"
-          height="19"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="9" />
-          <path d="M9 9v1m6-1v1m-7 4q4 5 8 0" />
-        </svg>
-      </button>
-      <div
-        id="room-reactions"
-        popover="auto"
-        role="group"
-        aria-label="Room reactions"
-      >
-        {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
-          <button
-            key={kind}
-            className="bare"
-            aria-label={reactionNames[kind]}
-            data-hint={reactionNames[kind]}
-            onClick={(e) => {
-              e.currentTarget.parentElement?.hidePopover();
-              void sendReaction(kind);
-            }}
-          >
-            {reactionKinds[kind]}
-          </button>
-        ))}
-      </div>
+      <ReactionPicker
+        desk
+        send={settings.reactions ? sendReaction : undefined}
+        tracks={settings.deck_reactions || messages ? tracks : undefined}
+        annotate={messages ? () => compose("aim") : undefined}
+        draw={messages && me ? () => arm("quick") : undefined}
+        chat={
+          extended
+            ? (open, unread, close) => (
+                <DjChat
+                  open={open}
+                  unread={unread}
+                  group={group}
+                  me={me}
+                  dock={dock}
+                  close={close}
+                />
+              )
+            : undefined
+        }
+        reading={!!dock}
+        incoming={
+          extended && show && latest && latest.role !== me.role
+            ? latest.id
+            : undefined
+        }
+        tools={
+          extended
+            ? (close) => (
+                <DrawingActions
+                  group={group}
+                  me={me}
+                  close={close}
+                  pin={() => arm("pin")}
+                />
+              )
+            : undefined
+        }
+        cut={
+          messages
+            ? (deck) => void sendAnnotation({ kind: "cut", deck })
+            : undefined
+        }
+      />
+      {writing && messages && (
+        <AnnotationComposer
+          canPin={!!extended}
+          initial={writing === "aim" ? undefined : writing}
+          close={() => compose(null)}
+        />
+      )}
+      {messages && !writing && me && (
+        <RoomPen
+          key={me.role}
+          color={djColor(me)}
+          armed={drawing}
+          arm={arm}
+          canPin={!!extended}
+          compose={compose}
+        />
+      )}
     </>
   );
 }
@@ -258,18 +327,14 @@ function HostSettings() {
               }}
             />
           </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              data-id="list-publicly"
-              checked={s.listing !== null}
-              onChange={(e) => {
-                rememberRoom({ listed: e.target.checked });
-                void setListing(e.target.checked ? name : null);
-              }}
-            />
-            List publicly
-          </label>
+          <LiveVisibility
+            key={String(s.listing !== null)}
+            listed={s.listing !== null}
+            name={name}
+          />
+          {s.listing === null && s.friend_cards && (
+            <LiveFriends name={name} status={s.listed} />
+          )}
         </>
       )}
       {owner && <OwnerOptions s={s} />}
@@ -313,6 +378,17 @@ function HostSettings() {
         />
         Allow reactions
       </label>
+      {s.annotations != null && (
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="allow-annotations"
+            checked={s.annotations}
+            onChange={(e) => void setAnnotations(e.target.checked)}
+          />
+          Allow DJ messages and drawings
+        </label>
+      )}
     </fieldset>
   );
 }
@@ -382,26 +458,34 @@ export function JoinDj() {
   );
 }
 
-// Everything a listener can do, in one row under the music (listen-desk.tsx).
+export function ListenerControls({
+  tracks,
+  showDecks,
+}: {
+  tracks: () => (ListenerTrack | null)[];
+  showDecks: () => void;
+}) {
+  const feed = useRoomFeed();
+  return (
+    <ListenerPanel
+      tracks={tracks}
+      deckReactions={feed.settings?.deck_reactions}
+      reactions={<Reactions compact />}
+      react={feed.live && feed.settings?.reactions ? sendReaction : undefined}
+    >
+      <button data-id="dj-view" onClick={showDecks}>
+        Watch full decks
+      </button>
+    </ListenerPanel>
+  );
+}
+
 export function ListenerActions() {
   const feed = useRoomFeed();
-  if (!feed.live) return null;
+  if (!feed.live || !feed.settings?.requests) return null;
   return (
     <div className="listenerActions">
-      {feed.settings?.reactions && (
-        <div role="group" aria-label="React">
-          {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
-            <button
-              key={kind}
-              aria-label={reactionNames[kind]}
-              onClick={() => void sendReaction(kind)}
-            >
-              {reactionKinds[kind]}
-            </button>
-          ))}
-        </div>
-      )}
-      {feed.settings?.requests && <PlayAsk />}
+      <PlayAsk />
     </div>
   );
 }
@@ -420,6 +504,7 @@ function audienceNames(feed: ReturnType<typeof useRoomFeed>) {
 // Audience, reactions and the listener's request, inside the room panel.
 export function RoomAudience() {
   const view = useSetting("room.deckView");
+  const showMessages = useSetting("room.showAnnotations");
   const feed = useRoomFeed();
   if (!feed.inRoom) return null;
   const listener = feed.access === "listener";
@@ -439,7 +524,7 @@ export function RoomAudience() {
             Room settings
             {host && feed.settings && (
               <span>
-                {feed.settings.listing == null ? "Unlisted" : "Public"}
+                {feed.settings.listing == null ? "Private" : "Public"}
               </span>
             )}
             <Icon name="down" size={13} />
@@ -458,6 +543,19 @@ export function RoomAudience() {
               <option value="focus">Compact without meters</option>
             </select>
           </label>
+          {feed.settings?.annotations && (
+            <label className="check">
+              <input
+                type="checkbox"
+                data-id="show-annotations"
+                checked={showMessages}
+                onChange={(e) =>
+                  setSetting("room.showAnnotations", e.target.checked)
+                }
+              />
+              Show DJ messages and drawings
+            </label>
+          )}
           {!listener && reactions && (
             <label className="check">
               <input

@@ -8,6 +8,7 @@ import { whipOrigin } from "./src/whip-origin";
 import { notePages } from "../Scripts/note-pages.mjs";
 import { webStamp } from "../Scripts/notes.mjs";
 import { controlColors } from "../Scripts/control-colors.mjs";
+import { pageMetadata } from "./metadata.ts";
 
 function vaultBuild(command: string) {
   const sdk = process.env.SELECTA_SDK_ROOT;
@@ -72,6 +73,7 @@ export default defineConfig(({ mode, command }) => {
           listen: join(import.meta.dirname, "index.html"),
           app: join(import.meta.dirname, "app.html"),
           download: join(import.meta.dirname, "download.html"),
+          missing: join(import.meta.dirname, "404.html"),
         },
       },
     },
@@ -83,12 +85,13 @@ export default defineConfig(({ mode, command }) => {
         // The desktop package version can be ahead of the published installer.
         transformIndexHtml: (html, ctx) =>
           html
+            .replace("<!--page-metadata-->", pageMetadata(ctx.path))
             .replace(
               "</head>",
               (ctx.path === "/app.html" ? notes : "") + "</head>",
             )
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.8.5"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.8.6"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
@@ -162,7 +165,17 @@ export default defineConfig(({ mode, command }) => {
               "/listener.wasm",
               "  ! Cache-Control",
               "  Cache-Control: no-cache",
+              ...[
+                "/apple-touch-icon.png",
+                "/selecta-card.png",
+                "/selecta.svg",
+              ].flatMap((path) => [
+                path,
+                "  ! Cache-Control",
+                "  Cache-Control: public, max-age=86400",
+              ]),
               "/*",
+              "  Strict-Transport-Security: max-age=86400",
               `  Content-Security-Policy: ${csp}; frame-ancestors 'none'`,
               "  X-Content-Type-Options: nosniff",
               "  Referrer-Policy: no-referrer",

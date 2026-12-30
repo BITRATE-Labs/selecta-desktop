@@ -62,7 +62,7 @@ function Start() {
   }, [invitation, problem, go]);
   return (
     <>
-      <h1>Selecta</h1>
+      <h1>Selecta{import.meta.env.MODE === "candidate" && " Candidate"}</h1>
       {problem ? (
         <p role="alert">{problem}</p>
       ) : state === "idle" ? (

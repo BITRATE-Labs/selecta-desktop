@@ -1,11 +1,22 @@
 import { useSyncExternalStore } from "react";
+import {
+  connectFriends,
+  desktopFriends,
+  pauseFriends,
+  updateFriendShelf,
+} from "./friend-client";
 import { send, type Song } from "./api";
 import { exactId } from "./rekordbox";
 import { readVault } from "./selecta-data";
 import type { Status } from "./selecta-account";
 import type { Moves } from "./selecta-vault";
 import { readLibrary, resetSync, shareable, sync } from "./selecta-sync";
-import { pauseChecks, syncTransfer } from "./sync-pause";
+import {
+  pauseChecks,
+  syncTransfer,
+  type Batch,
+  type FileProgress,
+} from "./sync-pause";
 import {
   checking,
   emptyPlan,
@@ -16,13 +27,10 @@ import {
   type Shelf,
 } from "./vault-work";
 
-export type Progress = {
+export type Progress = FileProgress & {
   running: boolean;
   bytes: number;
   total: number;
-  count: number;
-  failed: number;
-  complete: number;
   current: string;
   background: boolean;
 };
@@ -36,6 +44,8 @@ type Cloud = {
   problem: string;
   note: string;
   working: boolean;
+  batch?: Batch;
+  reporting: boolean;
   sessionPaused: boolean;
   fetching: number;
 };
@@ -49,6 +59,8 @@ const initial: Cloud = {
   problem: "",
   note: "",
   working: false,
+  batch: undefined,
+  reporting: false,
   sessionPaused: false,
   fetching: 0,
 };
@@ -61,7 +73,14 @@ function subscribe(fn: () => void) {
   return () => void observers.delete(fn);
 }
 function publish(next: Partial<Cloud>) {
+  const previous = cloud.shelf;
   cloud = { ...cloud, ...next };
+  if (cloud.member) {
+    pauseFriends(
+      !cloud.planReady || cloud.sessionPaused || cloud.plan.paused || suspended,
+    );
+    if (cloud.shelf !== previous) updateFriendShelf();
+  }
   for (const fn of observers) fn();
 }
 const visible = () => (suspended ? initial : cloud);
@@ -97,7 +116,7 @@ function schedule(delay = 0) {
     editing ||
     !cloud.member ||
     cloud.sessionPaused ||
-    !pending(cloud.plan) ||
+    (!pending(cloud.plan) && !!cloud.shelf) ||
     cloud.plan.paused
   )
     return;
@@ -121,7 +140,10 @@ function reset() {
   editing = 0;
   clearTimeout(clock);
   trial?.abort();
-  if (cloud.member) resetSync();
+  if (cloud.member) {
+    resetSync();
+    connectFriends();
+  }
   pauseChecks(false);
   trial = undefined;
   again = false;
@@ -167,12 +189,20 @@ export function setVaultPaused(paused: boolean) {
   return ticket;
 }
 
-// Vault's own Pause remains durable. When background work is on hold,
-// either Vault view can release that hold without editing saved choices.
+// An explicit Resume on Vault can clear both holds. Group resume uses only
+// setVaultPaused(false), so it never changes a saved sync preference.
+export async function resumeVaultSync() {
+  const current = generation;
+  const saved = cloud.plan.paused;
+  if (cloud.sessionPaused) await setVaultPaused(false);
+  if (current === generation && saved && cloud.plan.paused)
+    await chooseVault({ paused: false });
+}
+
 export function toggleVaultPause() {
-  return cloud.sessionPaused && !cloud.plan.paused
-    ? setVaultPaused(false)
-    : chooseVault({ paused: !cloud.plan.paused });
+  return cloud.sessionPaused || cloud.plan.paused
+    ? resumeVaultSync()
+    : chooseVault({ paused: true });
 }
 
 export function vaultAccount(info: Status) {
@@ -186,6 +216,25 @@ export function vaultAccount(info: Status) {
     return;
   }
   reset();
+  if (
+    member &&
+    info.scopes?.includes("friends:read") &&
+    info.scopes.includes("vault:read")
+  ) {
+    const edit =
+      info.scopes.includes("friends:write") &&
+      info.scopes.includes("vault:write");
+    connectFriends(
+      desktopFriends(member),
+      edit,
+      edit
+        ? () =>
+            cloud.shelf?.complete
+              ? Promise.resolve(cloud.shelf)
+              : refreshVault()
+        : undefined,
+    );
+  }
   publish({ member, ready: true });
   loadVaultPlan();
 }
@@ -298,15 +347,11 @@ export function refreshVault() {
 
 async function run() {
   const { plan, member } = cloud;
-  if (
-    editing ||
-    !member ||
-    trial ||
-    cloud.sessionPaused ||
-    plan.paused ||
-    !pending(plan)
-  )
+  if (editing || !member || trial || cloud.sessionPaused || plan.paused) return;
+  if (!pending(plan)) {
+    if (!cloud.shelf) await refreshVault().catch(() => {});
     return;
+  }
   const token = (trial = new AbortController());
   const { signal } = token;
   let retry = 15 * 60_000;
@@ -322,15 +367,24 @@ async function run() {
       read: readLibrary,
       resolve: exactId,
       change: (edit) => changePlan(member, edit),
-      transfer: async (job) => {
-        const moves = await syncTransfer(
-          signal,
-          job,
-          (body) => request<Moves>(member, body.op, body),
-          message,
-        );
-        if (!signal.aborted) libraryChanged();
-        return moves;
+      transfer: async (job, batch) => {
+        publish({ batch });
+        try {
+          const moves = await syncTransfer(
+            signal,
+            job,
+            (body) => request<Moves>(member, body.op, body),
+            (note) => {
+              if (!signal.aborted && (!cloud.reporting || note !== cloud.note))
+                publish({ note, reporting: true });
+            },
+            batch,
+          );
+          if (!signal.aborted) libraryChanged();
+          return moves;
+        } finally {
+          if (trial === token) publish({ batch: undefined, reporting: false });
+        }
       },
       lists: shareable,
       follow: (keys) => sync(libraryChanged, keys, { member, signal }),
@@ -366,9 +420,9 @@ export async function fetchVaultTrack(song: Song) {
     const file = await request<{ id: string; private: boolean }>(
       member,
       "fetch",
-      { id: song.id, entry: song.vaultEntry },
+      { id: song.fileId ?? song.id, entry: song.vaultEntry },
     );
-    if (current !== generation || file.id !== song.id)
+    if (current !== generation || file.id !== (song.fileId ?? song.id))
       throw new Error("The Vault selection changed.");
     libraryChanged();
     if (cloud.shelf) {
@@ -378,7 +432,7 @@ export async function fetchVaultTrack(song: Song) {
           folders: cloud.shelf.folders.map((folder) => ({
             ...folder,
             entries: folder.entries.map((row) =>
-              row.id === song.id ? { ...row, here: true } : row,
+              row.id === file.id ? { ...row, here: true } : row,
             ),
           })),
         },
@@ -386,6 +440,8 @@ export async function fetchVaultTrack(song: Song) {
     }
     return {
       ...song,
+      id: file.id,
+      away: undefined,
       vaultEntry: undefined,
       remote: false,
       privateTrack: file.private,

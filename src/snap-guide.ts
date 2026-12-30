@@ -1,4 +1,6 @@
-import type { Board, Deck, Side, Song } from "./api";
+import type { Board, Deck, DeckSettings, Side, Song } from "./api";
+import { callPositions } from "./call-positions.ts";
+import { overviewSnap } from "./snap-overview.ts";
 import type { Tag } from "./mix-marks";
 import {
   buttonSnap,
@@ -8,7 +10,12 @@ import {
   type Point,
 } from "./smart-snap.ts";
 import { SnapSchedule } from "./snap-schedule.ts";
-import { atScreen, type Anchor } from "./transport-view.ts";
+import {
+  atScreen,
+  framesPerMs,
+  horizon,
+  type Anchor,
+} from "./transport-view.ts";
 
 type Pick = ReturnType<typeof buttonSnap>;
 type Choice = { pick: Pick; checked: number; until: number; origin: number };
@@ -17,6 +24,7 @@ type Source = {
   wave: Deck & { side: number; fixed: boolean };
   speed: number;
   card: Card;
+  calls?: ReturnType<typeof callPositions>;
 };
 
 function sameGrid(a: Deck, b: Deck) {
@@ -24,6 +32,8 @@ function sameGrid(a: Deck, b: Deck) {
     a.id === b.id &&
     a.rev === b.rev &&
     a.length === b.length &&
+    a.has_grid === b.has_grid &&
+    a.no_tempo === b.no_tempo &&
     a.marks.grid === b.marks.grid &&
     a.marks.cue === b.marks.cue &&
     a.marks.bpm === b.marks.bpm
@@ -79,6 +89,7 @@ export class SnapGuide {
   private master: Board["tempo_master"];
   private clock = 0;
   private board?: Board;
+  private callKey?: number;
   private hz: number;
   private choose: typeof buttonSnap;
 
@@ -87,8 +98,24 @@ export class SnapGuide {
     this.choose = choose;
   }
 
-  update(board: Board, songs: (Song | undefined)[], tags: Map<string, Tag[]>) {
+  update(
+    board: Board,
+    songs: (Song | undefined)[],
+    tags: Map<string, Tag[]>,
+    prefs?: DeckSettings,
+  ) {
     this.board = board;
+    const callKey =
+      prefs &&
+      [
+        prefs.stop_memory,
+        prefs.stop_hot,
+        prefs.stop_loops,
+        prefs.stop_sections,
+        prefs.stop_phrases,
+        prefs.stop_notes,
+        !!prefs.phrase_call,
+      ].reduce<number>((bits, v) => bits * 2 + Number(v !== false), 0);
     let changed =
       this.master !== board.tempo_master ||
       this.sources.length !== board.decks.length;
@@ -96,9 +123,15 @@ export class SnapGuide {
     for (const [n, d] of board.decks.entries()) {
       const old = this.sources[n];
       const next = sourceFor(old, board, n as Side, songs[n], tags.get(d.id));
+      if (old !== next || this.callKey !== callKey)
+        next.calls =
+          prefs && d.length
+            ? callPositions(d, songs[n], prefs, this.hz)
+            : undefined;
       if (old !== next) changed = true;
       this.sources[n] = next;
     }
+    this.callKey = callKey;
     if (changed) {
       this.sources.length = board.decks.length;
       this.decks = this.sources.map((s) => s.wave);
@@ -110,7 +143,8 @@ export class SnapGuide {
   }
 
   advance(frame: Anchor | undefined, t: number) {
-    if (!this.board) return;
+    if (!this.board) return false;
+    let projecting = false;
     let elapsed: number | undefined;
     for (let i = 0; i < this.sources.length; i++) {
       const { wave, speed } = this.sources[i];
@@ -118,8 +152,22 @@ export class SnapGuide {
       const last = wave.pos;
       wave.pos = this.board.decks[i].pos;
       const head = frame?.decks[i];
-      if (head && head.starts === wave.starts)
+      if (
+        frame &&
+        head &&
+        head.starts === wave.starts &&
+        head.id === wave.id &&
+        head.rev === wave.rev
+      ) {
         wave.pos = atScreen(frame, wave, t);
+        const age = t - frame.when;
+        if (
+          head.speed &&
+          age < (frame.reach ?? horizon) &&
+          (!head.remaining || age * framesPerMs < head.remaining)
+        )
+          projecting = true;
+      }
       if (!wave.playing || !speed) {
         if (last !== wave.pos) this.choices.length = 0;
         continue;
@@ -130,10 +178,41 @@ export class SnapGuide {
         this.choices.length = 0;
     }
     this.clock += elapsed ?? 0;
+    return projecting;
   }
 
   head(i: Side) {
     return this.decks[i]?.pos;
+  }
+
+  call(i: Side, forward: boolean) {
+    return this.sources[i]?.calls?.(this.head(i), forward);
+  }
+
+  near(i: Side, at: number, width: number, checking?: boolean[]) {
+    const destination = this.destination(i);
+    const pick = this.choices[i]?.pick;
+    return overviewSnap(
+      this.decks,
+      this.master,
+      i,
+      (n) => this.sources[n].card.points,
+      this.hz,
+      {
+        at,
+        width,
+        checking,
+        primary:
+          pick && destination != null
+            ? {
+                side: pick.side,
+                at: pick.at,
+                targetAt: pick.targetAt,
+                destination,
+              }
+            : undefined,
+      },
+    );
   }
 
   destination(i: Side) {

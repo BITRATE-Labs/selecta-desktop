@@ -230,6 +230,111 @@ fn backspin_between_controller_reports_is_continuous_and_preserves_distance() {
 }
 
 #[test]
+fn pointer_stops_at_its_target_without_waiting_for_another_ui_frame() {
+    for overview in [false, true] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., false);
+        act(&mut b, 0, Op::Seek, 200_000.);
+        if overview {
+            act(&mut b, 0, Op::Play, 1.);
+        }
+        let start = b.decks[0].pos;
+        let target = if overview { 12_000. } else { start - 1_200. };
+        let mut m = Change::new(0, Op::ScrubTo, target).on(&b.decks[0]);
+        m.pointer_move = Some(PointerMove {
+            level: 18,
+            frames: 960,
+            overview,
+        });
+        b.apply(Actor::Solo, m).unwrap();
+        assert!(b.decks[0].jog.velocity < 0.);
+        let mut split = b;
+        b.advance(960);
+        assert_eq!(b.decks[0].pos, target);
+        assert!(b.decks[0].jog.pointer);
+        assert!(!b.decks[0].sounding());
+        b.advance(3359);
+        assert_eq!(b.decks[0].pos, target);
+        assert!(b.decks[0].jog.pointer);
+        b.advance(1);
+        assert!(b.decks[0].jog.empty());
+        for n in [123, 901, 3296] {
+            split.advance(n);
+        }
+        assert_eq!(b.decks[0], split.decks[0]);
+        m.pointer_move.as_mut().unwrap().level = 101;
+        assert!(b.apply(Actor::Solo, m).is_err());
+        assert_eq!(b.decks[0], split.decks[0]);
+    }
+}
+
+#[test]
+fn a_late_overview_drag_cannot_audition_a_paused_deck() {
+    let mut b = Board::default();
+    load(&mut b, 0, 174., false);
+    act(&mut b, 0, Op::Seek, 200_000.);
+    act(&mut b, 0, Op::Play, 1.);
+    let mut m = Change::new(0, Op::ScrubTo, 24_000.).on(&b.decks[0]);
+    m.pointer_move = Some(PointerMove {
+        level: 100,
+        frames: 960,
+        overview: true,
+    });
+    act(&mut b, 0, Op::Pause, 0.);
+    let paused = b.decks[0];
+    b.apply(Actor::Solo, m).unwrap();
+    b.advance(480);
+    assert!(!b.decks[0].sounding());
+    assert_eq!(b.decks[0].pos, paused.pos);
+    assert!(b.decks[0].jog.empty());
+    let mut end = Change::new(0, Op::EndScrub, 0.).on(&b.decks[0]);
+    end.scrub_end = Some(24_001);
+    b.apply(Actor::Solo, end).unwrap();
+    assert_eq!(b.decks[0].pos, 24_001.);
+    assert!(!b.decks[0].sounding());
+}
+
+#[test]
+fn reverse_flick_slows_on_the_sample_clock_and_slip_keeps_the_song_running() {
+    for slip in [true, false] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., false);
+        act(&mut b, 0, Op::Seek, 200_000.);
+        act(&mut b, 0, Op::Play, 1.);
+        if slip {
+            act(&mut b, 0, Op::Slip, 1.);
+        }
+        let mut m = Change::new(0, Op::EndScrub, -4.).on(&b.decks[0]);
+        m.scrub_end = Some(180_000);
+        m.pointer_move = Some(PointerMove {
+            level: 18,
+            frames: 0,
+            overview: false,
+        });
+        let event = serde_json::from_value(serde_json::to_value(m).unwrap()).unwrap();
+        b.apply(Actor::Solo, event).unwrap();
+        let mut whole = b;
+        whole.advance(19_200);
+        let mut last = -5.;
+        for _ in 0..80 {
+            let rate = b.decks[0].velocity(1.);
+            assert!(rate > last && rate < 0.);
+            last = rate;
+            b.advance(240);
+        }
+        assert_eq!(whole.decks[0], b.decks[0]);
+        let d = &b.decks[0];
+        assert!(d.playing && !d.jog.pointer && d.jog.tail.is_none());
+        let expected = if slip {
+            219_200.
+        } else {
+            180_000. - 240. * 4. * 40.5
+        };
+        assert!((d.pos - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn fast_rewind_lands_on_release_and_never_steals_slip_or_a_platter() {
     for playing in [false, true] {
         for delay in [0, 512, 5000] {
@@ -650,6 +755,54 @@ fn smart_load_closes_the_fader_only_when_alignment_starts_the_new_track() {
     assert_eq!(b.decks[1].fader, 0.);
     assert_eq!(b.decks[2], anchor);
     aligned(&b);
+}
+
+#[test]
+fn overview_snap_can_return_to_an_earlier_phrase_without_relaxing_auto_load() {
+    for playing in [false, true] {
+        let mut b = pair();
+        if !playing {
+            act(&mut b, 1, Op::Pause, 0.);
+        }
+        act(&mut b, 1, Op::Seek, 190_000.);
+        act(&mut b, 1, Op::Fader, 0.75);
+        let anchor = b.decks[2];
+        let mut snap = Change::new(1, Op::AlignPoint, 40_000.).on(&b.decks[1]);
+        snap.align = Some(Alignment {
+            leader: 2,
+            id: anchor.id,
+            rev: anchor.rev,
+            at: anchor.pos - 8000.,
+        });
+        snap.mute_on_load = !playing;
+        assert!(b.apply(Actor::Solo, snap).is_err());
+        snap.overview_snap = Some(if playing {
+            OverviewSnap::Playing
+        } else {
+            OverviewSnap::Paused
+        });
+        let mut stale = b;
+        act(&mut stale, 2, Op::Pause, 0.);
+        assert!(stale.apply(Actor::Solo, snap).is_err());
+        let mut stale = b;
+        act(
+            &mut stale,
+            1,
+            if playing { Op::Pause } else { Op::Play },
+            1.,
+        );
+        assert!(stale.apply(Actor::Solo, snap).is_err());
+        assert_eq!(stale.decks[1].fader, 0.75);
+        let event = serde_json::from_value(serde_json::to_value(snap).unwrap()).unwrap();
+        b.apply(Actor::Solo, event).unwrap();
+        assert_eq!(b.decks[2], anchor);
+        assert!((30_000.0..65_000.0).contains(&b.decks[1].pos));
+        assert!(b.decks[1].playing);
+        assert_eq!(b.decks[1].fader, if playing { 0.75 } else { 0. });
+        let diff = phase(&b, 1) - phase(&b, 2);
+        assert!((diff - diff.round()).abs() < 1e-7, "{diff} beats");
+        assert_eq!(b.decks[1].starts, if playing { 1 } else { 2 });
+    }
 }
 
 #[test]

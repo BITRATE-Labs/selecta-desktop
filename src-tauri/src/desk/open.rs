@@ -130,9 +130,21 @@ impl Desk {
             rack: Mutex::new(cuts::Rack::new(&data.samples)),
             clip: Mutex::new(None),
             set_clip: Mutex::new(None),
-            updates: crate::updates::Updates::new(&root, &qa, &app_dir),
+            updates: crate::updates::Updates::new(
+                &root,
+                if crate::candidate::active() {
+                    "candidate"
+                } else {
+                    &qa
+                },
+                &app_dir,
+            ),
             diagnostic_preview: Mutex::new(None),
-            usage: Usage::new(&root, &app_dir, tray || !qa.is_empty()),
+            usage: Usage::new(
+                &root,
+                &app_dir,
+                tray || !qa.is_empty() || crate::candidate::active(),
+            ),
             services: crate::services::Services::new(
                 &root,
                 &qa,
@@ -153,7 +165,9 @@ impl Desk {
             agent: Default::default(),
             closing: Mutex::default(),
             start_with_windows: std::sync::atomic::AtomicBool::new(
-                qa.is_empty() && crate::tray::starts_with_windows(&app_dir),
+                qa.is_empty()
+                    && !crate::candidate::active()
+                    && crate::tray::starts_with_windows(&app_dir),
             ),
             sounds: catalog::sounds::Sounds::open(&root, &lib),
             alike: catalog::alike::Alike::open(&root),
@@ -222,7 +236,8 @@ impl Desk {
         if !cfg!(test) {
             self.analyze_tracks()?;
         }
-        if (self.qa.is_empty() || self.qa == "computers")
+        if !crate::candidate::active()
+            && (self.qa.is_empty() || self.qa == "computers")
             && let Err(e) = self.start_computers()
         {
             self.warn(format!("{e}"));

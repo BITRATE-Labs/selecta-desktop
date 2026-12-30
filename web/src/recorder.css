@@ -1,5 +1,6 @@
 .webRecordings {
-  width: min(410px, 90vw);
+  width: min(600px, 92vw);
+  overflow: auto;
   max-height: 80vh;
   padding: 20px;
   border: 1px solid #435365;
@@ -16,7 +17,7 @@
 .webRecordings::backdrop {
   background: #02080fcc;
 }
-.webRecordings header {
+.webRecordings > header {
   display: flex;
   align-items: center;
   justify-content: space-between;

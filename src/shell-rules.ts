@@ -32,26 +32,19 @@ export function updateButton(s: UpdateView | undefined, restarting: boolean) {
   return { label: "Update " + version, version, ready: false };
 }
 
-// What a restart would stop, as one sentence. Empty means restart right away.
-// An automatic recording is saved without asking.
-// A computer keeping time for others is asked by the existing close guard.
 export function restartWarning(
   playing: boolean,
-  recording: boolean,
-  room: "solo" | "member" | "keeper",
+  recording?: "background" | "manual",
 ) {
-  if (room === "keeper") return "";
-  const parts = [
-    playing && "stop playback of all tracks",
-    recording && "save your current recording",
-    room === "member" && "disconnect you from the room",
-  ].filter(Boolean);
-  if (!parts.length) return "";
-  const last = parts.pop();
+  const actions = [
+    playing && "stop playback",
+    recording === "manual" && "save your recording",
+    recording === "background" && "save your background recording",
+    "restart Selecta",
+  ].filter((text): text is string => !!text);
   return (
-    "Restarting now will " +
-    (parts.length ? parts.join(", ") + " and " : "") +
-    last +
+    "This will end your session, " +
+    new Intl.ListFormat("en").format(actions) +
     "."
   );
 }
@@ -64,6 +57,12 @@ export function djName(raw: string) {
   return Array.from(clean).slice(0, nameLimit).join("").trim();
 }
 
+export function djMessage(raw: string) {
+  return Array.from(raw.replace(hidden, "").replace(/[\u2028\u2029]/gu, ""))
+    .slice(0, 120)
+    .join("");
+}
+
 // The room sends no events. Requests, reactions, the audience and settings
 // arrive in each snapshot's room group, and the feed is the difference.
 export type Ask = "idle" | "pending" | "accepted" | "declined";
@@ -74,11 +73,25 @@ type RoomPerson = {
   live: boolean;
   connected: boolean;
 };
+// A side is a logical deck, independent of screen order. A reload of the
+// same file is still a new performance of that track.
+export type DeckTarget = { side: number; id: string; rev: number };
+export type ReactionBubble = { kind: string; from: string; deck?: DeckTarget };
+type Play = { id: string; rev: number; playing: boolean };
+export function samePlay(target: DeckTarget, track?: Play | null) {
+  return !!track?.playing && track.id === target.id && track.rev === target.rev;
+}
 export type RoomSettings = {
   listing: string | null;
   listed: string;
   requests: boolean;
   reactions: boolean;
+  deck_reactions?: boolean;
+  dj_colors?: boolean;
+  friend_cards?: boolean;
+  annotations?: boolean;
+  chat_and_pins?: boolean;
+  cursors?: boolean;
   open_control?: boolean;
   split_decks?: Partial<Record<string, number[]>>;
   auto_approve?: boolean;
@@ -93,7 +106,12 @@ export type RoomRead =
         people: RoomPerson[];
         settings?: RoomSettings;
         requests?: string[];
-        reactions?: { id: number; role: string; kind: string }[];
+        reactions?: {
+          id: number;
+          role: string;
+          kind: string;
+          deck?: DeckTarget;
+        }[];
       };
     }
   | undefined;
@@ -125,12 +143,19 @@ export const outside: Feed = {
   queued: false,
   seen: -1,
 };
-export function readRoom(prev: Feed, r: RoomRead) {
+export function readRoom(
+  prev: Feed,
+  r: RoomRead,
+  decks: readonly Play[] = [],
+  display: (p: RoomPerson) => string = (p) => p.name,
+) {
   const g = r?.group;
   if (!r || !g || g.ended) return { feed: outside, bubbles: [] };
   const me = g.people.find((p) => p.role === r.role);
-  const name = (role: string) =>
-    g.people.find((p) => p.role === role)?.name ?? "";
+  const name = (role: string) => {
+    const p = g.people.find((p) => p.role === role);
+    return p ? display(p) : "";
+  };
   const listeners = g.people.filter(
     (p) => p.access === "listener" && p.connected,
   );
@@ -139,11 +164,19 @@ export function readRoom(prev: Feed, r: RoomRead) {
   const top = reactions.reduce((m, x) => Math.max(m, x.id), -1);
   // Joining shows no backlog, and a new session may count from zero again.
   const fresh = !prev.inRoom || top < prev.seen;
-  const bubbles = fresh
+  const bubbles: ReactionBubble[] = fresh
     ? []
     : reactions
-        .filter((x) => x.id > prev.seen)
-        .map((x) => ({ kind: x.kind, from: name(x.role) }));
+        .filter(
+          (x) =>
+            x.id > prev.seen &&
+            (!x.deck || samePlay(x.deck, decks[x.deck.side])),
+        )
+        .map((x) => ({
+          kind: x.kind,
+          from: name(x.role),
+          ...(x.deck && { deck: x.deck }),
+        }));
   let { ask, queued } = prev;
   if (asks.includes(r.role)) {
     ask = "pending";
@@ -165,7 +198,7 @@ export function readRoom(prev: Feed, r: RoomRead) {
     name: me?.name ?? "",
     settings: g.settings ?? null,
     count: listeners.length,
-    names: listeners.map((p) => p.name).filter(Boolean),
+    names: listeners.map(display).filter(Boolean),
     incoming: asks.map((role) => ({ role, name: name(role) })),
     ask,
     queued,
@@ -191,3 +224,12 @@ export const reactionKinds = {
   wave: "👋",
 } as const;
 export type ReactionKind = keyof typeof reactionKinds;
+
+export const reactionNames: Record<ReactionKind, string> = {
+  fire: "Fire",
+  hands: "Hands up",
+  heart: "Heart",
+  wow: "Wow",
+  laugh: "Laugh",
+  wave: "Wave",
+};

@@ -1,37 +1,109 @@
 import { controlId } from "./room-link";
+import { djColor } from "./room-identity";
+import { swatchInk, type Hex } from "./color-value";
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { roleName, send, type Room, type RoomPointer } from "./api";
 import "./pointers.css";
 
 import { useSetting, setSetting } from "./settings-store";
-function usePointers() {
-  return useSetting("room.cursors");
-}
-export function PointerToggle() {
-  const on = usePointers();
+import { setRoomCursors } from "./public-rooms";
+import { rememberRoom } from "./room-preferences";
+import { Icon } from "./icons";
+import { useRoomPopover } from "./use-room-popover";
+
+export function PointerMenu({ room }: { room: Room }) {
+  const sharing = useSetting("room.shareCursor");
+  const showing = useSetting("room.showCursors");
+  const policy = room.group?.settings?.cursors;
+  const owner = room.group?.people.some(
+    (p) => p.role === room.role && p.access === "owner",
+  );
+  const on = room.online && policy !== false && sharing;
+  const { trigger, panel } = useRoomPopover("below");
   return (
-    <button
-      type="button"
-      className="roomPointerToggle bare"
-      data-id="room-pointers"
-      aria-pressed={on}
-      aria-label="Show and share room cursors"
-      data-hint={
-        on ? "Stop sharing your cursor" : "Share your cursor with the room"
-      }
-      onClick={() => setSetting("room.cursors", !on)}
-    >
-      <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
-        <path
-          d="M3 2L17 10 10 11 7 17Z"
-          fill={on ? "currentColor" : "none"}
-          stroke="currentColor"
-          strokeWidth="1.6"
-        />
-        {!on && <path d="M2 18L18 2" stroke="currentColor" strokeWidth="1.4" />}
-      </svg>
-      Cursors
-    </button>
+    <>
+      <button
+        type="button"
+        ref={trigger}
+        className="roomPointerToggle bare"
+        data-id="room-pointers"
+        data-sharing={on}
+        popoverTarget="cursor-options"
+        data-hint={
+          !room.online
+            ? "Waiting for the room"
+            : policy === false
+              ? "Room cursors are off"
+              : on
+                ? "Sharing your cursor"
+                : "Your cursor is private"
+        }
+      >
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+          <path
+            d="M3 2L17 10 10 11 7 17Z"
+            fill={on ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="1.6"
+          />
+          {!on && (
+            <path d="M2 18L18 2" stroke="currentColor" strokeWidth="1.4" />
+          )}
+        </svg>
+        Cursors <Icon name="down" size={13} />
+      </button>
+      <div
+        ref={panel}
+        popover="auto"
+        id="cursor-options"
+        role="group"
+        aria-label="Room cursors"
+      >
+        {owner && policy != null ? (
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="room-allow-cursors"
+              checked={policy}
+              disabled={!room.online}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                rememberRoom({ allowCursors: enabled });
+                void setRoomCursors(enabled);
+              }}
+            />
+            Allow room cursors
+          </label>
+        ) : (
+          <div className="cursorPolicy">
+            {policy === false
+              ? "The host turned off room cursors."
+              : "Room cursors are on."}
+          </div>
+        )}
+        <div className="cursorPersonal">
+          {policy === false ? "When room cursors are on" : "My settings"}
+        </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="share-my-cursor"
+            checked={sharing}
+            onChange={(e) => setSetting("room.shareCursor", e.target.checked)}
+          />
+          Share my cursor
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="show-room-cursors"
+            checked={showing}
+            onChange={(e) => setSetting("room.showCursors", e.target.checked)}
+          />
+          Show other people’s cursors
+        </label>
+      </div>
+    </>
   );
 }
 
@@ -43,7 +115,7 @@ const controls = "[data-point],[data-midi],[data-id],[data-agent]";
 // only, never control targets, pointer captures or new clickable areas.
 const names = controls + ",[data-pointer-group]";
 // A page over the decks. The others learn no more than that.
-const page = "dialog,.vjDesk";
+const page = "dialog,.vjDesk,.cloudLibrary";
 function code(el: HTMLElement) {
   const { point, midi, id, agent, pointerGroup } = el.dataset;
   // Only these two differ in every deck and library pane by themselves.
@@ -130,9 +202,25 @@ function placeControls(
 
 // What the pointer is in, from the innermost control out to the window.
 function place(e: MouseEvent): Point | undefined {
-  const point: Point = { ...leave };
   const { clientX, clientY } = pointerPosition(e);
-  const under = document.elementsFromPoint(clientX, clientY);
+  return pointAt(
+    clientX,
+    clientY,
+    document.elementsFromPoint(clientX, clientY),
+  );
+}
+
+// An explicit message can point at a control even when cursors are private.
+// The placement surface absorbs the click. Look through it for geometry only.
+export function annotationPlaces(x: number, y: number, surface: HTMLElement) {
+  const under = document
+    .elementsFromPoint(x, y)
+    .filter((el) => !surface.contains(el));
+  return pointAt(x, y, under)?.places;
+}
+
+function pointAt(clientX: number, clientY: number, under: Element[]) {
+  const point: Point = { ...leave };
   const top = under[0];
   // A held button sends moves from outside the window too.
   if (!top) return;
@@ -211,7 +299,8 @@ export function sharePointer() {
     for (const type of moves) window.removeEventListener(type, track, true);
     root.removeEventListener("mouseleave", hide);
     root.removeEventListener("dragleave", hide);
-    if (at) void send("pointer", { point: leave }).catch(() => {});
+    if (at || busy || moved)
+      void send("pointer", { point: leave }).catch(() => {});
   };
 }
 
@@ -256,15 +345,28 @@ function find(places: Place[]) {
   return { node, best };
 }
 
-const colors = [
-  "#86e9cb",
-  "#ffae74",
-  "#9ccaff",
-  "#ccaaff",
-  "#ff9fbd",
-  "#e3cf78",
-];
-function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
+// Resolve once on arrival, then only if the desk geometry changes.
+export function messageAnchor(places: Place[]) {
+  const { node, best } = find(places);
+  const at = node && spot(node, places[best]);
+  if (at) return { ...at, node };
+  const [, x, y] = places[places.length - 1];
+  return {
+    x: (innerWidth * x) / 1000,
+    y: (innerHeight * y) / 1000,
+    node: undefined,
+  };
+}
+
+function FriendPointer({
+  p,
+  name,
+  color,
+}: {
+  p: RoomPointer;
+  name: string;
+  color: Hex;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const packet = useRef(p);
   packet.current = p;
@@ -297,10 +399,11 @@ function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
     const [, x, y] = places[places.length - 1];
     to ??= { x: (innerWidth * x) / 1000, y: (innerHeight * y) / 1000 };
     const first = el.hidden || !Number.isFinite(view.x);
-    // With Visuals over the decks, there or here, they point at nothing here.
-    // Rest until both are back at the decks.
+    // A friend's controls need not be visible behind our other workspaces.
     const away =
-      places.length === 1 || !!document.querySelector(".vjDesk:not([inert])");
+      places.length === 1 ||
+      !!document.querySelector(".vjDesk:not([inert])") ||
+      !!view.node?.closest("[inert]");
     if (away && !first)
       to = {
         x: Math.min(view.x, innerWidth),
@@ -338,20 +441,24 @@ function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
     }
     return () => cancelAnimationFrame(frame);
   }, [p.seq, p.pulse]);
-  const id = Number(p.role.split("-")[1]) || 1;
   return (
     <div
       className="friendPointer"
       ref={ref}
       aria-hidden="true"
       data-peer={p.role}
-      style={{ "--pointer": colors[(id - 1) % colors.length] } as CSSProperties}
+      style={
+        {
+          "--pointer": color,
+          "--pointer-ink": swatchInk(color),
+        } as CSSProperties
+      }
     >
       <i />
       <svg width="16" height="21" viewBox="0 0 16 21">
         <path
           d="M1 1L15 12 8 13 4 20Z"
-          stroke="#0b1116"
+          stroke="var(--pointer-ink)"
           strokeWidth="1.5"
           strokeLinejoin="round"
           fill="var(--pointer)"
@@ -362,13 +469,26 @@ function FriendPointer({ p, name }: { p: RoomPointer; name: string }) {
   );
 }
 export function RoomPointers({ room }: { room: Room }) {
-  const enabled = usePointers() && room.online;
-  useEffect(() => (enabled ? sharePointer() : undefined), [enabled, room.role]);
-  if (!enabled || !room.group) return null;
+  const allowed =
+    room.online &&
+    !!room.group &&
+    !room.group.ended &&
+    room.group.settings?.cursors !== false;
+  const sharing = useSetting("room.shareCursor") && allowed;
+  const showing = useSetting("room.showCursors") && allowed;
+  useEffect(() => (sharing ? sharePointer() : undefined), [sharing, room.role]);
+  if (!showing || !room.group) return null;
   return (
     <>
       {room.group.pointers?.map((p) => (
-        <FriendPointer key={p.role} p={p} name={roleName(p.role, room.group)} />
+        <FriendPointer
+          key={p.role}
+          p={p}
+          name={roleName(p.role, room.group)}
+          color={djColor(
+            room.group!.people.find((person) => person.role === p.role) ?? p,
+          )}
+        />
       ))}
     </>
   );

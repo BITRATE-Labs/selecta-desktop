@@ -41,14 +41,19 @@ async function spot(selector) {
   assert.ok(pos, selector);
   return pos;
 }
-async function drag(from, to) {
+async function drag(from, to, modifiers = 0) {
   const a = await spot(from),
     b = await spot(to);
   await mouse("mouseMoved", a, "none", 0);
   await e("responses.length=gestures.length=0");
-  await mouse("mousePressed", a, "left", 1);
-  await mouse("mouseMoved", { x: a.x + 10, y: a.y }, "left", 1);
-  await mouse("mouseMoved", b, "left", 1);
+  await mouse("mousePressed", { ...a, modifiers }, "left", 1);
+  assert.equal(
+    await e('!!document.querySelector(".roomPen[data-drawing]")'),
+    false,
+    "An Alt-drag from a track must still load paused",
+  );
+  await mouse("mouseMoved", { x: a.x + 10, y: a.y, modifiers }, "left", 1);
+  await mouse("mouseMoved", { ...b, modifiers }, "left", 1);
   await until("carrying()");
   return b;
 }
@@ -90,8 +95,9 @@ try {
   await cancel(song, channel, "right");
   const atChannel = await drag(song, channel);
   const hover =
-    '[...document.querySelectorAll("[data-track-hover]")].map(el=>el.dataset.point)';
-  assert.deepEqual(await e(hover), ["channel1"]);
+    '[...document.querySelectorAll("[data-track-hover]")].map(el=>el.dataset.point??"wave"+el.dataset.trackSide).sort()';
+  const targets = ["channel1", "deck1", "wave1"];
+  assert.deepEqual(await e(hover), targets);
   await shot("channel-hover");
   assert.equal(await e('!!document.querySelector(".trackDestination")'), false);
   await mouse(
@@ -100,13 +106,13 @@ try {
     "left",
     1,
   );
-  assert.deepEqual(await e(hover), ["channel1"]);
+  assert.deepEqual(await e(hover), targets);
   await mouse("mouseMoved", await spot(".monitor .master"), "left", 1);
   assert.deepEqual(await e(hover), []);
   await mouse("mouseMoved", await spot(destination), "left", 1);
-  assert.deepEqual(await e(hover), ["deck1"]);
+  assert.deepEqual(await e(hover), targets);
   await mouse("mouseMoved", atChannel, "left", 1);
-  assert.deepEqual(await e(hover), ["channel1"]);
+  assert.deepEqual(await e(hover), targets);
   await key("Escape");
   await mouse("mouseReleased", atChannel, "left", 0);
   assert.deepEqual(await e(hover), []);
@@ -142,6 +148,17 @@ try {
   );
   assert.equal(await e('gestures.filter(g=>g[0]==="drop").length'), 1);
   assert.deepEqual(await e(hover), []);
+  // Hold Alt before the drag starts, with DJ drawing available.
+  await e(
+    'joinRoom();Object.assign(snap.room.group.settings,{annotations:true,open_control:true});dispatchEvent(new Event("desk-changed"))',
+  );
+  await until('!!document.querySelector(".roomPen")');
+  for (const from of [song, deck]) {
+    await e("lastDropAlt = null");
+    const point = await drag(from, channel, 1);
+    await mouse("mouseReleased", { ...point, modifiers: 1 }, "left", 0);
+    assert.equal(await e("lastDropAlt"), true);
+  }
   console.log(
     "Right-first and left-first release, deck and playlist targets, deck source, Escape, normal context menu and next drop passed.",
   );

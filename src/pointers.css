@@ -1,14 +1,46 @@
 .roomHeading .roomPointerToggle.bare {
-  gap: 4px;
-  font-size: 1.15rem;
-  padding: 4px 7px;
+  gap: 6px;
+  font-size: 1.28rem;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 5px;
   color: #97a5ba;
   border: 1px solid #3e495b;
 }
-.roomHeading .roomPointerToggle[aria-pressed="true"] {
+.roomHeading .roomPointerToggle[data-sharing="true"] {
   color: var(--accent);
   background: #193435;
   border-color: #385f60;
+}
+#cursor-options {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: calc(100vw - 16px);
+  width: 262px;
+  max-height: calc(100vh - 16px);
+  padding: 6px;
+  background: #1b222c;
+  color: var(--ink);
+  border: 1px solid #404d5f;
+  border-radius: 5px;
+  box-shadow: 0 10px 32px #0008;
+  font-size: 1.3rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+#cursor-options label,
+.cursorPolicy {
+  padding: 8px;
+}
+#cursor-options label:is(:hover, :focus-within) {
+  background: #293541;
+}
+.cursorPersonal {
+  border-top: 1px solid var(--line);
+  padding: 8px 8px 2px;
+  color: var(--muted);
+  font-size: 1.1rem;
 }
 .friendPointer {
   position: fixed;
@@ -46,7 +78,7 @@
   padding: 2px 6px;
   border-radius: 2px;
   background: var(--pointer);
-  color: #10141c;
+  color: var(--pointer-ink);
   font-size: clamp(11px, 1.07rem, 16px);
   line-height: 1.3;
   font-weight: 650;

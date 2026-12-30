@@ -1,0 +1,129 @@
+{
+  "frame": {
+    "w": 1920,
+    "h": 1080
+  },
+  "strip": {
+    "x": 1712,
+    "y": 0,
+    "w": 208,
+    "h": 1080
+  },
+  "cellSize": 16,
+  "extension": {
+    "firstRow": 6,
+    "dataRows": 60,
+    "channelsPerRow": 6,
+    "header": [215, 40, 0, 0, 0, 0, 0, 0, 0, 0, 64, 95, 160],
+    "digits": [32, 96, 160, 224],
+    "present": 224,
+    "rowChecks": [85, 170]
+  },
+  "guards": [
+    {
+      "cell": 1,
+      "level": 204
+    },
+    {
+      "cell": 2,
+      "level": 51
+    },
+    {
+      "cell": 12,
+      "level": 102
+    },
+    {
+      "cell": 13,
+      "level": 153
+    }
+  ],
+  "heartbeat": {
+    "cells": [3, 4],
+    "low": 24,
+    "high": 231,
+    "intervalMs": 250
+  },
+  "controls": [
+    {
+      "key": "room",
+      "label": "Room motion",
+      "cell": 5,
+      "options": ["Sweep", "Fan", "Orbit"],
+      "levels": [43, 128, 213]
+    },
+    {
+      "key": "motion",
+      "label": "Laser motion",
+      "cell": 6,
+      "options": ["Follow", "Rise", "Circle", "Bounce", "Reverse"],
+      "levels": [26, 77, 128, 179, 230]
+    },
+    {
+      "key": "split",
+      "label": "Laser grouping",
+      "cell": 7,
+      "options": ["Together", "Mirror", "Alternate"],
+      "levels": [43, 128, 213]
+    },
+    {
+      "key": "theme",
+      "label": "Palette",
+      "cell": 8,
+      "options": ["Pulse", "Tide", "Solar", "UV", "Bloom", "Frost"],
+      "levels": [21, 64, 106, 149, 191, 234]
+    },
+    {
+      "key": "beats",
+      "label": "Laser cycle",
+      "cell": 9,
+      "options": ["8 beats", "4 beats", "2 beats"],
+      "levels": [43, 128, 213]
+    },
+    {
+      "key": "roomLevel",
+      "label": "Room level",
+      "cell": 10
+    },
+    {
+      "key": "laserLevel",
+      "label": "Laser level",
+      "cell": 11
+    }
+  ],
+  "palettes": [
+    {
+      "label": "Pulse",
+      "colors": ["#22E2FB", "#FF3181"]
+    },
+    {
+      "label": "Tide",
+      "colors": ["#3B79FF", "#18E5AB"]
+    },
+    {
+      "label": "Solar",
+      "colors": ["#FF6331", "#FFD360"]
+    },
+    {
+      "label": "UV",
+      "colors": ["#A059FF", "#CBFF60"]
+    },
+    {
+      "label": "Bloom",
+      "colors": ["#FF3496", "#933CFF"]
+    },
+    {
+      "label": "Frost",
+      "colors": ["#E5F6FF", "#729AFF"]
+    }
+  ],
+  "defaults": {
+    "enabled": false,
+    "room": 0,
+    "motion": 0,
+    "split": 0,
+    "theme": 0,
+    "beats": 0,
+    "roomLevel": 255,
+    "laserLevel": 0
+  }
+}

@@ -29,11 +29,9 @@ export function Row({ id, children }: { id: string; children: ReactNode }) {
         <Reset name={id} />
       ) : (
         <div className="settingResets">
-          {keys
-            .filter((k) => !k.startsWith("labs."))
-            .map((k) => (
-              <Reset key={k} name={k} describe />
-            ))}
+          {keys.map((k) => (
+            <Reset key={k} name={k} describe />
+          ))}
         </div>
       )}
     </div>

@@ -177,7 +177,7 @@ impl Batch {
                 catalog.linked_only.remove(&entry.id.to_string());
                 catalog.beatport.unavailable.remove(&entry.id);
                 if private {
-                    catalog.private_tracks.insert(entry.id.to_string());
+                    catalog.lock_file(entry.id.to_string(), LockSource::PrivateImport);
                 }
                 if let Some(old) = entries.get(&entry.id) {
                     catalog.also_at(entry.id, &old.path, &entry.path);

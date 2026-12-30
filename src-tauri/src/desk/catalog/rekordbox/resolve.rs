@@ -184,7 +184,7 @@ impl Desk {
         }
         if matches!(install, Install::Track { for_room: true }) && self.private_sound(row)? {
             self.change(|data| {
-                data.catalog.private_tracks.insert(row.id.to_string());
+                data.catalog.lock_file(row.id.to_string(), LockSource::Copy);
                 Ok(())
             })?;
         }

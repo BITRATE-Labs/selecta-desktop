@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { predictionFrames } from "../src/buffer-hints.ts";
+import { firstDropRange, predictionFrames } from "../src/buffer-hints.ts";
 
 const beat = 24000;
 const deck = {
@@ -63,5 +63,23 @@ test("a resolved empty timeline clears stale prefetch targets", () => {
   assert.deepEqual(
     predictionFrames(deck, { ...song, phrases: [] }, [], [], "drop"),
     [0, 2 * beat, 7 * beat],
+  );
+});
+
+test("the opening build includes hype even with a later preferred drop", () => {
+  const hz = 48000;
+  assert.deepEqual(
+    firstDropRange(deck, { ...song, primary_drop: 320 * beat }, hz),
+    [64 * beat, 160 * beat],
+  );
+  const phrases = [
+    { kind: "drop", at: 16 * beat, origin: "estimated" },
+    { kind: "drop", at: 48 * beat, origin: "manual" },
+  ];
+  assert.deepEqual(firstDropRange(deck, { phrases }, hz), [0, 48 * beat]);
+  assert.equal(firstDropRange(deck, { phrases: [] }, hz), undefined);
+  assert.equal(
+    firstDropRange({ ...deck, has_grid: false }, song, hz),
+    undefined,
   );
 });

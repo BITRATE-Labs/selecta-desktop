@@ -25,7 +25,7 @@ export class TemporaryFiles {
     return this.vault.get(id)?.file;
   }
 
-  remember(id: string, source: Source, file: File) {
+  remember(id: string, source: Source, file?: File) {
     if (source.kind === "desktop") {
       const signal = source.signal;
       signal.throwIfAborted();
@@ -38,10 +38,22 @@ export class TemporaryFiles {
     }
     const map = this[source.kind];
     const previous = map.get(id);
-    if (previous) this.cache.delete(previous);
+    if (previous) {
+      this.cache.delete(previous);
+      file ??= previous.file;
+    }
     const selected = { ...source };
     map.set(id, selected);
-    this.keep(selected, file);
+    if (file) this.keep(selected, file);
+  }
+  forgetVault(ids: string[]) {
+    for (const id of ids) {
+      const source = this.vault.get(id);
+      if (!source) continue;
+      this.vault.delete(id);
+      this.cache.delete(source);
+      source.file = undefined;
+    }
   }
 
   private disconnect(signal: AbortSignal) {

@@ -26,6 +26,7 @@ import { grabTrack, refused } from "./track-drag";
 import { Sleeve } from "./cover";
 import { SourcePicture } from "./source-row";
 import { audioFormat, shownTitle, trackColor } from "./track-columns";
+import { displayed, creditOf } from "./display-credits";
 import { isComputer } from "./computer-rows";
 import { offline } from "./computers";
 import { TagChips } from "./track-tag-editor";
@@ -58,9 +59,9 @@ function trackMetadata(t: Song, k: Column) {
 export function field(t: Song, k: Field, camelot: boolean) {
   switch (k) {
     case "title":
-      return shownTitle(t);
+      return shownTitle(displayed(t));
     case "artist":
-      return t.artist;
+      return creditOf(t).artist;
     case "comments":
     case "playlistNote":
       return noteText(t, k === "playlistNote");
@@ -182,7 +183,9 @@ function rowDetails(
       on.map(letter).join(", ") +
       " · "
     : "";
-  const supplier = copy && "Shared by " + copy.name;
+  const supplier = t.friendPlay
+    ? "Play from " + t.friendPlay.from + "’s Vault"
+    : copy && "Shared by " + copy.name;
   return {
     slot,
     added,
@@ -222,9 +225,9 @@ function rowLabel(
   return (
     label +
     (played.has(t.id) ? "Played this session · " : "") +
-    shownTitle(t) +
+    shownTitle(displayed(t)) +
     " · " +
-    t.artist +
+    creditOf(t).artist +
     (supplier ? " · " + supplier : "") +
     (issue ? " · " + issue : "") +
     (added ? " · Local addition" : "")
@@ -235,7 +238,13 @@ function sourceMarks(t: Song, supplier: Details["supplier"]) {
   return (
     <>
       {(t.privateList || t.privateTrack) && (
-        <span className="trackPrivacy" data-hint="Private track">
+        <span
+          className="trackPrivacy"
+          role="img"
+          aria-label={t.lockReason || "Private track"}
+          data-hint={t.lockReason || "Private track"}
+          data-hint-soon
+        >
           <Icon name="lock" size={13} />
         </span>
       )}
@@ -290,10 +299,14 @@ function titleMarks(
           data-hint={reference + " · " + t.unavailable}
           data-hint-soon
         >
-          <SourceMark
-            name={reference === "SoundCloud" ? "soundcloud" : "beatport"}
-            size={14}
-          />
+          {reference === "Spotify" ? (
+            <Icon name="disc" size={14} />
+          ) : (
+            <SourceMark
+              name={reference === "SoundCloud" ? "soundcloud" : "beatport"}
+              size={14}
+            />
+          )}
           <span className="sr">{reference}</span> link
         </span>
       ) : (
@@ -349,7 +362,9 @@ function trackHint(
           : ""),
     };
   if (k === "title" && reasons?.has(t.id))
-    return { "data-hint": shownTitle(t) + " · " + reasons.get(t.id) };
+    return {
+      "data-hint": shownTitle(displayed(t)) + " · " + reasons.get(t.id),
+    };
 }
 
 function trackCells(
@@ -369,6 +384,11 @@ function trackCells(
       {k === "title" && titleMarks(t, numbers, details)}
       {k === "title" && !!t.tags?.length && <TagChips tags={t.tags} />}
       {cell(t, k, camelot)}
+      {k === "title" && t.historyDJ && (
+        <span className="copyCount" data-hint={"Played by " + t.historyDJ}>
+          {t.historyDJ}
+        </span>
+      )}
       {k === "title" && !!t.copyCount && (
         <small
           className="copyCount"

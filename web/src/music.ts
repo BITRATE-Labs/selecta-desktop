@@ -9,6 +9,9 @@
 // Nothing decoded is stored; a track is decoded again from its file each
 // time it is loaded (about a second for seven minutes of FLAC).
 import { browserMusic } from "../../src/browser-music";
+import { virtualDJ } from "./virtualdj.ts";
+import type { Snapshot as VirtualSnapshot } from "./virtualdj-data.ts";
+import type { Song } from "../../src/api";
 import { periodicCheck } from "../../src/activity";
 import { coverCache } from "./cover";
 import { TemporaryFiles, type Source } from "./temporary-files";
@@ -50,6 +53,13 @@ type Ask = <T>(req: Record<string, unknown>) => Promise<T>;
 type Deliver = (id: string, done: Done & { ok: true }) => Promise<void>;
 let module: WebAssembly.Module;
 let ask: Ask;
+export const virtualLibrary = virtualDJ(
+  (r) => ask(r),
+  async (files) =>
+    (await job({ kind: "virtualdj", files })).info as VirtualSnapshot,
+);
+export const readVirtualDJ = (r: Record<string, unknown>) =>
+  foreground(virtualLibrary.request(r));
 let deliver: Deliver;
 let demos: string[] = [];
 const memory = new Map<string, Blob>();
@@ -57,7 +67,85 @@ const temporary = new TemporaryFiles((ids) => {
   for (const id of ids) cover.forget(id);
   void ask({ cmd: "desktop_closed", ids }).catch(() => {});
 });
-export const hasVaultTracks = () => temporary.hasVault;
+// The optional cloud client lives in the account chunk. Local-only builds
+// never need its API, a network connection, or a timer to play a track.
+type CloudMusic = {
+  has: (id: string) => boolean;
+  edited: () => void;
+  loading: (id: string) => ((frames: number) => Promise<void>) | undefined;
+};
+let cloud: CloudMusic | undefined;
+export function attachCloud(hooks: CloudMusic | undefined) {
+  cloud = hooks;
+}
+export function musicChanged() {
+  cloud?.edited();
+}
+export function cloudDesk<T>(request: Record<string, unknown>) {
+  return ask<T>(request);
+}
+let borrowed = false;
+export const hasVaultTracks = () => temporary.hasVault || !!cloud || borrowed;
+
+// The board captures cue, drop and grid at Select time. Indexed rows have
+// none of those yet. Resolve the file before scheduling the actual move.
+// A newer selection on this deck supersedes an unfinished cloud request.
+const picking = new Map<number, symbol>();
+export function cloudSelection(value: unknown) {
+  const change = value as
+    { side?: number; op?: string; id?: string } | undefined;
+  const side = change?.side;
+  if (side == null || (change?.op !== "select" && change?.op !== "unload"))
+    return;
+  picking.delete(side);
+  const id = change.id;
+  if (
+    !id ||
+    !cloud?.has(id) ||
+    change.op !== "select" ||
+    places[id] ||
+    memory.has(id)
+  )
+    return;
+  const ticket = Symbol();
+  picking.set(side, ticket);
+  return prepareEditor(id)
+    .then(() => {
+      if (picking.get(side) !== ticket || !cloud?.has(id))
+        throw Error("Track selection changed.");
+    })
+    .finally(() => {
+      if (picking.get(side) === ticket) picking.delete(side);
+    });
+}
+
+export async function indexVault(rows: { row: Row; read: Source["read"] }[]) {
+  if (!rows.length) return;
+  await ask({
+    cmd: "add_rows",
+    vault: true,
+    index: true,
+    rows: rows.map(({ row }) => row),
+  });
+  for (const { row, read } of rows) {
+    temporary.remember(row.id, {
+      kind: "vault",
+      read: async () => {
+        const file = await read();
+        const raw = await scanTemporary(file, row.id, false);
+        await ask({ cmd: "cloud", action: "hydrate", row: raw });
+        return file;
+      },
+    });
+  }
+}
+
+export async function forgetVault(ids: string[]) {
+  if (!ids.length) return;
+  await ask({ cmd: "cloud", action: "forget", ids });
+  temporary.forgetVault(ids);
+  for (const id of ids) cover.forget(id);
+}
 
 /** A selection is a library row for this visit. A selected load uses the
  * normal desk command and can never replace a track on a busy deck. */
@@ -84,14 +172,7 @@ function chooseDesktop(
     side,
   );
 }
-async function chooseTemporary(
-  file: File,
-  expected: string,
-  source: Source,
-  side?: number,
-) {
-  const desktop = source.kind === "desktop";
-  if (desktop) source.signal.throwIfAborted();
+async function scanTemporary(file: File, expected: string, desktop: boolean) {
   const name =
     (desktop ? "Computer/" : "Vault/") + file.name.replace(/[\\/]/g, "_");
   const row = (await foreground(job({ kind: "scan", file, name }))).info as Row;
@@ -102,12 +183,27 @@ async function chooseTemporary(
         : "This file has changed. Refresh your Vault.",
     );
   (row.meta ??= {}).DateAdded ??= localDay();
+  return row;
+}
+async function chooseTemporary(
+  file: File,
+  expected: string,
+  source: Source,
+  side?: number,
+) {
+  const desktop = source.kind === "desktop";
+  if (desktop) source.signal.throwIfAborted();
+  const row = await scanTemporary(file, expected, desktop);
+  if (desktop) source.signal.throwIfAborted();
   temporary.remember(row.id, source, file);
   cover.forget(row.id);
   await ask({ cmd: "add_rows", [source.kind]: true, rows: [row] });
+  if (!desktop && cloud) await ask({ cmd: "cloud", action: "hydrate", row });
   if (desktop) source.signal.throwIfAborted();
   try {
     if (side !== undefined) {
+      if (!desktop && cloud)
+        await cloudSelection({ op: "select", side, id: row.id });
       await ask({ cmd: "load_empty", id: row.id, side });
       // Start the deck's decode now. It also measures the grid.
       await serve();
@@ -138,6 +234,34 @@ let running = 0;
 const queue: (() => void)[] = [];
 let loading = 0;
 export const preparingMusic = () => loading > 0;
+// The id belongs to this one load, never a path or an available browser
+// file. Do not register a borrowed copy with the library or the cover cache.
+export function playBorrowed(file: File, side: number, check: () => void) {
+  return foreground(prepareBorrowed(file, side, check));
+}
+async function prepareBorrowed(file: File, side: number, check: () => void) {
+  const row = (await job({ kind: "scan", file, name: file.name })).info as Row;
+  check();
+  const done = await job({ kind: "decode", file, row: JSON.stringify(row) });
+  check();
+  done.info.analysis = {
+    borrowed: row,
+    side,
+    analysis: done.info.analysis ?? null,
+  };
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  borrowed = true;
+  await deliver(id, done);
+  try {
+    check();
+    return await ask<Song>({ cmd: "borrowed_row", id, side });
+  } catch (e) {
+    await ask({ cmd: "borrowed_discard", id }).catch(() => {});
+    throw e;
+  }
+}
 // A large pending grid analysis can take much longer than a folder import.
 // Only foreground loads, folder walks and scans need to block switching.
 async function foreground<T>(work: Promise<T>) {
@@ -185,6 +309,12 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
     await ask({ cmd: "demos", rows });
     demos = rows.map((r) => r.id);
   }
+  await virtualLibrary.restore().catch(() =>
+    ask({
+      cmd: "notice",
+      text: "Couldn’t open the saved VirtualDJ library. Choose it again in Music libraries.",
+    }),
+  );
   places = (await load<Record<string, Place>>("places")) ?? {};
   folders = (await load<FolderHandle[]>("folders")) ?? [];
   // Keep the short path for controllers and rooms. A sleeping, unattended
@@ -213,9 +343,19 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
   browserMusic.selectaFiles = () => input.click();
   browserMusic.selectaComputer = () =>
     void import("./desktop").then((v) => v.openDesktop(module, chooseDesktop));
-  if (import.meta.env.VAULT_ENABLED)
-    browserMusic.selectaVault = () =>
-      void import("./vault").then((v) => v.openVault());
+  browserMusic.selectaVaultAvailable = import.meta.env.VAULT_ENABLED;
+  browserMusic.selectaService = (source) => {
+    const open =
+      source === "selecta" && import.meta.env.VAULT_ENABLED
+        ? import("./vault").then((v) => v.openVault())
+        : import("./music-source").then((v) => v.openSource(source));
+    void open.catch(() =>
+      ask({
+        cmd: "notice",
+        text: "Couldn’t load this music source. Check your connection and try again.",
+      }),
+    );
+  };
 }
 
 async function serve() {
@@ -283,13 +423,18 @@ async function loadSource(id: string) {
   }
 }
 async function decode(id: string, measure: boolean) {
+  const ready = measure ? undefined : cloud?.loading(id);
+  // An indexed Vault file acquires its real tags when the bytes arrive.
+  const file = await fileOf(id);
   const row = await ask<Row>({ cmd: "row", id });
-  return job({
+  const done = await job({
     kind: "decode",
-    file: await fileOf(id),
+    file,
     row: JSON.stringify(row),
     measure,
   });
+  if (ready) await ready(done.info.frames as number);
+  return done;
 }
 export const cover = coverCache((id) => fileOf(id, false));
 
@@ -483,6 +628,7 @@ export async function added(found: Found[]): Promise<Report> {
       });
       fresh += r.new;
     }
+    if (rows.length) await virtualLibrary.rematch();
     void fillGrids();
     return {
       count: rows.length,

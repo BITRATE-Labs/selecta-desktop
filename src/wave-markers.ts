@@ -215,6 +215,7 @@ export function wavePoints(
   const saved = ownFirst({ mine: edits, source }).map((c) => ({
     at: c.at,
     hot: c.slot != null,
+    ink: c.slot != null ? look(c).ink : undefined,
     art: c.look,
   }));
   return saved.sort((a, b) => a.at - b.at);

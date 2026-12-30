@@ -1,6 +1,8 @@
 //! Private rooms. Controls and clock fences share a reliable ordered lane.
 //! Seekable, verified audio pages travel on a different socket with credits.
+mod annotations;
 mod arriving;
+pub use annotations::{Annotation, ChatLine, DeckTarget, RoomMessage};
 pub(crate) use arriving::Seat;
 pub use arriving::{Arriving, page};
 mod bridge;
@@ -77,6 +79,11 @@ pub struct Person {
     pub build: Build,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
+    /// The participant's own choice for their pointer and annotations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
     pub role: Actor,
     pub access: Access,
     pub name: String,
@@ -145,6 +152,24 @@ pub struct PendingPosition {
     pub at: f64,
     pub automatic: bool,
     pub ready: bool,
+}
+/// Half-open source pages the clock requires before it can land a seek.
+pub fn landing_pages(frames: usize, at: usize) -> std::ops::Range<usize> {
+    media::around(frames, at, media::LOOKBACK, media::LEAD)
+}
+/// Optional room-only audio ranges. Never enter the transport or stem queue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BufferRegions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hover: Option<usize>,
+    /// The opening phrase and its drop in source frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_drop: Option<[usize; 2]>,
+}
+impl BufferRegions {
+    fn empty(&self) -> bool {
+        self.hover.is_none() && self.first_drop.is_none()
+    }
 }
 // Only performance positions cross the wire. Library notes, IDs and paths stay local.
 use selecta_engine::phrases::PhraseMarker;
@@ -285,6 +310,20 @@ pub struct View {
     /// The most recent reactions, oldest first.
     #[serde(default)]
     pub reactions: VecDeque<Reacted>,
+    /// Short-lived messages on this desk only. Never restore them on join.
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "VecDeque::is_empty"
+    )]
+    pub annotations: VecDeque<RoomMessage>,
+    /// Recent lines received on this desk. No history for new arrivals.
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "VecDeque::is_empty"
+    )]
+    pub chat: VecDeque<ChatLine>,
     pub ended: Option<Exit>,
     pub timing: Leadership,
     pub decks: [Option<Loading>; DECKS],
@@ -342,11 +381,12 @@ pub(super) enum Local {
     LibraryRequest(Actor, usize, Id, u64),
     LibraryApproval(Actor, usize, Id),
     Pointer(Pointer),
-    React(Reaction),
+    React(Reaction, Option<DeckTarget>),
+    Annotate(Annotation),
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
     Change(Box<Change>, Delivery),
-    BufferHints(usize, Id, u64, [Option<usize>; 8]),
+    BufferHints(usize, Id, u64, [Option<usize>; 8], BufferRegions),
     Prime(Option<Id>, Reason),
     Assign(usize, Option<Key>, Option<(SampleCut, Arc<Clip>, String)>),
     Manage(Manage),
@@ -392,6 +432,8 @@ enum Msg {
         id: Id,
         rev: u64,
         positions: [Option<usize>; 8],
+        #[serde(default, skip_serializing_if = "BufferRegions::empty")]
+        regions: BufferRegions,
     },
     Pointer(Pointer),
     Pointers(Vec<(Actor, Pointer)>),
@@ -406,6 +448,11 @@ enum Msg {
     },
     React(Reaction),
     Reacted(Actor, Reaction),
+    ReactOn(Reaction, DeckTarget),
+    ReactedOn(Actor, Reaction, DeckTarget),
+    Annotate(Annotation),
+    Annotated(Actor, Annotation),
+    Marks(VecDeque<RoomMessage>),
     Manage(Manage),
     Lead(Lead),
     Bridge(Box<Bridge>),
@@ -703,7 +750,33 @@ impl Session {
     }
     /// Best effort. The clock drops reactions above its rate limits.
     pub fn react(&self, kind: Reaction) -> Result<()> {
-        self.stage_action(Local::React(kind))
+        self.stage_action(Local::React(kind, None))
+    }
+    pub fn react_on(&self, kind: Reaction, deck: DeckTarget) -> Result<()> {
+        ensure!(
+            self.status
+                .lock()
+                .group
+                .as_ref()
+                .is_some_and(|g| g.settings.deck_reactions && g.settings.reactions),
+            "Deck reactions are off in this room"
+        );
+        self.stage_action(Local::React(kind, Some(deck)))
+    }
+    pub fn annotate(&self, message: Annotation) -> Result<()> {
+        ensure!(
+            !self.listening()
+                && self
+                    .status
+                    .lock()
+                    .group
+                    .as_ref()
+                    .is_some_and(|g| g.settings.annotations == Some(true)
+                        && (!message.extended() || g.settings.chat_and_pins)),
+            "DJ messages are off in this room"
+        );
+        ensure!(message.valid(), "Choose a spot and enter a short message");
+        self.stage_action(Local::Annotate(message))
     }
     pub fn lead(&self, action: Lead) -> Result<()> {
         self.stage_action(Local::Lead(action))

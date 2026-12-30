@@ -3,7 +3,7 @@ import { DockControls, ScreenOrder } from "./screen-order";
 import { useVisibleSides } from "./deck-count";
 import { PadTabsEditor } from "./pad-tabs";
 import { localStorage } from "./window-storage.ts";
-import { hues, letters, vocalHues } from "./room-colors";
+import { hues, letters, vocalHues, rulerHues } from "./room-colors";
 import { chooseTheme, useDeckInks } from "./theme-session";
 import { useDeskFit } from "./desk-fit";
 import { ChooseColor } from "./choose-color";
@@ -23,6 +23,7 @@ import { complain } from "./api";
 import { desktop } from "./computers";
 import { rules, rows } from "./settings-registry";
 import {
+  accepts,
   bookKey,
   defaultValue,
   layoutKey,
@@ -34,8 +35,10 @@ import {
 import {
   getSetting,
   seen,
+  setSetting,
   setSettings,
   subscribeSettings,
+  useSetting,
 } from "./settings-store";
 import { Reset, reset } from "./reset-setting";
 import { keys, withKey } from "./shortcuts";
@@ -96,13 +99,15 @@ export type Layout = {
     ? Hue
     : K extends "view.vocalColor"
       ? keyof typeof vocalHues | Hex
-      : K extends "view.waveColor"
-        ? WaveColor
-        : K extends "view.transport"
-          ? Transport
-          : Defaults[K] extends { default: infer T }
-            ? T
-            : never;
+      : K extends "view.barColor" | "view.needleColor"
+        ? keyof typeof rulerHues | Hex
+        : K extends "view.waveColor"
+          ? WaveColor
+          : K extends "view.transport"
+            ? Transport
+            : Defaults[K] extends { default: infer T }
+              ? T
+              : never;
 };
 export const layoutKeys = Object.keys(rules)
   .filter(
@@ -278,6 +283,7 @@ export function useLayout(reviewing = false, scale = 1) {
     if (next.preset) selectPreset(at);
     if (next.mode) navigate((current) => ({ ...current, [at]: target }));
     patchAt(at, target, next.layout);
+    if (Object.keys(next.recording).length) setSettings(next.recording);
   };
   const inks = useDeckInks(layout);
   const style = {
@@ -376,7 +382,11 @@ export function LayoutPanel({
     return () => window.removeEventListener("keydown", escape);
   }, [close]);
   const swatches = (
-    key: `color${(typeof letters)[number]}` | "vocalColor",
+    key:
+      | `color${(typeof letters)[number]}`
+      | "vocalColor"
+      | "barColor"
+      | "needleColor",
     label: string,
     palette: Record<string, string>,
   ) => {
@@ -683,6 +693,8 @@ export function LayoutPanel({
               </label>
               <Reset name={layoutKey("zoom", preset, view)} />
             </div>
+            {swatches("barColor", "Bar", rulerHues)}
+            {swatches("needleColor", "Playhead", rulerHues)}
             <div className="prefChoice">
               {" "}
               <label>
@@ -704,6 +716,7 @@ export function LayoutPanel({
               <Reset name={layoutKey("waveColor", preset, view)} />
             </div>
             {swatches("vocalColor", "Vocal bar", vocalHues)}
+            <DragPreferences />
           </>
         )}
         {tab !== "Decks" && (
@@ -786,6 +799,64 @@ export function Visibility({
   );
 }
 /** One show/hide switch for the current view. */
+function DragPreferences() {
+  const fine = useSetting("gesture.fine");
+  const level = useSetting("gesture.scratchLevel");
+  const spin = useSetting("gesture.backspin");
+  return (
+    <>
+      <div className="prefChoice">
+        <label>
+          Waveform drag
+          <select
+            aria-label="Waveform drag"
+            value={fine ? "fine" : "normal"}
+            onChange={(e) =>
+              setSetting("gesture.fine", e.target.value === "fine")
+            }
+          >
+            <option value="normal">Scrub</option>
+            <option value="fine">Fine jog</option>
+          </select>
+        </label>
+        <Reset name="gesture.fine" />
+      </div>
+      <small>
+        Hold Shift to {fine ? "scrub" : "fine-tune the position"}. Drag a paused
+        deck overview silently.
+      </small>
+      <div className="prefChoice">
+        <label>
+          Scratch volume {level}%
+          <input
+            type="range"
+            aria-label="Scratch volume"
+            aria-valuetext={level + "%"}
+            min={0}
+            max={100}
+            value={level}
+            onChange={(e) =>
+              setSetting("gesture.scratchLevel", e.target.valueAsNumber)
+            }
+          />
+        </label>
+        <Reset name="gesture.scratchLevel" />
+      </div>
+      <div className="prefChoice">
+        <label data-hint="Flick a scrolling waveform to the right in Scrub mode">
+          Backspin on flick
+          <input
+            type="checkbox"
+            checked={spin}
+            onChange={(e) => setSetting("gesture.backspin", e.target.checked)}
+          />
+        </label>
+        <Reset name="gesture.backspin" />
+      </div>
+    </>
+  );
+}
+
 export function Toggle({
   k,
   label,
@@ -833,14 +904,39 @@ export function prefRows(layout: Layout, view: View, preset: Preset) {
     row("mode", { type: "choice", values: views }, view),
     row("preset", { type: "choice", values: chosenPresets }, preset),
     ...layoutKeys.map((k) => row(k, layoutRule(k), layout[k])),
+    ...(["record.minimumBars", "record.review"] as const).map((key) => {
+      const listed = rules[key];
+      return {
+        key,
+        label: listed.label,
+        section: "recording",
+        level: "full" as const,
+        ...(key === "record.review"
+          ? { type: "bool" }
+          : { type: "number", min: listed.min, max: listed.max }),
+        value: getSetting(key),
+      };
+    }),
   ];
 }
 /** Checks every value first; throws naming the first that does not fit. */
 export function checkPrefs(values: Record<string, unknown>) {
-  const out: { layout: Partial<Layout>; mode?: View; preset?: Preset } = {
+  const out: {
+    layout: Partial<Layout>;
+    mode?: View;
+    preset?: Preset;
+    recording: Record<string, unknown>;
+  } = {
     layout: {},
+    recording: {},
   };
   for (const [name, v] of Object.entries(values)) {
+    if (name === "record.minimumBars" || name === "record.review") {
+      if (!accepts(name, v))
+        throw Error(name + " does not fit. See GET /settings");
+      out.recording[name] = v;
+      continue;
+    }
     const k = name.replace(/^view\./, "");
     if (k === "mode" && views.some((m) => m === v)) out.mode = v as View;
     else if (k === "preset" && chosenPresets.some((p) => p === v))

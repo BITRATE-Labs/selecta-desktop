@@ -213,6 +213,43 @@ fn vault_transfers_preserve_the_recording_reserve_even_for_an_idle_deck() {
 }
 
 #[test]
+fn friend_sharing_rechecks_exact_entries_and_inherited_locks_before_each_page() -> Result<()> {
+    let fake = Fake::start();
+    let (home, desk) = desk(&fake);
+    let a = add(&desk, &home.path().join("example.wav"), 1, 12);
+    let b = add(&desk, &home.path().join("second.wav"), 1, 13);
+    let owner = desk.services.selecta_member().unwrap();
+    let request = |tracks: Value| json!({"member":owner, "args":{"tracks":tracks}});
+    ask(&desk, json!({"op":"keep","ids":[a]}));
+    ask(&desk, json!({"op":"keep","ids":[b],"alone":true}));
+    let list = ask(&desk, json!({"op":"list"}));
+    let copy = |n: usize, id: Id| json!({"fileSha":id, "entryId":list["folders"][n]["entries"][0]["entry"]});
+    let normal = request(json!([copy(0, a)]));
+    desk.check_friend_page(&normal)?;
+    let rejected = |row: Value| assert!(desk.check_friend_page(&request(json!([row]))).is_err());
+    rejected(copy(0, b));
+    rejected(copy(1, b));
+    assert!(
+        desk.check_friend_page(&request(json!(vec![copy(0, a); 49])))
+            .is_err()
+    );
+    let mut switched = normal.clone();
+    switched["member"] = json!("other");
+    assert!(desk.check_friend_page(&switched).is_err());
+    desk.data
+        .lock()
+        .catalog
+        .private_from
+        .insert(a.to_string(), b.to_string());
+    rejected(copy(0, a));
+    desk.check_friend_page(&request(json!([])))?;
+    desk.data.lock().catalog.private_from.clear();
+    desk.lib.entries.write().remove(&a);
+    rejected(copy(0, a));
+    Ok(())
+}
+
+#[test]
 fn vault_sync_is_opt_in_account_scoped_and_survives_restart() -> Result<()> {
     let fake = Fake::start();
     let (home, desk) = desk(&fake);

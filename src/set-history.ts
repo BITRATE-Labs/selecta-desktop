@@ -1,5 +1,6 @@
 import { localStorage } from "./window-storage.ts";
 import type { Review } from "./api";
+import { selectedEntries, setEntries, sustainedMix } from "./set-entries.ts";
 type Pair = [string, string];
 type Overlap = { a: string; b: string; start: number; end: number };
 export type SetDraft = {
@@ -11,8 +12,18 @@ export type SetDraft = {
   edge: number;
   minimum: number;
   accepted: string[];
+  started?: number;
+  minimumBars?: number;
+  /** Original passage indices accepted by a DJ for this exact trim. */
+  verified?: number[];
+  automatic?: boolean;
+  suggested?: boolean;
 };
-type Saved = SetDraft & { name: string; pairs: Pair[]; tracks?: string[] };
+export type Saved = SetDraft & {
+  name: string;
+  pairs: Pair[];
+  tracks?: string[];
+};
 const storage = "selecta-reviewed-sets-v1";
 export function overlapKey({ a, b, start, end }: Overlap) {
   return JSON.stringify([a, b, start, end]);
@@ -38,6 +49,18 @@ export function readSets(db: Pick<Storage, "getItem"> = localStorage): Saved[] {
         Array.isArray(r.accepted) &&
         r.accepted.every((k: unknown) => typeof k === "string") &&
         Array.isArray(r.pairs) &&
+        (r.started === undefined || Number.isSafeInteger(r.started)) &&
+        (r.minimumBars === undefined ||
+          (Number.isInteger(r.minimumBars) &&
+            r.minimumBars >= 0 &&
+            r.minimumBars <= 16)) &&
+        (r.verified === undefined ||
+          (Array.isArray(r.verified) &&
+            r.verified.every(
+              (i: unknown) => Number.isSafeInteger(i) && (i as number) >= 0,
+            ))) &&
+        (r.automatic === undefined || typeof r.automatic === "boolean") &&
+        (r.suggested === undefined || typeof r.suggested === "boolean") &&
         (r.tracks === undefined ||
           (Array.isArray(r.tracks) &&
             r.tracks.every((id: unknown) => typeof id === "string"))) &&
@@ -57,10 +80,18 @@ export function initialSet(
   rows: Saved[],
 ): SetDraft {
   const frames = meta.info.frames;
-  const saved = rows.find((s) => s.name === meta.name && s.frames === frames);
+  const saved = rows.find(
+    (s) =>
+      s.name === meta.name &&
+      s.frames === frames &&
+      (s.started == null ||
+        meta.info.started == null ||
+        s.started === meta.info.started),
+  );
   if (saved) return saved;
   return {
     frames,
+    started: meta.info.started ?? undefined,
     start: 0,
     end: frames,
     mode: "Review",
@@ -135,6 +166,9 @@ export function historyFor(
     ...listeningHistory(projected),
   };
 }
+export function notifyRecordingChange() {
+  listeners.forEach((fn) => fn());
+}
 export function subscribeSets(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -172,15 +206,34 @@ export function saveSet(
       pairs.push([c.a, c.b]);
   }
   const rows = readSets(db).filter((r) => r.name !== name);
-  const tracks = passages && [
-    ...new Set(
-      passages
-        .filter((p) => p.start < draft.end && p.end > draft.start)
-        .map((p) => p.id),
-    ),
-  ];
-  rows.push({ ...draft, name, pairs, tracks });
+  const entries = passages && setEntries(passages, draft);
+  const verified = draft.verified;
+  const included =
+    entries && selectedEntries(entries, draft.minimumBars ?? 1, verified);
+  if (
+    verified &&
+    (!included?.length ||
+      included.flatMap((r) => r.indices).join() !== verified.join())
+  )
+    throw new Error("Review the tracklist again after changing the set range.");
+  const tracks = included?.map((e) => e.id);
+  const ids = new Set(tracks);
+  const next: Saved = {
+    ...draft,
+    name,
+    tracks,
+    verified,
+    suggested:
+      draft.automatic && draft.mode === "Practice" && entries
+        ? sustainedMix(entries)
+        : undefined,
+    pairs: verified
+      ? pairs.filter(([a, b]) => ids.has(a) && ids.has(b))
+      : pairs,
+  };
+  rows.push(next);
   db.setItem(storage, JSON.stringify(rows));
   cached = undefined;
-  listeners.forEach((fn) => fn());
+  notifyRecordingChange();
+  return next;
 }

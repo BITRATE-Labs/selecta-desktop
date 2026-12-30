@@ -1,4 +1,5 @@
 import { localStorage } from "./window-storage.ts";
+import { borrowedSong } from "./friend-client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { automaticGrid, reviews } from "./grid-review";
 import { getChoices } from "./control-choices";
@@ -96,7 +97,10 @@ function deckSource(
   const card = incomingCard?.id === deck?.id ? incomingCard : undefined;
   const supplier = !!card?.cue_source && card.cue_source === room?.role;
   const hideLocal = card?.masked && !supplier;
-  const song = deck?.length && !hideLocal ? catalog.get(deck.id) : undefined;
+  const song =
+    deck?.length && !hideLocal
+      ? (catalog.get(deck.id) ?? borrowedSong(deck.id))
+      : undefined;
   const remote = shared && !supplier;
   return { song, card, shared, remote, supplier };
 }

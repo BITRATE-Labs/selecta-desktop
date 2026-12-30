@@ -1,6 +1,7 @@
 import type { Review } from "./api";
 import { initialSet, readSets, saveSet, type SetDraft } from "./set-history.ts";
 import { detectDoubles, suggestRange } from "./set-analysis.ts";
+import { getSetting } from "./settings-store.ts";
 
 export type SessionTake = Pick<Review, "name" | "info" | "passages">;
 export type SessionMode = Exclude<SetDraft["mode"], "Review">;
@@ -61,7 +62,12 @@ export function labelSet(
   const { name, info, passages } = take;
   if (info.frames <= 0) return;
   const rows = readSets(db);
-  const prior = rows.find((r) => r.name === name && r.frames === info.frames);
+  const prior = rows.find(
+    (r) =>
+      r.name === name &&
+      r.frames === info.frames &&
+      (r.started == null || info.started == null || r.started === info.started),
+  );
   if (automatic && prior) return;
   const draft = initialSet(take, rows);
   const end = Math.min(info.frames, live?.end ?? info.frames);
@@ -70,7 +76,13 @@ export function labelSet(
   const range = prior
     ? {}
     : suggestRange(passages, end, draft.gap, draft.edge, start);
-  const next = { ...draft, ...range, mode };
+  const next = {
+    ...draft,
+    ...range,
+    mode,
+    automatic,
+    minimumBars: getSetting("record.minimumBars"),
+  };
   saveSet(
     name,
     next,

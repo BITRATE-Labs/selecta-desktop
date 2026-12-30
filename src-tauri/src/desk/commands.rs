@@ -11,6 +11,7 @@ mod rehearsal;
 mod rooms;
 mod services;
 mod settings;
+mod soundcloud_set;
 
 /// Commands that only change state reply with JSON null.
 fn done(result: Result<()>) -> Result<Value> {
@@ -96,14 +97,21 @@ impl Desk {
         }
     }
 
-    fn collection_command(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
-        match cmd {
-            "library" => self.library_view(v),
-            "analysis" if v["action"] == "pause_work" => {
+    fn analysis_command(&self, v: &Value) -> Result<Value> {
+        match v["action"].as_str() {
+            Some("reanalyze") => self.reanalyze(field(v, "id")?),
+            Some("pause_work") => {
                 self.grid_jobs.lock().user_paused = field(v, "paused")?;
                 Ok(Value::Null)
             }
-            "analysis" => self.analyze_loaded(v),
+            _ => self.analyze_loaded(v),
+        }
+    }
+
+    fn collection_command(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
+        match cmd {
+            "library" => self.library_view(v),
+            "analysis" => self.analysis_command(v),
             "cancel_grids" => {
                 self.cancel_grids();
                 Ok(Value::Null)
@@ -161,6 +169,7 @@ impl Desk {
             "beatport" => self.beatport_request(v),
             "soundcloud_playlists" => self.soundcloud_lists(v),
             "soundcloud_connect" => self.connect_soundcloud(),
+            "soundcloud_set" => self.soundcloud_set(v),
             "soundcloud_search" => self.search_soundcloud(v),
             _ => self.account_command(cmd, v),
         }
@@ -183,7 +192,7 @@ impl Desk {
 
     fn session_command(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
         match cmd {
-            "preview" | "manage" | "lead" | "react" => done(self.room_request(cmd, v)),
+            "preview" | "manage" | "lead" | "react" | "annotate" => done(self.room_request(cmd, v)),
             // The public room list. Join one with {"cmd":"join","invite":room.invite}.
             "public_rooms" => self.list_rooms(v),
             "cancel_room" => self.cancel_room_request(v),
@@ -198,6 +207,7 @@ impl Desk {
             "arm_recording" => self.arm_recording(v),
             "disarm_recording" => self.disarm_recording(),
             "start" => self.begin_recording(v),
+            "stop" if v["finishSet"] == true => self.finish_set(v),
             "stop" => Ok(json!(self.finish()?)),
             "record_flag" => self.flag_recording(),
             "takes" => self.takes(),

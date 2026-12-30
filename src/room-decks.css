@@ -1,20 +1,24 @@
 /* A compact deck keeps the timing strip and the track overview. */
 main[data-decks] .desk .deckColumn > .deck[data-compact] {
-  min-height: 78px;
+  min-height: var(--compact-min);
   flex: 0 0 calc(62px + 1.8rem);
 }
 .deck[data-compact] .overview {
   flex: 1;
-  min-height: 16px;
 }
-.deck .deckFold {
-  min-height: 23px;
-  min-width: 23px;
+.deck .timingLine .deckFold {
+  padding: 0;
+  min-height: 16px;
+  width: 22px;
+  align-self: stretch;
   flex: none;
   color: var(--color);
 }
-.deck[data-compact] .gridEdit.deckFold {
+.deck[data-compact] .timingLine .deckFold {
   background: color-mix(in srgb, var(--color) 14%, transparent);
+}
+.timingLine:has(.deckFold) .ownership {
+  flex-shrink: 1;
 }
 button.thinChannel {
   padding: 3px;

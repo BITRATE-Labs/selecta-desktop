@@ -52,6 +52,12 @@ try {
   ]) {
     await size(w, h);
     await wait();
+    assert.ok(
+      await e(
+        '[...document.querySelectorAll(".deck[data-compact] .waveSurface")].every(el=>el.getBoundingClientRect().height>=24)',
+      ),
+      "Compact deck waveform at " + w,
+    );
     await shot("split-" + w);
     for (const side of ["L", "R"])
       await selectionOutline(edge.page, '.deck[data-jog="' + side + '"]');

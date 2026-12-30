@@ -6,6 +6,7 @@ export type Flag =
 type Features = {
   kind: "release" | "testing";
   development?: boolean;
+  candidate?: boolean;
   installation?: "portable" | "installed";
   on: Partial<Record<Flag, boolean>>;
   list: { name: Flag; label: string; next: boolean }[];
@@ -13,8 +14,10 @@ type Features = {
 let features: Features = { kind: "release", on: {}, list: [] };
 export const on = (flag: Flag) => !!features.on[flag];
 export const buildKind = () => features.kind;
+export const candidateBuild = () =>
+  !!features.candidate || import.meta.env?.MODE === "candidate";
 export const developmentBuild = () =>
-  features.kind === "testing" || !!features.development;
+  candidateBuild() || features.kind === "testing" || !!features.development;
 export const installation = () => features.installation;
 export const loadFeatures = () =>
   send<Features>("features").then((f) => void (features = f), complain);

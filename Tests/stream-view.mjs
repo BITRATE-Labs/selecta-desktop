@@ -19,6 +19,7 @@ const room = "a".repeat(64);
 const code = publicCode(room);
 const contents = `
   import {drawScene} from "../src/stage-draw";
+  import {parseLayout} from "../src/stage-layout";
   import {streamLayout, drawListenerLink} from "../src/stream-layout";
   import {cornerMark} from "../src/stage-mark";
   import {analyse,music} from "../src/stage-music";
@@ -46,7 +47,7 @@ const contents = `
     words.push(text);
     fill(text, ...args);
   };
-  window.paint=(code, hidden=false, count=2) => {
+  window.paint=(code, hidden=false, count=2,join=false,t=200) => {
     const p = {...packet,count,decks:packet.decks.slice(0,count).map(d=>({...d, private:hidden}))};
     const frame = {...p, when:200};
     const deck = tracks.deckViews(p,200,frame);
@@ -55,9 +56,39 @@ const contents = `
     drawScene(ctx,picture.layout,{
       ...picture,t:200,count:p.count,deck,frame,test:false,
     });
-    if (code) drawListenerLink(ctx,code);
-    cornerMark(ctx,picture.layout,200,music);
+    if (code) drawListenerLink(ctx,code,join,t,music);
+    if (!code && hidden) cornerMark(ctx,picture.layout,200,music);
     return {words, fallback:standingIn()};
+  };
+  // Inspect transparent pixels on the packed canvas, including the inset of a
+  // non-overlay layer. A faded trace or title would lose its solid pixels.
+  window.stripPixels=(waveStyle, waveBackground, down, streamPreset) => {
+    const [w,h]=down?[140,720]:[1280,140];
+    const zone={id:"Waveform1", content:"waveform", rect:[0,0,w,h],
+      waveStyle,waveBackground,scroll:down?"down":"left",inset:6,deck:1};
+    const zones=streamPreset?[zone,streamLayout.zones[1]]:[zone];
+    const layout=parseLayout({zones,streamPreset});
+    const p={...packet,count:2,decks:packet.decks.slice(0,2)};
+    const frame={...p,when:200};
+    const deck=tracks.deckViews(p,200,frame);
+    words=[];
+    const opacity=[];
+    const text=ctx.fillText;
+    ctx.fillText=(...args)=>{opacity.push(ctx.globalAlpha);text(...args)};
+    drawScene(ctx,layout,{...picture,t:200,count:2,deck,frame,test:false,clear:true});
+    ctx.fillText=text;
+    const pixels=ctx.getImageData(6,6,w-12,h-12).data;
+    let alpha=255,trace=0,left=255;
+    for(let i=0;i<pixels.length;i+=4) {
+      const x=(i/4)%(w-12), y=Math.floor(i/4/(w-12));
+      const at=down ? 1-y/(h-12) : x/(w-12);
+      if(at<.08)left=Math.min(left,pixels[i+3]);
+      if(at<.6)continue;
+      alpha=Math.min(alpha,pixels[i+3]);
+      if(pixels[i+3]===255 && Math.max(...pixels.slice(i,i+3))>100)trace++;
+    }
+    const head=[...ctx.getImageData(w/2,h/2,1,1).data];
+    return {alpha,left,trace,head,words,opacity};
   };
 `;
 await build({
@@ -110,6 +141,39 @@ try {
     check();
   })`);
   assert.ok(ready, edge.logs.join("\n"));
+  for (const [style, down, preset] of [
+    ["standard", false, false],
+    ["standard", true, false],
+    ["stream", false, false],
+    ["mix", false, false],
+    ["mix", true, false],
+    ["mix", false, true],
+  ]) {
+    const strip = (alpha) =>
+      evaluate(
+        "stripPixels(" +
+          JSON.stringify(style) +
+          "," +
+          alpha +
+          "," +
+          down +
+          "," +
+          preset +
+          ")",
+      );
+    const solid = await strip(1);
+    const clear = await strip(0);
+    const half = await strip(0.5);
+    assert.equal(solid.alpha, 255);
+    assert.ok(Math.abs(half.alpha - 128) <= 1);
+    assert.equal(clear.alpha, 0);
+    assert.equal(clear.left, 0);
+    assert.deepEqual(clear.head, [255, 255, 255, 255]);
+    assert.ok(clear.trace > 100, "the waveform keeps its bright trace");
+    assert.deepEqual(clear.words, solid.words);
+    if (style !== "standard") assert.ok(clear.words.length);
+    assert.ok(clear.opacity.every((x) => x === 1));
+  }
   const draw = (id, hidden = false, count = 2) =>
     evaluate("paint(" + JSON.stringify(id) + "," + hidden + "," + count + ")");
   const initial = await draw("");
@@ -121,39 +185,45 @@ try {
       false,
       "The requested shader was unavailable.",
     );
+  await shot("stream-clean");
   const visible = await draw(code);
   for (const text of [
-    "DJ North",
-    "DJ South",
+    "North",
+    "South",
     "Midnight Circuit",
     "Signal Shift",
     "selecta.basicbit.net/",
     code,
   ])
-    assert.equal(visible.words.filter((word) => word === text).length, 1);
+    assert.equal(visible.words.filter((word) => word === text).length, 1, text);
   await shot("stream-1280");
+  const open = await evaluate(
+    "paint(" + JSON.stringify(code) + ",false,2,true,300)",
+  );
+  assert.ok(open.words.includes("selecta.basicbit.net/j/"));
+  assert.ok(!open.words.includes("selecta.basicbit.net/"));
+  assert.equal(open.words.filter((t) => t === code).length, 1);
+  await shot("opendex-1280");
   const four = await draw(code, false, 4);
   for (const text of [
-    "DJ North",
-    "DJ South",
-    "DJ East",
-    "DJ West",
+    "North",
+    "South",
+    "East",
+    "West",
     "Midnight Circuit",
     "Signal Shift",
     "Cut Through",
     "Break Signal",
   ])
-    assert.equal(four.words.filter((word) => word === text).length, 1);
+    assert.equal(four.words.filter((word) => word === text).length, 1, text);
   await shot("stream-four-1280");
   const solo = await draw(code, false, 1);
-  assert.ok(
-    solo.words.includes("DJ North") && !solo.words.includes("DJ South"),
-  );
+  assert.ok(solo.words.includes("North") && !solo.words.includes("South"));
   await shot("stream-one-1280");
   const hidden = await draw("", true);
   for (const text of [
-    "DJ North",
-    "DJ South",
+    "North",
+    "South",
     "Midnight Circuit",
     "Signal Shift",
     code,

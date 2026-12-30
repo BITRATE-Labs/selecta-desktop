@@ -68,7 +68,8 @@ export async function hosted(
   await click("room");
   check(
     !document.querySelector('[data-id="bind-address"]') &&
-      document.querySelectorAll("[data-room-tab]").length === 2,
+      !!document.querySelector("[data-id=join-room]") &&
+      !!document.querySelector("[data-id=enter-room]"),
     "Old connection controls visible",
   );
   input(
@@ -78,7 +79,6 @@ export async function hosted(
   if (first) {
     await shot("create");
   } else {
-    await press('[data-room-tab="join"]');
     await shot("join");
     const code = await wait(
       () => send<string | null>("qa_room_code"),
@@ -93,7 +93,7 @@ export async function hosted(
       '[data-id="enter-invite"]',
     )!;
     input(field, (code[0] === "A" ? "B" : "A") + code.slice(1));
-    await click("enter-room");
+    await click("join-room");
     await wait(
       () =>
         document
@@ -113,7 +113,7 @@ export async function hosted(
       code.toLowerCase().replaceAll("-", " "),
     );
   }
-  await click("enter-room");
+  await click(first ? "enter-room" : "join-room");
   const joined = await until(
     "room connected",
     (s) => s.room?.online && !!s.room.group,

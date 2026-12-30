@@ -113,6 +113,12 @@ function KeyRow({
     <div
       className={"keyRow" + (compact ? " compactKey" : "")}
       data-command={id}
+      onBlur={(e) => {
+        if (waiting && !e.currentTarget.contains(e.relatedTarget)) {
+          wait(false);
+          warn("");
+        }
+      }}
       data-agent-secret
     >
       <span className="keyLabel">
@@ -131,12 +137,6 @@ function KeyRow({
         }
         aria-live="polite"
         aria-pressed={waiting}
-        onBlur={() => {
-          if (waiting) {
-            wait(false);
-            warn("");
-          }
-        }}
         onClick={() => {
           warn("");
           wait(!waiting);
@@ -171,6 +171,24 @@ function KeyRow({
         </button>
       </div>
       {keyStatus(b, issue, waiting)}
+      {waiting && b.style && (
+        <div
+          className="mouseBindings"
+          role="group"
+          aria-label="Choose a mouse button"
+        >
+          {["Mouse1", "Mouse3", "Mouse4"].map((code) => (
+            <button
+              type="button"
+              key={code}
+              data-key={code}
+              onClick={() => assign(code)}
+            >
+              {display(code, mac)}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

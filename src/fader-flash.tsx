@@ -5,14 +5,23 @@ const eventName = "selecta-fader-lift";
 
 // A lift can be announced on either side of the snapshot's DOM commit. The
 // CSS waits for the real cap to reach 1 and drops out as soon as it moves.
-function lift(rail: HTMLElement, cap: HTMLElement, done: () => void) {
+function lift(
+  rail: HTMLElement,
+  cap: HTMLElement,
+  done: () => void,
+  downFrom?: number,
+) {
   const wake = document.createElement("span");
   wake.className = "faderFlash";
+  if (downFrom) wake.classList.add("lower");
   wake.ariaHidden = "true";
   const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (motion) {
     const height = getComputedStyle(cap.parentElement!).height;
-    cap.style.setProperty("--lift-distance", height);
+    cap.style.setProperty(
+      "--lift-distance",
+      downFrom ? -parseFloat(height) * downFrom + "px" : height,
+    );
     for (let i = 0; i < 5; i++) wake.append(document.createElement("i"));
   }
   cap.before(wake);
@@ -44,7 +53,9 @@ export function useFaderFlash() {
   useLayoutEffect(() => {
     const active = new Map<number, () => void>();
     function show(event: Event) {
-      const side = (event as CustomEvent<{ side: number }>).detail?.side;
+      const { side, downFrom } =
+        (event as CustomEvent<{ side: number; downFrom?: number }>).detail ??
+        {};
       if (!Number.isInteger(side)) return;
       const rail = mixer.current?.querySelector<HTMLElement>(
         '.channelGain > .rail[data-signal="' + side + '.fader"]',
@@ -56,7 +67,7 @@ export function useFaderFlash() {
       active.get(side)?.();
       active.set(
         side,
-        lift(rail, cap, () => active.delete(side)),
+        lift(rail, cap, () => active.delete(side), downFrom),
       );
     }
     window.addEventListener(eventName, show);

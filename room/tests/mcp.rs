@@ -43,6 +43,15 @@ fn fake() -> u16 {
             let (status, reply) = match route.as_str() {
                 "state" => (200, json!({"agent": {"level": "play"}, "decks": []})),
                 "load" => (200, json!({"deck": 2, "rev": 1})),
+                "do" if body["actions"][0]["cmd"] == "binding" => {
+                    let request = &body["actions"][0];
+                    (
+                        200,
+                        json!({"results":[{"accepted":true,"value":{
+                            "session":request,"ports":[],"bindings":{"unrelated":true}
+                        }}]}),
+                    )
+                }
                 r if r.starts_with("room/") => (
                     403,
                     json!({"error": "Agent control is set to Play.", "need": "full"}),
@@ -107,6 +116,62 @@ impl Mcp {
 }
 
 #[test]
+fn help_uses_the_same_tools_as_stdio() {
+    fn help(args: &[&str]) -> Value {
+        let p = Command::new(env!("CARGO_BIN_EXE_selecta-tool"))
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(p.status.success(), "{:?}", p.stderr);
+        serde_json::from_slice(&p.stdout).unwrap()
+    }
+    let (mut mcp, _dir) = Mcp::start(fake());
+    let list = mcp.send("tools/list", json!({}));
+    let catalog = help(&["mcp", "--help"]);
+    assert_eq!(catalog, help(&["help", "mcp"]));
+    let names: Vec<&Value> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| &tool["name"])
+        .collect();
+    assert_eq!(catalog["tools"], json!(names));
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        assert_eq!(&help(&["help", "mcp", name])["tool"], tool);
+    }
+    assert_eq!(help(&["help", "midi"])["deck"]["play"], "button");
+    assert!(help(&["playlist", "--help"])["actions"].is_array());
+    assert!(help(&["inspect", "-h"])["FRAME"].is_string());
+}
+
+#[test]
+fn midi_learn_only_selects_a_target_with_a_current_ticket() {
+    let (mut mcp, _dir) = Mcp::start(fake());
+    let (error, reply) = mcp.tool(
+        "midi_learn",
+        json!({"action":"select","ticket":5,"target":"a.play",
+        "confirm":true,"replace":true,"cmd":"other"}),
+    );
+    assert!(!error, "{reply}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply).unwrap(),
+        json!({
+            "session":{"cmd":"binding","action":"point","ticket":5,"target":"a.play"},"ports":[]
+        })
+    );
+    assert!(
+        mcp.tool("midi_learn", json!({"action":"select","target":"a.cue"}))
+            .0
+    );
+    assert!(
+        mcp.tool("midi_learn", json!({"action":"assign","ticket":5}))
+            .0
+    );
+}
+
+#[test]
 fn stdio_round_trip() {
     let (mut mcp, _dir) = Mcp::start(fake());
     let init = mcp.send(
@@ -130,9 +195,14 @@ fn stdio_round_trip() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    let calls: [(&str, Value, &str); 18] = [
+    let calls: [(&str, Value, &str); 19] = [
         ("get_state", json!({}), "\"level\":\"play\""),
         ("describe_controls", json!({}), "\"route\":\"controls\""),
+        (
+            "midi_learn",
+            json!({"action":"targets"}),
+            "\"play\":\"button\"",
+        ),
         (
             "search_library",
             json!({"query": "sun rise&x", "limit": 5}),

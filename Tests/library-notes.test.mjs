@@ -14,6 +14,21 @@ import {
   ownGroups,
 } from "../src/library-notes.ts";
 
+test("store receipts stay out of inherited notes and leave personal notes alone", () => {
+  for (const text of [
+    "Purchased at Beatport",
+    " purchased  at  Beatport.com. ",
+    "Purchased at www.beatport.com",
+  ]) {
+    const song = { meta: { Comments: text } };
+    assert.equal(noteText(song, false), "");
+    assert.equal(noteText({ ...song, notes: { track: text } }, false), text);
+    assert.equal(noteText({ ...song, listRow: { note: text } }, true), text);
+  }
+  const comment = "  Purchased at Beatport - start on 16   ";
+  assert.equal(noteText({ meta: { Comments: comment } }, false), comment);
+});
+
 test("player metadata stays out of deck notes without hiding a DJ's text", () => {
   const fields = Array(12).fill("0000000A");
   fields[3] = "0000000000012345";

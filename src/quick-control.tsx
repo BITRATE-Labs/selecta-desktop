@@ -20,6 +20,7 @@ const flags = [
 ] as const;
 const controls = [
   "snap_cue",
+  "phrase_call",
   "smart_load",
   "solo_fader",
   "stop_memory",

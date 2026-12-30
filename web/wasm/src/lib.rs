@@ -7,6 +7,7 @@ mod computer;
 mod desk;
 #[cfg(target_arch = "wasm32")]
 mod midi;
+mod virtualdj;
 use selecta_room::stage::listen::Listener;
 use std::cell::RefCell;
 
@@ -517,9 +518,12 @@ unsafe fn take(bytes: *mut u8, len: usize) -> Vec<u8> {
     unsafe { Vec::from_raw_parts(bytes, len, len.max(1)) }
 }
 fn work(f: impl FnOnce() -> anyhow::Result<serde_json::Value>) -> i32 {
-    match f() {
+    work_bytes(f().and_then(|value| Ok(serde_json::to_vec(&value)?)))
+}
+fn work_bytes(result: anyhow::Result<Vec<u8>>) -> i32 {
+    match result {
         Ok(v) => with(|s| {
-            s.out = serde_json::to_vec(&v).unwrap_or_default();
+            s.out = v;
             OK
         }),
         Err(e) => with(|s| {
@@ -528,6 +532,16 @@ fn work(f: impl FnOnce() -> anyhow::Result<serde_json::Value>) -> i32 {
         }),
     }
 }
+/// Parse a picked VirtualDJ data file in a disposable worker.
+/// # Safety
+/// The caller transfers ownership of the allocated byte buffer, as for take.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn work_virtualdj(kind: u32, bytes: *mut u8, len: usize) -> i32 {
+    // SAFETY: The caller transfers exactly one buffer from alloc.
+    let data = unsafe { take(bytes, len) };
+    work_bytes(virtualdj::parse(kind, &data))
+}
+
 /// # Safety
 /// `name` is a slice passed with `alloc`; `bytes` as for `take`.
 #[unsafe(no_mangle)]

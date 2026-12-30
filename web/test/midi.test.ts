@@ -45,6 +45,27 @@ function pickupRig() {
     controller.accept({ target, value, bank: null, fine: false, down: true });
   return { controller, deck, snapshot, requests, send };
 }
+test("the AZ eight-beat loop spans two bars and needle search stops on the last frame", () => {
+  const { requests, send, deck } = pickupRig();
+  send("a.eight", 1);
+  send("a.needle", 1);
+  send("a.needle", 0);
+  assert.deepEqual(
+    requests.map(({ change }) => {
+      const { op, value } = change as { op: string; value: number };
+      return [op, value];
+    }),
+    [
+      ["toggle_loop", 2],
+      ["seek", deck.length - 1],
+      ["seek", 0],
+    ],
+  );
+  deck.length = 0;
+  send("a.needle", 1);
+  assert.equal(requests.length, 3);
+});
+
 test("pad lights follow visible imports and the local changes above them", () => {
   const { controller, snapshot } = pickupRig();
   const incoming = [
@@ -220,6 +241,22 @@ test("software locks only apply to mapped controller targets before the first in
   const two = midiTargets("FLX4");
   assert.equal(two.length, 19);
   assert.ok(!two.includes("c.pitch") && !two.includes("mix.samplelevel"));
+  assert.deepEqual(midiTargets("400"), two);
+  assert.deepEqual(
+    midiTargets("FLX2"),
+    two.filter(
+      (name) =>
+        !name.endsWith(".trim") &&
+        name !== "mix.beatdepth" &&
+        name !== "mix.blend",
+    ),
+  );
+  for (const model of ["GRV6", "1000", "XDJ-AZ"]) {
+    assert.deepEqual(
+      midiTargets(model),
+      midiTargets("FLX10").filter((name) => name !== "mix.samplelevel"),
+    );
+  }
   for (const model of ["FLX6", "FLX10"]) {
     const targets = midiTargets(model);
     assert.equal(new Set(targets).size, 34);
@@ -452,6 +489,25 @@ test("with other DJs in the room, shared controls catch whatever the setting", (
   send("mix.phones", 0.1);
   send("mix.blend", 0.1);
   assert.equal(requests.length, 2, "only this DJ hears these");
+});
+test("a muted waveform snap requires physical zero even in Instant mode", () => {
+  const { controller, snapshot, requests, send, deck } = pickupRig();
+  controller.setPickup({ mode: "instant", overrides: {} });
+  controller.observe(snapshot);
+  const snap = { op: "align_point", side: 0, mute_on_load: true };
+  send("a.fader", 0.8);
+  controller.softwareMove(snap, true);
+  send("a.fader", 0.8);
+  deck.fader = 0;
+  send("a.fader", 0.4);
+  assert.equal(requests.length, 1);
+  send("a.fader", 0);
+  send("a.fader", 0.7);
+  assert.equal(requests.length, 3);
+  controller.softwareMove(snap, true);
+  controller.softwareMove({ op: "fader", side: 0, value: 0.3 }, false);
+  send("a.fader", 0.6);
+  assert.equal(requests.length, 4);
 });
 test("a moving software target cannot forge a crossing, and Catch can be enabled per control", () => {
   const { controller, snapshot, requests, send, deck } = pickupRig();

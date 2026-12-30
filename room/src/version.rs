@@ -23,8 +23,10 @@ pub const ROOM: Network = Network {
     // 2.22 combines the shared room controls and pad gestures with the
     // updated Sync, master selection and output rules. Builds that used
     // 2.21 independently cannot replay the same moves.
-    minor: 22,
-    min_minor: 22,
+    // 2.23 renders pointer targets, their gain and optional reverse coast
+    // on the sample clock. An older engine would seek instead.
+    minor: 23,
+    min_minor: 23,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

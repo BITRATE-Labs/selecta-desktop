@@ -11,11 +11,11 @@ const setup =
   `
 {
  const raw=__TAURI_INTERNALS__.invoke;
- const balanced={attack_ms:750,recovery_db_s:0.5,hold_s:20};
+ const timing={attack_ms:250,recovery_db_s:2,hold_s:5};
  const fresh=()=>({eq:{low:0,mid:0,high:0},multiband:true,
   upward:true,lift_threshold:-36,lift_max:1,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
   compressor:true,threshold:-1,ratio:4,attack_ms:1.5,release_ms:160,makeup:0,
-  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:1,response:{...balanced}});
+  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:1,response:{...timing}});
  const board=snap.view.board;
  board.output=fresh();
  Object.assign(snap.view.levels,{rider:1.25,rider_state:"cutting",limiting:0.5,compression:1.1});
@@ -25,8 +25,7 @@ const setup =
    if(cmd!=="request"||a.req.cmd!=="control")return raw(cmd,a);
    const {op,value}=a.req.change,m=board.output;
    commands.push([op,value]);
-   if(op==="rider_response")m.response={...[{attack_ms:1500,recovery_db_s:0.3,hold_s:30},balanced,{attack_ms:250,recovery_db_s:2,hold_s:5}][value]};
-   else if(op==="rider_recovery")m.response.recovery_db_s=value;
+   if(op==="rider_recovery")m.response.recovery_db_s=value;
    else if(op==="reset_output") board.output=fresh();
    else m[op]=!!value;
    snap.token++;
@@ -54,22 +53,30 @@ try {
   await install(setup);
   await open("library=16");
   assert.equal(await e('find("bus-threshold")===null'), true);
-  assert.equal(await e('find("response-1").ariaPressed'), "true");
+  assert.equal(
+    await e("document.querySelector('[data-id^=response-]')===null"),
+    true,
+  );
   assert.equal(await e('find("rider-status").innerText'), "Reducing gain");
   await shot("gain-summary");
-  await click("response-2");
-  await until('find("response-2").ariaPressed==="true"');
-  assert.deepEqual(await e("commands"), [["rider_response", 2]]);
+  assert.deepEqual(await e("commands"), []);
   await click("bus-advanced");
   await until('find("bus-rider-attack")?.value==="250"');
   assert.equal(await e('find("bus-rider-hold").value'), "5");
   await e('toValue("bus-rider-recovery",1.5)');
-  await until(
-    'document.querySelector(".gainResponse small")?.innerText==="Custom"',
-  );
+  await until("snap.view.board.output.response.recovery_db_s===1.5");
   await shot("gain-exact");
-  await click("response-1");
-  await until('find("bus-rider-attack").value==="750"');
+  await click("bus-advanced");
+  await click("bus-advanced");
+  await until('find("bus-rider-recovery")?.value==="1.5"');
+  await e(
+    'find("bus-rider-recovery").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))',
+  );
+  await until("snap.view.board.output.response.recovery_db_s===2");
+  assert.deepEqual(await e("commands"), [
+    ["rider_recovery", 1.5],
+    ["rider_recovery", 2],
+  ]);
   await click("bus-limiter");
   await until('!!find("limiter-cancel")');
   assert.equal(await e("snap.view.board.output.limiter"), true);
@@ -83,10 +90,10 @@ try {
   await click("enable-limiter");
   await until('!find("bus-rider").disabled');
   await click("bus-rider");
-  await until('!find("response-1")');
+  await until('!find("rider-status")');
   assert.equal(await e("snap.view.board.output.limiter"), true);
   await click("bus-reset");
-  await until('!!find("response-1")');
+  await until('!!find("rider-status")');
   await until(
     'find("bus-lift-max")?.value==="1" && find("bus-rider-max")?.value==="1" && !!document.querySelector(".splitReadings")',
   );

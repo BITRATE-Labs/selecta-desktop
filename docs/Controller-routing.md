@@ -4,8 +4,8 @@ Open **MIDI → Deck Select → Edit assignments**. Set up the decks each hand s
 
 ## Choose the channels
 
-- **DDJ-FLX4** starts on decks 1 and 2. Tap the deck numbers for each side in the order you want. Tap a number again to remove it. A single deck keeps that side fixed.
-- **DDJ-FLX6, FLX6-GT and FLX10** start on channels 1 and 2, with 3 and 4 on the second layer. To map the four printed channel numbers to 5, 8, 1 and 4, choose those numbers in the four channel menus. The left side switches between 5 and 1. The right switches between 8 and 4. The four mixer strips keep those destinations even when the other layer is lit.
+- **DDJ-FLX4, FLX2 and 400** start on decks 1 and 2. Tap the deck numbers for each side in the order you want. Tap a number again to remove it. A single deck keeps that side fixed.
+- **DDJ-FLX6, FLX6-GT, FLX10, GRV6, 1000 and XDJ-AZ** start on channels 1 and 2, with 3 and 4 on the second layer. To map the four printed channel numbers to 5, 8, 1 and 4, choose those numbers in the four channel menus. The left side switches between 5 and 1. The right switches between 8 and 4. The four mixer strips keep those destinations even when the other layer is lit.
 - For a longer sequence, add more numbers below the channel menus. The active channel controls the selected deck, and the other channel on that side points at the next deck. A physical layer change steps through the sequence. A repeated report of the same layer has no effect.
 - Each side needs at least one deck. The same deck can appear once on each side. **Swap sides** exchanges the two lists. **Restore defaults** returns to the factory order.
 

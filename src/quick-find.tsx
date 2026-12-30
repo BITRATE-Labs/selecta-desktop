@@ -390,7 +390,7 @@ export function QuickFind({
     );
   }
   return (
-    <Pop title="Search" close={close}>
+    <Pop title="Search" close={close} scrollBody>
       <section
         className="quickFind"
         onClick={(e) => {

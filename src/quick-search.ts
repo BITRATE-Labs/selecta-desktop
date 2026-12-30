@@ -74,22 +74,8 @@ export function listIndex(
   return out;
 }
 
-/** Sorts by rank and keeps the given order within one. Below 0 is no match. */
-function ranked<T>(rows: readonly T[], rank: (row: T) => number) {
-  const groups: T[][] = [];
-  for (const row of rows) {
-    const n = rank(row);
-    if (n >= 0) (groups[n] ??= []).push(row);
-  }
-  return groups.flat();
-}
-const typedWords = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
-/** Whether a list has every word, in its name, its folders or its DJ. */
-export function matchList(q: string) {
-  const typed = typedWords(q);
-  return ({ all }: Pick<FoundList, "all">) =>
-    typed.every((w) => all.includes(w));
-}
+import { ranked, typedWords, matchList } from "./list-search";
+export { matchList, rankTree } from "./list-search";
 export function rankLists(rows: readonly FoundList[], q: string) {
   const typed = typedWords(q);
   const text = typed.join(" ");
@@ -101,20 +87,6 @@ export function rankLists(rows: readonly FoundList[], q: string) {
     if (l.text.startsWith(text)) return 1;
     if (typed.every((w) => l.words.includes(" " + w))) return 2;
     return typed.every((w) => l.text.includes(w)) ? 3 : 4;
-  });
-}
-/** What the library tree's search shows: exact names, then names that start
- * so, then the rest. Each group keeps the given order. */
-export function rankTree<T extends { list: Pick<FoundList, "text" | "all"> }>(
-  rows: readonly T[],
-  q: string,
-) {
-  const text = typedWords(q).join(" ");
-  const matches = matchList(q);
-  return ranked(rows, ({ list }) => {
-    if (!matches(list)) return -1;
-    if (list.text === text) return 0;
-    return list.text.startsWith(text) ? 1 : 2;
   });
 }
 export function rankSettings<T extends Setting>(rows: readonly T[], q: string) {

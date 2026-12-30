@@ -28,7 +28,6 @@ import { useAnatomy } from "./use-anatomy";
 import { useChoices, targets } from "./control-choices";
 import { liveLoadMode } from "./pickup-rules";
 import { Icon } from "./icons";
-import { LabMark } from "./labs";
 import { resolveRow, rowSource } from "./rekordbox";
 import { Line, type Clip } from "./drop-preview-line";
 import { Fader } from "./widgets";
@@ -85,7 +84,12 @@ function useClip(id: string, candidate?: Song) {
       const item = latest.current;
       const song = item && rowSource(id) ? await resolveRow(id) : item;
       if (!alive) return;
-      const sound = await send<Clip>(song ? "drop_open" : "sample_open", {
+      // Browser previews read the loaded clip without pinning a sampler source.
+      const cmd =
+        song || !("__TAURI_INTERNALS__" in window)
+          ? "drop_open"
+          : "sample_open";
+      const sound = await send<Clip>(cmd, {
         id: song?.id ?? id,
         marks: song?.marks,
       });
@@ -139,7 +143,9 @@ function previewSetup(s: Snapshot, shown: Live["shown"]) {
   const local = !!s.audio.choice.speaker_cue;
   const setup = !s.audio.running || (!s.audio.separate && !local);
   const reason = setup
-    ? "Choose headphones or Cue through speakers in Audio."
+    ? "__TAURI_INTERNALS__" in window
+      ? "Choose headphones or Cue through speakers in Audio."
+      : "Choose a separate headphone output in Audio."
     : preferred == null
       ? "Load a reference track first."
       : "";
@@ -186,10 +192,7 @@ export function DropPreview({
             data-hint={reason || undefined}
             onClick={() => setOpen(!open)}
           >
-            <span className="previewIcon">
-              <Icon name="phones" size={16} />
-              <LabMark feature="dropPreview" />
-            </span>
+            <Icon name="phones" size={16} />
             <span>Drop Preview</span>
           </button>
         </div>,
@@ -211,7 +214,7 @@ export function DropPreview({
           </button>
           {reason || preferred == null ? (
             <div role="status">
-              <LabMark feature="dropPreview" /> {reason}{" "}
+              {reason}{" "}
               {setup && (
                 <button className="primary" onClick={live.openAudio}>
                   Set up audio
@@ -292,7 +295,6 @@ function Preview({
   return (
     <>
       <div className="dpTools">
-        <LabMark feature="dropPreview" />
         {s.audio.choice.speaker_cue && (
           <button
             className="bare"

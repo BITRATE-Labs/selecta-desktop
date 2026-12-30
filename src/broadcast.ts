@@ -7,6 +7,7 @@ export type Profile = {
   id: number;
   name: string;
   kbps: number;
+  fps?: number;
   venue: Venue;
 };
 export type Report = {
@@ -91,6 +92,17 @@ function watch(notify: () => void) {
   };
 }
 export const useBroadcast = () => useSyncExternalStore(watch, () => live);
+// A direct-only output has no Spout sender. Its native preview buffer is
+// still available, including on reattachment after the window reloads.
+export const useBroadcastVenue = () =>
+  useSyncExternalStore(watch, () => {
+    const report = live.report;
+    return report &&
+      report.transport.state !== "stopped" &&
+      report.transport.state !== "failed"
+      ? report.profile.venue
+      : undefined;
+  });
 // A window can reload while a stream keeps going. Wait for that one native
 // answer before deciding whether it is safe to interrupt the DJ.
 export const useBroadcastActive = () =>

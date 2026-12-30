@@ -24,6 +24,7 @@ type Packet =
 
 // Do not clone a library into the worker. Only its identity and musical
 // attributes matter. Notes, analysis, waveform data and cue lists stay here.
+import { displayed } from "./display-credits.ts";
 function features(song: Song): Song {
   const {
     id,
@@ -42,7 +43,7 @@ function features(song: Song): Song {
     beatport,
     meta,
     energy,
-  } = song;
+  } = displayed(song);
   return {
     id,
     fileId,
@@ -53,14 +54,17 @@ function features(song: Song): Song {
     path,
     marks,
     tagged,
-    remote,
+    remote: remote || !!song.friendPlay,
+    away: song.away ? "away" : undefined,
     unavailable,
-    privateTrack,
+    privateTrack: privateTrack || !!song.inheritedLock,
     privateList,
     beatport,
     energy,
     meta: meta && {
       Genre: meta.Genre,
+      Mix: meta.Mix,
+      Remixer: meta.Remixer,
       BeatportID: meta.BeatportID,
       TotalTime: meta.TotalTime,
       ISRC: meta.ISRC,

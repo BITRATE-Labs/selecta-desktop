@@ -3,12 +3,13 @@
 //! Suggestions may also be measured against a DJ's chosen straight grid.
 mod bar;
 mod bounds;
+mod drop;
 use bar::first_in_bar;
 mod phase;
 mod tempo;
 use crate::{HZ, beat};
 pub use bounds::{BpmRange, Measured};
-use phase::{RES, phases};
+use phase::phases;
 use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::array::from_fn;
@@ -433,6 +434,7 @@ fn phrases(
         }
     }
     chosen.sort_by_key(|p| p.0);
+    drop::recover(beats, &phrases, &mut chosen);
     (phrases.phase, chosen.into_iter().map(|p| p.1).collect())
 }
 
@@ -497,17 +499,8 @@ pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysi
     // Agreement matters more than a single very strong snare or bass hit.
     // Compare beat phase across thirds, making the offset local to each
     // window. A loose intro may abstain. Never fit a live edit to this result.
-    let size = data.len() / 3;
-    let agreement = (0..3)
-        .filter(|i| {
-            let at = *i * size;
-            let (x, s) = phases(&data[at..at + size], period, None);
-            let delta = at as f64 / period + (x as f64 - tick as f64) / RES as f64;
-            s >= 0.2 && (delta - delta.round()).abs() * step < 0.020 * HZ
-        })
-        .count();
     let recommended =
-        agreement >= 2 && downbeat > 0.075 && pulse >= 0.13 && frames >= 24 * HZ as usize;
+        frames >= 24 * HZ as usize && phase::confirmed(&data, period, step, tick, pulse, downbeat);
     Some(Analysis {
         bpm,
         grid: grid.round() as u64,

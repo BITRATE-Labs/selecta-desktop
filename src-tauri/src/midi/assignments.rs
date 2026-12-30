@@ -59,6 +59,7 @@ impl Mapping {
             .map(|p| p.layout)
             .unwrap_or_else(|| Layout::factory(device.map(|d| d.model)));
         self.routing = Routing::new(layout);
+        self.check_profile(path);
     }
     fn store(&self, path: &Path, layout: &Layout) -> Result<()> {
         let device = self.device();
@@ -201,6 +202,16 @@ impl Midi {
                 self.select_deck(desk, usize::from(name == "nextright"), None)?;
             }
             return Ok(true);
+        }
+        if side == "mix" {
+            for (hand, prefix) in ["selectleft", "selectright"].iter().enumerate() {
+                if let Some(number) = name.strip_prefix(prefix) {
+                    if g.down {
+                        self.select_deck(desk, hand, Some(number.parse()?))?;
+                    }
+                    return Ok(true);
+                }
+            }
         }
         if !matches!(name, "layer" | "leave" | "layerkey") {
             return Ok(false);

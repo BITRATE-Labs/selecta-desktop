@@ -1,4 +1,3 @@
-.roomTabs,
 .roomButtons,
 .roomHeading,
 .roomHealth,
@@ -10,6 +9,7 @@
 }
 .roomSetup {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 dialog:has(.roomSetup) {
@@ -28,22 +28,6 @@ dialog:has(.roomSetup) {
 .roomSetup .codeEntry::placeholder {
   text-transform: none;
   letter-spacing: normal;
-}
-.roomTabs {
-  gap: 0;
-  border-bottom: 1px solid var(--line);
-}
-.roomTabs button {
-  padding: 0 15px 8px;
-  border-radius: 0;
-  flex: 1;
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-}
-.roomTabs button[aria-pressed="true"] {
-  color: var(--ink);
-  border-bottom: 2px solid var(--accent);
 }
 .roomButtons {
   justify-content: flex-end;
@@ -64,14 +48,6 @@ dialog:has(.roomSetup) {
   color: var(--muted);
   line-height: 1.5;
   margin: 10px 0 14px;
-}
-button.bare.roomLeader {
-  max-width: 148px;
-  color: var(--accent);
-  padding-inline: 4px;
-}
-button.roomLeader svg {
-  flex-shrink: 0;
 }
 button.room .roomAttention {
   font-size: 1.2rem;
@@ -96,27 +72,20 @@ button.dangerAction:enabled:hover {
   background: #ffb3be;
   color: #240911;
 }
-dialog:has(.inRoom) {
+dialog:has(> .popScroll > .inRoom) {
+  --pop-inset: 24px;
+  --pop-top: 21px;
   width: min(790px, 94vw);
   border-radius: 13px;
-  padding: 21px 24px 19px;
   background: #1a212b;
 }
-dialog:has(.inRoom) .popHead {
+dialog:has(> .popScroll > .inRoom) > .popHead {
   margin-bottom: 13px;
 }
-dialog:has(.inRoom) .popHead > button {
-  padding: 0;
-  width: 34px;
-  min-height: 34px;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  color: #b5c4d7;
-}
-dialog:has(.inRoom) .popHead > button:hover {
-  background: #303b48;
-  color: white;
+.popScroll:has(> .inRoom) {
+  scrollbar-gutter: stable;
+  padding-bottom: 19px;
+  scroll-padding-bottom: 74px;
 }
 .roomHeading {
   flex: 1;
@@ -158,10 +127,6 @@ dialog:has(.inRoom) .popHead > button:hover {
 .roomHealth [data-online="true"] i {
   background: var(--green);
   box-shadow: 0 0 7px #61efab44;
-}
-dialog:has(.inRoom) {
-  overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 .roomHeading {
   min-width: 0;
@@ -217,18 +182,69 @@ dialog:has(.inRoom) {
 .roomLinkPicker {
   display: flex;
   align-items: stretch;
+  min-width: 0;
   max-width: 100%;
 }
 .roomLinkPicker select {
+  width: auto;
   min-width: 0;
-  padding-inline: 8px;
+  padding: 5px 10px;
+  font-size: 1.28rem;
+  font-weight: 550;
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--desk-edge, #465365);
+  border-right: none;
   border-radius: 4px 0 0 4px;
 }
 .roomInvite .roomLinkPicker button.inviteButton {
+  flex: none;
   border-radius: 0 4px 4px 0;
 }
-.roomLinkPicker:focus-within select {
+.roomLinkPicker select:is(:hover, :focus-visible, :open) {
   position: relative;
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  border-color: var(--desk-link, var(--accent));
+}
+/* Keep the native keyboard controls and let the browser position the list. */
+@supports (appearance: base-select) {
+  .roomLinkPicker select,
+  .roomLinkPicker select::picker(select) {
+    appearance: base-select;
+  }
+  .roomLinkPicker select {
+    align-items: center;
+    gap: 16px;
+  }
+  .roomLinkPicker select::picker-icon {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid var(--muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .roomLinkPicker select::picker(select) {
+    margin-block: 4px;
+    padding: 3px;
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--desk-edge, #465365);
+    border-radius: 5px;
+    box-shadow: 0 6px 18px #0005;
+  }
+  .roomLinkPicker option {
+    padding: 6px 10px;
+    border-radius: 3px;
+    gap: 8px;
+  }
+  .roomLinkPicker option:checked {
+    color: var(--desk-link, var(--accent));
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  }
+  .roomLinkPicker option:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  }
 }
 .roomInvite .manualInvite {
   position: absolute;
@@ -275,7 +291,7 @@ dialog:has(.inRoom) {
 }
 .myRoomLibrary button.bare {
   width: fit-content;
-  padding: 0;
+  padding-block: 0;
   color: var(--accent);
   font-size: inherit;
 }
@@ -390,8 +406,7 @@ dialog:has(.inRoom) {
 }
 .djName b,
 .focusDJ strong,
-.sharedTrackInfo strong,
-.bare.roomLeader span {
+.sharedTrackInfo strong {
   display: block;
   overflow: hidden;
   white-space: nowrap;
@@ -497,6 +512,71 @@ button.bare.roomBack {
 }
 .focusDJ > div {
   min-width: 0;
+}
+.djAvatar[data-custom-color] {
+  background: var(--hue);
+  color: var(--initial);
+  box-shadow: inset 0 0 0 1px #ffffff30;
+}
+.djAvatar[data-custom-color] img {
+  outline: 2px solid var(--hue);
+  outline-offset: -2px;
+}
+.myDjColor {
+  width: 15px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid #fff5;
+}
+.actualDjName {
+  color: var(--muted);
+  margin-inline-start: 0.5em;
+  max-width: 48%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.roomIdentity {
+  display: grid;
+  gap: 5px;
+  padding: 10px 6px 14px;
+}
+.roomIdentity:has(+ button) {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.roomIdentity small {
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+.roomIdentity > label {
+  min-height: 0;
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.roomIdentity > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.roomIdentity input {
+  flex: 1;
+  min-width: 0;
+}
+.roomIdentity .swatches {
+  flex-wrap: wrap;
+}
+.roomIdentity .swatches button {
+  width: 24px;
+  height: 24px;
+}
+.roomIdentity .swatches button.bare {
+  color: var(--muted);
+  width: auto;
+  border: 0;
+  border-radius: 3px;
 }
 .djOptions {
   display: grid;
@@ -768,10 +848,7 @@ button.bare.roomBack {
   border-top: 1px solid var(--line);
   margin-top: 15px;
 }
-dialog:has(.inRoom) {
-  scroll-padding-bottom: 74px;
-}
-dialog:has(.inRoom) .actionBar {
+.popScroll:has(> .inRoom) > .actionBar {
   position: sticky;
   margin-top: 0;
   bottom: -19px;
@@ -786,6 +863,15 @@ dialog:has(.inRoom) .actionBar {
 }
 .actionBar .primary {
   padding: 0 18px;
+}
+@media (max-height: 600px) {
+  dialog:has(> .popScroll > .inRoom) > .popHead {
+    --pop-top: 12px;
+    margin-bottom: 10px;
+  }
+  :root[data-text="largest"] .popScroll:has(> .inRoom) > .actionBar {
+    position: static;
+  }
 }
 @media (max-width: 740px) {
   .liveRoom {
@@ -805,8 +891,7 @@ dialog:has(.inRoom) .actionBar {
     min-width: 160px;
   }
 }
-.ownership span,
-.roomLeader {
+.ownership span {
   max-width: 105px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -814,14 +899,11 @@ dialog:has(.inRoom) .actionBar {
 }
 .overview .roomCoverage {
   position: absolute;
-  inset: auto 0 0;
-  height: 2px;
+  inset: auto 0 var(--stem-strip-height);
+  height: var(--room-strip-height);
   z-index: 2;
   background: #08121dd9;
   pointer-events: none;
-}
-.overview:has(.stemRanges) .roomCoverage {
-  bottom: 5px;
 }
 .roomRange {
   position: absolute;
@@ -861,14 +943,6 @@ dialog:has(.inRoom) .actionBar {
   background: #ffe2a0;
   color: #191407;
 }
-.state .roomStatus {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: inherit;
-  min-height: inherit;
-  padding: 0;
-}
 
 .wave .seeking {
   position: absolute;
@@ -892,7 +966,7 @@ dialog:has(.inRoom) .actionBar {
 }
 .roomInvite button.inviteButton.primaryLink {
   background: var(--accent);
-  color: #0b2022;
+  color: var(--desk-onAccent, #0b2022);
   border-color: transparent;
   font-weight: 700;
 }

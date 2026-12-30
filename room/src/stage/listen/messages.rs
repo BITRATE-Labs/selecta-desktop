@@ -45,6 +45,9 @@ impl Listener {
             .find(|p| p.role == self.role)
             .map(|p| p.rtt_ms);
         self.people = people;
+        if !settings.cursors_allowed() {
+            self.pointers.clear();
+        }
         self.settings = settings;
         self.requests = requests;
         self.leader = leader;
@@ -119,12 +122,9 @@ impl Listener {
             // from the browser still holds no clock, so it rejoins.
             Msg::Bridge(_) => bail!("The room clock is moving. Reconnecting"),
             // As the desktop: ids count reactions seen on this computer.
-            Msg::Reacted(role, kind) => {
-                let id = self.reactions.back().map_or(1, |r| r.id + 1);
-                self.reactions.push_back(Reacted { id, role, kind });
-                if self.reactions.len() > 32 {
-                    self.reactions.pop_front();
-                }
+            Msg::Reacted(role, kind) => Reacted::push(&mut self.reactions, role, kind, None),
+            Msg::ReactedOn(role, kind, deck) => {
+                Reacted::push(&mut self.reactions, role, kind, Some(deck))
             }
             Msg::Pointers(points) => self.display_pointers(points, now),
             // Deck offers, ballots and supplier traffic are for
@@ -202,6 +202,9 @@ impl Listener {
     }
 
     fn display_pointers(&mut self, points: Vec<(Actor, Pointer)>, now: f64) {
+        if !self.settings.cursors_allowed() {
+            return;
+        }
         for (role, point) in points {
             if !point.valid()
                 || !self.people.iter().any(|p| {

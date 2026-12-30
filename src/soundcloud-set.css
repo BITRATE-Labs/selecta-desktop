@@ -1,0 +1,86 @@
+dialog:has(.scSet) {
+  width: min(580px, 92vw);
+}
+.scSet,
+.scHeading,
+.scTrack {
+  display: flex;
+  flex-direction: column;
+}
+.scSet {
+  gap: 12px;
+  font-size: 1.3rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.scSet :is(p, label) {
+  margin: 0;
+}
+.scSet .check,
+.scActions,
+.scButtons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.scSet label:not(.check) input {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+}
+.scHeading,
+.scTrack {
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.scHeading strong {
+  font-size: 1.55rem;
+}
+.scHeading span,
+.scTrack small,
+.scActions > span:first-child {
+  color: #bacada;
+  font-size: 1.2rem;
+}
+.scActions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.scCurrent {
+  padding: 10px;
+  background: #122f33;
+  border: 1px solid #387278;
+  border-radius: 6px;
+}
+.scUploads {
+  max-height: min(38vh, 385px);
+  overflow: auto;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: #111821;
+  scrollbar-gutter: stable;
+}
+.scUploads button {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  padding: 9px 12px;
+  justify-content: space-between;
+  align-items: center;
+  text-align: start;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  white-space: normal;
+}
+.scUploads button + button {
+  border-top: 1px solid var(--line);
+}
+.scUploads button:is(:hover, :focus-visible):enabled {
+  background: #223141;
+}
+.scUploads button > span:last-child {
+  color: var(--accent);
+}

@@ -41,6 +41,12 @@ function arrange(rows: Song[], order: Uint32Array) {
 // Keep the previous visible order while a new column is being sorted.
 // Only re-use current rows. A missing or replaced file cannot be selected
 // just because an older worker had a reference to its identifier.
+export function orderSubset(rows: Song[], sort: Sort, camelot: boolean) {
+  return sort.by === "order"
+    ? rows
+    : arrange(rows, positions(keys(rows, sort, camelot)));
+}
+
 export function useSongOrder(
   rows: Song[],
   source: string,
@@ -124,7 +130,7 @@ export function useSongOrder(
   }, [collection, done, ready, rows, source, spec, table]);
   const ordered = useMemo(() => {
     if (sort.by === "order") return rows;
-    if (immediate) return arrange(rows, positions(keys(rows, sort, camelot)));
+    if (immediate) return orderSubset(rows, sort, camelot);
     if (ready) return ready.result;
     if (!done || source !== done.source) return none;
     if (done.input === rows) return done.result;

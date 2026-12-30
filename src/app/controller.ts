@@ -131,7 +131,7 @@ export function useController(
   latest: RefObject<Snapshot | undefined>,
   actions: Actions,
 ) {
-  const blocked = !!(modal || menu || customize);
+  const blocked = !!((modal && modal !== "selecta") || menu || customize);
   useLayoutEffect(() => {
     navigate.current = (state) => {
       let zoom = view.layout.zoom;
@@ -144,6 +144,9 @@ export function useController(
           continue;
         const { op, side } = command,
           api = browser.current;
+        // While browsing the cloud there is no visible local selection to load.
+        if (modal === "selecta" && op !== "smart_snap" && op !== "swap")
+          continue;
         switch (op) {
           case "prevpane":
           case "nextpane":

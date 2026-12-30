@@ -125,18 +125,6 @@
   font-size: 17px;
   text-wrap: balance;
 }
-.listenMore {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 4px 8px;
-}
-.listenMore button {
-  border-color: transparent;
-  background: none;
-  color: #a5b1c5;
-  font-size: 13px;
-}
 .listenerActions {
   display: flex;
   flex-wrap: wrap;
@@ -145,25 +133,6 @@
   gap: 14px;
   padding: 18px 0;
 }
-.listenerActions > [role="group"] {
-  display: flex;
-  flex: 1 1 300px;
-  max-width: 270px;
-  gap: 6px;
-}
-.listenerActions > [role="group"] button {
-  flex: 1;
-  height: 38px;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
-  border-color: transparent;
-  font-size: 18px;
-}
-.listenerActions > [role="group"] button:is(:hover, :focus-visible) {
-  background: #202d40;
-  border-color: #3e546c;
-}
 .listenerActions .playAsk {
   display: flex;
   align-items: center;
@@ -171,10 +140,6 @@
   color: #a5b1c5;
 }
 @media (max-width: 670px) {
-  .listenerActions > [role="group"] {
-    flex-basis: 100%;
-    max-width: none;
-  }
   .listenerActions .playAsk {
     flex: 1;
     justify-content: center;

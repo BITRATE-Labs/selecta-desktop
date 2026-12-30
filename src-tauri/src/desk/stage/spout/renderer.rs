@@ -34,6 +34,17 @@ pub(super) fn run(plan: &Plan, data: &Path, shared: &Arc<Shared>) -> Win<()> {
     Ok(())
 }
 
+// A direct stream encodes its own page. Only ask Windows for a copy when
+// the desk is actually showing that page. Allow for a missed monitor poll.
+fn needs_capture(shared: &Shared, sharing: bool) -> bool {
+    sharing
+        || shared.cast.lock().is_none()
+        || shared
+            .looked
+            .lock()
+            .is_some_and(|(at, _)| at.elapsed() < RETRY * 2)
+}
+
 struct Renderer {
     // Drop the page before its layers, and capture before its graphics device.
     view: Option<View>,
@@ -69,7 +80,7 @@ impl Renderer {
 
     fn update_sender(&mut self, plan: &Plan, shared: &Shared) {
         let sharing = shared.share.load(Ordering::Acquire);
-        let capture = sharing || shared.cast.lock().is_none();
+        let capture = needs_capture(shared, sharing);
         if self
             .sender
             .as_ref()
@@ -120,7 +131,15 @@ impl Renderer {
             && view.drawn.get()
             && let Some(sender) = &self.sender
         {
-            self.capture = Some(sender.capture(canvas, plan.size())?);
+            match sender.capture(canvas, plan.size()) {
+                Ok(capture) => self.capture = Some(capture),
+                Err(_) if !sender.sharing() && shared.cast.lock().is_some() => {
+                    // A failed local preview cannot stall the encoder's page.
+                    self.sender = None;
+                    self.retry_sender = Instant::now() + RETRY;
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -169,6 +188,13 @@ impl Renderer {
                 self.seen.refused.get_or_insert(now);
             }
         }
+        // A private capture can stall independently of a healthy stream.
+        // Its watchdog must never restart a page still delivering pictures.
+        if !sender.sharing()
+            && let Some(picture) = shared.cast.lock().as_ref()
+        {
+            self.seen.arrived = self.direct_progress(picture);
+        }
         self.recover(shared);
     }
 
@@ -190,6 +216,21 @@ impl Renderer {
             }
         }
     }
+}
+
+#[test]
+fn direct_capture_only_runs_while_watched_or_shared() {
+    let shared = Shared::default();
+    let (picture, _audio) = direct::Picture::local("simple", 3000, 1);
+    *shared.cast.lock() = Some(picture);
+    assert!(!needs_capture(&shared, false));
+    *shared.looked.lock() = Some((Instant::now(), 30));
+    assert!(needs_capture(&shared, false));
+    *shared.looked.lock() = Some((Instant::now() - 3 * RETRY, 30));
+    assert!(!needs_capture(&shared, false));
+    assert!(needs_capture(&shared, true));
+    *shared.cast.lock() = None;
+    assert!(needs_capture(&shared, false));
 }
 
 #[test]

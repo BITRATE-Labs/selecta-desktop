@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DeckLayout, DeckRouting, MidiModel } from "./api";
+import { midiDecks, midiModelLabel } from "./midi-models";
 
 type Hand = keyof DeckLayout;
 export type OrderChange =
@@ -120,7 +121,7 @@ export function ControllerDecks({
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
   const { layout, slots, active } = routing;
-  const four = model === "FLX6" || model === "FLX10";
+  const four = midiDecks(model) === 4;
   async function run(request: OrderChange) {
     if (busy) return;
     wait(true);
@@ -143,7 +144,7 @@ export function ControllerDecks({
       <div className="deckAssignmentHeading">
         <strong>Deck Select</strong>
         <small>
-          {model ? "DDJ-" + model : "MIDI Learn"}
+          {model ? midiModelLabel(model) : "MIDI Learn"}
           {routing.room ? " · Room assignment" : ""}
         </small>
         {!draft && (
@@ -262,7 +263,7 @@ export function ControllerDecks({
                       data-id={"learn-next-" + hand}
                       onClick={() => learn("mix.next" + hand)}
                     >
-                      Learn Next button
+                      Learn next {hand} deck
                     </button>
                   )}
                 </div>
@@ -284,7 +285,7 @@ export function ControllerDecks({
           {!model && (
             <p>
               These assignments apply to learned left and right controls.
-              Connect an FLX to set its own order.
+              Connect a controller to set its deck order.
             </p>
           )}
         </>

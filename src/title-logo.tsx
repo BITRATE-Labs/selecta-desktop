@@ -52,8 +52,15 @@ async function icon(file: File) {
 
 export function TitleLogo() {
   const image = useSyncExternalStore(subscribe, read);
-  return image ? (
-    <img className="logo titleImage" src={image} alt="" draggable={false} />
+  const [failed, fail] = useState<string>();
+  return image && image !== failed ? (
+    <img
+      className="logo titleImage"
+      src={image}
+      alt=""
+      draggable={false}
+      onError={() => fail(image)}
+    />
   ) : (
     <Logo live />
   );

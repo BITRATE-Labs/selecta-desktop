@@ -2,6 +2,7 @@
 //! before it reaches the coordinator. Selecta for Windows (src-tauri) and the
 //! browser (web/wasm) share it. Nothing here starts a thread, opens a file or
 //! touches a device; the host answers those questions through `Platform`.
+pub mod buffer;
 pub mod catalog;
 mod color;
 pub use color::Rgb;
@@ -19,6 +20,7 @@ pub mod preferences;
 pub mod samples;
 pub mod session;
 pub mod sharing;
+pub mod virtualdj;
 pub mod written;
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;

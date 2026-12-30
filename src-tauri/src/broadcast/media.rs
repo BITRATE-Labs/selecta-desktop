@@ -386,6 +386,29 @@ mod tests {
     }
 
     #[test]
+    fn every_stream_cadence_tracks_the_same_48_khz_clock() {
+        let start = Instant::now();
+        for fps in [15, 20, 24, 25, 30] {
+            let mut clock = Clock::default();
+            let mut tick = 0;
+            let mut last = 0;
+            for frame in 0..=fps * 60 {
+                let ms = 10. + f64::from(frame) * 1000. / f64::from(fps);
+                while f64::from(tick + 1) * 10. <= ms {
+                    tick += 1;
+                    clock.audio(start + TICK * tick);
+                }
+                let now = start + Duration::from_secs_f64(ms / 1000.);
+                let (ts, reset) = clock.video(now, ms + 75.);
+                assert_eq!(reset, frame == 0);
+                assert!(ts > last && ts.abs_diff(ms.round() as u64) <= 1);
+                last = ts;
+            }
+            assert_eq!(last, 60_010);
+        }
+    }
+
+    #[test]
     fn capture_time_tracks_audio_for_an_hour_and_reanchors_after_a_page_reset() {
         let mut clock = Clock::default();
         let start = Instant::now();

@@ -41,7 +41,7 @@ assert.deepEqual(
 );
 assert.equal(front.style, "front");
 assert.equal(at("laptop").content, "mirror");
-assert.equal(at("laptop").split, "dj|vj");
+assert.equal(at("laptop").split, "dj");
 // Spec rects are [x0, y0, x1, y1): no tile reaches the reserved DMX strip
 // at x 1712 and no two tiles overlap.
 const tiles = orbit.zones.filter((z) => z.id !== "dmx");
@@ -122,6 +122,30 @@ fails(
 console.log("Stage layouts parse and report every mistake.");
 
 const cards = read("orbit");
+const panel = cards.zones.find((z) => z.id === "deck-1");
+const configured = {
+  ...panel,
+  display: "track",
+  artSize: 0,
+  titleScale: 1.25,
+  titleLines: 3,
+};
+const tweaked = parseLayout({ ...cards, zones: [configured] }).zones[0];
+assert.deepEqual(
+  [tweaked.artSize, tweaked.titleScale, tweaked.titleLines],
+  [0, 1.25, 3],
+);
+for (const [key, value] of [
+  ["artSize", -1],
+  ["artSize", 0.41],
+  ["titleScale", 0.64],
+  ["titleScale", 2],
+  ["titleLines", 0],
+  ["titleLines", 2.5],
+  ["titleLines", 4],
+])
+  fails({ ...cards, zones: [{ ...configured, [key]: value }] }, key);
+
 for (const z of cards.zones)
   if (z.content === "deck" || z.content === "mirror") z.display = "track";
 assert.equal(

@@ -3,25 +3,24 @@ use super::*;
 
 impl Desk {
     pub(super) fn buffer_hints(self: &Arc<Self>, v: &Value) -> Result<Value> {
-        let side = field(v, "side")?;
-        let id = field(v, "id")?;
-        let rev = field(v, "rev")?;
-        let positions: Vec<usize> = field(v, "positions")?;
-        ensure!(
-            side < DECKS && positions.len() <= 8,
-            "Invalid audio positions"
-        );
-        if v["share"] == true {
-            self.mode
-                .lock()
-                .session()?
-                .buffer_hints(side, id, rev, &positions);
-            if let Some(track) = self.lib.arriving(id) {
-                track.hint(&positions);
-            }
+        let hints = selecta_desk::buffer::Hints::read(v)?;
+        hints.offer(self, |d, forward| {
+            self.marker_change(hints.side, d, forward, false)
+        })?;
+        // Keep the local decoder and six-second model queue on stable
+        // landmarks. The moving blue line only changes the room's order.
+        if hints.share
+            && let Some(track) = self.lib.arriving(hints.id)
+        {
+            track.hint(&hints.positions);
         }
-        let pending = v["pending"].as_u64().map(|frame| frame as usize);
-        self.stems.set_hints(side, id, rev, &positions, pending);
+        self.stems.set_hints(
+            hints.side,
+            hints.id,
+            hints.rev,
+            &hints.positions,
+            hints.pending,
+        );
         Ok(Value::Null)
     }
 

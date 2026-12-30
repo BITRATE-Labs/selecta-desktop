@@ -63,6 +63,7 @@ export function usePartLayer(
   const show = active && !!peaks.length && !original;
   const key = [id, mask, a, b, c].join(":");
   const [layer, setLayer] = useState<PartLayer>();
+  useEffect(() => setLayer(undefined), [id]);
   useEffect(() => {
     if (!show) return;
     let cancelled = false;

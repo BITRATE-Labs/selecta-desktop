@@ -180,30 +180,37 @@ export async function resizeLibrary(
     a: ReturnType<typeof snapshot>,
     b: ReturnType<typeof snapshot>,
     n: number,
+    decks = true,
   ) => {
     check(
-      a.desk === b.desk &&
-        Math.abs(b.waves - a.waves - n) < 1.1 &&
+      Math.abs(b.desk - a.desk - (decks ? n : 0)) < 1.1 &&
+        Math.abs(b.waves - a.waves - (decks ? 0 : n)) < 1.1 &&
         Math.abs(b.library - a.library + n) < 1.1,
       "Deck resize leaked " + n,
     );
   };
-  await drag("library", -55);
+  await drag("library", 56);
+  const taller = snapshot();
+  compare(base, taller, 56);
+  await drag("library", -56);
   const more = await capture("more-tracks");
-  compare(base, more, -55);
-  check(more.panes[0].rows >= base.panes[0].rows + 2, "No additional rows");
+  compare(taller, more, -56);
+  check(more.panes[0].rows >= taller.panes[0].rows + 2, "No additional rows");
   await drag("waves", 107);
   const lanes = await capture("more-waves");
-  compare(more, lanes, 107);
+  compare(more, lanes, 107, false);
   id("resize-library").dispatchEvent(
     new KeyboardEvent("keydown", {
-      key: "ArrowUp",
+      key: "ArrowDown",
       bubbles: true,
       cancelable: true,
     }),
   );
   await sleep(100);
-  compare(lanes, snapshot(), -12);
+  compare(lanes, snapshot(), 12);
+  id("resize-library").dispatchEvent(
+    new MouseEvent("dblclick", { bubbles: true }),
+  );
   id("resize-waves").dispatchEvent(
     new MouseEvent("dblclick", { bubbles: true }),
   );
@@ -227,13 +234,13 @@ export async function resizeLibrary(
     await capture(tag);
   }
   await screen(1920, 1080, 1.25);
-  await drag("library", -53);
+  await drag("library", 24);
   await click("layout-lock");
   check(
     !document.querySelector(".divider[role=separator],.grip,.sourceGrip"),
     "Inactive resize handles",
   );
   const locked = await capture("locked");
-  compare(base, locked, -53);
+  compare(base, locked, 24);
   await readLockedHeight();
 }

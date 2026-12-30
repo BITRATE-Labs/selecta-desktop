@@ -328,8 +328,9 @@ fn passages(rows: &[Row], events: &[Event], info: &Info) -> Result<Vec<Passage>>
                     id,
                     start: row.at,
                     end: row.at,
+                    bars: 0.,
                 });
-                p.end = row.at + row.n as u64;
+                p.extend(&e.board, row.n);
             }
         }
         pos += row.n as u64;

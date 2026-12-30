@@ -106,16 +106,19 @@ footer {
   min-height: 1.85em;
 }
 :root:not([data-text="normal"]) .deckHead {
-  height: clamp(32px, min(31cqh, 4.1rem), 94px);
+  height: clamp(32px, min(26cqh, 4.1rem), 94px);
+}
+:root:not([data-text="normal"]) main:not(.deckDetail.deckOverview) {
+  --strip-controls: 120px;
 }
 :root:not([data-text="normal"]) .trackInfo {
   line-height: 1.14;
 }
 :root:not([data-text="normal"]) .trackInfo h2 {
-  font-size: min(1.7rem, 14cqh);
+  font-size: min(1.7rem, 12cqh);
 }
 :root:not([data-text="normal"]) .trackInfo > div {
-  font-size: min(1.3rem, 10cqh);
+  font-size: min(1.3rem, 8cqh);
 }
 :root:not([data-text="normal"]) .tempo strong {
   font-size: min(2.1rem, 17cqh);
@@ -180,12 +183,12 @@ footer {
   font-size: clamp(8px, calc(var(--ring) * 0.257), 2rem);
 }
 .deck .bankKeys button {
-  font-size: clamp(10px, min(1.35rem, 7.35cqw, 11cqh), 18px);
+  font-size: clamp(10px, min(1.35rem, 7.35cqw, 22cqh), 18px);
 }
 .bank .bankModes button {
-  font-size: min(1.15rem, 4.95cqw, 8.7cqh, 15px);
+  font-size: min(1.15rem, 4.95cqw, 19cqh, 15px);
 }
-@container deck (max-height:166px) {
+@container deck (max-height:185px) {
   :root:not([data-text="normal"]) .trackInfo > div {
     font-size: min(1.1rem, 11.8px);
   }
@@ -255,17 +258,17 @@ footer {
   font-size: min(0.95rem, 7.5cqh);
 }
 :root:not([data-text="normal"]) .deck .bankKeys button {
-  font-size: min(1.5rem, 7.35cqw, 9cqh, 25px);
+  font-size: min(1.5rem, 7.35cqw, 22cqh, 25px);
 }
 :root:not([data-text="normal"]) .deck .bankModes button {
-  line-height: 1.13;
+  line-height: 1;
 }
 @container shelf (max-width: 775px) {
   :root[data-text="largest"] .filters .quick {
     display: none;
   }
 }
-@container deck (max-height:166px) {
+@container deck (max-height:185px) {
   :root:not([data-text="normal"]) .deckHead {
     height: clamp(32px, 26cqh, 38px);
   }
@@ -312,10 +315,6 @@ footer {
     height: 29px;
     padding-block: 2px;
   }
-  .deck .overview {
-    height: min(var(--deck-overview, 27cqh), 12cqh);
-  }
-
   .deck .instruments .transport {
     gap: 2px;
   }
@@ -331,11 +330,10 @@ footer {
   }
 
   .deck .bank .bankKeys button {
-    font-size: min(1.5rem, 8.4cqh, 26px);
+    font-size: min(1.5rem, 22cqh, 26px);
   }
   .deck .bank .bankModes button {
-    /* Match the label size to the deck and available height. */
-    font-size: min(1.2rem, 4.5cqw, 7.1cqh, 22px);
+    font-size: min(1.2rem, 4.5cqw, 19cqh, 22px);
   }
   .deck .instruments .bankModes {
     grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) repeat(
@@ -399,7 +397,9 @@ footer {
   .filters .filtersButton svg,
   header button svg,
   .paneCounts svg,
-  footer button svg,
+  footer
+    button:where(:not(.stemActivity, .vaultActivity, .healthNote > button))
+    svg,
   .monitor .pfl svg {
     width: round(min(1.65rem, 28px), 2px);
     height: auto;

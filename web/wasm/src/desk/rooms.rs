@@ -38,7 +38,9 @@ impl Desk {
 
     pub(super) fn room_command(&mut self, cmd: &str, v: &Value) -> Result<Value> {
         Ok(match cmd {
-            "preview" | "manage" | "lead" | "react" => return self.room_action(cmd, v),
+            "preview" | "manage" | "lead" | "react" | "annotate" => {
+                return self.room_action(cmd, v);
+            }
             "sharing" => self.sharing.request(self.core.mode.lock().session()?, v)?,
             "pointer" => {
                 if let Ok(point) = field(v, "point") {

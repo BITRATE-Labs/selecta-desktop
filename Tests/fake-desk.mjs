@@ -171,7 +171,10 @@ const reply=(req)=>{
   case "visuals": return ask.has("visuals")?{media:[],layouts:{},shows:{}}:null;
   case "obs_control":
    if(window.obsFails)throw "no answer";
-   if(req.action!=="watch")return (window.obsAsked??=[]).push(req)&&null;
+   if(req.action!=="watch"){
+    (window.obsAsked??=[]).push(req);
+    return req.action==="startup"?{sound:false,stage:false}:null;
+   }
    return ask.has("visuals")?{stream:window.stream??null,visuals:structuredClone(window.visuals??{state:"off"}),output:structuredClone(window.output),obs:structuredClone(window.obs??{state:"connected",collection:"Rehearsal",port:4455,typed:false,trouble:null,added:[]})}:null;
   case "vrdex_picture": return "data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><path fill="#7a4fd0" d="M0 0h36v36H0z"/><circle cx="18" cy="14" r="7" fill="#ffd9b8"/><path fill="#ffd9b8" d="M4 36a14 12 0 0 1 28 0z"/></svg>');
   case "stem_cache": return 0;

@@ -20,6 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { browser, controls, serve } from "./cdp.mjs";
 import worker from "./worker.mjs";
+import { checkFriends } from "./check-friends.mjs";
 
 const sdk = process.env.SELECTA_SDK_ROOT;
 const site = resolve(process.argv[2] ?? "web/dist");
@@ -30,7 +31,9 @@ mkdirSync(here, { recursive: true });
 const out = mkdtempSync(join(here, "run-"));
 const source = join(out, "test-tone.wav");
 const rate = 48000;
-const wav = Buffer.alloc(44 + 6 * rate * 2);
+// Larger than one playback response. Both parts must check the grant.
+const samples = 47 * rate;
+const wav = Buffer.alloc(44 + samples * 2);
 wav.write("RIFF");
 wav.writeUInt32LE(wav.length - 8, 4);
 wav.write("WAVEfmt ", 8);
@@ -43,7 +46,7 @@ wav.writeUInt16LE(2, 32);
 wav.writeUInt16LE(16, 34);
 wav.write("data", 36);
 wav.writeUInt32LE(wav.length - 44, 40);
-for (let i = 0; i < 6 * rate; i++)
+for (let i = 0; i < samples; i++)
   wav.writeInt16LE(
     Math.round(15000 * Math.sin((2 * Math.PI * 331 * i) / rate)),
     44 + i * 2,
@@ -126,6 +129,7 @@ async function startBridge() {
 }
 
 async function run() {
+  const fixture = {};
   assert.equal(existsSync(join(site, "vault-transfer.js")), !!sdk);
   const headers = readFileSync(join(site, "_headers"), "utf8");
   assert.equal(headers.includes(cloud), !!sdk);
@@ -160,6 +164,7 @@ async function run() {
         if (bytes) {
           assert.equal(bytes.length, wav.length);
           assert(!bytes.includes(wav.subarray(200, 512)));
+          fixture.bytes = bytes;
         }
         const upstream = await native(base + req.url, {
           method: req.method,
@@ -235,7 +240,9 @@ async function run() {
     if (endpoint.pathname === "/api/vault/private") {
       const args = JSON.parse(Buffer.from(init.body));
       actions.push(args.operation);
+      if (args.operation === "commit") fixture.commit = args;
       if (args.operation === "start") {
+        fixture.track = args.track;
         assert.equal(args.track.fileSha, sha);
         const allowed = [
           "audioSha",
@@ -278,6 +285,7 @@ async function run() {
       );
       checkAccountRequest(endpoint, init);
       const r = await native(base + endpoint.pathname, init);
+      if (endpoint.pathname === "/api/friends/vault/play") return r;
       if (endpoint.pathname === "/api/key/revoke" && r.ok) {
         const revoked = await native(base + "/api/key/context", {
           headers: init.headers,
@@ -314,6 +322,16 @@ async function run() {
   const { call, evaluate } = edge.page;
   const { click, key, read, until } = controls(edge.page);
   await call("Page.enable");
+  await call("Page.addScriptToEvaluateOnNewDocument", {
+    source: `window.open=(url)=>{
+      if(url!=="about:blank"||window.blockPopup)return null;
+      const tab={document:{body:{}},opener:window,location:{replace(next){
+        const target=new URL(next);
+        window.accountPage=tab.opener===null ? target.origin+target.pathname+target.search : null;
+      }}};
+      return tab;
+    }`,
+  });
   await call("DOM.enable");
   async function see(expression, label, ms = 15000) {
     const end = Date.now() + ms;
@@ -347,29 +365,75 @@ async function run() {
   }
   await call("Page.navigate", { url: origin + "/app" });
   await practice();
+  await click("[data-id=library-beatport]");
+  await see(
+    element("dialog.vault [data-id=source-files]"),
+    "Beatport purchases",
+  );
+  assert(
+    await evaluate(
+      element("dialog.vault") +
+        ".textContent.includes('Beatport Streaming is currently unavailable')",
+    ),
+  );
+  await click("dialog.vault .modalDismiss");
+  await see("!" + element("dialog.vault"), "closed music source");
+  await click("[data-id=menu-Library]");
+  await click("[data-id=vault]");
+  await see(
+    element(sdk ? "[data-id=vault-sign-in]" : "[data-id=source-files]"),
+    "browser cloud entry",
+  );
+  assert(
+    !(await evaluate(
+      "document.body.textContent.includes('Couldn’t open the Selecta account')",
+    )),
+  );
+  await click("dialog.vault .modalDismiss");
+  await see("!" + element("dialog.vault"), "closed cloud entry");
   if (!sdk) {
-    assert(!(await evaluate("!!" + button("Open Vault"))));
+    assert(!(await evaluate("!!" + element("[data-id=library-cloud]"))));
     assert(!logs.length);
     console.log(
       "Public build opens the local desk with no Vault or account traffic.",
     );
     return;
   }
-  async function login(who, write) {
+  const requested = [
+    "vault:read",
+    "vault:write",
+    "playlists:read",
+    "library:read",
+    "playlists:write",
+    "library:write",
+    "friends:read",
+    "friends:write",
+  ];
+  async function login(who, write, sync = false) {
     if (!(await evaluate("!!" + element("dialog.vault"))))
-      await press("Open Vault");
+      await click("[data-id=library-cloud]");
     await see(element("[data-id=vault-sign-in]:enabled"), "sign in");
-    assert(!(await evaluate(element("[data-id=vault-write]") + ".checked")));
-    if (write) await click("[data-id=vault-write]");
+    assert(!(await evaluate("!!" + element("[data-id=vault-write]"))));
+    await evaluate("window.blockPopup=false;window.accountPage=null");
+    await click("[data-id=vault-sign-in-mode]");
     await click("[data-id=vault-sign-in]");
     await see(element("[data-id=vault-code]"), "approval code");
     const link = new URL(await evaluate(element("dialog.vault a") + ".href"));
     assert.equal(
       link.origin + link.pathname,
-      "https://trackselecta.com/library/keys/connect",
+      "https://trackselecta.com/connect",
     );
-    const scopes = write ? ["vault:read", "vault:write"] : ["vault:read"];
-    assert.deepEqual(offered.at(-1), scopes);
+    assert.equal(
+      await evaluate("window.accountPage"),
+      "https://trackselecta.com/connect?method=google&flow=sign-in",
+    );
+    assert(!link.searchParams.has("request"));
+    const scopes = sync
+      ? requested
+      : write
+        ? ["vault:read", "vault:write"]
+        : ["vault:read"];
+    assert.deepEqual(offered.at(-1), requested);
     const approval = await native(base + "/bridge/as", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -381,7 +445,7 @@ async function run() {
           code: await evaluate(
             element("[data-id=vault-code]") + ".textContent",
           ),
-          token: link.searchParams.get("request"),
+          token: new URLSearchParams(link.hash.slice(1)).get("request"),
           scopes,
         },
       }),
@@ -390,10 +454,20 @@ async function run() {
     await see(button("Refresh"), "account and folders");
     assert.equal(await evaluate("!!" + element("[data-id=vault-file]")), write);
   }
-  await press("Open Vault");
+  await click("[data-id=library-cloud]");
   await see(element("[data-id=vault-sign-in]:enabled"), "sign in");
-  await click("[data-id=vault-sign-in]");
+  await evaluate("window.blockPopup=true");
+  await click("[data-id=vault-sign-up-mode]");
+  await click("[data-id=vault-email]");
   await see(element("[data-id=vault-code]"), "approval code");
+  assert.equal(
+    await evaluate(element("dialog.vault a") + ".search"),
+    "?method=email&flow=sign-up",
+  );
+  assert.equal(
+    await evaluate(element("dialog.vault a") + ".textContent"),
+    "Open Selecta",
+  );
   await press("Cancel");
   await see(element("[data-id=vault-sign-in]:enabled"), "cancelled approval");
   assert(!logs.includes("account 200"));
@@ -555,6 +629,135 @@ async function run() {
   console.log(
     "Sign-out cleared the desk. A second user saw no tracks. The owner loaded and played the verified file with read-only access.",
   );
+  async function openAccount() {
+    await click("[data-id=menu-Library]");
+    await click("[data-id=vault]");
+    await see(button("Sign out"), "signed in account");
+  }
+  async function restart() {
+    if (!(await evaluate("!!" + element("dialog.vault")))) await openAccount();
+    await press("Sign out");
+    await press("Sign out and close decks");
+    await practice();
+  }
+  async function synced() {
+    await see(
+      element("[data-id=cloud-status]") + "?.textContent==='Up to date'",
+      "sync to finish",
+      20000,
+    ).catch(async (error) => {
+      console.error(
+        "Sync state",
+        await evaluate(element("[data-id=cloud-status]") + "?.textContent"),
+      );
+      throw error;
+    });
+  }
+  await key("a");
+  await restart();
+  await login("first", true, true);
+  await synced();
+  assert.deepEqual(
+    storage,
+    ["OPTIONS", "POST", "GET"],
+    "Listing Vault tracks must not fetch audio",
+  );
+  assert((await read("library")).songs.some((song) => song.id === sha));
+  await click("[data-id=cloud-pause]");
+  await click("dialog.vault .modalDismiss");
+  await see("!" + element("dialog.vault"), "closed account");
+  const { created } = await read("playlist", {
+    action: "create",
+    name: "Browser set",
+    ids: [sha],
+  });
+  assert(created.startsWith("mine-cloud-"));
+  await delay(700);
+  assert(!logs.some((row) => row.startsWith("create ")));
+  await openAccount();
+  await click("[data-id=cloud-pause]");
+  await synced();
+  assert(logs.includes("create 200"), "The paused edit should sync on resume");
+  await click("dialog.vault .modalDismiss");
+  const select = async () => {
+    await see("!" + element("dialog.vault"), "closed account for playback");
+    await read("control", {
+      change: { side: 0, op: "select", id: sha, empty_only: true },
+    });
+    const s = await until(
+      "on-demand cloud audio",
+      (s) =>
+        s.view.board.decks[0].id === sha && s.view.board.decks[0].length > 0,
+    );
+    return s.view.board.decks[0];
+  };
+  const start = await select();
+  const marks = { ...start.marks, bpm: 128, grid: 1200 };
+  await read("edit", { id: sha, side: 0, rev: start.rev, marks });
+  const updated = (await read("snapshot")).view.board.decks[0];
+  await read("cues", { id: sha, side: 0, rev: updated.rev, action: "memory" });
+  await read("cues", { id: sha, action: "note", was: "", text: privateText });
+  await read("playlist", {
+    action: "rename",
+    key: created,
+    name: "Revised set",
+  });
+  await openAccount();
+  await synced();
+  assert(
+    logs.includes("save-preparation 200"),
+    "Grid and memory cue must sync",
+  );
+  assert(logs.includes("edit 200"), "The renamed playlist should sync");
+  await restart();
+  await login("first", true, true);
+  await synced();
+  const remote = (await read("library")).catalog.playlists.find(
+    (l) => l.name === "Revised set",
+  );
+  assert.deepEqual(remote?.ids, [sha]);
+  await click("dialog.vault .modalDismiss");
+  const restoredDeck = await select();
+  const copy = (await read("library")).catalog;
+  assert.equal(restoredDeck.marks.bpm, 128);
+  assert.equal(restoredDeck.marks.grid, 1200);
+  assert.equal(copy.local[sha]?.cues.length, 1);
+  assert(!JSON.stringify(copy).includes(privateText));
+  await read("playlist", { action: "delete", key: remote.key });
+  await openAccount();
+  await synced();
+  assert(logs.includes("trash 200"));
+  await restart();
+  await login("first", true, true);
+  await synced();
+  assert(
+    !(await read("library")).catalog.playlists.some(
+      (l) => l.name === "Revised set",
+    ),
+  );
+  console.log(
+    "Browser Cloud indexed without audio, paused and resumed a playlist edit, restored the beatgrid and cue in a new visit, and moved the playlist to trash.",
+  );
+  await checkFriends({
+    base,
+    native,
+    fixture,
+    storage,
+    logs,
+    restart,
+    login,
+    synced,
+    click,
+    press,
+    button,
+    see,
+    element,
+    evaluate,
+    read,
+    until,
+    openAccount,
+    sha,
+  });
   if (failed) throw failed;
 }
 

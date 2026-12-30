@@ -44,6 +44,16 @@ export function PlacementHost({
 }) {
   const [held, set] = useState<{ song: Song; room?: string }>();
   const start = useCallback((song: Song) => set({ song, room }), [room]);
+  // The browser account dialog lives in a separate React root. Close the
+  // account before offering the usual deck, mixer and waveform targets.
+  useEffect(() => {
+    const place = (event: Event) => {
+      const row = (event as CustomEvent<Song>).detail;
+      if (row?.friendPlay) start(row);
+    };
+    window.addEventListener("place-friend-track", place);
+    return () => window.removeEventListener("place-friend-track", place);
+  }, [start]);
   const cancel = useCallback(() => set(undefined), []);
   const song = held?.song;
   const active = useMemo<Placement | undefined>(
@@ -109,9 +119,24 @@ type Zone = "wave" | "deck" | "channel";
 export type DropDeck = Pick<StripProps, "i" | "canLoad" | "load" | "dropFiles">;
 type Drag = React.DragEvent<HTMLElement>;
 
-// All three surfaces use the same logical deck, including when the mixer
-// columns have been rearranged. Hover belongs to this element, so crossing
-// a knob or a meter doesn't redraw the desk.
+// Match by logical deck even when the mixer or waves have been reordered.
+// Only touch the three targets on entry and exit, never on every dragover.
+function highlight(
+  source: HTMLElement,
+  side: Side,
+  active: boolean,
+  mode: "track" | "place",
+) {
+  const flag = "data-" + mode + "-hover";
+  if (source.hasAttribute(flag) === active) return;
+  const peers = source.ownerDocument.querySelectorAll(
+    `[data-${mode}-side="${side}"]`,
+  );
+  for (const peer of peers) peer.toggleAttribute(flag, active);
+  // A target can become locked mid-drag and lose its side attribute.
+  if (!active) source.removeAttribute(flag);
+}
+
 export function deckTarget(
   { i, canLoad, load, dropFiles }: DropDeck,
   locked: boolean,
@@ -121,7 +146,7 @@ export function deckTarget(
     const data = e.dataTransfer;
     const files = hasFiles(data);
     const accepted = !locked && (files ? canLoad : acceptsTrack(data, i));
-    e.currentTarget.toggleAttribute("data-track-hover", accepted && canLoad);
+    highlight(e.currentTarget, i, accepted && canLoad, "track");
     if (locked) {
       data.dropEffect = "none";
       // Claim locked file drops so the window importer leaves them alone.
@@ -134,10 +159,10 @@ export function deckTarget(
   }
   function onDragLeave(e: Drag) {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-      e.currentTarget.removeAttribute("data-track-hover");
+      highlight(e.currentTarget, i, false, "track");
   }
   function onDrop(e: Drag) {
-    e.currentTarget.removeAttribute("data-track-hover");
+    highlight(e.currentTarget, i, false, "track");
     const data = e.dataTransfer;
     if (!acceptsTrack(data, i)) return;
     e.preventDefault();
@@ -146,7 +171,12 @@ export function deckTarget(
     else load(i, data.getData(musicType), !e.altKey, data);
   }
   return {
-    handlers: { onDragOver, onDragLeave, onDrop },
+    handlers: {
+      "data-track-side": canLoad && !locked ? i : undefined,
+      onDragOver,
+      onDragLeave,
+      onDrop,
+    },
     destination: canLoad && !locked && <DeckDestination side={i} zone={zone} />,
   };
 }
@@ -162,6 +192,11 @@ function DeckDestination({ side, zone }: { side: Side; zone: Zone }) {
       type="button"
       className="trackDestination"
       data-place={`${zone}-${side}`}
+      data-place-side={side}
+      onPointerEnter={(e) => highlight(e.currentTarget, side, true, "place")}
+      onPointerLeave={(e) => highlight(e.currentTarget, side, false, "place")}
+      onFocus={(e) => highlight(e.currentTarget, side, true, "place")}
+      onBlur={(e) => highlight(e.currentTarget, side, false, "place")}
       aria-label={`Load on deck ${number}${location[zone]}`}
       onClick={(e) => target.load(side, e.altKey)}
     >
@@ -190,7 +225,7 @@ function locate(view: PaneView, song: Song) {
 
 export function PaneDestination({ view }: { view: PaneView }) {
   const target = useContext(PlacementContext);
-  if (!target) return null;
+  if (!target || target.song.friendPlay) return null;
   const { playlist, remote } = view.source;
   const { song, cancel } = target;
   const own = playlist && writable(playlist) ? playlist : undefined;

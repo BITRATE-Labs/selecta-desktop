@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { send } from "./api";
+import { useBroadcastVenue } from "./broadcast";
 import { control, readObs, useVisualOutput } from "./obs-connect";
 import {
   BrowserProgram,
@@ -306,7 +307,12 @@ function DesktopProgram({ base, layout, ...props }: MonitorProps) {
   const { venue, fps } = props;
   const now = useVisualOutput();
   const here = useSyncExternalStore(watchLocal, () => destination === venue);
-  if (here || now?.senders.some((s) => s.venue === venue && s.size))
+  const direct = useBroadcastVenue();
+  if (
+    here ||
+    direct === venue ||
+    now?.senders.some((s) => s.venue === venue && s.size)
+  )
     return (
       <SentPicture key={venue} {...props} transparent={!!now?.transparent} />
     );

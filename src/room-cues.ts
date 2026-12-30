@@ -19,6 +19,11 @@ export function gridOrigin(song: Song): GridOrigin | undefined {
   return song.source?.tempos?.length ? "linked" : undefined;
 }
 export function gridHint(song: Song | undefined, confirmed?: boolean) {
+  if (confirmed === false && song?.meta?.GridAnalysis?.startsWith("uncertain"))
+    return (
+      (song.tagged ? "Tempo only. " : "") +
+      "Beatgrid uncertain. Set the first beat in Grid & cues."
+    );
   if (confirmed === false)
     return song?.tagged === false
       ? "No BPM yet"

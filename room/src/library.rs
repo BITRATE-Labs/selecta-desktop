@@ -1,4 +1,5 @@
 mod ahead;
+mod borrowed;
 use crate::stage::{self, Card};
 use anyhow::{Context, Result, ensure};
 use parking_lot::{Mutex, RwLock};
@@ -65,6 +66,7 @@ pub struct Library {
     /// which tools read as whole tracks. Only an approved room load can
     /// offer the arriving pages to other DJs.
     arriving: Arc<Mutex<HashMap<Id, Arc<stage::Arriving>>>>,
+    borrowed: Arc<Mutex<borrowed::Offers>>,
 }
 impl Library {
     pub fn demos(&self, root: &Path) -> Result<Vec<Id>> {
@@ -219,7 +221,7 @@ impl Library {
         self.drafts.lock().insert(id, slot);
     }
     /// The grid measured while this track was decoded, if it had none.
-    pub(super) fn first_grid(&self, id: Id) -> Option<Marks> {
+    pub fn first_grid(&self, id: Id) -> Option<Marks> {
         let slot = self.drafts.lock().get(&id)?.clone();
         let result = slot.get()?.as_ref()?;
         result.grid_on(self.entries.read().get(&id)?)

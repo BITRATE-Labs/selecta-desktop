@@ -36,6 +36,7 @@ fn private_request(cmd: &str, v: &Value) -> Option<&'static str> {
     let op = v["op"].as_str().unwrap_or_default();
     Some(match cmd {
         "soundcloud_connect" => "it signs in to an account",
+        "soundcloud_set" => "only the DJ can see private uploads, link a set or send its audio",
         "selecta_vault" | "selecta_send" => {
             "only the DJ chooses music to send to or get from an account"
         }
@@ -66,6 +67,7 @@ fn live_input(cmd: &str, v: &Value) -> Option<&'static str> {
     Some(match cmd {
         "broadcast" => "only the DJ manages broadcast profiles and output",
         "camera" => "only the DJ turns the webcam on, with a click in Visuals",
+        "visuals" if v["action"] == "dmx" => "only the DJ sends lighting controls",
         "visuals" if v["action"] == "listener_link" => {
             "only the DJ can show the public listener code on stream"
         }
@@ -87,28 +89,18 @@ fn live_input(cmd: &str, v: &Value) -> Option<&'static str> {
         {
             "only the DJ chooses a microphone. Leave it out"
         }
-        // Voice chat between DJs is a private conversation.
+        // Messages and voice chat between DJs are private conversations.
+        "annotate" => "only the DJ sends messages to other DJs",
         "sharing" if v["action"] == "voice" => "only the DJ uses voice chat",
         "voice_key" => "only the DJ chooses how to talk",
         _ => return None,
     })
 }
 
-/// Commands refused at every level, and why: account secrets, the agent's
-/// own access, the window's internals and test hooks.
-pub(super) fn never(cmd: &str, v: &Value) -> Option<&'static str> {
-    if let Some(why) = private_request(cmd, v).or_else(|| live_input(cmd, v)) {
-        return Some(why);
-    }
+/// Native dialogs, window state and display-only commands belong to the DJ's window.
+fn window_request(cmd: &str, v: &Value) -> Option<&'static str> {
     Some(match cmd {
-        "agent" => "an agent never raises its own access. Lower it with POST /access",
-        "profiles" => "only the DJ manages Selecta profiles",
         "agent_bridge" => "it is the window's half of /ui, /act and /scene",
-        // Engine changes go through the checked path: {op, side, value}.
-        "control" => "send engine changes as {\"op\", \"side\", \"value\"}",
-        c if c.starts_with("qa_") => "it is for tests only",
-        // The window's own: a native dialog would block the DJ's screen,
-        // and the rest feed what the screen draws.
         "playlist_pick" => {
             "it opens a file dialog on the DJ's screen. Import by path with POST /playlists"
         }
@@ -121,6 +113,29 @@ pub(super) fn never(cmd: &str, v: &Value) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// Commands refused at every level, and why: account secrets, the agent's
+/// own access, the window's internals and test hooks.
+pub(super) fn never(cmd: &str, v: &Value) -> Option<&'static str> {
+    if let Some(why) = private_request(cmd, v)
+        .or_else(|| live_input(cmd, v))
+        .or_else(|| window_request(cmd, v))
+    {
+        return Some(why);
+    }
+    Some(match cmd {
+        "agent" => "an agent never raises its own access. Lower it with POST /access",
+        "profiles" => "only the DJ manages Selecta profiles",
+        "updates" if !v["endSession"].is_null() => {
+            "only the DJ can end a session to update Selecta"
+        }
+        // Engine changes go through the checked path: {op, side, value}.
+        "control" => "send engine changes as {\"op\", \"side\", \"value\"}",
+        c if c.starts_with("qa_") => "it is for tests only",
+        _ => return None,
+    })
+}
+
 /// Requests that end or replace something the DJ is using: a recording,
 /// a feed, a device, the room's owner, a set of tracks or trust. They need
 /// `"confirm": true` at Full, like deletions.

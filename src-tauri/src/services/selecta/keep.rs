@@ -349,7 +349,7 @@ impl Services {
                 )?;
                 find_files(
                     rows("entries")?,
-                    owner.is_some() || name == PRIVATE_FOLDER,
+                    owner.is_some() || name.split(" / ").any(|part| part == PRIVATE_FOLDER),
                     &mut seen,
                     &mut entries,
                 )?;

@@ -57,13 +57,14 @@ impl Desk {
             &mut self.lib.entries.write(),
             vec![update],
         )?;
-        let marked = private && fresh && data.catalog.private_tracks.insert(id.to_string());
+        let marked =
+            private && fresh && data.catalog.lock_file(id.to_string(), LockSource::Download);
         if let Err(error) = self.store_collection(&mut data) {
             {
                 let mut entries = self.lib.entries.write();
                 admitted.undo(&mut data.catalog, &mut entries);
                 if marked && !entries.contains_key(&id) {
-                    data.catalog.private_tracks.remove(&id.to_string());
+                    data.catalog.unlock_file(&id.to_string());
                 }
             }
             self.settle_privacy(&mut data);

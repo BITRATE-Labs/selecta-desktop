@@ -296,6 +296,39 @@ fn an_older_picture_is_brought_up_to_date_only_when_idle() -> Result<()> {
     Ok(())
 }
 #[test]
+fn port_recovery_leaves_other_profiles_local_files_and_parked_sources_alone() -> Result<()> {
+    let old = BASE.replace(":5555/", ":5558/");
+    let sound = HEARD.replace(":5556/", ":5559/");
+    let mut obs = Mock::default();
+    obs.has("My page", "browser_source", "custom", json!({"url":old}));
+    obs.has("My audio", "ffmpeg_source", "music", json!({"input":sound}));
+    obs.has(MADE[0].1, "browser_source", "page", json!({}));
+    obs.has(SOUND, "ffmpeg_source", "audio", json!({}));
+    for settings in [
+        json!({"url":old,"shutdown":true}),
+        json!({"url":old,"is_local_file":true}),
+        json!({"url":old.replace("127.0.0.1", "localhost")}),
+        json!({"url":old.replace("aaaa", "bbbb")}),
+        json!({"url":old.replace("5558", "5558@example.invalid")}),
+        json!({"url":format!("{old}other")}),
+        json!({"url":format!("{BASE}?live=simple&build=0.8.0&custom=1")}),
+    ] {
+        obs.settings.insert("page".into(), settings);
+        refresh_stage(&mut obs, BASE, false)?;
+    }
+    for settings in [
+        json!({"input":sound,"is_local_file":true}),
+        json!({"input":sound.replace("bbbb", "cccc")}),
+        json!({"input":format!("{sound}.bak")}),
+        json!({"input":format!("{sound}?custom=1")}),
+    ] {
+        obs.settings.insert("audio".into(), settings);
+        refresh_sound(&mut obs, HEARD)?;
+    }
+    assert!(obs.writes.is_empty());
+    Ok(())
+}
+#[test]
 fn stream_reports_time_bitrate_and_a_drop_warning_that_clears() -> Result<()> {
     let start = Instant::now();
     let at = |s: u64| start + Duration::from_secs(s);

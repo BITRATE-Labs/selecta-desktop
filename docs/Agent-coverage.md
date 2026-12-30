@@ -47,7 +47,8 @@ row to the agent's command check at Full and fails when the answer differs.
 | `join` | full | `POST /do` at Full, as the app sends it. |
 | `host` | full | `POST /do` at Full, as the app sends it. |
 | `cancel_room` | full | `POST /do` at Full, as the app sends it. |
-| `react` | full | `POST /do` at Full, as the app sends it. |
+| `react` | full | `POST /do` at Full, for the room or the current track on a deck. |
+| `annotate` | refused | Only the DJ sends chat and annotations or draws, pins and clears marks. |
 | `preview` | full | `POST /do` at Full, as the app sends it. |
 | `pointer` | full | `POST /do` at Full, as the app sends it. |
 | `public_rooms` | full | `POST /do` at Full, as the app sends it. |
@@ -163,6 +164,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `vrdex_sets` | full | `POST /do` at Full, as the app sends it. |
 | `beatport` | full | `POST /do` at Full. Sign-in and disconnect are refused. |
 | `soundcloud_connect` | refused | Signs in to the DJ's SoundCloud account. |
+| `soundcloud_set` | refused | Only the DJ can see private uploads, link a set, send its audio or disconnect SoundCloud. |
 | `soundcloud_playlists` | full | `POST /do` at Full, as the app sends it. |
 | `soundcloud_search` | full | `POST /do` at Full, as the app sends it. |
 | `soundcloud_upload_page` | full | `POST /do` at Full, as the app sends it. |

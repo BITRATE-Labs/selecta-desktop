@@ -17,7 +17,7 @@ impl Shelf {
             let mut saved = pad.saved.clone();
             if saved.follow(
                 self.local.get(&id),
-                std::iter::empty(),
+                self.virtualdj.cues(id).iter(),
                 self.notes.get(&id.to_string()),
             ) {
                 pad.refresh(saved);
@@ -76,7 +76,7 @@ impl Desk {
         })
     }
 
-    fn source_clip(&self, id: Id) -> Option<Arc<Clip>> {
+    pub(super) fn source_clip(&self, id: Id) -> Option<Arc<Clip>> {
         self.sample_source
             .as_ref()
             .filter(|c| c.id == id)
@@ -168,7 +168,7 @@ impl Desk {
                     v,
                     shelf.samples[edit.index].as_ref().map(|p| &p.saved),
                     shelf.local.get(&id),
-                    std::iter::empty(),
+                    shelf.virtualdj.cues(id).iter(),
                     shelf.notes.get(&id.to_string()),
                 )?;
             }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { connectStream } from "../src/stage-broadcast.ts";
+import { frameGate } from "../src/stage-delivery.ts";
 
 function capture(t) {
   const encoders = [],
@@ -100,6 +101,55 @@ test("the 3000 kbps profile sends 720p30 H.264 with a keyframe every second", (t
   assert.ok(keys.length >= 3);
   for (let i = 1; i < keys.length; i++)
     assert.ok([28, 29, 30].includes(keys[i] - keys[i - 1]));
+});
+
+for (const fps of [15, 20, 24, 25, 30]) {
+  test(`a ${fps} fps profile keeps capture time and keyframes as Spout changes`, (t) => {
+    const s = capture(t);
+    s.tell(`render ${fps} 0`);
+    s.tell(`cast 6 5000 ${fps}`);
+    let now = 0;
+    for (const source of [fps, 60, 30, fps]) {
+      s.tell(`render ${source} 0`);
+      assert.deepEqual(s.drawing.at(-1), [source, false]);
+      const draw = frameGate(source);
+      const before = s.frames.length;
+      for (let i = 0; i < 180; i++) {
+        const time = (now++ * 1000) / 60;
+        if (!draw(time)) continue;
+        const count = s.frames.length;
+        s.paint(time);
+        if (count === s.frames.length) continue;
+        const stamp = s.frames.at(-1).timestamp;
+        assert.equal(stamp, Math.round(time * 1000));
+        s.encoders[0].finish();
+        s.tell(`ack 6 ${stamp} 0`);
+      }
+      assert.equal(s.frames.length - before, 3 * fps);
+    }
+    assert.equal(s.encoders.length, 1);
+    const [encoder] = s.encoders;
+    assert.equal(encoder.config.framerate, fps);
+    assert.equal(encoder.config.bitrate, 5000000);
+    const keys = encoder.calls
+      .filter((call) => call.options.keyFrame)
+      .map((call) => call.frame.timestamp);
+    assert.equal(keys[0], 0);
+    assert.ok(keys.length >= 12);
+    for (let i = 1; i < keys.length; i++) {
+      const gap = keys[i] - keys[i - 1];
+      assert.ok(gap >= 930000 && gap <= 1000000, `keyframe gap ${gap}`);
+    }
+  });
+}
+
+test("unknown stream frame rates cannot start an encoder", (t) => {
+  const s = capture(t);
+  for (const rate of [0, 1, 31, 60, "no"]) {
+    s.tell(`cast 8 3000 ${rate}`);
+    s.paint(0);
+  }
+  assert.equal(s.encoders.length, 0);
 });
 
 test("changing Spout rate or background never restarts a live encoder", (t) => {

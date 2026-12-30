@@ -38,6 +38,41 @@ const key = (id, key) =>
   e(
     `${by(id)}.dispatchEvent(new KeyboardEvent("keydown",{key:"${key}",bubbles:true}))`,
   );
+async function resizeLibrary(delta) {
+  const { left, top, width, height } = await rect('[data-id="resize-library"]');
+  for (const [type, dy] of [
+    ["mousePressed", 0],
+    ["mouseMoved", delta],
+    ["mouseReleased", delta],
+  ])
+    await call("Input.dispatchMouseEvent", {
+      type,
+      x: left + width / 2,
+      y: top + height / 2 + dy,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  await delay(150);
+}
+async function heights() {
+  return Promise.all(
+    [".stacked", ".desk", ".crate"].map(
+      async (name) => (await rect(name)).height,
+    ),
+  );
+}
+async function checkDivider(delta, deckChange) {
+  const before = await heights();
+  await resizeLibrary(delta);
+  const after = await heights();
+  const expected = [before[0], before[1] + deckChange, before[2] - deckChange];
+  assert.equal(after[0], before[0]);
+  assert.ok(
+    after.every((v, i) => Math.abs(v - expected[i]) < 2.1),
+    JSON.stringify({ before, after, expected }),
+  );
+}
 try {
   await installDesk(call, mock, 1660, 1000);
   await call("Page.navigate", {
@@ -48,6 +83,26 @@ try {
     'window.savedPane=document.querySelector(".current");window.savedDeck=document.querySelector("[data-point=deck0]");window.savedWave=document.querySelector(".stacked");window.savedFooter=document.querySelector("footer");true',
   );
   assert.ok((await rect(".stacked")).bottom <= (await rect(".desk")).top);
+  await checkDivider(68, 68);
+  await checkDivider(-44, -44);
+  const waves = (await heights())[0];
+  await key("resize-library", "End");
+  await delay(120);
+  assert.equal((await heights())[0], waves);
+  const reset = async () => {
+    await e(
+      by("resize-library") +
+        ".dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))",
+    );
+    await delay(150);
+  };
+  await reset();
+  await click("size-up");
+  await delay(220);
+  await checkDivider(44, 44);
+  await reset();
+  await click("size-reset");
+  await delay(220);
   await click("viewPrefs");
   await set("footerDock", "top");
   await click("options-Waves");
@@ -114,6 +169,7 @@ try {
       'savedDeck===document.querySelector("[data-point=deck0]") && savedWave===document.querySelector(".stacked") && savedPane===document.querySelector(".current") && savedFooter===document.querySelector("footer")',
     ),
   );
+  await checkDivider(-28, 28);
   await click("panes-quad");
   await until('document.querySelectorAll(".shelf").length===4');
   const cells = await e(

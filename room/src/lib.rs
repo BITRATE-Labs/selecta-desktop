@@ -338,11 +338,21 @@ impl Session {
     }
     /// Optional prefetch hints never block a transport command.
     pub fn buffer_hints(&self, side: usize, id: Id, rev: u64, positions: &[usize]) {
+        self.buffer_regions(side, id, rev, positions, stage::BufferRegions::default());
+    }
+    pub fn buffer_regions(
+        &self,
+        side: usize,
+        id: Id,
+        rev: u64,
+        positions: &[usize],
+        regions: stage::BufferRegions,
+    ) {
         if side < DECKS
             && let Some(group) = &self.group
         {
             let hints = std::array::from_fn(|i| positions.get(i).copied());
-            let _ = group.try_send(stage::Local::BufferHints(side, id, rev, hints));
+            let _ = group.try_send(stage::Local::BufferHints(side, id, rev, hints, regions));
         }
     }
     pub fn request(&self, m: Change) -> Result<()> {

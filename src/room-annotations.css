@@ -1,0 +1,273 @@
+dialog.annotationComposer[open] {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: block;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: rgb(5 12 21 / 12%);
+  border: 0;
+  box-shadow: none;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.pinPrompt {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin: 12px auto;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 6px 6px 6px 12px;
+  font-size: 1.4rem;
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: 0 3px 14px #0007;
+  cursor: default;
+}
+.roomMessages {
+  position: fixed;
+  z-index: 997;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.roomPin {
+  --tone: var(--accent);
+  position: fixed;
+  width: 0;
+  height: 0;
+  color: var(--ink);
+  font-size: clamp(13px, 1.35rem, 19px);
+  line-height: 1.32;
+}
+.roomPin::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 1px solid #071520;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 24%, transparent);
+  pointer-events: none;
+}
+.pinBody {
+  position: absolute;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 10px;
+  width: max-content;
+  max-width: min(23em, calc(100vw - 12px));
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  border: 1px solid var(--tone);
+  border-radius: 5px;
+  box-shadow: 0 3px 13px #0009;
+}
+.pinBody::before {
+  content: "";
+  position: absolute;
+  left: var(--pin-x);
+  translate: -50% 0;
+  border: 5px solid transparent;
+  border-bottom-color: var(--tone);
+  bottom: 100%;
+}
+.pinBody[data-above="true"]::before {
+  top: 100%;
+  bottom: auto;
+  rotate: 180deg;
+}
+.pinBody strong {
+  color: var(--tone);
+  flex-shrink: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.notePin .pinBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 10px;
+  align-items: center;
+}
+.notePin .pinBody bdi {
+  grid-column: 1 / -1;
+}
+.cutPin .pinBody {
+  align-items: center;
+}
+.markControls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+}
+.pinBody .markControls {
+  margin: -4px -6px -3px 0;
+}
+.markControls :is(button.bare, span) {
+  display: grid;
+  place-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  height: 23px;
+  width: 23px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  color: var(--muted);
+  -webkit-app-region: no-drag;
+}
+.markControls svg {
+  stroke: currentColor;
+}
+.pinHeading button[aria-pressed="true"],
+.markControls :is(button.bare[aria-pressed="true"], span) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 3px;
+}
+.markControls button.bare:is(:hover, :focus-visible) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 13%, transparent);
+}
+.notePin .pinBody strong {
+  color: color-mix(in srgb, var(--tone) 35%, var(--ink));
+}
+.roomPen {
+  position: fixed;
+  z-index: 9998;
+  inset: 0;
+  pointer-events: none;
+}
+.roomPen:is([data-armed], [data-drawing]) {
+  cursor: crosshair;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.roomPen > svg,
+.sharedInk {
+  position: absolute;
+  pointer-events: none;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.roomPen > svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.roomPen:not([data-drawing]) > svg,
+.roomPen[data-drawing] > .pinPrompt,
+.roomPin.inkPin::before {
+  display: none;
+}
+.sharedInk {
+  overflow: visible;
+}
+:is(.roomPen, .sharedInk) polyline {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 3px;
+}
+:is(.roomPen, .sharedInk) polyline:first-child {
+  stroke-width: 5px;
+  opacity: 0.7;
+}
+.deckCheer .pinBody {
+  align-items: center;
+  padding-block: 3px;
+}
+.deckCheer .pinBody span {
+  font-size: 1.2em;
+}
+.deckCheer bdi,
+.cutPin strong {
+  max-width: 11em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.roomMessages .roomPin {
+  animation: roomMessageLife 7s ease-out forwards;
+}
+.roomMessages .deckCheer {
+  animation-duration: 3s;
+}
+.roomMessages .inkPin {
+  animation-duration: 4.5s;
+}
+.roomMessages .sharedMark {
+  animation: none;
+}
+@keyframes roomMessageLife {
+  0% {
+    opacity: 0;
+  }
+  3%,
+  89% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .roomMessages .roomPin {
+    animation: none;
+  }
+}
+.writingPin .pinBody {
+  cursor: default;
+  padding: 6px 10px 10px;
+  width: min(29em, calc(100vw - 12px));
+  max-width: none;
+}
+.writingPin form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  width: 100%;
+}
+.pinHeading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.pinHeading button.bare {
+  min-height: 22px;
+  width: 22px;
+  padding: 0;
+}
+.writingPin small {
+  margin: 0 0 0 auto;
+  font-weight: 400;
+  color: var(--muted);
+}
+.writingPin input {
+  display: block;
+  width: 100%;
+  padding: 7px;
+  min-width: 0;
+  margin: 0;
+  font-size: 1em;
+  color: var(--ink);
+  font-weight: 400;
+}

@@ -59,15 +59,17 @@ export const MixContext = createContext({
   groups: [] as Group[],
   tags: activeTags([], []),
   ids: [] as string[],
-  anchors: [] as string[],
-  energy: undefined as number | undefined,
-  key: "",
-  tempo: 0,
-  artist: "",
-  genre: "",
-  styles: [] as string[],
-  delays: [] as number[],
-  drops: [] as ReturnType<typeof upcomingDrops>,
+  reference: {
+    anchors: [] as string[],
+    energy: undefined as number | undefined,
+    key: "",
+    tempo: 0,
+    artist: "",
+    genre: "",
+    styles: [] as string[],
+    delays: [] as number[],
+    drops: [] as ReturnType<typeof upcomingDrops>,
+  },
 });
 export const MarkContext = createContext<() => void>(() => {});
 export const PlayedContext = createContext<ReadonlySet<string>>(new Set());
@@ -164,13 +166,12 @@ export function MixProvider({
     });
   // Only rerank when a drop boundary is crossed, never on every playhead tick.
   const dropsKey = JSON.stringify(upcomingDrops(board.decks, songs, index));
-  const value = useMemo(() => {
+  // A load on another deck changes the exclusion list, not the musical
+  // reference. Keep the latter stable through those loads.
+  const reference = useMemo(() => {
     return {
-      groups,
-      ids: loaded,
       anchors: focus ? [focus] : [],
       energy,
-      tags: display.tags,
       key,
       tempo,
       artist,
@@ -179,20 +180,11 @@ export function MixProvider({
       delays: JSON.parse(delayKey) as number[],
       drops: JSON.parse(dropsKey) as ReturnType<typeof upcomingDrops>,
     };
-  }, [
-    groups,
-    loaded,
-    focus,
-    key,
-    tempo,
-    artist,
-    genre,
-    styles,
-    energy,
-    delayKey,
-    dropsKey,
-    display.tags,
-  ]);
+  }, [focus, key, tempo, artist, genre, styles, energy, delayKey, dropsKey]);
+  const value = useMemo(
+    () => ({ groups, ids: loaded, tags: display.tags, reference }),
+    [groups, loaded, display.tags, reference],
+  );
   function mark() {
     const line = (i: Side) => external(audio, i);
     const group = capture(

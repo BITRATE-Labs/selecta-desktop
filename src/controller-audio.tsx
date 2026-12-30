@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { complain, send, type Snapshot } from "./api";
 import { on } from "./flags";
+import { midiModels, midiModelLabel } from "./midi-models";
 import { crashedOpening, openAsio } from "./audio-routing";
 import {
   audioMove,
@@ -27,16 +28,17 @@ const remember = (model: string, choice: string) =>
   setSetting("asio.connect", choice, model);
 
 export function ControllerAudioSetting({ model }: { model?: string | null }) {
-  return ["FLX4", "FLX6", "FLX10"].map((m) => (
-    <ControllerChoice key={m} m={m} active={model === m} />
-  ));
+  // The AZ profile has no verified ASIO output pair.
+  return midiModels
+    .filter((m) => m !== "XDJ-AZ")
+    .map((m) => <ControllerChoice key={m} m={m} active={model === m} />);
 }
 function ControllerChoice({ m, active }: { m: string; active: boolean }) {
   const current = useSetting("asio.connect", m);
   if (!active && current === "ask") return null;
   return (
     <label key={m}>
-      When a DDJ-{m} connects
+      When a {midiModelLabel(m)} connects
       <select
         data-id={"asio-connect-" + m}
         value={current}
@@ -332,7 +334,7 @@ export function ControllerAudio({
         keep={close}
       />
     );
-  const name = "DDJ-" + ask.model;
+  const name = midiModelLabel(ask.model);
   const { choice } = s.audio;
   return (
     <Notice

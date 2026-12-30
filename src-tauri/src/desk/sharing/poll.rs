@@ -283,7 +283,7 @@ impl Sharing {
                 .lists
                 .values()
                 .filter(|l| l.key != "all")
-                .map(|l| json!({"key":l.key,"title":l.title}))
+                .map(|l| json!({"key":l.key,"title":l.title,"folder":l.folder,"entries":l.entries}))
                 .collect::<Vec<_>>();
             lists.sort_by(|a, b| a["title"].as_str().cmp(&b["title"].as_str()));
             result["settings"] = json!({"contributions":self.contributions.len(),"inRoom":self.room != 0,"epoch":self.epoch,"rules":self.policy.rules,"friends":self.policy.friends,"people":participants,"lists":lists,"device":public});

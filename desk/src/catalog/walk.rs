@@ -14,6 +14,7 @@ pub fn check_walk(v: &Value, d: &Deck) -> Result<()> {
 #[derive(Default)]
 pub struct Walk<'a> {
     pub stops: Stops,
+    pub phrase_call: bool,
     pub notes: Option<&'a Notes>,
     pub phrases: Option<&'a PhraseLines>,
 }
@@ -94,6 +95,18 @@ pub fn adjacent<'a>(
     hot_only: bool,
     walk: Walk<'_>,
 ) -> Result<Change> {
+    if walk.phrase_call && !hot_only && d.playing && d.has_grid != Some(false) {
+        // A relative jump is evaluated at the audio frame that processes
+        // the press. An absolute seek measured here would lose the beat
+        // during a room round trip, especially on the master deck.
+        let beats = if forward { 64. } else { -64. };
+        let at = d.pos + beats * beat(d.marks.bpm);
+        ensure!(
+            (0.0..d.length as f64).contains(&at),
+            "No full phrase in that direction"
+        );
+        return Ok(Change::new(i, Op::BeatJump, beats).on(d));
+    }
     let mine = local.get(&d.id);
     // Visit the visible cues first, preserving order at a shared frame.
     // Only a selected cue may start a loop. Notes and sections always seek.

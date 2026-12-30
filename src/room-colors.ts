@@ -24,6 +24,17 @@ export const vocalHues = {
 };
 
 export const letters = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
+// Local reading aids. A host's palette does not change another DJ's grid.
+export const rulerHues = {
+  White: "#ffffff",
+  Gold: hues.Gold,
+  Rose: hues.Rose,
+  Lagoon: hues.Lagoon,
+  Jade: hues.Jade,
+  Violet: hues.Violet,
+  Tangerine: hues.Tangerine,
+  Ice: hues.Ice,
+};
 export function deckColor(view: Layout, i: number) {
   return colorValue(view[`color${letters[i]}`], hues);
 }
@@ -44,7 +55,7 @@ export type Scheme = {
   decks: Hex[];
   vocal: Hex;
 };
-function bytes(hex: Hex): RGB {
+export function bytes(hex: Hex): RGB {
   const channel = (i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
   return [channel(1), channel(3), channel(5)];
 }
@@ -72,7 +83,7 @@ function isRGB(v: unknown): v is RGB {
     v.every((c) => Number.isInteger(c) && c >= 0 && c <= 255)
   );
 }
-function hex(rgb: RGB): Hex {
+export function hex(rgb: RGB): Hex {
   return `#${rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
 }
 

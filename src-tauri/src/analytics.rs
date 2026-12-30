@@ -10,12 +10,18 @@ use std::sync::{
 };
 
 struct Queue {
-    tx: Sender<(Vec<u8>, bool)>,
+    tx: Sender<(Vec<u8>, Arc<AtomicBool>)>,
     open: Arc<AtomicBool>,
     settings: Arc<AtomicBool>,
+    cues: Arc<AtomicBool>,
     sent_settings: bool,
 }
 impl Queue {
+    fn share_cues(&mut self, enabled: bool) {
+        // A later opt-in must never re-enable a revoked queued edit.
+        self.cues.store(false, Ordering::Release);
+        self.cues = Arc::new(AtomicBool::new(enabled));
+    }
     fn share_settings(&self, enabled: bool) {
         // A revoked snapshot must stay revoked, even if the DJ opts back in.
         self.settings
@@ -23,17 +29,24 @@ impl Queue {
     }
     fn submit(&mut self, mut row: Value, token: &str) -> Result<bool> {
         ensure!(valid(&row), "Invalid usage report");
-        let settings = row["event"] == "settings_changed";
-        if settings {
+        let permit = if row["event"] == "settings_changed" {
             if self.sent_settings || !self.settings.load(Ordering::Acquire) {
                 return Ok(false);
             }
             self.sent_settings = true;
-        }
+            self.settings.clone()
+        } else if row["event"] == "cue_edit" {
+            if !self.cues.load(Ordering::Acquire) {
+                return Ok(false);
+            }
+            self.cues.clone()
+        } else {
+            self.open.clone()
+        };
         row["api_key"] = json!(token);
         Ok(self
             .tx
-            .try_send((serde_json::to_vec(&row)?, settings))
+            .try_send((serde_json::to_vec(&row)?, permit))
             .is_ok())
     }
 }
@@ -101,6 +114,19 @@ fn event_fields(
         "layout_exposure" => &["layout", "seconds"],
         "region_summary" => &["layout", "region", "presses"],
         "settings_changed" => &["names"],
+        "cue_edit" => &[
+            "edit_kind",
+            "selecta_grid",
+            "rekordbox_grid",
+            "prior_grid",
+            "saved_grid",
+            "cue_drop",
+            "cue_positions",
+            "detected_phrases",
+            "prior_phrases",
+            "saved_phrases",
+            "phrase_pins",
+        ],
         "desk_issue" => &["issue"],
         "control_summary" => &[
             "layout", "control", "input", "area", "presses", "repeats", "misses",
@@ -111,8 +137,34 @@ fn event_fields(
     })
 }
 
+fn numeric_row(value: &Value, bounds: &[i64]) -> bool {
+    value.as_array().is_some_and(|row| {
+        row.len() == bounds.len()
+            && row
+                .iter()
+                .zip(bounds)
+                .all(|(n, max)| n.as_i64().is_some_and(|v| (-1..=*max).contains(&v)))
+    })
+}
+fn numeric_rows(value: &Value, bounds: &[i64]) -> bool {
+    value
+        .as_array()
+        .is_some_and(|rows| rows.len() <= 32 && rows.iter().all(|r| numeric_row(r, bounds)))
+}
 fn valid_event_field(key: &str, v: &Value, s: &str) -> bool {
+    const T: i64 = 86_400_000;
     match key {
+        "edit_kind" => matches!(
+            s,
+            "grid" | "selecta" | "restore" | "align" | "original" | "cues" | "phrases" | "undo"
+        ),
+        "selecta_grid" | "rekordbox_grid" | "prior_grid" | "saved_grid" => {
+            numeric_row(v, &[360_000, T])
+        }
+        "cue_drop" | "phrase_pins" => numeric_row(v, &[T; 4]),
+        "cue_positions" => numeric_rows(v, &[2, T, T, T, T, T, T, T, T]),
+        "detected_phrases" => numeric_rows(v, &[6, T, T]),
+        "prior_phrases" | "saved_phrases" => numeric_rows(v, &[6, T, 6, T, T]),
         "start" => matches!(s, "play_press" | "other"),
         "reason" => matches!(
             s,
@@ -210,19 +262,18 @@ pub fn request(v: &Value, available: bool) -> Result<Value> {
         Some("available") => return Ok(json!(true)),
         Some("stop") => *queue = None,
         Some("start") => {
-            let (tx, rx) = bounded::<(Vec<u8>, bool)>(32);
+            let (tx, rx) = bounded::<(Vec<u8>, Arc<AtomicBool>)>(32);
             let open = Arc::new(AtomicBool::new(true));
             let active = open.clone();
             let settings = Arc::new(AtomicBool::new(false));
-            let allowed = settings.clone();
             std::thread::Builder::new()
                 .name("selecta-usage".into())
                 .spawn(move || {
-                    while let Ok((body, names)) = rx.recv() {
+                    while let Ok((body, permit)) = rx.recv() {
                         if !active.load(Ordering::Acquire) {
                             break;
                         }
-                        if names && !allowed.load(Ordering::Acquire) {
+                        if !permit.load(Ordering::Acquire) {
                             continue;
                         }
                         #[cfg(windows)]
@@ -235,6 +286,7 @@ pub fn request(v: &Value, available: bool) -> Result<Value> {
                 tx,
                 open,
                 settings,
+                cues: Arc::default(),
                 sent_settings: false,
             });
         }
@@ -243,6 +295,12 @@ pub fn request(v: &Value, available: bool) -> Result<Value> {
                 return Ok(json!(false));
             };
             q.share_settings(v["enabled"] == true);
+        }
+        Some("cues") => {
+            let Some(q) = queue.as_mut() else {
+                return Ok(json!(false));
+            };
+            q.share_cues(v["enabled"] == true);
         }
         Some("event") => {
             let Some(q) = queue.as_mut() else {
@@ -319,12 +377,59 @@ mod tests {
         }
     }
     #[test]
+    fn correction_reports_are_numeric_only_and_revocable() {
+        let (tx, rx) = bounded(4);
+        let mut q = Queue {
+            tx,
+            open: Arc::new(AtomicBool::new(true)),
+            settings: Arc::default(),
+            cues: Arc::default(),
+            sent_settings: false,
+        };
+        let row = json!({
+            "event":"cue_edit","distinct_id":"guest:0123456789012345",
+            "properties":{
+                "schema":1,"platform":"windows","surface":"desk","version":env!("CARGO_PKG_VERSION"),
+                "visit":"0123456789012345","partial":false,"identity":"guest","$geoip_disable":true,
+                "edit_kind":"align","selecta_grid":[120000,0],"rekordbox_grid":[120000,50],
+                "prior_grid":[120000,25],"saved_grid":[120000,1200],"cue_drop":[0,10,-1,-1],
+                "cue_positions":[[1,50,-1,0,-1,25,-1,200,-1]],"detected_phrases":[[0,0,-1]],
+                "prior_phrases":[],"saved_phrases":[],"phrase_pins":[-1,-1,-1,-1]
+        }});
+        assert!(!q.submit(row.clone(), "test").unwrap());
+        assert!(rx.is_empty());
+        q.share_cues(true);
+        for (key, value) in [
+            ("edit_kind", json!("caption")),
+            (
+                "cue_positions",
+                json!([[1, "title", -1, 0, -1, 25, -1, 200, -1]]),
+            ),
+            ("detected_phrases", json!(vec![[0, 0, -1]; 33])),
+            ("saved_grid", json!([120000, 86_400_001])),
+            ("saved_phrases", json!([{"name":"text"}])),
+            ("path", json!("text")),
+        ] {
+            let mut bad = row.clone();
+            bad["properties"][key] = value;
+            assert!(q.submit(bad, "test").is_err(), "{key}");
+        }
+        assert!(q.submit(row.clone(), "test").unwrap());
+        q.share_cues(false);
+        q.share_cues(true);
+        assert!(!rx.try_recv().unwrap().1.load(Ordering::Acquire));
+        assert!(q.submit(row, "test").unwrap());
+        assert!(rx.try_recv().unwrap().1.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn settings_have_separate_consent_and_queued_reports_can_be_revoked() {
         let (tx, rx) = bounded(4);
         let mut q = Queue {
             tx,
             open: Arc::new(AtomicBool::new(true)),
             settings: Arc::new(AtomicBool::new(false)),
+            cues: Arc::default(),
             sent_settings: false,
         };
         let row = json!({
@@ -352,12 +457,13 @@ mod tests {
         q.share_settings(true);
         assert!(!q.settings.load(Ordering::Acquire));
         let (_, names) = rx.try_recv().unwrap();
-        assert!(names);
+        assert!(Arc::ptr_eq(&names, &q.settings));
+        assert!(!names.load(Ordering::Acquire));
         let mut other = row;
         other["event"] = json!("app_opened");
         other["properties"].as_object_mut().unwrap().remove("names");
         assert!(q.submit(other, "test").unwrap());
         let (_, names) = rx.try_recv().unwrap();
-        assert!(!names);
+        assert!(Arc::ptr_eq(&names, &q.open));
     }
 }

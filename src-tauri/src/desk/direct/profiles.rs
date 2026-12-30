@@ -51,12 +51,18 @@ impl Drop for Saved {
     }
 }
 
+fn default_fps() -> u32 {
+    30
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Profile {
     pub id: u32,
     name: String,
     pub venue: String,
     pub kbps: u32,
+    #[serde(default = "default_fps")]
+    pub fps: u32,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +72,8 @@ struct Edit {
     name: String,
     venue: String,
     kbps: u32,
+    #[serde(default = "default_fps")]
+    fps: u32,
     key: Option<String>,
 }
 impl Book {
@@ -171,6 +179,10 @@ impl Book {
                 && (edit.kbps != 5000 || edit.venue == "orbit"),
             "Choose a layout and stream quality."
         );
+        ensure!(
+            crate::broadcast::valid_fps(edit.fps),
+            "Choose a supported frame rate."
+        );
         Ok(())
     }
 
@@ -199,6 +211,7 @@ impl Book {
                 name: name.to_owned(),
                 venue: edit.venue,
                 kbps: edit.kbps,
+                fps: edit.fps,
             },
             key: secret.to_owned(),
         };

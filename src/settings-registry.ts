@@ -80,7 +80,7 @@ export const rows = Object.entries(registry).map(([key, item]) => ({
   ...item,
 }));
 export const settings = rows.filter(
-  (row) => "section" in row && !("pane" in row) && !row.key.startsWith("labs."),
+  (row) => "section" in row && !("pane" in row),
 ) as readonly Setting[];
 
 const split = (text: string) => text.toLowerCase().split(/[^a-z0-9:]+/);

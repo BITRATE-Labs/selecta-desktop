@@ -6,6 +6,7 @@ import { composite } from "./stage-layers";
 import type { chromeRenderer } from "./stage-brand";
 import { drawBand } from "./stage-booth";
 import { music } from "./stage-music";
+import { drawMark } from "./stage-mark";
 import { clipFrame, copiedFrame, mediaRect } from "./stage-live";
 import { shaderPicture } from "./shader/stage";
 import type { PreviewPerformance } from "./stage-resolution";
@@ -45,6 +46,7 @@ export type DeckView = {
   title: string;
   artist?: string;
   loadedBy?: string;
+  multipleDjs?: boolean;
   /** Current deck owner, or a public solo name when the layer is in use. */
   dj?: string;
   playing: boolean;
@@ -162,6 +164,8 @@ function testCard(ctx: Ctx, zone: Zone, index: number, w: number, h: number) {
 function needsGutter(zone: Zone) {
   return (
     !zone.overlay &&
+    // An explicit transparent backing must show the layer below the inset.
+    !(zone.content === "waveform" && (zone.waveBackground ?? 1) < 1) &&
     zone.blend === "normal" &&
     !zone.mask &&
     zone.opacity === 1 &&
@@ -229,14 +233,18 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
         music,
         layerMask(zone, s, w, h, scale),
         (layer) =>
-          content(
-            layer,
-            zone,
-            zone.content === "chrome" ? { ...s, background: ctx.canvas } : s,
-            w,
-            h,
-            layout,
-          ),
+          zone.content === "mark"
+            ? drawMark(layer, w, h, s.t, music, ctx)
+            : content(
+                layer,
+                zone,
+                zone.content === "chrome"
+                  ? { ...s, background: ctx.canvas }
+                  : s,
+                w,
+                h,
+                layout,
+              ),
         scale,
       );
     }

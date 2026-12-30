@@ -144,7 +144,7 @@ pub fn key(raw: &str) -> u8 {
     };
     1 + 2 * ((pitch + if minor { 3 } else { 0 }) % 12) + u8::from(minor)
 }
-fn angle(pos: f64) -> u16 {
+pub(super) fn angle(pos: f64) -> u16 {
     ((pos / HZ * 200.).round() as u64 % 360) as u16
 }
 fn light(on: bool) -> u8 {

@@ -96,14 +96,20 @@ type Packet = [[Stereo; 2]; BLOCK];
 const LEASE: u32 = 5 * RATE;
 const FADE: u32 = RATE / 200;
 
-// The two voices share one bounded queue. An underrun holds both playheads.
-// The real-time side never waits for decoding or either time stretcher.
+// The native worker renders both voices into one bounded queue. In the
+// browser the AudioWorklet already runs the same voices for every deck.
+// Render just the requested quantum there, without a thread or blocking.
+enum Source {
+    Queued(Receiver<Packet>),
+    Worklet(Box<[Reader; 2]>),
+}
+
 pub struct DropPreview {
     /// Explicit local monitor choice at start. Never fall back on device loss.
     pub speaker_cue: bool,
     pub plan: DropPlan,
     request: DropRequest,
-    rx: Receiver<Packet>,
+    source: Source,
     block: Packet,
     index: usize,
     at: u32,
@@ -123,6 +129,15 @@ fn validate_levels(gain: f32, blend: f32) -> Result<()> {
 
 impl DropPreview {
     pub fn prepare(req: DropRequest, a: Arc<Clip>, b: Arc<Clip>) -> Result<Box<Self>> {
+        Self::start(req, a, b, false)
+    }
+
+    /// Already decoded clips on the browser's single audio thread.
+    pub fn for_worklet(req: DropRequest, a: Arc<Clip>, b: Arc<Clip>) -> Result<Box<Self>> {
+        Self::start(req, a, b, true)
+    }
+
+    fn start(req: DropRequest, a: Arc<Clip>, b: Arc<Clip>, worklet: bool) -> Result<Box<Self>> {
         validate_levels(req.gain, req.blend)?;
         ensure!(
             req.token > 0
@@ -159,13 +174,42 @@ impl DropPreview {
             reference_start,
             candidate_start,
         };
+        let source = if worklet {
+            Source::Worklet(Box::new([
+                Reader::new(a, ra, reference_start),
+                Reader::new(b, rb, candidate_start),
+            ]))
+        } else {
+            Source::Queued(Self::prime(req, plan, a, b)?)
+        };
+        Ok(Box::new(Self {
+            speaker_cue: false,
+            plan,
+            request: req,
+            source,
+            block: [[[0.; 2]; 2]; BLOCK],
+            index: BLOCK,
+            at: req.offset,
+            lease: LEASE,
+            eq: MonitorEq::default(),
+            gain: req.gain,
+            blend: req.blend,
+        }))
+    }
+    fn prime(
+        req: DropRequest,
+        plan: DropPlan,
+        a: Arc<Clip>,
+        b: Arc<Clip>,
+    ) -> Result<Receiver<Packet>> {
+        let frames = plan.frames;
         let (tx, rx) = bounded(20);
         let (ready, wait) = bounded(1);
         std::thread::Builder::new()
             .name("drop-preview".into())
             .spawn(move || {
-                let mut left = Reader::new(a, ra, reference_start);
-                let mut right = Reader::new(b, rb, candidate_start);
+                let mut left = Reader::new(a, req.tempo / req.reference.bpm, plan.reference_start);
+                let mut right = Reader::new(b, req.tempo / req.candidate.bpm, plan.candidate_start);
                 let mut at = req.offset;
                 let mut primed = false;
                 while at < frames {
@@ -190,19 +234,7 @@ impl DropPreview {
             })?;
         wait.recv_timeout(Duration::from_secs(5))
             .context("Preview could not start")?;
-        Ok(Box::new(Self {
-            speaker_cue: false,
-            plan,
-            request: req,
-            rx,
-            block: [[[0.; 2]; 2]; BLOCK],
-            index: BLOCK,
-            at: req.offset,
-            lease: LEASE,
-            eq: MonitorEq::default(),
-            gain: req.gain,
-            blend: req.blend,
-        }))
+        Ok(rx)
     }
     pub fn token(&self) -> u64 {
         self.request.token
@@ -241,22 +273,29 @@ impl DropPreview {
                 break;
             }
             self.lease -= 1;
-            if self.index == BLOCK {
-                match self.rx.try_recv() {
-                    Ok(block) => {
-                        self.block = block;
-                        self.index = 0;
+            let [a, b] = match &mut self.source {
+                Source::Worklet(pair) => [pair[0].read(self.at), pair[1].read(self.at)],
+                Source::Queued(rx) => {
+                    if self.index == BLOCK {
+                        match rx.try_recv() {
+                            Ok(block) => {
+                                self.block = block;
+                                self.index = 0;
+                            }
+                            Err(TryRecvError::Empty) => {
+                                dst.phones = [0.; 2];
+                                continue;
+                            }
+                            Err(TryRecvError::Disconnected) => {
+                                self.lease = 0;
+                                break;
+                            }
+                        }
                     }
-                    Err(TryRecvError::Empty) => {
-                        dst.phones = [0.; 2];
-                        continue;
-                    }
-                    Err(TryRecvError::Disconnected) => {
-                        self.lease = 0;
-                        break;
-                    }
+                    self.index += 1;
+                    self.block[self.index - 1]
                 }
-            }
+            };
             self.gain += (self.request.gain - self.gain).clamp(-step, step);
             self.blend += (self.request.blend - self.blend).clamp(-step, step);
             let fade = (self.at - self.request.offset)
@@ -264,13 +303,11 @@ impl DropPreview {
                 .min(FADE) as f32
                 * step;
             let gain = fade * 0.65 * mix.phones.level * self.gain;
-            let [a, b] = self.block[self.index];
             dst.phones = filter(std::array::from_fn(|i| {
                 gain * ((1. - self.blend) * a[i] + self.blend * b[i])
             }))
             .map(|v| v.clamp(-1., 1.));
             self.at += 1;
-            self.index += 1;
         }
     }
 }

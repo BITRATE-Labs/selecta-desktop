@@ -47,18 +47,34 @@ impl JumpCheck {
         }
     }
     pub(super) fn read(&mut self, status: u8, n: u8, down: bool, accepted: bool) {
-        if self.model != Model::Flx4 && (0x90..=0x93).contains(&status) && n == 60 && !down {
+        if self.model == Model::XdjAz {
+            if (0x90..=0x93).contains(&status) && n == 21 && down {
+                self.disconnect(Some(usize::from((status & 3) ^ 2)));
+            }
+            if let Some(p) = super::super::xdj_az::pad(status, n)
+                && p.mode == 2
+            {
+                let idx = usize::from(4 * p.deck + 2 * u8::from(p.shift) + p.page);
+                self.record(idx, p.slot, down, accepted);
+            }
+            return;
+        }
+        if self.model.decks() == 4 && (0x90..=0x93).contains(&status) && n == 60 && !down {
             self.disconnect(Some((status - 0x90) as usize));
         }
         if !(0x97..=0x9e).contains(&status)
             || !(32..48).contains(&n)
-            || (self.model != Model::Flx10 && n >= 40)
-            || (self.model == Model::Flx4 && status > 0x9a)
+            || (!matches!(self.model, Model::Flx10 | Model::Ddj1000) && n >= 40)
+            || (self.model.decks() == 2 && status > 0x9a)
+            || self.model == Model::Flx2
         {
             return;
         }
         let idx = usize::from((status - 0x97) * 2 + (n - 32) / 8);
-        let tap = &mut self.cards[idx][usize::from(n % 8)];
+        self.record(idx, n % 8, down, accepted);
+    }
+    fn record(&mut self, idx: usize, slot: u8, down: bool, accepted: bool) {
+        let tap = &mut self.cards[idx][usize::from(slot)];
         self.selected = Some(idx);
         if down {
             if accepted {
@@ -97,6 +113,24 @@ impl JumpCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn az_jump_check_uses_pad_rows_instead_of_ddj_banks() {
+        let mut c = Check::new(Model::XdjAz, selecta_desk::JUMPS);
+        c.read(&[0x97, 32, 127]); // Beat Loop 2, despite the DDJ Jump address.
+        assert!(c.jumps.view().is_none());
+        c.read(&[0x9c, 75, 127]);
+        c.read(&[0x9c, 75, 127]);
+        c.read(&[0x8c, 75, 64]);
+        let card = c.jumps.view().unwrap();
+        assert_eq!(card["deck"], 4);
+        assert_eq!(card["page"], 2);
+        assert_eq!(card["shift"], true);
+        assert_eq!(card["beats"][7], -128);
+        assert_eq!(card["taps"][7]["presses"], 1);
+        assert_eq!(card["taps"][7]["suppressed"], 1);
+        assert_eq!(card["taps"][7]["releases"], 1);
+    }
+
     #[test]
     fn counters_ignore_pads_outside_the_controller() {
         for model in [Model::Flx4, Model::Flx6] {

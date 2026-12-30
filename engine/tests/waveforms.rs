@@ -108,3 +108,63 @@ fn a_whole_picture_sent_first_stays_while_the_sound_arrives() {
     sent.swings = own.swings.clone();
     assert!(sent.wave() == own.wave());
 }
+
+#[test]
+fn partial_pages_preserve_the_position_of_each_outline_bin() {
+    for frames in [1, PAGE * 13 + 101, PAGE * 1200 + 1] {
+        for groups in [0, 1, 51, 8192] {
+            let sample = |i: usize| [i as u8, (i >> 8) as u8, 48, 55];
+            let room =
+                Clip::paged(Id::default(), frames, (0..groups).map(sample).collect()).unwrap();
+            let bins = frames.div_ceil(Clip::peak_stride(frames));
+            let expected: Vec<_> = (0..bins)
+                .map(|i| {
+                    if groups == 0 {
+                        [0; 4]
+                    } else {
+                        sample(i * groups / bins)
+                    }
+                })
+                .collect();
+            let picture = room.picture();
+            assert_eq!(&*picture.peaks, expected);
+            let mut bytes = expected.as_flattened().to_vec();
+            bytes.extend(Clip::even_swings(&expected).as_flattened());
+            bytes.push(0);
+            assert!(room.wave() == bytes);
+        }
+    }
+}
+
+#[test]
+#[ignore = "timing probe for release builds"]
+fn measure_waveform_refresh() {
+    use std::{hint::black_box, time::Instant};
+    let frames = PAGE * 1200;
+    let own = track(frames);
+    let outline = own.peaks.iter().step_by(8).copied().collect();
+    let remote = Clip::paged(own.id, frames, outline).unwrap();
+    let measure = |stage: &str, n: usize, wave: &dyn Fn() -> Vec<u8>| {
+        let bytes = wave().len();
+        let mut samples = Vec::new();
+        for _ in 0..n {
+            let start = Instant::now();
+            black_box(wave());
+            samples.push(start.elapsed().as_nanos());
+        }
+        samples.sort_unstable();
+        println!(
+            "{stage}: {bytes} bytes, median {} ns, p95 {} ns",
+            samples[n / 2],
+            samples[95 * n / 100]
+        );
+    };
+    measure("local", 120, &|| own.wave());
+    measure("magnified", 24, &|| own.display_wave());
+    measure("remote outline", 120, &|| remote.wave());
+    for i in 0..600 {
+        remote.publish(i, own.page(i).unwrap().into()).unwrap();
+        remote.measure(i);
+    }
+    measure("remote half", 120, &|| remote.wave());
+}

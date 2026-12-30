@@ -76,9 +76,11 @@ test("routes exist, selectors exist, full rows reach the desk, refusals say why"
           "selecta_send",
           "selecta_vault",
           "soundcloud_connect",
+          "soundcloud_set",
           "shown",
           "buffer_hints",
-          // Private talk between DJs. Its key decides when a mic is heard.
+          // Only the DJ can send a private message or choose when a mic is heard.
+          "annotate",
           "voice_key",
         ].includes(name),
       name + " should not be refused",

@@ -157,6 +157,7 @@ footer .paneCounts button[aria-pressed="true"] {
 .grip {
   position: absolute;
   z-index: 4;
+  overflow: clip;
   background: #272d38;
   touch-action: none;
   display: grid;
@@ -305,9 +306,6 @@ button.masterFilter:enabled:hover {
   background: #21403e;
   border-color: #467069;
 }
-.quick .keyTrigger {
-  width: 82px;
-}
 .bpmFilter,
 .search {
   background: #0c0f14;
@@ -355,8 +353,23 @@ button.masterFilter:enabled:hover {
   font-size: 1.2rem;
 }
 .bpmFilter input {
-  width: 4.35em;
+  width: calc(4ch + 10px);
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
   text-align: center;
+}
+.bpmFilter input::-webkit-inner-spin-button,
+.bpmFilter input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+@supports (field-sizing: content) {
+  .bpmFilter input {
+    field-sizing: content;
+    width: auto;
+    min-inline-size: calc(3ch + 12px);
+    max-inline-size: calc(7ch + 12px);
+  }
 }
 .bpmFilter input:invalid:not(:focus) {
   color: var(--amber);
@@ -522,7 +535,7 @@ main[data-pane-rows][data-pane-rows] {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 4px 3px 7px;
+  padding: 1px 4px 2px 7px;
   background: inherit;
   color: #93a1b6;
 }
@@ -722,6 +735,17 @@ main[data-pane-rows][data-pane-rows] {
   flex: 0 0 auto;
   font-size: 0.93em;
   padding-inline: 2px;
+}
+.trackInfo .emptyNote svg {
+  display: none;
+}
+@container track (max-width: 215px) {
+  .trackInfo button.emptyNote svg {
+    display: block;
+  }
+  .trackInfo .emptyNote span {
+    display: none;
+  }
 }
 .song:is(:hover, :focus-within) .libraryNote.emptyNote::before {
   content: "Set note";
@@ -926,10 +950,30 @@ main[data-pane-rows][data-pane-rows] {
   opacity: 1;
   background: transparent;
 }
-.songs p {
-  font-size: 1.2rem;
+.songs .trackFooter {
+  display: contents;
+}
+.songs .trackFooter:has(> p) {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 12px 8px;
+  text-align: center;
+}
+.songs .trackFooter > p {
+  margin: 0;
   color: var(--muted);
-  padding: 7px 10px;
+}
+.songs .trackFooter > p ~ .resetResults {
+  position: static;
+  padding: 0;
+}
+.songs .trackFooter > p ~ .resetResults > span {
+  order: -1;
 }
 .missingTracks {
   margin: 0;
@@ -1024,6 +1068,11 @@ dialog.libraryMenu {
   border-top: 1px solid #333c4a;
   margin-block: 4px;
   padding: 7px 6px 0;
+}
+.trackOptions .lockReason {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .libraryMenu .trackOptions button.bare {
   min-height: 27px;
@@ -1302,6 +1351,20 @@ footer .paneCounts button svg {
 }
 .emptyLibrary button:first-child {
   color: #78dfd6;
+}
+.musicSources {
+  align-content: center;
+  overflow: auto;
+  max-height: 100%;
+}
+.musicSources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.musicSources small {
+  flex-basis: 100%;
+  text-align: center;
 }
 .libraryBusy {
   display: inline-block;
@@ -1601,7 +1664,9 @@ button.keyTrigger {
   white-space: nowrap;
 }
 .quick button.keyTrigger {
-  width: 96px;
+  width: max-content;
+  min-width: 0;
+  gap: 4px;
   font-size: 12px;
 }
 .paneKeyField {
@@ -1766,6 +1831,42 @@ div.keyPicker button:focus-visible {
   margin: 0;
   color: #bdc9d9;
   line-height: 1.45;
+}
+.playlistReview.spotifyReview {
+  width: min(40rem, 82vw);
+}
+.playlistReview .spotifyPrivate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.spotifyChoices {
+  margin: 0;
+  padding: 0 6px 0 3em;
+  max-height: min(20rem, 34vh);
+  overflow-y: auto;
+  color: var(--muted);
+}
+.spotifyChoices li > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding: 5px 0;
+}
+.spotifyChoices strong,
+.spotifyChoices small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.spotifyChoices strong {
+  color: var(--ink);
+}
+.spotifyChoices div > small {
+  padding-inline: 10px;
 }
 .song .referenceBadge {
   display: inline-block;

@@ -685,6 +685,7 @@ mod tests {
         midi.state.lock().controls.insert(
             "h.fader".into(),
             learn::Binding {
+                profile: None,
                 key: super::super::Key {
                     port: "lab-spare".into(),
                     status: 0xb0,
@@ -741,6 +742,7 @@ mod tests {
         next.state.lock().controls.insert(
             "a.high".into(),
             learn::Binding {
+                profile: None,
                 key: super::super::Key {
                     port: "lab-flx".into(),
                     status: 0xb0,

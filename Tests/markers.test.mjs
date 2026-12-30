@@ -148,7 +148,8 @@ test("only the editor pairs the imported pad with a memory cue on the same frame
   assert.equal(pins[0].note, "pad\nline");
   assert.equal(look(pins[0]), gold);
   assert.equal(label(pins[0]), "Pad 3");
-  assert.deepEqual(look(pins[2]), { ink: "orange", icon: "loop" });
+  // The loop keeps its slot color when the memory cue is paired.
+  assert.deepEqual(look(pins[2]), { ink: "gold", icon: "loop" });
   assert.equal(onPad(song, 2).memory, false);
   assert.equal(cues(song).length, 4);
   assert.deepEqual(song, before);

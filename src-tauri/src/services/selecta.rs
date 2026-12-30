@@ -23,6 +23,27 @@ use zeroize::Zeroizing;
 
 type Upload = fn(&Url, &mut dyn Read, u32) -> Result<(u32, Vec<u8>)>;
 type Transport = fn(&Url, Option<&[u8]>, Option<&str>, usize) -> Result<(u32, Vec<u8>)>;
+
+fn catalogue_page(site: &str, query: &str) -> Result<Url> {
+    let query = query.trim();
+    ensure!(
+        !query.is_empty()
+            && query.chars().count() <= 256
+            && !query.chars().any(char::is_control)
+            && !query.contains(['\\', '@'])
+            && !query.contains("://"),
+        "Check the artist and title first"
+    );
+    let mut page = Url::parse(match site {
+        "Beatport" => "https://www.beatport.com/search",
+        "Discogs" => "https://www.discogs.com/search/",
+        "SoundCloud" => "https://soundcloud.com/search/sounds",
+        _ => bail!("Unknown catalogue"),
+    })?;
+    page.query_pairs_mut().append_pair("q", query);
+    Ok(page)
+}
+
 /// The one service this app signs in to. Tests supply a local stand-in.
 struct Site {
     web: Url,
@@ -424,6 +445,7 @@ impl Session {
                 .clone(),
             "profile" => self.site.web.join("library/profile")?,
             "release" => self.site.release_page(text(v, "file")?)?,
+            "catalogue" => catalogue_page(text(v, "site")?, text(v, "query")?)?,
             _ => bail!("Unknown page"),
         };
         crate::https::open_in_browser(&page)?;
@@ -435,7 +457,7 @@ impl Session {
         if op.starts_with("friend")
             || matches!(
                 op,
-                "sign_in" | "open_page" | "poll" | "account" | "profile" | "release"
+                "sign_in" | "open_page" | "poll" | "account" | "profile" | "release" | "catalogue"
             )
         {
             ensure!(matches!(mode, Mode::Online), "Test profiles stay offline");
@@ -457,7 +479,7 @@ impl Session {
                 self.sign_in()?;
                 Ok(self.status(mode))
             }
-            "open_page" | "release" | "profile" => self.open_page(op, v),
+            "open_page" | "release" | "profile" | "catalogue" => self.open_page(op, v),
             "poll" => {
                 self.poll()?;
                 Ok(self.status(mode))
@@ -518,7 +540,7 @@ impl Session {
         let result = match (mode, connection.as_ref()) {
             (Mode::Lab(folder), Connection::Fixture) => fixture_request(folder, path, v, file)?,
             (Mode::Online, Connection::Member(client))
-                if file.is_some() && !client.allows("library:read") =>
+                if (file.is_some() || op == "sources") && !client.allows("library:read") =>
             {
                 Value::Null
             }
@@ -582,6 +604,11 @@ fn request_for<'a>(op: &str, v: &'a Value) -> Result<Request<'a>> {
             None,
         ),
         "track" => ("api/track", None, Some(arg("fileId")?)),
+        "sources" => (
+            "api/research/sources",
+            Some(json!({"fileId":arg("fileId")?})),
+            None,
+        ),
         _ => bail!("Unknown Selecta request"),
     })
 }
@@ -598,6 +625,7 @@ fn fixture_request(folder: &Path, path: &str, v: &Value, file: Option<&str>) -> 
         "api/playlists/get" if v["crateId"] == "playlist-a" => "playlist.json",
         "api/track" if file == Some("file-1") => "track-1.json",
         "api/track" if file == Some("file-2") => "track-2.json",
+        "api/research/sources" => return Ok(json!([])),
         _ => return Ok(Value::Null),
     };
     fixture(folder, name)

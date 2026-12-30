@@ -9,7 +9,7 @@ dialog[open]:has(.updateNotes) {
   flex-direction: column;
 }
 dialog:has(.updateNotes) .popHead {
-  padding: 16px 25px;
+  padding: 16px var(--dismiss-space) 16px 25px;
   margin: 0;
   border-bottom: 1px solid var(--line);
   flex: none;

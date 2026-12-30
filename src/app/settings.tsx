@@ -67,7 +67,8 @@ export function SettingsPanels({
           }
           show={(panel) => {
             if (panel === "voice") return openSheet("settings");
-            if (panel === "welcome") setSettings(undefined);
+            if (panel === "welcome" || panel === "mapping" || panel === "midi")
+              setSettings(undefined);
             show(panel);
           }}
           recording={recording}

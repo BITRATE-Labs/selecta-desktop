@@ -3,7 +3,7 @@ import { useVisibleSides } from "./deck-count";
 import { laneCount } from "./deck-coverage";
 import { VoicePanel } from "./voice";
 import { roomInterruption } from "./room-control";
-import { PointerToggle } from "./pointers";
+import { PointerMenu } from "./pointers";
 import {
   type Role,
   type Room,
@@ -41,7 +41,7 @@ export function RoomHeader({ r, g }: Group) {
           )}
         </div>
       </div>
-      <PointerToggle />
+      <PointerMenu room={r} />
     </div>
   );
 }

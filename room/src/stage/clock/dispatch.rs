@@ -139,6 +139,8 @@ impl Clock {
             Msg::BufferHints { .. }
             | Msg::Studio(_)
             | Msg::React(_)
+            | Msg::ReactOn(..)
+            | Msg::Annotate(_)
             | Msg::Pointer(_)
             | Msg::Voice(_) => return self.participant_update(who, msg),
             Msg::Older(_) | Msg::Decoded(..) | Msg::Checking(..) => {
@@ -165,9 +167,10 @@ impl Clock {
                 id,
                 rev,
                 positions,
+                regions,
             } => {
                 if !listener && p.active() {
-                    self.buffer_hints(who, side, id, rev, positions);
+                    self.buffer_hints(who, side, id, rev, positions, regions);
                 }
             }
             Msg::Studio(report) => {
@@ -177,13 +180,13 @@ impl Clock {
                     p.studio[side] = Some(report);
                 }
             }
-            Msg::React(kind) => {
-                self.react(who, kind);
-            }
+            Msg::React(kind) => self.react(who, kind, None),
+            Msg::ReactOn(kind, deck) => self.react(who, kind, Some(deck)),
+            Msg::Annotate(message) => self.annotate(who, message),
             Msg::Pointer(point) => {
                 // Guests using the full desk can point before a deck is offered.
                 // Pointer packets never enter the action or ownership paths.
-                if p.person.live && p.person.connected {
+                if self.settings.cursors_allowed() && p.person.live && p.person.connected {
                     self.pointers.put(who, point);
                 }
             }
@@ -202,14 +205,34 @@ impl Clock {
         id: Id,
         rev: u64,
         positions: [Option<usize>; 8],
+        regions: BufferRegions,
     ) {
         if let Some(deck) = self.board.decks.get(side)
             && deck.id == id
             && deck.rev == rev
             && let Some(key) = self.tracks[side]
-            && self.cache.get(&key).is_some_and(|slot| slot.source == who)
+            && let Some(source) = self.cache.get(&key).map(|slot| slot.source)
+            && (source == who || self.can_hover(who, side))
         {
-            self.hints[side] = positions.map(|at| at.filter(|&n| n < deck.length));
+            // Hover can move independently of every saved cue. It changes
+            // transfer order only and needs no new snapshot or studio job.
+            self.regions[side].remember(source, who, deck, regions, self.now);
+            if who != source {
+                return;
+            }
+            let next = positions.map(|at| at.filter(|&n| n < deck.length));
+            if next == self.hints[side] {
+                return;
+            }
+            // A marker can move up the list as other windows finish.
+            // Keep its age, but start over for a moving target.
+            self.hint_since[side] = next.map(|at| {
+                self.hints[side]
+                    .iter()
+                    .position(|&old| old == at)
+                    .map_or(self.now, |i| self.hint_since[side][i])
+            });
+            self.hints[side] = next;
             self.dirty = true;
         }
     }
@@ -587,6 +610,9 @@ impl Clock {
         for side in 0..DECKS {
             let prior = self.board.decks[side];
             let next = b.decks[side];
+            if next.rev != prior.rev || next.id != prior.id || next.owner != prior.owner {
+                self.regions[side] = Default::default();
+            }
             if next.rev != prior.rev || next.id != prior.id {
                 for p in self.participants.values_mut() {
                     p.studio[side] = None;

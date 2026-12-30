@@ -20,7 +20,7 @@ import { browserMusic } from "./browser-music";
 import { AgentControl } from "./agent-control";
 import { minutesLeft } from "./recording-space";
 import { modes, updateStatus } from "./updates";
-import { labFeatures, type LabFeature } from "./lab-options";
+import { EnrichmentSettings } from "./enrichment";
 import { LabSettings } from "./lab-settings";
 import { MyComputers } from "./my-computers";
 import type { SettingsProps as Props } from "./settings";
@@ -58,6 +58,8 @@ function LimitFlashing() {
 }
 
 function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
+  const minimum = useSetting("record.minimumBars");
+  const review = useSetting("record.review");
   const [error, warn] = useState("");
   const [busy, setBusy] = useState(false);
   const info = s.recordings;
@@ -89,6 +91,11 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
           />
         </>
       )}
+      <Switch
+        k="record.review"
+        checked={review}
+        change={(v) => setSetting("record.review", v)}
+      />
       <fieldset disabled={busy}>
         <Row id="record.format">
           <label>
@@ -107,6 +114,26 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
             </select>
           </label>
           {r.format === "replay" && <p>Replay needs the original tracks.</p>}
+        </Row>
+        <Row id="record.minimumBars">
+          <label>
+            {label("record.minimumBars")}
+            <select
+              value={minimum}
+              onChange={(e) =>
+                setSetting("record.minimumBars", Number(e.target.value))
+              }
+            >
+              {Array.from({ length: 17 }, (_, i) => (
+                <option key={i} value={i}>
+                  {i === 0 ? "Any time" : i === 1 ? "1 bar" : i + " bars"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            Sets count tracks heard on Master. Session history keeps every load.
+          </p>
         </Row>
         {info && (
           <Row id="record.folder">
@@ -256,7 +283,17 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
         checked={s.deck_settings.snap_cue ?? false}
         change={(on) => issue("deck_setting", { setting: "snap_cue", on })}
       />
-      <h3>Previous / next stops at</h3>
+      <Switch
+        k="phrase_call"
+        id="phrase-call"
+        checked={!!s.deck_settings.phrase_call}
+        change={(on) => issue("deck_setting", { setting: "phrase_call", on })}
+      />
+      <h3>
+        {s.deck_settings.phrase_call
+          ? "While paused, Previous and Next stop at"
+          : "Previous and Next stop at"}
+      </h3>
       {(
         [
           "stop_memory",
@@ -326,12 +363,19 @@ function ControllerOptions({ show }: Pick<Props, "show">) {
       <Row id="controller.policy controller.custom controller.ghosts controller.selectNext controller.pickup pickup.mode pickup.overrides">
         <PickupSettings />
       </Row>
+      <Switch
+        k="labs.controllerBack"
+        id="controller-back-sources"
+        checked={useSetting("labs.controllerBack")}
+        change={(on) => setSetting("labs.controllerBack", on)}
+      />
       <Line k="controller.settings" onClick={() => show("midi")} />
     </>
   );
 }
 
 function LibraryOptions({ s, show }: Pick<Props, "s" | "show">) {
+  const enrich = useSetting("labs.enrichment");
   return (
     <>
       <Line
@@ -344,11 +388,37 @@ function LibraryOptions({ s, show }: Pick<Props, "s" | "show">) {
         disabled={!!s.review}
         onClick={() => show("linked-libraries")}
       />
+      <Line
+        k="account.selecta"
+        disabled={!!s.review}
+        onClick={() => show("selecta")}
+      />
       <Row id="analysis_bpm">
         <AnalysisBpm />
       </Row>
       <Row id="library.duplicates">
         <DuplicateSetting />
+      </Row>
+      <Row id="labs.enrichment">
+        <div>
+          <label>
+            {label("labs.enrichment")}
+            <input
+              type="checkbox"
+              data-id="library-enrichment"
+              checked={enrich}
+              onChange={(e) =>
+                setSetting("labs.enrichment", e.currentTarget.checked)
+              }
+            />
+          </label>
+          <small>
+            Suggest details from tags and waveforms. Match tracks to saved
+            Beatport listings, wherever you got the music. Your files stay
+            unchanged.
+          </small>
+          {enrich && <EnrichmentSettings />}
+        </div>
       </Row>
       {desktop && (
         <Row id="library.computers">
@@ -376,6 +446,26 @@ function RoomOptions({
         Hovering or selecting an unlocked track can send a short preview to
         everyone in the room. Private tracks are skipped.
       </p>
+      <Switch
+        k="room.shareCursor"
+        checked={useSetting("room.shareCursor")}
+        change={(on) => setSetting("room.shareCursor", on)}
+      />
+      <Switch
+        k="room.showCursors"
+        checked={useSetting("room.showCursors")}
+        change={(on) => setSetting("room.showCursors", on)}
+      />
+      <Switch
+        k="room.showAnnotations"
+        checked={useSetting("room.showAnnotations")}
+        change={(on) => setSetting("room.showAnnotations", on)}
+      />
+      <Switch
+        k="room.allowCursors"
+        checked={useSetting("room.allowCursors")}
+        change={(on) => setSetting("room.allowCursors", on)}
+      />
       {desktopSetup && (
         <Row id="room.startup">
           <StartupSettings />
@@ -444,12 +534,7 @@ function PrivacyOptions({
   );
 }
 
-function AdvancedOptions({
-  s,
-  layout,
-  patch,
-  show,
-}: Pick<Props, "s" | "layout" | "patch" | "show">) {
+function AdvancedOptions({ s, show }: Pick<Props, "s" | "show">) {
   return (
     <>
       <h3>Decks</h3>
@@ -467,13 +552,6 @@ function AdvancedOptions({
           <Line k="controller.midiLearn" onClick={() => show("mapping")} />
         </>
       )}
-      <h3>Library</h3>
-      <Switch
-        k="view.readAhead"
-        id="local-preload"
-        checked={layout.readAhead}
-        change={(readAhead) => patch({ readAhead })}
-      />
       {(has("display.headset") || has("app.setup")) && <h3>General</h3>}
       {has("display.headset") && (
         <Line k="display.headset" onClick={() => show("headset")} />
@@ -481,13 +559,7 @@ function AdvancedOptions({
       {has("app.setup") && (
         <Line k="app.setup" action="Start…" onClick={() => show("setup")} />
       )}
-      <Row
-        id={(Object.keys(labFeatures) as LabFeature[])
-          .map((f) => "labs." + f)
-          .join(" ")}
-      >
-        <LabSettings />
-      </Row>
+      <LabSettings />
       <ResetAll />
     </>
   );

@@ -580,7 +580,7 @@
 .overview .stemRanges {
   position: absolute;
   inset: auto 0 0;
-  height: 5px;
+  height: var(--stem-strip-height);
   pointer-events: none;
   z-index: 3;
   background: #08121dc2;
@@ -906,7 +906,7 @@
 .overview .vocalRanges {
   position: absolute;
   inset: 0 0 auto;
-  height: 4px;
+  height: var(--vocal-strip-height);
   background: #080f18;
   pointer-events: none;
 }
@@ -917,27 +917,38 @@
   background: var(--vocal-color, #469fff);
   border-radius: 1px;
 }
-/* Both canvas layers and the playhead use the space between status strips.
-   A strip over the canvas would hide the ends of cues and drop brackets. */
-.overview:has(> .vocalRanges) {
-  --vocal-strip: 4px;
-}
-.overview:has(> .stemRanges) {
-  --stem-strip: 5px;
-}
-.overview:has(> .roomCoverage) {
-  --room-strip: 2px;
-}
+/* The deck already reserves these lanes in its minimum height. Keep the same
+   drawing area while analysis and room data arrive, including during reload. */
 .wave.overview > :is(.waveSurface, canvas, .past, .needle) {
-  top: var(--vocal-strip, 0px);
+  top: var(--vocal-strip-height);
   height: calc(
-    100% - var(--vocal-strip, 0px) - var(--stem-strip, 0px) -
-      var(--room-strip, 0px)
+    100% - var(--vocal-strip-height) - var(--stem-strip-height) -
+      var(--room-strip-height)
   );
 }
 
 /* Four decks and the mixer in half of a small screen: signs without words, and
    the parts in their menu, so the title has some room. */
+.partTools .partSwitches,
+.deckHead .partKey .partSymbol {
+  display: none;
+}
+@container deck (max-width: 380px) {
+  .deckHead .quickParts > :not(.partKey) {
+    display: none;
+  }
+  .deckHead .partKey .partSymbol,
+  .partTools .partSwitches {
+    display: flex;
+  }
+  .deck .quickParts .partKey.gridEdit.bare {
+    margin: 0;
+    border: 0;
+  }
+  .partTools .partSwitches {
+    margin-bottom: 6px;
+  }
+}
 @container deck (max-width: 235px) {
   .deck .gridEdit.bare.gridLabel {
     padding-inline: 0;
@@ -947,8 +958,7 @@
     flex: none;
     width: 1.1em;
   }
-  .trackStatus,
-  .quickParts > :not(.partKey) {
+  .trackStatus {
     display: none;
   }
   .deck .instruments[class] {

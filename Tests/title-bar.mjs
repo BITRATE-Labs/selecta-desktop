@@ -81,11 +81,17 @@ const touching=(boxes)=>{
 window.whole=()=>{
   const bad=[];
   for(const part of document.querySelectorAll(".deck,.mixer,footer")){
+    const panel=part.closest(".workspaceBody");
+    const top=panel?.scrollTop;
+    if(panel) part.scrollIntoView({block:"nearest",behavior:"instant"});
     const p=part.getBoundingClientRect();
-    if(p.bottom>innerHeight+1)bad.push(part.className+" is below the window");
+    const bounds=panel?.getBoundingClientRect();
+    if(p.bottom>(bounds?.bottom??innerHeight)+1 || p.top<(bounds?.top??0)-1)
+      bad.push(part.className+" cannot fit between the header and footer");
     const boxes=[...part.querySelectorAll("button,footer>span.state,select:not(.moreBanks *),.deckNo,.tempo,.distance")].map((x)=>[x,x.getBoundingClientRect()]).filter(([x,r])=>r.width&&r.height&&!x.closest("[popover]"));
     for(const [x,r] of boxes)if(r.left<p.left-1||r.right>p.right+1||r.top<p.top-1||r.bottom>p.bottom+1)bad.push(name(x)+" is cut");
     bad.push(...touching(boxes));
+    if(panel) panel.scrollTop=top;
   }
   for(const x of document.querySelectorAll(".trackInfo h2"))if(x.clientWidth<40)bad.push("a title has no room");
   return bad;
@@ -108,7 +114,16 @@ window.look=(must)=>{
     if(!x.closest(".windowTools")&&r.width&&r.right>corner.left&&r.left<innerWidth&&r.top<corner.bottom&&r.bottom>0)bad.push(name(x)+" is under the window buttons");
   }
   const shown=(x)=>{const r=x.getBoundingClientRect();
-    return r.width&&r.height&&getComputedStyle(x).visibility!=="hidden"&&!x.closest("[popover],.windowTools,.sr")};
+    return r.width&&r.height&&getComputedStyle(x).visibility!=="hidden"&&!x.closest("[popover],.windowTools,.sr,.voiceInvite")};
+  const invite=head.querySelector(".voiceInvite");
+  if(invite){
+    const r=invite.getBoundingClientRect();
+    if (r.left<0||r.right>innerWidth+1||r.bottom>innerHeight+1) bad.push("Voice invitation outside viewport");
+    for (const b of invite.querySelectorAll("button")) {
+      const box=b.getBoundingClientRect();
+      if (box.left<r.left-1||box.right>r.right+1||box.bottom>r.bottom+1||box.top<r.top-1) bad.push("Voice invitation action is cut");
+    }
+  }
   const all=[...head.querySelectorAll("button,select,[role=timer],.brand strong,.recordModes small,.playRequest,.visualsWord,.badge")].filter(shown);
   if(!learn&&!all.some(x=>x.matches(".brand strong")&&x.innerText.startsWith("Selecta")))bad.push("Selecta is hidden");
   const end=tools[0]?.getBoundingClientRect().left??0;
@@ -206,7 +221,10 @@ try {
     await e(`(()=>{const o=${outputs}.at(-1),s=o.parentNode;
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,o.value);
       s.dispatchEvent(new Event("change",{bubbles:true}))})()`);
-    await click("voice-mode-" + voice);
+    const push = await e(
+      `document.querySelector('[data-id="voice-push"]').checked`,
+    );
+    if (push !== (voice === "push")) await click("voice-push");
     if (noMic)
       await e(`navigator.mediaDevices.getUserMedia=async()=>{
         throw new DOMException("No microphone","NotFoundError");

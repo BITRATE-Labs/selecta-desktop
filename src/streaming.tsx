@@ -8,6 +8,8 @@ import {
   askBeforeStreaming,
 } from "./performance-stream";
 import { Pop } from "./widgets";
+import { askToEnd } from "./end-request";
+import { Icon } from "./icons";
 import {
   OnPerformance,
   selectPerformance,
@@ -27,7 +29,12 @@ import {
   useBroadcast,
   useBroadcastState,
 } from "./broadcast";
-import { defaultVideoRate, videoRates } from "./stage-delivery";
+import {
+  defaultStreamFps,
+  defaultVideoRate,
+  streamFrameRates,
+  videoRates,
+} from "./stage-delivery";
 import { browserStreamPanel } from "./stream-platform";
 import { StreamPreview } from "./stream-preview";
 import "./streaming.css";
@@ -64,25 +71,40 @@ export function BroadcastButton({
     return null;
   const name = browserStreamPanel ? "Stream" : "VRCDN";
   return (
-    <button
-      type="button"
-      data-agent-secret
-      data-id={compact ? "cast-live" : "cast-open"}
-      className="castButton"
-      data-state={state}
-      data-hint={
-        state === "armed"
-          ? "Go live when you switch to Performance"
-          : state === "ready"
-            ? "Ask before going live on Performance"
-            : undefined
-      }
-      aria-label={state ? name + " · " + labels[state] : name}
-      onClick={open}
-    >
-      {name}
-      {state && " · " + labels[state]}
-    </button>
+    <>
+      <button
+        type="button"
+        data-agent-secret
+        data-id={compact ? "cast-live" : "cast-open"}
+        className="castButton"
+        data-state={state}
+        data-hint={
+          state === "armed"
+            ? "Go live when you switch to Performance"
+            : state === "ready"
+              ? "Ask before going live on Performance"
+              : undefined
+        }
+        aria-label={state ? name + " · " + labels[state] : name}
+        onClick={open}
+      >
+        {name}
+        {state && " · " + labels[state]}
+      </button>
+      {onAir() && (
+        <button
+          type="button"
+          data-id="end-stream"
+          data-agent-secret
+          className="castEnd"
+          aria-label="Stop streaming"
+          data-hint="Stop streaming"
+          onClick={askToEnd}
+        >
+          <Icon name="close" size={22} />
+        </button>
+      )}
+    </>
   );
 }
 
@@ -102,6 +124,7 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
   const [name, setName] = useState(initial?.name ?? "");
   const [layout, setLayout] = useState(initial?.venue ?? venue);
   const [kbps, setRate] = useState(initial?.kbps ?? defaultVideoRate);
+  const [fps, setFps] = useState(initial?.fps ?? defaultStreamFps);
   const secret = useRef<HTMLInputElement>(null);
   function save() {
     const input = secret.current;
@@ -113,6 +136,7 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
       name: name.trim(),
       venue: layout,
       kbps,
+      fps,
       ...(key && { key }),
     };
     run(async () => saved(await broadcast("save", { profile })));
@@ -181,6 +205,20 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
                 {quality(r)}
               </option>
             ))}
+        </select>
+      </label>
+      <label>
+        Frame rate
+        <select
+          data-id="cast-fps"
+          value={fps}
+          onChange={(e) => setFps(Number(e.target.value))}
+        >
+          {streamFrameRates.map((rate) => (
+            <option key={rate} value={rate}>
+              {rate} fps
+            </option>
+          ))}
         </select>
       </label>
       <p>Windows encrypts this profile for your account on this computer.</p>
@@ -298,7 +336,8 @@ function Meter({ report }: { report: Report }) {
 function Program({ profile, audio }: { profile: Profile; audio?: number }) {
   return (
     <p className="castProgram">
-      {destinationName[profile.venue]} · {quality(profile.kbps)} · 30 fps
+      {destinationName[profile.venue]} · {quality(profile.kbps)} ·{" "}
+      {profile.fps ?? defaultStreamFps} fps
       <br />
       Master audio · Stereo AAC · {audio ? audio + " kbps" : "320 kbps target"}
     </p>
@@ -440,10 +479,8 @@ export function StreamPanel({
     });
   }
   function stop() {
-    run(async () => {
-      await transmit();
-      home();
-    });
+    askToEnd();
+    home();
   }
 
   function content() {

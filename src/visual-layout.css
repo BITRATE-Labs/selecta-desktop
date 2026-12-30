@@ -150,6 +150,13 @@
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px #78eade88;
 }
+/* A selected full-frame background otherwise intercepts the small mark. */
+.vlFrame .vlZone[data-mark] {
+  z-index: 2;
+}
+.vlFrame .vlZone[data-mark][aria-pressed="false"] span {
+  display: none;
+}
 .vlZone span {
   position: absolute;
   top: 0;

@@ -65,6 +65,7 @@ async function stop() {
   await until('select("cast-live")?.dataset.state==="live"');
   await press("cast-live");
   await press("cast-stop");
+  await press("end-confirm");
   await until('!window.direct && !!select("cast-review")');
 }
 async function prompt() {
@@ -169,8 +170,16 @@ try {
   await press(practice);
   await press(perf);
   assert.equal(await e("starts()"), 2);
-  await stop();
+  await press("end-stream");
+  await until('!!select("end-confirm")');
+  await shot("stop-stream");
   await key("Escape");
+  await until('!select("end-confirm")');
+  assert.equal(await e("window.direct?.profile.id"), 2);
+  await press("end-stream");
+  await press("end-confirm");
+  await until("!window.direct");
+  assert.ok(await e(pressed(practice)));
   await until(armed);
   await press(practice);
   await shot("auto");

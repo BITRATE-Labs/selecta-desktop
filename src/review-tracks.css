@@ -1,0 +1,147 @@
+.audioTracklist {
+  display: grid;
+  gap: 1rem;
+  width: min(56rem, 100%);
+}
+.audioTracklist > div:first-child {
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.audioTracklist > div:first-child > button {
+  padding: 0.6rem 1rem;
+}
+.timeline {
+  container-type: inline-size;
+}
+.reviewDetails {
+  display: grid;
+  grid-template-columns: minmax(28rem, 31%) minmax(0, 1fr);
+  gap: 1.8rem;
+  align-items: start;
+}
+.reviewDetails > .audit:only-child {
+  grid-column: 1/-1;
+}
+.reviewTracks {
+  background: #101720;
+  border: 1px solid var(--line);
+  min-width: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.reviewTracks :is(header, footer) {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.8rem 1rem;
+  flex-wrap: wrap;
+}
+.reviewTracks h3 {
+  font-size: 1.45rem;
+  margin: 0;
+  flex: 1;
+}
+.reviewTracks small,
+.reviewTracks p {
+  color: var(--muted);
+}
+.reviewTracks header b {
+  font-size: 1.14rem;
+  color: var(--accent);
+}
+.reviewTracks header button {
+  font-size: 1.15rem;
+}
+.reviewTracks p {
+  margin: 1rem;
+}
+.reviewTracks ol {
+  margin: 0;
+  list-style: none;
+  padding: 0;
+  max-height: clamp(18rem, 37vh, 58rem);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.reviewTracks li {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.45rem 0.8rem;
+  border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 5.5rem;
+}
+.reviewTracks li input {
+  margin: 0;
+  flex: none;
+}
+.reviewTracks li button {
+  display: flex;
+  flex: 1;
+  gap: 0.9rem;
+  align-items: center;
+  min-width: 0;
+  padding: 0.35rem 0.45rem;
+  text-align: left;
+  font-size: 1.26rem;
+}
+.reviewTracks li button > span {
+  display: grid;
+  gap: 0.15rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+.reviewTracks li button > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.reviewTracks li button > span:last-of-type {
+  text-align: right;
+  font-size: 1.1rem;
+}
+.reviewTracks li [data-hint-clip] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reviewTracks strong,
+.reviewTracks time {
+  color: var(--ink);
+}
+.reviewTracks .sleeve {
+  display: block;
+  margin: 0;
+  flex: none;
+  width: 3.95rem;
+  height: 3.95rem;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  background: #1d2835;
+  border-radius: 3px;
+}
+.reviewTracks li[data-omitted="true"] button {
+  opacity: 0.65;
+}
+.reviewTracks li[data-omitted="true"] strong {
+  text-decoration: line-through;
+}
+.reviewTracks footer {
+  border-top: 1px solid var(--line);
+}
+.reviewTracks footer small {
+  flex: 1;
+  min-width: 8rem;
+}
+.reviewTracks footer button {
+  padding: 0.55rem 0.85rem;
+  font-size: 1.2rem;
+}
+@container (max-width:95rem) {
+  .reviewDetails {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

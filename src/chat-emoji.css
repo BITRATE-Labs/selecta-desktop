@@ -1,0 +1,124 @@
+button.bare.chatEmojiButton {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  padding: 2px;
+  color: var(--muted);
+}
+button.bare.chatEmojiButton:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--accent);
+  background: var(--hover, #273243);
+}
+.chatEmoji:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--line, #36465a);
+  background: var(--panel, #171e27);
+  color: var(--ink);
+  padding: 8px;
+  box-sizing: border-box;
+  box-shadow: 0 8px 28px #0008;
+  border-radius: 5px;
+  display: grid;
+  gap: 6px;
+  pointer-events: auto;
+  text-align: left;
+  font-size: max(12px, 1.3rem);
+  line-height: 1.25;
+  font-weight: 500;
+  width: min(346px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chatEmoji .emojiSearch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--inset, #0c1119);
+  color: var(--muted);
+  border: 1px solid var(--line, #36465a);
+  padding: 0 8px;
+}
+.chatEmoji .emojiSearch:focus-within {
+  border-color: var(--accent);
+}
+.chatEmoji .emojiSearch input {
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  width: 100%;
+  font-size: max(14px, 1.35rem);
+  color: var(--ink);
+  padding: 6px 0;
+}
+.emojiGroups,
+.emojiTones {
+  display: flex;
+  align-items: center;
+}
+.chatEmoji:where(:popover-open) button[type="button"] {
+  display: grid;
+  place-items: center;
+  font:
+    400 17px/1 "Segoe UI Emoji",
+    "Apple Color Emoji",
+    sans-serif;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 30px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
+.chatEmoji .emojiGroups button {
+  flex: 1;
+}
+.chatEmoji button[type="button"][aria-pressed="true"] {
+  background: var(--selected, #233c44);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.chatEmoji button:is(:hover, :focus-visible):enabled {
+  background: var(--hover, #344253);
+}
+.chatEmoji .emojiGrid {
+  display: grid;
+  align-content: start;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  height: min(222px, calc(100vh - 174px));
+  min-height: 72px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--line, #36465a);
+  padding: 6px 0;
+}
+.chatEmoji .emojiGrid button {
+  font-size: 22px;
+  min-height: 35px;
+}
+.chatEmoji .emojiTones button {
+  width: 26px;
+}
+.chatEmoji .emojiGrid small {
+  grid-column: 1/-1;
+  margin: 1em auto;
+}
+.chatEmoji .emojiTones span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: max(12px, 1.2rem);
+}
+.emojiError {
+  color: var(--warn, #ffc168);
+  white-space: normal;
+}

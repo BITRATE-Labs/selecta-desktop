@@ -28,7 +28,7 @@ pub fn previews(s: &Session, enabled: bool) {
     }
 }
 
-/// `preview`, `lead`, `manage` and `react`. `automatic` says whether an
+/// Room requests. `automatic` says whether an
 /// edit may be previewed without asking (not private, previews on).
 pub fn request(s: &Session, cmd: &str, v: &Value, automatic: impl Fn(Id) -> bool) -> Result<()> {
     match cmd {
@@ -44,7 +44,9 @@ pub fn request(s: &Session, cmd: &str, v: &Value, automatic: impl Fn(Id) -> bool
         }
         "lead" => s.lead(field(v, "change")?),
         "manage" => s.manage(field(v, "change")?),
+        "react" if v.get("deck").is_some() => s.react_on(field(v, "kind")?, field(v, "deck")?),
         "react" => s.react(field(v, "kind")?),
+        "annotate" => s.annotate(field(v, "message")?),
         _ => bail!("Unknown room action"),
     }
 }

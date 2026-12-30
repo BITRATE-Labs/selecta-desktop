@@ -4,6 +4,7 @@ import { openAsBlob, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { playReport } from "./check-room-timing.mjs";
+import { checkSeek } from "./check-seek.mjs";
 import { run as work } from "./src/decode-worker.ts";
 
 export async function checkMix(scenario, { minutes, site, music }) {
@@ -69,6 +70,11 @@ export async function checkMix(scenario, { minutes, site, music }) {
       45000,
     );
     await D.shot("shared-load");
+    const state = await snapshot();
+    const { length } = deck(state, 2);
+    const seekMs = await checkSeek(D, 2, length);
+    const afterHoverMs = await checkSeek(D, 2, length, 600);
+    const warmSeekMs = await checkSeek(D, 2, length);
     const before = room(await snapshot()).reconnects;
     await D.evaluate("selectaRoomDrop(); true");
     await d.until(
@@ -78,7 +84,14 @@ export async function checkMix(scenario, { minutes, site, music }) {
     );
     await waitFor("shared row restored after reconnect", () => sees(D, row));
     await say("set 2 unload 0");
-    return { loaded: true, restored: true };
+    return {
+      loaded: true,
+      restored: true,
+      leadMs: room(state).lead_ms,
+      seekMs,
+      warmSeekMs,
+      afterHoverMs,
+    };
   });
 
   await step("play", async () => {

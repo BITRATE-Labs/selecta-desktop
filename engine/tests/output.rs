@@ -565,6 +565,40 @@ fn soft_clip_catches_a_single_sample_spike_without_ducking() {
 }
 
 #[test]
+fn two_sample_attack_leaves_room_between_samples_without_delaying_the_music() {
+    // A pair near the sample ceiling reconstructs higher, even with silence
+    // either side. Evaluate the half sample with a separate windowed sinc.
+    for sign in [-1., 1.] {
+        let mut m = playing(4800, |i| {
+            if i == 2400 || i == 2401 {
+                [sign * 1.8, -sign * 1.8]
+            } else {
+                [0.; 2]
+            }
+        });
+        m.board.output.clip = true;
+        let mut audio = vec![Output::default(); 3000];
+        m.render(&mut audio[..2401]);
+        m.render(&mut audio[2401..]);
+        assert_eq!(audio[2399].master, [0.; 2]);
+        assert!(audio[2400].master[0] * sign > 0.8);
+        assert_eq!(audio[2402].master, [0.; 2]);
+        for frame in &audio[2400..=2401] {
+            close(frame.master[0], -frame.master[1]);
+        }
+        let mut reconstructed = 0.;
+        let mut norm = 0.;
+        for i in -31..=32 {
+            let x = std::f64::consts::PI * (i as f64 - 0.5);
+            let k = (x.sin() / x) * (0.5 + 0.5 * (x / 32.).cos());
+            reconstructed += k * f64::from(audio[(2400 + i) as usize].master[0]);
+            norm += k;
+        }
+        assert!((reconstructed / norm).abs() < 1., "{reconstructed}");
+    }
+}
+
+#[test]
 fn soft_clip_settles_a_sustained_over_with_low_distortion() {
     let ceiling = 10f32.powf(-1.5 / 20.);
     let hz = 440.;

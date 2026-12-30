@@ -1,4 +1,4 @@
-/* B2B welcome and room start: one centred column on a full pane. */
+/* The name prompt and room browser share a dialog. */
 dialog:has(.welcome),
 dialog:has(form.roomStart) {
   width: min(103rem, 95vw);
@@ -10,8 +10,7 @@ dialog:has(.welcome):not([open]),
 dialog:has(form.roomStart):not([open]) {
   display: none;
 }
-.welcome,
-.roomStart {
+.welcome {
   width: min(52rem, 100%);
   margin-inline: auto;
 }
@@ -24,6 +23,10 @@ dialog:has(form.roomStart):not([open]) {
   padding-bottom: 8vh;
   text-align: center;
   width: min(90rem, 100%);
+}
+dialog[data-dismissal] > .welcome:not(.setupWelcome) {
+  overflow-y: auto;
+  justify-content: safe center;
 }
 .welcome p {
   margin: 0;
@@ -56,36 +59,107 @@ dialog .welcome input.welcomeName:focus {
 }
 .welcomeActions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 1rem;
   margin-top: 3.2rem;
 }
-.roomStart {
-  align-content: start;
-  overflow-y: auto;
+dialog:has(form.roomStart) {
+  width: min(89rem, 95vw);
+  height: min(61rem, 92vh);
+  container-type: inline-size;
 }
-dialog .roomStart input.nameLine {
-  padding: 0 0 0.3rem;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  border-radius: 0;
-  background: none;
-  font-size: 2.8rem;
+.roomSetup.roomStart {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 1.6rem;
+  overflow: hidden;
+}
+.roomActions,
+.roomDiscovery {
+  min-width: 0;
+  overflow: auto;
+  padding: 0.4rem 0.9rem;
+  scrollbar-gutter: stable;
+}
+.roomDiscovery {
+  border-left: 1px solid var(--line);
+  padding-left: 2.3rem;
+}
+.friendRooms {
+  margin-bottom: 1.8rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+button.bare.roomSignIn {
+  color: var(--accent);
+  padding: 0.5rem 0.8rem;
+}
+.roomActions > section {
+  margin-top: 1.4rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1.4rem;
+}
+.roomStart h3,
+dialog .roomStart h3 label {
+  font-size: 1.6rem;
   font-weight: 650;
-  text-align: center;
-  cursor: text;
+  color: var(--ink);
+  margin: 0;
 }
-dialog .roomStart input.nameLine:hover,
-dialog .roomStart input.nameLine:focus {
-  outline: none;
-  border-bottom-color: #ffffff38;
+.roomStart h3 {
+  margin-bottom: 1rem;
 }
-.roomStart .roomTabs button {
-  font-size: 1.4rem;
-  padding-block: 1rem;
+.roomCodeRow {
+  display: flex;
+  gap: 0.6rem;
+}
+.roomCodeRow input {
+  flex: 1;
+  min-width: 0;
+}
+.roomCodeRow button {
+  padding-inline: 1.7rem;
+}
+.roomStart .roomButtons {
+  margin-block: 1.6rem 0.4rem;
+  gap: 0.8rem;
+}
+.roomActions .attachProfile {
+  margin-top: 0.75rem;
+}
+.moreRoomSettings summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 0.6rem 0;
+}
+.moreRoomSettings .check {
+  margin-top: 0.8rem;
+}
+@container (max-width: 58rem) {
+  .roomSetup.roomStart {
+    display: block;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .roomActions,
+  .roomDiscovery {
+    padding-inline: 9px;
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
+  .roomDiscovery {
+    padding-top: 1.4rem;
+    margin-top: 1.4rem;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
 }
 .startOptions {
   display: grid;
+  min-inline-size: 0;
   gap: 0.8rem;
   border: 0;
   padding: 0;
@@ -101,37 +175,63 @@ dialog .startOptions label:not(.check) {
   margin: 0;
   font-size: 1.3rem;
 }
-.publicRooms {
-  margin-top: 1.6rem;
-  padding-top: 1.6rem;
-  border-top: 1px solid var(--line);
+:is(.publicRooms, .friendRooms) h3 small {
+  color: var(--muted);
+  margin-left: 0.8rem;
+  font-weight: 500;
 }
-.publicRooms h3 {
-  margin-bottom: 0.8rem;
+:is(.publicRooms, .friendRooms) li small {
+  color: var(--accent);
 }
-.publicRooms p {
+.roomInitial {
+  display: grid;
+  place-items: center;
+  flex: 0 0 3.8rem;
+  height: 3.8rem;
+  background: var(--line);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 1.65rem;
+}
+:is(.publicRooms, .friendRooms) li > span {
+  gap: 0.28rem;
+}
+@container (max-width:27rem) {
+  .roomInitial {
+    display: none;
+  }
+  :is(.publicRooms, .friendRooms) li {
+    flex-wrap: wrap;
+  }
+  :is(.publicRooms, .friendRooms) li > span {
+    flex-basis: 11rem;
+  }
+}
+:is(.publicRooms, .friendRooms) p {
   margin: 0;
   color: var(--muted);
 }
-.publicRooms ul {
+:is(.publicRooms, .friendRooms) ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.publicRooms li {
+:is(.publicRooms, .friendRooms) li {
   display: flex;
   align-items: center;
   gap: 1rem;
   padding: 0.8rem 0;
   border-bottom: 1px solid var(--line);
 }
-.publicRooms li > span {
+:is(.publicRooms, .friendRooms) li > span {
   flex: 1;
   display: grid;
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
-.publicRooms strong {
+:is(.publicRooms, .friendRooms) strong {
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -228,42 +328,5 @@ dialog .startOptions .check input:disabled {
   }
   dialog .startOptions .check input[type="checkbox"]::before {
     display: none;
-  }
-}
-
-#room-reactions:popover-open {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  position: fixed;
-  margin: 0;
-  inset: auto;
-  width: 220px;
-  padding: 8px;
-  background: #19232e;
-  border: 1px solid #425063;
-  border-radius: 12px;
-  box-shadow: 0 8px 32px #0007;
-}
-#room-reactions button.bare {
-  display: grid;
-  place-items: center;
-  font-size: 26px;
-  min-height: 49px;
-  border-radius: 8px;
-  padding: 0;
-}
-#room-reactions button.bare:is(:hover, :focus-visible) {
-  background: #304455;
-}
-@media (prefers-reduced-motion: no-preference) {
-  #room-reactions button {
-    transition: transform 0.12s ease-out;
-  }
-  #room-reactions button:hover {
-    transform: scale(1.14);
-  }
-  #room-reactions button:active {
-    transform: scale(0.96);
   }
 }

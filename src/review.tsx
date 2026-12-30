@@ -16,7 +16,6 @@ import {
   type Event,
   type Song,
   db,
-  timeLabel,
   letter,
   send,
   clock,
@@ -32,6 +31,9 @@ import { SetEditor } from "./set-editor";
 import { initialSet, readSets, saveSet, type SetDraft } from "./set-history";
 import { detectDoubles, mainSet } from "./set-analysis";
 import { Tracklist } from "./tracklist";
+import { ReviewTracks } from "./review-tracks";
+import { SoundCloudSet } from "./soundcloud-set";
+import { displayTitle, RecordingTitle } from "./recording-title";
 import { ClipEditor } from "./clip-editor";
 import { beatNames, lengths, partNames } from "./mix-labels";
 import { padEffects, keyboardNotes } from "./music";
@@ -295,6 +297,7 @@ export function Timeline({
     }
   }, [savedRange, meta]);
   const [sharing, share] = useState(false);
+  const [publishing, soundcloud] = useState(false);
   const [clipAt, cut] = useState<number>();
   const label = (e: Event, partEq = e.partEq) =>
     describeMove(e, meta.notes, partEq);
@@ -320,7 +323,7 @@ export function Timeline({
   }, [r.key, range.start, range.end, total, trimmed, meta.favorite]);
   function applyTrim() {
     if (!trim) return;
-    const next = { ...range, ...trim };
+    const next = { ...range, ...trim, verified: undefined };
     try {
       saveSet(
         meta.name,
@@ -439,7 +442,9 @@ export function Timeline({
     <section className="timeline" data-pending={meta.timeline_loading}>
       <div className="reviewLine">
         <div>
-          <h2>{timeLabel(meta.name, meta.info.started)}</h2>
+          <h2>
+            <RecordingTitle key={meta.name} take={meta} />
+          </h2>
           {recordingDescription(meta, side, r.cursor, audible)}
         </div>
         <ReplayControls
@@ -488,11 +493,29 @@ export function Timeline({
           <Icon name="cut" size={16} />
           Clip
         </button>
+        {"__TAURI_INTERNALS__" in window && (
+          <button
+            data-agent-secret=""
+            data-id="soundcloud-review"
+            disabled={meta.timeline_loading || !total}
+            onClick={() => soundcloud(true)}
+          >
+            SoundCloud
+          </button>
+        )}
         <button disabled={busy || meta.timeline_loading} onClick={exportCSV}>
           <Icon name="export" size={15} />
           {busy ? "Writing…" : "Export CSV"}
         </button>
       </div>
+      {publishing && (
+        <SoundCloudSet
+          take={meta}
+          title={displayTitle(meta)}
+          range={trim ?? range}
+          close={() => soundcloud(false)}
+        />
+      )}
       {clipAt !== undefined && (
         <ClipEditor
           s={s}
@@ -519,6 +542,7 @@ export function Timeline({
       {sharing && (
         <Tracklist
           range={range.start || range.end !== total ? range : undefined}
+          verified={range.verified}
           key={meta.name}
           meta={meta}
           songs={songs}
@@ -849,150 +873,165 @@ export function Timeline({
                 ),
             )}
       </div>
-      <div className="audit">
-        {layout.measurements && (
-          <div>
-            <div className="split">
-              <h3>Measured sound</h3>
-              <small>
-                Master {db(row.levels.master)} · ×{sound.master.toFixed(2)} ·
-                cross {sound.cross.toFixed(2)} · FX {fxNames[sound.fx]}
-                {sound.beat_fx?.on &&
-                  " · " +
-                    beatNames[sound.beat_fx.effect] +
-                    " → " +
-                    fxDestination(sound.beat_fx.target, sides.length)}
-                {(sound.beat_fx?.parts ?? 7) !== 7 &&
-                  " · Deck FX on " + partNames(sound.beat_fx!.parts!)}
-                {!!row.levels.sampler && " · Sampler " + db(row.levels.sampler)}
-              </small>
-            </div>
-            <table>
-              <colgroup>
-                <col style={{ width: "9%" }} />
-                <col style={{ width: "18%" }} />
-                <col span={6} />
-                <col style={{ width: "16%" }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  {[
-                    "Deck",
-                    "Position",
-                    "Trim",
-                    "Bass",
-                    "Mid",
-                    "High",
-                    "Fader",
-                    "Color",
-                    "Post",
-                  ].map((k) => (
-                    <th key={k}>{k}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {sound.decks.map((d, i) => (
-                  <tr key={i}>
-                    <td>
-                      {letter(i)} {d.playing ? "▶" : "Ⅱ"}
-                    </td>
-                    <td>{clock(d.pos, true)}</td>
-                    {[d.trim, d.low, d.mid, d.high, d.fader, d.color].map(
-                      (x, k) => (
-                        <td
-                          key={k}
-                          data-hint={
-                            d.part_eq
-                              ? [
-                                  "Trim",
-                                  "Drums",
-                                  "Instruments",
-                                  "Vocal",
-                                  "Fader",
-                                  "Color",
-                                ][k]
-                              : undefined
-                          }
-                          data-read={i + "-" + k}
-                        >
-                          {x.toFixed(2)}
-                        </td>
-                      ),
-                    )}
-                    <td>{db(channelLevel(row.levels, i as Side))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {sound.decks.map(
-              (d, i) =>
-                ((d.parts ?? 7) !== 7 || d.part_eq) && (
-                  <small
-                    key={i}
-                    style={{ display: "block" }}
-                    data-id={"part-read-" + i}
-                  >
-                    Deck {letter(i)} · {partNames(d.parts ?? 7)}
-                    {d.part_eq && " · Part EQ · Drums / Inst / Vocal"}
-                  </small>
-                ),
-            )}
-            <p>
-              Last move · {label(last, sound.decks[last.change.side]?.part_eq)}.
-            </p>
-          </div>
+      <div className="reviewDetails">
+        {!meta.timeline_loading && !meta.timeline_error && (
+          <ReviewTracks
+            key={[meta.name, range.start, range.end, range.mode].join("/")}
+            meta={meta}
+            songs={songs}
+            range={range}
+            player={r.key}
+            onSave={saveRange}
+            trackChanges={!!trim}
+          />
         )}
-        {layout.moves && (
-          <div>
-            <div className="split">
-              <h3>Moves</h3>
-              <div className="joined">
-                <button
-                  className="skip"
-                  disabled={!previous}
-                  onClick={() => previous && goto(previous.at)}
-                >
-                  ‹ Bass
-                </button>
-                <button
-                  className="skip"
-                  disabled={!next}
-                  onClick={() => next && goto(next.at)}
-                >
-                  Bass ›
-                </button>
+        <div className="audit">
+          {layout.measurements && (
+            <div>
+              <div className="split">
+                <h3>Measured sound</h3>
+                <small>
+                  Master {db(row.levels.master)} · ×{sound.master.toFixed(2)} ·
+                  cross {sound.cross.toFixed(2)} · FX {fxNames[sound.fx]}
+                  {sound.beat_fx?.on &&
+                    " · " +
+                      beatNames[sound.beat_fx.effect] +
+                      " → " +
+                      fxDestination(sound.beat_fx.target, sides.length)}
+                  {(sound.beat_fx?.parts ?? 7) !== 7 &&
+                    " · Deck FX on " + partNames(sound.beat_fx!.parts!)}
+                  {!!row.levels.sampler &&
+                    " · Sampler " + db(row.levels.sampler)}
+                </small>
               </div>
-              <select
-                data-id="move-filter"
-                aria-label="Filter recorded moves"
-                value={filter}
-                onChange={(e) => choose(e.target.value)}
-              >
-                <option value="all">All controls</option>
-                <option value="low">Bass</option>
-                <option value="fader">Fader</option>
-                <option value="play">Play</option>
-                <option value="select">Loads</option>
-                <option value="performance">Pads & FX</option>
-                <option value="layers">Parts & layers</option>
-              </select>
+              <table>
+                <colgroup>
+                  <col style={{ width: "9%" }} />
+                  <col style={{ width: "18%" }} />
+                  <col span={6} />
+                  <col style={{ width: "16%" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    {[
+                      "Deck",
+                      "Position",
+                      "Trim",
+                      "Bass",
+                      "Mid",
+                      "High",
+                      "Fader",
+                      "Color",
+                      "Post",
+                    ].map((k) => (
+                      <th key={k}>{k}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sound.decks.map((d, i) => (
+                    <tr key={i}>
+                      <td>
+                        {letter(i)} {d.playing ? "▶" : "Ⅱ"}
+                      </td>
+                      <td>{clock(d.pos, true)}</td>
+                      {[d.trim, d.low, d.mid, d.high, d.fader, d.color].map(
+                        (x, k) => (
+                          <td
+                            key={k}
+                            data-hint={
+                              d.part_eq
+                                ? [
+                                    "Trim",
+                                    "Drums",
+                                    "Instruments",
+                                    "Vocal",
+                                    "Fader",
+                                    "Color",
+                                  ][k]
+                                : undefined
+                            }
+                            data-read={i + "-" + k}
+                          >
+                            {x.toFixed(2)}
+                          </td>
+                        ),
+                      )}
+                      <td>{db(channelLevel(row.levels, i as Side))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {sound.decks.map(
+                (d, i) =>
+                  ((d.parts ?? 7) !== 7 || d.part_eq) && (
+                    <small
+                      key={i}
+                      style={{ display: "block" }}
+                      data-id={"part-read-" + i}
+                    >
+                      Deck {letter(i)} · {partNames(d.parts ?? 7)}
+                      {d.part_eq && " · Part EQ · Drums / Inst / Vocal"}
+                    </small>
+                  ),
+              )}
+              <p>
+                Last move ·{" "}
+                {label(last, sound.decks[last.change.side]?.part_eq)}.
+              </p>
             </div>
-            <div className="moveList">
-              {nearby.map((e) => (
-                <button
-                  data-id={"recorded-" + e.change.op}
-                  className={e.at === last.at ? "lit" : ""}
-                  key={e.seq}
-                  onClick={() => goto(e.at)}
+          )}
+          {layout.moves && (
+            <div>
+              <div className="split">
+                <h3>Moves</h3>
+                <div className="joined">
+                  <button
+                    className="skip"
+                    disabled={!previous}
+                    onClick={() => previous && goto(previous.at)}
+                  >
+                    ‹ Bass
+                  </button>
+                  <button
+                    className="skip"
+                    disabled={!next}
+                    onClick={() => next && goto(next.at)}
+                  >
+                    Bass ›
+                  </button>
+                </div>
+                <select
+                  data-id="move-filter"
+                  aria-label="Filter recorded moves"
+                  value={filter}
+                  onChange={(e) => choose(e.target.value)}
                 >
-                  <time>{clock(e.at, true)}</time>
-                  {label(e)}
-                </button>
-              ))}
+                  <option value="all">All controls</option>
+                  <option value="low">Bass</option>
+                  <option value="fader">Fader</option>
+                  <option value="play">Play</option>
+                  <option value="select">Loads</option>
+                  <option value="performance">Pads & FX</option>
+                  <option value="layers">Parts & layers</option>
+                </select>
+              </div>
+              <div className="moveList">
+                {nearby.map((e) => (
+                  <button
+                    data-id={"recorded-" + e.change.op}
+                    className={e.at === last.at ? "lit" : ""}
+                    key={e.seq}
+                    onClick={() => goto(e.at)}
+                  >
+                    <time>{clock(e.at, true)}</time>
+                    {label(e)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </section>
   );

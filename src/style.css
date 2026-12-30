@@ -6,6 +6,9 @@
 :root {
   /* 1 rem is 10 CSS pixels at the default text size. */
   --text-scale: 1;
+  --vocal-strip-height: 4px;
+  --stem-strip-height: 5px;
+  --room-strip-height: 2px;
   --bar: max(43px, 2.75rem);
   font:
     calc(10px * var(--text-scale))/1.3 "Segoe UI Variable Text",
@@ -308,27 +311,57 @@ footer,
   width: 35px;
 }
 main {
-  /* The deck band keeps its size. Short windows shrink the library to about
-     six rows first, then the lanes, then the deck controls. */
+  /* Measure the painted wave, excluding borders and the vocal, stem and
+     transfer strips. Keep their space stable as a track becomes available. */
+  --wave-min: 24px;
+  --overview-min: calc(
+    var(--wave-min) + 2px + var(--vocal-strip-height) +
+      var(--stem-strip-height) + var(--room-strip-height)
+  );
+  --detail-min: calc(var(--wave-min) + 2px);
+  --compact-min: calc(54px + var(--overview-min));
+  --deck-min: calc(
+    var(--strip-controls, 116px) + var(--overview-space, 0px) +
+      var(--detail-space, 0px)
+  );
+  --rows-height: calc((var(--deck-min) + 2px) * var(--deck-rows, 2) - 2px);
+  /* Keep room for the library when sizing the performance area. */
   --ceiling: clamp(
-    355px,
+    400px,
     calc(100vh - var(--dev-height, 0px) - 270px),
     calc(890px * var(--space-scale))
   );
-  --size: min(max(276px, var(--desk-h)), var(--ceiling));
+  --size: min(max(276px, var(--rows-height), var(--desk-h)), var(--ceiling));
   height: 100vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+main.deckOverview {
+  --overview-space: var(--overview-min);
+}
+main.deckDetail {
+  --detail-space: var(--detail-min);
+}
+/* With both waves in the strip the header uses its taller size. */
+main.deckDetail.deckOverview {
+  --strip-controls: clamp(136px, 95px + 4.1rem, 176px);
+}
 /* Keep the inherited sizes stable when the library opens. Changing them
    on main would force every deck and library row to recalculate its style. */
 main.stacking {
-  --controls-h: min(max(220px, var(--desk-h)), calc(var(--ceiling) - 91px));
+  /* Reserve the requested lanes above the minimum playable deck rows.
+     A drag against the library must stop before it shrinks the lanes. */
+  --lane-floor: 84px;
+  --deck-floor: max(220px, var(--rows-height));
   --lanes-h: clamp(
-    84px,
+    var(--lane-floor),
     var(--waves-h),
-    calc(var(--ceiling) - 7px - var(--controls-h))
+    calc(var(--ceiling) - 7px - var(--deck-floor))
+  );
+  --controls-h: min(
+    max(var(--deck-floor), var(--desk-h)),
+    calc(var(--ceiling) - 7px - var(--lanes-h))
   );
   --size: calc(var(--controls-h) + var(--lanes-h) + 7px);
 }
@@ -350,32 +383,22 @@ main[data-decks="8"] {
    Short windows scroll each bank below its last fully visible strip. */
 main:is([data-decks="6"], [data-decks="8"]):not(.full) {
   --ceiling: max(360px, calc(100vh - var(--dev-height, 0px) - 220px));
-  --rows-height: calc(146px * var(--deck-rows));
-  --size: min(max(var(--rows-height), var(--desk-h)), var(--ceiling));
 }
 main[data-decks="8"]:not(.full):not(.reviewMode) {
+  /* Two full and two compact decks per side, three gaps and the lanes. */
+  --split-height: calc(
+    2 * (var(--deck-min) + var(--compact-min)) + 6px + 119px
+  );
   --ceiling: max(
     360px,
-    calc(100vh - var(--dev-height, 0px) - clamp(142px, 100vh - 580px, 220px))
+    calc(
+      100vh - var(--dev-height, 0px) -
+        clamp(142px, 100vh - var(--split-height), 220px)
+    )
   );
 }
 main:is([data-decks="6"], [data-decks="8"]).stacking:not(.full) {
-  --controls-h: min(
-    max(var(--rows-height), var(--desk-h)),
-    calc(var(--ceiling) - 119px)
-  );
-  --lanes-h: clamp(
-    112px,
-    var(--waves-h),
-    calc(var(--ceiling) - 7px - var(--controls-h))
-  );
-  --size: calc(var(--controls-h) + var(--lanes-h) + 7px);
-}
-main:is([data-decks="6"], [data-decks="8"]) .deckColumn {
-  overflow-y: auto;
-}
-main:is([data-decks="6"], [data-decks="8"]) .deckColumn > .deck {
-  min-height: 110px;
+  --lane-floor: 112px;
 }
 main:is([data-decks="6"], [data-decks="8"]):not(.externalMixer) .desk > .mixer {
   flex-basis: min(calc(var(--mixer-w) + var(--mixer-extra)), 40vw);
@@ -443,6 +466,7 @@ header button {
 }
 /* Only the letters are lifted. */
 header .djAvatar,
+header .deskSearch > svg,
 .menuList button svg,
 header nav button svg,
 header > button > svg {
@@ -525,8 +549,10 @@ header nav {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 72px;
   color: #cbdae8;
+}
+.speakerLevel button {
+  flex: none;
 }
 .speakerLevel.silent button {
   color: #ffd083;
@@ -719,6 +745,26 @@ header nav {
 [data-band][data-axis="y"] {
   flex-direction: column;
 }
+/* Keep the transport and the last library rows reachable above a wrapped
+   footer. On very short screens, scroll the workspace as one surface. */
+@media (max-height: 580px) {
+  main:not(.mapping, .reviewMode) .workspaceBody[data-axis="y"] {
+    overflow-y: auto;
+  }
+  main:not(.mapping, .reviewMode)
+    .workspaceBody[data-axis="y"]
+    > .crate:not(.away) {
+    min-height: clamp(132px, 11rem, 210px);
+  }
+  main[data-decks="4"]:not(.mapping, .reviewMode)
+    .workspaceBody[data-axis="y"]
+    > .performance {
+    min-height: calc(var(--rows-height) + var(--stack-min, 0px));
+  }
+  main[data-decks="4"].stacking {
+    --stack-min: calc(var(--lanes-h) + 7px);
+  }
+}
 .workspaceBody[data-library="above"] .crate.away {
   transform: translateY(-100%);
 }
@@ -812,9 +858,11 @@ header nav {
   gap: 2px;
   min-width: 0;
   min-height: 0;
+  overflow-y: auto;
 }
 .deckColumn > .deck {
   flex: 1 1 0;
+  min-height: var(--deck-min);
 }
 .divider {
   height: 7px;
@@ -850,6 +898,7 @@ header .bare.layoutLock[aria-pressed="true"] {
   color: var(--accent);
 }
 footer {
+  --footer-button-padding: 7px;
   flex: none;
   height: 27px;
   padding: 0 7px;
@@ -861,9 +910,8 @@ footer {
 }
 footer button.bare,
 footer select {
-  font-size: 1.15rem;
   min-height: 22px;
-  padding: 1px 5px;
+  padding: 1px var(--footer-button-padding);
   border-radius: 3px;
   color: #c4cedb;
 }
@@ -875,16 +923,48 @@ footer .liveLoadControls {
   align-items: stretch;
   flex: none;
 }
+.faderChoices {
+  display: flex;
+  gap: 4px;
+}
+footer button.bare.faderMenu,
+footer[data-without~="faders"] .faderChoices {
+  display: none;
+}
+footer[data-without~="faders"] button.bare.faderMenu {
+  display: flex;
+  color: var(--muted);
+  border-color: #465260;
+}
+.faderOptions:popover-open {
+  display: grid;
+  gap: 6px;
+  position: fixed;
+  inset: auto;
+  position-area: top;
+  margin: 6px;
+  padding: 8px;
+  border: 1px solid #46556b;
+  border-radius: 5px;
+  background: var(--panel);
+  box-shadow: 0 6px 20px #000a;
+}
+.faderOptions:popover-open button.bare {
+  justify-content: space-between;
+  min-height: 30px;
+  padding-inline: 8px;
+  gap: 18px;
+}
 footer .liveLoadControls .liveLoadToggle[aria-pressed="true"] {
   border-radius: 3px 0 0 3px;
   border-right: 0;
-  padding-right: 6px;
+  padding-right: calc(var(--footer-button-padding) + 1px);
 }
 footer .liveEntry {
   position: relative;
   display: grid;
   grid-template-columns: 40% 60%;
-  width: 12.5em;
+  width: max(12.5em, 145px);
   border: 1px solid var(--accent);
   border-radius: 0 3px 3px 0;
   background: #101c22;
@@ -937,12 +1017,11 @@ footer[data-without~="timing"] .liveEntry button span:last-child {
   display: inline;
 }
 footer[data-without~="timing"] .liveEntry {
-  width: 9em;
+  width: max(9em, 110px);
 }
 footer button.liveLoadToggle {
   flex: none;
   gap: 5px;
-  padding-inline: 5px 2px;
   border-color: #465260;
 }
 .liveLoadToggle span {
@@ -970,9 +1049,11 @@ footer .audioDetail {
   justify-content: flex-start;
 }
 footer .state {
+  min-width: max-content;
   white-space: nowrap;
 }
 .state i {
+  flex: none;
   height: 6px;
   width: 6px;
   border-radius: 50%;
@@ -998,6 +1079,29 @@ footer[data-without~="mark"] > [data-id="mark-mix"] span,
 footer[data-without~="library"] > [data-id="toggleLibrary"] span {
   display: none;
 }
+.footerDisplay {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: inherit;
+}
+.interfaceZoom {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+footer .interfaceZoom button.bare {
+  min-width: 24px;
+}
+footer .interfaceZoom button.bare:not([data-id="size-reset"]) {
+  padding: 0 3px;
+}
+footer .interfaceZoom [data-id="size-reset"] {
+  min-width: calc(4ch + 9px);
+}
 footer[data-without~="gaps"] {
   gap: 6px;
 }
@@ -1006,13 +1110,40 @@ footer[data-without~="gaps"] .pair {
 }
 footer[data-without~="audio"] > .audioDetail:not(.bad) {
   font-size: 0;
+  gap: 0;
 }
+/* Once all optional labels are gone, let controls wrap before icons overlap. */
 footer[data-without~="padding"] {
-  gap: 3px;
-  padding-inline: 3px;
+  --footer-button-padding: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  height: auto;
+  min-height: max(25px, 2.1rem);
+  gap: 2px 4px;
+  padding: 2px 3px;
+  font-size: min(1.15rem, 16px);
 }
-footer[data-without~="padding"] button.bare {
-  padding-inline: 2px;
+footer[data-without~="padding"] > :is(button.bare:not(.bad), .state) {
+  flex-shrink: 0;
+}
+footer[data-without~="padding"] > [data-id="mark-mix"] {
+  min-width: 20px;
+}
+footer[data-without~="padding"]
+  :is(.installStatus.bare, .zoom, [data-id="mark-mix"]) {
+  font-size: inherit;
+}
+footer[data-without~="padding"] .speakerLevel input[type="range"] {
+  width: clamp(45px, 5vw, 118px);
+}
+footer[data-without~="padding"] > .zoom {
+  padding-left: 3px;
+}
+footer[data-without~="padding"] > .zoom > svg {
+  display: none;
+}
+footer[data-without~="padding"] > .footerDisplay {
+  margin-inline-start: auto;
 }
 .recordStopped {
   position: fixed;
@@ -1077,6 +1208,13 @@ body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
 }
 /* Half of a small screen: signs, and a hint with the word. */
 @media (max-width: 900px) {
+  footer.browsing[data-without~="padding"] {
+    justify-content: space-between;
+  }
+  /* Keep the status and speaker controls together on the second line. */
+  footer.browsing[data-without~="padding"] > .stemSlot {
+    flex-basis: 20%;
+  }
   footer > :is([data-id="toggleLibrary"], [data-id="mark-mix"]) span {
     display: none;
   }

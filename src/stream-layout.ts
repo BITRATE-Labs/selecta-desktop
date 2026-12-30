@@ -1,5 +1,7 @@
 import type { Snapshot } from "./api";
-import { publicCode } from "./room-link.ts";
+import { publicCode, roomOrigin, surfaces } from "./room-link.ts";
+import { drawLogoBars, logoPulse, stillBars } from "./logo-bars.ts";
+import type { Music } from "./stage-music";
 import { face, ink, type Ctx } from "./stage-canvas.ts";
 import type { VisualScene } from "./visual-show.ts";
 
@@ -59,7 +61,45 @@ export function publicListenerRoom({
     : undefined;
 }
 
-export function drawListenerLink(ctx: Ctx, code: string) {
+type Signal = Pick<
+  Music,
+  "playing" | "pulse" | "bass" | "mid" | "high" | "energy" | "spectrum"
+>;
+const pulses = new WeakMap<Ctx, ReturnType<typeof logoPulse>>();
+const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+const address = new URL(roomOrigin).host + "/";
+
+function stamp(ctx: Ctx, t: number, music?: Signal) {
+  let shape = stillBars;
+  if (music && !reduced?.matches) {
+    let pulse = pulses.get(ctx);
+    if (!pulse && music.playing) {
+      pulse = logoPulse("stage");
+      pulses.set(ctx, pulse);
+    }
+    if (pulse)
+      shape = music.playing
+        ? pulse(t, music.energy, music.bass, music.pulse)
+        : pulse(t, 0, 0);
+  } else pulses.delete(ctx);
+
+  // Reuse the mixer's smoothed spectrum. Four light ranges, no extra
+  // analyser, video pass or full-frame blur.
+  ctx.translate(45, 43);
+  ctx.scale(1.76, 1.76);
+  const lit = music?.playing && shape !== stillBars;
+  const bands = lit ? music.spectrum : undefined;
+  drawLogoBars(ctx, shape, 0, bands);
+}
+
+/** Draw on top of the final picture only. No cached frame can retain an invite. */
+export function drawListenerLink(
+  ctx: Ctx,
+  code: string,
+  join = false,
+  t = 0,
+  music?: Signal,
+) {
   if (!/^[A-Z0-9]{6}$/.test(code)) return;
   ctx.save();
   ctx.setTransform(
@@ -71,17 +111,26 @@ export function drawListenerLink(ctx: Ctx, code: string) {
     0,
   );
   ctx.translate(45, 36);
+  if (join) ctx.scale(1.3, 1.3);
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "#070c1599";
+  ctx.fillStyle = "#070c15e8";
   ctx.beginPath();
-  ctx.roundRect(0, 0, 190, 84, 9);
+  const width = join ? 190 : 171;
+  ctx.roundRect(0, 0, 85 + width + 14, 86, 10);
   ctx.fill();
   ctx.font = face(17, 600);
-  ctx.fillStyle = "#b9c8d7";
-  ctx.fillText("selecta.basicbit.net/", 12, 19, 166);
-  ctx.font = face(38, 700);
+  ctx.fillStyle = "#ccd8e7";
+  ctx.fillText(
+    address + (join ? surfaces.join : surfaces.watch),
+    85,
+    21,
+    width,
+  );
+  ctx.font = face(40, 700);
+  ctx.letterSpacing = "2px";
   ctx.fillStyle = ink;
-  ctx.fillText(code, 11, 52, 168);
+  ctx.fillText(code, 84, 54, width);
+  stamp(ctx, t, music);
   ctx.restore();
 }

@@ -11,6 +11,7 @@ const Beatport = lazy(() =>
 );
 
 export function ProviderDialogs({
+  libraryHost,
   s,
   modal,
   close,
@@ -24,6 +25,7 @@ export function ProviderDialogs({
   sourceError,
   camelot,
 }: {
+  libraryHost: HTMLElement | null;
   s: Snapshot;
   modal: Panel;
   close: () => void;
@@ -62,6 +64,7 @@ export function ProviderDialogs({
       {modal === "beatport" && !review && beatportPanel(entryPoint, close)}
       {modal === "selecta" && !review && (
         <Selecta
+          libraryHost={libraryHost}
           close={close}
           reload={reload}
           recording={beatportPanel}

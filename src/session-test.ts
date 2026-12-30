@@ -149,7 +149,6 @@ export async function circle(
   }
   await click("room");
   if (i) {
-    clickButton('[data-room-tab="join"]');
     await sleep(100);
     const code = await wait(
       () => send<string | null>("qa_code"),
@@ -162,7 +161,7 @@ export async function circle(
     );
   }
   input(document.querySelector<HTMLInputElement>('[data-id="dj-name"]')!, who);
-  await click("enter-room");
+  await click(i ? "join-room" : "enter-room");
   await until("connected", (s) => s.room?.online && !!s.room.group);
   if (!i) {
     await send("qa_invite");

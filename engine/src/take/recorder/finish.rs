@@ -41,6 +41,28 @@ impl Recorder {
         ensure!(info.frames > 0, "No audio clock was running");
         if self.replay {
             save_room(&self.root, &self.notes, &self.previews)?;
+        } else if let Some(mut tracks) = self.tracks
+            && !tracks.overflow
+        {
+            tracks.rows.retain_mut(|row| {
+                if row.start >= end {
+                    return false;
+                }
+                if row.end > end {
+                    row.bars *= (end - row.start) as f64 / (row.end - row.start) as f64;
+                    row.end = end;
+                }
+                true
+            });
+            // Optional metadata must never prevent publication of a playable WAV.
+            if !tracks.rows.is_empty()
+                && let Ok(bytes) = serde_json::to_vec(&tracks.rows)
+            {
+                let tmp = self.root.join("master-tracks.tmp");
+                if fs::write(&tmp, bytes).is_ok() {
+                    let _ = fs::rename(tmp, self.root.join("master-tracks.json"));
+                }
+            }
         }
         save_gaps(&self.root, "output-holds.json", &self.holds)?;
         save_gaps(&self.root, "output-recovery.json", &self.recovered)?;

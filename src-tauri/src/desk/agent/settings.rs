@@ -45,7 +45,7 @@ const fn k(
 }
 use Kind::*;
 use Level::{Full, Play};
-const KEYS: [Key; 27] = [
+const KEYS: [Key; 28] = [
     k("sync", Play, Bool, "", "load-sync"),
     k("lock", Play, Bool, "", "load-lock"),
     k("remember", Play, Bool, "", "remember-decks"),
@@ -68,6 +68,7 @@ const KEYS: [Key; 27] = [
     k("stop_phrases", Play, Bool, "", "stop-phrases"),
     k("stop_notes", Play, Bool, "", "stop-notes"),
     k("snap_cue", Full, Bool, "", "snap-cue"),
+    k("phrase_call", Play, Bool, "", "phrase-call"),
     k("confirm_close", Full, Bool, "", ""),
     k("keep_in_tray", Full, Bool, "", ""),
     k("tray_ask", Full, Bool, "", ""),
@@ -269,6 +270,7 @@ fn deck_value(key: &str, s: &selecta_desk::preferences::Settings) -> Option<Valu
         "solo_fader" => json!(s.solo_fader),
         "analysis_bpm" => json!(s.analysis_bpm),
         "snap_cue" => json!(s.snap_cue),
+        "phrase_call" => json!(s.phrase_call),
         _ => return stop_value(key, &s.stops),
     })
 }
@@ -402,10 +404,12 @@ impl Desk {
                     key.clone(),
                     feature_command(key, name, value, level, &features)?,
                 ));
-            } else if key.starts_with("view.") {
+            } else if key.starts_with("view.")
+                || matches!(key.as_str(), "record.minimumBars" | "record.review")
+            {
                 // The DJ's own way to see what an agent does.
                 ensure!(
-                    key != "view.agentMoves" || level >= Full,
+                    (key.starts_with("view.") && key != "view.agentMoves") || level >= Full,
                     "Refused: {key} needs Full. Choose it under Settings > Privacy > Agent control"
                 );
                 view.insert(key.clone(), value.clone());

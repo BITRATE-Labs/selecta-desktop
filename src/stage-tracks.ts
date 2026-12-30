@@ -42,7 +42,10 @@ type Deck = {
   has_grid?: boolean;
 };
 export type Packet = {
+  dmx?: import("./dmx").DmxState;
   listenerCode?: string;
+  listenerJoin?: boolean;
+  multipleDjs?: boolean;
   shows?: Partial<Record<"simple" | "orbit", Show | null>>;
   at: number;
   review?: boolean;
@@ -70,6 +73,7 @@ function playhead(d: Deck, i: number, t: number, frame?: Anchor) {
 }
 
 type LocalArt = { bins?: Uint8Array; cover?: CanvasImageSource };
+type StageWave = { bins?: Uint8Array; next: number; delay: number };
 export function stageTracks(
   demo: boolean,
   local?: (id: string) => LocalArt | undefined,
@@ -108,32 +112,46 @@ export function stageTracks(
   }
 
   // --- Waveforms, covers and images, fetched once per id and kept bounded.
-  const bins = new Map<string, Uint8Array | null>();
+  const waves = new Map<string, StageWave>();
   const covers = new Map<string, CanvasImageSource | null>();
   const images = new Map<string, CanvasImageSource | null>();
   function bounded<T>(map: Map<string, T>, key: string, value: T) {
     if (map.size >= 12) map.delete(map.keys().next().value!);
     map.set(key, value);
   }
-  function binsFor(id: string) {
-    if (!bins.has(id)) {
-      bounded(bins, id, null);
-      if (demo) bins.set(id, fakeBins(id));
-      else fetchBins(id);
+  function binsFor(id: string, t: number) {
+    let row = waves.get(id);
+    if (!row) {
+      row = demo
+        ? { bins: fakeBins(id), next: Infinity, delay: 0 }
+        : { next: t, delay: 100 };
+      bounded(waves, id, row);
     }
-    return bins.get(id) ?? undefined;
+    // Only a visible deck asks for another picture. A hidden scene or an
+    // ejected track never keeps a polling loop alive in OBS.
+    if (t >= row.next) {
+      row.next = Infinity;
+      fetchBins(id, row, t);
+    }
+    return row.bins;
   }
-  function fetchBins(id: string) {
+  function fetchBins(id: string, row: StageWave, t: number) {
     void fetch("wave/" + id)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
       .then((b) => {
-        if (!bins.has(id)) return;
-        const wave = readWave(b);
-        bins.set(id, wave.bins);
-        // A room is still sending this track.
-        if (wave.arriving) setTimeout(() => fetchBins(id), 1000);
+        if (waves.get(id) !== row) return;
+        const wave = readWave(b, row.bins);
+        if (wave.arriving) {
+          if (row.bins && wave.bins !== row.bins) row.delay = 250;
+          row.next = t + row.delay;
+          row.delay = Math.min(1000, row.delay * 2);
+        }
+        row.bins = wave.bins;
       })
-      .catch(() => setTimeout(() => bins.delete(id), 3000));
+      .catch(() => {
+        row.next = t + row.delay;
+        row.delay = Math.min(3000, row.delay * 2);
+      });
   }
   function picture(
     map: Map<string, CanvasImageSource | null>,
@@ -218,6 +236,7 @@ export function stageTracks(
       title: d.title,
       artist: d.artist,
       loadedBy: d.loaded_by,
+      multipleDjs: p.multipleDjs === true,
       dj: d.dj,
       playing: d.playing,
       privateTrack: d.private,
@@ -236,7 +255,7 @@ export function stageTracks(
       parts: d.parts,
       hasGrid: d.has_grid,
       tints: d.private ? undefined : tintsFor(d.id, cover),
-      bins: local ? art?.bins : d.id && d.length ? binsFor(d.id) : undefined,
+      bins: local ? art?.bins : d.id && d.length ? binsFor(d.id, t) : undefined,
       cover,
       loop_in: d.loop_in,
       loop_out: d.loop_out,

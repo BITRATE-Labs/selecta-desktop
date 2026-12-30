@@ -29,13 +29,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::{cell::Cell, path::PathBuf, sync::Arc};
 mod audio;
 mod catalogue;
+mod cloud;
 mod commands;
+mod drops;
 mod dual;
 mod markers;
 mod rooms;
 mod rows;
 mod sampler;
 mod sharing;
+mod virtualdj;
 
 pub const LATER: &str = "Not available in the browser yet";
 /// Why a tab never keeps a room's time (web/PARITY.md, Hosting).
@@ -77,6 +80,10 @@ enum Temporary {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Shelf {
+    #[serde(skip)]
+    cloud: cloud::Cloud,
+    #[serde(skip)]
+    virtualdj: virtualdj::Source,
     samples: [Option<sampler::Pad>; 16],
     entries: Vec<Entry>,
     /// Never save the names, edits or paths of a temporary selection.
@@ -117,6 +124,8 @@ struct RetiredPair {
 impl Default for Shelf {
     fn default() -> Self {
         Self {
+            cloud: Default::default(),
+            virtualdj: Default::default(),
             samples: Default::default(),
             entries: vec![],
             temporary: HashMap::new(),
@@ -204,7 +213,13 @@ impl Platform for Desk {
         [s.jumps, s.jumps2]
     }
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>> {
-        let jump = catalog::hot_pad(&mut self.shelf.lock().local, &[], i, d, pad, shift)?;
+        let jump = {
+            let mut shelf = self.shelf.lock();
+            let Shelf {
+                local, virtualdj, ..
+            } = &mut *shelf;
+            catalog::hot_pad(local, virtualdj.cues(d.id), i, d, pad, shift)?
+        };
         if jump.is_none() {
             self.dirty.set(true);
         }
@@ -389,6 +404,10 @@ impl Desk {
         } else {
             self.changed();
         }
+    }
+    fn timing_changed(&mut self, id: Id) {
+        self.shelf.get_mut().cloud.edited(id);
+        self.row_changed(id);
     }
 
     /// The desktop's `request` command, for the commands the browser

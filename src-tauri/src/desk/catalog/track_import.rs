@@ -180,9 +180,9 @@ impl Desk {
         let _files = self.files.lock();
         let mut data = self.data.lock();
         let key = id.to_string();
-        if data.catalog.private_tracks.insert(key.clone()) {
+        if data.catalog.lock_file(key.clone(), LockSource::Transfer) {
             if let Err(error) = self.store_collection(&mut data) {
-                data.catalog.private_tracks.remove(&key);
+                data.catalog.unlock_file(&key);
                 self.settle_privacy(&mut data);
                 return Err(error);
             }

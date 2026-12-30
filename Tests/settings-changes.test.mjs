@@ -69,6 +69,15 @@ test("all change rules name real settings and describe a released transition", (
 
 test("every changed window default has the correct 0.8.0 value for migration and Undo", () => {
   function check(key, old) {
+    if (key === "labs.dropPreview" || key === "labs.discover") {
+      assert.equal(rules[key], undefined, "Available directly in the library");
+      return;
+    }
+    if (key === "room.cursors") {
+      check("room.shareCursor", old);
+      check("room.showCursors", old);
+      return;
+    }
     assert.ok(rules[key.split("@")[0]], key);
     const current = defaultValue(key);
     assert.ok(accepts(key, current), key);
@@ -84,7 +93,8 @@ test("every changed window default has the correct 0.8.0 value for migration and
     const [preset, view] = page.split(".");
     assert.equal(values.length, before.layout.keys.length);
     before.layout.keys.forEach((key, i) => {
-      if (key === "link") assert.equal(rules["view.link"], undefined);
+      if (key === "link" || key === "readAhead")
+        assert.equal(rules["view." + key], undefined);
       else check(layoutKey(key, preset, view), values[i]);
     });
   }
@@ -177,6 +187,11 @@ test("a first reading distinguishes explicit defaults, per-pane choices and the 
   assert.equal(firstReading(legacy({})).from, null);
 });
 
+test("an old cursor opt-out keeps both sharing and display off", () => {
+  const { first } = firstReading(legacy({ "selecta.roomPointers": "off" }));
+  assert.equal(first["room.shareCursor"], false);
+  assert.equal(first["room.showCursors"], false);
+});
 test("malformed fields, consent, devices and per-person data stay out of the import", () => {
   const { first } = firstReading(
     legacy({

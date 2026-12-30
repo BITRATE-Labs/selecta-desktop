@@ -69,6 +69,25 @@ test("Two folders with one name carry their parent", () => {
   ]);
 });
 
+test("Numbered folders sort naturally and only colliding parents need full paths", () => {
+  const songs = ["Sets/Disc 10/a.wav", "Sets/Disc 2/b.wav"].map(song);
+  const { folders } = folderTree(songs, [
+    "Sets/Disc 2",
+    "D:/Radio/Music",
+    "D:/Club/Music",
+    "E:/club/Music",
+    "Sets/",
+  ]);
+  assert.deepEqual(outline(folders), [
+    "Music · D:\\Club",
+    "Music · E:\\club",
+    "Music · Radio",
+    "Sets",
+    "  Disc 2",
+    "  Disc 10",
+  ]);
+});
+
 test("700 folders and 16,000 tracks are quick", () => {
   const songs = Array.from({ length: 16000 }, (_, i) =>
     song(`D:\\Music\\Group ${i % 70}\\Album ${i % 700}\\${i}.flac`),

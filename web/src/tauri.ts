@@ -38,13 +38,17 @@ import {
 import type { Done } from "./decode-worker";
 import {
   cancelImport,
+  cloudSelection,
   closeSample,
   cover,
   fillGrids,
   importFolder,
+  musicChanged,
   openSample,
   prepareEditor,
   preparingMusic,
+  readVirtualDJ,
+  virtualLibrary,
   startMusic,
   timings,
 } from "./music";
@@ -71,6 +75,7 @@ const menu = readMenu(parity);
 music.import = (o) => importFolder(o);
 music.cancel = cancelImport;
 music.cover = cover;
+music.xml = readVirtualDJ;
 
 const utf8 = new TextDecoder();
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -218,15 +223,27 @@ async function deskRequest<T>(
   req: Record<string, unknown>,
 ): Promise<T> {
   checkPreview(name, req);
+  if (name === "control") {
+    const loading = cloudSelection(req.change);
+    if (loading) await loading;
+  }
   if (name === "sample_open") return openSample<T>(req) as Promise<T>;
-  if (name === "analysis" && req.library && typeof req.id === "string")
+  if (
+    (name === "drop_open" || (name === "analysis" && req.library)) &&
+    typeof req.id === "string"
+  )
     await prepareEditor(req.id);
+  if (name === "drop_listen") {
+    const id = (req.preview as { candidate?: { id?: string } })?.candidate?.id;
+    if (id) await prepareEditor(id);
+  }
   if (name === "public_rooms")
     return roomList<T>(req.code as string | undefined);
   if (name === "library") {
     const library = await displayed.read((song_version) =>
       ask<Library>({ ...req, song_version }),
     );
+    virtualLibrary.include(library);
     controllers?.catalog(library.catalog);
     stageLibrary(library);
     return library as T;
@@ -243,6 +260,15 @@ async function deskRequest<T>(
   }
 
   const result = await ask<T>(req);
+  if (name === "control")
+    controllers?.softwareMove(req.change, req.catch === true);
+  if (
+    name === "edit" ||
+    name === "cues" ||
+    name === "playlist" ||
+    name === "analysis"
+  )
+    musicChanged();
   if (
     name === "analysis" &&
     req.action === "pause_work" &&

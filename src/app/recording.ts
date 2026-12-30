@@ -1,3 +1,5 @@
+import { askToEnd } from "../end-request";
+import { onAir } from "../broadcast";
 import { localStorage } from "../window-storage.ts";
 import type { Dispatch, SetStateAction } from "react";
 import { applyPendingLabel } from "../session-label";
@@ -91,6 +93,7 @@ export function recordingCommands(
   }
   async function capture() {
     if (!s) return;
+    if (s.record && (recording.performance || onAir())) return askToEnd();
     await run(
       s.record ? "Saving recording" : "Starting recording",
       async () => {

@@ -2,6 +2,7 @@
   "always": [
     "selecta-setup-v1",
     "selecta-room-name",
+    "selecta-dj-color",
     "selecta-desktop.desk.2.preset",
     "selecta-desktop.desk.2.mode",
     "selecta-desktop.desk.2.controller.mode",
@@ -11,6 +12,8 @@
     "selecta-listen-view",
     "selecta-update-ask",
     "selecta-monitor-venue",
+    "selecta-lighting-looks-v1",
+    "selecta-lighting-profile-v1",
     "selecta-last-room-title-v2",
     "selecta.hiddenTracks.v1"
   ],
@@ -21,6 +24,7 @@
   ],
   "tracks": [
     "selecta-track-tags-v1",
+    "selecta-beatport-listings-v1",
     "selecta-mix-marks-v1",
     "selecta.gridReviews.v1",
     "selecta-drop-offsets-v2",

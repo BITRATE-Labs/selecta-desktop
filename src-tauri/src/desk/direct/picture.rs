@@ -30,9 +30,9 @@ impl Waiting {
         let key = std::mem::take(&mut *self.key);
         #[cfg(test)]
         if let Some(port) = self.local {
-            return Broadcast::local(port, key, self.audio, w, h, format.kbps);
+            return Broadcast::local(port, key, self.audio, w, h, format.fps, format.kbps);
         }
-        Broadcast::start(SERVER, key, self.audio, w, h, 30, format.kbps)
+        Broadcast::start(SERVER, key, self.audio, w, h, format.fps, format.kbps)
     }
 }
 struct Pipeline {
@@ -169,8 +169,11 @@ impl Picture {
             pipe.expire(Instant::now());
         }
     }
+    pub fn fps(&self) -> u32 {
+        self.format.fps
+    }
     pub fn command(&self) -> String {
-        format!("cast {} {}", self.id, self.format.kbps)
+        format!("cast {} {} {}", self.id, self.format.kbps, self.fps())
     }
     /// Only accept messages from the current encoder. Never echo codec errors
     /// or any user data. AVC and its configuration are validated by the sender.

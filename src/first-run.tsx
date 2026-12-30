@@ -17,6 +17,7 @@ import { callBP, type Activity } from "./beatport";
 import { NameStep, saveName } from "./name-step";
 import { Pop } from "./widgets";
 import { SelectaMark } from "./selecta-mark";
+import { candidateBuild } from "./flags";
 import { ThemeChoice } from "./theme";
 import { Icon, type Glyph } from "./icons";
 import { useChoices } from "./control-choices";
@@ -383,7 +384,7 @@ export function FirstRun(props: SetupProps) {
         close={finish}
         heading={
           <h2 className="welcomeHeading">
-            <span>Welcome to</span>{" "}
+            <span>{candidateBuild() ? "Candidate build" : "Welcome to"}</span>{" "}
             <strong>
               <SelectaMark />
               Selecta

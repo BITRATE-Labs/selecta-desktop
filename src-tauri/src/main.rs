@@ -4,6 +4,7 @@ mod art;
 mod audio;
 #[cfg(windows)]
 pub mod broadcast;
+mod candidate;
 mod caption;
 mod clock_guard;
 mod desk;
@@ -307,6 +308,11 @@ fn startup_root(
 ) -> anyhow::Result<Option<(PathBuf, String)>> {
     let (root, qa) = if args.len() == 4 && args[1] == "--lab" {
         let scenario = args[3].to_string_lossy().to_string();
+        if candidate::active() {
+            // An empty scenario keeps the first-run UI, real audio and
+            // the normal profile picker. No lab fixtures or test driver.
+            return Ok(Some((PathBuf::from(&args[2]), String::new())));
+        }
         if scenario == "update-channel" {
             updates::report_channel(&PathBuf::from(&args[2]))?;
             return Ok(None);
@@ -517,6 +523,7 @@ fn claim_window(
     args: &[String],
 ) -> anyhow::Result<Option<LaunchProfile>> {
     if qa.is_empty()
+        && !candidate::active()
         && desk::agent_handoff(
             &selecta_room::profiles::Book::open(&root)?.root(),
             args,
@@ -544,17 +551,16 @@ fn claim_window(
     }))
 }
 
-fn launch() -> anyhow::Result<()> {
-    let args: Vec<_> = env::args_os().collect();
+fn launch(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     let exe = env::current_exe()?;
     let app_dir = exe.parent().unwrap().to_path_buf();
-    let Some((root, qa)) = startup_root(&app_dir, &args)? else {
+    let Some((root, qa)) = startup_root(&app_dir, args)? else {
         return Ok(());
     };
-    if tray::requested(&args) {
+    if tray::requested(args) {
         return tray::run(root, app_dir);
     }
-    let trial = !qa.is_empty();
+    let trial = !qa.is_empty() || candidate::active();
     let initial = invite::argument()?;
     let inbox = root.clone();
     // `--agent-access` sets the remembered agent level, also for a window
@@ -598,7 +604,10 @@ fn launch() -> anyhow::Result<()> {
         part_window,
         camera_frame
     ];
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(test)]
+    let builder = builder.any_thread();
+    let builder = builder
         .manage(profiles.clone())
         .manage(desk)
         .invoke_handler(move |invoke| {
@@ -630,6 +639,21 @@ fn launch() -> anyhow::Result<()> {
 pub(crate) fn context() -> tauri::Context {
     tauri::generate_context!()
 }
+#[test]
+#[ignore = "requires a private desktop and a local stream receiver, see Tests/desk-stream.py"]
+fn rehearse_desk_stream() {
+    let root = PathBuf::from(env::var_os("SELECTA_DESK_STREAM_LAB").expect("missing test root"));
+    assert!(root.is_absolute() && root.join("Input").is_dir());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    launch(&[
+        env::current_exe().unwrap().into_os_string(),
+        "--lab".into(),
+        root.into_os_string(),
+        "look".into(),
+    ])
+    .unwrap();
+}
+
 fn main() {
     if env::args_os()
         .nth(1)
@@ -657,8 +681,16 @@ fn main() {
     if flags::release() && !tray && !lab && !check_files() {
         return;
     }
+    // logs::start creates files, so reserve the fresh root first.
+    if let Err(error) = candidate::initialize(&args) {
+        rfd::MessageDialog::new()
+            .set_title("Selecta candidate")
+            .set_description(format!("{error:#}"))
+            .show();
+        std::process::exit(1);
+    }
     logs::start(tray);
-    if let Err(e) = launch() {
+    if let Err(e) = launch(&args) {
         let msg = format!("Could not start Selecta. {e:#}");
         logs::line(&msg);
         if let Some(folder) = env::args_os()

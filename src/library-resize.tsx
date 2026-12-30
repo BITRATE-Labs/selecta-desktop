@@ -50,31 +50,38 @@ type Drag = {
   saved: number;
   grip: HTMLElement;
 };
-function dividerAxis(side: boolean, stack: boolean, upper: boolean) {
-  if (side)
+function dividerAxis(
+  dock: LibraryPlacement,
+  upper: boolean,
+  waves?: Layout["waveDock"],
+) {
+  const side = dock === "left" || dock === "right";
+  if (side && !upper)
     return {
       key: "libraryWidth",
       min: 20,
       max: 48,
       label: "Resize library width",
+      sign: dock === "right" ? -1 : 1,
     } as const;
-  const label = upper
-    ? "Resize waveforms"
-    : stack
-      ? "Resize library and waveforms"
-      : "Resize library and decks";
-  return stack
-    ? ({ key: "waveHeight", min: 84, max: 360, label } as const)
-    : ({ key: "height", min: 266, max: 750, label } as const);
-}
-function dragDirection(
-  upper: boolean,
-  waveDock: Layout["waveDock"],
-  dock: LibraryPlacement,
-) {
-  return (upper ? waveDock === "below" : dock === "above" || dock === "right")
-    ? -1
-    : 1;
+  // The library edge moves the neighbouring band. The inner divider
+  // sizes the other band. With a side library, waves share the full height.
+  const sign = (side ? waves === "below" : dock === "above") ? -1 : 1;
+  if (waves && (upper ? waves !== dock : waves === dock))
+    return {
+      key: "waveHeight",
+      min: 84,
+      max: 360,
+      sign,
+      label: upper ? "Resize waveforms" : "Resize library and waveforms",
+    } as const;
+  return {
+    key: "height",
+    min: 266,
+    max: 750,
+    sign,
+    label: upper ? "Resize decks" : "Resize library and decks",
+  } as const;
 }
 
 export function LibraryDivider({
@@ -93,9 +100,12 @@ export function LibraryDivider({
   const drag = useRef<Drag | null>(null);
   const preset = useContext(DisplayPreset);
   const stack = mode === "stack" && layout.detail;
-  const side = !upper && (dock === "left" || dock === "right");
-  const { key, min, max, label } = dividerAxis(side, stack, upper);
-  const sign = dragDirection(upper, layout.waveDock, dock);
+  const { key, min, max, label, sign } = dividerAxis(
+    dock,
+    upper,
+    stack ? layout.waveDock : undefined,
+  );
+  const side = key === "libraryWidth";
   const position = (e: { clientX: number; clientY: number }) =>
     side ? e.clientX : e.clientY;
   const size = layout[key];
@@ -113,7 +123,7 @@ export function LibraryDivider({
     }
     const panel = el
       .closest("main")
-      ?.querySelector(stack ? ".stacked" : ".performance");
+      ?.querySelector(key === "waveHeight" ? ".stacked" : ".desk");
     return panel ? panel.getBoundingClientRect().height / scale() : size;
   };
   const stop = () => {
@@ -129,7 +139,7 @@ export function LibraryDivider({
       stop();
       window.removeEventListener("blur", stop);
     };
-  }, [layout.locked, stack, dock, sign]);
+  }, [layout.locked, key, dock, sign]);
   const name = upper ? "resize-waves" : "resize-library";
   if (layout.locked)
     return <div aria-hidden className="divider fixed" data-id={name} />;
@@ -146,7 +156,7 @@ export function LibraryDivider({
       aria-valuetext={
         side
           ? size + "% library"
-          : size + " px " + (stack ? "waveform stack" : "decks")
+          : size + " px " + (key === "waveHeight" ? "waveform stack" : "decks")
       }
       tabIndex={0}
       onPointerDown={(e) => {

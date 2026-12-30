@@ -26,6 +26,7 @@ enum State {
     Ping,
     Pong,
     Roster,
+    Marks,
     Visits,
     Progress,
 }
@@ -36,6 +37,7 @@ impl Kind {
             Msg::Ping(_) => State::Ping,
             Msg::Pong(_) => State::Pong,
             Msg::Roster { .. } => State::Roster,
+            Msg::Marks(_) => State::Marks,
             Msg::Visits(_) => State::Visits,
             Msg::Progress { .. } => State::Progress,
             Msg::History(_) | Msg::Spoken(_) => return Self::History,
@@ -185,7 +187,7 @@ impl Outbox {
                 if fixed
                     && !matches!(
                         p.kind,
-                        Kind::State(State::Roster | State::Visits | State::Progress)
+                        Kind::State(State::Roster | State::Visits | State::Progress | State::Marks)
                     )
                 {
                     break;
@@ -203,7 +205,7 @@ impl Outbox {
             // Large, and one comes with every move. The oldest keeps its
             // turn, so on a slow link one still gets through.
             (
-                Kind::State(State::Roster | State::Visits | State::Progress),
+                Kind::State(State::Roster | State::Visits | State::Progress | State::Marks),
                 [Some((i, _)), Some(_)],
             ) => {
                 q.remove(i);

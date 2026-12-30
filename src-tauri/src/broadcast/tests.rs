@@ -113,17 +113,19 @@ impl Server {
         );
         Self { io, reader }
     }
-    fn headers(&mut self, stream: &Broadcast) {
+    fn headers(&mut self, stream: &Broadcast, fps: u32) {
         let rate = stream.status().audio_kbps;
         assert!(matches!(rate, 192 | 256 | 320));
         let (kind, body) = self.reader.message().unwrap();
         assert_eq!(kind, 18);
-        let expected = [
-            b"audiodatarate".as_slice(),
-            &wire::amf(&[Number(rate.into())]),
-        ]
-        .concat();
-        assert!(body.windows(expected.len()).any(|bytes| bytes == expected));
+        for (name, value) in [
+            ("audiodatarate", rate),
+            ("audiosamplerate", 48000),
+            ("framerate", fps),
+        ] {
+            let expected = [name.as_bytes(), &wire::amf(&[Number(value.into())])].concat();
+            assert!(body.windows(expected.len()).any(|bytes| bytes == expected));
+        }
         assert!(body.starts_with(&wire::amf(&[Text("@setDataFrame"), Text("onMetaData")])));
         assert_eq!(
             self.reader.message().unwrap(),
@@ -343,13 +345,25 @@ fn a_batched_master_delivers_all_of_its_samples_without_silence() {
 }
 
 #[test]
+fn a_lower_frame_rate_reaches_the_mux_with_the_same_audio_format() {
+    let server = listener();
+    let (_tx, rx) = bounded(16);
+    let port = server.local_addr().unwrap().port();
+    let stream = Broadcast::local(port, "fixture".into(), rx, 1280, 720, 15, 3000).unwrap();
+    assert!(stream.video_config(CONFIG));
+    let mut peer = Server::accept(&server, true);
+    peer.headers(&stream, 15);
+    stream.stop();
+}
+
+#[test]
 fn loopback_reconnects_with_fresh_headers_and_a_keyframe_while_audio_keeps_going() {
     let server = listener();
     let (stream, tx) = start(&server);
     assert!(stream.video_config(CONFIG));
     for n in 0..2 {
         let mut peer = Server::accept(&server, true);
-        peer.headers(&stream);
+        peer.headers(&stream, SIZE.fps);
         wait(|| stream.need_keyframe());
         assert!(stream.video(5., false, DELTA));
         assert!(stream.need_keyframe());
@@ -394,7 +408,7 @@ fn changing_encoder_while_live_restarts_only_video_with_the_new_setup() {
     let (stream, _tx) = start(&server);
     assert!(stream.video_config(CONFIG));
     let mut peer = Server::accept(&server, true);
-    peer.headers(&stream);
+    peer.headers(&stream, SIZE.fps);
     wait(|| stream.need_keyframe());
     assert!(stream.video(20_000., true, KEY));
     assert_eq!(peer.next_video()[1], 1);
@@ -428,7 +442,7 @@ fn stopping_during_retry_does_not_affect_a_second_sender() {
     second.video_config(CONFIG);
     drop(incoming(&a));
     let mut peer = Server::accept(&b, true);
-    peer.headers(&second);
+    peer.headers(&second, SIZE.fps);
     wait(|| first.status().retry_ms > 0);
     let weak = Arc::downgrade(&first.shared);
     drop(first);
@@ -445,7 +459,7 @@ fn stopping_a_backpressured_socket_releases_workers_and_never_blocks_the_tap() {
     let (stream, tx) = start(&server);
     stream.video_config(CONFIG);
     let mut peer = Server::accept(&server, true);
-    peer.headers(&stream);
+    peer.headers(&stream, SIZE.fps);
     wait(|| stream.need_keyframe());
     // Stop reading. Send enough to fill both TCP buffers and the send queue.
     let mut frame = vec![0; 1024 * 1024];
@@ -477,7 +491,7 @@ fn send_synthetic_avc_to_local_receiver() {
     let fixture = std::fs::read(std::env::var_os("SELECTA_TEST_AVC").unwrap()).unwrap();
     assert_eq!(&fixture[..3], b"FLV");
     let (tx, rx) = bounded(16);
-    let stream = Broadcast::local(port, "fixture".into(), rx, 1280, 720, 3500).unwrap();
+    let stream = Broadcast::local(port, "fixture".into(), rx, 1280, 720, 30, 3500).unwrap();
     let mut rest = &fixture[13..];
     let mut frames = Vec::new();
     while !rest.is_empty() {

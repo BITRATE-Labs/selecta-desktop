@@ -202,6 +202,18 @@ try {
   // Turning a page brings in the rows read since, without going back.
   await open();
   await rows();
+  for (const [width, height] of [
+    [760, 400],
+    [1440, 900],
+  ]) {
+    await viewport(call, width, height);
+    const gap = await e(`(()=>{
+      const account=document.querySelector("[data-id=bp-account]");
+      const close=account.closest("dialog").querySelector(".modalDismiss");
+      return close.getBoundingClientRect().left-account.getBoundingClientRect().right;
+    })()`);
+    assert.ok(gap >= 8, "Leave space between the account and Close");
+  }
   const title = (n) => e(`${nth(n)}.querySelector("b").textContent`);
   const last = await title(47);
   await arrive();

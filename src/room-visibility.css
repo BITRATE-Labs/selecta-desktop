@@ -1,0 +1,90 @@
+.roomVisibility {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.2rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 1.3rem;
+  --private-color: #bfaaff;
+}
+.roomChoice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: relative;
+  isolation: isolate;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0c1119;
+  max-width: 100%;
+}
+.roomChoice::before {
+  content: "";
+  position: absolute;
+  inset: 3px 50% 3px 3px;
+  border-radius: 3px;
+  background: var(--private-color);
+  pointer-events: none;
+}
+.roomChoice[data-public="true"]::before {
+  transform: translateX(100%);
+  background: var(--accent);
+}
+.visibilityCurrent,
+.roomChoice > button.bare {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--private-color);
+}
+.visibilityCurrent[data-public="true"] {
+  color: var(--accent);
+}
+.roomChoice > button.bare {
+  position: relative;
+  color: var(--muted);
+  padding: 0.4rem 0.95rem;
+  min-height: max(28px, 2.65rem);
+  border: 0;
+  background: transparent;
+  font-weight: 650;
+}
+.roomChoice > button.bare[aria-pressed="false"]:enabled:hover {
+  color: var(--text, #e8eef5);
+  background: #222e3c;
+}
+.roomChoice > button.bare[aria-pressed="true"],
+.roomChoice > button.bare[aria-pressed="true"]:enabled:hover {
+  color: #0a1420;
+  background: transparent;
+}
+.roomChoice:has(:disabled)::before {
+  opacity: 0.45;
+}
+dialog:has(> .visibilityPrompt) {
+  width: min(48rem, 94vw);
+}
+.visibilityPrompt {
+  max-width: 40rem;
+  overflow-wrap: anywhere;
+  margin: 0 0 1.6rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .roomChoice::before {
+    transition:
+      transform 165ms ease-out,
+      background-color 145ms ease-out;
+  }
+  .roomChoice > button.bare {
+    transition: color 110ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  .roomChoice > button.bare[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

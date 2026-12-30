@@ -10,6 +10,7 @@ import {
   wearLogo,
 } from "../../src/shader/stage";
 import { cornerMark } from "../../src/stage-brand";
+import { drawDmx, supportsDmx } from "../../src/dmx";
 import { drawListenerLink } from "../../src/stream-layout";
 import { drawScene } from "../../src/stage-draw";
 import { prepareScene, type LiveProgram } from "../../src/stage-live";
@@ -223,9 +224,23 @@ export class Surface {
       layout.streamPreset &&
       frame.listenerCode
     )
-      drawListenerLink(ctx, frame.listenerCode);
-    if (!target.test && !blocked && settings.logo.mark !== false)
+      drawListenerLink(
+        ctx,
+        frame.listenerCode,
+        frame.listenerJoin,
+        frame.t,
+        music,
+      );
+    else if (!target.test && !blocked && settings.logo.mark !== false)
       cornerMark(ctx, layout, frame.t, music);
+    if (
+      target.stream &&
+      target.venue === "orbit" &&
+      !blocked &&
+      frame.lighting &&
+      supportsDmx(layout)
+    )
+      drawDmx(ctx, frame.lighting, frame.t, true);
     return this.report(layout, frame.t, preview);
   }
 

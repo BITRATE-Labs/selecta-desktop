@@ -1,8 +1,72 @@
-// Only Vault metadata travels through this route. Storage receives encrypted files directly.
+import { findPublic, roomPath } from "../src/room-link.ts";
+import { roomMetadata } from "./metadata.ts";
+
+// Only look at listed rooms. The direct lookup also includes unlisted rooms.
+async function listedRoom(code) {
+  try {
+    const response = await fetch(
+      "https://selecta-rooms.basicbit.net/v1/rooms",
+      {
+        signal: AbortSignal.timeout(600),
+        redirect: "error",
+        cache: "no-store",
+      },
+    );
+    if (!response.ok) return;
+    const { rooms } = await response.json();
+    if (!Array.isArray(rooms)) return;
+    return findPublic(rooms, code);
+  } catch {
+    // Room access still works when the directory or preview times out.
+  }
+}
+
+async function roomPage(request, env, path, target) {
+  const head = request.method === "HEAD";
+  // A browser looks up the room itself. Never hold up a listener for an unfurl.
+  const navigate = request.headers.get("sec-fetch-mode") === "navigate";
+  const [asset, room] = await Promise.all([
+    env.ASSETS.fetch(new Request(new URL("/", request.url))),
+    head || navigate ? undefined : listedRoom(target.code),
+  ]);
+  if (!asset.ok || !asset.headers.get("content-type")?.includes("text/html"))
+    return asset;
+
+  const headers = new Headers(asset.headers);
+  for (const name of [
+    "Content-Length",
+    "Content-Encoding",
+    "ETag",
+    "Last-Modified",
+    "Accept-Ranges",
+  ])
+    headers.delete(name);
+  headers.set("Cache-Control", "no-store, no-transform");
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  if (head) return new Response(null, { headers });
+  const html = await asset.text();
+  return new Response(
+    html.replace(/<!--selecta-card-->[\s\S]*?<!--\/selecta-card-->/, () =>
+      roomMetadata(path, target.view, room),
+    ),
+    { headers },
+  );
+}
+
 export default {
   async fetch(request, env) {
     const { origin, pathname, search } = new URL(request.url);
+    const read = request.method === "GET" || request.method === "HEAD";
+    if (origin === "http://selecta.basicbit.net")
+      return read
+        ? Response.redirect(
+            "https://selecta.basicbit.net" + pathname + search,
+            308,
+          )
+        : new Response(null, { status: 403 });
     if (!pathname.startsWith("/api/vault/")) {
+      const target = read && roomPath(pathname);
+      if (target) return roomPage(request, env, pathname, target);
       const asset = await env.ASSETS.fetch(request);
       // Old tabs can request an entry file removed by an atomic deployment.
       // Never send a login page or SPA fallback as a JavaScript module.
@@ -23,6 +87,8 @@ export default {
       }
       return asset;
     }
+    // Own uploads go straight to storage. Friend playback uses bounded,
+    // authorized parts so storage credentials never go to a friend.
     const headers = {
       "Cache-Control": "no-store",
       "Content-Type": "application/json",
@@ -30,15 +96,16 @@ export default {
     };
     const refuse = (status) => new Response("{}", { status, headers });
     const action = pathname.slice("/api/vault/".length);
-    const route = new Map([
-      ["connect", "https://trackselecta.com/api/mcp/connect"],
-      ["status", "/api/key/login/status"],
-      ["account", "/api/key/context"],
-      ["revoke", "/api/key/revoke"],
-      ["list", "/api/vault/list"],
-      ["private", "/api/vault/private"],
-      ["download", "/api/vault/download"],
-    ]).get(action);
+    const route =
+      new Map([
+        ["connect", "https://trackselecta.com/api/mcp/connect"],
+        ["status", "/api/key/login/status"],
+        ["account", "/api/key/context"],
+        ["revoke", "/api/key/revoke"],
+        ["list", "/api/vault/list"],
+        ["private", "/api/vault/private"],
+        ["download", "/api/vault/download"],
+      ]).get(action) ?? libraryRoutes.get(action)?.path;
     if (!route || search) return refuse(404);
     if (
       request.method !== "POST" ||
@@ -47,7 +114,9 @@ export default {
     )
       return refuse(403);
     const length = Number(request.headers.get("content-length"));
-    const limit = action === "private" ? 256 * 1024 : 2048;
+    const limit =
+      libraryRoutes.get(action)?.limit ??
+      (action === "private" ? 256 * 1024 : 2048);
     if (!Number.isInteger(length) || length <= 0 || length > limit)
       return refuse(413);
     try {
@@ -128,10 +197,57 @@ async function sessionCookie(request, secret, tab, headers) {
 
 const alphabet =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const vaultScopes = (scopes, upload) =>
+// No generic account proxy. In particular a playlist grant cannot grant another
+// person access, discover members or connect to a group through this tab.
+const libraryRoutes = new Map([
+  ...["list", "update", "identify", "request"].map((op) => [
+    "friend-room-" + op,
+    {
+      path: "/api/friends/rooms/" + op,
+      friend: true,
+      write: op === "update" || op === "request",
+      limit: 2048,
+    },
+  ]),
+  ...["state", "set", "list", "match", "play"].map((op) => [
+    "friend-" + op,
+    {
+      path: "/api/friends/vault/" + op,
+      friend: true,
+      write: op === "set",
+      limit: op === "match" ? 64 * 1024 : op === "list" ? 8192 : 4096,
+    },
+  ]),
+  ["playlists", { path: "/api/playlists/list", limit: 12 * 1024 }],
+  ["playlist", { path: "/api/playlists/get", limit: 2048 }],
+  ["create", { path: "/api/playlists/create", limit: 256 * 1024, write: true }],
+  ["edit", { path: "/api/playlists/edit", limit: 256 * 1024, write: true }],
+  ["trash", { path: "/api/playlists/setDeleted", limit: 2048, write: true }],
+  ["preparation", { path: "/api/preparation/read", limit: 8 * 1024 }],
+  ["sources", { path: "/api/research/sources", limit: 2048 }],
+  [
+    "save-preparation",
+    { path: "/api/preparation/save", limit: 132 * 1024, write: true },
+  ],
+]);
+const libraryReads = ["playlists:read", "library:read"];
+const libraryWrites = ["playlists:write", "library:write"];
+const requestedScopes = (upload, sync) => [
+  "vault:read",
+  ...(upload ? ["vault:write"] : []),
+  ...(sync
+    ? [
+        ...libraryReads,
+        ...libraryWrites,
+        "friends:read",
+        ...(upload ? ["friends:write"] : []),
+      ]
+    : []),
+];
+const vaultScopes = (scopes, upload, sync) =>
   Array.isArray(scopes) &&
   scopes.includes("vault:read") &&
-  scopes.every((s) => s === "vault:read" || (upload && s === "vault:write"));
+  scopes.every((s) => requestedScopes(upload, sync).includes(s));
 
 async function vault(request, env, action, route, headers, refuse, limit) {
   if (
@@ -177,10 +293,12 @@ async function beginApproval(request, route, context) {
   if (
     !input ||
     typeof input.upload !== "boolean" ||
-    Object.keys(input).some((k) => k !== "upload")
+    (input.sync !== undefined && typeof input.sync !== "boolean") ||
+    Object.keys(input).some((k) => k !== "upload" && k !== "sync")
   )
     return refuse(400);
   const upload = input.upload;
+  const sync = input.sync === true;
   const key =
     "sk_" +
     [...crypto.getRandomValues(new Uint8Array(40))]
@@ -195,14 +313,14 @@ async function beginApproval(request, route, context) {
     prefix: key.slice(0, 11),
     name: "Selecta in this browser",
     client: "desktop",
-    scopes: upload ? ["vault:read", "vault:write"] : ["vault:read"],
+    scopes: requestedScopes(upload, sync),
   });
   const result = await upstream(route, undefined, body);
   if (!result.ok) return refuse(result.status);
-  return showApproval(result, key, upload, context);
+  return showApproval(result, { key, upload, sync }, context);
 }
 
-async function showApproval(result, key, upload, { cookie, answer, refuse }) {
+async function showApproval(result, grant, { cookie, answer, refuse }) {
   const { deviceCode, userCode, token, convexUrl, scopes } =
     await result.json();
   if (
@@ -214,10 +332,10 @@ async function showApproval(result, key, upload, { cookie, answer, refuse }) {
     typeof token !== "string" ||
     token.length > 1024 ||
     !/^[\w-]+\.[\w-]+$/.test(token) ||
-    !vaultScopes(scopes, upload)
+    !vaultScopes(scopes, grant.upload, grant.sync)
   )
     return refuse(502);
-  await cookie.save({ key, device: deviceCode, upload }, pendingLifetime);
+  await cookie.save({ ...grant, device: deviceCode }, pendingLifetime);
   return answer({ userCode, token });
 }
 
@@ -227,15 +345,28 @@ async function acceptGrant(result, { cookie, session, answer, refuse }) {
   if (
     typeof memberId !== "string" ||
     !memberId ||
-    !vaultScopes(scopes, session.upload)
+    !vaultScopes(scopes, session.upload, session.sync)
   )
     return refuse(403);
   const write = scopes.includes("vault:write");
-  await cookie.save({ key, upload: write }, activeLifetime);
+  const readable = libraryReads.every((s) => scopes.includes(s));
+  const sync = readable
+    ? libraryWrites.every((s) => scopes.includes(s))
+      ? "edit"
+      : "read"
+    : undefined;
+  const friends = scopes.includes("friends:read")
+    ? write && scopes.includes("friends:write")
+      ? "edit"
+      : "read"
+    : undefined;
+  await cookie.save({ key, upload: write, sync, friends }, activeLifetime);
   return answer({
     name:
       typeof displayName === "string" ? displayName.trim().slice(0, 80) : "",
     write,
+    sync,
+    friends,
   });
 }
 
@@ -245,11 +376,16 @@ async function useGrant(request, route, action, context, limit) {
   if (action === "revoke") cookie.clear();
   else if (read !== !!session.device) return refuse(401);
   if (action === "private" && !session.upload) return refuse(403);
+  const library = libraryRoutes.get(action);
+  const permitted = library?.friend ? session.friends : session.sync;
+  if (library && (!permitted || (library.write && permitted !== "edit")))
+    return refuse(403);
   const key = action === "status" ? session.device : session.key;
   let body;
   if (!read) {
     body = action === "revoke" ? "{}" : await request.arrayBuffer();
     if (body.byteLength > limit) return refuse(413);
+    if (library && !personalRequest(action, body)) return refuse(400);
   }
   const result = await upstream(
     "https://upbeat-cormorant-912.convex.site" + route,
@@ -257,6 +393,18 @@ async function useGrant(request, route, action, context, limit) {
     body,
   );
   return grantReply(result, action, context);
+}
+
+function personalRequest(action, body) {
+  try {
+    const args = JSON.parse(new TextDecoder().decode(body));
+    if (!args || typeof args !== "object" || Array.isArray(args)) return false;
+    if (action === "playlists")
+      return args.kind === "owned" || args.kind === "trash";
+    return !("groupId" in args);
+  } catch {
+    return false;
+  }
 }
 
 async function grantReply(result, action, context) {
@@ -271,5 +419,19 @@ async function grantReply(result, action, context) {
   }
   if (action === "account") return acceptGrant(result, context);
   if (action === "revoke") return answer({});
+  if (action === "friend-play") {
+    const reply = new Headers(headers);
+    reply.set("Content-Type", "application/octet-stream");
+    for (const name of [
+      "X-Selecta-Format",
+      "X-Selecta-Size",
+      "X-Selecta-Next",
+    ]) {
+      const value = result.headers.get(name);
+      if (!value) return refuse(502);
+      reply.set(name, value);
+    }
+    return new Response(result.body, { headers: reply });
+  }
   return new Response(result.body, { headers });
 }

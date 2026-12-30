@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { browser, collector, compare, serve } from "./cdp.mjs";
+import { controlId } from "../src/room-link.ts";
 
 const root = join(import.meta.dirname, "..");
 const seconds = Number(process.argv[2] ?? 300);
@@ -220,10 +221,62 @@ try {
       await A.call("Page.navigate", { url: link });
       await until(
         A,
-        "document.querySelector('.room.simple .start')?.textContent === 'Start listening'",
+        "document.querySelector('.room .start')?.textContent === 'Start listening'",
       );
       await click(A, ".start");
       await live(A, 30000);
+      const inline = async (open) => {
+        await until(
+          A,
+          `document.querySelector('[data-id=track-details]')?.ariaExpanded === "${open}"`,
+        );
+        await A.evaluate(
+          "window.keptPlayer = document.querySelector('.listenWaves'); true",
+        );
+        await click(A, "[data-id=track-details]");
+        await until(
+          A,
+          `document.querySelector('[data-id=track-details]')?.ariaExpanded === "${!open}"`,
+        );
+        if (
+          !(await A.evaluate(
+            "!!keptPlayer && keptPlayer === document.querySelector('.listenWaves') && !document.querySelector('dialog[open]')",
+          ))
+        )
+          throw Error("Track details interrupted anonymous playback");
+      };
+      await inline(false);
+      const checkbox = ".showDjCursors input";
+      const pointer = '!!document.querySelector(".spectatorCursors .pressed")';
+      await until(
+        A,
+        "!!document.querySelector('.showDjCursors input')?.checked",
+      );
+      say("pointer " + controlId("a.play"));
+      await until(A, pointer);
+      await click(A, checkbox);
+      await until(A, "!(" + pointer + ")");
+      say("cursors off");
+      await until(A, "!document.querySelector('.showDjCursors')");
+      say("cursors on");
+      await until(
+        A,
+        "document.querySelector('.showDjCursors input')?.checked === false",
+      );
+      await click(A, checkbox);
+      if (await A.evaluate(pointer))
+        throw Error("The guest saw a stale cursor after a room reset");
+      say("pointer " + controlId("mixer"));
+      await until(A, pointer);
+      await live(A);
+      await A.shot("listener-track-details");
+      await click(A, ".room header button");
+      await until(A, "!!document.querySelector('.home')");
+      await A.call("Page.navigate", { url: origin + "/d/" + short });
+      await until(A, "!!document.querySelector('.room .start')");
+      await click(A, ".start");
+      await live(A, 30000);
+      await inline(true);
       await click(A, ".room header button");
       await until(A, "!!document.querySelector('.home')");
       // Previously shared radio fragments still start by themselves.
@@ -293,7 +346,10 @@ try {
   await step("anonymous reactions stay on the same connection", async () => {
     const from = hostLog.length;
     const t = Date.now();
+    await click(A, "[data-id=listen-react]");
+    await until(A, "!!document.querySelector('.listenerPicker:popover-open')");
     await click(A, "[data-id=react-fire]");
+    await until(A, "!document.querySelector('.listenerPicker:popover-open')");
     const line = await hostLine(/^REACTED Fire\s*$/, 20000, from);
     const reacted_ms = Date.now() - t;
     if (await A.evaluate("!!document.querySelector('dialog.nameGate[open]')"))
@@ -302,6 +358,20 @@ try {
     await A.shot("03-reacted");
     await delay(3000);
     await A.shot("03b-bubble-gone");
+    if (!deployed) {
+      const beforeDeck = hostLog.length;
+      await click(A, "[data-id=listen-react]");
+      await until(A, "!!document.querySelector('[data-id=react-deck-0]')");
+      await click(A, "[data-id=react-deck-0]");
+      if (await A.evaluate("!!document.querySelector('.djMessages')"))
+        throw Error("Listener has DJ message controls");
+      await click(A, "[data-id=react-heart]");
+      await hostLine(/^DECK_REACTION 0 Heart\s*$/, 20000, beforeDeck);
+      await until(
+        A,
+        "document.querySelector('.listenReactions').textContent.includes('1 ❤️')",
+      );
+    }
     return { host: line, reacted_ms };
   });
   let declinedAt = 0;

@@ -9,6 +9,7 @@ import { rowOf, type Row } from "./elsewhere";
 import { sharedTracks } from "./sharing";
 import { computerTracks } from "./computers";
 import { isComputer } from "./computer-rows";
+import { cloudReference } from "./playable-sources";
 import { hasFiles, importDrop, dropSummary } from "./explorer";
 import { exactId } from "./rekordbox";
 import { freeName, playlistName, type Playlist } from "./music";
@@ -186,12 +187,12 @@ async function resolve(selection: Song[]) {
   const songs = selection.map(originalRow);
   const rows: Row[] = [];
   for (const t of songs) {
-    if (t.vaultEntry) {
-      const { fetchVaultTrack } = await import("./vault-state");
-      rows.push([(await fetchVaultTrack(t)).id, {}]);
+    if (t.vaultEntry || t.friendPlay) {
+      const [id, label] = rowOf(t);
+      rows.push([await cloudReference(t, id), label]);
     } else rows.push(elsewhere(t) ? rowOf(t) : [await exactId(t.id), {}]);
   }
-  const own = songs.some(elsewhere)
+  const own = songs.some((t) => elsewhere(t) || t.friendPlay || t.vaultEntry)
     ? await send<(string | null)[]>("playlist", { action: "own", rows })
     : rows.map(([id]) => id);
   return {

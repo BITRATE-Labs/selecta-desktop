@@ -1,4 +1,5 @@
 import { energyFit, indirectPairs } from "./pair-network.ts";
+import { artistNetwork, localCredit } from "./artist-network.ts";
 import type { Song } from "./api";
 import type { Badge, HistoryFilter, KeyMode } from "./discovery";
 import { genres, keyWeight, type Group } from "./mix-marks.ts";
@@ -18,6 +19,10 @@ export type PlaylistOptions = {
 
 type Songs = Map<string, Song>;
 type Identity = (id: string) => string;
+
+function recordingKey(song: Song) {
+  if (song.title && song.artist) return recording(song);
+}
 
 // A playlist keeps individual occurrences, including alternate encodes that
 // the collection has already collapsed. Apply its same identity rules here.
@@ -40,7 +45,7 @@ function identities(
   function remember(song: Song) {
     const id = file(song.recordingId ?? song.fileId ?? song.id);
     const path = recordingPath(song);
-    const key = recording(song);
+    const key = recordingKey(song);
     const canonical =
       aliases.get(id) ??
       (path && copies.get(path)) ??
@@ -193,7 +198,7 @@ function harmonies(key: string, mode: KeyMode = "normal") {
 function tags(song: Song) {
   const tags = [{ token: "", reason: "", weight: 0 }];
   const seen = new Set<string>();
-  function add(text: string, artist: boolean) {
+  function add(text: string) {
     const name = text.trim().normalize("NFC").toLowerCase();
     if (
       !name ||
@@ -202,18 +207,12 @@ function tags(song: Song) {
       )
     )
       return;
-    const token = (artist ? "a" : "g") + name;
-    if (seen.has(token)) return;
-    seen.add(token);
-    tags.push({
-      token,
-      reason: artist ? "Same artist" : text,
-      weight: artist ? 12 : 21,
-    });
+    if (seen.has(name)) return;
+    seen.add(name);
+    tags.push({ token: name, reason: text, weight: 21 });
   }
-  for (const tag of song.tagGroups ?? []) add(tag.name, false);
-  for (const genre of genres(song.meta?.Genre)) add(genre, false);
-  for (const artist of (song.artist ?? "").split(/[,;&]/)) add(artist, true);
+  for (const tag of song.tagGroups ?? []) add(tag.name);
+  for (const genre of genres(song.meta?.Genre)) add(genre);
   return tags;
 }
 
@@ -329,7 +328,9 @@ function explain(fit: NonNullable<ReturnType<typeof musicalFit>>, song: Song) {
   const pace =
     factor === 2 ? " double-time" : factor === 0.5 ? " half-time" : "";
   return [
-    seed.title && "With " + seed.title + (count > 1 ? " +" + (count - 1) : ""),
+    localCredit(seed) &&
+      seed.title &&
+      "With " + seed.title + (count > 1 ? " +" + (count - 1) : ""),
     tag,
     pitch,
     factor && tempo(song.marks.bpm) + " BPM" + pace,
@@ -340,6 +341,10 @@ function explain(fit: NonNullable<ReturnType<typeof musicalFit>>, song: Song) {
 
 type Recommendation = { score: number; reason: string; badge?: Badge };
 
+function label(song: Song) {
+  return (localCredit(song) && song.title) || "a playlist track";
+}
+
 function prior(pair: Pairs, marked?: Set<Song>): Recommendation | undefined {
   if (marked) {
     const seed = Array.from(marked).sort((a, b) => a.id.localeCompare(b.id))[0];
@@ -348,22 +353,25 @@ function prior(pair: Pairs, marked?: Set<Song>): Recommendation | undefined {
     // Give each distinct marked partner a full vote, even for untagged tracks.
     return {
       score: 96 * marked.size,
-      reason: "Marked mix with " + (seed.title || "a playlist track") + more,
+      reason: "Marked mix with " + label(seed) + more,
       badge: "marked",
     };
   }
   if (pair.live)
     return {
       score: 55,
-      reason: "Played live with " + pair.live.title,
+      reason: "Played live with " + label(pair.live),
       badge: "livePair",
     };
   if (pair.recorded)
-    return { score: 36, reason: "Recorded double with " + pair.recorded.title };
+    return {
+      score: 36,
+      reason: "Recorded double with " + label(pair.recorded),
+    };
   if (pair.practiced)
     return {
       score: 18,
-      reason: "Practiced with " + pair.practiced.title,
+      reason: "Practiced with " + label(pair.practiced),
       badge: "practicedPair",
     };
 }
@@ -372,17 +380,19 @@ function suggestion(
   song: Song,
   fit: ReturnType<typeof musicalFit>,
   known?: Recommendation,
+  credit?: Recommendation,
 ): Recommendation | undefined {
-  if (!fit) return known;
-  const energy = energyFit(fit.seed.energy, song.energy);
-  const score = fit.score + energy;
+  const energy = fit ? energyFit(fit.seed.energy, song.energy) : 0;
+  const score = (fit?.score ?? 0) + energy + (credit?.score ?? 0);
   if (known) return { ...known, score: known.score + score };
+  if (!fit) return credit;
   const suffix = energy
     ? energy === 5
       ? " · Same energy"
       : " · Similar energy"
     : "";
-  return { score, reason: explain(fit, song) + suffix };
+  const prefix = credit ? credit.reason + " · " : "";
+  return { score, reason: prefix + explain(fit, song) + suffix };
 }
 
 export function recommendPlaylist(
@@ -401,6 +411,8 @@ export function recommendPlaylist(
     seedCount: seeds.size,
   };
   if (!seeds.size) return { ...result, rows: [] as Song[] };
+  const candidates = distinct(rows, files, true);
+  const artists = artistNetwork(candidates.values(), seeds.values());
   const index = indexSeeds(seeds);
   const history = connections(seeds, files.identity, options);
   const marked = markedPartners(seeds, files.identity, options.groups);
@@ -413,13 +425,17 @@ export function recommendPlaylist(
     playlist: true,
   });
   const ranked = [];
-  for (const [id, song] of distinct(rows, files, true)) {
+  for (const [id, song] of candidates) {
     if (seeds.has(id)) continue;
     const pair = history(id);
     if (!pair) continue;
     const known = prior(pair, marked.get(id)) ?? related.get(id);
     const fit = musicalFit(index, song, options.keyMode);
-    const pick = suggestion(song, fit, known);
+    const credit = artists(song);
+    // An artist connection alone cannot override incompatible tagged tempos.
+    if (!fit && !known && credit && !nearby(index.get("/")!, taggedBpm(song)))
+      continue;
+    const pick = suggestion(song, fit, known, credit);
     if (!pick) continue;
     reasons.set(song.id, pick.reason);
     if (pick.badge) badges.set(song.id, pick.badge);

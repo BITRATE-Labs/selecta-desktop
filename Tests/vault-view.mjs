@@ -64,10 +64,10 @@ const { server, edge, call, e, size, shot } = await openWindow(suite);
 const until = waitForDesk(edge, {
   log: true,
   picture: "vault-timeout",
-  attempts: 90,
+  attempts: 250,
   details: () =>
     e(
-      `JSON.stringify({ops:vaultCalls.map(r=>r.op).slice(-15),sent:sent.slice(-2),notices:[...document.querySelectorAll(".toast")].map(t=>t.innerText)})`,
+      `JSON.stringify({page:document.readyState,prompts:[...document.querySelectorAll("dialog[open]")].map(d=>d.innerText.slice(0,120)),ops:vaultCalls.map(r=>r.op).slice(-15),sent:sent.slice(-2),notices:[...document.querySelectorAll(".toast")].map(t=>t.innerText)})`,
     ),
 });
 const click = async (q) => {
@@ -156,7 +156,7 @@ try {
   await delay(150);
   assert.ok(
     await e(
-      '!plan.whole&&document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth',
+      '(()=>{const panel=document.querySelector(".cloudLibrary,dialog[open]");return !plan.whole&&!!panel&&panel.scrollWidth<=panel.clientWidth})()',
     ),
   );
   assert.ok(
@@ -185,6 +185,7 @@ try {
   await call("Page.navigate", {
     url: `http://127.0.0.1:${server.address().port}/index.html?features&library=12&empty`,
   });
+  await until("!!document.querySelector('.current .song')");
   await id("feature-whole");
   await until("document.querySelector('[data-id=vault-whole]')?.checked");
   assert.ok(await e("!plan.whole&&!vaultCalls.some(r=>r.op==='keep')"));

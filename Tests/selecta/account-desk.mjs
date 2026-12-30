@@ -7,6 +7,7 @@ export const song = {
   artist: "Fixture",
   path: "example.wav",
   seconds: 1,
+  marks: {},
 };
 export const library = {
   songs: [song],

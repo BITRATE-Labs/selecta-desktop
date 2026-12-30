@@ -15,7 +15,7 @@ import {
 import { Icon } from "./icons";
 import { useBroadcastActive } from "./broadcast";
 import { restartWarning, updateButton } from "./shell-rules";
-import { acceptUpdate } from "./update-approval";
+import { acceptUpdate, localSession, updateBlock } from "./update-approval";
 import { Pop } from "./widgets";
 import "./updates.css";
 
@@ -193,28 +193,18 @@ function askAtLaunch(on: boolean) {
     complain(e);
   }
 }
-/** What a restart would stop. Empty restarts right away. */
-function restartStops(s: Snapshot) {
-  const room = s.room?.role !== "solo" && !s.review ? s.room : undefined;
-  const g = room?.group;
-  return restartWarning(
-    s.view.board.decks.some((d) => d.playing),
-    !!s.record && !s.recordings?.automatic,
-    !room
-      ? "solo"
-      : g?.timing.leader === room.role && g.people.length > 1
-        ? "keeper"
-        : "member",
-  );
-}
-async function restart(whenIdle: boolean) {
-  put({ restarting: true });
+async function restart(
+  digest: string,
+  endSession?: ReturnType<typeof localSession>,
+) {
+  put({ restarting: true, failure: undefined });
   try {
-    await send("updates", { action: "restart", whenIdle });
+    await send("updates", { action: "restart", digest, endSession });
     // The usual close path: the room clock guard and recording flush.
     await invoke("caption", { action: "close" });
   } catch (e) {
-    complain(e);
+    put({ restarting: false, failure: String(e) });
+    return;
   }
   // Still here: the close guard kept the window open, or the restart failed.
   window.setTimeout(() => put({ restarting: false }), 4000);
@@ -222,6 +212,7 @@ async function restart(whenIdle: boolean) {
 function useUpdateApproval(
   state: UpdateState | undefined,
   quiet: boolean,
+  blocked: boolean,
   close: () => void,
 ) {
   const [wanted, want] = useState(false);
@@ -237,8 +228,8 @@ function useUpdateApproval(
     return () => {
       approved.current = false;
     };
-  }, [close, digest, visible, quiet, state?.policy]);
-  async function update() {
+  }, [close, digest, visible, quiet, blocked, state?.policy]);
+  async function update(duringSession: boolean) {
     if (!digest) return;
     warn("");
     want(true);
@@ -246,9 +237,10 @@ function useUpdateApproval(
     try {
       await acceptUpdate(digest, {
         transfer: task,
+        duringSession,
         approved: () => (approved.current ? store.state : undefined),
-        prepare: (digest) => run("prepare", { digest }),
-        restart: () => restart(true),
+        prepare: (digest) => run("prepare", { digest, duringSession }),
+        restart: () => restart(digest),
       });
     } catch (e) {
       warn(String(e));
@@ -280,24 +272,10 @@ function UpdateProgress({
   );
 }
 
-function offerWarning(
-  s: Snapshot,
-  streaming: boolean | undefined,
-  ready: boolean,
-  blocked: boolean,
-) {
-  if (streaming) return "Stop the VRCDN stream before updating.";
-  if (streaming === false && blocked) {
-    if (s.review) return "Return to the decks before updating.";
-    const steps = [];
-    if (s.view.board.decks.some((d) => d.playing)) steps.push("stop playback");
-    if (s.record) steps.push("finish recording");
-    if (s.room && (s.room.group || s.room.role !== "solo"))
-      steps.push("leave the room");
-    if (steps.length)
-      return "To update, " + new Intl.ListFormat("en").format(steps) + ".";
-  }
-  return ready && !blocked ? restartStops(s) : "";
+// The confirmation can appear on open or replace download progress.
+function focusCancel(el: HTMLButtonElement | null) {
+  el?.setAttribute("autofocus", "");
+  if (el?.closest("dialog[open]")) el.focus();
 }
 
 /** Opens by itself at launch, and from the title bar. */
@@ -312,12 +290,32 @@ export function UpdateOffer({
 }) {
   const { state, restarting, failure } = useUpdates();
   const streaming = useBroadcastActive();
-  const { wanted, error, update } = useUpdateApproval(state, quiet, close);
+  const block = updateBlock(s, streaming);
+  const { wanted, error, update } = useUpdateApproval(
+    state,
+    quiet,
+    !!block,
+    close,
+  );
   if (!state?.update) return null;
+  const { digest } = state.update;
   const ready = state.pending;
   const busy = wanted || restarting;
-  const blocked = streaming !== false || (!ready && !quiet);
-  const warning = offerWarning(s, streaming, ready, blocked);
+  const session = localSession(s);
+  const confirm = ready && !!session && !block;
+  const warning =
+    block ||
+    (session &&
+      (ready
+        ? restartWarning(
+            s.view.board.decks.some((d) => d.playing),
+            s.record
+              ? s.recordings?.automatic
+                ? "background"
+                : "manual"
+              : undefined,
+          )
+        : "Your session can continue during the download. Selecta will ask before restarting."));
   const message = error || failure;
   return (
     <Pop
@@ -333,7 +331,14 @@ export function UpdateOffer({
           <p className="updateSummary">{state.update.notes}</p>
         )}
         {!state.update.compatible && <OldRooms />}
-        {warning && <p>{warning}</p>}
+        {warning && (
+          <p role="status" className={confirm ? "updateSummary" : undefined}>
+            {warning}
+          </p>
+        )}
+        {confirm && (
+          <p>If you cancel, the update will wait until the next launch.</p>
+        )}
         {message && (
           <p role="alert" className="amber">
             {message}
@@ -341,25 +346,37 @@ export function UpdateOffer({
         )}
         <UpdateProgress state={state} busy={busy} restarting={restarting} />
         <div className="updateActions">
-          <label className="check">
-            <input
-              type="checkbox"
-              data-id="update-dont-ask"
-              defaultChecked={!asksAtLaunch()}
-              onChange={(e) => askAtLaunch(!e.target.checked)}
-            />
-            Don’t ask again
-          </label>
-          <button className="bare" disabled={restarting} onClick={close}>
-            Not now
+          {!confirm && (
+            <label className="check">
+              <input
+                type="checkbox"
+                data-id="update-dont-ask"
+                defaultChecked={!asksAtLaunch()}
+                onChange={(e) => askAtLaunch(!e.target.checked)}
+              />
+              Don’t ask again
+            </label>
+          )}
+          <button
+            key={confirm ? "cancel" : "later"}
+            ref={confirm ? focusCancel : undefined}
+            className="bare"
+            disabled={restarting}
+            onClick={close}
+          >
+            {confirm ? "Cancel" : "Not now"}
           </button>
           <button
+            key={confirm ? "confirm" : "update"}
             className="primary"
             data-id="update-now"
-            disabled={busy || blocked}
-            onClick={() => void (ready ? restart(quiet) : update())}
+            data-agent-secret={confirm || undefined}
+            disabled={busy || !!block}
+            onClick={() =>
+              void (ready ? restart(digest, session) : update(!!session))
+            }
           >
-            {ready ? "Restart" : "Update"}
+            {ready && !confirm ? "Restart" : "Update"}
           </button>
         </div>
       </div>
@@ -472,7 +489,12 @@ function UpdateOptions({
                 className="primary"
                 data-id="update-prepare"
                 disabled={busy || streaming !== false}
-                onClick={() => void start("prepare", { digest: update.digest })}
+                onClick={() =>
+                  void start("prepare", {
+                    digest: update.digest,
+                    duringSession: true,
+                  })
+                }
               >
                 Update on next launch
               </button>
@@ -517,7 +539,7 @@ export function AboutSelecta({
     await send("repository_page").catch((e) => setLinkError(String(e)));
   }
   return (
-    <Pop title="About Selecta" close={close} closeId="about-close">
+    <Pop title="About Selecta" close={close} closeId="about-close" scrollBody>
       <section className="updatePanel">
         <div className="updateBuilds" data-id="update-build">
           <SelectaMark className="aboutMark" />

@@ -208,7 +208,7 @@ export function DraftMonitor({
         onMusic={desk.onMusic}
       />
       {desk.draft.streamPreset && desk.listener.code && (
-        <ListenerPreview code={desk.listener.code} />
+        <ListenerPreview code={desk.listener.code} join={desk.listener.join} />
       )}
     </>
   );

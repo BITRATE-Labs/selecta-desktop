@@ -32,16 +32,19 @@ export function playlistTracks(
   return out;
 }
 
-// Older libraries can contain iTunes playback data from an ID3 comment.
-// Only suppress a complete machine record in the imported field.
+// Older libraries can contain player data or a store receipt. Match only
+// the entire imported field, never a DJ's note or a longer comment.
+const receipt = /^purchased\s+at\s+(?:www\.)?beatport(?:\.com)?\.?$/i;
 const timing = /^(?:[\da-f]{8}\s+){3}[\da-f]{16}(?:\s+[\da-f]{8}){8}$/i;
 const level = /^[\da-f]{8}(?:\s+[\da-f]{8}){9}$/i;
 export function importedComment(song: Song) {
   const value = song.meta?.Comments;
   if (!value) return "";
-  if (value.length < 89) return value;
   const text = value.trim();
-  return timing.test(text) || level.test(text) ? "" : value;
+  return receipt.test(text) ||
+    (text.length >= 89 && (timing.test(text) || level.test(text)))
+    ? ""
+    : value;
 }
 
 export function noteText(song: Song, playlist: boolean) {

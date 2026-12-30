@@ -1,4 +1,4 @@
-// The real panel and its three job hooks, with a local in-memory desk.
+// The real panel and its job hooks, with a local in-memory desk.
 import assert from "node:assert/strict";
 import console from "node:console";
 import { build } from "esbuild";
@@ -46,6 +46,11 @@ await component(
         if (kind==="request" && req.cmd==="selecta_vault") {
           if (req.op==="plan" && !req.edit)
             return req.member==="saved" ? {...plan,paused:true} : plan;
+          if (req.op==="plan" && req.member==="saved" &&
+              JSON.stringify(req.edit)==='{"paused":false}') {
+            calls.push("saved:false");
+            return plan;
+          }
           // Leave the simulated listing in flight until the browser closes.
           if (req.op==="list") return new Promise(()=>{});
           if (req.op==="hold_sync") return void calls.push("vault:"+req.paused);
@@ -73,7 +78,7 @@ await component(
         return [x,y,width,height];
       };
       window.layout = () => [byId("left"),byId("right"),
-        byId("stem-activity") || byId("background-work"),document.querySelector(".vaultSlot")].map(rect);
+        byId("background-work")].map(rect);
       window.unchanged = () => s.view.board.decks[0]===deck && deck.playing && !plan.paused &&
         !localStorage.length && !sessionStorage.length;
       render();
@@ -149,22 +154,43 @@ await component(
       await open("background-work");
       await read('start("saved")');
       await until('panel().innerText.includes("Paused in Vault")');
-      await change("all", "Fixed Resume Resume", "analysis:true", "stems:true");
-      await change("all", "Fixed Pause Pause", "analysis:false", "stems:false");
+      // A single manual hold survives Pause all and the matching Resume.
+      await change("preload", "Resume Pause Pause");
+      await until('byId("work-preload").textContent==="Resume"');
+      await change(
+        "all",
+        "Resume Resume Resume",
+        "analysis:true",
+        "stems:true",
+      );
+      await change(
+        "all",
+        "Resume Pause Pause",
+        "analysis:false",
+        "stems:false",
+      );
+      assert.equal(await read('byId("work-preload").textContent'), "Resume");
+      await change("preload", "Resume Pause Pause");
+      await until('byId("work-preload").textContent==="Pause"');
+      await change("vault", "Pause Pause Pause", "saved:false");
+      await change("vault", "Resume Pause Pause", "vault:true");
+      await change("vault", "Pause Pause Pause", "vault:false");
       await escape();
       await read("activity(true)");
-      await until('!!byId("stem-activity")');
+      await until('!!byId("background-work").dataset.stems');
       assert.deepEqual(await read("layout()"), idle);
       await read("start()");
       await until('!!byId("work-vault")');
       await read("checkVault()");
-      await until('!!byId("vault-activity") && !!byId("stem-activity")');
+      await until(
+        'byId("background-work").matches("[data-vault][data-stems]")',
+      );
       assert.deepEqual(await read("layout()"), idle);
-      await open("vault-activity");
+      await open("background-work");
       assert.match(await read("panel().innerText"), /2\/9/);
       assert.match(await read("panel().innerText"), /15% CPU/);
       await escape();
-      await open("stem-activity");
+      await open("background-work");
       await change("vault", "Resume Pause Pause", "vault:true");
       await change("vault", "Pause Pause Pause", "vault:false");
       const jobs = ["analysis", "stems", "vault"];
@@ -173,11 +199,13 @@ await component(
         "Resume Resume Resume",
         ...jobs.map((id) => id + ":true"),
       );
+      assert.equal(await read('byId("work-preload").textContent'), "Resume");
       await change(
         "all",
         "Pause Pause Pause",
         ...jobs.map((id) => id + ":false"),
       );
+      assert.equal(await read('byId("work-preload").textContent'), "Pause");
       await change("library", "Pause Resume Pause", "analysis:true");
       await change("all", "Resume Resume Resume", "vault:true", "stems:true");
       assert.match(await read("panel().innerText"), /Finishing current track/);
@@ -187,7 +215,7 @@ await component(
       );
       await read("activity(false)");
       await until(
-        'panel().innerText.includes("Sync paused") && byId("stem-activity").dataset.paused',
+        'panel().innerText.includes("Sync paused") && byId("background-work").dataset.paused',
       );
       assert.deepEqual(await read("layout()"), idle);
 

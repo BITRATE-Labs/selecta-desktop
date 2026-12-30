@@ -1,3 +1,4 @@
+import { ListEdge } from "./list-edge";
 import { columnWidth, type ColumnSizes } from "./column-fit";
 export type { ColumnSizes } from "./column-fit";
 import { useTrackSelection } from "./track-selection";
@@ -297,6 +298,7 @@ export const CrateRows = memo(function CrateRows({
     row = Math.ceil((dense ? 22 : 28) * (1 + (scale - 1) * 0.82)),
     head = Math.ceil((dense ? 22 : 24) * (1 + (scale - 1) * 0.75));
   const [top, scroll] = useState(0),
+    [limit, setLimit] = useState(0),
     [height, measure] = useState(300),
     [line, insertion] = useState<number>();
   function destination(e: DragEvent<HTMLDivElement>) {
@@ -332,10 +334,14 @@ export const CrateRows = memo(function CrateRows({
     return () => window.removeEventListener("dragend", end);
   }, [showingLine]);
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) =>
-      measure(entry.contentRect.height),
-    );
-    observer.observe(root.current!);
+    const viewport = root.current!;
+    const observer = new ResizeObserver(() => {
+      measure(viewport.clientHeight);
+      setLimit(viewport.scrollHeight - viewport.clientHeight);
+    });
+    observer.observe(viewport);
+    observer.observe(viewport.querySelector('[role="list"]')!);
+    observer.observe(viewport.querySelector(".trackFooter")!);
     return () => observer.disconnect();
   }, []);
   const selected = rows[index]?.id;
@@ -440,8 +446,27 @@ export const CrateRows = memo(function CrateRows({
     position,
     menu,
   };
+  const id = "tracks-" + pane;
+  function edge(end: boolean) {
+    if (limit <= 1 || height - head < Math.max(52, row * 2)) return null;
+    return (
+      <div className="trackEdge">
+        <ListEdge
+          id={id}
+          list="tracks"
+          end={end}
+          disabled={end ? top >= limit - 1 : top <= 1}
+          jump={() => {
+            const el = root.current!;
+            el.scrollTop = end ? el.scrollHeight : 0;
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div
+      id={id}
       className="songs"
       data-point={"tracks-" + pane}
       data-playlist={playlist?.key}
@@ -511,6 +536,7 @@ export const CrateRows = memo(function CrateRows({
           .catch(complain);
       }}
     >
+      {edge(false)}
       {(playlist || remote) && line != null && (
         <div
           className="insertionLine"
@@ -533,9 +559,12 @@ export const CrateRows = memo(function CrateRows({
         {rows.slice(start, end).map((t, j) => trackRow(t, start + j, view))}
         <div style={{ height: (rows.length - end) * row }} />
       </div>
-      {!rows.length && !missing && (emptyMessage ?? <p>No tracks</p>)}
-      <MissingTracks id={String(pane)} count={missing} />
-      {afterRows}
+      <div className="trackFooter">
+        {!rows.length && !missing && (emptyMessage ?? <p>No tracks</p>)}
+        <MissingTracks id={String(pane)} count={missing} />
+        {afterRows}
+      </div>
+      {edge(true)}
       {selection.removal && <RemoveTracks {...selection.removal} />}
     </div>
   );

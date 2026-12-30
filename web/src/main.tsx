@@ -7,10 +7,9 @@ import { Bubbles } from "../../src/bubbles";
 import { NameStep } from "../../src/name-step";
 import {
   outside,
-  reactionKinds,
   readRoom,
   type Feed,
-  type ReactionKind,
+  type ReactionBubble,
 } from "../../src/shell-rules";
 import "../../src/welcome.css";
 import {
@@ -34,7 +33,8 @@ import "./web.css";
 import { activate } from "../../src/analytics-runtime";
 import { RadioAnalytics, AnalyticsPreferences } from "../../src/analytics-ui";
 
-import { rememberSimple, simpleWanted } from "../../src/heard";
+import { ListenerPanel } from "../../src/listener-panel";
+import { labelled } from "../../src/heard";
 import { ListenWaves } from "../../src/listen-waves";
 import { radioPicture } from "../../src/listen-picture";
 import { now as clock } from "../../src/transport-view";
@@ -46,16 +46,7 @@ import {
   type Mix,
   type RadioFrame,
 } from "./radio";
-import { PeakHistory, RadioIcon, RadioVolume, Tracks } from "./radio-player";
-const reactionNames: Record<ReactionKind, string> = {
-  fire: "Fire",
-  hands: "Hands up",
-  heart: "Heart",
-  wow: "Wow",
-  laugh: "Laugh",
-  wave: "Wave",
-};
-
+import { PeakHistory, RadioIcon, RadioVolume } from "./radio-player";
 // Why this page can't join a listed room, from the room crate's own check.
 let checker: Promise<Ear> | undefined;
 const problems = (rooms: PublicRoom[]) =>
@@ -96,7 +87,7 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
             ? [single]
             : []
         : await publicRooms();
-      const why = list ? await problems(list).catch(() => []) : [];
+      const why = list?.length ? await problems(list).catch(() => []) : [];
       if (!live) return;
       const rows =
         list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null;
@@ -149,13 +140,37 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
     );
   }
   return (
-    <main className="home">
+    <main className="home directory">
+      <header>
+        <strong>
+          <img src="/selecta.svg" width="33" height="24" alt="" />
+          Selecta
+          {import.meta.env.MODE === "candidate" && (
+            <small className="candidateLabel">Candidate</small>
+          )}
+        </strong>
+        <nav aria-label="DJ app">
+          <a href="/app" data-id="practice">
+            <RadioIcon name="decks" />
+            Open DJ app
+          </a>
+          <a href="/download">
+            <RadioIcon name="windows" />
+            Download<span> for Windows</span>
+          </a>
+        </nav>
+      </header>
+      <div className="listenIntro">
+        <h1>Listen live</h1>
+        <p>Watch the decks or just listen. No account required.</p>
+      </div>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           const entry = pastedCode(code).trim();
           if (/^[a-z0-9]{6}$/i.test(entry)) {
             const path = code
+              .replaceAll("`", "")
               .trim()
               .replace(/^https:\/\/selecta\.basicbit\.net/, "")
               .split(/[?#]/)[0];
@@ -166,14 +181,14 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
         <input
           className="headline"
           aria-label="Room code"
-          placeholder="Room code"
-          autoFocus
+          placeholder="Room code or link"
+          autoFocus={matchMedia("(pointer: fine)").matches}
           spellCheck={false}
           autoComplete="off"
           value={code}
-          onChange={(e) => setCode(pastedCode(e.target.value))}
+          onChange={(e) => setCode(e.target.value)}
         />
-        <button disabled={!code.trim()}>Listen</button>
+        <button disabled={!code.trim()}>Open room</button>
       </form>
       <section aria-labelledby="public-rooms">
         <h2 id="public-rooms">Public rooms</h2>
@@ -201,32 +216,66 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
                   {r.problem && <small>{r.problem}</small>}
                 </span>
                 <a
+                  className="watchDecks"
                   href={roomLink(r.room, location.origin)}
                   aria-label={"Open decks for " + r.name}
                 >
-                  Decks
-                </a>
-                <a
-                  href={roomLink(r.room, location.origin, "listen")}
-                  aria-label={"Listener link for " + r.name}
-                  title="Copy or share this listener link"
-                >
-                  Listener link
+                  <RadioIcon name="decks" /> Watch decks
                 </a>
                 <button
                   disabled={!!r.problem}
                   aria-label={"Listen to " + r.name}
                   onClick={() => join(invite(r), r.name)}
                 >
-                  Listen
+                  <RadioIcon name="phones" /> Listen
                 </button>
+                <ListenerLink room={r} />
               </li>
             ))}
           </ul>
         )}
       </section>
-      <Footer />
+      <SiteLinks />
     </main>
+  );
+}
+
+function ListenerLink({ room }: { room: Listed }) {
+  const [copied, setCopied] = useState(false);
+  const url = roomLink(room.room, location.origin, "listen");
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <a
+      className="listenerLink"
+      href={url}
+      aria-label={"Listener link for " + room.name}
+      title={copied ? "Copied" : "Copy listener link"}
+      onClick={async (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        try {
+          await navigator.clipboard.writeText(url);
+          setCopied(true);
+        } catch {
+          window.prompt("Copy the listener link", url);
+        }
+      }}
+    >
+      <svg aria-hidden="true" className="radioIcon" viewBox="0 0 24 24">
+        <path
+          d={
+            copied
+              ? "M4 12l5 5L20 6"
+              : "M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"
+          }
+        />
+      </svg>
+    </a>
   );
 }
 
@@ -246,17 +295,23 @@ function Footer() {
           <RadioIcon name="download" />
         </a>
       </footer>
-      <div className="siteLinks">
-        <a
-          href="https://github.com/BITRATE-Labs/selecta-desktop"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Selecta on GitHub
-        </a>
-        <AnalyticsPreferences />
-      </div>
+      <SiteLinks />
     </>
+  );
+}
+
+function SiteLinks() {
+  return (
+    <div className="siteLinks">
+      <a
+        href="https://github.com/BITRATE-Labs/selecta-desktop"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Selecta on GitHub
+      </a>
+      <AnalyticsPreferences />
+    </div>
   );
 }
 
@@ -283,11 +338,11 @@ function Room({
   const [status, setStatus] = useState<Status | null>(null);
   const [frame, setFrame] = useState<RadioFrame>();
   const mix = useRef<Mix>(undefined);
-  const [simple, setSimple] = useState(() => {
-    const view = roomPath(location.pathname)?.view;
-    return view ? view === "listen" : simpleWanted();
-  });
+  const [withDetails] = useState(
+    () => roomPath(location.pathname)?.view === "compact",
+  );
   const [volume, setVolume] = useState(1);
+  const [showCursors, setShowCursors] = useState(true);
   const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
   const [gate, setGate] = useState<{ reason: string; then: Pending["then"] }>();
@@ -300,8 +355,8 @@ function Room({
   const feedRef = useRef<Feed>(outside);
   const seenNotices = useRef(0);
   const pending = useRef<Pending | null>(null);
-  const bubbles = useRef(new Set<(r: { kind: string }) => void>());
-  const [listen] = useState(() => (show: (r: { kind: string }) => void) => {
+  const bubbles = useRef(new Set<(r: ReactionBubble) => void>());
+  const [listen] = useState(() => (show: (r: ReactionBubble) => void) => {
     bubbles.current.add(show);
     return () => void bubbles.current.delete(show);
   });
@@ -329,10 +384,14 @@ function Room({
     const late = Math.min(0.5, room.current?.ctx.outputLatency || 0);
     mix.current = follow(mix.current, s.view, clock() + late * 1000);
     shown.current = s.view;
-    const { feed: next, bubbles: fresh } = readRoom(feedRef.current, {
-      role: s.view.role,
-      group: s.view.group,
-    });
+    const { feed: next, bubbles: fresh } = readRoom(
+      feedRef.current,
+      {
+        role: s.view.role,
+        group: s.view.group,
+      },
+      s.view.decks,
+    );
     fresh.forEach((b) => bubbles.current.forEach((show) => show(b)));
     if (JSON.stringify(next) !== JSON.stringify(feedRef.current)) {
       feedRef.current = next;
@@ -455,7 +514,7 @@ function Room({
   const others = feed.count - feed.names.length;
   const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
   return (
-    <main className={simple ? "room simple" : "room"}>
+    <main className="room">
       <RadioAnalytics status={status} audible={volume > 0 && !locked} />
       {status?.kind === "listening" && view && (
         <RoomToast room={view} hidden={!!notice} />
@@ -487,7 +546,6 @@ function Room({
               <span data-id="audience-count">{feed.count + " listening"}</span>
             </div>
           )}
-          {!simple && frame && <PeakHistory history={frame.history} />}
           {!status ? (
             <button className="start" onClick={start}>
               Start listening
@@ -522,55 +580,63 @@ function Room({
             </>
           )}
         </div>
-        {status && !stopped && (simple || view) && (
+        {status && !stopped && (
           <>
-            <div className="stage">
-              {simple ? (
-                <ListenWaves
-                  read={(t) => audible(mix.current, t)}
-                  song={(id) => songOf(shown.current?.decks ?? [], id)}
-                  watch={radioPicture((id) => room.current?.picture(id))}
-                />
-              ) : (
-                <Tracks decks={view!.decks} frame={frame} />
-              )}
-            </div>
-            <div className="viewChoice">
-              <Bubbles listen={listen} compact />
-              <button
-                data-id={simple ? "dj-view" : "simple-view"}
-                onClick={() => {
-                  rememberSimple(!simple);
-                  setSimple(!simple);
-                }}
+            <ListenWaves
+              read={(t) => audible(mix.current, t)}
+              song={(id) => songOf(shown.current?.decks ?? [], id)}
+              watch={radioPicture((id) => room.current?.picture(id))}
+            />
+            {view && (
+              <ListenerPanel
+                initiallyOpen={withDetails}
+                reactions={<Bubbles listen={listen} compact />}
+                deckReactions={feed.settings?.deck_reactions}
+                react={
+                  status.kind === "listening" && feed.settings?.reactions
+                    ? (kind, deck) => room.current?.react(kind, deck)
+                    : undefined
+                }
+                tracks={() =>
+                  view.decks.map((deck, i) => {
+                    if (!deck.length) return null;
+                    const channel = frame?.channels[i];
+                    return {
+                      ...labelled(songOf([deck], deck.id)),
+                      id: deck.id,
+                      rev: deck.rev,
+                      dj: deck.dj,
+                      playing: deck.playing,
+                      audible: channel?.label === "In mix",
+                      bars: channel?.bars ?? 0,
+                    };
+                  })
+                }
               >
-                {simple ? "Show DJ view" : "Show simple view"}
-              </button>
-            </div>
+                {frame && <PeakHistory history={frame.history} />}
+                {feed.settings?.cursors !== false && (
+                  <>
+                    <label className="showDjCursors">
+                      <input
+                        type="checkbox"
+                        checked={showCursors}
+                        onChange={(e) => setShowCursors(e.target.checked)}
+                      />
+                      Show DJ cursors
+                    </label>
+                    {showCursors && !!view.pointers?.length && (
+                      <Cursors points={view.pointers} />
+                    )}
+                  </>
+                )}
+              </ListenerPanel>
+            )}
           </>
         )}
       </div>
       {view && !stopped && status?.kind === "listening" && (
         <section className="audience" aria-label="People and reactions">
           <div className="radioActions">
-            {feed.settings?.reactions && (
-              <div
-                className="reactionPicker buttons"
-                role="group"
-                aria-label="React"
-              >
-                {(Object.keys(reactionKinds) as ReactionKind[]).map((k) => (
-                  <button
-                    key={k}
-                    data-id={"react-" + k}
-                    aria-label={reactionNames[k]}
-                    onClick={() => room.current?.react(k)}
-                  >
-                    {reactionKinds[k]}
-                  </button>
-                ))}
-              </div>
-            )}
             {listener && feed.settings?.requests && (
               <div className="playAsk">
                 {askText[ask] && <span>{askText[ask]}</span>}
@@ -601,9 +667,6 @@ function Room({
               </p>
             )}
           </div>
-          {!simple && !!view.pointers?.length && (
-            <Cursors points={view.pointers} />
-          )}
           {dj && (
             <p className="accepted" data-id="accepted">
               You’re in. {taking}

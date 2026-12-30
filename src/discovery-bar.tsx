@@ -6,7 +6,6 @@ import {
   RecommendationTarget,
   type RecommendationPin,
 } from "./recommendation-target";
-import { LabMark } from "./labs";
 import {
   historyFilter,
   keyModes,
@@ -69,7 +68,7 @@ export function DiscoveryBar({
               aria-pressed={discover}
               onClick={() => change(true, scopeKey)}
             >
-              <LabMark feature="discover" />
+              <Icon name="compass" size={15} />
               <span className="modeName">Discover</span>
             </button>
           </div>
@@ -80,7 +79,7 @@ export function DiscoveryBar({
           />
         </>
       )}
-      {reason && !showModes && !playlist.active && (
+      {reason && !playlist.active && (
         <span
           className="recommendationReason"
           data-agent-secret

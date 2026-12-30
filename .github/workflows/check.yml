@@ -36,6 +36,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup target add wasm32-unknown-unknown
       - run: npm run check -- web
+      - name: Check session history across room changes
+        run: node Tests/room-history-view.mjs
       - name: Fetch the approved browser Vault worker
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_website) && vars.SELECTA_VAULT_SHA256 != ''
         shell: pwsh
@@ -259,7 +261,7 @@ jobs:
         env:
           SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
         run: |
-          for file in index.html app.html download.html listener.wasm _headers; do
+          for file in index.html app.html download.html 404.html listener.wasm _headers _redirects selecta.svg selecta-card.png apple-touch-icon.png sitemap.xml robots.txt; do
             test -s "web/dist/$file"
           done
           if [[ -n "$SELECTA_VAULT_SHA256" ]]; then
@@ -268,6 +270,7 @@ jobs:
           else
             test ! -f web/dist/vault-transfer.js
           fi
+          node web/check-hosting.mjs "$RUNNER_TEMP/cf"
           "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --dry-run --config web/wrangler.jsonc --outdir "$RUNNER_TEMP/web-bundle" --var "SELECTA_VAULT_SHA256:${SELECTA_VAULT_SHA256:-disabled}"
       # The download page names the desktop version of this commit. Publish that
       # GitHub release first. Publication retries the latest main build.
@@ -294,7 +297,7 @@ jobs:
       - name: Verify the pages and the listener on the live domain
         if: steps.website.outputs.status == 'deployed' || steps.website.outputs.status == 'unchanged'
         run: |
-          files=(index.html app.html download.html listener.wasm)
+          files=(index.html app.html download.html listener.wasm selecta-card.png apple-touch-icon.png sitemap.xml)
           if [[ -f web/dist/vault-transfer.js ]]; then files+=(vault-transfer.js); fi
           for file in "${files[@]}"; do
             route="${file%.html}"

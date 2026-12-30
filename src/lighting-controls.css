@@ -1,0 +1,114 @@
+.lightingPicker,
+.lightingBanks,
+.lightingChannel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.lightingPicker input[hidden] {
+  display: none;
+}
+.lightingFile,
+.lightingChannel > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lightingGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr));
+  align-content: start;
+  gap: 4px;
+  max-height: 13rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lightingGroups > span {
+  grid-column: 1/-1;
+  position: sticky;
+  top: 0;
+  padding: 2px 0;
+  background: #0e1218;
+  z-index: 1;
+  font-size: 0.94em;
+  overflow-wrap: anywhere;
+}
+.lightingGroups button {
+  position: relative;
+  display: grid;
+  justify-content: stretch;
+  text-align: left;
+  padding: 5px 14px 5px 8px;
+  height: auto;
+}
+.lightingGroups span,
+.lightingChannel span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lightingGroups button > strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lightingDesk .lightingGroups button i {
+  position: absolute;
+  right: 5px;
+  top: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+}
+.lightingChannel {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.lightingBanks {
+  container-type: inline-size;
+}
+@container (min-width: 350px) {
+  .lightingChannel[data-fader="true"] {
+    grid-template-columns: minmax(5em, 1fr) minmax(0, 1.55fr) auto minmax(
+        5.8em,
+        auto
+      );
+    align-items: center;
+    gap: 6px;
+  }
+  .lightingChannel[data-fader="true"] > div:first-child {
+    display: contents;
+  }
+  .lightingChannel[data-fader="true"] > input {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .lightingChannel[data-fader="true"] > div > button {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+  }
+}
+.lightingBanks h3 {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.lightingPicker .lightingOptions button,
+.lightingChannel .lightingOptions button,
+.lightingChannel strong {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  overflow-wrap: anywhere;
+}
+.lightingChannel strong {
+  margin-right: auto;
+}
+.lightingChannel[data-held="true"] span {
+  color: var(--accent);
+}
+.lightingChannel[data-held="false"] input {
+  opacity: 0.7;
+}

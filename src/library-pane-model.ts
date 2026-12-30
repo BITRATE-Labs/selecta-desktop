@@ -27,10 +27,11 @@ import { matchesAudio, dateRange, matchesDate } from "./audio-filter";
 import { OpenBeatport, useFollowPlaylist, useReadFirst } from "./beatport";
 import { useMusicPriority } from "./music-folders";
 import type { Folds, WalkSources } from "./source-window";
+import { historyKey, useHistorySource } from "./history-library";
 import { exactId, selectedEpoch } from "./rekordbox";
 import { doubles } from "./demo-library";
 import type { Sort, Point } from "./crate";
-import { useSongOrder } from "./use-song-order";
+import { orderSubset, useSongOrder } from "./use-song-order";
 import { readingOrder } from "./read-ahead";
 import type { Level } from "./browse-focus";
 import { type EditList, libraryIndex } from "./library-parts";
@@ -51,7 +52,6 @@ import { fileOf, roomBrowser, type ElsewhereList } from "./shared-browser";
 import { useVaultSource } from "./vault-browser";
 import { useComputerSource, useComputers } from "./computers";
 import { computerParts } from "./computer-rows";
-import { useLab } from "./labs";
 import { listedCount, useMissing, withoutMissing } from "./missing-tracks";
 import { useRoomAudio, useSharedContents } from "./sharing";
 import { queueKey } from "./smart-load";
@@ -204,6 +204,7 @@ function usePaneSettings({
           by:
             source === "recommended" ||
             source.startsWith("mine-") ||
+            historyKey(source) ||
             catalog.byList.has(source) ||
             room.sources.has(source) ||
             computerParts(source)?.key
@@ -243,6 +244,7 @@ function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
   return (
     computer ||
     p.source.startsWith("room:") ||
+    historyKey(p.source) ||
     catalog.byList.has(p.source) ||
     ["all", "local", "recommended", "hidden"].includes(p.source) ||
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
@@ -297,7 +299,8 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
   );
   const hidden = useHidden(lib);
   const recovery = useRecovery(props, p.source, hidden);
-  const listed = remote ?? machine ?? vault ?? recovery;
+  const history = useHistorySource(p.source, catalog.items);
+  const listed = remote ?? machine ?? vault ?? recovery ?? history;
   const keys = useMemo(
     () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
     [listed, camelot, localKeys],
@@ -461,7 +464,7 @@ function usePaneTracks(
     seed,
     recommendFor,
   } = useRecommendationTarget(props, settings, origin, setFilter);
-  const target = pinned ?? mix;
+  const target = pinned ?? mix.reference;
   const { ids } = mix;
   const [addingPlaying, setAddingPlaying] = useState(false);
   const playing = useContext(PlaylistPlayback);
@@ -478,16 +481,18 @@ function usePaneTracks(
     [playing, catalog, lib.catalog?.native_ids, hidden, playlist, remote],
   );
   const played = useContext(PlayedContext);
-  const discoverLab = useLab("discover");
-  const showModes = discoverLab && source === "recommended" && !suggestions;
+  const showModes = source === "recommended" && !suggestions;
   const discover = showModes && !!p.discover;
   const { scopes, scopeKey, scope, missingScope } = useRecommendationScope(
     showModes,
     catalog,
     p.recommendationScope,
   );
+  // Discover interleaves new and familiar tracks, so it must exclude loaded
+  // decks before ordering. Plain recommendations can keep their order.
+  const earlyExclusions = discover ? ids : undefined;
   const {
-    rows: sourceRows,
+    rows: ranked,
     reasons,
     badges,
     dropMatches,
@@ -509,6 +514,7 @@ function usePaneTracks(
           recorded.pairs,
           {
             discover,
+            referenceSong: catalog.items.get(target.anchors[0]),
             styles: target.styles,
             keyMode: p.rankingMode,
             history: recorded,
@@ -517,7 +523,7 @@ function usePaneTracks(
               ...d,
               id: catalog.recordingId(d.id),
             })),
-            exclude: ids.map(catalog.recordingId),
+            exclude: earlyExclusions?.map(catalog.recordingId),
             energy: target.energy,
             hidden: hidden.hasId,
           },
@@ -535,7 +541,7 @@ function usePaneTracks(
     catalog,
     source,
     target,
-    ids,
+    earlyExclusions,
     groups,
     played,
     recorded,
@@ -548,10 +554,17 @@ function usePaneTracks(
     p.rankingMode,
     discover,
   ]);
+  const sourceRows = useMemo(() => {
+    if (source !== "recommended" || suggestions || discover || !ids.length)
+      return ranked;
+    const loaded = new Set(ids.map(catalog.recordingId));
+    return ranked.filter((s) => !loaded.has(s.recordingId ?? s.id));
+  }, [catalog, discover, ids, ranked, source, suggestions]);
+  const recommending = source === "recommended";
   const { ordered: sorted, sorting } = useSongOrder(
     sourceRows,
     source,
-    p.sort,
+    recommending ? { by: "order", desc: false } : p.sort,
     camelot,
     listed?.items ?? catalog.items,
     listed ? undefined : lib.catalog?.native_ids,
@@ -605,13 +618,24 @@ function usePaneTracks(
   const missingShown = useMissing();
   // The tree's own lists of unavailable tracks always show them.
   const alwaysShowMissing =
-    !!recovery || (catalog.hasSource(source) && source.endsWith("missing"));
-  const { rows, missing } = useMemo(
+    !!recovery ||
+    historyKey(source) ||
+    (catalog.hasSource(source) && source.endsWith("missing"));
+  const { rows: eligible, missing } = useMemo(
     () =>
       alwaysShowMissing
         ? { rows: matching, missing: [] }
         : withoutMissing(matching, missingShown),
     [matching, missingShown, alwaysShowMissing],
+  );
+  // Search the entire pool, then sort only the best matches. Clicking a
+  // column should not replace the recommendations with different songs.
+  const rows = useMemo(
+    () =>
+      recommending
+        ? orderSubset(eligible.slice(0, 50), p.sort, camelot)
+        : eligible,
+    [recommending, eligible, p.sort, camelot],
   );
   // Compare the rows actually being filtered, including during a sort.
   // Missing files have their own Show button. Count them only when shown.
@@ -646,7 +670,7 @@ function usePaneTracks(
     dropMatches,
     sorting,
     matching,
-    filteredOut: narrowed ? total - rows.length : 0,
+    filteredOut: narrowed ? total - eligible.length : 0,
     missingShown,
     rows,
     missing,

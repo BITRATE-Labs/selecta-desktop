@@ -59,6 +59,7 @@ export const gateSettings = (s: VoiceSettings) => ({
 });
 export function openSheet(which: typeof sheet) {
   sheet = which;
+  if (which) dismissVoiceInvite();
   if (which === "settings") seenSettings("voice");
   if (!which) {
     audio?.hearBack(false);
@@ -156,6 +157,9 @@ function applySettings(source: VoiceSettings) {
   const before = settings;
   const next = currentVoice(source);
   if (same(before, next)) return;
+  // An explicit unmute is required before voice activity can transmit.
+  if (call && before.mode !== next.mode && next.mode === "voice")
+    void setMuted(true, false);
   settings = next;
   talk.set(settings);
   audio?.setGate(gateSettings(settings));
@@ -195,36 +199,81 @@ const personOf = (id: Role) => room?.group?.people.find((p) => p.role === id);
 
 // While you are not in voice, this shows who is. It sends nothing.
 const seen = new Map<Role, number>();
+let presenceEpoch = 0;
+let alreadyInvited = false;
+let inviteTimer: number | undefined;
+export let voiceInvite = false;
+export function dismissVoiceInvite() {
+  if (!voiceInvite) return;
+  voiceInvite = false;
+  window.clearTimeout(inviteTimer);
+  refresh();
+}
+function clearPresence() {
+  presenceEpoch++;
+  seen.clear();
+  alreadyInvited = false;
+  dismissVoiceInvite();
+}
 export function inVoice(role: Role) {
-  return call
-    ? role === room?.role || !!call.links.get(role)
-    : (seen.get(role) ?? -Infinity) > performance.now() - absent;
+  return call ? role === room?.role || !!call.links.get(role) : seen.has(role);
 }
 export const voiceCount = () =>
   room?.group?.people.filter((p) => inVoice(p.role)).length ?? 0;
 let peeking = false;
 async function peek() {
-  if (peeking || call || !voiceSupported || !voiceRoster(room)?.length) return;
+  if (
+    peeking ||
+    call ||
+    joining ||
+    !voiceSupported ||
+    !voiceRoster(room)?.length
+  )
+    return;
   peeking = true;
-  const before = voiceCount();
+  const epoch = presenceEpoch;
+  let mail: Inbox | undefined;
   try {
-    const { signals }: Inbox = await voiceMail({});
-    for (const [id, s] of signals)
-      if (acceptableSignal(s, "") && s.kind === "hello")
-        seen.set(id, performance.now());
+    mail = await voiceMail({});
   } catch {
     /* The room is away. */
+  } finally {
+    peeking = false;
   }
-  peeking = false;
-  if (voiceCount() !== before) refresh();
+  if (epoch !== presenceEpoch || call || joining) return;
+  const roster = new Set(voiceRoster(room)?.map((p) => p.role));
+  if (mail && mail.me !== room?.role) return;
+  const now = performance.now();
+  const before = [...seen.keys()].join();
+  for (const [id, s] of mail?.signals ?? [])
+    if (
+      roster.has(id) &&
+      mail?.peers.includes(id) &&
+      acceptableSignal(s, "") &&
+      s.kind === "hello"
+    )
+      seen.set(id, now);
+  for (const [id, last] of seen)
+    if (now - last >= absent || !roster.has(id)) seen.delete(id);
+  if (!seen.size) {
+    dismissVoiceInvite();
+    alreadyInvited = false;
+  } else if (!alreadyInvited) {
+    alreadyInvited = true;
+    if (!sheet) {
+      voiceInvite = true;
+      inviteTimer = window.setTimeout(dismissVoiceInvite, 10000);
+    }
+  }
+  if ([...seen.keys()].join() !== before) refresh();
 }
 window.setInterval(() => void peek(), 2000);
 
 // --- Joining and leaving -------------------------------------------------
 
-/** Public rooms where the address line has been read. */
+/** Confirm the first join in each public room, even with saved devices. */
 const told = new Set<string>();
-export const isPublic = () => room?.group?.settings?.listed === "Listed";
+const isPublic = () => room?.group?.settings?.listed === "Listed";
 const roomKey = () => room?.public_id ?? room?.invite ?? "";
 let joining = false;
 /** Unmuted OBS sources that record this computer's sound. */
@@ -239,6 +288,7 @@ const listCaptures = () =>
 /** One press, once it has been set up. */
 export async function join(confirmed = false) {
   if (call || joining || !room || !voiceRoster(room)) return;
+  dismissVoiceInvite();
   joining = true;
   notice = "";
   captures = await listCaptures();
@@ -274,7 +324,8 @@ export async function join(confirmed = false) {
       return;
     }
     if (isPublic()) told.add(roomKey());
-    seen.clear();
+    clearPresence();
+    alreadyInvited = true;
     call = new VoiceCall(
       room,
       a,
@@ -465,6 +516,12 @@ export function voiceSnapshot(s: Snapshot) {
     }
   }
   if (room !== s.room) {
+    if (
+      room?.invite !== s.room?.invite ||
+      room?.role !== s.room?.role ||
+      (seen.size && !voiceRoster(s.room)?.length)
+    )
+      clearPresence();
     room = s.room;
     call?.sync(room);
   }

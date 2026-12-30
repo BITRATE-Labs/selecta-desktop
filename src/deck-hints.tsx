@@ -33,14 +33,15 @@ export function placeCard(
     document.querySelector(".stacked")?.getBoundingClientRect().bottom ?? 0;
   centerCard(card, pointerX ?? b.left + b.width / 2);
   const bottom = b.bottom + 8;
-  const above = b.top - card.offsetHeight - 8;
+  // Keyboard and agent actions can open a card while the workspace is
+  // scrolled away from its trigger. Keep the card in the visible window.
+  const ceiling = innerHeight - card.offsetHeight - edge;
+  const above = Math.min(ceiling, b.top - card.offsetHeight - 8);
   card.style.top =
-    (bottom + card.offsetHeight + edge <= innerHeight
-      ? bottom
-      : Math.max(
-          Math.min(top + 4, innerHeight - card.offsetHeight - edge),
-          above,
-        )) + "px";
+    Math.max(
+      edge,
+      bottom <= ceiling ? bottom : Math.max(Math.min(top + 4, ceiling), above),
+    ) + "px";
   const style = getComputedStyle(anchor);
   for (const prop of ["--color", "--a", "--b", "--c", "--d"])
     card.style.setProperty(prop, style.getPropertyValue(prop));

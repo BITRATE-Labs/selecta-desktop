@@ -2,16 +2,18 @@
 // Edit track window, in headless Edge.
 // Run `npx vite build` first. Usage: node Tests/editor-grid-view.mjs
 import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  buttonInsets,
   viewFixture,
   installDesk,
   viewport,
   waitForPaint,
 } from "./view-fixture.mjs";
 import { mock } from "./fake-desk.mjs";
-const suite = viewFixture("editor-grid");
+const suite = viewFixture("editor-grid", process.argv[2]);
 const server = await suite.serve();
 const HZ = 48000;
 const beat = (HZ * 60) / 174;
@@ -22,6 +24,17 @@ const source =
   if(ask.has("automatic"))Object.assign(snap.view.board.decks[0],{starts:0,pos:0});
   if(ask.has("room")){joinRoom();snap.room.group.decks[0]={id:id(0),title:titles[0],artist:"",key:"4A",frames:48000*300,cue:0,drop:0,cue_source:"dj-1",focus:0,waiting:false,incomplete:false,failed:false,waiting_on:[],prepared:1,pages:1,available:[],sources:[]};}
   {const real=__TAURI_INTERNALS__.invoke;__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+  if(cmd==="request"&&ask.has("sources")&&a.req.cmd==="beatport"){
+    if(a.req.op==="status")return {account:{signed:true},task:{},sync:{}};
+    if(a.req.op==="search"){
+      window.searched=a.req;
+      return {rows:[
+        {id:"80001",artist:"Artist 0",title:"Revised title (VIP)",seconds:213},
+        {id:"80002",artist:"Artist 0",title:"Revised title (Original Mix)",seconds:213}
+      ]};
+    }
+    throw Error("Unexpected Beatport operation");
+  }
   if(cmd==="waveform")return new Uint8Array(6000).fill(90).buffer;
   if(cmd==="request"&&a.req.cmd==="analysis"&&a.req.library)
     return {deck:{...deck(0),id:a.req.id,rev:0,pos:0},analysis:null,phrases:[],onGrid:true};
@@ -45,12 +58,14 @@ const source =
    }
    s.analysis={bpm:175,grid:3000,recommended:false,phrases:s.phrases};
    if(ask.has("anchors")){
-     r.catalog.linked.items[s.id]={fields:{},tempos:[],markers:[],cues:[{key:"rb-cue-1",at:0,slot:0,name:"",kind:"cue"}]};
+     r.catalog.linked.items[s.id]={fields:{},tempos:[],markers:[],cues:[{key:"rb-cue-1",at:0,slot:0,name:"",kind:"cue"}],
+       cue_grid:{bpm:174,first:0,pins:{"rb-cue-1":[{original:0,beat:0},null]}}};
      s.linked_cues={original:{"rb-cue-1":[0,null]},current:{"rb-cue-1":[0,null]},suggested:{"rb-cue-1":[3000,null]}};
    }
    if(from==="none")s.onGrid=s.tagged=false;
    else if(from==="manual")s.mine={manual:true,pinned:["grid","bpm"]};
    else s.meta={SelectaGridSource:from};
+   if(ask.has("sources"))r.songs.find(t=>t.title==="Night Drive 0").meta={Grouping:"Dubplate",TotalTime:"213"};
    if(ask.has("same"))s.analysis.bpm=174,s.analysis.grid=0;
    if(ask.has("restore")){
      r.catalog.local[s.id]={manual:true,cues:[],hidden:[],pinned:["grid"],selecta_grid:true,source_grid:{bpm:172,grid:1200.375,has_grid:true}};
@@ -164,7 +179,7 @@ try {
 
   // Library and deck actions open one editor. A file edit has no live side.
   await call("Page.navigate", {
-    url: `http://127.0.0.1:${port}/index.html?library=1&from=rekordbox`,
+    url: `http://127.0.0.1:${port}/index.html?library=1&from=rekordbox&sources`,
   });
   const row = `[...document.querySelectorAll(".trackCell")].find(n=>n.textContent.includes("Night Drive 0"))`;
   await until(`!!${row}`);
@@ -180,6 +195,36 @@ try {
     "library editor has the track info tab",
   );
   await type('input[name="title"]', "Revised title");
+  await click(".trackSources summary");
+  await until(`!!${$('.trackSources [aria-label="Tag as Dubplate"]')}`);
+  assert.match(await e(`${$(".trackSources")}.textContent`), /Revised title/);
+  const linkAction = async (text) => {
+    const link = `[...document.querySelectorAll(".listingReview button")].find(b=>b.textContent.trim()===${JSON.stringify(text)})`;
+    await until(`!!${link}`);
+    await e(`${link}.click()`);
+  };
+  assert.equal(await e("!!window.searched"), false);
+  await linkAction("Find matches");
+  await until(
+    '!!window.searched && document.querySelector(".listingReview").textContent.includes("#80002")',
+  );
+  assert.equal(await e("searched.q"), "Artist 0 Revised title");
+  assert.doesNotMatch(await e(`${$(".listingReview")}.textContent`), /80001/);
+  await shot("source-hints");
+  await linkAction("Use link");
+  await until(
+    'document.querySelector(".listingReview").textContent.includes("Remove link")',
+  );
+  const storedLinks = 'localStorage.getItem("selecta-beatport-listings-v1")';
+  assert.equal(await e(storedLinks), null);
+  await click('.trackSources [aria-label="Tag as Dubplate"]');
+  await until(
+    `!!${$('.personalTags [aria-label="Dubplate"][aria-checked="true"]')}`,
+  );
+  await click(".personalTags .tagBottom button.bare");
+  await until(`!${$(".personalTags")}`);
+  assert.equal(await e(`${$('input[name="title"]')}.value`), "Revised title");
+  assert.ok(await e('!sent.some(req=>req.cmd==="track_tags")'));
   await click('[data-id="editor-grid"]');
   await type('input[name="bpm"]', "169");
   await click('[data-id="editor-info"]');
@@ -195,6 +240,9 @@ try {
   await until(
     `[...document.querySelectorAll(".trackCell")].some(n=>n.textContent.includes("Revised title"))`,
   );
+  assert.deepEqual(await e(`JSON.parse(${storedLinks})`), [
+    ["10".padStart(64, "0"), "80002"],
+  ]);
   await edit();
   await click('[data-id="editor-info"]');
   assert.ok(await e(`!!${$('.tagReview input[name="title"]')}`));
@@ -221,6 +269,54 @@ try {
     await e("[saved.alignLinked,saved.selectaGrid,saved.marks.cue]"),
     [true, true, 3000],
   );
+
+  await open("from=rekordbox&anchors");
+  await type('input[name="grid"]', "0.172");
+  await until(`!!${$('[data-id="cue-offset"]')}`);
+  await shot("edited-downbeat");
+  assert.match(
+    await e(`${$('[data-id="cue-offset"]')}.textContent`),
+    /half a beat/,
+  );
+  assert.equal(
+    await e(`${$('[data-id="align-linked"]')}.getAttribute("aria-pressed")`),
+    "false",
+  );
+  await click('[data-id="align-linked"]');
+  await click('[data-id="saveEdit"]');
+  await until("!!window.saved");
+  assert.deepEqual(
+    await e("[saved.alignLinked,!!saved.selectaGrid,saved.marks.cue]"),
+    [true, false, 8256],
+  );
+
+  for (const move of [true, false]) {
+    await open("from=rekordbox&anchors");
+    // The fixture starts on a beat. Advance the editor cursor by 1 ms.
+    await e(`${$('[data-id="editor-wave"]')}.focus()`);
+    await key("ArrowRight", 39, 2);
+    await click('[data-id="pin-grid"]');
+    assert.equal(await grid(), 40.001);
+    await until(`!!${$('[data-id="align-linked"]')}`);
+    const downbeat = await grid();
+    const dialog = 'dialog[open][aria-label="Align Rekordbox cues?"]';
+    await click('[data-id="saveEdit"]');
+    await until(`!!${$(dialog)}`);
+    assert.equal(await e("!!window.saved"), false);
+    await shot("review-cues");
+    await click('[data-id="cue-back"]');
+    assert.equal(await grid(), downbeat);
+    assert.equal(await e("!!window.saved"), false);
+    await click('[data-id="saveEdit"]');
+    await click(move ? '[data-id="cue-align-save"]' : '[data-id="cue-keep"]');
+    await until("!!window.saved");
+    assert.deepEqual(await e("[!!saved.alignLinked,saved.marks.cue]"), [
+      move,
+      move
+        ? Math.round(HZ * downbeat - Math.round((HZ * downbeat) / beat) * beat)
+        : 0,
+    ]);
+  }
 
   await open("from=rekordbox&copies");
   await click('[data-id="editor-info"]');
@@ -368,6 +464,7 @@ try {
 
   // Nothing is cut off, in a small window and with large text.
   for (const [width, height, text] of [
+    [760, 400, 225],
     [900, 700, 100],
     [900, 700, 150],
     [900, 700, 200],
@@ -376,6 +473,23 @@ try {
   ]) {
     await viewport(call, width, height);
     await open("from=rekordbox&flx&text=" + text);
+    const insets = await e(buttonInsets('[data-id="store-cue"]'));
+    assert.ok(
+      Math.min(...insets) >= 7,
+      "the marker action keeps its padding at " + width + " / " + text,
+    );
+    const header = await e(`(()=>{
+      const info=${$('[data-id="editor-info"]')};
+      const close=info.closest("dialog").querySelector(".modalDismiss");
+      const corner=close.getBoundingClientRect();
+      const wave=${$(".editorDetail canvas")}.getBoundingClientRect();
+      return {
+        gap:corner.left-info.getBoundingClientRect().right,
+        visible:document.elementFromPoint(wave.x+5,wave.y+5)?.closest(".editorDetail")!=null,
+      };
+    })()`);
+    assert.ok(header.gap >= 8, "Track info stays clear of Close");
+    assert.ok(header.visible, "The header leaves room for the waveform");
     assert.equal(
       await e(
         `(()=>{const d=${$("dialog")},r=${$(".editorRail")},b=r.getBoundingClientRect();return d.scrollWidth<=d.clientWidth&&[...r.querySelectorAll("button,input,span,time,small")].every(n=>{const c=n.getBoundingClientRect();return c.left>=b.left&&c.right<=b.right&&c.bottom<=b.bottom&&n.scrollWidth<=n.clientWidth+2})})()`,

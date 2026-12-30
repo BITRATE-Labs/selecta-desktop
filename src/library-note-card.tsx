@@ -10,6 +10,7 @@ import {
 import { send, type Song } from "./api";
 import { exactId } from "./rekordbox";
 import { NoteCard } from "./note-card";
+import { Icon } from "./icons";
 import { noteText } from "./library-notes";
 
 type Edit = {
@@ -133,6 +134,7 @@ export function NoteButton({
       type="button"
       className={"bare " + className + (empty ? " emptyNote" : "")}
       aria-label={empty ? (playlist ? "Set playlist note" : "Set note") : label}
+      data-hint={empty && deck ? "Set note" : undefined}
       data-agent-secret
       data-hint-clip
       onClick={(e) => {
@@ -147,7 +149,18 @@ export function NoteButton({
         });
       }}
     >
-      {empty ? (deck ? "Set note" : "") : text}
+      {empty ? (
+        deck ? (
+          <>
+            <Icon name="pencil" size={13} />
+            <span>Set note</span>
+          </>
+        ) : (
+          ""
+        )
+      ) : (
+        text
+      )}
     </button>
   );
 }

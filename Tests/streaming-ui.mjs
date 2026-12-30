@@ -282,6 +282,7 @@ export async function streamingUI(suite) {
     "3000",
     "new profiles use 720p at 3000 kbps",
   );
+  same(await e(by("fps") + ".value"), "30", "new streams default to 30 fps");
   await shot("direct-profile");
   await set("key", "example-input");
   same(await e(by("key") + ".type"), "password");
@@ -291,11 +292,13 @@ export async function streamingUI(suite) {
   await set("key", "example-input");
   await set("venue", "orbit");
   await set("rate", "5000");
+  await set("fps", "24");
   await press("save");
   await until(by("profile") + "?.options.length===2");
   same(await e(by("profile") + ".value"), "2");
   await press("edit");
   same(await e(by("key") + ".value"), "");
+  same(await e(by("fps") + ".value"), "24");
   await set("name", "Rehearsal 2");
   await press("save");
   await until(
@@ -327,6 +330,12 @@ export async function streamingUI(suite) {
   same(await e('window.streamCalls.includes("start")'), false);
   await until(by("preview") + '?.dataset.state==="ready"');
   same(
+    await e(
+      'document.querySelector(".castProgram").textContent.includes("24 fps")',
+    ),
+    true,
+  );
+  same(
     await e(by("preview") + ".dataset.venue"),
     "orbit",
     "Confirm shows the chosen Program",
@@ -352,7 +361,9 @@ export async function streamingUI(suite) {
   await press("live");
   await until("!!" + by("stop"));
   same(await e("window.direct.profile.kbps"), 5000);
+  same(await e("window.direct.profile.fps"), 24);
   const audio = 'document.querySelector(".castProgram")?.textContent';
+  await until(audio + '?.includes("24 fps")');
   await until(audio + '?.includes("320 kbps")');
   const health = 'document.querySelector(".castMeter details").textContent';
   same(
@@ -372,8 +383,15 @@ export async function streamingUI(suite) {
   same(await e("window.direct.transport.state"), "live");
   await press("spout");
   await until("window.output.always.length===1");
+  const confirmStop = async () => {
+    const confirm = 'document.querySelector("[data-id=end-confirm]")';
+    await until("!!" + confirm);
+    same(await e("!!window.direct"), true);
+    await e(confirm + ".click()");
+    await until("!window.direct");
+  };
   await press("stop");
-  await until("!window.direct");
+  await confirmStop();
   same(await e("window.output.always"), ["orbit"]);
   // A failed attempt on a different profile must not describe a new start.
   await set("profile", "1");
@@ -381,6 +399,8 @@ export async function streamingUI(suite) {
   await hands("confirm");
   await until("window.direct?.profile.id===1");
   same(await e("window.direct.profile.kbps"), 3000);
+  same(await e("window.direct.profile.fps"), 30);
+  await until(audio + '?.includes("30 fps")');
   await until(
     audio + '?.includes("192 kbps")',
     "show the negotiated audio rate",
@@ -427,7 +447,7 @@ export async function streamingUI(suite) {
     "reopening a lost start still offers Stop",
   );
   await hands("stop");
-  await until("!window.direct");
+  await confirmStop();
   await e("window.loseStart=window.loseStatus=false");
   await compact.restore();
   await set("profile", "2");

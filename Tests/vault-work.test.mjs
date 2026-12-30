@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { pauseChecks, syncTransfer } from "../src/sync-pause.ts";
+import {
+  pauseChecks,
+  syncTransfer,
+  transferNote,
+  transferLabel,
+} from "../src/sync-pause.ts";
 import { emptyPlan, reconcile } from "../src/vault-work.ts";
 import { readVault } from "../src/selecta-data.ts";
 import { vaultRows } from "../src/vault-rows.ts";
@@ -43,6 +48,57 @@ function dry(songs, entries = []) {
   };
   return { jobs, lists, edits, work, shelf, ctl };
 }
+test("Vault displays eligible files in this batch separately from tracks to check", async () => {
+  const { work, jobs } = dry(
+    Array.from({ length: 8524 }, (_, i) => file(i + 100)),
+  );
+  const batches = [];
+  const transfer = work.transfer;
+  work.transfer = (job, batch) => {
+    batches.push(batch);
+    return transfer(job);
+  };
+  await reconcile({ ...emptyPlan, whole: true }, work);
+  assert.equal(batches.length, 18);
+  assert.equal(jobs[17].ids.length, 24);
+  assert.deepEqual(batches[0], {
+    up: true,
+    number: 1,
+    total: 18,
+    candidates: 8524,
+  });
+  assert.equal(
+    transferLabel(batches[17]),
+    "Uploading to Vault · Batch 18 of 18",
+  );
+  const transfers = Array.from({ length: 486 }, (_, i) => ({
+    step: i < 126 ? "done" : i === 126 ? "working" : "waiting",
+    up: true,
+    size: 100,
+    done: 35,
+  }));
+  const summary = transferNote({ transfers }, batches[0]);
+  assert.equal(
+    summary,
+    "Uploading to Vault · Batch 1 of 18 · 126 of 486 files complete · 35% of current file",
+  );
+  assert.equal(
+    summary,
+    transferLabel(batches[0], {
+      count: 486,
+      complete: 126,
+      failed: 0,
+      currentSize: 100,
+      currentBytes: 35,
+    }),
+  );
+  transfers[0].step = "failed";
+  assert.match(
+    transferNote({ transfers }, batches[0]),
+    /125 of 486 files complete · 1 failed/,
+  );
+});
+
 test("whole library includes loose files exactly once and skips private or borrowed sources and examples", async () => {
   const x = dry(
     [

@@ -38,11 +38,41 @@ Open **B2B room** to see people, decks and invitations. Expand **Room settings**
 
 **Connection details** distinguishes a current timing wait from an earlier audio gap. The totals cover this computer's time in the room. A skipped section means the mixer caught up to the room before the speakers could play it. The recording can still include the complete section.
 
+### Names and colors
+
+In **B2B room**, open **…** beside another person to give them a nickname. Only you see it. Their original name stays in the list, and **Reset** brings it back everywhere on your desk. Nicknames clear when you leave the room.
+
+Select the colored dot on your own row to pick **My DJ color**. Use a swatch or open the rainbow picker to enter a hex value. Other DJs see the color on your avatar, cursor, messages and drawings. Selecta remembers your choice for future rooms on this profile.
+
+### React to a track or leave a message
+
+Open the smiley in the top bar or choose **React** in the listener player. Pick an emoji for the whole room, or pick a playing deck first. The deck number, title and DJ help you check the target. If the track changes, choose again. Reactions stay with that play of the track.
+
+### Chat with the other DJs
+
+Open the smiley, type in **Message DJs** and press **Enter**. You can keep typing there. If the menu is closed, a new message appears briefly above the decks and a dot marks the smiley. Open it to read the last 24 messages you received or sent in this room. New arrivals don't get the earlier conversation.
+
+To point something out, **Alt-click** a spot on the desk, type a message and press **Enter**. You can also choose **Annotate** in the smiley menu and click the spot. Click somewhere else to move the draft or press **Esc** to cancel. The click leaves the control underneath alone. Other DJs see your message at the matching control in their layout, or the nearest shared area. This works with cursor sharing off.
+
+To give a heads-up before a transition, pick a deck and choose **I’ll cut deck**. This sends a message only. Playback continues.
+
+Chat and annotations each allow up to 120 characters. Annotations and deck messages disappear after seven seconds. Sending a new one replaces your last one.
+
+### Draw on the desk
+
+Hold **Alt** and drag to circle a control or draw an arrow. Release to share the stroke for a few seconds, or press **Esc** before releasing to cancel. Dragging a track with **Alt** still loads it paused. Choose **Draw** in the smiley menu to draw over a track or playlist.
+
+Use **Alt + Shift + drag** or **Pin drawing** to keep a mark on the desk until you clear it or leave. Open the smiley and choose **Clear my drawings** to remove your marks. The owner and moderators can also choose **Clear all drawings** and confirm. Clearing drawings leaves chat and annotations alone.
+
+Only DJs receive chat, annotations and drawings, even in a public room. In **B2B → Room settings**, the owner or a moderator can turn off **Allow DJ messages and drawings** for the room. Turn off **Show DJ messages and drawings** to hide popups and drawings on your own desk. You can still open the smiley to read the chat.
+
 ### Point to a control
 
 On the desktop or in the browser app, the other DJs see your cursor wherever it is in the window, with your name beside it and a short ring when you press. It shows on the same control in their layout. If they do not have that control, it shows in the same waveform, deck, mixer, library pane or bar, and otherwise at the same place in the window. In a track list it shows a relative position, so different sorting or scrolling can put a different song under it. While you are in Settings, Visuals or a dialog, or your friend has Visuals open, it rests dimmed where it was. After a tap on a touch screen it stays at that place. It goes when you leave the window. Cursor messages never include titles, file paths or search text. Guests can point before a DJ passes them a deck. This gives them no control over the mix. The radio page only shows DJ cursors on deck and mixer controls.
 
-Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta remembers this on your computer. Cursor movements never enter the mix or the recording. The clock can skip an update if the connection is busy.
+Open **B2B → Cursors** to change **Share my cursor** and **Show other people’s cursors** independently. For example, you can let someone follow your mouse while keeping your own decks clear. Selecta remembers both choices in **Settings → Rooms**. If you previously turned cursors off, both choices start off.
+
+The host can turn off **Allow room cursors** for everyone when creating a room or during a set. This stops the room forwarding cursor movement and clears visible cursors. Each person’s choices take effect again when the host allows cursors. Listeners can also hide DJ cursors under **Track details**. Cursor movements stay out of the audio and recording.
 
 ### Divide the decks
 
@@ -138,7 +168,7 @@ A shared selection can send the full decoded audio. Participants can record the 
 
 When the last DJ disconnects, the room drops off the public list. Reconnecting during the grace period restores the listing. Once the last DJ leaves or times out, the room closes for remaining listeners.
 
-A room is private unless its owner lists it. When starting a room, check **List publicly** and optionally give it a **Room name** of up to 40 characters. Without a name the list shows your DJ name. During the room, the owner can change both in the **B2B** panel. Under them, the panel shows the relay's answer: **Listed**, or the reason it refused. Uncheck **List publicly** to remove the room. A listing also disappears within 30 seconds of the leader's computer going offline. Only rooms started with a code can be listed.
+New rooms start private by default. Choose **Private** or **Public** next to **Room name**. The public list uses your DJ name if you leave the room name blank. During a set, the owner can choose **Make public** or **Make private** in **B2B** and confirm the change. This changes only the current room. People already in the room can stay. Check for **Listed** to verify that the relay accepted a public listing. A listing expires within 30 seconds of the leader's computer going offline. Only rooms started with a code can be listed.
 
 The public list shows the room name, the owner's DJ name and how many people are listening. It loads when you open **B2B** past the name step, and refreshes every 10 seconds while it is on screen. A room that needs a newer app, or uses an older format, says so and can't be joined.
 
@@ -147,7 +177,7 @@ Choose **Join** to enter as a **listener**. No code is needed:
 - You don't need a DJ name. Choose **Just listen** at the name step. Without a name you only add to the audience count.
 - The title bar shows **Listening**. You hear the mix and see the decks, but the mixer stays off and **Take deck** is hidden. Your computer sends no track previews.
 - You can react anonymously without interrupting playback. If you ask to play without a name, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
-- **Reactions** are fire, hands, heart, wow, laugh and wave. They float briefly in the title bar of everyone in the room. They never cover the decks. Anyone in the room can turn off **Show reactions on this computer**. Reactions are limited to one per second per person and eight per second per room, and a busy connection drops them rather than delay the music.
+- Room reactions float briefly in the title bar. Track reactions appear by the matching deck. You can still click through them. On the DJ desk, turn off **Show reactions on this computer** to hide both. Each person can send one reaction per second, up to eight per second for the room. A busy connection may skip a reaction to keep the music moving.
 - The owner can click **Make DJ** beside a named listener to give them access to all decks. With room-wide control off, **All decks** on a DJ’s row toggles their individual access. Turning it off keeps them in the room as a DJ. Individual grants end when the DJ leaves, ownership changes or the owner switches the room-wide setting. Library sharing is separate.
 - Updated rooms show the supplying DJ’s memory cues, hot cue slots and Smart Cue positions on each deck. They stay with that selection, even if someone else takes control. Cue names and private notes stay local.
 - **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. If they decline, you see **The host said not now** and can ask again after a minute.
@@ -167,7 +197,9 @@ A room holds eight listeners. When it is full, joining says **Room is full**. Pa
 
 The listener volume starts at **100%**, halfway along the slider. Move left to silence or right for up to **200%**. Mute remembers the level. It affects only what you hear.
 
-Someone who only listens sees the songs they can hear and nothing about decks. Each audible track is a wave with a small rider on it, and its title and artist above. A louder track is bigger, so a blend shows one growing while the other shrinks. A track arrives after 400 ms of sound, or once a sparse beat has gone on for a while, and leaves after about five seconds of silence. At most four show at once; a fifth takes a place only when it is clearly louder. Cuts, scratches and short drop-outs change nothing on screen. A track with no title shows as **Secret song**. Covers aren’t sent to listeners. **Show DJ view** opens the full desk from a room link, or the deck list on the radio page. **Show simple view** goes back, and the browser remembers the choice. When the room ends, the page says so and offers another room. DJs, listeners who have been passed a deck and Selecta for Windows keep the full desk.
+The player shows a waveform, title and artist for each track you can hear. Up to four tracks stay visible through short breaks. A private or untitled track appears as **Secret song**. Listeners don’t receive covers.
+
+Expand **Track details** to see what’s on each deck, who’s playing it and which channels you can hear. Compact links start with details open. Listening links start with details closed. Choose **React** to send a reaction without entering a name. The full DJ app has a **Watch full decks** action under track details and **Back to player** in the header.
 
 The Selecta website plays a room in a desktop browser, from the public list or with a room code. It joins as a listener, with the listener key, even with a code, and never counts in votes. No listener, on a desktop or in a browser, holds up **Ready** or pauses a deck: one whose connection falls behind hears a gap instead. Reactions work immediately. Asking to play requires a name and can briefly interrupt listening while the page rejoins. If the host accepts a request, the same page becomes the desk. A **Direct DJ access** link opens the desk as a DJ at once.
 

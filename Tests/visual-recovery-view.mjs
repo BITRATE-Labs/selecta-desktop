@@ -55,7 +55,7 @@ try {
     await e(
       '[...document.querySelectorAll(".vlItem button span")].map(n=>n.innerText)',
     ),
-    ["show"],
+    ["show", "Selecta"],
   );
   assert.equal(
     await e('!!document.querySelector(".vlZone[aria-label$=credit]")'),

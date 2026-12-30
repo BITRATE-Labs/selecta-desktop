@@ -182,7 +182,7 @@ impl Midi {
                     let check = self.check.lock();
                     let c = check.as_ref().context("Start the control check first")?;
                     (
-                        c.model.name(),
+                        c.model,
                         c.count,
                         c.actions,
                         c.seen.len(),
@@ -196,9 +196,15 @@ impl Midi {
                 let folder = desk.root.join("Checks");
                 fs::create_dir_all(&folder)?;
                 let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-                let path = folder.join(format!("{model}-{now}.json"));
+                let name = model.name();
+                let label = if model == Model::XdjAz {
+                    name.to_owned()
+                } else {
+                    format!("DDJ-{name}")
+                };
+                let path = folder.join(format!("{name}-{now}.json"));
                 let file = fs::File::create_new(&path)?;
-                let report = json!({"source":format!("DDJ-{model} MIDI E1"),"simulated":!desk.qa.is_empty(),
+                let report = json!({"source":format!("{label} MIDI E1"),"simulated":!desk.qa.is_empty(),
                     "version":env!("CARGO_PKG_VERSION"),"count":count,"actions":actions,"unique":unique,
                     "dropped":count-rows.len() as u64,"rows":rows,"jumps":jumps,"meters":meters,"key_step":key_step});
                 use std::io::Write;

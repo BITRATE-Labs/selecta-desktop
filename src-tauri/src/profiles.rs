@@ -157,7 +157,9 @@ impl Profiles {
         let before = s.book.current().to_owned();
         let exe = env::current_exe()?;
         let mut launch = Command::new(&exe);
-        if is_rehearsal(&desk.qa, &self.base)? {
+        if crate::candidate::active() {
+            launch.arg("--lab").arg(&self.base).arg("candidate-resume");
+        } else if is_rehearsal(&desk.qa, &self.base)? {
             launch.arg("--lab").arg(&self.base).arg("profiles-one");
         } else {
             launch.arg("--profile-resume");

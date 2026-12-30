@@ -430,21 +430,20 @@ export async function deckTools(
       s.view.board.output?.eq.points?.[0].gain === 3 &&
       !s.view.phones.eq?.graphic,
   );
-  await click("response-2");
-  await until(
-    "faster gain response",
-    (s) => s.view.board.output?.response?.attack_ms === 250,
-  );
+  if (document.querySelector('[data-id^="response-"]'))
+    throw Error("Auto gain timing belongs in Advanced");
   await click("bus-advanced");
   rangeInput("bus-rider-recovery", "1.5");
   await until(
     "custom gain recovery",
     (s) => s.view.board.output?.response?.recovery_db_s === 1.5,
   );
-  await click("response-1");
+  id("bus-rider-recovery").dispatchEvent(
+    new MouseEvent("dblclick", { bubbles: true }),
+  );
   await until(
-    "balanced response",
-    (s) => s.view.board.output?.response?.recovery_db_s === 0.5,
+    "default gain recovery",
+    (s) => s.view.board.output?.response?.recovery_db_s === 2,
   );
   const bus = (await snap()).view.board.output;
   if (!bus?.multiband) await click("bus-split");

@@ -1,6 +1,7 @@
 import type { Snapshot, PickupPreferences } from "../../src/api";
 import { heardByRoom } from "../../src/pickup-rules.ts";
 import { withDjs } from "../../src/room-control.ts";
+import { midiDecks } from "../../src/midi-models.ts";
 
 const deckNames = ["trim", "low", "mid", "high", "color", "fader", "pitch"];
 const mixNames = ["cross", "master", "beatdepth", "phones", "blend"];
@@ -8,14 +9,17 @@ export function midiTargets(
   model?: string,
   slots: readonly number[] = [0, 1, 2, 3],
 ) {
-  if (!model || !["FLX4", "FLX6", "FLX10"].includes(model)) return [];
-  const two = model === "FLX4";
-  const decks = [...new Set(slots.slice(0, two ? 2 : 4))]
+  const channels = midiDecks(model);
+  if (!channels) return [];
+  const strips =
+    model === "FLX2" ? deckNames.filter((name) => name !== "trim") : deckNames;
+  const master = model === "FLX2" ? ["cross", "master", "phones"] : mixNames;
+  const decks = [...new Set(slots.slice(0, channels))]
     .map((side) => "abcdefgh"[side])
-    .flatMap((side) => deckNames.map((name) => side + "." + name));
+    .flatMap((side) => strips.map((name) => side + "." + name));
   return decks.concat(
-    mixNames.map((name) => "mix." + name),
-    two ? [] : ["mix.samplelevel"],
+    master.map((name) => "mix." + name),
+    model === "FLX6" || model === "FLX10" ? ["mix.samplelevel"] : [],
   );
 }
 const continuous = new Set([
@@ -160,12 +164,36 @@ export class Pickup {
   private pickup = pickupPreferences();
   private positions = new Map<string, Position>();
   private reassigned = new Set<string>();
+  private muted = new Set<string>();
+  softwareMove(change: unknown, pickup: boolean) {
+    const c = change as
+      | { op?: string; side: number; value: number; mute_on_load?: boolean }
+      | undefined;
+    if (!c || !Number.isInteger(c.side) || c.side < 0 || c.side >= 8) return;
+    const key = "abcdefgh"[c.side] + ".fader";
+    if (
+      pickup &&
+      ((c.op === "align_point" && c.mute_on_load) ||
+        (c.op === "fader" && c.value === 0) ||
+        (c.op === "select" && c.mute_on_load))
+    ) {
+      this.muted.add(key);
+      const prior = this.positions.get(key);
+      if (prior) {
+        prior.waiting = true;
+        prior.pending = [];
+      }
+    } else if (c.op === "fader" || c.op === "unload" || c.op === "select") {
+      this.muted.delete(key);
+    }
+  }
   reassign(mask: number) {
     for (let side = 0; side < 8; side++)
       if (mask & (1 << side)) {
         for (const name of deckNames) {
           const key = "abcdefgh"[side] + "." + name;
           this.positions.delete(key);
+          this.muted.delete(key);
           this.reassigned.add(key);
         }
       }
@@ -184,6 +212,7 @@ export class Pickup {
   private catches(s: Snapshot, target: string) {
     return (
       this.reassigned.has(target) ||
+      this.muted.has(target) ||
       heldTempo(s, target) !== undefined ||
       chosen(this.pickup, target) ||
       (heardByRoom(target) && withDjs(s.room))
@@ -195,6 +224,20 @@ export class Pickup {
     if (!Number.isFinite(value) || value < 0 || value > 1) return false;
     const now = reachable(s, at);
     const live = software(s, target, s.plan ?? s.view.board) ?? NaN;
+    if (this.muted.has(target)) {
+      const waiting = !near(value, 0);
+      if (!waiting) {
+        this.muted.delete(target);
+        this.reassigned.delete(target);
+      }
+      this.positions.set(target, {
+        value,
+        target: value,
+        waiting,
+        pending: [],
+      });
+      return !waiting;
+    }
     const prior = this.positions.get(target);
     const acquired = !!prior && !prior.waiting && tracks(prior, live, now);
     const take =
@@ -230,6 +273,8 @@ export class Pickup {
   }
 
   release(side?: number) {
+    if (side === undefined) this.muted.clear();
+    else this.muted.delete("abcdefgh"[side] + ".fader");
     if (side === undefined) this.reassigned.clear();
     for (const key of this.positions.keys())
       if (side === undefined || key.startsWith("abcdefgh"[side] + "."))

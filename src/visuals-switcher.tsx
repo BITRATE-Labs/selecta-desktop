@@ -4,6 +4,7 @@ import { DraftMonitor } from "./stage-live-monitor";
 import { Director, LayoutPicture, pictures, Thumb } from "./visual-tiles";
 import {
   surfacesOf,
+  usesCornerMark,
   validMedia,
   type VisualScene,
   type Tag,
@@ -57,7 +58,9 @@ function Laptop({ desk }: Props) {
                 ? local
                   ? "Choose an app window in Preview before Take"
                   : "Shows your library and settings too"
-                : undefined
+                : key === "dj"
+                  ? "Four live decks with a simulated library"
+                  : undefined
             }
             onClick={() =>
               go((s) => ({
@@ -78,10 +81,10 @@ function Laptop({ desk }: Props) {
           go((s) => ({
             ...s,
             zones: s.zones.map((z) =>
-              z.id === "laptop" || /^deck-[1-4]$/.test(z.id)
+              /^deck-[1-4]$/.test(z.id)
                 ? {
                     ...z,
-                    content: z.id === "laptop" ? "mirror" : "deck",
+                    content: "deck",
                     display: "track",
                     titles: z.titles === "never" ? "never" : "audible",
                   }
@@ -90,7 +93,7 @@ function Laptop({ desk }: Props) {
           }))
         }
       >
-        Track cards
+        Deck track cards
       </button>
     </div>
   );
@@ -466,12 +469,14 @@ function DirectorPanel({ desk }: Props) {
       />
       <Logo desk={desk} />
       <div className="vjRow">
-        <button
-          aria-pressed={data.logo?.mark !== false}
-          onClick={() => changeLogo({ mark: data.logo?.mark === false })}
-        >
-          Selecta mark · {data.logo?.mark !== false ? "On" : "Off"}
-        </button>
+        {usesCornerMark(draft) && (
+          <button
+            aria-pressed={data.logo?.mark !== false}
+            onClick={() => changeLogo({ mark: data.logo?.mark === false })}
+          >
+            Selecta mark · {data.logo?.mark !== false ? "On" : "Off"}
+          </button>
+        )}
         <VisualEffects
           desk={desk}
           now
@@ -516,11 +521,13 @@ function Targets({ desk, controls }: Props & { controls: ReactNode }) {
 export function VisualSwitcher({
   desk,
   visible,
+  lighting,
   output,
   controls,
   previewRate,
 }: Props & {
   visible: boolean;
+  lighting?: ReactNode;
   output: ReactNode;
   controls: ReactNode;
   previewRate: number;
@@ -540,7 +547,7 @@ export function VisualSwitcher({
           {visible && <Preview desk={desk} previewRate={previewRate} />}
         </div>
       </div>
-      <DirectorPanel desk={desk} />
+      {lighting ?? <DirectorPanel desk={desk} />}
     </div>
   );
 }

@@ -86,6 +86,23 @@ export const starterStyles = [
   "Liquid",
   "Color DnB",
 ];
+// Build a draft only. The ordinary tag editor owns Save, Cancel and revision checks.
+export function sourceTagDraft(tags: TrackTag[], name?: string) {
+  if (!name) return { labels: tags, choices: {} as Membership };
+  const labels = [...tags];
+  const ensure = (label: string, color: string, parent?: string) => {
+    let tag = labels.find((t) => styleKey(t.name) === styleKey(label));
+    if (!tag) {
+      tag = { id: crypto.randomUUID(), name: label, color, parent };
+      labels.push(tag);
+    }
+    return tag;
+  };
+  const tag =
+    labels.find((t) => styleKey(t.name) === styleKey(name)) ??
+    ensure(name, swatches[7], ensure("Source", swatches[0]).id);
+  return { labels, choices: { [tag.id]: true } as Membership };
+}
 export function addDrumAndBass(tags: TrackTag[]) {
   const result = tags.slice();
   let parent: string | undefined;

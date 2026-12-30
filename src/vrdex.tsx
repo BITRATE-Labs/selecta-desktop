@@ -376,6 +376,7 @@ export function Vrdex({ close }: { close: () => void }) {
   return (
     <Pop
       title="VRDex"
+      scrollBody
       close={close}
       heading={
         <>

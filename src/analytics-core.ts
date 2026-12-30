@@ -1,3 +1,5 @@
+import { validCueReport, type CueReport } from "./cue-report.ts";
+
 export type Surface = "desk" | "radio" | "download";
 export type UsageKey = "usage.selecta" | "usage.named";
 export type UsageSettings = {
@@ -160,6 +162,9 @@ export function reporter(
       emit("download_clicked", {
         target: portable ? "windows_zip" : "windows_setup",
       });
+    },
+    correction(value: CueReport) {
+      if (surface === "desk" && validCueReport(value)) emit("cue_edit", value);
     },
     settings({ registry, chosen }: UsageSettings) {
       if (!user || surface !== "desk") return;

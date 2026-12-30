@@ -60,13 +60,13 @@ impl View {
         if !self.drawn.get() {
             return Ok(());
         }
-        let rendering = shared.rendering();
+        let cast = shared.cast.lock().clone();
+        let rendering = shared.rendering(cast.as_ref().map(|picture| picture.fps()));
         if self.rendered.get() != rendering {
             let (rate, clear) = rendering;
             self.tell(&format!("render {rate} {}", u8::from(clear)))?;
             self.rendered.set(rendering);
         }
-        let cast = shared.cast.lock().clone();
         let id = cast.as_ref().map_or(0, |c| c.id);
         if self.casting.get() != id {
             let command = cast

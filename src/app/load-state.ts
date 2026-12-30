@@ -18,20 +18,36 @@ import { libraryIndex } from "../library-parts";
 import type { RefObject } from "react";
 import type { useLoads } from "./loads";
 
-function useSoloFader(s?: Snapshot) {
+function useFaderFeedback(s?: Snapshot) {
   const previous = useRef<Snapshot["view"]["board"]["decks"] | undefined>(
     undefined,
   );
   useLayoutEffect(() => {
     const old = previous.current;
-    const decks =
-      s && !s.review && s.room?.role === "solo"
-        ? s.view.board.decks
-        : undefined;
+    const decks = s && !s.review ? s.view.board.decks : undefined;
     previous.current = decks;
     if (!old || !decks) return;
     decks.forEach((d, side) => {
+      const prior = old[side];
+      if (!prior) return;
+      // Animate the actual aligned start. A rejected request, a fader
+      // already down, or lowering a running channel never draws sparks.
       if (
+        prior.id === d.id &&
+        prior.rev === d.rev &&
+        !prior.playing &&
+        d.playing &&
+        d.starts > prior.starts &&
+        prior.fader > 0 &&
+        d.fader === 0
+      )
+        window.dispatchEvent(
+          new CustomEvent("selecta-fader-lift", {
+            detail: { side, downFrom: prior.fader },
+          }),
+        );
+      if (
+        s?.room?.role === "solo" &&
         d.solo_fader === "raised" &&
         d.fader === 1 &&
         (old[side].rev !== d.rev || old[side].solo_fader !== "raised")
@@ -57,7 +73,7 @@ export function useLoadChoices(
   const prepareLoad = liveLoad || assisted || firstAtZero;
   const physical = usePhysicalState(s?.midi_positions, targets(s));
   useLayoutEffect(() => setMapped(s), [s]);
-  useSoloFader(s);
+  useFaderFeedback(s);
   const dropped = useDropAlign(s, analyzed, autoMix.on || !prepareLoad);
   function changeLive(value: boolean) {
     dropped.current.clear();

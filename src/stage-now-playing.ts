@@ -66,6 +66,7 @@ export function nowPlaying(
   w: number,
   h: number,
   layout: Layout,
+  backing = 1,
 ) {
   if (!tracks.length || w < 32 || h < 12) return;
   const step = Math.min(w * 0.195, h / tracks.length);
@@ -80,13 +81,17 @@ export function nowPlaying(
   ctx.textBaseline = "middle";
   ctx.translate(0, h - tracks.length * step);
   for (const track of tracks) {
-    const dj = track.dj?.trim() || track.loadedBy?.trim();
-    const credit = dj ? (/^DJ\s/i.test(dj) ? dj : "DJ " + dj) : "";
+    const credit = track.dj?.trim() || track.loadedBy?.trim() || "";
     const row = deckInk(layout, track.index);
-    ctx.fillStyle = "#070c15e8";
-    ctx.beginPath();
-    ctx.roundRect(0, 0, w, height, height * 0.16);
-    ctx.fill();
+    if (backing) {
+      const alpha = ctx.globalAlpha;
+      ctx.globalAlpha = alpha * backing;
+      ctx.fillStyle = "#070c15e8";
+      ctx.beginPath();
+      ctx.roundRect(0, 0, w, height, height * 0.16);
+      ctx.fill();
+      ctx.globalAlpha = alpha;
+    }
     ctx.fillStyle = row.color;
     ctx.beginPath();
     ctx.roundRect(inset, inset, badge, badge, badge * 0.18);

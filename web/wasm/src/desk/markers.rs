@@ -64,7 +64,7 @@ impl Desk {
             let e = entries.get_mut(&id).context("Missing file")?;
             edit.apply(e, shelf.local.entry(id).or_default(), v);
         }
-        self.row_changed(id);
+        self.timing_changed(id);
         Ok(Value::from(true))
     }
 
@@ -72,30 +72,43 @@ impl Desk {
         let core = &self.core;
         use selecta_room::playlists::Edit;
         let edit: Edit = serde_json::from_value(v.clone())?;
-        if let Edit::Create { labels, .. } | Edit::Insert { labels, .. } = &edit {
-            let mut shelf = self.shelf.lock();
-            shelf.playlist_references.extend(labels.clone());
+        if self.shelf.get_mut().cloud.accepts(v, &edit) {
+            let result = self.shelf.get_mut().cloud.edit(v, edit, &core.lib)?;
+            self.generation += 1;
+            return Ok(result);
         }
+        let mut labels = match &edit {
+            Edit::Create { labels, .. } | Edit::Insert { labels, .. } => labels.clone(),
+            _ => Default::default(),
+        };
+        let shelf = self.shelf.get_mut();
         let key = edit.apply(
-            &mut self.shelf.lock().playlists,
+            &mut shelf.playlists,
             &[],
             &core.lib,
             format!("mine-{:016x}", rand::random::<u64>()),
         )?;
-        if matches!(v["action"].as_str(), Some("create" | "duplicate")) {
-            let mut shelf = self.shelf.lock();
-            if !shelf.temporary.is_empty()
-                && shelf.playlists.iter().any(|list| {
-                    list.key == key
-                        && !list.ids.is_empty()
-                        && list.ids.iter().all(|id| {
-                            Id::try_from(id.clone())
-                                .is_ok_and(|id| shelf.temporary.contains_key(&id))
-                        })
-                })
-            {
-                shelf.temporary_lists.insert(key.clone());
+        // A rejected edit must never replace another playlist's track details.
+        if !labels.is_empty()
+            && let Some(list) = shelf.playlists.iter().find(|l| l.key == key)
+        {
+            for id in &list.ids {
+                if let Some(details) = labels.remove(id) {
+                    shelf.playlist_references.insert(id.clone(), details);
+                }
             }
+        }
+        if matches!(v["action"].as_str(), Some("create" | "duplicate"))
+            && !shelf.temporary.is_empty()
+            && shelf.playlists.iter().any(|list| {
+                list.key == key
+                    && !list.ids.is_empty()
+                    && list.ids.iter().all(|id| {
+                        Id::try_from(id.clone()).is_ok_and(|id| shelf.temporary.contains_key(&id))
+                    })
+            })
+        {
+            shelf.temporary_lists.insert(key.clone());
         }
         self.changed();
 
@@ -125,24 +138,35 @@ impl Desk {
     }
 
     fn walk(&self, v: &Value, i: usize, d: &Deck) -> Result<Change> {
-        let shelf = self.shelf.lock();
         catalog::check_walk(v, d)?;
+        self.marker_change(i, d, field(v, "forward")?, v["hot_only"] == true)
+    }
+
+    pub(super) fn marker_change(
+        &self,
+        i: usize,
+        d: &Deck,
+        forward: bool,
+        hot_only: bool,
+    ) -> Result<Change> {
+        let prefs = self.core.preferences.get();
+        let shelf = self.shelf.lock();
         catalog::adjacent(
             &shelf.local,
-            std::iter::empty(),
+            shelf.virtualdj.cues(d.id).iter(),
             i,
             d,
-            field(v, "forward")?,
-            v["hot_only"] == true,
+            forward,
+            hot_only,
             catalog::Walk {
-                stops: self.core.preferences.get().stops,
+                stops: prefs.stops,
+                phrase_call: prefs.phrase_call,
                 notes: shelf.notes.get(&d.id.to_string()),
                 phrases: Some(&self.phrase_lines[i]),
             },
         )
     }
 
-    /// The desktop's cues on the browser library, without imported notes.
     fn cues(&mut self, v: &Value) -> Result<Value> {
         if v["action"] == "note" {
             return self.track_note(v);
@@ -160,8 +184,11 @@ impl Desk {
         Self::check_edit(v, &d)?;
         match v["action"].as_str() {
             Some("memory") => {
-                catalog::memory_cue(&mut self.shelf.lock().local, &[], &d)?;
-                self.row_changed(d.id);
+                let Shelf {
+                    local, virtualdj, ..
+                } = self.shelf.get_mut();
+                catalog::memory_cue(local, virtualdj.cues(d.id), &d)?;
+                self.timing_changed(d.id);
             }
             Some("put") => return self.apply_cues(v, &d),
             Some("go") => return self.go_to_cue(v, i, &d),
@@ -172,7 +199,10 @@ impl Desk {
 
     fn go_to_cue(&mut self, v: &Value, i: usize, d: &Deck) -> Result<Value> {
         let key = v["key"].as_str().context("Cue not found")?;
-        let jump = catalog::cue_jump(&self.shelf.lock().local, std::iter::empty(), i, d, key)?;
+        let jump = {
+            let shelf = self.shelf.lock();
+            catalog::cue_jump(&shelf.local, shelf.virtualdj.cues(d.id).iter(), i, d, key)?
+        };
         self.core.control(self, jump)?;
         Ok(Value::Null)
     }
@@ -199,10 +229,16 @@ impl Desk {
 
     fn apply_cues(&mut self, v: &Value, d: &Deck) -> Result<Value> {
         let shelf = self.shelf.get_mut();
-        let Shelf { local, notes, .. } = shelf;
-        let reply = catalog::Batch::prepare(local, notes, &[], d, v)?.apply(local, notes, d.id);
+        let Shelf {
+            local,
+            notes,
+            virtualdj,
+            ..
+        } = shelf;
+        let reply = catalog::Batch::prepare(local, notes, virtualdj.cues(d.id), d, v)?
+            .apply(local, notes, d.id);
         shelf.follow();
-        self.row_changed(d.id);
+        self.timing_changed(d.id);
         Ok(reply)
     }
     /// The desktop's `analysis` for a loaded edit. The page's Worker measured
@@ -210,8 +246,10 @@ impl Desk {
     fn analysis(&mut self, v: &Value) -> Result<Value> {
         let id: Id = field(v, "id")?;
         if v["library"] == true {
-            let inputs =
-                catalog::PhraseInputs::new(self.shelf.lock().local.get(&id), std::iter::empty());
+            let inputs = {
+                let shelf = self.shelf.lock();
+                catalog::PhraseInputs::new(shelf.local.get(&id), shelf.virtualdj.cues(id).iter())
+            };
             return self.core.library_analysis(v, inputs);
         }
         let rev: u64 = field(v, "rev")?;
@@ -233,20 +271,22 @@ impl Desk {
             return Ok(Value::Null);
         };
         if let Some(request) = v.get("phrase_preview") {
-            let inputs =
-                catalog::PhraseInputs::new(self.shelf.lock().local.get(&id), std::iter::empty());
+            let inputs = {
+                let shelf = self.shelf.lock();
+                catalog::PhraseInputs::new(shelf.local.get(&id), shelf.virtualdj.cues(id).iter())
+            };
             return catalog::preview_phrases(&clip, request, inputs);
         }
         let draft = self.core.lib.measure(&clip);
         if self.fill(id, draft.as_ref()) {
-            self.row_changed(id);
+            self.timing_changed(id);
         }
         let (known, inputs) = {
             let shelf = self.shelf.lock();
             let local = shelf.local.get(&id);
             (
                 catalog::on_grid(marks, &self.core.lib.lookup(id)?, local, false),
-                catalog::PhraseInputs::new(local, std::iter::empty()),
+                catalog::PhraseInputs::new(local, shelf.virtualdj.cues(id).iter()),
             )
         };
         Ok(catalog::analysis(&clip, marks, known, draft, inputs))

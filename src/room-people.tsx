@@ -1,4 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type CSSProperties } from "react";
+import { ContactChoice, AddFriend } from "./room-social";
+import { displayName, djColor, nickname } from "./room-identity";
+import { djName, nameLimit } from "./shell-rules";
+import { chooseDjColor } from "./public-rooms";
+import { ChooseColor } from "./choose-color";
+import { hues } from "./room-colors";
+import { swatchInk, type Hex } from "./color-value";
 import { showVrdexPictures, watchDjProfile } from "./vrdex-data";
 import {
   type Person,
@@ -135,9 +142,11 @@ const portraitChange = new EventTarget();
 export function Avatar({
   person: p,
   cachedOnly = false,
+  roster,
 }: {
-  person: Pick<Person, "name" | "role" | "profile">;
+  person: Pick<Person, "name" | "role" | "profile" | "color">;
   cachedOnly?: boolean;
+  roster?: Person[];
 }) {
   const [pictures, setPictures] = useState(showVrdexPictures);
   useEffect(() => {
@@ -193,7 +202,7 @@ export function Avatar({
     pictures && portrait && portrait.id === id && portrait.slug === slug
       ? portrait.src
       : null;
-  const name = p.name.trim();
+  const name = displayName(p, roster).trim();
   const number = p.role.startsWith("dj-") ? p.role.slice(3) : "";
   const initials = name
     ? name
@@ -207,7 +216,16 @@ export function Avatar({
     <span
       aria-hidden="true"
       className="djAvatar"
+      data-custom-color={p.color ? "" : undefined}
       data-hue={number ? Number(number) % 6 : undefined}
+      style={
+        p.color
+          ? ({
+              "--hue": djColor(p),
+              "--initial": swatchInk(djColor(p)),
+            } as CSSProperties)
+          : undefined
+      }
     >
       {image ? (
         <img src={image} alt="" onError={() => load(undefined)} />
@@ -233,7 +251,11 @@ export function RoomFaces({ DJs, group }: { DJs: Person[]; group: RoomGroup }) {
           data-voice={p.role}
           data-hint={roleName(p.role, group)}
         >
-          <Avatar person={p} cachedOnly={!inVoice(p.role)} />
+          <Avatar
+            person={p}
+            roster={group.people}
+            cachedOnly={!inVoice(p.role)}
+          />
         </span>
       ))}
     </span>
@@ -447,6 +469,110 @@ function deckAccess(owner: boolean, me: boolean, g: RoomGroup, p: Person) {
   );
 }
 
+function Nickname({
+  person,
+  g,
+  back,
+}: {
+  person: Person;
+  g: RoomGroup;
+  back: () => void;
+}) {
+  const shown = displayName(person, g.people);
+  const set = shown !== person.name;
+  const [draft, edit] = useState(set ? shown : "");
+  function save(value: string) {
+    nickname(person, g.people, value);
+    back();
+  }
+  return (
+    <form
+      className="roomIdentity"
+      data-agent-secret
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(draft);
+      }}
+    >
+      <label htmlFor="room-nickname">Nickname</label>
+      <small>Only you see this name in this room.</small>
+      <div>
+        <input
+          id="room-nickname"
+          data-id="room-nickname"
+          data-agent-secret
+          dir="auto"
+          autoComplete="off"
+          placeholder={person.name}
+          value={draft}
+          onChange={(e) =>
+            edit(Array.from(e.target.value).slice(0, nameLimit).join(""))
+          }
+        />
+        {set && (
+          <button
+            type="button"
+            className="bare"
+            data-id="nickname-reset"
+            onClick={() => save("")}
+          >
+            Reset
+          </button>
+        )}
+        <button
+          type="submit"
+          className="primary"
+          data-id="nickname-save"
+          disabled={!djName(draft) || djName(draft) === shown}
+        >
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function MyColor({ person }: { person: Person }) {
+  const color = djColor(person);
+  const pick = (hex: Hex) => void chooseDjColor(hex);
+  return (
+    <div className="roomIdentity">
+      <strong>My DJ color</strong>
+      <small>Shown on your avatar, cursor, messages and drawings.</small>
+      <div className="swatches" role="group" aria-label="DJ color">
+        {Object.entries(hues).map(([name, value]) => (
+          <button
+            type="button"
+            key={name}
+            data-hint={name}
+            aria-label={name}
+            aria-pressed={color === value}
+            style={{ background: value }}
+            onClick={() => pick(value as Hex)}
+          >
+            {color === value && <Icon name="check" size={14} />}
+          </button>
+        ))}
+        <ChooseColor
+          label="DJ"
+          color={color}
+          change={pick}
+          selected={!!person.color && !Object.values(hues).includes(color)}
+        />
+        <button
+          type="button"
+          className="bare"
+          data-id="dj-color-reset"
+          disabled={!person.color}
+          onClick={() => void chooseDjColor(null)}
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
   useVoice();
   const [focus, select] = useState<Role>();
@@ -454,13 +580,22 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
   const [filter, search] = useState("");
   const current = g.people.find((p) => p.role === focus);
   const actions = current ? choices(r, g, current) : [];
+  const canColor = (p: Person) =>
+    p.role === r.role &&
+    r.online &&
+    p.live &&
+    p.access !== "listener" &&
+    g.settings?.dj_colors;
   const action = actions.find((a) => a.id === confirm);
   const name = (who: Role) => roleName(who, g);
   const back = () => {
     select(undefined);
     pick(undefined);
   };
-  if (current && actions.length)
+  if (
+    current &&
+    (current.role !== r.role || canColor(current) || actions.length)
+  )
     return (
       <section className="manageDJ" aria-label={"Manage " + name(current.role)}>
         <button className="bare roomBack" data-id="all-djs" onClick={back}>
@@ -468,9 +603,14 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
           All DJs
         </button>
         <div className="focusDJ">
-          <Avatar person={current} />
+          <Avatar person={current} roster={g.people} />
           <div>
             <strong data-hint-clip>{name(current.role)}</strong>
+            {displayName(current, g.people) !== current.name && (
+              <small className="actualDjName" dir="auto">
+                {current.name}
+              </small>
+            )}
             <Tags p={current} g={g} />
           </div>
         </div>
@@ -494,6 +634,16 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
           </div>
         ) : (
           <div className="djOptions">
+            {current.role === r.role &&
+              g.settings?.friend_cards &&
+              current.access !== "listener" && <ContactChoice />}
+            {current.role !== r.role && current.contact && (
+              <AddFriend key={current.contact} card={current.contact} />
+            )}
+            {current.role !== r.role && (
+              <Nickname key={current.role} person={current} g={g} back={back} />
+            )}
+            {canColor(current) && <MyColor person={current} />}
             {actions.map((a) => (
               <button
                 key={a.id}
@@ -519,9 +669,9 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
   const filtered = shown.filter(
     (p) =>
       shown.length <= 7 ||
-      name(p.role)
-        .toLocaleLowerCase()
-        .includes(filter.trim().toLocaleLowerCase()),
+      [name(p.role), p.name].some((label) =>
+        label.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
+      ),
   );
   return (
     <section className="roomRoster">
@@ -540,7 +690,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
       <div className="people">
         {filtered.map((p) => {
           const me = p.role === r.role,
-            allowed = choices(r, g, p).length > 0;
+            allowed = !me || canColor(p) || choices(r, g, p).length > 0;
           const slots = g.settings?.split_decks?.[p.role];
           const wanted = s.midi_channels?.preferred.length ?? 2;
           const decks =
@@ -557,11 +707,16 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
               data-leader={g.timing.leader === p.role || undefined}
             >
               <span data-voice={p.role}>
-                <Avatar person={p} />
+                <Avatar person={p} roster={g.people} />
               </span>
               <div className="djDetails">
                 <div className="djName">
                   <b data-hint-clip>{name(p.role)}</b>
+                  {displayName(p, g.people) !== p.name && (
+                    <small className="actualDjName" data-hint-clip dir="auto">
+                      {p.name}
+                    </small>
+                  )}
                   {me && <small>You</small>}
                   {inVoice(p.role) && (
                     <span
@@ -604,13 +759,23 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
                 <button
                   className="bare moreDJ"
                   data-manage={p.role}
-                  aria-label={"Actions for " + name(p.role)}
+                  aria-label={
+                    me ? "My DJ color" : "Actions for " + name(p.role)
+                  }
+                  data-hint={me ? "My DJ color" : "Nickname and actions"}
                   onClick={() => {
                     select(p.role);
                     pick(undefined);
                   }}
                 >
-                  <Icon name="dots" size={19} />
+                  {me ? (
+                    <i
+                      className="myDjColor"
+                      style={{ background: djColor(p) }}
+                    />
+                  ) : (
+                    <Icon name="dots" size={19} />
+                  )}
                 </button>
               ) : (
                 <span className="moreDJ" />

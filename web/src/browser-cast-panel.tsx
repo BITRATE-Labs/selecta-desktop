@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from "react";
+import { askToEnd } from "../../src/end-request";
 import { transmit, useBroadcast, type Report } from "../../src/broadcast";
 import type { Venue } from "../../src/visual-show";
 import { Pop } from "../../src/widgets";
@@ -239,7 +240,10 @@ export function BrowserCastPanel({
             review={view.active}
             report={report}
             busy={busy}
-            stop={() => run(() => transmit())}
+            stop={() => {
+              close();
+              askToEnd();
+            }}
           />
         ) : view.phase === "pairing" ? (
           <>

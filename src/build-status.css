@@ -16,7 +16,6 @@ main[data-development] {
 }
 footer .installStatus.bare {
   flex: none;
-  padding: 0 6px;
   color: var(--muted);
   gap: 5px;
   border-left: 1px solid #424d5b;
@@ -35,9 +34,6 @@ footer:has(.installStatus) {
   }
 }
 @media (max-width: 1000px) {
-  footer .installStatus.bare {
-    padding-inline: 4px;
-  }
   footer .installStatus.bare svg {
     display: none;
   }

@@ -8,6 +8,7 @@ export type Listing = {
   openControl: boolean;
   splitDecks: boolean;
   askLibrary?: boolean;
+  allowCursors?: boolean;
   offerTheme?: boolean;
 };
 const title = "selecta-last-room-title-v2";
@@ -29,6 +30,7 @@ export function roomDefaults(): Listing {
     reactions: getSetting("room.reactions"),
     openControl: getSetting("room.openControl"),
     splitDecks: getSetting("room.splitDecks"),
+    allowCursors: getSetting("room.allowCursors"),
     ...(getSetting("room.askLibrary") && { askLibrary: true }),
     ...(getSetting("room.offerTheme") && { offerTheme: true }),
   };

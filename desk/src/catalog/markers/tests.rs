@@ -86,6 +86,58 @@ fn cue(key: &str, at: u64, pad: Option<usize>, end: Option<u64>) -> Cue {
 }
 
 #[test]
+fn phrase_call_preserves_master_beat_at_dispatch_and_stops_at_markers_while_paused() -> Result<()> {
+    let mut b = Board::default();
+    let a = &mut b.decks[0];
+    *a = deck();
+    a.length = 5_000_000;
+    a.pos = 2_040_517.25;
+    a.marks.bpm = 174.;
+    a.playing = true;
+    a.leader = 0;
+    a.sync = true;
+    let pin = cue("test", 2_050_000, Some(0), None);
+    let call = |d: &Deck, forward, hot_only, phrase_call| {
+        adjacent(
+            &Local::new(),
+            [&pin].into_iter(),
+            0,
+            d,
+            forward,
+            hot_only,
+            Walk {
+                phrase_call,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(call(a, true, false, false)?.value, pin.at as f64);
+    assert_eq!(call(a, true, true, true)?.value, pin.at as f64);
+    let m = call(a, true, false, true)?;
+    assert_eq!((m.op, m.value), (Op::BeatJump, 64.));
+    b.advance(4176);
+    let before = b.decks[0].pos;
+    b.apply(Actor::Solo, m)?;
+    let d = &b.decks[0];
+    assert!((d.pos - before - 64. * beat(174.)).abs() < 1e-6);
+    assert!(d.playing && d.sync && d.leader == 0);
+    b.apply(Actor::Solo, call(d, false, false, true)?)?;
+    let d = &mut b.decks[0];
+    assert!((d.pos - before).abs() < 1e-6);
+    d.has_grid = Some(false);
+    assert_eq!(call(d, true, false, true)?.value, pin.at as f64);
+    d.has_grid = Some(true);
+    d.playing = false;
+    assert_eq!(call(d, true, false, true)?.value, pin.at as f64);
+    d.playing = true;
+    d.pos = 1.;
+    assert!(call(d, false, false, true).is_err());
+    d.pos = d.length as f64 - 1.;
+    assert!(call(d, true, false, true).is_err());
+    Ok(())
+}
+
+#[test]
 fn hot_pads_launch_at_the_saved_frame_and_retrigger_without_a_second_play() -> Result<()> {
     let mut b = Board::default();
     b.decks[0] = deck();
@@ -347,6 +399,7 @@ fn same_walk_for_all_stops_preserves_dedicated_hot_steps() -> Result<()> {
                 stops,
                 notes: Some(&notes),
                 phrases: Some(&lines),
+                ..Default::default()
             },
         )
     };
@@ -494,6 +547,7 @@ fn note_navigation_distinguishes_missing_hidden_and_covered_imports() -> Result<
                 },
                 notes: Some(&notes),
                 phrases: None,
+                ..Default::default()
             },
         )
     };

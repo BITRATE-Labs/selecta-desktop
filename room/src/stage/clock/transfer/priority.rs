@@ -243,18 +243,18 @@ impl DeckPages<'_> {
         }
     }
 
-    fn cues(&self, requests: &mut Requests, clock: &Clock) {
+    fn cues<'a>(&self, clock: &'a Clock) -> impl Iterator<Item = usize> + 'a {
         let saved = clock.cue_maps[self.side].1.iter().flat_map(|c| &c.saved);
-        let marks = predict::landmarks(
+        let mut marks = predict::landmarks(
             self.deck.marks,
             self.slot.card.frames,
             clock.hints[self.side],
         );
-        for mark in marks.chain(saved.map(|cue| cue.0)) {
-            for j in self.slot.range(mark) {
-                requests.add(self.key, j, false, true);
-            }
-        }
+        clock
+            .active_regions(self.side, self.slot)
+            .landings(marks.next())
+            .chain(marks)
+            .chain(saved.map(|cue| cue.0))
     }
 }
 
@@ -332,13 +332,30 @@ impl Clock {
         for d in active.clone().filter(|d| !d.deck.sounding()) {
             d.reserve(&mut requests);
         }
-        for d in active {
-            if warming {
+        if warming {
+            for d in active {
                 d.history(&mut requests, all, self.now);
             }
-            d.cues(&mut requests, self);
         }
         requests.pads(self);
+        // Give every deck its first prediction before spending a spare
+        // credit on a second one. Rotate the first deck on each fill pass.
+        let mut marks = decks.each_ref().map(|d| d.as_ref().map(|d| d.cues(self)));
+        loop {
+            let mut added = false;
+            for i in 0..DECKS {
+                let side = (self.rotation + i) % DECKS;
+                if let Some(d) = &decks[side]
+                    && let Some(at) = marks[side].as_mut().and_then(Iterator::next)
+                {
+                    requests.landing(d.key, d.slot, at);
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
         requests.backfill(self);
         requests.previews(self);
         requests.pages

@@ -1,5 +1,6 @@
-import { cueColor, cueText } from "./cue-art";
+import { useHotPads } from "./deck-cue-menu";
 import { padFace } from "./pad-face";
+import { useJumpHints } from "./navigation-hints";
 import {
   useContext,
   type CSSProperties,
@@ -179,6 +180,8 @@ export function PerformancePads({
   const locked = !mayUse(d, s);
   // A listener's press on a pad first asks to join.
   const noPads = locked && !mayAsk(d, s);
+  const padProps = useHotPads(i, song, d.rev, locked || !!s.review);
+  useJumpHints(i, bank === "jump" && !noPads, jumps, shifted);
   const [hit, light] = useState(0);
   useEffect(() => {
     if (!flash) return;
@@ -261,6 +264,7 @@ export function PerformancePads({
             shifted,
           );
           const art = hot?.look;
+          const pad = padProps(hot);
           const press = (shift = false) => {
             if (canPress() && !releases.current.has(index)) {
               if (sampler && !assigned) {
@@ -289,7 +293,7 @@ export function PerformancePads({
                       e.stopPropagation();
                       open(n);
                     }
-                  : undefined
+                  : pad.onContextMenu
               }
               aria-pressed={selected}
               onBlur={() => release(index)}
@@ -303,14 +307,7 @@ export function PerformancePads({
                 "Deck " + letter(i) + " · pad " + (index + 1) + " · " + hint
               }
               data-hint={hint}
-              style={
-                art
-                  ? ({
-                      "--color": cueColor(art.ink),
-                      "--color-ink": cueText(art.ink),
-                    } as CSSProperties)
-                  : undefined
-              }
+              style={pad.style}
               onKeyDown={(e) => {
                 const delta: Record<string, number> = {
                   ArrowUp: -4,

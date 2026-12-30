@@ -2,7 +2,7 @@
 // (controls and audio pages, as on the desktop) and the audio graph.
 import workletUrl from "./worklet.ts?worker&url";
 import { refusal, socketUrl } from "./relay";
-import type { RoomRead } from "../../src/shell-rules";
+import type { DeckTarget, RoomRead } from "../../src/shell-rules";
 import type { Head } from "../../src/transport-view";
 
 // The desktop's transport head, so the page follows it the same way
@@ -314,8 +314,11 @@ export class Listening {
     });
   }
 
-  react(kind: string) {
-    this.node?.port.postMessage({ type: "react", kind: bytes(kind) });
+  react(kind: string, deck?: DeckTarget) {
+    this.node?.port.postMessage({
+      type: "react",
+      kind: bytes(deck ? JSON.stringify({ kind, deck }) : kind),
+    });
   }
 
   request() {

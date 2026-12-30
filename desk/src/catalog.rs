@@ -5,6 +5,8 @@
 //! linked library) arrive as a plain list.
 mod cues;
 mod markers;
+mod preparation;
+pub use preparation::Preparation;
 pub mod tags;
 mod walk;
 use crate::{field, preferences::Stops, written::When};

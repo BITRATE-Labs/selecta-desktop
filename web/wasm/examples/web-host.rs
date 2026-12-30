@@ -8,7 +8,7 @@
 //!                                            publicly as <name>
 //!
 //! In relay mode it reads commands on stdin, one per line: `accept`,
-//! `decline` (the oldest request to play), `reactions on|off`,
+//! `decline` (the oldest request to play), `reactions on|off`, `cursors on|off`,
 //! `requests on|off`, `list`, `unlist`. It prints `REQUEST <name>`, `REACTED <kind>
 //! <name>` and `LISTENERS <n>` as they happen.
 //!
@@ -26,7 +26,10 @@ use anyhow::{Context, Result};
 use selecta_engine::{Actor, Change, Entry, Event, Id, Op};
 use selecta_room::{
     Library, Session,
-    stage::{Access, Lead, Manage, Playout, Pointer, View, listen::host::Host},
+    stage::{
+        Access, Annotation, DeckTarget, Lead, Manage, Playout, Pointer, Reaction, View,
+        listen::host::Host,
+    },
 };
 use std::{
     io::{BufRead, Write},
@@ -240,6 +243,9 @@ struct Changes {
     notices: u64,
     last_points: Vec<(Actor, u32, Pointer)>,
     seen: u64,
+    last_message: Option<(Actor, u64)>,
+    last_chat: u64,
+    last_pin: Option<(u64, usize)>,
     asks: Vec<Actor>,
     listeners: Option<usize>,
 }
@@ -286,8 +292,51 @@ impl Changes {
         self.pointers(g, name);
         let last = self.seen;
         for r in g.reactions.iter().filter(|r| r.id > last) {
-            println!("REACTED {:?} {}", r.kind, name(r.role));
+            if let Some(deck) = r.deck {
+                println!("DECK_REACTION {} {:?} {}", deck.side, r.kind, name(r.role));
+            } else {
+                println!("REACTED {:?} {}", r.kind, name(r.role));
+            }
             self.seen = r.id;
+        }
+        if let Some(line) = g.chat.back()
+            && line.id != self.last_chat
+        {
+            self.last_chat = line.id;
+            println!("CHAT {} {}", name(line.role), line.text.chars().count());
+        }
+        let mut pins = g.annotations.iter().filter(|m| m.message.pinned());
+        let count = pins.clone().count();
+        let latest_pin = pins.next_back().map(|d| (d.id, count));
+        if self.last_pin != latest_pin {
+            self.last_pin = latest_pin;
+            println!("PINS {count}");
+        }
+        let latest = g.annotations.back().map(|m| (m.role, m.id));
+        if latest != self.last_message {
+            self.last_message = latest;
+            if let Some(m) = g.annotations.back() {
+                match &m.message {
+                    Annotation::Chat { .. }
+                    | Annotation::ClearDrawings { .. }
+                    | Annotation::Dismiss { .. }
+                    | Annotation::SetPin { .. } => {
+                        anyhow::bail!("Chat and editing actions should never appear as notes")
+                    }
+                    Annotation::Note { places, .. } => {
+                        println!("NOTE {} {}", places[0].0, name(m.role))
+                    }
+                    Annotation::Cut { deck } => println!("CUT {} {}", deck.side, name(m.role)),
+                    Annotation::Drawing { points, .. } => {
+                        let color = g
+                            .people
+                            .iter()
+                            .find(|p| p.role == m.role)
+                            .and_then(|p| p.color);
+                        println!("DRAWING {} {} {color:?}", points.len(), name(m.role))
+                    }
+                }
+            }
         }
         if g.requests != self.asks {
             for r in g.requests.iter().filter(|r| !self.asks.contains(r)) {
@@ -421,8 +470,14 @@ fn manage(s: &Session, g: &View, listing: Option<&str>, words: &[&str], line: &s
         ["decline"] => answer(false),
         ["reactions", "on"] => set(settings.requests, true),
         ["reactions", "off"] => set(settings.requests, false),
+        ["cursors", v @ ("on" | "off")] => s.manage(Manage::Cursors {
+            enabled: *v == "on",
+        }),
         ["requests", "on"] => set(true, settings.reactions),
         ["requests", "off"] => set(false, settings.reactions),
+        ["color"] => s.manage(Manage::DjColor {
+            color: Some([51, 204, 119]),
+        }),
         ["theme", v] => s.manage(Manage::Theme {
             theme: (*v == "on").then_some(selecta_room::stage::RoomTheme {
                 light: true,
@@ -500,6 +555,38 @@ impl Controls<'_> {
                 ["set", side, op, value] => change(side, op, value).and_then(|c| s.request(c)),
 
                 ["clear", side] => clear(host, side),
+                ["cheer", side] => {
+                    let side: usize = side.parse()?;
+                    let target = {
+                        let l = s.live.lock();
+                        let d = l.mix.board.decks.get(side).context("Missing deck")?;
+                        DeckTarget {
+                            side,
+                            id: d.id,
+                            rev: d.rev,
+                        }
+                    };
+                    s.react_on(Reaction::Heart, target)
+                }
+                ["chat"] => s.annotate(Annotation::Chat {
+                    text: "Ready for the next track?".into(),
+                }),
+                ["pin"] => s.annotate(Annotation::Drawing {
+                    places: vec![(0, 240, 360)],
+                    points: vec![(-350, 100), (40, -100), (350, 100)],
+                    pinned: true,
+                }),
+                ["clear-pins"] => s.annotate(Annotation::ClearDrawings { all: true }),
+                ["unpin", id] => s.annotate(Annotation::SetPin {
+                    id: id.parse()?,
+                    pinned: false,
+                }),
+                ["dismiss", id] => s.annotate(Annotation::Dismiss { id: id.parse()? }),
+                ["note", target] => s.annotate(Annotation::Note {
+                    pinned: false,
+                    text: "Here on the fader".into(),
+                    places: vec![(target.parse()?, 500, 500), (0, 250, 250)],
+                }),
                 ["pointer"] | ["pointer", _] => {
                     let target = words.get(1).map_or(Ok(123), |s| s.parse())?;
                     s.pointer(selecta_room::stage::Pointer {

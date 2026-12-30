@@ -1,18 +1,36 @@
+import { contacts } from "./room-social-session";
 import { myRoomTheme } from "./theme-session";
+import { displayName, followIdentity, rememberColor } from "./room-identity";
+import { bytes } from "./room-colors";
+import type { Hex } from "./color-value";
 import { getSetting, setSetting, subscribeSettings } from "./settings-store";
 // Public rooms, requests to play, reactions and the audience. The room sends
 // no events: everything here is read from each snapshot's room group.
 import { useSyncExternalStore } from "react";
 import { complain, issue, send, type PublicRoom, type Room } from "./api";
-import { djName, outside, readRoom, type Feed } from "./shell-rules";
+import {
+  djName,
+  outside,
+  readRoom,
+  type Feed,
+  type DeckTarget,
+  type ReactionBubble,
+} from "./shell-rules";
+import type { Deck, RoomAnnotation } from "./desk-snapshot";
 
 import type { Listing } from "./room-preferences";
 export type { Listing } from "./room-preferences";
-export type Bubble = { kind: string; from: string };
+export type Bubble = ReactionBubble;
 
 export const listPublicRooms = (code?: string) =>
   send<PublicRoom[]>("public_rooms", code ? { code } : {});
 const manage = (change: object) => issue("manage", { change });
+const publishColor = (color: Hex | null) =>
+  manage({ action: "dj_color", color: color ? bytes(color) : null });
+export function chooseDjColor(color: Hex | null) {
+  rememberColor(color);
+  return publishColor(color);
+}
 // Owner only, and only rooms with a code. The relay's answer arrives as
 // settings.listed.
 export const setListing = (name: string | null) =>
@@ -25,13 +43,20 @@ export const setThemeOffer = (enabled: boolean) =>
   manage({ action: "theme", theme: enabled ? myRoomTheme() : null });
 export const setLibraryPrompt = (enabled: boolean) =>
   manage({ action: "ask_library", enabled });
+export const setRoomCursors = (enabled: boolean) =>
+  manage({ action: "cursors", enabled });
 export const setAutoApprove = (enabled: boolean) =>
   manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
   manage({ action: "settings", requests, reactions });
 export const respond = (target: string, accept: boolean) =>
   manage({ action: "answer", target, accept });
-export const sendReaction = (kind: string) => issue("react", { kind });
+export const setAnnotations = (enabled: boolean) =>
+  manage({ action: "annotations", enabled });
+export const sendReaction = (kind: string, deck?: DeckTarget) =>
+  issue("react", deck ? { kind, deck } : { kind });
+export const sendAnnotation = (message: RoomAnnotation) =>
+  issue("annotate", { message });
 
 // Something a listener did that needs a deck: a track or a deck's name, and
 // what the room's next DJ will do with it.
@@ -62,8 +87,9 @@ export function onReaction(show: (r: Bubble) => void) {
 }
 
 // Start-a-room choices wait until the new owner is live in the room.
-let start: Listing | undefined;
-export const startWith = (l: Listing) => void (start = l);
+let start: (Listing & { showFriends: boolean }) | undefined;
+export const startWith = (l: Listing, showFriends = false) =>
+  void (start = { ...l, showFriends });
 // The public invitation this computer joined with. A listener's name is fixed
 // at join, so adding one means joining again.
 let joined = "";
@@ -86,6 +112,10 @@ function announceRoom(next: Feed, shown: Bubble[]) {
 }
 
 function inviteGuests(l: Listing, settings: Feed["settings"]) {
+  if (l.allowCursors === false) {
+    if (settings?.cursors != null) void setRoomCursors(false);
+    else complain("This room version can’t turn off cursors for everyone.");
+  }
   if (l.offerTheme) {
     if (settings?.theme !== undefined) void setThemeOffer(true);
     else complain("This room version can’t offer a theme.");
@@ -108,16 +138,25 @@ function startRoom(next: Feed) {
     if (l.splitDecks) void setSplitDecks(true);
     inviteGuests(l, next.settings);
     if (l.listed) void setListing(djName(l.name) || next.name);
+    else if (l.showFriends) {
+      if (next.settings?.friend_cards)
+        void contacts.discover(djName(l.name) || next.name || "Room");
+      else complain("Update the room to show it to friends.");
+    }
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }
 }
 
 // Call with every snapshot's room.
-export function roomSnapshot(r: Room | undefined) {
-  const { feed: next, bubbles: shown } = readRoom(feed, r);
+export function roomSnapshot(r: Room | undefined, decks: Deck[]) {
+  followIdentity(r, publishColor);
+  const { feed: next, bubbles: shown } = readRoom(feed, r, decks, (p) =>
+    displayName(p, r?.group?.people),
+  );
   if (next.ask === "pending" && !next.queued && Date.now() - askedAt > 5000)
     next.ask = "idle"; // The room refused; its notice says why.
   if (!next.inRoom && !feed.inRoom) return;
+  contacts.follow(r, next.count);
   announceRoom(next, shown);
   if (!next.live) return;
   startRoom(next);

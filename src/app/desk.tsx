@@ -1,4 +1,5 @@
 import { PlacementHost } from "../track-placement";
+import { usePlayableLibrary } from "../playable-library";
 import type { SnapGesture } from "../snap-action";
 import { SnapLines } from "../snap-line";
 import { RoomPrompts } from "../room-theme";
@@ -10,7 +11,9 @@ import { orderedChannels } from "../room-decks";
 import { deckOrder, customPositions } from "../deck-order";
 import { DeskProviders } from "../desk-providers";
 import { RoomPointers } from "../pointers";
+import { RoomMessages } from "../room-annotations";
 import { useAnalysis } from "../use-phrases";
+import { browserMusic } from "../browser-music";
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
   type Song,
@@ -75,6 +78,7 @@ import { DeskSearch, Navigation } from "../desk-navigation";
 import { libraryForVaultChanged } from "../vault-state";
 import { Footer, LibraryBar, Countdown, StatusBar } from "../desk-footer";
 import { deckColumn, StackedWaves, Workspace } from "./performance";
+import { DeckCueHost } from "../deck-cue-menu";
 import { TimelinePane, LibraryPane } from "./browser";
 import { SettingsPanels, RecordingPanels, Notices } from "./settings";
 import { DeckEditors, ImportPanels, SearchPanel } from "./editors";
@@ -108,7 +112,11 @@ export function App({
   const trackMenu = useTrackMenu();
   const [s, set] = useState<Snapshot>();
   const collection = useLibrary();
-  const { lib, library } = collection;
+  const { lib: collectionLibrary, library } = collection;
+  const lib = usePlayableLibrary(
+    collectionLibrary,
+    !!s && !s.review && (!s.room || s.room.role === "solo"),
+  );
   const [reference, linkRecording] = useState<Song>();
   const [tagSelection, reviewTags] = useState<Song[]>([]);
   const setup = useSetup();
@@ -120,12 +128,25 @@ export function App({
     setIncomingRoom,
   } = setup;
   const listenerView = useListener();
-  const [modal, show] = useState<Panel>(() =>
+  const [libraryHost, setLibraryHost] = useState<HTMLElement | null>(null);
+  const [modal, setPanel] = useState<Panel>(() =>
       deskInvite(location.hash) ? "room" : "",
     ),
     [notice, say] = useState(""),
     [crashed, crash] = useState(false),
     [meta, history] = useState<Review>();
+  // Menu, search, preferences and the account shortcut all come through here.
+  const show = useCallback((panel: Panel) => {
+    if (
+      (panel === "selecta" || panel === "beatport") &&
+      browserMusic.selectaService
+    ) {
+      setPanel("");
+      browserMusic.selectaService(panel);
+      return;
+    }
+    setPanel(panel);
+  }, []);
   useEffect(() => {
     if (modal) seen(modal);
   }, [modal]);
@@ -133,7 +154,7 @@ export function App({
     if (!incomingRoom || modal) return;
     show("room");
     setIncomingRoom("");
-  }, [incomingRoom, modal, setIncomingRoom]);
+  }, [incomingRoom, modal, setIncomingRoom, show]);
   useEffect(() => {
     send<boolean>("log", { action: "crashed" }).then((last) => {
       crash(last);
@@ -141,10 +162,13 @@ export function App({
     }, complain);
   }, []);
   const [entryPoint, selectBeatport] = useState<EntryPoint>({});
-  const openBeatport = useCallback((request: EntryPoint = {}) => {
-    selectBeatport(request);
-    show("beatport");
-  }, []);
+  const openBeatport = useCallback(
+    (request: EntryPoint = {}) => {
+      selectBeatport(request);
+      show("beatport");
+    },
+    [show],
+  );
   const [busy, doing] = useState("");
   const recorder = useRecording(s, lib, modal, busy);
   const { recording } = recorder;
@@ -167,8 +191,8 @@ export function App({
   const selection = useDeckSelection(pairOptions);
   const { pair, editSample, editPage } = selection;
   const { shown: browsing, slide } = useSlide(layout.library);
-  const openXml = useCallback(() => show("xml"), []);
-  const openMusic = useCallback(() => show("music"), []);
+  const openXml = useCallback(() => show("xml"), [show]);
+  const openMusic = useCallback(() => show("music"), [show]);
   const closePrefs = useCallback(() => preferences(undefined), [preferences]);
   const {
     q,
@@ -212,7 +236,7 @@ export function App({
   const close = useCallback(() => {
     show(returnSetup.current ? "setup" : "");
     returnSetup.current = false;
-  }, [returnSetup]);
+  }, [returnSetup, show]);
 
   const loadFromBeatport = useCallback(
     (song: Song) => {
@@ -486,6 +510,7 @@ export function App({
           <>
             <RoomControls
               s={s}
+              songs={songs}
               show={show}
               listener={listener}
               canSimplify={canSimplify}
@@ -534,6 +559,7 @@ export function App({
           readingLibrary={readingLibrary}
           openingSources={openingSources}
           browser={{
+            libraryHost: setLibraryHost,
             layoutSlot,
             slide,
             bridge: browser,
@@ -559,8 +585,13 @@ export function App({
             songs={songs}
             played={playedRows}
           >
-            <DeckBuffers s={s} songs={songs} />
-            <SnapLines s={s} songs={songs} gesture={snapGesture}>
+            <SnapLines
+              s={s}
+              songs={songs}
+              gesture={snapGesture}
+              autoMix={autoMix.on}
+            >
+              <DeckBuffers s={s} songs={songs} />
               <TrackMenu
                 selection={trackMenu}
                 lib={lib}
@@ -767,6 +798,7 @@ export function App({
                   view={deskView}
                 />
                 <ProviderDialogs
+                  libraryHost={layout.library ? libraryHost : null}
                   s={s}
                   modal={modal}
                   close={close}
@@ -783,6 +815,9 @@ export function App({
               </main>
             </SnapLines>
             {joined && <RoomPointers room={joined} />}
+            {joined && (
+              <RoomMessages room={joined} decks={s.view.board.decks} />
+            )}
           </MixProvider>
         </TextScale.Provider>
       </DeskProviders>
@@ -800,7 +835,16 @@ export function App({
               room={s.room?.invite}
               load={put}
             >
-              <LibraryNotes>{desk}</LibraryNotes>
+              <DeckCueHost
+                decks={b.decks}
+                songs={songs}
+                modal={modal}
+                show={show}
+                enabled={!review && !listener}
+                reload={reload}
+              >
+                <LibraryNotes>{desk}</LibraryNotes>
+              </DeckCueHost>
             </PlacementHost>
           </PersonalTags>
         </PhysicalContext.Provider>

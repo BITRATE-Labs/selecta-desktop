@@ -99,6 +99,11 @@ function playButton(state: DeckState) {
         fill={!interruption}
         size={24}
       />
+      {running && (
+        <span className="pauseHint" aria-hidden="true">
+          <Icon name="pause" fill size={24} />
+        </span>
+      )}
       <span className="sr">{interruption ?? (running ? "Pause" : "Play")}</span>
       {layout.keys && key && <kbd>{key}</kbd>}
     </button>

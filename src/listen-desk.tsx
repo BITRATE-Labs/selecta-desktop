@@ -11,7 +11,8 @@ import {
   type Snapshot,
   type Song,
 } from "./api";
-import { ListenerActions, Reactions } from "./audience";
+import { labelled, meterBars } from "./heard";
+import { ListenerActions, ListenerControls } from "./audience";
 import { ListenerVolume } from "./listener-volume";
 import { Icon } from "./icons";
 import { ListenWaves } from "./listen-waves";
@@ -131,12 +132,27 @@ export function ListenDesk({
         ) : (
           <>
             <ListenWaves read={read} song={song} watch={watchBins} />
-            <div className="listenMore">
-              <Reactions compact />
-              <button data-id="dj-view" onClick={showDecks}>
-                Show DJ view
-              </button>
-            </div>
+            <ListenerControls
+              showDecks={showDecks}
+              tracks={() =>
+                s.view.board.decks.map((deck, i) => {
+                  if (!deck.length) return null;
+                  const bars = deck.playing
+                    ? meterBars(channelLevel(s.view.levels, i as Side))
+                    : 0;
+                  const song = songs[i];
+                  return {
+                    ...labelled(song?.id === deck.id ? song : undefined),
+                    id: deck.id,
+                    rev: deck.rev,
+                    dj: deck.owner ? roleName(deck.owner, group) : undefined,
+                    playing: deck.playing,
+                    audible: bars > 0,
+                    bars,
+                  };
+                })
+              }
+            />
           </>
         )}
       </section>

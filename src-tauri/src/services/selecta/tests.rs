@@ -350,6 +350,29 @@ fn a_test_profile_never_signs_in() {
 }
 
 #[test]
+fn source_review_uses_only_the_selected_catalogue_or_a_file_id() {
+    for (site, host) in [
+        ("Beatport", "www.beatport.com"),
+        ("Discogs", "www.discogs.com"),
+        ("SoundCloud", "soundcloud.com"),
+    ] {
+        let page = catalogue_page(site, "Title & Artist #2").unwrap();
+        assert_eq!(page.host_str(), Some(host));
+        assert!(page.fragment().is_none());
+        assert_eq!(page.query_pairs().count(), 1);
+        assert_eq!(page.query_pairs().next().unwrap().1, "Title & Artist #2");
+    }
+    assert!(catalogue_page("Other", "Title").is_err());
+    for bad in [" ", "https://example.invalid", "a\\b", "a\nb", "a@b"] {
+        assert!(catalogue_page("Discogs", bad).is_err());
+    }
+    let request = json!({"fileId":"file_1", "local":"never sent"});
+    let (path, body, _) = request_for("sources", &request).unwrap();
+    assert_eq!(path, "api/research/sources");
+    assert_eq!(body, Some(json!({"fileId":"file_1"})));
+}
+
+#[test]
 fn release_review_only_opens_an_exact_file_on_the_website() {
     let site = Site::live();
     let page = site.release_page("file_1").unwrap();

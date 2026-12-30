@@ -79,6 +79,70 @@ fn earlier(e: &Evening) {
 }
 
 #[test]
+fn reconnect_after_a_port_change_keeps_the_layout_and_waits_for_idle_outputs() {
+    let (e, _fake) = evening(Studio::new());
+    let base = e.desk.stage.lock().as_ref().unwrap().addr().to_owned();
+    let token = base.split('/').nth(3).unwrap();
+    let old = format!("http://127.0.0.1:1024/{token}/");
+    let fixed = "?layout=custom&clear=1";
+    e.studio(|s| {
+        let page = s.input(
+            MADE[0].1,
+            "browser_source",
+            json!({"url":format!("{old}{fixed}"),"width":960}),
+        );
+        let orbit = s.input(
+            PAGE,
+            "browser_source",
+            json!({"url":format!("{old}?live=orbit&build=0.8.0")}),
+        );
+        let sound = s.input(
+            SOUND,
+            "ffmpeg_source",
+            json!({"input":HEARD.replace(":5556/", ":5558/"),"is_local_file":false,"input_format":"wav"}),
+        );
+        s.put(MADE[0].0, &page, true, Value::Null);
+        s.put(MADE[0].0, &sound, true, Value::Null);
+        s.put(MADE[1].0, &orbit, true, Value::Null);
+        s.live = true;
+    });
+    e.now();
+    assert_eq!(
+        e.act(json!({"action":"startup"})),
+        json!({"stage":true,"sound":true})
+    );
+    for action in ["refreshStage", "refreshSound"] {
+        assert!(
+            e.desk
+                .obs_control(&json!({"action":action}))
+                .unwrap_err()
+                .to_string()
+                .contains("Repair")
+        );
+    }
+    e.studio(|s| {
+        assert_eq!(s.writes, 0);
+        s.live = false;
+    });
+    for _ in 0..2 {
+        e.act(json!({"action":"refreshStage"}));
+        e.act(json!({"action":"refreshSound"}));
+    }
+    e.studio(|s| {
+        assert_eq!(s.writes, 3);
+        assert_eq!(
+            s.set(MADE[0].1),
+            &json!({"url":format!("{base}{fixed}"),"width":960})
+        );
+        assert_eq!(s.set(PAGE)["url"], stage_url(&base, 1, false));
+        assert_eq!(
+            s.set(SOUND),
+            &json!({"input":HEARD,"is_local_file":false,"input_format":"wav"})
+        );
+    });
+}
+
+#[test]
 fn a_new_dj_gets_one_picture_through_spout() {
     let (e, _fake) = evening(Studio::new());
     // Nothing is sent before OBS has said what it can take.

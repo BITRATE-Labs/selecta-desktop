@@ -10,6 +10,9 @@
 }
 .sourceList[data-ends] {
   padding-bottom: 0;
+}
+.songs,
+.sourceList[data-ends] {
   --edge-size: clamp(20px, 2rem, 22px);
 }
 /* Padding on the entire scrollport moves the sticky search box on focus. */
@@ -27,7 +30,19 @@
   height: 0;
   z-index: 2;
 }
-.sourceList button.sourceEdge {
+.songs .trackEdge {
+  position: sticky;
+  left: 0;
+  height: 0;
+  z-index: 2;
+}
+.songs .trackEdge:first-child {
+  top: var(--column-height);
+}
+.songs .trackEdge:last-of-type {
+  bottom: 0;
+}
+:is(.sourceList, .songs) button.sourceEdge {
   position: absolute;
   right: 2px;
   display: flex;
@@ -45,10 +60,10 @@
   color: #c8d6e6;
   overflow-anchor: none;
 }
-.sourceList button.sourceEdge:disabled {
+:is(.sourceList, .songs) button.sourceEdge:disabled {
   visibility: hidden;
 }
-.sourceList button.sourceEdge:enabled:is(:hover, :focus-visible) {
+:is(.sourceList, .songs) button.sourceEdge:enabled:is(:hover, :focus-visible) {
   color: var(--accent);
   border-color: currentColor;
   background: #22323c;

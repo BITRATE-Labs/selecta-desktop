@@ -9,9 +9,9 @@ import { type SetDraft, saveSet, overlapKey } from "./set-history";
 import "./set-editor.css";
 
 const modes = {
-  Practice: "Not in set history",
+  Practice: "Save as practice",
   Review: "Choose pairs to recommend",
-  Performance: "In set history",
+  Performance: "Mark as a set",
 };
 function Seconds({
   label,
@@ -87,6 +87,11 @@ export function SetEditor({
     try {
       const next = {
         ...draft,
+        automatic: false,
+        verified:
+          draft.start === initial.start && draft.end === initial.end
+            ? draft.verified
+            : undefined,
         accepted: doubles.map(overlapKey).filter((k) => selected.has(k)),
       };
       saveSet(meta.name, next, doubles, localStorage, meta.passages);

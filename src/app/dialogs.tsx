@@ -19,7 +19,9 @@ import { Headset } from "../headset";
 import { useTextSize, TextSize } from "../display";
 import { useLayout } from "../layout";
 import { AudioSetup, Learn, Takes, Help } from "../panels";
+import { EndSet } from "../end-set";
 import { LearnDecks } from "../midi-learn";
+import { ControllerOffer } from "../controller-upgrade";
 import { JoinDj } from "../audience";
 import { ClipEditor } from "../clip-editor";
 import { rules } from "../settings-registry";
@@ -45,8 +47,10 @@ export function SessionDialogs({
   const room = s.room;
   return (
     <>
+      <EndSet lib={lib} s={s} recording={recording} open={open} close={close} />
       {modal === "takes" && (
         <Takes
+          lib={lib}
           close={close}
           open={open}
           s={s}
@@ -79,6 +83,7 @@ export function AudioDialogs({
           close={close}
         />
       )}
+      <ControllerOffer s={s} ready={!modal} />
       {modal === "midi" && (
         <Learn
           s={s}

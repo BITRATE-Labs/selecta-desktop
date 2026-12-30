@@ -1,9 +1,10 @@
-//! A profile switch closes this desk. Check both when requested and just
-//! before closing, since a controller or a remote client can start work.
+//! Switching profiles and updating both close this desk. Check twice since
+//! a controller or remote client can start work after the first request.
 use super::*;
+use crate::updates::Restart;
 use std::time::Duration;
 
-const BUSY: &str = "Selecta is busy. Try switching profiles again in a moment.";
+const BUSY: &str = "Selecta is busy. Try again in a moment.";
 const WAIT: Duration = Duration::from_millis(100);
 
 impl Desk {
@@ -12,40 +13,32 @@ impl Desk {
             !self.updates.restarting(),
             "Finish updating Selecta before switching profiles."
         );
-        ensure!(
-            !selecta_room::stage::keeping_time_for_others() && !session::previous_clock(&self.root),
-            "This computer is keeping a room in time. Wait for the room to end before switching profiles."
-        );
-        self.check_profile_session()?;
-        self.check_computer_work()?;
-        self.check_profile_work()
+        self.restart_mode(None).map(drop)
     }
 
-    fn check_profile_session(&self) -> Result<()> {
+    pub(super) fn restart_mode(&self, update: Option<&Restart>) -> Result<MutexGuard<'_, Mode>> {
+        self.check_restart_work()?;
         let mode = self.mode.try_lock_for(WAIT).context(BUSY)?;
         let Mode::Active(session) = &*mode else {
-            bail!("Return to the decks before switching profiles.")
+            bail!("Return to the decks first.")
         };
         ensure!(
             self.room_attempt.load(Ordering::Acquire) == 0,
-            "Finish joining the room or cancel before switching profiles."
+            "Finish joining the room or cancel first."
         );
-        ensure!(
-            session.status.lock().role == Actor::Solo,
-            "Leave the room before switching profiles."
-        );
-        ensure!(
-            !self.audio.input_live(),
-            "Turn off live inputs before switching profiles."
-        );
+        {
+            let status = session.status.lock();
+            ensure!(
+                status.role == Actor::Solo && (update.is_none() || status.group.is_none()),
+                "Leave the room first."
+            );
+        }
+        ensure!(!self.audio.input_live(), "Turn off live inputs first.");
         // Use the same lock order as Go live. A failed transport can leave
         // its audio tap in place until the window next reads its status.
         let direct = self.direct.try_lock_for(WAIT).context(BUSY)?;
-        let failed = direct.as_ref().is_some_and(direct::Active::failed);
-        ensure!(
-            direct.is_none() || failed,
-            "Stop the VRCDN stream before switching profiles."
-        );
+        let failed = update.is_none() && direct.as_ref().is_some_and(direct::Active::failed);
+        ensure!(direct.is_none() || failed, "Stop the VRCDN stream first.");
         ensure!(
             !self
                 .stage
@@ -53,10 +46,11 @@ impl Desk {
                 .context(BUSY)?
                 .as_ref()
                 .is_some_and(stage::Link::sending_output),
-            "Stop Spout or disconnect the Visuals viewer before switching profiles."
+            "Stop Spout or disconnect the Visuals viewer first."
         );
-        let board = check_audio(&session.live.lock(), failed)?;
-        self.check_profile_loads(session, &board)
+        let board = check_audio(&session.live.lock(), failed, update)?;
+        self.check_profile_loads(session, &board)?;
+        Ok(mode)
     }
 
     fn check_profile_loads(&self, session: &Session, board: &Board) -> Result<()> {
@@ -69,7 +63,7 @@ impl Desk {
             if let Some(track) = self.lib.arriving(deck.id) {
                 ensure!(
                     !track.coming.load(Ordering::Relaxed),
-                    "Wait for the track from the other computer to finish copying before switching profiles."
+                    "Wait for the track from the other computer to finish copying."
                 );
             } else if !deck.ready() {
                 let status = session.status.lock();
@@ -77,72 +71,78 @@ impl Desk {
                     status.loading_error[i]
                         .as_ref()
                         .is_some_and(|(id, rev, _)| *id == deck.id && *rev == deck.rev),
-                    "Wait for the track to load before switching profiles."
+                    "Wait for the track to load."
                 );
             }
         }
         Ok(())
     }
 
-    fn check_profile_work(&self) -> Result<()> {
+    fn check_restart_work(&self) -> Result<()> {
+        ensure!(
+            !selecta_room::stage::keeping_time_for_others() && !session::previous_clock(&self.root),
+            "This computer is keeping a room in time. Wait for the room to end first."
+        );
+        self.check_computer_work()?;
         ensure!(
             !self.agent.action_pending(),
-            "Wait for the current agent action to finish before switching profiles."
+            "Wait for the current agent action to finish."
         );
-        ensure!(
-            !self.midi.checking(),
-            "Finish checking controls before switching profiles."
-        );
+        ensure!(!self.midi.checking(), "Finish checking controls first.");
         ensure!(
             self.native.pending.lock().iter().all(Option::is_none),
-            "Wait for the track to load before switching profiles."
+            "Wait for the track to load."
         );
         ensure!(
             !self.importing.lock().in_progress(),
-            "Finish or cancel the import before switching profiles."
+            "Finish or cancel the import first."
         );
         ensure!(
             !self.beatport_downloads_pending(),
-            "Finish or cancel your Beatport downloads before switching profiles."
+            "Finish or cancel your Beatport downloads first."
         );
         ensure!(
             !self.vault.lock().unfinished(),
-            "Finish or cancel your cloud transfers before switching profiles."
+            "Finish or cancel your cloud transfers first."
         );
         ensure!(
             self.account_work.try_write_for(WAIT).is_some(),
-            "Wait for the account request to finish before switching profiles."
+            "Wait for the account request to finish."
         );
         ensure!(
             self.files.try_lock_for(WAIT).is_some(),
-            "Wait for the library to finish saving before switching profiles."
+            "Wait for the library to finish saving."
         );
         Ok(())
     }
 }
 
-fn check_audio(live: &Live, failed_stream: bool) -> Result<Board> {
-    ensure!(
-        live.recorder.is_none(),
-        "Stop recording before switching profiles."
-    );
-    ensure!(
-        live.master_send.is_none(),
-        "Disconnect OBS audio before switching profiles."
-    );
+fn check_audio(live: &Live, failed_stream: bool, update: Option<&Restart>) -> Result<Board> {
+    ensure!(live.master_send.is_none(), "Disconnect OBS audio first.");
     ensure!(
         live.stream_send.is_none() || failed_stream,
-        "Stop the VRCDN stream before switching profiles."
+        "Stop the VRCDN stream first."
     );
     // Check the next queued board too. A controller press may be accepted
     // before the audio thread has played its first sample.
     let planned = live.mix.forecast().2;
-    ensure!(
-        live.idle_for_preview()
-            && planned.sampler.mask == 0
-            && planned.decks.iter().all(|d| !d.playing && !d.jog.moving()),
-        "Stop playback before switching profiles."
-    );
+    if let Some(intent) = update {
+        ensure!(
+            intent.covers(live),
+            "The session changed. Review the update again."
+        );
+    } else {
+        ensure!(
+            live.recorder.is_none(),
+            "Stop recording before switching profiles."
+        );
+        ensure!(
+            live.idle_for_preview()
+                && planned.sampler.mask == 0
+                && planned.decks.iter().all(|d| !d.playing && !d.jog.moving()),
+            "Stop playback before switching profiles."
+        );
+    }
     ensure!(
         live.clip.reader().strong_count() == 0
             && live
@@ -154,7 +154,7 @@ fn check_audio(live: &Live, failed_stream: bool) -> Result<Board> {
                 .as_ref()
                 .is_none_or(|p| p.position().is_none())
             && live.pending_drop.is_none(),
-        "Stop the preview before switching profiles."
+        "Stop the preview first."
     );
     Ok(planned)
 }
@@ -238,19 +238,19 @@ mod tests {
         let (tx, _rx) = crossbeam_channel::bounded(1);
         live.master_send = Some(MasterSend::new(tx, Default::default()));
         assert!(
-            check_audio(&live, false)
+            check_audio(&live, false, None)
                 .unwrap_err()
                 .to_string()
                 .contains("OBS")
         );
         live.stream_send = live.master_send.take().map(Box::new);
         assert!(
-            check_audio(&live, false)
+            check_audio(&live, false, None)
                 .unwrap_err()
                 .to_string()
                 .contains("VRCDN")
         );
-        check_audio(&live, true).map(drop)
+        check_audio(&live, true, None).map(drop)
     }
 
     #[test]

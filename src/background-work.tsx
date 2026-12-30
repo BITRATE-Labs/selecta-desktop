@@ -2,23 +2,32 @@ import { useCallback, useRef, useState } from "react";
 import type { Snapshot } from "./api";
 import { Icon } from "./icons";
 import { openVault } from "./selecta-account";
-import { StemActivity } from "./stem-activity";
+import { BackgroundActivity } from "./stem-activity";
 import { useStemWork } from "./stem-work";
 import { useLibraryWork } from "./library-work";
-import { VaultActivity, useVaultWork } from "./vault-activity";
+import { usePreloadWork } from "./preload-work";
+import { useVaultWork, VaultActivity } from "./vault-activity";
 import "./background-work.css";
 
-type Job = ReturnType<typeof useStemWork> & { id: string; label: string };
+type Job = ReturnType<typeof useStemWork> & {
+  id: string;
+  label: string;
+  resume?: () => Promise<void>;
+};
 
 export function BackgroundWork({ s }: { s: Snapshot }) {
-  const vault = useVaultWork();
+  const [openDetails, showDetails] = useState(false);
+  const vault = useVaultWork(openDetails);
   const stems = useStemWork(s);
   const library = useLibraryWork(s);
+  const preload = usePreloadWork(s);
   const jobs: Job[] = [
     { id: "vault", label: "Vault sync", ...vault },
     { id: "library", label: "Track analysis and scans", ...library },
     { id: "stems", label: "Studio stems", ...stems },
   ];
+  if (preload.canPause)
+    jobs.push({ id: "preload", label: "Local track preloading", ...preload });
   const panel = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const dismissing = useRef(false);
@@ -37,7 +46,8 @@ export function BackgroundWork({ s }: { s: Snapshot }) {
     setError("");
     const results = await Promise.allSettled(
       selection.map(async (job) => {
-        await job.setPaused(pause);
+        if (!pause && !group && job.resume) await job.resume();
+        else await job.setPaused(pause);
         setHeld((before) => {
           const rest = before.filter((id) => id !== job.id);
           return group && pause ? [...rest, job.id] : rest;
@@ -63,8 +73,13 @@ export function BackgroundWork({ s }: { s: Snapshot }) {
       return;
     }
     if (el.matches(":popover-open")) return el.hidePopover();
-    const target = slot.current!.getBoundingClientRect();
-    el.style.setProperty("--work-center", target.right - 23 + "px");
+    const target = slot
+      .current!.querySelector("button")!
+      .getBoundingClientRect();
+    el.style.setProperty(
+      "--work-center",
+      target.left + target.width / 2 + "px",
+    );
     el.showPopover();
     el.focus({ preventScroll: true });
   }, []);
@@ -84,31 +99,16 @@ export function BackgroundWork({ s }: { s: Snapshot }) {
         dismissing.current = false;
       }}
     >
-      <button
-        type="button"
-        className="bare workButton"
-        data-id="background-work"
-        aria-haspopup="dialog"
-        data-hint={
-          library.active || library.paused
-            ? "Background work · " + library.status
-            : "Background work"
-        }
-        data-state={
-          library.paused ? "paused" : library.active ? "running" : undefined
-        }
-        aria-label="Background work"
-        onClick={open}
-      >
-        <Icon name={library.paused ? "pause" : "gauge"} size={16} />
-      </button>
-      <StemActivity
+      <BackgroundActivity
         activity={s.stems?.activity}
         decks={s.stems?.decks}
         paused={stems.paused}
+        library={library}
+        preload={preload}
+        vault={vault}
         onOpen={open}
       />
-      <VaultActivity open={open} />
+      {vault.visible && <VaultActivity {...vault} />}
       <div
         ref={panel}
         popover="auto"
@@ -116,6 +116,9 @@ export function BackgroundWork({ s }: { s: Snapshot }) {
         tabIndex={-1}
         aria-label="Background work"
         className="workPanel"
+        onToggle={(event) =>
+          showDetails(event.currentTarget.matches(":popover-open"))
+        }
         onKeyDown={(e) => e.stopPropagation()}
       >
         <div className="workHeading">
@@ -176,7 +179,7 @@ export function BackgroundWork({ s }: { s: Snapshot }) {
           </div>
         )}
         <p>
-          Pauses last until you resume or close Selecta. Playback continues.
+          Pauses started here last until you reopen Selecta. Playback continues.
         </p>
       </div>
     </div>

@@ -11,6 +11,7 @@ import {
   type Library,
   send,
   complain,
+  show,
   roomNotice,
 } from "../api";
 import { DeskRefresh } from "../desk-view";
@@ -20,6 +21,7 @@ import { reconcilePlays } from "../music";
 import { roomSnapshot } from "../public-rooms";
 import { roomDeckSync } from "../room-decks";
 import { SessionPlays } from "../session-plays";
+import { observeHistory } from "../history-store";
 
 import type { RefObject, Dispatch, SetStateAction } from "react";
 
@@ -54,7 +56,7 @@ function refreshPreferences(
 
 const followRoom = roomDeckSync(send, complain);
 function showRoom(x: Snapshot, last: RefObject<number>) {
-  roomSnapshot(x.room);
+  roomSnapshot(x.room, x.view.board.decks);
   followRoom(x, performance.now());
   voiceSnapshot(x);
   for (const draw of micMeters) draw(x);
@@ -62,6 +64,7 @@ function showRoom(x: Snapshot, last: RefObject<number>) {
     last.current = x.room.notice;
     if (last.current) roomNotice(x.room);
   }
+  if (x.reanalysis) show(x.reanalysis);
   if (x.warning) complain(x.warning);
 }
 
@@ -109,6 +112,7 @@ export function useDeskFeed(
       requested = false;
     function apply(x: Snapshot) {
       followSnapshot(x);
+      observeHistory(x);
       // A setting or room changed, maybe by an agent: views that read
       // once when they open read again.
       settingsRev = refreshPreferences(x.settings_rev, settingsRev);

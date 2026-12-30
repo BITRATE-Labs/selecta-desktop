@@ -1,4 +1,5 @@
-import { CheckRelease } from "./check-release";
+import { TrackSources } from "./track-sources";
+import { chooseListing, savedChoice } from "./beatport-choice";
 import { localStorage } from "./window-storage.ts";
 import { Findings, useFindings } from "./enrichment";
 import { createContext, useState } from "react";
@@ -277,6 +278,10 @@ export function useTrackInfo({
     useSuggestedTags(song, finding);
   const current = tagValues(song);
   const single = count === 1;
+  const [initialLink] = useState(() =>
+    single ? savedChoice(localStorage, song) : undefined,
+  );
+  const [link, setLink] = useState(initialLink);
   const [title, setTitle] = useState(single ? current.title : proposedTitle);
   const [artist, setArtist] = useState(
     single ? current.artist : proposedArtist,
@@ -308,8 +313,9 @@ export function useTrackInfo({
     }
   }
   const valid = !!available && validCredit(original, values);
-  const dirty = dirtyTags(values, initial);
+  const dirty = dirtyTags(values, initial) || link !== initialLink;
   function reset() {
+    setLink(initialLink);
     setTitle(initial.title);
     setArtist(initial.artist);
     setGenre(initial.genre);
@@ -319,6 +325,10 @@ export function useTrackInfo({
   }
   function persist(clear = false) {
     if (!available) throw Error("Track changed. Reopen it from the library.");
+    if (single && !clear && link !== initialLink) {
+      chooseListing(localStorage, song, link);
+      if (!dirtyTags(values, initial)) return;
+    }
     const patch = clear
       ? undefined
       : tagPatch(values, initial, current, original, defaults);
@@ -382,10 +392,24 @@ export function useTrackInfo({
     return (
       <>
         <TrackTagsButton song={song} />
-        {single && song.vaultFile && <CheckRelease song={song} />}
+        {single && (
+          <TrackSources
+            key={song.id}
+            song={song}
+            artist={artist}
+            title={title}
+            link={link}
+            setLink={setLink}
+          />
+        )}
         <small role="status">{message}</small>
         {single && copies && (
           <CompareCopies id={song.id} tracks={copies(song.id)} />
+        )}
+        {single && /^[0-9a-f]{64}$/i.test(song.id) && (
+          <small className="audioId" data-hint={"Audio ID · " + song.id}>
+            Audio ID <code>{song.id.slice(0, 12)}</code>
+          </small>
         )}
       </>
     );

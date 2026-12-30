@@ -201,6 +201,17 @@ test("Approval and file access need a sealed cookie and its own tab, with no acc
   assert.deepEqual(await active.json(), { name: "Owner", write: false });
   assert.equal((await send("list", cookie)).status, 200);
   assert.equal((await send("private", cookie)).status, 403);
+  for (const path of [
+    "playlists",
+    "playlist",
+    "create",
+    "edit",
+    "trash",
+    "preparation",
+    "save-preparation",
+  ]) {
+    assert.equal((await send(path, cookie)).status, 403);
+  }
   assert.equal((await send("status", cookie)).status, 401);
   const ended = await send("revoke", cookie);
   assert.match(ended.headers.get("set-cookie") || "", /Max-Age=0/);

@@ -129,6 +129,11 @@ impl Server {
         Some(match name {
             "get_state" => self.get("state"),
             "describe_controls" => self.get("controls"),
+            "midi_learn" => match s("action") {
+                "targets" => Ok(midi_targets()),
+                "status" | "select" => self.learn(a),
+                _ => Err("Choose targets, status or select. Save a binding in MIDI Learn.".into()),
+            },
             "search_library" => {
                 let limit = a["limit"].as_u64().unwrap_or(25);
                 self.get(&format!("library?q={}&limit={limit}", enc(s("query"))))
@@ -263,6 +268,31 @@ impl Server {
         })
     }
 
+    fn learn(&self, args: &Value) -> Result<Value, String> {
+        // Let the DJ open Learn, supply the physical input and save it.
+        // Never forward a generic action or a replacement confirmation.
+        let mut request = json!({"cmd":"binding", "action":"status"});
+        if args["action"] == "select" {
+            let target = args["target"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("Choose a target from midi_learn targets")?;
+            let ticket = args["ticket"]
+                .as_u64()
+                .ok_or("Read the current ticket with midi_learn status")?;
+            request = json!({"cmd":"binding","action":"point","target":target,"ticket":ticket});
+        }
+        let reply = self.post("do", &json!({"actions":[request]}), 15)?;
+        let result = &reply["results"][0];
+        if result["accepted"] != true {
+            return Err(result["error"]
+                .as_str()
+                .unwrap_or("Open MIDI Learn in Selecta")
+                .to_owned());
+        }
+        let value = &result["value"];
+        Ok(json!({"session":value["session"],"ports":value["ports"]}))
+    }
     fn get(&self, route: &str) -> Result<Value, String> {
         self.http("GET", route, None, 15)
     }
@@ -412,7 +442,17 @@ fn profiles_pin_mcp_to_one_desk_and_keep_explicit_directories_independent() -> a
     Ok(())
 }
 
-fn tools() -> Value {
+pub(super) fn midi_targets() -> Value {
+    let controls: Value = serde_json::from_str(include_str!("../../../../src/midi-actions.json"))
+        .expect("MIDI actions");
+    json!({
+        "deck": controls["deck"], "mix": controls["mix"],
+        "target":"Use a through h for decks 1 through 8, left or right for the active deck on that side, and mix for mixer controls. For example a.play, left.cue or mix.talk. Only decks 1 to 4 and left or right have dual.",
+        "learn":"Open MIDI Learn. With Full access, call midi_learn status, then select using the current session ticket and target. Move the hardware control and review the binding in Selecta."
+    })
+}
+
+pub(super) fn tools() -> Value {
     let read = json!({"readOnlyHint": true, "openWorldHint": false});
     let write = json!({"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false});
     // At Full these reach deletions, devices, sharing and the room.
@@ -426,6 +466,13 @@ fn tools() -> Value {
          "description": "Watch. Returns every deck (track, playing, position, bar/beat, BPM, sync, mixer, stems, time to the drop), the mixer, FX, recording, room and the agent's own access level."},
         {"name": "describe_controls", "annotations": read, "inputSchema": none,
          "description": "Watch. Returns every engine control act can change: name, per deck or mixer-wide, range, and whether agents may use it."},
+        {"name":"midi_learn", "annotations":write,
+         "description":"List MIDI targets offline. With Full access, status reads MIDI Learn. Ask the DJ to open it. Use select with session.ticket and a target to highlight a control. The DJ moves the hardware and approves the binding on screen.",
+         "inputSchema":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
+             "action":{"enum":["targets","status","select"]},
+             "ticket":{"type":"integer","minimum":0,"description":"Required for select. Use the latest session.ticket."},
+             "target":{"type":"string","description":"Required for select. For example a.play or left.cue."}
+         }}},
         {"name": "search_library", "annotations": read,
          "description": "Watch. Returns matching tracks: id, title, artist, key, BPM, has_grid, private. Never file paths.",
          "inputSchema": {"type": "object", "properties": {

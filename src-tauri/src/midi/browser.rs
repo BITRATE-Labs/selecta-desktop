@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn browser_models_initialize_lights_and_release_held_keys() {
-        for model in ["FLX4", "FLX6", "FLX10"] {
+        for model in ["FLX2", "FLX4", "FLX6", "FLX10", "GRV6", "400", "1000"] {
             let mut h = Harness::default();
             let connect = json!({"op":"connect","name":format!("DDJ-{model}")});
             let detected = h.run(json!({"op":"detect","name":format!("DDJ-{model}")}));
@@ -290,7 +290,10 @@ mod tests {
             assert!(h.input([0x90, 11, 127], 0).is_none());
             let init = h.run(connect.clone());
             assert_eq!(init.model, Some(model));
-            assert_eq!(init.messages.len(), usize::from(model != "FLX6"));
+            assert_eq!(
+                init.messages.len(),
+                usize::from(matches!(model, "FLX4" | "FLX10"))
+            );
             for msg in init.messages {
                 assert_eq!((msg[0], msg[msg.len() - 1]), (0xf0, 0xf7));
             }

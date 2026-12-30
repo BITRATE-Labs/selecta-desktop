@@ -6,7 +6,8 @@ You can use Selecta without an account. This page lists what leaves your compute
 
 - Your library: folders, playlists, cues, tags and settings.
 - Your music files. Selecta reads them where they are. The sharing and sync options below can send copies.
-- Recordings and replays.
+- Recordings and replays. You can send a selected stereo mix to your own SoundCloud account as described below.
+- History. This profile keeps dated sessions, loaded track IDs, recording names and confirmed set lists. A WAV-only recording can have a separate local file with track IDs, deck numbers, times and bar counts. In a browser, recordings and session history use site storage. Clearing site data removes them.
 - Logs and crash reports.
 - Sound fingerprints help your cues follow a file when its tags change and identify copies of the same recording. If you link your own computers, Selecta shares an exact sound identifier with them to find matching files.
 
@@ -84,6 +85,14 @@ Selecta account **Friends** uses the contacts on the website. Sending a friend r
 ## Browser Vault
 
 In the browser desk, **Open Vault** asks for permission to read your Vault and optionally upload music. The site keeps your approval in an encrypted cookie that scripts cannot read. The cookie works for up to six hours and only with an identifier held in that tab’s memory. Selected tracks stay in memory. The desk forwards sign-in and Vault requests through its own site. The browser encrypts your selected upload before sending it to file storage. No other local file is included. Signing out asks Selecta to revoke this tab’s access. If the tab closes while offline, you can remove the browser sign-in on Selecta. Your room name and permissions are separate from this sign-in.
+
+## SoundCloud
+
+Signing in is optional. **Connect with SoundCloud** opens the system browser. The desktop app keeps the session in memory. The recording’s **SoundCloud** window reads your profile and upload list, including private uploads. The list stays in memory while the window is open.
+
+**Link upload** saves the account and track identifiers against the recording in this profile. It sends no audio. **Unlink** removes the local association. **Disconnect and clear links** removes this profile’s SoundCloud set links and asks SoundCloud to revoke the app’s sign-in. Your recordings and SoundCloud tracks are unchanged.
+
+**Upload privately** sends the title you confirm and a stereo WAV of the selected range straight to SoundCloud. Everything audible in that mix goes with it, including private tracks and live inputs. The app requests private sharing with downloads off. It leaves out paths, the replay, individual source files, track credits and notes. A successful upload is linked locally. Local agents cannot browse these uploads or initiate a transfer.
 
 ## Beatport sign-in
 

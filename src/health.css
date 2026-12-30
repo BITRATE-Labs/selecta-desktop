@@ -19,7 +19,6 @@ footer.browsing:has(+ .workspaceBody) .healthNote {
     transform: rotate(180deg);
   }
 }
-.health:not(:has(button)),
 footer:not(.browsing) > .health {
   display: contents;
 }
@@ -53,7 +52,6 @@ footer:not(.browsing) > .health {
 @media (max-width: 1120px) {
   .loadMeter.bare {
     gap: 3px;
-    padding-inline: 0;
     > canvas {
       width: 26px;
     }
@@ -62,7 +60,6 @@ footer:not(.browsing) > .health {
 @media (max-width: 1240px) {
   :root:is([data-text="large"], [data-text="largest"]) .loadMeter.bare {
     gap: 3px;
-    padding-inline: 2px;
     > canvas {
       width: 28px;
     }
@@ -120,6 +117,24 @@ footer:not(.browsing) > .health {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Keep the label measurable while showing just the centered warning sign. */
+.healthNote > button[data-compact] {
+  position: relative;
+  span,
+  small {
+    opacity: 0;
+  }
+  &::before {
+    content: "";
+    flex: none;
+    width: 14px;
+  }
+  svg {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
 .healthNote small {
   color: inherit;
   font-size: inherit;
@@ -161,17 +176,10 @@ footer > .speakerLevel {
 }
 /* "Audience mic" and "On air" are as wide, so the meter stays. */
 footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
-  min-width: 10.8rem;
-  padding-inline: 5px;
-}
-@media (max-width: 1120px) {
-  footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
-    min-width: 9.8rem;
-    padding-inline: 1px;
-  }
-  footer > button[data-id][data-id="mic-options"] {
-    padding-inline: 1px;
-  }
+  font-size: inherit;
+  min-width: calc(7em + 36px);
+  min-height: 22px;
+  padding: 1px var(--footer-button-padding);
 }
 /* The last playlist can be scrolled clear of the line. Always there: a :has()
    on main would restyle the window with every button. */
@@ -191,9 +199,14 @@ footer[data-inline-health] {
   .healthNote {
     display: flex;
     flex: 1 0 0;
-    min-width: 0;
+    font-size: inherit;
+    min-width: 52px;
+    min-height: max(24px, 1lh + 4px);
     justify-content: flex-end;
-    margin-right: -6px;
+    &:empty {
+      border-color: transparent;
+      background: transparent;
+    }
   }
 }
 .healthPanel {

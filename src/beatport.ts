@@ -1,5 +1,6 @@
 import { createContext, useEffect, useLayoutEffect, useRef } from "react";
-import { send } from "./api";
+import { send, complain } from "./api";
+import { storePage, validStoreId } from "./beatport-listings";
 import type { Progress } from "./music";
 import {
   syncedPlaylist,
@@ -16,6 +17,13 @@ export const callBP = <T = void>(
   op: string,
   params: Record<string, unknown> = {},
 ) => send<T>("beatport", { op, ...params });
+
+export function openStore(id: string) {
+  if (!validStoreId(id)) return;
+  if ("__TAURI_INTERNALS__" in window)
+    void callBP("open", { page: "store", track: id }).catch(complain);
+  else window.open(storePage(id), "_blank", "noopener,noreferrer");
+}
 /** Ask for the open playlist first when its tracks were not read yet. */
 export function useReadFirst(list: Parameters<typeof unreadId>[0]) {
   const track = unreadId(list);

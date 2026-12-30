@@ -13,6 +13,15 @@ const scene =
 {
   catalog.jumps=[-1,1,-4,4,-16,16,-64,64];
   window.byId=id=>document.querySelector('[data-id="'+id+'"]');
+  window.captionEvents=[];
+  const invoke=window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke=async (cmd,args)=>{
+    if (cmd==="caption" && ["menu","contextMenu","drag","toggle"].includes(args.action)) {
+      captionEvents.push(args.action);
+      return false;
+    }
+    return invoke(cmd,args);
+  };
   window.button=text=>[...document.querySelectorAll("button")].find(b=>b.innerText.includes(text));
   window.choose=(selector,v)=>{
     const el=document.querySelector(selector);
@@ -98,6 +107,48 @@ try {
   assert.equal(await e("theme()"), "dark");
   assert.equal(await e('colorField("base")'), "");
   await shot("default");
+  const mark = 'document.querySelector(".brand canvas.logo")';
+  await until(`${mark}?.clientWidth>0 && ${mark}.clientHeight>0`);
+  const checkDrag = async () => {
+    const { x, y } = await e(
+      '(()=>{const r=byId("window-menu").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()',
+    );
+    const mouse = (type, dx, buttons) =>
+      call("Input.dispatchMouseEvent", {
+        type,
+        x: x + dx,
+        y,
+        button: "left",
+        buttons,
+        clickCount: 1,
+      });
+    await mouse("mouseMoved", 0, 0);
+    await until('document.querySelector(".brand").matches(":hover")');
+    const [surface, ...controls] = await e(`(()=>{
+      const brand=document.querySelector(".brand");
+      return [brand,...brand.children].map(n=>getComputedStyle(n).backgroundColor);
+    })()`);
+    assert.notEqual(surface, "rgba(0, 0, 0, 0)");
+    assert.deepEqual(
+      controls,
+      Array(3).fill("rgba(0, 0, 0, 0)"),
+      "the entire desktop brand shares one highlight",
+    );
+    for (const dx of [1, 12, 60]) {
+      await mouse("mousePressed", 0, 1);
+      await mouse("mouseMoved", dx, 1);
+      await mouse("mouseReleased", dx, 0);
+    }
+    assert.deepEqual(await e("captionEvents.splice(0)"), [
+      "menu",
+      "drag",
+      "drag",
+    ]);
+  };
+  await checkDrag();
+  await e(`${mark}.dispatchEvent(new Event("contextlost"))`);
+  assert.ok(await e(`getComputedStyle(${mark}).backgroundImage!=="none"`));
+  await e(`${mark}.dispatchEvent(new Event("contextrestored"))`);
   await readable();
   await settings();
   await set("system");
@@ -139,6 +190,7 @@ try {
   await until(
     'colorField("base")==="#e0f3ea" && document.querySelector(".brand .titleImage")?.naturalWidth===160',
   );
+  await checkDrag();
   await delay(150);
   await shot("custom");
   await readable();

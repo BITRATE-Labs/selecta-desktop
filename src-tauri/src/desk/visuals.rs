@@ -7,6 +7,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 mod layouts;
+mod lighting;
 
 pub(super) struct Store {
     published: Result<Mutex<Arc<Value>>, String>,
@@ -14,10 +15,11 @@ pub(super) struct Store {
     limit: std::sync::atomic::AtomicBool,
     logo: Mutex<Arc<Value>>,
     director: Mutex<Arc<Value>>,
+    lighting: lighting::Link,
     // Present only while the desk requests DJ credits. Never save this in a layout.
     solo_dj: Mutex<String>,
     // A single confirmed public listing. Never store the grant in Program.
-    listener: Mutex<Option<(String, String)>>,
+    listener: Mutex<Option<(String, String, bool)>>,
 }
 
 pub(super) fn read(root: &Path, name: &str) -> Result<Value> {
@@ -148,6 +150,7 @@ impl Store {
         Self {
             logo: Mutex::new(Arc::new(logo_of(root))),
             director: Mutex::new(Arc::new(director_of(root))),
+            lighting: lighting::Link::default(),
             solo_dj: Mutex::default(),
             listener: Mutex::default(),
             published: read(root, PROGRAM)
@@ -182,17 +185,23 @@ impl Store {
     pub(super) fn director(&self) -> Arc<Value> {
         self.director.lock().clone()
     }
+    pub(super) fn dmx(&self) -> Option<Arc<Value>> {
+        self.lighting.current()
+    }
     pub(super) fn solo_dj(&self) -> String {
         self.solo_dj
             .try_lock()
             .map(|name| name.clone())
             .unwrap_or_default()
     }
-    pub(super) fn listener_code(&self, listed: impl FnOnce() -> Option<String>) -> Option<String> {
+    pub(super) fn listener_code(
+        &self,
+        listed: impl FnOnce() -> Option<String>,
+    ) -> Option<(String, bool)> {
         let mut grant = self.listener.try_lock()?;
-        let (room, code) = grant.as_ref()?;
+        let (room, code, join) = grant.as_ref()?;
         if listed().as_ref() == Some(room) {
-            return Some(code.clone());
+            return Some((code.clone(), *join));
         }
         *grant = None;
         None
@@ -209,6 +218,13 @@ impl Store {
     }
 
     pub(super) fn command(&self, root: &Path, v: &Value) -> Result<Value> {
+        if v["action"] == "dmx" {
+            ensure!(
+                v.get("agentRequest").is_none(),
+                "Use the lighting desk to send DMX."
+            );
+            return self.lighting.update(&v["state"]);
+        }
         if v["action"] == "listener_link" {
             let room = v["room"].as_str().unwrap_or_default();
             let mut grant = self.listener.lock();
@@ -229,7 +245,7 @@ impl Store {
                             == u64::from_str_radix(code, 36)?,
                     "Invalid public listener code"
                 );
-                *grant = Some((room.to_owned(), code.to_owned()));
+                *grant = Some((room.to_owned(), code.to_owned(), v["join"] == true));
             }
             return Ok(Value::Null);
         }
@@ -632,7 +648,11 @@ mod tests {
         let read = || store.listener_code(|| Some(room.clone()));
         assert_eq!(read(), None);
         store.command(root, &enable)?;
-        assert_eq!(read(), Some(code.clone()));
+        assert_eq!(read(), Some((code.clone(), false)));
+        let mut open = enable.clone();
+        open["join"] = json!(true);
+        store.command(root, &open)?;
+        assert_eq!(read(), Some((code.clone(), true)));
         assert_eq!(Store::open(root).listener_code(|| Some(room.clone())), None);
         assert!(!super::read(root, PROGRAM)?.to_string().contains(&room));
         for changed in [None, Some("1".repeat(64))] {

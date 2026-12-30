@@ -6,6 +6,7 @@ import {
   activate,
   analyticsConfigured,
   choice,
+  configure,
   toggleUsage,
   desk,
   listen,
@@ -78,6 +79,24 @@ export function AnalyticsPreferences({
         {state.desk &&
           " Includes the names of settings you change. Their values stay here."}
       </p>
+      {state.desk && value.enabled && (
+        <>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!value.cues}
+              onChange={(e) =>
+                warn(!configure({ ...value, cues: e.target.checked }))
+              }
+            />{" "}
+            Share timing corrections
+          </label>
+          <p>
+            Compare Selecta and Rekordbox timing with the grids, cues and
+            phrases you save. Excludes private tracks, audio and track names.
+          </p>
+        </>
+      )}
       {value.enabled && !onByDefault && (
         <label className="check">
           <input

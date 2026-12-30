@@ -61,7 +61,7 @@ unsafe extern "C" {
     fn selecta_spout_close(sender: *mut c_void);
 }
 
-/// Pictures arrive at least every 42 ms. This long without one is a fault.
+/// Even at 15 fps, this long without a picture is a fault.
 const STILL: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_secs(1);
 const OPENING: Duration = Duration::from_secs(60);
@@ -141,17 +141,15 @@ struct Shared {
     lose_both: AtomicBool,
 }
 impl Shared {
-    fn rendering(&self) -> (u32, bool) {
+    fn rendering(&self, stream_rate: Option<u32>) -> (u32, bool) {
         let (rate, clear) = *self.render.lock();
-        // A saved Spout preference must not double the work for VRCDN alone.
-        (
-            if self.share.load(Ordering::Acquire) {
-                rate
-            } else {
-                30
-            },
-            clear,
-        )
+        // A shared page draws at Spout's rate and samples for VRCDN.
+        let fps = if self.share.load(Ordering::Acquire) {
+            rate
+        } else {
+            stream_rate.unwrap_or(30)
+        };
+        (fps, clear)
     }
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
@@ -329,6 +327,18 @@ fn wait<T>(shared: &Shared, what: &str, answer: &mpsc::Receiver<Win<Option<T>>>)
 mod tests {
     use super::sender::Claim;
     use super::*;
+
+    #[test]
+    fn a_stream_only_draws_extra_frames_while_spout_is_sharing() {
+        let shared = Shared::default();
+        *shared.render.lock() = (60, true);
+        assert_eq!(shared.rendering(Some(15)), (15, true));
+        shared.share.store(true, Ordering::Release);
+        assert_eq!(shared.rendering(Some(15)), (60, true));
+        assert_eq!(shared.rendering(None), (60, true));
+        shared.share.store(false, Ordering::Release);
+        assert_eq!(shared.rendering(Some(24)), (24, true));
+    }
 
     #[test]
     fn an_output_is_one_of_two_venues_at_30_or_60() {

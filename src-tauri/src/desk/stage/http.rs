@@ -312,6 +312,13 @@ fn read_state<S: Source>(
         object.insert("limit_flashing".into(), json!(desk.limit_flashing()));
         object.insert("logo".into(), (*desk.logo()).clone());
         object.insert("director".into(), (*desk.director()).clone());
+        // A skipped mixer snapshot can reuse the last packet. Lighting
+        // must stop immediately even when the mixer is busy.
+        if let Some(state) = desk.dmx() {
+            object.insert("dmx".into(), (*state).clone());
+        } else {
+            object.remove("dmx");
+        }
         // The app's own previews show the scene that OBS shows.
         object.remove("leader");
         if follows && let Some(leader) = shared.pages.lock().iter().find_map(Page::leads) {

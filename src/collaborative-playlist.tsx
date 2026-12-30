@@ -76,8 +76,8 @@ function confirmChange(title: string, text: string, remove = false) {
   });
 }
 
-const local = (t: Song) =>
-  !t.remote && !t.unavailable && !t.privateList && !t.privateTrack;
+import { sourceAccess } from "./playable-sources";
+const local = (t: Song) => sourceAccess(t).canShare;
 const ownedBy = (t: Song, owner: string) =>
   t.supplier === undefined && sharedOrigin(t)?.owner === owner;
 export function canContribute(crate: ElsewhereList, rows: Song[]) {

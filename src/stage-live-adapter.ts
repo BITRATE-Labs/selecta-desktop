@@ -22,10 +22,13 @@ export type ProgramMonitor = {
   tell: (stage: Told) => void;
 };
 export type StageAdapter = {
+  /** Local to the sending tab. Never restored with the saved program. */
+  lighting?: import("./dmx").DmxState;
   /** Local display credit while the DJ uses Now playing. */
   soloDj?: string;
   /** Only the public room approved by the most recent manual Take. */
   listenerRoom?: string;
+  listenerJoin?: boolean;
   preview: (canvas: HTMLCanvasElement, options: PreviewMonitor) => () => void;
   program: (canvas: HTMLCanvasElement, options: ProgramMonitor) => () => void;
 };

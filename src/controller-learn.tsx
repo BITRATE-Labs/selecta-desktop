@@ -1,4 +1,6 @@
 import { bindingName } from "./midi-targets";
+import { ControllerUpgrade } from "./controller-upgrade";
+import { midiDecks, midiModelLabel } from "./midi-models";
 import { useState, useEffect, useRef } from "react";
 import {
   type Midi,
@@ -73,7 +75,7 @@ function DeckLights({ m, action }: { m: Midi; action: CheckAction }) {
       {available ? (
         <>
           <div className="checkPattern">
-            {sides.slice(0, c.model === "FLX4" ? 2 : 4).map((i) => (
+            {sides.slice(0, midiDecks(c.model)).map((i) => (
               <button
                 key={i}
                 disabled={running}
@@ -159,7 +161,7 @@ function ControlCheck({
     <section className="controlCheck" data-id="checking">
       <header>
         <Icon name="midi" size={21} />
-        <strong>DDJ-{c.model}</strong>
+        <strong>{midiModelLabel(c.model)}</strong>
         <span>Test mode</span>
         <div role="group" aria-label="Control test" className="checkPattern">
           <button
@@ -285,6 +287,7 @@ function DesktopLearn({
   title,
   choose,
 }: { s: Snapshot; title: TitleOf; choose: (target?: string) => void } & Close) {
+  const [review, showReview] = useState(false);
   const [m, set] = useState<Midi>(),
     [saved, savedTo] = useState(""),
     [error, warn] = useState("");
@@ -387,6 +390,19 @@ function DesktopLearn({
     );
   return (
     <Pop title="Controllers" close={cancel}>
+      {s.controller_review &&
+        (review ? (
+          <ControllerUpgrade
+            key={s.controller_review}
+            ticket={s.controller_review}
+            s={s}
+            close={() => showReview(false)}
+          />
+        ) : (
+          <button data-id="review-bindings" onClick={() => showReview(true)}>
+            Review new controller bindings
+          </button>
+        ))}
       {m?.profile.turn && (
         <LiveStrip s={s} title={title}>
           Your controller can’t move the mix.

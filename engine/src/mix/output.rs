@@ -2,6 +2,7 @@
 //! No look-ahead buffer. One linked gain protects both sides, so a loud
 //! contribution on the left cannot move a centered sound to the right.
 use super::*;
+mod crest;
 mod dynamics;
 mod graphic;
 mod prediction;
@@ -139,6 +140,7 @@ impl MasterBus {
             headroom: 4.,
             clip: true,
             rider: true,
+            response: GainResponse::FAST,
             ..Self::default()
         }
         .with_gentle_lift()
@@ -609,6 +611,8 @@ pub(crate) struct Processors {
     monitor: MonitorEq,
     compression: f32,
     limiter: Limiter,
+    #[serde(default, skip_serializing_if = "crest::Guard::idle")]
+    crest: crest::Guard,
     #[serde(default)]
     rider: Rider,
     #[serde(default)]
@@ -632,6 +636,7 @@ impl Processors {
             split: self.split,
             compression: self.compression,
             limiter: self.limiter,
+            crest: self.crest,
             rider: self.rider,
             heard: self.heard,
             ..Self::default()
@@ -676,6 +681,7 @@ impl Processors {
             && self.monitor.curve.valid()
             && (0.0..=180.).contains(&self.compression)
             && self.limiter.valid()
+            && self.crest.valid()
             && self.rider.0 > 0.
             && self.rider.0 <= linear(RIDER_LIFT_DB)
             && self.heard.program.valid()
@@ -688,6 +694,9 @@ impl Processors {
             && self.split.valid()
     }
     pub(super) fn prepare(&mut self, b: &Board, h: &Phones) {
+        if !b.output.clip || !b.output.limiter || b.output.legacy {
+            self.crest = crest::Guard::default();
+        }
         self.curve
             .prepare(&b.output.eq, self.master.gains == [0.; 3]);
         self.monitor.prepare(&h.eq);
@@ -723,11 +732,19 @@ impl Processors {
         strip.reduction = strip.reduction.min(self.limiter.gain);
         self.rider
             .ride(&mut self.heard, x, self.limiter.gain, strip);
-        if strip.params.clip {
-            y.map(|v| soft_clip(v, strip.threshold, strip.ceiling))
-        } else {
-            y
+        if !strip.params.clip {
+            return y;
         }
+        let clipped = y.map(|v| soft_clip(v, strip.threshold, strip.ceiling));
+        if !strip.params.limiter {
+            return clipped;
+        }
+        let gain = self.crest.gain(clipped, &strip.crest);
+        if gain == 1. {
+            return clipped;
+        }
+        strip.reduction = strip.reduction.min(self.limiter.gain * gain);
+        clipped.map(|v| v * gain)
     }
     #[inline]
     pub(super) fn phones(&mut self, v: Stereo, strip: &Block) -> Stereo {
@@ -763,6 +780,7 @@ pub(super) struct Block {
     settled_bits: u32,
     slope: f32,
     ceiling: f32,
+    crest: crest::Limits,
     /// Limiter target: the ceiling, or the soft clip knee 1.5 dB below it.
     threshold: f32,
     limit_attack: f32,
@@ -792,6 +810,7 @@ impl Block {
     pub(super) fn new(b: &Board, h: &Phones) -> Self {
         let p = b.output;
         let threshold = linear(if p.clip { p.ceiling - 1.5 } else { p.ceiling });
+        let ceiling = linear(p.ceiling);
         let release = time(p.release_ms);
         // Positive subnormals count steps of 2^-149. A release of at most
         // half a step rounds to zero. Keep the precise saved reduction and
@@ -825,7 +844,8 @@ impl Block {
             release,
             settled_bits,
             slope: 1. - p.ratio.recip(),
-            ceiling: linear(p.ceiling),
+            ceiling,
+            crest: crest::Limits::new(ceiling),
             threshold,
             // 1 ms ducked a lone 6 dB spike by 0.15 dB for the hold and
             // recovery: the slew detector also fires on its trailing edge.

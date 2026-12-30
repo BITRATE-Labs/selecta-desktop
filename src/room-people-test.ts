@@ -160,7 +160,6 @@ export async function membership(
     await picture("buffer");
   }
   if (i) {
-    await press('[data-room-tab="join"]');
     const code = await wait(
       () => send<string | null>("qa_code"),
       "invitation",
@@ -175,7 +174,7 @@ export async function membership(
     document.querySelector<HTMLInputElement>('[data-id="dj-name"]')!,
     names[i],
   );
-  await click("enter-room");
+  await click(i ? "join-room" : "enter-room");
   const connected = await until(
     "connected",
     (s) => s.room?.online && s.room.role === role(i),

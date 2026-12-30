@@ -1,12 +1,19 @@
 {
-  // Static website plus the Vault metadata route. Build first with `npm run web:build`,
+  // Static website, live room previews and Vault. Build first with `npm run web:build`,
   // then `npx wrangler deploy --config web/wrangler.jsonc`.
   "name": "selecta-web",
   "compatibility_date": "2026-05-01",
+  // Vault and room previews both reject redirects from upstream services.
+  "compatibility_flags": ["fetch_redirect_error"],
   "workers_dev": false,
   "preview_urls": false,
   "main": "worker.mjs",
   "build": { "command": "node Scripts/notes.mjs --check-web" },
-  "assets": { "binding":"ASSETS", "run_worker_first":["/api/vault/*", "/assets/*"], "directory": "./dist", "not_found_handling": "single-page-application" },
+  "assets": {
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
   "routes": [{ "pattern": "selecta.basicbit.net", "custom_domain": true }]
 }

@@ -148,6 +148,7 @@ impl Clock {
         peer.person = Person {
             build,
             profile,
+            color: peer.person.color,
             role: who,
             access: Self::guest_role(first, fresh, listener, peer.person.access),
             name,
@@ -164,6 +165,7 @@ impl Clock {
         peer.since = self.now;
         peer.before = peer.receiving.total;
         peer.ports = ports;
+        peer.mark_revision = 0;
         peer.pair = Some(pair);
         peer.coded = listener && (previous || admission == self.members.admission);
         self.links.insert(pair, who);

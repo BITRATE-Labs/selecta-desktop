@@ -17,18 +17,25 @@ function Sweep({ rate, position }: { rate: number; position: number }) {
   // Capture once per transport start. Resetting the angle on every slower
   // desk snapshot would visibly rewind the sweep between updates.
   const [initial] = useState(position);
-  const layer = useRef<HTMLSpanElement>(null);
-  const sync = () => {
-    const spin = layer.current?.getAnimations()[0];
-    if (!spin) return;
-    // Leave room for reverse playback before the start of the animation.
-    if (spin.currentTime == null || Number(spin.currentTime) < turn)
-      spin.currentTime = turn * 100000 + (((initial / HZ) * 1000) % turn);
-    spin.updatePlaybackRate(rate);
-  };
-  useLayoutEffect(sync, [initial, rate]);
-  // Motion can be re-enabled from the OS while a deck is playing.
-  return <span className="playGlint" ref={layer} onAnimationStart={sync} />;
+  const animation = useRef<Animation | undefined>(undefined);
+  useLayoutEffect(() => {
+    animation.current?.updatePlaybackRate(rate);
+  }, [rate]);
+  // Reading animations during a track change forces layout of the desk.
+  // Wait for CSS to start the sweep, including after reduced motion changes.
+  return (
+    <span
+      className="playGlint"
+      onAnimationStart={(event) => {
+        const spin = event.currentTarget.getAnimations()[0];
+        if (!spin) return;
+        animation.current = spin;
+        // Leave room for reverse playback before the animation's start.
+        spin.currentTime = turn * 100000 + (((initial / HZ) * 1000) % turn);
+        spin.updatePlaybackRate(rate);
+      }}
+    />
+  );
 }
 
 export function PlayPulse({ state }: { state: DeckState }) {

@@ -144,9 +144,14 @@ impl Entry {
                 .get(Self::GRID_TRIED)
                 .is_none_or(|how| how != "off")
     }
-    /// Nobody has tried to find the grid yet.
+    /// Retry earlier inconclusive measurements once with the revised detector.
     pub fn wants_grid(&self) -> bool {
-        !self.gridded() && !self.meta.contains_key(Self::GRID_TRIED) && self.measurable()
+        !self.gridded()
+            && matches!(
+                self.meta.get(Self::GRID_TRIED).map(String::as_str),
+                None | Some("uncertain")
+            )
+            && self.measurable()
     }
     /// Revisit inconclusive results from before the section check once.
     pub fn wants_key(&self) -> bool {
@@ -158,6 +163,7 @@ impl Entry {
             && self.measurable()
     }
     pub const GRID_TRIED: &str = "GridAnalysis";
+    pub const GRID_UNCERTAIN: &str = "uncertain-v2";
     pub const KEY_TRIED: &str = "KeyAnalysis";
     /// Seconds: no jingle, and no recording of a whole night.
     pub const MEASURED: (f64, f64) = (24., 1600.);
@@ -215,6 +221,10 @@ pub struct Picture<'a> {
     /// No sound of a room track is missing any more.
     pub whole: bool,
 }
+enum PictureSource<'a> {
+    Local(&'a Clip),
+    Room(&'a RoomPages, usize),
+}
 impl Clip {
     pub fn new(id: Id, data: Vec<Stereo>) -> Self {
         Self::analyze(id, data, None, &|| true).expect("uninterrupted analysis")
@@ -262,55 +272,92 @@ impl Clip {
             detail: Default::default(),
         })
     }
-    /// A room track shows its supplier's outline where the sound is not here yet.
-    pub fn picture(&self) -> Picture<'_> {
-        let full = || Picture {
-            peaks: (&self.peaks).into(),
-            swings: (&self.swings).into(),
-            whole: true,
-        };
+    /// Local copies (including an adopted track) and exact pictures sent by
+    /// another computer can lend their bins. Only a room outline needs filling.
+    fn picture_source(&self) -> PictureSource<'_> {
         let Some(p) = &self.pages else {
-            return full();
+            return PictureSource::Local(self);
         };
         if let Some(own) = p.own.get() {
-            return own.picture();
+            return own.picture_source();
         }
-        let stride = Self::peak_stride(p.frames);
-        let n = p.frames.div_ceil(stride);
-        // Another computer of this DJ sends the whole picture before the sound.
+        let n = p.frames.div_ceil(Self::peak_stride(p.frames));
         if self.peaks.len() == n && self.swings.len() == n {
-            return full();
-        }
-        let mut peaks: Vec<_> = (0..n)
-            .map(|i| self.peaks.get(i * self.peaks.len() / n).copied())
-            .map(Option::unwrap_or_default)
-            .collect();
-        let mut swings = Self::even_swings(&peaks);
-        // A worker can fill a page while we copy the following ones.
-        // Report only the detail that this picture actually contains.
-        let mut whole = true;
-        for (i, page) in p.bins.iter().enumerate() {
-            if let Some((a, b)) = page.get() {
-                let first = (i * PAGE).div_ceil(stride);
-                peaks[first..first + a.len()].copy_from_slice(a);
-                swings[first..first + b.len()].copy_from_slice(b);
-            } else {
-                whole = false;
-            }
-        }
-        Picture {
-            peaks: peaks.into(),
-            swings: swings.into(),
-            whole,
+            PictureSource::Local(self)
+        } else {
+            PictureSource::Room(p, n)
         }
     }
-    /// `picture` as the window reads it: four bytes for each bin, then two for
+
+    /// A room track shows its supplier's outline where the sound is not here yet.
+    pub fn picture(&self) -> Picture<'_> {
+        match self.picture_source() {
+            PictureSource::Local(clip) => Picture {
+                peaks: (&clip.peaks).into(),
+                swings: (&clip.swings).into(),
+                whole: true,
+            },
+            PictureSource::Room(p, n) => {
+                let mut peaks = vec![[0; 4]; n];
+                let mut swings = vec![[0; 2]; n];
+                let whole = self.draw_pages(p, &mut peaks, &mut swings);
+                Picture {
+                    peaks: peaks.into(),
+                    swings: swings.into(),
+                    whole,
+                }
+            }
+        }
+    }
+    /// Write measured pages and the remaining outline directly into the final
+    /// buffer. A worker may install a page during the copy. Report only the
+    /// measurements actually included in this picture.
+    fn draw_pages(&self, p: &RoomPages, peaks: &mut [[u8; 4]], swings: &mut [[u8; 2]]) -> bool {
+        let stride = Self::peak_stride(p.frames);
+        let n = peaks.len();
+        let mut whole = true;
+        let mut first = 0;
+        for (i, page) in p.bins.iter().enumerate() {
+            let end = (((i + 1) * PAGE).div_ceil(stride)).min(n);
+            if let Some((a, b)) = page.get() {
+                peaks[first..end].copy_from_slice(a);
+                swings[first..end].copy_from_slice(b);
+            } else {
+                whole = false;
+                // Expand each preview bin as a run. Its group can straddle a
+                // page boundary, or contain one fewer sample than its neighbour.
+                let count = self.peaks.len().max(1);
+                let mut group = first * count / n;
+                while first < end {
+                    let stop = ((group + 1) * n).div_ceil(count).min(end);
+                    let peak = self.peaks.get(group).copied().unwrap_or_default();
+                    let reach = (u16::from(peak[0]) * 127 / 255) as u8;
+                    peaks[first..stop].fill(peak);
+                    swings[first..stop].fill([128 + reach, 128 - reach]);
+                    first = stop;
+                    group += 1;
+                }
+            }
+            first = end;
+        }
+        whole
+    }
+    /// `picture` as the window reads it. Four bytes for each bin, then two for
     /// each bin, and one more at the end while sound is still on its way.
     pub fn wave(&self) -> Vec<u8> {
-        let p = self.picture();
-        let mut out = [p.peaks.as_flattened(), p.swings.as_flattened()].concat();
-        out.extend((!p.whole).then_some(0));
-        out
+        match self.picture_source() {
+            PictureSource::Local(clip) => {
+                [clip.peaks.as_flattened(), clip.swings.as_flattened()].concat()
+            }
+            PictureSource::Room(p, n) => {
+                let mut out = vec![0; 6 * n + 1];
+                let (peaks, swings) = out.split_at_mut(4 * n);
+                if self.draw_pages(p, peaks.as_chunks_mut().0, swings.as_chunks_mut().0) {
+                    out.pop();
+                }
+                out
+            }
+        }
     }
     /// Optional desktop view for a zoomed waveform. Keep the analysis bins,
     /// controller displays and transfer format independent of screen detail.

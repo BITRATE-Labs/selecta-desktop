@@ -433,7 +433,7 @@ try {
   await click("[data-id=update-now]");
   await e("snap.view.board.decks[0].playing=true;snap.token++");
   await until(
-    'document.querySelector("[data-id=update-offer]").innerText.includes("To update, stop playback.")',
+    'document.querySelector("[data-id=update-offer]").innerText.includes("Selecta will ask before restarting.")',
   );
   await e("pauseUpdate()");
   await until(`${pill}==="Update 0.8.1"`);
@@ -530,11 +530,45 @@ try {
   await e("advance()");
   assert.equal(await e(`!!${pill} || up.busy || ${has(offer)}`), false);
 
+  // During a set, the first click stages the download. Only confirmation
+  // after it finishes may close the desk and save that recording.
+  for (const automatic of [true, false]) {
+    await open("?update=22&recording" + (automatic ? "&automatic" : ""));
+    await until(`${pill}==="Update 0.8.1"`);
+    await click("[data-id=title-update]");
+    await until(has(offer));
+    await click("[data-id=update-now]");
+    await until("up.busy");
+    assert.equal(await e(count("prepare")), 1);
+    assert.equal(await e("!!window.restarted"), false);
+    await e("finish()");
+    await until(
+      'document.querySelector("[data-id=update-offer]").innerText.includes("Cancel")',
+    );
+    assert.equal(await e("document.activeElement?.textContent"), "Cancel");
+    assert.equal(await e(has("[data-id=update-dont-ask]")), false);
+    assert.match(
+      await e(`document.querySelector("${offer}").innerText`),
+      automatic ? /save your background recording/ : /save your recording/,
+    );
+    assert.equal(await e("!!window.restarted"), false);
+    await button("Cancel");
+    assert.equal(await e("!!snap.record && !window.restarted"), true);
+    await click("[data-id=title-update]");
+    await until(has(offer));
+    await click("[data-id=update-now]");
+    await until("window.restarted");
+    assert.deepEqual(await e("approvedSession.recording"), [
+      "take-1",
+      automatic,
+    ]);
+  }
+
   // A quiet desk can resume the transfer but must not open a late dialog.
   for (const [mode, step] of [
-    ["playing", "stop playback"],
-    ["recording", "finish recording"],
-    ["inroom", "leave the room"],
+    ["playing", "Selecta will ask before restarting."],
+    ["recording", "Selecta will ask before restarting."],
+    ["inroom", "Leave the room before updating."],
   ]) {
     await open("?update=22&" + mode);
     await until(`${pill}==="Update 0.8.1"`);
@@ -544,7 +578,7 @@ try {
     await until(has(offer));
     assert.ok(
       await e(
-        `document.querySelector("${offer}").innerText.includes("To update, ${step}.")`,
+        `document.querySelector("${offer}").innerText.includes("${step}")`,
       ),
       mode,
     );

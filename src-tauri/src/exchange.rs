@@ -499,6 +499,27 @@ impl Exported {
     }
 }
 
+pub(crate) fn spotify_track(location: &str) -> Option<&str> {
+    let raw = location
+        .strip_prefix("file://localhost/")
+        .unwrap_or(location);
+    let code = raw
+        .strip_prefix("spotify:track:")
+        .or_else(|| raw.strip_prefix("spotify:tracks:"))
+        .or_else(|| raw.strip_prefix("spotify%3Atrack%3A"))
+        .or_else(|| raw.strip_prefix("spotify%3atrack%3a"))
+        .or_else(|| {
+            raw.strip_prefix("https://open.spotify.com/track/")
+                .map(|tail| {
+                    tail.split(['?', '#'])
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches('/')
+                })
+        })?;
+    (code.len() == 22 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(code)
+}
+
 pub fn prepare(
     file: &Path,
     mut progress: impl FnMut(usize, usize) -> Result<()>,
@@ -520,24 +541,35 @@ pub fn prepare(
         let track_id = get(&track.fields, "TrackID").to_string();
         let location = get(&track.fields, "Location").to_owned();
         // Only the parsed locator can grant an XML row a provider identity.
-        track.fields.retain(|key, _| !key.starts_with("Beatport"));
+        track
+            .fields
+            .retain(|key, _| !key.starts_with("Beatport") && key != "SpotifyID");
         if let Some(id) = beatport::links::from_xml(&location) {
             track.fields.remove("Location");
             track.fields.insert("BeatportID".into(), id);
+        } else if let Some(code) = spotify_track(&location) {
+            track.fields.remove("Location");
+            track.fields.insert("SpotifyID".into(), code.to_string());
         }
-        let id = match local(&location).and_then(|path| {
-            ensure!(path.is_file(), "File not found");
-            scan(&path)
-        }) {
-            Ok(e) => {
-                let key = e.id.to_string();
-                audio.push(e);
-                key
-            }
-            Err(error) => {
-                source.missing += 1;
-                track.issue = error.to_string();
-                format!("unavailable-{i}-{track_id}")
+        let id = if track.fields.contains_key("SpotifyID") {
+            source.missing += 1;
+            track.issue = "Spotify link · No local audio".into();
+            format!("unavailable-{i}-{track_id}")
+        } else {
+            match local(&location).and_then(|path| {
+                ensure!(path.is_file(), "File not found");
+                scan(&path)
+            }) {
+                Ok(e) => {
+                    let key = e.id.to_string();
+                    audio.push(e);
+                    key
+                }
+                Err(error) => {
+                    source.missing += 1;
+                    track.issue = error.to_string();
+                    format!("unavailable-{i}-{track_id}")
+                }
             }
         };
         if !track_id.is_empty() {

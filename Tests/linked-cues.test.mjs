@@ -1,6 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { linkedCues } from "../src/linked-cues.ts";
+import { linkedCues, projectCues } from "../src/linked-cues.ts";
+
+test("a manual downbeat offers a fresh alignment after an earlier grid choice", () => {
+  const timing = {
+    first: 6000,
+    bpm: 120,
+    pins: {
+      one: [{ original: 6000, beat: 0 }, null],
+      two: [
+        { original: 30000, beat: 1 },
+        { original: 126000, beat: 5 },
+      ],
+    },
+  };
+  const prior = linkedCues(song, marks, "suggested");
+  const edited = { ...prior.marks, grid: 108000 };
+  const aligned = linkedCues(
+    prior.song,
+    edited,
+    projectCues(timing, edited, 140000),
+  );
+  assert.equal(aligned.count, 2);
+  assert.equal(aligned.halfBeat, 2);
+  assert.equal(aligned.marks.cue, 12000);
+  assert.equal(aligned.song.source.cues[1].at, 36000);
+  assert.equal(aligned.song.source.cues[1].end, 132000);
+  assert.equal(aligned.song.source.cues[2].at, 17000);
+  assert.equal(projectCues(timing, { ...marks, bpm: 60 }, 140000), undefined);
+  assert.equal(projectCues(timing, { ...marks, bpm: 240 }, 140000), undefined);
+  assert.deepEqual(projectCues(timing, edited, 131999).two, [30000, 126000]);
+  // With a negative tie the first projected cue would be before the file.
+  assert.deepEqual(projectCues(timing, { ...marks, grid: 18000 }, 140000).one, [
+    6000,
+    null,
+  ]);
+});
 
 const song = {
   source: {

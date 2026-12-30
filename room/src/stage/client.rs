@@ -199,8 +199,8 @@ pub(super) fn open(
     client.retired = Some(retire);
     let (draw, waveforms) = bounded(2 * media::DEPTH);
     client.waveforms = Some(draw);
-    // Always leave a loader available for explicit deck choices. The other
-    // loader checks for foreground work before taking another preview.
+    // Explicit loads come first. Measure audio already received for a deck
+    // before spending the second loader on a speculative library preview.
     for worker in 0..2 {
         let work = work.clone();
         let retired = retired.clone();
@@ -222,7 +222,6 @@ pub(super) fn open(
                             Ok(mix) => { drop(mix); continue; }
                             Err(_) => break,
                         },
-                        recv(low) -> msg => msg,
                         recv(waveforms) -> job => match job {
                             Ok((clip, page)) => {
                                 if let Some(clip) = clip.upgrade() {
@@ -232,6 +231,7 @@ pub(super) fn open(
                             }
                             Err(_) => break,
                         },
+                        recv(low) -> msg => msg,
                     };
                     let Ok((key, job)) = request else { break };
                     if !job.claim() {
@@ -583,10 +583,18 @@ impl Client {
         self.heard = self.last_pulse;
         self.rx.try_iter().for_each(drop);
     }
+    fn pointers_enabled(&self) -> bool {
+        let status = self.status.lock();
+        status.online
+            && status
+                .group
+                .as_ref()
+                .is_some_and(|g| g.settings.cursors_allowed())
+    }
     /// One press, load or room action from this desk.
     fn local(&mut self, link: &SessionLink, a: Local) {
         match a {
-            Local::Pointer(_) if self.transfer.barrier || !self.status.lock().online => {}
+            Local::Pointer(_) if self.transfer.barrier || !self.pointers_enabled() => {}
             _ if self.transfer.barrier => {
                 self.notice("The room clock is switching. Press again in a moment.")
             }
@@ -608,7 +616,10 @@ impl Client {
                             None => self.settling.push((m.op, m.side, now, None)),
                         }
                     }
-                    Local::Pointer(_) | Local::BufferHints(..) => {}
+                    Local::Pointer(_)
+                    | Local::BufferHints(..)
+                    | Local::React(..)
+                    | Local::Annotate(_) => {}
                     // Every other action keeps its order after the moves before it.
                     _ => self.settle(link, true),
                 }
@@ -620,7 +631,10 @@ impl Client {
         }
     }
     fn action(&mut self, link: &SessionLink, a: Local) -> Result<()> {
-        if !matches!(&a, Local::Pointer(_) | Local::BufferHints(..)) {
+        if !matches!(
+            &a,
+            Local::Pointer(_) | Local::BufferHints(..) | Local::React(..) | Local::Annotate(_)
+        ) {
             self.ticket += 1;
         }
         let ticket = self.ticket;
@@ -661,7 +675,7 @@ impl Client {
                     no_tempo,
                 })
             }
-            Local::BufferHints(side, id, rev, positions) => {
+            Local::BufferHints(side, id, rev, positions, regions) => {
                 let supported = self
                     .status
                     .lock()
@@ -675,6 +689,7 @@ impl Client {
                         id,
                         rev,
                         positions,
+                        regions,
                     })?;
                 }
                 Ok(())
@@ -719,7 +734,20 @@ impl Client {
                 reason,
             }),
             Local::Lead(m) => link.control.send(&Msg::Lead(m)),
-            Local::React(kind) => link.control.send(&Msg::React(kind)),
+            Local::React(kind, None) => link.control.send(&Msg::React(kind)),
+            Local::React(kind, Some(deck)) => {
+                link.control
+                    .pointer(&socket::pack(&Msg::ReactOn(kind, deck))?);
+                Ok(())
+            }
+            Local::Annotate(message) if message.extended() => {
+                link.control.send(&Msg::Annotate(message))
+            }
+            Local::Annotate(message) => {
+                link.control
+                    .pointer(&socket::pack(&Msg::Annotate(message))?);
+                Ok(())
+            }
             Local::Manage(m) => link.control.send(&Msg::Manage(m)),
             Local::Change(mut m, delivery) => {
                 let label = if m.op == Op::Select {

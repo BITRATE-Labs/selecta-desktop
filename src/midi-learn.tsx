@@ -40,6 +40,8 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const requests = useRef(0);
   const [status, update] = useState<MapStatus>();
+  const currentStatus = useRef(status);
+  currentStatus.current = status;
   const [zone, focus] = useState("");
   const [hover, point] = useState("");
   const [busy, working] = useState(true);
@@ -99,6 +101,16 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
           active.current = false;
           finished.current();
         } else {
+          const previous = currentStatus.current;
+          if (previous && previous.session?.ticket !== next.session.ticket) {
+            const target = next.session.target;
+            focus("");
+            point("");
+            confirm(false);
+            flip(!!custom(previous, target)?.reverse);
+            say("");
+            fail("");
+          }
           update((old) => old && { ...old, ...next });
         }
       } catch (e) {
@@ -117,6 +129,15 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
   const conflict = proposed?.conflict;
   const awaiting = !!m?.listening && !proposed;
   const zoneOf = key.split(".")[0];
+  const hand = status?.selected?.findIndex((i) => "abcdefgh"[i] === zoneOf);
+  const side = hand === 0 ? "left" : hand === 1 ? "right" : undefined;
+  const slot =
+    zoneOf === "left"
+      ? status?.selected?.[0]
+      : zoneOf === "right"
+        ? status?.selected?.[1]
+        : undefined;
+  const alternative = side ?? (slot != null ? "abcdefgh"[slot] : undefined);
   async function end(next: () => void) {
     if (busy) return;
     requests.current++;
@@ -217,6 +238,23 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
             </div>
           )}
           <span className="grow" />
+          {(["left", "right"] as const).map((hand) => (
+            <button
+              key={hand}
+              className="bare mapSwitch"
+              data-id={"map-next-" + hand}
+              disabled={busy || pending || !status}
+              aria-pressed={key === "mix.next" + hand}
+              aria-label={"Learn next deck on " + hand}
+              onClick={() => {
+                focus(hand);
+                select("mix.next" + hand);
+              }}
+            >
+              <Icon name="midi" size={15} />
+              Next {hand === "left" ? "L" : "R"}
+            </button>
+          ))}
           <button
             className="bare"
             aria-label="Controller settings"
@@ -288,6 +326,22 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                     <h3 data-id="mapping-label" data-hint-clip>
                       {label}
                     </h3>
+                    {alternative &&
+                      modeOf(alternative + key.slice(zoneOf.length)) && (
+                        <button
+                          className="bare"
+                          data-id="map-scope-change"
+                          disabled={busy || pending}
+                          onClick={() => {
+                            focus(alternative);
+                            select(alternative + key.slice(zoneOf.length));
+                          }}
+                        >
+                          {side
+                            ? "Follow " + side + " side"
+                            : zoneName(alternative) + " only"}
+                        </button>
+                      )}
                     {!awaiting && feedback && (
                       <span className="savedLabel" role="status">
                         <Icon name="check" size={15} />

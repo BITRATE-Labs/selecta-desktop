@@ -86,6 +86,15 @@ impl Lists {
             .iter()
             .filter(|h| !h.join("MyLists").is_dir() && !h.join("My Lists").is_dir());
         lists.root(old, "Playlists", "m3u m3u8", homes[0])?;
+        // VirtualDJ plays belong to this source alone. They are read-only lists,
+        // never Selecta sessions or a contribution to Selecta's play counts.
+        let history = homes.iter().map(|h| h.join("History")).collect();
+        lists.walk(
+            history,
+            &homes[0].join("History"),
+            &mut vec!["VirtualDJ history".into()],
+            "m3u m3u8 xml vdjfolder",
+        )?;
         Ok(lists)
     }
 
@@ -142,7 +151,14 @@ impl Lists {
                         .trim_start_matches('\u{feff}')
                         .lines()
                     {
-                        let name = strip(strip(line.trim(), ".vdjfolder"), ".subfolders");
+                        let mut name = strip(line.trim(), ".subfolders");
+                        for kind in kinds.split(' ') {
+                            let short = strip(name, &format!(".{kind}"));
+                            if short != name {
+                                name = short;
+                                break;
+                            }
+                        }
                         let next = order.len();
                         order.entry(name.to_lowercase()).or_insert(next);
                     }
@@ -202,41 +218,26 @@ impl Saved {
             };
             rows.extend(part);
         }
-        sort(&mut rows);
+        vdj::sort(&mut rows);
         Ok(Some(rows))
     }
 }
 
-// Partial or colliding indices cannot justify reordering a saved list.
-fn sort(rows: &mut [Fields]) {
-    let mut seen = HashSet::new();
-    if rows
-        .iter()
-        .all(|r| get(r, "idx").parse::<u32>().is_ok_and(|n| seen.insert(n)))
-    {
-        rows.sort_by_cached_key(|r| get(r, "idx").parse::<u32>().ok());
-    }
-}
-
 fn playlist(file: &Path) -> Result<Option<Vec<Fields>>> {
-    let mut rows = Vec::new();
-    if matches!(extension(file).as_str(), "m3u" | "m3u8") {
+    let is_m3u = matches!(extension(file).as_str(), "m3u" | "m3u8");
+    let Some(mut rows) = vdj::list(fs::File::open(file)?, is_m3u)? else {
+        return Ok(None);
+    };
+    if is_m3u {
         let base = file.parent().context("Missing playlist directory")?;
-        let mut data = Vec::new();
-        fs::File::open(file)?
-            .take(MAX_LIST + 1)
-            .read_to_end(&mut data)?;
-        ensure!(data.len() as u64 <= MAX_LIST, "Playlist grew during import");
-        // Old playlists can predate UTF-8.
-        let text = String::from_utf8(data)
-            .unwrap_or_else(|e| e.as_bytes().iter().map(|b| *b as char).collect());
-        for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
+        for row in &mut rows {
+            // A relative path is only a lookup against the database.
+            let path = get(row, "path");
+            if !vdj::local_reference(path) {
                 continue;
             }
-            // Only a lookup against the database. No path from this list is opened.
             let mut resolved = PathBuf::new();
-            for part in base.join(line).components() {
+            for part in base.join(path).components() {
                 match part {
                     std::path::Component::CurDir => (),
                     std::path::Component::ParentDir => {
@@ -245,25 +246,8 @@ fn playlist(file: &Path) -> Result<Option<Vec<Fields>>> {
                     _ => resolved.push(part),
                 }
             }
-            rows.push(Fields::from([(
-                "path".into(),
-                resolved.to_string_lossy().into_owned(),
-            )]));
-        }
-        return Ok(Some(rows));
-    }
-    let Some(root) = xml(file, LIST, |raw| {
-        rows.push(raw.attrs);
-        Ok(())
-    })?
-    else {
-        return Ok(None);
-    };
-    if get(&root, "ordered").eq_ignore_ascii_case("no") {
-        for row in &mut rows {
-            row.remove("idx");
+            row.insert("path".into(), resolved.to_string_lossy().into_owned());
         }
     }
-    sort(&mut rows);
     Ok(Some(rows))
 }

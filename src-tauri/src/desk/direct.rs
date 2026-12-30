@@ -57,6 +57,8 @@ impl Desk {
         // Any window can reattach or stop safely, even if Visuals is disabled.
         match action {
             "status" => return self.stream_status(),
+            #[cfg(test)]
+            "rehearse" if self.qa == "look" => return self.rehearse_stream(),
             "stop" => {
                 self.end_stream(&mut self.direct.lock());
                 return Ok(Value::Null);
@@ -108,6 +110,28 @@ impl Desk {
             }
             _ => bail!("Unknown streaming action."),
         }
+    }
+
+    /// Use the desktop's real Stage page and Master tap, but the test-only
+    /// loopback destination. Never read a saved account or stream key.
+    #[cfg(test)]
+    fn rehearse_stream(&self) -> Result<Value> {
+        let port = std::env::var("SELECTA_DESK_STREAM_PORT")?.parse::<u16>()?;
+        ensure!(port > 0, "Missing receiver");
+        let mode = self.mode.lock();
+        let mut slot = self.direct.lock();
+        ensure!(slot.is_none(), "Test stream already active");
+        let session = mode.session()?;
+        let mut stage = self.stage.lock();
+        let link = stage.as_mut().context("Start Visuals first.")?;
+        let (picture, tap) = Picture::local("simple", 3000, port);
+        link.broadcast(&self.root, Some(picture.clone()))?;
+        session.live.lock().stream_send = Some(tap);
+        *slot = Some(Active {
+            picture: picture.clone(),
+            live: Arc::downgrade(&session.live),
+        });
+        Ok(picture.report())
     }
 
     fn start_stream(&self, request: &Value) -> Result<Value> {

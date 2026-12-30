@@ -42,13 +42,12 @@ fn decide(app: &tauri::AppHandle, desk: &Desk, shown: &mut Vec<&'static str>) ->
     }
     let answer = desk.closing.lock().take();
     let active = desk.active();
-    let mut step = tray::plan(
-        desk.updates.restarting(),
-        &desk.preferences.get(),
-        &active,
-        shown,
-        answer,
-    );
+    let mut prefs = desk.preferences.get();
+    if crate::candidate::active() {
+        // A separate tray process would otherwise open the installed profile.
+        prefs.keep_in_tray = false;
+    }
+    let mut step = tray::plan(desk.updates.restarting(), &prefs, &active, shown, answer);
     if step == Step::Ask && !(desk.window_answers() && tray::ask(app, &active)) {
         // A window that cannot show the prompt can still be closed.
         step = Step::Confirm;
@@ -81,11 +80,19 @@ struct Shutdown {
 impl Shutdown {
     fn allow_close(&mut self, app: &tauri::AppHandle) -> bool {
         if let Some(allow) = self.profiles.closing(&self.desk, app) {
+            self.desk.updates.keep_running();
             self.stay = false;
             return allow;
         }
         if !self.desk.qa.is_empty() {
             return true;
+        }
+        if let Some(intent) = self.desk.updates.restart_request()
+            && let Err(error) = self.desk.finish_update_session(&intent)
+        {
+            self.desk.updates.keep_running();
+            self.desk.warn(error.to_string());
+            return false;
         }
         let Some(stay) = decide(app, &self.desk, &mut self.shown) else {
             return false;

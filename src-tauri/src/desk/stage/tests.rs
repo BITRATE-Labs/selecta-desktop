@@ -37,6 +37,9 @@ impl Source for Fake {
     fn director(&self) -> Arc<Value> {
         self.store.director()
     }
+    fn dmx(&self) -> Option<Arc<Value>> {
+        self.store.dmx()
+    }
     fn camera(&self) -> Option<Arc<camera::Camera>> {
         Some(self.camera.clone())
     }
@@ -367,6 +370,14 @@ fn serves_only_the_token_path_and_refuses_strangers() {
 fn state_events_are_json_with_one_entry_per_deck() {
     let dir = tempfile::tempdir().unwrap();
     let (fake, link) = start_stage(dir.path());
+    let lighting = json!({"enabled":true,"room":1,"motion":2,"split":1,"theme":3,
+                          "beats":0,"roomLevel":188,"laserLevel":0});
+    let send_lighting = |state: &Value| {
+        fake.store
+            .command(dir.path(), &json!({"action":"dmx","state":state}))
+            .unwrap();
+    };
+    send_lighting(&lighting);
     let url = url::Url::parse(&link.addr).unwrap();
     let addr = format!("127.0.0.1:{}", url.port().unwrap());
     let mut socket = TcpStream::connect(&addr).unwrap();
@@ -404,6 +415,7 @@ fn state_events_are_json_with_one_entry_per_deck() {
             > events[0]["decks"][0]["pos"].as_f64().unwrap()
     );
     for e in events {
+        assert_eq!(e["dmx"], lighting);
         assert_eq!(e["count"], DECKS);
         assert_eq!(e["decks"].as_array().unwrap().len(), DECKS);
         assert_eq!(e["decks"][0]["title"], "Shown");
@@ -430,6 +442,7 @@ fn state_events_are_json_with_one_entry_per_deck() {
         );
         assert_eq!(e["director"]["every"], 8);
     }
+    send_lighting(&Value::Null);
     let layout: Value = serde_json::from_str(LAYOUTS[0].1).unwrap();
     let take = fake
         .store
@@ -456,7 +469,9 @@ fn state_events_are_json_with_one_entry_per_deck() {
             .take(100)
             .find_map(|line| {
                 let event: Value = serde_json::from_str(line.strip_prefix("data: ")?).ok()?;
-                event.get("shows").cloned()
+                let shows = event.get("shows")?.clone();
+                assert!(event.get("dmx").is_none());
+                Some(shows)
             });
         assert_eq!(message, Some(json!({"simple":take})));
     }

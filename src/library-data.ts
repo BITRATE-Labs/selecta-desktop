@@ -38,6 +38,8 @@ export type Song = {
   linked_cues?: import("./linked-cues").LinkedCues;
   energy?: number;
   beatport?: import("./beatport").Recording;
+  /** Catalogue suggestions only. Never an import, playback binding or purchase. */
+  beatportListings?: import("./beatport-listings").Listing[];
   analysis?: Analysis | null;
   phrases?: PhraseMarker[];
   primary_drop?: number | null;
@@ -59,6 +61,8 @@ export type Song = {
   notes?: Notes;
   /** This occurrence in a playlist, retained through filters and sorting. */
   listRow?: import("./library-notes").ListRow;
+  /** Session-local attribution, which can differ for two plays of one file. */
+  historyDJ?: string;
   unavailable?: string;
   /** Library display only. The two counters below always belong to this copy. */
   recordingId?: string;
@@ -68,11 +72,14 @@ export type Song = {
   /** Where the list says it is from. */
   from?: import("./source-sections").Source;
   privateTrack?: boolean;
+  lockReason?: string;
   inheritedLock?: boolean;
   privateList?: boolean;
   vaulted?: boolean;
   /** An exact edit available for download from the signed-in Vault. */
   vaultEntry?: string;
+  /** A playback offer only. Never a file to upload, save, or send to a room. */
+  friendPlay?: import("./friend-vault").Borrowed;
   /** The matching item in the signed-in member's Selecta library. */
   vaultFile?: string;
   remote?: boolean;

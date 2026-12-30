@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Friend, ShareRule, SharingState } from "./sharing";
 import { Pop } from "./widgets";
+import { SharingScope } from "./sharing-scope";
 import "./sharing-panel.css";
 
 const columns = [
@@ -241,17 +242,12 @@ export function SharingPanel({
       dismissal={saving ? "locked" : "explicit"}
     >
       <fieldset className="sharingPanel" disabled={saving}>
-        <label>
-          Share from my library
-          <select value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="all">All tracks</option>
-            {state.lists.map((list) => (
-              <option key={list.key} value={list.key}>
-                {list.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SharingScope
+          lists={state.lists}
+          scope={scope}
+          rules={rules}
+          choose={setScope}
+        />
         {scope.startsWith("mine-") ? (
           <p>
             Changes go straight to this playlist. Removing an entry keeps the
@@ -341,7 +337,6 @@ export function SharingPanel({
             {state.device ? fingerprint(state.device) : "unavailable"}
           </small>
         </p>
-        <p className="sharingNotice">Downloads can’t be taken back.</p>
         {error && <p role="alert">{error}</p>}
         <div className="sharingActions">
           <button onClick={close}>Cancel</button>

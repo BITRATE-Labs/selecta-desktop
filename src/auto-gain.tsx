@@ -4,12 +4,7 @@ import { Icon } from "./icons";
 import { Amount, AutoGainMeter, riderStatus, Strip } from "./output-strip";
 
 type Response = NonNullable<MasterBus["response"]>;
-const responses = [
-  { name: "Gentle", attack_ms: 1500, recovery_db_s: 0.3, hold_s: 30 },
-  { name: "Balanced", attack_ms: 750, recovery_db_s: 0.5, hold_s: 20 },
-  { name: "Fast", attack_ms: 250, recovery_db_s: 2, hold_s: 5 },
-] as const;
-const balanced = responses[1];
+const timing: Response = { attack_ms: 250, recovery_db_s: 2, hold_s: 5 };
 
 type Chain = {
   m: MasterBus;
@@ -50,47 +45,6 @@ function Stage({
   );
 }
 
-function ResponseChoice({
-  value,
-  choose,
-}: {
-  value: Response;
-  choose: (n: number) => void;
-}) {
-  const current = responses.findIndex(
-    (p) =>
-      p.attack_ms === value.attack_ms &&
-      Math.abs(p.recovery_db_s - value.recovery_db_s) < 0.0001 &&
-      p.hold_s === value.hold_s,
-  );
-  return (
-    <div className="eqHeader gainResponse">
-      <span>Response{current < 0 && <small>Custom</small>}</span>
-      <div className="busChoices" role="group" aria-label="Auto gain response">
-        {responses.map((p, i) => (
-          <button
-            type="button"
-            data-id={"response-" + i}
-            aria-pressed={current === i}
-            key={p.name}
-            onClick={() => choose(i)}
-            data-hint={
-              p.attack_ms +
-              " ms attack · " +
-              p.recovery_db_s +
-              " dB/s recovery · " +
-              p.hold_s +
-              " s quiet hold"
-            }
-          >
-            {p.name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function GainSummary({ m, levels, change }: Chain) {
   const guarded = m.limiter !== false;
   const active = !!m.rider && guarded;
@@ -109,10 +63,6 @@ function GainSummary({ m, levels, change }: Chain) {
           <div className="riderStatus" data-id="rider-status">
             {riderStatus(levels, m.rider_max)}
           </div>
-          <ResponseChoice
-            value={m.response ?? balanced}
-            choose={(n) => change("rider_response", n)}
-          />
         </>
       )}
       {guarded ? (
@@ -136,7 +86,7 @@ function GainSummary({ m, levels, change }: Chain) {
 }
 
 function Timing({ m, send }: Chain) {
-  const r = m.response ?? balanced;
+  const r = m.response ?? timing;
   return (
     <>
       <h3>Auto gain timing</h3>
@@ -149,7 +99,7 @@ function Timing({ m, send }: Chain) {
         min={100}
         max={3000}
         inc={25}
-        home={balanced.attack_ms}
+        home={timing.attack_ms}
         set={send("rider_attack")}
       />
       <Strip
@@ -161,7 +111,7 @@ function Timing({ m, send }: Chain) {
         min={0.1}
         max={4}
         inc={0.1}
-        home={balanced.recovery_db_s}
+        home={timing.recovery_db_s}
         set={send("rider_recovery")}
       />
       <Strip
@@ -172,7 +122,7 @@ function Timing({ m, send }: Chain) {
         v={r.hold_s}
         min={0}
         max={30}
-        home={balanced.hold_s}
+        home={timing.hold_s}
         set={send("rider_hold")}
       />
       <Strip

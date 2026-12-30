@@ -39,7 +39,7 @@ try {
   const show = async (name) => {
     await e(`void(window.visuals=${JSON.stringify(cases[name])})`);
     await until(
-      `${button}?.getAttribute("aria-label")===${JSON.stringify(visualsName(cases[name]))}
+      `(${button}?.getAttribute("aria-description")??${button}?.getAttribute("aria-label"))===${JSON.stringify(visualsName(cases[name]))}
         &&${button}.dataset.state===${JSON.stringify(cases[name].state)}
         &&!!document.querySelector(".visualsWord.serious")===${cases[name].serious}`,
     );
@@ -142,6 +142,12 @@ try {
       "The visuals page in OBS is frozen. Refresh the source in OBS.",
   );
   await delay(300);
+  same(
+    await e(
+      `[${button}.ariaExpanded,${button}.ariaLabel,document.querySelector(".vjBar").firstElementChild.dataset.agent]`,
+    ),
+    ["true", "Back to decks", "visuals.close"],
+  );
   await shot("visuals-panel-frozen");
   const news = `document.querySelector('[data-id="visuals"] [role=status]').textContent`;
   same(await e(news), visualsName(cases.frozen));
@@ -163,6 +169,7 @@ try {
   same(await e(`${button}.dataset.state`), "not-showing");
   await e(`${button}.click()`);
   await until(`!!document.querySelector(".vjDesk.vjHidden")`);
+  same(await e(`${button}.ariaExpanded`), "false");
   await open("");
   await show("on-air");
   await e(`${button}.click()`);

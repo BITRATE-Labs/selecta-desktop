@@ -3,7 +3,10 @@ use super::*;
 
 impl Desk {
     pub(super) fn set_windows_start(self: &Arc<Self>, v: &Value) -> Result<Value> {
-        ensure!(self.qa.is_empty(), "Not available in a rehearsal");
+        ensure!(
+            self.qa.is_empty() && !crate::candidate::active(),
+            "Windows startup is disabled for this profile."
+        );
         let on = field(v, "on")?;
         crate::tray::start_with_windows(&self.app_dir, on)?;
         if self.start_with_windows.swap(on, Ordering::Relaxed) != on {
