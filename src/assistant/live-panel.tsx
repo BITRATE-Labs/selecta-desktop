@@ -3,7 +3,7 @@ import { Icon } from "../icons";
 import { TrackHandle } from "../track-handle";
 import { type Song } from "../api";
 import { type Index } from "./library";
-import { describeMoves } from "./automation";
+import { clock } from "../mix-labels";
 import type { LiveDJ } from "./live";
 import { Guidance } from "./input";
 import type { LiveRun } from "./live-run";
@@ -53,6 +53,7 @@ export function LiveBar({
             className="bare"
             data-id="assistant-plan"
             aria-expanded={expanded}
+            data-hint={expanded ? "Hide plan" : "Show plan"}
             onClick={() => expand(!expanded)}
           >
             Plan
@@ -91,7 +92,6 @@ function Plan({ dj, library, load }: LiveProps) {
     draft = dj.clock.draft;
   const next = run?.prepared;
   const staged = next ? library.track(next.track.id) : undefined;
-  const steps = draft ? describeMoves(draft).moves : [];
 
   return (
     <div className="askRun" data-id="assistant-plan-details">
@@ -108,22 +108,22 @@ function Plan({ dj, library, load }: LiveProps) {
         <>
           <TrackHandle className="askLiveTrack" song={staged} load={load} />
           <div>
-            {next.timing.reason} · {time(next.timing.source / 48000)} →{" "}
-            {time(next.timing.target / 48000)}
+            {next.timing.reason} · {clock(next.timing.source, true)} →{" "}
+            {clock(next.timing.target, true)}
           </div>
         </>
       )}
       {run?.why && <p dir="auto">{run.why}</p>}
-      {steps.length > 0 && (
+      {draft && draft.steps.length > 0 && (
         <div className="askTimeline">
-          <strong>Deck {draft!.reference.side + 1} clock</strong>
-          {steps.map((m) => (
-            <div key={m.position}>
+          <strong>Deck {draft.reference.side + 1} clock</strong>
+          {draft.steps.map((m, i) => (
+            <div key={i}>
               <span>
-                {m.position}. Deck {m.deck} · {m.control}
+                {i + 1}. Deck {m.deck.side + 1} · {m.control}
               </span>
               <span>
-                {time(m.startAt)}–{time(m.endAt)}
+                {clock(m.start, true)}–{clock(m.end, true)}
               </span>
               <span>
                 {m.from.toFixed(2)} → {m.to.toFixed(2)}

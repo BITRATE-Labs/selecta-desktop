@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import console from "node:console";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { clock as cueTime } from "../src/mix-labels.ts";
 import { openDesk } from "./view-fixture.mjs";
 import { chatControls } from "./assistant-fixture.mjs";
 import { liveScene } from "./assistant-live-fixture.mjs";
@@ -24,6 +25,64 @@ const wait = async (predicate, ms = 8000) => {
   } while (Date.now() < end);
   throw Error("Still waiting for " + predicate);
 };
+async function checkPlanSize() {
+  const plan = "[data-id=assistant-plan]";
+  const reset = await e(
+    "document.documentElement.style.getPropertyValue('--text-scale')",
+  );
+  const reachable = (selectors) =>
+    wait(
+      "(" +
+        JSON.stringify(selectors) +
+        ").every(selector => {" +
+        "const b=document.querySelector(selector); if(!b)return false;" +
+        "const r=b.getBoundingClientRect();return r.width>0 && r.height>0 && b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})",
+    );
+  try {
+    const sizes = [
+      [420, 300],
+      [760, 432],
+      [990, 540],
+      [1440, 900],
+    ];
+    for (const [width, height, scale] of sizes.flatMap(([w, h]) =>
+      [1, 1.5, 2.25].map((scale) => [w, h, scale]),
+    )) {
+      await size(width, height);
+      await e(
+        "document.documentElement.style.setProperty('--text-scale','" +
+          scale +
+          "')",
+      );
+      const stamp = ".askTimeline > div:last-child span:nth-child(2)";
+      await e(q(stamp) + ".scrollIntoView({block:'center'})");
+      await reachable([stop, plan, stamp]);
+      if (width === 420 && scale === 2.25) await shot("live-plan-small");
+      assert.ok(
+        await e(
+          "Array.from(document.querySelectorAll('.askTimeline > div')).every(row => row.scrollWidth <= row.clientWidth + 1)",
+        ),
+      );
+      await click(plan);
+      await reachable([
+        stop,
+        plan,
+        ".askPanel textarea",
+        ".askPanel form button",
+      ]);
+      if (width === 420 && scale === 2.25) await shot("live-chat-small");
+      await click(plan);
+    }
+  } finally {
+    await e(
+      "document.documentElement.style.setProperty('--text-scale'," +
+        JSON.stringify(reset) +
+        ")",
+    );
+    await size(1440, 900);
+  }
+}
+
 try {
   await install(liveScene);
   await boot("member=live-test&stage");
@@ -106,7 +165,13 @@ try {
   await e("sim.rate=0");
   await wait("!!document.querySelector('.askTimeline')");
   await shot("live-clock");
-  const extra = { control: "mid", deck: 2, afterBars: 2, bars: 2, to: 0.85 };
+  const extra = {
+    control: "mid",
+    deck: 2,
+    afterBars: 2,
+    bars: 1 / 32,
+    to: 0.85,
+  };
   await send(
     "Make a midrange dip as well",
     'tool("schedule",{action:"add",moves:[' +
@@ -115,6 +180,15 @@ try {
   );
   await done("Midrange added");
   assert.equal(await e("sim.plans.at(-1).steps.length"), 5);
+  const dip = await e("sim.plans.at(-1).steps[4]");
+  assert.notEqual(cueTime(dip.start, true), cueTime(dip.end, true));
+  assert.equal(
+    await e(
+      "document.querySelector('.askTimeline > div:last-child span:nth-child(2)').textContent",
+    ),
+    cueTime(dip.start, true) + "–" + cueTime(dip.end, true),
+  );
+  await checkPlanSize();
   await send(
     "Change the dip",
     'tool("schedule",{action:"update",position:5,moves:[' +
@@ -122,7 +196,10 @@ try {
       ']}),final("Updated dip")',
   );
   await done("Updated dip");
-  assert.equal(await e("sim.plans.at(-1).steps[4].to"), 0.75);
+  const adjusted = await e("sim.plans.at(-1).steps[4]");
+  assert.equal(adjusted.to, 0.75);
+  assert.equal(adjusted.start, dip.start);
+  assert.equal(adjusted.end, dip.end);
   await send(
     "Remove it",
     'tool("schedule",{action:"remove",position:5}),final("Removed dip")',
