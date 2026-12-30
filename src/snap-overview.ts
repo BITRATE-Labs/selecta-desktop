@@ -6,6 +6,7 @@ import {
   doubling,
   effectiveBpm,
   snapAcrossDecks,
+  snapClock,
   snapLeader,
   type Point,
 } from "./smart-snap.ts";
@@ -80,6 +81,211 @@ function boundary(
   return origin + Math.round((pos - origin) / step) * step;
 }
 
+type Overview = {
+  decks: Deck[];
+  master: Board["tempo_master"];
+  side: Side;
+  hz: number;
+  at: number;
+  pixel: number;
+  tolerance: number;
+  previews?: number[];
+  cues: number[];
+  available: (i: Side) => boolean;
+  points: (i: Side) => Point[];
+};
+
+function directHit(
+  { side, decks, at, pixel, available }: Overview,
+  primary?: Landing,
+) {
+  // The button compares future cues from the current playhead. The pointer
+  // has a different origin, but a direct hit on that line still means it.
+  return primary &&
+    primary.side !== side &&
+    available(primary.side) &&
+    decks[primary.side].playing &&
+    Math.abs(primary.destination - at) <= pixel
+    ? primary
+    : undefined;
+}
+
+function cueLanding(search: Overview) {
+  const {
+    decks,
+    master,
+    side,
+    hz,
+    at,
+    tolerance,
+    pixel,
+    previews,
+    cues,
+    points,
+  } = search;
+  let direct: Landing | undefined;
+  const pair = snapAcrossDecks(decks, master, side, points, hz, {
+    at,
+    tolerance,
+    preview: {
+      radius: (previews ? previewPixels * pixel : tolerance) + tolerance,
+      add(ref, reference, targetAt, destination) {
+        cues.push(destination);
+        if (previews) addPreview(previews, destination, at, pixel);
+        const distance = Math.abs(destination - at);
+        if (
+          distance <= pixel &&
+          (!direct || distance < Math.abs(direct.destination - at))
+        )
+          direct = {
+            side: decks.indexOf(ref) as Side,
+            at: reference,
+            targetAt,
+            destination,
+          };
+      },
+    },
+  });
+  if (direct || !pair) return direct;
+  return {
+    side: pair.side,
+    at: points(pair.side)[pair.index[0]].at,
+    targetAt: pair.targetAt,
+    destination: pair.destination,
+  };
+}
+
+function phraseProjection(
+  search: Overview,
+  i: Side,
+  tempo: number,
+  beat: number,
+) {
+  const { decks, side, hz, tolerance, points } = search;
+  const ref = decks[i],
+    target = decks[side];
+  const clock = effectiveBpm(decks, i);
+  const ratio = tempo / target.marks.bpm / (clock / ref.marks.bpm);
+  if (!(ratio > 0 && Number.isFinite(ratio))) return;
+  const refBeat = (60 * hz) / ref.marks.bpm;
+  const count = 2 ** doubling(tempo, clock);
+  const phrase = phraseBeats * beat * Math.min(count, 1);
+  // Keep room for a free seek between half phrases on a narrow overview.
+  const half = phrase / 2 > 2 * tolerance ? 2 : 1;
+  const anchor = boundary(
+    ref,
+    points(i),
+    ref.pos,
+    (phraseBeats * refBeat) / Math.max(count, 1) / half,
+    refBeat,
+  );
+  return { offset: (ref.pos - anchor) * ratio, step: phrase / half };
+}
+
+function overlapsCue(cues: number[], destination: number, tolerance: number) {
+  for (const p of cues) if (Math.abs(p - destination) <= tolerance) return true;
+  return false;
+}
+
+function phraseLanding(
+  search: Overview,
+  beat: number,
+  { offset, step }: { offset: number; step: number },
+) {
+  const { decks, side, pixel, at, previews, cues, tolerance } = search;
+  const target = decks[side],
+    points = search.points(side);
+  let landing: number | undefined;
+  const nearby = previews
+    ? Math.min(previewCount, Math.ceil((previewPixels * pixel) / step))
+    : 0;
+  for (let n = -nearby; n <= nearby; n++) {
+    const grid = boundary(target, points, at - offset + n * step, step, beat);
+    const destination = grid + offset;
+    const distance = Math.abs(destination - at);
+    if (!(destination >= 0 && destination < target.length)) continue;
+    // A click on a real cue takes precedence. Don't show an adjacent grid
+    // line that would hand the click to that cue or to another section.
+    if (
+      distance >= previewPixels * pixel ||
+      (!previews && distance > tolerance) ||
+      overlapsCue(cues, destination, tolerance) ||
+      Math.abs(boundary(target, points, grid, step, beat) - grid) > 1
+    )
+      continue;
+    if (previews) addPreview(previews, destination, at, pixel);
+    if (n !== 0 || distance > tolerance) continue;
+    landing = destination;
+  }
+  return landing;
+}
+
+function canProject(search: Overview, i: Side, ref: Deck) {
+  return (
+    i !== search.side &&
+    ref.playing &&
+    search.available(i) &&
+    ref.pos < ref.length
+  );
+}
+
+function phraseCost(search: Overview, i: Side, destination: number) {
+  const distance = Math.abs(destination - search.at);
+  return (
+    distance / search.tolerance +
+    (search.decks[i].fader === 0 ? 2 : 0) +
+    (search.master === i ? 0 : 0.1)
+  );
+}
+
+function fallback(search: Overview) {
+  const { decks, side, hz, master } = search;
+  const target = decks[side];
+  const clock = snapClock(decks, master, side);
+  const tempo = effectiveBpm(decks, side);
+  const beat = (60 * hz) / target.marks.bpm;
+  let best: Landing | undefined;
+  let score = Infinity;
+  for (const [n, ref] of decks.entries()) {
+    const i = n as Side;
+    if (!canProject(search, i, ref)) continue;
+    if (clock && !compatibleClock(decks, i, clock.side, clock.tempo, hz))
+      continue;
+    const projection = phraseProjection(search, i, tempo, beat);
+    if (!projection) continue;
+    const destination = phraseLanding(search, beat, projection);
+    if (destination == null) continue;
+    const cost = phraseCost(search, i, destination);
+    if (cost >= score) continue;
+    score = cost;
+    // A virtual boundary can be just outside an edit. The equivalent pair
+    // at the moving playhead is always inside both recordings.
+    best = { side: i, at: ref.pos, targetAt: destination, destination };
+  }
+  return best;
+}
+
+function selectPreview(previews: number[], selected: Landing, pixel: number) {
+  for (let n = previews.length - 1; n >= 0; n--)
+    if (Math.abs(previews[n] - selected.destination) < 3 * pixel)
+      previews.splice(n, 1);
+  previews.unshift(selected.destination);
+  if (previews.length > previewCount) previews.pop();
+}
+
+function findLanding(search: Overview, primary?: Landing) {
+  const { previews, pixel } = search;
+  const hit = directHit(search, primary);
+  if (hit && !previews) return hit;
+  const scored = cueLanding(search);
+  const cue = hit ?? scored;
+  if (cue && !previews) return cue;
+  const grid = fallback(search);
+  const selected = cue ?? grid;
+  if (selected && previews) selectPreview(previews, selected, pixel);
+  return selected;
+}
+
 // Use the same projected positions and speed ratio as AlignPoint. Prefer the
 // real cue pairs scored by Smart Snap, then fill empty stretches of the track
 // from the local phrase or, on an unmarked track, the beatgrid.
@@ -96,7 +302,7 @@ export function overviewSnap(
   const available = (i: Side) => {
     const d = decks[i];
     return (
-      d?.length &&
+      !!d?.length &&
       !checking?.[i] &&
       !d.no_tempo &&
       !busy(d) &&
@@ -112,136 +318,21 @@ export function overviewSnap(
   )
     return;
   const pixel = target.length / width;
-  // The button compares future cues from the current playhead. The pointer
-  // has a different origin, but a direct hit on that line still means it.
-  const hit =
-    primary &&
-    primary.side !== side &&
-    available(primary.side) &&
-    decks[primary.side].playing &&
-    Math.abs(primary.destination - at) <= pixel
-      ? primary
-      : undefined;
-  if (hit && !previews) return hit;
-  const tolerance = 8 * pixel;
-  const cues: number[] = [];
-  let direct: Landing | undefined;
-  const pair = snapAcrossDecks(
+  // A pointer move can visit the same deck for many guides. Keep one
+  // snapshot per deck for this projection only, including empty cue lists.
+  const lists: Point[][] = [];
+  const search: Overview = {
     decks,
     master,
     side,
-    (i) => (available(i) ? points(i) : []),
     hz,
-    {
-      at,
-      tolerance,
-      preview: {
-        radius: (previews ? previewPixels * pixel : tolerance) + tolerance,
-        add(ref, reference, targetAt, destination) {
-          cues.push(destination);
-          if (previews) addPreview(previews, destination, at, pixel);
-          const distance = Math.abs(destination - at);
-          if (
-            distance <= pixel &&
-            (!direct || distance < Math.abs(direct.destination - at))
-          )
-            direct = {
-              side: decks.indexOf(ref) as Side,
-              at: reference,
-              targetAt,
-              destination,
-            };
-        },
-      },
-    },
-  );
-  const cue =
-    hit ??
-    direct ??
-    (pair
-      ? {
-          side: pair.side,
-          at: points(pair.side)[pair.index[0]].at,
-          targetAt: pair.targetAt,
-          destination: pair.destination,
-        }
-      : undefined);
-  if (!previews && cue) return cue;
-
-  const tempo = effectiveBpm(decks, side);
-  const beat = (60 * hz) / target.marks.bpm;
-  let best: Landing | undefined;
-  let score = Infinity;
-  for (const [n, ref] of decks.entries()) {
-    const i = n as Side;
-    if (i === side || !ref.playing || !available(i) || ref.pos >= ref.length)
-      continue;
-    if (
-      master != null &&
-      master !== side &&
-      decks[master]?.playing &&
-      !compatibleClock(decks, i, master, effectiveBpm(decks, master), hz)
-    )
-      continue;
-    const clock = effectiveBpm(decks, i);
-    const ratio = tempo / target.marks.bpm / (clock / ref.marks.bpm);
-    if (!(ratio > 0 && Number.isFinite(ratio))) continue;
-    const refBeat = (60 * hz) / ref.marks.bpm;
-    const count = 2 ** doubling(tempo, clock);
-    const phrase = phraseBeats * beat * Math.min(count, 1);
-    // Keep room for a free seek between half phrases on a narrow overview.
-    const half = phrase / 2 > 2 * tolerance ? 2 : 1;
-    const anchor = boundary(
-      ref,
-      points(i),
-      ref.pos,
-      (phraseBeats * refBeat) / Math.max(count, 1) / half,
-      refBeat,
-    );
-    const offset = (ref.pos - anchor) * ratio;
-    const step = phrase / half;
-    const nearby = previews
-      ? Math.min(previewCount, Math.ceil((previewPixels * pixel) / step))
-      : 0;
-    for (let n = -nearby; n <= nearby; n++) {
-      const grid = boundary(
-        target,
-        points(side),
-        at - offset + n * step,
-        step,
-        beat,
-      );
-      const destination = grid + offset;
-      const distance = Math.abs(destination - at);
-      if (!(destination >= 0 && destination < target.length)) continue;
-      // A click on a real cue takes precedence. Don't show an adjacent grid
-      // line that would hand the click to that cue or to another section.
-      if (
-        distance >= previewPixels * pixel ||
-        cues.some((p) => Math.abs(p - destination) <= tolerance) ||
-        Math.abs(boundary(target, points(side), grid, step, beat) - grid) > 1
-      )
-        continue;
-      if (previews) addPreview(previews, destination, at, pixel);
-      if (n !== 0 || distance > tolerance) continue;
-      const cost =
-        distance / tolerance +
-        (ref.fader === 0 ? 2 : 0) +
-        (master === i ? 0 : 0.1);
-      if (cost >= score) continue;
-      score = cost;
-      // A virtual boundary can be just outside an edit. The equivalent pair
-      // at the moving playhead is always inside both recordings.
-      best = { side: i, at: ref.pos, targetAt: destination, destination };
-    }
-  }
-  const selected = cue ?? best;
-  if (selected && previews) {
-    for (let n = previews.length - 1; n >= 0; n--)
-      if (Math.abs(previews[n] - selected.destination) < 3 * pixel)
-        previews.splice(n, 1);
-    previews.unshift(selected.destination);
-    if (previews.length > previewCount) previews.pop();
-  }
-  return selected;
+    at,
+    pixel,
+    tolerance: 8 * pixel,
+    previews,
+    cues: [],
+    available,
+    points: (i) => (lists[i] ??= available(i) ? points(i) : []),
+  };
+  return findLanding(search, primary);
 }

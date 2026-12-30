@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { dimensions } from "../src/cover-size.ts";
 import { coverCache, embeddedCover } from "../src/cover.ts";
 import { TemporaryFiles } from "../src/temporary-files.ts";
 import { music, page } from "../src/commands.ts";
@@ -122,6 +123,46 @@ test("oversized tags do not trigger full reads, misses are bounded and concurren
   assert.equal(reads, 102);
 });
 
+test("one file can serve different list, deck and stage images and invalidate all three", async () => {
+  let n = 0;
+  const read = coverCache(async () => {
+    n++;
+    return new Blob([tag(3, picture(3))]);
+  });
+  for (const size of ["list", "list", "deck", "stage", "deck"] as const)
+    assert.equal(await read("edit", size), expected);
+  assert.equal(n, 3);
+  read.forget("edit");
+  await Promise.all([
+    read("edit", "list"),
+    read("edit", "deck"),
+    read("edit", "stage"),
+  ]);
+  assert.equal(n, 6);
+});
+test("cover sizes respect the picture aspect and reject unsafe image dimensions", () => {
+  const p = Buffer.alloc(32);
+  p.writeUInt32BE(1400, 16);
+  p.writeUInt32BE(700, 20);
+  assert.deepEqual(dimensions(p, "png", "list"), { width: 64, height: 32 });
+  assert.deepEqual(dimensions(p, "png", "deck"), { width: 256, height: 128 });
+  assert.deepEqual(dimensions(p, "png", "stage"), { width: 768, height: 384 });
+  p.writeUInt32BE(7200, 16);
+  p.writeUInt32BE(7200, 20);
+  assert.equal(dimensions(p, "png", "list"), undefined);
+  const j = Buffer.concat([
+    Buffer.from([
+      255, 216, 255, 224, 0, 4, 0, 0, 255, 192, 0, 11, 8, 5, 120, 5, 120,
+    ]),
+    Buffer.alloc(20),
+  ]);
+  assert.deepEqual(dimensions(j, "jpeg", "list"), { width: 64, height: 64 });
+  const w = Buffer.alloc(32);
+  w.write("VP8X", 12);
+  w.writeUIntLE(511, 24, 3);
+  w.writeUIntLE(255, 27, 3);
+  assert.deepEqual(dimensions(w, "webp", "list"), { width: 64, height: 32 });
+});
 test("a denied file can reconnect and retagged files invalidate the cover", async () => {
   let calls = 0;
   const read = coverCache(async () => {

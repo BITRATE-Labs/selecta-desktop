@@ -64,10 +64,12 @@ pub struct Turn {
 impl Turn {
     pub fn read(&mut self, msg: &[u8]) {
         if let [s @ 0xb0..=0xb3, 0x21..=0x23, v @ 0..=127] = msg {
-            let delta = i32::from(*v) - 64;
-            if delta != 0 && *self.side.get_or_insert(s & 3) == s & 3 {
-                self.ticks = self.ticks.saturating_add(delta)
-            }
+            self.add(s & 3, i32::from(*v) - 64);
+        }
+    }
+    pub fn add(&mut self, side: u8, delta: i32) {
+        if delta != 0 && *self.side.get_or_insert(side) == side {
+            self.ticks = self.ticks.saturating_add(delta)
         }
     }
 }

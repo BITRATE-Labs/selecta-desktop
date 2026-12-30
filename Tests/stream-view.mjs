@@ -21,6 +21,7 @@ const contents = `
   import {drawScene} from "../src/stage-draw";
   import {parseLayout} from "../src/stage-layout";
   import {streamLayout, drawListenerLink} from "../src/stream-layout";
+  import {sceneControls, scenePreset} from "../src/visual-scenes";
   import {cornerMark} from "../src/stage-mark";
   import {analyse,music} from "../src/stage-music";
   import {stageTracks} from "../src/stage-tracks";
@@ -36,7 +37,7 @@ const contents = `
   packet.decks = packet.decks.map((d,i) => ({
     ...d, pos: (37.4 - i * 6) * beatFrames, private: false, level: 0.9 - i * 0.15,
     title: ["Midnight Circuit","Signal Shift","Cut Through","Break Signal"][i],
-    dj: ["North","South","East","West"][i],
+    artist: ["North","South","East","West"][i], dj: "Test host",
   }));
   tracks.beginAt(0);
   tracks.rank(packet, 40);
@@ -57,8 +58,32 @@ const contents = `
       ...picture,t:200,count:p.count,deck,frame,test:false,
     });
     if (code) drawListenerLink(ctx,code,join,t,music);
-    if (!code && hidden) cornerMark(ctx,picture.layout,200,music);
+    cornerMark(ctx,picture.layout,t,music);
     return {words, fallback:standingIn()};
+  };
+  let next=streamLayout;
+  const switches=sceneControls(next,undefined,{available:false},draft=>{next=draft},()=>{},()=>{});
+  switches.toggle("ticker",true);
+  const scenes=[parseLayout(next),parseLayout(scenePreset(next,"starting-soon"))];
+  const log=stageTracks(false);
+  const past={...packet.decks[3],id:"other",title:"Past the Horizon",artist:"Example Duo"};
+  for(let ms=0;ms<=2200;ms+=100)log.rank({...packet,at:ms*48,count:1,decks:[past]},ms);
+  log.rank({...packet,at:2300*48,count:1,decks:[{...past,playing:false}]},2300);
+  window.overlay=(code,intro,t,empty=false)=>{
+    const layout=scenes[+intro];
+    const deck=tracks.deckViews(packet,t);
+    const drawText=ctx.fillText;
+    let first;
+    words=[];
+    ctx.fillText=(label,x,...args)=>{
+      if(label.includes(past.title))first??=x;
+      drawText(label,x,...args);
+    };
+    drawScene(ctx,layout,{...picture,t,deck,count:2,lastTrack:empty?undefined:log.lastTrack,test:false});
+    ctx.fillText=drawText;
+    drawListenerLink(ctx,code,false,t,music);
+    cornerMark(ctx,layout,t,music);
+    return {words,first};
   };
   // Inspect transparent pixels on the packed canvas, including the inset of a
   // non-overlay layer. A faded trace or title would lose its solid pixels.
@@ -163,6 +188,9 @@ try {
       );
     const solid = await strip(1);
     const clear = await strip(0);
+    const initial = await strip("undefined");
+    assert.equal(initial.alpha, style === "standard" ? 255 : 0);
+    assert.equal(initial.left, style === "standard" ? 255 : 0);
     const half = await strip(0.5);
     assert.equal(solid.alpha, 255);
     assert.ok(Math.abs(half.alpha - 128) <= 1);
@@ -187,6 +215,7 @@ try {
     );
   await shot("stream-clean");
   const visible = await draw(code);
+  assert.ok(!visible.words.includes("Test host"));
   for (const text of [
     "North",
     "South",
@@ -220,6 +249,40 @@ try {
   const solo = await draw(code, false, 1);
   assert.ok(solo.words.includes("North") && !solo.words.includes("South"));
   await shot("stream-one-1280");
+  const overlay = (intro, t, empty = false) =>
+    evaluate(
+      "overlay(" +
+        JSON.stringify(code) +
+        "," +
+        intro +
+        "," +
+        t +
+        "," +
+        empty +
+        ")",
+    );
+  const missing = await overlay(false, 1000, true);
+  assert.ok(!missing.words.includes("Last track"));
+  const news = await overlay(false, 1100);
+  assert.ok(
+    news.words.includes("Last track") &&
+      news.words.some((text) => text.includes("Past the Horizon")),
+  );
+  assert.ok(
+    news.words.includes("Midnight Circuit") && news.words.includes(code),
+  );
+  await shot("stream-ticker");
+  const scrolling = await overlay(false, 1450);
+  assert.ok(scrolling.first < news.first, "the ticker scrolls to the left");
+  const waiting = await overlay(true, 1700);
+  assert.ok(
+    waiting.words.includes("Starting soon") && waiting.words.includes(code),
+  );
+  assert.ok(
+    !waiting.words.includes("Last track") &&
+      !waiting.words.includes("Midnight Circuit"),
+  );
+  await shot("stream-starting-soon");
   const hidden = await draw("", true);
   for (const text of [
     "North",

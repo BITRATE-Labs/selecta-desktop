@@ -104,12 +104,15 @@ export async function checkVisibility({ suite, desk, open, asked }) {
   );
   await press("Undo");
   await expect(picture(".vlScene", true));
-  await click(".vlMultiple");
-  await click(pick);
+  await expect('!document.querySelector(".vlMultiple")');
+  const ctrlPick = () =>
+    e(
+      `document.querySelector('${pick}').dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))`,
+    );
+  await ctrlPick();
   same(await selected(), ["base", "reveal"]);
-  await click(pick);
+  await ctrlPick();
   same(await selected(), ["base"]);
-  await click(".vlMultiple");
   await e(
     `document.querySelector('${pick}').dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}))`,
   );
@@ -125,7 +128,7 @@ export async function checkVisibility({ suite, desk, open, asked }) {
   await shot("layer-visibility-hidden");
   await resize(760, 400);
   await expect(
-    `innerWidth===760 && [".visualLayout",".vlList",".vlItem",".vlMultiple"].every(q=>{const el=document.querySelector(q);return el.scrollWidth<=el.clientWidth+1})`,
+    `innerWidth===760 && [".visualLayout",".vlList",".vlItem",".vlPick"].every(q=>{const el=document.querySelector(q);return el.scrollWidth<=el.clientWidth+1})`,
   );
   await expect(
     `[...document.querySelectorAll(".vlList .layerEye")].every(b=>{const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest("button")===b})`,

@@ -38,7 +38,7 @@ function origin(t, entries = []) {
     },
   };
   replace(t, "localStorage", { value: area });
-  replace(t, "window", { value: new EventTarget() });
+  replace(t, "window", { value: new globalThis.EventTarget() });
   return { area, writes };
 }
 
@@ -180,6 +180,7 @@ test("all browser setups share track edits but keep playlist and account state s
     "selecta-playlist-pins",
     "selecta-desktop.browser.2.state",
     "selecta.hiddenTracks.v1",
+    "selecta.favoriteTracks.v1",
     "selecta.usage.v1",
     "selecta.vrdex.profile.v1",
     "selecta-desktop.keep.member",
@@ -219,7 +220,9 @@ async function sharedTab() {
   return app;
 }
 const changed = (key) =>
-  window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  globalThis.window.dispatchEvent(
+    Object.assign(new globalThis.Event("storage"), { key }),
+  );
 
 test("shared edits notify the right browser controls without refreshing identity", async (t) => {
   const { writes } = origin(t);
@@ -241,12 +244,12 @@ test("shared edits notify the right browser controls without refreshing identity
   assert.deepEqual(seen, ["marks", "tags"]);
   app.localStorage.setItem(name, "New name");
   changed(writes.at(-1));
-  window.dispatchEvent(new Event("selecta-profile"));
+  globalThis.window.dispatchEvent(new globalThis.Event("selecta-profile"));
   stopTags();
   stopMarks();
   stopProfile();
   changed(null);
-  window.dispatchEvent(new Event("selecta-profile"));
+  globalThis.window.dispatchEvent(new globalThis.Event("selecta-profile"));
   assert.deepEqual(seen, ["marks", "tags", "identity", "identity"]);
 });
 
@@ -304,8 +307,8 @@ test("only the matching tabs hear storage events, including cleanup", async (t) 
   picked.selectWindowStorage("one");
   similar.selectWindowStorage("one-more");
   const event = (key, storageArea = area) =>
-    window.dispatchEvent(
-      Object.assign(new Event("storage"), { key, storageArea }),
+    globalThis.window.dispatchEvent(
+      Object.assign(new globalThis.Event("storage"), { key, storageArea }),
     );
   const seen = [];
   original.listenStorage((key) => seen.push(["original", key]));

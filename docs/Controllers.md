@@ -7,6 +7,7 @@ Selecta connects automatically when you plug in a recognized USB controller. Cho
 | Verified on hardware | [DDJ-FLX10](DDJ-FLX10.md) |
 | Built in, awaiting hardware confirmation | DDJ-FLX4, DDJ-FLX6, DDJ-FLX6-GT |
 | Preliminary profiles in development | DDJ-FLX2, DDJ-GRV6, DDJ-400, DDJ-1000, [XDJ-AZ](#xdj-az) |
+| Preliminary [Denon DJ](#denon-dj) profiles | MC7000, MCX8000, DN-MC6000, MC6000MK2, PRIME 4, PRIME 4+, SC LIVE 4 |
 
 ## Connect
 
@@ -40,6 +41,18 @@ Connect by USB. On the XDJ-AZ, press **Source**, select **Software Control**, th
 - The jog displays show the playback position and cue marker. Selecta sends deck and pad lights. The XDJ-AZ controls its own jog rings and Deck Select lights.
 
 Key Sync and Booth level work in the desktop app. Selecta leaves Gate Cue, microphone switches and effects without a matching control unassigned. The profile sends no track titles or waveforms to the main display and still needs testing on hardware.
+
+## Denon DJ
+
+Connect by USB, then choose your speaker and headphone outputs in **Audio**. If Windows needs a driver, use [Denon DJ downloads](https://www.denondj.com/downloads). Selecta listens for control movements after connection. Check the faders, jog direction and lights in **Check controls** before playing. These four-deck profiles have only been tested with simulated MIDI.
+
+| Controller | Setup | Browse and pads |
+| --- | --- | --- |
+| [MC7000](https://cdn.inmusicbrands.com/denondj/MC7000/MC7000-UserGuide-v1.1.pdf#page=7) and [MCX8000](https://cdn.inmusicbrands.com/denondj/MCX8000/MCX8000-UserGuide-v1.1.pdf#page=14) | On MC7000, choose the connected USB port and set inputs to USB. On MCX8000, choose PC. | Turn Select/Load to browse. Press it on the same deck to confirm a replacement. Cue, Roll, Slicer and Sampler select Hot Cue, Beat Loop, Beat Jump and Sampler. |
+| [DN-MC6000](https://cdn.inmusicbrands.com/denondj/legacy/dnmc6000/DN-MC6000_ownersmanual.pdf#page=26) and [MC6000MK2](https://cdn.inmusicbrands.com/denondj/MC6000Mk2/MC6000MK2_ENGLISH.pdf#page=23) | On the original, choose PC MIX and MIDI channels 1 to 4. Set the outer strips to MIDI and the middle pair to USB/MIDI. On MK2, choose PC. | Turn and press the selector. Each deck has four Hot Cues and four sampler buttons. |
+| PRIME 4, PRIME 4+ and SC LIVE 4 | Choose Computer Mode. If you see multiple MIDI ports, use Control Surface. | Turn and press the selector. Hot Cue, Loop or Roll, and Slicer select Hot Cue, Beat Loop and Beat Jump. |
+
+**Back** cancels a load. Standalone playback, displays and automatic audio routing are outside these profiles. Selecta sends only transport and mode lights to PRIME. PRIME 4+ provisionally shares the PRIME 4 controls. See the [MIDI references](ORIGINS.md#denon-dj-controllers).
 
 ## Browse and load
 

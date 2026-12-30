@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   complain,
+  offerUndo,
   knownBpm,
   external,
   channelLevel,
@@ -185,6 +186,10 @@ export function MixProvider({
     () => ({ groups, ids: loaded, tags: display.tags, reference }),
     [groups, loaded, display.tags, reference],
   );
+  function save(groups: Group[]) {
+    localStorage.setItem(storage, JSON.stringify(groups));
+    setGroups(groups);
+  }
   function mark() {
     const line = (i: Side) => external(audio, i);
     const group = capture(
@@ -210,10 +215,19 @@ export function MixProvider({
         complain(mixConfirmation(group, true));
         return;
       }
-      const next = [group, ...old];
-      localStorage.setItem(storage, JSON.stringify(next));
-      setGroups(next);
-      complain(mixConfirmation(group));
+      save([group, ...old]);
+      const snapshot = JSON.stringify(group);
+      offerUndo({
+        text: mixConfirmation(group),
+        async undo() {
+          // Another window may have added a mark since this toast appeared.
+          // Match the exact snapshot. markKey ignores position and peak.
+          const latest = read();
+          const i = latest.findIndex((g) => JSON.stringify(g) === snapshot);
+          if (i < 0) setGroups(latest);
+          else save(latest.toSpliced(i, 1));
+        },
+      });
     } catch {
       complain("Could not save the mix mark on this device");
     }

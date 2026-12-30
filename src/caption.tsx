@@ -32,7 +32,7 @@ function isBar(e: MouseEvent) {
   const t = e.target;
   return (
     t instanceof Element &&
-    (t === e.currentTarget || !!t.closest("[data-drag]"))
+    (t === e.currentTarget || t.matches(".brand") || !!t.closest("[data-drag]"))
   );
 }
 

@@ -52,46 +52,30 @@ export function useListenerLink(
   };
 }
 
-export function ListenerOption({ desk }: { desk: VisualDesk }) {
+export function ListenerDestination({ desk }: { desk: VisualDesk }) {
   const link = desk.listener;
-  if (!desk.draft.streamPreset) return null;
+  if (!desk.draft.streamPreset || link.layerCode || !link.code) return null;
   return (
-    <div className="streamListener" data-agent-secret>
-      <label className="check">
-        <input
-          type="checkbox"
-          data-id="stream-listener"
-          disabled={!link.available || desk.pending}
-          checked={!!link.code}
-          onChange={(e) => {
-            desk.stopAuto();
-            link.enable(e.target.checked);
-          }}
-        />
-        Show room link
-      </label>
-      {link.code && (
-        <div className="vjPaces" role="group" aria-label="Room link">
-          {(["Watch", "OpenDex"] as const).map((label, i) => (
-            <button
-              key={label}
-              type="button"
-              data-id={i ? "stream-join" : "stream-watch"}
-              aria-pressed={link.join === !!i}
-              disabled={desk.pending}
-              data-hint={i ? "Join as a DJ" : "Watch the decks as a listener"}
-              onClick={() => {
-                desk.stopAuto();
-                link.enable(true, !!i);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      {!link.available && <small>Public rooms only</small>}
-      {link.pending && <small>Apply with Take</small>}
+    <div className="vjRow" data-agent-secret>
+      <span>Room link</span>
+      <div className="vjPaces" role="group" aria-label="Room link">
+        {(["Watch", "OpenDex"] as const).map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            data-id={i ? "stream-join" : "stream-watch"}
+            aria-pressed={link.join === !!i}
+            disabled={desk.pending}
+            data-hint={i ? "Join as a DJ" : "Watch the decks as a listener"}
+            onClick={() => {
+              desk.stopAuto();
+              link.enable(true, !!i);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

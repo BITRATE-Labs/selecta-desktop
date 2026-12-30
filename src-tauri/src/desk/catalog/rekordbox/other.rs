@@ -493,6 +493,7 @@ impl Desk {
                         lists: link.lists,
                         outline: link.outline,
                         analysis: Default::default(),
+                        artwork: Default::default(),
                         provider_grids: Default::default(),
                         smart: 0,
                         skipped_refs: link.skipped_refs,

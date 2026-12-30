@@ -1,45 +1,61 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { send } from "./api";
+import { rowSource, sourceEpoch, linkedJacket } from "./rekordbox";
+import {
+  coverReader,
+  pictureStore,
+  imageKey,
+  type CoverRequest,
+} from "./cover-cache";
+import {
+  scanCovers,
+  retainCoverMatches,
+  type CoverStats,
+} from "./artwork-scan";
+import type { Library } from "./api";
 
-// Share a pending read when two decks take the same edit. The component
-// is keyed by the edit so a slow result never replaces another sleeve.
-const reads = new Map<string, Promise<string | null>>();
-
-export function Cover({ id }: { id: string }) {
-  const [url, show] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    let result = reads.get(id);
-    if (!result) {
-      result = send<string | null>("cover", { id })
-        .catch(() => null)
-        .finally(() => reads.delete(id));
-      reads.set(id, result);
+function request(
+  id: string,
+  size: CoverRequest["size"] = "list",
+): CoverRequest {
+  const linked = linkedJacket(id);
+  if (rowSource(id)) {
+    try {
+      return { id, size, epoch: sourceEpoch(id), linked };
+    } catch {
+      /* A detached source can't supply a cover. */
     }
-    void result.then((value) => {
-      if (current) show(value);
-    });
-    return () => {
-      current = false;
-    };
-  }, [id]);
-  return url ? (
-    <img
-      className="deckCover"
-      src={url}
-      alt=""
-      draggable={false}
-      decoding="async"
-      onError={() => show(null)}
-    />
-  ) : null;
+  }
+  return { id, size, linked };
 }
 
-// Playlist rows. A row asks only after it has stayed on screen for a moment,
-// two tags are read at a time, and only a 64 px copy is kept.
-// ponytail: a missing cover is remembered until restart, and nothing is saved
-// to disk. Add a disk cache with file dates if retagged files must refresh.
-const sleeves = new Map<string, string | null>();
+const covers = coverReader(
+  (req) => send<string | null>("cover", req),
+  "__TAURI_INTERNALS__" in window ? pictureStore() : undefined,
+);
+
+let fallback = new Map<string, string>();
+const listeners = new Set<() => void>();
+function watch(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+function publish(map: Map<string, string>) {
+  if (map === fallback) return;
+  if (map.size === fallback.size) {
+    let same = true;
+    for (const [id, source] of map)
+      if (source !== fallback.get(id)) {
+        same = false;
+        break;
+      }
+    if (same) return;
+  }
+  fallback = map;
+  for (const fn of listeners) fn();
+}
 const waiting: (() => Promise<void>)[] = [];
 let busy = 0;
 function next() {
@@ -51,54 +67,115 @@ function next() {
     next();
   });
 }
-async function shrink(url: string | null) {
-  if (!url) return null;
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  const side = Math.min(image.naturalWidth, image.naturalHeight),
-    canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const small = await createImageBitmap(
-    image,
-    (image.naturalWidth - side) / 2,
-    (image.naturalHeight - side) / 2,
-    side,
-    side,
-    { resizeWidth: 64, resizeHeight: 64, resizeQuality: "medium" },
+
+export function validateCoverMatches(
+  songs: Library["songs"],
+  pairs: Library["recording_matches"],
+) {
+  if (fallback.size) publish(retainCoverMatches(fallback, songs, pairs ?? []));
+}
+export async function checkCovers(
+  lib: Pick<Library, "songs" | "recording_matches">,
+  signal: AbortSignal,
+  canRun: () => boolean,
+  progress: (stats: CoverStats) => void,
+) {
+  await covers.warm;
+  if (signal.aborted) return;
+  const scan = await scanCovers(
+    lib.songs,
+    lib.recording_matches ?? [],
+    signal,
+    {
+      request,
+      known: covers.known,
+      linked: covers.linked,
+      load: covers.load,
+      progress,
+      async wait() {
+        // Visible rows and a deck load outrank backfill.
+        do {
+          await new Promise((resolve) =>
+            setTimeout(resolve, canRun() ? 65 : 1000),
+          );
+        } while (!signal.aborted && (busy || !canRun()));
+      },
+    },
   );
-  canvas.getContext("2d")!.drawImage(small, 0, 0);
-  small.close();
-  return canvas.toDataURL("image/webp", 0.8);
+  if (scan && !signal.aborted) {
+    publish(scan.fallback);
+    return scan.result;
+  }
 }
 
-export function Sleeve({ id, skip }: { id: string; skip?: boolean }) {
-  const [url, show] = useState(sleeves.get(id) ?? null);
+function usePicture(id: string, size: CoverRequest["size"], skip = false) {
+  const match = useSyncExternalStore(watch, () => fallback.get(id));
+  const target = match ?? id;
+  const params = request(target, size),
+    key = imageKey(params);
+  const [image, show] = useState<{ key: string; url: string | null }>();
+  const { epoch, linked } = params;
+  const row = linked?.id,
+    edition = linked?.epoch;
   useEffect(() => {
-    if (skip || sleeves.has(id)) return;
+    if (skip) return;
     let current = true;
-    const timer = setTimeout(() => {
-      waiting.push(async () => {
-        if (!current) return;
-        if (!sleeves.has(id)) {
-          const small = await send<string | null>("cover", { id })
-            .then(shrink)
-            .catch(() => null);
-          if (sleeves.size >= 2000)
-            sleeves.delete(sleeves.keys().next().value!);
-          sleeves.set(id, small);
-        }
-        if (current) show(sleeves.get(id) ?? null);
-      });
-      next();
-    }, 150);
+    const job = async () => {
+      if (!current) return;
+      try {
+        const url = await covers.load({
+          id: target,
+          size,
+          epoch,
+          linked:
+            row && edition !== undefined
+              ? { id: row, epoch: edition }
+              : undefined,
+        });
+        if (current) show({ key, url });
+      } catch {
+        /* A later mount can retry a temporary read error. */
+      }
+    };
+    const timer =
+      size === "list"
+        ? setTimeout(() => {
+            waiting.push(job);
+            next();
+          }, 150)
+        : undefined;
+    if (size === "deck") void job();
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [id, skip]);
+  }, [target, epoch, size, key, skip, row, edition]);
+  if (skip) return null;
+  return image?.key === key ? image.url : covers.peek(params);
+}
+
+export function Cover({ id }: { id: string }) {
+  const url = usePicture(id, "deck");
   return url ? (
-    <img className="sleeve" src={url} alt="" draggable={false} />
+    <img
+      className="deckCover"
+      src={url}
+      alt=""
+      draggable={false}
+      decoding="async"
+    />
+  ) : null;
+}
+export function Sleeve({ id, skip }: { id: string; skip?: boolean }) {
+  const url = usePicture(id, "list", skip);
+  return url ? (
+    <img
+      className="sleeve"
+      src={url}
+      alt=""
+      draggable={false}
+      decoding="async"
+    />
   ) : (
     <i className="sleeve" />
   );

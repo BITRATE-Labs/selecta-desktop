@@ -2,6 +2,7 @@ import { borrowedCopy } from "./room-copies";
 import { canDragSong, elsewhere, providerReference } from "./deck-drop";
 import { badgeDetails, type Badge, type DropMatch } from "./discovery";
 import type { useTrackSelection } from "./track-selection";
+import { TrackStar, type Favorites } from "./track-visibility";
 import { NoteButton } from "./library-note-card";
 import { noteText } from "./library-notes";
 import { startRowDrag } from "./row-drag";
@@ -26,6 +27,7 @@ import { grabTrack, refused } from "./track-drag";
 import { Sleeve } from "./cover";
 import { SourcePicture } from "./source-row";
 import { audioFormat, shownTitle, trackColor } from "./track-columns";
+import { TrackName } from "./track-name";
 import { displayed, creditOf } from "./display-credits";
 import { isComputer } from "./computer-rows";
 import { offline } from "./computers";
@@ -112,6 +114,7 @@ function cell(t: Song, k: Field, camelot: boolean) {
   return String(v);
 }
 export type RowProps = {
+  favorites: Favorites;
   reasons?: ReadonlyMap<string, string>;
   badges?: ReadonlyMap<string, Badge>;
   dropMatches?: ReadonlyMap<string, DropMatch>;
@@ -280,7 +283,7 @@ function sourceMarks(t: Song, supplier: Details["supplier"]) {
 function titleMarks(
   t: Song,
   numbers: boolean,
-  { added, on, reference, badge, badgeHint, issue, supplier }: Details,
+  { added, reference, badge, badgeHint, issue, supplier }: Details,
 ) {
   return (
     <>
@@ -289,11 +292,7 @@ function titleMarks(
           +{" "}
         </span>
       )}
-      {on.map((i) => (
-        <b key={i} className={cssSide(i)} />
-      ))}
-      {/* Covers stay in one column; status marks follow them. */}
-      {reference ? (
+      {reference && (
         <span
           className="referenceBadge"
           data-hint={reference + " · " + t.unavailable}
@@ -307,10 +306,9 @@ function titleMarks(
               size={14}
             />
           )}
-          <span className="sr">{reference}</span> link
+          <span className="sr">{reference} </span>
+          <span className="referenceLabel">link</span>
         </span>
-      ) : (
-        <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
       )}
       {badge && (
         <span
@@ -326,7 +324,7 @@ function titleMarks(
               release: "✦",
               added: "✚",
               practice: "♬",
-              debut: "☆",
+              debut: "○",
               livePair: "●",
               practicedPair: "◇",
             }[badge]
@@ -367,29 +365,35 @@ function trackHint(
     };
 }
 
-function trackCells(
+function trackTitle(
   t: Song,
-  n: number,
-  { keys, reasons, camelot, numbers, index }: RowView,
+  active: boolean,
+  { favorites, numbers, reasons, camelot }: RowView,
   details: Details,
 ) {
-  const { far, issue } = details;
-  return keys.map((k) => (
-    <span
-      key={k}
-      {...trackHint(t, k, camelot, reasons)}
-      data-hint-clip={k === "title" || k === "artist" || undefined}
-      className={"cell " + k + (k === "title" ? " trackCell" : "")}
-    >
-      {k === "title" && titleMarks(t, numbers, details)}
-      {k === "title" && !!t.tags?.length && <TagChips tags={t.tags} />}
-      {cell(t, k, camelot)}
-      {k === "title" && t.historyDJ && (
+  const { on, far, issue } = details;
+  return (
+    <span key="title" className="cell title trackCell">
+      {on.map((i) => (
+        <b key={i} className={cssSide(i)} />
+      ))}
+      <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
+      <span
+        className="rowTitle"
+        data-hint-clip
+        {...trackHint(t, "title", camelot, reasons)}
+      >
+        <TrackName song={t} />
+      </span>
+      <TrackStar song={t} favorites={favorites} active={active} />
+      {titleMarks(t, numbers, details)}
+      {!!t.tags?.length && <TagChips tags={t.tags} />}
+      {t.historyDJ && (
         <span className="copyCount" data-hint={"Played by " + t.historyDJ}>
           {t.historyDJ}
         </span>
       )}
-      {k === "title" && !!t.copyCount && (
+      {!!t.copyCount && (
         <small
           className="copyCount"
           data-hint="Plays include all copies. Compare files in Edit track info."
@@ -397,11 +401,27 @@ function trackCells(
           {t.copyCount} copies
         </small>
       )}
-      {k === "title" && far && n === index && issue && (
-        <small className="rowIssue">{issue}</small>
-      )}
+      {far && active && issue && <small className="rowIssue">{issue}</small>}
     </span>
-  ));
+  );
+}
+
+function trackCells(t: Song, n: number, view: RowView, details: Details) {
+  const { keys, reasons, camelot, index } = view;
+  return keys.map((k) =>
+    k === "title" ? (
+      trackTitle(t, n === index, view, details)
+    ) : (
+      <span
+        key={k}
+        {...trackHint(t, k, camelot, reasons)}
+        data-hint-clip={k === "artist" || undefined}
+        className={"cell " + k}
+      >
+        {cell(t, k, camelot)}
+      </span>
+    ),
+  );
 }
 
 export function trackRow(t: Song, n: number, view: RowView) {

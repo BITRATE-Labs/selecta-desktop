@@ -1,5 +1,6 @@
 // Keep the mixer clock distinct from the WebView and from React paints.
 import assert from "node:assert/strict";
+import console from "node:console";
 import {
   anchor,
   atScreen,
@@ -16,6 +17,47 @@ import {
   spinSpeed,
 } from "../src/scratch.ts";
 import { checkRoomLoad } from "./player.mjs";
+import { pausedScrub } from "../src/paused-scrub.ts";
+
+{
+  for (const fine of [false, true]) {
+    const move = pausedScrub(0, fine);
+    const top = (fine ? 0.6 : 2.5) * 48;
+    const steps = [];
+    let prev = 0;
+    for (let t = 0; t < 500; t += 16) {
+      move.aim(480000, t);
+      const next = move.tick(t);
+      assert.equal(next.land, false);
+      steps.push(next.at - prev);
+      prev = next.at;
+    }
+    assert.ok(steps[0] > 0 && steps[0] < steps[4] && steps[4] < steps[9]);
+    assert.ok(steps.every((n) => n > 0 && n <= Math.ceil(top * 16)));
+    assert.ok(Math.abs(steps.at(-1) - top * 16) < 1);
+    assert.deepEqual(move.tick(500), { at: 480000, land: true });
+    assert.equal(move.tick(600), undefined);
+    move.aim(479990, 700);
+    assert.deepEqual(move.tick(700), { at: 479990, land: false });
+  }
+
+  const short = pausedScrub(0, false);
+  short.aim(78000, 0);
+  for (let t = 0; t < 900; t += 20) {
+    const step = short.tick(t);
+    assert.ok(!step.land && step.at <= 78000);
+  }
+  assert.equal(short.tick(900).at, 78000);
+
+  const reverse = pausedScrub(480000, false);
+  reverse.aim(0, 0);
+  const first = reverse.tick(0).at;
+  const late = reverse.tick(400).at;
+  assert.ok(first - late < 48 * 48 * 2.5);
+  reverse.aim(960000, 470);
+  assert.ok(reverse.tick(480).at > late);
+  assert.equal(reverse.tick(501).land, false);
+}
 const head = {
   id: "cut",
   rev: 2,

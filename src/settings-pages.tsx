@@ -18,6 +18,7 @@ import {
   StemSettings,
 } from "./deck-settings";
 import { browserMusic } from "./browser-music";
+import { DiscordActivity } from "./discord-activity";
 import { AgentControl } from "./agent-control";
 import { minutesLeft } from "./recording-space";
 import { modes, updateStatus } from "./updates";
@@ -426,9 +427,8 @@ function LibraryOptions({ s, show }: Pick<Props, "s" | "show">) {
             />
           </label>
           <small>
-            Suggest details from tags and waveforms. Match tracks to saved
-            Beatport listings, wherever you got the music. Your files stay
-            unchanged.
+            Clean up titles and credits, find covers and match Beatport
+            releases. Music files stay unchanged.
           </small>
           {enrich && <EnrichmentSettings />}
         </div>
@@ -526,6 +526,7 @@ function PrivacyOptions({
           </p>
         </details>
       )}
+      {desktopSetup && <DiscordActivity />}
       {desktopSetup && analyticsConfigured && (
         <Row id="usage_analytics">
           <AnalyticsPreferences expanded />

@@ -26,6 +26,7 @@ type Art = {
   bins?: Uint8Array;
   cover?: HTMLImageElement;
   key: string;
+  mayCredit: () => boolean;
   token: string;
   stop: () => void;
 };
@@ -60,6 +61,7 @@ export class StageDesk {
     for (const art of this.art.values()) if (art.token === token) return art;
   });
   private library?: Library;
+  private snapshot?: Snapshot;
   private song = publicSongs();
   private motion?: Motion;
   private frame?: Anchor;
@@ -76,6 +78,7 @@ export class StageDesk {
     const art: Art = {
       key,
       token: "track-" + ++nextTrack,
+      mayCredit: () => !!this.snapshot && !!this.song(this.snapshot, id),
       stop: watchBins(
         id,
         (bins) => {
@@ -86,7 +89,7 @@ export class StageDesk {
     };
     this.art.set(i, art);
     if (publicTrack)
-      void cover(id)
+      void cover(id, "stage")
         .then(async (url) => {
           if (!url || this.art.get(i) !== art) return;
           const img = new Image();
@@ -136,6 +139,7 @@ export class StageDesk {
       level: active ? (peak ?? 0) : 0,
       playing: active && d.playing,
       fader: d.fader,
+      assign: d.assign,
       eq: [d.low, d.mid, d.high],
       parts: d.parts,
     };
@@ -181,6 +185,7 @@ export class StageDesk {
 
   private packet(feed: DeskFeed, t: number): Packet {
     const { snapshot, library } = feed;
+    this.snapshot = snapshot;
     if (this.library !== library) {
       this.library = library;
       this.song = publicSongs(library);
@@ -202,6 +207,7 @@ export class StageDesk {
       at,
       master,
       cross: board.cross,
+      ...(snapshot.review && { review: true }),
       count: decks.length,
       decks,
     };
@@ -210,12 +216,19 @@ export class StageDesk {
   read(feed: DeskFeed, t: number) {
     const packet = this.packet(feed, t);
     const listener = browserStage?.listenerRoom;
+    const listed =
+      feed.snapshot && t - feed.snapshotAt < 500
+        ? publicListenerRoom(feed.snapshot)
+        : undefined;
     const listenerCode =
-      listener &&
-      feed.snapshot &&
-      t - feed.snapshotAt < 500 &&
-      publicListenerRoom(feed.snapshot) === listener
-        ? publicCode(listener)
+      listener && listed === listener ? publicCode(listener) : undefined;
+    const layers = browserStage?.roomLayers;
+    const roomLayers =
+      listed && layers
+        ? {
+            simple: layers.simple?.room === listed ? layers.simple : undefined,
+            orbit: layers.orbit?.room === listed ? layers.orbit : undefined,
+          }
         : undefined;
     this.tracks.rank(packet, t);
     const deck = this.tracks.deckViews(packet, t, this.frame);
@@ -228,6 +241,8 @@ export class StageDesk {
     });
     return {
       t,
+      roomLayers,
+      lastTrack: this.tracks.lastTrack,
       listenerCode,
       listenerJoin: !!listenerCode && browserStage?.listenerJoin,
       lighting:

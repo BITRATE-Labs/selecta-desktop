@@ -18,6 +18,7 @@ jobs:
     env:
       # A fresh runner will never reuse the compiler's incremental files.
       CARGO_INCREMENTAL: '0'
+      SELECTA_DISCORD_APPLICATION_ID: ${{ vars.SELECTA_DISCORD_APPLICATION_ID }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

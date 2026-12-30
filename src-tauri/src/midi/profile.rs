@@ -2,7 +2,7 @@
 //! Several models use identical bytes for different controls.
 use super::Instant;
 use super::{
-    Gesture, Key, Preferences, ddj, feedback, flx4, flx6,
+    Gesture, Key, Preferences, ddj, denon, feedback, flx4, flx6,
     flx10::{self, Wire},
     xdj_az,
 };
@@ -23,6 +23,8 @@ pub enum Model {
     Ddj1000,
     #[serde(rename = "XDJ-AZ")]
     XdjAz,
+    #[serde(untagged)]
+    Denon(denon::Kind),
 }
 
 impl Model {
@@ -34,7 +36,7 @@ impl Model {
         } else if flx10::matches_port(label) {
             Some(Self::Flx10)
         } else {
-            ddj::detect(label)
+            ddj::detect(label).or_else(|| denon::detect(label).map(Self::Denon))
         }
     }
     pub fn name(self) -> &'static str {
@@ -44,6 +46,7 @@ impl Model {
             Self::Ddj400 => "400",
             Self::Ddj1000 => "1000",
             Self::XdjAz => "XDJ-AZ",
+            Self::Denon(kind) => kind.name(),
             Self::Flx4 => "FLX4",
             Self::Flx6 => "FLX6",
             Self::Flx10 => "FLX10",
@@ -58,9 +61,13 @@ impl Model {
             Self::Flx4 => Some(&[
                 0xf0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x05, 0x00, 0x50, 0x02, 0xf7,
             ]),
-            Self::Flx6 | Self::Flx2 | Self::Grv6 | Self::Ddj400 | Self::Ddj1000 | Self::XdjAz => {
-                None
-            }
+            Self::Flx6
+            | Self::Flx2
+            | Self::Grv6
+            | Self::Ddj400
+            | Self::Ddj1000
+            | Self::XdjAz
+            | Self::Denon(_) => None,
             Self::Flx10 => Some(&[
                 0xf0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x01, 0x00, 0x03, 0x01, 0xf7,
             ]),
@@ -69,7 +76,12 @@ impl Model {
     pub fn decks(self) -> usize {
         match self {
             Self::Flx2 | Self::Flx4 | Self::Ddj400 => 2,
-            Self::Flx6 | Self::Flx10 | Self::Grv6 | Self::Ddj1000 | Self::XdjAz => 4,
+            Self::Flx6
+            | Self::Flx10
+            | Self::Grv6
+            | Self::Ddj1000
+            | Self::XdjAz
+            | Self::Denon(_) => 4,
         }
     }
     pub(super) fn decoder(self) -> Decoder {
@@ -78,6 +90,7 @@ impl Model {
             Self::Flx6 => Decoder::Six(Default::default()),
             Self::Flx10 => Decoder::Ten(Default::default()),
             Self::XdjAz => Decoder::Az(Default::default()),
+            Self::Denon(kind) => Decoder::Denon(kind, Default::default()),
             model => Decoder::Ddj(model, Default::default()),
         }
     }
@@ -87,6 +100,7 @@ impl Model {
             Self::Flx6 => Lights::Six(Default::default()),
             Self::Flx10 => Lights::Ten(Default::default()),
             Self::XdjAz => Lights::Az(Default::default()),
+            Self::Denon(kind) => Lights::Denon(kind, Default::default()),
             model => Lights::Ddj(model, Default::default()),
         }
     }
@@ -96,6 +110,7 @@ impl Model {
             Self::Flx6 => flx6::continuous(k),
             Self::Flx10 => flx10::continuous(k),
             Self::XdjAz => false,
+            Self::Denon(kind) => kind.continuous(k),
             model => ddj::continuous(model, k),
         }
     }
@@ -105,6 +120,7 @@ impl Model {
             Self::Flx6 => flx6::native(k, w),
             Self::Flx10 => flx10::native(k, w),
             Self::XdjAz => xdj_az::native(k, w),
+            Self::Denon(kind) => kind.native(k, w),
             model => ddj::native(model, k, w),
         }
     }
@@ -112,6 +128,7 @@ impl Model {
 
 pub(super) enum Decoder {
     Ddj(Model, flx10::Decoder),
+    Denon(denon::Kind, Box<denon::Decoder>),
     Az(flx10::Decoder),
     Four(flx4::Decoder),
     Six(flx6::Decoder),
@@ -127,6 +144,7 @@ impl Decoder {
     pub fn model(&self) -> Model {
         match self {
             Self::Az(_) => Model::XdjAz,
+            Self::Denon(kind, _) => Model::Denon(*kind),
             Self::Four(_) => Model::Flx4,
             Self::Six(_) => Model::Flx6,
             Self::Ten(_) => Model::Flx10,
@@ -135,6 +153,20 @@ impl Decoder {
     }
     pub fn sampler(&self) -> bool {
         matches!(self, Self::Six(d) if d.sampler())
+    }
+    // Only a jog packet is consumed during calibration. Deck selection
+    // and releases still go through the desktop input boundary.
+    pub fn measure(
+        &mut self,
+        turn: &mut selecta_desk::jog::Turn,
+        msg: &[u8],
+        now: Instant,
+    ) -> bool {
+        if let Self::Denon(kind, decoder) = self {
+            return decoder.measure(*kind, turn, msg, now);
+        }
+        turn.read(msg);
+        false
     }
     // A physical selector can move during a control check, raw input trace or
     // jog calibration. Track only the routing switch, never queued gestures.
@@ -161,6 +193,7 @@ impl Decoder {
     }
     pub fn decode(&mut self, status: u8, number: u8, value: u8, now: Instant) -> Option<Wire> {
         match self {
+            Self::Denon(kind, d) => d.decode(*kind, status, number, value, now),
             Self::Four(d) => d.decode(status, number, value, now),
             Self::Six(d) => d.decode(status, number, value, now),
             Self::Ten(d) => d.decode(status, number, value, now),
@@ -182,6 +215,7 @@ impl Decoder {
 
 pub(super) enum Lights {
     Ddj(Model, Box<ddj::Driver>),
+    Denon(denon::Kind, Box<denon::Driver>),
     Az(Box<xdj_az::Driver>),
     Four(Box<flx4::Driver>),
     Six(Box<flx6::Driver>),
@@ -195,6 +229,7 @@ impl Default for Lights {
 impl Lights {
     pub fn model(&self) -> Model {
         match self {
+            Self::Denon(kind, _) => Model::Denon(*kind),
             Self::Az(_) => Model::XdjAz,
             Self::Four(_) => Model::Flx4,
             Self::Six(_) => Model::Flx6,
@@ -202,8 +237,14 @@ impl Lights {
             Self::Ddj(model, _) => *model,
         }
     }
+    pub fn active(&mut self, active: [usize; 2]) {
+        if let Self::Denon(_, d) = self {
+            d.active = active;
+        }
+    }
     pub fn draw(&mut self, p: feedback::Panel, prefs: Preferences, sampler: bool) {
         match self {
+            Self::Denon(kind, d) => d.draw(*kind, p),
             Self::Four(d) => d.draw(p, prefs),
             Self::Six(d) => {
                 d.set_sampler(sampler);
@@ -216,6 +257,7 @@ impl Lights {
     }
     pub fn packets(&self) -> &[[u8; 3]] {
         match self {
+            Self::Denon(_, d) => &d.packets,
             Self::Four(d) => &d.packets,
             Self::Six(d) => &d.packets,
             Self::Ten(d) => &d.packets,
@@ -225,6 +267,7 @@ impl Lights {
     }
     pub fn invalidate(&mut self) {
         match self {
+            Self::Denon(_, d) => d.invalidate(),
             Self::Four(d) => d.invalidate(),
             Self::Six(d) => d.invalidate(),
             Self::Ten(d) => d.invalidate(),
@@ -234,6 +277,7 @@ impl Lights {
     }
     pub fn dark(&mut self) {
         match self {
+            Self::Denon(_, d) => d.dark(),
             Self::Four(d) => d.dark(),
             Self::Six(d) => d.dark(),
             Self::Ten(d) => d.dark(),

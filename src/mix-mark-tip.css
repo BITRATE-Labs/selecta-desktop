@@ -1,0 +1,82 @@
+.deckHint.mixMarkTip {
+  --subtle: #aab8ca;
+  --rule: #364251;
+  padding: 0.75em 0.9em;
+  max-width: min(32em, calc(100vw - 24px));
+  min-width: min(25em, calc(100vw - 24px));
+  font-size: min(1.2rem, 18px, 4.8dvh);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  color: #edf3fa;
+  background: #161e28;
+  border-radius: 5px;
+}
+.mixMarkHeader,
+.mixMarkSource,
+.mixMarkLevels {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+.mixMarkHeader b {
+  font-size: 1.1em;
+}
+.mixMarkHeader time {
+  margin-left: auto;
+  font-weight: 600;
+}
+.mixMarkHeader time span {
+  font-size: 0.9em;
+  color: var(--subtle);
+  font-weight: 500;
+}
+.mixMarkDiamond {
+  font-size: 1.1em;
+  line-height: 1;
+}
+.mixRoute {
+  padding: 0.14em 0.5em;
+  border-radius: 3px;
+  font-weight: 600;
+  font-size: 0.9em;
+  background: #163f3b;
+  color: #85ebd9;
+}
+.mixRoute[data-off] {
+  background: #333e4e;
+  color: #d3dce8;
+}
+.mixMarkSource,
+.mixMarkRest,
+.mixMarkTip dt {
+  color: var(--subtle);
+}
+.mixMarkSource {
+  justify-content: space-between;
+  margin-top: 0.32em;
+}
+.mixMarkTip dd,
+.mixMarkTip dl {
+  margin: 0;
+}
+dl.mixMarkLevels {
+  flex-wrap: wrap;
+  margin: 0.65em 0;
+  padding-block: 0.6em;
+  border-block: 1px solid var(--rule);
+  justify-content: space-between;
+}
+.mixMarkLevels dt {
+  font-size: 0.9em;
+}
+.mixMarkLevels dd {
+  font-weight: 650;
+}
+.mixMarkRouting {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.23em 1em;
+}
+.mixMarkRest {
+  margin-top: 0.32em;
+}

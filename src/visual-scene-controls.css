@@ -1,0 +1,67 @@
+.vjSceneControls {
+  flex: none;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.vjScenePresets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.vjScenePresets strong {
+  margin-right: 4px;
+}
+.vjScenePresets button {
+  min-width: 7rem;
+}
+.vjScenePresets small {
+  margin-left: auto;
+}
+.vjSceneSwitches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14.5rem, 100%), 1fr));
+  gap: 2px 6px;
+}
+.vjSceneSwitches label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  cursor: pointer;
+}
+.vjSceneSwitches label:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.vjSceneSwitches input[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #495565;
+  padding: 3px;
+}
+.vjSceneSwitches input::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.vjSceneSwitches input:checked {
+  background: var(--accent);
+}
+.vjSceneSwitches input:checked::before {
+  margin-left: auto;
+  background: var(--dark);
+}
+.vjSceneSwitches input:focus-visible {
+  outline-offset: 2px;
+}

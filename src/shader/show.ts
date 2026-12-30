@@ -193,10 +193,14 @@ export class Show {
   /** Draws the picture for time t (ms), and the logo over it. Returns false if
    * the GPU is away. */
   render(t: number, feed: Feed, plan: Plan, logo?: Pose): boolean {
-    if (this.last === t) return !!this.shown;
-    if (!this.scenery(t, feed, plan)) return false;
-    // Last, over every scene, trail and change, and no part of any of them.
-    this.bare = this.shown;
+    // During a fade one surface can request this frame bare before another
+    // requests the logo. Reuse the scenery and add the logo at most once.
+    if (this.last === t) {
+      if (!this.shown || !logo || this.shown !== this.bare) return !!this.shown;
+    } else {
+      if (!this.scenery(t, feed, plan)) return false;
+      this.bare = this.shown;
+    }
     const mark = logo && markNow();
     if (mark)
       this.shown = this.chrome.draw(context()!.gl, mark, this.bare!, t, logo);

@@ -65,34 +65,43 @@ function sameRows<T>(
 ) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  return a.every((row, i) => equal(row, b[i]));
+  for (let i = 0; i < a.length; i++) if (!equal(a[i], b[i])) return false;
+  return true;
+}
+
+function sameCalls(a?: DetailCalls, b?: DetailCalls) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.hideBack === b.hideBack &&
+    a.hideNext === b.hideNext &&
+    a.stops.offset === b.stops.offset &&
+    a.stops.length === b.stops.length &&
+    sameRows(a.stops.markers, b.stops.markers, sameFrame)
+  );
+}
+
+const sameFrame = (a: number, b: number) => a === b;
+type MixTag = NonNullable<Lane["mixTags"]>[number];
+function sameMix(a: MixTag, b: MixTag) {
+  return a.at === b.at && a.color === b.color && a.offMaster === b.offMaster;
+}
+
+function sameVocal(a: [number, number], b: [number, number]) {
+  return a[0] === b[0] && a[1] === b[1];
 }
 
 export function sameOverlay(a: Lane, b: Lane) {
   return (
     a.cue === b.cue &&
-    (a.calls === b.calls ||
-      (a.calls?.hideBack === b.calls?.hideBack &&
-        a.calls?.hideNext === b.calls?.hideNext &&
-        a.calls?.stops.offset === b.calls?.stops.offset &&
-        a.calls?.stops.length === b.calls?.stops.length &&
-        sameRows(
-          a.calls?.stops.markers,
-          b.calls?.stops.markers,
-          (x, y) => x === y,
-        ))) &&
-    sameRows(
-      a.mixTags,
-      b.mixTags,
-      (x, y) =>
-        x.at === y.at && x.color === y.color && x.offMaster === y.offMaster,
-    ) &&
     a.markers === b.markers &&
     a.loopPin === b.loopPin &&
     a.loop_in === b.loop_in &&
     a.loop_out === b.loop_out &&
     a.vocalColor === b.vocalColor &&
-    sameRows(a.vocals, b.vocals, (x, y) => x[0] === y[0] && x[1] === y[1]) &&
+    sameCalls(a.calls, b.calls) &&
+    sameRows(a.mixTags, b.mixTags, sameMix) &&
+    sameRows(a.vocals, b.vocals, sameVocal) &&
     sameRows(a.notes, b.notes, sameNote) &&
     sameRows(a.sections, b.sections, sameSection) &&
     sameRows(a.points, b.points, samePoint)
@@ -209,7 +218,7 @@ export class WaveOverlay {
   }
 
   draw(ctx: Context, lane: Lane, from: number, head = 0) {
-    const { span, w, h, markers } = lane;
+    const { span, w, markers } = lane;
     const x = (v: number) => ((v - from) * w) / span;
     const view = { ctx, lane, x };
     paintLoop(view, from);
@@ -218,19 +227,24 @@ export class WaveOverlay {
     const marks = this.marks(lane, from);
     // Cues and notes at the same beat stay above the phrase line.
     paintSections(view, marks, this.labels);
-    if (markers) {
-      if (marks.notes) paintNotes(view, marks.notes);
-      else paintPoints(view, marks.points);
-      paintCue(view);
-      if (!lane.overview && marks.notes)
-        for (const n of marks.notes) {
-          const px = x(n.at);
-          if (n.width && px < w && px + n.width > 0) drawTag(ctx, n, px, h);
-        }
-      if (lane.mixTags?.length) paintMix(view, lane.mixTags);
-    }
+    if (markers) paintMarkers(view, marks);
     if (lane.calls) paintCalls(view, lane.calls, head);
   }
+}
+
+function paintMarkers(view: View, marks: Marks) {
+  const { ctx, lane, x } = view;
+  if (marks.notes) paintNotes(view, marks.notes);
+  else paintPoints(view, marks.points);
+  paintCue(view);
+  if (!lane.overview && marks.notes) {
+    for (const n of marks.notes) {
+      if (!n.width) continue;
+      const px = x(n.at);
+      if (px < lane.w && px + n.width > 0) drawTag(ctx, n, px, lane.h);
+    }
+  }
+  if (lane.mixTags?.length) paintMix(view, lane.mixTags);
 }
 
 const symbols = new Map<string, Path2D>();
@@ -410,12 +424,13 @@ function coveredLabel(
   left: number,
   right: number,
 ) {
-  return notes?.some(
-    (n) =>
-      (!n.bottom || h < 34) &&
-      x(n.at) - 4 < right &&
-      x(n.at) + Math.max(6, n.width) + 4 > left,
-  );
+  if (!notes) return false;
+  for (const n of notes) {
+    if (n.bottom && h >= 34) continue;
+    const px = x(n.at);
+    if (px - 4 < right && px + Math.max(6, n.width) + 4 > left) return true;
+  }
+  return false;
 }
 
 function sectionLabelX(lane: Lane, p: WaveSection, px: number, width: number) {
@@ -553,13 +568,10 @@ function paintPoints(view: View, points: Point[]) {
   for (const point of points) {
     const { hot, art } = point;
     const px = x(point.at);
+    if (px < 0 || px > w) continue;
     pip(view, px, pointColor(point));
     if (!art || lane.overview || h < 28) continue;
-    if (
-      px < 0 ||
-      px + size + 8 > w ||
-      px - (hot ? lastBase : lastTop) < size + 5
-    )
+    if (px + size + 8 > w || px - (hot ? lastBase : lastTop) < size + 5)
       continue;
     if (hot) lastBase = px;
     else lastTop = px;

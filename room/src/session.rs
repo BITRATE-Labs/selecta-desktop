@@ -344,7 +344,10 @@ impl Coordinator {
         match res {
             Ok(clip) => self.local[i] = Some(clip),
             Err(error) => {
-                self.load_error(i, d, format!("Could not prepare this edit. {error}"));
+                let reason = crate::library::file_problem(&error)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Could not prepare this edit. {error}"));
+                self.load_error(i, d, reason);
                 return Ok(());
             }
         }

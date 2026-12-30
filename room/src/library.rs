@@ -14,6 +14,17 @@ use std::{
     },
 };
 
+/// Keep operating system diagnostics local. Never include a path in a room message.
+pub(crate) fn file_problem(error: &anyhow::Error) -> Option<&'static str> {
+    match error.downcast_ref::<std::io::Error>()?.kind() {
+        std::io::ErrorKind::NotFound => Some("File missing. It may have moved or been renamed."),
+        std::io::ErrorKind::PermissionDenied => {
+            Some("Selecta can’t read this file. Check file permissions.")
+        }
+        _ => None,
+    }
+}
+
 // The deck or room slot owns a single interest in this exact load. Replacing
 // the selection drops the handle, even when the new choice has the same ID.
 #[derive(Default)]

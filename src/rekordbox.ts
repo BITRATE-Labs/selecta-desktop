@@ -3,11 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { send, type Library, type Song } from "./api";
 import type { Playlist, SourceFolder } from "./music";
 import { decorate, links, linkSource, providers, type Provider } from "./music";
-type Shelf = { rows: Song[]; lists: Playlist[]; outline?: SourceFolder[] };
+type Shelf = {
+  covers?: string[];
+  rows: Song[];
+  lists: Playlist[];
+  outline?: SourceFolder[];
+};
 type SourceName = Provider | "xml";
 const active = new Map<
   SourceName,
-  { epoch: number; pending: Promise<Shelf> }
+  { epoch: number; pending: Promise<Shelf>; jackets?: Map<string, string> }
 >();
 export function rowSource(id: string): SourceName | undefined {
   if (id.startsWith("rb:") || id.startsWith("rk-list-")) return "xml";
@@ -46,7 +51,12 @@ async function index(epoch: number): Promise<Shelf> {
       rows.push(...data.rows);
       if (data.lists) {
         worker.terminate();
-        resolve({ rows, lists: data.lists, outline: data.outline });
+        resolve({
+          rows,
+          lists: data.lists,
+          outline: data.outline,
+          covers: data.covers,
+        });
       } else worker.postMessage(null);
     };
     worker.postMessage(bytes, [bytes]);
@@ -92,6 +102,11 @@ export async function browse(raw: Library) {
     if (name !== "xml")
       Object.assign(bindings, catalog.collections?.[name]?.ids);
     const rebound = (key: string) => bindings[key]?.id ?? key;
+    if (name === "xml" && original.covers) {
+      const jackets = new Map<string, string>();
+      for (const row of original.covers) jackets.set(rebound(row), row);
+      shelf.jackets = jackets;
+    }
     const privateRows = new Set<string>();
     link.outline = original.outline;
     link.lists = original.lists.map((list) => {
@@ -114,6 +129,11 @@ export async function browse(raw: Library) {
   }
   catalog.native_ids = bindings;
   return attachBeatport(lib);
+}
+export function linkedJacket(id: string) {
+  const shelf = active.get("xml"),
+    key = shelf?.jackets?.get(id);
+  if (shelf && key) return { id: key, epoch: shelf.epoch };
 }
 export function sourceEpoch(key = "rb:") {
   const name = rowSource(key);

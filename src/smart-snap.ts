@@ -73,6 +73,41 @@ type SnapClick = {
   };
 };
 
+export function snapClock(
+  decks: Deck[],
+  master: Side | null | undefined,
+  side: Side,
+) {
+  if (master == null || master === side || !decks[master]?.playing) return;
+  return { side: master, tempo: effectiveBpm(decks, master) };
+}
+
+function referenceFilter(
+  decks: Deck[],
+  master: Side | null | undefined,
+  side: Side,
+  hz: number,
+  click?: SnapClick,
+) {
+  const clock = snapClock(decks, master, side);
+  const rolling = decks.some(
+    (ref, i) => i !== side && ref.playing && ref.length,
+  );
+  return (i: Side, ref: Deck) => {
+    if (i === side || !ref.length || busy(ref)) return false;
+    if (
+      !ref.playing &&
+      (rolling || click || decks[side].playing || i !== master)
+    )
+      return false;
+    return !clock || compatibleClock(decks, i, clock.side, clock.tempo, hz);
+  };
+}
+
+function referenceCost(pair: SnapPair, muted: boolean, master: boolean) {
+  return pair.cost + (muted ? 16 : 0) + (master ? 0 : 0.25);
+}
+
 export function snapAcrossDecks(
   decks: Deck[],
   master: Side | null | undefined,
@@ -87,22 +122,8 @@ export function snapAcrossDecks(
   const follower = click ? d : { ...d, pos: snapOrigin(d) };
   const targets = points(side);
   let bestRate = 0;
-  const clock =
-    master != null && master !== side && decks[master]?.playing
-      ? master
-      : undefined;
-  const rolling = decks.some(
-    (ref, i) => i !== side && ref.playing && ref.length,
-  );
-  function canLead(i: Side, ref: Deck) {
-    if (i === side || !ref.length || busy(ref)) return false;
-    if (!ref.playing && (rolling || click || d.playing || i !== master))
-      return false;
-    return (
-      clock == null ||
-      compatibleClock(decks, i, clock, effectiveBpm(decks, clock), hz)
-    );
-  }
+  const canLead = referenceFilter(decks, master, side, hz, click);
+  const followerBpm = effectiveBpm(decks, side);
   let best:
     (NonNullable<ReturnType<typeof smartSnap>> & { side: Side }) | undefined;
   for (const [n, ref] of decks.entries()) {
@@ -113,20 +134,17 @@ export function snapAcrossDecks(
       ref,
       follower,
       effectiveBpm(decks, i),
-      effectiveBpm(decks, side),
+      followerBpm,
       hz,
       click,
       ref.playing ? schedule : undefined,
     );
     if (!pair) continue;
-    const cost =
-      pair.cost + (ref.fader === 0 ? 16 : 0) + (i === master ? 0 : 0.25);
-    if (schedule && best)
-      schedule.crossing(cost, best.cost, schedule.rate, bestRate);
-    if (!best || cost < best.cost) {
-      best = { ...pair, side: i, cost };
-      bestRate = schedule?.rate ?? 0;
-    }
+    const cost = referenceCost(pair, ref.fader === 0, i === master);
+    if (best) schedule?.crossing(cost, best.cost, schedule.rate, bestRate);
+    if (best && !(cost < best.cost)) continue;
+    best = { ...pair, side: i, cost };
+    bestRate = schedule?.rate ?? 0;
   }
   return best;
 }
@@ -196,6 +214,31 @@ function markDelays(points: Map<number, Point>, song: Song, bpm: number) {
   }
 }
 
+function startCue(song: Song | undefined, start: number) {
+  if (song?.mine?.pinned?.includes("cue")) return start;
+  return song?.source?.memoryBeats?.get(start) ?? start;
+}
+
+function savedPoints(
+  song: Song | undefined,
+  start: number,
+  auto: boolean,
+  add: (p: Point) => void,
+) {
+  add({ at: startCue(song, start), name: "Start cue" });
+  for (const cue of cues(song)) {
+    if (!cue.memory && !auto) continue;
+    add({
+      at: cue.at,
+      key: cue.key,
+      slot: cue.slot ?? undefined,
+      label: cue.name?.trim().toLowerCase(),
+      name:
+        !cue.name && cue.slot == null && cue.end ? "Saved loop" : label(cue),
+    });
+  }
+}
+
 export function landmarks(
   d: Pick<Deck, "marks" | "length">,
   song: Song | undefined,
@@ -218,22 +261,7 @@ export function landmarks(
     }
   }
   if (auto) phrasePoints(song, add);
-  const start = d.marks.cue;
-  const inherited = song?.mine?.pinned?.includes("cue")
-    ? undefined
-    : song?.source?.memoryBeats?.get(start);
-  add({ at: inherited ?? start, name: "Start cue" });
-  for (const cue of cues(song)) {
-    if (!cue.memory && !auto) continue;
-    add({
-      at: cue.at,
-      key: cue.key,
-      slot: cue.slot ?? undefined,
-      label: cue.name?.trim().toLowerCase(),
-      name:
-        !cue.name && cue.slot == null && cue.end ? "Saved loop" : label(cue),
-    });
-  }
+  savedPoints(song, d.marks.cue, auto, add);
   if (auto && song) markDelays(points, song, d.marks.bpm);
   // Match saved groups by identity, independent of the dynamic display color.
   for (const tag of tags ?? []) {
@@ -305,9 +333,149 @@ function cueBonus(
   return slot ? 3 : saved ? 1 : 0;
 }
 
+type SnapPair = {
+  targetAt: number;
+  destination: number;
+  index: number[];
+  reason: string;
+  cost: number;
+};
+
+type SnapSearch = {
+  master: Deck;
+  follower: Deck;
+  origin: number;
+  speedB: number;
+  beat: number;
+  hz: number;
+  step?: number;
+  click?: SnapClick;
+  schedule?: SnapSchedule;
+  best?: SnapPair;
+  bestMarked: boolean;
+};
+
+// Keep the cue pair for scoring. Only shift the temporary alignment target
+// by the shortest phase difference, in source track frames.
+function alignTarget(search: SnapSearch, at: number, phase: number) {
+  const { step, follower, origin, click, schedule, speedB } = search;
+  if (step === undefined) return at;
+  const delta = (at - follower.marks.grid) / step - phase;
+  const targetAt = at - (delta - Math.ceil(delta - 0.5)) * step;
+  if ((!click?.preview && targetAt < origin) || targetAt >= follower.length)
+    return;
+  if (follower.playing) schedule?.before((targetAt - origin) / speedB);
+  return targetAt;
+}
+
+function nearPointer(
+  click: SnapClick,
+  master: Deck,
+  at: number,
+  cue: number,
+  targetAt: number,
+  destination: number,
+) {
+  // Dim guides outside the click window share the exact same projection.
+  const distance = Math.abs(destination - click.at);
+  if (click.preview && cue > destination && distance < click.preview.radius)
+    click.preview.add(master, at, targetAt, destination);
+  return !(distance > click.tolerance || targetAt < click.at);
+}
+
+function scheduleCandidate(
+  search: SnapSearch,
+  schedule: SnapSchedule,
+  lead: number,
+  follow: number,
+  destination: number,
+  cost: number,
+  wins: boolean,
+) {
+  const { follower, beat, origin, speedB, best } = search;
+  const rate = schedule.candidate(
+    follower.playing,
+    beat,
+    lead,
+    follow,
+    (destination - origin) / speedB,
+    best ? (best.destination - origin) / speedB : undefined,
+  );
+  if (best) schedule.crossing(cost, best.cost, rate, schedule.rate);
+  if (wins) schedule.rate = rate;
+}
+
 // Score in master beats so the same move feels the same at any tempo.
-// Identity bonuses only outweigh a few beats of travel. A distant matching
-// pad should never pull the DJ across the track.
+// Identity bonuses only outweigh a few beats of travel.
+function consider(
+  search: SnapSearch,
+  a: Point,
+  b: Point,
+  i: number,
+  j: number,
+  lead: number,
+  targetAt: number,
+  destination: number,
+) {
+  const { master, follower, origin, speedB, beat, hz, schedule, best } = search;
+  const follow = (b.at - origin) / speedB / beat;
+  const { marked, delayed, manual, bonus, reason } = affinity(
+    a,
+    b,
+    master.id !== follower.id,
+  );
+  // Leave a playing DJ time to confirm. Keep imminent cues available if
+  // they are the only workable pair.
+  const rush =
+    master.playing && Math.min(lead, follow) * beat < hz * rushSeconds ? 12 : 0;
+  const cost =
+    Math.abs(lead - follow) +
+    (lead + follow) * travelCost +
+    rush +
+    3 * (Number(!!a.estimated && !a.key) + Number(!!b.estimated && !b.key)) -
+    bonus -
+    4.5 * manual -
+    (marked ? 4 : 0) -
+    (delayed ? 2 : 0);
+  const earlier =
+    best && search.bestMarked === marked
+      ? preferEntry(destination, best.destination, origin, beat * speedB)
+      : undefined;
+  const wins = !best || (earlier ?? cost < best.cost);
+  if (schedule)
+    scheduleCandidate(search, schedule, lead, follow, destination, cost, wins);
+  if (wins) {
+    search.bestMarked = marked;
+    search.best = { targetAt, destination, index: [i, j], reason, cost };
+  }
+}
+
+function projectCues(
+  search: SnapSearch,
+  a: Point,
+  i: number,
+  targets: Point[],
+  lead: number,
+  phase: number,
+  travel: number,
+) {
+  const { follower, speedB, click, schedule, origin, hz, master } = search;
+  const timeCues = schedule && !i && follower.playing;
+  for (let j = 0; j < targets.length; j++) {
+    const b = targets[j];
+    if (timeCues) schedule.cue(b.at - origin, speedB, hz);
+    const targetAt = alignTarget(search, b.at, phase);
+    if (targetAt === undefined) continue;
+    const destination = targetAt - travel;
+    if (destination < 0) schedule?.before(-destination / speedB);
+    if (destination < 0 || destination >= follower.length) continue;
+    if (click && !nearPointer(click, master, a.at, b.at, targetAt, destination))
+      continue;
+    if (b.at <= origin) continue;
+    consider(search, a, b, i, j, lead, targetAt, destination);
+  }
+}
+
 export function smartSnap(
   lists: Point[][],
   master: Deck,
@@ -329,101 +497,44 @@ export function smartSnap(
   const beat = (hz * 60) / masterBpm,
     count = 2 ** doubling(followerBpm, masterBpm);
   const origin = click?.at ?? follower.pos;
-  let best:
-    | {
-        targetAt: number;
-        destination: number;
-        index: number[];
-        reason: string;
-        cost: number;
-      }
-    | undefined;
-  let bestMarked = false;
-  for (const [i, a] of lists[0].entries()) {
-    const secondsA = (a.at - master.pos) / speedA / hz;
+  // In beats of the faster deck, so two drops meet on any of them.
+  const step =
+    follower.sync || (master.sync && masterBpm * count === followerBpm)
+      ? (Math.min(count, 1) * hz * 60) / follower.marks.bpm
+      : undefined;
+  const search: SnapSearch = {
+    master,
+    follower,
+    origin,
+    speedB,
+    beat,
+    hz,
+    step,
+    click,
+    schedule,
+    bestMarked: false,
+  };
+  for (let i = 0; i < lists[0].length; i++) {
+    const a = lists[0][i];
+    const frames = a.at - master.pos;
+    const secondsA = frames / speedA / hz;
     if (secondsA <= 0) continue;
-    schedule?.cue(a.at - master.pos, speedA, hz);
-    for (const [j, b] of lists[1].entries()) {
-      if (schedule && !i && follower.playing)
-        schedule.cue(b.at - origin, speedB, hz);
-      // Keep the cue pair for scoring. Only shift the temporary alignment
-      // target by the shortest phase difference, in source track frames.
-      let targetAt = b.at;
-      if (follower.sync || (master.sync && masterBpm * count === followerBpm)) {
-        // In beats of the faster deck, so two drops meet on any of them.
-        const step = (Math.min(count, 1) * hz * 60) / follower.marks.bpm;
-        const aBeats =
-          ((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60);
-        const delta =
-          (b.at - follower.marks.grid) / step - aBeats * Math.max(count, 1);
-        targetAt -= (delta - Math.ceil(delta - 0.5)) * step;
-        if (
-          (!click?.preview && targetAt < origin) ||
-          targetAt >= follower.length
-        )
-          continue;
-        if (follower.playing) schedule?.before((targetAt - origin) / speedB);
-      }
-      const destination = targetAt - ((a.at - master.pos) * speedB) / speedA;
-      if (destination < 0) schedule?.before(-destination / speedB);
-      if (destination < 0 || destination >= follower.length) continue;
-      // Compare the click to the projected playhead, not to a cue flag.
-      if (click) {
-        const distance = Math.abs(destination - origin);
-        // Share one traversal and the same beat correction with the overview.
-        // Dim, distant guides do not expand the click's scoring window.
-        if (
-          click.preview &&
-          b.at > destination &&
-          distance < click.preview.radius
-        )
-          click.preview.add(master, a.at, targetAt, destination);
-        if (distance > click.tolerance || targetAt < origin) continue;
-      }
-      if (b.at <= origin) continue;
-      const lead = (secondsA * masterBpm) / 60,
-        follow = (b.at - origin) / speedB / beat;
-      const { marked, delayed, manual, bonus, reason } = affinity(
-        a,
-        b,
-        master.id !== follower.id,
-      );
-      // Leave a playing DJ time to confirm. Keep imminent cues available if
-      // they are the only workable pair.
-      const rush =
-        master.playing && Math.min(lead, follow) * beat < hz * rushSeconds
-          ? 12
-          : 0;
-      const cost =
-        Math.abs(lead - follow) +
-        (lead + follow) * travelCost +
-        rush +
-        3 *
-          (Number(!!a.estimated && !a.key) + Number(!!b.estimated && !b.key)) -
-        bonus -
-        4.5 * manual -
-        (marked ? 4 : 0) -
-        (delayed ? 2 : 0);
-      const rate = schedule?.candidate(
-        follower.playing,
-        beat,
-        lead,
-        follow,
-        (destination - origin) / speedB,
-        best ? (best.destination - origin) / speedB : undefined,
-      );
-      if (schedule && best)
-        schedule.crossing(cost, best.cost, rate!, schedule.rate);
-      const earlier =
-        best && bestMarked === marked
-          ? preferEntry(destination, best.destination, origin, beat * speedB)
-          : undefined;
-      if (!best || (earlier ?? cost < best.cost)) {
-        bestMarked = marked;
-        if (schedule) schedule.rate = rate!;
-        best = { targetAt, destination, index: [i, j], reason, cost };
-      }
-    }
+    schedule?.cue(frames, speedA, hz);
+    const phase =
+      step === undefined
+        ? 0
+        : (((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60)) *
+          Math.max(count, 1);
+    const lead = (secondsA * masterBpm) / 60;
+    projectCues(
+      search,
+      a,
+      i,
+      lists[1],
+      lead,
+      phase,
+      (frames * speedB) / speedA,
+    );
   }
-  return best;
+  return search.best;
 }

@@ -90,6 +90,7 @@ function drawDraft(draft: Draft, frame: Frame, settings: BrowserVisuals) {
     size: shown ? view : { width: 320, height: 180 },
     fps: view.fps,
     test: events.test,
+    roomCode: events.roomCode,
   });
   draft.needsFrame = false;
   if (stats) events.onRate?.(stats);

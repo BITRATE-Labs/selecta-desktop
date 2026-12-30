@@ -86,7 +86,7 @@ export type RoomPointer = {
 };
 export type RoomAnnotation =
   | { kind: "chat"; text: string }
-  | { kind: "clear_drawings"; all: boolean }
+  | { kind: "clear_drawings"; all: boolean; include_pinned?: boolean }
   | { kind: "dismiss"; id: number }
   | { kind: "set_pin"; id: number; pinned: boolean }
   | {

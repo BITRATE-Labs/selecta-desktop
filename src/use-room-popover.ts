@@ -10,15 +10,16 @@ export function useRoomPopover(prefer: "above" | "below") {
     const button = trigger.current!;
     const place = () => {
       const anchor = button.getBoundingClientRect();
-      const top = anchor.top - menu.offsetHeight - 6;
+      const { width, height } = menu.getBoundingClientRect();
+      const top = anchor.top - height - 6;
       const bottom = anchor.bottom + 6;
-      const limit = innerHeight - menu.offsetHeight - 8;
+      const limit = innerHeight - height - 8;
       const above = top >= 8 && (prefer === "above" || bottom > limit);
       menu.style.left =
-        Math.max(8, Math.min(anchor.right, innerWidth - 8) - menu.offsetWidth) +
-        "px";
+        Math.max(8, Math.min(anchor.right, innerWidth - 8) - width) + "px";
+      // A trigger can be partly outside a scrolled deck in either direction.
       menu.style.top =
-        Math.max(8, above ? top : Math.min(bottom, limit)) + "px";
+        Math.max(8, Math.min(above ? top : bottom, limit)) + "px";
     };
     const stop = () => {
       window.removeEventListener("resize", place);

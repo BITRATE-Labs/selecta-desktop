@@ -1,5 +1,20 @@
-import { useState, useEffect, useSyncExternalStore, useMemo } from "react";
-import type { Library, Song } from "./api";
+import {
+  useRef,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
+  useMemo,
+} from "react";
+import type { Library, Song, Snapshot } from "./api";
+import { mayFinishArtwork, mayScan } from "./activity";
+import { checkCredits } from "./credit-checks";
+import { checkCovers, validateCoverMatches } from "./cover";
+import type { CoverStats } from "./artwork-scan";
+import { countTrack, emptyHealth, type LibraryHealth } from "./library-health";
+import { libraryReport } from "./library-report";
+import { libraryReporter } from "./analytics-runtime";
+import { creditGaps } from "./metadata-cleanup";
 import { useSetting } from "./settings-store";
 import { tagKey } from "./local-tags";
 import { listingIndex, savedListings } from "./beatport-listings";
@@ -8,7 +23,6 @@ import {
   scanSongs,
   measureEnergy,
   project,
-  suggestMissing,
   waveformObservers,
   type Enrichment,
   generation,
@@ -20,8 +34,10 @@ const listeners = new Set<() => void>();
 let state = {
   progress: "Waiting for the library",
   storageError: false,
-  model: "",
-  running: false,
+  health: undefined as LibraryHealth | undefined,
+  artwork: undefined as CoverStats | undefined,
+  paused: false,
+  checkFailed: false,
 };
 function report(change: Partial<typeof state>) {
   state = { ...state, ...change };
@@ -36,7 +52,7 @@ function subscribe(listener: () => void) {
 const idle = () =>
   new Promise<void>((resolve) => {
     if (window.requestIdleCallback)
-      window.requestIdleCallback(() => resolve(), { timeout: 250 });
+      window.requestIdleCallback(() => resolve(), { timeout: 50 });
     else window.setTimeout(resolve, 16);
   });
 
@@ -64,7 +80,7 @@ async function readRows() {
           const row = values.result[i];
           if (
             typeof key === "string" &&
-            row?.version === generation &&
+            [2, 3, generation].includes(row?.version) &&
             row.fields &&
             typeof row.fields === "object"
           )
@@ -107,88 +123,95 @@ async function save(changes: Rows, obsolete: string[] = []) {
     report({ storageError: true });
   }
 }
-type PromptSession = {
-  prompt: (text: string, options: { signal: AbortSignal }) => Promise<string>;
-  destroy: () => void;
-};
-const model = (
-  globalThis as typeof globalThis & {
-    LanguageModel?: {
-      availability: () => Promise<string>;
-      create: (opts: { signal: AbortSignal }) => Promise<PromptSession>;
-    };
-  }
-).LanguageModel;
-let runModel: (() => void) | undefined;
-let stopModel: AbortController | undefined;
-async function infer(songs: Song[], signal: AbortSignal) {
-  if (!model || state.running) return;
-  report({ running: true, model: "Checking…" });
-  const ctrl = (stopModel = new AbortController());
-  const cancel = () => ctrl.abort();
-  signal.addEventListener("abort", cancel);
-  let pending: Rows = new Map();
-  let session: PromptSession | undefined;
-  let reviewed = 0;
-  try {
-    if ((await model.availability()) !== "available") {
-      report({ model: "No on-device model" });
-      return;
-    }
-    for (const song of songs) {
-      if (ctrl.signal.aborted) break;
-      const key = tagKey(song);
-      const proposal = await suggestMissing(
-        song,
-        rows.get(key),
-        async (text) => {
-          await idle();
-          ctrl.signal.throwIfAborted();
-          session ??= await model.create({ signal: ctrl.signal });
-          // Discard context between tracks to prevent cross-contaminating credits.
-          try {
-            return await session.prompt(text, { signal: ctrl.signal });
-          } finally {
-            session.destroy();
-            session = undefined;
-          }
-        },
-      );
-      if (!proposal || ctrl.signal.aborted) continue;
-      const energy = rows.get(key)?.fields.energy;
-      if (energy) proposal.fields.energy = energy;
-      rows.set(key, proposal);
-      pending.set(key, proposal);
-      reviewed++;
-      report({
-        model: reviewed.toLocaleString() + " checked",
-      });
-      if (pending.size >= 16) {
-        await save(pending);
-        pending = new Map();
-      }
-    }
-    if (!reviewed) report({ model: "Nothing missing" });
-  } catch {
-    report({
-      model: ctrl.signal.aborted ? "Check stopped" : "Check failed",
-    });
-  } finally {
-    await save(pending);
-    signal.removeEventListener("abort", cancel);
-    stopModel = undefined;
-    report({ running: false });
-  }
+function projectAgain(
+  projected: WeakMap<Song, Song>,
+  song: Song,
+  row: Enrichment,
+) {
+  const beatportListings = projected.get(song)?.beatportListings;
+  const view = project(song, row);
+  projected.set(song, beatportListings ? { ...view, beatportListings } : view);
 }
 
-export function useEnrichment(lib: Library) {
+async function review(
+  songs: Song[],
+  signal: AbortSignal,
+  ready: () => boolean,
+  health: LibraryHealth,
+  projected: WeakMap<Song, Song>,
+  redraw: () => void,
+) {
+  let batch: Rows = new Map();
+  let dirty = false;
+  await checkCredits(songs, signal, {
+    ready,
+    current: (key) => rows.get(key),
+    wait: (busy) =>
+      busy ? new Promise<void>((resolve) => setTimeout(resolve, 1000)) : idle(),
+    accept(song, key, row) {
+      rows.set(key, row);
+      batch.set(key, row);
+      health.model_checked++;
+      if (row.model?.versionLabel) {
+        const before = emptyHealth(),
+          after = emptyHealth();
+        countTrack(before, song, projected.get(song) ?? song, false);
+        projectAgain(projected, song, row);
+        countTrack(after, song, projected.get(song)!, true);
+        health.versions_labeled +=
+          after.versions_labeled - before.versions_labeled;
+        dirty = true;
+      }
+    },
+    async persist() {
+      if (!signal.aborted) {
+        if (dirty) redraw();
+        report({ health: { ...health } });
+      }
+      dirty = false;
+      await save(batch);
+      batch = new Map();
+    },
+  });
+}
+
+export function useEnrichment(lib: Library, snapshot?: Snapshot) {
+  const latest = useRef(snapshot);
+  useEffect(() => {
+    latest.current = snapshot;
+  }, [snapshot]);
+  const paused = !!snapshot?.library_paused;
+  const pairs = lib.recording_matches;
   const enabled = useSetting("labs.enrichment");
   const [view, update] = useState<{ projected: WeakMap<Song, Song> }>();
   const songs = lib.songs,
     shelf = lib.catalog?.beatport,
     references = lib.catalog?.playlist_references;
+  useLayoutEffect(() => {
+    validateCoverMatches(enabled ? songs : [], pairs);
+  }, [enabled, songs, pairs]);
   useEffect(() => {
-    if (!enabled || !songs.length) return;
+    if (!enabled || !songs.length) {
+      update(undefined);
+      report({
+        progress: "Waiting for the library",
+        health: undefined,
+        artwork: undefined,
+        paused: false,
+        checkFailed: false,
+      });
+      return;
+    }
+    report({ paused });
+    if (paused) return;
+    const sendReport = libraryReporter();
+    const readyForMore = () => mayScan(latest.current);
+    const health = emptyHealth();
+    let artwork: CoverStats | undefined;
+    const share = () => {
+      if (artwork) sendReport?.(libraryReport(health, artwork, generation));
+    };
+    let timer: number | undefined;
     const ctrl = new AbortController();
     const projected = new WeakMap<Song, Song>();
     const pending = new Map<string, Uint8Array>();
@@ -210,12 +233,7 @@ export function useEnrichment(lib: Library) {
           if (next) {
             rows.set(key, next);
             additions.set(key, next);
-            const beatportListings = projected.get(song)?.beatportListings;
-            const updated = project(song, next);
-            projected.set(
-              song,
-              beatportListings ? { ...updated, beatportListings } : updated,
-            );
+            projectAgain(projected, song, next);
           }
         }
         pending.clear();
@@ -243,6 +261,8 @@ export function useEnrichment(lib: Library) {
         shelf,
       );
       let matched = 0;
+      const first: Song[] = [],
+        rest: Song[] = [];
       const next = await scanSongs(
         songs,
         catalogHints(shelf),
@@ -267,21 +287,28 @@ export function useEnrichment(lib: Library) {
               beatportListings: entries,
             });
           else if (row) projected.set(song, project(song, row));
+          const view = projected.get(song) ?? song;
+          countTrack(health, song, view, !!row?.model);
+          if (!row?.model) {
+            const gaps = creditGaps(song);
+            (gaps.artist ||
+            gaps.title ||
+            row?.fields.title?.review ||
+            row?.fields.artist?.review
+              ? first
+              : rest
+            ).push(song);
+          }
         },
       );
       if (!next) return;
       rows = next;
       update({ projected });
-      runModel = () => void infer(songs, ctrl.signal);
       report({
-        progress:
-          songs.length.toLocaleString() +
-          " tracks checked · " +
-          next.size.toLocaleString() +
-          " with details" +
-          (matched
-            ? " · " + matched.toLocaleString() + " Beatport matches"
-            : ""),
+        progress: matched ? matched.toLocaleString() + " Beatport matches" : "",
+        health: { ...health },
+        artwork: undefined,
+        checkFailed: false,
       });
       const changes = new Map(
         [...next].filter(([k, v]) => previous.get(k) !== v),
@@ -292,6 +319,34 @@ export function useEnrichment(lib: Library) {
       );
       ready = true;
       flush();
+      const failed = () => {
+        if (!ctrl.signal.aborted) report({ checkFailed: true });
+      };
+      timer = window.setTimeout(share, 30000);
+      void checkCovers(
+        { songs, recording_matches: pairs },
+        ctrl.signal,
+        () => mayFinishArtwork(latest.current),
+        (value) => {
+          artwork = value;
+          report({ artwork });
+        },
+      )
+        .then((result) => {
+          if (result && !ctrl.signal.aborted) {
+            clearTimeout(timer);
+            share();
+          }
+        })
+        .catch(failed);
+      void review(
+        first.concat(rest),
+        ctrl.signal,
+        readyForMore,
+        health,
+        projected,
+        () => update({ projected }),
+      ).catch(failed);
     }
     void scan().catch(() => {
       if (!ctrl.signal.aborted) report({ progress: "Scan stopped" });
@@ -299,9 +354,9 @@ export function useEnrichment(lib: Library) {
     return () => {
       ctrl.abort();
       waveformObservers.delete(observe);
-      runModel = undefined;
+      clearTimeout(timer);
     };
-  }, [enabled, songs, shelf, references]);
+  }, [enabled, paused, songs, shelf, references, pairs]);
   const projected = useMemo(
     () =>
       enabled && view
@@ -317,20 +372,80 @@ export function useEnrichment(lib: Library) {
 
 export function EnrichmentSettings() {
   const status = useSyncExternalStore(subscribe, () => state);
+  const { health, artwork } = status;
+  const fmt = (n: number) => n.toLocaleString();
+  const remaining = artwork
+    ? artwork.checked - artwork.embedded - artwork.matched - artwork.unreadable
+    : 0;
   return (
-    <>
-      <p>{status.progress}</p>
-      {status.storageError && <p role="alert">Couldn’t save results</p>}
-      {model && (
-        <button
-          disabled={!runModel && !status.running}
-          onClick={() => (status.running ? stopModel?.abort() : runModel?.())}
-        >
-          {status.running ? "Stop checking" : "Check missing credits"}
-        </button>
+    <div className="libraryCoverage" data-id="library-coverage">
+      {status.paused && <small>Library checks paused</small>}
+      {health && health.tracks > 0 ? (
+        <details>
+          <summary>
+            Titles and artists · {fmt(health.credits_cleaned)} of{" "}
+            {fmt(health.tracks)} adjusted
+          </summary>
+          <dl>
+            <dt>Missing artist</dt>
+            <dd>
+              {fmt(health.artist_missing_before)} →{" "}
+              {fmt(health.artist_missing_after)}
+            </dd>
+            <dt>Artist repeated in title</dt>
+            <dd>
+              {fmt(health.artist_repeated_before)} →{" "}
+              {fmt(health.artist_repeated_after)}
+            </dd>
+            <dt>Named mixes</dt>
+            <dd>{fmt(health.versions_labeled)}</dd>
+            <dt>Original or extended mixes</dt>
+            <dd>{fmt(health.plain_mixes_hidden)}</dd>
+            {health.model_checked > 0 && (
+              <>
+                <dt>On-device reviews</dt>
+                <dd>{fmt(health.model_checked)}</dd>
+              </>
+            )}
+          </dl>
+          {status.progress && <small>{status.progress}</small>}
+        </details>
+      ) : (
+        <small>{status.progress}</small>
       )}
-      {status.model && <p>{status.model}</p>}
-    </>
+      {!!artwork?.files && (
+        <details>
+          <summary>
+            Cover art · {fmt(artwork.embedded + artwork.matched)} of{" "}
+            {fmt(artwork.files)}
+          </summary>
+          <dl>
+            <dt>Embedded</dt>
+            <dd>{fmt(artwork.embedded)}</dd>
+            <dt>Linked and matched artwork</dt>
+            <dd>{fmt(artwork.matched)}</dd>
+            <dt>Missing</dt>
+            <dd>{fmt(remaining)}</dd>
+            {artwork.unreadable > 0 && (
+              <>
+                <dt>Couldn’t read</dt>
+                <dd>{fmt(artwork.unreadable)}</dd>
+              </>
+            )}
+            {artwork.checked < artwork.files && (
+              <>
+                <dt>Waiting to check</dt>
+                <dd>{fmt(artwork.files - artwork.checked)}</dd>
+              </>
+            )}
+          </dl>
+        </details>
+      )}
+      {status.storageError && <small role="alert">Couldn’t save results</small>}
+      {status.checkFailed && (
+        <small role="alert">Some checks couldn’t finish</small>
+      )}
+    </div>
   );
 }
 export function useFindings(song?: Song) {

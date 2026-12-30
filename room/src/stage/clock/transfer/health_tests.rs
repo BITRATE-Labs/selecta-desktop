@@ -11,12 +11,12 @@ pub(super) fn line(text: &str) -> String {
     found.unwrap_or_else(|| panic!("no {text:?} in {:#?}", LINES.take()))
 }
 /// OWNER leads. Both people have been in the room for a minute.
-fn settled(source: Actor) -> Result<(Clock, Key, Arc<socket::Outbox>)> {
+fn settled(source: Actor) -> Result<(Clock, Key, Inbox)> {
     listen();
     let mut c = room();
     c.turn.timing.leader = Some(OWNER);
     c.participants.get_mut(&FRIEND).unwrap().person.name = "Bea".into();
-    let (port, inbox) = socket::Port::queued(false, Build::default(), 0)?;
+    let (port, _) = socket::Port::queued(false, Build::default(), 0)?;
     c.participants.get_mut(&OWNER).unwrap().ports.control = Some(port);
     // Its pages are counted when they leave. deliver() confirms them.
     let (bulk, _) = socket::Port::queued(true, Build::default(), 0)?;
@@ -25,26 +25,39 @@ fn settled(source: Actor) -> Result<(Clock, Key, Arc<socket::Outbox>)> {
     c.watch();
     let key = select(&mut c, source, 0, 9)?;
     publish(&mut c, key, 0..5)?;
-    Ok((c, key, inbox))
+    Ok((c, key, Inbox::default()))
 }
-fn run(c: &mut Clock, seconds: u64, down: bool) -> Result<()> {
-    let mut mail = Mail::new();
-    for _ in 0..seconds * 50 {
-        deliver(c, &mut mail, 100, down)?;
-        c.advance(c.now + 960)?;
-        c.watch();
+// Model the socket writer each tick, even if the receiver doesn't acknowledge
+// a page. The simulation controls its latency independently of CPU load.
+#[derive(Default)]
+struct Inbox(Vec<String>);
+impl Inbox {
+    fn receive(&mut self, c: &Clock) -> Result<()> {
+        if let Some(port) = &c.participants[&FRIEND].ports.bulk {
+            port.outgoing().for_each(drop);
+        }
+        if let Some(port) = &c.participants[&OWNER].ports.control {
+            for b in port.outgoing() {
+                if let Msg::Update(text) = serde_json::from_slice::<Msg>(&b)? {
+                    self.0.push(text);
+                }
+            }
+        }
+        Ok(())
     }
-    Ok(())
-}
-fn told(inbox: &socket::Outbox) -> Vec<String> {
-    let updates =
-        inbox
-            .try_iter()
-            .filter_map(|b| match serde_json::from_slice::<Msg>(&b).unwrap() {
-                Msg::Update(text) => Some(text),
-                _ => None,
-            });
-    updates.collect()
+    fn run(&mut self, c: &mut Clock, seconds: u64, down: bool) -> Result<()> {
+        let mut mail = Mail::new();
+        for _ in 0..seconds * 50 {
+            deliver(c, &mut mail, 100, down)?;
+            c.advance(c.now + 960)?;
+            c.watch();
+            self.receive(c)?;
+        }
+        Ok(())
+    }
+    fn told(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.0)
+    }
 }
 
 #[test]
@@ -53,12 +66,12 @@ fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
         (OWNER, "on the way to the receiver"),
         (FRIEND, "at the supplier"),
     ] {
-        let (mut c, _, inbox) = settled(source)?;
+        let (mut c, _, mut inbox) = settled(source)?;
         act(&mut c, source, 0, Op::Play, 0.)?;
-        run(&mut c, 1, false)?;
+        inbox.run(&mut c, 1, false)?;
         assert!(c.board.decks[0].playing);
         listen();
-        run(&mut c, 12, true)?;
+        inbox.run(&mut c, 12, true)?;
         assert!(!c.board.decks[0].playing);
         let why = line("room: paused deck 1: ");
         assert!(why.contains(&format!("stuck {role} Dj(2)")), "{why}");
@@ -66,7 +79,7 @@ fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
         let state = line("room: Dj(2) Member");
         assert!(state.contains(" waiting up to "), "{state}");
         assert!(state.contains(" s of deck 1 "), "{state}");
-        assert_eq!(told(&inbox), [""; 0], "one stall is not a slow connection");
+        assert_eq!(inbox.told(), [""; 0], "one stall is not a slow connection");
         listen();
         for _ in 0..3 {
             assert!(act(&mut c, source, 0, Op::Scrub, 1.).is_err());
@@ -74,17 +87,17 @@ fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
         line("room: refused a move on deck 1: ");
         let refusals = LINES.with_borrow(|l| l.iter().filter(|x| x.contains("refused")).count());
         assert_eq!(refusals, 1, "a held button is one report");
-        run(&mut c, 3, true)?;
+        inbox.run(&mut c, 3, true)?;
         assert_eq!(
-            told(&inbox),
+            inbox.told(),
             ["The connection between you and Bea can’t keep up. Decks may pause."]
         );
         for _ in 0..4 {
-            run(&mut c, 6, true)?;
+            inbox.run(&mut c, 6, true)?;
             assert!(act(&mut c, source, 0, Op::Scrub, 1.).is_err());
         }
-        run(&mut c, 3, true)?;
-        assert_eq!(told(&inbox), [""; 0], "once every five minutes");
+        inbox.run(&mut c, 3, true)?;
+        assert_eq!(inbox.told(), [""; 0], "once every five minutes");
         assert!(line("more since the last report").contains("2 more"));
         LINES.with_borrow(|l| assert!(l.iter().all(|x| !x.contains("Bea")), "{l:#?}"));
     }
@@ -94,7 +107,7 @@ fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
 #[test]
 fn a_join_never_blames_a_connection() -> Result<()> {
     for just_in in [true, false] {
-        let (mut c, _, inbox) = settled(OWNER)?;
+        let (mut c, _, mut inbox) = settled(OWNER)?;
         act(&mut c, OWNER, 0, Op::Play, 0.)?;
         if just_in {
             c.participants.get_mut(&FRIEND).unwrap().live_at = c.now;
@@ -104,13 +117,13 @@ fn a_join_never_blames_a_connection() -> Result<()> {
             peer.person.connected = true;
             c.participants.insert(Actor::Dj(3), peer);
         }
-        run(&mut c, 7, true)?;
+        inbox.run(&mut c, 7, true)?;
         for _ in 0..3 {
-            run(&mut c, 6, true)?;
+            inbox.run(&mut c, 6, true)?;
             assert!(act(&mut c, OWNER, 0, Op::Scrub, 1.).is_err());
         }
         line("room: paused deck 1: ");
-        assert_eq!(told(&inbox), [""; 0]);
+        assert_eq!(inbox.told(), [""; 0]);
     }
     Ok(())
 }
@@ -119,6 +132,7 @@ fn a_join_never_blames_a_connection() -> Result<()> {
 fn a_waiting_deck_says_for_whom_and_for_how_long() -> Result<()> {
     listen();
     let mut c = room();
+    let mut inbox = Inbox::default();
     let key = select(&mut c, FRIEND, 0, 9)?;
     c.advance(c.now + 2 * u64::from(RATE))?;
     c.watch();
@@ -126,9 +140,9 @@ fn a_waiting_deck_says_for_whom_and_for_how_long() -> Result<()> {
     c.watch();
     line("room: deck 1 has waited 2.0 s: the supplier Dj(2) is still preparing the track");
     publish(&mut c, key, 0..0)?;
-    run(&mut c, 3, true)?;
+    inbox.run(&mut c, 3, true)?;
     line("page 0 is stuck at the supplier Dj(2)");
-    run(&mut c, 2, false)?;
+    inbox.run(&mut c, 2, false)?;
     line("room: deck 1 stopped waiting after ");
     Ok(())
 }
@@ -136,13 +150,13 @@ fn a_waiting_deck_says_for_whom_and_for_how_long() -> Result<()> {
 #[test]
 fn the_minute_report_times_only_queued_pages_in_both_directions() -> Result<()> {
     for source in [OWNER, FRIEND] {
-        let (mut c, _, _inbox) = settled(source)?;
+        let (mut c, _, mut inbox) = settled(source)?;
         c.command(FRIEND, Msg::Pong(c.now - 38 * 48))?;
         act(&mut c, source, 0, Op::Play, 0.)?;
-        run(&mut c, 5, false)?;
+        inbox.run(&mut c, 5, false)?;
         listen();
         c.board.decks[0].playing = false;
-        run(&mut c, 56, false)?;
+        inbox.run(&mut c, 56, false)?;
         let text = line("room: Dj(2) Member, round trip 38 ms (usual 38)");
         let side = if source == OWNER {
             "to them: "
@@ -210,7 +224,7 @@ fn slow_supplier_tick(
 #[test]
 fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
     const CY: Actor = Actor::Dj(3);
-    let (mut c, _, inbox) = settled(OWNER)?;
+    let (mut c, _, mut inbox) = settled(OWNER)?;
     let key = add_supplier(&mut c, CY)?;
     // Cy sends a page every 0.45 s. Bea confirms each one after 0.2 s.
     let (mut next, mut paused) = (c.now, 0);
@@ -221,6 +235,7 @@ fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
         slow_supplier_tick(&mut c, CY, key, &mut next, &mut mail)?;
         c.advance(c.now + 960)?;
         c.watch();
+        inbox.receive(&c)?;
         let d = &c.board.decks[1];
         if d.ready() && !d.playing && c.ready_at(key, d.pos as usize) {
             paused += 1;
@@ -240,7 +255,7 @@ fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
         );
     });
     assert_eq!(
-        told(&inbox),
+        inbox.told(),
         ["The connection between you and Cy can’t keep up. Decks may pause."]
     );
     Ok(())
@@ -248,7 +263,7 @@ fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
 
 #[test]
 fn a_frozen_clock_blames_nobody() -> Result<()> {
-    let (mut c, _, inbox) = settled(OWNER)?;
+    let (mut c, _, mut inbox) = settled(OWNER)?;
     for n in 10..13 {
         let key = select(&mut c, OWNER, 0, n)?;
         publish(&mut c, key, 0..5)?;
@@ -260,9 +275,9 @@ fn a_frozen_clock_blames_nobody() -> Result<()> {
         line("room: the clock itself stood still for 2.0 s");
         let why = line("room: paused deck 1: ");
         assert!(why.ends_with("the clock itself stood still just before"));
-        run(&mut c, 6, false)?;
+        inbox.run(&mut c, 6, false)?;
     }
-    assert_eq!(told(&inbox), [""; 0]);
+    assert_eq!(inbox.told(), [""; 0]);
     Ok(())
 }
 

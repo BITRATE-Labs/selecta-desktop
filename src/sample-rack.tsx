@@ -36,6 +36,7 @@ export function selectedPad(s: Snapshot, index: number) {
     room,
     shared,
     slots,
+    nameLimit: group && (group.network?.minor ?? 24) < 24 ? 32 : 120,
     index,
     page,
     assigned,
@@ -150,7 +151,7 @@ export function SampleActions({
         <input
           aria-label="Sample name"
           data-id="cut-name"
-          maxLength={32}
+          data-hint={name || undefined}
           placeholder="Pad name"
           disabled={unavailable}
           value={name}
@@ -289,6 +290,7 @@ export function SampleRack({
             return (
               <button
                 data-id={"target-" + slot}
+                data-hint={pad?.name}
                 key={slot}
                 disabled={pending}
                 aria-pressed={index === slot}

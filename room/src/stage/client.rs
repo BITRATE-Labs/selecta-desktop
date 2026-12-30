@@ -68,6 +68,13 @@ impl Stall {
         self.behind = 0;
     }
 }
+struct LocalSource {
+    // Dropping this handle cancels this exact job, even for repeated loads of one file.
+    _interest: Interest,
+    preview: Option<LoadJob>,
+    problem: Option<&'static str>,
+}
+
 struct Client {
     library_mail: Arc<Mutex<LibraryMail>>,
     studio_sent: [Option<StudioReport>; DECKS],
@@ -103,7 +110,7 @@ struct Client {
     issued: [u64; DECKS],
     approved: BTreeMap<u64, (Id, bool)>,
     sample_offers: BTreeMap<u64, Arc<Clip>>,
-    authorized: HashMap<Key, (Interest, Option<LoadJob>)>,
+    authorized: HashMap<Key, LocalSource>,
     sources: Clips,
     /// Approved sources whose files are still coming from a linked computer.
     streams: HashMap<Key, supply::Stream>,
@@ -823,7 +830,15 @@ impl Client {
                 let c = match c {
                     Ok(c) => c,
                     Err(e) => {
-                        self.notice(format!("Could not prepare your track ({e})"));
+                        let problem = crate::library::file_problem(&e);
+                        if let Some(source) = self.authorized.get_mut(&key) {
+                            source.problem = problem;
+                        }
+                        if let Some(reason) = problem {
+                            self.notice(reason);
+                        } else {
+                            self.notice(format!("Could not prepare your track ({e})"));
+                        }
                         return link.control.send(&Msg::Failed(key, String::new()));
                     }
                 };

@@ -25,9 +25,26 @@ impl Desk {
     }
 
     pub(super) fn cover_image(self: &Arc<Self>, v: &Value) -> Result<Value> {
-        let row = self.lib.lookup(field::<Id>(v, "id")?)?;
-        let image = embedded_cover(&row.path).and_then(|data| crate::art::data_url(&data));
-        Ok(image.map_or(Value::Null, Value::String))
+        let size = if v["size"] == "list" {
+            crate::art::Size::List
+        } else {
+            crate::art::Size::Deck
+        };
+        let data = if let Some(epoch) = v["epoch"].as_u64() {
+            let key = v["id"].as_str().context("Missing library row")?;
+            if v["jacket"] == true {
+                self.jacket(key, epoch, size)?
+            } else {
+                crate::art::cover(&self.linked_cover_path(key, epoch)?, size)
+            }
+        } else {
+            let row = self.lib.lookup(field::<Id>(v, "id")?)?;
+            ensure!(available_file(&row.path), "This file is unavailable");
+            crate::art::cover(&row.path, size)
+        };
+        Ok(data
+            .and_then(|data| crate::art::data_url(&data))
+            .map_or(Value::Null, Value::String))
     }
 
     pub(super) fn read_spectrum(self: &Arc<Self>, v: &Value) -> Result<Value> {

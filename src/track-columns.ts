@@ -1,6 +1,8 @@
 // What the list writes in a track's title, format and colour. No DOM, so node
 // tests import it.
 import type { Song } from "./api";
+import { splitMixTitle } from "./track-lineage.ts";
+import { displayed, creditOf } from "./display-credits.ts";
 
 type Row = Pick<Song, "path" | "meta">;
 // Best first among equals. ALAC and AAC share their file names.
@@ -92,4 +94,22 @@ export function shownTitle({ title, meta }: Pick<Song, "title" | "meta">) {
   return !mix || words(title).includes(words(mix).replace(/^ +$/, ""))
     ? title
     : title + " (" + mix + ")";
+}
+
+type TitleSource = Pick<Song, "title" | "artist" | "meta">;
+const parts = new WeakMap<
+  TitleSource,
+  { title: string; mix?: string; result: ReturnType<typeof splitMixTitle> }
+>();
+
+// The unsplit title remains the search, copy matching and edit value.
+export function titleParts(song: TitleSource) {
+  const view = displayed(song);
+  const { title, meta } = view,
+    mix = meta?.Mix || creditOf(song).versionLabel;
+  const old = parts.get(view);
+  if (old && old.title === title && old.mix === mix) return old.result;
+  const result = splitMixTitle(shownTitle(view), mix);
+  parts.set(view, { title, mix, result });
+  return result;
 }

@@ -248,6 +248,7 @@ function ColumnHeaders({
 
 export const CrateRows = memo(function CrateRows({
   pane,
+  favorites,
   reasons,
   badges,
   dropMatches,
@@ -427,6 +428,7 @@ export const CrateRows = memo(function CrateRows({
     actions(t, here(e), playlist ? position(pos) : undefined, bulk);
   };
   const view = {
+    favorites,
     reasons,
     badges,
     dropMatches,

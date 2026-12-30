@@ -328,19 +328,6 @@ header button[data-id="visuals"][aria-expanded="true"]:hover {
   object-fit: contain;
   pointer-events: none;
 }
-.vjDesk .streamListener label.check {
-  margin: 0;
-}
-.vjDesk .streamListener {
-  display: flex;
-  gap: 0.8rem;
-  align-items: center;
-  flex-wrap: wrap;
-  margin: 0;
-}
-.streamListener small {
-  color: var(--muted);
-}
 .vjBank {
   overflow: auto;
   display: grid;

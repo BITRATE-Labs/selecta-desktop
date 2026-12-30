@@ -117,7 +117,7 @@ export function App({
 }) {
   const trackMenu = useTrackMenu();
   const [s, set] = useState<Snapshot>();
-  const collection = useLibrary();
+  const collection = useLibrary(s);
   const { lib: collectionLibrary, library } = collection;
   const lib = usePlayableLibrary(
     collectionLibrary,

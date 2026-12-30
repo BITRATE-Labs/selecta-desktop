@@ -11,6 +11,17 @@ import { component } from "./component.mjs";
 
 const strip = streamLayout.zones.find((z) => z.content === "waveform");
 assert.ok(strip);
+for (const limits of [
+  { waveRows: 0 },
+  { waveRows: 2.5 },
+  { waveRows: 9 },
+  { waveRows: null },
+  { waveAlign: "side" },
+])
+  assert.throws(
+    () => parseLayout({ zones: [{ ...strip, ...limits }] }),
+    /wave(Rows|Align)/,
+  );
 const legacy = { id: strip.id, content: strip.content, rect: strip.rect };
 assert.equal(parseLayout({ zones: [legacy] }).zones[0].waveStyle, "standard");
 assert.equal(
@@ -64,7 +75,7 @@ await component(
       const spec={
         size:[width,screen.height],deck_colors:colors,zones:[{
           ...${JSON.stringify(strip)},rect:${JSON.stringify(strip.rect)}.map(n=>n*scale),
-          titles:"audible", ...zone,
+          titles:"audible",waveAlign:"fill",waveRows:2, ...zone,
         }]
       };
       const key=JSON.stringify(spec);
@@ -93,11 +104,12 @@ await component(
       cornerMark(ctx,layout,0,{playing:false,energy:0,bass:0,pulse:0});
       const pixel=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
       const marker=pixel(width/2,z.y+z.h/2);
+      const rows=[.125,.375,.625,.875].map(k=>pixel(width/2,z.y+z.h*k).slice(0,3).every(x=>x===255));
       const accents=[.25,.75].map(k=>pixel(width*.013,z.y+z.h*k));
       const sample=ctx.getImageData(width*.54,z.y,width*.38,z.h).data;
       let trace=0;
       for(let i=0;i<sample.length;i+=4) trace=(trace*31+sample[i])|0;
-      return {words,images,marker,trace,accents};
+      return {words,images,marker,trace,accents,rows};
     };
     window.peakMark=()=>{
       const layout=parseLayout({zones:[${JSON.stringify(strip)}]});
@@ -132,7 +144,7 @@ await component(
       };
       const decks=packet.decks.slice(0,2).map((d,index)=>({
         ...d,index,bins:bins[index],heard:true,onAir:true,privateTrack:false,
-        title:"Example title ".repeat(7)+index, dj:"Example credit ".repeat(3)+index
+        title:"Example title ".repeat(7)+index, artist:"Example credit ".repeat(3)+index,dj:"Host"
       }));
       function tick(at,width=z.w){
         words=[];
@@ -149,7 +161,7 @@ await component(
         steady &&= next.length===(custom?2:6) && next.every((word,i)=>word===labels[i]);
       }
       const work={first,reads,pixels,steady};
-      Object.assign(decks[0],{title:"New title",dj:"Two"});
+      Object.assign(decks[0],{title:"New title",artist:"Two"});
       const changed=tick(1000);
       decks[0].privateTrack=true;
       const hidden=tick(1033);
@@ -235,6 +247,37 @@ await component(
       deviceScaleFactor: 1,
       mobile: false,
     });
+    const fixed = (decks, waveAlign = "bottom") =>
+      paint({ decks, zone: { waveRows: 4, waveAlign } });
+    const one = await fixed([{}]);
+    const two = await fixed(decks);
+    assert.deepEqual(one.rows, [false, false, false, true]);
+    assert.deepEqual(two.rows, [false, false, true, true]);
+    assert.deepEqual(one.images[0].slice(0, 2), two.images[0].slice(0, 2));
+    assert.deepEqual((await fixed(decks, "top")).rows, [
+      true,
+      true,
+      false,
+      false,
+    ]);
+    assert.deepEqual((await fixed(decks, "center")).rows, [
+      false,
+      true,
+      true,
+      false,
+    ]);
+    assert.deepEqual((await fixed([{}, {}, {}, {}])).rows, [
+      true,
+      true,
+      true,
+      true,
+    ]);
+    assert.deepEqual((await fixed([{}, { private: true }, {}, {}])).rows, [
+      false,
+      true,
+      true,
+      true,
+    ]);
     const solo = await paint({ decks, zone: { waveStyle: "stream", deck: 2 } });
     assert.deepEqual(texts(solo), [decks[1].title]);
     assert.equal(solo.images.length, 1);
@@ -266,7 +309,7 @@ await component(
     assert.deepEqual(texts(crowded), ["Track 2", "Track 3"]);
     const long = await paint({ decks: [{ title: "Long title ".repeat(16) }] });
     assert.ok(
-      long.words[0].text.endsWith("…") && long.words[0].right < 1280 * 0.35,
+      long.words[0].text.endsWith("…") && long.words[0].right < 1280 * 0.46,
     );
     for (const options of [
       { master: 0 },

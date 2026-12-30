@@ -16,6 +16,8 @@ import { saveTags, type LocalTags } from "./local-tags";
 import { cues } from "./markers";
 import { gridHint } from "./room-cues";
 import { audioFormat, shownTitle } from "./track-columns";
+import { creditOf } from "./display-credits";
+import { splitMixTitle } from "./track-lineage";
 import "./tag-review.css";
 
 export const OpenTags = createContext<((tracks: Song[]) => void) | null>(null);
@@ -347,6 +349,10 @@ export function useTrackInfo({
     }
   }
   const changed = preferencesChanged(song, original, defaults);
+  const mixes = splitMixTitle(
+    shownTitle({ title, meta: song.meta }),
+    song.meta?.Mix || creditOf(song).versionLabel,
+  ).versions;
 
   function sourceInfo() {
     return (
@@ -476,6 +482,11 @@ export function useTrackInfo({
     >
       {!editor && sourceInfo()}
       {suggestions()}
+      {!!mixes.length && (
+        <div className="tagMix">
+          <small>Mix</small> {mixes.join(" · ")}
+        </div>
+      )}
       <label>
         Title
         <input

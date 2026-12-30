@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decorate } from "../src/music.ts";
 import { positions } from "../src/track-order.ts";
-import { audioFormat, shownTitle, trackColor } from "../src/track-columns.ts";
+import {
+  audioFormat,
+  shownTitle,
+  titleParts,
+  trackColor,
+} from "../src/track-columns.ts";
 
 test("format shows the codec with its bitrate or rate, best first", () => {
   const row = (path, Kind, BitRate, SampleRate, BitsPerSample) => ({
@@ -72,6 +77,71 @@ test("a mix name kept apart is in the title once", () => {
   assert.equal(title("Viper", "VIP"), "Viper (VIP)");
   for (const none of [undefined, "", " ", "-"])
     assert.equal(title("Dawn", none), "Dawn");
+});
+
+test("only plain original and extended labels disappear from the list", () => {
+  for (const [title, mix, base, versions, detail] of [
+    ["North (Original Mix)", "", "North", ["Original Mix"], ""],
+    ["North [EXTENDED MIX]", "", "North", ["EXTENDED MIX"], ""],
+    ["North", "extended mix", "North", ["extended mix"], ""],
+    ["North - Extended Mix", "Extended Mix", "North", ["Extended Mix"], ""],
+    ["North Extended Mix", "Extended Mix", "North", ["Extended Mix"], ""],
+    ["North Extended Mix", "", "North Extended Mix", [], ""],
+    [
+      "North (At Last) (Example Extended Mix)",
+      "Extended Mix",
+      "North (At Last)",
+      ["Example Extended Mix"],
+      " (Example Extended Mix)",
+    ],
+    [
+      "North [Example Edit] (Delta Remix) (Original Mix)",
+      "",
+      "North",
+      ["Example Edit", "Delta Remix", "Original Mix"],
+      " (Example Edit) (Delta Remix)",
+    ],
+    [
+      "North (At Last)",
+      "Alternate take",
+      "North (At Last)",
+      ["Alternate take"],
+      " (Alternate take)",
+    ],
+    [
+      "North (feat. Example) (VIP)",
+      "",
+      "North (feat. Example)",
+      ["VIP"],
+      " (VIP)",
+    ],
+    [
+      "North (Return) - Festival Edit",
+      "",
+      "North (Return)",
+      ["Festival Edit"],
+      " (Festival Edit)",
+    ],
+    ["North (Instrumental)", "", "North", ["Instrumental"], " (Instrumental)"],
+    ["North (I Wait)", "", "North (I Wait)", [], ""],
+    ["North (Original Mix) Again", "", "North (Original Mix) Again", [], ""],
+    ["North (feat. Night Mix)", "", "North (feat. Night Mix)", [], ""],
+    ["North [Original Mix)", "", "North [Original Mix)", [], ""],
+    ["(Extended Mix)", "", "(Extended Mix)", [], ""],
+  ]) {
+    const song = { title, artist: "Example", meta: { Mix: mix } };
+    const saved = JSON.stringify(song);
+    assert.deepEqual(
+      titleParts(song),
+      { title: base, versions, detail },
+      title,
+    );
+    assert.equal(JSON.stringify(song), saved);
+    if (versions.length)
+      assert.ok(
+        shownTitle(song).toLowerCase().includes(versions[0].toLowerCase()),
+      );
+  }
 });
 
 test("a track is from its first linked library, or else from a folder", () => {

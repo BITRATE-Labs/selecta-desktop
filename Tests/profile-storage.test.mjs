@@ -42,6 +42,7 @@ function storage(initial = {}) {
 const driver = spec.outputPrefix + "USB Audio";
 const phrase = spec.phrasePrefix + "af".repeat(32);
 const ui = {
+  "selecta.favoriteTracks.v1": '["track-b"]',
   "selecta.hiddenTracks.v1": '["track-a"]',
   "selecta-setup-v1": "done",
   "selecta-room-name": "DJ",
@@ -94,6 +95,7 @@ const excluded = [
   "selecta-desktop.desk.2",
   "selecta-desktop.desk.2.other.mode",
   "selecta.hiddenTracks.v1.extra",
+  "selecta.favoriteTracks.v1.extra",
   "selecta.unknown",
   "unrelated",
   "__proto__",
@@ -136,6 +138,11 @@ test("duplicate keeps personal preferences and copies playlist views only on req
   assert.deepEqual(copy.entries(), complete);
   copy.setItem("selecta-room-name", "Another DJ");
   copy.removeItem("selecta.hiddenTracks.v1");
+  copy.removeItem("selecta.favoriteTracks.v1");
+  assert.equal(
+    source.getItem("selecta.favoriteTracks.v1"),
+    ui["selecta.favoriteTracks.v1"],
+  );
   assert.equal(source.getItem("selecta-room-name"), "DJ");
   assert.equal(
     source.getItem("selecta.hiddenTracks.v1"),
@@ -172,6 +179,7 @@ test("changing profiles carries track edits and removals while keeping each play
     '[["track-a",{"key":"3A"}]]',
   );
   assert.equal(fresh.getItem("selecta.hiddenTracks.v1"), null);
+  assert.equal(fresh.getItem("selecta.favoriteTracks.v1"), null);
   installTrackStorage(original, {});
   assert.deepEqual(original.entries(), {
     ...ui,

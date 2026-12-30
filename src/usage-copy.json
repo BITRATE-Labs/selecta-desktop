@@ -1,4 +1,4 @@
 {
-  "windows": "Sends playback, clicks, room joins and errors to PostHog with your DJ name, account and network address.",
-  "web": "Sends playback, clicks, room joins and errors to PostHog with your network address. Linked to your account when signed in."
+  "windows": "Sends playback, clicks, room joins, library counts and errors to PostHog with your DJ name, account and network address.",
+  "web": "Sends playback, clicks, room joins, library counts and errors to PostHog with your network address. Linked to your account when signed in."
 }

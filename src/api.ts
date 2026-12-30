@@ -105,7 +105,8 @@ export function waveDeck(d: Deck, progress?: Loading | null): Deck {
     !progress ||
     d.id !== progress.id ||
     !progress.frames ||
-    (!progress.waiting && (progress.failed || d.length > 0))
+    progress.failed ||
+    (!progress.waiting && d.length > 0)
   )
     return d;
   return { ...d, pos: progress.focus, length: progress.frames };

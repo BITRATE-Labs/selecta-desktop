@@ -2,7 +2,7 @@ import { useState } from "react";
 import { scenes } from "./shader/scenes";
 import { editZones, moveLayer } from "./visual-geometry";
 import { LayerMixFields, LayerVisibility } from "./visual-layer-fields";
-import { layersOf, type VisualScene } from "./visual-show";
+import { layerName, layersOf, type VisualScene } from "./visual-show";
 import type { VisualDesk } from "./visuals-control";
 import "./visual-mixer.css";
 
@@ -30,6 +30,9 @@ function source(z: Layer, current?: string) {
       id === "auto" ? current && scenes[current]?.name : scenes[id]?.name;
     return name ? "Shader · " + name : "Shader · Director";
   }
+  if (z.content === "last-track") return "Ticker";
+  if (z.content === "starting-soon") return "Text";
+  if (z.content === "room-code") return z.join ? "OpenDex" : "Watch";
   const kind = z.content[0].toUpperCase() + z.content.slice(1);
   return z.content === "clip" || z.content === "image"
     ? kind + " · " + z.src
@@ -55,7 +58,10 @@ export function LayerMixer({ desk }: { desk: VisualDesk }) {
   const { draft, edit, stopAuto, patch, warn } = desk;
   const [focus, select] = useState("");
   const layers = layersOf(draft).reverse();
-  const picked = layers.find((z) => z.id === focus) ?? layers[0];
+  const picked =
+    layers.find((z) => z.id === focus) ??
+    layers.find((z) => !z.bypassed && z.opacity !== 0) ??
+    layers[0];
   function update(layer: Layer, change: Partial<Layer>, undo = true) {
     try {
       const layout = editZones(draft, [layer.id], change);
@@ -97,11 +103,11 @@ export function LayerMixer({ desk }: { desk: VisualDesk }) {
               <button
                 aria-pressed={picked === z}
                 onClick={() => select(z.id)}
-                data-hint={[z.id, description, mask]
+                data-hint={[layerName(z), description, mask]
                   .filter(Boolean)
                   .join(" · ")}
               >
-                <b>{z.id}</b>
+                <b>{layerName(z)}</b>
                 <span>
                   {description}
                   {mask && <small>{mask}</small>}
@@ -113,7 +119,11 @@ export function LayerMixer({ desk }: { desk: VisualDesk }) {
           );
         })}
       </ol>
-      <div className="vjMixFields" role="group" aria-label={"Mix " + picked.id}>
+      <div
+        className="vjMixFields"
+        role="group"
+        aria-label={"Mix " + layerName(picked)}
+      >
         <LayerMixFields
           key={picked.id}
           layer={picked}

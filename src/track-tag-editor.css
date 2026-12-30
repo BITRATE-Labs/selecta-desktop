@@ -202,10 +202,7 @@ dialog:has(> .personalTags) {
   height: 6px;
   vertical-align: 1px;
 }
-.cell.trackCell:has(.tagChips) {
-  container: track-title / inline-size;
-}
-@container track-title (max-width: 300px) {
+@container track-title (max-width: 360px) {
   .tagChips > span {
     padding: 0;
     background: none;
@@ -222,8 +219,10 @@ dialog:has(> .personalTags) {
   }
 }
 .cell.trackCell .tagChips {
-  margin-right: 6px;
-  max-width: 42%;
+  min-width: 0;
+  max-width: 32%;
+  flex-shrink: 2;
+  overflow: hidden;
 }
 .tagReview .trackTagsButton {
   justify-self: start;

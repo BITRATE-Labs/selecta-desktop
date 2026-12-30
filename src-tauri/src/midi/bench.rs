@@ -31,6 +31,14 @@ pub(super) struct Check {
     external: [bool; selecta_engine::DECKS],
     jumps: JumpCheck,
 }
+fn report_source(model: Model) -> String {
+    let name = model.name();
+    match model {
+        Model::Denon(_) => format!("Denon DJ {name} MIDI"),
+        Model::XdjAz => format!("{name} MIDI E1"),
+        _ => format!("DDJ-{name} MIDI E1"),
+    }
+}
 impl Check {
     fn new(model: Model, offsets: [[i16; 8]; 2]) -> Self {
         let mut decoder = Mapping::default();
@@ -58,7 +66,7 @@ impl Check {
     }
     pub(super) fn read(&mut self, msg: &[u8]) {
         let [status, n, value] = *msg else { return };
-        if !matches!(status & 0xf0, 0x80 | 0x90 | 0xb0) || n >= 128 || value >= 128 {
+        if !matches!(status & 0xf0, 0x80 | 0x90 | 0xb0 | 0xe0) || n >= 128 || value >= 128 {
             return;
         }
         if self.model == Model::Flx10
@@ -69,10 +77,15 @@ impl Check {
             self.external[usize::from(status & 3)] = n == 86;
         }
         let g = self.decoder.parse("test", msg);
+        if let Some((deck, "layer")) = g.as_ref().and_then(|g| g.target.split_once('.'))
+            && let Some(p) = deck_side(deck)
+        {
+            self.decoder.routing.layer(p);
+        }
         self.count += 1;
         self.actions += u64::from(g.is_some());
         let key = if status < 0x90 { status + 16 } else { status };
-        self.seen.insert((key, n));
+        self.seen.insert((key, if key >= 0xe0 { 0 } else { n }));
         self.jumps
             .read(key, n, status >= 0x90 && value > 0, g.is_some());
         if self.rows.len() == LIMIT {
@@ -197,14 +210,10 @@ impl Midi {
                 fs::create_dir_all(&folder)?;
                 let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
                 let name = model.name();
-                let label = if model == Model::XdjAz {
-                    name.to_owned()
-                } else {
-                    format!("DDJ-{name}")
-                };
+                let source = report_source(model);
                 let path = folder.join(format!("{name}-{now}.json"));
                 let file = fs::File::create_new(&path)?;
-                let report = json!({"source":format!("{label} MIDI E1"),"simulated":!desk.qa.is_empty(),
+                let report = json!({"source":source,"simulated":!desk.qa.is_empty(),
                     "version":env!("CARGO_PKG_VERSION"),"count":count,"actions":actions,"unique":unique,
                     "dropped":count-rows.len() as u64,"rows":rows,"jumps":jumps,"meters":meters,"key_step":key_step});
                 use std::io::Write;

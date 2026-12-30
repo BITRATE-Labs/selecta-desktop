@@ -85,10 +85,22 @@ export async function checkLayerEdit({ suite, desk, open, asked, says }) {
   await e(
     `(()=>{const el=${display}; el.value="mix";el.dispatchEvent(new Event("change",{bubbles:true}))})()`,
   );
-  await expect(background + '.value==="0.75"');
+  await expect(background + '.value==="0"');
+  for (const [name, value] of [
+    ["Alignment", "bottom"],
+    ["Max rows", "4"],
+  ]) {
+    const target = field(name, "select");
+    await e(
+      `(()=>{const el=${target};el.value="${value}";el.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+    );
+    await expect(target + '.value==="' + value + '"');
+  }
   await e(
     background + '.scrollIntoView({block:"center"});' + background + ".focus()",
   );
+  await key("End");
+  await expect(background + '.value==="1"');
   await key("Home");
   await expect(background + '.value==="0"');
   await expect(field("Opacity", "input") + '.value==="1"');
@@ -114,7 +126,13 @@ export async function checkLayerEdit({ suite, desk, open, asked, says }) {
   desk.library = saved.library;
   const draft = saved.library.simple.draft;
   same(draft.cornerMark, false);
-  same(draft.zones[1], { ...strip, waveStyle: "mix", waveBackground: 0 });
+  same(draft.zones[1], {
+    ...strip,
+    waveStyle: "mix",
+    waveBackground: 0,
+    waveAlign: "bottom",
+    waveRows: 4,
+  });
   same(
     draft.zones.map((z) => z.content),
     ["blank", "waveform", "mark"],
@@ -139,8 +157,9 @@ export async function checkLayerEdit({ suite, desk, open, asked, says }) {
   same(await selected(), ["Selecta"]);
   same(draft.zones[2].rect[2], await width());
   await expect(picture("moved"));
-  await click(".vlMultiple");
-  await click(row("strip"));
+  await e(
+    `document.querySelector('${row("strip")}').dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))`,
+  );
   await key("Backspace");
   await expect(
     'document.querySelector("dialog[open] p")?.textContent.includes("Selecta, strip")',
@@ -148,7 +167,6 @@ export async function checkLayerEdit({ suite, desk, open, asked, says }) {
   await click(dialog + " .line button:first-child");
   await expect(closed);
   same(await selected(), ["strip", "Selecta"]);
-  await click(".vlMultiple");
   await click(row("Selecta"));
   await resize(760, 400);
   await press(".vlInspector", "Remove layer");

@@ -1,5 +1,5 @@
 import { useColumns } from "./use-columns";
-import { useHidden } from "./use-hidden";
+import { useFavorites, useHidden } from "./use-hidden";
 import { firstVisible } from "./queue-pick";
 import { masterAdditions } from "./master-playlist";
 import { reviews } from "./grid-review";
@@ -196,7 +196,10 @@ function usePaneSettings({
   const pick = useCallback(
     (source: string) =>
       update({
-        ...(source === "hidden" && { ...clearBrowseFilters, search: "" }),
+        ...((source === "hidden" || source === "favorites") && {
+          ...clearBrowseFilters,
+          search: "",
+        }),
         source,
         selected: "",
         occurrence: undefined,
@@ -246,7 +249,7 @@ function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
     p.source.startsWith("room:") ||
     historyKey(p.source) ||
     catalog.byList.has(p.source) ||
-    ["all", "local", "recommended", "hidden"].includes(p.source) ||
+    ["all", "local", "recommended", "favorites", "hidden"].includes(p.source) ||
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
     (p.source === "demo" && lib.demos.length > 0) ||
     catalog.hasSource(p.source) ||
@@ -265,23 +268,22 @@ function resolveSource(props: PanelProps, p: Shelf, computer: boolean) {
       : "all";
 }
 
-function useRecovery(
+function usePersonalTracks(
   { lib, room }: PanelProps,
-  source: string,
-  hidden: ReturnType<typeof useHidden>,
+  list: ReturnType<typeof useHidden> | undefined,
 ) {
   const { lists } = useComputers();
   return useMemo(() => {
-    if (source !== "hidden") return;
+    if (!list) return;
     // Recover from the original recordings and already-open sources. Never
     // fetch somebody else's library just to show this list.
-    return hidden.recover([
+    return list.recover([
       lib.songs,
       lib.beatport?.tracks ?? [],
       ...Array.from(room.sources.values(), (s) => s.tracks),
       ...Object.values(lists).map((list) => list.songs),
     ]);
-  }, [source, lib, room, lists, hidden]);
+  }, [lib, room.sources, lists, list]);
 }
 
 function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
@@ -298,9 +300,18 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     catalog.items,
   );
   const hidden = useHidden(lib);
-  const recovery = useRecovery(props, p.source, hidden);
+  const favorites = useFavorites(lib);
+  const personal = usePersonalTracks(
+    props,
+    p.source === "hidden"
+      ? hidden
+      : p.source === "favorites"
+        ? favorites
+        : undefined,
+  );
+  const recovery = p.source === "hidden" ? personal : undefined;
   const history = useHistorySource(p.source, catalog.items);
-  const listed = remote ?? machine ?? vault ?? recovery ?? history;
+  const listed = remote ?? machine ?? vault ?? personal ?? history;
   const keys = useMemo(
     () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
     [listed, camelot, localKeys],
@@ -325,6 +336,7 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     source,
     remote,
     hidden,
+    favorites,
     recovery,
     listed,
     vault,
@@ -571,7 +583,10 @@ function usePaneTracks(
     listed?.items ?? catalog.items,
     listed ? undefined : lib.catalog?.native_ids,
   );
-  const ordered = useRoomAudio(sorted, !listed && !source.endsWith("missing"));
+  const ordered = useRoomAudio(
+    sorted,
+    source === "favorites" || (!listed && !source.endsWith("missing")),
+  );
   const reviewVersion = useSyncExternalStore(
     reviews.subscribe,
     reviews.snapshot,

@@ -26,6 +26,12 @@ export function stageSnapshot(snapshot: Snapshot) {
     browserStage.listenerRoom = undefined;
     browserStage.listenerJoin = undefined;
   }
+  const layers = browserStage?.roomLayers;
+  if (layers) {
+    const current = publicListenerRoom(snapshot);
+    for (const venue of ["simple", "orbit"] as const)
+      if (layers[venue]?.room !== current) delete layers[venue];
+  }
   feed.snapshot = snapshot;
   feed.snapshotAt = performance.now();
 }

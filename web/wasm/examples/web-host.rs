@@ -576,7 +576,10 @@ impl Controls<'_> {
                     points: vec![(-350, 100), (40, -100), (350, 100)],
                     pinned: true,
                 }),
-                ["clear-pins"] => s.annotate(Annotation::ClearDrawings { all: true }),
+                ["clear-pins"] => s.annotate(Annotation::ClearDrawings {
+                    all: true,
+                    include_pinned: false,
+                }),
                 ["unpin", id] => s.annotate(Annotation::SetPin {
                     id: id.parse()?,
                     pinned: false,

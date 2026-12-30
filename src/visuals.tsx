@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMonitorRate, setMonitorRate } from "./stage-live-monitor";
 import { VisualLayout } from "./visual-layout";
@@ -15,7 +15,8 @@ import { ProgramMonitor } from "./visual-outputs";
 import { validMedia } from "./visual-show";
 import { StopSpout } from "./spout-controls";
 import { CameraButton, CameraProblem } from "./camera-controls";
-import { browserCapture, hasCapture } from "./visual-capture";
+import { browserCapture } from "./visual-capture";
+import { sceneLayers } from "./visual-scenes";
 import { useVisuals, type VisualDesk } from "./visuals-control";
 import { VisualSwitcher } from "./visuals-switcher";
 import { LightingPanel, useLighting } from "./lighting-panel";
@@ -57,81 +58,90 @@ function StopSharing({ desk }: { desk: VisualDesk }) {
       className="vjStopWindow"
       disabled={desk.pending}
       onClick={desk.stopSharing}
+      aria-label="Stop sharing window"
+      data-hint="Stop sharing window"
     >
-      Stop sharing window
+      <Icon name="stopSharing" />
+      <span>Stop sharing window</span>
+    </button>
+  );
+}
+
+function BrowserTake({
+  desk,
+  capture,
+}: {
+  desk: VisualDesk;
+  capture: NonNullable<ReturnType<typeof browserCapture>>;
+}) {
+  const { active, draft, publish, stopAuto, warn } = desk;
+  if (!desk.open) return null;
+  const { present } = sceneLayers(draft);
+  const window = present.has("window");
+  const camera = present.has("webcam");
+  return (
+    <button
+      key="capture"
+      type="button"
+      className="vjTake"
+      data-agent-secret
+      disabled={!active}
+      onClick={(e) => {
+        stopAuto();
+        try {
+          const grant = capture.authorize(e.nativeEvent, desk.venue, draft);
+          void publish(draft, undefined, desk.venue, grant);
+        } catch (error) {
+          warn(
+            error instanceof Error
+              ? error.message
+              : "Review Preview before Take.",
+          );
+        }
+      }}
+    >
+      {window && camera
+        ? "Take camera and window"
+        : window
+          ? "Take and share window"
+          : "Take and show camera"}
     </button>
   );
 }
 
 function Take({ desk }: { desk: VisualDesk }) {
-  const {
-    active,
-    auto,
-    edited,
-    draft,
-    newWindow,
-    newWebcam,
-    newSpout,
-    publish,
-    stopAuto,
-    warn,
-  } = desk;
-  if (!edited || auto) return null;
+  const { active, auto, edited, draft, listener, publish, stopAuto, warn } =
+    desk;
+  if (!edited || (auto && !listener.pending)) return null;
   const capture = browserCapture();
-  if (capture && hasCapture(draft)) {
-    if (!desk.open) return null;
-    const window = hasCapture(draft, "window");
-    const camera = hasCapture(draft, "webcam");
-    return (
-      <button
-        key="capture"
-        type="button"
-        className="vjTake"
-        data-agent-secret
-        disabled={!active}
-        onClick={(e) => {
-          stopAuto();
-          try {
-            const grant = capture.authorize(e.nativeEvent, desk.venue, draft);
-            void publish(draft, undefined, desk.venue, grant);
-          } catch (error) {
-            warn(
-              error instanceof Error
-                ? error.message
-                : "Review Preview before Take.",
-            );
-          }
-        }}
-      >
-        {window && camera
-          ? "Take camera and window"
-          : window
-            ? "Take and share window"
-            : "Take and show camera"}
-      </button>
-    );
-  }
+  const { present } = sceneLayers(draft);
+  if (capture && (present.has("webcam") || present.has("window")))
+    return <BrowserTake desk={desk} capture={capture} />;
+  const spout = desk.newSpout(draft);
+  const webcam = desk.newWebcam(draft);
   return (
     <button
       type="button"
       className="vjTake"
-      data-agent-secret={desk.listener.pending || newSpout(draft) || undefined}
+      data-agent-secret={listener.pending || spout || undefined}
       disabled={!active}
       onClick={(e) => {
         stopAuto();
-        if (newSpout(draft) && !e.nativeEvent.isTrusted)
+        if (listener.pending && !e.nativeEvent.isTrusted)
+          return warn("Choose Take to update the room code.");
+        if (spout && !e.nativeEvent.isTrusted)
           return warn("Choose Take to show the Spout input.");
-        if (newWebcam(draft) && !e.nativeEvent.isTrusted)
+        if (webcam && !e.nativeEvent.isTrusted)
           return warn("A webcam layer needs your own Take.");
         void publish(draft);
       }}
       data-hint="Send Preview to Program"
     >
-      {newWindow(draft)
+      {desk.newWindow(draft)
         ? "Take & share window"
-        : newWebcam(draft)
+        : webcam
           ? "Take & show webcam"
-          : newSpout(draft)
+          : spout
             ? "Take & show Spout"
             : "Take"}
     </button>
@@ -299,6 +309,10 @@ function Panels({
   const { desk, previewRate, page } = workspace;
   const { base, loaded, draft, edit, selected } = desk;
   const { data } = desk.library;
+  const media = useMemo(
+    () => (page === "layout" ? data.media.filter(validMedia) : []),
+    [page, data.media],
+  );
   if (!loaded || !base) return null;
   return (
     <>
@@ -322,7 +336,7 @@ function Panels({
           onChange={(layout) => edit({ draft: layout })}
           selected={selected}
           onSelect={(ids) => edit({ selected: ids })}
-          media={data.media.filter(validMedia)}
+          media={media}
         />
       )}
     </>
@@ -471,13 +485,17 @@ export function Visuals({
           <StreamControls venue={venue} close={() => showStream(false)} />,
           document.body,
         )}
-      {!open && <CameraButton />}
-      {!open && <StopSpout />}
-      {!open && <StopSharing desk={desk} />}
-      {loaded && !open && (
-        <div className="vjQuick">
-          <Controls desk={desk} />
-        </div>
+      {!open && (
+        <>
+          <CameraButton />
+          <StopSpout />
+          <StopSharing desk={desk} />
+          {loaded && (
+            <div className="vjQuick">
+              <Controls desk={desk} />
+            </div>
+          )}
+        </>
       )}
       {(open || loaded) &&
         createPortal(

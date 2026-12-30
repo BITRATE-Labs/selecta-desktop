@@ -6,11 +6,11 @@
   container-type: inline-size;
 }
 /* In short windows scroll the panel before the tiles can overlap the next row. */
-.vjMix ~ .vjVisuals {
+:is(.vjMix, .vjSceneControls) ~ .vjVisuals {
   flex: 1 1 auto;
   min-height: min-content;
 }
-.vjMix ~ .vjVisuals .vjTile {
+:is(.vjMix, .vjSceneControls) ~ .vjVisuals .vjTile {
   contain: size;
 }
 .vjMixHeader,

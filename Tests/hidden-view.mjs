@@ -133,6 +133,12 @@ try {
   await open();
   await click(header("mine-1"));
   assert.equal(await n(rows(0, 1)), 0);
+  assert.ok(
+    await e(
+      q(header("hidden")) +
+        ".closest('.sourcesWindow > .sourceItem:last-child')!==null",
+    ),
+  );
   await click(header("hidden"));
   await until("!!" + q(rows(0, 1)));
   assert.equal(await n(pane + ".song"), 1);

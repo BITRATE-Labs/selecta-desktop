@@ -46,6 +46,11 @@ type Cookie = [u8; 16];
 pub use selecta_engine::take::Playout;
 pub const BUFFER: u64 = Playout::Standard.frames();
 const MAX_LABEL: usize = 120;
+/// Sample names use the same label and length on the desk and room clock.
+pub fn sample_name(name: &str) -> String {
+    label(name, MAX_LABEL).trim().to_owned()
+}
+
 fn label(s: &str, n: usize) -> String {
     s.trim()
         .chars()

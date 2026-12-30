@@ -31,7 +31,8 @@ main header > * {
 header .brand {
   height: 100%;
   gap: 0;
-  padding-right: 0;
+  /* Keep the full hover and drag area when the version folds away. */
+  padding-inline-end: max(8px, 0.575rem);
   border: none;
   margin-right: 0;
 }
@@ -82,7 +83,6 @@ header .brand .webMark {
 header .brand .titleVersion {
   width: auto;
   padding: 0.25em 0.55em 0;
-  margin-right: 0.5em;
   font-size: 1.15rem;
   font-weight: 500;
   color: var(--muted);
@@ -244,35 +244,62 @@ header .deskSearch kbd {
     display: none;
   }
 }
-.presetPicker {
-  position: relative;
-  display: flex;
+header button.presetPicker {
+  display: inline-flex;
   align-items: center;
-  color: var(--ink);
-  margin-left: 4px;
-}
-.presetPicker svg {
-  position: absolute;
-  left: 7px;
-  pointer-events: none;
-}
-.presetPicker svg:last-child {
-  left: auto;
-  right: 5px;
-}
-.presetPicker select {
-  appearance: none;
-  width: 46px;
+  justify-content: center;
+  width: max-content;
+  min-width: 46px;
   height: 28px;
-  padding: 0;
-  font-size: 0;
+  padding: 0 5px;
+  margin-left: 4px;
+  gap: 4px;
+  background: var(--input, #0d1117);
+  border: 1px solid #394351;
+  color: var(--ink);
 }
-.presetPicker select:enabled:hover {
-  background: #353e4b;
-  border-color: #586575;
+header .presetPicker svg {
+  pointer-events: none;
+  flex-shrink: 0;
 }
-.presetPicker select:disabled ~ svg {
-  opacity: 0.47;
+header .presetPicker[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #1c3034;
+}
+header .presetPicker[aria-expanded="true"] > svg:last-child {
+  rotate: 180deg;
+}
+.menuList.presetMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  min-width: min(215px, 92vw);
+  border-radius: 5px;
+  color: var(--ink);
+}
+.menuList.presetMenu button {
+  min-height: 2.2em;
+  border-radius: 3px;
+  padding-inline: 10px;
+  gap: 10px;
+}
+.menuList.presetMenu button[aria-checked="true"] {
+  background: #193636;
+  color: var(--accent);
+}
+.menuList.presetMenu button:enabled:hover {
+  background: #303b49;
+}
+.menuList.presetMenu button:focus-visible {
+  outline-offset: -2px;
+}
+.presetMenu button svg {
+  flex: none;
+}
+.presetMenu button svg + svg {
+  margin-left: auto;
 }
 
 /* What gives way when the bar is full. Caption adds these one by one, in this
@@ -304,9 +331,6 @@ header[data-without~="words"] {
     white-space: normal;
     line-height: 1;
   }
-}
-.presetPicker option {
-  font-size: 1.15rem;
 }
 .menuTrigger {
   display: none;
@@ -391,8 +415,10 @@ header[data-without~="signs"] {
   & .brand .webMark {
     width: 38px;
   }
+  & .brand {
+    padding-inline-end: 8px;
+  }
   & .brand strong {
-    padding-right: 4px;
     font-size: min(1.55rem, 16px);
   }
   & .voiceMute {
@@ -429,7 +455,14 @@ header[data-without~="icons"] {
   & button.updateButton[data-id] {
     margin-right: 0;
   }
-  & button:is(.reactButton, .room, [data-id="visuals"], .vjStopWindow),
+  &
+    button:is(
+      .reactButton,
+      .room,
+      [data-id="visuals"],
+      .vjStopWindow,
+      .endSetButton
+    ),
   & button.updateButton[data-id],
   & .voiceBar .voiceMute,
   & .menuTrigger[class] {

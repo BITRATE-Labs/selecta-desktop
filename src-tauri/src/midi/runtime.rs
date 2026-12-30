@@ -422,14 +422,15 @@ impl Midi {
     }
     pub fn test_packets(&self, panel: Option<feedback::Panel>) -> Vec<[u8; 3]> {
         let Some(panel) = panel else { return vec![] };
-        let (model, sampler) = {
+        let (model, sampler, active) = {
             let state = self.state.lock();
             let Some(decoder) = state.flx.values().next() else {
                 return vec![];
             };
-            (decoder.model(), decoder.sampler())
+            (decoder.model(), decoder.sampler(), state.routing.active)
         };
         let mut lights = model.lights();
+        lights.active(active);
         lights.draw(panel, self.prefs(), sampler);
         lights.packets().to_vec()
     }
@@ -582,9 +583,16 @@ impl Midi {
                 let mut delay = Duration::from_millis(32);
                 if m.runtime.lock().lights {
                     let p = desk.feedback_panel();
-                    let sampler = m.state.lock().flx.values().any(profile::Decoder::sampler);
+                    let (sampler, active) = {
+                        let state = m.state.lock();
+                        (
+                            state.flx.values().any(profile::Decoder::sampler),
+                            state.routing.active,
+                        )
+                    };
                     let prefs = m.prefs();
                     let mut out = m.out.lock();
+                    out.lights.active(active);
                     match out.paint(p, prefs, sampler) {
                         Ok(next) => delay = next,
                         Err(e) => {

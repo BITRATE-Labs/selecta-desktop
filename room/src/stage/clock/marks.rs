@@ -43,10 +43,15 @@ impl Clock {
                 }
                 return;
             }
-            Annotation::ClearDrawings { all } => {
+            Annotation::ClearDrawings {
+                all,
+                include_pinned,
+            } => {
                 if (!all || moderator) && allow(&mut p.mark_edits, second, 12) {
                     self.remove_marks(|m| {
-                        (all || m.role == who) && m.message.drawing() && !m.message.pinned()
+                        m.message.drawing()
+                            && (all || m.role == who)
+                            && (!m.message.pinned() || (moderator && all && include_pinned))
                     });
                 }
                 return;

@@ -137,7 +137,15 @@ impl Edition {
 }
 fn compressed(index: &Index) -> Result<Arc<Vec<u8>>> {
     let mut writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    serde_json::to_writer(&mut writer, index)?;
+    #[derive(Serialize)]
+    struct Listing<'a> {
+        #[serde(flatten)]
+        index: &'a Index,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        covers: Vec<&'a str>,
+    }
+    let covers = index.artwork.keys().map(String::as_str).collect();
+    serde_json::to_writer(&mut writer, &Listing { index, covers })?;
     Ok(Arc::new(writer.finish()?))
 }
 fn overlay(

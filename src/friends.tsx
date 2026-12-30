@@ -195,7 +195,7 @@ function SignIn() {
             }
           }}
         >
-          {busy ? "Connecting…" : "Sign in with Google or Discord"}
+          {busy ? "Connecting…" : "Sign in to Selecta"}
         </button>
       )}
       {error && <p role="alert">{error}</p>}

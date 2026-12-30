@@ -109,8 +109,41 @@ try {
   same(
     await e(`(()=>{const preset=document.querySelector("[data-id=display-preset]");
       return [preset.getAttribute("aria-label"),preset.clientWidth>28&&preset.clientWidth<=50,
-        parseFloat(getComputedStyle(preset.selectedOptions[0]).fontSize)>0]})()`),
+        preset.querySelector("svg").getBoundingClientRect().width>0]})()`),
     ["Display preset", true, true],
+  );
+  const presetButton = 'document.querySelector("[data-id=display-preset]")';
+  await e(`${presetButton}.click()`);
+  await until('document.activeElement?.dataset.id==="display-preset-keyboard"');
+  same(
+    await e(
+      `[...document.querySelectorAll('.presetMenu:popover-open button')].map(b=>[b.textContent,b.querySelector("svg").getBoundingClientRect().width>0])`,
+    ),
+    [
+      ["Keyboard & Mouse", true],
+      ["Controller", true],
+      ["Practice", true],
+      ["Review", true],
+    ],
+  );
+  same(
+    await e(
+      `${presetButton}.querySelector("svg").getBoundingClientRect().width>0 && ${presetButton}.getAttribute("aria-expanded")==="true"`,
+    ),
+    true,
+  );
+  await shot("presets");
+  await key("ArrowUp");
+  same(await e("document.activeElement.dataset.id"), "display-preset-review");
+  await key("Home");
+  await key("ArrowDown");
+  same(
+    await e("document.activeElement.dataset.id"),
+    "display-preset-controller",
+  );
+  await key("Escape");
+  await until(
+    `document.activeElement===${presetButton} && !document.querySelector(".presetMenu:popover-open")`,
   );
   await e(`${titleSearch}.click()`);
   await until(`document.activeElement?.dataset.id==="quick-find"`);

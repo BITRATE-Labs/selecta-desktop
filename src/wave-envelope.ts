@@ -206,6 +206,15 @@ export function stackedBands(
 
 const share = (v: number, most = 1) => 255 * Math.min(most, v);
 
+// The signed trace leaves space between cycles. At ordinary playing zooms
+// we shade behind it with the same 12 ms window already used for colour.
+// The soft shoulder keeps the body visible without flattening the attacks.
+function rgbBody(now: Levels, tint: Levels, scale: number) {
+  if (!(now.low || now.mid || now.high)) return 0;
+  const rms = scale * Math.sqrt(tint.low ** 2 + tint.mid ** 2 + tint.high ** 2);
+  return Math.min(0.97, (2.14 * rms) / (1 + 0.94 * rms));
+}
+
 /** Rekordbox's RGB: bass drives red, mids green and treble blue. Each is
  * measured against the level of the whole moment, then clips, so a steady
  * mix goes pale and one band alone goes pure. Mids stop at 0.7. Fitted to
@@ -218,15 +227,18 @@ export function rgbColumn(
   scale = 1,
   bassSpan = 0,
   tintSpan = 0,
+  shade = false,
 ) {
   const all = linear(raw, first, end);
-  const height = Math.min(
-    1,
-    1.4 * scale * Math.sqrt(all.low ** 2 + all.mid ** 2 + all.high ** 2),
-  );
   // A colour needs about 12 ms of sound, or every wiggle gets its own.
   const from = Math.min(first, end - tintSpan);
   const tint = from < first ? linear(raw, from, end) : all;
+  const height = shade
+    ? rgbBody(all, tint, scale)
+    : Math.min(
+        1,
+        1.4 * scale * Math.sqrt(all.low ** 2 + all.mid ** 2 + all.high ** 2),
+      );
   const low = heldBass(raw, first, end, all.low, bassSpan);
   // Undo the overlap between Selecta's gentle band filters.
   const l = Math.max(0, low - 0.28 * tint.mid),
@@ -280,7 +292,10 @@ export function rgbOverview(
     const weight = Math.min(end, (k + 1) * slice) - Math.max(first, k * slice);
     if (!(weight > 1e-6 * slice)) continue;
     const parts = overviewParts(raw, k * slice, (k + 1) * slice);
-    height += weight * Math.min(1, Math.max(...parts) * scale);
+    // Match the weight of the stacked overview. Apply the curve to each
+    // fixed slice so resizing a pane cannot change a whole phrase's level.
+    const v = Math.min(1, Math.max(...parts) * scale);
+    height += weight * ((1.85 * v) / (1 + 0.85 * v));
     covered += weight;
   }
   const inks = overviewParts(raw, first, end);

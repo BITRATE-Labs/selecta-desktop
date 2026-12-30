@@ -246,6 +246,37 @@ function loadIntent(
   return { requested, gesture, align, elsewhere };
 }
 
+function liveReplacement(
+  now: Snapshot,
+  requested: Side,
+  t: Song,
+  intent: Intent,
+  askReplace: AskReplace,
+  oldClock: boolean,
+) {
+  const d = (now.plan ?? now.view.board).decks[requested];
+  // Recheck a Vault selection once the file is actually available.
+  if (!d.playing || t.vaultEntry || t.friendPlay) return;
+  if (
+    getSetting("load.offMaster") &&
+    (!oldClock || d.fader === 0) &&
+    !inMix(now, requested)
+  ) {
+    intent.replacement = { before: d.rev, mute: false, offMasterOnly: true };
+    return;
+  }
+  askReplace({
+    align: intent.align,
+    side: requested,
+    song: t,
+    before: d.rev,
+    id: d.id,
+    invite: now.room?.invite,
+    midi: intent.gesture === "midi",
+  });
+  return "handled";
+}
+
 function requestDeck(
   now: Snapshot,
   t: Song,
@@ -254,7 +285,6 @@ function requestDeck(
   ask: () => boolean,
   askReplace: AskReplace,
 ) {
-  const { align, gesture } = intent;
   const d = (now.plan ?? now.view.board).decks[requested];
   if (
     !canRequestLoad(d, now) ||
@@ -270,27 +300,7 @@ function requestDeck(
     return "blocked";
   }
   if (!mayUse(d, now) && ask()) return "handled";
-  // Vault files are checked again once the audio is available.
-  if (d.playing && !t.vaultEntry && !t.friendPlay) {
-    if (
-      getSetting("load.offMaster") &&
-      (!oldClock || d.fader === 0) &&
-      !inMix(now, requested)
-    ) {
-      intent.replacement = { before: d.rev, mute: false, offMasterOnly: true };
-      return;
-    }
-    askReplace({
-      align,
-      side: requested,
-      song: t,
-      before: d.rev,
-      id: d.id,
-      invite: now.room?.invite,
-      midi: gesture === "midi",
-    });
-    return "handled";
-  }
+  return liveReplacement(now, requested, t, intent, askReplace, oldClock);
 }
 
 function smartDeck(
@@ -516,6 +526,71 @@ function sameDestination(
   );
 }
 
+function beginSwap(
+  swaps: SmartSwap,
+  now: Snapshot,
+  i: Side,
+  { gesture, requested }: Intent,
+) {
+  const manual =
+    requested !== undefined ||
+    (now.deck_settings.smart_load &&
+      (gesture === "shift" || gesture === "double"));
+  return swaps.begin(
+    now,
+    i,
+    getSetting("controller.smartSwap") &&
+      manual &&
+      gesture !== "queue" &&
+      gesture !== "midi",
+  );
+}
+
+// Files can finish downloading after the DJ picks a different track.
+// Only the newest request for that deck may re-enter the load flow.
+class PendingSources {
+  private requests = new Map<Side, { swap?: SwapAnswer }>();
+  cancel(i: Side) {
+    this.requests.get(i)?.swap?.();
+    this.requests.delete(i);
+  }
+  clear() {
+    for (const i of this.requests.keys()) this.cancel(i);
+  }
+  async fetch(
+    t: Song,
+    i: Side,
+    now: Snapshot,
+    latest: RefObject<Snapshot | undefined>,
+    swap: SwapAnswer | undefined,
+    ready: (song: Song) => void,
+  ) {
+    const before = (now.plan ?? now.view.board).decks[i];
+    const token = { swap };
+    this.requests.set(i, token);
+    let song: Song;
+    try {
+      song = await (t.friendPlay ? playFromFriend(t, i) : fetchVaultTrack(t));
+    } catch (e) {
+      if (this.requests.get(i) === token) {
+        this.cancel(i);
+        complain(e);
+      }
+      return;
+    }
+    if (this.requests.get(i) !== token) return;
+    this.requests.delete(i);
+    if (!sameDestination(now, latest.current, i, before)) {
+      swap?.();
+      complain(
+        "The deck changed while the track was loading. Choose it again.",
+      );
+      return;
+    }
+    ready(song);
+  }
+}
+
 export function useLoads(
   s: Snapshot | undefined,
   latest: RefObject<Snapshot | undefined>,
@@ -527,7 +602,8 @@ export function useLoads(
   autoMix: ReturnType<typeof useAutoMix>,
   { linkRecording, show, openBeatport }: Recovery,
 ) {
-  const { replace, choice, askReplace, navigate, answer } = useReplacement();
+  const { replace, choice, askReplace, askAfterFetch, navigate, answer } =
+    useReplacement();
   const autoplay = useAutoplay(s, dropped, autoMix.on);
   const { origins, trackLoad, settleLoads, swaps } = useOrigins(
     latest,
@@ -542,7 +618,7 @@ export function useLoads(
     settleLoads,
     autoMix.queue,
   );
-  const fetching = useRef(new Map<Side, object>());
+  const [fetching] = useState(() => new PendingSources());
   const put = useCallback(
     (
       requested: Side | undefined,
@@ -565,10 +641,18 @@ export function useLoads(
       const ask = () =>
         asDj(t.title, "load", () => put(requested, row, gesture));
       if (requested !== undefined) {
-        const result = requestDeck(now, t, requested, intent, ask, askReplace);
+        const result = requestDeck(
+          now,
+          t,
+          requested,
+          intent,
+          ask,
+          previous ? askAfterFetch : askReplace,
+        );
+        if (result === "handled") fetching.cancel(requested);
         if (result) return result === "handled" ? true : undefined;
       }
-      askReplace(undefined);
+      if (!previous) askReplace(undefined);
       const target = destination(
         now,
         intent,
@@ -580,49 +664,17 @@ export function useLoads(
       if (typeof target === "string")
         return target === "handled" ? true : undefined;
       const { i } = target;
-      fetching.current.delete(i);
+      fetching.cancel(i);
       if (t.friendPlay && now.room && now.room.role !== "solo") {
         complain("You can play a friend’s Vault track on solo decks.");
         return;
       }
-      const manual =
-        requested !== undefined ||
-        (now.deck_settings.smart_load &&
-          (gesture === "shift" || gesture === "double"));
-      intent.swap = previous
-        ? previous.swap
-        : swaps.begin(
-            now,
-            i,
-            getSetting("controller.smartSwap") &&
-              manual &&
-              gesture !== "queue" &&
-              gesture !== "midi",
-          );
+      intent.swap = previous ? previous.swap : beginSwap(swaps, now, i, intent);
       if (t.vaultEntry || t.friendPlay) {
-        const before = (now.plan ?? now.view.board).decks[i];
-        const token = {};
-        fetching.current.set(i, token);
-        void (t.friendPlay ? playFromFriend(t, i) : fetchVaultTrack(t))
-          .then((song) => {
-            if (fetching.current.get(i) !== token) return;
-            fetching.current.delete(i);
-            if (!sameDestination(now, latest.current, i, before)) {
-              complain(
-                "The deck changed while the track was loading. Choose it again.",
-              );
-              return;
-            }
-            // A download can take a whole phrase. Never start a late track live.
-            put(i, song, "paused", { swap: intent.swap });
-          })
-          .catch((e) => {
-            intent.swap?.();
-            if (fetching.current.get(i) === token) {
-              fetching.current.delete(i);
-              complain(e);
-            }
-          });
+        // A download can take a whole phrase. Never start a late track live.
+        void fetching.fetch(t, i, now, latest, intent.swap, (song) =>
+          put(i, song, "paused", { swap: intent.swap }),
+        );
         return true;
       }
       return sendToDeck(
@@ -648,6 +700,8 @@ export function useLoads(
       linkRecording,
       show,
       askReplace,
+      askAfterFetch,
+      fetching,
       smartPicks,
       currentQueue,
     ],
@@ -683,7 +737,7 @@ export function useLoads(
     autoplay();
     dropped.current.clear();
     // A pending cloud fetch can finish in the cache after Unload all.
-    if (unload) fetching.current.clear();
+    if (unload) fetching.clear();
   }
   return { put, replacement, navigateLoad, origins, cancelStarts };
 }

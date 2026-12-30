@@ -156,6 +156,9 @@ pub struct Settings {
     pub annotations: Option<bool>,
     #[serde(default)]
     pub chat_and_pins: bool,
+    /// Only send the extended clear command to clocks that advertise it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_pinned_drawings: bool,
     #[serde(default)]
     pub dj_colors: bool,
     #[serde(default)]
@@ -188,6 +191,7 @@ impl Default for Settings {
             deck_reactions: true,
             annotations: Some(true),
             chat_and_pins: true,
+            clear_pinned_drawings: true,
             dj_colors: true,
             friend_cards: true,
             theme: None,

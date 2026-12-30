@@ -5,6 +5,12 @@ use anyhow::Context;
 use std::io::{Cursor, SeekFrom};
 use symphonia::core::meta::{MetadataReader, MetadataRevision};
 use symphonia_metadata::id3v2::Id3v2Reader;
+pub(super) fn id3_picture_tag(buf: Vec<u8>) -> Option<MetadataRevision> {
+    let mut input = MediaSourceStream::new(Box::new(Cursor::new(buf)), Default::default());
+    Id3v2Reader::new(&MetadataOptions::default())
+        .read_all(&mut input)
+        .ok()
+}
 #[derive(Default)]
 pub(super) struct Form {
     pub frames: Option<u64>,
@@ -90,11 +96,7 @@ impl Form {
                     let mut buf = vec![0; len as usize];
                     file.read_exact(&mut buf)?;
                     form.beatport = ufid::number(Cursor::new(&buf));
-                    let mut input =
-                        MediaSourceStream::new(Box::new(Cursor::new(buf)), Default::default());
-                    form.id3 = Id3v2Reader::new(&MetadataOptions::default())
-                        .read_all(&mut input)
-                        .ok();
+                    form.id3 = id3_picture_tag(buf);
                 }
                 _ => (),
             }

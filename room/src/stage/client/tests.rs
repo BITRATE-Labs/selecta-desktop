@@ -181,6 +181,47 @@ fn a_full_waveform_queue_still_fills_the_picture() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn missing_file_explanation_stays_on_the_supplying_deck() -> Result<()> {
+    let (mut c, link, sent) = guest()?;
+    let id = Id([7; 32]);
+    let interest = Interest::default();
+    let job = interest.job(id);
+    c.authorized.insert(
+        23,
+        LocalSource {
+            _interest: interest,
+            preview: None,
+            problem: None,
+        },
+    );
+    let mut selected = step(0, 1);
+    selected.slots[0] = Some(23);
+    selected.slots[1] = Some(24);
+    for d in &mut selected.event.board.decks[..2] {
+        d.id = id;
+        d.rev = 5;
+    }
+    c.transfer.mirror.push_back(selected);
+    let io = std::io::Error::new(std::io::ErrorKind::NotFound, "private path");
+    c.complete(
+        &link,
+        Done::Source(23, job, Err(anyhow::Error::new(io).context("decode"))),
+    )?;
+    let report: Msg = serde_json::from_slice(&sent.pop(true).unwrap())?;
+    assert!(matches!(report, Msg::Failed(23, why) if why.is_empty()));
+    c.message(&link, Msg::Reject(vec![(0, id, 5), (1, id, 5)]))?;
+    let error = |i: usize| c.status.lock().loading_error[i].as_ref().unwrap().2.clone();
+    assert!(error(0).contains("File missing"));
+    assert!(!error(0).contains("private path"));
+    assert!(!error(1).contains("File missing"));
+    assert!(c.local_problem(0, id, 4).is_none());
+    assert!(c.local_problem(0, Id([9; 32]), 5).is_none());
+    c.authorized.clear();
+    assert!(c.local_problem(0, id, 5).is_none());
+    Ok(())
+}
+
 fn step(at: u64, seq: u64) -> Move {
     Move {
         event: Event {

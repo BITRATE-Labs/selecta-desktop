@@ -28,8 +28,8 @@ const setup =
   window.modeRow=i=>document.querySelector('[data-id="pad-mode-'+i+'"]').closest(".bankModes");
   window.pref=id=>document.querySelector('[data-id="'+id+'"]');
   window.preset=value=>{
-    const select=pref("display-preset");
-    select.value=value;select.dispatchEvent(new Event("change",{bubbles:true}));
+    pref("display-preset").click();
+    pref("display-preset-"+value).click();
   };
   // Read from Play outward on both sides of the mixer.
   window.padOrder=i=>{

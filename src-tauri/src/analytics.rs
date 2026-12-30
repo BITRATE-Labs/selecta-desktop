@@ -102,6 +102,36 @@ fn valid_names(value: &Value, registry: &Value) -> bool {
             .all(|pair| pair[0].as_str() < pair[1].as_str())
 }
 
+const LIBRARY_FIELDS: &[&str] = &[
+    "tracks",
+    "credits_cleaned",
+    "artist_missing_before",
+    "artist_missing_after",
+    "artist_repeated_before",
+    "artist_repeated_after",
+    "versions_labeled",
+    "plain_mixes_hidden",
+    "model_checked",
+    "artwork_files",
+    "artwork_checked",
+    "artwork_found",
+    "artwork_matched",
+    "artwork_failed",
+    "rules_version",
+];
+fn valid_library_counts(props: &serde_json::Map<String, Value>) -> bool {
+    let count = |key: &str| props.get(key).and_then(Value::as_u64).unwrap_or(u64::MAX);
+    let tracks = count("tracks");
+    (1..=10_000_000).contains(&tracks)
+        && (1..=1000).contains(&count("rules_version"))
+        && LIBRARY_FIELDS
+            .iter()
+            .all(|&key| key == "rules_version" || count(key) <= tracks)
+        && count("artwork_checked") <= count("artwork_files")
+        && count("artwork_found") + count("artwork_matched") + count("artwork_failed")
+            <= count("artwork_checked")
+}
+
 fn event_fields(
     event: &str,
     props: &serde_json::Map<String, Value>,
@@ -109,10 +139,9 @@ fn event_fields(
     Some(match event {
         "app_opened" | "first_track_ready" => &[],
         "first_playback" => &["start"],
-        "room_join_started" | "room_joined" | "room_audio_started" => &["attempt"],
-        "room_join_failed" => &["attempt", "reason"],
         "layout_exposure" => &["layout", "seconds"],
         "region_summary" => &["layout", "region", "presses"],
+        "library_quality" if valid_library_counts(props) => LIBRARY_FIELDS,
         "settings_changed" => &["names"],
         "cue_edit" => &[
             "edit_kind",
@@ -133,8 +162,16 @@ fn event_fields(
         ],
         "$set" if props.contains_key("$set") => &["$set"],
         "$set" => &["$unset"],
-        _ => return None,
+        _ => return room_event_fields(event),
     })
+}
+
+fn room_event_fields(event: &str) -> Option<&'static [&'static str]> {
+    match event {
+        "room_join_started" | "room_joined" | "room_audio_started" => Some(&["attempt"]),
+        "room_join_failed" => Some(&["attempt", "reason"]),
+        _ => None,
+    }
 }
 
 fn numeric_row(value: &Value, bounds: &[i64]) -> bool {
@@ -151,7 +188,7 @@ fn numeric_rows(value: &Value, bounds: &[i64]) -> bool {
         .as_array()
         .is_some_and(|rows| rows.len() <= 32 && rows.iter().all(|r| numeric_row(r, bounds)))
 }
-fn valid_event_field(key: &str, v: &Value, s: &str) -> bool {
+fn valid_cue_field(key: &str, v: &Value, s: &str) -> bool {
     const T: i64 = 86_400_000;
     match key {
         "edit_kind" => matches!(
@@ -165,12 +202,19 @@ fn valid_event_field(key: &str, v: &Value, s: &str) -> bool {
         "cue_positions" => numeric_rows(v, &[2, T, T, T, T, T, T, T, T]),
         "detected_phrases" => numeric_rows(v, &[6, T, T]),
         "prior_phrases" | "saved_phrases" => numeric_rows(v, &[6, T, 6, T, T]),
+        _ => false,
+    }
+}
+
+fn valid_event_field(key: &str, v: &Value, s: &str) -> bool {
+    match key {
         "start" => matches!(s, "play_press" | "other"),
         "reason" => matches!(
             s,
             "full" | "version" | "missing" | "timeout" | "autoplay" | "other"
         ),
         "layout" => layout(s),
+        k if LIBRARY_FIELDS.contains(&k) => v.is_u64(),
         "names" => valid_names(v, &REGISTRY),
         "region" => matches!(
             s,
@@ -202,7 +246,7 @@ fn valid_event_field(key: &str, v: &Value, s: &str) -> bool {
         }
         "$set" => valid_name_update(v),
         "$unset" => *v == json!(["dj_name"]),
-        _ => false,
+        _ => valid_cue_field(key, v, s),
     }
 }
 
@@ -339,6 +383,41 @@ mod tests {
         row["properties"]["$unset"] = json!(["dj_name"]);
         assert!(valid(&row));
         row["properties"]["$unset"] = json!(["visit"]);
+        assert!(!valid(&row));
+    }
+
+    #[test]
+    fn library_reports_allow_only_consistent_counts() {
+        let mut row = json!({
+           "event":"library_quality","distinct_id":"guest:0123456789012345",
+           "properties":{
+             "schema":1,"platform":"windows","surface":"desk","version":env!("CARGO_PKG_VERSION"),
+             "visit":"0123456789012345","partial":false,"identity":"guest","$geoip_disable":true,
+             "tracks":50,"credits_cleaned":5,"artist_missing_before":4,"artist_missing_after":3,
+             "artist_repeated_before":8,"artist_repeated_after":3,"versions_labeled":10,"plain_mixes_hidden":15,
+             "model_checked":2,"artwork_files":48,"artwork_checked":40,"artwork_found":30,
+             "artwork_matched":5,"artwork_failed":1,"rules_version":4
+           }
+        });
+        assert!(valid(&row));
+        for (field, value) in [
+            ("path", json!("example")),
+            ("tracks", json!(0)),
+            ("credits_cleaned", json!(51)),
+            ("artwork_failed", json!(-1)),
+            ("artwork_found", json!(35)),
+            ("model_checked", json!(1.5)),
+            ("artist_repeated_before", json!("artist")),
+            ("rules_version", json!(1001)),
+        ] {
+            let mut invalid = row.clone();
+            invalid["properties"][field] = value;
+            assert!(!valid(&invalid), "{field}");
+        }
+        row["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("artist_missing_after");
         assert!(!valid(&row));
     }
 

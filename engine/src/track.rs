@@ -18,8 +18,10 @@ mod padding;
 pub mod recording;
 mod tags;
 use tags::read_entry;
+mod artwork;
 mod ufid;
 use anyhow::{Result, anyhow, bail, ensure};
+pub use artwork::{COVER_LIMIT, embedded_cover};
 pub use folders::{Folder, available_file, available_folder, music_folder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -498,6 +500,14 @@ pub(crate) fn probe_source(
     source: Box<dyn MediaSource>,
     path: &Path,
 ) -> Result<symphonia::core::probe::ProbeResult> {
+    probe_with_art_limit(source, path, 2_000_000)
+}
+
+fn probe_with_art_limit(
+    source: Box<dyn MediaSource>,
+    path: &Path,
+    image_bytes: usize,
+) -> Result<symphonia::core::probe::ProbeResult> {
     let mut hint = Hint::new();
     if let Some(s) = path.extension().and_then(|s| s.to_str()) {
         hint.with_extension(s);
@@ -511,7 +521,7 @@ pub(crate) fn probe_source(
             ..Default::default()
         },
         &MetadataOptions {
-            limit_visual_bytes: symphonia::core::meta::Limit::Maximum(2_000_000),
+            limit_visual_bytes: symphonia::core::meta::Limit::Maximum(image_bytes),
             ..Default::default()
         },
     );
@@ -525,48 +535,6 @@ pub(crate) fn probe_source(
         }
         e => e.into(),
     })
-}
-
-/// Read the local tag only on a deck's request. Pictures never go into
-/// shared track metadata, audio pages, snapshot updates or recordings.
-pub fn embedded_cover(path: &Path) -> Option<Box<[u8]>> {
-    use symphonia::core::meta::{MetadataRevision, StandardVisualKey};
-    if !available_file(path) {
-        return None;
-    }
-    let mut front = None;
-    let mut fallback = None;
-    let mut inspect = |revision: &MetadataRevision| {
-        for v in revision.visuals() {
-            if v.data.is_empty()
-                || v.data.len() > 2_000_000
-                || v.dimensions
-                    .is_some_and(|size| size.width > 8192 || size.height > 8192)
-            {
-                continue;
-            }
-            let slot = match v.usage {
-                Some(StandardVisualKey::FrontCover) => &mut front,
-                None | Some(StandardVisualKey::Illustration) => &mut fallback,
-                _ => continue,
-            };
-            slot.get_or_insert_with(|| v.data.clone());
-        }
-    };
-    if let Some(revision) = aiff::Form::read(path, true).ok()?.id3 {
-        inspect(&revision);
-    }
-    if let Ok(mut probe) = probe_file(File::open(path).ok()?, path) {
-        if let Some(meta) = probe.metadata.get()
-            && let Some(revision) = meta.current()
-        {
-            inspect(revision);
-        }
-        if let Some(revision) = probe.format.metadata().current() {
-            inspect(revision);
-        }
-    }
-    front.or(fallback)
 }
 
 fn audio_track(format: &dyn FormatReader) -> Result<&Track> {

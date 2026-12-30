@@ -398,8 +398,14 @@ impl Client {
         }
         let interest = Interest::default();
         let job = interest.job(id);
-        self.authorized
-            .insert(key, (interest, preview.then(|| job.clone())));
+        self.authorized.insert(
+            key,
+            LocalSource {
+                _interest: interest,
+                preview: preview.then(|| job.clone()),
+                problem: None,
+            },
+        );
         let queue = if preview { &self.previews } else { &self.jobs };
         if queue.try_send((key, job)).is_err() {
             self.authorized.remove(&key);
@@ -407,16 +413,29 @@ impl Client {
         }
         Ok(())
     }
+    // A Reject can arrive after a new selection, or while the mixer is still
+    // catching up. Match the approved source on the ordered control timeline.
+    pub(super) fn local_problem(&self, i: usize, id: Id, rev: u64) -> Option<&'static str> {
+        let selected = self.transfer.mirror.back()?;
+        let d = selected.event.board.decks.get(i)?;
+        if (d.id, d.rev) != (id, rev) {
+            return None;
+        }
+        self.authorized.get(&selected.slots[i]?)?.problem
+    }
     fn reject(&self, edits: Vec<(usize, Id, u64)>) {
-        let message = "This selection is unavailable. Choose a different track or reload it.";
+        const UNAVAILABLE: &str = "Track unavailable. Try another copy or reload it.";
+        let mut notice = UNAVAILABLE;
         let mut s = self.status.lock();
         for (i, id, rev) in edits {
             if let Some(slot) = s.loading_error.get_mut(i) {
-                *slot = Some((id, rev, message.into()));
+                let local = self.local_problem(i, id, rev);
+                notice = local.unwrap_or(notice);
+                *slot = Some((id, rev, local.unwrap_or(UNAVAILABLE).into()));
             }
         }
         drop(s);
-        self.notice(message);
+        self.notice(notice);
     }
     fn prepare_track(&mut self, link: &SessionLink, spec: Spec) -> Result<()> {
         let Spec {
@@ -535,8 +554,8 @@ impl Client {
         // A preview queued behind another long file gets first
         // priority when loaded. Reuse only the approved local job.
         if let Some(key) = m.slots[i]
-            && let Some((_, pending)) = self.authorized.get_mut(&key)
-            && let Some(job) = pending.take()
+            && let Some(source) = self.authorized.get_mut(&key)
+            && let Some(job) = source.preview.take()
         {
             ensure!(
                 job.id == m.event.change.id,

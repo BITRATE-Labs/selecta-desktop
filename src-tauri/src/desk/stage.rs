@@ -390,7 +390,6 @@ type RoomTitles = Vec<Option<Song>>;
 
 #[derive(Default)]
 struct Audience {
-    listener: Option<(String, bool)>,
     multiple_djs: bool,
 }
 /// Track metadata, original room selection and current DJ for one deck.
@@ -492,17 +491,6 @@ impl Desk {
                 };
                 let mut room = vec![None; board.decks.len()];
                 let status = s.status.try_lock()?;
-                audience.listener = self.visuals.listener_code(|| {
-                    let group = status.group.as_ref()?;
-                    if !status.online
-                        || group.ended.is_some()
-                        || group.settings.listing.as_ref()?.trim().is_empty()
-                        || group.settings.listed != "Listed"
-                    {
-                        return None;
-                    }
-                    selecta_room::stage::public_id(&status.invite)
-                });
                 if let Some(g) = &status.group {
                     audience.multiple_djs = status.online
                         && g.ended.is_none()
@@ -532,7 +520,6 @@ impl Desk {
                 Some((board, levels, room, solo))
             }
             Mode::Review(_, p) => {
-                self.visuals.listener_code(|| None);
                 let (history, cursor) = {
                     let p = p.try_lock()?;
                     (p.history.clone(), p.cursor)
@@ -640,17 +627,19 @@ impl Desk {
         self.stage.lock().take();
     }
 }
-impl Source for Desk {
-    fn shows(&self) -> Option<Arc<Value>> {
-        self.visuals.shows()
+impl Desk {
+    fn stage_listing(&self) -> Option<Option<String>> {
+        // A busy audio callback must never blank the room link. The directory
+        // has its own status lock and needs neither the mixer nor the library.
+        let mode = self.mode.try_lock_for(Duration::from_millis(2))?;
+        let Mode::Active(session) = &*mode else {
+            return Some(None);
+        };
+        let status = session.status.try_lock_for(Duration::from_millis(2))?;
+        Some(listed_room(&status).and_then(|_| selecta_room::stage::public_id(&status.invite)))
     }
-    fn state(&self, prev: &mut Value) {
-        // A busy engine may repeat titles. A listener code needs a fresh listing.
-        if let Some(state) = prev.as_object_mut() {
-            state.remove("listenerCode");
-            state.remove("listenerJoin");
-            state.remove("multipleDjs");
-        }
+
+    fn update_stage_mix(&self, prev: &mut Value) {
         let Some(motion) = self.motion().and_then(|m| serde_json::to_value(m).ok()) else {
             return;
         };
@@ -725,12 +714,6 @@ impl Source for Desk {
         if audience.multiple_djs {
             prev["multipleDjs"] = json!(true);
         }
-        if let Some((code, join)) = audience.listener {
-            prev["listenerCode"] = json!(code);
-            if join {
-                prev["listenerJoin"] = json!(true);
-            }
-        }
         prev["camelot"] = json!(camelot);
         for (i, p) in self.phrase_lines.lock().iter().enumerate() {
             if p.id == board.decks[i].id {
@@ -738,12 +721,22 @@ impl Source for Desk {
             }
         }
     }
+}
+
+impl Source for Desk {
+    fn shows(&self) -> Option<Arc<Value>> {
+        self.visuals.shows()
+    }
+    fn state(&self, prev: &mut Value) {
+        self.update_stage_mix(prev);
+        self.visuals.write_links(prev, || self.stage_listing());
+    }
     fn wave(&self, id: Id) -> Option<Vec<u8>> {
         self.waveform(id).ok()
     }
     fn cover(&self, id: Id) -> Option<Vec<u8>> {
         let row = self.lib.lookup(id).ok()?;
-        embedded_cover(&row.path).map(Vec::from)
+        crate::art::cover(&row.path, crate::art::Size::Stage)
     }
     /// The headphone analyser takes priority. The renderer can use deck
     /// waveform data until the master tap is available again.

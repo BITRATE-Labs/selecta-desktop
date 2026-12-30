@@ -72,7 +72,7 @@ export const outputs: {
   open?: (choice: import("../../src/api").Choice) => Promise<void>;
 } = {};
 export const music: {
-  cover?: (id: string) => Promise<string | null>;
+  cover?: (id: string, size?: "list" | "deck") => Promise<string | null>;
   xml?: (request: Record<string, unknown>) => Promise<unknown>;
   import?: (o: { nested?: boolean }) => Promise<unknown>;
   cancel?: () => void;
@@ -122,7 +122,10 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
     // folder), read here, never uploaded.
     import: (args) => music.import!(args.req as { nested?: boolean }),
     cancel_import: () => void music.cancel?.(),
-    cover: (args) => music.cover!((args.req as { id: string }).id),
+    cover: (args) => {
+      const { id, size } = args.req as { id: string; size?: string };
+      return music.cover!(id, size === "list" ? "list" : "deck");
+    },
     xml: (args) => music.xml!(args.req as Record<string, unknown>),
     log: (args) => {
       const req = args.req as { action?: string; text?: string };

@@ -3,6 +3,7 @@ import { useVisibleSides } from "./deck-count";
 import { laneCount } from "./deck-coverage";
 import { VoicePanel } from "./voice";
 import { roomInterruption } from "./room-control";
+import { ClearAllDrawings } from "./room-chat";
 import { PointerMenu } from "./pointers";
 import {
   type Role,
@@ -41,7 +42,13 @@ export function RoomHeader({ r, g }: Group) {
           )}
         </div>
       </div>
-      <PointerMenu room={r} />
+      <div className="roomHeadingTools">
+        <ClearAllDrawings
+          group={g}
+          me={g.people.find((person) => person.role === r.role)}
+        />
+        <PointerMenu room={r} />
+      </div>
     </div>
   );
 }

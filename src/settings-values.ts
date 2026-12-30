@@ -4,7 +4,7 @@ import changes from "./settings-changes.json" with { type: "json" };
 import { validShortcut } from "./keyboard-bindings.ts";
 import { readPreset } from "./startup-policy.ts";
 import { validSlots } from "./deck-order.ts";
-import { midiModels } from "./midi-models.ts";
+import { ddjModels } from "./midi-models.ts";
 import { rules } from "./settings-registry.ts";
 import { isPadTabs } from "./pad-banks.ts";
 import { isHex } from "./color-value.ts";
@@ -34,7 +34,7 @@ const scopes: Record<string, readonly string[]> = {
   pane: ["0", "1", "2", "3"],
   deck: [..."01234567"],
   venue: ["simple", "orbit"],
-  model: midiModels,
+  model: ddjModels,
 };
 export const validScope = (key: string) => {
   const [name, at, extra] = key.split("@");

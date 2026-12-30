@@ -29,7 +29,7 @@ export type StripProps = {
   trackActions: (song: Song, at: { x: number; y: number }) => void;
   dropFiles: (
     i: Side,
-    data: DataTransfer,
+    data: Pick<DataTransfer, "files">,
     available: boolean,
     align: boolean,
   ) => void;
@@ -52,6 +52,21 @@ export function loadError(s: Snapshot, i: Side) {
   const d = s.view.board.decks[i],
     note = s.room?.loading_error[i];
   return note && note[0] === d.id && note[1] === d.rev ? note[2] : undefined;
+}
+// A failed transfer can stay marked waiting until a new selection arrives.
+// Both waveforms must discard its provisional length and stop accepting seeks.
+export function deckLoad(s: Snapshot, i: Side) {
+  const d = s.view.board.decks[i];
+  const incomingTrack = incoming(s.room, i);
+  const current = incomingTrack?.id === d.id ? incomingTrack : undefined;
+  const error =
+    loadError(s, i) ??
+    (!d.length && current?.failed
+      ? "Track unavailable. Try another copy or reload it."
+      : undefined);
+  const transfer = error || current?.failed ? undefined : current;
+  const waiting = !!transfer?.waiting;
+  return { transfer, error, waiting, preparing: waiting && !transfer.pages };
 }
 export function owned(s: Snapshot, i: Side) {
   const d = s.view.board.decks[i];
@@ -108,7 +123,6 @@ export function deckState(props: StripProps) {
   const { s, i, layout, stacked, quant } = props;
   const d = s.view.board.decks[i];
   const ready = !!d.length;
-  const transfer = incoming(s.room, i);
   const { mine, locked, interruption, readOnly, noStart } = controls(
     s,
     i,
@@ -135,11 +149,9 @@ export function deckState(props: StripProps) {
     interruption,
     running: d.playing && !interruption,
     pending,
-    transfer,
-    waiting: transfer?.id === d.id && transfer.waiting,
+    ...deckLoad(s, i),
     noWave: stacked || !layout.detail,
     jumpsByTime: layout.markPosition === "time",
-    error: loadError(s, i),
     go,
   };
 }

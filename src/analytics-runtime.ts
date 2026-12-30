@@ -14,6 +14,7 @@ import {
 import { observeJoins } from "./analytics-join";
 import { nearMiss, type Point } from "./control-stats";
 import type { Snapshot } from "./api";
+import type { LibraryReport } from "./library-report.ts";
 import type { CueReport } from "./cue-report.ts";
 import { version } from "../package.json";
 
@@ -66,6 +67,27 @@ let settingsSource: UsageSettings | undefined;
 // on must not send a second snapshot in the same visit.
 let settingsReport: AbortController | undefined;
 let cueReports: AbortController | undefined;
+
+// A scan can outlive a visit. Never attach the result to a later account.
+export function libraryReporter() {
+  const permission = pending,
+    active = metrics;
+  if (!permission || !active || !consent.enabled || surface !== "desk") return;
+  return (value: LibraryReport) => {
+    if (
+      permission !== pending ||
+      permission.signal.aborted ||
+      active !== metrics ||
+      !consent.enabled
+    )
+      return;
+    try {
+      active.library(value);
+    } catch {
+      /* Reporting is independent of library checks. */
+    }
+  };
+}
 
 // Capture consent at the start of a save. Ignore the result if the user
 // changes account, session or permission while the write is in flight.

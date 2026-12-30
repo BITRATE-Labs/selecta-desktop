@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hiddenTracks } from "../src/hidden-tracks.ts";
+import { trackChoices as hiddenTracks } from "../src/hidden-tracks.ts";
 import {
   firstVisible,
   queuePick,
@@ -16,7 +16,9 @@ test("empty, entirely hidden and sparse queues expose only real visible position
   assert.equal(firstVisible(undefined, hidden), -1);
   assert.equal(firstVisible([], hidden), -1);
   assert.equal(firstVisible(["x", "y"], hidden), -1);
-  assert.equal(firstVisible(["x", , "", "y", "a"], hidden), 4);
+  const sparse = ["x", "", "", "y", "a"];
+  delete sparse[1];
+  assert.equal(firstVisible(sparse, hidden), 4);
   assert.equal(queuePick({ ids: ["x", "y"] }, hidden), undefined);
   assert.equal(queuePick({ ids: ["x", "a", "y"] }, hidden).more, false);
 });
@@ -45,7 +47,7 @@ test("loading a visible track preserves hidden rows and waits for the right remo
     id: "a",
   });
   assert.equal(queueAdvanced(pick, list), false);
-  assert.equal(queueAdvanced(pick, structuredClone(list)), false);
+  assert.equal(queueAdvanced(pick, globalThis.structuredClone(list)), false);
   const after = { ids: ["x", "y", "b"], rows: ["1", "2", "4"] };
   assert.equal(queueAdvanced(pick, after), true);
   assert.equal(queuePick(after, hidden).index, 2);

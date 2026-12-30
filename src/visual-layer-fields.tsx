@@ -17,7 +17,7 @@ import {
   splits,
   washBands,
 } from "./stage-layout";
-import type { VisualScene } from "./visual-show";
+import { layerName, type VisualScene } from "./visual-show";
 import { CameraFields } from "./camera-controls";
 import { pixels, toUV, type editZones } from "./visual-geometry";
 const bandLabels = {
@@ -111,7 +111,13 @@ function Choice({
         )}
         {options.map((option) => (
           <option key={option} value={option}>
-            {option === "spout" ? "Spout" : option}
+            {option === "spout"
+              ? "Spout"
+              : option === "last-track"
+                ? "Last track ticker"
+                : option === "starting-soon"
+                  ? "Starting soon"
+                  : option}
           </option>
         ))}
       </select>
@@ -121,8 +127,10 @@ function Choice({
 
 function editors({ picked, patch }: Fields) {
   const same = (key: string, fallback: string | number = "") => {
-    const values = picked.map((z) => String(z[key] ?? fallback));
-    return values.every((v) => v === values[0]) ? values[0] : "";
+    const first = String(picked[0][key] ?? fallback);
+    for (let i = 1; i < picked.length; i++)
+      if (String(picked[i][key] ?? fallback) !== first) return "";
+    return first;
   };
   const option = (
     label: string,
@@ -246,6 +254,7 @@ function Source({
   "picked" | "effects" | "media" | "files" | "selectContent"
 >) {
   const { primary, content, same, patch } = editor;
+  if (picked.some((z) => z.content === "room-code")) return null;
   return (
     <>
       <Choice
@@ -254,6 +263,7 @@ function Source({
         options={contents.filter(
           (c) =>
             c !== "video" &&
+            c !== "room-code" &&
             (c !== "spout" || !browserVisualMedia()) &&
             (c !== "mark" || content === "mark") &&
             (c !== "chrome" ||
@@ -295,7 +305,7 @@ export function LayerVisibility({
   change: (patch: { bypassed?: boolean }) => void;
 }) {
   const hidden = layer.bypassed === true;
-  const action = (hidden ? "Show" : "Hide") + " layer " + layer.id;
+  const action = (hidden ? "Show" : "Hide") + " layer " + layerName(layer);
   return (
     <button
       type="button"
@@ -497,7 +507,24 @@ function Compositing({ editor, media }: { editor: Editors; media: string[] }) {
   );
 }
 
-function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
+const deckChoices = [
+  "loudest",
+  "loudest2",
+  ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
+];
+
+function DeckPicker({ same, patch }: Pick<Editors, "same" | "patch">) {
+  return (
+    <Choice
+      label="Deck"
+      value={same("deck", "loudest")}
+      options={deckChoices}
+      onPick={(v) => patch({ deck: Number(v) || v })}
+    />
+  );
+}
+
+function WaveOptions({ same, patch, option, number }: Editors) {
   const style = same("waveStyle", "standard");
   const titles = same("titles", "audible");
   const background = same(
@@ -527,23 +554,44 @@ function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
         value={background === "" ? "" : Number(background)}
         apply={(waveBackground, undo) => patch({ waveBackground }, undo)}
       />
-      <small>0% transparent · 100% dark</small>
-      {(style === "stream" || style === "mix") && (
+      {style === "mix" && (
         <>
-          <small>
-            {style === "mix"
-              ? "Follows the two loudest audible decks."
-              : "Shows the selected deck while audible."}{" "}
-            Private tracks stay hidden.
-          </small>
+          <label>
+            Alignment
+            <select
+              value={same("waveAlign", "fill")}
+              onChange={(e) => patch({ waveAlign: e.target.value })}
+            >
+              {!same("waveAlign", "fill") && (
+                <option disabled value="">
+                  Mixed
+                </option>
+              )}
+              <option value="bottom">Bottom</option>
+              <option value="center">Center</option>
+              <option value="top">Top</option>
+              <option value="fill">Fill</option>
+            </select>
+          </label>
           <Choice
-            label="Track titles"
-            value={titles === "always" ? "audible" : titles}
-            options={["never", "audible"]}
-            onPick={(titles) => patch({ titles })}
+            label="Max rows"
+            value={same("waveRows", 2)}
+            options={["1", "2", "3", "4", "5", "6", "7", "8"]}
+            onPick={(v) => patch({ waveRows: Number(v) })}
           />
         </>
       )}
+      {(style === "stream" || style === "mix") && (
+        <Choice
+          label="Track titles"
+          value={titles === "always" ? "audible" : titles}
+          options={["never", "audible"]}
+          onPick={(titles) => patch({ titles })}
+        />
+      )}
+      {style !== "mix" && <DeckPicker same={same} patch={patch} />}
+      {number("Beats", "beats", 16)}
+      {option("Scroll", "scroll", ["left", "down"], "left")}
     </>
   );
 }
@@ -595,64 +643,55 @@ function CardOptions({
   );
 }
 
-function DeckOptions({ content, option, same, patch, number }: Editors) {
-  const playing = content === "deck" && same("display") === "playing";
-  const track =
-    (content === "deck" || content === "mirror") && same("display") === "track";
-  const mix = content === "waveform" && same("waveStyle") === "mix";
+function trackTitles(option: Editors["option"]) {
+  return option(
+    "Track titles",
+    "titles",
+    ["never", "audible", "always"],
+    "audible",
+  );
+}
+
+function MirrorOptions({ option, same, patch, number }: Editors) {
+  const track = same("display") === "track";
   return (
     <>
-      {content === "waveform" && <WaveOptions same={same} patch={patch} />}
-      {!playing &&
-        !mix &&
-        ["deck", "waveform", "ring", "wash"].includes(content) && (
-          <Choice
-            label="Deck"
-            value={same("deck", "loudest")}
-            options={[
-              "loudest",
-              "loudest2",
-              ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
-            ]}
-            onPick={(v) => patch({ deck: Number(v) || v })}
-          />
-        )}
-      {(content === "deck" || content === "mirror") &&
-        option(
-          "Display",
-          "display",
-          content === "deck"
-            ? ["standard", "track", "playing"]
-            : ["standard", "track"],
-          "standard",
-        )}
-      {(track || (content === "deck" && !playing)) && (
-        <CardOptions same={same} patch={patch} standard={!track} />
+      {option("Display", "display", ["standard", "track"], "standard")}
+      {track && <CardOptions same={same} patch={patch} />}
+      {(track || same("split") !== "vj") && trackTitles(option)}
+      {track
+        ? number("Beats", "beats", 16)
+        : option("View", "split", splits, "dj|vj")}
+    </>
+  );
+}
+
+function DeckOptions({ content, option, same, patch, number }: Editors) {
+  if (content === "ring" || content === "wash")
+    return <DeckPicker same={same} patch={patch} />;
+  if (content !== "deck") return null;
+  const display = same("display");
+  const playing = display === "playing";
+  const track = display === "track";
+  return (
+    <>
+      {!playing && <DeckPicker same={same} patch={patch} />}
+      {option(
+        "Display",
+        "display",
+        ["standard", "track", "playing"],
+        "standard",
       )}
-      {playing && (
+      {playing ? (
         <small>
           Playing decks show the current DJ, or the DJ who loaded the track.
           Private tracks stay hidden.
         </small>
+      ) : (
+        <CardOptions same={same} patch={patch} standard={!track} />
       )}
-      {(content === "deck" ||
-        (content === "mirror" && (track || same("split") !== "vj"))) &&
-        option(
-          "Track titles",
-          "titles",
-          ["never", "audible", "always"],
-          "audible",
-        )}
-      {!playing &&
-        ((content === "deck" && !track) ||
-          content === "waveform" ||
-          (content === "mirror" && track)) &&
-        number("Beats", "beats", content === "deck" ? 8 : 16)}
-      {content === "waveform" &&
-        option("Scroll", "scroll", ["left", "down"], "left")}
-      {content === "mirror" &&
-        !track &&
-        option("View", "split", splits, "dj|vj")}
+      {trackTitles(option)}
+      {!playing && !track && number("Beats", "beats", 8)}
     </>
   );
 }
@@ -716,9 +755,13 @@ export function LayerFields(props: Fields) {
         files={files}
         selectContent={selectContent}
       />
-      {editor.content === "waveform" && <DeckOptions {...editor} />}
+      {editor.content === "waveform" && <WaveOptions {...editor} />}
       {picked.length === 1 && <Compositing editor={editor} media={media} />}
-      {editor.content !== "waveform" && <DeckOptions {...editor} />}
+      {editor.content === "mirror" ? (
+        <MirrorOptions {...editor} />
+      ) : (
+        <DeckOptions {...editor} />
+      )}
       <SceneOptions {...editor} />
     </>
   );

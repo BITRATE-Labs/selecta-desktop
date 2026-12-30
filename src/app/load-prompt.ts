@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Side, type Snapshot, type Song, external, mayUse } from "../api";
+import {
+  type Side,
+  type Snapshot,
+  type Song,
+  complain,
+  external,
+  mayUse,
+} from "../api";
 import { canRequestLoad } from "../deck-load";
 import { onMaster } from "../silence-rule";
 
@@ -61,6 +68,18 @@ export function useReplacement() {
     },
     [update],
   );
+  const askAfterFetch: AskReplace = useCallback(
+    (track) => {
+      if (active.current) {
+        complain(
+          "Finish the current load before replacing another playing track.",
+        );
+        return;
+      }
+      askReplace(track);
+    },
+    [askReplace],
+  );
   useEffect(() => {
     if (!menu) return;
     const cancel = () => {
@@ -120,6 +139,7 @@ export function useReplacement() {
     replace: menu?.track,
     choice: menu?.choice,
     askReplace,
+    askAfterFetch,
     answer,
     navigate,
   };

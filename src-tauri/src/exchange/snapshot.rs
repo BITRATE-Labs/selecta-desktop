@@ -17,6 +17,8 @@ pub struct Index {
     // Local analysis references stay on the Rust side of the bridge.
     #[serde(default, skip_serializing)]
     pub analysis: HashMap<String, String>,
+    #[serde(default, skip_serializing)]
+    pub artwork: HashMap<String, String>,
     #[serde(skip)]
     pub provider_grids: beatport::GridSources,
     pub lists: Vec<List>,
@@ -71,8 +73,8 @@ fn parts(path: &Path) -> [PathBuf; 3] {
 pub fn fingerprint(db: &Path) -> Result<String> {
     let mut hash = Sha256::new();
     // A new number reads the library again, for fields the saved index lacks:
-    // the colour and bit depth since v5.
-    hash.update(b"second-rise-catalog-v5");
+    // v6 includes references to local cover art.
+    hash.update(b"second-rise-catalog-v6");
     hash.update(db.as_os_str().as_encoded_bytes());
     // Opening the application can change the shared-memory read marks.
     // Only a change to the database or its write-ahead log changes the index.
@@ -257,6 +259,7 @@ impl Default for Index {
             schema: 1,
             items: Default::default(),
             analysis: Default::default(),
+            artwork: Default::default(),
             provider_grids: Default::default(),
             lists: vec![],
             outline: vec![],

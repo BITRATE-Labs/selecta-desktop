@@ -359,6 +359,17 @@ test("wave labels use the shared section boundaries, including half phrases", ()
   );
 });
 
+test("mix hover keeps the actual capture separate from the phrase it marks", () => {
+  const mix = { side: 1, pos: 812 };
+  const tags = [{ at: 100, color: "blue", mix }];
+  const project = () => 25;
+  const get = () => mixHint(tags, project, [90, 36], true, 25, 18);
+  assert.equal(get().at, 100);
+  assert.equal(get().mark.mix, mix);
+  mix.pos = Number.NaN;
+  assert.deepEqual(get(), { at: 100, hint: "Mix mark · On master" });
+});
+
 test("overlapping mix marks identify the original route at their individual positions", () => {
   const tags = [
     { at: 0, color: "red" },

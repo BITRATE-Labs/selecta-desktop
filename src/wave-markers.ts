@@ -3,7 +3,7 @@ import type { PhraseMarker, Song } from "./api";
 import { sectionAt, type sections } from "./anatomy.ts";
 import { label, look, markers, ownFirst, type Marker } from "./markers.ts";
 import type { Lane } from "./wave-painter";
-import { snapshotHint } from "./mix-snapshot.ts";
+import type { MixSnapshot } from "./mix-snapshot.ts";
 
 export function waveStart(position: number, span: number, playhead = 0.5) {
   return position - span * playhead;
@@ -58,6 +58,13 @@ export function* mixDiamonds(
   }
 }
 
+export type MixMark = {
+  at: number;
+  color: string;
+  offMaster?: true;
+  mix: MixSnapshot;
+};
+
 export function mixHint(
   tags: Lane["mixTags"],
   project: (at: number) => number,
@@ -77,9 +84,19 @@ export function mixHint(
     if (Math.abs(dot.x - x) + Math.abs(dot.y - y) <= dot.radius + 1)
       return {
         at: dot.at,
-        hint:
-          (dot.offMaster ? "Mix mark · Off master" : "Mix mark · On master") +
-          snapshotHint(dot.mix),
+        hint: dot.offMaster ? "Mix mark · Off master" : "Mix mark · On master",
+        ...(dot.mix &&
+        Number.isFinite(dot.mix.pos) &&
+        Number.isInteger(dot.mix.side)
+          ? {
+              mark: {
+                at: dot.at,
+                color: dot.color,
+                offMaster: dot.offMaster,
+                mix: dot.mix,
+              },
+            }
+          : {}),
       };
   }
 }

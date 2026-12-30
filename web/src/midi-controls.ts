@@ -281,23 +281,27 @@ export class Controller {
   }
   private pads(event: Control) {
     const { name, bank, side, s, down } = event;
-    const setBank = (bank: PadBank, page: number) =>
+    const setBank = (bank: PadBank, page: number) => {
       this.send({ cmd: "bank", side, bank, page });
-    if (name.startsWith("bank")) setBank(name.slice(4) as PadBank, 0);
-    else if (name === "page" && bank) setBank(modes[bank[0]], bank[1]);
-    else if (name === "pageflip")
-      setBank(s.pads.banks[side], s.pads.pages[side] ^ 1);
-    else {
-      const pad = /^(shift)?pad([1-8])$/.exec(name);
-      if (!pad || !down || !bank) return false;
-      const [index, page] = bank;
-      const mode = modes[index];
-      if (mode) {
-        if (mode !== s.pads.banks[side] || page !== s.pads.pages[side])
-          setBank(mode, page);
-        this.pressPad(event, mode, page, Number(pad[2]) - 1, !!pad[1]);
-      }
-    }
+      // Some controllers send the same notes in every mode. A pad can
+      // arrive after the mode button but before the next desk snapshot.
+      s.pads.banks[side] = bank;
+      s.pads.pages[side] = page;
+      return true;
+    };
+    if (name.startsWith("bank")) return setBank(name.slice(4) as PadBank, 0);
+    if (name === "page" && bank) return setBank(modes[bank[0]], bank[1]);
+    if (name === "pageflip")
+      return setBank(s.pads.banks[side], s.pads.pages[side] ^ 1);
+
+    const pad = /^(shift)?pad([1-8])$/.exec(name);
+    if (!pad || !down) return false;
+    const mode = bank ? modes[bank[0]] : s.pads.banks[side];
+    const page = bank ? bank[1] : s.pads.pages[side];
+    if (!mode) return true;
+    if (mode !== s.pads.banks[side] || page !== s.pads.pages[side])
+      setBank(mode, page);
+    this.pressPad(event, mode, page, Number(pad[2]) - 1, !!pad[1]);
     return true;
   }
   private pressPad(

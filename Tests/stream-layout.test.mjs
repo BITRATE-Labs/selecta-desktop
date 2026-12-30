@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { publicCode } from "../src/room-link.ts";
 import { parseLayout } from "../src/stage-layout.ts";
-import { streamLayout, publicListenerRoom } from "../src/stream-layout.ts";
+import {
+  codeForTake,
+  streamLayout,
+  publicListenerRoom,
+} from "../src/stream-layout.ts";
 import { exportLayout, readLayout } from "../src/visual-exchange.ts";
 import { snapshot } from "../src/visual-layout-store.ts";
 import { page, video } from "../web/src/commands.ts";
@@ -49,6 +53,8 @@ test("a Stream layout contains editable layers and no listener identity", () => 
   );
   assert.equal(parsed.zones[1].display, "playing");
   assert.equal(parsed.zones[2].waveStyle, "mix");
+  assert.equal(parsed.zones[2].waveAlign, "bottom");
+  assert.equal(parsed.zones[2].waveRows, 4);
   assert.ok(parsed.zones[1].y + parsed.zones[1].h < parsed.zones[2].y);
   assert.ok(parsed.zones[2].y + parsed.zones[2].h <= 640);
   const shared = exportLayout({
@@ -63,6 +69,15 @@ test("a Stream layout contains editable layers and no listener identity", () => 
   assert.ok(!serialized.includes(publicCode(id)));
   assert.ok(!serialized.includes("listener"));
   assert.equal(parseLayout({ zones: layout.zones }).streamPreset, undefined);
+});
+
+test("each frame including the outgoing side of a fade requires a matching Take", () => {
+  const code = publicCode(id);
+  const grant = { code, first: 2, last: 4 };
+  for (const rev of [2, 3, 4]) assert.equal(codeForTake(grant, rev), code);
+  for (const rev of [0, 1, 5, undefined])
+    assert.equal(codeForTake(grant, rev), undefined);
+  assert.equal(codeForTake(undefined, 3), undefined);
 });
 
 test("the browser rejects listener grants as storage or server commands", () => {

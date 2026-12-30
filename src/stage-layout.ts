@@ -22,6 +22,9 @@ export const contents = [
   "window",
   "chrome",
   "mark",
+  "room-code",
+  "last-track",
+  "starting-soon",
   // The DJ's camera. The layout says how it looks, never which camera it is.
   "webcam",
   "spout",
@@ -51,6 +54,7 @@ export const defaultOpacityDepth = 0.75;
 export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
   bypassed?: boolean;
+  sceneHidden?: true | "intro";
   blend: (typeof blends)[number];
   stack: (typeof passes)[number][];
   mask: string;
@@ -73,14 +77,18 @@ export type Zone = {
   flip: "" | "h" | "v" | "hv";
   inset: number;
   content: Content;
+  /** Watch by default. An OpenDex invitation goes to the DJ entry screen. */
+  join?: boolean;
   deck: DeckRef;
   beats: number;
   /** waveform: "left" (default) or "down", drawn upright in the zone. */
   scroll: "left" | "down";
-  /** Stream a selected deck or follow the two loudest decks in the mix. */
+  /** Stream a selected deck or follow the loudest decks in the mix. */
   waveStyle: "standard" | "stream" | "mix";
   /** Only the dark backing, independent of the waveform and its titles. */
   waveBackground?: number;
+  waveAlign: "fill" | "top" | "center" | "bottom";
+  waveRows: number;
   /** ring: which piece of the strip this zone shows, left to right. */
   part: number;
   parts: number;
@@ -128,6 +136,7 @@ export type Layout = {
   name: string;
   /** False once a layout manages its own Selecta mark, even after removal. */
   cornerMark?: false;
+  shaderLogo?: boolean;
   streamPreset?: boolean;
   sceneMix?: SceneMix;
   w: number;
@@ -246,7 +255,7 @@ function deckFor(z: RawZone, at: Report) {
 }
 
 export function defaultWaveBackground(style: string) {
-  return style === "mix" || style === "stream" ? 0.75 : 1;
+  return style === "mix" || style === "stream" ? 0 : 1;
 }
 
 function waveform(z: RawZone, content: Content, at: Report) {
@@ -260,7 +269,11 @@ function waveform(z: RawZone, content: Content, at: Report) {
   const waveStyle = z.waveStyle ?? "standard";
   if (waveStyle !== "standard" && waveStyle !== "stream" && waveStyle !== "mix")
     at('waveStyle must be "standard", "stream" or "mix".');
-  const { waveBackground } = z;
+  const { waveBackground, waveRows = 2, waveAlign = "fill" } = z;
+  if (!whole(waveRows) || waveRows < 1 || waveRows > 8)
+    at("waveRows must be a whole number from 1 to 8.");
+  if (!["fill", "top", "center", "bottom"].some((value) => value === waveAlign))
+    at('waveAlign must be "fill", "top", "center" or "bottom".');
   if (
     waveBackground !== undefined &&
     (!finite(waveBackground) || waveBackground < 0 || waveBackground > 1)
@@ -272,6 +285,8 @@ function waveform(z: RawZone, content: Content, at: Report) {
     scroll: scroll === "down" ? "down" : "left",
     waveStyle: waveStyle as Zone["waveStyle"],
     waveBackground: waveBackground as number | undefined,
+    waveRows: whole(waveRows) ? waveRows : 2,
+    waveAlign: waveAlign as Zone["waveAlign"],
   } as const;
 }
 
@@ -437,6 +452,10 @@ function layer(z: RawZone, at: Report) {
     at("opacityDepth must be between 0 and 1.");
   return {
     ...(z.bypassed === true && { bypassed: true }),
+    ...(z.bypassed === true &&
+      (z.sceneHidden === true || z.sceneHidden === "intro") && {
+        sceneHidden: z.sceneHidden as true | "intro",
+      }),
     blend: blend as Zone["blend"],
     // The draft keeps the fader position while the layer is hidden.
     opacity: z.bypassed ? 0 : (opacity as number),
@@ -540,6 +559,12 @@ function readZone(
 ): Zone | undefined {
   const r = readRect(z, w, h, at);
   const { rotate, flip, content } = readContent(z, at);
+  if (
+    content === "room-code" &&
+    z.join !== undefined &&
+    typeof z.join !== "boolean"
+  )
+    at("join must be true or false.");
   const wave = waveform(z, content, at);
   const piece = strip(z, content, at);
   const labels = captions(z, content, at);
@@ -570,6 +595,7 @@ function readZone(
     flip: flip as Zone["flip"],
     inset: finite(inset) ? inset : 6,
     content,
+    ...(content === "room-code" && { join: z.join === true }),
     ...wave,
     ...piece,
     ...labels,
@@ -663,6 +689,8 @@ export function parseLayout(input: unknown): Layout {
   const o = input as Record<string, unknown>;
   const { w, h } = layoutSize(o, bad);
   const { background, deckColors } = palette(o, bad);
+  if (o.shaderLogo !== undefined && typeof o.shaderLogo !== "boolean")
+    bad("shaderLogo must be true or false.");
   const sceneMix = o.sceneMix;
   if (sceneMix !== undefined && !validSceneMix(sceneMix))
     bad("Unknown scene transitions, glitches or timing.");
@@ -696,6 +724,7 @@ export function parseLayout(input: unknown): Layout {
     ...(w === 1280 &&
       h === 720 &&
       o.streamPreset === true && { streamPreset: true }),
+    ...(typeof o.shaderLogo === "boolean" && { shaderLogo: o.shaderLogo }),
     ...(sceneMix !== undefined && { sceneMix: sceneMix as SceneMix }),
     w,
     h,

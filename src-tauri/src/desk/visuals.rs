@@ -8,6 +8,7 @@ use tempfile::NamedTempFile;
 
 mod layouts;
 mod lighting;
+mod links;
 
 pub(super) struct Store {
     published: Result<Mutex<Arc<Value>>, String>,
@@ -19,7 +20,7 @@ pub(super) struct Store {
     // Present only while the desk requests DJ credits. Never save this in a layout.
     solo_dj: Mutex<String>,
     // A single confirmed public listing. Never store the grant in Program.
-    listener: Mutex<Option<(String, String, bool)>>,
+    listener: Mutex<links::Links>,
 }
 
 pub(super) fn read(root: &Path, name: &str) -> Result<Value> {
@@ -204,18 +205,6 @@ impl Store {
             .map(|name| name.clone())
             .unwrap_or_default()
     }
-    pub(super) fn listener_code(
-        &self,
-        listed: impl FnOnce() -> Option<String>,
-    ) -> Option<(String, bool)> {
-        let mut grant = self.listener.try_lock()?;
-        let (room, code, join) = grant.as_ref()?;
-        if listed().as_ref() == Some(room) {
-            return Some((code.clone(), *join));
-        }
-        *grant = None;
-        None
-    }
     /// One output setting. The others stay as they are.
     fn keep(&self, root: &Path, key: &str, value: Value) -> Result<()> {
         let _writer = self.writer.lock();
@@ -236,28 +225,7 @@ impl Store {
             return self.lighting.update(&v["state"]);
         }
         if v["action"] == "listener_link" {
-            let room = v["room"].as_str().unwrap_or_default();
-            let mut grant = self.listener.lock();
-            *grant = None;
-            if !room.is_empty() {
-                let code = v["code"].as_str().unwrap_or_default();
-                ensure!(
-                    self.published()?.lock()["simple"]["layout"]["streamPreset"] == true
-                        && room.len() == 64
-                        && room
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                        && code.len() == 6
-                        && code
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
-                        && u64::from_str_radix(&room[..10], 16)? % 36u64.pow(6)
-                            == u64::from_str_radix(code, 36)?,
-                    "Invalid public listener code"
-                );
-                *grant = Some((room.to_owned(), code.to_owned(), v["join"] == true));
-            }
-            return Ok(Value::Null);
+            return self.grant_link(v);
         }
         if v["action"] == "solo_dj" {
             let name = v["name"].as_str().unwrap_or_default().trim();
@@ -399,12 +367,10 @@ impl Store {
             .checked_add(1)
             .context("Invalid revision")?;
         let snapshot = json!({"revision":revision,"layout":layout,"fadeMs":fade});
-        shows[venue] = snapshot.clone();
+        let previous = std::mem::replace(&mut shows[venue], snapshot.clone());
         save(root, PROGRAM, &shows)?;
+        self.listener.lock().taken(venue, &previous, &snapshot);
         *published.lock() = Arc::new(shows);
-        if venue == "simple" && layout["streamPreset"] != true {
-            *self.listener.lock() = None;
-        }
         Ok(snapshot)
     }
 }
@@ -641,6 +607,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn room_layers_require_the_same_public_room_and_a_manual_take() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        let room = "0".repeat(64);
+        let code = "0".repeat(6);
+        let mut take = json!({"action":"take","venue":"simple","fadeMs":0,
+        "layout":{"size":[1280,720],"zones":[
+            {"id":"base","content":"blank","rect":[0,0,1280,720]},
+            {"id":"link","content":"room-code","rect":[10,20,270,86]}
+        ]}});
+        let mut enable =
+            json!({"action":"listener_link","venue":"simple","room":room,"code":code,"revision":1});
+        assert!(store.command(root, &enable).is_err());
+        store.command(root, &take)?;
+        store.command(root, &enable)?;
+        let mut packet = json!({"at":1});
+        let listed = || Some(Some(room.clone()));
+        store.write_links(&mut packet, listed);
+        assert_eq!(packet["roomLayers"]["simple"]["code"], code);
+        assert!(packet["roomLayers"]["orbit"].is_null() && packet["listenerCode"].is_null());
+        // Repeated mixer samples still recheck the directory, even if a read was busy.
+        store.write_links(&mut packet, || None);
+        assert!(packet["roomLayers"].is_null());
+        store.write_links(&mut packet, listed);
+        assert_eq!(packet["roomLayers"]["simple"]["code"], code);
+        take["layout"]["zones"][0]["color"] = json!("#111111");
+        store.command(root, &take)?;
+        store.write_links(&mut packet, listed);
+        assert_eq!(
+            packet["roomLayers"]["simple"],
+            json!({"code":code,"first":1,"last":2})
+        );
+        take["layout"]["zones"][1]["join"] = json!(true);
+        store.command(root, &take)?;
+        store.write_links(&mut packet, listed);
+        assert!(packet["roomLayers"].is_null());
+        assert!(store.command(root, &enable).is_err());
+        enable["revision"] = json!(3);
+        store.command(root, &enable)?;
+        store.write_links(&mut packet, listed);
+        assert_eq!(packet["roomLayers"]["simple"]["first"], 3);
+        store.write_links(&mut packet, || Some(None));
+        assert!(packet["roomLayers"].is_null());
+        store.write_links(&mut packet, listed);
+        assert!(packet["roomLayers"].is_null());
+        store.command(root, &enable)?;
+        let reopened = Store::open(root);
+        reopened.write_links(&mut packet, listed);
+        assert!(packet["roomLayers"].is_null());
+        assert!(!super::read(root, PROGRAM)?.to_string().contains(&room));
+        take["venue"] = json!("orbit");
+        take["layout"]["size"] = json!([1920, 1080]);
+        store.command(root, &take)?;
+        enable["venue"] = json!("orbit");
+        enable["revision"] = json!(1);
+        store.command(root, &enable)?;
+        store.write_links(&mut packet, listed);
+        assert_eq!(packet["roomLayers"]["orbit"]["code"], code);
+        assert_eq!(packet["roomLayers"]["simple"]["code"], code);
+        store.write_links(&mut packet, || Some(Some("1".repeat(64))));
+        store.write_links(&mut packet, listed);
+        assert!(packet["roomLayers"].is_null());
+        Ok(())
+    }
+
+    #[test]
     fn only_the_chosen_public_room_can_keep_the_listener_link() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -655,7 +688,14 @@ mod tests {
                 "zones":[{"id":"field","content":"blank","rect":[0,0,1280,720]}]}
         });
         store.command(root, &take)?;
-        let read = || store.listener_code(|| Some(room.clone()));
+        let link = |store: &Store, listed: Option<String>| {
+            let mut state = json!({});
+            store.write_links(&mut state, || Some(listed));
+            state["listenerCode"]
+                .as_str()
+                .map(|c| (c.to_owned(), state["listenerJoin"] == true))
+        };
+        let read = || link(&store, Some(room.clone()));
         assert_eq!(read(), None);
         store.command(root, &enable)?;
         assert_eq!(read(), Some((code.clone(), false)));
@@ -663,11 +703,11 @@ mod tests {
         open["join"] = json!(true);
         store.command(root, &open)?;
         assert_eq!(read(), Some((code.clone(), true)));
-        assert_eq!(Store::open(root).listener_code(|| Some(room.clone())), None);
+        assert_eq!(link(&Store::open(root), Some(room.clone())), None);
         assert!(!super::read(root, PROGRAM)?.to_string().contains(&room));
         for changed in [None, Some("1".repeat(64))] {
             store.command(root, &enable)?;
-            assert_eq!(store.listener_code(|| changed), None);
+            assert_eq!(link(&store, changed), None);
             assert_eq!(read(), None);
         }
         store.command(root, &enable)?;

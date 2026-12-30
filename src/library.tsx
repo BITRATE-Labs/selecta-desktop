@@ -47,6 +47,7 @@ export { splitNames, splits } from "./library-state";
 
 const sourceNames = new Map([
   ["recommended", "Recommended"],
+  ["favorites", "Favorites"],
   ["hidden", "Hidden"],
   ["all", "All tracks"],
   ["local", "Local"],

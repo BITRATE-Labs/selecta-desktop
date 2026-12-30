@@ -32,6 +32,48 @@ function pointer(el: Element, type: string, x = 0, held = false, free = false) {
     }),
   );
 }
+async function pausedDrag(h: typeof harness) {
+  const before = (await h.snap()).view.board.decks[0];
+  const surface = find('.wave.detail[data-loaded-id="' + before.id + '"]');
+  const box = surface.getBoundingClientRect();
+  const origin = box.left + box.width * 0.85;
+  const dt = 5.5 * 48000;
+  const span = (Number(surface.dataset.beats) * 2880000) / before.marks.bpm;
+  const x = origin - (dt * box.width) / span;
+  const goal = before.pos + dt;
+  check(
+    !before.playing && goal < before.length,
+    `paused drag setup: playing=${before.playing}, goal=${goal}, length=${before.length}`,
+  );
+  Object.defineProperty(surface, "setPointerCapture", {
+    value: () => {},
+    configurable: true,
+  });
+  try {
+    pointer(surface, "down", origin, true);
+    pointer(surface, "move", x, true);
+    await h.until(
+      "paused drag starts",
+      (s) => s.view.board.decks[0].jog?.touch,
+    );
+    const atGoal = await h.until("paused drag lands", (s) => {
+      const d = s.view.board.decks[0];
+      return !d.jog?.touch && Math.abs(d.pos - goal) < 4800;
+    });
+    const landed = atGoal.view.board.decks[0].pos;
+    pointer(surface, "up", x);
+    await h.sleep(175);
+    const d = (await h.snap()).view.board.decks[0];
+    check(
+      !d.playing && !d.jog?.touch && d.pos === landed,
+      "paused release restarted motion",
+    );
+    return { from: before.pos, landed };
+  } finally {
+    Reflect.deleteProperty(surface, "setPointerCapture");
+  }
+}
+
 function phaseError({ view: { board } }: Snapshot) {
   const beats = board.decks
     .slice(0, 2)
@@ -92,6 +134,9 @@ export async function tempoTest(
     "Window controls",
   );
   if (name === "tempo-grip") {
+    // Start with four paused tracks even in a fresh Practice profile.
+    if (byId("autoplay").getAttribute("aria-pressed") === "true")
+      await click("autoplay");
     const library = await lib();
     const decks = [0, 1, 2, 3] as const;
     for (const i of decks) {
@@ -148,6 +193,7 @@ export async function tempoTest(
     check(zoom() === originalZoom, "text size changed waveform zoom");
     notes.text = { base, originalZoom, shortcuts: 7, buttons: 3 };
     await click("record");
+    notes.paused = await pausedDrag(h);
     for (const i of decks) await click("play" + i);
     await until("four decks", (s) =>
       s.view.board.decks.slice(0, 4).every((d) => d.playing && d.lock),

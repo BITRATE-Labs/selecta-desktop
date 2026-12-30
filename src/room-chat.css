@@ -187,16 +187,73 @@ main.full:not(.mapping) .workspaceBody[data-chat] > .performance {
 .djMessages kbd {
   white-space: nowrap;
 }
+.roomHeadingTools .clearRoomInk.bare,
+.djMessages button.clearRoomInk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  min-height: 32px;
+  font-size: 1.28rem;
+  color: var(--ink);
+  border: 1px solid var(--line, #3e495b);
+}
+.djMessages button.clearRoomInk {
+  margin: 4px 0;
+  background: var(--raised, #252e38);
+  font-size: 1.35rem;
+}
+.clearRoomInk:enabled svg,
+.djMessages button.clearRoomInk:enabled svg {
+  color: var(--danger, #ff8c92);
+  stroke: currentColor;
+}
+.clearRoomInk:enabled:is(:hover, :focus-visible),
+.djMessages button.clearRoomInk:enabled:is(:hover, :focus-visible) {
+  background: #3e272e;
+  border-color: #934650;
+}
 .confirmInk {
-  padding: 5px 6px;
-  border-block: 1px solid var(--line, #36465a);
+  position: fixed;
+  inset: auto;
+  padding: 12px;
+  margin: 0;
+  width: min(29rem, calc(100vw - 16px));
+  color: var(--ink);
+  border: 1px solid var(--line, #3e495b);
+  background: var(--surface, #19202a);
+  border-radius: 6px;
+  font-size: 1.35rem;
+  box-shadow: 0 8px 24px #0006;
+}
+.confirmInk:popover-open {
   display: grid;
   grid-template-columns: 1fr auto auto;
+  gap: 10px 6px;
   align-items: center;
+}
+.confirmInk span {
+  grid-column: 1/-1;
+}
+.confirmInk button,
+.djMessages .confirmInk button {
+  padding: 5px 13px;
+  min-height: 32px;
+  justify-content: center;
   font-size: 1.3rem;
 }
-.confirmInk button:last-child {
-  color: var(--danger, #ff8c92);
+.confirmInk button:first-of-type {
+  grid-column: 2;
+}
+.confirmInk button:last-child,
+.djMessages .confirmInk button:last-child {
+  color: #240f13;
+  background: var(--danger, #ff8c92);
+  font-weight: 700;
+}
+.confirmInk button:last-child:enabled:is(:hover, :focus-visible) {
+  background: #ffadb3;
 }
 .inkList {
   background: color-mix(in srgb, var(--ink) 4%, transparent);

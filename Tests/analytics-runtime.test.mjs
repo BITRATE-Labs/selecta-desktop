@@ -448,6 +448,65 @@ test("opting out at the desktop notice leaves both usage and settings off after 
   close();
 });
 
+test("library totals require active usage reporting and stay with the same visit and account", async (t) => {
+  const { mod, calls } = await runtime(t, "phc_exampleTEST12345");
+  const close = mod.activate("desk", deskSettings);
+  assert.equal(mod.libraryReporter(), undefined);
+  mod.configure({ enabled: true, named: false });
+  const send = mod.libraryReporter();
+  assert.ok(send);
+  const reports = () => calls.filter((x) => x.row.event === "library_quality");
+  const counts = {
+    tracks: 70,
+    credits_cleaned: 4,
+    artist_missing_before: 7,
+    artist_missing_after: 4,
+    artist_repeated_before: 3,
+    artist_repeated_after: 2,
+    versions_labeled: 9,
+    plain_mixes_hidden: 3,
+    model_checked: 0,
+    artwork_files: 50,
+    artwork_checked: 20,
+    artwork_found: 17,
+    artwork_matched: 1,
+    artwork_failed: 1,
+    rules_version: 4,
+  };
+  send({ ...counts, path: "private" });
+  assert.equal(reports().length, 0);
+  send(counts);
+  send({ ...counts, artwork_checked: 25 });
+  assert.equal(reports().length, 1);
+  const final = { ...counts, artwork_checked: 50, artwork_found: 45 };
+  send(final);
+  send(final);
+  assert.equal(reports().length, 2);
+  const { init, row } = reports()[1];
+  assert.equal(row.properties.artwork_found, 45);
+  assert.doesNotMatch(init.body, /private|Honey|secret/);
+  mod.configure({ enabled: false, named: false });
+  assert.equal(init.signal.aborted, true);
+  mod.configure({ enabled: true, named: false });
+  send(counts);
+  const other = mod.libraryReporter();
+  globalThis.account = {
+    analyticsId: crypto.randomUUID(),
+    name: "DJ Honey",
+    id: "private",
+  };
+  globalThis.changed();
+  mod.configure({ enabled: true, named: false });
+  other(final);
+  assert.equal(reports().length, 2);
+  mod.libraryReporter()(final);
+  assert.equal(reports().length, 3);
+  close();
+  const leave = mod.activate("download");
+  assert.equal(mod.libraryReporter(), undefined);
+  leave();
+});
+
 test("browser desk shares one filtered list, revokes independently, and never reads settings on other pages", async (t) => {
   const { mod, calls, store } = await runtime(t, "phc_settingsTEST125");
   let close = mod.activate("desk", deskSettings);

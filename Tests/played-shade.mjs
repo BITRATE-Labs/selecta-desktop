@@ -148,9 +148,18 @@ try {
   for (const u of [0.7, 0.5, 0.33]) {
     await mouse("mouseMoved", u);
     await delay(400);
-    assert.ok(Math.abs((await follows("dragging", 1)) - u) < 0.005);
+    const preview = await read(1);
+    assert.equal(
+      preview.at,
+      0.8,
+      "paused overview moved the audio before release",
+    );
+    assert.ok(Math.abs(preview.shade - preview.needle) < preview.px * 0.1);
+    assert.ok(Math.abs(preview.shade - u) < 0.005);
   }
   await mouse("mouseReleased", 0.33);
+  await until("Math.abs(whereIs(1)/" + LENGTH + "-.33)<.005");
+  assert.ok(Math.abs((await follows("released", 1)) - 0.33) < 0.005);
   await e(
     `Object.assign(snap.view.board.decks[1],{id:id(2),rev:2});put(1,0);snap.token++`,
   );

@@ -3,6 +3,22 @@
 use super::*;
 use selecta_engine::mix;
 
+// Coalescing can skip several turns of the mouse. Bound the leg from the
+// actual playhead before queuing or recording it. All mixers, including older
+// room peers and replays, receive the same ordinary pointer target.
+fn limit_paused_drag(m: &mut Change, board: &Board) {
+    if m.op == Op::ScrubTo
+        && let Some(deck) = board.decks.get(m.side)
+        && !deck.playing
+        && let Some(p) = m.pointer_move
+        && !p.overview
+        && (0.0..deck.length as f64).contains(&m.value)
+    {
+        let distance = 2.5 * f64::from(p.frames);
+        m.value = m.value.clamp(deck.pos - distance, deck.pos + distance);
+    }
+}
+
 /// What plays goes on until the move happens.
 #[derive(Clone)]
 pub(crate) struct Wait {
@@ -162,6 +178,7 @@ pub(crate) trait Waiting {
         if let Some(frames) = coming {
             from.decks[i].length = frames;
         }
+        limit_paused_drag(&mut m, &from);
         let b = self.try_on(from, who, m)?;
         let ready = !self.lacks(&b, m)? && coming.is_none();
         if ready && !chained {

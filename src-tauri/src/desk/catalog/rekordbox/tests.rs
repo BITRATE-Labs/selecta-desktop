@@ -23,6 +23,7 @@ fn profile() -> Result<(tempfile::TempDir, Arc<Desk>, PathBuf)> {
     let db = dir.join("Imports/master.db");
     let bytes = serde_json::to_vec(&json!({
         "schema":1,"folders":1,"skipped_refs":0,
+        "artwork":{"rb:1":"01234567-89ab-cdef-0123-456789abcdef"},
         "items":{
             "rb:1":{"fields":{"Location":a,"Name":"Tide","Artist":"Lake","AverageBpm":"174"}},
             "rb:2":{"fields":{"Location":b,"Name":"Tide","Artist":"Lake","AverageBpm":"174"}},
@@ -33,6 +34,54 @@ fn profile() -> Result<(tempfile::TempDir, Arc<Desk>, PathBuf)> {
     let desk = Desk::new(dir, root.path().to_owned(), "auto-test".to_string())?;
     desk.read_native("connect", &Value::Null)?;
     Ok((root, desk, db))
+}
+
+#[test]
+fn linked_artwork_is_read_only_and_tied_to_the_open_collection() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let before = desk.lib.entries.read().len();
+    let epoch = desk.native.editions()[0].epoch;
+    let folder = db
+        .parent()
+        .unwrap()
+        .join("share/PIONEER/Artwork/012/34567-89ab-cdef-0123-456789abcdef");
+    fs::create_dir_all(&folder)?;
+    image::RgbImage::new(512, 256).save(folder.join("artwork.jpg"))?;
+    let cover = desk.jacket("rb:1", epoch, crate::art::Size::List)?.unwrap();
+    let small = image::load_from_memory(&cover)?;
+    assert_eq!((small.width(), small.height()), (64, 32));
+    let packed = desk.native_index(epoch)?;
+    let index: Value = serde_json::from_reader(flate2::read::GzDecoder::new(packed.as_slice()))?;
+    assert_eq!(index["covers"], json!(["rb:1"]));
+    assert!(index.get("artwork").is_none());
+    assert!(
+        desk.jacket("rb:2", epoch, crate::art::Size::List)?
+            .is_none()
+    );
+    assert!(desk.jacket("rb:3", epoch, crate::art::Size::List).is_err());
+    assert!(
+        desk.jacket("rb:1", epoch + 1, crate::art::Size::List)
+            .is_err()
+    );
+    assert!(
+        crate::art::linked_art(
+            &db,
+            "../34567-89ab-cdef-0123-456789abcdef",
+            crate::art::Size::List
+        )
+        .is_none()
+    );
+    assert_eq!(
+        desk.linked_cover_path("rb:1", epoch)?,
+        desk.root.join("a.wav")
+    );
+    assert!(desk.linked_cover_path("rb:1", epoch + 1).is_err());
+    assert!(desk.linked_cover_path("other", epoch).is_err());
+    desk.native.clear();
+    assert!(desk.jacket("rb:1", epoch, crate::art::Size::List).is_err());
+    assert!(desk.linked_cover_path("rb:1", epoch).is_err());
+    assert_eq!(desk.lib.entries.read().len(), before);
+    Ok(())
 }
 
 #[cfg(windows)]

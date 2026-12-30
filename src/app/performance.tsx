@@ -12,10 +12,9 @@ import {
   complain,
   issue,
   waveDeck,
-  incoming,
 } from "../api";
 import { PlayheadGrip, Wave } from "../waves";
-import { Strip, loadError, owned } from "../deck";
+import { Strip, deckLoad, owned } from "../deck";
 import type { useExplorer } from "../explorer";
 import { Mixer } from "../mixer";
 import { useLayout } from "../layout";
@@ -137,8 +136,7 @@ export function StackedWaves({
   headPercent: number;
   setHeadDraft: (value: number | undefined) => void;
 }) {
-  const b = s.view.board,
-    room = s.room;
+  const b = s.view.board;
   const lanes = split("waves", "y", order);
   return (
     <div
@@ -150,7 +148,7 @@ export function StackedWaves({
       {mapSplit<Side, ReactNode>(
         lanes,
         (i) => {
-          const transfer = incoming(room, i);
+          const { transfer, error, preparing } = deckLoad(s, i);
           const target = deckTarget(
             { i, canLoad: can(i), load: loadTrack, dropFiles },
             !owned(s, i),
@@ -172,18 +170,14 @@ export function StackedWaves({
                 d={waveDeck(b.decks[i], transfer)}
                 transfer={transfer}
                 song={songs[i]}
-                preparing={
-                  transfer?.id === b.decks[i].id &&
-                  !!transfer?.waiting &&
-                  !transfer.pages
-                }
+                preparing={preparing}
                 i={i}
                 view={layout}
                 stacked
                 stems={s.stems?.decks[i]}
                 playhead={headPercent / 100}
                 readonly={!owned(s, i)}
-                error={loadError(s, i)}
+                error={error}
                 load={can(i) ? () => loadTrack(i) : undefined}
               />
               {!layout.locked && b.decks[i].id && (

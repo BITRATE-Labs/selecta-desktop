@@ -50,8 +50,7 @@ export function onIdleChange(listener: (asleep: boolean) => void) {
 export const idle = () => asleep;
 // A performance can itself wake the window. Keep automatic source scans
 // out of that transition even before React has displayed its first frame.
-export const mayScan = (s: Snapshot | undefined) =>
-  !asleep &&
+export const mayFinishArtwork = (s: Snapshot | undefined) =>
   !busy &&
   !document.hidden &&
   !!s &&
@@ -59,6 +58,10 @@ export const mayScan = (s: Snapshot | undefined) =>
   !s.importing.active &&
   !s.review &&
   !s.view.board.decks.some((d) => d.playing);
+// Don't wake linked sources for new work while idle. The bounded queue of
+// local cover reads can finish without requiring more keyboard input.
+export const mayScan = (s: Snapshot | undefined) =>
+  !asleep && mayFinishArtwork(s);
 // Keep polling for changes made away from the keyboard. In particular,
 // controller feedback and agent requests share the desk's snapshot.
 export const slowReads = () => asleep && !fast;

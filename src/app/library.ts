@@ -25,7 +25,7 @@ function savedTags() {
   }
 }
 
-export function useLibrary() {
+export function useLibrary(snapshot?: Snapshot) {
   const [rawLibrary, library] = useState<Library>({
     songs: [],
     demos: [],
@@ -49,7 +49,7 @@ export function useLibrary() {
     () => (songs === rawLibrary.songs ? rawLibrary : { ...rawLibrary, songs }),
     [rawLibrary, songs],
   );
-  const enriched = useEnrichment(tagged);
+  const enriched = useEnrichment(tagged, snapshot);
   const lib = useMemo(() => withTrackTags(enriched), [enriched]);
   return { lib, rawLibrary, library, setTags };
 }
@@ -65,41 +65,76 @@ export function useLibraryRead(
   useLayoutEffect(() => {
     libraryRef.current = rawLibrary;
   }, [rawLibrary]);
-  const reload = useCallback(async () => {
-    const serial = ++request.current;
-    setReadingLibrary(true);
-    try {
-      const base = libraryRef.current;
-      const response = await send<Library | Placement>(
-        "library",
-        base.catalog ? { since: base.generation } : {},
-      );
-      if (serial !== request.current) return;
-      const playlists =
-        "placement" in response && updatedPlaylists(base, response);
-      if (playlists) {
-        library((prev) => ({
-          ...prev,
-          generation: response.generation,
-          catalog: {
-            ...base.catalog!,
-            playlists,
-          },
-        }));
-        return;
+  const pending = useRef<{
+    running?: number;
+    queued?: Promise<void>;
+    resume?: () => void;
+  }>({});
+  const read = useCallback(
+    async (serial: number) => {
+      const state = pending.current;
+      state.running = serial;
+      try {
+        const base = libraryRef.current;
+        const response = await send<Library | Placement>(
+          "library",
+          base.catalog ? { since: base.generation } : {},
+        );
+        if (serial !== request.current) return;
+        const playlists =
+          "placement" in response && updatedPlaylists(base, response);
+        if (playlists) {
+          library((prev) => ({
+            ...prev,
+            generation: response.generation,
+            catalog: {
+              ...base.catalog!,
+              playlists,
+            },
+          }));
+          return;
+        }
+        const data =
+          "placement" in response ? await send<Library>("library") : response;
+        if (serial === request.current) {
+          const visible = await browse(data);
+          if (serial === request.current)
+            library(reconcilePlays(visible, latest.current?.recent ?? []));
+        }
+      } catch (err) {
+        if (serial === request.current) complain(err);
+      } finally {
+        if (state.running === serial) {
+          state.running = undefined;
+          state.resume?.();
+        }
+        if (serial === request.current) setReadingLibrary(false);
       }
-      const data =
-        "placement" in response ? await send<Library>("library") : response;
-      if (serial === request.current) {
-        const visible = await browse(data);
-        if (serial === request.current)
-          library(reconcilePlays(visible, latest.current?.recent ?? []));
-      }
-    } catch (err) {
-      complain(err);
-    } finally {
-      if (serial === request.current) setReadingLibrary(false);
+    },
+    [library, latest],
+  );
+  const reload = useCallback(() => {
+    const state = pending.current;
+    ++request.current;
+    if (state.queued) return state.queued;
+    if (!state.running) {
+      setReadingLibrary(true);
+      return read(request.current);
     }
-  }, [library, latest]);
+    // Vault notifications and the generation poll can describe the same
+    // change. Share one follow-up, but let it pass a stalled IPC request.
+    state.queued = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 100);
+      state.resume = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    }).then(() => {
+      state.queued = undefined;
+      state.resume = undefined;
+      return read(request.current);
+    });
+    return state.queued;
+  }, [read]);
   return { request, readingLibrary, audioSettled, settleAudio, reload };
 }

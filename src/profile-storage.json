@@ -15,7 +15,8 @@
     "selecta-lighting-looks-v1",
     "selecta-lighting-profile-v1",
     "selecta-last-room-title-v2",
-    "selecta.hiddenTracks.v1"
+    "selecta.hiddenTracks.v1",
+    "selecta.favoriteTracks.v1"
   ],
   "playlists": [
     "selecta-desktop.browser.2",

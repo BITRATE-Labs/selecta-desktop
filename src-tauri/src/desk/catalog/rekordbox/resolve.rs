@@ -29,6 +29,42 @@ impl Source {
 impl Desk {
     // A browser row remains unbound until explicitly used. Only the
     // current local file is eligible, never a service or a preview URL.
+    // A cover needs a validated local path, never an import or an audio hash.
+    pub(in crate::desk) fn linked_cover_path(&self, key: &str, epoch: u64) -> Result<PathBuf> {
+        let edition = self.native.by_epoch(epoch)?;
+        let item = edition
+            .index
+            .items
+            .get(key)
+            .filter(|item| item.issue.is_empty())
+            .context("No local track")?;
+        let path = Path::new(item.fields.get("Location").context("No file")?);
+        ensure!(preload::local_file(path), "Not on a local disk");
+        let stamp = exchange::stamp(path)?;
+        edition.validate(key, item, path, &stamp)?;
+        Ok(path.to_path_buf())
+    }
+
+    pub(in crate::desk) fn jacket(
+        &self,
+        key: &str,
+        epoch: u64,
+        size: crate::art::Size,
+    ) -> Result<Option<Vec<u8>>> {
+        let edition = self.native.by_epoch(epoch)?;
+        ensure!(
+            matches!(edition.reader, Reader::Rekordbox),
+            "No linked cover"
+        );
+        self.linked_cover_path(key, epoch)?;
+        let Some(id) = edition.index.artwork.get(key) else {
+            return Ok(None);
+        };
+        let result = crate::art::linked_art(&edition.file, id, size);
+        self.native.by_epoch(epoch)?;
+        Ok(result)
+    }
+
     pub(in crate::desk) fn preload_native(
         &self,
         epoch: u64,

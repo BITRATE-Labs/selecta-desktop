@@ -126,6 +126,11 @@ window.look=(must)=>{
   }
   const all=[...head.querySelectorAll("button,select,[role=timer],.brand strong,.recordModes small,.playRequest,.visualsWord,.badge")].filter(shown);
   if(!learn&&!all.some(x=>x.matches(".brand strong")&&x.innerText.startsWith("Selecta")))bad.push("Selecta is hidden");
+  const brand=head.querySelector(".brand");
+  if(brand&&shown(brand)){
+    const tail=[...brand.children].filter(shown).at(-1);
+    if(tail&&brand.getBoundingClientRect().right-tail.getBoundingClientRect().right<7.9)bad.push("Missing end padding on the Selecta mark");
+  }
   const end=tools[0]?.getBoundingClientRect().left??0;
   const boxes=all.map((x)=>[x,x.getBoundingClientRect()]);
   const search=head.querySelector(".captionLookup .deskSearch");
@@ -234,13 +239,15 @@ try {
       `(document.querySelector('[data-id="voice-confirm"]:enabled')?.click(),!!document.querySelector(".voiceBar"))`,
     );
   };
+  const recordButton = (record, performance) =>
+    record ? (performance ? "end-set" : "capture") : "record";
   const put = async (room, record, performance) => {
     await e(
       `document.querySelector('[data-id="toolbar-${performance ? "performance" : "practice"}"]').click()`,
     );
     await e(`put(${JSON.stringify(room)},${record})`);
     await until(
-      `!!document.querySelector('[data-id="${record ? "capture" : "record"}"]')&&!!document.querySelector("header .playRequest")===${room === "full"}
+      `!!document.querySelector('[data-id="${recordButton(record, performance)}"]')&&!!document.querySelector("header .playRequest")===${room === "full"}
        &&!!document.querySelector('[data-id="voice-join"],[data-id="voice-options"]')===${!!room}&&!!document.querySelector(".performanceClock")===${performance}
        &&(${JSON.stringify(room)}!=="pair"||document.querySelectorAll(".roomFaces>span").length===2)`,
     );
@@ -306,7 +313,7 @@ try {
                 update && '[data-id="title-update"]',
                 voice === "push" && '[data-id="voice-talk"]',
                 voice === "voice" && '[data-id^="voice-"][data-id$="mute"]',
-                record && '[data-id="capture"]',
+                record && `[data-id="${recordButton(record, performance)}"]`,
               ].filter(Boolean),
               widths,
               texts,

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { complain, send, type Snapshot } from "./api";
 import { on } from "./flags";
-import { midiModels, midiModelLabel } from "./midi-models";
+import { ddjModels, midiModelLabel } from "./midi-models";
 import { crashedOpening, openAsio } from "./audio-routing";
 import {
   audioMove,
@@ -28,10 +28,10 @@ const remember = (model: string, choice: string) =>
   setSetting("asio.connect", choice, model);
 
 export function ControllerAudioSetting({ model }: { model?: string | null }) {
-  // The AZ profile has no verified ASIO output pair.
-  return midiModels
-    .filter((m) => m !== "XDJ-AZ")
-    .map((m) => <ControllerChoice key={m} m={m} active={model === m} />);
+  // Only the DDJ family has driver matching rules.
+  return ddjModels.map((m) => (
+    <ControllerChoice key={m} m={m} active={model === m} />
+  ));
 }
 function ControllerChoice({ m, active }: { m: string; active: boolean }) {
   const current = useSetting("asio.connect", m);
@@ -310,7 +310,7 @@ export function ControllerAudio({
   useEffect(() => {
     latest.current = s;
     covered.current = blocked;
-    const model = s.controller ?? undefined;
+    const model = ddjModels.find((m) => m === s.controller);
     const current = s.audio.choice.asio?.device.driver;
     observeConnection(model, current);
     // Settled in Audio while the popup was open.

@@ -59,7 +59,14 @@ function stage<T = Imported>(files: File[], playlist = false) {
   return post(files, ticket, playlist);
 }
 
-export async function importDrop(data: DataTransfer) {
+export function canImportFiles() {
+  return (
+    "selectaImportFiles" in window &&
+    typeof window.selectaImportFiles === "function"
+  );
+}
+
+export async function importDrop(data: Pick<DataTransfer, "files">) {
   const files = Array.from(data.files);
   const staged = stage(files);
   const progress = window.setTimeout(
@@ -143,7 +150,12 @@ export function useExplorer(
     };
   }, []);
   return useCallback(
-    (i: Side, data: DataTransfer, available: boolean, align: boolean) => {
+    (
+      i: Side,
+      data: Pick<DataTransfer, "files">,
+      available: boolean,
+      align: boolean,
+    ) => {
       const start = latest.current;
       const deck = start && (start.plan ?? start.view.board).decks[i];
       void importDrop(data)

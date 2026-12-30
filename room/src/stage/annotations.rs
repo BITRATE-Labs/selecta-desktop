@@ -39,6 +39,9 @@ pub enum Annotation {
     },
     ClearDrawings {
         all: bool,
+        // Older requests explicitly promised to keep pinned strokes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_pinned: bool,
     },
     Dismiss {
         id: u64,
@@ -79,7 +82,10 @@ impl Annotation {
     pub(super) fn valid(&self) -> bool {
         match self {
             Self::Cut { deck } => deck.side < DECKS,
-            Self::ClearDrawings { .. } => true,
+            Self::ClearDrawings {
+                all,
+                include_pinned,
+            } => *all || !include_pinned,
             Self::Dismiss { id } | Self::SetPin { id, .. } => *id > 0,
             Self::Drawing { places, points, .. } => valid_stroke(places, points),
             Self::Note { text, places, .. } => anchored(places) && valid_text(text),
@@ -383,7 +389,15 @@ mod tests {
             ])
         };
         view.receive_marks(me, marks());
-        view.receive_annotation(3., me, me, Annotation::ClearDrawings { all: false });
+        view.receive_annotation(
+            3.,
+            me,
+            me,
+            Annotation::ClearDrawings {
+                all: false,
+                include_pinned: false,
+            },
+        );
         assert_eq!(view.annotations.len(), 2);
         assert_eq!(view.annotations[0].role, other);
         view.receive_annotation(4., me, other, Annotation::Dismiss { id: 1 });

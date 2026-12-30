@@ -706,6 +706,7 @@ function vaultActions(actions: TrackActions, downloads: string[]) {
     <Flyout at={at} label="Vault track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        <TrackVisibility {...actions} />
         {actions.deckAction}
         {!bulk && loadButtons(actions)}
         {playlistPicker(actions)}

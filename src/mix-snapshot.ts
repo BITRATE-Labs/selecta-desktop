@@ -92,30 +92,28 @@ const percentage = (v: number) => Math.round(v * 100) + "%";
 const signed = (v: number) => (v > 1 ? "+" + db(v) : db(v).replace("-", "−"));
 function equalizer(m: MixSnapshot) {
   const [a, b, c] = m.partEQ ? ["Vocal", "Inst", "Drums"] : ["H", "M", "L"];
-  if (m.high === 1 && m.mid === 1 && m.low === 1)
-    return m.partEQ ? "Part EQ flat" : "EQ flat";
+  if (m.high === 1 && m.mid === 1 && m.low === 1) return "flat";
   return [
     a + " " + signed(m.high),
     b + " " + signed(m.mid),
     c + " " + signed(m.low),
-  ].join("   ");
+  ].join(" · ");
 }
 
 function effect(m: MixSnapshot) {
   const name = fxNames[m.fx];
-  if (!name || m.fx === "off") return "Color FX off";
+  if (!name || m.fx === "off") return "off";
   if (!m.color) return name + " centered";
   const action = knobs[m.fx][m.color < 0 ? 0 : 1];
   return name + " · " + action + " " + percentage(Math.abs(m.color));
 }
 
-function beatLabel(b: NonNullable<MixSnapshot["beat"]>, side: Side) {
+function beatLabel(b: NonNullable<MixSnapshot["beat"]>) {
   const fx = beatNames[b.effect];
   if (!fx) return "";
   return [
-    b.target === side ? "Deck FX" : "Master FX",
     fx,
-    lengths[b.step] + " beat",
+    lengths[b.step] + (b.step > 4 ? " beats" : " beat"),
     percentage(b.depth),
     b.parts != null && b.parts !== 7 ? partNames(b.parts) : null,
   ]
@@ -123,38 +121,33 @@ function beatLabel(b: NonNullable<MixSnapshot["beat"]>, side: Side) {
     .join(" · ");
 }
 
-export function snapshotHint(m?: MixSnapshot) {
-  if (!m || !Number.isFinite(m.pos) || !Number.isInteger(m.side)) return "";
+export function snapshotDetails(m: MixSnapshot) {
   const route = m.assign === 0 ? "Thru" : m.assign < 0 ? "Left" : "Right";
   const send = m.fader * crossGain(m.cross, m.assign);
-  const time = "Deck " + (m.side + 1) + " · " + clock(m.pos, true);
-  const tempo = Number.isFinite(m.bpm)
-    ? " · " + Number(m.bpm!.toFixed(2)) + " BPM"
-    : "";
   const cross =
     m.cross === 0
       ? "Center"
       : (m.cross < 0 ? "L " : "R ") + percentage(Math.abs(m.cross));
-  const peak = m.peak != null ? " · Channel peak " + db(m.peak) + "FS" : "";
-  return (
-    "\n" +
-    [
-      time + tempo,
-      "Fader " + percentage(m.fader) + " · Trim " + signed(m.trim) + peak,
-      "Crossfader " +
-        cross +
-        " · " +
-        route +
-        " · " +
-        percentage(send) +
-        " through",
-      "Master " + percentage(m.master) + (m.line ? " · External input" : ""),
-      "Stems · " + partNames(m.parts),
-      equalizer(m),
-      effect(m),
-      m.beat && beatLabel(m.beat, m.side),
-    ]
-      .filter(Boolean)
-      .join("\n")
-  );
+  const eq = equalizer(m);
+  const color = effect(m);
+  return {
+    time: clock(m.pos, true),
+    tempo: Number.isFinite(m.bpm)
+      ? Number(m.bpm!.toFixed(2)) + " BPM"
+      : undefined,
+    levels: [
+      ["Fader", percentage(m.fader)],
+      ["Trim", signed(m.trim)],
+      ...(m.peak != null ? [["Channel peak", db(m.peak) + "FS"]] : []),
+      ["Master", percentage(m.master)],
+    ],
+    cross: [cross, route, percentage(send) + " through"].join(" · "),
+    parts: partNames(m.parts),
+    eqLabel: m.partEQ ? "Part EQ" : "EQ",
+    eq,
+    color,
+    compact: m.parts === 7 && eq === "flat" && color === "off",
+    beat: m.beat && beatLabel(m.beat),
+    beatLabel: m.beat?.target === m.side ? "Deck FX" : "Master FX",
+  };
 }

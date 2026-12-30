@@ -1,8 +1,8 @@
 import type { RoomSurface } from "../src/room-link.ts";
 
 const site = "https://selecta.basicbit.net";
-const image = site + "/selecta-card.png";
-const alt = "The Selecta logo between two waveforms";
+const image = site + "/selecta-card.png?v=2";
+const alt = "Selecta above a waveform in RGB and three-band color";
 
 const home = {
   path: "/",

@@ -165,6 +165,25 @@ test("a saved cue pair can reach before the current playhead and wins over the p
   assert.ok(pick.targetAt < decks[1].pos);
 });
 
+test("an overview pointer update reads each deck once and sees new cues on the next move", () => {
+  const decks = [...pair(), deck(2, 10.25, true), deck(3, 10.25, true)];
+  const marks = [[], [], [], []];
+  const reads = [0, 0, 0, 0];
+  const points = (i) => {
+    reads[i]++;
+    return marks[i];
+  };
+  const pointer = { at: 74.25 * hz, width: 960, previews: [] };
+  const pick = () => overviewSnap(decks, 0, 1, points, hz, pointer);
+  assert.equal(pick().destination, 74.25 * hz);
+  assert.deepEqual(reads, [1, 1, 1, 1]);
+  marks[0] = [{ at: 23 * hz, key: "manual" }];
+  marks[1] = [{ at: 88 * hz, key: "manual" }];
+  assert.equal(pick().destination, 75.25 * hz);
+  assert.equal(pointer.previews[0], 75.25 * hz);
+  assert.deepEqual(reads, [2, 2, 2, 2]);
+});
+
 test("a direct hit keeps the button landing even when the cursor is just beyond its cue", () => {
   const decks = [deck(0, 10.25), deck(1, 0)];
   const guide = new SnapGuide(hz);

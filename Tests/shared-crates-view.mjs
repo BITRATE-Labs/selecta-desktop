@@ -303,6 +303,33 @@ try {
   await until(`asked.length>${loaded}`);
   assert.equal((await e("asked.at(-1)")).id, rain);
 
+  // The supplier gets a request for the file only after a live replacement
+  // is confirmed. A fully cut channel can go straight to the guarded load.
+  const loadOnOne = async (fader) => {
+    await e(`snap.room.group.network.minor=24;
+      Object.assign(snap.view.board.decks[0],{id:songs[0].id,length:48000*180,playing:true,fader:${fader},assign:0,owner:"dj-1",rev:7});
+      snap.token++;window.dispatchEvent(new Event("desk-changed"))`);
+    await delay(180);
+    await e(
+      `${q(pane + nth(4))}.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:300,clientY:500}))`,
+    );
+    await click('.trackOptions [data-load="0"]');
+  };
+  const prior = await e("asked.length");
+  await loadOnOne(1);
+  await until(`!!${q('[data-id="mute-load-0"]')}`);
+  assert.equal(await e("asked.length"), prior);
+  await click('[data-id="mute-load-0"]');
+  await until("asked.length===" + (prior + 1));
+  assert.deepEqual((await last("load")).replace, { before: 7, mute: true });
+  await loadOnOne(0);
+  await until("asked.length===" + (prior + 2));
+  assert.deepEqual((await last("load")).replace, {
+    before: 7,
+    mute: false,
+    offMasterOnly: true,
+  });
+
   // Without the DJ it stays, and says that it has no file.
   await e("window.left=true");
   await until(`!${q(other + ".song")}`);

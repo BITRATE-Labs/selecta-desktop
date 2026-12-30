@@ -36,7 +36,7 @@ import {
   wearLogo,
 } from "./shader/stage";
 import { cornerMark } from "./stage-brand";
-import { drawListenerLink } from "./stream-layout";
+import { codeForTake, drawListenerLink } from "./stream-layout";
 import { drawDmx, supportsDmx } from "./dmx";
 import { FlashLimiter } from "./shader/limiter";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
@@ -56,6 +56,7 @@ const previewRate = rates.includes(requestedRate) ? requestedRate : 30;
 let previewDue = frameGate(previewRate);
 const preview = paced ? new PreviewPerformance(previewRate) : undefined;
 let port: MessagePort | undefined;
+let privateCode: string | undefined;
 const demo = !live && !monitor && query.get("demo") === "1";
 const shot = demo && query.has("beat") ? Number(query.get("beat")) : NaN;
 const frozen = Number.isFinite(shot) && shot >= 0 && shot < 64;
@@ -339,11 +340,11 @@ function paint() {
       venue === "simple" &&
       program.current?.layout.streamPreset &&
       packet?.listenerCode &&
-      !packet.review &&
+      packet.review === undefined &&
       t - heardAt < 250
     )
       drawListenerLink(ctx, packet.listenerCode, packet.listenerJoin, t, music);
-    else if (!test && packet?.logo?.mark !== false)
+    if (!test && packet?.logo?.mark !== false)
       cornerMark(ctx, program.current?.layout ?? layout!, t, music);
     // Lighting is video data. Apply after fades, logos and flash limiting,
     // only to the live packed output, never a layout draft or a replay.
@@ -535,21 +536,37 @@ function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
     frame,
     t,
     count: p?.count ?? 0,
+    lastTrack: p && tracks.lastTrack,
     deck,
     test,
   };
   if (active) {
     const alpha = program.mix();
     const old = program.outgoing;
+    const grant =
+      live && p?.review === undefined && t - heardAt < 250
+        ? p?.roomLayers?.[venue]
+        : undefined;
+    const roomCode = monitor
+      ? privateCode
+      : codeForTake(grant, program.revision);
     if (old) {
-      drawScene(ctx, old.layout, { ...state, ...old });
+      drawScene(ctx, old.layout, {
+        ...state,
+        ...old,
+        roomCode: codeForTake(grant, program.outgoingRevision),
+      });
       if (blend.width !== width) blend.width = width;
       if (blend.height !== height) blend.height = height;
-      drawScene(blend.getContext("2d")!, scene, { ...state, ...active });
+      drawScene(blend.getContext("2d")!, scene, {
+        ...state,
+        ...active,
+        roomCode,
+      });
       ctx.globalAlpha = alpha;
       ctx.drawImage(blend, 0, 0, w, h);
       ctx.globalAlpha = 1;
-    } else drawScene(ctx, scene, { ...state, ...active });
+    } else drawScene(ctx, scene, { ...state, ...active, roomCode });
     return;
   }
   drawScene(ctx, scene, { ...state, image: tracks.image, clip: tracks.clip });
@@ -573,6 +590,12 @@ function listenForDraft() {
     if (now() - heardAt >= 180)
       channel.postMessage({ music: clockFor(music, false) });
     const calibrating = event.data.test === true;
+    privateCode =
+      !calibrating &&
+      !event.data.clockOnly &&
+      typeof event.data.roomCode === "string"
+        ? event.data.roomCode
+        : undefined;
     // A hidden copy of Program only keeps the phrase clock. It needs no
     // extra graphics context, media decoder or camera subscription.
     if (event.data.clockOnly) {

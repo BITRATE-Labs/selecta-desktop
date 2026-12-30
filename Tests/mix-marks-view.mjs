@@ -24,6 +24,7 @@ const source =
   b.beat_fx={effect:1,target:1,step:3,depth:0.4,on:true,elapsed:2000,parts:1};
   snap.view.levels.b=0.25;
   window.mark=()=>document.querySelector('[data-id=mark-mix]').click();
+  window.undoMark=()=>document.querySelector('.undoToast [data-id=undo]').click();
   window.saved=()=>JSON.parse(localStorage.getItem("selecta-mix-marks-v1")??"[]");
   window.route=cross=>{b.cross=cross;snap.token++;window.dispatchEvent(new Event("desk-changed"))};
   window.hint=()=>document.querySelector(".deckHint[role=tooltip]")?.textContent;
@@ -47,6 +48,11 @@ try {
   assert.deepEqual(at, [66, 66]);
   assert.deepEqual(await e("saved()[0].map(p=>!!p.offMaster)"), [true, false]);
   await until("document.body.innerText.includes('1 on master · 1 off master')");
+  const original = await e("saved()[0]");
+  await e("undoMark()");
+  await until("!saved().length && !document.querySelector('.undoToast')");
+  await e("mark()");
+  await until("saved().length === 1");
   const state = await e("saved()[0][1].mix");
   assert.deepEqual(
     [
@@ -77,7 +83,23 @@ try {
   for (const [i, route] of ["Off master", "On master"].entries()) {
     const location = await e("point(" + i + "," + at[i] + ")");
     await call("Input.dispatchMouseEvent", { type: "mouseMoved", ...location });
-    await until("hint()?.includes('Mix mark · " + route + "')");
+    await until(
+      "document.querySelector('.mixMarkTip .mixRoute')?.textContent==='" +
+        route +
+        "'",
+    );
+    assert.equal(
+      await e("document.querySelector('.mixMarkHeader time').textContent"),
+      "Phrase 01:06.000",
+    );
+    assert.ok(
+      await e(`(() => {
+      const tip=document.querySelector(".mixMarkTip");
+      const r=tip.getBoundingClientRect();
+      return r.x>=0 && r.y>=0 && r.right<=innerWidth && r.bottom<=innerHeight && tip.scrollWidth<=tip.clientWidth+1;
+    })()`),
+    );
+    if (i === 0) await shot("off-master");
   }
   for (const part of [
     "Deck 2 · 01:12.000",
@@ -96,14 +118,43 @@ try {
   await e("mark()");
   await until("saved().length===2");
   assert.deepEqual(await e("saved()[0].map(p=>!!p.offMaster)"), [false, true]);
+  await e("undoMark()");
+  await until("saved().length===1");
+  assert.deepEqual(await e("saved()[0]"), original);
+  await e("mark()");
+  await until("saved().length===2");
+  // Preserve another window's newer mark, even at the same phrase.
+  await e(`(() => {
+    const all = saved(), other = structuredClone(all[0]);
+    other[0].mix.pos++;
+    localStorage.setItem("selecta-mix-marks-v1",JSON.stringify([other,...all]));
+  })()`);
+  const later = await e("saved()[0]");
+  await e("undoMark()");
+  await until("saved().length===2");
+  assert.deepEqual(await e("saved()"), [later, original]);
   await e("mark()");
   await until("document.body.innerText.includes('Mix already marked')");
   assert.equal(await e("saved().length"), 2);
+  assert.equal(await e("!!document.querySelector('.undoToast')"), false);
   await call("Page.reload");
   await until('document.querySelector("[data-point=overview0]")?.dataset.bins');
   await delay(400);
   assert.equal(await e("saved().length"), 2);
   await shot("reloaded");
+  await e(
+    `void (snap.view.board.fx='off', snap.view.board.beat_fx.on=false, Object.assign(snap.view.board.decks[1],{pos:105*48000,parts:7,part_eq:false,high:1,mid:1,low:1}),route(1))`,
+  );
+  await delay(250);
+  await e("mark()");
+  await until("saved().length===3");
+  const simple = await e("point(1,88)");
+  await call("Input.dispatchMouseEvent", { type: "mouseMoved", ...simple });
+  await until("!!document.querySelector('.mixMarkTip .mixMarkRest')");
+  assert.ok(await e("hint().includes('All parts · EQ flat · Color FX off')"));
+  await shot("simple");
+  await e("undoMark()");
+  await until("saved().length===2");
   console.log(
     "Stored routes, hover, reversed crossfader, duplicate and reload passed",
   );

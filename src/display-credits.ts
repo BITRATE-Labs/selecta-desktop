@@ -1,6 +1,6 @@
 import type { Song } from "./api";
 
-type Credit = Pick<Song, "title" | "artist">;
+type Credit = Pick<Song, "title" | "artist"> & { versionLabel?: string };
 // Keep derived credits on the view. They follow UI copies, but aren't part of
 // the file's identity, saved tags, sync or room JSON.
 const display = Symbol("display credit");
@@ -13,11 +13,17 @@ export function withCredit<T extends Credit>(
   song: T,
   title?: string,
   artist?: string,
+  versionLabel?: string,
 ): T {
-  if ((song as View)[edited] || (!title && !artist)) return song;
+  if ((song as View)[edited] || (!title && !artist && !versionLabel))
+    return song;
   return {
     ...song,
-    [display]: { title: title ?? song.title, artist: artist ?? song.artist },
+    [display]: {
+      title: title ?? song.title,
+      artist: artist ?? song.artist,
+      ...(versionLabel && { versionLabel }),
+    },
   };
 }
 export function creditOf<T extends Credit>(song: T): Credit {

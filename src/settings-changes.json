@@ -26,5 +26,13 @@
     "after": "default",
     "tell": true,
     "says": ["50%", "30%"]
+  },
+  {
+    "id": "0.8.6-enrichment-was-opt-in",
+    "key": "labs.enrichment",
+    "was": false,
+    "for": "untouched",
+    "after": "default",
+    "tell": false
   }
 ]

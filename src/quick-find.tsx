@@ -16,8 +16,8 @@ import {
   type Side,
 } from "./api";
 import { displayKey, tempo } from "./music";
-import { shownTitle } from "./track-columns";
-import { displayed, creditOf } from "./display-credits";
+import { TrackName } from "./track-name";
+import { creditOf } from "./display-credits";
 import { providerReference } from "./deck-drop";
 import { supplied } from "./elsewhere";
 import { offline } from "./computers";
@@ -178,7 +178,9 @@ function resultLabel(hit: Hit) {
   if (hit.kind === "track")
     return (
       <span>
-        <b>{shownTitle(displayed(hit.song))}</b>
+        <b>
+          <TrackName song={hit.song} />
+        </b>
         <small>{creditOf(hit.song).artist}</small>
       </span>
     );

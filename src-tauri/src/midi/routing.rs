@@ -88,6 +88,16 @@ impl Handoff {
     }
 }
 impl Routing {
+    // A side-only Deck button toggles the physical layer. Mixer channels
+    // stay in place, including when the user assigned custom deck numbers.
+    pub fn resolve_layer(&self, g: &mut Gesture) {
+        let side = match g.target.as_str() {
+            "left.layer" => 0,
+            "right.layer" => 1,
+            _ => return,
+        };
+        g.target = format!("{}.layer", char::from(b'a' + (self.active[side] ^ 2) as u8));
+    }
     pub fn physical(&self, side: &str, native: bool) -> Option<usize> {
         match side {
             "left" => Some(self.active[0]),

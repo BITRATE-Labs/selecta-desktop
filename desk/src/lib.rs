@@ -154,6 +154,18 @@ pub fn field<T: DeserializeOwned>(v: &Value, name: &str) -> Result<T> {
     .map_err(Into::into)
 }
 
+/// Both clients submit the same one-use decision when the supplier is another DJ.
+pub fn request_shared_track(s: &Session, owner: Actor, v: &Value) -> Result<usize> {
+    let side = field(v, "side")?;
+    s.request_library_track(
+        owner,
+        side,
+        field(v, "id")?,
+        serde_json::from_value(v["replace"].clone())?,
+    )?;
+    Ok(side)
+}
+
 // Changes stay local. Update only the touched control, even between two paints.
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]

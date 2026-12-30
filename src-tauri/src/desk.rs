@@ -8,6 +8,7 @@ mod computers;
 mod cuts;
 mod diagnostics;
 mod direct;
+mod discord;
 mod hardware;
 mod health;
 mod loopback;
@@ -175,7 +176,20 @@ impl Data {
         Ok(moments)
     }
 }
+fn listed_room(status: &selecta_room::Status) -> Option<&selecta_room::stage::View> {
+    status.group.as_ref().filter(|g| {
+        status.online
+            && g.ended.is_none()
+            && g.settings.listed == "Listed"
+            && g.settings
+                .listing
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    })
+}
+
 pub struct Desk {
+    discord: discord::Presence,
     /// For a press that finishes on another thread. The tray has none.
     me: std::sync::OnceLock<std::sync::Weak<Self>>,
     core: Core,
@@ -275,6 +289,7 @@ fn simple(name: &str) -> Result<&str> {
 
 impl Desk {
     pub(crate) fn leave_selecta(&self) {
+        self.discord.close();
         self.services.close();
     }
 

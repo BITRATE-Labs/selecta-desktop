@@ -639,6 +639,27 @@ footer .zoom button {
   flex: 0 1 var(--deck-overview, 27cqh);
   min-height: var(--overview-min);
 }
+.deckFailure {
+  flex: 1 1 var(--overview-min);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  min-height: 22px;
+  padding-inline: 0.7rem;
+  background: #090d13;
+  font-size: 1.05rem;
+}
+.deckFailure span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.deckFailure button {
+  flex: none;
+  padding: 0 0.65em;
+  height: clamp(22px, 14cqh, 30px);
+}
 .deck .warning {
   position: absolute;
   z-index: 2;

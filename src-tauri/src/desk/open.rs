@@ -157,6 +157,7 @@ impl Desk {
             obs: Mutex::default(),
             direct: Mutex::default(),
             obs_control: Mutex::default(),
+            discord: discord::Presence::open(&root, &qa),
             visuals: visuals::Store::open(&root),
             visuals_status: Mutex::default(),
             camera: camera::Camera::load(&root),
@@ -229,6 +230,7 @@ impl Desk {
                     }
                 }
             })?;
+        self.start_presence();
         self.prepare_samples();
         self.stem_workers()?;
         self.watch_health()?;

@@ -5,6 +5,7 @@ import { URL } from "node:url";
 import { parseLayout } from "../src/stage-layout.ts";
 import {
   addMark,
+  addRoomCode,
   editableLayout,
   layoutAfterEdit,
   toUV,
@@ -23,6 +24,57 @@ import { assign, sceneTargets } from "../src/visual-show.ts";
 const orbit = JSON.parse(
   readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
 );
+test("a room layer preserves the current composition and travels without an invitation", () => {
+  const full = {
+    name: "Example",
+    size: [1280, 720],
+    zones: [{ id: "background", content: "blank", rect: [0, 0, 1280, 720] }],
+  };
+  for (const source of [full, orbit]) {
+    const scene = addRoomCode(source);
+    assert.deepEqual(
+      scene.zones.filter((z) => z.content !== "room-code"),
+      source.zones,
+    );
+    const link = scene.zones.find((z) => z.content === "room-code");
+    assert.equal(link.content, "room-code");
+    assert.equal(link.join, false);
+    assert.ok(!sceneTargets(scene).includes(link.id));
+    assert.deepEqual(assign(scene, [link.id], "+lens"), scene);
+    const parsed = parseLayout(scene);
+    const front = parsed.zones.find((z) => z.id === "tv-front");
+    const r = parsed.zones.find((z) => z.id === link.id);
+    if (front) {
+      assert.equal(r.rotate, front.rotate);
+      assert.equal(parsed.zones.at(-1).id, "dmx");
+      assert.ok(r.x >= front.x && r.x + r.w <= front.x + front.w);
+      assert.ok(r.y >= front.y && r.y + r.h <= front.y + front.h);
+      assert.throws(
+        () => editZones(scene, [link.id], { rect: [1720, 0, 120, 72] }),
+        /DMX strip/,
+      );
+    }
+    const { layout, ids } = duplicateLayers(scene, [link.id]);
+    const dirty = editZones(layout, ids, {
+      join: true,
+      code: "x".repeat(6),
+      room: "a".repeat(64),
+      listenerRoom: "a".repeat(64),
+    });
+    const shared = exportLayout(dirty);
+    const received = readLayout(shared, scene.size).layout;
+    assert.deepEqual(
+      received.zones
+        .filter((z) => z.content === "room-code")
+        .map((z) => z.join),
+      [false, true],
+    );
+    assert.ok(!JSON.stringify([received, shared]).includes("a".repeat(64)));
+    assert.ok(received.zones.every((z) => !Object.hasOwn(z, "code")));
+    assert.throws(() => editZones(scene, [link.id], { join: "true" }), /join/);
+  }
+});
+
 test("old marks keep their setting until edited, then travel with the layout", () => {
   const base = { id: "Selecta", content: "shader", rect: [0, 0, 1280, 720] };
   const wave = {

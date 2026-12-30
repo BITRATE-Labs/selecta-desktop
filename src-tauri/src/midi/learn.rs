@@ -18,7 +18,9 @@ pub(super) mod pads;
 
 fn deck_selector(model: Model, key: &Key) -> bool {
     let address = (key.status, key.number);
-    if model == Model::XdjAz {
+    if let Model::Denon(kind) = model {
+        kind.selector(key.status, key.number)
+    } else if model == Model::XdjAz {
         matches!(address, (0x90..=0x93, 21) | (0xb0..=0xb3, 100))
     } else {
         model.decks() == 4 && matches!(address, (0x90..=0x93, 60) | (0x92 | 0x93, 114))
@@ -157,6 +159,7 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
     static DDJ400: Controls = OnceLock::new();
     static DDJ1000: Controls = OnceLock::new();
     static XDJAZ: Controls = OnceLock::new();
+    static DENON: [Controls; 7] = [const { OnceLock::new() }; 7];
     let cache = match model {
         Model::Flx4 => &FOUR,
         Model::Flx6 => &SIX,
@@ -166,10 +169,11 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
         Model::Ddj400 => &DDJ400,
         Model::Ddj1000 => &DDJ1000,
         Model::XdjAz => &XDJAZ,
+        Model::Denon(kind) => &DENON[kind as usize],
     };
     cache.get_or_init(|| {
         let mut map = BTreeMap::new();
-        for status in (0x90..=0x9f).chain(0xb0..=0xbf) {
+        for status in (0x90..=0x9f).chain(0xb0..=0xbf).chain(0xe0..=0xe3) {
             for number in 0..128 {
                 let key = Key {
                     port: String::new(),

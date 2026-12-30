@@ -43,7 +43,8 @@ impl Clock {
         );
         let next = if let Some((cut, name)) = sample {
             ensure!(cut.valid(), "Invalid sample bounds");
-            let name = label(&name, 32);
+            let name = sample_name(&name);
+            ensure!(!name.is_empty(), "Give this pad a name");
             let card = Card {
                 id: cut.id(),
                 title: name.clone(),

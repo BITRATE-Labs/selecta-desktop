@@ -11,7 +11,7 @@ import {
 } from "../../src/shader/stage";
 import { cornerMark } from "../../src/stage-brand";
 import { drawDmx, supportsDmx } from "../../src/dmx";
-import { drawListenerLink } from "../../src/stream-layout";
+import { codeForTake, drawListenerLink } from "../../src/stream-layout";
 import { drawScene } from "../../src/stage-draw";
 import { prepareScene, type LiveProgram } from "../../src/stage-live";
 import { music } from "../../src/stage-music";
@@ -37,7 +37,7 @@ export type Size = { width: number; height: number };
 // its venue and Take. Calibration is only available to a private preview.
 export type RenderTarget = { size: Size; fps: number } & (
   | { venue: Venue; stream: boolean; test?: never }
-  | { test: boolean; venue?: never; stream?: never }
+  | { test: boolean; venue?: never; stream?: never; roomCode?: string }
 );
 
 function showsCapture(source?: CaptureFrames) {
@@ -203,11 +203,28 @@ export class Surface {
       performance: preview,
       shaderScope: this.scope,
     };
+    const grant =
+      target.venue && !blocked ? frame.roomLayers?.[target.venue] : undefined;
+    const roomCode = target.venue
+      ? codeForTake(grant, live.revision)
+      : !target.test && !blocked
+        ? target.roomCode
+        : undefined;
     if (old) {
-      drawScene(ctx, old.layout, { ...state, ...old, ...last });
+      drawScene(ctx, old.layout, {
+        ...state,
+        ...old,
+        ...last,
+        roomCode: codeForTake(grant, live.outgoingRevision),
+      });
       const blend = (this.blend ??= document.createElement("canvas"));
       resize(blend, this.canvas.width, this.canvas.height);
-      drawScene(context(blend), layout, { ...state, ...active, ...source });
+      drawScene(context(blend), layout, {
+        ...state,
+        ...active,
+        ...source,
+        roomCode,
+      });
       ctx.save();
       ctx.resetTransform();
       ctx.globalAlpha = alpha;
@@ -215,7 +232,7 @@ export class Surface {
       ctx.restore();
     } else {
       this.blend = undefined;
-      drawScene(ctx, layout, { ...state, ...active, ...source });
+      drawScene(ctx, layout, { ...state, ...active, ...source, roomCode });
     }
     this.limit(ctx, frame.t, settings.limitFlashes);
     if (
@@ -231,7 +248,7 @@ export class Surface {
         frame.t,
         music,
       );
-    else if (!target.test && !blocked && settings.logo.mark !== false)
+    if (!target.test && !blocked && settings.logo.mark !== false)
       cornerMark(ctx, layout, frame.t, music);
     if (
       target.stream &&

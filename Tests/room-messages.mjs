@@ -84,7 +84,7 @@ try {
     window.el=id=>document.querySelector('[data-id="'+id+'"]');
     window.messages=[];
     window.refresh=()=>{snap.token++;dispatchEvent(new Event("desk-changed"))};
-    Object.assign(g.settings,{reactions:true,annotations:true,chat_and_pins:true,deck_reactions:true,dj_colors:true,cursors:false});
+    Object.assign(g.settings,{reactions:true,annotations:true,chat_and_pins:true,clear_pinned_drawings:true,deck_reactions:true,dj_colors:true,cursors:false});
     g.annotations=[];
     window.ink=()=>g.annotations.filter(d=>d.message.kind==="drawing");
     g.chat=[];
@@ -113,7 +113,7 @@ try {
           const d=g.annotations.find(d=>d.id===m.id);
           if(d && (d.role==="dj-1"||["owner","moderator"].includes(g.people[0].access))) d.message={...d.message,pinned:m.pinned};
         }else if(m.kind==="clear_drawings"){
-          g.annotations=g.annotations.filter(d=>d.message.kind!=="drawing"||d.message.pinned||(!m.all&&d.role!=="dj-1"));
+          g.annotations=g.annotations.filter(d=>d.message.kind!=="drawing"||(d.message.pinned&&!m.include_pinned)||(!m.all&&d.role!=="dj-1"));
         }else note(m);
         refresh();
         return null;
@@ -552,15 +552,24 @@ try {
     await e('!el("clear-all-drawings") && el("clear-drawings").disabled'),
   );
   await e('g.people[0].access="moderator";refresh()');
-  await press("manage-drawings");
-  await releaseInk();
+  assert.ok(await e("ink().every(d=>d.message.pinned)"));
   await until('!!el("clear-all-drawings")');
   await press("clear-all-drawings");
-  await until('!!el("confirm-clear-drawings")');
+  await until('!!el("confirm-clear-drawings")?.offsetWidth');
+  assert.ok(
+    await e(
+      'el("confirm-clear-drawings").parentElement.innerText.includes("including pinned")',
+    ),
+  );
   await shot("confirm-clear");
   await key("Escape");
   assert.equal(await e("ink().length"), 1);
-  await open();
+  if (
+    !(await e(
+      'document.querySelector("#room-reactions").matches(":popover-open")',
+    ))
+  )
+    await open();
   await press("clear-all-drawings");
   await press("confirm-clear-drawings");
   await until('!document.querySelector(".pinnedInk") && !ink().length');
@@ -580,8 +589,28 @@ try {
     await e('!el("pin-drawing") && !el("clear-drawings") && !el("dj-chat")'),
   );
   await key("Escape");
-  await e("g.settings.chat_and_pins=true;refresh()");
+  await e(`g.settings.chat_and_pins=true;
+    const sample=messages.find(m=>m?.message?.kind==="drawing").message;
+    g.annotations.push({id:700,role:"dj-2",message:{...sample,pinned:true}},{id:701,role:"dj-1",message:{...sample,pinned:false}});refresh()`);
   await press("room");
+  await until('el("room-clear-all-drawings")?.disabled===false');
+  await press("room-clear-all-drawings");
+  await until('!!el("room-confirm-clear-drawings")?.offsetWidth');
+  await shot("room-clear");
+  await press("room-cancel-clear-drawings");
+  assert.equal(await e("ink().length"), 2);
+  await press("room-clear-all-drawings");
+  await press("room-confirm-clear-drawings");
+  await until("!ink().length");
+  assert.ok(
+    await e(
+      'g.chat.length===2 && g.annotations.some(d=>d.message.kind==="note")',
+    ),
+  );
+  await e('g.people[0].access="member";refresh()');
+  await until('!el("room-clear-all-drawings")');
+  await e('g.people[0].access="owner";refresh()');
+  await until('el("room-clear-all-drawings")?.disabled===true');
   await click('[data-manage="dj-2"]');
   await press("nickname-reset");
   await until(

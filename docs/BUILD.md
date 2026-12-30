@@ -191,6 +191,12 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 **Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted. `node Tests/own-devices.mjs` uses the same kind of relay to pair two temporary libraries and copy tracks between them.
 
+## Discord activity
+
+For Windows builds, set `SELECTA_DISCORD_APPLICATION_ID` to the numeric Application ID from the Discord Developer Portal. The build workflow reads the repository variable of the same name. You can also set it when launching the desktop app. Leave it unset to disable the integration. Test profiles and candidate builds skip it.
+
+Activity uses the local Discord desktop client. You can reuse an application registered for sign-in. No bot token or client secret is needed. Check the Join button from a second account while the DJ is playing in a listed room.
+
 ## Usage reporting
 
 A build has it only with the two PostHog variables. See [Usage analytics](Usage-analytics.md) for desktop and web configuration, defaults, identity and verification.

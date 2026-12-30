@@ -33,7 +33,11 @@ test("controller browsing and enrichment keep saved choices on web and desktop",
     assert.equal(row[0].section, page);
     assert.ok(!row[0].desktop && !row[0].advanced);
     for (const desktop of [true, false]) {
-      assert.equal(defaultValue(key, desktop), false);
+      assert.equal(defaultValue(key, desktop), key === "labs.enrichment");
+      const optedOut = {
+        getItem: (k) => (k === "selecta." + key ? "false" : null),
+      };
+      assert.equal(firstReading(optedOut, desktop).first[key], false);
       const storage = {
         getItem: (k) => (k === "selecta." + key ? "true" : null),
       };

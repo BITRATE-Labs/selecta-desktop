@@ -33,7 +33,14 @@ def fetch(table, columns):
         yield SimpleNamespace(**{key: row.get(key) for key in columns.split()})
 
 
+jacket = "/PIONEER/Artwork/012/34567-89ab-cdef-0123-456789abcdef/artwork.jpg"
+rows["content"][0]["ImagePath"] = jacket
+rows["content"][1]["ImagePath"] = jacket
 snapshot = reader["build_index"](fetch)
+assert snapshot["artwork"] == {"rb:2": "01234567-89ab-cdef-0123-456789abcdef"}
+for invalid in ["https://example.invalid/cover.jpg", "../" + jacket, jacket + "/..", jacket.replace("34567", "..")]:
+    rows["content"][1]["ImagePath"] = invalid
+    assert not reader["build_index"](fetch)["artwork"]
 items = snapshot["items"]
 assert snapshot["lists"][0]["ids"] == ["rb:1", "rb:3", "rb:1"]
 assert items["rb:1"]["fields"]["Artist"] == "Selecta Lab"

@@ -9,6 +9,19 @@ struct CueLanding {
     loose: bool,
 }
 
+fn validate_control(m: &Change) -> Result<()> {
+    ensure!(m.side < DECKS && m.value.is_finite(), "Invalid control");
+    ensure!(
+        m.cut.is_none() || m.op == Sample,
+        "Unexpected sampler source"
+    );
+    ensure!(
+        !m.off_master_only || (m.op == Select && m.replace_before.is_some()),
+        "Invalid guarded load"
+    );
+    Ok(())
+}
+
 impl Board {
     pub fn apply(&mut self, who: Actor, m: Change) -> Result<()> {
         self.check_gesture(who, &m)?;
@@ -105,19 +118,7 @@ impl Board {
 
     pub(super) fn apply_one(&mut self, who: Actor, m: Change) -> Result<()> {
         let m = m.resolve(self);
-        let i = m.side;
-        ensure!(i < DECKS && m.value.is_finite(), "Invalid control");
-        ensure!(
-            m.cut.is_none() || m.op == Sample,
-            "Unexpected sampler source"
-        );
-        if m.off_master_only {
-            ensure!(
-                (m.op == Pause || (m.op == Select && m.replace_before.is_some()))
-                    && !self.on_master(i),
-                "This deck is on Master. Choose the track again."
-            );
-        }
+        validate_control(&m)?;
         if m.op.output_setting() {
             return self.adjust_output(&m);
         }
@@ -254,11 +255,38 @@ impl Board {
         Ok(())
     }
 
+    /// Check the same revision and route in the desk, solo engine and room clock.
+    /// The caller separately checks who can control the deck.
+    pub fn check_live_replacement(&self, m: &Change, before: u64) -> Result<()> {
+        let d = self.decks.get(m.side).context("Invalid deck")?;
+        ensure!(
+            m.op == Select
+                && before == d.rev
+                && d.ready()
+                && d.playing
+                && !d.holding
+                && !d.offered
+                && !d.jog.moving()
+                && !m.empty_only
+                && m.smart_before.is_none(),
+            "Deck changed. Choose the track again."
+        );
+        ensure!(
+            !m.off_master_only || !self.on_master(m.side),
+            "This deck is on Master. Choose the track again."
+        );
+        Ok(())
+    }
+
     fn select_track(&mut self, who: Actor, m: &Change) -> Result<()> {
         let i = m.side;
         let d = &self.decks[i];
         if let Some(before) = m.replace_before {
-            d.check_live_replacement(who, m, before)?;
+            ensure!(
+                who == Actor::Solo,
+                "Replace a playing track through the room clock"
+            );
+            self.check_live_replacement(m, before)?;
         }
         ensure!(
             !d.jog.moving()
@@ -525,21 +553,6 @@ impl Deck {
             part_eq: self.part_eq,
             ..Default::default()
         }
-    }
-
-    fn check_live_replacement(&self, who: Actor, m: &Change, before: u64) -> Result<()> {
-        ensure!(
-            who == Actor::Solo
-                && before == self.rev
-                && self.ready()
-                && self.playing
-                && !self.holding
-                && !self.offered
-                && !m.empty_only
-                && m.smart_before.is_none(),
-            "Deck changed. Choose the track again."
-        );
-        Ok(())
     }
 
     fn alignment_start(&self, side: usize, reference: &Deck, live: bool) -> Result<f64> {

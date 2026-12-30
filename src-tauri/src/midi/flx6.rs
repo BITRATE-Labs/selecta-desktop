@@ -135,6 +135,31 @@ const BANKS: [(u8, u8, u8); 7] = [
     (6, 6, 0x6d),
 ];
 
+fn browser_button(n: u8, side: &mut usize) -> Option<&'static str> {
+    Some(match n {
+        98 | 99 => "mastercue",
+        65 => "browsepush",
+        101 => "backview",
+        66 | 104 => "nextpane",
+        102 => "prevpane",
+        122 => "view",
+        103 => "fullview",
+        70..=73 => {
+            *side = usize::from(n - 70);
+            "load"
+        }
+        88 | 89 | 96 | 97 => {
+            *side = usize::from(if n < 96 { n - 88 } else { n - 94 });
+            "copydeck"
+        }
+        124 | 125 => {
+            *side = usize::from(n - 124);
+            "dual"
+        }
+        _ => return None,
+    })
+}
+
 /// Default routing for reference labels. Use Decoder::native for live input.
 pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
     let n = k.number;
@@ -227,28 +252,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             _ => return None,
         },
         0xb4 | 0xb5 if matches!(n, 2 | 4 | 6) => "beatdepth",
-        0x96 => match n {
-            98 | 99 => "mastercue",
-            65 => "browsepush",
-            101 => "backview",
-            66 | 104 => "nextpane",
-            102 => "prevpane",
-            122 => "view",
-            103 => "fullview",
-            70..=73 => {
-                side = usize::from(n - 70);
-                "load"
-            }
-            88 | 89 | 96 | 97 => {
-                side = usize::from(if n < 96 { n - 88 } else { n - 94 });
-                "copydeck"
-            }
-            124 | 125 => {
-                side = usize::from(n - 124);
-                "dual"
-            }
-            _ => return None,
-        },
+        0x96 => browser_button(n, &mut side)?,
         0xb6 => match n {
             5 => "miclevel",
             8 => "master",

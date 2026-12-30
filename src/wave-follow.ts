@@ -1,6 +1,6 @@
 import type { Deck, Side } from "./api";
 import { current, listen, wakeMotion } from "./motion";
-import type { Anchor } from "./transport-view";
+import type { Anchor, Head } from "./transport-view";
 import { snapHead, type SnapMotion } from "./snap-motion";
 
 // Only the waveform layers follow a mouse gesture. Audio meters, sync,
@@ -20,43 +20,53 @@ const listeners = new Set<Listener>();
 let stop: (() => void) | undefined;
 let projected: Anchor | undefined;
 
-function update(frame = current()) {
-  projected = frame;
-  if (frame && targets.size) {
-    for (const [i, t] of targets) {
-      const h = frame.decks[i];
-      const snap = t.motion && snapHead(t.motion, frame);
-      if (
-        frame.review !== undefined ||
-        !h ||
-        h.id !== t.id ||
-        h.rev !== t.rev ||
-        (t.motion && !snap) ||
-        (t.released &&
-          !h.remaining &&
-          (snap
-            ? t.accepted && h.speed > 0 && Math.abs(h.pos - snap.pos) <= 1
-            : Math.abs(h.pos - t.pos) <= (h.speed ? 2880 : 1)))
-      ) {
-        window.clearTimeout(t.timeout);
-        targets.delete(i);
-        continue;
-      }
-      if (!projected || projected === frame)
-        projected = { ...frame, decks: frame.decks.slice() };
-      projected.decks[i] = {
-        ...h,
-        pos: snap?.pos ?? t.pos,
-        speed: snap?.speed ?? 0,
-        remaining: 0,
-      };
-      if (snap) {
-        if (projected.history === frame.history)
-          projected.history = frame.history?.slice() ?? [];
-        projected.history![i] = snap.history;
-      }
+function reached(h: Head, t: Target, snap: ReturnType<typeof snapHead>) {
+  if (!t.released || h.remaining) return false;
+  if (snap) return t.accepted && h.speed > 0 && Math.abs(h.pos - snap.pos) <= 1;
+  return Math.abs(h.pos - t.pos) <= (h.speed ? 2880 : 1);
+}
+function detached(h: Head | undefined, t: Target) {
+  return !h || h.id !== t.id || h.rev !== t.rev;
+}
+
+function discard(i: Side, t: Target) {
+  window.clearTimeout(t.timeout);
+  targets.delete(i);
+}
+
+function copyHistory(next: Anchor, frame: Anchor, i: Side, history: number) {
+  if (!next.history || next.history === frame.history)
+    next.history = frame.history?.slice() ?? [];
+  next.history[i] = history;
+}
+
+function projectFrame(frame: Anchor) {
+  let next = frame;
+  for (const [i, t] of targets) {
+    const h = frame.decks[i];
+    if (frame.review !== undefined || detached(h, t)) {
+      discard(i, t);
+      continue;
     }
+    const snap = t.motion && snapHead(t.motion, frame);
+    if ((t.motion && !snap) || reached(h, t, snap)) {
+      discard(i, t);
+      continue;
+    }
+    if (next === frame) next = { ...frame, decks: frame.decks.slice() };
+    next.decks[i] = {
+      ...h,
+      pos: snap?.pos ?? t.pos,
+      speed: snap?.speed ?? 0,
+      remaining: 0,
+    };
+    if (snap) copyHistory(next, frame, i, snap.history);
   }
+  return next;
+}
+
+function update(frame = current()) {
+  projected = frame && targets.size ? projectFrame(frame) : frame;
   for (const fn of listeners) fn(projected);
 }
 
@@ -84,11 +94,11 @@ export function followPointer(i: Side, d: Deck) {
     update();
   };
   return {
-    resume() {
-      // A new rim turn takes over from a previous seek or scratch.
-      // A pending Smart Sync landing already advances with its reference.
+    resume(takeOver = false) {
+      // A rim turn preserves a moving Sync guide. A new paused scratch
+      // follows the real head, even after a previous projected landing.
       const prior = targets.get(i);
-      if (!prior?.released || prior.motion) return;
+      if (!prior?.released || (prior.motion && !takeOver)) return;
       window.clearTimeout(prior.timeout);
       targets.delete(i);
       update();

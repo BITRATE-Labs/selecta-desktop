@@ -12,16 +12,22 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 import { overviewBuffer } from "./overview-buffer";
+import { MixMarkTip } from "./mix-mark-tip";
+import type { MixMark } from "./wave-markers";
 
 export function WaveHint({
   tip,
   heading,
   body,
+  mark,
 }: {
   tip: Ref<HTMLDivElement>;
   heading: string;
   body: string;
+  mark?: MixMark;
 }) {
+  if (mark)
+    return createPortal(<MixMarkTip tip={tip} mark={mark} />, document.body);
   return createPortal(
     <div
       ref={tip}

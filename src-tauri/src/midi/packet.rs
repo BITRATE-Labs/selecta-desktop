@@ -27,13 +27,12 @@ pub(super) struct Event {
     pub old: bool,
     pub down: bool,
 }
-pub(super) fn decode(
-    decoder: Option<&mut profile::Decoder>,
+fn normalize_message(
+    msg: &[u8],
+    model: Option<Model>,
     held: &mut HashSet<Key>,
     port: &str,
-    msg: &[u8],
-    now: Instant,
-) -> Option<Event> {
+) -> Option<(u8, u8)> {
     if msg.len() != 3 || msg[1] > 127 || msg[2] > 127 {
         return None;
     }
@@ -42,7 +41,49 @@ pub(super) fn decode(
         0x90 | 0xb0 | 0xe0 => (msg[0], msg[2]),
         _ => return None,
     };
+    if let Some(Model::Denon(kind)) = model {
+        // The MCX8000 sends PC as velocity zero. A separate Note Off
+        // must never send the channel back to PC.
+        if kind == super::denon::Kind::Mcx8000 && matches!(msg, [0x8f, 87..=89 | 96, _]) {
+            return None;
+        }
+        if let Some(leaving) = kind.leaving(status, msg[1], value) {
+            held.retain(|k| k.port != port || !leaving.contains(&k.status));
+        }
+    }
+    Some((status, value))
+}
+
+fn release_az(held: &mut HashSet<Key>, port: &str, status: u8, number: u8, value: u8) {
+    // Mode buttons are mutually exclusive. A missing Note Off on the old
+    // mode must not block a return to it. Never clear actual pad holds.
+    if matches!(status, 0x90..=0x93) && matches!(number, 34..=41) && value != 0 {
+        held.retain(|k| {
+            k.port != port
+                || k.status != status
+                || !(34..=41).contains(&k.number)
+                || k.number == number
+        });
+    }
+    let leaving = match (status, number, value) {
+        (0x90..=0x93, 21, 127) => Some((status & 3) ^ 2),
+        (0xb0..=0xb3, 100, 0) => Some(status & 3),
+        _ => None,
+    };
+    if let Some(i) = leaving {
+        held.retain(|k| k.port != port || ![0x90 + i, 0x95 + i, 0x99 + i].contains(&k.status));
+    }
+}
+
+pub(super) fn decode(
+    decoder: Option<&mut profile::Decoder>,
+    held: &mut HashSet<Key>,
+    port: &str,
+    msg: &[u8],
+    now: Instant,
+) -> Option<Event> {
     let model = decoder.as_deref().map(profile::Decoder::model);
+    let (status, value) = normalize_message(msg, model, held, port)?;
     let wire = if status & 0xf0 == 0xe0 {
         flx10::Wire {
             number: 0,
@@ -67,24 +108,7 @@ pub(super) fn decode(
         });
     }
     if model == Some(Model::XdjAz) {
-        // Mode buttons are mutually exclusive. A missing Note Off on the old
-        // mode must not block a return to it. Never clear actual pad holds.
-        if matches!(status, 0x90..=0x93) && matches!(wire.number, 34..=41) && value != 0 {
-            held.retain(|k| {
-                k.port != port
-                    || k.status != status
-                    || !(34..=41).contains(&k.number)
-                    || k.number == wire.number
-            });
-        }
-        let leaving = match (status, wire.number, value) {
-            (0x90..=0x93, 21, 127) => Some((status & 3) ^ 2),
-            (0xb0..=0xb3, 100, 0) => Some(status & 3),
-            _ => None,
-        };
-        if let Some(i) = leaving {
-            held.retain(|k| k.port != port || ![0x90 + i, 0x95 + i, 0x99 + i].contains(&k.status));
-        }
+        release_az(held, port, status, wire.number, value);
     }
     let k = Key {
         port: port.to_owned(),

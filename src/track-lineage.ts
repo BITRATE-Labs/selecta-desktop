@@ -52,7 +52,11 @@ function version(
     .replace(/^rmx$/, "remix")
     .replace(/^re[- ]?edit$/, "edit")
     .replace(/^mash[- ]?up$/, "mashup");
-  const credit = (m[1] ?? "").replace(/['’]s$/i, "").trim();
+  // In a named extended mix, "extended" describes the version, not the artist.
+  const credit = (m[1] ?? "")
+    .replace(/\s+extended$/i, kind === "mix" || kind === "remix" ? "" : "$&")
+    .replace(/['’]s$/i, "")
+    .trim();
   if (/^original$/i.test(credit) && kind === "mix") return null;
   const descriptor =
     /^(?:(?:original|extended|club|radio|short|long|clean|dirty|explicit|instrumental|vocal|dub|vip|main|festival|album|single|bonus|alternate|alternative|special|full|promo|official|intro|outro|dj|dance|bass|house|drum and bass|dnb|uk|12"|7")\s*)+$/i;
@@ -73,15 +77,66 @@ function sameVersion(a: TrackVersion, b: TrackVersion) {
   );
 }
 
+const plainMix = /^(?:original|extended)\s+mix$/i;
+const otherEdits =
+  /^(?:instrumental|a ?cappella|extended|(?:extended|album|single|radio|dub|club|original|instrumental|live) version|(?:\d{4} )?remaster(?:ed)?(?: \d{4})?)$/i;
+
+// Only an explicit tag or a recognized terminal credit can divide a title.
+// Keep ordinary parentheses, collaborator credits and unmarked words intact.
+function ending(text: string) {
+  const group = /(?:\(([^()[\]]+)\)|\[([^()[\]]+)\])\s*$/u.exec(text);
+  if (group)
+    return { index: group.index, label: (group[1] ?? group[2]).trim() };
+  const tail = /\s+[-\u2013\u2014]\s+([^()[\]\u2013\u2014-]+)$/u.exec(text);
+  if (tail) return { index: tail.index, label: tail[1].trim() };
+}
+
+function confirmedEnding(text: string, tag?: string) {
+  if (!tag || tag.length >= text.length) return;
+  const index = text.length - tag.length;
+  if (/\s/u.test(text[index - 1]) && norm(text.slice(index)) === norm(tag))
+    return { index, label: text.slice(index) };
+}
+function mixLabel(label: string, tag?: string) {
+  if (tag && norm(label) === norm(tag)) return true;
+  if (feature.test(label)) return false;
+  return (
+    plainMix.test(label) || otherEdits.test(label) || !!version(label, "title")
+  );
+}
+
+export function splitMixTitle(text: string, mix?: string) {
+  let title = text.trim();
+  const versions: string[] = [];
+  const tag = mix?.trim().replace(/^\((.+)\)$/, "$1");
+  for (let i = 0; i < 12; i++) {
+    const part =
+      ending(title) ??
+      (!versions.length ? confirmedEnding(title, tag) : undefined);
+    if (!part || !part.index || !part.label || part.label.length > 240) break;
+    const { label, index } = part;
+    if (!mixLabel(label, tag)) break;
+    const core = title.slice(0, index).trim();
+    if (!core || !/[\p{L}\p{N}\p{S}]/u.test(core)) break;
+    versions.unshift(label);
+    title = core;
+  }
+  const detail = versions
+    .filter((v) => !plainMix.test(v))
+    .map((v) => " (" + v + ")")
+    .join("");
+  return { title, versions, detail };
+}
+
 function parseTitle(text: string, source: TrackVersion["source"]) {
   const versions: TrackVersion[] = [],
     guests: string[] = [];
   let original = text.trim();
   // Work backwards to keep an edit of a remix distinct from a remix of an edit.
   for (let n = 0; n < 12; n++) {
-    const suffix = /(?:\(([^()]+)\)|\[([^[\]]+)\])\s*$/u.exec(original);
+    const suffix = ending(original);
     if (!suffix) break;
-    const label = (suffix[1] ?? suffix[2]).trim();
+    const label = suffix.label;
     const tag = version(label, source);
     if (tag) versions.unshift(tag);
     else if (feature.test(label) && feature.exec(label)?.index === 0)
@@ -153,6 +208,27 @@ function fromFile(
   return file;
 }
 
+function addRemixers(versions: TrackVersion[], remixer?: string) {
+  const remixers = splitArtists(remixer ?? "");
+  if (remixers.length) {
+    const missing = remixers.filter((a) => {
+      const key = norm(a);
+      return !versions.some((v) => v.artists.some((b) => key === norm(b)));
+    });
+    const last = versions[versions.length - 1];
+    if (missing.length && last?.kind === "remix" && !last.artists.length) {
+      last.artists = missing;
+      last.source = "remixer";
+    } else if (missing.length)
+      versions.push({
+        kind: "remix",
+        artists: missing,
+        label: "Remix",
+        source: "remixer",
+      });
+  }
+}
+
 function parse(song: Input): TrackLineage {
   const artist = song.artist?.trim() ?? "";
   const parts = artist.split(feature);
@@ -172,23 +248,7 @@ function parse(song: Input): TrackLineage {
   const file = fromFile(song, title.original, versions);
   const originalTitle = file?.original ?? title.original;
   if (file) versions = file.versions;
-  const remixers = splitArtists(song.meta?.Remixer ?? "");
-  if (remixers.length) {
-    const missing = remixers.filter(
-      (a) => !versions.some((v) => v.artists.some((b) => norm(a) === norm(b))),
-    );
-    const last = versions[versions.length - 1];
-    if (missing.length && last?.kind === "remix" && !last.artists.length) {
-      last.artists = missing;
-      last.source = "remixer";
-    } else if (missing.length)
-      versions.push({
-        kind: "remix",
-        artists: missing,
-        label: "Remix",
-        source: "remixer",
-      });
-  }
+  addRemixers(versions, song.meta?.Remixer);
   return {
     originalTitle,
     originals,

@@ -125,6 +125,31 @@ try {
   await e("window.release();window.testHold=false;true");
   await delay(300);
   assert.equal(await e('sent.filter(r=>r.change?.op==="select").length'), 1);
+  // A load decision takes precedence over an older download for that deck.
+  await e(`{
+    const board=snap.view.board;
+    board.cross=0;
+    Object.assign(board.decks[0],{id:songs[1].id,playing:true,length:48000*180,fader:1,trim:1,parts:15});
+    snap.token++;
+    window.testHold=true;window.release=undefined;
+    dispatchEvent(new Event("desk-changed"));
+  }`);
+  await delay(200);
+  const loadFirst = async (row) => {
+    await event(row, "contextmenu", { button: 2, clientX: 450, clientY: 460 });
+    await click('[data-load="0"]');
+  };
+  await loadFirst(4);
+  await until("!!window.release");
+  await loadFirst(0);
+  await until("!!document.querySelector('.loadPrompt')");
+  const prompt = "document.querySelector('.loadPrompt')?.textContent";
+  const chosen = await e(prompt);
+  await e("window.release();window.testHold=false;true");
+  await until("songs.some(song=>song.id.endsWith('2714'))");
+  await delay(300);
+  assert.equal(await e(prompt), chosen);
+  await click('.loadPrompt button[aria-label="Cancel load"]');
   await event(2, "click", { ctrlKey: true, detail: 1 });
   await event(3, "click", { ctrlKey: true, detail: 1 });
   await event(3, "contextmenu", { button: 2, clientX: 420, clientY: 520 });

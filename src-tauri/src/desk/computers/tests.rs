@@ -189,8 +189,18 @@ fn a_remote_load_holds_a_free_deck_and_never_replaces_a_changed_one() -> Result<
         "The newer choice stays"
     );
 
-    // Nor does a finished copy replace a deck that started meanwhile.
-    let onto = json!({"side":0,"before":rev()});
+    check_playing_destination(&desk, rev(), a)?;
+    // A failed copy frees its deck.
+    let next = desk.reserve_computer(&free)?;
+    let side = next.side;
+    assert!(desk.load_copy(&free, next, |_| bail!("Offline")).is_err());
+    assert!(!desk.checking(side));
+    Ok(())
+}
+
+fn check_playing_destination(desk: &Arc<Desk>, before: u64, id: Id) -> Result<()> {
+    // A copy requested while paused cannot replace a deck that started meanwhile.
+    let onto = json!({"side":0,"before":before});
     let late = desk.reserve_computer(&onto)?;
     let error = desk
         .load_copy(&onto, late, |_| {
@@ -202,7 +212,7 @@ fn a_remote_load_holds_a_free_deck_and_never_replaces_a_changed_one() -> Result<
                 ensure!(Instant::now() < end, "It never started");
                 std::thread::sleep(Duration::from_millis(1));
             }
-            Ok(a)
+            Ok(id)
         })
         .unwrap_err();
     assert!(error.to_string().contains("deck changed"), "{error}");
@@ -210,7 +220,7 @@ fn a_remote_load_holds_a_free_deck_and_never_replaces_a_changed_one() -> Result<
         desk.reserve_computer(&onto).is_err(),
         "Only a deliberate replacement can take a playing deck"
     );
-    let replace = json!({"side":0,"before":rev(),"replace":true,"muteOnLoad":true});
+    let replace = json!({"side":0,"before":before,"replace":true,"muteOnLoad":true});
     let waiting = desk.reserve_computer(&replace)?;
     assert!(
         desk.load_copy(&replace, waiting, |_| bail!("Offline"))
@@ -218,15 +228,10 @@ fn a_remote_load_holds_a_free_deck_and_never_replaces_a_changed_one() -> Result<
     );
     assert!(desk.mode.lock().session()?.planned().decks[0].playing);
     let waiting = desk.reserve_computer(&replace)?;
-    desk.load_copy(&replace, waiting, |_| Ok(a))?;
-    loaded(&desk, 0, a);
+    desk.load_copy(&replace, waiting, |_| Ok(id))?;
+    loaded(desk, 0, id);
     let after = desk.mode.lock().session()?.planned().decks[0];
     assert!(!after.playing && after.fader == 0.);
-    // A failed copy frees its deck.
-    let next = desk.reserve_computer(&free)?;
-    let side = next.side;
-    assert!(desk.load_copy(&free, next, |_| bail!("Offline")).is_err());
-    assert!(!desk.checking(side));
     Ok(())
 }
 

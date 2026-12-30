@@ -72,12 +72,12 @@ try {
     assert.ok(html.includes('rel="canonical" href="' + origin + route + '"'));
     assert.ok(
       html.includes(
-        'property="og:image" content="' + origin + '/selecta-card.png"',
+        'property="og:image" content="' + origin + '/selecta-card.png?v=2"',
       ),
     );
     assert.equal(html.match(/name="description"/g)?.length, 1);
   }
-  const image = await get("/selecta-card.png");
+  const image = await get("/selecta-card.png?v=2");
   assert.equal(image.headers.get("content-type"), "image/png");
   const png = Buffer.from(await image.arrayBuffer());
   assert.equal(png.readUInt32BE(16), 1200);

@@ -1,7 +1,12 @@
 import { PhysicalRange, usePhysical } from "./physical";
 import { Dial } from "./widgets";
 import { DialogClose } from "./modal";
-import { midiModelLabel, preliminary } from "./midi-models";
+import {
+  denonSetup,
+  isDenon,
+  midiModelLabel,
+  preliminary,
+} from "./midi-models";
 import { useRoomPopover } from "./use-room-popover";
 import { JogTuning } from "./jog-tuning";
 import {
@@ -240,6 +245,7 @@ export function ControllerProfile({
   const { settings, profile } = m;
   const online = profile.device,
     turn = profile.turn;
+  const faderStart = profile.model !== "XDJ-AZ" && !isDenon(profile.model);
   return (
     <section className="flx" data-id="flx-profile">
       <header>
@@ -269,6 +275,9 @@ export function ControllerProfile({
           On the XDJ-AZ, choose Source → Software Control and press Load on each
           deck you want to use. Choose your outputs in Audio.
         </p>
+      )}
+      {isDenon(profile.model) && (
+        <p>{denonSetup(profile.model)} Choose your outputs in Audio.</p>
       )}
       <fieldset disabled={!!turn} className="flxOptions">
         <label className="check">
@@ -325,11 +334,9 @@ export function ControllerProfile({
       {profile.notice && <p className="bad">{profile.notice}</p>}
       <details>
         <summary>
-          {profile.model === "XDJ-AZ"
-            ? "Jog sensitivity"
-            : "Fader start and jog sensitivity"}
+          {faderStart ? "Fader start and jog sensitivity" : "Jog sensitivity"}
         </summary>
-        {profile.model !== "XDJ-AZ" && (
+        {faderStart && (
           <label className="check faderOption">
             <input
               type="checkbox"

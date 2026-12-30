@@ -4,7 +4,7 @@ use crate::catalog::{Cue, Edits, Notes, visible};
 use crate::field;
 use anyhow::{Context, Result, ensure};
 use selecta_engine::{Actor, Change, Clip, Id, SampleCut};
-use selecta_room::Session;
+use selecta_room::{Session, stage::sample_name as pad_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -15,14 +15,6 @@ pub struct Saved {
     pub cut: SampleCut,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
-}
-
-fn pad_name(name: &str) -> String {
-    name.trim()
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\'))
-        .take(32)
-        .collect()
 }
 
 impl Saved {
@@ -355,6 +347,13 @@ mod tests {
     use selecta_engine::{Op, Output};
 
     #[test]
+    fn sample_names_keep_long_titles_and_count_unicode_characters() {
+        let name = "♫".repeat(119) + "🎧";
+        assert_eq!(pad_name(&(name.clone() + "!")), name);
+        assert_eq!(pad_name("  A/B Extended Version  "), "AB Extended Version");
+    }
+
+    #[test]
     fn only_an_exact_visible_range_can_make_a_link() -> Result<()> {
         let cue = Cue {
             key: "loop".into(),
@@ -373,7 +372,7 @@ mod tests {
             name: pad_name(&cue.name),
             marker: None,
         };
-        assert_eq!(original.name.chars().count(), 32);
+        assert_eq!(original.name, cue.name);
         let link = |pad: &mut Saved| {
             pad.link(
                 &json!({"marker":"loop"}),

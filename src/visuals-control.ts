@@ -12,8 +12,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { send } from "./api";
-import { savedName } from "./name-step";
-import { djName } from "./shell-rules";
 import type { PreviewStats } from "./stage-resolution";
 import { builtIn, destinationName as label } from "./destinations";
 import type { Told } from "./visual-outputs";
@@ -21,7 +19,8 @@ import { usual } from "./shader/director";
 import { enabled } from "./shader/scenes";
 import { parseLayout } from "./stage-layout";
 import { streamLayout } from "./stream-layout";
-import { useListenerLink } from "./visual-stream";
+import { sceneControls, sceneLayers } from "./visual-scenes";
+import { useSoloCredit, useVisualRoom } from "./visual-room";
 import {
   mutateLayouts,
   noLayouts,
@@ -69,6 +68,15 @@ function useCaptureState(
   program?: Program,
 ) {
   const host = browserCapture();
+  const live = program?.layout;
+  const changes = useMemo(() => {
+    const { present } = sceneLayers(draft);
+    return {
+      window: present.has("window") && introducesCapture(draft, live, "window"),
+      webcam: present.has("webcam") && introducesCapture(draft, live, "webcam"),
+      spout: present.has("spout") && introducesCapture(draft, live, "spout"),
+    };
+  }, [draft, live]);
   useSyncExternalStore(host?.watch ?? noCapture, host?.revision ?? inactive);
   useEffect(() => {
     host?.preview(open ? draft : undefined);
@@ -76,11 +84,37 @@ function useCaptureState(
   useEffect(() => () => host?.preview(), [host]);
   return {
     host,
+    introduces: (scene: VisualScene, kind: keyof typeof changes) =>
+      scene === draft ? changes[kind] : introducesCapture(scene, live, kind),
     ready: !host || host.ready(draft),
     pending:
       !!host &&
       hasCapture(draft) &&
       !host.live(draft, venue, program?.revision),
+  };
+}
+
+function usePreviewState(
+  { draft, program }: DeskShow,
+  ready: string | undefined,
+  base: string,
+  pending: boolean,
+  capture: ReturnType<typeof useCaptureState>,
+  listenerPending: boolean,
+) {
+  const liveLayout = program?.layout;
+  const signature = useMemo(() => JSON.stringify(draft), [draft]);
+  const liveSignature = useMemo(() => JSON.stringify(liveLayout), [liveLayout]);
+  const active = ready === signature && !!base && !pending && capture.ready;
+  // A new grant still requires Take when the layout itself has not changed.
+  const edited =
+    signature !== liveSignature || capture.pending || listenerPending;
+  return {
+    signature,
+    liveSignature,
+    active,
+    edited,
+    live: liveLayout ?? draft,
   };
 }
 type Stage = { url?: string; clients?: number };
@@ -141,55 +175,6 @@ function visibleScene(live: VisualScene, selected: string[], venue: Venue) {
   return { showing, pinned, follows, file, laptop };
 }
 
-function showsCredits(layout?: VisualScene) {
-  return layout?.zones.some(
-    (z) =>
-      z.content === "deck" &&
-      z.display === "playing" &&
-      !z.bypassed &&
-      z.titles !== "never" &&
-      z.opacity !== 0,
-  );
-}
-
-// A restored Program can start from the broadcast controls before Visuals opens.
-function useSoloCredit(loaded: boolean, base: string, requested: boolean) {
-  const [restored, setRestored] = useState("");
-  useEffect(() => {
-    if (loaded || !base) return;
-    let current = true;
-    void send<Inventory>("visuals", { action: "list" })
-      .then(({ shows }) => {
-        if (
-          current &&
-          Object.values(shows).some((p) => showsCredits(p?.layout))
-        )
-          setRestored(base);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [loaded, base]);
-
-  // A credit belongs to this DJ, never to a saved or exported scene.
-  const enabled = !!base && (loaded ? requested : restored === base);
-  useEffect(() => {
-    if (!enabled) return;
-    const credit = (name: string) => {
-      if (browserStage) browserStage.soloDj = name;
-      else void send("visuals", { action: "solo_dj", name }).catch(() => {});
-    };
-    const refresh = () => credit(djName(savedName()));
-    refresh();
-    window.addEventListener("selecta-profile", refresh);
-    return () => {
-      window.removeEventListener("selecta-profile", refresh);
-      credit("");
-    };
-  }, [enabled]);
-}
-
 /** One controller for the deck monitor, the switcher and the private layout editor. */
 export function useVisuals(listenerRoom?: string) {
   const dock = useSetting("visuals.dock");
@@ -242,54 +227,49 @@ export function useVisuals(listenerRoom?: string) {
   const rack = current.clips;
   const base = stage.url ?? "";
   const capture = useCaptureState(open, venue, draft, program);
-  const listener = useListenerLink(
+  const { listener, needsRoomTake, commitRoom } = useVisualRoom(
+    shows,
+    venue,
     listenerRoom,
-    !loaded || !!shows.simple.draft.streamPreset,
-    !loaded || !!shows.simple.program?.layout.streamPreset,
+    loaded,
+    pending,
     warn,
   );
-  useSoloCredit(
-    loaded,
-    base,
-    !!(open && showsCredits(draft)) ||
-      Object.values(shows).some(({ program }) => showsCredits(program?.layout)),
-  );
-  const sharesWindow = (scene?: VisualScene) =>
-    scene?.zones.some((z) => z.id === "laptop" && z.content === "window");
+  useSoloCredit(loaded, base, open ? draft : undefined, shows);
+  const orbit = shows.orbit.program?.layout;
   // Showing the window or the DJ's face starts with the DJ's own Take.
-  const newWindow = (scene: VisualScene) =>
-      introducesCapture(scene, program?.layout, "window"),
-    newWebcam = (scene: VisualScene) =>
-      introducesCapture(scene, program?.layout, "webcam"),
-    newSpout = (scene: VisualScene) =>
-      introducesCapture(scene, program?.layout, "spout"),
+  const newWindow = (scene: VisualScene) => capture.introduces(scene, "window"),
+    newWebcam = (scene: VisualScene) => capture.introduces(scene, "webcam"),
+    newSpout = (scene: VisualScene) => capture.introduces(scene, "spout"),
     needsOwnTake = (scene: VisualScene) =>
+      listener.pending ||
+      needsRoomTake(scene) ||
       (venue === "simple" &&
-        (listener.pending ||
-          (!!scene.streamPreset && !program?.layout.streamPreset))) ||
+        !!scene.streamPreset &&
+        !program?.layout.streamPreset) ||
       newSpout(scene) ||
       (capture.host ? hasCapture(scene) : newWindow(scene) || newWebcam(scene));
   useCameraNeed(loaded, shows);
-  const signature = useMemo(() => JSON.stringify(draft), [draft]);
-  const liveLayout = program?.layout;
-  const liveSignature = useMemo(() => JSON.stringify(liveLayout), [liveLayout]);
-  const active = ready === signature && !!base && !pending && capture.ready;
-  // Edited in Layout, or never sent: only then there is something to compare.
-  const edited =
-    signature !== liveSignature ||
-    capture.pending ||
-    (venue === "simple" && listener.pending);
+  const { signature, liveSignature, active, edited, live } = usePreviewState(
+    state,
+    ready,
+    base,
+    pending,
+    capture,
+    listener.pending,
+  );
   const direction = data.director ?? usual;
-  const live = liveLayout ?? draft;
   const { showing, pinned, follows, file, laptop } = useMemo(
     () => visibleScene(live, selected, venue),
     [live, selected, venue],
   );
   const screen = follows ? told.onScreen : { scene: pinned };
   const groups = useMemo(() => groupScreens(draft), [draft]);
-  const whole =
-    venue === "simple" ||
-    groups.get("Visuals")!.every((id) => selected.includes(id));
+  const whole = useMemo(() => {
+    if (venue === "simple") return true;
+    const chosen = new Set(selected);
+    return groups.get("Visuals")!.every((id) => chosen.has(id));
+  }, [venue, groups, selected]);
   const layouts = useMemo(
     () => matchingLayouts(data.layouts, venue),
     [data.layouts, venue],
@@ -654,9 +634,10 @@ export function useVisuals(listenerRoom?: string) {
     grant?: object,
   ) {
     const applied = await publish(layout, fade, to, grant);
-    if (applied && to === "simple" && last.current === layout)
-      listener.commit();
-    return applied;
+    if (applied && last.current === layout) {
+      await commitRoom(to, layout, applied.revision);
+    }
+    return !!applied;
   }
   async function put(
     layout: VisualScene,
@@ -680,7 +661,7 @@ export function useVisuals(listenerRoom?: string) {
       });
       // The desk answers in its own order. That is no edit.
       if (last.current === layout) air(venue, { ...snapshot, layout });
-      return true;
+      return snapshot;
     } catch (e) {
       air(venue, before);
       stopAuto();
@@ -867,7 +848,7 @@ export function useVisuals(listenerRoom?: string) {
     base,
     venue,
     pickVenue,
-    sharedWindow: sharesWindow(shows.orbit.program?.layout),
+    sharedWindow: orbit && sceneLayers(orbit).sharesWindow,
     stopSharing,
     saved,
     save,
@@ -900,6 +881,14 @@ export function useVisuals(listenerRoom?: string) {
     newSpout,
     newWindow,
     listener,
+    scene: sceneControls(
+      draft,
+      data.logo,
+      listener,
+      (next) => edit({ draft: next }),
+      stopAuto,
+      warn,
+    ),
     publish: takePreview,
     warn,
     next,

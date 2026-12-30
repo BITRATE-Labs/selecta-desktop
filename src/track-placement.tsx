@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { complain, letter, type Side, type Song } from "./api";
-import { shownTitle } from "./track-columns";
+import { TrackName } from "./track-name";
 import type { PaneView } from "./library-pane-model";
 import { clearBrowseFilters } from "./library-state";
 import { writable } from "./master-playlist";
@@ -98,7 +98,9 @@ export function PlacementHost({
           >
             <div role="status">
               <span>Choose a destination</span>
-              <b>{shownTitle(song)}</b>
+              <b>
+                <TrackName song={song} />
+              </b>
             </div>
             <button
               type="button"

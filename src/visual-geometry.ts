@@ -5,18 +5,86 @@ import { layersOf, usesCornerMark, type VisualScene } from "./visual-show.ts";
 type Surface = VisualScene["zones"][number];
 type Size = VisualScene["size"];
 
+// The lighting encoder owns the last slot, even when graphics don't overlap it.
+export function withLayers(scene: VisualScene, layers: Surface[]) {
+  const zones = scene.zones.slice();
+  const strip = zones.findIndex((z) => z.id === "dmx");
+  zones.splice(strip < 0 ? zones.length : strip, 0, ...layers);
+  return { ...scene, zones };
+}
+
+/** On packed layouts start on the front display, inheriting its orientation. */
+export function addRoomCode(scene: VisualScene) {
+  if (scene.zones.length >= 64) throw Error("Remove a layer first.");
+  const layout = parseLayout(scene);
+  const front =
+    layout.zones.find((z) => z.id === "tv-front") ??
+    (layout.zones.some((z) => z.id === "dmx")
+      ? layout.zones.find((z) => z.id !== "dmx")
+      : undefined);
+  let id = "RoomCode";
+  for (let i = 2; scene.zones.some((z) => z.id === id); i++)
+    id = "RoomCode" + i;
+  const scale = front
+    ? Math.min(front.lw / 660, front.lh / 230)
+    : Math.min(layout.w / 1280, layout.h / 720);
+  const w = 289 * scale,
+    h = 86 * scale;
+  const [width, height] = front && front.rotate % 180 !== 0 ? [h, w] : [w, h];
+  const rect = front
+    ? [
+        front.x + (front.w - width) / 2,
+        front.y + (front.h - height) / 2,
+        width,
+        height,
+      ]
+    : [layout.w * 0.035, layout.h * 0.05, width, height];
+  const layer = {
+    id,
+    content: "room-code",
+    overlay: true,
+    inset: 0,
+    rect,
+    join: false,
+    ...(front && { rotate: front.rotate, flip: front.flip }),
+  };
+  return editZones(withLayers(scene, [layer]), [id], {});
+}
+
+/** Map a rectangle on a screen back onto the packed output. */
+export function screenRect(
+  front: ReturnType<typeof parseLayout>["zones"][number],
+  [x, y, w, h]: number[],
+) {
+  const dx = (x + w / 2 - front.lw / 2) * (front.flip.includes("h") ? -1 : 1);
+  const dy = (y + h / 2 - front.lh / 2) * (front.flip.includes("v") ? -1 : 1);
+  const r = front.rotate;
+  const [width, height] = r % 180 ? [h, w] : [w, h];
+  const left =
+    front.x +
+    (front.w - width) / 2 +
+    (r === 90 ? -dy : r === 180 ? -dx : r === 270 ? dy : dx);
+  const top =
+    front.y +
+    (front.h - height) / 2 +
+    (r === 90 ? dx : r === 180 ? -dy : r === 270 ? -dx : dy);
+  return { rect: [left, top, width, height], rotate: r, flip: front.flip };
+}
 export function addMark(scene: VisualScene): VisualScene {
   if (scene.zones.length >= 64) throw Error("Remove a layer first.");
   let id = "Selecta";
   for (let i = 1; scene.zones.some((z) => z.id === id); i++) id = "Selecta" + i;
+  const front = parseLayout(scene).zones.find((z) => z.id === "tv-front");
   const mark = {
     id,
     content: "mark",
-    rect: markRect(...scene.size),
+    ...(front
+      ? screenRect(front, markRect(front.lw, front.lh))
+      : { rect: markRect(...scene.size) }),
     overlay: true,
     inset: 0,
   };
-  return { ...scene, cornerMark: false, zones: [...scene.zones, mark] };
+  return { ...withLayers(scene, [mark]), cornerMark: false };
 }
 
 /** Give the legacy corner graphic handles without rewriting the saved layout. */
@@ -74,6 +142,8 @@ export function pixels(zone: Surface, [width, height]: Size) {
 
 function merge(zone: Surface, patch: Partial<Surface>) {
   const next = { ...zone, ...patch };
+  if (Object.hasOwn(patch, "bypassed") || patch.content)
+    delete next.sceneHidden;
   if (patch.rect) delete next.uv;
   if (patch.uv) delete next.rect;
   return next;
@@ -252,9 +322,12 @@ export function snapDrag(
 }
 
 export function duplicateLayers(layout: VisualScene, ids: string[]) {
-  if (layout.zones.some((z) => z.id === "dmx"))
-    throw Error("Duplicate layers in a full-screen layout.");
   const originals = layout.zones.filter((z) => ids.includes(z.id));
+  if (
+    layout.zones.some((z) => z.id === "dmx") &&
+    originals.some((z) => z.content !== "room-code")
+  )
+    throw Error("Duplicate layers in a full-screen layout.");
   if (!originals.length || originals.length + layout.zones.length > 64)
     throw Error("Select layers that fit within the 64-layer limit.");
   const used = new Set(layout.zones.map((z) => z.id));
@@ -277,7 +350,7 @@ export function duplicateLayers(layout: VisualScene, ids: string[]) {
         : 0;
   });
   const result = dragZones(
-    { ...layout, zones: [...layout.zones, ...clones] },
+    withLayers(layout, clones),
     copied,
     offset[0],
     offset[1],

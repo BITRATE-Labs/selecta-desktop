@@ -1,7 +1,6 @@
-// Only inspect local tags. Keep the desktop's image size limit and signature
-// checks, independent of what the file claims its MIME type is.
-const MAX_IMAGE = 2_000_000;
-const MAX_TAG = 4 * 1024 * 1024;
+import { preview, type CoverSize } from "./cover-size.ts";
+const MAX_IMAGE = 16 * 1024 * 1024;
+const MAX_TAG = MAX_IMAGE + 1024 * 1024;
 function text(b: Uint8Array, at: number, n: number) {
   return String.fromCharCode(...b.subarray(at, at + n));
 }
@@ -137,10 +136,20 @@ async function findPicture(file: Blob) {
   return readTag(file, header);
 }
 
-export async function embeddedCover(file: Blob): Promise<string | null> {
+export async function embeddedCover(
+  file: Blob,
+  size: CoverSize = "deck",
+): Promise<string | null> {
   // Encode just the chosen picture, even when a fallback appears first.
   const image = await findPicture(file);
-  return image
+  if (
+    image &&
+    typeof createImageBitmap === "function" &&
+    typeof document !== "undefined"
+  )
+    return preview(image.bytes, image.type, size);
+  // Hosts without a bitmap decoder may only return small pictures.
+  return image && image.bytes.length <= 2_000_000
     ? "data:image/" + image.type + ";base64," + base64(image.bytes)
     : null;
 }
@@ -151,25 +160,34 @@ export function coverCache(local: (id: string) => Promise<Blob>) {
   const pending = new Map<string, Promise<string | null>>();
   const cache = new Map<string, string | null>();
   let chars = 0;
-  function forget(id: string) {
+  function drop(id: string) {
     pending.delete(id);
     chars -= cache.get(id)?.length ?? 0;
     cache.delete(id);
   }
-  function cover(id: string): Promise<string | null> {
+  function forget(id: string) {
+    for (const size of ["list", "deck", "stage"]) drop(size + "|" + id);
+  }
+  function cover(
+    key: string,
+    size: CoverSize = "deck",
+  ): Promise<string | null> {
+    const id = size + "|" + key;
     const hit = cache.get(id);
     if (hit !== undefined) return Promise.resolve(hit);
     const reading = pending.get(id);
     if (reading) return reading;
-    const result: Promise<string | null> = local(id)
-      .then((file) => (pending.get(id) === result ? embeddedCover(file) : null))
+    const result: Promise<string | null> = local(key)
+      .then((file) =>
+        pending.get(id) === result ? embeddedCover(file, size) : null,
+      )
       .then((value) => {
         if (pending.get(id) !== result) return null;
         pending.delete(id);
         chars += value?.length ?? 0;
         cache.set(id, value);
         while (cache.size > 64 || chars > 8_000_000)
-          forget(cache.keys().next().value!);
+          drop(cache.keys().next().value!);
         return value;
       })
       .catch(() => {

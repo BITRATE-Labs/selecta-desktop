@@ -50,22 +50,8 @@ impl Clock {
         let mut board = self.board;
         if let Some(before) = m.replace_before.take() {
             let i = m.side;
-            let d = board.decks.get(i).context("Invalid deck")?;
-            ensure!(
-                d.rev == before
-                    && d.ready()
-                    && d.playing
-                    && !d.holding
-                    && !d.offered
-                    && !d.jog.moving()
-                    && !m.empty_only
-                    && m.smart_before.is_none(),
-                "Deck changed. Choose the track again."
-            );
-            ensure!(
-                !m.off_master_only || !board.on_master(i),
-                "Deck is on Master. Choose the track again."
-            );
+            board.check_live_replacement(m, before)?;
+            let d = &board.decks[i];
             if d.fader != 0. {
                 controls.push(Change::new(i, Op::Pause, 0.).on(d));
                 if m.mute_on_load {

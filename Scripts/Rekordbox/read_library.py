@@ -87,10 +87,11 @@ def build_index(fetch):
 
     items = {}
     analysis = {}
+    artwork = {}
     for row in fetch("content",
             "ID Title FolderPath FileType ArtistID GenreID AlbumID LabelID KeyID ComposerID RemixerID "
             "Length Rating BPM TrackNo DiscNo StockDate ReleaseYear DJPlayCount BitRate "
-            "FileSize SampleRate BitDepth ColorID Commnt Subtitle ISRC AnalysisDataPath"):
+            "FileSize SampleRate BitDepth ColorID Commnt Subtitle ISRC AnalysisDataPath ImagePath"):
         code = str(row.ID)
         provider = beatport_track(row.FolderPath, getattr(row, "FileType", None))
         path = local_path(row.FolderPath)
@@ -120,6 +121,13 @@ def build_index(fetch):
             if hidden and not provider:
                 item["issue"] = "Metadata unavailable. Import a Rekordbox XML export or add the music folder."
         items["rb:"+code] = item
+        # Keep only the artwork ID for a local track, never an arbitrary path.
+        image = _text(getattr(row, "ImagePath", "")).replace("\\", "/")
+        match = re.fullmatch(
+            r"/?PIONEER/Artwork/([a-f0-9]{3})/([a-f0-9]{5}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/artwork\.jpg",
+            image, re.I | re.ASCII)
+        if path and not provider and match:
+            artwork["rb:"+code] = (match[1] + match[2]).lower()
         # The application looks up the first beat when an edit is selected.
         # Keep streaming URLs and arbitrary external paths out of the index.
         relative = _text(row.AnalysisDataPath).replace("\\", "/").lstrip("/")
@@ -175,7 +183,7 @@ def build_index(fetch):
     for node in nodes:
         if str(node.ID) not in seen:
             visit(node, [])
-    return {"schema":1, "outline":outline, "items":items, "analysis":analysis, "lists":lists, "folders":len(folders),
+    return {"schema":1, "outline":outline, "items":items, "analysis":analysis, "artwork":artwork, "lists":lists, "folders":len(folders),
             "smart":smart, "skipped_refs":skipped}
 
 

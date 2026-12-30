@@ -81,7 +81,7 @@ function statusText(state: DeckState) {
     return interruption === "Reconnecting" ? "Wait" : "Off";
   if (external(s.audio, i)) return s.audio.local.line[i] ? "Line" : "Phono";
   if (s.checking?.[i] || s.copying?.[i]) return "Wait";
-  if (error) return "Reload";
+  if (error) return "Error";
   if (waiting) return "Wait";
   return activity(state);
 }

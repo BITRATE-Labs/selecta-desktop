@@ -9,6 +9,7 @@ import {
   isReady,
   prepare,
   setMark,
+  markNow,
   type Picture,
 } from "./engine";
 import { yawAt, type Pose } from "./logo";
@@ -97,6 +98,10 @@ export function wearLogo(
     );
 }
 export const logoFault = () => fault;
+export function userLogo() {
+  const mark = markNow();
+  return worn && mark ? { mark, size: pose.size } : undefined;
+}
 
 /** A scene that was renamed or removed is picked by the director instead. */
 const known = (id: string) => (Object.hasOwn(scenes, id) ? id : "auto");
@@ -305,6 +310,7 @@ export function shaderPicture(
   intensity = 1,
   scope?: object,
   choices?: SceneMix,
+  logo = wears,
 ): Picture | undefined {
   standing = !capable();
   if (standing) return;
@@ -319,8 +325,8 @@ export function shaderPicture(
     t,
     current,
     id === "auto" ? plan! : fixed(id),
-    wears ? pose : undefined,
+    logo && !ring ? pose : undefined,
   )
-    ? show.present(!ring)
+    ? show.present(!ring && logo)
     : undefined;
 }

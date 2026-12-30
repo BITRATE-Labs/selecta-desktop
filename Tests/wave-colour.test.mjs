@@ -342,9 +342,11 @@ function rgbTrace(
   const { ctx, fills } = context();
   const spy = new Proxy(ctx, {
     get: (o, key) =>
-      key === "lineTo" || key === "moveTo"
-        ? (x, y) => path.push([x, y])
-        : o[key],
+      key === "beginPath"
+        ? () => (path.length = 0)
+        : key === "lineTo" || key === "moveTo"
+          ? (x, y) => path.push([x, y])
+          : o[key],
   });
   wave.drawWave(
     spy,
@@ -363,7 +365,10 @@ function rgbTrace(
     half,
     scale,
   );
-  assert.equal(fills.length, 1);
+  assert.equal(
+    fills.length,
+    ghost || (visible * 120) / (width * scale) <= 24 ? 1 : 2,
+  );
   return path;
 }
 
@@ -503,7 +508,12 @@ function strips(lane, data) {
         : k === "lineTo"
           ? (x, y) => path.push([x, y])
           : k === "fill" || k === "clip"
-            ? () => painted.push({ paint: o.fillStyle, path })
+            ? () =>
+                painted.push({
+                  paint: o.fillStyle,
+                  opacity: o.globalAlpha,
+                  path,
+                })
             : o[k],
     set: (o, k, v) => ((o[k] = v), true),
   });
@@ -570,7 +580,7 @@ function upperEdge(path) {
   }
   return tops;
 }
-function compareRedraws(data, scale, waveColor) {
+function compareRedraws(data, scale, waveColor, layer = 0) {
   const seen = new Map();
   let again = 0;
   for (const pos of [60000, 60137, 60911, 63333]) {
@@ -578,7 +588,7 @@ function compareRedraws(data, scale, waveColor) {
     assert.equal(first % 1, 0, "Between two pixels the strip would blur");
     const column = Math.round(first / scale);
     assert.ok(Math.abs(first / scale - column) < 1e-4);
-    const tops = upperEdge(painted[0].path);
+    const tops = upperEdge(painted[layer].path);
     // Tile edges may be clipped. Interior measurements must match.
     for (const [x, y] of [...tops].slice(1, -1)) {
       const key = column + x;
@@ -594,9 +604,11 @@ function compareRedraws(data, scale, waveColor) {
 
 test("a redraw at 125% or 150% scaling shows the same columns again", () => {
   const data = uneven();
-  for (const scale of [1, Math.fround(1.1), 1.25, 1.5, 1.75, 2])
+  for (const scale of [1, Math.fround(1.1), 1.25, 1.5, 1.75, 2]) {
     for (const waveColor of ["rgb", "deck", "3band"])
       compareRedraws(data, scale, waveColor);
+    compareRedraws(data, scale, "rgb", 1);
+  }
   const classic = { ...lane, waveColor: "3band-classic", scale: 1.5 };
   assert.ok(
     [60137, 60911, 63333].some(
@@ -632,18 +644,42 @@ test("muting a stem keeps the open look on both layers", () => {
   const old = strips({ ...split, waveColor: "deck" }, data.slice());
   wave.keepSwings(data, swings);
   for (const waveColor of ["rgb", "deck"]) {
-    const [whole] = strips({ ...lane, waveColor }, full).painted;
-    const [ghost, stem] = strips({ ...split, waveColor }, data).painted;
+    const whole = strips({ ...lane, waveColor }, full).painted;
+    const [ghost, ...stem] = strips({ ...split, waveColor }, data).painted;
     assert.equal(ghost.paint, "#a8c4df");
-    assert.deepEqual(ghost.path, whole.path, waveColor);
-    assert.deepEqual(stem.path, whole.path, waveColor);
+    const trace = waveColor === "rgb" ? 1 : 0;
+    assert.deepEqual(ghost.path, whole[trace].path, waveColor);
+    assert.deepEqual(
+      stem.map((s) => s.path),
+      whole.map((s) => s.path),
+      waveColor,
+    );
     assert.notDeepEqual(ghost.path, old.painted[0].path);
   }
   // Everything muted leaves the full track alone, with no line through it.
   swings.fill(128, 2000);
   data.fill(0, 4000);
   wave.keepSwings(data, swings);
-  const [ghost, muted] = strips(split, data).painted;
+  const [ghost, body, muted] = strips(split, data).painted;
   assert.ok(ghost.path.length > 100 && Array.isArray(muted.paint));
+  assert.ok(body.path.every(([, y]) => y === 20));
   assert.ok(muted.path.every(([, y]) => Math.abs(y - 20) <= 0.5));
+});
+
+test("playing zoom shades RGB once behind the measured trace and leaves silence empty", () => {
+  const data = uneven();
+  data.fill(0, 0, 2000);
+  wave.swingsOf(data).fill(128, 0, 1000);
+  const { painted } = strips(lane, data);
+  assert.equal(painted.length, 2);
+  const [body, trace] = painted;
+  assert.ok(body.opacity > 0.5 && body.opacity < 0.9);
+  assert.equal(trace.opacity, 1);
+  assert.equal(body.paint, trace.paint);
+  const edge = [...upperEdge(body.path).values()];
+  assert.ok(edge.slice(0, 30).every((y) => y === 20));
+  assert.ok(edge.slice(-30).every((y) => y < 12));
+  const close = strips({ ...lane, span: 2000 }, data);
+  assert.equal(close.painted.length, 1);
+  assert.equal(close.painted[0].opacity, 1);
 });

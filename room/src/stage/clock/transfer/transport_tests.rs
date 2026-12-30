@@ -20,6 +20,12 @@ fn shared_replacement_waits_for_approval_and_rechecks_the_master_route() -> Resu
             },
         )
     };
+    act(&mut c, FRIEND, 1, Op::Fader, 0.25)?;
+    assert!(
+        c.board.on_master(1),
+        "starting deck: {:?}",
+        c.board.decks[1]
+    );
     // A live channel or a plain load without a decision cannot be overwritten.
     assert!(c.command(FRIEND, replace(false, true)).is_err());
     assert!(

@@ -850,25 +850,41 @@ main[data-pane-rows][data-pane-rows] {
   padding-bottom: var(--even);
 }
 .song .trackCell {
+  container: track-title / inline-size;
+  display: flex;
+  align-items: center;
   color: #eaf0f8;
   font-size: 1.25rem;
   font-weight: 550;
   padding-left: 10px;
   position: relative;
 }
+.song .rowTitle,
+.song .copyCount,
+.song .rowIssue {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.song .rowTitle {
+  flex: 0 1 auto;
+}
+.song .trackCell > :is(.copyCount, .rowIssue) {
+  max-width: 22%;
+  flex-shrink: 2;
+}
 .song .copyCount {
-  margin-left: 0.75em;
+  margin-left: 0.35em;
   color: var(--muted);
   font-weight: 400;
   font-size: 0.9em;
 }
 .song .sleeve {
-  display: inline-block;
+  flex: none;
+  object-fit: cover;
   width: calc(var(--row-height) - 6px);
   height: calc(var(--row-height) - 6px);
   margin-right: 7px;
-  /* Center on the capitals of the title, which sit 0.35em above the baseline. */
-  vertical-align: calc(0.35em - (var(--row-height) - 6px) / 2);
   border-radius: 2px;
   background: #ffffff0d;
   pointer-events: none;
@@ -918,9 +934,54 @@ main[data-pane-rows][data-pane-rows] {
 .song.played:not(.loaded) .trackCell {
   color: #ff828a;
 }
-.song .trackCell svg {
-  vertical-align: calc(0.35em - 7px);
+.song .trackCell > [aria-label],
+.song .trackCell > .referenceBadge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.song .trackCell > span > svg {
   margin-right: 4px;
+}
+.song .trackCell .trackStar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  align-self: stretch;
+  width: min(var(--row-height), 24px);
+  min-height: 0;
+  padding: 0;
+  color: var(--muted);
+  opacity: 0;
+}
+.song:hover .trackStar,
+.song:focus-within .trackStar,
+.song .trackCell .trackStar[aria-pressed="true"] {
+  opacity: 1;
+}
+.song .trackCell .trackStar:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  color: var(--amber);
+}
+@media (hover: none) {
+  .song .trackCell .trackStar {
+    opacity: 1;
+  }
+}
+@container track-title (max-width: 285px) {
+  .song .trackCell .referenceLabel {
+    display: none;
+  }
+  .song .trackCell > .referenceBadge {
+    padding: 0;
+    margin-right: 0;
+    background: none;
+  }
+  .song .trackCell .referenceBadge .sourceMark {
+    color: inherit;
+  }
+  .song .trackCell > :is(.copyCount, .rowIssue) {
+    max-width: 16%;
+  }
 }
 .songs .resetResults {
   position: sticky;
@@ -1869,8 +1930,6 @@ div.keyPicker button:focus-visible {
   padding-inline: 10px;
 }
 .song .referenceBadge {
-  display: inline-block;
-  vertical-align: middle;
   line-height: 1.3;
   padding-inline: 4px;
   margin-right: 6px;
@@ -1881,7 +1940,6 @@ div.keyPicker button:focus-visible {
 }
 .referenceBadge .sourceMark {
   color: #fff;
-  vertical-align: -2px;
 }
 .playlistReview.linkRecording {
   width: min(34rem, 75vw);

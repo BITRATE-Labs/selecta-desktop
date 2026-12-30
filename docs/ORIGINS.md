@@ -1,6 +1,6 @@
 # What is in this folder
 
-Selecta is a Windows DJ app. The design, words, icon, waveforms, controller profiles, MIDI Learn implementation, replay format and test scenarios were created for this project. The icon is drawn in Scripts/mark.mjs. The deck graphics use CSS and the Canvas API with fonts supplied by Windows. No third-party DJ designs, mappings or sample packs were used.
+Selecta is a Windows DJ app. The design, words, icon, waveforms, controller profiles, MIDI Learn implementation, replay format and test scenarios were created for this project. The icon is drawn in Scripts/mark.mjs. The deck graphics use CSS and the Canvas API with fonts supplied by Windows. Selecta ships no third-party DJ designs, mapping files or sample packs.
 
 ## Room connections
 
@@ -52,7 +52,7 @@ The manufacturer's [DDJ-FLX10 hardware controls, page 2](https://downloads.suppo
 
 The [AlphaTheta DDJ-FLX10 MIDI Message List E1](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_MIDI_Message_List_E1.pdf) is the hardware message reference for the FLX10 profile. The document is copyright AlphaTheta Corporation, 2023. Its SHA-256 is `c6fbe89c909bdabed911d315a35fc6c00c5af45ec4dd66ef20f49e86e90ac26c`. The package contains original handling of the interface data, tests, an original sampler kit and original effects. It includes no vendor PDF, controller artwork, firmware or third-party mapping file. Manufacturer-site search results exposed unrelated mapping guide titles and a snippet from an application-specific setup diagram with audio labels. Those results were not opened or used. All port selection is based on the actual driver inventory. The manufacturer's [product description](https://www.pioneerdj.com/en/product/dj-controllers/ddj-flx10/black/overview/) identifies the three part categories. Their estimator, transport rules, gain curves and audio processing were written for this app.
 
-No other DJ product's source, layouts, screenshots, tests, mappings or music were used for this build. The FLX10 profile uses only the E1 message list. After it was written, a search on the manufacturer's site returned a short excerpt from an application-specific mapping diagram. It was not opened or used.
+The FLX10 profile uses only the E1 message list. After it was written, a search on the manufacturer's site returned a short excerpt from an application-specific mapping diagram. It was not opened or used.
 
 Selecta also implements the [DDJ-FLX4 MIDI Message List E1](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX4/DDJ-FLX4_MIDI_message_List_E1.pdf) (SHA-256 `e03ac376ebaa2d461c1a2c832c3c182e3579c893a1531944ebac1b5ce620388f`) and the [DDJ-FLX6 MIDI Message List E1](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX6/DDJ-FLX6_MIDI_message_List_E1.pdf) (SHA-256 `a12861c81f1550c35ae446a311951ade2a51cecfc2fd07081f5c405a4f3cfbc2`). AlphaTheta retains the rights to the documents. The project ships original decoders and tests of numeric MIDI addresses. The [controller guide](Controllers.md) lists supported actions and limitations. Where the tables disagree, tests follow the hexadecimal message columns.
 
@@ -65,6 +65,12 @@ The [preliminary controller profiles](Controllers.md#preliminary-profiles) use t
 | DDJ-400 | [E1](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-400/DDJ-400_MIDI_Message_List_E1.pdf) | `c20990e3368511f6e0c0738a21489857e5daa6d805072412c71c4a5e46bb986a` |
 | DDJ-1000 | [E1](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-1000/DDJ-1000_MIDI_Message_List_E1.pdf) | `28d68d514774daa81e603d9a8709105283f38fbc944650671971ecf57cb95d11` |
 | XDJ-AZ | [E1](https://downloads.support.alphatheta.com/software_info/all-in-one-dj-systems/XDJ-AZ/XDJ-AZ_MIDI_Message_List_E1.pdf) | `2a56db4cc52c5bbf2371c33cbb0188a15ed28daf841f712cac343f4025f54216` |
+
+### Denon DJ controllers
+
+The [Denon DJ profiles](Controllers.md#denon-dj) use Denon’s [DN-MC6000 USB MIDI tables](https://cdn.inmusicbrands.com/denondj/legacy/dnmc6000/DN-MC6000_ownersmanual.pdf#page=26), [MC6000MK2 command list](https://cdn.inmusicbrands.com/denondj/MC6000Mk2/MC6000MK2_MIDI_Command_List.zip) and [MCX8000 MIDI command list v1.0](https://cdn.inmusicbrands.com/denondj/MCX8000/Denon_DJ_MCX8000_MIDI_Command_List_v1.0.pdf). The [MC7000 guide](https://cdn.inmusicbrands.com/denondj/MC7000/MC7000-UserGuide-v1.1.pdf#page=14) describes the deck layers and Select/Load controls.
+
+Numeric addresses and signal behavior were also checked against Mixxx’s [MC7000](https://github.com/mixxxdj/mixxx/blob/c639375e5bfe3a642beda3ee8a7572a26c51b11f/res/controllers/Denon-MC7000.midi.xml) and [MC6000MK2](https://github.com/mixxxdj/mixxx/blob/c639375e5bfe3a642beda3ee8a7572a26c51b11f/res/controllers/Denon-MC6000MK2.midi.xml) controller files. The PRIME and SC LIVE message numbers come from community work on [PRIME 4](https://github.com/mixxxdj/mixxx/pull/4027) and [SC LIVE 4](https://github.com/mixxxdj/mixxx/pull/17201). PRIME 4+ uses the same provisional message set as PRIME 4. Selecta implements its own decoding, deck assignments, light feedback and simulated tests. No external mapping code, vendor documents or firmware are bundled with these profiles.
 
 ## Library compatibility
 

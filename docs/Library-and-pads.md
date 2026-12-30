@@ -32,6 +32,8 @@ flowchart TD
 
 ## Find the next track
 
+Click the star next to a track title to add it to **Favorites**. To star several tracks, select them and right-click **Add to favorites**. Favorites are saved in this profile on this device. You'll find **Hidden** at the end of the playlist list.
+
 Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Turn it down for closer matches or use **Custom** to choose a fractional tolerance. Each pane remembers its own range when you clear the tempo. Use the filter icon if a narrow pane only has space for search.
 
 When you play solo on desktop, Selecta automatically prepares up to three local tracks based on your selection, the pointer and the current sort order. It checks each file again before loading it. To stop these reads for the session, open **Background work** in the bottom bar and pause **Local track preloading**. You can still load tracks immediately. Room previews have their own sharing controls.
@@ -90,7 +92,9 @@ The names come from the manufacturer’s [DDJ-FLX10 hardware control table](http
 
 ## When a file changes on disk
 
-Edit a tag, add artwork, rename a file or move it. Your work follows the sound, not the name. Your cues, grid, playlist places, play count, private mark and Beatport choice move to the changed file.
+If Selecta read the file before it changed, it can recognize the same audio after you edit tags, change the artwork or move the file. That keeps your cues, grid, playlist positions, play count, private mark and Beatport choice together.
+
+If the file is missing, pause the deck and use **Choose file…** to load a replacement. When Selecta hasn't matched the audio, choosing a file doesn't transfer cues.
 
 | What you do | WAV, FLAC, AIFF | MP3 | M4A and other formats |
 | --- | --- | --- | --- |

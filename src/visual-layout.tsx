@@ -12,7 +12,8 @@ import {
 } from "react";
 import { LayoutExchange } from "./visual-layout-exchange";
 import { LayoutLibrary } from "./visual-layout-library";
-import { ListenerOption } from "./visual-stream";
+import { indexLayers, layerSelection } from "./visual-layout-selection";
+import { SceneControls } from "./visual-scene-controls";
 import { streamLayout } from "./stream-layout";
 import type { VisualDesk } from "./visuals-control";
 import {
@@ -25,11 +26,12 @@ import {
   StageMonitor,
   VisualLoading,
 } from "./stage-live-monitor";
-import { layersOf, type VisualScene } from "./visual-show";
+import { layerName, layersOf, type VisualScene } from "./visual-show";
 import { camera } from "./webcam";
 import { browserCapture } from "./visual-capture";
 import {
   addMark,
+  addRoomCode,
   assignContent,
   editableLayout,
   layoutAfterEdit,
@@ -204,38 +206,51 @@ function LayerList({
   toggle: (id: string) => void;
   change: (id: string, patch: { bypassed?: boolean }) => void;
 }) {
-  const [multiple, setMultiple] = useState(false);
-  const many = multiple && zones.length > 1;
   return (
     <div className="vlLayers">
       <h3>{simple ? "Layers · back to front" : "Surfaces"}</h3>
-      {zones.length > 1 && (
-        <button
-          className="vlMultiple"
-          type="button"
-          aria-pressed={many}
-          data-hint="Click rows to add or remove them from the selection. Shift-click also works."
-          onClick={() => setMultiple(!many)}
-        >
-          Select multiple
-        </button>
-      )}
       {zones.map((z) => (
         <div key={z.id} className="vlItem">
           <button
             type="button"
             className="vlPick"
             aria-pressed={ids.includes(z.id)}
-            data-hint={[z.id, z.src, z.mask && "Mask · " + z.mask]
+            data-hint={[layerName(z), z.src, z.mask && "Mask · " + z.mask]
               .filter(Boolean)
               .join(" · ")}
             onClick={(e) => {
-              if (many || e.shiftKey || e.ctrlKey || e.metaKey) toggle(z.id);
+              if (e.shiftKey && ids.length) {
+                const anchor = zones.findIndex((layer) => layer.id === ids[0]);
+                const end = zones.indexOf(z);
+                const range = zones.slice(
+                  Math.min(anchor, end),
+                  Math.max(anchor, end) + 1,
+                );
+                if (anchor > end) range.reverse();
+                const next = range.map((layer) => layer.id);
+                select(
+                  e.ctrlKey || e.metaKey
+                    ? [...new Set([...ids, ...next])]
+                    : next,
+                );
+              } else if (e.ctrlKey || e.metaKey) toggle(z.id);
               else select([z.id]);
             }}
           >
-            <span>{z.id}</span>
-            <small>{z.bypassed ? "Hidden" : z.content}</small>
+            <span>{layerName(z)}</span>
+            <small>
+              {z.bypassed
+                ? "Hidden"
+                : z.content === "room-code"
+                  ? z.join
+                    ? "OpenDex"
+                    : "Watch"
+                  : z.content === "last-track"
+                    ? "Ticker"
+                    : z.content === "starting-soon"
+                      ? "Text"
+                      : z.content}
+            </small>
           </button>
           <LayerVisibility layer={z} change={(patch) => change(z.id, patch)} />
         </div>
@@ -244,7 +259,27 @@ function LayerList({
   );
 }
 
+function useInspection(
+  layout: VisualScene,
+  primary: VisualScene["zones"][number] | undefined,
+  primed: boolean,
+  layerCode?: string,
+) {
+  const surface = useMemo(
+    () => (primary ? isolate(layout, primary.id) : undefined),
+    [layout, primary],
+  );
+  if (!primary || !surface) return;
+  return {
+    primary,
+    surface,
+    defer: !primed && surface.zones.some((zone) => zone.content === "shader"),
+    roomCode: primary.content === "room-code" ? layerCode : undefined,
+  };
+}
+
 function InspectorHeader({
+  roomCode,
   count,
   surface,
   base,
@@ -258,6 +293,7 @@ function InspectorHeader({
   remove,
 }: {
   count: number;
+  roomCode?: string;
   surface: VisualScene;
   base: string;
   test: boolean;
@@ -272,22 +308,31 @@ function InspectorHeader({
   return (
     <>
       <h3>
-        {count === 1 ? primary.id : count + (simple ? " layers" : " surfaces")}
+        {count === 1
+          ? layerName(primary)
+          : count + (simple ? " layers" : " surfaces")}
       </h3>
       <div className="vlIsolated">
         {primary.bypassed ? (
           <div className="vlHiddenLayer">
             <Icon name="hide" size={24} />
-            <span>{primary.id} hidden in Preview</span>
+            <span>{layerName(primary)} hidden in Preview</span>
           </div>
         ) : defer && !test ? (
           <VisualLoading />
         ) : (
-          <StageMonitor layout={surface} base={base} test={test} />
+          <StageMonitor
+            layout={surface}
+            base={base}
+            test={test}
+            roomCode={roomCode}
+          />
         )}
       </div>
       {(count > 1 || surface.zones.length > 1) && (
-        <small>{surface.zones.length > 1 ? "Joined ring" : primary.id}</small>
+        <small>
+          {surface.zones.length > 1 ? "Joined ring" : layerName(primary)}
+        </small>
       )}
       {simple && (
         <button
@@ -310,6 +355,119 @@ function InspectorHeader({
         <button aria-keyshortcuts="Delete" onClick={remove}>
           Remove {count} layers
         </button>
+      )}
+    </>
+  );
+}
+
+function LayerTools({
+  index,
+  media,
+  pending,
+  full,
+  addCode,
+  restoreMark,
+  addLayer,
+  select,
+}: {
+  index: ReturnType<typeof indexLayers>;
+  media: string[];
+  pending: boolean;
+  full: boolean;
+  addCode: () => void;
+  restoreMark: () => void;
+  addLayer: (kind: LayerKind, click: Event) => void;
+  select: (ids: string[]) => void;
+}) {
+  const { simple, hasMark, groups, zones } = index;
+  return (
+    <>
+      <h3>Add layer</h3>
+      <div className="layerTools">
+        <button
+          data-id="add-room-code"
+          disabled={full || pending}
+          onClick={addCode}
+        >
+          Room code
+        </button>
+        {simple && !hasMark && (
+          <button disabled={full} onClick={restoreMark}>
+            Selecta mark
+          </button>
+        )}
+        {simple &&
+          kinds.map((kind) =>
+            (kind === "Spout" && browserVisualMedia()) ||
+            (kind === "Chrome" &&
+              (browserVisualMedia() ||
+                !media.includes("chrome-logo.png"))) ? null : (
+              <button
+                key={kind}
+                data-hint={
+                  kind === "Playing"
+                    ? "Show playing tracks and DJ names in deck colors"
+                    : undefined
+                }
+                onClick={(e) => addLayer(kind, e.nativeEvent)}
+              >
+                {kind === "Chrome"
+                  ? "3D logo"
+                  : kind === "Playing"
+                    ? "Now playing"
+                    : kind}
+              </button>
+            ),
+          )}
+      </div>
+      {groups.length > 0 && <h3>Groups</h3>}
+      {groups.map((group) => (
+        <button
+          key={group}
+          className="vlGroup"
+          onClick={() =>
+            select(zones.filter((z) => z.group === group).map((z) => z.id))
+          }
+        >
+          {group}
+        </button>
+      ))}
+    </>
+  );
+}
+
+function RoomDestination({
+  desk,
+  picked,
+  patch,
+}: {
+  desk: VisualDesk;
+  picked: VisualScene["zones"];
+  patch: (change: { join: boolean }) => void;
+}) {
+  return (
+    <>
+      <div className="vjPaces" role="group" aria-label="Room code destination">
+        {["Watch", "OpenDex"].map((label, i) => (
+          <button
+            key={label}
+            data-id={i ? "room-code-join" : "room-code-watch"}
+            aria-pressed={picked.every((z) => !!z.join === !!i)}
+            data-hint={i ? "Join as a DJ" : "Watch the decks"}
+            disabled={desk.pending}
+            onClick={() => {
+              desk.stopAuto();
+              patch({ join: !!i });
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {!desk.listener.available ? (
+        <small>Public rooms only</small>
+      ) : (
+        desk.listener.pending && <small>Apply with Take</small>
       )}
     </>
   );
@@ -341,7 +499,7 @@ export function VisualLayout({
   );
   const snap = useSetting("visuals.snap");
   const [preview, setGhost] = useState<ReturnType<typeof snapDrag>>();
-  const ghost = preview?.layout;
+  const { layout: ghost = layout, guides = [] } = preview ?? {};
   const drag = useRef<{
     x: number;
     y: number;
@@ -352,17 +510,18 @@ export function VisualLayout({
     pointer: number;
   }>(null);
   const [w, h] = layout.size;
-  const zones = layersOf(layout);
-  const ids = selected.filter((id) => zones.some((z) => z.id === id));
-  const picked = ids.map((id) => zones.find((z) => z.id === id)!);
-  const primary = picked[0];
-  const surface = useMemo(
-    () => (primary ? isolate(layout, primary.id) : undefined),
-    [layout, primary],
+  const index = useMemo(() => indexLayers(layout), [layout]);
+  const { zones, simple, byId } = index;
+  const { ids, picked, primary, roomsOnly, canEditLayers, canRemove } = useMemo(
+    () => layerSelection(index, selected),
+    [index, selected],
   );
-  const groups = [
-    ...new Set(zones.map((z) => String(z.group ?? "")).filter(Boolean)),
-  ];
+  const inspection = useInspection(
+    layout,
+    primary,
+    primed,
+    desk.listener.layerCode,
+  );
   function select(next: string[]) {
     setError("");
     onSelect(next);
@@ -445,7 +604,16 @@ export function VisualLayout({
   const missingClip = browserVisualMedia()
     ? "Import a WebM or MP4 clip first."
     : "Import a WebM clip first.";
-  const simple = !layout.zones.some((z) => z.id === "dmx");
+  function addCode() {
+    try {
+      const next = addRoomCode(stored);
+      desk.stopAuto();
+      onChange(next);
+      select([layersOf(next).at(-1)!.id]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
   function addLayer(kind: LayerKind, click: Event) {
     const src =
       kind === "Logo"
@@ -484,13 +652,7 @@ export function VisualLayout({
       setError(err instanceof Error ? err.message : String(err));
     }
   }
-  const remove =
-    simple &&
-    ids.length > 0 &&
-    ids.length < zones.length &&
-    picked.every((z) => z.overlay === true)
-      ? () => askRemove({ layout, ids })
-      : undefined;
+  const remove = canRemove ? () => askRemove({ layout, ids }) : undefined;
   function confirmRemove() {
     if (!removing || removing.layout !== layout) return;
     askRemove(undefined);
@@ -518,7 +680,7 @@ export function VisualLayout({
       className="visualLayout"
       onKeyDown={(e) => {
         if (
-          !simple ||
+          !canEditLayers ||
           !ids.length ||
           e.altKey ||
           e.shiftKey ||
@@ -560,55 +722,16 @@ export function VisualLayout({
           toggle={toggle}
           change={(id, change) => commit(() => editZones(layout, [id], change))}
         />
-        {simple && (
-          <>
-            <h3>Add layer</h3>
-            <div className="layerTools">
-              {!zones.some((z) => z.content === "mark") && (
-                <button
-                  disabled={stored.zones.length >= 64}
-                  onClick={restoreMark}
-                >
-                  Selecta mark
-                </button>
-              )}
-              {kinds.map((kind) =>
-                (kind === "Spout" && browserVisualMedia()) ||
-                (kind === "Chrome" &&
-                  (browserVisualMedia() ||
-                    !media.includes("chrome-logo.png"))) ? null : (
-                  <button
-                    key={kind}
-                    data-hint={
-                      kind === "Playing"
-                        ? "Show playing tracks and DJ names in deck colors"
-                        : undefined
-                    }
-                    onClick={(e) => addLayer(kind, e.nativeEvent)}
-                  >
-                    {kind === "Chrome"
-                      ? "3D logo"
-                      : kind === "Playing"
-                        ? "Now playing"
-                        : kind}
-                  </button>
-                ),
-              )}
-            </div>
-          </>
-        )}
-        {groups.length > 0 && <h3>Groups</h3>}
-        {groups.map((group) => (
-          <button
-            key={group}
-            className="vlGroup"
-            onClick={() =>
-              select(zones.filter((z) => z.group === group).map((z) => z.id))
-            }
-          >
-            {group}
-          </button>
-        ))}
+        <LayerTools
+          index={index}
+          media={media}
+          pending={desk.pending}
+          full={stored.zones.length >= 64}
+          addCode={addCode}
+          restoreMark={restoreMark}
+          addLayer={addLayer}
+          select={select}
+        />
         <LayoutLibrary key={desk.venue} desk={desk} />
         <LayoutExchange
           key={w}
@@ -618,7 +741,7 @@ export function VisualLayout({
         />
         {removing?.layout === layout && (
           <RemoveLayers
-            ids={removing.ids}
+            ids={removing.ids.map((id) => layerName(byId.get(id)!))}
             cancel={() => askRemove(undefined)}
             confirm={confirmRemove}
           />
@@ -654,7 +777,7 @@ export function VisualLayout({
               <DraftMonitor desk={desk} prepared={() => setPrimed(true)} />
             </div>
             {test && <StageMonitor layout={stored} base={base} test />}
-            {(ghost ?? layout).zones.map((z) => {
+            {ghost.zones.map((z) => {
               if (z.content === "badge" || z.bypassed) return null;
               const [x, y, rw, rh] = pixels(z, layout.size);
               const style = {
@@ -675,7 +798,7 @@ export function VisualLayout({
                   className="vlZone"
                   data-mark={z.content === "mark" || undefined}
                   style={style}
-                  aria-label={"Edit " + z.id}
+                  aria-label={"Edit " + layerName(z)}
                   aria-pressed={ids.includes(z.id)}
                   onPointerDown={(e) => start(e, z.id)}
                   onPointerMove={(e) => move(e)}
@@ -689,13 +812,13 @@ export function VisualLayout({
                   }}
                 >
                   <span style={y < 26 ? { top: 0, bottom: "auto" } : undefined}>
-                    {z.id}
+                    {layerName(z)}
                   </span>
                   {ids.includes(z.id) && <i data-resize />}
                 </button>
               );
             })}
-            {preview?.guides.map((point, axis) =>
+            {guides.map((point, axis) =>
               point == null ? null : (
                 <span
                   key={axis}
@@ -721,30 +844,28 @@ export function VisualLayout({
             )}
           </div>
         </div>
-        <ListenerOption desk={desk} />
+        <SceneControls desk={desk} />
         {error && <div role="alert">{error}</div>}
       </div>
       <div className="vlInspector" key={ids.join(",")}>
-        {primary && surface ? (
+        {inspection && (
           <>
             <InspectorHeader
+              {...inspection}
               count={ids.length}
-              surface={surface}
-              defer={
-                !primed &&
-                surface.zones.some((zone) => zone.content === "shader")
-              }
               base={base}
               test={test}
-              simple={simple}
+              simple={canEditLayers}
               zones={zones}
-              primary={primary}
               duplicate={duplicate}
               moveLayer={(delta) =>
                 commit(() => reorder(layout, primary, delta))
               }
               remove={remove}
             />
+            {roomsOnly && (
+              <RoomDestination desk={desk} picked={picked} patch={patch} />
+            )}
             <LayerFields
               picked={picked}
               size={layout.size}
@@ -757,7 +878,7 @@ export function VisualLayout({
               selectContent={selectContent}
             />
           </>
-        ) : null}
+        )}
       </div>
     </div>
   );

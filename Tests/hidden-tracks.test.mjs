@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hiddenKey, hiddenStore } from "../src/hidden-store.ts";
-import { hiddenTracks } from "../src/hidden-tracks.ts";
+import {
+  favoriteKey,
+  hiddenKey,
+  trackChoiceStore,
+} from "../src/hidden-store.ts";
+import { trackChoices as hiddenTracks } from "../src/hidden-tracks.ts";
 import { computerSong } from "../src/computer-rows.ts";
 import { playlistPositions } from "../src/playlist-additions.ts";
 import { firstVisible } from "../src/queue-pick.ts";
 import { opened } from "../src/shared-browser.ts";
+
+const hiddenStore = (access) => trackChoiceStore(access, hiddenKey);
 
 function storage(initial) {
   const rows = new Map([[hiddenKey, initial]]);
@@ -21,6 +27,32 @@ const track = (id, props) => ({
   artist: "Test artist",
   path: id + ".wav",
   ...props,
+});
+
+test("favorites persist independently from hidden tracks and group only linked files", async () => {
+  const { rows, access } = storage('["b"]');
+  const starred = trackChoiceStore(access, favoriteKey);
+  const a = track("a"),
+    b = track("b"),
+    c = track("c");
+  const linked = track("room-a", { fileId: "a" });
+  const lib = { songs: [a, b, c] };
+  const index = () => hiddenTracks(lib, starred.snapshot());
+  starred.change(index().keys([linked], true), true);
+  assert.equal(index().has(a), true);
+  assert.equal(index().has(b), false);
+  const bulk = starred.change(index().keys([a, linked, b, c], true), true);
+  assert.equal(bulk.count, 2);
+  const saved = trackChoiceStore(access, favoriteKey);
+  const favorites = hiddenTracks(lib, saved.snapshot());
+  const visible = hiddenTracks(lib, hiddenStore(access).snapshot());
+  const { tracks } = favorites.recover([lib.songs, [linked]]);
+  assert.deepEqual(visible.visible(tracks), [a, c]);
+  await bulk.undo();
+  assert.deepEqual(JSON.parse(rows.get(favoriteKey)), ["a"]);
+  starred.change(index().keys([linked], false), false);
+  assert.equal(index().size, 0);
+  assert.equal(rows.get(hiddenKey), '["b"]');
 });
 
 test("hide survives reopening and undo only reverses this selection", async () => {

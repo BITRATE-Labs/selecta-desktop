@@ -8,12 +8,14 @@ import { drawBand } from "./stage-booth";
 import { music } from "./stage-music";
 import { drawMark } from "./stage-mark";
 import { clipFrame, copiedFrame, mediaRect } from "./stage-live";
-import { shaderPicture } from "./shader/stage";
+import { shaderPicture, userLogo } from "./shader/stage";
+import { lastTrackTicker, startingSoon, flatLogo } from "./stage-captions";
+import type { LastTrack } from "./stage-last-track";
 import type { PreviewPerformance } from "./stage-resolution";
 import { cameraShows, drawCamera } from "./stage-camera";
 import { drawMedia } from "./stage-effects";
 import type { Anchor } from "./transport-view";
-import type { Layout, Zone } from "./stage-layout";
+import { defaultWaveBackground, type Layout, type Zone } from "./stage-layout";
 import {
   centred,
   colorOf,
@@ -27,6 +29,7 @@ import {
 } from "./stage-canvas";
 import { drawDeck, drawWaveform, mirrorTracks } from "./stage-decks";
 import { performanceView } from "./stage-show";
+import { drawRoomCode } from "./stream-layout";
 
 /** One deck as the page sees it this frame. */
 export type DeckView = {
@@ -78,6 +81,8 @@ export type DeckView = {
   loop_out: number;
 };
 export type Scene = {
+  roomCode?: string;
+  lastTrack?: LastTrack;
   /** Separate GPU history for surfaces drawn in the same browser document. */
   shaderScope?: object;
   performance?: PreviewPerformance;
@@ -166,7 +171,11 @@ function needsGutter(zone: Zone) {
   return (
     !zone.overlay &&
     // An explicit transparent backing must show the layer below the inset.
-    !(zone.content === "waveform" && (zone.waveBackground ?? 1) < 1) &&
+    !(
+      zone.content === "waveform" &&
+      ((zone.waveBackground ?? defaultWaveBackground(zone.waveStyle)) < 1 ||
+        (zone.waveStyle === "mix" && zone.waveAlign !== "fill"))
+    ) &&
     zone.blend === "normal" &&
     !zone.mask &&
     zone.opacity === 1 &&
@@ -198,7 +207,12 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
   if (s.clear) ctx.clearRect(0, 0, layout.w, layout.h);
   else ctx.fillRect(0, 0, layout.w, layout.h);
   layout.zones.forEach((zone, i) => {
-    if (zone.bypassed) return;
+    if (
+      zone.bypassed ||
+      (zone.content === "last-track" && !s.test && !s.lastTrack) ||
+      (zone.content === "room-code" && !s.test && !s.roomCode)
+    )
+      return;
     ctx.save();
     // A turned surface cannot paint into neighbouring packed UVs or gutters.
     ctx.beginPath();
@@ -251,6 +265,16 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
     }
     ctx.restore();
   });
+  if (
+    !s.test &&
+    layout.shaderLogo &&
+    !layout.zones.some(
+      (z) => z.content === "shader" && !z.bypassed && z.opacity > 0,
+    )
+  ) {
+    const logo = userLogo();
+    if (logo) flatLogo(ctx, layout, logo);
+  }
 }
 
 function content(
@@ -262,6 +286,14 @@ function content(
   layout: Layout,
 ) {
   switch (zone.content) {
+    case "starting-soon":
+      return startingSoon(ctx, w, h);
+    case "last-track":
+      return lastTrackTicker(ctx, w, h, s.t, s.lastTrack, zone);
+    case "room-code":
+      if (s.roomCode)
+        drawRoomCode(ctx, s.roomCode, !!zone.join, w, h, s.t, music);
+      return;
     case "deck":
       return drawDeck(ctx, zone, s, w, h, layout);
     case "waveform":
@@ -385,6 +417,7 @@ function shader(
     zone.intensity,
     s.shaderScope,
     layout.sceneMix,
+    layout.shaderLogo,
   );
   if (!made)
     return zone.id.startsWith("ring-")

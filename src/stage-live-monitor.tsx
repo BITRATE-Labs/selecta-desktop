@@ -100,6 +100,7 @@ function BrowserPreview(props: Props) {
     events.current.onRate?.();
     return browserStage!.preview(canvas.current!, {
       layout: draft ? JSON.parse(draft) : null,
+      roomCode: props.roomCode,
       test,
       clockOnly,
       fps,
@@ -108,7 +109,7 @@ function BrowserPreview(props: Props) {
       onMusic: (clock) => events.current.onMusic?.(clock),
       onRate: (stats) => events.current.onRate?.(stats),
     });
-  }, [draft, test, fps, clockOnly]);
+  }, [draft, test, fps, clockOnly, props.roomCode]);
   return (
     <canvas
       ref={canvas}
@@ -201,6 +202,7 @@ export function DraftMonitor({
         clockOnly={follow && !desk.edited}
         base={desk.base}
         layout={desk.draft}
+        roomCode={desk.listener.layerCode}
         onRate={desk.setMeasured}
         onReady={(ok, error) => {
           desk.onReady(ok, error);
@@ -241,6 +243,7 @@ export function StageMonitor(props: Props) {
 
 function DesktopPreview({
   layout,
+  roomCode,
   base,
   test,
   clockOnly,
@@ -326,6 +329,7 @@ function DesktopPreview({
       frame.current?.contentWindow?.postMessage(
         {
           draft: draft && !clockOnly ? JSON.parse(draft) : null,
+          roomCode: !clockOnly && !test ? roomCode : undefined,
           test,
           clockOnly,
         },
@@ -337,7 +341,7 @@ function DesktopPreview({
       port1.close();
       port2.close();
     };
-  }, [url, draft, loaded, test, clockOnly]);
+  }, [url, draft, loaded, test, clockOnly, roomCode]);
   if (!url) return null;
   return (
     <iframe

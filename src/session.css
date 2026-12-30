@@ -136,8 +136,13 @@ dialog:has(> .popScroll > .inRoom) > .popHead {
 .roomHealth > span {
   white-space: nowrap;
 }
-.roomHeading .roomPointerToggle {
+.roomHeadingTools {
+  display: flex;
+  flex-wrap: wrap;
   margin-left: auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .roomInvite {
   display: flex;

@@ -12,6 +12,7 @@ export async function checkStream({ suite, desk, open, asked, says, token }) {
   const requests = (action) =>
     asked.slice(start).filter((v) => v.action === action);
   desk.shows = {};
+  desk.logo = { src: null, mark: true, on: false, size: 1 };
   desk.library = {};
   desk.media = [];
   await e('localStorage.setItem("selecta-monitor-venue","simple")');
@@ -71,12 +72,35 @@ export async function checkStream({ suite, desk, open, asked, says, token }) {
   await e(`{
     const stage = document.querySelector("#streamViewer").contentWindow;
     const paint = stage.CanvasRenderingContext2D.prototype.fillText;
+    // Sample complete Program renders. Each approved code and the corner
+    // mark must coexist even as the independent animation clocks tick.
+    const bars = stage.CanvasRenderingContext2D.prototype.roundRect;
+    const screen = stage.document.querySelector("canvas");
     window.linkPaints=0;
+    window.framePairs=[];
+    let bits = 0, queued = false;
+    const seen = bit => {
+      bits |= bit;
+      if (queued) return;
+      queued = true;
+      queueMicrotask(()=>{
+        if(window.framePairs.length<18) window.framePairs.push(bits);
+        bits=0;
+        queued=false;
+      });
+    };
+    stage.CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,...args){
+      if(this.canvas===screen && x===4 && w===4 && this.getTransform().e>screen.width*.75)
+        seen(2);
+      return bars.call(this,x,y,w,...args);
+    };
     stage.CanvasRenderingContext2D.prototype.fillText=function(text,...args){
-      if(text===${JSON.stringify(code)}) window.linkPaints++;
+      if(this.canvas===screen && text===${JSON.stringify(code)}){ window.linkPaints++;seen(1); }
       return paint.call(this,text,...args);
     };
   }`);
+  await expect("framePairs.length===18");
+  same(await e("framePairs"), Array(18).fill(3));
   await expect("linkPaints > 1");
   await click('[data-agent="visuals.close"]');
   await expect('!!document.querySelector(".vjDesk.vjHidden")');

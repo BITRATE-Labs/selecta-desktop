@@ -423,6 +423,8 @@ dialog:has(.sampleEditor) .popHead {
 }
 .cutEditLine input {
   flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .cutEditLine button {
   min-height: 32px;

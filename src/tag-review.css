@@ -49,6 +49,12 @@ dialog:has(.tagReview):not(:has(.editorHeading)) {
 .tagReview [role="status"]:empty {
   display: none;
 }
+.tagMix {
+  overflow-wrap: anywhere;
+}
+.tagMix small {
+  margin-right: 0.5em;
+}
 .tagReview > span {
   color: var(--accent);
 }

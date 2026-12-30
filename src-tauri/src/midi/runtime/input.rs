@@ -17,7 +17,7 @@ impl Midi {
         }
     }
 
-    fn observe_input(&self, at: Instant, port: &str, msg: &[u8]) {
+    fn observe_input(&self, at: Instant, port: &str, msg: &[u8]) -> bool {
         self.trace.lock().read(at, port, msg);
         if let Some(check) = self.check.lock().as_mut()
             && self
@@ -29,11 +29,12 @@ impl Midi {
         {
             check.read(msg)
         }
-        if self.state.lock().flx.contains_key(port)
+        if let Some(decoder) = self.state.lock().flx.get_mut(port)
             && let Some(turn) = self.runtime.lock().turn.as_mut()
         {
-            turn.read(msg);
+            return decoder.measure(turn, msg, at);
         }
+        false
     }
 
     fn mic_report(&self, desk: &Desk, at: Instant, value: f64, aside: bool) -> bool {
@@ -53,7 +54,9 @@ impl Midi {
     pub(super) fn received(&self, desk: &Desk, at: Instant, port: &str, msg: &[u8]) -> Result<()> {
         self.sampler_layer(port, msg);
         let aside = self.aside();
-        self.observe_input(at, port, msg);
+        if self.observe_input(at, port, msg) {
+            return Ok(());
+        }
         // A controller that connects reports every position. Nobody moved them.
         let offer = !self.pickup.lock().dumping(at);
         let Some(mut g) = self.state.lock().read(port, msg, offer) else {

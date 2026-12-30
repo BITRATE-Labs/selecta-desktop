@@ -276,6 +276,14 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
     );
   if (view.source.vault) return <VaultEmpty />;
   if (source === "hidden" && !sourceRows.length) return emptyHidden(view);
+  if (source === "favorites" && !sourceRows.length)
+    return (
+      <div className="emptyLibrary">
+        {view.source.favorites.size
+          ? "No favorites available"
+          : "No favorites yet"}
+      </div>
+    );
   if (view.tracks.suggestions) return emptyRecommendations(view);
   const history = emptyHistory(view.tracks);
   if (history) return history;
@@ -301,6 +309,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
   const { index } = view;
   return (
     <CrateRows
+      favorites={view.source.favorites}
       pane={number}
       reasons={showModes ? undefined : reasons}
       badges={badges}

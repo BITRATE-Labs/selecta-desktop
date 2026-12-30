@@ -8,6 +8,7 @@ export type Venue = "simple" | "orbit";
 export type VisualScene = {
   name: string;
   cornerMark?: false;
+  shaderLogo?: boolean;
   streamPreset?: boolean;
   sceneMix?: SceneMix;
   size: [number, number];
@@ -74,6 +75,18 @@ export function introducesCapture(
   return incoming.some(visible) && !current.some(visible);
 }
 /** A reserved strip and old name plates are not editable picture layers. */
+export function layerName(z: VisualScene["zones"][number]) {
+  if (z.content === "last-track")
+    return z.id.replace(/^LastTrack(\d*)$/, "Last track $1").trim();
+  if (z.content === "starting-soon")
+    return z.id.replace(/^StartingSoon(\d*)$/, "Starting soon $1").trim();
+  return z.content === "room-code"
+    ? z.id.replace(/^RoomCode(\d*)$/, (_, number) =>
+        number ? "Room code " + number : "Room code",
+      )
+    : z.id;
+}
+
 export const layersOf = (s: VisualScene) =>
   s.zones.filter((z) => z.id !== "dmx" && z.content !== "badge");
 export const usesCornerMark = (s: VisualScene) =>
@@ -82,7 +95,11 @@ export const sceneTargets = (s: VisualScene) =>
   layersOf(s)
     .filter(
       (z) =>
-        !(s.streamPreset && z.overlay && z.content === "waveform") &&
+        !(
+          z.overlay &&
+          z.content === "waveform" &&
+          (s.streamPreset || z.waveStyle === "mix")
+        ) &&
         ![
           "deck",
           "mirror",
@@ -90,6 +107,9 @@ export const sceneTargets = (s: VisualScene) =>
           "blank",
           "chrome",
           "mark",
+          "room-code",
+          "last-track",
+          "starting-soon",
           "webcam",
           "spout",
         ].includes(z.content) &&
@@ -179,7 +199,8 @@ export function assign(
         z.id === id &&
         z.content !== "webcam" &&
         z.content !== "spout" &&
-        z.content !== "mark",
+        z.content !== "mark" &&
+        z.content !== "room-code",
     ),
   );
   const scene = shaderId(file);

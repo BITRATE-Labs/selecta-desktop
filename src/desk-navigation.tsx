@@ -3,7 +3,8 @@ import { publicListenerRoom } from "./stream-layout";
 import { type Snapshot } from "./api";
 import { Icon } from "./icons";
 import { browserMusic } from "./browser-music";
-import { presetNames, presets, type Preset, useLayout } from "./layout";
+import { useLayout } from "./layout";
+import { DisplayPresetPicker } from "./display-preset";
 import { on } from "./flags";
 import { ariaKeys, keys } from "./shortcuts";
 
@@ -95,12 +96,6 @@ export function Navigation({
   const midiLabel = browserMusic.selectaMidi
     ? "Connect controller"
     : "MIDI Learn";
-  const presetIcon = {
-    keyboard: "keyboard",
-    controller: "midi",
-    review: "takes",
-    practice: "loop",
-  } as const;
   return (
     <nav aria-label="Desk tools">
       {on("stage") && (
@@ -163,26 +158,11 @@ export function Navigation({
           Agent on
         </button>
       )}
-      <label
-        className="presetPicker"
-        data-hint={"Display preset · " + presetNames[preset]}
-      >
-        <select
-          aria-label="Display preset"
-          data-id="display-preset"
-          value={preset}
-          disabled={!!review}
-          onChange={(e) => selectPreset(e.target.value as Preset)}
-        >
-          {presets.map((p) => (
-            <option key={p} value={p}>
-              {presetNames[p]}
-            </option>
-          ))}
-        </select>
-        <Icon name={presetIcon[preset]} size={17} />
-        <Icon name="down" size={14} />
-      </label>
+      <DisplayPresetPicker
+        preset={preset}
+        choose={selectPreset}
+        disabled={!!review}
+      />
       <LayoutControls view={view} prefs={prefs} />
     </nav>
   );

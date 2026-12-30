@@ -175,6 +175,7 @@ impl Controller {
         panel.lead = panel.lead.or(panel.board.tempo_master);
         panel.project(self.routing.slots);
         reply.model = Some(self.decoder.model().name());
+        self.lights.active(self.routing.active);
         self.lights
             .draw(panel, Preferences::default(), self.decoder.sampler());
         reply.messages = messages(&self.lights);
@@ -188,6 +189,7 @@ impl Controller {
         let Some(mut g) = packet::native(&self.decoder, &e.k, &e.wire, e.old, e.down) else {
             return;
         };
+        self.routing.resolve_layer(&mut g);
         if let Some((side, name)) = g.target.split_once('.')
             && let Some(p) = self.routing.physical(side, true)
         {
@@ -236,15 +238,17 @@ fn decode_input(
     clock: impl FnOnce(f64) -> Instant,
     reply: &mut Reply,
 ) -> anyhow::Result<()> {
-    if let Some(mut turn) = measure {
-        turn.read(bytes);
-        reply.turn = Some(turn);
-        return Ok(());
-    }
     ensure!(
         now.is_finite() && (0.0..1e14).contains(&now),
         "Invalid MIDI timestamp"
     );
+    if let Some(mut turn) = measure {
+        if let Some(c) = state {
+            c.decoder.measure(&mut turn, bytes, clock(now));
+        }
+        reply.turn = Some(turn);
+        return Ok(());
+    }
     if let Some(c) = state {
         reply.model = Some(c.decoder.model().name());
         let sampler = c.decoder.sampler();

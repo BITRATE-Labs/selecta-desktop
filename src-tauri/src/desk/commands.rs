@@ -157,6 +157,7 @@ impl Desk {
             "deck_setting" => done(self.deck_setting(v)),
             "updates" => self.update_request(v),
             "selecta_analytics" => crate::analytics::request(v, self.usage.network_available()),
+            "discord_activity" => self.discord_activity(v),
             "usage_settings" => Ok(self.usage.settings()),
             "usage_set" => self.set_usage(v),
             "build" => Ok(json!(selecta_room::version::Build::default())),

@@ -36,6 +36,42 @@ fn send(c: &mut Clock, m: Change) -> Result<()> {
 }
 
 #[test]
+fn paused_pointer_coalescing_limits_the_recorded_leg_and_lands_in_silence() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 71)?;
+    publish(&mut c, key, 0..48)?;
+    let start = 4 * PAGE;
+    act(&mut c, OWNER, 0, Op::Seek, start as f64)?;
+    for direction in [1., -1.] {
+        let before = c.board;
+        let mut m = Change::new(0, Op::ScrubTo, before.decks[0].pos + direction * 18000.)
+            .on(&before.decks[0]);
+        m.pointer_move = Some(selecta_engine::mix::PointerMove {
+            frames: 960,
+            level: 20,
+            overview: false,
+        });
+        send(&mut c, m)?;
+        let event = &c.journal.back().unwrap().event;
+        assert_eq!(event.change.value, before.decks[0].pos + direction * 2400.);
+        let mut replay = before;
+        replay.apply(event.who, event.change)?;
+        assert_eq!(replay.decks[0], c.board.decks[0]);
+        assert_eq!(c.board.decks[0].jog.velocity, direction * 2.5);
+        c.advance(c.now + 960)?;
+        assert!(!c.board.decks[0].sounding());
+    }
+    let mut end = Change::new(0, Op::EndScrub, 0.).on(&c.board.decks[0]);
+    end.scrub_end = Some((12 * PAGE) as u64);
+    send(&mut c, end)?;
+    c.advance(c.now + 48_000)?;
+    assert_eq!(c.board.decks[0].pos, (12 * PAGE) as f64);
+    assert!(c.board.decks[0].jog.empty());
+    assert!(!c.board.decks[0].sounding());
+    Ok(())
+}
+
+#[test]
 fn latest_playing_seek_waits_for_all_djs_and_commits_once() -> Result<()> {
     let (mut c, key) = rolling()?;
     let start = c.seq;

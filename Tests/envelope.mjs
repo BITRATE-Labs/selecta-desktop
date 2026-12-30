@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { log } from "node:console";
 import {
   bandHeights as heldHeights,
   bandLevels,
@@ -86,7 +87,6 @@ const row = new Uint8Array(400);
 row.set(hard);
 assert.ok(envelope(row, 0, 100) < 0.45 * envelope(hard, 0, 1));
 assert.deepEqual(envelope(row, 0.21, 0.4), envelope(hard, 0.21, 0.4));
-console.log("PASS waveform contrast, silence and peak pooling");
 
 const quiet = Uint8Array.from(
   Array.from({ length: 400 }, () => [144, 88, 67, 40]).flat(),
@@ -165,6 +165,15 @@ const mean = (width) => {
 };
 assert.ok(mean(1788) < 0.4);
 assert.ok(Math.abs(mean(300) - mean(1788)) < 0.02);
+
+// A short percussion hit can tint nearby sound, but the RGB shading may
+// neither lead the hit nor leave a trail in the silence after it.
+const beat = Uint8Array.of(0, 0, 0, 0, 255, 220, 160, 140, 0, 0, 0, 0);
+const shade = (i) => rgbColumn(beat, i, i + 1, 1, 12, 5, true);
+assert.equal(shade(0).height, 0);
+assert.ok(shade(1).height > 0.5 && shade(1).height < 1);
+assert.equal(shade(2).height, 0);
+assert.deepEqual(shade(1).ink, rgbColumn(beat, 1, 2, 1, 12, 5).ink);
 
 // The sound itself: only for the bins it was measured with.
 const swung = new Uint8Array(400).fill(200),
@@ -264,3 +273,4 @@ for (const at of [3, 500])
     swingColumn(still, 4)(at, at + 1).every((v) => !v),
     "Silence",
   );
+log("PASS waveform contrast, silence and peak pooling");

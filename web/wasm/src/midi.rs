@@ -5,6 +5,8 @@ use std::{cell::RefCell, time::Duration};
 mod browser;
 #[path = "../../../src-tauri/src/midi/ddj.rs"]
 mod ddj;
+#[path = "../../../src-tauri/src/midi/denon.rs"]
+mod denon;
 #[expect(dead_code, reason = "The desktop jog screens also parse musical keys")]
 #[path = "../../../src-tauri/src/midi/feedback.rs"]
 mod feedback;

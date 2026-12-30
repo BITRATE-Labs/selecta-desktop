@@ -300,6 +300,40 @@ try {
     );
     await delay(625);
   }
+  // A stalled audio clock must leave both waveforms at the actual head.
+  // Holding a long drag lands silently once. Release cannot scratch it again.
+  await open("3band", 64000, 0, 32);
+  await delay(120);
+  const needle =
+    "document.querySelector('[data-point=overview0] .needle').style.transform";
+  const old = await e(needle);
+  const mouse = async (type, fraction) => {
+    const { x, y } = await e(
+      `(()=>{const r=document.querySelector('[data-point=wave0]').getBoundingClientRect();return {x:r.x+r.width*${fraction}, y:r.y+r.height/2}})()`,
+    );
+    await call("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  };
+  await mouse("mousePressed", 0.8);
+  await mouse("mouseMoved", 0.2);
+  await delay(150);
+  assert.equal(await e(needle), old);
+  assert.equal(await e("motionChanges[0].op"), "scrub_to");
+  assert.ok(await e("Math.abs(motionChanges[0].value - 40*48000)<600"));
+  await until('motionChanges.some(c=>c.op==="end_scrub")');
+  await mouse("mouseReleased", 0.2);
+  await delay(120);
+  const events = await e("motionChanges");
+  assert.equal(events.filter((c) => c.op === "end_scrub").length, 1);
+  assert.equal(events.at(-1).op, "end_scrub");
+  assert.ok(events.at(-1).scrub_end > 45 * 48000);
+  assert.equal(events.at(-1).pointer_move, undefined);
   // The grid and cue editor, opened early. A read that fails on the way, as
   // when a deck changes, is no news and does not end the updates.
   const editor = ['[data-id="editor-wave"]', '[data-id="editor-overview"]'];

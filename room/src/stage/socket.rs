@@ -85,6 +85,10 @@ impl Drop for Port {
     }
 }
 impl Port {
+    #[cfg(test)]
+    pub(super) fn outgoing(&self) -> impl Iterator<Item = Bytes> {
+        self.outbox.try_iter()
+    }
     pub(super) fn timing(&self, data: &Bytes) {
         self.outbox.timing(data.clone(), self.paced);
         self.outbound.wake();

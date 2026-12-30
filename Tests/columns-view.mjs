@@ -28,7 +28,7 @@ const source = `${mock}
   const songs=r.songs.map((s,i)=>{
    if(i>60)return s;
    const [Kind,BitRate,SampleRate,BitsPerSample]=formats[i%6];
-   const fields={Kind,BitRate,SampleRate,Colour:colours[i%11],Genre:["Drum & Bass","House","Techno"][i%3],Label:"Label "+i%7,Year:String(2015+i%11),TotalTime:String(200+i*7),Rating:String(i%6),...(BitsPerSample&&{BitsPerSample}),...(i%4===0&&{Mix:"Extended Mix"})};
+   const fields={Kind,BitRate,SampleRate,Colour:colours[i%11],Genre:["Drum & Bass","House","Techno"][i%3],Label:"Label "+i%7,Year:String(2015+i%11),TotalTime:String(200+i*7),Rating:String(i%6),...(BitsPerSample&&{BitsPerSample}),...(i%4===0&&{Mix:"Extended Mix"}),...(i===2&&{Mix:"Example Extended Mix"})};
    const item={fields,cues:[],tempos:[],markers:[],issue:""};
    if(i%5===0)serato.items[s.id]=item;else if(i%5<4)catalog.linked.items[s.id]=item;
    return {...s,meta:fields};});
@@ -94,7 +94,6 @@ try {
       "File, Source, Format, Location",
     ],
   );
-  await click("[data-id=panes-one]").catch(() => {});
   for (const k of ["colour", "from", "kind"]) {
     if (!(await e(`!!document.querySelector("[data-id=field-${k}]")`)))
       await click(pane + "[data-id=columns]");
@@ -104,10 +103,19 @@ try {
   await shot("columns-menu-1440");
   await click("[data-id=close-columns]");
   await shot("columns-list-1440");
-  assert.deepEqual((await column("title")).slice(0, 2), [
-    "Track 00000 (Extended Mix)",
+  assert.deepEqual((await column("title")).slice(0, 3), [
+    "Track 00000",
     "Track 00001",
+    "Track 00002 (Example Extended Mix)",
   ]);
+  const version = await e(
+    `(()=>{const rows=document.querySelectorAll('${pane}.song');const mix=rows[2].querySelector('.trackVersion');return {aria:rows[0].getAttribute("aria-label"),label:mix.textContent.trim(), muted:getComputedStyle(mix).color!==getComputedStyle(mix.parentElement).color};})()`,
+  );
+  assert.match(version.aria, /Track 00000 \(Extended Mix\)/);
+  assert.deepEqual(
+    [version.label, version.muted],
+    ["(Example Extended Mix)", true],
+  );
   assert.deepEqual((await column("kind")).slice(0, 6), [
     "MP3 320",
     "WAV 44.1",
@@ -163,9 +171,7 @@ try {
   await open("");
   assert.deepEqual(await heads(), chosen);
   await click(pane + "[data-id=columns]");
-  await e(
-    `[...document.querySelectorAll(".libraryMenu button")].find(b=>b.innerText==="Reset").click()`,
-  );
+  await click("[data-id=fit-columns]");
   await delay(200);
   assert.deepEqual(await heads(), standard);
 

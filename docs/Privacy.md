@@ -48,6 +48,12 @@ Room previews are on by default and skip locked tracks. **Share once and load** 
 
 [B2B rooms](Rooms.md#what-goes-through-the-service) explains the relay in more detail.
 
+## Discord activity
+
+Discord activity is off by default. On Windows, choose **Room** in **Settings > Privacy** to show when you're playing in a listed public room. The Join button opens the public listener in a browser. Discord controls who sees your activity.
+
+**Room + track** also shows the title and artist of a track you're playing through the master output. Selecta leaves out private tracks and hidden titles. When you stop playing, leave, make the room private or turn activity off, Selecta clears its status. People may already have seen it.
+
 ## Voice chat
 
 Voice chat in a room is separate from the music and off until you join it. Your voice goes straight from your computer to each DJ in the call, encrypted, and never through the relay. That means **those DJs can see your network address**. To find that address, Selecta asks a free Cloudflare server (`stun.cloudflare.com`) when a call starts. It sees your network address and no sound.
@@ -120,6 +126,7 @@ They contain:
 - how long each layout was on screen, and click totals by area of the desk
 - for Play, Cue, Smart Snap and Align: click totals by layout, pointer type and button size, with estimated misses and repeats
 - playback and room faults by kind
+- library totals for missing and corrected credits, mix labels, on-device checks and cover art, plus the version of the cleanup rules
 
 They never contain track titles, artists, file names, folders, room codes, links, passwords, sign-in keys or the text of an error. Pointer positions stay on your computer.
 

@@ -78,8 +78,14 @@ test("a quiet desk rests, wakes once, and gives each interaction another two min
 
 test("performance, remote control, and a transfer started while idle", async (t) => {
   const { advance } = clock(t);
-  const { onIdleChange, deskActivity, idle, slowReads, mayScan } =
-    await import("../src/activity.ts?live");
+  const {
+    onIdleChange,
+    deskActivity,
+    idle,
+    slowReads,
+    mayScan,
+    mayFinishArtwork,
+  } = await import("../src/activity.ts?live");
   let scans = 0;
   const off = onIdleChange(() => {
     if (mayScan(desk)) scans++;
@@ -104,6 +110,7 @@ test("performance, remote control, and a transfer started while idle", async (t)
     assert.equal(slowReads(), true);
     deskActivity({ ...desk, ...patch });
     assert.equal(idle(), false, JSON.stringify(patch));
+    assert.equal(mayFinishArtwork(desk), false, JSON.stringify(patch));
     advance(180000);
     assert.equal(idle(), false, JSON.stringify(patch));
   }
@@ -131,27 +138,34 @@ test("performance, remote control, and a transfer started while idle", async (t)
 
 test("linked sources honor a library pause and keep the usual checks on resume", async (t) => {
   const { advance, input, hide } = clock(t);
-  const { onIdleChange, deskActivity, mayScan, slowReads } =
+  const { onIdleChange, deskActivity, mayScan, slowReads, mayFinishArtwork } =
     await import("../src/activity.ts?library");
   const off = onIdleChange(() => {});
   deskActivity(desk);
   assert.equal(mayScan(undefined), false);
+  assert.equal(mayFinishArtwork(undefined), false);
   assert.equal(mayScan(desk), true);
   for (const patch of [
     { library_paused: true },
     { view: { board: playing } },
     { review: { playing: false } },
     { importing: { active: true } },
-  ])
+  ]) {
     assert.equal(mayScan({ ...desk, ...patch }), false);
+    assert.equal(mayFinishArtwork({ ...desk, ...patch }), false);
+  }
   deskActivity({ ...desk, library_paused: true });
   advance(120000);
   assert.equal(slowReads(), true);
   assert.equal(mayScan(desk), false);
+  assert.equal(mayFinishArtwork({ ...desk, library_paused: true }), false);
+  assert.equal(mayFinishArtwork(desk), true);
+  assert.equal(slowReads(), true);
   input("pointerdown");
   assert.equal(mayScan(desk), true);
   hide(true);
   assert.equal(mayScan(desk), false);
+  assert.equal(mayFinishArtwork(desk), false);
   off();
 });
 

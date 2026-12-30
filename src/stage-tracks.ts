@@ -1,5 +1,6 @@
 // State shared by every scene on one Stage page, including both sides of a fade.
 import type { DeckView } from "./stage-draw";
+import { lastTrack } from "./stage-last-track";
 import type { Zone } from "./stage-layout";
 import type { Show } from "./stage-live";
 import { fakeBins, fakeCover } from "./stage-demo";
@@ -37,12 +38,16 @@ type Deck = {
   private: boolean;
   level: number;
   fader?: number;
+  assign?: number;
   eq?: number[];
   parts?: number;
   has_grid?: boolean;
 };
 export type Packet = {
   dmx?: import("./dmx").DmxState;
+  roomLayers?: Partial<
+    Record<"simple" | "orbit", import("./stream-layout").RoomOverlay>
+  >;
   listenerCode?: string;
   listenerJoin?: boolean;
   multipleDjs?: boolean;
@@ -72,7 +77,11 @@ function playhead(d: Deck, i: number, t: number, frame?: Anchor) {
     : d.pos;
 }
 
-type LocalArt = { bins?: Uint8Array; cover?: CanvasImageSource };
+type LocalArt = {
+  bins?: Uint8Array;
+  cover?: CanvasImageSource;
+  mayCredit?: () => boolean;
+};
 type StageWave = { bins?: Uint8Array; next: number; delay: number };
 export function stageTracks(
   demo: boolean,
@@ -83,6 +92,8 @@ export function stageTracks(
     glow: number[] = [];
   let order: number[] = [];
   const heard = new Set<string>();
+  const observe = lastTrack(local && ((token) => local(token)?.mayCredit));
+  let previous: ReturnType<typeof observe>;
   const lastIds: string[] = [];
   let last = now();
   function smooth(values: number[], i: number, target: number, dt: number) {
@@ -91,6 +102,7 @@ export function stageTracks(
     values[i] = v + (target - v) * (1 - Math.exp(-dt / tau));
   }
   function rank(p: Packet, t: number) {
+    previous = observe(p);
     const dt = Math.max(0, Math.min(200, t - last));
     last = t;
     p.decks.forEach((d, i) => {
@@ -280,6 +292,9 @@ export function stageTracks(
 
   return {
     rank,
+    get lastTrack() {
+      return previous;
+    },
     view,
     deckViews,
     clip,

@@ -21,6 +21,8 @@ import { checkVisibility } from "./visual-visibility.mjs";
 import { checkLayerEdit } from "./visual-layer-edit.mjs";
 import { checkPlaying } from "./visual-playing.mjs";
 import { checkStream } from "./visual-stream.mjs";
+import { checkRoomLayer } from "./visual-room-layer.mjs";
+import { checkSceneControls } from "./visual-scene-controls.mjs";
 import { checkLighting } from "./lighting-view.mjs";
 import { checkTransitions } from "./visual-transitions.mjs";
 import { checkMonitors } from "./wave-monitors.mjs";
@@ -72,6 +74,7 @@ const asked = [];
 let slow = 0;
 let soloDj = "";
 let listenerCode;
+const roomLayers = {};
 const lighting = {};
 function command(v) {
   asked.push(v);
@@ -82,7 +85,14 @@ function command(v) {
     return null;
   }
   if (action === "listener_link") {
-    listenerCode = v.code;
+    if (!v.venue) listenerCode = v.code;
+    else if (v.code)
+      roomLayers[v.venue] = {
+        code: v.code,
+        first: v.revision,
+        last: v.revision,
+      };
+    else delete roomLayers[v.venue];
     return null;
   }
   if (action === "solo_dj") {
@@ -123,6 +133,7 @@ function packet() {
     dmx: lighting.dmx,
     review: lighting.review,
     listenerCode,
+    roomLayers,
   };
 }
 const types = {
@@ -476,6 +487,8 @@ try {
   await checkLayerEdit({ suite, desk, open, asked, says });
   await checkPlaying({ suite, desk, open, asked, says });
   await checkStream({ suite, desk, open, asked, says, token });
+  await checkRoomLayer({ suite, desk, open, asked, says, token });
+  await checkSceneControls({ suite, desk, open, asked, says });
   await checkLighting({ suite, desk, open, asked, says, token, lighting });
   suite.finish();
 } finally {

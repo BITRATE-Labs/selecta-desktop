@@ -1,4 +1,5 @@
 import { creditOf } from "./display-credits";
+import { TrackName } from "./track-name";
 import { useEffect, useRef, useState } from "react";
 import {
   blank,
@@ -97,7 +98,7 @@ function confirmation(state: DeckState, eject: Eject) {
             }
           }}
         >
-          <strong>{(song && creditOf(song).title) ?? "Deck " + name}</strong>
+          <strong>{song ? <TrackName song={song} /> : "Deck " + name}</strong>
           <div>
             <button
               autoFocus
@@ -437,8 +438,13 @@ function trackInfo(state: DeckState) {
       ) : (
         <>
           <h2 data-hint-clip>
-            {(song && creditOf(song).title) ||
-              (room?.group ? "Preparing track…" : "Edit missing")}
+            {song && creditOf(song).title ? (
+              <TrackName song={song} />
+            ) : room?.group ? (
+              "Preparing track…"
+            ) : (
+              "Edit missing"
+            )}
           </h2>
           {(ready || song) && trackDetails(state)}
         </>
@@ -448,6 +454,17 @@ function trackInfo(state: DeckState) {
 }
 
 type Grid = ReturnType<typeof gridReview>;
+function tempoHint({ d, props: { song }, tempoReading, ready }: DeckState) {
+  if (!ready) return;
+  const grid = gridHint(song, d.has_grid);
+  if (d.no_tempo) return grid;
+  return (
+    (tempoReading.hint ?? "Original tempo " + tempo(d.marks.bpm) + " BPM") +
+    " · " +
+    grid
+  );
+}
+
 function tempoAndGrid(state: DeckState, pendingGrid: Grid) {
   const {
     props: { s, i, song, layout, edit },
@@ -462,15 +479,7 @@ function tempoAndGrid(state: DeckState, pendingGrid: Grid) {
       <div
         data-outside={reading.outside}
         className={"tempo" + (ready ? "" : " unset")}
-        data-hint={
-          ready
-            ? (d.no_tempo
-                ? ""
-                : (reading.hint ??
-                    "Original tempo " + tempo(d.marks.bpm) + " BPM") + " · ") +
-              gridHint(song, d.has_grid)
-            : undefined
-        }
+        data-hint={tempoHint(state)}
       >
         {ready ? (
           <strong>{tempo(reading.playing)}</strong>

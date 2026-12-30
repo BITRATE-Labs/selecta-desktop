@@ -3,8 +3,9 @@
 //! and PioneerDDJFLX10-screen.js. Only transient deck data, no flash writes.
 use super::*;
 use hidapi::{HidApi, HidDevice};
-use image::{ImageReader, codecs::jpeg::JpegEncoder, imageops::FilterType};
+use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
 use selecta_engine::{Board, HZ, Id, embedded_cover};
+#[cfg(test)]
 use std::io::Cursor;
 
 type Packet = [u8; 128];
@@ -66,20 +67,7 @@ fn badge_for(i: usize, source: [usize; 4], palette: Option<[[u8; 3]; 8]>) -> Opt
     palette.map(|colors| (source[i], colors[source[i]]))
 }
 fn artwork(bytes: &[u8]) -> Option<image::RgbImage> {
-    if bytes.len() > 2_000_000 {
-        return None;
-    }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 << 20);
-    reader.limits(limits);
-    let rgb = reader
-        .decode()
-        .ok()?
+    let rgb = crate::art::resized(bytes, 512)?
         .resize_to_fill(240, 240, FilterType::Triangle)
         .into_rgb8();
     Some(rgb)

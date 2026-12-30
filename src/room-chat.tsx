@@ -14,6 +14,7 @@ import { djColor } from "./room-identity";
 import { ChatPosition } from "./room-chat-dock";
 import { MarkControls } from "./room-mark-controls";
 import { djMessage } from "./shell-rules";
+import { useRoomPopover } from "./use-room-popover";
 import { ChatEmoji } from "./chat-emoji";
 import "./room-chat.css";
 
@@ -153,6 +154,113 @@ export function DjChat({
   return dock ? createPortal(body, dock) : body;
 }
 
+type EraseProps = { group: RoomGroup; me?: Person; close?: () => void };
+export function ClearAllDrawings({ group, me, close }: EraseProps) {
+  if (
+    !me ||
+    (me.access !== "owner" && me.access !== "moderator") ||
+    !group.settings?.annotations ||
+    !group.settings.chat_and_pins
+  )
+    return null;
+  const drawings =
+    group.annotations?.filter((m) => m.message.kind === "drawing") ?? [];
+  const supported = !!group.settings.clear_pinned_drawings;
+  const hasPins = drawings.some(
+    (m) => m.message.kind === "drawing" && m.message.pinned,
+  );
+  const allowed = drawings.some(
+    (m) => m.message.kind === "drawing" && (supported || !m.message.pinned),
+  );
+  return (
+    <ClearAction
+      enabled={allowed && me.live && me.connected}
+      includePins={supported}
+      hasPins={hasPins}
+      close={close}
+    />
+  );
+}
+
+function ClearAction({
+  enabled,
+  includePins,
+  hasPins,
+  close,
+}: {
+  enabled: boolean;
+  includePins: boolean;
+  hasPins: boolean;
+  close?: () => void;
+}) {
+  const fromMenu = !!close;
+  const target = fromMenu ? "" : "room-";
+  const label =
+    hasPins && !includePins ? "Clear unpinned drawings" : "Clear all drawings";
+  const prompt =
+    includePins && hasPins
+      ? "Clear all drawings, including pinned ones?"
+      : label + " for everyone?";
+  const { trigger, panel } = useRoomPopover("below");
+  const cancel = () => panel.current?.hidePopover();
+  return (
+    <>
+      <button
+        type="button"
+        ref={trigger}
+        className="bare clearRoomInk"
+        data-id={target + "clear-all-drawings"}
+        disabled={!enabled}
+        popoverTarget={target + "erase-ink"}
+        data-hint={
+          hasPins && !includePins
+            ? "Update the room host to clear pinned drawings"
+            : includePins
+              ? "Includes pinned drawings"
+              : undefined
+        }
+      >
+        <Icon name="trash" size={16} />
+        {label}
+      </button>
+      <div
+        className="confirmInk"
+        ref={panel}
+        id={target + "erase-ink"}
+        popover="auto"
+        role="group"
+        aria-label={prompt}
+      >
+        <span>{prompt}</span>
+        <button
+          type="button"
+          data-id={target + "cancel-clear-drawings"}
+          className="bare"
+          onClick={cancel}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          data-id={target + "confirm-clear-drawings"}
+          disabled={!enabled}
+          onClick={() => {
+            cancel();
+            close?.();
+            void sendAnnotation({
+              kind: "clear_drawings",
+              all: true,
+              ...(includePins && { include_pinned: true }),
+            });
+          }}
+        >
+          Clear
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function DrawingActions({
   group,
   me,
@@ -162,29 +270,21 @@ export function DrawingActions({
   close: () => void;
   pin: () => void;
 }) {
-  const [confirm, ask] = useState(false);
   const drawings =
     group.annotations?.filter((mark) => mark.message.kind === "drawing") ?? [];
-  const any = (mine: boolean) =>
-    drawings.some(
-      (m) =>
-        m.message.kind === "drawing" &&
-        !m.message.pinned &&
-        (m.role === me.role) === mine,
-    );
+  const own = drawings.some(
+    (m) =>
+      m.role === me.role && m.message.kind === "drawing" && !m.message.pinned,
+  );
   const hasPins = drawings.some(
     (m) => m.message.kind === "drawing" && m.message.pinned,
   );
-  const clear = (all: boolean) => {
-    close();
-    void sendAnnotation({ kind: "clear_drawings", all });
-  };
   return (
     <>
       <button
         type="button"
         data-id="pin-drawing"
-        data-hint="Keep a drawing on every DJ’s desk until unpinned"
+        data-hint="Keep a drawing on every DJ’s desk"
         onClick={() => {
           close();
           pin();
@@ -192,6 +292,7 @@ export function DrawingActions({
       >
         <Icon name="pin" size={17} /> Pin drawing <kbd>Alt + Shift + drag</kbd>
       </button>
+      <ClearAllDrawings group={group} me={me} close={close} />
       {!!drawings.length && (
         <details className="inkList">
           <summary data-id="manage-drawings">
@@ -236,42 +337,15 @@ export function DrawingActions({
       <button
         type="button"
         data-id="clear-drawings"
-        disabled={!any(true)}
-        onClick={() => clear(false)}
+        disabled={!own}
+        onClick={() => {
+          close();
+          void sendAnnotation({ kind: "clear_drawings", all: false });
+        }}
       >
         <Icon name="trash" size={17} />{" "}
         {hasPins ? "Clear my unpinned drawings" : "Clear my drawings"}
       </button>
-      {(me.access === "owner" || me.access === "moderator") &&
-        any(false) &&
-        (confirm ? (
-          <div
-            className="confirmInk"
-            role="group"
-            aria-label="Clear unpinned drawings for all DJs?"
-          >
-            <span>Clear unpinned drawings for all DJs?</span>
-            <button type="button" className="bare" onClick={() => ask(false)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              data-id="confirm-clear-drawings"
-              onClick={() => clear(true)}
-            >
-              Clear all
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            data-id="clear-all-drawings"
-            onClick={() => ask(true)}
-          >
-            <Icon name="trash" size={17} />{" "}
-            {hasPins ? "Clear all unpinned drawings…" : "Clear all drawings…"}
-          </button>
-        ))}
     </>
   );
 }

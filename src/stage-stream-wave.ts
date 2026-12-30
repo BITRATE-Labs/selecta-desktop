@@ -5,7 +5,7 @@ import { deckInk, nowPlaying } from "./stage-now-playing";
 import { DeckWave, waveBackdrop } from "./stage-wave";
 
 // A draft and the two sides of a Take may all use the same layer id.
-// Keep at most two scroll tiles per layer, released with its parsed layout.
+// Keep one scroll tile per visible row, released with its parsed layout.
 type Caption = {
   name: string;
   font: string;
@@ -32,24 +32,22 @@ function sources(zone: Zone, s: Scene, query: Zone) {
     const d = s.deck(zone);
     return publicWave(d) ? [d] : [];
   }
-  // Rank by the smoothed post-fader level. Keep the rows in deck order
-  // through a crossfade so the two traces do not trade places.
-  let first: DeckView | undefined, second: DeckView | undefined;
+  // Use post-fader levels for membership only. A crossfade mustn't swap lanes.
+  const tracks: DeckView[] = [];
   for (let i = 0; i < s.count; i++) {
     query.deck = i;
     const d = s.deck(query);
-    if (!publicWave(d)) continue;
-    if (!first || d.level > first.level) {
-      second = first;
-      first = d;
-    } else if (!second || d.level > second.level) second = d;
+    if (publicWave(d)) tracks.push(d);
   }
-  if (!first) return [];
-  if (!second) return [first];
-  return first.index < second.index ? [first, second] : [second, first];
+  if (tracks.length > zone.waveRows) {
+    tracks.sort((a, b) => b.level - a.level);
+    tracks.length = zone.waveRows;
+    tracks.sort((a, b) => a.index - b.index);
+  }
+  return tracks;
 }
 
-// In Stream the two waveform rows carry their own credits. The separate
+// In Stream the waveform rows carry their own credits. The separate
 // Now playing layer above keeps any other audible tracks, including tracks
 // whose waveform hasn't arrived yet.
 export function inlineDecks(layout: Layout, s: Scene) {
@@ -74,7 +72,6 @@ function caption(
   color: string,
   cache: Caption[],
   row: number,
-  backing: number,
 ) {
   const size = Math.min(w * 0.023, h * 0.74);
   const name = d.title?.trim();
@@ -86,17 +83,22 @@ function caption(
   ctx.textBaseline = "middle";
   let line = cache[row];
   if (!line || line.name !== name || line.font !== font || line.width !== w) {
-    const title = fit(ctx, name, w * 0.32);
+    const title = fit(ctx, name, w * 0.43);
     const end = inset + ctx.measureText(title).width;
     line = cache[row] = { name, font, width: w, title, end };
   }
   const { title, end } = line;
-  if (backing) {
-    const shade = ctx.createLinearGradient(end, 0, end + w * 0.085, 0);
-    shade.addColorStop(0, "#060b14fa");
-    shade.addColorStop(1, "#060b1400");
-    waveBackdrop(ctx, backing, shade, 0, 0, end + w * 0.085, h);
-  }
+  const height = Math.min(h, size * 1.32);
+  ctx.fillStyle = "#060b14df";
+  ctx.beginPath();
+  ctx.roundRect(
+    inset / 4,
+    (h - height) / 2,
+    end + inset / 4,
+    height,
+    height * 0.12,
+  );
+  ctx.fill();
   ctx.fillStyle = color;
   ctx.fillRect(inset / 2, (h - size) / 2, inset / 5, size);
   ctx.fillStyle = ink;
@@ -139,7 +141,12 @@ export function streamWave(
   }
   const tracks = sources(zone, s, strip.query);
   if (!tracks.length) return;
-  const row = h / tracks.length;
+  const align = zone.waveStyle === "mix" ? zone.waveAlign : "fill";
+  const row = h / (align === "fill" ? tracks.length : zone.waveRows);
+  const stack = row * tracks.length;
+  const top =
+    (h - stack) * (align === "bottom" ? 1 : align === "center" ? 0.5 : 0);
+  ctx.translate(0, top);
   const inset = Math.round(row * 0.05);
   const trace = Math.floor(row) - 2 * inset;
   // A monitor can be much smaller than its layout. Keep the same beat span
@@ -147,10 +154,8 @@ export function streamWave(
   const scale = s.monitorScale ?? 1;
   const width = Math.max(1, Math.min(1920, Math.ceil(Math.floor(w) * scale)));
   const height = Math.max(1, Math.min(160, Math.ceil(trace * scale)));
-  const normal = defaultWaveBackground(zone.waveStyle);
-  const alpha = zone.waveBackground ?? normal;
-  const backing = Math.min(1, alpha / normal);
-  waveBackdrop(ctx, alpha, "#040913", 0, 0, w, h);
+  const alpha = zone.waveBackground ?? defaultWaveBackground(zone.waveStyle);
+  waveBackdrop(ctx, alpha, "#040913", 0, 0, w, stack);
   ctx.save();
   for (const [i, d] of tracks.entries()) {
     const { titleColor } = deckInk(layout, d.index);
@@ -165,7 +170,7 @@ export function streamWave(
       "deck",
     );
     ctx.drawImage(image, 0, inset, w, trace);
-    waveBackdrop(ctx, backing, "#02071655", 0, 0, w / 2, row);
+    waveBackdrop(ctx, alpha, "#02071655", 0, 0, w / 2, row);
     if (zone.titles !== "never") {
       if (
         layout.streamPreset &&
@@ -186,16 +191,16 @@ export function streamWave(
           d.title?.trim()
         ) {
           ctx.save();
-          const width = w * 0.26;
-          const height = Math.min(width * 0.195, row);
+          const width = w * 0.43;
+          const height = Math.min(w * 0.05, row);
           ctx.translate(w * 0.035, (row - height) / 2);
-          nowPlaying(ctx, [d], width, height, layout, backing);
+          nowPlaying(ctx, [d], width, height, layout, true);
           ctx.restore();
         }
-      } else caption(ctx, d, w, row, titleColor, strip.captions, i, backing);
+      } else caption(ctx, d, w, row, titleColor, strip.captions, i);
     }
     ctx.translate(0, row);
   }
   ctx.restore();
-  head(ctx, w, h);
+  head(ctx, w, stack);
 }

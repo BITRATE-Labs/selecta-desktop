@@ -74,7 +74,10 @@ test("every public short link has a server-rendered card using only the listed n
       ),
     );
     assert.ok(html.includes("Hosted by Host &lt;live&gt;."));
-    assert.ok(html.includes(site + "/selecta-card.png"));
+    const image = site + "/selecta-card.png?v=2";
+    assert.ok(html.includes('property="og:image" content="' + image + '"'));
+    assert.ok(html.includes('name="twitter:image" content="' + image + '"'));
+    assert.ok(html.includes("RGB and three-band color"));
     assert.ok(html.includes("summary_large_image"));
     assert.ok(!html.includes(room));
     assert.doesNotMatch(

@@ -8,7 +8,6 @@ const SPOUT: &str = SENT[1];
 /// Stage on, OBS open and connected.
 fn evening(studio: Studio) -> (Evening, Box<dyn std::any::Any>) {
     let mut e = Evening::new();
-    e.settings(true, "demo");
     let (fake, link) = stage::for_test(&e.desk.root);
     *e.desk.stage.lock() = Some(link);
     let token = "b".repeat(32);
@@ -18,7 +17,12 @@ fn evening(studio: Studio) -> (Evening, Box<dyn std::any::Any>) {
     )
     .unwrap();
     e.world.lock().studio = Some(studio);
-    e.open_obs();
+    // Let the OS choose the port while binding. The stage or another test
+    // can take a port that was only probed during Evening::new.
+    let (port, task) = open_obs(&e.world);
+    e.port = port;
+    e.obs = Some(task);
+    e.settings(true, "demo");
     (e, Box::new(fake))
 }
 impl Evening {

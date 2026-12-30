@@ -21,7 +21,7 @@ export const streamLayout: VisualScene = {
     },
     {
       id: "Playing1",
-      rect: [45, 247, 333, 259],
+      rect: [45, 151, 538, 227],
       content: "deck",
       display: "playing",
       titles: "audible",
@@ -30,9 +30,11 @@ export const streamLayout: VisualScene = {
     },
     {
       id: "Waveform1",
-      rect: [0, 512, 1280, 128],
+      rect: [0, 384, 1280, 256],
       content: "waveform",
       waveStyle: "mix",
+      waveAlign: "bottom",
+      waveRows: 4,
       beats: 16,
       titles: "audible",
       overlay: true,
@@ -112,6 +114,47 @@ export function drawListenerLink(
   );
   ctx.translate(45, 36);
   if (join) ctx.scale(1.3, 1.3);
+  paintLink(ctx, code, join, t, music);
+  ctx.restore();
+}
+
+export type RoomOverlay = { code: string; first: number; last: number };
+export function codeForTake(
+  grant: RoomOverlay | undefined,
+  revision: number | undefined,
+) {
+  return grant && revision && revision >= grant.first && revision <= grant.last
+    ? grant.code
+    : undefined;
+}
+
+/** A room code is supplied by the current frame, never by a serialized layer. */
+export function drawRoomCode(
+  ctx: Ctx,
+  code: string,
+  join: boolean,
+  w: number,
+  h: number,
+  t: number,
+  music: Signal,
+) {
+  if (!/^[A-Z0-9]{6}$/.test(code) && code !== "••••••") return;
+  const width = join ? 289 : 270;
+  const scale = Math.min(w / width, h / 86);
+  ctx.save();
+  ctx.translate((w - scale * width) / 2, (h - scale * 86) / 2);
+  ctx.scale(scale, scale);
+  paintLink(ctx, code, join, t, music);
+  ctx.restore();
+}
+
+function paintLink(
+  ctx: Ctx,
+  code: string,
+  join: boolean,
+  t: number,
+  music?: Signal,
+) {
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#070c15e8";
@@ -132,5 +175,4 @@ export function drawListenerLink(
   ctx.fillStyle = ink;
   ctx.fillText(code, 84, 54, width);
   stamp(ctx, t, music);
-  ctx.restore();
 }

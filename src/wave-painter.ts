@@ -136,6 +136,23 @@ function bandLayers(n: number, mode: WaveColor) {
   return { lows, mids, highs };
 }
 
+// Keep the exact trace open for fine positioning. At the opposite extreme
+// enough samples already fall in each pixel to form a solid shape.
+function rgbShade(framesPerPixel: number) {
+  const near = Math.max(0, Math.min(1, (framesPerPixel - 24) / 44));
+  const far = (1430 - framesPerPixel) / 1030;
+  return {
+    opacity: 0.78 * Math.max(0, Math.min(near, far)),
+    lift: 0.69 * near,
+  };
+}
+
+function liftDarkInk(ink: number[], amount: number) {
+  const light = ink[0] * 0.213 + ink[1] * 0.715 + ink[2] * 0.072;
+  const lift = (Math.max(0, 125 - light) / 255) * amount;
+  for (let i = 0; i < 3; i++) ink[i] += (255 - ink[i]) * lift;
+}
+
 export function drawWave(
   ctx: Context,
   data: Bands,
@@ -179,6 +196,8 @@ export function drawWave(
   const under = swing && !half && !magnified ? new Float32Array(n) : outer;
   const { lows, mids, highs } = bandLayers(n, mode);
   const inks = rgb && !ghost ? new ImageData(n, 1) : undefined;
+  const shade = rgbShade(inks && swing ? span / (w * deviceScale) : 0);
+  const body = shade.opacity ? new Float32Array(n) : undefined;
   // 1,600 frames are 33 ms, about one and a half cycles of a low bass note.
   const bassSpan = (1600 / len) * count,
     tintSpan = (576 / len) * count;
@@ -220,9 +239,19 @@ export function drawWave(
         b = a + step;
       if (envelope) sampleSwing(x, envelope(a, b));
       if (shapeOnly) continue;
-      const { height, ink } = sampleColor(data, a, b, gain, bassSpan, tintSpan);
+      const { height, ink } = sampleColor(
+        data,
+        a,
+        b,
+        gain,
+        bassSpan,
+        tintSpan,
+        !!body,
+      );
       if (!swing) outer[x] = base * height;
       if (!inks) continue;
+      if (body) body[x] = base * height;
+      if (shade.lift && height) liftDarkInk(ink, shade.lift);
       inks.data.set(ink, x * 4);
       // A muted stem leaves no line across the full track behind it.
       inks.data[x * 4 + 3] = height && 255;
@@ -313,6 +342,7 @@ export function drawWave(
     const row = surface(n, 1);
     (row.getContext("2d") as Context).putImageData(inks, 0, 0);
     const colors = ctx.createPattern(row, "repeat-y")!;
+    if (body) band(body, colors, shade.opacity);
     if (magnified) columns(colors, 1);
     else band(outer, colors, 1, under);
     return;

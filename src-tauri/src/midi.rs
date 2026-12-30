@@ -3,6 +3,7 @@ mod bench;
 #[cfg(test)]
 mod browser;
 mod ddj;
+mod denon;
 pub mod feedback;
 pub mod flx10;
 mod flx4;
@@ -11,9 +12,11 @@ mod profile;
 #[cfg(test)]
 mod tests_ddj;
 #[cfg(test)]
+mod tests_denon;
+#[cfg(test)]
 mod tests_xdj_az;
 mod xdj_az;
-use profile::Model;
+pub(crate) use profile::Model;
 mod assignments;
 mod learn;
 mod ports;
@@ -214,6 +217,7 @@ impl Mapping {
         let decoder = self.flx.get(port)?;
         let model = decoder.model();
         let mut g = packet::native(decoder, &k, &wire, old, down)?;
+        self.routing.resolve_layer(&mut g);
         // Fader Start is a different message from the fader's position.
         // The FLX4 doesn't distinguish channel and crossfader starts. On an
         // FLX6 the same physical strip also controls the sampler level.

@@ -431,6 +431,152 @@ test("ambiguous names, distinct releases and incomplete mix credits stay untouch
   );
 });
 
+function onDisk(title, artist = line, stem = title) {
+  return { ...local(title, artist), path: "test/" + stem + ".flac" };
+}
+
+test("a matching filename confirms a repeated credit without trimming the version", () => {
+  for (const title of [
+    "Signal VIP",
+    "Signal VIP (V2) [24 bit]",
+    "Blue Signal Live",
+    "Signal Dub",
+    "Signal - Pulse Remix",
+    "Signal (Pulse Remix) - V2",
+    "Signal - 03 Blue Arc (Pulse Remix)",
+    "Signal Vol. 2 - 03 Blue Arc",
+    "Signal (Pulse Remix) - Master 2",
+  ]) {
+    const raw = line + " - " + title;
+    check(onDisk(raw), { title }, scan, true);
+    check(onDisk(raw, line, raw.toUpperCase()), { title }, scan, true);
+    check(onDisk(raw, line, line + " - Signal (Other Remix)"), {}, scan);
+  }
+});
+
+test("a filename cannot turn a partial mix or second artist into a title", () => {
+  const index = buildKnownArtists([
+    trusted,
+    { ...trusted, id: "other", artist: "East Arc" },
+  ]);
+  for (const title of [
+    "VIP",
+    "Instrumental",
+    "Original Mix",
+    "Extended Mix",
+    "Guest Remix",
+    "Guest RMX VIP",
+    "Guest RMX - Final",
+    "East Arc Remix",
+    "East Arc - Signal (Pulse Remix)",
+    "Radio Edit",
+    "Live",
+    "Signal - Different Track",
+    "Signal - VIP - Another Track",
+    "Signal (VIP",
+    "Signal (Other VIP",
+    "Signal -",
+    "Signal (feat.)",
+    "(Pulse Remix)",
+  ])
+    check(onDisk(line + " - " + title), {}, index);
+});
+
+test("match complete ordered credits and typography without merging versions", () => {
+  const artist = "North Line & East Arc";
+  const raw = artist + " - " + mix;
+  for (const prefix of [
+    "North Line&East Arc",
+    "North Line, East Arc",
+    "North Line; East Arc",
+  ]) {
+    check(
+      onDisk(prefix + " - " + mix, artist, raw),
+      { title: mix },
+      scan,
+      true,
+    );
+  }
+  for (const prefix of [
+    "East Arc, North Line",
+    "North Line feat. East Arc",
+    "North Line + East Arc",
+    "North Line",
+  ]) {
+    check(onDisk(prefix + " - " + mix, artist, raw), {}, scan);
+  }
+  const numbered = "03. " + line;
+  check(
+    onDisk(numbered + " - Signal VIP", numbered),
+    { artist: line, title: "Signal VIP" },
+    scan,
+    true,
+  );
+  check(onDisk(numbered + " - Signal VIP", "04. " + line), {}, scan);
+  check(
+    onDisk(line + " - Signal (V2)", line, line + " - Signal (V3)"),
+    {},
+    scan,
+  );
+  check(onDisk(line + " - Signal", line, line + " - Signal VIP"), {}, scan);
+  check(onDisk(line + " - Signal 2", line, line + " - Signal 1"), {}, scan);
+  check(onDisk(line + " - Signal 1.2", line, line + " - Signal 1-2"), {}, scan);
+  const title = "Orbit’s Return (Pulse Remix)";
+  check(
+    onDisk(
+      line + " - " + title,
+      line,
+      line + " - Orbit's Return (Pulse Remix)",
+    ),
+    { title },
+    scan,
+    true,
+  );
+  check(
+    onDisk(
+      line + " - " + title,
+      line,
+      line + " - Album - 03 - Orbit_s Return [Pulse Remix]",
+    ),
+    { title },
+    scan,
+    true,
+  );
+});
+
+test("an indexed artist can supply a numbered file credit only with independent support", () => {
+  const index = buildKnownArtists([
+    trusted,
+    { ...trusted, id: "other", title: "Other Example 2" },
+  ]);
+  const numbered = onDisk("03_" + line + "_Signal", "");
+  check(numbered, { artist: line, title: "Signal" }, index, true);
+  check(numbered, { artist: line, title: "Signal" }, scan, false);
+  check(
+    onDisk(line + "_Signal", ""),
+    { artist: line, title: "Signal" },
+    index,
+    true,
+  );
+  check(
+    onDisk(line + "_Signal", ""),
+    { artist: line, title: "Signal" },
+    scan,
+    false,
+  );
+  check(
+    onDisk(line + "_Signal", ""),
+    { artist: line, title: "Signal" },
+    buildKnownArtists(
+      [{ ...trusted, id: "alt", artist: line + " Signal" }],
+      new Map(index),
+    ),
+    false,
+  );
+  check(onDisk("03_" + line + "_Pulse Remix", ""), {}, index);
+  check(onDisk("03_" + line + "_Signal_Other", ""), {}, index);
+});
+
 test("a joint credit keeps its remix when the filename has an em dash or an unknown artist tag", () => {
   const raw = "Artist One, Artist Two — Example (Third Remix)";
   check(

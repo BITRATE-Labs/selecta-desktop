@@ -47,7 +47,7 @@ function linked(lib: Library, key: string, native: Set<string>) {
 
 const savedKey = (song: Song) => song.fileId ?? remoteFile(tagKey(song));
 
-export function hiddenTracks(lib: Library, saved: ReadonlySet<string>) {
+export function trackChoices(lib: Library, saved: ReadonlySet<string>) {
   const groups = new Map<string, string[]>();
   const native = new Set<string>();
   for (const key of saved) {
@@ -61,10 +61,10 @@ export function hiddenTracks(lib: Library, saved: ReadonlySet<string>) {
   const has = (t: Song) =>
     hasId(t.fileId ?? t.id) ||
     (!!t.nativeRow && native.has(t.nativeRow) && saved.has(tagKey(t)));
-  function keys(songs: Song[], hide: boolean) {
+  function keys(songs: Song[], add: boolean) {
     const result = new Set<string>();
     for (const t of songs) {
-      if (hide) {
+      if (add) {
         if (!has(t)) result.add(savedKey(t));
         continue;
       }

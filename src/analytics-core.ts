@@ -1,3 +1,4 @@
+import { validLibraryReport, type LibraryReport } from "./library-report.ts";
 import { validCueReport, type CueReport } from "./cue-report.ts";
 
 export type Surface = "desk" | "radio" | "download";
@@ -44,6 +45,7 @@ export function reporter(
     joined = false,
     sounded = false,
     active = 0;
+  let quality: "none" | "partial" | "complete" = "none";
   let layout = "",
     since = 0;
   const regions = new Map<string, number>();
@@ -72,6 +74,7 @@ export function reporter(
   }
   function stop() {
     user = visit = layout = "";
+    quality = "none";
     totals.clear();
     regions.clear();
     faults.clear();
@@ -162,6 +165,19 @@ export function reporter(
       emit("download_clicked", {
         target: portable ? "windows_zip" : "windows_setup",
       });
+    },
+    library(value: LibraryReport) {
+      if (
+        !user ||
+        surface !== "desk" ||
+        quality === "complete" ||
+        !validLibraryReport(value)
+      )
+        return;
+      const done = value.artwork_files === value.artwork_checked;
+      if (!done && quality === "partial") return;
+      quality = done ? "complete" : "partial";
+      emit("library_quality", value);
     },
     correction(value: CueReport) {
       if (surface === "desk" && validCueReport(value)) emit("cue_edit", value);

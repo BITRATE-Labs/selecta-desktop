@@ -125,6 +125,14 @@ function controllerSnap(
     actions.snap.current?.(state, side, track);
 }
 
+function canNavigate(state: Snapshot, blocked: boolean) {
+  return (
+    !state.review &&
+    !blocked &&
+    !document.querySelector("dialog[open],.menuList,.tempoMenu")
+  );
+}
+
 export function useController(
   navigate: RefObject<(state: Snapshot) => void>,
   { modal, menu, customize }: { modal: Panel; menu: boolean; customize?: Pane },
@@ -140,12 +148,7 @@ export function useController(
     navigate.current = (state) => {
       let zoom = view.layout.zoom;
       for (const command of state.navigation ?? []) {
-        if (
-          state.review ||
-          blocked ||
-          document.querySelector("dialog[open],.menuList,.tempoMenu")
-        )
-          continue;
+        if (!canNavigate(state, blocked)) continue;
         const { op, side } = command,
           api = browser.current;
         if (actions.navigateLoad(command, state)) continue;

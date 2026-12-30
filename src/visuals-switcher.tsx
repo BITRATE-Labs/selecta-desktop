@@ -15,7 +15,7 @@ import { TransitionControls } from "./visual-transitions";
 import { LayerMixer, hasMix } from "./visual-mixer";
 import { browserVisualMedia } from "./visual-media";
 import { browserCapture } from "./visual-capture";
-import { ListenerOption } from "./visual-stream";
+import { SceneControls } from "./visual-scene-controls";
 import { streamLayout } from "./stream-layout";
 
 type Props = { desk: VisualDesk };
@@ -405,15 +405,6 @@ function Logo({ desk }: Props) {
       {data.logo?.src && (
         <>
           <Thumb logo base={base} file={data.logo.src} />
-          {[false, true].map((on) => (
-            <button
-              key={String(on)}
-              aria-pressed={data.logo!.on === on}
-              onClick={() => changeLogo({ on })}
-            >
-              {on ? "On" : "Off"}
-            </button>
-          ))}
           <label>
             Size{" "}
             <input
@@ -421,7 +412,7 @@ function Logo({ desk }: Props) {
               min={0.5}
               max={1.3}
               step={0.05}
-              disabled={!data.logo.on}
+              disabled={!desk.scene.visible.logo}
               value={data.logo.size}
               onChange={({ target }) => resizeLogo(target.valueAsNumber)}
               onPointerUp={() => changeLogo({ size: data.logo?.size })}
@@ -443,13 +434,13 @@ function Logo({ desk }: Props) {
   );
 }
 
-function DirectorPanel({ desk }: Props) {
+function DirectorPanel({ desk, visible }: Props & { visible: boolean }) {
   const { whole, follows, selected, draft, venue } = desk;
   const { direction, screen, pace, show, direct, changeLogo } = desk.director;
   const { data } = desk.library;
   return (
     <div className="vjRight">
-      <ListenerOption desk={desk} />
+      {visible && <SceneControls desk={desk} />}
       {venue === "simple" && hasMix(draft) && (
         <LayerMixer desk={desk} key={draft.name} />
       )}
@@ -547,7 +538,7 @@ export function VisualSwitcher({
           {visible && <Preview desk={desk} previewRate={previewRate} />}
         </div>
       </div>
-      {lighting ?? <DirectorPanel desk={desk} />}
+      {lighting ?? <DirectorPanel desk={desk} visible={visible} />}
     </div>
   );
 }

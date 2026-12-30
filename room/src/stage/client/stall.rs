@@ -235,6 +235,9 @@ impl Room {
         Ok(())
     }
     fn reply_to_replay_requests(&mut self) {
+        // The simulated host reads the bulk lane too. Otherwise acknowledgments
+        // can wait a real socket timeout while a long replay runs under load.
+        self.link.bulk.outgoing().for_each(drop);
         for m in self.sent.try_iter() {
             let reply = match serde_json::from_slice(&m) {
                 Ok(Msg::Older(seq)) => {

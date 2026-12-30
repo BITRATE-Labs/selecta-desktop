@@ -47,17 +47,12 @@ impl JumpCheck {
         }
     }
     pub(super) fn read(&mut self, status: u8, n: u8, down: bool, accepted: bool) {
-        if self.model == Model::XdjAz {
-            if (0x90..=0x93).contains(&status) && n == 21 && down {
-                self.disconnect(Some(usize::from((status & 3) ^ 2)));
-            }
-            if let Some(p) = super::super::xdj_az::pad(status, n)
-                && p.mode == 2
-            {
-                let idx = usize::from(4 * p.deck + 2 * u8::from(p.shift) + p.page);
-                self.record(idx, p.slot, down, accepted);
-            }
+        // A Denon pad note does not identify a Beat Jump bank by itself.
+        if matches!(self.model, Model::Denon(_)) {
             return;
+        }
+        if self.model == Model::XdjAz {
+            return self.read_az(status, n, down, accepted);
         }
         if self.model.decks() == 4 && (0x90..=0x93).contains(&status) && n == 60 && !down {
             self.disconnect(Some((status - 0x90) as usize));
@@ -72,6 +67,17 @@ impl JumpCheck {
         }
         let idx = usize::from((status - 0x97) * 2 + (n - 32) / 8);
         self.record(idx, n % 8, down, accepted);
+    }
+    fn read_az(&mut self, status: u8, n: u8, down: bool, accepted: bool) {
+        if (0x90..=0x93).contains(&status) && n == 21 && down {
+            self.disconnect(Some(usize::from((status & 3) ^ 2)));
+        }
+        if let Some(p) = super::super::xdj_az::pad(status, n)
+            && p.mode == 2
+        {
+            let idx = usize::from(4 * p.deck + 2 * u8::from(p.shift) + p.page);
+            self.record(idx, p.slot, down, accepted);
+        }
     }
     fn record(&mut self, idx: usize, slot: u8, down: bool, accepted: bool) {
         let tap = &mut self.cards[idx][usize::from(slot)];

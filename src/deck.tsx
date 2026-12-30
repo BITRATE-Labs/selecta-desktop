@@ -1,5 +1,7 @@
+import { useRef } from "react";
+import { canImportFiles } from "./explorer";
 import { deckTarget } from "./track-placement";
-import { cssSide, waveDeck } from "./api";
+import { cssSide, incoming, waveDeck } from "./api";
 import { useDeckPresentation, useRoomView } from "./deck-presentation";
 import { useGridReview } from "./deck-grid";
 import { DeckHeader } from "./deck-header";
@@ -12,7 +14,7 @@ import { MarkJumps } from "./mark-call";
 import { changeScale } from "./visible-audio";
 import { Wave } from "./waves";
 
-export { loadError, owned } from "./deck-state";
+export { deckLoad, loadError, owned } from "./deck-state";
 export function Zoom({
   layout,
   patch,
@@ -50,17 +52,84 @@ export function Zoom({
   );
 }
 
+function LoadFailure({
+  state,
+  message,
+}: {
+  state: DeckState;
+  message: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const {
+    props: { s, i, song, canLoad, dropFiles },
+    d,
+    mine,
+    interruption,
+  } = state;
+  const source = incoming(s.room, i);
+  // A failed load can already be represented by a room card without a path.
+  const local =
+    source?.id === d.id && source.source
+      ? source.source === s.room?.role
+      : song?.id === d.id && song.path && !song.remote && !song.unavailable;
+  const choose =
+    local &&
+    mine &&
+    canLoad &&
+    !interruption &&
+    !d.playing &&
+    !s.checking?.[i] &&
+    !s.copying?.[i] &&
+    canImportFiles();
+  return (
+    <div className="deckFailure">
+      <span className="bad" role="status" data-hint={message} data-hint-clip>
+        {message}
+      </span>
+      {choose && (
+        <>
+          <input
+            ref={input}
+            type="file"
+            hidden
+            accept="audio/*,.flac,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.opus"
+            onChange={(e) => {
+              const field = e.currentTarget;
+              if (!field.isConnected || !field.files?.length) return;
+              // Same native import, ownership and late-result guards as dropping
+              // a file. The replacement must never start playback on its own.
+              dropFiles(i, { files: field.files }, true, false);
+              field.value = "";
+            }}
+          />
+          <button type="button" onClick={() => input.current?.click()}>
+            Choose file…
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function deckWaves(state: DeckState, folded: boolean) {
   const {
     props: { s, i, song, songs, layout, load, canLoad },
     d,
     transfer,
-    waiting,
+    preparing,
     noWave,
     mine,
     error,
     locked,
   } = state;
+  if (error && !state.ready)
+    return (
+      <LoadFailure
+        key={[s.room?.invite, i, d.id, d.rev].join("/")}
+        state={state}
+        message={error}
+      />
+    );
   const b = s.view.board,
     room = s.room,
     wave = waveDeck(d, transfer);
@@ -73,7 +142,7 @@ function deckWaves(state: DeckState, folded: boolean) {
           key="detail"
           stems={s.stems?.decks[i]}
           transfer={transfer}
-          preparing={waiting && !transfer?.pages}
+          preparing={preparing}
           d={wave}
           song={song}
           i={i}
@@ -88,7 +157,7 @@ function deckWaves(state: DeckState, folded: boolean) {
           board={b}
           songs={songs}
           key="all"
-          preparing={waiting && !transfer?.pages}
+          preparing={preparing}
           d={wave}
           song={song}
           i={i}
@@ -149,7 +218,9 @@ export function Strip(props: StripProps) {
         <div className="deckBody">
           {deckTiming(state, marks, density)}
           {deckWaves(state, folded)}
-          {error && noWave && <small className="bad warning">{error}</small>}
+          {error && state.ready && noWave && (
+            <small className="bad warning">{error}</small>
+          )}
           {!folded && deckInstruments(state, marks)}
         </div>
         {!folded && pitch && tempoRail(state)}

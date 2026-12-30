@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useHidden } from "./use-hidden";
 import { historyGroup, useHistoryLists } from "./history-library";
 import type { Library, Role } from "./api";
 import {
@@ -59,7 +60,7 @@ export type Entry =
   // The heading of a source.
   | { kind: "section"; key: string; source: Source; depth: 0; open: boolean }
   | {
-      kind: "setup" | "local";
+      kind: "setup" | "local" | "hidden";
       key: string;
       depth: 0;
     };
@@ -198,6 +199,7 @@ export function useSourceEntries(
 ) {
   const query = find.trim().toLowerCase();
   const searching = !!query;
+  const showHidden = useHidden(lib).size > 0 || source === "hidden";
   const history = useHistoryLists(
     searching || !!folds.get(section + "history"),
   );
@@ -414,7 +416,8 @@ export function useSourceEntries(
     }
     if (installed && !connected)
       entries.push({ kind: "setup", key: "setup", depth: 0 });
+    if (showHidden) entries.push({ kind: "hidden", key: "hidden", depth: 0 });
     return out;
-  }, [found, query, parts, sources, folds, installed, connected]);
+  }, [found, query, parts, sources, folds, installed, connected, showHidden]);
   return { query, entries, sources, crowd, natives, whose, total };
 }

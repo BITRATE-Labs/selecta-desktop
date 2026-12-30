@@ -139,8 +139,14 @@ try {
       await mouse("mouseMoved", dx, 1);
       await mouse("mouseReleased", dx, 0);
     }
+    const edge = await e(
+      'document.querySelector(".brand").getBoundingClientRect().right - 3',
+    );
+    await mouse("mousePressed", edge - x, 1);
+    await mouse("mouseReleased", edge - x, 0);
     assert.deepEqual(await e("captionEvents.splice(0)"), [
       "menu",
+      "drag",
       "drag",
       "drag",
     ]);

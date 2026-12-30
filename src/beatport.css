@@ -621,7 +621,7 @@ dialog .bpFault button {
     grid-column: 2;
   }
 }
-.song[data-beatport].missing .trackCell svg,
+.song[data-beatport].missing .trackCell > span > svg,
 .bpItemAction svg {
   color: var(--accent);
 }

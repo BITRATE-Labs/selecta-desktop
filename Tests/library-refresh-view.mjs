@@ -19,8 +19,10 @@ try {
     catalog.linked.items.absent={fields:{Name:"Unavailable"},issue:"File not found",cues:[],tempos:[],markers:[]};
     catalog.playlists[0].ids=[id(0),id(1),id(0),"absent"];
     catalog.playlists[1].ids=[];
+    window.libraryReads=0;
     const original=__TAURI_INTERNALS__.invoke;
     __TAURI_INTERNALS__.invoke=async(cmd,args)=>{
+      if(args?.req?.cmd==="library") libraryReads++;
       const reply=await original(cmd,args);
       return args?.req?.cmd==="library"?structuredClone(reply):reply;
     };
@@ -38,7 +40,7 @@ try {
     window.geometry=()=>[0,1].map(i=>{
       const list=find(i,".songs"),row=find(i,"[data-track]");
       const title=document.createRange();
-      title.selectNodeContents(row.querySelector(".trackCell").lastChild);
+      title.selectNodeContents(row.querySelector(".rowTitle"));
       return [list.scrollTop,row.dataset.track,row.getBoundingClientRect().y,title.getBoundingClientRect().y];
     });
   `,
@@ -94,7 +96,7 @@ try {
   }`);
   assert.ok(before[0] > 0);
   await e(
-    'catalog.selecta_vault=[id(0)]; songs[0].artist="Updated artist"; refresh()',
+    'catalog.selecta_vault=[id(0)]; songs[0].artist="Updated artist"; libraryReads=0; for(let i=0;i<21;i++) refresh()',
   );
   await until(
     `!!find(0,'[aria-label="In your vault"]') && find(0,"[data-track]").ariaLabel.includes("Updated artist")`,
@@ -102,6 +104,7 @@ try {
   await e(
     "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))",
   );
+  assert.equal(await e("libraryReads"), 2);
   assert.deepEqual(await e("[sorts,geometry()]"), before);
   assert.deepEqual(await e("observe.disconnect(); busy"), []);
   assert.ok(await e("nodes.every(node=>node.isConnected)"));

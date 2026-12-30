@@ -561,6 +561,15 @@
     "section": "library",
     "open": "selecta"
   },
+  "discord.activity": {
+    "label": "Discord activity",
+    "words": "rich presence join public room now playing friends track",
+    "section": "privacy",
+    "desktop": true,
+    "page": "privacy",
+    "hold": true,
+    "external": true
+  },
   "usage_analytics": {
     "label": "Usage analytics",
     "words": "share usage telemetry tracking",
@@ -2203,10 +2212,10 @@
   },
   "labs.enrichment": {
     "label": "Library enrichment",
-    "default": false,
+    "default": true,
     "page": "library",
     "usage": true,
-    "words": "missing metadata artist title suggest genre energy credits tag suggestions Beatport store link match catalogue ISRC",
+    "words": "missing metadata artist title mix version covers album art thumbnails genre energy credits tag suggestions Beatport store link match catalogue ISRC",
     "section": "library"
   },
   "labs.deckPresentation": {

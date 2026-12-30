@@ -1,6 +1,6 @@
-import { useHidden } from "./use-hidden";
 import type { ElsewhereList } from "./shared-browser";
 import { isComputer } from "./computer-rows";
+import { useFavorites } from "./use-hidden";
 import { queueKey } from "./smart-load";
 import type { DragEvent, ReactNode } from "react";
 import { send, complain } from "./api";
@@ -73,7 +73,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
     xml,
     controls,
   } = tree;
-  const hidden = useHidden(lib);
+  const favorites = useFavorites(lib);
   function dropGroup(group: string) {
     return {
       onDragOver: (e: DragEvent) => {
@@ -443,6 +443,8 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
             <span>Rekordbox…</span>
           </button>
         );
+      case "hidden":
+        return item("hidden", "Hidden", "hide");
       case "local":
         return item("local", "My tracks", "song");
       case "folder":
@@ -454,8 +456,8 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
       <div ref={view.header} hidden={!!query}>
         {item("all", "All tracks", "library")}
         {item("recommended", "Recommended", "smartSnap")}
-        {(hidden.size > 0 || source === "hidden") &&
-          item("hidden", "Hidden", "hide")}
+        {(favorites.size > 0 || source === "favorites") &&
+          item("favorites", "Favorites", "star")}
         {tree.keepInVault && tree.choosing && (
           <button
             type="button"

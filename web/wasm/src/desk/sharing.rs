@@ -49,12 +49,7 @@ impl Peer {
                 owner,
                 self.fetch(v["key"].as_str().context("Choose a playlist")?)?,
             ),
-            "load" => s.request_library_track(
-                owner,
-                field(v, "side")?,
-                field(v, "id")?,
-                serde_json::from_value(v["replace"].clone())?,
-            ),
+            "load" => selecta_desk::request_shared_track(s, owner, v).map(|_| ()),
             "preview" => {
                 let id = field(v, "id")?;
                 send(s, owner, Message::Listen { id })?;

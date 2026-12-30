@@ -5,6 +5,7 @@ import type { Layout, Update } from "./layout";
 import { changeScale } from "./visible-audio";
 import { pointerTravel, rimImpulse } from "./scratch";
 import { followPointer } from "./wave-follow";
+import { waveAudition } from "./wave-audition";
 import type { SnapMotion } from "./snap-motion";
 import { getSetting } from "./settings-store";
 export function useWaveZoom(
@@ -132,10 +133,20 @@ export function useScrub(
       let dragged = false,
         sent = false,
         scheduled = 0;
-      let at = from,
-        lastAt = -1,
-        when = -Infinity,
-        interval = 16;
+      let at = from;
+      const audition =
+        silent || rim || passive
+          ? undefined
+          : waveAudition(
+              i,
+              d,
+              follow,
+              from,
+              overview,
+              fine,
+              level,
+              commands.signal,
+            );
       // Keep just the unsent distance while the desk is busy. Never pin a
       // playing waveform to an absolute frame or renew an idle rim gesture.
       let lastX = start,
@@ -172,39 +183,65 @@ export function useScrub(
       const tick = () => {
         scheduled = 0;
         if (active.current !== grip) return;
-        follow.move(at);
-        if (silent) return;
-        const t = performance.now(),
-          elapsed = t - when;
-        // An unmoving hand only needs to renew the engine's 90ms lease.
-        if (elapsed >= (at === lastAt ? 40 : 15)) {
-          if (sent && at !== lastAt)
-            interval = Math.min(48, Math.max(elapsed, interval * 0.85));
-          lastAt = at;
-          when = t;
-          sent = true;
-          const pointer_move = {
-            frames: Math.round(60 * interval),
-            level,
-            overview,
-          };
-          void issue(
-            "control",
-            {
-              change: {
-                op: "scrub_to",
-                side: i,
-                id: d.id,
-                rev: d.rev,
-                value: at,
-                pointer_move,
-              },
-            },
-            [i, d.id, d.rev, "scrub_to"].join("."),
-            commands.signal,
-          );
+        if (!audition) {
+          follow.move(at);
+          return;
         }
-        scheduled = requestAnimationFrame(tick);
+        sent = audition.play(at);
+        if (sent) scheduled = requestAnimationFrame(tick);
+      };
+      const releaseDrag = (
+        release: Position,
+        absolute?: number,
+        snap?: (at: number) => number | undefined,
+      ) => {
+        const now = performance.now();
+        at = travel.move(release.clientX, absolute ?? at, now);
+        if (silent) {
+          if (!fine) at = snap?.(at) ?? at;
+          follow.release(at, act(i, d, "seek", at));
+          return;
+        }
+        if (audition?.paused) {
+          audition.land(at);
+          return;
+        }
+        const speed = spin
+          ? travel.coast(
+              now,
+              getSetting("gesture.flickSpeed"),
+              getSetting("gesture.spinGain"),
+            )
+          : 0;
+        const done = issue("control", {
+          change: {
+            op: "end_scrub",
+            side: i,
+            id: d.id,
+            rev: d.rev,
+            value: speed,
+            scrub_end: at,
+            ...(speed && {
+              pointer_move: {
+                frames: Math.round(getSetting("gesture.spinTime") / 5) * 240,
+                level,
+                overview: false,
+              },
+            }),
+          },
+        });
+        if (speed || (d.jog?.slip && d.playing)) follow.clear();
+        else follow.release(at, done);
+        return;
+      };
+      const finishClick = (target?: WaveClick) => {
+        if (target === undefined) return;
+        if (typeof target === "number") {
+          const done = act(i, d, "seek", target);
+          if (!passive) follow.release(target, done);
+        } else if (!passive) {
+          follow.release(target.at, target.done, target.motion);
+        }
       };
       const grip: Grip = {
         pointer,
@@ -244,54 +281,9 @@ export function useScrub(
             return;
           }
           if (!passive && (dragged || moved(release))) {
-            const now = performance.now();
-            at = travel.move(release.clientX, absolute ?? at, now);
-            if (silent) {
-              if (!fine) at = snap?.(at) ?? at;
-              follow.release(at, act(i, d, "seek", at));
-              return;
-            }
-            const speed = spin
-              ? travel.coast(
-                  now,
-                  getSetting("gesture.flickSpeed"),
-                  getSetting("gesture.spinGain"),
-                )
-              : 0;
-            const done = issue("control", {
-              change: {
-                op: "end_scrub",
-                side: i,
-                id: d.id,
-                rev: d.rev,
-                value: speed,
-                scrub_end: at,
-                ...(speed && {
-                  pointer_move: {
-                    frames:
-                      Math.round(getSetting("gesture.spinTime") / 5) * 240,
-                    level,
-                    overview: false,
-                  },
-                }),
-              },
-            });
-            if (speed || (d.jog?.slip && d.playing)) follow.clear();
-            else follow.release(at, done);
-            return;
+            return releaseDrag(release, absolute, snap);
           }
-          const target = click(d.playing);
-          if (target !== undefined) {
-            const { at, done, motion } =
-              typeof target === "number"
-                ? {
-                    at: target,
-                    done: act(i, d, "seek", target),
-                    motion: undefined,
-                  }
-                : target;
-            if (!passive) follow.release(at, done, motion);
-          }
+          finishClick(click(d.playing));
         },
       };
       active.current = grip;

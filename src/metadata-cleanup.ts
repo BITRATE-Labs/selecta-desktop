@@ -94,41 +94,41 @@ export function creditGaps(song: Song) {
     filenameTitle,
   };
 }
-export function fromFilename(path: string, artist: string, title: string) {
-  return filenamePair(path, artist, title, false);
-}
-
-function filenamePair(
-  path: string,
-  artist: string,
-  title: string,
-  review: boolean,
-) {
+function audioFile(path: string) {
   if (/^[a-z][\w+.-]*:\/\//i.test(path)) return;
   const file = path.split(/[\\/]/).pop() ?? "";
-  if (file.length > 1024 || unsafe.test(file)) return;
-  const stem = file.replace(audioExtension, "");
-  if (stem === file) return;
+  const stem =
+    safeText(file) && audioExtension.test(file)
+      ? file.replace(audioExtension, "")
+      : "";
+  return { file, stem };
+}
+
+function filenameCredit(stem: string, artist: string) {
   const source = splitNumber(stem);
   const tag = splitNumber(artist);
   const parts = source.value.split(separator);
-  // Numbered files and repeated credits need a matching tag and explicit
-  // review. Vault display names use the simpler, single-separator rule.
-  if (
-    (!review || !(artist || title)) &&
-    (source.number || tag.number || parts.length !== 2)
-  )
-    return;
+  // Vault display names require a single unnumbered credit.
+  if (source.number || tag.number || parts.length !== 2) return;
   const credit = parts[0].trim();
   if (!usableCredit(credit)) return;
   if (artist && folded(tag.value) !== folded(credit)) return;
-  const name = removeArtistPrefix(artist || credit, stem.trim())?.title;
+  return { artist: tag.value || credit, credit };
+}
+
+export function fromFilename(path: string, artist: string, title: string) {
+  const audio = audioFile(path);
+  if (!audio?.stem) return;
+  const { file, stem } = audio;
+  const pair = filenameCredit(stem, artist);
+  if (!pair) return;
+  const name = removeArtistPrefix(artist || pair.credit, stem.trim())?.title;
   if (!name || separator.test(name) || /^\d+$/.test(name)) return;
-  if (title && ![name, stem, file].some((t) => folded(t) === folded(title)))
-    return;
+  const key = folded(title);
+  if (title && ![name, stem, file].some((t) => folded(t) === key)) return;
   return {
-    artist: tag.value || credit,
-    title: folded(title) === folded(name) ? title : name,
+    artist: pair.artist,
+    title: key === folded(name) ? title : name,
   };
 }
 
@@ -163,6 +163,20 @@ function publicLocal(song: Song) {
   );
 }
 
+function indexedArtist(song: Song) {
+  const artist = song.artist?.trim();
+  if (
+    !artist ||
+    artist.length > 256 ||
+    unsafe.test(song.artist) ||
+    !usableCredit(artist) ||
+    audioExtension.test(artist) ||
+    /:\/\//.test(artist)
+  )
+    return;
+  return artist;
+}
+
 /** Add a scan batch. Conflicting spellings disable an alias regardless of order. */
 export function buildKnownArtists(
   songs: readonly Song[],
@@ -170,16 +184,8 @@ export function buildKnownArtists(
 ) {
   for (const song of songs) {
     if (!publicLocal(song)) continue;
-    const artist = song.artist?.trim();
-    if (
-      !artist ||
-      artist.length > 256 ||
-      unsafe.test(song.artist) ||
-      !usableCredit(artist) ||
-      audioExtension.test(artist) ||
-      /:\/\//.test(artist)
-    )
-      continue;
+    const artist = indexedArtist(song);
+    if (!artist) continue;
     const key = artistKey(artist);
     const spelling = folded(artist);
     const prior = index.get(key);
@@ -213,25 +219,129 @@ function stripPrefix(text: string) {
   return { marker: number ? String(number) : "", value };
 }
 
-function plausibleTitle(value: string, tagged: boolean) {
+// Keep all letters, accents, numbers and featured roles. Only the artist
+// side can use an alternate separator between collaborators.
+const printed = (text: string) =>
+  folded(text)
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\p{Zs}+/gu, " ");
+const printedCredit = (text: string) =>
+  printed(text.normalize("NFKC")).replace(/ *([,;&]) */g, "$1");
+const joinedCredit = (text: string) =>
+  printedCredit(text).replace(/[,;]/g, "&");
+
+const titleWords = (text: string) =>
+  folded(text)
+    .match(/[\p{L}\p{N}]+(?:[.,:-]\d+)*/gu)
+    ?.join(" ");
+
+function filenameEvidence(
+  raw: string,
+  stem: string,
+  tag: string,
+  fileTitle: boolean,
+) {
+  if (!tag || !stem) return;
+  if (fileTitle) return "title";
+  const [by, ...title] = raw.split(separator);
+  if (!title.length) return;
+  const [fileBy, ...parts] = stem.split(separator);
   if (
-    !usableTitle(value) ||
+    printedCredit(fileBy) !== printedCredit(tag) ||
+    joinedCredit(by) !== joinedCredit(fileBy)
+  )
+    return;
+  // A numbered album filename may carry the release name before the track.
+  // The whole final title, including every version word and number, must agree.
+  const numbered =
+    title.length === 1 &&
+    parts.length > 1 &&
+    /^\d{1,3}[.)]?(?: |$)/.test(parts.at(-2) ?? "");
+  if (!numbered && parts.length !== title.length) return;
+  const candidate = numbered ? parts.slice(-1) : parts;
+  if (title.every((value, i) => titleWords(value) === titleWords(candidate[i])))
+    return "artist";
+}
+
+const unwrapped = (title: string) =>
+  title.replace(/\([^()]*\)|\[[^[\]]*\]/g, "").trim();
+const incompleteCredit =
+  /(?:^| )(?:rmx|rework|flip|remix|feat|ft|featuring)\.?(?:,|$)/i;
+
+function editionSuffix(first: string, base: string, part: string) {
+  if (
+    /^(?:v(?:ersion)?\s?\d+|(?:master|final)(?: \d+)?|free (?:download|dl))$/i.test(
+      part,
+    )
+  )
+    return true;
+  if (
+    /\bvol(?:ume)?\.? *\d+$/i.test(base) &&
+    /^\d{1,3}[.)]? +\p{L}/u.test(part)
+  )
+    return true;
+  if (/\b(?:remix|rmx|edit|bootleg|flip)\b/i.test(first)) return false;
+  return (
+    /^(?:.+ )?(?:remix|rmx|mix|edit|vip|bootleg|flip|instrumental|dub)(?: [([](?:mixdown|master|final|free (?:dl|download))\b[^()[\]]*[)\]])?$/i.test(
+      part,
+    ) ||
+    /^\d{1,3}[.)]? .+[([][^()[\]]*\b(?:mix|remix|edit|vip|bootleg)[)\]]$/i.test(
+      part,
+    )
+  );
+}
+
+// The matching tag and basename fix the boundary. These checks only
+// authorize removing that prefix, never splitting or rewriting the suffix.
+function confirmedEdition(value: string, known?: KnownArtists) {
+  const [first, ...rest] = value.split(separator);
+  const base = unwrapped(first);
+  if (rest.length) {
+    if (
+      rest.length !== 1 ||
+      !usableTitle(base) ||
+      incompleteCredit.test(base) ||
+      known?.has(artistKey(base))
+    )
+      return false;
+    return editionSuffix(first, base, rest[0]);
+  }
+  const name = /^(.*) (?:vip|live|instrumental|dub)$/i.exec(base)?.[1];
+  return (
+    !!name &&
+    usableTitle(name) &&
+    !incompleteCredit.test(name) &&
+    !known?.has(artistKey(name)) &&
+    !/^(?:original|extended|radio|club|guest|special|official|studio|vocal|main)$/i.test(
+      name,
+    )
+  );
+}
+
+function plausibleTitle(
+  value: string,
+  tagged: boolean,
+  confirmed: boolean,
+  known?: KnownArtists,
+) {
+  const plain = unwrapped(value);
+  if (
+    !plain ||
+    /[()[\]]/.test(plain) ||
     /^[-~_]|[-~_]$/.test(value) ||
     /^(?:remix|rmx|mix|edit) by |[([]\s*(?:feat(?:uring)?|ft)?\.?\s*[)\]]/i.test(
       value,
     )
   )
     return false;
-  const unwrapped = value.replace(/\([^()]*\)|\[[^[\]]*\]/g, "").trim();
+  if (confirmed && confirmedEdition(value, known)) return true;
   if (
-    !usableTitle(unwrapped) ||
-    /[()[\]]/.test(unwrapped) ||
-    /(?:^| )(?:rmx|rework|flip|remix|feat|ft|featuring)\.?(?:,|$)/i.test(
-      unwrapped,
-    )
+    !usableTitle(value) ||
+    !usableTitle(plain) ||
+    incompleteCredit.test(plain)
   )
     return false;
-  const parts = unwrapped.split(divider);
+  const parts = plain.split(divider);
   // A second boundary can name another track. Keep a clear version suffix
   // only when the artist tag already fixes the first boundary.
   return (
@@ -262,11 +372,62 @@ function splitCredit(text: string, id: string, known?: KnownArtists) {
   return { artist, title, spelling, marked: !!marked };
 }
 
+type FilenameAgreement = ReturnType<typeof filenameEvidence>;
+function confirmedCredit(
+  credit: string,
+  artist: string,
+  agrees: FilenameAgreement,
+  known?: KnownArtists,
+) {
+  if (!agrees || !credit) return false;
+  if (printedCredit(credit) === printedCredit(artist)) return true;
+  return (
+    agrees === "artist" &&
+    known?.get(artistKey(credit)) !== null &&
+    known?.get(artistKey(artist)) !== null &&
+    joinedCredit(credit) === joinedCredit(artist)
+  );
+}
+
+// A known spelling can justify review without authorizing a display change.
+function creditMatch(
+  credit: string,
+  pair: NonNullable<ReturnType<typeof splitCredit>>,
+  agrees: FilenameAgreement,
+  known?: KnownArtists,
+) {
+  if (confirmedCredit(credit, pair.artist, agrees, known)) return "exact";
+  const key = folded(pair.artist);
+  if (!credit || folded(credit) === key)
+    return !pair.spelling || pair.spelling === key ? "exact" : "alias";
+  if (pair.spelling && artistKey(credit) === artistKey(pair.artist))
+    return "alias";
+}
+
+function validPair(
+  artist: string,
+  marker: string,
+  credit: string,
+  name: string,
+) {
+  if (!credit || ((!artist || marker) && !usableCredit(credit))) return false;
+  if (artist) return true;
+  return (
+    !/(?:^| )(?:remix|rmx|bootleg|edit|vip)$/i.test(credit) &&
+    !/^\d+$/.test(name)
+  );
+}
+
+function conflictingMarkers(a: string, b: string) {
+  return a && b && a !== b;
+}
+
 function reviewPair(
   raw: string,
   artist: string,
   id: string,
   known?: KnownArtists,
+  filenameAgrees?: FilenameAgreement,
 ) {
   const tag = stripPrefix(artist);
   const numeric = /^\d+$/.test(artist);
@@ -280,29 +441,26 @@ function reviewPair(
     const part = numeric ? { value: name, marker: "" } : stripPrefix(name);
     const pair = splitCredit(part.value, id, known);
     if (!pair) break;
-    if (
-      credit &&
-      folded(credit) !== folded(pair.artist) &&
-      !(pair.spelling && artistKey(credit) === artistKey(pair.artist))
-    )
-      break;
-    if (marker && part.marker && marker !== part.marker) return;
+    const match = creditMatch(credit, pair, filenameAgrees, known);
+    if (!match) break;
+    if (conflictingMarkers(marker, part.marker)) return;
     marker ||= part.marker;
     credit ||= pair.artist;
     supported ||= !!pair.spelling;
-    marked &&=
-      pair.marked &&
-      folded(credit) === folded(pair.artist) &&
-      (!pair.spelling || pair.spelling === folded(pair.artist));
+    marked &&= pair.marked && match === "exact";
     repeats++;
     name = pair.title;
   }
-  if (!repeats || !credit || ((!artist || tag.marker) && !usableCredit(credit)))
-    return;
-  if (!artist && /(?:^| )(?:remix|rmx|bootleg|edit|vip)$/i.test(credit)) return;
-  if (!plausibleTitle(name, !!artist) || (!artist && /^\d+$/.test(name)))
+  if (!repeats || !validPair(artist, tag.marker, credit, name)) return;
+  if (!plausibleTitle(name, !!artist, !!filenameAgrees && marked, known))
     return;
   return { artist: credit, title: name, marker, supported, repeats, marked };
+}
+
+function duplicatedArtist(artist: string, expected: string) {
+  const parts = artist.split(divider);
+  const key = folded(expected);
+  return parts.length === 2 && parts.every((p) => folded(p) === key);
 }
 
 function repeatedTag(
@@ -318,10 +476,7 @@ function repeatedTag(
   const source = reviewPair(stem, "", id, index);
   if (!source || source.marker || folded(title) !== folded(source.title))
     return;
-  const parts = artist.split(divider);
-  const duplicate =
-    parts.length === 2 &&
-    parts.every((p) => folded(p) === folded(source.artist));
+  const duplicate = duplicatedArtist(artist, source.artist);
   if (!duplicate && !(source.supported && folded(artist) === folded(stem)))
     return;
   return {
@@ -341,74 +496,168 @@ function storeConflict(song: Song, marker: string) {
   );
 }
 
-function localCredits(
+// An underscore alone needs the same complete name on two other local
+// tracks, with no competing match for the unbroken artist name.
+function indexedFile(
+  stem: string,
+  artist: string,
+  title: string,
+  index: KnownArtists,
+) {
+  const evidence = index.get(artistKey(artist));
+  if (!evidence || evidence.onlyId || evidence.spelling !== folded(artist))
+    return false;
+  if (
+    stripPrefix(stem).value !== `${artist}_${title}` ||
+    /^(?:[+&]|(?:x|and|ft|feat|featuring|vs)\b)/i.test(title)
+  )
+    return false;
+  let name = artist;
+  for (const word of title.split(/\p{Zs}+/u)) {
+    name += ` ${word}`;
+    if (index.has(artistKey(name))) return false;
+  }
+  return true;
+}
+
+function matchingFilename(name: string, file: string, stem: string) {
+  if (!stem) return;
+  const normalized = folded(name);
+  if (folded(file) === normalized) return "file";
+  if (folded(stem) === normalized) return "stem";
+}
+
+function creditSource(
   song: Song,
   artist: string,
   title: string,
   known?: KnownArtists,
 ) {
   const path = song.path ?? "";
-  if (/^[a-z][\w+.-]*:\/\//i.test(path)) return;
-  const file = path.split(/[\\/]/).pop() ?? "";
-  const stem =
-    file.length <= 1024 && !unsafe.test(file) && audioExtension.test(file)
-      ? file.replace(audioExtension, "").trim()
-      : "";
+  const source = audioFile(path);
+  if (!source) return;
+  const file = source.file,
+    stem = source.stem.trim();
   if (stem && storeConflict(song, stripPrefix(stem).marker)) return;
   const tag = missingCredit.test(artist) ? "" : artist;
   if (placeholder.test(tag)) return;
   const name = placeholder.test(title) ? "" : title;
-  const fileTitle =
-    !!stem && [file, stem].some((s) => folded(s) === folded(name));
+  const match = matchingFilename(name, file, stem);
+  const fileTitle = !!match;
   const standalone = !path && audioExtension.test(name) && !/[\\/]/.test(name);
-  const raw = fileTitle
-    ? stem
-    : standalone
-      ? name.replace(audioExtension, "")
-      : name;
+  // The file corroborates the tag. Preserve the tag's own case and accents.
+  const raw =
+    standalone || match === "file" ? name.replace(audioExtension, "") : name;
   const index = known && publicLocal(song) ? known : undefined;
-  const repeated = repeatedTag(tag, name, stem, song.id, index);
-  if (repeated) return repeated;
-  let pair = raw ? reviewPair(raw, tag, song.id, index) : undefined;
-  let titleAgrees = false;
-  if (!pair || (!tag && !fileTitle && !standalone && !pair.supported)) {
-    if (!stem || fileTitle || (name && tag && !stripPrefix(tag).marker)) return;
-    pair = reviewPair(stem, tag, song.id, index);
-    if (!pair || (name && folded(name) !== folded(pair.title))) return;
-    titleAgrees = !!name;
-  } else if (stem && !fileTitle) {
-    const other = reviewPair(stem, "", song.id, index);
-    if (
-      other &&
-      (folded(other.title) !== folded(pair.title) ||
-        artistKey(other.artist) !== artistKey(pair.artist) ||
-        (other.marker && pair.marker && other.marker !== pair.marker))
-    )
-      return;
-  }
+  return { stem, tag, name, raw, index, fileTitle, standalone, id: song.id };
+}
+
+type CreditSource = NonNullable<ReturnType<typeof creditSource>>;
+type ReviewedPair = NonNullable<ReturnType<typeof reviewPair>>;
+
+function conflictsWithFile(
+  { stem, tag, id, index }: CreditSource,
+  pair: ReviewedPair,
+) {
+  const other = reviewPair(stem, "", id, index);
+  if (!other)
+    return (
+      !!tag &&
+      separator.test(stem) &&
+      printedCredit(stem.split(separator)[0]) === printedCredit(tag)
+    );
+  return (
+    folded(other.title) !== folded(pair.title) ||
+    artistKey(other.artist) !== artistKey(pair.artist) ||
+    !!conflictingMarkers(other.marker, pair.marker)
+  );
+}
+
+function pairFromFile({ stem, fileTitle, name, tag, id, index }: CreditSource) {
+  if (!stem || fileTitle || (name && tag && !stripPrefix(tag).marker)) return;
+  const pair = reviewPair(stem, tag, id, index);
+  if (!pair || (name && folded(name) !== folded(pair.title))) return;
+  return { pair, titleAgrees: !!name };
+}
+
+function choosePair(source: CreditSource) {
+  const { raw, stem, tag, fileTitle, id, index, standalone } = source;
+  const agrees = filenameEvidence(raw, stem, tag, fileTitle);
+  const pair = raw ? reviewPair(raw, tag, id, index, agrees) : undefined;
+  if (!pair || (!tag && !fileTitle && !standalone && !pair.supported))
+    return pairFromFile(source);
+  if (stem && !fileTitle && !agrees && conflictsWithFile(source, pair)) return;
+  return { pair, titleAgrees: false };
+}
+
+function ambiguousPair(
+  { tag, name, index, raw }: CreditSource,
+  pair: ReviewedPair,
+) {
   if (!tag && !name && !pair.supported && (pair.marker || pair.repeats > 1))
-    return;
-  if (
+    return true;
+  return (
     (!tag || !pair.marked) &&
     index &&
     (index.has(artistKey(raw)) || index.has(artistKey(pair.title)))
-  )
-    return;
-  if (storeConflict(song, pair.marker)) return;
-  let reason = "Artist and title from filename";
+  );
+}
+
+function reasonForPair(
+  { tag, name, fileTitle, standalone }: CreditSource,
+  pair: ReviewedPair,
+  titleAgrees: boolean,
+) {
   if (pair.marker)
-    reason = /^\d{1,3}$/.test(pair.marker)
+    return /^\d{1,3}$/.test(pair.marker)
       ? "Track number and repeated artist"
       : "Catalog number and artist";
-  else if (tag && name && !titleAgrees) reason = "Artist repeated in title";
-  else if (!fileTitle && !titleAgrees && name && !standalone)
-    reason = "Known artist in title";
+  if (tag && name && !titleAgrees) return "Artist repeated in title";
+  if (!fileTitle && !titleAgrees && name && !standalone)
+    return "Known artist in title";
+  return "Artist and title from filename";
+}
+
+function displaySafe(
+  { tag, fileTitle, index, stem }: CreditSource,
+  pair: ReviewedPair,
+  titleAgrees: boolean,
+) {
+  if (pair.marked) return !!tag || titleAgrees || pair.supported;
+  return (
+    !tag &&
+    fileTitle &&
+    !!index &&
+    indexedFile(stem, pair.artist, pair.title, index)
+  );
+}
+
+function localCredits(
+  song: Song,
+  artist: string,
+  title: string,
+  known?: KnownArtists,
+) {
+  const source = creditSource(song, artist, title, known);
+  if (!source) return;
+  const { tag, name, stem, index } = source;
+  const repeated = repeatedTag(tag, name, stem, song.id, index);
+  if (repeated) return repeated;
+
+  const selected = choosePair(source);
+  if (!selected) return;
+  const { pair, titleAgrees } = selected;
+  if (ambiguousPair(source, pair) || storeConflict(song, pair.marker)) return;
   return {
     artist: pair.artist,
     title: titleAgrees ? name : pair.title,
-    safe: pair.marked && (!!tag || titleAgrees || pair.supported),
-    reason,
+    safe: displaySafe(source, pair, titleAgrees),
+    reason: reasonForPair(source, pair, titleAgrees),
   };
+}
+
+function safeText(value: string) {
+  return value.length <= 1024 && !unsafe.test(value);
 }
 
 /** A local suggestion only. Never change the file, source tags or track ID. */
@@ -416,13 +665,7 @@ export function cleanupMetadata(song: Song, known?: KnownArtists): Proposal {
   const result: Proposal = { reasons: [] };
   const originalArtist = song.artist ?? "";
   const originalTitle = song.title ?? "";
-  if (
-    song.remote ||
-    originalArtist.length > 1024 ||
-    originalTitle.length > 1024 ||
-    unsafe.test(originalArtist) ||
-    unsafe.test(originalTitle)
-  )
+  if (song.remote || !safeText(originalArtist) || !safeText(originalTitle))
     return result;
   let artist = originalArtist.trim();
   let title = originalTitle.trim();

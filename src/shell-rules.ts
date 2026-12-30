@@ -91,6 +91,7 @@ export type RoomSettings = {
   friend_cards?: boolean;
   annotations?: boolean;
   chat_and_pins?: boolean;
+  clear_pinned_drawings?: boolean;
   cursors?: boolean;
   open_control?: boolean;
   split_decks?: Partial<Record<string, number[]>>;

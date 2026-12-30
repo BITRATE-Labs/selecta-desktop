@@ -26,6 +26,7 @@ import {
   type Sound,
   type Range,
 } from "./sample-grid";
+import { padLabel, editableLabel } from "./sample-name";
 import "./sampler.css";
 
 export type SampleStart = {
@@ -134,6 +135,7 @@ function Search({
 
 function sourceDraft(
   track: Sound,
+  limit: number,
   at?: number,
   saved?: SamplePad,
   fromDeck?: Side,
@@ -141,14 +143,10 @@ function sourceDraft(
 ) {
   const range = saved?.cut ?? start?.range;
   const key = saved?.marker ?? start?.marker;
-  const label = Array.from(
-    saved?.name ||
-      start?.name?.trim() ||
-      track.title.substring(0, 24) ||
-      "Sample",
-  )
-    .slice(0, 32)
-    .join("");
+  const named = saved?.name || start?.name;
+  const label =
+    (named && editableLabel(named.trim(), limit).trim()) ||
+    padLabel(track.title, limit);
   const draft: Draft = {
     track,
     fromDeck,
@@ -285,7 +283,14 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
       if (current !== ticket.current || !sound) return;
       const track = sound.has_grid ? sound : { ...sound, beatgrid: false };
       source.current++;
-      const { draft, label } = sourceDraft(track, at, saved, fromDeck, start);
+      const { draft, label } = sourceDraft(
+        track,
+        target.nameLimit,
+        at,
+        saved,
+        fromDeck,
+        start,
+      );
       edit(draft);
       rename(label);
     } catch (e) {
@@ -365,7 +370,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     await send("sample_edit", {
       index,
       cut,
-      name,
+      name: name.trim(),
       marker,
       room,
       clear,
@@ -491,8 +496,9 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
           play={play}
           save={save}
           rename={(value) => {
-            rename(value);
+            rename(editableLabel(value, target.nameLimit));
             report("");
+            approve(false);
           }}
           error={error}
           feedback={feedback}

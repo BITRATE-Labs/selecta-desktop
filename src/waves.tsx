@@ -1,4 +1,5 @@
 import { creditOf } from "./display-credits";
+import { TrackName } from "./track-name";
 import { SnapLine, type OverviewPointer } from "./snap-line";
 import type { DetailCalls } from "./call-positions";
 import { defaultValue } from "./settings-values";
@@ -21,6 +22,7 @@ import {
   waveNotes,
   waveSections,
   mixHint,
+  type MixMark,
   nearestNote,
   nearestSection,
 } from "./wave-markers";
@@ -166,6 +168,7 @@ function useWaveHint<T>(
     tags: typeof mixTags;
     heading: string;
     body: string;
+    mark?: MixMark;
   }>();
   const hover =
     hint?.notes === notes && hint?.tags === mixTags ? hint : undefined;
@@ -198,11 +201,25 @@ function useVocalRegions(
     [regions, d.length],
   );
 }
-function useWaveColors(view: Layout, i: Side) {
+function useWaveColors(view: Layout, i: Side, d: Deck, overview: boolean) {
   const palette = useRoomPalette();
   const vocalColor = palette?.vocal ?? colorValue(view.vocalColor, vocalHues);
   const color = palette?.decks[i] ?? deckColor(view, i);
-  return { vocalColor, color };
+  // A BPM alone says nothing about where the beats are.
+  const ruler = view.ruler && d.has_grid !== false;
+  const barColor =
+    !overview && ruler && view.barColor && view.barColor !== "White"
+      ? colorValue(view.barColor, rulerHues)
+      : undefined;
+  const needleColor = colorValue(view.needleColor ?? "White", rulerHues);
+  return { vocalColor, color, ruler, barColor, needleColor };
+}
+
+function useWaveProgress(id: string, transfer?: Loading | null) {
+  const prepared = transfer?.id === id ? transfer.prepared : undefined;
+  useEffect(() => {
+    if (prepared != null) waveProgress(id);
+  }, [id, prepared]);
 }
 
 export function Wave({
@@ -269,7 +286,12 @@ export function Wave({
   const hintHover = useHoverTarget(i, d.id, d.rev);
   const layer = usePartLayer(d, peaks, span, stacked && !preparing, playhead);
   const vocals = useVocalRegions(d, overview, stems);
-  const { vocalColor, color } = useWaveColors(view, i);
+  const { vocalColor, color, ruler, barColor, needleColor } = useWaveColors(
+    view,
+    i,
+    d,
+    overview,
+  );
   const { active, grab } = useScrub(
     i,
     d,
@@ -300,10 +322,8 @@ export function Wave({
       );
     if (!ready) setPicture(undefined);
   }, [ready, d.id, preparing, detailed]);
-  const prepared = transfer?.id === d.id ? transfer?.prepared : undefined;
-  useEffect(() => {
-    if (prepared != null) waveProgress(d.id);
-  }, [d.id, prepared]);
+  useWaveProgress(d.id, transfer);
+
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) =>
       size([entry.contentRect.width, entry.contentRect.height]),
@@ -312,13 +332,7 @@ export function Wave({
     return () => observer.disconnect();
   }, []);
   const { waveColor, fitQuiet } = view;
-  // A BPM alone says nothing about where the beats are.
-  const ruler = view.ruler && d.has_grid !== false;
-  const barColor =
-    !overview && ruler && view.barColor && view.barColor !== "White"
-      ? colorValue(view.barColor, rulerHues)
-      : undefined;
-  const needleColor = colorValue(view.needleColor ?? "White", rulerHues);
+
   const text = useTextScale();
   const scale = window.devicePixelRatio || 1;
   const fallback = overview ? 0 : pos;
@@ -456,16 +470,19 @@ export function Wave({
       : waveStart(startPos.current, span, playhead) + u * span;
     return Math.max(0, Math.min(d.length - 1, Math.round(raw)));
   };
-  const target = (e: PointerEvent<HTMLDivElement>) => {
-    const raw = targetRaw(e);
-    const at = e.shiftKey ? raw : grid + Math.round((raw - grid) / beat) * beat;
+  const target = (raw: number, exact: boolean) => {
+    const at = exact ? raw : grid + Math.round((raw - grid) / beat) * beat;
     return Math.min(d.length - 1, Math.max(0, Math.round(at)));
   };
-  const clickTarget = (e: PointerEvent<HTMLDivElement>, playing: boolean) => {
-    if (preparing) return target(e);
-    const box = e.currentTarget.getBoundingClientRect();
+  const clickTarget = (
+    e: PointerEvent<HTMLDivElement>,
+    playing: boolean,
+    box = e.currentTarget.getBoundingClientRect(),
+    raw = targetRaw(e, box),
+  ) => {
+    if (preparing) return target(raw, e.shiftKey);
     if (!e.shiftKey && playing === d.playing) {
-      const snap = snapPointer.current?.click(targetRaw(e, box));
+      const snap = snapPointer.current?.click(raw);
       if (snap !== undefined) return snap;
     }
     return waveClick(
@@ -484,20 +501,36 @@ export function Wave({
       e.clientX - box.left,
       e.clientY - box.top,
       e.shiftKey,
-      overview ? target(e) : undefined,
+      overview ? target(raw, e.shiftKey) : undefined,
     );
   };
+  function pointerLocation(
+    e: Pick<
+      PointerEvent<HTMLDivElement>,
+      "clientX" | "clientY" | "currentTarget"
+    >,
+    box: DOMRect,
+  ) {
+    const origin = overview
+      ? 0
+      : waveStart(
+          atScreen(current(), { side: i, id, rev, length, pos, fixed }, now()),
+          span,
+          playhead,
+        );
+    const x = (frame: number) => ((frame - origin) * bounds[0]) / span;
+    const pointer = e.clientX - box.left - e.currentTarget.clientLeft;
+    const y =
+      e.clientY -
+      box.top -
+      e.currentTarget.clientTop -
+      (node.current?.offsetTop ?? 0);
+    return { origin, x, pointer, y };
+  }
   function inspect(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
     snapPointer.current?.move(targetRaw(e, box), e.shiftKey);
-    const at = atScreen(
-      current(),
-      { side: i, id, rev, length, pos, fixed },
-      now(),
-    );
-    const origin = overview ? 0 : waveStart(at, span, playhead);
-    const x = (frame: number) => ((frame - origin) * bounds[0]) / span;
-    const pointer = e.clientX - box.left - e.currentTarget.clientLeft;
+    const { origin, x, pointer, y } = pointerLocation(e, box);
     if (!readonly && bounds[0] > 0)
       hintHover(
         Math.max(
@@ -508,20 +541,17 @@ export function Wave({
           ),
         ),
       );
-    const y =
-      e.clientY -
-      box.top -
-      e.currentTarget.clientTop -
-      (node.current?.offsetTop ?? 0);
+
+    const mix = mixHint(
+      view.markers ? mixTags : undefined,
+      x,
+      bounds,
+      overview,
+      pointer,
+      y,
+    );
     const nearest =
-      mixHint(
-        view.markers ? mixTags : undefined,
-        x,
-        bounds,
-        overview,
-        pointer,
-        y,
-      ) ??
+      mix ??
       nearestNote(notes, x, pointer, y, bounds[1]) ??
       nearestSection(
         { points, sections, markers: view.markers, cue, w: box.width },
@@ -538,8 +568,12 @@ export function Wave({
     // Stay under the pointer even within a single marker's hit area. Moving
     // across the same label does not need to render the waveform again.
     tipX.current = e.clientX;
-    if (heading !== hover?.heading || body !== hover.body)
-      show({ notes, tags: mixTags, heading, body });
+    if (
+      heading !== hover?.heading ||
+      body !== hover.body ||
+      mix?.mark?.mix !== hover.mark?.mix
+    )
+      show({ notes, tags: mixTags, heading, body, mark: mix?.mark });
     else if (tip.current) centerCard(tip.current, e.clientX);
   }
 
@@ -584,6 +618,21 @@ export function Wave({
     );
   }
 
+  function snapGuide() {
+    if (readonly || fixed) return null;
+    return (
+      <SnapLine
+        side={i}
+        pointer={overview ? snapPointer : undefined}
+        detailCalls={overview ? undefined : setCalls}
+        overview={overview}
+        width={bounds[0]}
+        span={overview ? length : span}
+        playhead={playhead}
+      />
+    );
+  }
+
   function indicators() {
     if (!ready)
       return (
@@ -613,17 +662,7 @@ export function Wave({
         {!overview && (
           <span className="past" style={{ width: playhead * 100 + "%" }} />
         )}
-        {!readonly && !fixed && (
-          <SnapLine
-            side={i}
-            pointer={overview ? snapPointer : undefined}
-            detailCalls={overview ? undefined : setCalls}
-            overview={overview}
-            width={bounds[0]}
-            span={overview ? length : span}
-            playhead={playhead}
-          />
-        )}
+        {snapGuide()}
         <span
           ref={needle}
           style={{
@@ -652,7 +691,12 @@ export function Wave({
     return (
       <>
         {hover && ready && (
-          <WaveHint tip={tip} heading={hover.heading} body={hover.body} />
+          <WaveHint
+            tip={tip}
+            heading={hover.heading}
+            body={hover.body}
+            mark={hover.mark}
+          />
         )}
         {overview && ready && <span ref={past} className="past" />}
         {overview && <canvas ref={marks} />}
@@ -687,24 +731,7 @@ export function Wave({
         )
           return;
         const box = e.currentTarget.getBoundingClientRect();
-        const pointer = e.clientX - box.left - e.currentTarget.clientLeft;
-        const y =
-          e.clientY -
-          box.top -
-          e.currentTarget.clientTop -
-          (node.current?.offsetTop ?? 0);
-        const origin = overview
-          ? 0
-          : waveStart(
-              atScreen(
-                current(),
-                { side: i, id, rev, length, pos, fixed },
-                now(),
-              ),
-              span,
-              playhead,
-            );
-        const x = (frame: number) => ((frame - origin) * bounds[0]) / span;
+        const { x, pointer, y } = pointerLocation(e, box);
         const note = nearestNote(notes, x, pointer, y, bounds[1]);
         const section = nearestSection(
           { points, sections, markers: view.markers, cue, w: bounds[0] },
@@ -747,7 +774,7 @@ export function Wave({
           now(),
         );
         grab(e, span / box.width, startPos.current);
-        if (preparing) move(target(e));
+        if (preparing) move(target(targetRaw(e, box), e.shiftKey));
       }}
       onPointerMove={(e) => {
         if (
@@ -765,14 +792,20 @@ export function Wave({
           e.shiftKey,
         );
         active.current.move(e, at);
-        if (preparing) move(target(e));
+        if (preparing) move(target(overview ? at : targetRaw(e), e.shiftKey));
       }}
       onPointerUp={(e) => {
         if (active.current?.pointer !== e.pointerId) return;
+        const box = overview
+          ? e.currentTarget.getBoundingClientRect()
+          : undefined;
+        const raw = box ? targetRaw(e, box) : undefined;
         active.current.end(
-          !readonly && ready ? (playing) => clickTarget(e, playing) : undefined,
+          !readonly && ready
+            ? (playing) => clickTarget(e, playing, box, raw)
+            : undefined,
           e,
-          overview ? targetRaw(e) : undefined,
+          raw,
           e.shiftKey ? undefined : snapPointer.current?.seek,
         );
         if (e.pointerType === "touch") snapPointer.current?.move();
@@ -904,7 +937,9 @@ function WaveIdentity({
     >
       {song && creditOf(song).title && (
         <span className="waveName" aria-hidden>
-          <strong dir="auto">{creditOf(song).title}</strong>
+          <strong dir="auto">
+            <TrackName song={song} />
+          </strong>
           {creditOf(song).artist && (
             <span dir="auto">{creditOf(song).artist}</span>
           )}

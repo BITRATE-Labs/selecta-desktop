@@ -10,6 +10,7 @@ type Line = {
   font: string;
   width: number;
   fitted: string;
+  measured: number;
 };
 type Credit = {
   raw: string;
@@ -17,7 +18,7 @@ type Credit = {
   titleColor: Hex;
   numberColor: Hex;
   title?: Line;
-  dj?: Line;
+  artist?: Line;
 };
 
 // Only the current public lines for each deck, released with their layout.
@@ -41,21 +42,25 @@ export function deckInk(layout: Layout, index: number): Credit {
 function fitLine(
   ctx: Ctx,
   row: Credit,
-  key: "title" | "dj",
+  key: "title" | "artist",
   text: string,
   width: number,
   size: number,
 ) {
   const old = row[key];
-  if (old && old.text === text && old.size === size && old.width === width) {
-    ctx.font = old.font;
-    return old.fitted;
-  }
+  if (old && old.text === text && old.size === size && old.width === width)
+    return old;
   const font = face(size, key === "title" ? 700 : 600);
   ctx.font = font;
   const fitted = fit(ctx, text, width);
-  row[key] = { text, size, font, width, fitted };
-  return fitted;
+  return (row[key] = {
+    text,
+    size,
+    font,
+    width,
+    fitted,
+    measured: ctx.measureText(fitted).width,
+  });
 }
 
 /** Stable deck order keeps credits alongside their track throughout a mix.
@@ -66,11 +71,11 @@ export function nowPlaying(
   w: number,
   h: number,
   layout: Layout,
-  backing = 1,
+  inline = false,
 ) {
   if (!tracks.length || w < 32 || h < 12) return;
   const step = Math.min(w * 0.195, h / tracks.length);
-  const compact = step < w * 0.14;
+  const compact = step < 30 && !inline;
   const gap = step * 0.08;
   const height = step - gap;
   const badge = height * (compact ? 0.79 : 0.64);
@@ -81,17 +86,38 @@ export function nowPlaying(
   ctx.textBaseline = "middle";
   ctx.translate(0, h - tracks.length * step);
   for (const track of tracks) {
-    const credit = track.dj?.trim() || track.loadedBy?.trim() || "";
+    const credit =
+      inline || layout.streamPreset
+        ? track.artist?.trim()
+        : track.dj?.trim() || track.loadedBy?.trim();
     const row = deckInk(layout, track.index);
-    if (backing) {
-      const alpha = ctx.globalAlpha;
-      ctx.globalAlpha = alpha * backing;
-      ctx.fillStyle = "#070c15e8";
-      ctx.beginPath();
-      ctx.roundRect(0, 0, w, height, height * 0.16);
-      ctx.fill();
-      ctx.globalAlpha = alpha;
-    }
+    const shared = compact && credit;
+    const split = shared ? room * 0.64 : room;
+    const title = fitLine(
+      ctx,
+      row,
+      "title",
+      track.title,
+      split,
+      height * (compact ? 0.56 : 0.37),
+    );
+    const artist =
+      credit &&
+      fitLine(
+        ctx,
+        row,
+        "artist",
+        credit,
+        shared ? room - split - inset : room,
+        height * (compact ? 0.49 : 0.29),
+      );
+    const width = inline
+      ? x + Math.max(title.measured, artist ? artist.measured : 0) + inset
+      : w;
+    ctx.fillStyle = "#070c15e8";
+    ctx.beginPath();
+    ctx.roundRect(0, 0, Math.min(w, width), height, height * 0.16);
+    ctx.fill();
     ctx.fillStyle = row.color;
     ctx.beginPath();
     ctx.roundRect(inset, inset, badge, badge, badge * 0.18);
@@ -101,36 +127,16 @@ export function nowPlaying(
     ctx.textAlign = "center";
     ctx.fillText(String(track.index + 1), height / 2, height * 0.49);
     ctx.textAlign = "left";
-    const second = credit && !compact;
-    const shared = credit && compact;
-    const split = shared ? room * 0.6 : room;
     ctx.fillStyle = row.titleColor;
-    ctx.fillText(
-      fitLine(
-        ctx,
-        row,
-        "title",
-        track.title,
-        split,
-        height * (compact ? 0.56 : 0.37),
-      ),
-      x,
-      height * (second ? 0.31 : 0.49),
-    );
-    if (credit) {
+    ctx.font = title.font;
+    ctx.fillText(title.fitted, x, height * (artist && !compact ? 0.31 : 0.49));
+    if (artist) {
       ctx.fillStyle = ink;
-      const name = fitLine(
-        ctx,
-        row,
-        "dj",
-        credit,
-        compact ? room - split - inset : room,
-        height * (compact ? 0.49 : 0.29),
-      );
+      ctx.font = artist.font;
       if (compact) {
         ctx.textAlign = "right";
-        ctx.fillText(name, x + room, height * 0.49);
-      } else ctx.fillText(name, x, height * 0.72);
+        ctx.fillText(artist.fitted, x + room, height * 0.49);
+      } else ctx.fillText(artist.fitted, x, height * 0.72);
     }
     ctx.translate(0, step);
   }
