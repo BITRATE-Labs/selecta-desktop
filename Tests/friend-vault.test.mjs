@@ -241,6 +241,7 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
   assert.deepEqual(missing.get(ref), {
     artist: "Fixture",
     title: "Test (Club)",
+    spotify: ref.slice(12),
   });
   assert.deepEqual(missing.get(file(9)), { fileSha: file(9) });
   const calls = [];

@@ -2,6 +2,7 @@
 //! Only hashes of prepared, playable audio can become room deck identities.
 pub(crate) mod beatport;
 pub(crate) mod leftovers;
+mod names;
 pub mod serato;
 pub mod snapshot;
 pub(crate) mod spotify;

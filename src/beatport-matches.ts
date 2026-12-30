@@ -1,6 +1,7 @@
 import type { Song } from "./api";
 import type { SourceTrack } from "./beatport-data";
 import type { Proposal } from "./beatport";
+import { artistKeys, titleKey, words } from "./recording-match.ts";
 
 // This index only supplies choices in the open Beatport panel. No file ID,
 // cue or playlist entry changes until the DJ confirms the exact scanned file.
@@ -9,25 +10,8 @@ export type Suggestion = {
   reason: "Catalog number" | "Recording code" | "Track details";
   other?: string;
 };
-function words(s?: string) {
-  return (s ?? "")
-    .normalize("NFC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, "");
-}
-export function credits(raw?: string) {
-  return [...new Set((raw ?? "").split(/[,;]/).map(words).filter(Boolean))]
-    .sort()
-    .join(",");
-}
-export function title(name: string, mix?: string) {
-  const text = words(name),
-    version = words(mix);
-  return (text.endsWith(version) ? text : text + version).replace(
-    /originalmix$/,
-    "",
-  );
-}
+export const credits = (raw?: string) => [...artistKeys(raw)].sort().join(",");
+export const title = titleKey;
 // Keep automatic matches as strict as the native playlist importer. A
 // shared label or part of an artist name cannot identify the recording.
 export function compatible(row: Song, ref: SourceTrack) {
@@ -97,16 +81,10 @@ function described(song: Song) {
     ? { ...song, title: name }
     : { ...song, artist: name.slice(0, cut), title: name.slice(cut + 3) };
 }
-// "Ann & Bo", "Ann, Bo" and "Ann" can credit one recording. One whole name
-// has to be the same.
+// "Ann & Bo", "Ann, Bo" and "Ann" can credit one recording.
 function shareArtist(a?: string, b?: string) {
-  const names = (s?: string) =>
-    (s ?? "")
-      .split(/[,;&+/]| (?:feat|ft|featuring|vs|x|and)\.? /i)
-      .map(words)
-      .filter(Boolean);
-  const other = new Set(names(b));
-  return names(a).some((n) => other.has(n));
+  const other = artistKeys(b);
+  return [...artistKeys(a)].some((name) => other.has(name));
 }
 function catalog(song: Song) {
   const { tag, number } = numbers(song);

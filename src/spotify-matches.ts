@@ -1,10 +1,10 @@
 import type { Library, Song } from "./api";
+import { lockedRecording, recordingOf } from "./playlist-recording.ts";
 import {
-  lockedRecording,
-  conflictingCodes,
+  compareRecordings,
   recordingCode,
-  recordingDetails as details,
-} from "./playlist-recording.ts";
+  titleKey,
+} from "./recording-match.ts";
 import type { PlaylistTrack } from "./spotify-playlists.ts";
 
 export type Pick = {
@@ -23,28 +23,13 @@ function available(song: Song) {
   );
 }
 
-function sameDuration(song: Song, seconds?: number) {
-  const duration = Number(song.meta?.TotalTime);
-  return !(duration > 0 && seconds && Math.abs(duration - seconds) > 2);
-}
-
-function match(
-  row: PlaylistTrack,
-  song: Song,
-  label: string,
-): Pick["reason"] | undefined {
-  const spotify = song.meta?.SpotifyID,
-    tidal = song.meta?.TIDALID,
-    isrc = recordingCode(song.meta?.ISRC);
-  if (conflictingCodes(row, { spotify, tidal, isrc })) return;
-  if (!sameDuration(song, row.seconds)) return;
-  if (label && label !== details(song.title, song.artist, song.meta?.Mix))
-    return;
-
-  const reason = exactReason(row, spotify, tidal, isrc);
-  if (!label && !reason) return;
+function match(row: PlaylistTrack, song: Song): Pick["reason"] | undefined {
+  const file = recordingOf(song);
+  if (!compareRecordings(row, file)) return;
   if (song.id.startsWith("bp:")) return "Beatport";
-  return reason ?? "Track details";
+  return (
+    exactReason(row, file.spotify, file.tidal, file.isrc) ?? "Track details"
+  );
 }
 
 function exactReason(
@@ -75,17 +60,17 @@ export function playlistLookup(library: Library) {
     index(song.meta?.SpotifyID, song);
     index(song.meta?.TIDALID, song);
     index(recordingCode(song.meta?.ISRC), song);
-    index(details(song.title, song.artist, song.meta?.Mix), song);
+    index(titleKey(song.title, song.meta?.Mix), song);
   }
   return (row: PlaylistTrack): Choice => {
-    const label = details(row.title, row.artist);
+    const label = titleKey(row.title);
     const options = new Set<Song>();
     for (const key of [row.spotify, row.tidal, row.isrc, label]) {
       if (key) for (const song of candidates.get(key) ?? []) options.add(song);
     }
     const picks: Pick[] = [];
     for (const song of options) {
-      const reason = match(row, song, label);
+      const reason = match(row, song);
       if (reason) picks.push({ song, reason });
     }
     const exact = picks.filter(

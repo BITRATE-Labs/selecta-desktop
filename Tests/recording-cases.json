@@ -1,0 +1,53 @@
+{
+  "titles": [
+    ["Cold Case", "Original Mix", "coldcase"],
+    ["COLD CASE (Original Mix)", "", "coldcase"],
+    ["Glass - VIP", "", "glassvip"],
+    ["Glass", "VIP", "glassvip"],
+    ["Glass (VIP)", "VIP", "glassvip"],
+    ["Tide (feat. Reed)", "Original Mix", "tide"],
+    ["Tide (feat. Reed) (feat. Reed)", "feat. Reed", "tide"],
+    ["Tide feat. Reed & Lake (Shore Remix)", "", "tideshoreremix"],
+    ["Tide ft Reed - Shore Remix", "", "tideshoreremix"],
+    ["Go Back (We Can't) (We Can't)", "", "gobackwecant"],
+    ["Go Back (We Can't)", "We Can't", "gobackwecant"],
+    ["You & Me", "", "youandme"],
+    ["Läuff", "", "lauff"],
+    ["ガラス", "", "ガラス"],
+    ["Feature Film", "", "featurefilm"],
+    ["Rekordbox track 145977941", "", ""],
+    ["Untitled", "", ""],
+    ["Unknown title", "", ""]
+  ],
+  "artists": [
+    ["Lake, Reed", ["lake", "reed"]],
+    ["Reed; Lake", ["lake", "reed"]],
+    ["Lake & Reed", ["lake", "reed"]],
+    ["Lake feat. Reed", ["lake", "reed"]],
+    ["Lake x Reed vs. Shore", ["lake", "reed", "shore"]],
+    ["Lake (UK), Reed (2)", ["lake", "reed"]],
+    ["Bemendé", ["bemende"]],
+    ["Android", ["android"]],
+    ["Unknown Artist", []],
+    ["Various Artists", []],
+    ["", []]
+  ],
+  "pairs": [
+    ["one shared artist", { "title": "Tide", "artist": "Lake", "seconds": 211 }, { "title": "Tide (Original Mix)", "artist": "Lake, Reed", "seconds": 211.6 }, "details"],
+    ["the artist spelled another way", { "title": "Tide", "artist": "Lake & Reed", "seconds": 211 }, { "title": "Tide", "artist": "Reed, Lake", "seconds": 212 }, "details"],
+    ["part of a name is not a name", { "title": "Tide", "artist": "Lake", "seconds": 211 }, { "title": "Tide", "artist": "Lakeside", "seconds": 211 }, null],
+    ["another version", { "title": "Tide", "artist": "Lake", "seconds": 211 }, { "title": "Tide (VIP)", "artist": "Lake", "seconds": 211 }, null],
+    ["another remixer", { "title": "Tide (Reed Remix)", "artist": "Lake", "seconds": 211 }, { "title": "Tide (Shore Remix)", "artist": "Lake", "seconds": 211 }, null],
+    ["another length", { "title": "Tide", "artist": "Lake", "seconds": 211 }, { "title": "Tide", "artist": "Lake", "seconds": 214 }, null],
+    ["no length to compare", { "title": "Tide", "artist": "Lake" }, { "title": "Tide", "artist": "Lake", "seconds": 211 }, "names"],
+    ["no artist", { "title": "Tide", "seconds": 211 }, { "title": "Tide", "artist": "Lake", "seconds": 211 }, null],
+    ["placeholders say nothing", { "title": "Untitled", "artist": "Lake", "seconds": 211 }, { "title": "Untitled", "artist": "Lake", "seconds": 211 }, null],
+    ["a store number needs no names", { "title": "Tide", "beatport": "81", "seconds": 211 }, { "title": "01 file", "beatport": "81", "seconds": 212 }, "code"],
+    ["a store number with another length", { "beatport": "81", "seconds": 211 }, { "beatport": "81", "seconds": 300 }, null],
+    ["a recording code finds another artist", { "title": "Tide", "artist": "Lake", "isrc": "ZZ-ABC-16-00123" }, { "title": "Tide", "artist": "Reed", "isrc": "ZZABC1600123", "seconds": 211 }, "code"],
+    ["a recording code on another version", { "title": "Tide", "artist": "Lake", "isrc": "ZZABC1600123" }, { "title": "Tide (VIP)", "artist": "Lake", "isrc": "ZZABC1600123" }, null],
+    ["a code without a title yet", { "title": "Rekordbox track 1", "spotify": "AbCdEfGhIjKlMnOpQrStUv", "seconds": 211 }, { "title": "Tide", "artist": "Lake", "spotify": "AbCdEfGhIjKlMnOpQrStUv", "seconds": 211 }, "code"],
+    ["codes that disagree", { "title": "Tide", "artist": "Lake", "seconds": 211, "tidal": "1" }, { "title": "Tide", "artist": "Lake", "seconds": 211, "tidal": "2" }, null],
+    ["a code only one side has", { "title": "Tide", "artist": "Lake", "seconds": 211, "tidal": "1" }, { "title": "Tide", "artist": "Lake", "seconds": 211, "beatport": "81" }, "details"]
+  ]
+}

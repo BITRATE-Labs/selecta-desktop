@@ -4,7 +4,9 @@ import { links, privateTracks } from "./library-catalog.ts";
 import {
   fileIdPattern as exact,
   isPlaylistReference,
+  recordingOf,
 } from "./playlist-recording.ts";
+import { artistKeys, titleKey } from "./recording-match.ts";
 
 export type Access = "off" | "matches" | "browse";
 export type Friend = {
@@ -37,6 +39,9 @@ type Credit = {
   title: string;
   artist: string;
   isrc?: string;
+  beatport?: string;
+  spotify?: string;
+  tidal?: string;
   durationMs?: number;
 };
 type Shareable = Credit & { entryId: string; fileSha: string };
@@ -76,34 +81,24 @@ function credit(s: Song): Credit | undefined {
   const artist = s.artist.trim(),
     name = s.title.trim(),
     mix = s.meta?.Mix?.trim();
-  const words = (v: string) =>
-    v
-      .normalize("NFC")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]/gu, "");
   const title =
-    mix && words(mix) !== "originalmix" && !words(name).endsWith(words(mix))
-      ? name + " (" + mix + ")"
-      : name;
-  if (
-    !words(title).replace(/originalmix$/, "") ||
-    !words(artist) ||
-    words(artist) === "unknownartist" ||
-    words(title) === "unknowntitle"
-  )
-    return;
+    mix && titleKey(name, mix) !== titleKey(name) ? `${name} (${mix})` : name;
+  if (!titleKey(title) || !artistKeys(artist).size) return;
   if (
     title.length > 300 ||
     artist.length > 300 ||
     /[\p{Cc}\p{Bidi_Control}]/u.test(title + artist)
   )
     return;
-  const isrc = s.meta?.ISRC?.replace(/-/g, "").toUpperCase();
-  const durationMs = Math.round(Number(s.meta?.TotalTime) * 1000);
+  const { isrc, beatport, spotify, tidal, seconds = 0 } = recordingOf(s);
+  const durationMs = Math.round(seconds * 1000);
   return {
     title,
     artist,
-    ...(isrc && /^[A-Z]{2}[A-Z\d]{3}\d{7}$/.test(isrc) && { isrc }),
+    ...(isrc && { isrc }),
+    ...(beatport && { beatport }),
+    ...(spotify && { spotify }),
+    ...(tidal && { tidal }),
     ...(durationMs > 0 && durationMs < 86400000 && { durationMs }),
   };
 }
@@ -296,6 +291,7 @@ export function missingTracks(lib: Library) {
 // repeat dozens of requests, so keep each answer, also a miss, for a while.
 export type Answers = Map<string, { copyId: string | null; until: number }>;
 const KEEP_ANSWER = 600_000;
+const PAGE = 48;
 
 export async function findFriendCopies(
   client: FriendClient,
@@ -324,9 +320,9 @@ export async function findFriendCopies(
       accept(id, reference, known.copyId);
       return false;
     });
-    for (let i = 0; i < rows.length; i += 16) {
+    for (let i = 0; i < rows.length; i += PAGE) {
       signal.throwIfAborted();
-      const part = rows.slice(i, i + 16);
+      const part = rows.slice(i, i + PAGE);
       const references = part.map(([, ref]) => ref);
       const matches = await client.request<(string | null)[]>("match", {
         ownerId,

@@ -8,6 +8,7 @@ mod tests;
 pub(super) mod timing;
 use super::*;
 use links::{filename, number_id};
+use names::{artist_keys as credits, title_key, words};
 use selecta_engine::Id;
 use std::collections::{BTreeSet, HashSet};
 
@@ -86,25 +87,8 @@ pub struct TrackInfo {
     pub seconds: f64,
 }
 
-fn words(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
 fn title(m: &Fields) -> String {
-    recording_name(get(m, "Name"), get(m, "Mix"))
-}
-fn recording_name(name: &str, version: &str) -> String {
-    let mut t = words(name);
-    let mix = words(version);
-    if !mix.is_empty() && !t.ends_with(&mix) {
-        t.push_str(&mix)
-    }
-    if let Some(s) = t.strip_suffix("originalmix") {
-        return s.to_owned();
-    }
-    t
+    title_key(get(m, "Name"), get(m, "Mix"))
 }
 fn equal(a: &Fields, b: &Fields, key: &str) -> bool {
     let v = words(get(a, key));
@@ -114,12 +98,6 @@ fn duration(a: &Fields, b: &Fields) -> bool {
     number(a, "TotalTime")
         .zip(number(b, "TotalTime"))
         .is_some_and(|(x, y)| x > 0. && y > 0. && (x - y).abs() <= 2.)
-}
-fn credits(raw: &str) -> BTreeSet<String> {
-    raw.split([',', ';'])
-        .map(words)
-        .filter(|s| !s.is_empty())
-        .collect()
 }
 fn primary_credit(a: &Fields, b: &Fields, artist: &str, local: &BTreeSet<String>) -> bool {
     // A streaming row in the linked collection can hold only the primary

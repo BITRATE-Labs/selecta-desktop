@@ -61,7 +61,7 @@ const withCredits = (...items) =>
       ...page.page,
       rows: items.map((recording, i) => ({
         number: 0,
-        seconds: 170,
+        seconds: Math.round(recording.ms / 1000),
         id: (i + 1).toString().repeat(64),
         recording,
       })),
@@ -103,9 +103,9 @@ test("matching requires a unique version, honors all private flags and keeps loc
   const c = withCredits(recording);
   for (const change of [
     { title: "Signal" },
-    { artist: "North" },
+    { artist: "Northern", id: "waiting:1", meta: { TotalTime: "170" } },
     { id: "ref:tidal:938" },
-    { id: "ref:beatport:22" },
+    { beatport: { id: "22", state: "separate" } },
     { fileId: "5".repeat(64) },
     { meta: { ISRC: "ZZABC1600124" } },
     { meta: { TotalTime: "173" } },
@@ -124,9 +124,22 @@ test("matching requires a unique version, honors all private flags and keeps loc
     assert.equal(c.resolve(song), song, JSON.stringify(change));
   }
   const weak = { ...music, id: "waiting:1", meta: { TotalTime: "171" } };
+  for (const change of [
+    { artist: "North" },
+    { artist: "South & Guest" },
+    { id: "ref:beatport:22" },
+  ])
+    assert.equal(
+      borrowedCopy(c.resolve({ ...weak, ...change }))?.file,
+      "1".repeat(64),
+      JSON.stringify(change),
+    );
   assert.equal(
-    withCredits(recording, { ...recording, ms: 171200 }).resolve(weak),
-    weak,
+    borrowedCopy(
+      withCredits(recording, { ...recording, ms: 171200 }).resolve(weak),
+    )?.file,
+    "2".repeat(64),
+    "the nearest length",
   );
   assert.equal(withCredits({ ...recording, ms: 0 }).resolve(weak), weak);
   for (const change of [{ privateList: true }, { inheritedLock: true }]) {

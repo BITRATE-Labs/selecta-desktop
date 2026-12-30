@@ -1,12 +1,9 @@
 import type { Song } from "./api";
-import { credits, title } from "./beatport-matches.ts";
 import { providerReference } from "./deck-drop.ts";
+import { recordingCode, type Recording } from "./recording-match.ts";
 import { spotifyTrack, tidalTrack } from "./spotify-playlists.ts";
 
 export const fileIdPattern = /^(?!0{64})[a-f0-9]{64}$/;
-
-export const recordingCode = (value?: string) =>
-  value?.replace(/-/g, "").toUpperCase();
 
 export function lockedRecording(song: Song) {
   return !!(
@@ -17,35 +14,48 @@ export function lockedRecording(song: Song) {
   );
 }
 
-type Codes = { spotify?: string; tidal?: string; isrc?: string };
+const storeState = (song: Song) =>
+  song.beatport?.state ?? song.meta?.BeatportState;
 
-// Missing identifiers can be filled in by another source. Conflicting ones
-// mean the two releases cannot be silently substituted for each other.
-export function conflictingCodes(a: Codes, b: Codes) {
-  for (const field of ["spotify", "tidal", "isrc"] as const) {
-    if (a[field] && b[field] && a[field] !== b[field]) return true;
-  }
-  return false;
+function storeNumber(song: Song) {
+  const own = /^(?:bp:|ref:beatport:)(.+)$/.exec(song.id)?.[1];
+  const known =
+    song.beatport?.id ?? song.meta?.BeatportID ?? song.meta?.BeatportTag;
+  const number = own ?? known;
+  if (/^(?:separate|review)$/.test(storeState(song) ?? "")) return;
+  if (!number || !/^[1-9]\d{0,9}$/.test(number)) return;
+  return known && known !== number ? undefined : number;
 }
 
-export function recordingDetails(
-  name: string,
-  artist: string,
-  version?: string,
-) {
-  const by = credits(artist),
-    track = title(name, version);
-  return by && by !== "unknownartist" && track && track !== "unknowntitle"
-    ? by + "/" + track
-    : "";
+/** What the library knows about a row, for comparing recordings. */
+export function recordingOf(song: Song): Recording {
+  const { id, title, artist, meta } = song;
+  const reference = (service: string) =>
+    id.startsWith("ref:" + service + ":")
+      ? id.slice(service.length + 5)
+      : undefined;
+  return {
+    title,
+    artist,
+    mix: meta?.Mix,
+    seconds: Number(meta?.TotalTime) || undefined,
+    beatport: storeNumber(song),
+    spotify:
+      reference("spotify") ?? meta?.SpotifyID ?? spotifyTrack(meta?.Location),
+    tidal: reference("tidal") ?? meta?.TIDALID ?? tidalTrack(meta?.Location),
+    isrc: recordingCode(meta?.ISRC),
+  };
 }
 
 export function isPlaylistReference(song: Song) {
+  // The DJ said this store track is a different recording.
+  if (storeState(song) === "separate") return false;
   return !!(
     providerReference(song.id) ||
     /^(waiting:|bp:|cloud:)/.test(song.id) ||
     (song.nativeRow &&
-      (song.meta?.TIDALID ||
+      (song.meta?.BeatportID ||
+        song.meta?.TIDALID ||
         song.meta?.SpotifyID ||
         tidalTrack(song.meta?.Location) ||
         spotifyTrack(song.meta?.Location) ||

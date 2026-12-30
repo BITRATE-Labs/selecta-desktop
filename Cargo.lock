@@ -3548,6 +3548,7 @@ dependencies = [
  "hex",
  "hidapi",
  "hmac",
+ "icu_normalizer",
  "image",
  "maolan-asio",
  "midir",

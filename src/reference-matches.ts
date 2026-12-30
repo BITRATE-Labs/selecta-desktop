@@ -1,6 +1,8 @@
 import type { Song } from "./api";
 import { providerReference } from "./deck-drop.ts";
 import type { Catalog } from "./music";
+import { recordingOf } from "./playlist-recording.ts";
+import { compareRecordings } from "./recording-match.ts";
 
 export function referenceRows(catalog: Catalog | undefined, track: string) {
   return (catalog?.playlists ?? []).flatMap((list) =>
@@ -31,13 +33,10 @@ export function referenceMatches(
   const provider = providerReference(reference.id);
   if (!provider) return [];
   const code = reference.id.split(":")[2];
-  const artist = words(reference.artist);
-  const title = words(reference.title);
   const labeled =
-    artist &&
-    artist !== words(provider) &&
-    title &&
-    title !== words(provider + " " + code);
+    words(reference.artist) !== words(provider) &&
+    words(reference.title) !== words(provider + " " + code);
+  const wanted = recordingOf(reference);
   const query = words(text).split(" ").filter(Boolean);
   const filename = /\.(?:wav|mp3|flac|m4a|aac|ogg|aiff?|opus)$/i.test(
     text.trim(),
@@ -68,11 +67,7 @@ export function referenceMatches(
       (provider === "Beatport" ? song.beatport?.id : undefined);
     if (known) {
       if (known === code) exact.push({ song, reason: "Provider ID" });
-    } else if (
-      labeled &&
-      words(song.title) === title &&
-      words(song.artist) === artist
-    ) {
+    } else if (labeled && compareRecordings(wanted, recordingOf(song))) {
       matches.push({ song, reason: "Artist and title" });
     }
   }
