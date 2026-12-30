@@ -42,6 +42,20 @@ Ask for recommendations from the playing track to see why a pair fits. With an o
 
 **Auto Mix** uses the play queue and the desk's two-deck controls. It continues after you close chat. Turn it off on the desk or ask the assistant to stop it. **Stop** in chat ends the current request. It cannot undo actions already sent to the desk.
 
+## Run a live set
+
+Turn off Auto Mix on a solo desk. Leave two decks empty, or play one track on master and leave a second deck empty.
+
+- For suggestions while you mix, press **Live**. Ask watches the decks and leaves the controls to you.
+- To hand over the mix, ask “DJ a one-hour set inspired by this artist, with eight-bar blends and bass swaps.” Name an artist, give Ask a starting track, or choose a playlist. Choose **Start Live** to confirm playback, even if you already have suggestions or Auto-allow on. Your control mode applies to later edits.
+- Open **Plan** to see the next tracks, mix points and scheduled controls. Drag a local track onto the queue, drag a pick up or down, or hover over a row to move it to the front or remove it. **Undo removal** restores the last track you removed here. Try “Move the fourth pick to the front”, “Mix sooner” or “How much of the last track did we play?” A change to the queue leaves an already staged track in place.
+
+Live mixes local tracks. It looks for saved mix marks, then compatible drops or phrases. When the tempos are too far apart it uses a short blend. If a suggestion arrives late, Selecta can continue in crate order. The set fades out at the requested time or earlier if the crate runs out.
+
+For a timed move, try “On deck 1’s clock, fade deck 1 out and deck 2 in over eight bars starting four bars from now. Swap the bass over the middle bar.” Both decks should already be playing. You can also use positions in seconds, change a future move or cancel the plan. The desk runs the faders, trim and EQ on the playback clock.
+
+Closing Ask leaves Live running. Press **Stop** beside the live timer to cancel future moves and keep the current levels. Use “Stop all tracks” to pause playback. Taking over a deck, signing out, changing control modes or joining a room ends automation. If the desk stops hearing from Ask for 12 seconds, the mixer holds its levels.
+
 ## Friends and Vault
 
 Ask about incoming requests, send a request to a DJ offering a room contact, or paste a Selecta friend link. You can manage friend playback, sync or share playlists, search Vault, and queue uploads or downloads. Transfers may still be waiting or paused. Check their status in Vault.
@@ -69,3 +83,7 @@ node Tests/assistant-eval.mjs --set proposed.json performed.json
 ```
 
 The score counts distinct matches, tracks in the same relative order and exact adjacent transitions. It cannot tell you whether a different transition sounded better. Both commands run offline.
+
+### Check a live set
+
+After building the app, run `node Tests/assistant-live-view.mjs` with a new output directory as its argument. Set `SELECTA_LIVE_HOUR=1` to run a simulated hour. This uses a scripted model and muted test desk. To check an hour of synthetic audio through the native mixer, run `cargo test -p selecta-engine --release --test mix_schedule hour_of_solo_transitions -- --ignored`. Neither check plays through your speakers.

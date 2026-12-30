@@ -49,35 +49,75 @@ fn check_playback(a: &Value, m: &Change, trial: &Board) -> Result<()> {
 fn kept(m: &Change, board: &Board) -> bool {
     m.op == Op::Unload && (board.decks[m.side].id, board.decks[m.side].rev) == (m.id, m.rev)
 }
+
+fn with_agent<T>(operation: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACTING.set(self.0);
+        }
+    }
+    let _reset = Reset(ACTING.replace(true));
+    operation()
+}
+
+fn check_revision(s: &Session, revision: u64) -> Result<()> {
+    let solo = {
+        let status = s.status.lock();
+        status.role == Actor::Solo && status.group.is_none()
+    };
+    ensure!(
+        solo && s.live.lock().schedule.status().revision == revision,
+        "The live set changed"
+    );
+    Ok(())
+}
+
 impl Desk {
     /// Run one action as the UI would, marked as the agent's for the flash.
     pub(super) fn agent_act(self: &Arc<Self>, request: Value) -> Result<Value> {
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                ACTING.set(false);
+        with_agent(|| {
+            let computers = request["cmd"] == "computers";
+            let marker_edit = request["cmd"] == "cues"
+                && matches!(request["action"].as_str(), Some("put" | "note"));
+            let mut answer = self.dispatch(request)?;
+            // Undo belongs to the editor. Concurrent private notes can occur
+            // in either state of a returned batch, even on a rename.
+            if marker_edit {
+                return Ok(Value::Null);
             }
-        }
-        ACTING.set(true);
-        let _reset = Reset;
-        let computers = request["cmd"] == "computers";
-        let marker_edit =
-            request["cmd"] == "cues" && matches!(request["action"].as_str(), Some("put" | "note"));
-        let mut answer = self.dispatch(request)?;
-        // Undo belongs to the editor. Concurrent private notes can occur
-        // in either state of a returned batch, even on a rename.
-        if marker_edit {
-            return Ok(Value::Null);
-        }
-        if let Some(catalog) = answer.get_mut("catalog").and_then(Value::as_object_mut) {
-            catalog.remove("notes");
-            catalog.remove("shelf");
-        }
-        // A pairing code is for the DJ's eyes only.
-        if computers && let Some(offer) = answer["offer"].as_object_mut() {
-            offer.remove("code");
-        }
-        Ok(answer)
+            if let Some(catalog) = answer.get_mut("catalog").and_then(Value::as_object_mut) {
+                catalog.remove("notes");
+                catalog.remove("shelf");
+            }
+            // A pairing code is for the DJ's eyes only.
+            if computers && let Some(offer) = answer["offer"].as_object_mut() {
+                offer.remove("code");
+            }
+            Ok(answer)
+        })
+    }
+
+    /// Keep the same mode lock as Stop until the command has been submitted.
+    /// A batch can straddle a cancellation even after passing initial checks.
+    pub(super) fn agent_change(
+        self: &Arc<Self>,
+        m: &Change,
+        revision: Option<u64>,
+    ) -> Result<Value> {
+        let Some(revision) = revision else {
+            return self.agent_act(json!({"cmd":"control","change":m}));
+        };
+        with_agent(|| {
+            let mode = self.mode.lock();
+            let session = mode.session()?;
+            check_revision(session, revision)?;
+            if m.op == Op::Play {
+                self.pressed();
+            }
+            self.submit_control(session, *m, None)?;
+            Ok(Value::Null)
+        })
     }
 
     /// Named commands, loads and account changes never come from model arguments.
@@ -118,7 +158,17 @@ impl Desk {
             );
         }
         let plans = self.agent_plans(actions, Level::Play)?;
-        self.apply_actions(&plans, None).map(|(v, _)| v)
+        // A live request can be waiting for access when the DJ takes over.
+        // Stop invalidates its mixer revision, including between transitions.
+
+        let revision = v
+            .get("revision")
+            .map(|v| v.as_u64().context("The live set changed"))
+            .transpose()?;
+        if let Some(revision) = revision {
+            check_revision(self.mode.lock().session()?, revision)?;
+        }
+        self.apply_actions(&plans, None, revision).map(|(v, _)| v)
     }
 
     pub(super) fn agent_do(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
@@ -139,7 +189,7 @@ impl Desk {
         };
         let level = self.agent.level();
         let plans = self.agent_plans(actions, level)?;
-        self.apply_actions(&plans, tint)
+        self.apply_actions(&plans, tint, None)
     }
     // Parse and check everything first: refuse the whole request on a
     // refusal, a bad field or a change the engine would reject.
@@ -208,6 +258,7 @@ impl Desk {
         self: &Arc<Self>,
         plans: &[Plan],
         tint: Option<&str>,
+        revision: Option<u64>,
     ) -> Result<(Value, String)> {
         let before = self.accepted_sequence()?;
         let mut results = vec![];
@@ -223,7 +274,7 @@ impl Desk {
                 Plan::Change(m) => {
                     ops.push(format!("{:?}", m.op));
                     (
-                        self.agent_act(json!({"cmd": "control", "change": m})),
+                        self.agent_change(m, revision),
                         flash_target(m.op, m.side, m.value),
                     )
                 }

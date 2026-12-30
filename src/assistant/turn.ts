@@ -29,7 +29,7 @@ export type Exchange = {
   reviews?: Finding[];
 };
 export type Consent = {
-  kind: "audio" | "change" | "delete" | "live" | "share";
+  kind: "audio" | "change" | "delete" | "live" | "share" | "activate";
   title: string;
   lines: string[];
 };
@@ -50,6 +50,7 @@ export type Host = {
   setTaste?: () => Promise<Taste>;
   position: (id: string) => number;
   desk: () => unknown;
+  changes?: () => string[];
   step: (request: Request) => Promise<Response>;
   permission?: Permission;
   propose: (choice: Consent, automatic: boolean) => Promise<void>;
@@ -116,6 +117,9 @@ const options = {
   bass_swap:
     "sourceDeck, targetDeck. Lower bass on source, raise on target at next beat.",
   queue: "tracks:track[] in play order. Append to the DJ's queue.",
+  live: "action:status|history|start|stop|steer|insert|remove|move|next. Live is the AI DJ. For a directed set use start with minutes? (1-180, default 60), theme?:artist or title, seeds?:track[], playlist?, tracks?:ordered track[], intent?:short direction, bars?:2-32, transition?:blend|bass_swap, sourceDeck?, targetDeck?. Picks local music and performs the set. A playlist without a theme keeps its order. No tracks, playlist or theme means observe only. Always request a fresh start via this tool, even in Auto-allow. Stop leaves levels and playback alone. Status includes next choices, progress, heard durations and scheduled moves, offset? and limit? for pending tracks. History: track?, offset?, limit? reports when and how long tracks reached master, and up to four recent sampled ranges in source seconds. Steer changes intent, minutes, bars or transition. Insert tracks at position (1 = next uncommitted pick). Remove position. Move from, to. Next brings the prepared transition forward. Only act on DJ direction.",
+  schedule:
+    "action:list|set|add|update|remove|cancel. Solo mixer, running referenceDeck (1-based), moves:[{deck,control:fader|low|mid|high|trim,to,from?,startAt?:source seconds OR startBar?:1-based OR afterBars?:from next bar, endAt? OR endBar? OR bars?:duration}]. Omit from to inherit. Faders 0-1, EQ/trim 0-2. Simultaneous moves use one set. Leave lead time for approval. Update a future move by position. Only send changed fields in moves, e.g. moves:[{to:0.8}] preserves exact timing. Remove by position. While Live runs keep the two deck handoff audible. Cancel holds current levels and stops Live.",
   auto_mix:
     "enabled:boolean. Start or stop the desk's two-deck Auto Mix using its queue. Only on explicit request.",
 };
@@ -150,6 +154,8 @@ const titles: Record<keyof typeof options, string> = {
   bass_swap: "Checking bass levels",
   queue: "Checking the queue",
   auto_mix: "Checking Auto Mix",
+  live: "Checking the live set",
+  schedule: "Checking mixer timing",
 };
 const readOnly = readOnlyTools(options);
 const disabled =
@@ -501,7 +507,7 @@ export async function runTurn(
     const request = context({
       request: label(row.question, 4000),
       history,
-      changes: i ? [] : changes,
+      changes: i ? (host.changes?.() ?? []) : changes,
       gapMinutes: !i && minutes >= 30 ? minutes : undefined,
       tools: available(host.permission, state),
       ...(host.permission === "off" && { control: disabled }),
@@ -509,7 +515,7 @@ export async function runTurn(
       results,
       stepsLeft: limit - i,
       instructions:
-        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
+        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. For a live or autonomous set use live.start with a theme or playlist. A set draft alone never starts playback. For timed changes use schedule. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
     });
     const response = await ask(host, { context: request, clips });
     state.heard.push(...clips);

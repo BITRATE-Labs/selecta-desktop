@@ -241,12 +241,14 @@ impl Live {
     /// exclusive end of a finite take. This never advances the sample clock.
     pub fn at_boundary(&mut self) {
         while let Some(mut e) = self.mix.due() {
+            self.schedule.take_over(&e.change);
             if let Some(r) = &mut self.recorder {
                 e.at = self.mix.frame;
                 e.board = self.mix.board;
                 r.event(e);
             }
         }
+        self.advance_schedule();
     }
     /// A piece of the room's voice, before the mix gets to it.
     pub fn hear(&mut self, s: Spoken) {
@@ -394,6 +396,7 @@ impl Live {
         if self.wait_for_room(out) {
             return;
         }
+        self.schedule.check_inputs(&input);
         while !out.is_empty() {
             self.at_boundary();
             if self.clip.on_main() && !self.idle_for_clip() {
@@ -407,7 +410,9 @@ impl Live {
                 rec.attach(&self.mix);
                 self.recorder = Some(rec);
             }
-            let n = self.mix.slice_len(out.len());
+            let n = self
+                .mix
+                .slice_len(self.schedule.limit(self.mix.frame, out.len()));
             self.render_slice(&mut out[..n], input);
             out = &mut out[n..];
             input = input.offset(n);

@@ -45,6 +45,8 @@ fn assistant_moves_require_the_exact_paused_edit_and_respect_the_desk() -> Resul
         "assistant_access",
         "assistant_step",
         "assistant_moves",
+        "assistant_plan",
+        "assistant_clock",
         "assistant_history",
         "assistant_settings",
         "assistant_setting",
@@ -52,6 +54,91 @@ fn assistant_moves_require_the_exact_paused_edit_and_respect_the_desk() -> Resul
         assert!(named("selecta", &json!({"op":op}), Level::Full).is_err());
     }
     assert!(desk.dispatch(json!({"cmd":"selecta","op":"assistant_moves","member":"unknown","approved":true,"actions":[change]})).is_err());
+    Ok(())
+}
+
+#[test]
+fn assistant_clock_respects_stop_between_signed_requests_and_virtual_playback() -> Result<()> {
+    let (_root, desk) = desk("assistant-clock");
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    let rev = load_for_assistant(&desk, id, 0)?;
+    let play = json!({"op":"play","side":0,"id":id,"rev":rev,"value":0,"expected_playing":false});
+    let cancel = || {
+        desk.dispatch(
+            json!({"cmd":"selecta","member":"offline","op":"assistant_clock","action":"cancel"}),
+        )
+    };
+    let stopped = cancel()?;
+    assert_eq!(stopped["state"], "cancelled");
+    assert!(
+        desk.assistant_moves(&json!({"actions":[play],"revision":0}))
+            .is_err()
+    );
+    assert!(
+        desk.dispatch(
+            json!({"cmd":"selecta","op":"assistant_clock","action":"read","member":"offline"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        desk.assistant_moves(&json!({"actions":[play],"revision":stopped["revision"]}))?["ok"],
+        true
+    );
+    let now = || {
+        desk.mode
+            .lock()
+            .session()
+            .unwrap()
+            .live
+            .lock()
+            .mix
+            .board
+            .decks[0]
+    };
+    let start = Instant::now();
+    while !now().playing {
+        ensure!(
+            start.elapsed() < Duration::from_secs(2),
+            "The test deck did not start"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let channel = now();
+    let clock = json!({"side":0,"id":id,"rev":rev,"starts":channel.starts});
+    let plan = json!({"revision":stopped["revision"],"reference":clock,"steps":[
+        {"deck":clock,"control":"mid","start":16000,"end":32000,"from":channel.mid,"to":0.73},
+        {"deck":clock,"control":"low","start":17000,"end":35000,"from":channel.low,"to":0.55}
+    ]});
+    assert!(desk.dispatch(json!({"cmd":"selecta","op":"assistant_plan","member":"offline","approved":true,"steps":plan["steps"],"reference":clock,"revision":stopped["revision"]})).is_err());
+    let installed = desk.assistant_plan(&plan)?;
+    assert_eq!(installed["state"], "running");
+    assert!(desk.assistant_plan(&plan).is_err());
+    while now().pos < 36000. {
+        ensure!(
+            start.elapsed() < Duration::from_secs(4),
+            "The virtual audio clock stopped"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((now().mid, now().low), (0.73, 0.55));
+    let pause = json!({"op":"pause","side":0,"id":id,"rev":rev,"value":0,"expected_playing":true});
+    let revision = cancel()?["revision"].clone();
+    // A command that already passed access and plan checks must still
+    // lose to Stop at the point where it would enter the session queue.
+    let pending: Change = serde_json::from_value(pause.clone())?;
+    assert!(
+        desk.agent_change(&pending, installed["revision"].as_u64())
+            .is_err()
+    );
+    assert!(now().playing);
+    assert!(
+        desk.assistant_moves(&json!({"actions":[pause],"revision":installed["revision"]}))
+            .is_err()
+    );
+    assert_eq!(
+        desk.assistant_moves(&json!({"actions":[pause],"revision":revision}))?["ok"],
+        true
+    );
     Ok(())
 }
 

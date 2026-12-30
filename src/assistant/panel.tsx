@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -41,6 +42,8 @@ import {
 import { evaluation } from "./eval";
 import { Guidance } from "./input";
 import { playable } from "./library";
+import { LiveDJ } from "./live";
+import { LiveBar } from "./live-panel";
 import "./panel.css";
 
 type Pending = {
@@ -128,6 +131,14 @@ const Gate = memo(function Gate(props: Context) {
   );
 });
 
+const confirmLabel: Record<Consent["kind"], string> = {
+  share: "Share download",
+  audio: "Always allow",
+  delete: "Confirm removal",
+  activate: "Start Live",
+  live: "Run now",
+  change: "Apply",
+};
 function Notice({ pending }: { pending: Pending }) {
   const { choice, answer } = pending;
   return (
@@ -163,15 +174,7 @@ function Notice({ pending }: { pending: Pending }) {
           data-id="assistant-approve"
           onClick={() => answer(true, choice.kind === "audio")}
         >
-          {choice.kind === "share"
-            ? "Share download"
-            : choice.kind === "audio"
-              ? "Always allow"
-              : choice.kind === "delete"
-                ? "Confirm removal"
-                : choice.kind === "live"
-                  ? "Run now"
-                  : "Apply"}
+          {confirmLabel[choice.kind]}
         </button>
       </div>
     </section>
@@ -335,7 +338,7 @@ const Cards = memo(function Cards({
 });
 
 function problem(error: unknown, stopped: boolean) {
-  if (error instanceof Declined) return "Cancelled. I skipped that request.";
+  if (error instanceof Declined) return "Cancelled.";
   if (stopped)
     return "Stopped. Check the desk for any actions already in progress.";
   if (error instanceof Guidance) return error.message;
@@ -352,6 +355,14 @@ function Chat({
   toggle,
 }: Context & { open: boolean; toggle: () => void }) {
   const [rows, setRows] = useState(() => previous(owner.member));
+  const [dj] = useState(() => new LiveDJ(owner, () => live.current, changes));
+  const active = useSyncExternalStore(dj.subscribe, dj.running);
+  useEffect(
+    () => () => {
+      void dj.stop();
+    },
+    [dj],
+  );
   useLayoutEffect(() => {
     showReviews(rows);
     return () => showReviews();
@@ -423,6 +434,7 @@ function Chat({
     // A new setting applies to future requests. Changing it can never approve
     // a pending prompt or let a previous model reply through.
     stop();
+    dj.stop();
     setMode(next);
     savedMode(saveControl(owner, next));
   }
@@ -482,6 +494,8 @@ function Chat({
         (action) => row.actions.push(action),
         links,
         mode,
+        dj,
+        changes,
       );
       await runTurn(host, row, rows, changes.take());
     } catch (error) {
@@ -540,7 +554,28 @@ function Chat({
           }}
         >
           <Icon name="waves" size={14} />
-          Audio
+          <span>Audio</span>
+        </button>
+        <button
+          type="button"
+          className="bare askLiveToggle"
+          data-id="assistant-live"
+          aria-pressed={dj.on}
+          disabled={!active && (mode === "off" || !!busy)}
+          data-hint={
+            active
+              ? "Cancel future moves and leave playback running"
+              : "Watch the solo decks and suggest tracks"
+          }
+          onClick={() => {
+            if (active) {
+              stop();
+              dj.stop();
+            } else dj.watch();
+          }}
+        >
+          <Icon name="clock" size={14} />
+          Live
         </button>
       </>
     );
@@ -607,6 +642,15 @@ function Chat({
             <Icon name="close" size={16} />
           </button>
         </div>
+        <LiveBar
+          dj={dj}
+          library={collection(lib)}
+          load={load}
+          stop={() => {
+            stop();
+            dj.stop();
+          }}
+        />
         {clearing && (
           <div className="askClear" role="group" aria-label="Clear chat">
             {clearing === "failed" ? (
@@ -741,8 +785,15 @@ function Chat({
         className="bare askToggle"
         data-busy={(!!busy && !pending) || undefined}
         data-review={!!pending || undefined}
+        data-live={active || undefined}
         onClick={open ? close : toggle}
-        data-hint={pending ? "Waiting for your approval" : "Assistant"}
+        data-hint={
+          pending
+            ? "Waiting for your approval"
+            : active
+              ? "Live · open to see the plan or stop"
+              : "Assistant"
+        }
       >
         <SelectaMark />
         <span>Ask</span>

@@ -38,6 +38,8 @@ function listChanges(
 export class Changes {
   last?: Observation;
   events: string[] = [];
+  revision = 0;
+  private recent: string[] = [];
   heard = new Set<string>();
 
   private observeDecks(last: Observation | undefined, next: Observation) {
@@ -55,6 +57,7 @@ export class Changes {
   observe(next: Observation) {
     const last = this.last;
     this.last = next;
+    const count = this.events.length;
     this.observeDecks(last, next);
     if (!last) return;
     if (last.room !== next.room)
@@ -66,7 +69,17 @@ export class Changes {
 
     if (last.lists !== next.lists)
       listChanges(last.lists, next.lists, this.events);
+    if (this.events.length > count) {
+      this.revision += this.events.length - count;
+      this.recent.push(...this.events.slice(count));
+      this.recent = this.recent.slice(-20);
+    }
     if (this.events.length > 20) this.events.splice(0, this.events.length - 20);
+  }
+  since(revision: number) {
+    return this.recent.slice(
+      Math.max(0, this.recent.length + revision - this.revision),
+    );
   }
   take() {
     return this.events.splice(0);

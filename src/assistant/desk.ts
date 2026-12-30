@@ -114,6 +114,19 @@ export function deskSummary({ read, dir }: Desk) {
               duration: seconds(d.length),
               fader: d.fader,
               bass: d.low,
+              mid: d.mid,
+              high: d.high,
+              trim: d.trim,
+              ...(d.has_grid !== false && !d.no_tempo && d.marks.bpm > 0
+                ? {
+                    bar:
+                      1 +
+                      Math.floor(
+                        ((d.pos - d.marks.grid) * d.marks.bpm) / (240 * 48000),
+                      ),
+                    firstBarAt: seconds(d.marks.grid),
+                  }
+                : {}),
               sync: d.sync,
               pitch: d.pitch,
             }

@@ -22,10 +22,10 @@ import { receipt, stale, type Desk, type State } from "./desk";
 import type { Approval } from "./turn";
 
 const sideOf = (n: unknown) => (count(n, 1, 8) - 1) as Side;
-const edit = (side: Side, d: Deck) => ({ side, id: d.id, rev: d.rev });
+export const edit = (side: Side, d: Deck) => ({ side, id: d.id, rev: d.rev });
 const pairEdit = (side: Side, d: Deck) => [side, d.id, d.rev];
 const same = (a: Deck, b: Deck) => a.id === b.id && a.rev === b.rev;
-function permitted(state: State, i: Side) {
+export function permitted(state: State, i: Side) {
   const { s, shown, auto } = state,
     d = s.view.board.decks[i];
   const planned = s.plan?.decks[i] ?? d;
@@ -49,7 +49,7 @@ function permitted(state: State, i: Side) {
     )
   );
 }
-function ready(desk: Desk, i: Side, expected?: Deck) {
+export function ready(desk: Desk, i: Side, expected?: Deck) {
   const state = desk.read(),
     d = state.s.view.board.decks[i];
   requireThat(
@@ -60,7 +60,7 @@ function ready(desk: Desk, i: Side, expected?: Deck) {
     requireThat(same(d, expected) && d.playing === expected.playing, stale);
   return d;
 }
-async function until(desk: Desk, predicate: () => boolean, ms = 5000) {
+export async function until(desk: Desk, predicate: () => boolean, ms = 5000) {
   const end = performance.now() + ms;
   for (;;) {
     desk.account.valid();
@@ -72,13 +72,13 @@ async function until(desk: Desk, predicate: () => boolean, ms = 5000) {
     await new Promise((resolve) => setTimeout(resolve, 30));
   }
 }
-function manual(side: Side, op: string) {
+export function manual(side: Side, op: string) {
   requireThat(
     !blocked("control", { change: { side, op } }),
     "That control is locked to hardware.",
   );
 }
-async function moves(
+export async function moves(
   desk: Desk,
   actions: (ReturnType<typeof edit> & {
     op: string;
@@ -87,6 +87,7 @@ async function moves(
     expected_mix?: number[];
     expected_playing: boolean;
   })[],
+  revision?: number,
 ) {
   for (const a of actions) manual(a.side, a.op);
   const answer = await desk.account.ask<{
@@ -94,6 +95,7 @@ async function moves(
     results?: { accepted: boolean }[];
   }>("assistant_moves", {
     actions,
+    revision,
     approved: true,
   });
   if (!answer?.ok) {

@@ -445,3 +445,200 @@ footer:has(> .askToggle) {
     margin-top: 4px;
   }
 }
+
+footer .askToggle[data-live]:not([data-review])::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  right: 1px;
+  top: 1px;
+  background: var(--accent);
+}
+.askHeader {
+  container-type: inline-size;
+}
+.askHeader .askLiveToggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--dark);
+  border-color: var(--accent);
+}
+@container (max-width: 440px) {
+  .askAudio span {
+    display: none;
+  }
+  .askHeader button.askAudio {
+    padding-inline: 3px;
+  }
+  .askHeader .askModes button {
+    padding-inline: 4px;
+  }
+}
+@container (max-width: 354px) {
+  .askHeader .askLiveToggle svg {
+    display: none;
+  }
+  .askHeader button.askLiveToggle {
+    padding-inline: 2px;
+  }
+  .askHeader .askModes button {
+    padding-inline: 3px;
+  }
+  .askHeader .askAction {
+    width: 32px;
+  }
+}
+.askLive {
+  flex: none;
+  min-width: 0;
+  background: var(--dark);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+.askLiveLine,
+.askLiveLine button,
+.askLiveMeta,
+.askTimeline > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.askLiveLine {
+  padding: 4px 6px 4px 10px;
+}
+.askLiveLine button {
+  min-height: 23px;
+  padding: 2px 5px;
+  gap: 3px;
+}
+.askLiveLine button[aria-expanded="true"],
+.askLiveLine time {
+  color: var(--accent);
+}
+.askLiveLine time,
+.askTimeline {
+  font-variant-numeric: tabular-nums;
+}
+.askLiveLine time {
+  white-space: nowrap;
+}
+.askLiveDot {
+  height: 6px;
+  width: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.askNow {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.askRun {
+  padding: 7px 12px 9px;
+  max-height: min(25dvh, 17rem);
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.askLiveMeta {
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.askLiveMeta b,
+.askTimeline strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.askTimeline {
+  margin-top: 6px;
+}
+.askTimeline > div {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  padding: 2px 0;
+}
+.askTimeline > div span:last-child {
+  text-align: right;
+}
+.askRun ol {
+  padding: 0 0 0 1.6em;
+  margin: 6px 0 0;
+}
+.askRun li {
+  margin-top: 2px;
+}
+.askPanel .askLiveTrack {
+  justify-content: flex-start;
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+  min-height: 0;
+  background: none;
+  border: 0;
+  line-height: 1.5;
+  padding: 0;
+  color: var(--muted);
+  font-size: inherit;
+}
+.askLiveTrack strong,
+.askLiveTrack span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.askLiveTrack strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.askLiveTrack span {
+  max-width: 48%;
+}
+.askRun button.askLiveTrack:hover strong {
+  color: var(--accent);
+}
+
+.askLiveMeta.askPending {
+  margin-top: 8px;
+  min-height: 22px;
+  color: var(--ink);
+}
+.askLiveItem {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.askLiveItem .askLiveTrack {
+  flex: 1;
+  min-width: 0;
+}
+.askRun button.bare:not(.askLiveTrack) {
+  min-height: 22px;
+  min-width: 22px;
+  color: var(--muted);
+  padding: 2px 4px;
+}
+.askLiveItem [data-id="assistant-pin"] svg {
+  transform: rotate(-90deg);
+}
+.askRun li[aria-current]::marker,
+.askRun li[aria-current] strong,
+.askRun .askLiveItem button.bare:hover {
+  color: var(--accent);
+}
+.askRun .askDropHere {
+  box-shadow: inset 0 2px var(--accent);
+}
+@media (hover: hover) {
+  .askLiveItem:not(:hover):not(:focus-within) [data-id] {
+    opacity: 0;
+  }
+}

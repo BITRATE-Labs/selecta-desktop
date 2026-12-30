@@ -1,5 +1,6 @@
 //! Capture after rendering, on the sample clock. Only the worker touches disk.
 use super::*;
+pub mod automation;
 mod clock;
 pub mod excerpt;
 mod export;
@@ -432,6 +433,7 @@ pub struct Live {
     /// The last rendered block, independent of the desk's peak resets.
     pub stage_levels: Levels,
     pub mix: Mixer,
+    pub schedule: automation::MixSchedule,
     pub clock: Option<RoomClock>,
     pub recorder: Option<Recorder>,
     /// Prepared off the audio thread. No silence is written before playback.

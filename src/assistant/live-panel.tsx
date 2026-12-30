@@ -1,0 +1,255 @@
+import { useState, useSyncExternalStore, type DragEvent } from "react";
+import { Icon } from "../icons";
+import { TrackHandle } from "../track-handle";
+import { type Song } from "../api";
+import { type Index } from "./library";
+import { describeMoves } from "./automation";
+import type { LiveDJ } from "./live";
+import { Guidance } from "./input";
+import type { LiveRun } from "./live-run";
+import { musicType } from "../track-drag";
+
+function time(value: number) {
+  const s = Math.floor(value);
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+type LiveProps = {
+  dj: LiveDJ;
+  library: Index;
+  load?: (song: Song) => void;
+};
+export function LiveBar({
+  dj,
+  library,
+  load,
+  stop,
+}: LiveProps & { stop: () => void }) {
+  const [expanded, expand] = useState(false);
+  useSyncExternalStore(dj.subscribe, dj.current);
+  if (!dj.active && !dj.message) return null;
+  const run = dj.run;
+  const detail = !!run || !!dj.clock.draft?.steps.length;
+  return (
+    <section className="askLive" aria-label="Live set">
+      <div className="askLiveLine">
+        {dj.thinking ? (
+          <i className="askSpin" />
+        ) : (
+          dj.active && <i className="askLiveDot" />
+        )}
+        {dj.on && (
+          <time>
+            {time(dj.elapsed)}
+            {run ? " / " + time(run.crate.minutes * 60) : ""}
+          </time>
+        )}
+        <span className="askNow" data-hint={dj.status} dir="auto">
+          {dj.status}
+        </span>
+        {detail && (
+          <button
+            type="button"
+            className="bare"
+            data-id="assistant-plan"
+            aria-expanded={expanded}
+            onClick={() => expand(!expanded)}
+          >
+            Plan
+          </button>
+        )}
+        {dj.active ? (
+          <button
+            type="button"
+            data-id="assistant-live-stop"
+            className="bare"
+            aria-label={dj.on ? "Stop Live" : "Stop mixer plan"}
+            data-hint="Cancel future moves and keep playback where it is"
+            onClick={stop}
+          >
+            <Icon name="stop" size={12} />
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="bare"
+            aria-label="Dismiss live status"
+            onClick={() => dj.stop()}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        )}
+      </div>
+      {detail && expanded && <Plan dj={dj} library={library} load={load} />}
+    </section>
+  );
+}
+
+function Plan({ dj, library, load }: LiveProps) {
+  const run = dj.run,
+    draft = dj.clock.draft;
+  const next = run?.prepared;
+  const staged = next ? library.track(next.track.id) : undefined;
+  const steps = draft ? describeMoves(draft).moves : [];
+
+  return (
+    <div className="askRun" data-id="assistant-plan-details">
+      {run && (
+        <div className="askLiveMeta">
+          <b>{run.crate.theme || "Live set"}</b>
+          <span>
+            {dj.count} played · {run.completed} mixed · {run.crate.queue.length}{" "}
+            queued
+          </span>
+        </div>
+      )}
+      {staged && next && (
+        <>
+          <TrackHandle className="askLiveTrack" song={staged} load={load} />
+          <div>
+            {next.timing.reason} · {time(next.timing.source / 48000)} →{" "}
+            {time(next.timing.target / 48000)}
+          </div>
+        </>
+      )}
+      {run?.why && <p dir="auto">{run.why}</p>}
+      {steps.length > 0 && (
+        <div className="askTimeline">
+          <strong>Deck {draft!.reference.side + 1} clock</strong>
+          {steps.map((m) => (
+            <div key={m.position}>
+              <span>
+                {m.position}. Deck {m.deck} · {m.control}
+              </span>
+              <span>
+                {time(m.startAt)}–{time(m.endAt)}
+              </span>
+              <span>
+                {m.from.toFixed(2)} → {m.to.toFixed(2)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {run && run.phase !== "closing" && (
+        <Lineup run={run} dj={dj} load={load} library={library} />
+      )}
+    </div>
+  );
+}
+
+function Lineup({
+  run,
+  dj,
+  library,
+  load,
+}: {
+  run: LiveRun;
+  dj: LiveDJ;
+  library: Index;
+  load?: (song: Song) => void;
+}) {
+  const [limit, show] = useState(6);
+  const [notice, tell] = useState("");
+  const [undo, removed] = useState<{ id: string; before?: string }>();
+  const queue = run.crate.queue;
+  function place(id: string, before?: string, remove = false) {
+    try {
+      dj.place(run, id, before, remove);
+      removed(remove ? { id, before } : undefined);
+      tell("");
+    } catch (error) {
+      tell(
+        error instanceof Guidance ? error.message : "The live queue changed.",
+      );
+    }
+  }
+  const drop = (anchor?: string) => ({
+    onDragOver(e: DragEvent) {
+      if (!e.dataTransfer.types.includes(musicType)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      e.currentTarget.classList.add("askDropHere");
+    },
+    onDragLeave(e: DragEvent) {
+      e.currentTarget.classList.remove("askDropHere");
+    },
+    onDrop(e: DragEvent) {
+      e.currentTarget.classList.remove("askDropHere");
+      const id = e.dataTransfer.getData(musicType);
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      place(id, anchor);
+    },
+  });
+  return (
+    <>
+      <div className="askLiveMeta askPending" {...drop(queue[0]?.id)}>
+        <strong>Up next</strong>
+        {undo && (
+          <button
+            className="bare"
+            type="button"
+            data-id="assistant-reinsert"
+            onClick={() => place(undo.id, undo.before)}
+          >
+            Undo removal
+          </button>
+        )}
+      </div>
+      {notice && <div role="status">{notice}</div>}
+      <ol aria-label="Live queue">
+        {queue.slice(0, limit).map((p, i) => {
+          const song = library.track(p.id);
+          return (
+            <li
+              key={p.id}
+              {...drop(p.id)}
+              aria-current={run.preferred === p.id ? "true" : undefined}
+            >
+              <div className="askLiveItem">
+                {song ? (
+                  <TrackHandle
+                    className="askLiveTrack"
+                    song={song}
+                    load={load}
+                  />
+                ) : (
+                  <span className="askLiveTrack">Unavailable</span>
+                )}
+                <button
+                  className="bare"
+                  type="button"
+                  data-id="assistant-pin"
+                  aria-label={"Play queue item " + (i + 1) + " next"}
+                  data-hint="Make next in queue"
+                  onClick={() => place(p.id, queue[0]?.id)}
+                >
+                  <Icon name="arrow" size={13} />
+                </button>
+                <button
+                  className="bare"
+                  type="button"
+                  data-id="assistant-skip"
+                  aria-label={"Remove queue item " + (i + 1)}
+                  data-hint="Remove from this set"
+                  onClick={() => place(p.id, queue[i + 1]?.id, true)}
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {queue.length > limit && (
+        <button type="button" className="bare" onClick={() => show(limit + 12)}>
+          Show more
+        </button>
+      )}
+    </>
+  );
+}

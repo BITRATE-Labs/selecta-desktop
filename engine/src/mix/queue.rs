@@ -2,6 +2,20 @@
 use super::*;
 
 impl Mixer {
+    /// Apply a prevalidated solo mixer level on this exact sample. The caller
+    /// has drained pending moves and records this change like a manual one.
+    pub(crate) fn apply_level(&mut self, m: Change) -> Result<()> {
+        ensure!(
+            !self.lockstep
+                && self.pending.is_empty()
+                && matches!(m.op, Op::Fader | Op::Low | Op::Mid | Op::High | Op::Trim),
+            "Mixer is busy"
+        );
+        self.board.apply(Actor::Solo, m)?;
+        self.processors.forget_plan();
+        self.seq += 1;
+        Ok(())
+    }
     /// Last accepted action, including actions waiting in the audio queue.
     pub fn accepted_sequence(&self) -> u64 {
         self.pending.back().map_or(self.seq, |p| p.event.seq)

@@ -25,6 +25,15 @@ const reads = new Set([
 ]);
 const queries = new Map([
   [
+    "live",
+    {
+      actions: ["status", "history"],
+      fields:
+        "offset?, limit? Running set and queue, or heard passages with optional track.",
+    },
+  ],
+  ["schedule", { actions: ["list"], fields: "Scheduled mixer moves." }],
+  [
     "drops",
     {
       actions: ["compare"],
@@ -125,10 +134,20 @@ export function automatic(
   kind: Consent["kind"],
 ) {
   if (mode !== "auto") return false;
+
+  if (tool === "live" && args.action === "start") return false;
   if (kind === "live") {
     if (tool === "control")
       return typeof args.action === "string" && transport.has(args.action);
-    return ["load", "drops", "align", "bass_swap", "auto_mix"].includes(tool);
+    return [
+      "load",
+      "drops",
+      "align",
+      "bass_swap",
+      "auto_mix",
+      "schedule",
+      "live",
+    ].includes(tool);
   }
   if (kind !== "change") return false;
   return routineChange(tool, args);

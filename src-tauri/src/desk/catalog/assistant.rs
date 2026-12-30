@@ -4,6 +4,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 mod levels;
+mod schedule;
 
 const CLIP: usize = RATE as usize * 12;
 
@@ -106,6 +107,11 @@ impl Desk {
         if op == "assistant_access" {
             return self.services.assistant(member, None);
         }
+        // A local stop must still work with the network down, and advancing
+        // the mixer lease should not make an external request every second.
+        if op == "assistant_clock" {
+            return self.assistant_clock(member, v);
+        }
         if op == "assistant_step" {
             return self.assistant_step(member, v);
         }
@@ -122,6 +128,7 @@ impl Desk {
             "assistant_settings" => self.assistant_settings(None),
             "assistant_setting" if v["approved"] == true => self.assistant_settings(Some(v)),
             "assistant_moves" if v["approved"] == true => self.assistant_moves(v),
+            "assistant_plan" if v["approved"] == true => self.assistant_plan(v),
             _ => bail!("Choose an available assistant action"),
         }
     }
