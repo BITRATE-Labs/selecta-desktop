@@ -22,6 +22,12 @@ export const liveScene =
     state.status={...state.status,state:reason,revision:state.status.revision+1};
   }
   state.takeover=()=>stop("takeover");
+  state.manualPlay=index=>{
+    const d=decks[0],song=songs[index];
+    Object.assign(d,{id:song.id,rev:d.rev+1,marks:song.marks,pos:0,
+      length:300*hz,playing:true,starts:(d.starts??0)+1,fader:1});
+    snap.token++;
+  };
   const close=(a,b)=>Math.abs(a-b)<0.001;
   function check(t){
     const d=decks[t.side];
@@ -127,6 +133,7 @@ export const liveScene =
           state.peak=Math.max(state.peak,state.busy);
           try{
             if(state.held)await new Promise(resolve=>state.release=resolve);
+            if(state.missNext){state.missNext=false;return null;}
             const choice=body.choices[1]??body.choices[0];
             if(!choice)throw Error("No candidate");
             return tool("live_pick",{track:choice.id,why:"Matched tempo",bars:8,transition:"bass_swap"});

@@ -83,8 +83,47 @@ async function checkPlanSize() {
   }
 }
 
+// A later load supersedes an outstanding suggestion. Let the desk reach
+// a known heartbeat before checking for extra calls or unwanted changes.
+async function checkSuggestions() {
+  const tick = (at) =>
+    wait(
+      "document.querySelector('.askLive time')?.textContent===" +
+        JSON.stringify(at),
+    );
+  await boot("member=live-advice&stage");
+  await open();
+  await click(live);
+  await until(on);
+  await e("sim.held=true;sim.manualPlay(4)");
+  await wait("typeof sim.release==='function'");
+  assert.match(await e("sim.votes[0].request"), /without changing playback/);
+  await e("sim.advance(10);sim.manualPlay(8)");
+  await tick("0:10");
+  await e("sim.held=false;sim.release()");
+  await wait("sim.busy===0");
+  await e("sim.advance(10)");
+  await tick("0:20");
+  assert.equal(await e(clock), "Watching the decks");
+  await e("sim.advance(12)");
+  await wait(clock + "?.startsWith('Try ')");
+  const latest = await e("sim.votes.at(-1)");
+  assert.equal(latest.progress.last.length, 2);
+  assert.ok(latest.changes.includes("Deck 1 first reached master"));
+  await e("sim.advance(95)");
+  await tick("2:07");
+  assert.deepEqual(
+    await e("[sim.votes.length,sim.peak,sim.plans.length,writes.length]"),
+    [2, 1, 0, 0],
+  );
+  await click(stop);
+  await until("!(" + on + ")");
+  assert.ok(await e("snap.view.board.decks[0].playing"));
+}
+
 try {
   await install(liveScene);
+  await checkSuggestions();
   await boot("member=live-test&stage");
   await open();
   await click("[data-id=assistant-mode-off]");
@@ -224,8 +263,11 @@ try {
   await size(1440, 900);
   await click(toggle);
   await until("!document.querySelector('.askPanel')");
-  await e("sim.rate=1");
+  // Lose the next model response. The local order still has to finish
+  // the set with no repeat, pause or second approval.
+  await e("sim.missNext=true;sim.rate=1");
   await wait("sim.end!=null || !(" + on + ")", minutes * 9000 + 15000);
+  assert.equal(await e("sim.missNext"), false);
   await wait("!(" + on + ")");
   await e("sim.rate=0");
   await open();

@@ -82,17 +82,22 @@ async function personal() {
   await until(option + ".checked");
   await shot("personal-status");
   await close();
-  await e('enter("owner")');
-  await until("!!" + invite);
+  await e('enter("member")');
   await click("room-library-accept");
   await until("!" + invite);
+  // The owner asks joining DJs. A startup room must not ask its own host.
+  await e('enter("owner")');
+  await delay(450);
+  assert.equal(await e("!!" + invite), false);
   await click("room");
-  await until(option + "?.checked && !!" + find("room-ask-library"));
+  await until("!!" + find("room-ask-library"));
+  await click("room-library");
+  await until(option + "?.checked");
   await shot("owner-and-personal");
   await close();
   assert.deepEqual(
     await e('actions.filter(q=>q.action==="room_share").map(q=>q.room)'),
-    [1, 2],
+    [1, 2, 3],
   );
 }
 

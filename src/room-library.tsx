@@ -56,7 +56,8 @@ export function PersonalLibrary() {
   );
 }
 
-/** The host can invite. Only a local gesture can grant access. */
+/** The owner invites joining DJs, so never gets the question. They share from
+ * the room panel. Only a local gesture can grant access. */
 export function LibraryInvitation({ s, busy }: { s: Snapshot; busy: boolean }) {
   const { room, shared, saving, choose } = useChoice();
   const { access, live, settings } = useRoomFeed();
@@ -64,18 +65,15 @@ export function LibraryInvitation({ s, busy }: { s: Snapshot; busy: boolean }) {
   const [invite, show] = useState(0);
   const ask = settings?.ask_library;
   const ready = !!room && !!s.room?.online && live && desktop();
-  const dj =
-    access === "member" || access === "moderator" || access === "owner";
+  const dj = access === "member" || access === "moderator";
   const playing = s.view.board.decks.some(
     (d) => d.playing && d.owner === s.room?.role,
   );
   useEffect(() => {
     if (!ready || !dj || seen.current === room || ask == null) return;
-    // The owner's creation settings arrive just after the initial roster.
-    if (access === "owner" && !ask) return;
     seen.current = room;
     if (ask && !shared && !playing) show(room);
-  }, [room, ready, dj, access, ask, shared, playing]);
+  }, [room, ready, dj, ask, shared, playing]);
   useEffect(() => {
     if (!ready || !dj || !ask || shared || playing) show(0);
   }, [ready, dj, ask, shared, playing]);
