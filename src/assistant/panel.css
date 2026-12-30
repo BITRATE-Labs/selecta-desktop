@@ -44,6 +44,7 @@ footer:has(> .askToggle) {
   anchor-name: --ask-footer;
 }
 .askPanel {
+  container: ask / size;
   position: fixed;
   position-anchor: --ask-footer;
   z-index: 50;
@@ -394,6 +395,41 @@ footer:has(> .askToggle) {
 @media (prefers-reduced-motion: reduce) {
   .askSpin {
     animation: none;
+  }
+}
+/* Preserve the draft while a short panel needs the space for a decision. */
+@container ask (height < 20rem) or (height < 190px) {
+  .askClear ~ form,
+  .askConfirm ~ form {
+    display: none;
+  }
+  .askClear,
+  .askConfirm {
+    max-height: none;
+    flex-shrink: 1;
+  }
+  .askPanel:has(> .askClear, > .askConfirm) .askLog {
+    padding-block: 0;
+  }
+}
+@container ask (width < 29rem) {
+  .askHeader button {
+    font-size: 3.25cqw;
+  }
+  .askHeader {
+    --action-size: 34px;
+  }
+}
+@container ask (height < 13rem) {
+  .askClear {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .askClear > span {
+    font-size: min(1.3rem, 3.5cqw);
+  }
+  .askClear button {
+    font-size: min(1.2rem, 3.3cqw);
   }
 }
 @media (max-width: 1100px) {

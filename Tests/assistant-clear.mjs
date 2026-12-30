@@ -3,6 +3,43 @@ import { chatControls } from "./assistant-fixture.mjs";
 
 export const clearChat = '.askHeader [aria-label="Clear chat"]';
 
+async function checkCompactPrompt({ e, until, size }) {
+  const reset = await e(
+    "document.documentElement.style.getPropertyValue('--text-scale')",
+  );
+  try {
+    for (const [width, height, scale] of [
+      [760, 400, 2.25],
+      [420, 300, 2.25],
+      [420, 300, 0.8],
+    ]) {
+      await size(width, height);
+      await e(
+        "document.documentElement.style.setProperty('--text-scale', '" +
+          scale +
+          "')",
+      );
+      await until(`(() => {
+        const panel = report('.askPanel'), form = report('.askPanel form');
+        const controls = document.querySelectorAll('.askHeader button, .askClear button');
+        return controls.length === 8 && (!form.height || form.bottom <= panel.bottom)
+          && [...controls].every(b => {
+            const r = b.getBoundingClientRect();
+            return r.right <= panel.right && r.bottom <= panel.bottom
+              && b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+          });
+      })()`);
+    }
+  } finally {
+    await e(
+      "document.documentElement.style.setProperty('--text-scale', " +
+        JSON.stringify(reset) +
+        ")",
+    );
+    await size(760, 432);
+  }
+}
+
 export async function checkClear(desk) {
   const { e, until, shot, call, size } = desk;
   const { q, click, boot, open, toggle } = chatControls(desk);
@@ -49,6 +86,7 @@ export async function checkClear(desk) {
       selector + " remains clickable with a long transcript",
     );
   await shot("assistant-clear");
+  await checkCompactPrompt(desk);
   for (const type of ["keyDown", "keyUp"])
     await call("Input.dispatchKeyEvent", {
       type,
