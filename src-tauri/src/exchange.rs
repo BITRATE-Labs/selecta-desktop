@@ -4,6 +4,7 @@ pub(crate) mod beatport;
 pub(crate) mod leftovers;
 pub mod serato;
 pub mod snapshot;
+pub(crate) mod spotify;
 pub mod virtualdj;
 use anyhow::{Context, Result, bail, ensure};
 use quick_xml::{

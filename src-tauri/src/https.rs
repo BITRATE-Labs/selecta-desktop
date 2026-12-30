@@ -290,7 +290,8 @@ pub fn resume(target: &Url, from: u64, max: usize, sink: &mut dyn Write) -> Resu
 }
 
 /// An unauthenticated GET that follows HTTPS redirects, for public release
-/// files whose integrity the caller checks against a signature.
+/// files whose integrity the caller checks against a signature, and for pages
+/// anyone can open.
 pub fn public_file(target: &Url, max: usize, sink: &mut dyn Write) -> Result<u32> {
     validate(target, None)?;
     #[cfg(windows)]

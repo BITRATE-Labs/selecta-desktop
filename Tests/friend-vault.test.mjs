@@ -222,7 +222,7 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
   }));
   rows[1].privateTrack = true;
   rows[2].nativeRow = "rb:1";
-  rows[2].meta.Location = "spotify:track:" + ref.slice(12);
+  rows[2].meta.SpotifyID = ref.slice(12);
   rows[3].nativeRow = "rb:2";
   rows[3].meta.Location = "unrelated";
   rows[5].vaultEntry = "owned";

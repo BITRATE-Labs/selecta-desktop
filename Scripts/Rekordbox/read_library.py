@@ -57,6 +57,11 @@ def beatport_track(raw, kind):
     return match[1] if match else None
 
 
+def spotify_track(raw):
+    match = re.fullmatch(r"spotify:track:([A-Za-z0-9]{22})", _text(raw))
+    return match[1] if match else None
+
+
 def local_path(raw):
     # Provider locators stay unavailable. They must never be opened as
     # Windows paths, sent to a room or copied into the native cache.
@@ -94,6 +99,7 @@ def build_index(fetch):
             "FileSize SampleRate BitDepth ColorID Commnt Subtitle ISRC AnalysisDataPath ImagePath"):
         code = str(row.ID)
         provider = beatport_track(row.FolderPath, getattr(row, "FileType", None))
+        spotify = spotify_track(row.FolderPath)
         path = local_path(row.FolderPath)
         hidden = str(row.Title).strip().startswith("$A7:v1:")
         name = _text(PureWindowsPath(path).stem) if path else ""
@@ -111,14 +117,14 @@ def build_index(fetch):
             "BitsPerSample":row.BitDepth, "Colour":COLORS.get(str(row.ColorID)),
             "Mix":row.Subtitle, "ISRC":row.ISRC,
             "Kind":PureWindowsPath(path).suffix[1:].upper() if path else "Streaming",
-            "Location":path, "BeatportID":provider,
+            "Location":path, "BeatportID":provider, "SpotifyID":spotify,
         }
         item = {"fields":{k:_text(v) for k,v in tags.items() if v is not None and _text(v)}}
         if code in points:
             item["cues"] = sorted(points[code],key=lambda c:(c["at"],c["key"]))
         if not path:
             item["issue"] = "Find a local copy on Beatport" if provider else "No local audio file in Rekordbox"
-            if hidden and not provider:
+            if hidden and not provider and not spotify:
                 item["issue"] = "Metadata unavailable. Import a Rekordbox XML export or add the music folder."
         items["rb:"+code] = item
         # Keep only the artwork ID for a local track, never an arbitrary path.

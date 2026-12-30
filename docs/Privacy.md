@@ -118,6 +118,10 @@ Signing in is optional. **Connect with SoundCloud** opens the system browser. Th
 
 **Upload privately** sends the title you confirm and a stereo WAV of the selected range straight to SoundCloud. Everything audible in that mix goes with it, including private tracks and live inputs. The app requests private sharing with downloads off. It leaves out paths, the replay, individual source files, track credits and notes. A successful upload is linked locally. Local agents cannot browse these uploads or initiate a transfer.
 
+## Spotify tracks from Rekordbox
+
+Rekordbox hides the title and artist of Spotify tracks. When your linked Rekordbox library has some, Selecta opens each track’s public page on open.spotify.com once to read them. Spotify sees the track and your IP address. It gets no account or library details. The names are saved in the **Data** folder.
+
 ## Beatport sign-in
 
 Signing in is optional. Beatport’s own page opens in a separate window and your username and password go from that page to Beatport. Selecta doesn’t read or save them. It sees the address of each page the window opens, not what’s on the page. The last address carries a one-use code, which Selecta trades for access to your account.

@@ -6,6 +6,7 @@ use other::Reader;
 pub(in crate::desk) use other::{Collection, Kind};
 use std::collections::BTreeMap;
 mod resolve;
+mod spotify;
 mod waiting;
 pub(super) use waiting::Waiting;
 #[cfg(test)]
@@ -70,6 +71,8 @@ pub(crate) struct Source {
     pub pending: Mutex<[Option<u64>; DECKS]>,
     scans: Mutex<VecDeque<resolve::Scan>>,
     pub(super) hashes: offer::Hashes,
+    /// Looking up the names of Spotify tracks.
+    naming: std::sync::atomic::AtomicBool,
 }
 impl Source {
     pub(super) fn originals(&self, link: &Linked) -> Option<Arc<Edition>> {

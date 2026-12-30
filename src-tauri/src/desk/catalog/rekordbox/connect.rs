@@ -171,7 +171,7 @@ impl Desk {
         {
             return Ok(Value::Null);
         }
-        self.import_job(false, || {
+        let report = self.import_job(false, || {
             let progress = |i, n| self.advance_import(i, n);
             let hit = if matches!(method,"connect"|"rebind") && old_stamp.as_deref() == Some(&key) {
                 cached(&self.root, &key, progress)
@@ -201,6 +201,7 @@ impl Desk {
                 }
             };
             let dropped = exchange::leftovers::drop_from(&mut index.items, &mut index.lists);
+            exchange::spotify::apply(&mut index.items, &self.spotify_names());
             let references = exchange::beatport::matching::References::from_items(&index.items);
             let choices=self.data.lock().catalog.beatport.clone();
             index.provider_grids=exchange::beatport::project(&mut index.items,&mut index.lists,&choices,&self.lib.list(),true);
@@ -223,7 +224,9 @@ impl Desk {
                 self.warn("Couldn’t save an offline copy. Check free space.".into());
             }
             Ok(report)
-        })
+        })?;
+        self.find_spotify_names();
+        Ok(report)
     }
     pub(super) fn install_index(&self, edition: Arc<Edition>, explicit: bool) -> Result<()> {
         let _select = self.native.resolving.lock();

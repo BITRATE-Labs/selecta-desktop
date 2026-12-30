@@ -94,6 +94,20 @@ assert masked["rb:8"]["fields"]["AverageBpm"] == "175.0"
 assert "$A7:" not in json.dumps(masked)
 assert "XML" in masked["rb:8"]["issue"]
 
+# Rekordbox hides a Spotify title and artist but keeps the track ID.
+code = "AbCdEfGhIjKlMnOpQrStUv"
+for number, address in [(9, "spotify:track:" + code), (10, "spotify:track:" + code + "?si=ticket"),
+                        (11, "spotify:episode:" + code), (12, "spotify:track:short")]:
+    rows["content"].append({"ID": number, "FileType": 25, "Title": "$A7:v1:abcdef123456",
+                            "ArtistID": 8, "FolderPath": address, "Length": 211})
+streamed = reader["build_index"](fetch)["items"]
+assert streamed["rb:9"]["fields"]["SpotifyID"] == code
+assert "Artist" not in streamed["rb:9"]["fields"]
+assert "XML" not in streamed["rb:9"]["issue"]
+for number in (1, 2, 8, 10, 11, 12):
+    assert "SpotifyID" not in streamed[f"rb:{number}"]["fields"]
+assert "spotify:" not in json.dumps(streamed) and "ticket" not in json.dumps(streamed)
+
 rows["history"] = [
     {"ID": 1, "DateCreated": "2025-06-01", "Attribute": 0},
     {"ID": 2, "DateCreated": "2025-05-19", "Attribute": 1},
