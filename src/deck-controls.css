@@ -56,6 +56,30 @@
 .deck .instruments.withBank:not(:has(.markPads, .helpers)) {
   --tools: 0px;
 }
+
+/* At the narrowest sizes, share extra space between all three groups.
+   Leave each signed, two-digit jump 21px including its button border. */
+@container controls (max-width:240px) {
+  .deck .instruments.withBank:not(:has(.markPads)):has(.helpers) {
+    --space: 1px;
+    --transport-min: 30px;
+    --tools-min: 54px;
+    --outer: calc(var(--transport-min) + var(--tools-min) + 2 * var(--space));
+    --bank-min: calc(4 * 21px + 3px + 6px);
+    padding-inline: clamp(
+      0px,
+      (100cqw - var(--outer) - var(--bank-min))/2,
+      2px
+    );
+    grid-template-columns:
+      minmax(var(--transport-min), var(--transport))
+      minmax(
+        clamp(0px, 100cqw - var(--outer), var(--bank-min)),
+        var(--bank-limit)
+      )
+      minmax(var(--tools-min), var(--tools));
+  }
+}
 .deck:has(.tempoRail) .instruments {
   padding-right: var(--space);
 }

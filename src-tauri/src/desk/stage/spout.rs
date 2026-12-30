@@ -13,6 +13,8 @@ pub(super) use preview::share;
 #[cfg(test)]
 pub(super) use preview::show_in;
 use renderer::run;
+#[cfg(test)]
+pub(super) use sender::Spout;
 use std::{
     cell::Cell,
     ffi::{CString, c_char, c_void},

@@ -47,6 +47,34 @@ window.metrics=()=>[...document.querySelectorAll(".deckColumn .deck")].map(deck=
   };
 });
 `;
+
+async function checkJumpLabels(width, text) {
+  await size(width, Math.round(width * 0.565));
+  await navigate("playing&library=12&text=" + text);
+  await until(
+    "!!document.querySelector('.bank.jump .bankKeys span') && document.documentElement.dataset.textPercent==" +
+      text,
+  );
+  await delay(150);
+  const measurements =
+    await e(`[...document.querySelectorAll(".deck .bank.jump .bankKeys")]
+  .filter(bank=>bank.clientWidth).map(bank=>[...bank.querySelectorAll("button span")].map(label=>({
+    text:label.textContent,
+    clipped:label.scrollWidth>label.clientWidth||!label.clientWidth,
+    size:parseFloat(getComputedStyle(label).fontSize)
+  })))`);
+  assert.ok(measurements.length >= 2, "Need both sides of the mixer");
+  for (const bank of measurements) {
+    assert.equal(bank.length, 8);
+    for (const label of bank)
+      assert.ok(
+        !label.clipped && label.size >= 10,
+        width + " at " + text + "% hides " + label.text,
+      );
+  }
+  if (width === 760) await shot("narrow-jumps");
+}
+
 const failures = [];
 function check(m, label) {
   const expect = (ok, what) => {
@@ -107,6 +135,15 @@ try {
     );
     await shot(label);
   }
+
+  for (const [width, text] of [
+    [700, 100],
+    [720, 225],
+    [760, 100],
+    [814, 160],
+    [900, 100],
+  ])
+    await checkJumpLabels(width, text);
   assert.deepEqual(failures, []);
 } finally {
   await dispose();

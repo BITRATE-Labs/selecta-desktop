@@ -17,7 +17,7 @@ pub(super) struct Sender {
     dead: Cell<bool>,
 }
 
-struct Spout {
+pub(in crate::desk::stage) struct Spout {
     handle: *mut c_void,
     _name: Claim,
 }
@@ -58,9 +58,9 @@ impl Drop for Spout {
 }
 
 impl Spout {
-    fn open(plan: &Plan, device: &ID3D11Device) -> Win<Self> {
-        let claim = Claim::take(plan.name())?;
-        let name = CString::new(plan.name()).unwrap_or_default();
+    pub(in crate::desk::stage) fn open(name: &str, device: &ID3D11Device) -> Win<Self> {
+        let claim = Claim::take(name)?;
+        let name = CString::new(name).map_err(|_| windows::core::Error::from(E_FAIL))?;
         let handle = unsafe { selecta_spout_open(device.as_raw(), name.as_ptr()) };
         if handle.is_null() {
             return Err(E_FAIL.into());
@@ -69,6 +69,10 @@ impl Spout {
             handle,
             _name: claim,
         })
+    }
+
+    pub(in crate::desk::stage) fn send(&self, picture: &ID3D11Texture2D) -> bool {
+        unsafe { selecta_spout_send(self.handle, picture.as_raw()) }
     }
 }
 impl Sender {
@@ -165,7 +169,9 @@ impl Sender {
         };
         unsafe {
             let used = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
-            let spout = sharing.then(|| Spout::open(plan, &device)).transpose()?;
+            let spout = sharing
+                .then(|| Spout::open(plan.name(), &device))
+                .transpose()?;
             let mut state = shared.state.lock();
             state.card = String::from_utf16_lossy(&used.Description)
                 .trim_end_matches('\0')
@@ -210,9 +216,7 @@ impl Sender {
         // Recheck the route after the capture wait. A private thumbnail must
         // not open a Spout connection, even for the last frame of a switch.
         let sent = match &self.spout {
-            Some(spout) if shared.share.load(Ordering::Acquire) => unsafe {
-                selecta_spout_send(spout.handle, picture.as_raw())
-            },
+            Some(spout) if shared.share.load(Ordering::Acquire) => spout.send(picture),
             Some(_) => return Ok(false),
             None => true,
         };

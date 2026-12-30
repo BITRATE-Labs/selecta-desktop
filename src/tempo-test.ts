@@ -32,6 +32,27 @@ function pointer(el: Element, type: string, x = 0, held = false, free = false) {
     }),
   );
 }
+
+async function syntheticDrag<T>(
+  surface: HTMLElement,
+  origin: number,
+  held: () => Promise<T>,
+) {
+  const prior = Object.getOwnPropertyDescriptor(surface, "setPointerCapture");
+  Object.defineProperty(surface, "setPointerCapture", {
+    value: () => {},
+    configurable: true,
+  });
+  try {
+    pointer(surface, "down", origin, true);
+
+    return await held();
+  } finally {
+    if (prior) Object.defineProperty(surface, "setPointerCapture", prior);
+    else Reflect.deleteProperty(surface, "setPointerCapture");
+  }
+}
+
 async function pausedDrag(h: typeof harness) {
   const before = (await h.snap()).view.board.decks[0];
   const surface = find('.wave.detail[data-loaded-id="' + before.id + '"]');
@@ -45,12 +66,8 @@ async function pausedDrag(h: typeof harness) {
     !before.playing && goal < before.length,
     `paused drag setup: playing=${before.playing}, goal=${goal}, length=${before.length}`,
   );
-  Object.defineProperty(surface, "setPointerCapture", {
-    value: () => {},
-    configurable: true,
-  });
-  try {
-    pointer(surface, "down", origin, true);
+
+  return syntheticDrag(surface, origin, async () => {
     pointer(surface, "move", x, true);
     await h.until(
       "paused drag starts",
@@ -69,17 +86,80 @@ async function pausedDrag(h: typeof harness) {
       "paused release restarted motion",
     );
     return { from: before.pos, landed };
-  } finally {
-    Reflect.deleteProperty(surface, "setPointerCapture");
-  }
+  });
 }
-
 function phaseError({ view: { board } }: Snapshot) {
   const beats = board.decks
     .slice(0, 2)
     .map((d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000);
   const diff = beats[0] - beats[1];
   return Math.abs(diff - Math.round(diff));
+}
+
+async function followerDrag(
+  h: typeof harness,
+  mode: string,
+  leader: 0 | 1,
+  i: 0 | 1,
+) {
+  const { snap, until, sleep } = h;
+  const before = (await snap()).view;
+  const d = before.board.decks[i];
+  const surface = find(".wave." + mode + '[data-loaded-id="' + d.id + '"]');
+  const box = surface.getBoundingClientRect();
+  const origin = box.x + box.width * 0.5;
+  const x =
+    mode === "detail"
+      ? origin - 166
+      : Math.round(box.x + box.width * (0.2937 + leader * 0.12 + i * 0.03));
+  const target = Math.round(((x - box.x) / box.width) * d.length);
+
+  await syntheticDrag(surface, origin, async () => {
+    pointer(surface, "move", x, true);
+    await until("held " + mode, (s) => s.view.board.decks[i].jog?.touch);
+    await sleep(65);
+    pointer(surface, "up", x);
+  });
+  const released = (
+    await until(
+      "released " + mode,
+      (s) => !s.view.board.decks[i].jog?.touch && s.view.at > before.at,
+    )
+  ).view;
+  const source = released.board.decks[leader];
+  check(
+    released.board.tempo_master === leader &&
+      released.board.decks
+        .slice(0, 4)
+        .every((d) => d.starts === 1 && d.playing),
+    "changed master or started twice",
+  );
+  const error = Math.abs(
+    source.pos - before.board.decks[leader].pos - (released.at - before.at),
+  );
+  if (i !== leader)
+    check(
+      error < 0.01,
+      "master moved by " + error + " frames on " + mode + " follower drag",
+    );
+  const beats = released.board.decks
+    .slice(0, 4)
+    .map((d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000);
+  const phase = Math.max(
+    ...beats.map((b) =>
+      Math.abs(b - beats[leader] - Math.round(b - beats[leader])),
+    ),
+  );
+  check(phase < 1e-5, "left follower out of phase on " + mode + " " + phase);
+
+  return {
+    mode,
+    master: leader + 1,
+    dragged: i + 1,
+    phase,
+    masterErrorFrames: i !== leader ? error : null,
+    target: mode === "overview" ? target : null,
+  };
 }
 export async function tempoTest(
   name: string,
@@ -214,84 +294,7 @@ export async function tempoTest(
       );
       for (const mode of ["detail", "overview"]) {
         for (const i of [1, 0] as const) {
-          const before = (await snap()).view;
-          const d = before.board.decks[i];
-          const surface = find(
-            ".wave." + mode + '[data-loaded-id="' + d.id + '"]',
-          );
-          const box = surface.getBoundingClientRect();
-          const origin = box.x + box.width * 0.5;
-          const x =
-            mode === "detail"
-              ? origin - 166
-              : Math.round(
-                  box.x + box.width * (0.2937 + leader * 0.12 + i * 0.03),
-                );
-          const target = Math.round(((x - box.x) / box.width) * d.length);
-          Object.defineProperty(surface, "setPointerCapture", {
-            value: () => {},
-            configurable: true,
-          });
-          try {
-            pointer(surface, "down", origin, true);
-            pointer(surface, "move", x, true);
-            await until(
-              "held " + mode,
-              (s) => s.view.board.decks[i].jog?.touch,
-            );
-            await sleep(65);
-            pointer(surface, "up", x);
-          } finally {
-            Reflect.deleteProperty(surface, "setPointerCapture");
-          }
-          const released = (
-            await until(
-              "released " + mode,
-              (s) => !s.view.board.decks[i].jog?.touch && s.view.at > before.at,
-            )
-          ).view;
-          const source = released.board.decks[leader];
-          check(
-            released.board.tempo_master === leader &&
-              released.board.decks
-                .slice(0, 4)
-                .every((d) => d.starts === 1 && d.playing),
-            "changed master or started twice",
-          );
-          const error = Math.abs(
-            source.pos -
-              before.board.decks[leader].pos -
-              (released.at - before.at),
-          );
-          if (i !== leader)
-            check(
-              error < 0.01,
-              "master moved by " +
-                error +
-                " frames on " +
-                mode +
-                " follower drag",
-            );
-          const beats = released.board.decks
-            .slice(0, 4)
-            .map((d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000);
-          const phase = Math.max(
-            ...beats.map((b) =>
-              Math.abs(b - beats[leader] - Math.round(b - beats[leader])),
-            ),
-          );
-          check(
-            phase < 1e-5,
-            "left follower out of phase on " + mode + " " + phase,
-          );
-          observations.push({
-            mode,
-            master: leader + 1,
-            dragged: i + 1,
-            phase,
-            masterErrorFrames: i !== leader ? error : null,
-            target: mode === "overview" ? target : null,
-          });
+          observations.push(await followerDrag(h, mode, leader, i));
         }
       }
     }
@@ -749,14 +752,8 @@ export async function tempoTest(
       const surface = find(".wave." + mode + '[data-loaded-id="' + id + '"]');
       const rect = surface.getBoundingClientRect();
       const origin = rect.x + rect.width / 2;
-      // Browser-generated drag events supply capture. Synthesized events
-      // target this element directly, so stub only the native capture call.
-      Object.defineProperty(surface, "setPointerCapture", {
-        value: () => {},
-        configurable: true,
-      });
-      try {
-        pointer(surface, "down", origin, true);
+
+      await syntheticDrag(surface, origin, async () => {
         if (mode === "detail") {
           pointer(surface, "move", origin - 186, true);
           const moving = await until(
@@ -786,9 +783,7 @@ export async function tempoTest(
           );
         }
         pointer(surface, "up", origin - 41);
-      } finally {
-        Reflect.deleteProperty(surface, "setPointerCapture");
-      }
+      });
       const release = await until(
         "snap follower",
         (s) => !s.view.board.decks[i].jog?.touch && phaseError(s) < 1e-5,

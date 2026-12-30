@@ -897,6 +897,15 @@ footer .zoom button {
     display: none;
   }
 }
+
+@container bank (max-width:114px) {
+  .bank.jump .bankKeys {
+    column-gap: 1px;
+  }
+  .bank.jump .bankKeys button {
+    padding-inline: 0;
+  }
+}
 .loopPads {
   gap: var(--pad-gap);
   min-width: 0;

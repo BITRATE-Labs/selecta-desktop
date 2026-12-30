@@ -131,24 +131,11 @@ fn spout_preview_stays_private_and_program_requires_a_visible_layer() {
 #[test]
 #[ignore = "uses a graphics card and a short-lived test sender on an otherwise idle Spout bus"]
 fn spout_input_preserves_rgba_and_bgra_alpha_on_the_gpu() -> Result<()> {
-    use windows::{
-        Win32::{
-            Foundation::HMODULE,
-            Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*, Dxgi::Common::*},
-        },
-        core::Interface,
+    use crate::desk::stage::spout::Spout;
+    use windows::Win32::{
+        Foundation::HMODULE,
+        Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*, Dxgi::Common::*},
     };
-    unsafe extern "C" {
-        fn selecta_spout_open(device: *mut c_void, name: *const c_char) -> *mut c_void;
-        fn selecta_spout_send(sender: *mut c_void, picture: *mut c_void) -> bool;
-        fn selecta_spout_close(sender: *mut c_void);
-    }
-    struct TestSender(*mut c_void);
-    impl Drop for TestSender {
-        fn drop(&mut self) {
-            unsafe { selecta_spout_close(self.0) }
-        }
-    }
     let mut first = [0u8; 256];
     ensure!(
         unsafe { selecta_spout_list(first.as_mut_ptr().cast(), 1) } == 0,
@@ -169,10 +156,10 @@ fn spout_input_preserves_rgba_and_bgra_alpha_on_the_gpu() -> Result<()> {
         )
     }?;
     let device = device.unwrap();
-    let name = CString::new(format!("Test input {:016x}", rand::random::<u64>()))?;
-    let tx = TestSender(unsafe { selecta_spout_open(device.as_raw(), name.as_ptr()) });
-    ensure!(!tx.0.is_null(), "Cannot open test sender");
-    let rx = Receiver::open(name.to_str()?).unwrap();
+
+    let name = format!("Test input {:016x}", rand::random::<u64>());
+    let tx = Spout::open(&name, &device)?;
+    let rx = Receiver::open(&name).unwrap();
     let mut buf = vec![0; MAX + 4];
     for (format, w, h, pixel, expected) in [
         (
@@ -227,7 +214,7 @@ fn spout_input_preserves_rgba_and_bgra_alpha_on_the_gpu() -> Result<()> {
                 start.elapsed() < Duration::from_secs(4),
                 "Timed out receiving {w} x {h}"
             );
-            assert!(unsafe { selecta_spout_send(tx.0, texture.as_raw()) });
+            assert!(tx.send(&texture));
             if let Ok(Some(n)) = rx.receive(&mut buf)
                 && n == 4 + (width * height * 4) as usize
             {
@@ -241,8 +228,8 @@ fn spout_input_preserves_rgba_and_bgra_alpha_on_the_gpu() -> Result<()> {
             thread::sleep(Duration::from_millis(10));
         }
     }
-    assert!(names().contains(&name.to_str()?.to_owned()));
-    check_live_preview(name.to_str()?)?;
+    assert!(names().contains(&name));
+    check_live_preview(&name)?;
     drop(tx);
     assert_eq!(rx.receive(&mut buf), Err(OFFLINE));
     Ok(())

@@ -290,6 +290,20 @@
     display: none;
   }
 }
+
+@container assist (max-width:63px) {
+  .follow button.sourceButton {
+    width: 17px;
+    padding-inline: 0;
+  }
+  .helpers button.syncSwitch {
+    padding-inline: 0;
+  }
+  .helpers .syncSwitch .toDeck {
+    margin-inline-start: 1px;
+    padding-inline: 0.15em;
+  }
+}
 @container assist (max-width:152px) {
   .byPads:has(.markPads) .helpers :is(.syncSwitch, .lockSwitch) {
     justify-content: center;
@@ -964,7 +978,7 @@
   .trackStatus {
     display: none;
   }
-  .deck .instruments[class] {
+  .deck .instruments:has(.helpers) {
     --tools: 66px;
   }
 }
