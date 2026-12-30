@@ -30,11 +30,13 @@ fn selecta_account(op: &str) -> bool {
             | "profile"
             | "release"
     ) || op.starts_with("friend")
+        || op.starts_with("assistant_")
 }
 
 fn private_request(cmd: &str, v: &Value) -> Option<&'static str> {
     let op = v["op"].as_str().unwrap_or_default();
     Some(match cmd {
+        "discord_activity" => "only the DJ chooses what to share on Discord",
         "soundcloud_connect" => "it signs in to an account",
         "soundcloud_set" => "only the DJ can see private uploads, link a set or send its audio",
         "selecta_vault" | "selecta_send" => {

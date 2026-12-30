@@ -187,10 +187,15 @@ impl<T: Read + Write> Session<T> {
         ensure!(op == FRAME, "Discord closed");
         let msg: Value = serde_json::from_slice(bytes)?;
         ensure!(msg["evt"] != "ERROR", "Discord refused the activity");
-        if msg["evt"] == "READY" && msg["cmd"] == "DISPATCH" {
+        if !self.ready && msg["evt"] == "READY" && msg["cmd"] == "DISPATCH" {
             self.ready = true;
             self.waiting = None;
-        } else if msg["cmd"] == "SET_ACTIVITY" && msg["nonce"] == self.nonce.to_string() {
+        } else if self.ready
+            && msg["cmd"] == "SET_ACTIVITY"
+            && let Some(id) = msg["nonce"].as_str()
+            && matches!(id.as_bytes(), [b'1'..=b'9', ..])
+            && id.parse::<u64>() == Ok(self.nonce)
+        {
             self.waiting = None;
         }
         Ok(())
@@ -236,7 +241,8 @@ impl<T: Read + Write> Session<T> {
         self.nonce += 1;
         set_activity(&mut self.pipe, self.nonce, Some(&a))?;
         self.last = Some((a, now));
-        self.waiting = Some(now);
+        // A new title must not reset the timeout on an unresponsive pipe.
+        self.waiting.get_or_insert(now);
         Ok("connecting")
     }
     fn clear(&mut self) {

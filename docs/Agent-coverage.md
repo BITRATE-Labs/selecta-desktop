@@ -59,6 +59,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `obs_control` | full | `POST /do` at Full, as the app sends it. `watch` is the window's own poll: read `visuals` and `visuals_output` in `GET /state` instead. `output` with `way` (`spout` or `page`), `rate` (30 or 60) or `transparent` chooses who draws the picture. `always` with a `venue` sends it also without OBS. `plugin` opens the page of the OBS plugin. |
 | `audio` | route | `POST /settings` `audio_outputs` (Full), without a microphone. |
 | `voice_key` | refused | Only the DJ chooses how to talk in voice chat. |
+| `discord_activity` | refused | Only the DJ chooses whether to show a room or track on Discord. |
 | `local_audio` | full | `POST /do` at Full, as the app sends it. Turning on `mic` or `miccue` is refused: only the DJ opens a microphone. |
 | `desktop_cue` | full | `POST /do` at Full, as the app sends it. |
 | `desktop_cue_level` | full | `POST /do` at Full, as the app sends it. |

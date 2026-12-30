@@ -69,8 +69,9 @@ test("routes exist, selectors exist, full rows reach the desk, refusals say why"
           "agent_bridge",
           // A profile switch can change accounts, preferences and the active library.
           "profiles",
-          // Only the DJ can configure a broadcast or put the desk on air.
+          // Only the DJ can broadcast or share activity on Discord.
           "broadcast",
+          "discord_activity",
           "camera",
           // Only the DJ chooses playlists and music to transfer to an account.
           "selecta_send",

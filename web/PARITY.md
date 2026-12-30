@@ -280,6 +280,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `vrdex_sets` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `stems` | never | Stems. Needs Selecta for Windows. |
 | `updates` | never | The website updates itself. |
+| `discord_activity` | never | Room activity uses a local connection to Discord for Windows. |
 | `usage_settings` | never | Custom PostHog destinations are only available on Windows. |
 | `usage_set` | never | Custom PostHog destinations are only available on Windows. |
 | `feature_set` | never | The website is a release build; it has no development features. |
@@ -339,7 +340,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Audio devices and video | `audio` `audio_devices` `desktop_cue` `desktop_cue_level` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` `stage_shown` | The page supports authorized stereo sinks or separate pairs. ASIO, line inputs, OpenVR and OBS need the desktop. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `selecta_send` `selecta_vault` `vrdex` `vrdex_picture` `vrdex_sets` | Desktop account commands stay on Windows. A browser build with the [Vault worker](README.md#optional-browser-vault) uses its own approval and transfer controls for the DJ’s personal music. A separately approved read-only browser visit to a computer works without Vault or permanent pairing. |
 | Stems | `stems` `stem_cache`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
-| App shell | `updates` `usage_settings` `usage_set` `features` `feature_set` `build` `privacy_page` `repository_page` `log` `diagnostics` `display` `pick_native`, direct `caption` | About Selecta shows the version and links to release notes and GitHub. The site updates itself. Diagnostics are available on Windows. |
+| App shell | `updates` `discord_activity` `usage_settings` `usage_set` `features` `feature_set` `build` `privacy_page` `repository_page` `log` `diagnostics` `display` `pick_native`, direct `caption` | About Selecta shows the version and links to release notes and GitHub. The site updates itself. Diagnostics are available on Windows. |
 
 ## Parity table
 

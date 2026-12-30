@@ -323,6 +323,10 @@ fn secrets_and_raising_access_are_refused_at_every_level() {
     use Level::*;
     for level in [Watch, Play, Full] {
         for (cmd, v) in [
+            (
+                "discord_activity",
+                json!({"preferences":{"enabled":true,"tracks":true},"confirm":true}),
+            ),
             ("soundcloud_connect", json!({})),
             ("selecta", json!({"op": "connect"})),
             ("selecta", json!({"op": "sign_in"})),
