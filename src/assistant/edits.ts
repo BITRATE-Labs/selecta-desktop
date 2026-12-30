@@ -114,12 +114,7 @@ async function editFolder(
   );
 }
 
-async function rearrange(
-  desk: Desk,
-  a: Args,
-  approve: Approval,
-  substitute: boolean,
-) {
+function selectedRow(desk: Desk, a: Args, substitute: boolean) {
   only(
     a,
     substitute ? "action playlist position track" : "action playlist from to",
@@ -127,7 +122,7 @@ async function rearrange(
   const current = () => editable(desk, a.playlist);
   const list = current(),
     before = signature(list);
-  const { key, name, ids } = list;
+  const { name, ids } = list;
   const from = count(substitute ? a.position : a.from, 1, ids.length) - 1;
   const to = substitute ? from : count(a.to, 1, ids.length) - 1;
   const source = desk.dir.read().track(ids[from]);
@@ -141,6 +136,58 @@ async function rearrange(
   const title = substitute
     ? `Replace track ${from + 1} in “${name}”`
     : `Move track ${from + 1} to ${to + 1} in “${name}”`;
+  return { current, list, before, from, to, row, source, other, title };
+}
+
+type Selection = ReturnType<typeof selectedRow>;
+function undoRow(desk: Desk, selection: Selection, replacement?: string) {
+  const { current, list, from, to, row, title } = selection;
+  const { key, ids } = list;
+  const after = current(),
+    saved = signature(after);
+  if (after.ids[to] === (replacement ?? ids[from]) && after.rows?.[to]) {
+    offerUndo({
+      text: title,
+      undo: async () => {
+        desk.account.valid();
+        requireThat(signature(current()) === saved, stale);
+        await send(
+          "playlist",
+          replacement
+            ? {
+                action: "substitute",
+                key,
+                index: to,
+                row: after.rows?.[to],
+                id: replacement,
+                replacement: ids[from],
+                allow_duplicates: true,
+              }
+            : {
+                action: "place",
+                key,
+                id: ids[from],
+                row,
+                from: to,
+                anchor: anchor(after, from, to < from),
+              },
+        );
+        await desk.read().reload();
+      },
+    });
+  }
+}
+
+async function rearrange(
+  desk: Desk,
+  a: Args,
+  approve: Approval,
+  substitute: boolean,
+) {
+  const selection = selectedRow(desk, a, substitute);
+  const { current, list, before, from, to, row, source, other, title } =
+    selection;
+  const { key, name, ids } = list;
   let replacement: string | undefined;
   if (substitute) {
     requireThat(
@@ -197,39 +244,7 @@ async function rearrange(
     });
   }
   await refresh(desk);
-  const after = current(),
-    saved = signature(after);
-  if (after.ids[to] === (replacement ?? ids[from]) && after.rows?.[to]) {
-    offerUndo({
-      text: title,
-      undo: async () => {
-        desk.account.valid();
-        requireThat(signature(current()) === saved, stale);
-        await send(
-          "playlist",
-          replacement
-            ? {
-                action: "substitute",
-                key,
-                index: to,
-                row: after.rows?.[to],
-                id: replacement,
-                replacement: ids[from],
-                allow_duplicates: true,
-              }
-            : {
-                action: "place",
-                key,
-                id: ids[from],
-                row,
-                from: to,
-                anchor: anchor(after, from, to < from),
-              },
-        );
-        await desk.read().reload();
-      },
-    });
-  }
+  undoRow(desk, selection, replacement);
   return receipt(
     substitute
       ? `Replaced track ${from + 1} in “${name}” with ${nameOf(other)}`
@@ -237,6 +252,128 @@ async function rearrange(
   );
 }
 
+async function createList(
+  desk: Desk,
+  a: Args,
+  approve: Approval,
+  folder: boolean,
+) {
+  only(a, folder ? "action name" : "action name tracks");
+  const name = word(a.name, 120);
+  const rows = a.tracks ? selected(desk, a.tracks) : [];
+  await approve({
+    kind: "change",
+    title: `Create ${folder ? "folder" : "playlist"} “${name}”`,
+    lines: rows.map(nameOf),
+  });
+  unchanged(desk, rows);
+  const ids = await Promise.all(rows.map((t) => exactId(t.id)));
+  unchanged(desk, rows);
+  await send("playlist", {
+    action: folder ? "folder_new" : "create",
+    name,
+    ids,
+  });
+  await refresh(desk);
+  return receipt(
+    `Created ${folder ? "folder" : "playlist"} “${name}”${rows.length ? " with " + rows.length + " tracks" : ""}`,
+  );
+}
+
+type ListEdit = {
+  desk: Desk;
+  a: Args;
+  approve: Approval;
+  list: Playlist;
+  validate: () => void;
+};
+async function insertTracks(
+  { desk, a, approve, list, validate }: ListEdit,
+  enqueue: boolean,
+) {
+  const { name } = list;
+  only(a, enqueue ? "tracks" : "action playlist tracks position");
+  const at =
+    a.position == null
+      ? undefined
+      : count(a.position, 1, list.ids.length + 1) - 1;
+  const songs = selected(desk, a.tracks);
+  await approve({
+    kind: "change",
+    title: `Add to “${name}”` + (at == null ? "" : ` at position ${at + 1}`),
+    lines: [...songs.map(nameOf), "Skip tracks already in the list."],
+  });
+  validate();
+  unchanged(desk, songs);
+  const inserted = await addRows(
+    list,
+    songs,
+    at == null ? undefined : anchor(list, at),
+    "skip",
+  );
+  return `Added ${inserted.length} of ${songs.length} to “${name}”`;
+}
+async function removeTracks({ desk, a, approve, list, validate }: ListEdit) {
+  const { name } = list,
+    { dir } = desk;
+  only(a, "action playlist positions");
+  const positions = items(a.positions).map(
+    (n) => count(n, 1, list.ids.length) - 1,
+  );
+  requireThat(new Set(positions).size === positions.length);
+  const rows: [number, string][] = positions.map((i) => [i, list.ids[i]]);
+  const lines = rows.map(([i, id]) => {
+    const t = dir.read().track(id);
+    requireThat(t, "Choose visible tracks from the playlist.");
+    return `${i + 1}. ${nameOf(t)}`;
+  });
+  await approve({ kind: "delete", title: `Remove from “${name}”`, lines });
+  validate();
+  await removeRows(list, rows);
+  return `Removed ${rows.length} from “${name}”`;
+}
+async function fileList({ desk, a, approve, list, validate }: ListEdit) {
+  const { name, key } = list,
+    { dir } = desk;
+  only(a, "action playlist folder");
+  const find = () =>
+    a.folder === "root"
+      ? { key: "", name: "My playlists" }
+      : dir.read().folders.find((f) => f.key === dir.folders.read(a.folder));
+  const folder = find();
+  requireThat(folder, "Look up the folder in playlists first.");
+  await approve({
+    kind: "change",
+    title: `Move “${name}”`,
+    lines: ["To " + folder.name],
+  });
+  validate();
+  requireThat(find()?.name === folder.name, stale);
+  await moveTo(key, folder.key);
+  return `Moved “${name}” to “${folder.name}”`;
+}
+async function renameOrDelete(
+  { a, approve, list, validate }: ListEdit,
+  action: "rename" | "delete",
+) {
+  const { key, name } = list;
+  requireThat(key !== queueKey, "Keep the built-in queue.");
+  const remove = action === "delete";
+  only(a, remove ? "action playlist" : "action playlist name");
+  const next = remove ? name : word(a.name, 120);
+  await approve({
+    kind: remove ? "delete" : "change",
+    title: (remove ? "Delete" : "Rename") + ` “${name}”`,
+    lines: remove
+      ? [`${list.ids.length} entries. Audio files stay in the library.`]
+      : ["New name: " + next],
+  });
+  validate();
+  await send("playlist", { action, key, name: next });
+  return remove
+    ? `Deleted playlist “${name}”`
+    : `Renamed “${name}” to “${next}”`;
+}
 export async function editList(
   desk: Desk,
   a: Args,
@@ -258,114 +395,33 @@ export async function editList(
         "add",
         "remove",
       ]);
-  const { dir } = desk;
   if (action === "rename_folder" || action === "delete_folder")
     return editFolder(desk, a, approve, action === "delete_folder");
   if (action === "substitute" || action === "reorder")
     return rearrange(desk, a, approve, action === "substitute");
-  if (action === "create" || action === "create_folder") {
-    const folder = action === "create_folder";
-    only(a, folder ? "action name" : "action name tracks");
-    const name = word(a.name, 120);
-    const rows = a.tracks ? selected(desk, a.tracks) : [];
-    await approve({
-      kind: "change",
-      title: `Create ${folder ? "folder" : "playlist"} “${name}”`,
-      lines: rows.map(nameOf),
-    });
-    unchanged(desk, rows);
-    const ids = await Promise.all(rows.map((t) => exactId(t.id)));
-    unchanged(desk, rows);
-    await send("playlist", {
-      action: folder ? "folder_new" : "create",
-      name,
-      ids,
-    });
-    await refresh(desk);
-    return receipt(
-      `Created ${folder ? "folder" : "playlist"} “${name}”${rows.length ? " with " + rows.length + " tracks" : ""}`,
-    );
-  }
+  if (action === "create" || action === "create_folder")
+    return createList(desk, a, approve, action === "create_folder");
   const current = () => (enqueue ? queue(desk) : editable(desk, a.playlist));
   const list = current(),
-    before = signature(list),
-    { key, name } = list;
+    before = signature(list);
   const validate = () => {
     desk.account.valid();
     requireThat(before === signature(current()), stale);
   };
   let message: string;
-  if (action === "add") {
-    only(a, enqueue ? "tracks" : "action playlist tracks position");
-    const at =
-      a.position == null
-        ? undefined
-        : count(a.position, 1, list.ids.length + 1) - 1;
-    const songs = selected(desk, a.tracks);
-    await approve({
-      kind: "change",
-      title: `Add to “${name}”` + (at == null ? "" : ` at position ${at + 1}`),
-      lines: [...songs.map(nameOf), "Skip tracks already in the list."],
-    });
-    validate();
-    unchanged(desk, songs);
-    const inserted = await addRows(
-      list,
-      songs,
-      at == null ? undefined : anchor(list, at),
-      "skip",
-    );
-    message = `Added ${inserted.length} of ${songs.length} to “${name}”`;
-  } else if (action === "remove") {
-    only(a, "action playlist positions");
-    const positions = items(a.positions).map(
-      (n) => count(n, 1, list.ids.length) - 1,
-    );
-    requireThat(new Set(positions).size === positions.length);
-    const rows: [number, string][] = positions.map((i) => [i, list.ids[i]]);
-    const lines = rows.map(([i, id]) => {
-      const t = dir.read().track(id);
-      requireThat(t, "Choose visible tracks from the playlist.");
-      return `${i + 1}. ${nameOf(t)}`;
-    });
-    await approve({ kind: "delete", title: `Remove from “${name}”`, lines });
-    validate();
-    await removeRows(list, rows);
-    message = `Removed ${rows.length} from “${name}”`;
-  } else if (action === "move") {
-    only(a, "action playlist folder");
-    const find = () =>
-      a.folder === "root"
-        ? { key: "", name: "My playlists" }
-        : dir.read().folders.find((f) => f.key === dir.folders.read(a.folder));
-    const folder = find();
-    requireThat(folder, "Look up the folder in playlists first.");
-    await approve({
-      kind: "change",
-      title: `Move “${name}”`,
-      lines: ["To " + folder.name],
-    });
-    validate();
-    requireThat(find()?.name === folder.name, stale);
-    await moveTo(key, folder.key);
-    message = `Moved “${name}” to “${folder.name}”`;
-  } else {
-    requireThat(key !== queueKey, "Keep the built-in queue.");
-    const remove = action === "delete";
-    only(a, remove ? "action playlist" : "action playlist name");
-    const next = remove ? name : word(a.name, 120);
-    await approve({
-      kind: remove ? "delete" : "change",
-      title: (remove ? "Delete" : "Rename") + ` “${name}”`,
-      lines: remove
-        ? [`${list.ids.length} entries. Audio files stay in the library.`]
-        : ["New name: " + next],
-    });
-    validate();
-    await send("playlist", { action, key, name: next });
-    message = remove
-      ? `Deleted playlist “${name}”`
-      : `Renamed “${name}” to “${next}”`;
+  const edit = { desk, a, approve, list, validate };
+  switch (action) {
+    case "add":
+      message = await insertTracks(edit, enqueue);
+      break;
+    case "remove":
+      message = await removeTracks(edit);
+      break;
+    case "move":
+      message = await fileList(edit);
+      break;
+    default:
+      message = await renameOrDelete(edit, action);
   }
   await refresh(desk);
   return receipt(message);

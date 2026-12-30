@@ -139,6 +139,50 @@ export function peopleTools(desk: Desk, links: string[]) {
     await ensureCurrent(c);
     return friendRecipient(c.person);
   }
+  async function copyFriendLink(approve: Approval) {
+    const { link } = await read();
+    requireThat(link, "Create a friend link in your Selecta profile first.");
+    await approve({
+      kind: "change",
+      title: "Copy your friend link?",
+      lines: ["Replaces the clipboard on this computer."],
+    });
+    requireThat((await read()).link === link, stale);
+    await navigator.clipboard.writeText(
+      "https://trackselecta.com/friend/" + link,
+    );
+    return receipt("Copied your friend link.");
+  }
+  async function request(c: Choice, approve: Approval) {
+    requireThat(
+      c.kind === "room" || c.kind === "link",
+      "Choose a DJ in the room or paste a Selecta friend link.",
+    );
+    const to = await resolve(c);
+    requireThat(
+      !to.state || to.state === "new",
+      "Check your friends and pending requests first.",
+    );
+    await approve({
+      kind: "change",
+      title: "Send a friend request?",
+      lines: [
+        address(to.displayName, to.memberId),
+        ...(to.contact ? ["In this room as " + to.contact.name] : []),
+      ],
+    });
+    if (c.kind === "room") {
+      requireThat(stillHere(desk.read().s.room, c.contact), stale);
+      await account.ask("friend_room_request", {
+        args: { card: c.contact.card, memberId: to.memberId },
+      });
+    } else {
+      requireThat("code" in to.proof);
+      await account.ask("friend_request", { code: to.proof.code });
+    }
+    void refreshFriends();
+    return receipt("Sent a friend request to " + label(to.displayName) + ".");
+  }
   async function manage(a: Args, approve: Approval) {
     requireFriends(true);
     only(a, "action person");
@@ -149,51 +193,9 @@ export function peopleTools(desk: Desk, links: string[]) {
       "remove",
       "copy_link",
     ] as const);
-    if (action === "copy_link") {
-      const { link } = await read();
-      requireThat(link, "Create a friend link in your Selecta profile first.");
-      await approve({
-        kind: "change",
-        title: "Copy your friend link?",
-        lines: ["Replaces the clipboard on this computer."],
-      });
-      requireThat((await read()).link === link, stale);
-      await navigator.clipboard.writeText(
-        "https://trackselecta.com/friend/" + link,
-      );
-      return receipt("Copied your friend link.");
-    }
+    if (action === "copy_link") return copyFriendLink(approve);
     const c = chosen.read(a.person);
-    if (action === "request") {
-      requireThat(
-        c.kind === "room" || c.kind === "link",
-        "Choose a DJ in the room or paste a Selecta friend link.",
-      );
-      const to = await resolve(c);
-      requireThat(
-        !to.state || to.state === "new",
-        "Check your friends and pending requests first.",
-      );
-      await approve({
-        kind: "change",
-        title: "Send a friend request?",
-        lines: [
-          address(to.displayName, to.memberId),
-          ...(to.contact ? ["In this room as " + to.contact.name] : []),
-        ],
-      });
-      if (c.kind === "room") {
-        requireThat(stillHere(desk.read().s.room, c.contact), stale);
-        await account.ask("friend_room_request", {
-          args: { card: c.contact.card, memberId: to.memberId },
-        });
-      } else {
-        requireThat("code" in to.proof);
-        await account.ask("friend_request", { code: to.proof.code });
-      }
-      void refreshFriends();
-      return receipt("Sent a friend request to " + label(to.displayName) + ".");
-    }
+    if (action === "request") return request(c, approve);
     const removal = action === "remove";
     requireThat(c.kind === "friend" || c.kind === "incoming");
     requireThat(

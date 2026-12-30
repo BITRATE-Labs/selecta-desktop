@@ -112,7 +112,7 @@ async function moves(
     );
   }
 }
-export async function load(desk: Desk, a: Args, approve: Approval) {
+async function prepareLoad(desk: Desk, a: Args, approve: Approval) {
   only(a, "tracks decks phrasesBeforeDrop playTogether");
   const refs = items(a.tracks, 4),
     tracks = desk.dir.selection(refs);
@@ -157,6 +157,14 @@ export async function load(desk: Desk, a: Args, approve: Approval) {
         empty(i) && same(original[n], desk.read().s.view.board.decks[i]),
     ) && refs.every((ref, n) => desk.dir.track(ref).path === tracks[n].path),
     stale,
+  );
+  return { sides, tracks, original, files, points, play };
+}
+export async function load(desk: Desk, a: Args, approve: Approval) {
+  const { sides, tracks, original, files, points, play } = await prepareLoad(
+    desk,
+    a,
+    approve,
   );
   for (const [n, i] of sides.entries()) {
     desk.account.valid();
@@ -238,11 +246,7 @@ function currentDrop(desk: Desk, side: Side, deck: Deck) {
   if (deck.marks.drop > 0) return deck.marks.drop;
 }
 
-export async function drops(desk: Desk, a: Args, approve: Approval) {
-  only(a, "action decks phrasesBeforeDrop");
-  const action = oneOf(a.action, ["compare", "cue", "start"]);
-  const sides = items(a.decks, 8).map(sideOf);
-  requireThat(new Set(sides).size === sides.length, "Choose each deck once.");
+async function dropCheck(desk: Desk, sides: Side[]) {
   const originals = sides.map((i) => ready(desk, i));
   const targets = await Promise.all(
     originals.map(async (d, n) => {
@@ -298,6 +302,14 @@ export async function drops(desk: Desk, a: Args, approve: Approval) {
       tempo: bpm(desk.read().s.view.board, side),
     };
   }
+  return { originals, targets, sample };
+}
+export async function drops(desk: Desk, a: Args, approve: Approval) {
+  only(a, "action decks phrasesBeforeDrop");
+  const action = oneOf(a.action, ["compare", "cue", "start"]);
+  const sides = items(a.decks, 8).map(sideOf);
+  requireThat(new Set(sides).size === sides.length, "Choose each deck once.");
+  const { originals, targets, sample } = await dropCheck(desk, sides);
   const rows = sides.map((_, n) => sample(n));
   if (action === "compare") {
     requireThat(a.phrasesBeforeDrop == null);
@@ -312,11 +324,7 @@ export async function drops(desk: Desk, a: Args, approve: Approval) {
   const phrases = count(a.phrasesBeforeDrop ?? 1, 0, 8);
   const positions = dropPositions(rows, phrases);
   const start = action === "start";
-  for (const [n, i] of sides.entries()) {
-    if (rows[n].playing) manual(i, "pause");
-    manual(i, "seek");
-    if (start) manual(i, "play");
-  }
+  requireManual(sides, rows, start);
   const names = sides.map((i) => i + 1).join(", ");
   const label = (sides.length === 1 ? "deck " : "decks ") + names;
   const lines = sides.map(
@@ -418,6 +426,18 @@ export async function drops(desk: Desk, a: Args, approve: Approval) {
   };
 }
 
+function requireManual(
+  sides: Side[],
+  rows: { playing: boolean }[],
+  start: boolean,
+) {
+  for (const [n, i] of sides.entries()) {
+    if (rows[n].playing) manual(i, "pause");
+    manual(i, "seek");
+    if (start) manual(i, "play");
+  }
+}
+
 function playingDecks(desk: Desk) {
   const state = desk.read();
   return state.shown.filter(
@@ -456,6 +476,26 @@ async function pauseAll(desk: Desk, approve: Approval) {
   );
 }
 
+function controlValue(op: string, d: Deck, a: Args) {
+  if (op === "unload")
+    requireThat(!d.playing, "Pause the track before ejecting it.");
+  const simple = ["play", "pause", "unload", "return_cue"].includes(op);
+  if (simple) requireThat(a.value === undefined);
+  if (simple) return 0;
+  switch (op) {
+    case "seek": {
+      const at = frames(a.value);
+      requireThat(at < d.length, "Seek within the track.");
+      return at;
+    }
+    case "pitch":
+      return numberIn(a.value, -d.range, d.range);
+    case "sync":
+      return count(a.value, 0, 1);
+    default:
+      return numberIn(a.value, 0, op === "fader" ? 1 : 2);
+  }
+}
 export async function control(desk: Desk, a: Args, approve: Approval) {
   only(a, "deck action value");
   if (a.deck === "all") {
@@ -479,20 +519,7 @@ export async function control(desk: Desk, a: Args, approve: Approval) {
     "pitch",
   ]);
   manual(side, op);
-  if (op === "unload")
-    requireThat(!d.playing, "Pause the track before ejecting it.");
-  const simple = ["play", "pause", "unload", "return_cue"].includes(op);
-  if (simple) requireThat(a.value === undefined);
-  const value = simple
-    ? 0
-    : op === "seek"
-      ? frames(a.value)
-      : op === "pitch"
-        ? numberIn(a.value, -d.range, d.range)
-        : op === "sync"
-          ? count(a.value, 0, 1)
-          : numberIn(a.value, 0, op === "fader" ? 1 : 2);
-  requireThat(op !== "seek" || value < d.length, "Seek within the track.");
+  const value = controlValue(op, d, a);
   if (
     (op === "seek" && !d.playing && Math.abs(d.pos - value) <= 3) ||
     (op === "pause" && !d.playing) ||
@@ -508,7 +535,7 @@ export async function control(desk: Desk, a: Args, approve: Approval) {
     };
   const change =
     op.replaceAll("_", " ") +
-    (simple
+    (a.value === undefined
       ? ""
       : op === "seek"
         ? " to " + seconds(value) + "s"
@@ -565,6 +592,31 @@ async function swap(desk: Desk, p: Pair, next: boolean) {
     next_beat: next,
   });
 }
+
+function transitionPoints(
+  a: Args,
+  { a: from, b: to }: Pair,
+  transition: string,
+) {
+  const at = frames(a.sourceAt),
+    value = frames(a.targetAt);
+  requireThat(
+    from.playing &&
+      !to.playing &&
+      !from.loop_out &&
+      !to.loop_out &&
+      at > from.pos &&
+      at < from.length &&
+      value < to.length,
+    "Choose a playing source, an upcoming point and a paused incoming deck.",
+  );
+  if (transition === "bass_swap")
+    requireThat(
+      (at - from.pos) / hz <= 120,
+      "Choose a point within the next two minutes.",
+    );
+  return { at, value };
+}
 export async function mix(
   desk: Desk,
   a: Args,
@@ -599,23 +651,7 @@ export async function mix(
     await swap(desk, p, true);
     return receipt("Bass swap requested from " + pair);
   }
-  const at = frames(a.sourceAt),
-    value = frames(a.targetAt);
-  requireThat(
-    from.playing &&
-      !to.playing &&
-      !from.loop_out &&
-      !to.loop_out &&
-      at > from.pos &&
-      at < from.length &&
-      value < to.length,
-    "Choose a playing source, an upcoming point and a paused incoming deck.",
-  );
-  if (transition === "bass_swap")
-    requireThat(
-      (at - from.pos) / hz <= 120,
-      "Choose a point within the next two minutes.",
-    );
+  const { at, value } = transitionPoints(a, p, transition);
   const title = `Align ${pair}`;
   lines.push(
     `${seconds(at)}s → ${seconds(value)}s`,

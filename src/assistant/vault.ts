@@ -100,6 +100,99 @@ export function vaultTools(desk: Desk) {
     requireThat(dir.read().permitted(file.row.id), stale);
     return file;
   }
+
+  async function follow(a: Args, approve: Approval, add: boolean) {
+    only(a, "action playlist");
+    const list = dir.list(a.playlist);
+    requireThat(
+      list.key !== "mine-queue" && dir.read().personal.has(list.key),
+      "Choose an unlocked local playlist.",
+    );
+    if (add)
+      requireThat(
+        account.has("playlists:write"),
+        "Sign in with playlist editing enabled.",
+      );
+    await approve({
+      kind: "change",
+      title: add ? "Sync this playlist?" : "Stop syncing this playlist?",
+      lines: [
+        list.name,
+        add
+          ? "Uploads eligible tracks and keeps the playlist up to date."
+          : "Existing copies stay in the Vault.",
+      ],
+    });
+    requireThat(dir.list(a.playlist) === list, stale);
+    active(add);
+    await chooseVault(
+      add ? { playlists: [list.key] } : { unfollow: [list.key] },
+    );
+    valid();
+    return receipt(
+      (add ? "Following " : "Stopped following ") + label(list.name) + ".",
+    );
+  }
+
+  type Confirm = (names: string[]) => Promise<void>;
+  async function upload(a: Args, question: Confirm) {
+    only(a, "action tracks");
+    const songs = items(a.tracks, 50).map((t) => dir.track(t));
+    requireThat(songs.every(playable), "Choose local files.");
+    const ids = await Promise.all(songs.map((s) => exactId(s.id)));
+    const review = await vaultCall<Review>(ctx, "review", { ids });
+    requireThat(
+      review.ready.length > 0,
+      "No eligible new files. They may already be in your Vault.",
+    );
+    const allowed = review.ready.map((t) => t.id);
+    await question(
+      review.ready.map((t) => label(t.name) + " · " + size(t.size)),
+    );
+    const current = dir.selection(a.tracks);
+    requireThat(
+      current.every((s, i) => s.id === songs[i].id && playable(s)) &&
+        allowed.every((id) => dir.read().permitted(id)),
+      stale,
+    );
+    active(true);
+    await chooseVault({ uploads: allowed });
+    return allowed.length;
+  }
+  async function download(a: Args, question: Confirm) {
+    only(a, "action files");
+    const files = items(a.files, 50)
+      .map(get)
+      .filter((f) => !f.row.here);
+    requireThat(files.length, "Those files are already on this computer.");
+    const unique = [...new Map(files.map((f) => [f.row.entry, f])).values()];
+    await question(
+      unique.map(
+        (f) =>
+          nameOf(f.song) +
+          " · " +
+          size(f.row.size) +
+          (f.mine ? "" : " · Shared copy"),
+      ),
+    );
+    const shelf = await currentShelf(ctx);
+    const latest = new Map(
+      shelf.folders.flatMap((f) =>
+        f.entries.map((row) => [row.entry, row] as const),
+      ),
+    );
+    requireThat(
+      unique.every(
+        (f) =>
+          dir.read().permitted(f.row.id) &&
+          latest.get(f.row.entry)?.id === f.row.id,
+      ),
+      stale,
+    );
+    active();
+    await chooseVault({ downloads: unique.map((f) => f.row.entry) });
+    return unique.length;
+  }
   async function transfer(a: Args, approve: Approval) {
     const action = oneOf(a.action, [
       "upload",
@@ -149,39 +242,8 @@ export function vaultTools(desk: Desk) {
       valid();
       return receipt(pause ? "Vault sync paused." : "Vault sync resumed.");
     }
-    if (action === "follow" || action === "unfollow") {
-      only(a, "action playlist");
-      const list = dir.list(a.playlist);
-      requireThat(
-        list.key !== "mine-queue" && dir.read().personal.has(list.key),
-        "Choose an unlocked local playlist.",
-      );
-      const add = action === "follow";
-      if (add)
-        requireThat(
-          account.has("playlists:write"),
-          "Sign in with playlist editing enabled.",
-        );
-      await approve({
-        kind: "change",
-        title: add ? "Sync this playlist?" : "Stop syncing this playlist?",
-        lines: [
-          list.name,
-          add
-            ? "Uploads eligible tracks and keeps the playlist up to date."
-            : "Existing copies stay in the Vault.",
-        ],
-      });
-      requireThat(dir.list(a.playlist) === list, stale);
-      active(add);
-      await chooseVault(
-        add ? { playlists: [list.key] } : { unfollow: [list.key] },
-      );
-      valid();
-      return receipt(
-        (add ? "Following " : "Stopped following ") + label(list.name) + ".",
-      );
-    }
+    if (action === "follow" || action === "unfollow")
+      return follow(a, approve, action === "follow");
     const up = action === "upload";
     const paused = () => active(up).plan.paused || vaultState().sessionPaused;
     const note = paused() ? ["Sync is paused. These transfers will wait."] : [];
@@ -191,64 +253,7 @@ export function vaultTools(desk: Desk) {
         title: up ? "Upload to your Vault?" : "Download to this computer?",
         lines: [...names, ...note],
       });
-    let count = 0;
-    if (up) {
-      only(a, "action tracks");
-      const songs = items(a.tracks, 50).map((t) => dir.track(t));
-      requireThat(songs.every(playable), "Choose local files.");
-      const ids = await Promise.all(songs.map((s) => exactId(s.id)));
-      const review = await vaultCall<Review>(ctx, "review", { ids });
-      requireThat(
-        review.ready.length > 0,
-        "No eligible new files. They may already be in your Vault.",
-      );
-      const allowed = review.ready.map((t) => t.id);
-      await question(
-        review.ready.map((t) => label(t.name) + " · " + size(t.size)),
-      );
-      const current = dir.selection(a.tracks);
-      requireThat(
-        current.every((s, i) => s.id === songs[i].id && playable(s)) &&
-          allowed.every((id) => dir.read().permitted(id)),
-        stale,
-      );
-      active(true);
-      await chooseVault({ uploads: allowed });
-      count = allowed.length;
-    } else {
-      only(a, "action files");
-      const files = items(a.files, 50)
-        .map(get)
-        .filter((f) => !f.row.here);
-      requireThat(files.length, "Those files are already on this computer.");
-      const unique = [...new Map(files.map((f) => [f.row.entry, f])).values()];
-      await question(
-        unique.map(
-          (f) =>
-            nameOf(f.song) +
-            " · " +
-            size(f.row.size) +
-            (f.mine ? "" : " · Shared copy"),
-        ),
-      );
-      const shelf = await currentShelf(ctx);
-      const latest = new Map(
-        shelf.folders.flatMap((f) =>
-          f.entries.map((row) => [row.entry, row] as const),
-        ),
-      );
-      requireThat(
-        unique.every(
-          (f) =>
-            dir.read().permitted(f.row.id) &&
-            latest.get(f.row.entry)?.id === f.row.id,
-        ),
-        stale,
-      );
-      active();
-      await chooseVault({ downloads: unique.map((f) => f.row.entry) });
-      count = unique.length;
-    }
+    const count = up ? await upload(a, question) : await download(a, question);
     return receipt(
       "Queued " +
         count +

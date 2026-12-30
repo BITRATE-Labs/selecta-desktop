@@ -48,6 +48,12 @@ const social =
     friends:[{...pal,mode:"off",override:null,incoming:"off"}]};
   const record=(req)=>{writes.push(req);return req;};
   const crate={id:"cloud-001",ownerId:member,name:"Test crate",itemCount:0,revision:4,items:[],targets:[],canManage:true};
+  if(ask.has("lockedCrate")){
+    const ref={kind:"file",fileId:"test-file"};
+    Object.assign(crate,{groupId:"test-group",itemCount:1,
+      items:[{ref,entryId:"test-row",groupEntryId:"test-instance",fileSha:songs[2].id,sizeBytes:1000,position:0,available:true}],
+      targets:[{ref,title:songs[2].title,artist:songs[2].artist}]});
+  }
   bridge.invoke=async(cmd,a)=>{
     if(cmd!=="request")return original(cmd,a);
     const r=a.req;
@@ -204,6 +210,16 @@ try {
   await boot("readOnly");
   await rightClick(".waveName");
   assert.equal(await e("!!" + q(menu)), false);
+  await boot("lockedCrate");
+  await open();
+  await send(
+    "Which tracks are in this list?",
+    'tool("cloud_playlists",{action:"list"}),tool("cloud_playlists",{action:"contents",playlist:"c1"}),final("Checked the list.")',
+  );
+  await done("Checked the list.");
+  assert.deepEqual(await e("asked.at(-1).context.results.at(-1).result.rows"), [
+    { position: 1, unavailable: true },
+  ]);
   await boot("cloud");
   await open();
   // Routine management runs immediately. Granting access and removals still ask.

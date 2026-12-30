@@ -83,6 +83,23 @@ async function read(desk: Desk) {
     },
   );
 }
+
+function checkValue(
+  row: Awaited<ReturnType<typeof read>>[number],
+  value: unknown,
+) {
+  const before = row.value;
+  requireThat(
+    scalar(value) &&
+      typeof value === typeof before &&
+      (!row.values || row.values.includes(value)) &&
+      (typeof value !== "number" ||
+        (Number.isFinite(value) &&
+          value >= (row.min ?? -Infinity) &&
+          value <= (row.max ?? Infinity))),
+    "Choose one of the listed values.",
+  );
+}
 export function settingTools(desk: Desk) {
   const seen = new Map<string, unknown>();
   return async (write: boolean, a: Args, approve: Approval) => {
@@ -122,16 +139,7 @@ export function settingTools(desk: Desk) {
     );
     const before = row.value;
     requireThat(seen.get(key) === before, stale);
-    requireThat(
-      scalar(value) &&
-        typeof value === typeof before &&
-        (!row.values || row.values.includes(value)) &&
-        (typeof value !== "number" ||
-          (Number.isFinite(value) &&
-            value >= (row.min ?? -Infinity) &&
-            value <= (row.max ?? Infinity))),
-      "Choose one of the listed values.",
-    );
+    checkValue(row, value);
     if (value === before) return { result: { unchanged: true, key, value } };
     await approve({
       kind: "change",

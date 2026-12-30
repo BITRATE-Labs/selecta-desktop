@@ -5,6 +5,7 @@ import {
   readViewers,
   type Summary,
   type Viewer,
+  type Playlist,
 } from "../selecta-data";
 import { shareable, sync } from "../selecta-sync";
 import { address } from "../share-contacts";
@@ -43,7 +44,7 @@ export function cloudLists(desk: Desk, people: People) {
     count: s.itemCount,
     mine: s.owner === member,
   });
-  async function browse(a: Args) {
+  function selection(a: Args) {
     only(a, "action kind group query after");
     const prior = a.after ? cursors.read(a.after) : undefined;
     const kind =
@@ -53,6 +54,10 @@ export function cloudLists(desk: Desk, people: People) {
     const group = prior?.group ?? (a.group ? groups.read(a.group) : undefined);
     const query = prior?.query ?? (a.query ? normalize(word(a.query)) : "");
     const cursor = prior?.cursor ?? null;
+    return { kind, group, query, cursor };
+  }
+  async function browse(a: Args) {
+    const { kind, group, query, cursor } = selection(a);
     const next = (more: string | null) =>
       more ? cursors.show({ kind, cursor: more, group, query }) : null;
     if (kind === "groups" && !group) {
@@ -113,6 +118,66 @@ export function cloudLists(desk: Desk, people: People) {
       result: { completed: summary, ...describe(cloud) },
     };
   }
+  function contents(a: Args, current: Playlist) {
+    only(a, "action playlist offset limit");
+    const view = page(current.items, a);
+    const local = dir.read();
+    return {
+      result: {
+        ...view,
+        name: label(current.name),
+        rows: view.rows.map((row, i) => {
+          if (row.fileSha && !local.permitted(row.fileSha))
+            return { position: view.offset + i + 1, unavailable: true };
+          const song = local.track(row.fileSha);
+          return {
+            position: view.offset + i + 1,
+            title: label(row.title),
+            artist: label(row.artist),
+            ...(song && { track: dir.tracks.show(song.id) }),
+          };
+        }),
+      },
+    };
+  }
+
+  async function listViewers(a: Args, crateId: string) {
+    only(a, "action playlist after");
+    const more = a.after ? cursors.read(a.after) : undefined;
+    if (more)
+      requireThat(more.kind === "viewers" && more.playlist === crateId, stale);
+    const view = readViewers(
+      await ask("friend_viewers", { crateId, cursor: more?.cursor ?? null }),
+    );
+    return {
+      result: {
+        rows: view.rows.map((row) => ({
+          viewer: viewers.show({ ...row, playlist: crateId }),
+          name: label(row.name),
+          role: row.role,
+        })),
+        next: view.cursor
+          ? cursors.show({
+              kind: "viewers",
+              playlist: crateId,
+              cursor: view.cursor,
+            })
+          : null,
+      },
+    };
+  }
+
+  async function currentList(ref: unknown) {
+    const saved = lists.read(ref);
+    const crateId = saved.id;
+    const current = readPlaylist(await ask("get", { crateId }), crateId);
+    requireThat(
+      current.revision === saved.revision && saved.name === current.name,
+      stale,
+    );
+    return current;
+  }
+
   return async (a: Args, approve: Approval) => {
     requireThat(
       account.has("playlists:read"),
@@ -128,65 +193,14 @@ export function cloudLists(desk: Desk, people: People) {
     ] as const);
     if (action === "list") return browse(a);
     if (action === "sync") return publish(a, approve);
-    const saved = lists.read(a.playlist);
-    const crateId = saved.id;
-    const current = readPlaylist(await ask("get", { crateId }), crateId);
-    requireThat(
-      current.revision === saved.revision && saved.name === current.name,
-      stale,
-    );
-    if (action === "contents") {
-      only(a, "action playlist offset limit");
-      const view = page(current.items, a);
-      const local = dir.read();
-      return {
-        result: {
-          ...view,
-          name: label(current.name),
-          rows: view.rows.map((row, i) => {
-            const song = local.track(row.fileSha);
-            return {
-              position: view.offset + i + 1,
-              title: label(row.title),
-              artist: label(row.artist),
-              ...(song && { track: dir.tracks.show(song.id) }),
-            };
-          }),
-        },
-      };
-    }
+    const current = await currentList(a.playlist);
+    const crateId = current.id;
+    if (action === "contents") return contents(a, current);
     requireThat(
       current.owner === member && current.canManage && !current.groupId,
       "Only the owner can manage access to this playlist.",
     );
-    if (action === "viewers") {
-      only(a, "action playlist after");
-      const more = a.after ? cursors.read(a.after) : undefined;
-      if (more)
-        requireThat(
-          more.kind === "viewers" && more.playlist === crateId,
-          stale,
-        );
-      const view = readViewers(
-        await ask("friend_viewers", { crateId, cursor: more?.cursor ?? null }),
-      );
-      return {
-        result: {
-          rows: view.rows.map((row) => ({
-            viewer: viewers.show({ ...row, playlist: crateId }),
-            name: label(row.name),
-            role: row.role,
-          })),
-          next: view.cursor
-            ? cursors.show({
-                kind: "viewers",
-                playlist: crateId,
-                cursor: view.cursor,
-              })
-            : null,
-        },
-      };
-    }
+    if (action === "viewers") return listViewers(a, crateId);
     requireThat(
       account.has("playlists:write"),
       "Sign in with playlist editing enabled.",
