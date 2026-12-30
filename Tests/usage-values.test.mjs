@@ -21,6 +21,8 @@ const tree = path.join(temp, "tree");
 const values = (at, text) =>
   writeFileSync(path.join(at, ".env.production.local"), text);
 const env = { ...process.env, [region]: "", [token]: "" };
+// Keep the fixture and its build script out of the caller’s checkout and index.
+for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
 const load = (at, args = "", given = {}) =>
   spawnSync(
     "pwsh",
@@ -37,7 +39,7 @@ test(
   () => {
     try {
       const git = (...args) =>
-        execFileSync("git", ["-C", main, ...args], { stdio: "pipe" });
+        execFileSync("git", ["-C", main, ...args], { stdio: "pipe", env });
       mkdirSync(main);
       git("init", "-q");
       git(
