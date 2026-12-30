@@ -106,6 +106,17 @@ assert "Artist" not in streamed["rb:9"]["fields"]
 assert "XML" not in streamed["rb:9"]["issue"]
 for number in (1, 2, 8, 10, 11, 12):
     assert "SpotifyID" not in streamed[f"rb:{number}"]["fields"]
+rows["content"].extend([
+    {"ID": 13, "FileType": 22, "Title": "Tide", "ArtistID": 2, "FolderPath": "tidal:tracks:123456", "Length": 211},
+    {"ID": 14, "FileType": 22, "Title": "Tide", "ArtistID": 2, "FolderPath": "tidal:tracks:123456?token=ticket"},
+    {"ID": 15, "FileType": 22, "Title": "Tide", "ArtistID": 2, "FolderPath": "tidal:tracks:0123"},
+])
+streamed = reader["build_index"](fetch)["items"]
+assert streamed["rb:13"]["fields"]["TIDALID"] == "123456"
+assert streamed["rb:13"]["fields"]["Artist"] == "Selecta Lab"
+for number in (1, 2, 9, 14, 15):
+    assert "TIDALID" not in streamed[f"rb:{number}"]["fields"]
+assert "tidal:" not in json.dumps(streamed)
 assert "spotify:" not in json.dumps(streamed) and "ticket" not in json.dumps(streamed)
 
 rows["history"] = [

@@ -73,7 +73,7 @@ fn parts(path: &Path) -> [PathBuf; 3] {
 pub fn fingerprint(db: &Path) -> Result<String> {
     let mut hash = Sha256::new();
     // A new number reads the library again, for fields the saved index lacks:
-    // v7 includes Spotify track IDs.
+    // v7 includes Spotify and TIDAL track IDs.
     hash.update(b"second-rise-catalog-v7");
     hash.update(db.as_os_str().as_encoded_bytes());
     // Opening the application can change the shared-memory read marks.

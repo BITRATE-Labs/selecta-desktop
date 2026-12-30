@@ -12,6 +12,7 @@ import {
   missingHistory,
   stillOffered,
   missingTracks,
+  type Answers,
   type Borrowed,
   type Friends,
   type FriendClient,
@@ -31,6 +32,7 @@ type Session = {
   pending?: Promise<void>;
   stale?: boolean;
   proof?: string;
+  answers?: Answers;
 };
 type AccessState = {
   session?: Session;
@@ -283,6 +285,7 @@ function useOffers(
         value.friends,
         missing,
         stop.signal,
+        (session.answers ??= new Map()),
       ).then(
         (next) => {
           if (stop.signal.aborted) return;

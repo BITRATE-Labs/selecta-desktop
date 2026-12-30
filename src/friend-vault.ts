@@ -292,17 +292,38 @@ export function missingTracks(lib: Library) {
   return missing;
 }
 
+// A library change asks for every row again. Large streaming playlists would
+// repeat dozens of requests, so keep each answer, also a miss, for a while.
+export type Answers = Map<string, { copyId: string | null; until: number }>;
+const KEEP_ANSWER = 600_000;
+
 export async function findFriendCopies(
   client: FriendClient,
   people: Friend[],
   missing: Map<string, Reference>,
   signal: AbortSignal,
+  answers: Answers = new Map(),
+  now = Date.now(),
 ) {
   const result = new Map<string, Borrowed>();
   for (const friend of people) {
     if (friend.incoming === "off") continue;
-    const rows = [...missing.entries()].filter(([id]) => !result.has(id));
     const ownerId = friend.memberId;
+    const key = (reference: Reference) =>
+      JSON.stringify([ownerId, friend.incoming, reference]);
+    const accept = (id: string, reference: Reference, copyId: string | null) =>
+      copyId &&
+      result.set(id, {
+        target: { ownerId, copyId, reference },
+        from: friend.displayName,
+      });
+    const rows = [...missing.entries()].filter(([id, reference]) => {
+      if (result.has(id)) return false;
+      const known = answers.get(key(reference));
+      if (!known || known.until <= now) return true;
+      accept(id, reference, known.copyId);
+      return false;
+    });
     for (let i = 0; i < rows.length; i += 16) {
       signal.throwIfAborted();
       const part = rows.slice(i, i + 16);
@@ -313,12 +334,9 @@ export async function findFriendCopies(
       });
       if (matches.length !== part.length) throw Error("Refresh friend access.");
       part.forEach(([id, reference], j) => {
-        const copyId = matches[j];
-        if (copyId)
-          result.set(id, {
-            target: { ownerId, copyId, reference },
-            from: friend.displayName,
-          });
+        const copyId = matches[j] ?? null;
+        answers.set(key(reference), { copyId, until: now + KEEP_ANSWER });
+        accept(id, reference, copyId);
       });
     }
   }

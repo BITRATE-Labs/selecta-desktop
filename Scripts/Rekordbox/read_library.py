@@ -62,6 +62,11 @@ def spotify_track(raw):
     return match[1] if match else None
 
 
+def tidal_track(raw):
+    match = re.fullmatch(r"tidal:tracks?:([1-9][0-9]{0,18})", _text(raw))
+    return match[1] if match else None
+
+
 def local_path(raw):
     # Provider locators stay unavailable. They must never be opened as
     # Windows paths, sent to a room or copied into the native cache.
@@ -118,6 +123,7 @@ def build_index(fetch):
             "Mix":row.Subtitle, "ISRC":row.ISRC,
             "Kind":PureWindowsPath(path).suffix[1:].upper() if path else "Streaming",
             "Location":path, "BeatportID":provider, "SpotifyID":spotify,
+            "TIDALID":tidal_track(row.FolderPath),
         }
         item = {"fields":{k:_text(v) for k,v in tags.items() if v is not None and _text(v)}}
         if code in points:

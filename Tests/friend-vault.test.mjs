@@ -213,6 +213,7 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
     file(9),
     file(10),
     "waiting:33",
+    "rb:3",
   ].map((id) => ({
     id,
     unavailable: "missing",
@@ -222,17 +223,21 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
   }));
   rows[1].privateTrack = true;
   rows[2].nativeRow = "rb:1";
+  rows[2].title = "Second";
   rows[2].meta.SpotifyID = ref.slice(12);
   rows[3].nativeRow = "rb:2";
   rows[3].meta.Location = "unrelated";
   rows[5].vaultEntry = "owned";
+  rows[7].nativeRow = "rb:3";
+  rows[7].title = "Third";
+  rows[7].meta.TIDALID = "123456";
   const missing = missingTracks(
     library(rows, {
       playlists: [{ key: "p", ids: [ref, ref, rows[1].id, file(9), file(10)] }],
-      linked: { lists: [{ key: "link", ids: ["rb:1", "rb:2"] }] },
+      linked: { lists: [{ key: "link", ids: ["rb:1", "rb:2", "rb:3"] }] },
     }),
   );
-  assert.deepEqual([...missing.keys()], [ref, "rb:1", file(9)]);
+  assert.deepEqual([...missing.keys()], [ref, "rb:1", file(9), "rb:3"]);
   assert.deepEqual(missing.get(ref), {
     artist: "Fixture",
     title: "Test (Club)",
@@ -242,18 +247,27 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
   const client = {
     async request(op, { ownerId, references }) {
       calls.push([op, ownerId, references.length]);
-      return ownerId === "b" ? ["x", null, null] : ["y", null];
+      return ownerId === "b" ? ["x", null, null, null] : ["y", null, "z"];
     },
   };
   const people = ["off", "matches", "browse"].map((incoming, i) => ({
     incoming,
     memberId: "abc"[i],
   }));
-  const result = await findFriendCopies(client, people, missing, signal);
-  assert.deepEqual(calls, [
-    ["match", "b", 3],
-    ["match", "c", 2],
-  ]);
+  const answers = new Map();
+  const find = (now) =>
+    findFriendCopies(client, people, missing, signal, answers, now);
+  const result = await find(0);
+  const asked = [
+    ["match", "b", 4],
+    ["match", "c", 3],
+  ];
+  assert.deepEqual(calls, asked);
+  assert.deepEqual(await find(599_999), result);
+  assert.deepEqual(calls, asked);
+  await find(600_000);
+  assert.deepEqual(calls, [...asked, ...asked]);
+  assert.equal(result.get("rb:3").target.copyId, "z");
   assert.equal(result.get(ref).target.copyId, "x");
   assert.deepEqual(result.get("rb:1").target, {
     ownerId: "c",
