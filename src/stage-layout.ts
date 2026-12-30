@@ -258,17 +258,7 @@ export function defaultWaveBackground(style: string) {
   return style === "mix" || style === "stream" ? 0 : 1;
 }
 
-function waveform(z: RawZone, content: Content, at: Report) {
-  const deck = deckFor(z, at);
-  const beats = z.beats ?? (content === "deck" ? 8 : 16);
-  if (!finite(beats) || beats < 2 || beats > 64)
-    at("beats must be between 2 and 64.");
-  const scroll = z.scroll ?? "left";
-  if (scroll !== "left" && scroll !== "down")
-    at('scroll must be "left" or "down".');
-  const waveStyle = z.waveStyle ?? "standard";
-  if (waveStyle !== "standard" && waveStyle !== "stream" && waveStyle !== "mix")
-    at('waveStyle must be "standard", "stream" or "mix".');
+function waveStack(z: RawZone, at: Report) {
   const { waveBackground, waveRows = 2, waveAlign = "fill" } = z;
   if (!whole(waveRows) || waveRows < 1 || waveRows > 8)
     at("waveRows must be a whole number from 1 to 8.");
@@ -280,13 +270,29 @@ function waveform(z: RawZone, content: Content, at: Report) {
   )
     at("waveBackground must be between 0 and 1.");
   return {
+    waveBackground: waveBackground as number | undefined,
+    waveRows: whole(waveRows) ? waveRows : 2,
+    waveAlign: waveAlign as Zone["waveAlign"],
+  };
+}
+
+function waveform(z: RawZone, content: Content, at: Report) {
+  const deck = deckFor(z, at);
+  const beats = z.beats ?? (content === "deck" ? 8 : 16);
+  if (!finite(beats) || beats < 2 || beats > 64)
+    at("beats must be between 2 and 64.");
+  const scroll = z.scroll ?? "left";
+  if (scroll !== "left" && scroll !== "down")
+    at('scroll must be "left" or "down".');
+  const waveStyle = z.waveStyle ?? "standard";
+  if (waveStyle !== "standard" && waveStyle !== "stream" && waveStyle !== "mix")
+    at('waveStyle must be "standard", "stream" or "mix".');
+  return {
     deck,
     beats: finite(beats) ? beats : 16,
     scroll: scroll === "down" ? "down" : "left",
     waveStyle: waveStyle as Zone["waveStyle"],
-    waveBackground: waveBackground as number | undefined,
-    waveRows: whole(waveRows) ? waveRows : 2,
-    waveAlign: waveAlign as Zone["waveAlign"],
+    ...waveStack(z, at),
   } as const;
 }
 
@@ -433,15 +439,25 @@ function colour(z: RawZone, content: Content, at: Report) {
   return typeof color === "string" ? color : "#000000";
 }
 
+function layerVisibility(z: RawZone, at: Report) {
+  if (z.bypassed !== undefined && typeof z.bypassed !== "boolean")
+    at("bypassed must be true or false.");
+  if (z.id === "dmx" && z.bypassed === true)
+    at("The reserved DMX strip cannot be hidden.");
+  return {
+    ...(z.bypassed === true && { bypassed: true }),
+    ...(z.bypassed === true &&
+      (z.sceneHidden === true || z.sceneHidden === "intro") && {
+        sceneHidden: z.sceneHidden as true | "intro",
+      }),
+  };
+}
 function layer(z: RawZone, at: Report) {
   const blend = z.blend ?? "normal",
     opacity = z.opacity ?? 1,
     opacityBand = z.opacityBand ?? "off",
     opacityDepth = z.opacityDepth ?? defaultOpacityDepth;
-  if (z.bypassed !== undefined && typeof z.bypassed !== "boolean")
-    at("bypassed must be true or false.");
-  if (z.id === "dmx" && z.bypassed === true)
-    at("The reserved DMX strip cannot be hidden.");
+  const visibility = layerVisibility(z, at);
   if (!blends.includes(blend as Zone["blend"]))
     at("blend must be normal, screen, add or multiply.");
   if (!finite(opacity) || opacity < 0 || opacity > 1)
@@ -451,11 +467,7 @@ function layer(z: RawZone, at: Report) {
   if (!finite(opacityDepth) || opacityDepth < 0 || opacityDepth > 1)
     at("opacityDepth must be between 0 and 1.");
   return {
-    ...(z.bypassed === true && { bypassed: true }),
-    ...(z.bypassed === true &&
-      (z.sceneHidden === true || z.sceneHidden === "intro") && {
-        sceneHidden: z.sceneHidden as true | "intro",
-      }),
+    ...visibility,
     blend: blend as Zone["blend"],
     // The draft keeps the fader position while the layer is hidden.
     opacity: z.bypassed ? 0 : (opacity as number),
@@ -550,6 +562,13 @@ function meters(z: RawZone, at: Report) {
   };
 }
 
+function roomCode(z: RawZone, content: Content, at: Report) {
+  if (content !== "room-code") return {};
+  if (z.join !== undefined && typeof z.join !== "boolean")
+    at("join must be true or false.");
+  return { join: z.join === true };
+}
+
 function readZone(
   z: RawZone,
   name: string,
@@ -559,12 +578,7 @@ function readZone(
 ): Zone | undefined {
   const r = readRect(z, w, h, at);
   const { rotate, flip, content } = readContent(z, at);
-  if (
-    content === "room-code" &&
-    z.join !== undefined &&
-    typeof z.join !== "boolean"
-  )
-    at("join must be true or false.");
+  const invitation = roomCode(z, content, at);
   const wave = waveform(z, content, at);
   const piece = strip(z, content, at);
   const labels = captions(z, content, at);
@@ -595,7 +609,7 @@ function readZone(
     flip: flip as Zone["flip"],
     inset: finite(inset) ? inset : 6,
     content,
-    ...(content === "room-code" && { join: z.join === true }),
+    ...invitation,
     ...wave,
     ...piece,
     ...labels,
@@ -680,20 +694,12 @@ export function uprightPillars<T extends RawZone>(
   });
 }
 
-/** Throws an Error listing every problem, one per line. */
-export function parseLayout(input: unknown): Layout {
-  const problems: string[] = [];
-  const bad = (s: string) => void problems.push(s);
-  if (!input || typeof input !== "object" || Array.isArray(input))
-    throw Error("The layout is not a JSON object.");
-  const o = input as Record<string, unknown>;
-  const { w, h } = layoutSize(o, bad);
-  const { background, deckColors } = palette(o, bad);
-  if (o.shaderLogo !== undefined && typeof o.shaderLogo !== "boolean")
-    bad("shaderLogo must be true or false.");
-  const sceneMix = o.sceneMix;
-  if (sceneMix !== undefined && !validSceneMix(sceneMix))
-    bad("Unknown scene transitions, glitches or timing.");
+function layoutZones(
+  o: Record<string, unknown>,
+  w: number,
+  h: number,
+  bad: Report,
+) {
   const zones: Zone[] = [];
   const ids = new Set<string>();
   if (!Array.isArray(o.zones) || !o.zones.length || o.zones.length > 64)
@@ -715,6 +721,29 @@ export function parseLayout(input: unknown): Layout {
       const zone = readZone(z, name, w, h, at);
       if (zone) zones.push(zone);
     });
+  return zones;
+}
+
+function validateScene(o: Record<string, unknown>, bad: Report) {
+  if (o.shaderLogo !== undefined && typeof o.shaderLogo !== "boolean")
+    bad("shaderLogo must be true or false.");
+  const sceneMix = o.sceneMix;
+  if (sceneMix !== undefined && !validSceneMix(sceneMix))
+    bad("Unknown scene transitions, glitches or timing.");
+  return sceneMix;
+}
+
+/** Throws an Error listing every problem, one per line. */
+export function parseLayout(input: unknown): Layout {
+  const problems: string[] = [];
+  const bad = (s: string) => void problems.push(s);
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw Error("The layout is not a JSON object.");
+  const o = input as Record<string, unknown>;
+  const { w, h } = layoutSize(o, bad);
+  const { background, deckColors } = palette(o, bad);
+  const sceneMix = validateScene(o, bad);
+  const zones = layoutZones(o, w, h, bad);
   if (problems.length) throw Error(problems.join("\n"));
   return {
     name: typeof o.name === "string" ? o.name : "layout",

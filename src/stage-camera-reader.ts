@@ -14,6 +14,12 @@ export class FrameReader {
     this.limit = limit;
     this.heartbeatBytes = heartbeatBytes;
   }
+  private beginPicture() {
+    const size = new DataView(this.header.buffer).getUint32(0);
+    if (size > this.limit) throw Error("Wrong camera picture size");
+    if (size) this.picture = new Uint8Array(size);
+    return size;
+  }
   /** The newest complete picture, null for none, undefined if nothing ended. */
   push(chunk: Uint8Array): Uint8Array<ArrayBuffer> | null | undefined {
     let newest: Uint8Array<ArrayBuffer> | null | undefined;
@@ -30,12 +36,7 @@ export class FrameReader {
         // of a still scene. It must not replace that picture or a clear.
         if (this.picture.length !== this.heartbeatBytes) newest = this.picture;
         this.picture = undefined;
-      } else {
-        const size = new DataView(this.header.buffer).getUint32(0);
-        if (size > this.limit) throw Error("Wrong camera picture size");
-        if (size) this.picture = new Uint8Array(size);
-        else newest = null;
-      }
+      } else if (!this.beginPicture()) newest = null;
     }
     return newest;
   }

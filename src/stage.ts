@@ -327,6 +327,40 @@ function limitClear(t: number) {
   ctx.restore();
 }
 const gaps = document.createElement("canvas");
+// Both a code and the packed lighting channel must drop with stale or replayed data.
+function recentLiveReport(t: number) {
+  return packet?.review === undefined && t - heardAt < 250 ? packet : undefined;
+}
+
+function drawLights(report: Packet | undefined, t: number) {
+  // Lighting is video data. Apply after fades, logos and flash limiting,
+  // only to the live packed output, never a layout draft or a replay.
+  if (
+    venue === "orbit" &&
+    !embedded &&
+    !test &&
+    report?.dmx &&
+    program.current &&
+    supportsDmx(program.current.layout)
+  )
+    drawDmx(ctx, report.dmx, t, true);
+}
+
+function drawOutputs(t: number) {
+  const report = recentLiveReport(t);
+  // Draw after the limiter so no earlier frame can retain a revoked code.
+  if (
+    venue === "simple" &&
+    program.current?.layout.streamPreset &&
+    report?.listenerCode
+  )
+    drawListenerLink(ctx, report.listenerCode, report.listenerJoin, t, music);
+  if (!test && packet?.logo?.mark !== false)
+    cornerMark(ctx, program.current?.layout ?? layout!, t, music);
+  drawLights(report, t);
+  encode?.(canvas, t - performance.timeOrigin);
+}
+
 function paint() {
   if (!visibleMonitor) return;
   if (!frozen) animation = requestAnimationFrame(paint);
@@ -335,31 +369,7 @@ function paint() {
   if (drawPicture(t)) {
     if (clear) limitClear(t);
     else limitFlashing(t);
-    // Draw after the limiter so no earlier frame can retain a revoked code.
-    if (
-      venue === "simple" &&
-      program.current?.layout.streamPreset &&
-      packet?.listenerCode &&
-      packet.review === undefined &&
-      t - heardAt < 250
-    )
-      drawListenerLink(ctx, packet.listenerCode, packet.listenerJoin, t, music);
-    if (!test && packet?.logo?.mark !== false)
-      cornerMark(ctx, program.current?.layout ?? layout!, t, music);
-    // Lighting is video data. Apply after fades, logos and flash limiting,
-    // only to the live packed output, never a layout draft or a replay.
-    if (
-      venue === "orbit" &&
-      !embedded &&
-      !test &&
-      packet?.dmx &&
-      packet.review === undefined &&
-      t - heardAt < 250 &&
-      program.current &&
-      supportsDmx(program.current.layout)
-    )
-      drawDmx(ctx, packet.dmx, t, true);
-    encode?.(canvas, t - performance.timeOrigin);
+    drawOutputs(t);
   }
   paints++;
   reportPaint(t);
@@ -504,10 +514,20 @@ function drawPicture(t: number): boolean {
 function showsInput(zone: Layout["zones"][number]) {
   return zone.content === "spout" && !zone.bypassed && zone.opacity > 0;
 }
-function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
-  const active = program.current;
-  const { w, h } = scene;
-  const { width, height } = canvas;
+function spoutFrameFor(scene: Layout) {
+  return spout.read(
+    !demo &&
+      !test &&
+      (live || (monitor && !!previewKey)) &&
+      (scene.zones.some(showsInput) ||
+        !!program.outgoing?.layout.zones.some(showsInput)),
+    monitor ? previewKey : undefined,
+  );
+}
+
+function frameState(t: number, scene: Layout, windowFrame?: ImageBitmap) {
+  const { w } = scene;
+  const { width } = canvas;
   const p = packet;
   if (p && !monitor) tracks.rank(p, t);
   const deck = tracks.deckViews(p, t, frame);
@@ -520,19 +540,12 @@ function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
       master: p.master ?? 1,
       cross: p.cross ?? 0.5,
     });
-  const state = {
+  return {
     clear,
     performance: preview,
     monitorScale: embedded ? Math.min(1, width / w) : undefined,
     windowFrame,
-    spoutFrame: spout.read(
-      !demo &&
-        !test &&
-        (live || (monitor && !!previewKey)) &&
-        (scene.zones.some(showsInput) ||
-          !!program.outgoing?.layout.zones.some(showsInput)),
-      monitor ? previewKey : undefined,
-    ),
+    spoutFrame: spoutFrameFor(scene),
     frame,
     t,
     count: p?.count ?? 0,
@@ -540,13 +553,17 @@ function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
     deck,
     test,
   };
+}
+
+function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
+  const active = program.current;
+  const { w, h } = scene;
+  const { width, height } = canvas;
+  const state = frameState(t, scene, windowFrame);
   if (active) {
     const alpha = program.mix();
     const old = program.outgoing;
-    const grant =
-      live && p?.review === undefined && t - heardAt < 250
-        ? p?.roomLayers?.[venue]
-        : undefined;
+    const grant = live ? recentLiveReport(t)?.roomLayers?.[venue] : undefined;
     const roomCode = monitor
       ? privateCode
       : codeForTake(grant, program.revision);

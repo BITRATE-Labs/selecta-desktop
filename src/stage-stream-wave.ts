@@ -120,6 +120,43 @@ function head(ctx: Ctx, w: number, h: number) {
   ctx.fill();
 }
 
+// A stream preset shares the playing layer's visibility across the whole stack.
+function streamCredits(layout: Layout, zone: Zone) {
+  if (zone.titles === "never") return "none";
+  if (
+    !layout.streamPreset ||
+    zone.id !== "Waveform1" ||
+    zone.waveStyle !== "mix"
+  )
+    return "caption";
+  const credits = layout.zones.find(
+    (z) =>
+      z.id === "Playing1" && z.content === "deck" && z.display === "playing",
+  );
+  return credits &&
+    !credits.bypassed &&
+    credits.opacity > 0 &&
+    credits.titles !== "never"
+    ? "inline"
+    : "none";
+}
+
+function inlineCredit(
+  ctx: Ctx,
+  d: DeckView,
+  w: number,
+  row: number,
+  layout: Layout,
+) {
+  if (!d.title?.trim()) return;
+  ctx.save();
+  const width = w * 0.43;
+  const height = Math.min(w * 0.05, row);
+  ctx.translate(w * 0.035, (row - height) / 2);
+  nowPlaying(ctx, [d], width, height, layout, true);
+  ctx.restore();
+}
+
 export function streamWave(
   ctx: Ctx,
   zone: Zone,
@@ -157,6 +194,7 @@ export function streamWave(
   const alpha = zone.waveBackground ?? defaultWaveBackground(zone.waveStyle);
   waveBackdrop(ctx, alpha, "#040913", 0, 0, w, stack);
   ctx.save();
+  const mode = streamCredits(layout, zone);
   for (const [i, d] of tracks.entries()) {
     const { titleColor } = deckInk(layout, d.index);
     const wave = (strip.waves[i] ??= new DeckWave());
@@ -171,34 +209,9 @@ export function streamWave(
     );
     ctx.drawImage(image, 0, inset, w, trace);
     waveBackdrop(ctx, alpha, "#02071655", 0, 0, w / 2, row);
-    if (zone.titles !== "never") {
-      if (
-        layout.streamPreset &&
-        zone.id === "Waveform1" &&
-        zone.waveStyle === "mix"
-      ) {
-        const credits = layout.zones.find(
-          (z) =>
-            z.id === "Playing1" &&
-            z.content === "deck" &&
-            z.display === "playing",
-        );
-        if (
-          credits &&
-          !credits.bypassed &&
-          credits.opacity > 0 &&
-          credits.titles !== "never" &&
-          d.title?.trim()
-        ) {
-          ctx.save();
-          const width = w * 0.43;
-          const height = Math.min(w * 0.05, row);
-          ctx.translate(w * 0.035, (row - height) / 2);
-          nowPlaying(ctx, [d], width, height, layout, true);
-          ctx.restore();
-        }
-      } else caption(ctx, d, w, row, titleColor, strip.captions, i);
-    }
+    if (mode === "inline") inlineCredit(ctx, d, w, row, layout);
+    else if (mode === "caption")
+      caption(ctx, d, w, row, titleColor, strip.captions, i);
     ctx.translate(0, row);
   }
   ctx.restore();

@@ -10,6 +10,63 @@ import { component } from "./component.mjs";
 const output = process.argv[2];
 if (output) mkdirSync(output, { recursive: true });
 const orbit = readFileSync("src/stage-orbit.json", "utf8");
+
+async function checkDialCenters(card) {
+  for (const hidden of [false, true]) {
+    for (const scale of [2 / 3, 1, 1.25, 2]) {
+      for (let deck = 0; deck < 8; deck++) {
+        const result = await card({
+          standard: true,
+          hidden,
+          scale,
+          opts: { deck },
+        });
+        const [digit, left, right, top, bottom] = result.words[0];
+        assert.equal(digit, String(deck + 1));
+        assert(
+          Math.abs((left + right) / 2 - 49) < 0.1,
+          "Digit off center horizontally: " + digit,
+        );
+        assert(
+          Math.abs((top + bottom) / 2 - 49) < 0.1,
+          "Digit off center vertically: " + digit,
+        );
+      }
+    }
+  }
+}
+
+async function checkCardLimits(card) {
+  for (const [width, height] of [
+    [212, 116],
+    [141, 77],
+    [308, 88],
+    [768, 288],
+    [110, 180],
+  ]) {
+    for (const opts of [
+      { artSize: 0, titleLines: 1, titleScale: 0.65 },
+      { artSize: 0.4, titleLines: 3, titleScale: 1.5 },
+      {},
+    ]) {
+      const { words } = await card({
+        opts,
+        width,
+        height,
+        multi: true,
+        title: "The Long Signal " + "ABC".repeat(24) + " (Mix)",
+        artist: "Ensemble ".repeat(17),
+      });
+      for (const [, x, right, y, bottom] of words)
+        assert(
+          x >= -1 && right <= width + 1 && y >= -1 && bottom <= height + 1,
+          JSON.stringify({ width, height, opts, words }),
+        );
+      assert(words.length <= 2 + (opts.titleLines ?? 2));
+    }
+  }
+}
+
 await component(
   {
     html: "<style>body{margin:0}</style><canvas></canvas>",
@@ -111,28 +168,7 @@ await component(
         .join(" "),
       "City Lights (Extended Mix)",
     );
-    for (const hidden of [false, true]) {
-      for (const scale of [2 / 3, 1, 1.25, 2]) {
-        for (let deck = 0; deck < 8; deck++) {
-          const result = await card({
-            standard: true,
-            hidden,
-            scale,
-            opts: { deck },
-          });
-          const [digit, left, right, top, bottom] = result.words[0];
-          assert.equal(digit, String(deck + 1));
-          assert(
-            Math.abs((left + right) / 2 - 49) < 0.1,
-            "Digit off center horizontally: " + digit,
-          );
-          assert(
-            Math.abs((top + bottom) / 2 - 49) < 0.1,
-            "Digit off center vertically: " + digit,
-          );
-        }
-      }
-    }
+    await checkDialCenters(card);
     assert.deepEqual(
       standard.words.slice(3).map(([v]) => v),
       ["City Lights", "(Extended Mix)"],
@@ -196,34 +232,7 @@ await component(
       assert.equal(hidden.words.length, 1);
       assert.match(hidden.words[0][0], /^(ID|Up next)$/);
     }
-    for (const [width, height] of [
-      [212, 116],
-      [141, 77],
-      [308, 88],
-      [768, 288],
-      [110, 180],
-    ]) {
-      for (const opts of [
-        { artSize: 0, titleLines: 1, titleScale: 0.65 },
-        { artSize: 0.4, titleLines: 3, titleScale: 1.5 },
-        {},
-      ]) {
-        const { words } = await card({
-          opts,
-          width,
-          height,
-          multi: true,
-          title: "The Long Signal " + "ABC".repeat(24) + " (Mix)",
-          artist: "Ensemble ".repeat(17),
-        });
-        for (const [, x, right, y, bottom] of words)
-          assert(
-            x >= -1 && right <= width + 1 && y >= -1 && bottom <= height + 1,
-            JSON.stringify({ width, height, opts, words }),
-          );
-        assert(words.length <= 2 + (opts.titleLines ?? 2));
-      }
-    }
+    await checkCardLimits(card);
     await card({ scale: 2 / 3, multi: true });
     await shot("card-room-720");
     console.log(

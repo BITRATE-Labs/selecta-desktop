@@ -53,6 +53,16 @@ function playhead(deck: Deck, head?: Head) {
   };
 }
 
+function listedLayers(listed: string | undefined) {
+  const layers = browserStage?.roomLayers;
+  return listed && layers
+    ? {
+        simple: layers.simple?.room === listed ? layers.simple : undefined,
+        orbit: layers.orbit?.room === listed ? layers.orbit : undefined,
+      }
+    : undefined;
+}
+
 /** Project the desk's existing transport reports once for every venue and
  * monitor. Only the local artwork cache knows the actual file identifiers. */
 export class StageDesk {
@@ -216,20 +226,13 @@ export class StageDesk {
   read(feed: DeskFeed, t: number) {
     const packet = this.packet(feed, t);
     const listener = browserStage?.listenerRoom;
-    const listed =
-      feed.snapshot && t - feed.snapshotAt < 500
-        ? publicListenerRoom(feed.snapshot)
+    const current =
+      feed.snapshot && t - feed.snapshotAt < 500 && !feed.snapshot.review
+        ? feed.snapshot
         : undefined;
+    const listed = current ? publicListenerRoom(current) : undefined;
     const listenerCode =
       listener && listed === listener ? publicCode(listener) : undefined;
-    const layers = browserStage?.roomLayers;
-    const roomLayers =
-      listed && layers
-        ? {
-            simple: layers.simple?.room === listed ? layers.simple : undefined,
-            orbit: layers.orbit?.room === listed ? layers.orbit : undefined,
-          }
-        : undefined;
     this.tracks.rank(packet, t);
     const deck = this.tracks.deckViews(packet, t, this.frame);
     analyse(music, {
@@ -241,14 +244,11 @@ export class StageDesk {
     });
     return {
       t,
-      roomLayers,
+      roomLayers: listedLayers(listed),
       lastTrack: this.tracks.lastTrack,
       listenerCode,
       listenerJoin: !!listenerCode && browserStage?.listenerJoin,
-      lighting:
-        feed.snapshot && !feed.snapshot.review && t - feed.snapshotAt < 500
-          ? browserStage?.lighting
-          : undefined,
+      lighting: current ? browserStage?.lighting : undefined,
       deck,
       count: packet.count,
       frame: this.frame,

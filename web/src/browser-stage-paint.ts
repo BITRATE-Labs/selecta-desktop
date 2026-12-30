@@ -40,6 +40,33 @@ export type RenderTarget = { size: Size; fps: number } & (
   | { test: boolean; venue?: never; stream?: never; roomCode?: string }
 );
 
+function drawOutputs(
+  ctx: ReturnType<typeof context>,
+  layout: Prepared["layout"],
+  frame: Frame,
+  target: RenderTarget,
+  settings: BrowserVisuals,
+) {
+  if (target.venue === "simple" && layout.streamPreset && frame.listenerCode)
+    drawListenerLink(
+      ctx,
+      frame.listenerCode,
+      frame.listenerJoin,
+      frame.t,
+      music,
+    );
+
+  if (!target.test && settings.logo.mark !== false)
+    cornerMark(ctx, layout, frame.t, music);
+  if (
+    target.stream &&
+    target.venue === "orbit" &&
+    frame.lighting &&
+    supportsDmx(layout)
+  )
+    drawDmx(ctx, frame.lighting, frame.t, true);
+}
+
 function showsCapture(source?: CaptureFrames) {
   return !!(source?.webcamFrame || source?.windowFrame);
 }
@@ -235,29 +262,7 @@ export class Surface {
       drawScene(ctx, layout, { ...state, ...active, ...source, roomCode });
     }
     this.limit(ctx, frame.t, settings.limitFlashes);
-    if (
-      !blocked &&
-      target.venue === "simple" &&
-      layout.streamPreset &&
-      frame.listenerCode
-    )
-      drawListenerLink(
-        ctx,
-        frame.listenerCode,
-        frame.listenerJoin,
-        frame.t,
-        music,
-      );
-    if (!target.test && !blocked && settings.logo.mark !== false)
-      cornerMark(ctx, layout, frame.t, music);
-    if (
-      target.stream &&
-      target.venue === "orbit" &&
-      !blocked &&
-      frame.lighting &&
-      supportsDmx(layout)
-    )
-      drawDmx(ctx, frame.lighting, frame.t, true);
+    if (!blocked) drawOutputs(ctx, layout, frame, target, settings);
     return this.report(layout, frame.t, preview);
   }
 

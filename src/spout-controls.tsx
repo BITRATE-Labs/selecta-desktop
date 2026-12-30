@@ -50,6 +50,44 @@ export function StopSpout() {
   );
 }
 
+function SenderOptions({
+  sources,
+  selected,
+}: Pick<State, "sources"> & { selected: string }) {
+  return (
+    <>
+      {!sources?.includes(selected) && (
+        <option value={selected}>
+          {selected || (sources ? "No senders found" : "Searching…")}
+        </option>
+      )}
+      {sources?.map((s) => (
+        <option key={s} value={s}>
+          {s}
+        </option>
+      ))}
+    </>
+  );
+}
+function SenderStatus({
+  status,
+  error,
+}: Pick<State, "status"> & { error: string }) {
+  if (!error && !status) return null;
+  return (
+    <span
+      className={
+        !error && (status === "Receiving" || status === "Connected")
+          ? "good"
+          : undefined
+      }
+      role="status"
+    >
+      {error || status}
+    </span>
+  );
+}
+
 export function SpoutInput() {
   const { name, status, sources } = useSyncExternalStore(watch, read);
   const [choice, pick] = useState("");
@@ -98,16 +136,7 @@ export function SpoutInput() {
           disabled={busy || !!name || !sources?.length}
           onChange={(e) => pick(e.target.value)}
         >
-          {!sources?.includes(selected) && (
-            <option value={selected}>
-              {selected || (sources ? "No senders found" : "Searching…")}
-            </option>
-          )}
-          {sources?.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
+          <SenderOptions sources={sources} selected={selected} />
         </select>
       </label>
       <div className="vlRow">
@@ -141,18 +170,7 @@ export function SpoutInput() {
           </>
         )}
       </div>
-      {(error || status) && (
-        <span
-          className={
-            !error && (status === "Receiving" || status === "Connected")
-              ? "good"
-              : undefined
-          }
-          role="status"
-        >
-          {error || status}
-        </span>
-      )}
+      <SenderStatus status={status} error={error} />
     </div>
   );
 }

@@ -147,6 +147,27 @@ export function deckTitle(d: DeckView, zone: Zone) {
   return { text: d.title, color: ink };
 }
 
+function playingTracks(zone: Zone, s: Scene, layout: Layout) {
+  const inline = zone.id === "Playing1" ? inlineDecks(layout, s) : [];
+  const tracks: DeckView[] = [];
+  const query = { ...zone };
+  for (let i = 0; i < s.count; i++) {
+    query.deck = i;
+    const d = s.deck(query);
+    if (
+      d?.playing &&
+      d.id &&
+      d.length > 0 &&
+      d.privateTrack === false &&
+      !inline.some((track) => track.index === i) &&
+      d.title?.trim() &&
+      (zone.titles === "always" || (d.heard && d.onAir))
+    )
+      tracks.push(d);
+  }
+  return tracks;
+}
+
 export function drawDeck(
   ctx: Ctx,
   zone: Zone,
@@ -157,24 +178,7 @@ export function drawDeck(
 ) {
   if (zone.display === "playing") {
     if (zone.titles === "never") return;
-    const inline = zone.id === "Playing1" ? inlineDecks(layout, s) : [];
-    const tracks: DeckView[] = [];
-    const query = { ...zone };
-    for (let i = 0; i < s.count; i++) {
-      query.deck = i;
-      const d = s.deck(query);
-      if (
-        d?.playing &&
-        d.id &&
-        d.length > 0 &&
-        d.privateTrack === false &&
-        !inline.some((track) => track.index === i) &&
-        d.title?.trim() &&
-        (zone.titles === "always" || (d.heard && d.onAir))
-      )
-        tracks.push(d);
-    }
-    return nowPlaying(ctx, tracks, w, h, layout);
+    return nowPlaying(ctx, playingTracks(zone, s, layout), w, h, layout);
   }
   const ref = zone.deck;
   const d = s.deck(zone);

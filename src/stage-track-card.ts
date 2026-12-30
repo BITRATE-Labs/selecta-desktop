@@ -1,6 +1,18 @@
 import { face, fit, ink, label, soft, type Ctx } from "./stage-canvas";
 import type { Zone } from "./stage-layout";
 
+function fittingPrefix(ctx: Ctx, rest: string, width: number) {
+  const chars = Array.from(rest);
+  let lo = 0,
+    hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(chars.slice(0, mid).join("")).width <= width) lo = mid;
+    else hi = mid - 1;
+  }
+  return chars.slice(0, lo).join("");
+}
+
 // Wrap at a word when possible. Long unbroken names can still use the next line.
 function wrap(ctx: Ctx, text: string, width: number, count: number) {
   const result: string[] = [];
@@ -10,17 +22,8 @@ function wrap(ctx: Ctx, text: string, width: number, count: number) {
     result.length < count - 1 &&
     ctx.measureText(rest).width > width
   ) {
-    const chars = Array.from(rest);
-    let lo = 0,
-      hi = chars.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (ctx.measureText(chars.slice(0, mid).join("")).width <= width)
-        lo = mid;
-      else hi = mid - 1;
-    }
-    if (!lo) break;
-    const prefix = chars.slice(0, lo).join("");
+    const prefix = fittingPrefix(ctx, rest, width);
+    if (!prefix) break;
     const space =
       rest[prefix.length] === " " ? prefix.length : prefix.lastIndexOf(" ");
     // Keep the mix name together when it fits on the next line.

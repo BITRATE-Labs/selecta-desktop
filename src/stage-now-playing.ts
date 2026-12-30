@@ -63,6 +63,36 @@ function fitLine(
   });
 }
 
+function byline(track: DeckView, showArtist: boolean) {
+  return showArtist
+    ? track.artist?.trim()
+    : track.dj?.trim() || track.loadedBy?.trim();
+}
+
+function drawNames(
+  ctx: Ctx,
+  row: Credit,
+  title: Line,
+  artist: Line | "" | undefined,
+  x: number,
+  height: number,
+  room: number,
+  compact: boolean,
+) {
+  ctx.textAlign = "left";
+  ctx.fillStyle = row.titleColor;
+  ctx.font = title.font;
+  ctx.fillText(title.fitted, x, height * (artist && !compact ? 0.31 : 0.49));
+  if (artist) {
+    ctx.fillStyle = ink;
+    ctx.font = artist.font;
+    if (compact) {
+      ctx.textAlign = "right";
+      ctx.fillText(artist.fitted, x + room, height * 0.49);
+    } else ctx.fillText(artist.fitted, x, height * 0.72);
+  }
+}
+
 /** Stable deck order keeps credits alongside their track throughout a mix.
  * The layer bounds are a maximum. A single track occupies just one row. */
 export function nowPlaying(
@@ -75,7 +105,9 @@ export function nowPlaying(
 ) {
   if (!tracks.length || w < 32 || h < 12) return;
   const step = Math.min(w * 0.195, h / tracks.length);
-  const compact = step < 30 && !inline;
+  // A wide stack can fit both names on one line. Keep the smaller credit
+  // readable even with eight decks or a narrow custom layer.
+  const compact = !inline && step < Math.max(36, w * 0.14);
   const gap = step * 0.08;
   const height = step - gap;
   const badge = height * (compact ? 0.79 : 0.64);
@@ -86,10 +118,7 @@ export function nowPlaying(
   ctx.textBaseline = "middle";
   ctx.translate(0, h - tracks.length * step);
   for (const track of tracks) {
-    const credit =
-      inline || layout.streamPreset
-        ? track.artist?.trim()
-        : track.dj?.trim() || track.loadedBy?.trim();
+    const credit = byline(track, inline || !!layout.streamPreset);
     const row = deckInk(layout, track.index);
     const shared = compact && credit;
     const split = shared ? room * 0.64 : room;
@@ -126,18 +155,7 @@ export function nowPlaying(
     ctx.font = face(badge * 0.68, 700);
     ctx.textAlign = "center";
     ctx.fillText(String(track.index + 1), height / 2, height * 0.49);
-    ctx.textAlign = "left";
-    ctx.fillStyle = row.titleColor;
-    ctx.font = title.font;
-    ctx.fillText(title.fitted, x, height * (artist && !compact ? 0.31 : 0.49));
-    if (artist) {
-      ctx.fillStyle = ink;
-      ctx.font = artist.font;
-      if (compact) {
-        ctx.textAlign = "right";
-        ctx.fillText(artist.fitted, x + room, height * 0.49);
-      } else ctx.fillText(artist.fitted, x, height * 0.72);
-    }
+    drawNames(ctx, row, title, artist, x, height, room, compact);
     ctx.translate(0, step);
   }
   ctx.restore();

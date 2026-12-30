@@ -84,36 +84,25 @@ export function drawBand(
   ctx.globalAlpha = 1;
 }
 
-// A player has just 141 × 77 pixels in the 720p encode. The number stays
-// still inside a four-beat dial. The straight line is progress through the song.
-export function drawPlayer(
+function tempoLabel(d: DeckView, loaded: boolean) {
+  return loaded && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
+}
+
+function playerState(d: DeckView, loaded: boolean, onAir: boolean) {
+  if (!loaded) return "EMPTY";
+  if (d.playing) return onAir ? "AIR" : "PLAY";
+  return Math.abs(d.pos - d.cue) < 4800 ? "CUE" : "STOP";
+}
+
+function playerDial(
   ctx: CanvasRenderingContext2D,
   d: DeckView,
-  color: string,
-  w: number,
-  h: number,
-  zone: Zone,
-  title?: string,
+  tint: string,
+  loaded: boolean,
+  compact: boolean,
 ) {
-  const loaded = !!d.id && d.length > 0;
-  const onAir =
-    loaded && d.playing && (music.decks[d.index]?.audible ?? 0) > 0.5;
-  const state = !loaded
-    ? "EMPTY"
-    : d.playing
-      ? onAir
-        ? "AIR"
-        : "PLAY"
-      : Math.abs(d.pos - d.cue) < 4800
-        ? "CUE"
-        : "STOP";
   ctx.save();
-  ctx.scale(w / 212, h / 116);
-  ctx.fillStyle = night;
-  ctx.fillRect(0, 0, 212, 116);
-  const tint = loaded ? color : "#59617a";
-  ctx.save();
-  if (title) ctx.scale(0.55, 0.55);
+  if (compact) ctx.scale(0.55, 0.55);
   ctx.lineWidth = 9;
   ctx.strokeStyle = "#25283e";
   ctx.beginPath();
@@ -130,12 +119,35 @@ export function drawPlayer(
   ctx.fillStyle = tint;
   platterNumber(ctx, d.index + 1, 49, 49);
   ctx.restore();
+}
+
+// A player has just 141 × 77 pixels in the 720p encode. The number stays
+// still inside a four-beat dial. The straight line is progress through the song.
+export function drawPlayer(
+  ctx: CanvasRenderingContext2D,
+  d: DeckView,
+  color: string,
+  w: number,
+  h: number,
+  zone: Zone,
+  title?: string,
+) {
+  const loaded = !!d.id && d.length > 0;
+  const onAir =
+    loaded && d.playing && (music.decks[d.index]?.audible ?? 0) > 0.5;
+  const state = playerState(d, loaded, onAir);
+  ctx.save();
+  ctx.scale(w / 212, h / 116);
+  ctx.fillStyle = night;
+  ctx.fillRect(0, 0, 212, 116);
+  const tint = loaded ? color : "#59617a";
+  playerDial(ctx, d, tint, loaded, !!title);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   if (title) {
     ctx.fillStyle = pearl;
     ctx.font = face(30, 700);
-    ctx.fillText(d.bpm > 0 ? String(Math.round(d.bpm)) : "--", 87, 26);
+    ctx.fillText(tempoLabel(d, true), 87, 26);
     ctx.fillStyle = onAir ? tint : "#1a1f36";
     ctx.fillRect(122, 10, 80, 32);
     ctx.fillStyle = onAir ? night : tint;
@@ -161,12 +173,7 @@ export function drawPlayer(
   } else {
     ctx.fillStyle = loaded ? pearl : tint;
     ctx.font = '700 48px "Segoe UI", sans-serif';
-    ctx.fillText(
-      loaded && d.bpm > 0 ? String(Math.round(d.bpm)) : "--",
-      150,
-      29,
-      104,
-    );
+    ctx.fillText(tempoLabel(d, loaded), 150, 29, 104);
     ctx.fillStyle = onAir ? tint : "#1a1f36";
     ctx.fillRect(98, 55, 104, 35);
     ctx.fillStyle = onAir ? night : tint;

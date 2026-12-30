@@ -277,6 +277,12 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
   }
 }
 
+function drawBackdrop(ctx: Ctx, color: string, w: number, h: number) {
+  if (color === "transparent") return ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = color;
+  return ctx.fillRect(0, 0, w, h);
+}
+
 function content(
   ctx: Ctx,
   zone: Zone,
@@ -309,9 +315,7 @@ function content(
     case "ring":
       return drawBand(ctx, zone, w, h, layout);
     case "blank":
-      if (zone.color === "transparent") return ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = zone.color;
-      return ctx.fillRect(0, 0, w, h);
+      return drawBackdrop(ctx, zone.color, w, h);
     case "text":
       ctx.fillStyle = "#0b1118";
       ctx.fillRect(0, 0, w, h);

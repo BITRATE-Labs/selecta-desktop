@@ -27,17 +27,15 @@ await component(
       const matrix = ctx.getTransform();
       const width = ctx.measureText(text).width;
       const left = x - (ctx.textAlign==="center" ? width/2 : ctx.textAlign==="right" ? width : 0);
-      words.push({text,color:ctx.fillStyle,left:left*matrix.a+matrix.e,right:(left+width)*matrix.a+matrix.e});
+        const px=Number(ctx.font.match(/([0-9.]+)px/)[1]);
+        words.push({text,color:ctx.fillStyle,px,left:left*matrix.a+matrix.e,right:(left+width)*matrix.a+matrix.e});
       fill(text,x,y);
     };
-    window.paint=({width=1280, decks=[], titles="audible", bright=false, colors, master=1})=>{
+      window.paint=({width=1280, decks=[], titles="audible", bright=false, colors, master=1,streamPreset=false})=>{
       screen.width=width;
       screen.height=width*9/16;
       ctx.scale(width/1280,width/1280);
-      const shade=ctx.createLinearGradient(0,0,1280,720);
-      (bright ? ["#fffef2","#c1edff","#69cad5"] : ["#020617","#182335","#4338ca"])
-        .forEach((color,i)=>shade.addColorStop(i*.5,color));
-      ctx.fillStyle=shade;
+        ctx.fillStyle=bright?"#c1edff":"#182335";
       ctx.fillRect(0,0,1280,720);
       ctx.strokeStyle=bright?"#0b4a7030":"#7a93ff65";
       ctx.lineWidth=9;
@@ -46,7 +44,7 @@ await component(
         ctx.ellipse(715,360,240+i*33,134+i*12,Math.PI*i/36,0,Math.PI*2);
         ctx.stroke();
       }
-      const layout=parseLayout({size:[1280,720],deck_colors:colors,zones:[
+        const layout=parseLayout({size:[1280,720],streamPreset,deck_colors:colors,zones:[
         {id:"Playing1",content:"deck",overlay:true,display:"playing",inset:0,titles,
           rect:[1280*.035,720*.41,1280*.26,720*.36]}
       ]});
@@ -103,6 +101,17 @@ await component(
         );
       }
     }
+    const stream = await paint({
+      streamPreset: true,
+      decks: [
+        { ...pair[0], artist: "Night Lines" },
+        { ...pair[1], artist: "" },
+      ],
+    });
+    assert.deepEqual(
+      stream.map((r) => r.text),
+      ["1", "Midnight Circuit", "Night Lines", "2", "Echo Chamber"],
+    );
     const crowded = Array.from({ length: 8 }, () => ({
       title: "Long track title ".repeat(8),
       dj: "Long credit ".repeat(4),
@@ -117,6 +126,11 @@ await component(
       rows.every((r) => r.left >= 1280 * 0.035 && r.right <= 1280 * 0.295),
     );
     assert.ok(rows[1].text.endsWith("…") && rows[2].text.endsWith("…"));
+    for (let i = 0; i < rows.length; i += 3) {
+      const [badge, title, credit] = rows.slice(i, i + 3);
+      assert.ok(title.px >= 14 && credit.px >= 14);
+      assert.ok(badge.right < title.left && title.right < credit.left);
+    }
     assert.notEqual(rows[1].color, "#000000");
     assert.deepEqual(await paint({ decks: pair, titles: "never" }), []);
     assert.deepEqual(await paint({ decks: pair, master: 0 }), []);
