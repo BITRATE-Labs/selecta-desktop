@@ -2,14 +2,19 @@
 // The PNG ships as a static asset. No browser, audio or Rust on the web server.
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { build } from "esbuild";
 import { browser } from "../web/cdp.mjs";
 
-function render({ drawWave, readWave, drawLogoBars, stillBars }, input) {
+function render(
+  { drawWave, readWave, drawLogoBars, stillBars, WaveOverlay, waveNotes },
+  input,
+  css,
+) {
   const data = Uint8Array.from(globalThis.atob(input), (c) => c.charCodeAt(0));
   const header = new DataView(data.buffer);
   const length = header.getUint32(0, true);
@@ -35,7 +40,8 @@ function render({ drawWave, readWave, drawLogoBars, stillBars }, input) {
   const tilt = Math.tan((16 * Math.PI) / 180) * (height / 2);
   const stripe = 32;
   const start = center - (stillBars.length * stripe) / 2;
-  ctx.translate(0, 376);
+  const top = 376;
+  ctx.translate(0, top);
   function wave(mode) {
     const layer = globalThis.document.createElement("canvas");
     layer.width = canvas.width;
@@ -114,7 +120,67 @@ function render({ drawWave, readWave, drawLogoBars, stillBars }, input) {
     else tick(x, 9, "#bfbfbe");
   }
   tick(center, 17, "#fff");
-  return canvas.toDataURL("image/png").split(",")[1];
+
+  // Use the same flag, hot cue and Smart Sync guide as the decks.
+  const span = 2 * side,
+    bar = span / 8;
+  const song = {
+    mine: {
+      cues: [
+        {
+          key: "build",
+          at: 2 * bar,
+          slot: null,
+          art: { icon: "mark", ink: "red" },
+        },
+        { key: "pad", at: 6 * bar, slot: 0 },
+      ],
+    },
+  };
+  const scale = 5 / 3,
+    w = canvas.width / scale,
+    h = height / scale;
+  const lane = {
+    w,
+    h,
+    span,
+    scale,
+    text: 1,
+    length: span,
+    cue: -span,
+    markers: true,
+    points: [],
+    notes: waveNotes(song, w, h, span),
+  };
+  const overlay = new WaveOverlay();
+  ctx.scale(scale, scale);
+  overlay.setup(ctx, lane);
+  overlay.draw(ctx, lane, 0);
+
+  const doc = globalThis.document;
+  const style = doc.createElement("style");
+  style.textContent = css;
+  doc.head.appendChild(style);
+  doc.body.style.margin = "0";
+  canvas.style.display = "block";
+  const guide = doc.createElement("span");
+  guide.className = "snapLanding";
+  Object.assign(guide.style, {
+    top: top + "px",
+    height: height + "px",
+    left: (canvas.width * 5) / 8 + "px",
+    fontSize: "15px",
+    transform: "translateX(-50%) scaleX(" + scale + ")",
+  });
+  doc.body.replaceChildren(canvas, guide);
+  if (
+    !guide.offsetWidth ||
+    !lane.notes[0]?.width ||
+    lane.notes.some(({ name, note }) => name || note) ||
+    !lane.notes[1]?.hot
+  )
+    throw Error("Check the card's deck markers");
+  return { width: canvas.width, height: canvas.height };
 }
 
 const wave = execFileSync("cargo", [
@@ -132,6 +198,8 @@ const bundle = await build({
       export { drawWave } from "./src/wave-painter";
       export { readWave } from "./src/wave-envelope";
       export { drawLogoBars, stillBars } from "./src/logo-bars";
+      export { WaveOverlay } from "./src/wave-overlay";
+      export { waveNotes } from "./src/wave-markers";
     `,
     resolveDir: process.cwd(),
   },
@@ -145,9 +213,18 @@ const dir = mkdtempSync(join(parent, "selecta-share-card-"));
 const edge = await browser(dir);
 try {
   await edge.page.evaluate(bundle.outputFiles[0].text);
-  const png = await edge.page.evaluate(
-    `(${render})(selecta, "${wave.toString("base64")}")`,
+  const css = readFileSync("src/decks.css", "utf8");
+  const size = await edge.page.evaluate(
+    `(${render})(selecta, "${wave.toString("base64")}", ${JSON.stringify(css)})`,
   );
+  await edge.page.call("Emulation.setDeviceMetricsOverride", {
+    ...size,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const { data: png } = await edge.page.call("Page.captureScreenshot", {
+    format: "png",
+  });
   writeFileSync(
     process.argv[2] ?? "web/public/selecta-card.png",
     Buffer.from(png, "base64"),
@@ -155,10 +232,10 @@ try {
 } finally {
   edge.close();
   if (dirname(dir) === parent)
-    rmSync(dir, {
+    await rm(dir, {
       recursive: true,
       force: true,
-      maxRetries: 5,
+      maxRetries: 10,
       retryDelay: 250,
     });
 }
