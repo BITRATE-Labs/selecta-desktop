@@ -38,6 +38,7 @@ export type Progress = FileProgress & {
 type Cloud = {
   member?: string;
   friendAccess?: "read" | "edit";
+  signInToShare: boolean;
   plan: Plan;
   planReady: boolean;
   ready: boolean;
@@ -54,6 +55,7 @@ type Cloud = {
 const initial: Cloud = {
   member: undefined,
   friendAccess: undefined,
+  signInToShare: false,
   shelf: undefined,
   plan: emptyPlan,
   planReady: false,
@@ -89,10 +91,14 @@ function publish(next: Partial<Cloud>) {
 const visible = () => (suspended ? initial : cloud);
 export const useVault = () => useSyncExternalStore(subscribe, visible);
 export const vaultState = visible;
+// null opens sign-in. An unverified, suspended or restricted account has no sharing action.
+function shareMember() {
+  const { member, friendAccess, signInToShare } = visible();
+  if (signInToShare) return null;
+  return friendAccess === "edit" ? member : undefined;
+}
 export const useShareMember = () =>
-  useSyncExternalStore(subscribe, () =>
-    visible().friendAccess === "edit" ? visible().member : undefined,
-  );
+  useSyncExternalStore(subscribe, shareMember);
 // Only mounted panes showing the Vault need to repaint for a listing change.
 export const useShelf = (active: boolean) =>
   useSyncExternalStore(subscribe, () => (active ? visible().shelf : undefined));
@@ -236,8 +242,9 @@ function connectAccess(
   connectFriends(desktopFriends(member), edit, edit ? friendShelf : undefined);
 }
 
-export function vaultAccount(info: Status) {
-  assistantSession(info);
+export function sharingSession(info: Status) {
+  const signInToShare =
+    info.configured === false && !info.lab && !info.revoked && !info.member;
   const member =
     (info.configured &&
       info.vault &&
@@ -246,20 +253,27 @@ export function vaultAccount(info: Status) {
       info.member) ||
     undefined;
   const friendAccess = member ? friendAccessFor(info.scopes) : undefined;
+
+  return { member, friendAccess, signInToShare } as const;
+}
+
+export function vaultAccount(info: Status) {
+  assistantSession(info);
+  const { member, friendAccess, signInToShare } = sharingSession(info);
   if (member === cloud.member && cloud.ready) {
     // Friend permissions can change without ending the signed-in session.
     // Keep the user's local transfer pause and the queue intact.
     const changed = cloud.friendAccess !== friendAccess;
     if (changed) connectAccess(member, friendAccess);
-    if (suspended || changed) {
+    if (suspended || changed || signInToShare !== cloud.signInToShare) {
       suspended = false;
-      publish({ friendAccess });
+      publish({ friendAccess, signInToShare });
     }
     return;
   }
   reset();
   if (friendAccess) connectAccess(member, friendAccess);
-  publish({ member, friendAccess, ready: true });
+  publish({ member, friendAccess, signInToShare, ready: true });
   loadVaultPlan();
 }
 export function loadVaultPlan() {

@@ -592,6 +592,24 @@ test("gaining and losing friend access on one account preserves the local transf
   assert.equal(vault.useVault().sessionPaused, true);
 });
 
+test("Only a confirmed signed-out desktop can offer sign-in for a track", async (t) => {
+  const pc = computer(website(), "ab");
+  await pc.sync();
+  t.after(() => vault.vaultAccount({ configured: false, lab: true }));
+  const guest = { configured: false, lab: false, vault: false };
+  for (const state of [
+    { ...guest, lab: true },
+    { ...guest, revoked: true },
+    { ...guest, member: "stale" },
+    { ...guest, configured: true },
+    {},
+  ]) {
+    vault.vaultAccount(guest);
+    assert.equal(vault.useShareMember(), null);
+    vault.vaultAccount(state);
+    assert.equal(vault.useShareMember(), undefined);
+  }
+});
 test("a temporary pause survives recording review but never follows a different account", async (t) => {
   const pc = computer(website(), "ab");
   pc.make("one", "Opening", "a");

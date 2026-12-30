@@ -1,6 +1,6 @@
 import { send, type Song } from "./api";
 import type { Room } from "./desk-snapshot";
-import { sourceAccess } from "./playable-sources";
+import { canOffer } from "./playable-sources";
 import { exactId } from "./rekordbox";
 import type { Stored } from "./selecta-data";
 import type { Moves } from "./selecta-vault";
@@ -12,20 +12,6 @@ import {
   stillHere,
 } from "./share-contacts";
 import type { Shelf } from "./vault-work";
-
-export function canOffer(song: Song) {
-  return (
-    (song.vaultEntry ? song.vaultShareable : sourceAccess(song).canShare) &&
-    !song.lockReason &&
-    !song.room_row &&
-    !song.roomContribution &&
-    !song.supplier &&
-    !song.privateTrack &&
-    !song.inheritedLock &&
-    !song.privateList &&
-    !song.friendPlay
-  );
-}
 
 export type TransferContext = {
   member: string;
@@ -96,11 +82,12 @@ export async function prepareCopy(
   if (song.vaultEntry || !shelf.complete)
     throw Error("Refresh the Vault to check this track.");
   const review = await vaultCall<Review>(ctx, "review", { ids: [id] });
-  if (!review.ready.some((row) => row.id === id))
+  const ready = review.ready.find((row) => row.id === id);
+  if (!ready)
     throw Error(
       "This copy cannot be shared. Check the file and its privacy settings.",
     );
-  return { id, size: review.ready[0].size };
+  return { id, size: ready.size };
 }
 
 function pause(signal: AbortSignal) {

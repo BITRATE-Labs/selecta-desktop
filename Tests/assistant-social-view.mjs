@@ -54,6 +54,8 @@ const social =
       items:[{ref,entryId:"test-row",groupEntryId:"test-instance",fileSha:songs[2].id,sizeBytes:1000,position:0,available:true}],
       targets:[{ref,title:songs[2].title,artist:songs[2].artist}]});
   }
+let unsigned=ask.has("unsigned"), waiting=false;
+window.finishConnection=()=>{unsigned=false; waiting=false; window.dispatchEvent(new Event("selecta-account-return"));};
   bridge.invoke=async(cmd,a)=>{
     if(cmd!=="request")return original(cmd,a);
     const r=a.req;
@@ -77,8 +79,11 @@ const social =
       throw Error("Unexpected Vault op: "+r.op);
     }
     if(r.cmd!=="selecta")return original(cmd,a);
-    if(r.op==="session"){
-      audit.push("session");
+if(r.op==="sign_in") waiting=true;
+if(r.op==="cancel_sign_in") waiting=false;
+if(["session","sign_in","cancel_sign_in","poll"].includes(r.op)){
+audit.push(r.op);
+if(unsigned)return {configured:false,lab:false,vault:false,stays:true,pending:waiting?{code:"TEST ONLY"}:null};
       return {configured:true,member,lab:false,vault:true,stays:true,pending:null,
         scopes:ask.has("ordinary")?scopes:ask.has("readOnly")?["agent:chat","vault:read","friends:read"]:["agent:chat",...scopes]};
     }
@@ -150,8 +155,41 @@ const run = async (message, tools, expected, auto = false) => {
 };
 const findFriend = 'tool("people",{kind:"friend"})';
 const select = 'tool("search",{query:"Calibration One"})';
+async function signInForTrack() {
+  await boot("ordinary&unsigned&upload");
+  await size(920, 620);
+  await rightClick(".waveName");
+  await shown(menu);
+  await click(menu);
+  await shown("[data-id=selecta-connect]");
+  const name = await e(q(".shareCredit b") + ".textContent");
+  assert.ok(name);
+  assert.equal(await e("signed.length + writes.length"), 0);
+  await shot("share-sign-in");
+  await click("[data-id=selecta-connect]");
+  await shown(".shareTrack [data-id=selecta-code]");
+  assert.equal(await e("signed.length + writes.length"), 0);
+
+  await click("[data-id=selecta-cancel]");
+  await shown(".shareTrack [data-id=selecta-connect]");
+  assert.equal(await e("signed.length + writes.length"), 0);
+  assert.equal(await e(q(".shareCredit b") + ".textContent"), name);
+  await click("[data-id=selecta-connect]");
+  await shown(".shareTrack [data-id=selecta-code]");
+  await e("finishConnection()");
+  await shown(".shareTrack [data-id=share-friend]");
+  assert.equal(await e(q(".shareCredit b") + ".textContent"), name);
+  await click("[data-id=share-friend]");
+  await shown(go + ":enabled");
+  assert.equal(await e(q(go) + ".textContent"), "Upload and share");
+  await click("[data-id=close-share]");
+  assert.equal(await e("writes.length"), 0);
+}
+
 try {
   await install(social);
+
+  await signInForTrack();
   await boot("ordinary&party");
   await size(1100, 720);
   await picker();
@@ -321,7 +359,7 @@ try {
     false,
   );
   console.log(
-    "Signed-in sharing, grant removal, room departure, transfers, friend actions and playlist permissions passed.",
+    "Sign-in, sharing, grant removal, room departure, transfers, friend actions and playlist permissions passed.",
   );
 } catch (error) {
   console.log(

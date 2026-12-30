@@ -6,6 +6,7 @@ import { cloudReference } from "../src/playable-sources.ts";
 import { decorate } from "../src/library-catalog.ts";
 import { missingHistory } from "../src/friend-vault.ts";
 import {
+  canOffer,
   historyTracks,
   inCollection,
   sourceAccess,
@@ -202,6 +203,35 @@ test("A permission to listen never implies permission to keep or reshare the tra
     sourceAccess(song(a, { unavailable: "no longer available" })).canPlay,
     false,
   );
+});
+test("Only a local file can initiate a new sign-in for a direct share", () => {
+  const own = song(a);
+  assert.equal(canOffer(own, false), true);
+  const stored = song(b, { vaultEntry: "entry", vaultShareable: true });
+  assert.equal(canOffer(stored), true);
+  assert.equal(canOffer(stored, false), false);
+  for (const denied of [
+    { room_row: "occurrence" },
+    { room_row: "" },
+    { roomContribution: true },
+    { supplier: "" },
+    { supplier: "guest" },
+    { away: "" },
+    { friendPlay: {} },
+    { privateTrack: true },
+    { privateList: true },
+    { inheritedLock: true },
+    { lockReason: "playlist" },
+    { unavailable: "missing" },
+  ]) {
+    assert.equal(canOffer({ ...own, ...denied }, false), false);
+    assert.equal(canOffer({ ...own, ...denied }), false);
+  }
+  for (const supplier of ["", "guest"]) {
+    const access = sourceAccess({ ...own, supplier });
+    assert.equal(access.canKeep, false);
+    assert.equal(access.canShare, false);
+  }
 });
 test("History uses one corroborated edition, respects mix names and leaves ambiguous matches alone", () => {
   const candidate = song("match");

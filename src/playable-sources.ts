@@ -48,7 +48,7 @@ export const inCollection = (song: Song) =>
 export function sourceAccess(song: Song) {
   const kind = sourceKind(song);
   const local = kind === "device";
-  const canKeep = local && !song.roomContribution;
+  const canKeep = libraryFile(song);
   const canShare =
     canKeep && !song.privateTrack && !song.privateList && !song.inheritedLock;
   return {
@@ -58,6 +58,25 @@ export function sourceAccess(song: Song) {
     canKeep,
     canShare,
   };
+}
+
+/** A direct download grant needs an owned source even when a room copy is playable. */
+export function canOffer(song: Song, signedIn = true) {
+  if (
+    song.room_row !== undefined ||
+    song.roomContribution ||
+    song.supplier !== undefined ||
+    song.lockReason ||
+    song.privateTrack ||
+    song.privateList ||
+    song.inheritedLock ||
+    song.friendPlay ||
+    song.unavailable
+  )
+    return false;
+  return song.vaultEntry
+    ? signedIn && !!song.vaultShareable
+    : libraryFile(song);
 }
 
 export function vaultIndex(folders: readonly Folder[]) {

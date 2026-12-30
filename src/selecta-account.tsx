@@ -22,8 +22,10 @@ export function SelectaSignIn({
   state,
   update,
   warn,
+  intro,
 }: {
   state: Status;
+  intro?: string;
   update: (next: Status) => void;
   warn: (problem: string) => void;
 }) {
@@ -189,8 +191,8 @@ export function SelectaSignIn({
   return (
     <div className="selConnect" data-agent-secret>
       <p>
-        Connect your playlists and Vault to this computer. You’ll get a code to
-        enter in your browser.
+        {intro ??
+          "Connect your playlists and Vault to this computer. You’ll get a code to enter in your browser."}
       </p>
       <button
         className="selContinue primary"
