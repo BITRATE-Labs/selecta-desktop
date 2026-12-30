@@ -17,7 +17,7 @@ import { reviewKey } from "./findings";
 import { currentReviews } from "./review-state";
 import { nameOf, page } from "./library";
 import { local, receipt, refresh, stale, type Desk } from "./desk";
-import type { Approval, WindowSpec } from "./turn";
+import type { Approval, Consent, WindowSpec } from "./turn";
 
 export async function analysis(
   desk: Desk,
@@ -88,6 +88,231 @@ function describe(file: AnalysisFile, a: Args) {
     },
   };
 }
+
+async function listen(
+  desk: Desk,
+  file: AnalysisFile,
+  a: Args,
+  approve: Approval,
+  heard: WindowSpec[],
+) {
+  const { song, deck } = file;
+  const { id } = song;
+  const clips = windows(id, deck.length, a);
+  requireThat(
+    clips.every(
+      (clip, n) =>
+        ![...heard, ...clips.slice(0, n)].some(
+          (old) =>
+            old.id === clip.id &&
+            Math.min(clip.at + clip.length, old.at + old.length) -
+              Math.max(clip.at, old.at) >=
+              Math.min(clip.length, old.length) * 0.8,
+        ),
+    ),
+    "This passage was already requested. Use the existing evidence.",
+  );
+  const ranges = clips.map(
+    (c) => seconds(c.at) + "s to " + seconds(c.at + c.length) + "s",
+  );
+  await approve({
+    kind: "audio",
+    title: "Send excerpts to Astra?",
+    lines: [
+      nameOf(song),
+      ...ranges,
+      "Always allow also covers future excerpts on this account. Turn Audio off to ask again.",
+    ],
+  });
+  requireThat(
+    revision(await analysis(desk, a.track)) === revision(file),
+    stale,
+  );
+  return {
+    result: {
+      track: a.track,
+      ranges,
+      listen:
+        "Audio follows. Use absolute source seconds, including in earlierFindings on another listen. The strongest local level changes are timing hints only. Compare what you hear with the grid and the whole arrangement.",
+    },
+    clips,
+  };
+}
+
+function finding(
+  { song, deck }: AnalysisFile,
+  point: NonNullable<Song["phrases"]>[number],
+  evidence: string,
+) {
+  return {
+    key: reviewKey(deck, point),
+    at: seconds(point.at),
+    kind: point.kind,
+    evidence,
+    track: nameOf(song),
+  };
+}
+
+function verifyMarkers(file: AnalysisFile, a: Args, heard: WindowSpec[]) {
+  only(a, "track findings");
+  const reviews = items(a.findings, 16).map((value) => {
+    const input = object(value);
+    only(input, "at kind evidence");
+    const check = markerChange(file, { ...input, action: "verify" }, heard);
+    return finding(file, check.row!, check.evidence);
+  });
+  requireThat(
+    new Set(reviews.map((r) => r.key)).size === reviews.length,
+    "Choose each marker once.",
+  );
+  return { result: { reviewed: reviews.map((r) => r.at) }, reviews };
+}
+
+type Placement = ReturnType<typeof placeDrop>;
+type Edit = Placement | ReturnType<typeof markerChange>;
+
+function dropPlacement(edit: Edit) {
+  return "keep" in edit ? edit : undefined;
+}
+
+function startDraft({ song, deck }: AnalysisFile) {
+  requireThat(
+    !song.phraseReadOnly &&
+      !("roomGrid" in song) &&
+      !song.damaged_seconds &&
+      deck.marks.bpm > 0,
+    "This analysis cannot be edited.",
+  );
+  const { drop, bpm } = deck.marks;
+  return phraseDraft(song, trackOverrides(song, drop, (60 * hz) / bpm), drop);
+}
+
+type Draft = ReturnType<typeof phraseDraft>;
+function reviseDraft({ song, deck }: AnalysisFile, draft: Draft, edit: Edit) {
+  const placement = dropPlacement(edit);
+  const { row, next, primary } = edit;
+  let base = draft;
+  if (placement?.from != null) {
+    const { prior, keep, from } = placement;
+    const original = prior ?? {
+      at: from,
+      kind: "drop" as const,
+      origin: "manual" as const,
+    };
+    base = revisePhrase(draft, prior, keep ? original : undefined);
+  }
+  let change = revisePhrase(base, row, next, primary);
+  if (row && next && row.at !== next.at) {
+    const rows = song.phrases ?? [];
+    const shifted = shiftMarkers(
+      draft,
+      rows,
+      rows.indexOf(row),
+      next.at,
+      deck.length,
+      "one",
+    );
+    requireThat(shifted, "Keep this marker between the adjacent sections.");
+    change = revisePhrase(shifted, { ...row, at: next.at }, next, primary);
+  }
+  return change;
+}
+
+function editPrompt(
+  song: Song,
+  edit: Edit,
+  draft: Draft,
+  change: Draft,
+): Consent {
+  const { row, next, title, evidence } = edit;
+  const placement = dropPlacement(edit);
+  const lines = [nameOf(song), evidence].filter(Boolean);
+  if (row?.bass_at != null && row.bass_at !== next?.bass_at)
+    lines.push(
+      next?.bass_at != null
+        ? `Bass moves to ${seconds(next.bass_at)}s`
+        : "This removes the bass marker too.",
+    );
+  if (!placement && change.primary !== draft.primary)
+    lines.push(
+      change.primary == null
+        ? "Clear the primary drop."
+        : "Set this as the primary drop.",
+    );
+  const removing = !next || (placement?.from != null && !placement.keep);
+  return { kind: removing ? "delete" : "change", title, lines };
+}
+
+function verifyEdit(edited: AnalysisFile, edit: Edit) {
+  const { row, next, primary } = edit;
+  const placement = dropPlacement(edit);
+  const changed = edited.song.phrases?.find(
+    (p) => next && p.at === next.at && p.kind === next.kind,
+  );
+  const hasOriginal =
+    placement?.from != null &&
+    edited.song.phrases?.some(
+      (p) => p.at === placement.from && p.kind === "drop",
+    );
+  requireThat(
+    (next
+      ? changed
+      : !edited.song.phrases?.some(
+          (p) => p.at === row?.at && p.kind === row?.kind,
+        )) &&
+      (!primary || edited.song.primary_drop === next?.at) &&
+      (placement?.from == null || !!hasOriginal === placement.keep),
+    "The saved markers differ from the requested edit. Check the track or use Undo.",
+  );
+  return { changed, hasOriginal };
+}
+
+function savedMarker(song: Song, edited: AnalysisFile, edit: Edit) {
+  const { title, reviewed, evidence } = edit;
+  const placement = dropPlacement(edit);
+  const { changed, hasOriginal } = verifyEdit(edited, edit);
+  const savedEdit = receipt(title + " · " + nameOf(song));
+  return {
+    ...savedEdit,
+    result: {
+      ...savedEdit.result,
+      saved: true,
+      ...(placement && {
+        previousPrimaryDrop:
+          placement.from == null ? undefined : seconds(placement.from),
+        savedPrimaryDrop: seconds(placement.next.at),
+        originalKept: !!hasOriginal,
+        reusedMarker: placement.row?.kind,
+      }),
+    },
+    reviews:
+      changed && reviewed ? [finding(edited, changed, evidence)] : undefined,
+  };
+}
+
+function undoMarker(
+  desk: Desk,
+  edited: AnalysisFile,
+  title: string,
+  draft: Draft,
+  change: Draft,
+) {
+  const id = edited.song.id;
+  const saved = revision(edited);
+  offerUndo({
+    text: title,
+    undo: async () => {
+      const fresh = await send<
+        { deck: Deck } & Pick<Song, "phrases" | "primary_drop">
+      >("analysis", { id, library: true });
+      const now = { deck: fresh.deck, song: { ...edited.song, ...fresh } };
+      requireThat(revision(now) === saved, stale);
+      await saveMarkers(edited.song, now.deck, 0, true, change, draft, true);
+      await desk.read().reload();
+    },
+  });
+}
+
 export function markerTools(desk: Desk) {
   const inspected = new Map<string, string>();
   return async (
@@ -104,145 +329,34 @@ export function markerTools(desk: Desk) {
       inspected.set(id, revision(file));
       return { result: describe(file, a) };
     }
-    if (tool === "listen") {
-      const clips = windows(id, deck.length, a);
-      requireThat(
-        clips.every(
-          (clip, n) =>
-            ![...heard, ...clips.slice(0, n)].some(
-              (old) =>
-                old.id === clip.id &&
-                Math.min(clip.at + clip.length, old.at + old.length) -
-                  Math.max(clip.at, old.at) >=
-                  Math.min(clip.length, old.length) * 0.8,
-            ),
-        ),
-        "This passage was already requested. Use the existing evidence.",
-      );
-      const ranges = clips.map(
-        (c) => seconds(c.at) + "s to " + seconds(c.at + c.length) + "s",
-      );
-      await approve({
-        kind: "audio",
-        title: "Send excerpts to Astra?",
-        lines: [
-          nameOf(song),
-          ...ranges,
-          "Always allow also covers future excerpts on this account. Turn Audio off to ask again.",
-        ],
-      });
-      requireThat(
-        revision(await analysis(desk, a.track)) === revision(file),
-        stale,
-      );
-      return {
-        result: {
-          track: a.track,
-          ranges,
-          listen:
-            "Audio follows. Use absolute source seconds, including in earlierFindings on another listen. The strongest local level changes are timing hints only. Compare what you hear with the grid and the whole arrangement.",
-        },
-        clips,
-      };
-    }
+
+    if (tool === "listen") return listen(desk, file, a, approve, heard);
     if (tool !== "set_drop")
       requireThat(
         inspected.get(id) === revision(file),
         "Inspect the current markers first.",
       );
-    const finding = (
-      point: NonNullable<Song["phrases"]>[number],
-      evidence: string,
-    ) => ({
-      key: reviewKey(deck, point),
-      at: seconds(point.at),
-      kind: point.kind,
-      evidence,
-      track: nameOf(song),
-    });
-    if (tool === "verify_markers") {
-      only(a, "track findings");
-      const reviews = items(a.findings, 16).map((value) => {
-        const input = object(value);
-        only(input, "at kind evidence");
-        const check = markerChange(file, { ...input, action: "verify" }, heard);
-        return finding(check.row!, check.evidence);
-      });
-      requireThat(
-        new Set(reviews.map((r) => r.key)).size === reviews.length,
-        "Choose each marker once.",
-      );
-      return { result: { reviewed: reviews.map((r) => r.at) }, reviews };
-    }
-    const placement = tool === "set_drop" ? placeDrop(file, a) : undefined;
-    const { action, row, next, primary, title, evidence, reviewed } =
-      placement ?? markerChange(file, a, heard);
+    if (tool === "verify_markers") return verifyMarkers(file, a, heard);
+    const edit =
+      tool === "set_drop" ? placeDrop(file, a) : markerChange(file, a, heard);
+    const { action, row, evidence, title } = edit;
     if (action === "verify")
       return {
         result: { reviewed: seconds(row!.at) },
-        reviews: [finding(row!, evidence)],
+        reviews: [finding(file, row!, evidence)],
       };
-    requireThat(
-      !song.phraseReadOnly &&
-        !("roomGrid" in song) &&
-        !song.damaged_seconds &&
-        deck.marks.bpm > 0,
-      "This analysis cannot be edited.",
-    );
-    const { drop, bpm } = deck.marks;
-    const draft = phraseDraft(
-      song,
-      trackOverrides(song, drop, (60 * hz) / bpm),
-      drop,
-    );
+    const draft = startDraft(file);
     if (
-      placement &&
-      placement.from == null &&
-      placement.prior &&
-      song.primary_drop === next?.at
+      "prior" in edit &&
+      edit.from == null &&
+      edit.prior &&
+      song.primary_drop === edit.next.at
     )
       return {
-        result: { unchanged: true, primaryDrop: seconds(placement.prior.at) },
+        result: { unchanged: true, primaryDrop: seconds(edit.prior.at) },
       };
-    let base = draft;
-    if (placement?.from != null) {
-      const { prior, keep, from } = placement;
-      const original = prior ?? {
-        at: from,
-        kind: "drop" as const,
-        origin: "manual" as const,
-      };
-      base = revisePhrase(draft, prior, keep ? original : undefined);
-    }
-    let change = revisePhrase(base, row, next, primary);
-    if (row && next && row.at !== next.at) {
-      const rows = song.phrases ?? [];
-      const shifted = shiftMarkers(
-        draft,
-        rows,
-        rows.indexOf(row),
-        next.at,
-        deck.length,
-        "one",
-      );
-      requireThat(shifted, "Keep this marker between the adjacent sections.");
-      change = revisePhrase(shifted, { ...row, at: next.at }, next, primary);
-    }
-    const lines = [nameOf(song), evidence].filter(Boolean);
-    if (row?.bass_at != null && row.bass_at !== next?.bass_at)
-      lines.push(
-        next?.bass_at != null
-          ? `Bass moves to ${seconds(next.bass_at)}s`
-          : "This removes the bass marker too.",
-      );
-    if (!placement && change.primary !== draft.primary)
-      lines.push(
-        change.primary == null
-          ? "Clear the primary drop."
-          : "Set this as the primary drop.",
-      );
-    const removing = !next || (placement?.from != null && !placement.keep);
-    await approve({ kind: removing ? "delete" : "change", title, lines });
+    const change = reviseDraft(file, draft, edit);
+    await approve(editPrompt(song, edit, draft, change));
     requireThat(
       revision(await analysis(desk, a.track)) === revision(file),
       stale,
@@ -250,61 +364,8 @@ export function markerTools(desk: Desk) {
     await saveMarkers(song, deck, 0, true, draft, change);
     await refresh(desk);
     const edited = await analysis(desk, a.track);
-    const saved = revision(edited);
     inspected.delete(id);
-    offerUndo({
-      text: title,
-      undo: async () => {
-        const fresh = await send<
-          { deck: Deck } & Pick<Song, "phrases" | "primary_drop">
-        >("analysis", { id, library: true });
-        const now = { deck: fresh.deck, song: { ...edited.song, ...fresh } };
-        requireThat(revision(now) === saved, stale);
-        await saveMarkers(edited.song, now.deck, 0, true, change, draft, true);
-        await desk.read().reload();
-      },
-    });
-    const changed = edited.song.phrases?.find(
-      (p) => next && p.at === next.at && p.kind === next.kind,
-    );
-    const hasOriginal =
-      placement?.from != null &&
-      edited.song.phrases?.some(
-        (p) => p.at === placement.from && p.kind === "drop",
-      );
-    requireThat(
-      (next
-        ? changed
-        : !edited.song.phrases?.some(
-            (p) => p.at === row?.at && p.kind === row?.kind,
-          )) &&
-        (!primary || edited.song.primary_drop === next?.at) &&
-        (placement?.from == null || !!hasOriginal === placement.keep),
-      "The saved markers differ from the requested edit. Check the track or use Undo.",
-    );
-    const savedEdit = receipt(title + " · " + nameOf(song));
-    return {
-      ...savedEdit,
-      result: {
-        ...savedEdit.result,
-        saved: true,
-        ...(placement && {
-          previousPrimaryDrop:
-            placement.from == null ? undefined : seconds(placement.from),
-          savedPrimaryDrop: seconds(placement.next.at),
-          originalKept: !!hasOriginal,
-          reusedMarker: placement.row?.kind,
-        }),
-      },
-      reviews:
-        changed && reviewed
-          ? [
-              {
-                ...finding(changed, evidence),
-                key: reviewKey(edited.deck, changed),
-              },
-            ]
-          : undefined,
-    };
+    undoMarker(desk, edited, title, draft, change);
+    return savedMarker(song, edited, edit);
   };
 }

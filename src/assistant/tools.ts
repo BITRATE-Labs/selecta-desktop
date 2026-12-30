@@ -9,7 +9,7 @@ import { autoMix, control, drops, load, mix } from "./play";
 import { account, type Account, type useAssistantSession } from "./session";
 import type { Approval, Host } from "./turn";
 import type { Permission } from "./permissions";
-import { Guidance } from "./input";
+import { Guidance, type Args } from "./input";
 import { peopleTools } from "./people";
 import { vaultTools } from "./vault";
 import { sharingTools } from "./sharing";
@@ -57,6 +57,26 @@ export function connect(
     vault = vaultTools(desk);
   const share = sharingTools(desk, people, vault),
     playlists = cloudLists(desk, people);
+  function accountCommand(tool: string, a: Args, approve: Approval) {
+    switch (tool) {
+      case "people":
+        return people.list(a);
+      case "friend":
+        return people.manage(a, approve);
+      case "friend_access":
+        return people.access(a, approve);
+      case "vault":
+        return vault.list(a);
+      case "transfer":
+        return vault.transfer(a, approve);
+      case "share_track":
+        return share(a, approve);
+      case "cloud_playlists":
+        return playlists(a, approve);
+      default:
+        throw new Guidance("Choose a listed tool.");
+    }
+  }
   return {
     dir,
     signal,
@@ -92,13 +112,13 @@ export function connect(
       read().s.view.board.decks.find((d) => d.id === id && d.playing)?.pos ?? 0,
     perform: (tool, a, approve, heard) => {
       user.valid();
+      if (
+        ["inspect", "listen", "verify_markers", "set_drop", "marker"].includes(
+          tool,
+        )
+      )
+        return markers(tool, a, approve, heard);
       switch (tool) {
-        case "inspect":
-        case "listen":
-        case "verify_markers":
-        case "set_drop":
-        case "marker":
-          return markers(tool, a, approve, heard);
         case "playlist":
         case "queue":
           return editList(desk, a, approve, tool === "queue");
@@ -107,20 +127,6 @@ export function connect(
         case "settings":
         case "setting":
           return settings(tool === "setting", a, approve);
-        case "people":
-          return people.list(a);
-        case "friend":
-          return people.manage(a, approve);
-        case "friend_access":
-          return people.access(a, approve);
-        case "vault":
-          return vault.list(a);
-        case "transfer":
-          return vault.transfer(a, approve);
-        case "share_track":
-          return share(a, approve);
-        case "cloud_playlists":
-          return playlists(a, approve);
         case "control":
           return control(desk, a, approve);
         case "drops":
@@ -133,7 +139,7 @@ export function connect(
         case "auto_mix":
           return autoMix(desk, a, approve);
         default:
-          throw new Guidance("Choose a listed tool.");
+          return accountCommand(tool, a, approve);
       }
     },
   };

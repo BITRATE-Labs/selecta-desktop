@@ -152,9 +152,54 @@ function partners(source: Song | undefined, taste: Taste) {
   };
 }
 
-// Alternate the requested anchors with compatible neighbours. Within each
-// group reward actual connections and familiar tracks, then order by fit to
-// the preceding track. Never relax the DJ's filters just to reach a count.
+// Alternate the requested anchors with compatible neighbours.
+function sequenceDraft(
+  main: Song[],
+  remaining: Song[],
+  size: number,
+  taste: Taste,
+  links: ReturnType<typeof connections>,
+) {
+  const goal = main.length;
+  const evidence = (t: Song) => links.get(recording(t));
+  const stack: Song[] = [];
+  let usedAnchors = 0;
+  for (let i = 0; i < size && (main.length || remaining.length); i++) {
+    const last = stack.at(-1);
+    const paired = partners(last, taste);
+    const follows = last && evidence(last)?.next;
+    // Keep the theme distributed, but let a recorded pairing or a familiar
+    // run of tracks move an anchor a place or two in either direction.
+    const target = (i * goal) / size;
+    function value(t: Song, isAnchor: boolean) {
+      if (!last) return isAnchor ? 1 : 0;
+      const delta = Math.abs(t.marks.bpm - last.marks.bpm);
+      const fit = keyWeight(wheel(t), wheel(last)) - Math.min(70, delta * 4);
+      const repeat = t.artist && t.artist === last.artist ? 20 : 0;
+      const recent = follows?.get(recording(t));
+      const sequence = recent ? 18 + 28 * recent : 0;
+      const balance = isAnchor ? 35 * (target - usedAnchors) : 0;
+      return fit - repeat + paired(t) + sequence + balance;
+    }
+    let best = -Infinity,
+      index = 0,
+      chosen = main;
+    for (const options of [main, remaining])
+      for (let j = 0; j < options.length; j++) {
+        const total = value(options[j], options === main);
+        if (total > best) {
+          best = total;
+          index = j;
+          chosen = options;
+        }
+      }
+    stack.push(...chosen.splice(index, 1));
+    if (chosen === main) usedAnchors++;
+  }
+  return stack;
+}
+
+// Rank connections and familiar tracks without relaxing the DJ's filters.
 export function buildSet(dir: Directory, a: Args, taste: Taste) {
   only(a, filters + " theme seeds exclude count");
   const size = count(a.count, 1, 100);
@@ -229,40 +274,7 @@ export function buildSet(dir: Directory, a: Args, taste: Taste) {
   // strongest rehearsed tracks out of the draft altogether.
   main.length = goal;
   remaining.length = Math.min(remaining.length, size - goal);
-  const stack: Song[] = [];
-  let usedAnchors = 0;
-  for (let i = 0; i < size && (main.length || remaining.length); i++) {
-    const last = stack.at(-1);
-    const paired = partners(last, taste);
-    const follows = last && evidence(last)?.next;
-    // Keep the theme distributed, but let a recorded pairing or a familiar
-    // run of tracks move an anchor a place or two in either direction.
-    const target = (i * goal) / size;
-    function value(t: Song, isAnchor: boolean) {
-      if (!last) return isAnchor ? 1 : 0;
-      const delta = Math.abs(t.marks.bpm - last.marks.bpm);
-      const fit = keyWeight(wheel(t), wheel(last)) - Math.min(70, delta * 4);
-      const repeat = t.artist && t.artist === last.artist ? 20 : 0;
-      const recent = follows?.get(recording(t));
-      const sequence = recent ? 18 + 28 * recent : 0;
-      const balance = isAnchor ? 35 * (target - usedAnchors) : 0;
-      return fit - repeat + paired(t) + sequence + balance;
-    }
-    let best = -Infinity,
-      index = 0,
-      chosen = main;
-    for (const options of [main, remaining])
-      for (let j = 0; j < options.length; j++) {
-        const total = value(options[j], options === main);
-        if (total > best) {
-          best = total;
-          index = j;
-          chosen = options;
-        }
-      }
-    stack.push(...chosen.splice(index, 1));
-    if (chosen === main) usedAnchors++;
-  }
+  const stack = sequenceDraft(main, remaining, size, taste, links);
   return {
     requested: size,
     playablePool: pool.length,

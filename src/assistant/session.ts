@@ -15,14 +15,18 @@ function subscribe(fn: () => void) {
     listeners.delete(fn);
   };
 }
-export function assistantSession(info?: Status) {
-  const member =
+function chatMember(info?: Status) {
+  return (
     (info?.configured &&
       !info.lab &&
       !info.revoked &&
       info.scopes?.includes("agent:chat") &&
       info.member) ||
-    undefined;
+    undefined
+  );
+}
+export function assistantSession(info?: Status) {
+  const member = chatMember(info);
   const scopes = info?.scopes ?? [];
   if (
     session?.member === member &&

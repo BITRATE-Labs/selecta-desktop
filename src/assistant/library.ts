@@ -55,53 +55,81 @@ export type Source = {
   rows: Map<string, Song>;
   lists: Map<string, Playlist>;
 };
-export function visible({ lib, rows, lists }: Source) {
-  const catalog = lib.catalog;
-  const locked = new Set(catalog?.private_tracks);
-  const hidden = new Set(catalog?.private_lists);
-  // Vault and catalog results can refer to the same recording through
-  // different handles. A locked local occurrence must cover both.
-  for (const song of rows.values()) {
-    if (
-      song.privateTrack ||
-      song.inheritedLock ||
-      song.lockReason ||
-      song.privateList
-    ) {
-      locked.add(song.id);
-      if (song.fileId) locked.add(song.fileId);
-    }
+
+function lockedRow(s: Song) {
+  return !!(s.privateTrack || s.inheritedLock || s.lockReason || s.privateList);
+}
+function guestRow(s: Song) {
+  return !!(
+    s.friendPlay ||
+    s.remote ||
+    s.away != null ||
+    s.room_row ||
+    s.roomContribution ||
+    s.supplier
+  );
+}
+
+// Follow only exact file bindings. Artist, title and inferred recording
+// matches do not grant access or change the visibility of a different edit.
+function fileLinks({ lib, rows }: Source) {
+  const links = new Map<string, string[]>();
+  function link(a: string, b: string) {
+    const to = links.get(a);
+    if (to) to.push(b);
+    else links.set(a, [b]);
   }
+  function pair(a: string, b: string) {
+    if (a === b) return;
+    link(a, b);
+    link(b, a);
+  }
+  for (const song of rows.values()) if (song.fileId) pair(song.id, song.fileId);
+  for (const [alias, binding] of Object.entries(lib.catalog?.native_ids ?? {}))
+    pair(alias, binding.id);
+  return links;
+}
+function catalogLocks({ lib, lists }: Source, hidden: Set<string>) {
+  const catalog = lib.catalog;
+  if (!catalog) return new Set<string>();
+  const locked = new Set([
+    ...(catalog.private_tracks ?? []),
+    ...Object.keys(catalog.private_from ?? {}),
+    ...Object.keys(catalog.lock_sources ?? {}),
+  ]);
   for (const key of hidden)
     for (const id of lists.get(key)?.ids ?? []) locked.add(id);
-  for (const [alias, binding] of Object.entries(catalog?.native_ids ?? {}))
-    if (
-      locked.has(alias) ||
-      catalog?.private_from?.[alias] ||
-      catalog?.lock_sources?.[alias]
-    )
-      locked.add(binding.id);
-  const permitted = (id: string) =>
-    !locked.has(id) &&
-    !catalog?.private_from?.[id] &&
-    !catalog?.lock_sources?.[id];
+  for (const list of catalog.additions ?? []) {
+    if (hidden.has(list.key)) for (const { id } of list.rows) locked.add(id);
+  }
+  return locked;
+}
+function lockedFiles(source: Source, hidden: Set<string>) {
+  const locked = catalogLocks(source, hidden);
+  for (const song of source.rows.values())
+    if (lockedRow(song)) locked.add(song.id);
+  if (!locked.size) return locked;
+  const links = fileLinks(source);
+  // Set iteration visits newly discovered IDs once, including cyclic aliases.
+  for (const id of locked)
+    for (const related of links.get(id) ?? []) locked.add(related);
+  return locked;
+}
+
+export function visible(source: Source) {
+  const { lib, rows, lists } = source;
+  const catalog = lib.catalog;
+  const hidden = new Set(catalog?.private_lists);
+  const locked = lockedFiles(source, hidden);
+  const permitted = (id: string) => !locked.has(id);
   function track(id: string | undefined) {
     if (!id || !permitted(id)) return;
     const exact = catalog?.native_ids?.[id]?.id;
-    if (exact && !permitted(exact)) return;
     const s = (exact && rows.get(exact)) || rows.get(id);
     if (
       !s ||
-      s.privateTrack ||
-      s.inheritedLock ||
-      s.lockReason ||
-      s.privateList ||
-      s.friendPlay ||
-      s.remote ||
-      s.away != null ||
-      s.room_row ||
-      s.roomContribution ||
-      s.supplier ||
+      lockedRow(s) ||
+      guestRow(s) ||
       !permitted(s.id) ||
       !permitted(s.fileId ?? s.id)
     )
@@ -168,75 +196,98 @@ function nameRank(text: string, term: string) {
   if ((" " + text + " ").includes(" " + term + " ")) return 4;
   return 0;
 }
-export function filterTracks(rows: Song[], a: Args, taste?: Taste) {
-  const q = term(a.query),
-    artist = term(a.artist),
-    title = term(a.title),
-    key = term(a.key);
-  const genre = a.genre == null ? undefined : word(a.genre);
+
+function numericFilter(a: Args) {
   const min = numberIn(a.minBpm ?? 0, 0, 500),
     max = numberIn(a.maxBpm ?? 500, min, 500);
-  const tag = term(a.tag),
-    album = term(a.album),
-    recordLabel = term(a.label);
-  const history = historyFilter(a, taste);
   const minEnergy = count(a.minEnergy ?? 0, 0, 5),
     maxEnergy = count(a.maxEnergy ?? 5, minEnergy, 5);
   const minPlays = count(a.minPlays ?? 0, 0, 1e8),
     maxPlays = count(a.maxPlays ?? 1e8, minPlays, 1e8);
   requireThat(a.playable == null || typeof a.playable === "boolean");
-  const words = q.split(" ");
-  const matches = [];
-  for (const s of rows) {
-    const c = creditOf(s),
-      bpm = s.marks.bpm || Number(s.meta?.BPM) || 0;
+  const byTempo = a.minBpm != null || a.maxBpm != null;
+  const byEnergy = a.minEnergy != null || a.maxEnergy != null;
+  return (s: Song) => {
+    if (a.playable != null && a.playable !== playable(s)) return false;
+    const bpm = s.marks.bpm || Number(s.meta?.BPM) || 0;
+    if ((!bpm && byTempo) || bpm < min || bpm > max) return false;
     if (
-      (a.playable != null && a.playable !== playable(s)) ||
-      (!bpm && (a.minBpm != null || a.maxBpm != null)) ||
-      bpm < min ||
-      bpm > max ||
-      ((a.minEnergy != null || a.maxEnergy != null) &&
-        (s.energy == null || s.energy < minEnergy || s.energy > maxEnergy)) ||
-      plays(s) < minPlays ||
-      plays(s) > maxPlays ||
-      (album && !normalize(s.meta?.Album ?? "").includes(album)) ||
-      (recordLabel && !normalize(s.meta?.Label ?? "").includes(recordLabel)) ||
-      (history && !history(s)) ||
-      (genre && !matchesGenre(s, genre))
+      byEnergy &&
+      (s.energy == null || s.energy < minEnergy || s.energy > maxEnergy)
     )
-      continue;
-    if (tag && !s.tags?.some((t) => normalize(t.name) === tag)) continue;
-    if (key && key !== normalize(displayKey(s.key)) && key !== normalize(s.key))
-      continue;
-    if (!q && !title && !artist) {
-      matches.push({ s, score: 0 });
-      continue;
-    }
+      return false;
+    const played = plays(s);
+    return played >= minPlays && played <= maxPlays;
+  };
+}
+
+function releasedOn(s: Song, album: string, recordLabel: string) {
+  if (album && !normalize(s.meta?.Album ?? "").includes(album)) return false;
+  if (recordLabel && !normalize(s.meta?.Label ?? "").includes(recordLabel))
+    return false;
+  return true;
+}
+function tagFilter(a: Args, taste?: Taste) {
+  const key = term(a.key);
+  const genre = a.genre == null ? undefined : word(a.genre);
+  const tag = term(a.tag),
+    album = term(a.album),
+    recordLabel = term(a.label);
+  const history = historyFilter(a, taste);
+  return (s: Song) => {
+    if (!releasedOn(s, album, recordLabel)) return false;
+    if (history && !history(s)) return false;
+    if (genre && !matchesGenre(s, genre)) return false;
+    if (tag && !s.tags?.some((t) => normalize(t.name) === tag)) return false;
+    return (
+      !key || key === normalize(displayKey(s.key)) || key === normalize(s.key)
+    );
+  };
+}
+
+function metadataText(s: Song) {
+  return normalize(
+    [
+      s.meta?.Genre,
+      s.meta?.Album,
+      s.meta?.Mix,
+      s.meta?.Label,
+      ...(s.tags ?? []).map((t) => t.name),
+    ].join(" "),
+  );
+}
+
+function titleScore(a: Args) {
+  const q = term(a.query),
+    artist = term(a.artist),
+    title = term(a.title);
+  if (!q && !title && !artist) return () => 0;
+  const words = q.split(" ");
+  return (s: Song) => {
+    const c = creditOf(s);
     const t = normalize(shownTitle({ title: c.title, meta: s.meta })),
       p = normalize(c.artist);
-    if (!p.includes(artist) || !t.includes(title)) continue;
+    if (!p.includes(artist) || !t.includes(title)) return;
     const fields = nameRank(t, title) + nameRank(p, artist);
     const name = Math.max(nameRank(t, q), nameRank(p, q));
-    if (!q || name) {
-      matches.push({ s, score: fields + name });
-      continue;
-    }
+    if (!q || name) return fields + name;
     const core = p + " " + t;
-    if (words.every((w) => core.includes(w))) {
-      matches.push({ s, score: fields + (core.includes(q) ? 3 : 2) });
-      continue;
-    }
-    const other = normalize(
-      [
-        s.meta?.Genre,
-        s.meta?.Album,
-        s.meta?.Mix,
-        s.meta?.Label,
-        ...(s.tags ?? []).map((t) => t.name),
-      ].join(" "),
-    );
+    if (words.every((w) => core.includes(w)))
+      return fields + (core.includes(q) ? 3 : 2);
+    const other = metadataText(s);
     if (words.every((w) => core.includes(w) || other.includes(w)))
-      matches.push({ s, score: fields + 1 });
+      return fields + 1;
+  };
+}
+export function filterTracks(rows: Song[], a: Args, taste?: Taste) {
+  const scoreFor = titleScore(a);
+  const numbers = numericFilter(a);
+  const tags = tagFilter(a, taste);
+  const matches = [];
+  for (const s of rows) {
+    if (!numbers(s) || !tags(s)) continue;
+    const score = scoreFor(s);
+    if (score != null) matches.push({ s, score });
   }
   return matches.sort((a, b) => b.score - a.score).map((x) => x.s);
 }

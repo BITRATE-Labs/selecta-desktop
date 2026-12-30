@@ -36,8 +36,12 @@ export type Expectations = {
   noChanges?: boolean;
 };
 type Observed = ReturnType<typeof evaluation>["observed"];
-export function grade(row: Observed | Exchange, expected: Expectations) {
-  const failures: string[] = [];
+
+function checkResponse(
+  row: Observed | Exchange,
+  expected: Expectations,
+  failures: string[],
+) {
   for (const tool of expected.tools ?? [])
     if (!row.tools.includes(tool)) failures.push("Missing tool " + tool);
   for (const tool of expected.forbidden ?? [])
@@ -45,17 +49,25 @@ export function grade(row: Observed | Exchange, expected: Expectations) {
   for (const word of expected.includes ?? [])
     if (!row.answer.toLowerCase().includes(word.toLowerCase()))
       failures.push("Missing answer text " + word);
-  if (
-    ("cards" in row ? row.cards.length : row.cardCount) <
-    (expected.minimumCards ?? 0)
-  )
+}
+function checkTracks(
+  row: Observed,
+  expected: Expectations,
+  failures: string[],
+) {
+  if (row.cardCount < (expected.minimumCards ?? 0))
     failures.push("Too few track cards");
-  const trackIds = "cards" in row ? row.cards : (row.trackIds ?? []);
+  const trackIds = row.trackIds ?? [];
   for (const id of expected.requiredTracks ?? [])
     if (!trackIds.includes(id)) failures.push("Missing track " + id);
-  const reviews = "cards" in row ? row.reviews?.length : row.reviewCount;
-  if ((reviews ?? 0) < (expected.minimumReviews ?? 0))
+  if ((row.reviewCount ?? 0) < (expected.minimumReviews ?? 0))
     failures.push("Too few reviewed markers");
+}
+export function grade(result: Observed | Exchange, expected: Expectations) {
+  const row = "cards" in result ? evaluation(result).observed : result;
+  const failures: string[] = [];
+  checkResponse(row, expected, failures);
+  checkTracks(row, expected, failures);
   if (row.actions.length < (expected.minimumActions ?? 0))
     failures.push("Too few completed actions");
   for (const text of expected.actionIncludes ?? [])

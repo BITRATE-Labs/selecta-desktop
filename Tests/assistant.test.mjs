@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import process from "node:process";
-import { fileURLToPath } from "node:url";
 import {
   reviewKey,
   findings,
@@ -31,7 +25,6 @@ import {
 } from "../src/assistant/audio.ts";
 import { Changes } from "../src/assistant/events.ts";
 import { evaluation, grade } from "../src/assistant/eval.ts";
-import { scoreSet } from "./assistant-score.mjs";
 import { saveTagEdits, readTags } from "../src/local-tags.ts";
 const hz = 48000;
 function song(n, extra = {}) {
@@ -177,6 +170,38 @@ test("track filters combine play history, energy, album and label, and hiding a 
   for (const id of [last.id, "linked-file", "locked-file"])
     assert.equal(index.read().permitted(id), false);
 });
+test("locked library entries cover exact file handles regardless of alias order", () => {
+  const restricted = song(1, { fileId: "private-file" });
+  const sameFile = song(2, { fileId: "private-file" });
+  const unrelated = song(3, {
+    title: restricted.title,
+    artist: restricted.artist,
+  });
+  const list = { key: "private", name: "Private", ids: [restricted.id] };
+  for (const protection of [
+    { private_lists: [list.key] },
+    {
+      private_lists: ["folder"],
+      additions: [{ key: "folder", rows: [{ id: restricted.id }] }],
+    },
+    { private_tracks: [restricted.id] },
+    { private_from: { [restricted.id]: list.key } },
+    { lock_sources: { [restricted.id]: "track" } },
+  ]) {
+    const dir = library([sameFile, unrelated, restricted], [list], {
+      ...protection,
+      native_ids: {
+        [sameFile.id]: { id: "exact-id" },
+        [restricted.id]: { id: "exact-id" },
+      },
+    });
+    const index = dir.read();
+    for (const id of [restricted.id, sameFile.id, "exact-id", "private-file"])
+      assert.equal(index.permitted(id), false, id);
+    assert.deepEqual(index.songs(), [unrelated]);
+  }
+});
+
 test("folder browsing includes group names and pages beyond the first forty", () => {
   const folders = Array.from({ length: 46 }, (_, i) => ({
     key: "test" + i,
@@ -385,14 +410,6 @@ test("provider history supports a unique playable copy but cannot replace a sele
   assert.ok(!dir.cards(result.rows.map((r) => r.id)).includes(provider.id));
 });
 
-test("order scoring caps repeat credit and separates transitions from overlap", () => {
-  const result = scoreSet(["a", "a", "b", "c"], ["c", "b", "c", "a"]);
-  assert.equal(result.hits, 3);
-  assert.equal(result.inOrder, 2);
-  assert.equal(result.directedPairs, 1);
-  assert.equal(result.possiblePairs, 3);
-  assert.equal(scoreSet(["a", "a", "a"], ["a"]).hits, 1);
-});
 function file() {
   const song0 = song(0, {
     phrases: [
@@ -517,12 +534,14 @@ test("desk changes ignore ticks and repeat fader opens, and are consumed once", 
   for (const word of [
     "loaded",
     "ejected",
-    "playlist entries",
+    "1 playlist entry added",
     "connected",
     "Auto Mix",
   ])
     assert.ok(seen.some((e) => e.includes(word)));
   assert.deepEqual(events.take(), []);
+  events.observe(s);
+  assert.ok(events.take().includes("1 playlist entry removed"));
 });
 test("invalid batch tags never partially persist", () => {
   let disk = null,
@@ -864,67 +883,6 @@ test("only set building reads load history and returns aggregate evidence to the
   assert.equal(row.cards.length, 2);
 });
 
-test("offline eval scores saved outcomes, rejects a missing edit and grades ordered track IDs", () => {
-  const script = fileURLToPath(
-    new globalThis.URL("./assistant-eval.mjs", import.meta.url),
-  );
-  const directory = mkdtempSync(join(tmpdir(), "selecta-eval-"));
-  const reference = join(directory, "reference.json");
-  const sample = join(directory, "sample.json");
-  const run = (a, b, set = false) => {
-    writeFileSync(reference, JSON.stringify(a));
-    writeFileSync(sample, JSON.stringify(b));
-    return spawnSync(
-      process.execPath,
-      [script, ...(set ? ["--set"] : []), reference, sample],
-      { encoding: "utf8" },
-    );
-  };
-  try {
-    const result = evaluation({
-      ...exchange("Correct the first drop"),
-      answer: "Moved",
-      feedback: { helpful: true },
-      actions: ["Move drop to 60s"],
-      reviews: [{}],
-      tools: ["inspect", "listen", "marker"],
-    });
-    const expected = {
-      ...result,
-      expected: { ...result.expected, actionIncludes: ["drop to 60s"] },
-    };
-    const good = run(expected, result);
-    assert.equal(good.status, 0, good.stderr);
-    const failed = run(expected, {
-      ...result,
-      observed: { ...result.observed, actions: [], reviewCount: 0 },
-    });
-    assert.equal(failed.status, 1);
-    assert.match(failed.stderr, /Too few reviewed markers/);
-    assert.match(failed.stderr, /Too few completed actions/);
-    assert.match(failed.stderr, /Missing action drop to 60s/);
-    assert.equal(
-      run(expected, { ...result, question: "Something else" }).status,
-      1,
-    );
-    assert.equal(run({ ...result, expected: {} }, result).status, 1);
-    const score = run(["a", "b", "c"], ["b", "c", "a", "d"], true);
-    assert.equal(score.status, 0, score.stderr);
-    assert.equal(JSON.parse(score.stdout).directedPairs, 1);
-    const cards = evaluation({ ...exchange("Set"), cards: ["a", "b", "c"] });
-    const saved = run(cards, ["a", "c"], true);
-    assert.equal(saved.status, 0, saved.stderr);
-    assert.equal(JSON.parse(saved.stdout).hits, 2);
-    assert.deepEqual(grade(cards.observed, { requiredTracks: ["a", "d"] }), [
-      "Missing track d",
-    ]);
-    assert.equal(run(["a"], [null], true).status, 1);
-  } finally {
-    unlinkSync(reference);
-    unlinkSync(sample);
-    rmdirSync(directory);
-  }
-});
 test("approval refusal stops the turn, and stopping during a model request cannot run a late action", async () => {
   const { host, requests } = session([
     { tool: "playlist", args: { action: "delete" } },

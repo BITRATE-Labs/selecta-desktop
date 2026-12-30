@@ -36,16 +36,7 @@ export function beforeDrop({ song, deck }: AnalysisFile, count: number) {
   return at;
 }
 
-// A placement is a DJ edit. Only a listening review can create evidence.
-export function placeDrop({ song, deck }: AnalysisFile, a: Args) {
-  only(a, "track at offsetPhrases keepOriginal");
-  requireThat(
-    (a.at != null) !== (a.offsetPhrases != null),
-    "Choose either a time or a phrase offset.",
-  );
-  requireThat(a.keepOriginal == null || typeof a.keepOriginal === "boolean");
-  const rows = song.phrases ?? [];
-  const current = song.primary_drop ?? rows.find(isDrop)?.at ?? deck.marks.drop;
+function dropTarget(deck: Deck, current: number, a: Args) {
   const beat = (60 * hz) / deck.marks.bpm;
   requireThat(
     beat > 0 && Number.isFinite(beat) && deck.has_grid !== false,
@@ -64,6 +55,10 @@ export function placeDrop({ song, deck }: AnalysisFile, a: Args) {
     wanted >= 0 && wanted < deck.length,
     "That drop would be outside the track.",
   );
+  return { wanted, beat };
+}
+
+function dropSlot(rows: PhraseMarker[], wanted: number, beat: number) {
   // Bind to the existing frame. Recomputing a grid point in seconds can put
   // two different markers a sample apart, or on top of a bass delay.
   const row = rows
@@ -78,6 +73,21 @@ export function placeDrop({ song, deck }: AnalysisFile, a: Args) {
     !rows.some((p) => p !== row && p.at <= at && (p.bass_at ?? p.at) >= at),
     "That point overlaps another marker or bass hit.",
   );
+  return { at, row };
+}
+
+// A placement is a DJ edit. Only a listening review can create evidence.
+export function placeDrop({ song, deck }: AnalysisFile, a: Args) {
+  only(a, "track at offsetPhrases keepOriginal");
+  requireThat(
+    (a.at != null) !== (a.offsetPhrases != null),
+    "Choose either a time or a phrase offset.",
+  );
+  requireThat(a.keepOriginal == null || typeof a.keepOriginal === "boolean");
+  const rows = song.phrases ?? [];
+  const current = song.primary_drop ?? rows.find(isDrop)?.at ?? deck.marks.drop;
+  const { wanted, beat } = dropTarget(deck, current, a);
+  const { at, row } = dropSlot(rows, wanted, beat);
   const prior = rows.find((p) => p.at === current && p.kind === "drop");
   const next: PhraseMarker = { ...row, at, kind: "drop", origin: "manual" };
   const keep = a.keepOriginal !== false;
@@ -131,11 +141,7 @@ const types = [
   "outro",
   "build",
 ] as const;
-export function markerChange(
-  { song, deck }: AnalysisFile,
-  a: Args,
-  heard: WindowSpec[],
-) {
+function markerTarget({ song, deck }: AnalysisFile, a: Args) {
   only(a, "track action at to kind primary evidence basis");
   const action = oneOf(a.action, ["verify", "move", "remove", "add"]);
   const rows = song.phrases ?? [];
@@ -162,6 +168,16 @@ export function markerChange(
     to < deck.length && from < deck.length,
     "That point is outside the track.",
   );
+  return { action, row, kind, from, to };
+}
+
+type Target = ReturnType<typeof markerTarget>;
+function checkEvidence(
+  { song, deck }: AnalysisFile,
+  a: Args,
+  heard: WindowSpec[],
+  { from, to, action }: Target,
+) {
   const reviewed = oneOf(a.basis ?? "audio", ["audio", "manual"]) === "audio";
   requireThat(
     reviewed || action !== "verify",
@@ -173,6 +189,13 @@ export function markerChange(
         covered(to, song.id, heard, deck.length),
       "Listen across the original and proposed times first.",
     );
+  return reviewed;
+}
+function primaryDrop(
+  { song, deck }: AnalysisFile,
+  a: Args,
+  { kind, action, row, from }: Target,
+) {
   requireThat(a.primary == null || typeof a.primary === "boolean");
   const primary =
     a.primary === true ||
@@ -184,7 +207,13 @@ export function markerChange(
       (kind === "drop" && action !== "remove" && action !== "verify"),
     "Only a new or moved drop can become primary.",
   );
-  const evidence = reviewed ? word(a.evidence, 500) : "";
+  return primary;
+}
+function replacePoint(
+  { song, deck }: AnalysisFile,
+  { row, action, kind, from, to }: Target,
+) {
+  const rows = song.phrases ?? [];
   const next: PhraseMarker | undefined =
     action === "remove"
       ? undefined
@@ -206,6 +235,16 @@ export function markerChange(
       "Choose a time clear of other markers and bass hits.",
     );
   }
+  return next;
+}
+
+export function markerChange(file: AnalysisFile, a: Args, heard: WindowSpec[]) {
+  const target = markerTarget(file, a);
+  const { action, row, kind, from, to } = target;
+  const reviewed = checkEvidence(file, a, heard, target);
+  const primary = primaryDrop(file, a, target);
+  const evidence = reviewed ? word(a.evidence, 500) : "";
+  const next = replacePoint(file, target);
   const title =
     action === "move"
       ? `Move ${row!.kind} at ${seconds(from)}s to ${kind} at ${seconds(to)}s`

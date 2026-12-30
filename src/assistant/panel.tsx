@@ -496,44 +496,10 @@ function Chat({
       }
     }
   }
-  const intro = (
-    <div className="askIntro">
-      {[
-        "Find tracks that fit what’s playing",
-        "Review a drop on deck 1",
-        "Which settings control Smart Snap?",
-      ].map((prompt) => (
-        <button
-          type="button"
-          className="bare"
-          key={prompt}
-          onClick={() => {
-            type(prompt);
-            editor.current?.focus();
-          }}
-        >
-          {prompt}
-          <Icon name="arrow" size={13} />
-        </button>
-      ))}
-    </div>
-  );
-  const body = (
-    <aside
-      data-agent-secret=""
-      className="askPanel"
-      aria-label="Selecta assistant"
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-          e.preventDefault();
-          if (clearing) cancelClear();
-          else if (pending) pending.answer(false);
-          else close();
-        }
-      }}
-    >
-      <div className="askHeader">
+  function permissionButtons() {
+    return (
+      <>
+        {" "}
         <div
           className="askModes"
           role="group"
@@ -576,149 +542,193 @@ function Chat({
           <Icon name="waves" size={14} />
           Audio
         </button>
-        <button
-          ref={clearButton}
-          type="button"
-          className="bare askAction"
-          aria-label="Clear chat"
-          data-hint="Clear chat"
-          aria-expanded={!!clearing}
-          disabled={!rows.length || !!busy}
-          onClick={() => (clearing ? cancelClear() : clear("confirm"))}
-        >
-          <Icon name="trash" size={16} />
-        </button>
-        <button
-          type="button"
-          className="bare askAction"
-          aria-label="Hide assistant"
-          data-hint="Hide assistant"
-          onClick={close}
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </div>
-      {clearing && (
-        <div className="askClear" role="group" aria-label="Clear chat">
-          {clearing === "failed" ? (
-            <span role="alert">Couldn’t clear the saved chat.</span>
-          ) : (
-            <span>Clear this chat and its feedback on this device?</span>
-          )}
-          <div>
-            <button type="button" ref={cancelButton} onClick={cancelClear}>
-              Cancel
-            </button>
-            <button type="button" className="bad" onClick={clearChat}>
-              Clear chat
-            </button>
-          </div>
-        </div>
-      )}
-      <div className="askLog" role="log" ref={log} aria-label="Conversation">
-        {!rows.length && !question && intro}
-        {rows.map((row, i) => (
-          <div className="askExchange" key={row.time}>
-            <p className="askQuestion" dir="auto">
-              {row.question}
-            </p>
-            {row.actions.map((action, n) => (
-              <p className="askReceipt" key={n}>
-                <Icon name="check" size={13} />
-                {action}
-              </p>
-            ))}
-            <p dir="auto">{row.answer}</p>
-            {!!row.reviews?.length && (
-              <details className="askReviews">
-                <summary>
-                  {row.reviews.length}{" "}
-                  {row.reviews.length === 1 ? "marker" : "markers"} reviewed
-                </summary>
-                {row.reviews.map((r, index) => (
-                  <p key={index}>
-                    <bdi>{r.track}</bdi> · {r.kind} {r.at}s<br />
-                    {r.evidence}
-                  </p>
-                ))}
-              </details>
-            )}
-            <Cards lib={lib} ids={displayCards(row)} load={load} />
-            {!busy && (
-              <Rate
-                row={row}
-                update={(feedback) =>
-                  remember(
-                    rows.map((r, j) => (j === i ? { ...r, feedback } : r)),
-                  )
-                }
-              />
-            )}
-          </div>
+      </>
+    );
+  }
+  function panel() {
+    const intro = (
+      <div className="askIntro">
+        {[
+          "Find tracks that fit what’s playing",
+          "Review a drop on deck 1",
+          "Which settings control Smart Snap?",
+        ].map((prompt) => (
+          <button
+            type="button"
+            className="bare"
+            key={prompt}
+            onClick={() => {
+              type(prompt);
+              editor.current?.focus();
+            }}
+          >
+            {prompt}
+            <Icon name="arrow" size={13} />
+          </button>
         ))}
-        {question && (
-          <p dir="auto" className="askQuestion">
-            {question}
-          </p>
-        )}
       </div>
-      {pending ? (
-        <Notice pending={pending} />
-      ) : (
-        busy && (
-          <div className="askStatus" role="status">
-            <i className="askSpin" />
-            {busy}
-            <button type="button" onClick={stop}>
-              Stop
-            </button>
-          </div>
-        )
-      )}
-      {(!modeSaved || !audioSaved) && (
-        <p role="alert">Permission changed for this session only.</p>
-      )}
-      {!saved && (
-        <p role="alert">
-          Storage is full. Recent changes may only last until you close the
-          desk.
-        </p>
-      )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void ask();
+    );
+    return (
+      <aside
+        data-agent-secret=""
+        className="askPanel"
+        aria-label="Selecta assistant"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (clearing) cancelClear();
+            else if (pending) pending.answer(false);
+            else close();
+          }
         }}
       >
-        <textarea
-          aria-label="Ask the assistant"
-          ref={editor}
-          placeholder="Find a track or ask about the desk"
-          maxLength={4000}
-          rows={2}
-          value={draft}
-          onChange={(e) => type(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              void ask();
-            }
+        <div className="askHeader">
+          {permissionButtons()}
+          <button
+            ref={clearButton}
+            type="button"
+            className="bare askAction"
+            aria-label="Clear chat"
+            data-hint="Clear chat"
+            aria-expanded={!!clearing}
+            disabled={!rows.length || !!busy}
+            onClick={() => (clearing ? cancelClear() : clear("confirm"))}
+          >
+            <Icon name="trash" size={16} />
+          </button>
+          <button
+            type="button"
+            className="bare askAction"
+            aria-label="Hide assistant"
+            data-hint="Hide assistant"
+            onClick={close}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+        {clearing && (
+          <div className="askClear" role="group" aria-label="Clear chat">
+            {clearing === "failed" ? (
+              <span role="alert">Couldn’t clear the saved chat.</span>
+            ) : (
+              <span>Clear this chat and its feedback on this device?</span>
+            )}
+            <div>
+              <button type="button" ref={cancelButton} onClick={cancelClear}>
+                Cancel
+              </button>
+              <button type="button" className="bad" onClick={clearChat}>
+                Clear chat
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="askLog" role="log" ref={log} aria-label="Conversation">
+          {!rows.length && !question && intro}
+          {rows.map((row, i) => (
+            <div className="askExchange" key={row.time}>
+              <p className="askQuestion" dir="auto">
+                {row.question}
+              </p>
+              {row.actions.map((action, n) => (
+                <p className="askReceipt" key={n}>
+                  <Icon name="check" size={13} />
+                  {action}
+                </p>
+              ))}
+              <p dir="auto">{row.answer}</p>
+              {!!row.reviews?.length && (
+                <details className="askReviews">
+                  <summary>
+                    {row.reviews.length}{" "}
+                    {row.reviews.length === 1 ? "marker" : "markers"} reviewed
+                  </summary>
+                  {row.reviews.map((r, index) => (
+                    <p key={index}>
+                      <bdi>{r.track}</bdi> · {r.kind} {r.at}s<br />
+                      {r.evidence}
+                    </p>
+                  ))}
+                </details>
+              )}
+              <Cards lib={lib} ids={displayCards(row)} load={load} />
+              {!busy && (
+                <Rate
+                  row={row}
+                  update={(feedback) =>
+                    remember(
+                      rows.map((r, j) => (j === i ? { ...r, feedback } : r)),
+                    )
+                  }
+                />
+              )}
+            </div>
+          ))}
+          {question && (
+            <p dir="auto" className="askQuestion">
+              {question}
+            </p>
+          )}
+        </div>
+        {pending ? (
+          <Notice pending={pending} />
+        ) : (
+          busy && (
+            <div className="askStatus" role="status">
+              <i className="askSpin" />
+              {busy}
+              <button type="button" onClick={stop}>
+                Stop
+              </button>
+            </div>
+          )
+        )}
+        {(!modeSaved || !audioSaved) && (
+          <p role="alert">Permission changed for this session only.</p>
+        )}
+        {!saved && (
+          <p role="alert">
+            Storage is full. Recent changes may only last until you close the
+            desk.
+          </p>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void ask();
           }}
-        />
-        <button
-          type="submit"
-          aria-label="Send message"
-          disabled={!!busy || !draft.trim()}
         >
-          <Icon name="arrow" size={18} />
-        </button>
-      </form>
-    </aside>
-  );
+          <textarea
+            aria-label="Ask the assistant"
+            ref={editor}
+            placeholder="Find a track or ask about the desk"
+            maxLength={4000}
+            rows={2}
+            value={draft}
+            onChange={(e) => type(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                void ask();
+              }
+            }}
+          />
+          <button
+            type="submit"
+            aria-label="Send message"
+            disabled={!!busy || !draft.trim()}
+          >
+            <Icon name="arrow" size={18} />
+          </button>
+        </form>
+      </aside>
+    );
+  }
   return (
     <>
       <button
@@ -737,7 +747,7 @@ function Chat({
         <SelectaMark />
         <span>Ask</span>
       </button>
-      {open && createPortal(body, document.body)}
+      {open && createPortal(panel(), document.body)}
     </>
   );
 }
