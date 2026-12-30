@@ -1,7 +1,7 @@
 //! Independent fixture times. No labels or metadata enter the detector.
 use selecta_engine::{
     Entry, HZ, Marks, beat,
-    rhythm::{Analysis, Kind, cues_for_grid, detect},
+    rhythm::{Analysis, Kind, ThreeTwo, cues_for_grid, detect},
 };
 
 const STEP: usize = 180;
@@ -187,6 +187,15 @@ fn a_tag_keeps_its_count_unless_it_is_wrong() {
     let cut = run(&signal(175., 0.31, 128, 0, 0));
     assert_eq!(cut.grid_on(&row(87.)).unwrap().bpm, 87.5);
     assert!(a.grid_on(&row(116.)).is_none());
+    let mut confirmed = a.clone();
+    confirmed.three_two = Some(ThreeTwo::Faster);
+    assert_eq!(confirmed.grid_on(&row(116.)).unwrap(), same);
+    assert!(confirmed.grid_on(&row(130.5)).is_none());
+    confirmed.three_two = Some(ThreeTwo::Slower { grid: 2_700 });
+    let tagged = confirmed.grid_on(&row(116.)).unwrap();
+    assert_eq!((tagged.bpm, tagged.grid), (116., 2_700.));
+    confirmed.recommended = false;
+    assert!(confirmed.grid_on(&row(116.)).is_none());
     assert_eq!(a.grid_on(&row(109.)).unwrap().bpm, 174.);
     let precise = Analysis {
         bpm: 174.02,

@@ -17,8 +17,10 @@ impl Desk {
             "drop_open" | "drop_listen" | "drop_stop" | "drop_status" | "drop_mix" => {
                 self.drop_command(cmd, v)
             }
-            "dual" | "load_empty" | "control" | "play_all" => self.decks(cmd, v),
-            "settings" | "midi_pickup" | "deck_setting" | "speakers" | "pads" => {
+            "dual" | "load_empty" | "control" | "play_all" | "stop_all" | "mix_pair" => {
+                self.decks(cmd, v)
+            }
+            "settings" | "midi_pickup" | "midi_options" | "deck_setting" | "speakers" | "pads" => {
                 self.preferences(cmd, v)
             }
             "bank" | "pad" | "midi_view" => self.pad_input(cmd, v),
@@ -120,6 +122,30 @@ impl Desk {
         Ok(Value::Null)
     }
 
+    fn deck_control(&self, v: &Value) -> Result<Value> {
+        let core = &self.core;
+        let mut m: Change = field(v, "change")?;
+        if m.input == InputSource::Midi && matches!(m.op, Op::Wheel | Op::Touch | Op::LetGo) {
+            let mut pads = core.pads.lock();
+            let filter = pads.turn_filters.get_mut(m.side).context("Unknown deck")?;
+            if m.op != Op::Wheel {
+                *filter = Default::default();
+            } else if let Some(now) = v["turn_ms"].as_f64() {
+                let Some(distance) = filter.motion_at(
+                    std::time::Duration::try_from_secs_f64(now / 1000.)?,
+                    self.jog,
+                    v["platter"] == true,
+                    m.value,
+                ) else {
+                    return Ok(Value::Null);
+                };
+                m.value = distance;
+            }
+        }
+        core.control_in(self, m, selecta_desk::ShareOnce::requested(v)?)?;
+        Ok(Value::Null)
+    }
+
     pub(super) fn decks(&mut self, cmd: &str, v: &Value) -> Result<Value> {
         let core = &self.core;
         Ok(match cmd {
@@ -128,16 +154,38 @@ impl Desk {
                 Value::Null
             }
             "load_empty" => return self.load_empty(v),
+            "mix_pair" => {
+                core.mix_pair(self, v)?;
+                Value::Null
+            }
+            "stop_all" => {
+                core.stop_all(self, v)?;
+                Value::Null
+            }
             "play_all" => {
                 core.play_all(self, v)?;
                 Value::Null
             }
-            "control" => {
-                core.control_in(
-                    self,
-                    field(v, "change")?,
-                    selecta_desk::ShareOnce::requested(v)?,
-                )?;
+            "control" => return self.deck_control(v),
+            _ => bail!(LATER),
+        })
+    }
+
+    fn midi_preferences(&mut self, cmd: &str, v: &Value) -> Result<Value> {
+        let core = &self.core;
+        Ok(match cmd {
+            "midi_options" => {
+                let before = core.preferences.section::<JogSettings>("midi.");
+                let next = before.apply(field(v, "settings")?)?;
+                core.preferences.record_options("midi.", &before, &next);
+                self.jog = next;
+                core.pads.lock().turn_filters = Default::default();
+                serde_json::to_value(next)?
+            }
+            "midi_pickup" => {
+                let before = core.preferences.section::<Pickup>("pickup.");
+                let next: Pickup = serde_json::from_value(v.clone())?;
+                core.preferences.record_options("pickup.", &before, &next);
                 Value::Null
             }
             _ => bail!(LATER),
@@ -154,12 +202,7 @@ impl Desk {
                 );
                 return core.settings_request(v);
             }
-            "midi_pickup" => {
-                let before = core.preferences.section::<Pickup>("pickup.");
-                let next: Pickup = serde_json::from_value(v.clone())?;
-                core.preferences.record_options("pickup.", &before, &next);
-                Value::Null
-            }
+            "midi_options" | "midi_pickup" => return self.midi_preferences(cmd, v),
             "deck_setting" => {
                 core.deck_setting(v)?;
                 Value::Null

@@ -3,24 +3,43 @@
 use super::*;
 
 impl Clock {
-    pub(super) fn split_decks(&mut self, enabled: bool) -> Result<()> {
+    pub(super) fn split_decks(&mut self, enabled: bool, limits: Option<DeckLimits>) -> Result<()> {
+        if let Some(limits) = limits {
+            ensure!(
+                matches!((limits.default, limits.max), (2, 2) | (2, 4) | (4, 4)),
+                "Choose a deck default within the room limit"
+            );
+        }
+        let limits = enabled.then_some(limits).flatten();
         if enabled == self.settings.split_decks.is_some() {
+            // A changed policy affects subsequent requests, never withdraw
+            // an existing assignment or move a playing deck.
+            if self.settings.deck_limits != limits {
+                self.settings.deck_limits = limits;
+                self.roster_changed = true;
+            }
             return Ok(());
         }
+        self.settings.deck_limits = limits;
         if enabled {
             self.settings.split_decks = Some(BTreeMap::new());
         } else if let Some(slots) = self.settings.split_decks.take() {
-            // Only free empty strips that still belong to the assigned DJ.
-            for (who, sides) in slots {
-                for i in sides {
-                    let d = self.board.decks[i];
-                    if d.owner == Some(who) && !d.offered && d.id == Id::default() {
-                        self.commit(who, Change::new(i, Op::Release, 0.).on(&d))?;
-                    }
+            self.release_empty_assignments(slots)?;
+        }
+        self.roster_changed = true;
+        Ok(())
+    }
+
+    fn release_empty_assignments(&mut self, slots: BTreeMap<Actor, Vec<usize>>) -> Result<()> {
+        // A DJ can keep playing when the host changes the assignment policy.
+        for (who, sides) in slots {
+            for i in sides {
+                let d = self.board.decks[i];
+                if d.owner == Some(who) && !d.offered && d.id == Id::default() {
+                    self.commit(who, Change::new(i, Op::Release, 0.).on(&d))?;
                 }
             }
         }
-        self.roster_changed = true;
         Ok(())
     }
 
@@ -58,11 +77,14 @@ impl Clock {
         }
     }
 
-    pub(super) fn request_decks(&mut self, who: Actor, preferred: Vec<usize>) -> Result<()> {
+    pub(super) fn request_decks(&mut self, who: Actor, mut preferred: Vec<usize>) -> Result<()> {
         ensure!(
             matches!(preferred.len(), 2 | 4) && preferred.iter().all(|&i| i < DECKS),
             "Choose two or four deck channels"
         );
+        if let Some(limits) = self.settings.deck_limits {
+            preferred.truncate(limits.max);
+        }
         let slots = self
             .settings
             .split_decks

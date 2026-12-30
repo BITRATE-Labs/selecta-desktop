@@ -14,6 +14,32 @@ export const MIN = 29;
 export const face = (px: number, weight = 600) =>
   `${weight} ${Math.round(px)}px "Segoe UI", system-ui, sans-serif`;
 
+// Center the visible digit inside a platter. The font's advance includes
+// unequal side bearings, particularly on 1. Reuse the offsets while playing.
+const digitOffsets = new Map<string, { x: number; y: number }>();
+export function platterNumber(
+  ctx: Ctx,
+  number: number,
+  cx: number,
+  cy: number,
+) {
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  const text = String(number);
+  const key = ctx.font + "/" + text;
+  let offset = digitOffsets.get(key);
+  if (!offset) {
+    const m = ctx.measureText(text);
+    offset = {
+      x: (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2,
+      y: (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2,
+    };
+    if (digitOffsets.size >= 64) digitOffsets.clear();
+    digitOffsets.set(key, offset);
+  }
+  ctx.fillText(text, cx + offset.x, cy + offset.y);
+}
+
 /** Truncate with an ellipsis; no marquees. */
 export function fit(ctx: Ctx, text: string, max: number) {
   if (ctx.measureText(text).width <= max) return text;

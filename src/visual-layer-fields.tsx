@@ -1,3 +1,4 @@
+import { SpoutInput } from "./spout-controls";
 import { browserVisualMedia, validMedia } from "./visual-media";
 // The inspector edits the selection. The layout keeps the drag, undo and
 // camera activation decisions, including the original click.
@@ -110,7 +111,7 @@ function Choice({
         )}
         {options.map((option) => (
           <option key={option} value={option}>
-            {option}
+            {option === "spout" ? "Spout" : option}
           </option>
         ))}
       </select>
@@ -253,6 +254,7 @@ function Source({
         options={contents.filter(
           (c) =>
             c !== "video" &&
+            (c !== "spout" || !browserVisualMedia()) &&
             (c !== "mark" || content === "mark") &&
             (c !== "chrome" ||
               (!browserVisualMedia() && media.includes("chrome-logo.png"))) &&
@@ -269,6 +271,7 @@ function Source({
           onPick={(src) => patch({ src })}
         />
       )}
+      {content === "spout" && !browserVisualMedia() && <SpoutInput />}
       {content === "webcam" && (
         <CameraFields
           zone={primary}
@@ -276,8 +279,9 @@ function Source({
           patch={patch}
         />
       )}
-      {picked.some((z) => ["clip", "image", "webcam"].includes(z.content)) &&
-        effects}
+      {picked.some((z) =>
+        ["clip", "image", "webcam", "spout"].includes(z.content),
+      ) && effects}
     </>
   );
 }
@@ -544,19 +548,25 @@ function WaveOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
   );
 }
 
-function CardOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
+function CardOptions({
+  same,
+  patch,
+  standard = false,
+}: Pick<Editors, "same" | "patch"> & { standard?: boolean }) {
   const value = (key: "artSize" | "titleScale") => {
     const v = same(key, trackCardDefaults[key]);
     return v === "" ? "" : Number(v);
   };
   return (
     <>
-      <PercentSlider
-        label="Artwork width"
-        value={value("artSize")}
-        max={0.4}
-        apply={(artSize, undo) => patch({ artSize }, undo)}
-      />
+      {!standard && (
+        <PercentSlider
+          label="Artwork width"
+          value={value("artSize")}
+          max={0.4}
+          apply={(artSize, undo) => patch({ artSize }, undo)}
+        />
+      )}
       <PercentSlider
         label="Title size"
         value={value("titleScale")}
@@ -570,8 +580,16 @@ function CardOptions({ same, patch }: Pick<Editors, "same" | "patch">) {
         options={["1", "2", "3"]}
         onPick={(v) => patch({ titleLines: Number(v) })}
       />
-      <button onClick={() => patch({ ...trackCardDefaults })}>
-        Reset track card
+      <button
+        onClick={() =>
+          patch(
+            standard
+              ? { titleScale: 1, titleLines: 2 }
+              : { ...trackCardDefaults },
+          )
+        }
+      >
+        {standard ? "Reset title" : "Reset track card"}
       </button>
     </>
   );
@@ -608,14 +626,17 @@ function DeckOptions({ content, option, same, patch, number }: Editors) {
             : ["standard", "track"],
           "standard",
         )}
-      {track && <CardOptions same={same} patch={patch} />}
+      {(track || (content === "deck" && !playing)) && (
+        <CardOptions same={same} patch={patch} standard={!track} />
+      )}
       {playing && (
         <small>
           Playing decks show the current DJ, or the DJ who loaded the track.
           Private tracks stay hidden.
         </small>
       )}
-      {(content === "deck" || track) &&
+      {(content === "deck" ||
+        (content === "mirror" && (track || same("split") !== "vj"))) &&
         option(
           "Track titles",
           "titles",

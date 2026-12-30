@@ -14,6 +14,8 @@ pub(super) mod playlist_package;
 mod privacy;
 use privacy::LockSource;
 pub(crate) mod rekordbox;
+#[cfg(windows)]
+mod reveal;
 mod shelf;
 pub(super) mod single;
 pub(super) mod sounds;
@@ -41,6 +43,13 @@ use std::{
     path::Path,
     thread,
 };
+
+#[derive(Clone)]
+pub(super) struct Placement {
+    generation: u64,
+    key: String,
+    created: bool,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -696,7 +705,11 @@ impl Desk {
     // A skipped generation or a private playlist needs the full collection
     // to recompute membership and locks. Notes belong to row keys, not IDs.
     pub(super) fn playlist_delta(&self, since: u64) -> Option<Value> {
-        let (generation, key) = self.last_placement.lock().clone()?;
+        let Placement {
+            generation,
+            key,
+            created,
+        } = self.last_placement.lock().clone()?;
         if since.checked_add(1)? != generation
             || self.generation.load(Ordering::Acquire) != generation
         {
@@ -710,9 +723,11 @@ impl Desk {
             return None;
         }
         let list = catalog.playlists.iter().find(|list| list.key == key)?;
-        Some(json!({"generation":generation,"placement":{
-            "key":key,"name":list.name,"ids":list.ids,"rows":list.rows
-        }}))
+        Some(
+            json!({"generation":generation,"created":created,"placement":{
+                "key":key,"name":list.name,"ids":list.ids,"rows":list.rows
+            }}),
+        )
     }
     pub(super) fn collection(&self) -> Value {
         let (mut view, mut songs) = {

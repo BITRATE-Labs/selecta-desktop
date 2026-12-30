@@ -285,6 +285,9 @@ export async function computerLoad(
     before: number;
     emptyOnly?: boolean;
     smart?: boolean;
+    replace?: boolean;
+    offMasterOnly?: boolean;
+    muteOnLoad?: boolean;
     soloFader?: boolean;
     allowRoom?: string;
     showTitle?: boolean;

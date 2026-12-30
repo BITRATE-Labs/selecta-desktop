@@ -12,6 +12,7 @@ mod controls;
 mod grid_edit;
 pub mod grids;
 pub mod input;
+pub mod jog;
 pub mod lists;
 pub mod motion;
 mod pad_input;
@@ -243,6 +244,8 @@ pub struct Pads {
     pub shift: [bool; DECKS],
     pub bend_only: [bool; DECKS],
     #[serde(skip)]
+    pub turn_filters: [jog::TurnFilter; DECKS],
+    #[serde(skip)]
     pub time: [Option<bool>; DECKS],
     #[serde(skip)]
     pub classic: bool,
@@ -251,7 +254,6 @@ pub struct Pads {
     /// Local screen accents in logical deck order. Never part of a session.
     #[serde(skip)]
     pub palette: Option<[[u8; 3]; DECKS]>,
-    #[serde(skip)]
     pub beat_blocked: bool,
     #[serde(skip)]
     pub last_color_fx: ColorFx,
@@ -544,7 +546,7 @@ impl Core {
                         l.audition.as_ref().and_then(Audition::cue_token),
                     )
                 };
-                let mut result = json!({"token":token,"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
+                let mut result = json!({"token":token,"beat_fx_bpm":view.board.beat_fx_bpm(),"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
                 if room.online
                     && room.group.as_ref().is_some_and(|g| {
                         (g.settings.listing.is_some() && g.settings.listed == "Listed")
@@ -589,7 +591,7 @@ impl Core {
                     v.board.advance(since);
                     v.levels = inspect.row.levels;
                 }
-                let result = json!({"token":token,"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"seeks":seeks,"inspect":inspect,"buffering":buffering,"playback_issue":issue,"timeline_loading":pending}});
+                let result = json!({"token":token,"beat_fx_bpm":v.board.beat_fx_bpm(),"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"seeks":seeks,"inspect":inspect,"buffering":buffering,"playback_issue":issue,"timeline_loading":pending}});
                 (result, None)
             }
         }

@@ -39,6 +39,8 @@ const navigate = new Set([
   "zoom",
   "view",
   "backview",
+  "browsepress",
+  "browsepush",
   "fullview",
   "load",
   "prevpane",
@@ -200,6 +202,7 @@ export class Controller {
       for (const { until, ...intent } of this.navigation.splice(0)) {
         if (until == null || now <= until) (s.navigation ??= []).push(intent);
       }
+    s.pads.beat_blocked = this.blocked;
     s.pads.shift = this.shift.slice(0, s.view.board.decks.length);
     s.pads.bend_only = this.bendOnly.slice(0, s.view.board.decks.length);
     const { board, phones } = s.view;
@@ -239,9 +242,10 @@ export class Controller {
       this.navigation = this.navigation.filter((n) => n.side !== side);
     }
   }
-  handoff({ release, pickup }: Handoff) {
+  handoff({ release, pickup, samplerStrip }: Handoff) {
     for (let i = 0; i < 8; i++) if (release & (1 << i)) this.release(i);
     this.pickup.reassign(pickup);
+    if (samplerStrip !== undefined) this.pickup.samplerChanged(samplerStrip);
   }
 
   private local({ s, name, target, side, down, x }: Control) {
@@ -397,7 +401,12 @@ export class Controller {
   accept(gesture: Gesture, now = performance.now()) {
     const s = this.snapshot;
     if (!s || s.review) return;
-    const event = bindControl(s, gesture, now, this.send);
+    const event = bindControl(
+      s,
+      this.pickup.shapeInput(gesture),
+      now,
+      this.send,
+    );
     if (!event || !this.pickup.moved(s, event.target, event.x, now)) return;
     if (this.local(event) || this.pads(event) || this.directAction(event))
       return;

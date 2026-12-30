@@ -155,7 +155,9 @@ const reply=(req)=>{
     return null;
   case "snapshot": {if(ask.has("every"))snap.computers??=[{id:"c1",name:"Laptop",online:true}];const now=structuredClone(snap); delete snap.navigation; return now;}
   case "library": return {songs,demos:[],root:"",qa:"",generation:1,catalog,discovery:ask.has("rgb")?{waveform:"rgb",files:[]}:undefined};
+  case "mix_pair": (window.mixPairs??=[]).push(req);return null;
   case "play_all": window.lastStart=req;return null;
+  case "stop_all": (window.stops??=[]).push(req);return null;
   case "control": {const c=req.change; sent.push(req); const b=snap.view.board; if(c.op==="cross"||c.op==="master")b[c.op]=c.value; else b.decks[c.side][c.op]=c.value; snap.token++; return null;}
   case "computers": return req.action==="browser_view" ? null : {offer:null};
   case "sharing": {

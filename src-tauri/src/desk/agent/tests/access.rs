@@ -398,6 +398,7 @@ fn secrets_and_raising_access_are_refused_at_every_level() {
     }
     // Account reads that hold no secret stay reachable at Full.
     assert!(named("selecta", &json!({"op": "status"}), Full).is_ok());
+    assert!(named("selecta", &json!({"op": "friend_playlist_link"}), Full).is_err());
     // An agent lowers its own access, never raises it.
     let (_root, desk) = desk("access");
     let url = level(&desk, json!({"level": "play"}))["url"]

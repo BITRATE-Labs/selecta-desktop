@@ -1,4 +1,6 @@
+import { creditOf } from "./display-credits";
 import { SnapLine, type OverviewPointer } from "./snap-line";
+import type { DetailCalls } from "./call-positions";
 import { defaultValue } from "./settings-values";
 import { waveformObservers } from "./enrichment-data";
 import { MixContext } from "./mix-context";
@@ -241,6 +243,7 @@ export function Wave({
   const openCueMenu = useContext(OpenCueMenu);
   const startPos = useRef(0);
   const screen = useRef<Screen | null>(null);
+  const [calls, setCalls] = useState<DetailCalls>();
   const [picture, setPicture] = useState<Picture>();
   const [preview, move] = useState<number>();
   const [bounds, size] = useState([0, 0]);
@@ -385,6 +388,7 @@ export function Wave({
         grid,
         color,
         cue,
+        calls: readonly || fixed || overview ? undefined : calls,
         markers: view.markers,
         half: overview || view.half,
         sections,
@@ -421,6 +425,8 @@ export function Wave({
     grid,
     color,
     cue,
+    calls,
+    readonly,
     view.markers,
     view.half,
     sections,
@@ -611,6 +617,7 @@ export function Wave({
           <SnapLine
             side={i}
             pointer={overview ? snapPointer : undefined}
+            detailCalls={overview ? undefined : setCalls}
             overview={overview}
             width={bounds[0]}
             span={overview ? length : span}
@@ -895,10 +902,12 @@ function WaveIdentity({
         } as React.CSSProperties
       }
     >
-      {song?.title && (
+      {song && creditOf(song).title && (
         <span className="waveName" aria-hidden>
-          <strong dir="auto">{song.title}</strong>
-          {song.artist && <span dir="auto">{song.artist}</span>}
+          <strong dir="auto">{creditOf(song).title}</strong>
+          {creditOf(song).artist && (
+            <span dir="auto">{creditOf(song).artist}</span>
+          )}
         </span>
       )}
       <b className="waveId">{letter(i)}</b>

@@ -29,3 +29,47 @@ test("master overlays separate lift from compressor and limiter cuts", () => {
   assert.deepEqual(bandChange(bands, 29), [1, 0]);
   assert.deepEqual(bandChange([], 8), [0, 0]);
 });
+
+test("auto gain and the final limiter show across the mix exactly once", () => {
+  const levels = {
+    rider: 6.1,
+    limiting: 1.1,
+    bands: [
+      [0, 0, 0],
+      [0, 1, 0.5],
+      [0, 0, 0],
+    ],
+  };
+  const out = { limiter: true, rider: true, rider_max: 2 };
+  const near = (v, expected) => assert.ok(Math.abs(v - expected) < 0.001);
+  for (const multiband of [false, true]) {
+    const output = { ...out, multiband };
+    const bands = masterDynamics(output, levels);
+    near(bandChange(bands, 0)[1], 7.2);
+    near(bandChange(bands, 15)[1], multiband ? 8.7 : 7.2);
+    near(bandChange(bands, 29)[1], 7.2);
+    const off = masterDynamics({ ...output, rider: false }, levels);
+    near(bandChange(off, 0)[1], 1.1);
+    const bypass = masterDynamics({ ...output, limiter: false }, levels);
+    assert.deepEqual(bandChange(bypass, 0), [0, 0]);
+  }
+  assert.deepEqual(levels.bands[1], [0, 1, 0.5]);
+});
+
+test("a lift reserves headroom for fast upward gain in both modes", () => {
+  for (const multiband of [false, true]) {
+    const output = {
+      rider: true,
+      rider_max: 3,
+      limiter: true,
+      upward: true,
+      multiband,
+    };
+    const levels = { rider: -2, boost: 2.5, bands: [[2.5, 0, 0]] };
+    assert.deepEqual(bandChange(masterDynamics(output, levels), 0), [3, 0]);
+    assert.deepEqual(
+      bandChange(masterDynamics(output, { rider: -2 }), 0),
+      [2, 0],
+    );
+  }
+});

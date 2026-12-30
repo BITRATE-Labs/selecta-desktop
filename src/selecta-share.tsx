@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { send } from "./api";
+import { PlaylistInvite } from "./playlist-invite";
 import { askFriends, useRemote } from "./selecta-people";
 import { readViewers, type Playlist, type Viewers } from "./selecta-data";
 
@@ -32,7 +33,7 @@ export function Sharing({
     >
       <summary>Manage playlist access</summary>
       {expanded && (
-        <Access
+        <PlaylistAccess
           key={playlist.id + "." + playlist.revision}
           {...{ member, playlist, refused, refresh }}
         />
@@ -41,7 +42,7 @@ export function Sharing({
   );
 }
 
-function Access({ member, playlist, refused, refresh }: Manage) {
+export function PlaylistAccess({ member, playlist, refused, refresh }: Manage) {
   const [picked, choose] = useState("");
   const [busy, work] = useState(false);
   const [problem, warn] = useState("");
@@ -133,6 +134,7 @@ function Access({ member, playlist, refused, refresh }: Manage) {
           </button>
         </div>
       )}
+      <PlaylistInvite {...{ playlist, member, busy, work, refused }} />
       {friends.problem && <small role="alert">{friends.problem}</small>}
       {problem && <small role="alert">{problem}</small>}
     </>

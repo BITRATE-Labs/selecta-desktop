@@ -1,6 +1,5 @@
 import { memo, useMemo, useState } from "react";
 import {
-  clock,
   complain,
   cssSide,
   issue,
@@ -8,10 +7,12 @@ import {
   type Review,
   type Song,
 } from "./api";
+import { recordingClock as clock } from "./mix-labels";
 import { Sleeve } from "./cover";
 import { detectDoubles } from "./set-analysis";
 import { selectedEntries, setEntries } from "./set-entries";
 import { saveSet, type SetDraft } from "./set-history";
+import type { RangeChoice } from "./review-range";
 import { useSetting } from "./settings-store";
 import { localStorage } from "./window-storage";
 import "./review-tracks.css";
@@ -20,6 +21,7 @@ type Props = {
   meta: Pick<Review, "name" | "passages" | "notes">;
   songs: Map<string, Song>;
   range: SetDraft;
+  choice?: RangeChoice;
   onSave: (next: SetDraft) => void;
   trackChanges: boolean;
   player: string | ((at: number) => void);
@@ -29,6 +31,7 @@ export const ReviewTracks = memo(function ReviewTracks({
   meta,
   songs,
   range,
+  choice,
   onSave,
   trackChanges,
   player,
@@ -52,6 +55,11 @@ export const ReviewTracks = memo(function ReviewTracks({
   const included = draft ?? initial;
   const verified = !!range.verified && range.mode === "Performance" && !draft;
   const hidden = entries.length - initial.size;
+  const saved = choice?.saved;
+  const pending = !!draft || trackChanges;
+  const unique = new Set(
+    entries.filter((row) => included.has(row.indices[0])).map((row) => row.id),
+  ).size;
   const visible = showAll
     ? entries
     : entries.filter(
@@ -84,27 +92,66 @@ export const ReviewTracks = memo(function ReviewTracks({
   }
   return (
     <section className="reviewTracks" aria-label="Set tracklist">
-      <header>
+      <div className="tracklistHeading">
         <h3>
-          Set tracklist <small>{included.size}</small>
+          Set tracklist{" "}
+          <small>
+            {included.size} {included.size === 1 ? "entry" : "entries"}
+            {unique !== included.size &&
+              " · " + unique + (unique === 1 ? " track" : " tracks")}
+          </small>
         </h3>
         {verified && <b>Confirmed</b>}
         {hidden > 0 && (
           <button
             className="bare"
+            data-id="omitted-entries"
             aria-expanded={showAll}
             onClick={() => expand((v) => !v)}
           >
             {showAll ? "Hide omitted" : "Show " + hidden + " omitted"}
           </button>
         )}
-      </header>
+        {choice && saved && (
+          <div className="tracklistScope">
+            <div className="joined" role="group" aria-label="Tracklist range">
+              <button
+                aria-pressed={!choice.full}
+                disabled={pending}
+                data-id="saved-range"
+                onClick={() => choice.choose(false)}
+              >
+                Saved range ·{" "}
+                {clock(
+                  saved.end - saved.start,
+                  saved.end - saved.start < 48000 * 60,
+                )}
+              </button>
+              <button
+                aria-pressed={choice.full}
+                disabled={pending}
+                data-id="full-range"
+                onClick={() => choice.choose(true)}
+              >
+                Full recording · {clock(saved.frames)}
+              </button>
+            </div>
+            <small>
+              {choice.full ? "Preview" : "From " + clock(saved.start, true)}
+            </small>
+          </div>
+        )}
+      </div>
       {!entries.length ? (
         <p>No tracks reached Master in this range.</p>
       ) : (
         <>
           {!visible.length && (
-            <p>All entries were shorter than the minimum time on Master.</p>
+            <p>
+              {range.verified
+                ? "No entries selected."
+                : "All entries were shorter than the minimum time on Master."}
+            </p>
           )}
           <ol>
             {visible.map((row) => {
@@ -157,7 +204,7 @@ export const ReviewTracks = memo(function ReviewTracks({
               );
             })}
           </ol>
-          <footer>
+          <div className="tracklistActions">
             {trackChanges ? (
               <small>Apply or cancel the trim first.</small>
             ) : (
@@ -184,12 +231,14 @@ export const ReviewTracks = memo(function ReviewTracks({
                 onClick={confirm}
                 disabled={!included.size || trackChanges}
               >
-                {range.mode === "Performance"
-                  ? "Confirm tracklist"
-                  : "Save as set"}
+                {choice?.full
+                  ? "Save full tracklist"
+                  : range.mode === "Performance"
+                    ? "Confirm tracklist"
+                    : "Save as set"}
               </button>
             )}
-          </footer>
+          </div>
         </>
       )}
     </section>

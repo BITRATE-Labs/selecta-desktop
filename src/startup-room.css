@@ -1,16 +1,57 @@
-.startupEditor {
-  display: grid;
-  gap: 8px;
-  margin-block: 8px 20px;
+dialog:has(> .popScroll > .startupEditor) {
+  width: min(46rem, 94vw);
 }
-.startupEditor > label {
-  display: flex;
+.startupEditor.startOptions {
+  gap: 0;
+  margin: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+.startupNames {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.startupEditor .startupNames > label,
+.startupEditor .startupNames input {
+  min-width: 0;
+}
+dialog .startupEditor.startOptions > label:not(.check) {
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0.8rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.65rem 0;
+  margin: 0;
+  color: var(--ink);
 }
-.startupEditor > label :is(input:not([type="checkbox"]), select) {
-  width: min(55%, 17em);
+.startupEditor > label select {
+  max-width: min(57%, 19rem);
+}
+.startupEditor .settingsActions {
+  margin: 1.6rem 0 0;
+  gap: 0.7rem;
+  justify-content: end;
+}
+.startupEditor .settingsActions span {
+  margin-right: auto;
+}
+.startupEditor .settingsActions button {
+  padding: 0.65rem 1.2rem;
+}
+@container (max-width: 30rem) {
+  .startupNames {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+  dialog .startupEditor.startOptions > label:not(.check) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .startupEditor > label select {
+    max-width: 100%;
+  }
 }
 .startupEditor p {
   margin: 0;

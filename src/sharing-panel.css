@@ -78,6 +78,24 @@ dialog:has(> .sharingPanel) {
 .sharingPanel:has(.sharingScope [aria-expanded="true"]) .sharingScroll {
   max-height: 28vh;
 }
+.shareInAccount {
+  margin-top: 8px;
+  padding: 0;
+}
+.shareInAccount > summary {
+  padding: 8px 0;
+  font-weight: 600;
+}
+.shareInAccount[open] {
+  padding-bottom: 10px;
+}
+.sharingPanel:has(.shareInAccount[open]) .sharingScroll {
+  max-height: 28vh;
+}
+.shareInAccount .selPeople {
+  max-height: 16vh;
+  overflow: auto;
+}
 .sharingPanel p {
   margin: 7px 0;
 }

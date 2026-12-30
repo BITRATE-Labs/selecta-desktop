@@ -255,7 +255,7 @@ fn select_fx_once_only_after_a_complete_valid_switch_sequence() {
 #[test]
 fn mixer_browser_and_effect_keys_are_independent() {
     for (s, n, target) in [
-        (0x96, 0x41, "mix.backview"),
+        (0x96, 0x41, "mix.browsepush"),
         (0x96, 0x42, "mix.view"),
         (0x96, 0x46, "a.load"),
         (0x96, 0x47, "b.load"),

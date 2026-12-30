@@ -95,7 +95,7 @@ function discoveryBar(view: PaneView) {
           playlist={{
             lib: view.props.lib,
             lists: view.props.catalog.byList,
-            active: !!view.tracks.suggestions,
+            selection: view.tracks.playlistKey,
             choose: view.tracks.recommendFor,
           }}
           discover={discover}

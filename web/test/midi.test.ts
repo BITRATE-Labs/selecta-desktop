@@ -8,6 +8,7 @@ import {
 } from "../src/midi-controls.ts";
 import type { Snapshot } from "../../src/api";
 import type { Catalog } from "../../src/music";
+import { response, travel, validCurve } from "../../src/input-curves.ts";
 import { mismatch } from "../../src/pickup-rules.ts";
 
 function pickupRig() {
@@ -111,6 +112,30 @@ test("pad lights follow visible imports and the local changes above them", () =>
   ]);
   controller.setCatalog(undefined);
   assert.deepEqual(controller.observe(snapshot).cue_bits, [0]);
+});
+test("the browser passes signed jog counts and event timing to the calibrated mixer", () => {
+  const { controller, requests, snapshot } = pickupRig();
+  const gesture = {
+    target: "a.wheel",
+    value: -7,
+    bank: null,
+    fine: false,
+    down: true,
+  };
+  controller.accept(gesture, 123);
+  snapshot.view.board.decks[0].playing = true;
+  controller.accept({ ...gesture, target: "a.bend", value: 3 }, 132);
+  assert.deepEqual(
+    requests.map((r) => [
+      r.turn_ms,
+      r.platter,
+      (r.change as { value: number }).value,
+    ]),
+    [
+      [123, true, -7],
+      [132, false, 3],
+    ],
+  );
 });
 test("ordinary cue calls use the deck preferences and hot calls stay separate", () => {
   const { requests, send } = pickupRig();
@@ -251,22 +276,86 @@ test("software locks only apply to mapped controller targets before the first in
         name !== "mix.blend",
     ),
   );
-  for (const model of ["GRV6", "1000", "XDJ-AZ"]) {
+  for (const model of ["GRV6", "1000", "XDJ-AZ", "FLX6"]) {
     assert.deepEqual(
       midiTargets(model),
       midiTargets("FLX10").filter((name) => name !== "mix.samplelevel"),
     );
   }
-  for (const model of ["FLX6", "FLX10"]) {
-    const targets = midiTargets(model);
-    assert.equal(new Set(targets).size, 34);
-    assert.ok(
-      targets.includes("d.pitch") && targets.includes("mix.samplelevel"),
-    );
-  }
+  const targets = midiTargets("FLX10");
+  assert.equal(new Set(targets).size, 34);
+  assert.ok(targets.includes("d.pitch") && targets.includes("mix.samplelevel"));
+  const sampler = midiTargets("FLX6", [3, 1, 2, 0], true);
+  assert.equal(new Set(sampler).size, 28);
+  assert.ok(sampler.includes("mix.samplelevel") && sampler.includes("d.fader"));
+  assert.deepEqual(
+    sampler.filter((t) => t.startsWith("a.")),
+    ["a.pitch"],
+  );
   assert.deepEqual(
     pickupPreferences({ overrides: { "a.play": "catch", "a.trim": "catch" } }),
     { mode: "instant", overrides: { "a.trim": "catch" } },
+  );
+});
+test("input curves keep both MIDI detents neutral and leave unrelated controls alone", () => {
+  const { controller, requests, send } = pickupRig();
+  const cross = [44, 48, 50, 52, 56];
+  const fader = [3, 10, 30, 60, 82];
+  controller.setPickup({
+    mode: "instant",
+    overrides: {},
+    curves: { "mix.cross": cross, "a.fader": fader },
+  });
+  send("mix.cross", 63 / 127);
+  send("mix.cross", 64 / 127);
+  send("mix.cross", 0.1);
+  send("a.fader", 0.5);
+  send("mix.master", 0.5);
+  send("a.fader", 0);
+  send("a.fader", 1);
+  const values = requests.map(
+    ({ change }) => (change as { value: number }).value,
+  );
+  assert.deepEqual(values.slice(0, 2), [0, 0]);
+  assert(Math.abs(values[2] + 0.12) < 0.001);
+  assert.deepEqual(values.slice(3), [0.3, 0.75, 0, 1]);
+  controller.setPickup({
+    mode: "instant",
+    overrides: {},
+    curves: { "mix.cross": cross },
+  });
+  send("a.fader", 0.1);
+  assert.equal(requests.length, 7);
+  send("a.fader", 0.52);
+  assert.equal(requests.length, 8);
+});
+test("crossfader travel and replay positions round-trip through custom response curves", () => {
+  const cross = [44, 48, 50, 52, 56];
+  for (let n = 0; n <= 1000; n++) {
+    const x = n / 1000;
+    for (const points of [cross, travel, [1, 2, 50, 98, 99]]) {
+      assert(Math.abs(response(response(x, points), points, true) - x) < 1e-12);
+    }
+  }
+  for (const bad of [
+    [0, 10, 50, 60, 70],
+    [10, 25, 49, 55, 76],
+    [3, 5, 50, 80, 80],
+    [11, 50],
+    null,
+    {},
+    ["1", 20, 50, 64, 89],
+  ])
+    assert(!validCurve("mix.cross", bad));
+  assert.deepEqual(
+    pickupPreferences({
+      curves: {
+        "a.play": cross,
+        "mix.master": [1, 2, 3, 4, 105],
+        "a.low": travel,
+      },
+    }).curves,
+    { "a.low": travel },
   );
 });
 test("Instant is the default and reports normalized physical positions", () => {
@@ -501,6 +590,8 @@ test("a muted waveform snap requires physical zero even in Instant mode", () => 
   deck.fader = 0;
   send("a.fader", 0.4);
   assert.equal(requests.length, 1);
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions!["a.fader"].pickup, "zero");
   send("a.fader", 0);
   send("a.fader", 0.7);
   assert.equal(requests.length, 3);
@@ -508,6 +599,17 @@ test("a muted waveform snap requires physical zero even in Instant mode", () => 
   controller.softwareMove({ op: "fader", side: 0, value: 0.3 }, false);
   send("a.fader", 0.6);
   assert.equal(requests.length, 4);
+});
+test("a physical fader already at zero can rise on the first move after a muted start", () => {
+  const { controller, requests, send, deck } = pickupRig();
+  send("a.fader", 0);
+  controller.softwareMove(
+    { op: "align_point", side: 0, mute_on_load: true },
+    true,
+  );
+  deck.fader = 0;
+  send("a.fader", 0.25);
+  assert.equal(requests.length, 2);
 });
 test("a moving software target cannot forge a crossing, and Catch can be enabled per control", () => {
   const { controller, snapshot, requests, send, deck } = pickupRig();
@@ -775,24 +877,81 @@ test("deck actions carry edit identity, center EQ is neutral and disconnect rele
 
 import { readFileSync } from "node:fs";
 import { PracticeDesk } from "../src/practice-wasm.ts";
-test("the browser remembers the order for each input and keeps selection local", async () => {
-  const { access, input } = rig();
-  const saved = new Map<string, import("../../src/api").DeckLayout>();
-  const handoffs: number[] = [];
-  const gestures: string[] = [];
+function midiDecoder() {
   const map = new PracticeDesk(
     new WebAssembly.Module(
       readFileSync(new URL("../public/listener.wasm", import.meta.url)),
     ),
     new Uint8Array(32),
   );
+  return (request: import("../src/midi-ports.ts").Request) => {
+    const r = map.midi(new TextEncoder().encode(JSON.stringify(request)));
+    const body = new TextDecoder().decode(r.data);
+    if (!r.ok) throw Error(body);
+    return JSON.parse(body);
+  };
+}
+test("an FLX6 sampler switch forgets only the mapped fourth strip and reacquires in Catch", async () => {
+  const { access, input, output } = rig();
+  input.name = output.name = "DDJ-FLX6-GT";
+  const { controller, deck, snapshot, requests, send } = pickupRig();
+  const changed: number[] = [];
   const ports = new MidiPorts(
-    (request) => {
-      const r = map.midi(new TextEncoder().encode(JSON.stringify(request)));
-      const body = new TextDecoder().decode(r.data);
-      if (!r.ok) throw Error(body);
-      return JSON.parse(body);
+    midiDecoder(),
+    (g) => controller.accept(g),
+    () => controller.release(),
+    () => {},
+    (h) => {
+      if (h.samplerStrip !== undefined) changed.push(h.samplerStrip);
+      controller.handoff(h);
     },
+  );
+  await ports.enable(access as unknown as MIDIAccess);
+  await ports.change({
+    action: "assign",
+    layout: { left: [2, 3], right: [4, 1] },
+  });
+  assert.equal(ports.routing?.slots[3], 0);
+  controller.setPickup({ mode: "catch", overrides: {} });
+  const packet = (...bytes: number[]) =>
+    input.onmidimessage!({ data: new Uint8Array(bytes), timeStamp: 10 });
+  const move = (value: number) => {
+    packet(0xb3, 19, value);
+    packet(0xb3, 51, 0);
+  };
+  send("a.pitch", 0.5);
+  move(64);
+  move(32);
+  deck.fader = 0.25;
+  packet(0x93, 13, 127);
+  assert.equal(ports.sampler, true);
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions!["a.fader"], undefined);
+  assert.ok(snapshot.midi_positions!["a.pitch"]);
+  const before = requests.length;
+  move(64);
+  move(115);
+  assert.equal(requests.length, before + 2);
+  packet(0x93, 13, 127);
+  packet(0x83, 13, 0);
+  assert.deepEqual(changed, [0, 0]);
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions!["mix.samplelevel"], undefined);
+  move(114);
+  assert.equal(requests.length, before + 2);
+  move(32);
+  assert.equal(requests.length, before + 3);
+  packet(0x93, 13, 127);
+  ports.stop();
+  assert.equal(ports.sampler, false);
+});
+test("the browser remembers the order for each input and keeps selection local", async () => {
+  const { access, input } = rig();
+  const saved = new Map<string, import("../../src/api").DeckLayout>();
+  const handoffs: number[] = [];
+  const gestures: string[] = [];
+  const ports = new MidiPorts(
+    midiDecoder(),
     (g) => gestures.push(g.target),
     () => {},
     () => {},

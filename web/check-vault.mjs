@@ -393,12 +393,25 @@ async function run() {
   await see("!" + element("dialog.vault"), "closed cloud entry");
   if (!sdk) {
     assert(!(await evaluate("!!" + element("[data-id=library-cloud]"))));
+    assert(!(await evaluate("!!" + element("[data-id=toggleCloud]"))));
     assert(!logs.length);
     console.log(
       "Public build opens the local desk with no Vault or account traffic.",
     );
     return;
   }
+  await click("[data-id=toggleCloud]");
+  await see(element(".cloudLibrary [data-id=vault-sign-in]"), "Cloud tab");
+  assert(!(await evaluate("!!" + element("dialog[open]"))));
+  await click("[data-id=toggleLibrary]");
+  await see("!" + element(".cloudLibrary"), "return to local tracks");
+  await click("[data-id=toggleCloud]");
+  await see(element(".cloudLibrary [data-id=vault-sign-in]"), "reopen Cloud");
+  await click("[data-id=toggleCloud]");
+  await see("!" + element(".crate"), "fold Cloud");
+  assert(!(await evaluate("!!" + element("dialog[open]"))));
+  await click("[data-id=toggleLibrary]");
+  await see(element("[data-id=library-cloud]"), "unfold local tracks");
   const requested = [
     "vault:read",
     "vault:write",

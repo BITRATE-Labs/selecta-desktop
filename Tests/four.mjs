@@ -147,7 +147,20 @@ assert.deepEqual(
   passages.map((p) => p.length),
   shared ? [1, 1, 1, 1] : [1, 1, 2, 1],
 );
-if (!shared) assert(isolated > 24000, "C isolation");
+if (!shared) {
+  assert(isolated > 24000, "C isolation");
+  const pauses = moves.filter((m) => m.change.op === "pause");
+  assert.deepEqual(pauses.map((m) => m.change.side).sort(), [0, 1, 2, 3]);
+  const stop = pauses[0].at;
+  assert(
+    pauses.every((m) => m.at === stop),
+    "Stop all split across frames",
+  );
+  assert(
+    stop < frame && playing.every((v) => !v),
+    "Mix still playing after Stop all",
+  );
+}
 const result = {
   actor,
   first,

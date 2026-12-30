@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { Icon } from "./icons";
-import { bindingName, targets, modeOf } from "./midi-targets";
+import {
+  bindingName,
+  targets,
+  modeOf,
+  padTarget,
+  sameSlot,
+} from "./midi-targets";
 import { similar } from "./setting-language";
 export { zoneName } from "./midi-targets";
 
@@ -12,6 +18,7 @@ export type Input = {
 };
 type Detection = {
   key: Input;
+  target?: string;
   fine: boolean;
   value: number;
   conflict: string | null;
@@ -46,6 +53,21 @@ const linked = (a: string) =>
     : a.replace(".pad", ".padhold");
 export const custom = (status: MapStatus, target: string) =>
   status.bindings[target] ?? status.bindings[linked(target)];
+export function currentInput(status: MapStatus, target: string) {
+  const [zone, action] = target.split(".");
+  const selected = status.selected?.[zone === "left" ? 0 : 1];
+  const fixed =
+    (zone === "left" || zone === "right") && selected != null
+      ? "abcdefgh"[selected] + "." + action
+      : target;
+  if (
+    padTarget(fixed) &&
+    !fixed.includes("@") &&
+    (status.factory[fixed + "@0:0"] || status.factory[linked(fixed) + "@0:0"])
+  )
+    return;
+  return native(status, fixed);
+}
 export function native(status: MapStatus, target: string) {
   if (target.startsWith("left.") || target.startsWith("right.")) return;
   const pair = status.factory[target] ?? status.factory[linked(target)];
@@ -94,14 +116,46 @@ export function Address({
   );
 }
 
-export const zones = ["", "left", "right", ..."abcdefgh", "mix"];
+// The two platters follow Deck Select. Mixer strips have independent controls.
+const strip = new Set([
+  "trim",
+  "high",
+  "mid",
+  "low",
+  "color",
+  "fader",
+  "cue",
+  "routeleft",
+  "routethru",
+  "routeright",
+  "load",
+]);
+export function sideTarget(status: MapStatus, physical: string) {
+  const [channel, action] = physical.split(".");
+  if (!/^[a-h]$/.test(channel) || strip.has(action)) return;
+  const deck = "abcdefgh".indexOf(channel) + 1;
+  const l = status.layout?.left.includes(deck);
+  const r = status.layout?.right.includes(deck);
+  if (l === r) return;
+  return (l ? "left." : "right.") + action;
+}
+
+export function learnTarget(status: MapStatus, physical: string) {
+  if (custom(status, physical)) return physical;
+  return sideTarget(status, physical) ?? physical;
+}
+
+export function followingDecks(status: MapStatus, key: string) {
+  const [hand, action] = key.split(".");
+  if (hand !== "left" && hand !== "right") return [];
+  return (status.layout?.[hand] ?? []).filter(
+    (n) => learnTarget(status, "abcdefgh"[n - 1] + "." + action) === key,
+  );
+}
 const switches = ["mix.nextleft", "mix.nextright"];
 const isDirect = (k: string) => /^mix\.select(left|right)[1-8]$/.test(k);
-const ordered = [
-  ...switches,
-  ...targets.filter(isDirect),
-  ...targets.filter((k) => !switches.includes(k) && !isDirect(k)),
-];
+const selectors = [...switches, ...targets.filter(isDirect)];
+const ordered = targets.filter((k) => !switches.includes(k) && !isDirect(k));
 function matchesBinding(needle: string, k: string, label: string) {
   const text = (
     label +
@@ -125,58 +179,73 @@ function hiddenPad(status: MapStatus, k: string, assigned: boolean) {
 export function Bindings({
   status,
   select,
-  zone,
 }: {
   status: MapStatus;
   select: (key: string) => void;
-  zone: string;
 }) {
   const [search, set] = useState("");
   const [kind, filter] = useState("assigned");
-  const selected = status.session?.target;
+  const selected = status.session?.candidate?.target ?? status.session?.target;
   const needle = search.toLowerCase().trim();
-  const byName = ordered
-    .filter(
-      (k) =>
-        !zone ||
-        k.startsWith(zone + ".") ||
-        k === "mix.next" + zone ||
-        (isDirect(k) && k.startsWith("mix.select" + zone)),
+  const scoped = new Set(
+    Object.keys(status.bindings).filter((k) => k.includes("@")),
+  );
+  if (kind === "factory" || needle || (selected && padTarget(selected))) {
+    for (const k of Object.keys(status.factory)) {
+      if (!k.includes("@")) continue;
+      const fixed = k.replace(/\.pad(?=\d)/, ".padhold");
+      if (
+        !needle &&
+        kind !== "factory" &&
+        selected &&
+        !sameSlot(fixed, selected) &&
+        !sameSlot(sideTarget(status, fixed) || "", selected)
+      )
+        continue;
+      if (!status.bindings[linked(fixed)]) scoped.add(fixed);
+    }
+  }
+  const byName = [...selectors, ...scoped, ...ordered].flatMap((k) => {
+    const binding = custom(status, k),
+      factory = native(status, k);
+    const entry = binding || factory;
+    if (
+      isDirect(k) &&
+      !binding &&
+      !status.layout?.[
+        k.startsWith("mix.selectleft") ? "left" : "right"
+      ].includes(Number(k.slice(-1)))
     )
-    .flatMap((k) => {
-      const binding = custom(status, k),
-        factory = native(status, k);
-      const entry = binding || factory;
-      if (
-        isDirect(k) &&
-        !binding &&
-        !status.layout?.[
-          k.startsWith("mix.selectleft") ? "left" : "right"
-        ].includes(Number(k.slice(-1)))
-      )
-        return [];
-      if (hiddenPad(status, k, !!entry)) return [];
-      if (
-        (kind === "factory" && (!factory || binding)) ||
-        (kind === "mine" && !binding) ||
-        (kind === "assigned" &&
-          !entry &&
-          !needle &&
-          zone !== "left" &&
-          zone !== "right" &&
-          !k.startsWith("mix.next"))
-      )
-        return [];
-      const label = bindingName(k);
-      const origin = binding ? "Custom" : factory ? "Built-in" : "Unassigned";
-      const label2 = entry ? device(status, entry) + " · " + wire(entry) : "";
-      if (
-        needle &&
-        !matchesBinding(needle, k, label + " " + label2 + " " + origin)
-      )
-        return [];
-      return [{ k, label, entry, label2, origin, binding }];
-    });
+      return [];
+    if (hiddenPad(status, k, !!entry)) return [];
+    if (
+      !binding &&
+      factory &&
+      padTarget(k) &&
+      !k.includes("@") &&
+      (status.factory[k + "@0:0"] || status.factory[linked(k) + "@0:0"])
+    )
+      return [];
+    if (
+      (kind === "factory" && (!factory || binding)) ||
+      (kind === "mine" && !binding) ||
+      (kind === "assigned" &&
+        !entry &&
+        !needle &&
+        !isDirect(k) &&
+        !switches.includes(k))
+    )
+      return [];
+    const label = bindingName(k);
+    const origin = binding ? "Custom" : factory ? "Built-in" : "Unassigned";
+    const label2 = entry ? device(status, entry) + " · " + wire(entry) : "";
+    if (
+      needle &&
+      !matchesBinding(needle, k, label + " " + label2 + " " + origin)
+    )
+      return [];
+    return [{ k, label, entry, label2, origin, binding }];
+  });
   return (
     <section className="bindList" aria-label="Browse bindings">
       <div className="bindTools">
@@ -199,14 +268,14 @@ export function Bindings({
           onChange={(e) => filter(e.target.value)}
         >
           <option value="assigned">
-            {needle ? "All matches" : "Assigned"}
+            {needle ? "All matches" : "Quick access"}
           </option>
           <option value="mine">Custom</option>
           <option value="factory">Built-in</option>
           <option value="all">All controls</option>
         </select>
       </div>
-      <div className="bindRows" key={zone + kind + needle}>
+      <div className="bindRows" key={kind + needle}>
         {byName.map(({ k, label, entry, label2, origin, binding }) => (
           <button
             key={k}

@@ -9,7 +9,9 @@ use selecta_engine::beat;
 use std::collections::BTreeMap;
 
 const STRIPS: [[u8; 4]; 6] = [
-    [17, 18, 19, 20], // Channel faders run from 0 at the top to 127 at the bottom.
+    // Software Control reports closed at 0 and open at 127. The E1
+    // table lists the opposite endpoints for the four strip faders.
+    [17, 18, 19, 20],
     [1, 6, 12, 80],
     [2, 7, 14, 81],
     [3, 8, 15, 92],
@@ -119,7 +121,7 @@ pub(super) fn native(k: &Key, w: &Wire) -> Option<Gesture> {
                 deck = 4;
                 match n {
                     50 => "backview",
-                    51 => "view",
+                    51 => "browsepress",
                     95 => "prevpane",
                     _ => "nextpane",
                 }
@@ -178,9 +180,6 @@ pub(super) fn native(k: &Key, w: &Wire) -> Option<Gesture> {
                 .find_map(|(row, ids)| ids.iter().position(|&id| n == id).map(|i| (row, i)))
             {
                 deck = i as u8;
-                if row == 0 {
-                    value = 1. - value;
-                }
                 AXES[row]
             } else {
                 match n {

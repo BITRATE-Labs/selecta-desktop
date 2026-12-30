@@ -106,10 +106,10 @@ export function useHistoryIndex(enabled: boolean) {
   return index;
 }
 export function historyIndex() {
-  return { logs, saved, recorded, now: loads.current };
+  return { logs, saved, recorded, currentKey: loads.currentKey };
 }
 export async function loadSession(key: string): Promise<SessionTracks> {
-  if (key === loads.current?.key) return loads.current;
+  if (key === loads.currentKey) return loads.current ?? { ids: [] };
   const [ids, details] = await Promise.all([
     read<string[]>("tracks", key),
     read<SessionTracks["details"]>("tracks", "details:" + key),

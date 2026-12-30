@@ -7,15 +7,41 @@ main[data-decks] .desk .deckColumn > .deck[data-compact] {
   flex: 1;
 }
 .deck .timingLine .deckFold {
-  padding: 0;
-  min-height: 16px;
-  width: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  padding: 0 0.6rem;
+  min-height: 18px;
+  font-size: clamp(10px, 1.1rem, 14px);
+  min-width: 26px;
   align-self: stretch;
   flex: none;
   color: var(--color);
 }
 .deck[data-compact] .timingLine .deckFold {
   background: color-mix(in srgb, var(--color) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color) 50%, transparent);
+}
+.deck .timingLine .deckFold[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.deck .timingLine .deckFold:is(:hover, :focus-visible) {
+  border-color: var(--color);
+  background: color-mix(in srgb, var(--color) 22%, transparent);
+}
+@container deck (max-width:540px) {
+  .deck .timingLine .deckFold[aria-expanded="true"] span {
+    display: none;
+  }
+  .deck .timingLine:has(.deckFold) :is(.phase, .remaining) {
+    display: none;
+  }
+}
+@container deck (max-width:405px) {
+  .deck .timingLine:has(.deckFold) :is(.distance, .markPads) {
+    display: none;
+  }
 }
 .timingLine:has(.deckFold) .ownership {
   flex-shrink: 1;

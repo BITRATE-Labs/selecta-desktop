@@ -74,13 +74,14 @@ const decode = (bytes?: Uint8Array): Settings | undefined => {
 
 export function withPickup(
   bytes?: Uint8Array,
-  pickup?: { mode: string; overrides: unknown },
+  pickup?: { mode: string; overrides: unknown; curves?: unknown },
 ) {
   const settings = decode(bytes);
   if (!settings || settings.about || !pickup) return bytes ?? new Uint8Array();
   return encode({
     "pickup.mode": pickup.mode,
     "pickup.overrides": pickup.overrides,
+    ...(pickup.curves ? { "pickup.curves": pickup.curves } : {}),
     ...settings,
   });
 }

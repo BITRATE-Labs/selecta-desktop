@@ -12,13 +12,31 @@ impl Person {
     }
 }
 
+/// The requester's decision applies to one revision, never to the next track.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryReplacement {
+    pub before: u64,
+    pub mute: bool,
+    #[serde(default)]
+    pub off_master_only: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Asked {
+    owner: Actor,
+    id: Id,
+    rev: u64,
+    replace: Option<LibraryReplacement>,
+}
+
 #[derive(Default)]
 pub(crate) struct LibraryMail {
     voice: VecDeque<(Actor, String)>,
     messages: VecDeque<(Actor, String)>,
     requests: VecDeque<(Actor, usize, Id)>,
     /// The last load asked for on each deck, and the deck's revision then.
-    asked: [Option<(Actor, Id, u64)>; DECKS],
+    asked: [Option<Asked>; DECKS],
 }
 
 impl LibraryMail {
@@ -88,27 +106,58 @@ impl Session {
     }
 
     pub fn request_library_load(&self, owner: Actor, side: usize, id: Id) -> Result<()> {
+        self.request_library_track(owner, side, id, None)
+    }
+
+    pub fn request_library_track(
+        &self,
+        owner: Actor,
+        side: usize,
+        id: Id,
+        replace: Option<LibraryReplacement>,
+    ) -> Result<()> {
         ensure!(
             side < DECKS && id != Id::default(),
             "Choose a track and deck"
         );
-        let rev = self.planned().decks[side].rev;
-        self.library_mail.lock().asked[side] = Some((owner, id, rev));
-        self.library_action(owner, Local::LibraryRequest(owner, side, id, rev))
+        let plan = self.planned();
+        let rev = plan.decks[side].rev;
+        if let Some(r) = replace {
+            ensure!(r.before == rev && plan.decks[side].playing, "Deck changed");
+            if r.off_master_only {
+                let live = self.live.lock();
+                ensure!(
+                    !plan.on_master(side) && !live.mix.board.on_master(side),
+                    "Deck is on Master"
+                );
+            }
+        }
+        self.library_mail.lock().asked[side] = Some(Asked {
+            owner,
+            id,
+            rev,
+            replace,
+        });
+        self.library_action(owner, Local::LibraryRequest(owner, side, id, rev, replace))
     }
 
     /// The owner had to read this track first. Ask again for the file it is,
     /// on each deck that still waits for it. None of them waits for a refusal.
     pub fn library_opened(&self, owner: Actor, id: Id, file: Option<Id>) -> Result<()> {
-        let asked = self.library_mail.lock().asked.each_mut().map(|load| {
-            let load = load.take_if(|(who, track, _)| (*who, *track) == (owner, id));
-            load.map(|(.., rev)| rev)
-        });
-        for (side, rev) in asked.into_iter().enumerate() {
+        let asked = self
+            .library_mail
+            .lock()
+            .asked
+            .each_mut()
+            .map(|load| load.take_if(|item| (item.owner, item.id) == (owner, id)));
+        for (side, item) in asked.into_iter().enumerate() {
             if let Some(file) = file
-                && let Some(rev) = rev.filter(|rev| self.planned().decks[side].rev == *rev)
+                && let Some(item) = item.filter(|a| self.planned().decks[side].rev == a.rev)
             {
-                self.library_action(owner, Local::LibraryRequest(owner, side, file, rev))?;
+                self.library_action(
+                    owner,
+                    Local::LibraryRequest(owner, side, file, item.rev, item.replace),
+                )?;
             }
         }
         Ok(())

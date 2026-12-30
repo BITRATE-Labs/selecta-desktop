@@ -58,7 +58,11 @@ type DeckProps = DeckLoading & {
   q: (side: Side) => boolean;
   replacement: ReturnType<typeof useLoads>["replacement"];
   editPage: (page: number) => void;
-  showTrackMenu: (target: { song: Song; at: { x: number; y: number } }) => void;
+  showTrackMenu: (target: {
+    deck: Side;
+    song: Song;
+    at: { x: number; y: number };
+  }) => void;
 };
 
 export function deckColumn({
@@ -79,7 +83,7 @@ export function deckColumn({
   const review = s.review;
   const deck = (i: Side) => (
     <Strip
-      trackActions={(song, at) => showTrackMenu({ song, at })}
+      trackActions={(song, at) => showTrackMenu({ deck: i, song, at })}
       key={(review?.key || "live") + i}
       s={s}
       i={i}

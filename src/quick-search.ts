@@ -76,7 +76,7 @@ export function listIndex(
 
 import { ranked, typedWords, matchList } from "./list-search";
 export { matchList, rankTree } from "./list-search";
-export function rankLists(rows: readonly FoundList[], q: string) {
+export function rankLists<T extends FoundList>(rows: readonly T[], q: string) {
   const typed = typedWords(q);
   const text = typed.join(" ");
   if (!text) return rows;

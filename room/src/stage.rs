@@ -18,11 +18,12 @@ mod media;
 mod pointers;
 mod sharing;
 pub(super) use sharing::LibraryMail;
+pub use sharing::LibraryReplacement;
 mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
 pub use edge::{HOST, PublicRoom, lookup_listener, public_rooms};
-pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, RoomTheme, Settings};
+pub use roles::{Access, Ballot, DeckLimits, Exit, Manage, Reacted, Reaction, RoomTheme, Settings};
 mod socket;
 mod studio;
 mod timing;
@@ -378,7 +379,7 @@ pub(super) enum Delivery {
 }
 pub(super) enum Local {
     Library(Actor, String),
-    LibraryRequest(Actor, usize, Id, u64),
+    LibraryRequest(Actor, usize, Id, u64, Option<LibraryReplacement>),
     LibraryApproval(Actor, usize, Id),
     Pointer(Pointer),
     React(Reaction, Option<DeckTarget>),
@@ -386,6 +387,7 @@ pub(super) enum Local {
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
     Change(Box<Change>, Delivery),
+    Transport(DeckPress),
     BufferHints(usize, Id, u64, [Option<usize>; 8], BufferRegions),
     Prime(Option<Id>, Reason),
     Assign(usize, Option<Key>, Option<(SampleCut, Arc<Clip>, String)>),
@@ -416,6 +418,7 @@ enum Msg {
     // The first actor is the destination upstream and the authenticated sender downstream.
     Library(Actor, String),
     LibraryRequest(Actor, usize, Id, u64),
+    LibraryReplace(Actor, usize, Id, LibraryReplacement),
     LibraryApproval {
         ticket: u64,
         requester: Actor,
@@ -469,6 +472,10 @@ enum Msg {
     Pong(u64),
     Pulse(u64),
     Notice(String),
+    Transport {
+        ticket: u64,
+        press: DeckPress,
+    },
     Action {
         ticket: u64,
         m: Box<Change>,

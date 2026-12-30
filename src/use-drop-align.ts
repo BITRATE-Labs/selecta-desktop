@@ -44,7 +44,7 @@ type Request = {
   sources: { id: string; rev: number; starts: number; playing: boolean }[];
   expires: number;
   ready?: number;
-  syncSent?: boolean;
+  sync?: "pending" | "accepted";
 };
 function dropMode(s: Snapshot, side: Side, smartMute: boolean) {
   const choices = getChoices();
@@ -218,9 +218,12 @@ export function useDropAlign(
         );
         continue;
       }
+      // A failed or abandoned sync must never let a later manual Sync start a track.
+      if (r.sync === "pending") continue;
       if (!b.sync || b.leader !== r.leader) {
-        if (!r.syncSent) {
-          r.syncSent = true;
+        if (!r.sync) {
+          r.sync = "pending";
+          r.expires = Math.min(r.expires, now + 1500);
           void issue("control", {
             change: {
               ...target,
@@ -228,6 +231,10 @@ export function useDropAlign(
               value: 2 + r.leader,
               source_rev: a.rev,
             },
+          }).then((ok) => {
+            if (requests.current.get(side) !== r) return;
+            if (ok) r.sync = "accepted";
+            else cancel();
           });
         }
         continue;

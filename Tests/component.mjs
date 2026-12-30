@@ -24,7 +24,11 @@ export async function component({ html, contents }, check) {
       jsx: "automatic",
       format: "esm",
       outfile: join(dir, "test.js"),
-      define: { "process.env.NODE_ENV": '"production"' },
+      // Component tests bundle without Vite or a configured service endpoint.
+      define: {
+        "process.env.NODE_ENV": '"production"',
+        "import.meta.env": "{}",
+      },
       stdin: { loader: "tsx", resolveDir: process.cwd(), contents },
     });
     server = await serve(dir);

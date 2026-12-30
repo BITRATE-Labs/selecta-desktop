@@ -1,6 +1,7 @@
 import type { Board, Deck, DeckSettings, Side, Song } from "./api";
 import { callPositions } from "./call-positions.ts";
-import { overviewSnap } from "./snap-overview.ts";
+import { overviewSnap, type Landing } from "./snap-overview.ts";
+import type { SnapMotion } from "./snap-motion.ts";
 import type { Tag } from "./mix-marks";
 import {
   buttonSnap,
@@ -36,6 +37,7 @@ function sameGrid(a: Deck, b: Deck) {
     a.no_tempo === b.no_tempo &&
     a.marks.grid === b.marks.grid &&
     a.marks.cue === b.marks.cue &&
+    a.marks.drop === b.marks.drop &&
     a.marks.bpm === b.marks.bpm
   );
 }
@@ -185,11 +187,28 @@ export class SnapGuide {
     return this.decks[i]?.pos;
   }
 
-  call(i: Side, forward: boolean) {
-    return this.sources[i]?.calls?.(this.head(i), forward);
+  calls(i: Side) {
+    return this.sources[i]?.calls;
   }
 
-  near(i: Side, at: number, width: number, checking?: boolean[]) {
+  motion(i: Side, pick: Landing): SnapMotion {
+    const source = this.sources[pick.side];
+    const { id, rev, starts } = source.wave;
+    return {
+      align: { leader: pick.side, id, rev, at: pick.at },
+      value: pick.targetAt,
+      ratio: this.sources[i].speed / source.speed,
+      starts,
+    };
+  }
+
+  near(
+    i: Side,
+    at: number,
+    width: number,
+    checking?: boolean[],
+    previews?: number[],
+  ) {
     const destination = this.destination(i);
     const pick = this.choices[i]?.pick;
     return overviewSnap(
@@ -202,6 +221,7 @@ export class SnapGuide {
         at,
         width,
         checking,
+        previews,
         primary:
           pick && destination != null
             ? {

@@ -67,6 +67,8 @@ pub(super) struct State {
     pub visits: VecDeque<Visit>,
     #[serde(default)]
     pub split_decks: Option<BTreeMap<Actor, Vec<usize>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_limits: Option<DeckLimits>,
     pub open_control: bool,
     #[serde(default)]
     pub loaded_by: [String; DECKS],
@@ -83,6 +85,8 @@ pub(super) struct State {
     pub order: u64,
     pub first_seq: u64,
     pub future: Vec<(u64, u64, Actor, Change)>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub paired_bass: HashSet<u64>,
     pub tickets: Vec<(Actor, u64)>,
     pub used: Vec<(Key, Ranges)>,
 }

@@ -1,4 +1,5 @@
 import type { Snapshot, Side } from "./desk-snapshot";
+import { allocationSize } from "./room-deck-policy.ts";
 import { customPositions, numberedSlots } from "./deck-order.ts";
 
 type Request =
@@ -37,9 +38,8 @@ export function otherDecks(s?: Snapshot | null) {
     ? s.midi_channels.preferred
     : s.midi_channels?.room;
   return s.view.board.decks.reduce((mask, d, i) => {
-    const other = mine
-      ? !mine.includes(i as Side)
-      : !!d.owner && d.owner !== room.role;
+    const other =
+      !!d.owner && d.owner !== room.role && !mine?.includes(i as Side);
     return other && !controlled?.includes(i as Side) ? mask | (1 << i) : mask;
   }, 0);
 }
@@ -88,22 +88,32 @@ function mapController(
 
 // The clock offers places. Each computer decides how to map its own hardware.
 // Never send the controller's name, port or saved bindings to other DJs.
-export function roomDeckRequest(s: Snapshot): Request | undefined {
+export function roomDeckRequest(
+  s: Snapshot,
+  choice = "room",
+): Request | undefined {
   if (s.review || s.controller_aside || waitingForRole(s)) return;
   const { room, midi_channels: channels } = s;
   const group = room?.group;
   const split = group?.ended ? undefined : group?.settings?.split_decks;
   const mine = assignedDecks(s);
-  const preferred: Side[] = channels?.preferred ?? [0, 1];
+  const hardware: Side[] = channels?.preferred ?? [0, 1];
+  const count = allocationSize(
+    group?.settings?.deck_limits,
+    choice,
+    hardware.length,
+  );
   if (
     split &&
     (!mine ||
-      (mine.length < preferred.length &&
-        availableDeck(s, Object.values(split).flat())))
+      (mine.length < count && availableDeck(s, Object.values(split).flat())))
   ) {
+    const preferred = Array.from(
+      new Set<Side>([...hardware, 0, 1, 2, 3]),
+    ).slice(0, count);
     return { cmd: "manage", change: { action: "request_decks", preferred } };
   }
-  return mapController(channels, mine, preferred);
+  return mapController(channels, mine, hardware);
 }
 
 export function roomDeckSync(
@@ -112,13 +122,32 @@ export function roomDeckSync(
     args: Record<string, unknown>,
   ) => Promise<unknown>,
   report: (e: unknown) => void,
+  readPreference: () => string = () => "room",
 ) {
+  let current: string | undefined;
+  let choice = "room";
   let pending = false,
     prior = "",
     retry = 0;
   return (s: Snapshot, now: number) => {
     if (pending) return;
-    const next = roomDeckRequest(s);
+    const room = s.room;
+    const split = room?.group?.settings?.split_decks;
+    // Changes to the saved preference take effect next time. Existing DJs
+    // stay on the decks they were assigned, including during reconnect.
+    if (!room || room.group?.ended || (room.group && !split))
+      current = undefined;
+    if (room && split && !waitingForRole(s) && !s.review) {
+      const id = room.role + "/" + room.invite;
+      if (id !== current) {
+        current = id;
+        const pref = readPreference();
+        const limits = room.group?.settings?.deck_limits;
+        choice = pref === "room" && limits ? String(limits.default) : pref;
+        prior = "";
+      }
+    }
+    const next = roomDeckRequest(s, choice);
     if (!next) {
       prior = "";
       return;

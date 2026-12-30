@@ -1,9 +1,11 @@
-import { blank, send, type Song } from "./api";
+import { blank, send } from "./api";
+import { applyTags, readTags } from "./local-tags";
 import {
   ab,
   area,
   check,
   click,
+  cueSecondDeck,
   input,
   key,
   lib,
@@ -15,6 +17,7 @@ import {
   snap,
   takes,
   until,
+  visitEntry,
   wait,
   type Report,
 } from "./trial-driver";
@@ -114,10 +117,7 @@ async function rapidLoads(
   check(Math.abs(pair.wait! - 16) < 0.001, "16 bar countdown");
   notes.pair = ab(pair).map((d) => d.id);
   await click("edit0");
-  input(
-    document.querySelector<HTMLInputElement>('input[name="key"]')!,
-    "Dm test",
-  );
+  input(document.querySelector<HTMLInputElement>('input[name="key"]')!, "Am");
   input(
     document.querySelector<HTMLInputElement>('input[name="cue"]')!,
     "0.125",
@@ -190,9 +190,9 @@ export async function fresh(notes: Report) {
   await click("wav");
   await click("recording-done");
   check(!(await snap()).record, "Recording settings started a capture");
+  await cueSecondDeck();
   await click("record");
   await until("replay only", (s) => s.record?.[1] && !s.record?.[2]);
-  await click("cue1");
   key("a");
   await until("keyboard A", (s) => s.view.board.decks[0].playing);
   await click("play1");
@@ -220,15 +220,16 @@ export async function resume(notes: Report) {
   const saved = (await takes()).find((t) => t.name !== "example")!;
   check(saved, "previous take missing");
   const l = await lib();
+  const firstDemo = l.songs.find((t) => t.id === l.demos[0]);
+  check(firstDemo?.marks.cue === 6000 && !("links" in l), "persistent grid");
   check(
-    l.songs.some((t: Song) => t.key === "Dm test" && t.marks.cue === 6000) &&
-      !("links" in l),
-    "persistent grid",
+    applyTags(firstDemo, readTags(localStorage)).key === "8A",
+    "persistent key",
   );
   await click("takes");
   await click("open-" + saved.name);
   await until("review", (s) => s.review);
-  await click("entry0");
+  await visitEntry(0);
   const first = await until(
     "delayed screen",
     (s) =>
@@ -256,8 +257,12 @@ export async function resume(notes: Report) {
     "display caught up",
     (s) => s.review && s.view.board.decks[1].fader === 1,
   );
-  await click("entry1");
-  const second = await snap();
+  const beforeJump = (await snap()).review!.cursor;
+  await visitEntry(1);
+  const second = await until(
+    "second entry",
+    (s) => s.review && s.review.cursor !== beforeJump,
+  );
   notes.second = second.review?.cursor;
   check(second.review!.cursor > first.review!.cursor, "entries merged");
   notes.export = await send("export");
@@ -289,7 +294,7 @@ export async function resume(notes: Report) {
   if ((await takes()).some((t) => t.name === "example")) {
     await click("takes");
     await click("open-example");
-    await click("entry1");
+    await visitEntry(1);
     const ex = await until(
       "example entry",
       (s) => s.review?.cursor === 2913103,

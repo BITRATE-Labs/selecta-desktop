@@ -9,6 +9,7 @@
 // Nothing decoded is stored; a track is decoded again from its file each
 // time it is loaded (about a second for seven minutes of FLAC).
 import { browserMusic } from "../../src/browser-music";
+import { lazy } from "react";
 import { virtualDJ } from "./virtualdj.ts";
 import type { Snapshot as VirtualSnapshot } from "./virtualdj-data.ts";
 import type { Song } from "../../src/api";
@@ -344,6 +345,11 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
   browserMusic.selectaComputer = () =>
     void import("./desktop").then((v) => v.openDesktop(module, chooseDesktop));
   browserMusic.selectaVaultAvailable = import.meta.env.VAULT_ENABLED;
+  if (import.meta.env.VAULT_ENABLED) {
+    browserMusic.selectaCloudPane = lazy(() =>
+      import("./vault").then((v) => ({ default: v.CloudPane })),
+    );
+  }
   browserMusic.selectaService = (source) => {
     const open =
       source === "selecta" && import.meta.env.VAULT_ENABLED

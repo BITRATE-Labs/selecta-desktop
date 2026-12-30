@@ -1,6 +1,6 @@
 /* The same deck DOM remains in view. A modal top layer owns all input. */
 main.mapping {
-  --learn-head: clamp(96px, 12vh, 148px);
+  --learn-head: max(78px, calc(var(--bar) + 32px));
   --learn-body: clamp(
     224px,
     min(46vh, calc(100vh - var(--learn-head) - max(193px, 16.5rem))),
@@ -51,14 +51,13 @@ dialog.mapDesk {
   top: 0;
   height: var(--learn-head);
   display: grid;
-  grid-template-rows: max(55%, var(--bar)) 1fr;
+  grid-template-rows: max(46px, var(--bar)) 1fr;
   border-bottom: 1px solid #455363;
 }
 .mapTitle,
 .mapTitle h2,
 .chooseDevice,
 .mapOptions,
-.mapZones,
 .mapKey,
 .bindTools,
 .findBinding,
@@ -146,23 +145,50 @@ dialog.mapDesk {
   overflow: hidden;
   flex: 1;
 }
-.mapZones {
-  overflow-x: auto;
-  white-space: nowrap;
-  padding: 2px;
-  background: #0a0e14;
-  gap: 1px;
-  border-radius: 2px;
+.mapRouting,
+.learnBank {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.mapZones button.bare {
-  min-height: 25px;
-  padding: 3px 9px;
-  font-size: clamp(12px, 1.5vw, 0.94em);
-  border-radius: 2px;
+.learnBank {
+  margin-inline-start: auto;
 }
-.mapZones button[aria-pressed="true"] {
-  background: #334355;
-  color: #f2f8ff;
+.learnBank:first-child {
+  margin-inline-start: 0;
+}
+.learnBank label {
+  color: var(--muted);
+}
+.mapDesk .learnBank :is(select, button) {
+  min-height: 28px;
+  padding-inline: 9px;
+  font-size: 0.95em;
+}
+.mapDesk .learnBank button[aria-pressed="true"] {
+  background: #1c3939;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.mapDesk .learnBank :disabled {
+  opacity: 1;
+}
+.mapLinked {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-size: 0.95em;
+}
+.mapLinked span + span {
+  color: var(--muted);
+  margin-left: 5px;
+}
+.mapFocus button.mapUnlink {
+  border: 1px solid #405166;
+  padding-inline: 10px;
+  min-height: 29px;
 }
 .mapKey {
   font-size: 0.94em;
@@ -224,7 +250,7 @@ dialog.mapDesk {
   border: 1px solid #79ede0;
   background: #59dbca1c;
 }
-.mapDesk button.mapPick:is(:hover, :focus-visible) {
+.mapDesk button.mapPick:is(:hover, :focus-visible, .matching) {
   border: 1px solid white;
   background: #aed2ff27;
   outline: 1px solid #3a91bc;
@@ -534,7 +560,7 @@ dialog.mapDesk {
 }
 @media (max-height: 735px) {
   main.mapping {
-    --learn-head: max(86px, calc(var(--bar) + 38px));
+    --learn-head: max(74px, calc(var(--bar) + 28px));
     --learn-body: clamp(220px, calc(100vh - 295px), 42vh);
   }
   .mapInspector {
@@ -567,9 +593,6 @@ dialog.mapDesk {
   .mapDesk .chooseDevice label,
   .mapKey {
     display: none;
-  }
-  .mapZones button.bare {
-    padding-inline: 7px;
   }
   .mapActions {
     flex-wrap: wrap;

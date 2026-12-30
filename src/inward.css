@@ -28,7 +28,6 @@
 }
 .deckColumn[data-inward] .bankModes {
   justify-self: end;
-  width: 100%;
 }
 
 .wave.wideWave[data-playing="false"] {

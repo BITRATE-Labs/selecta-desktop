@@ -229,7 +229,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
         0xb4 | 0xb5 if matches!(n, 2 | 4 | 6) => "beatdepth",
         0x96 => match n {
             98 | 99 => "mastercue",
-            65 | 101 => "backview",
+            65 => "browsepush",
+            101 => "backview",
             66 | 104 => "nextpane",
             102 => "prevpane",
             122 => "view",

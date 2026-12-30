@@ -229,6 +229,55 @@ try {
   await until(publicChoice + '.getAttribute("aria-pressed")==="true"');
   await delay(230);
   await shot("room-public");
+  const pressed = (id) => by(id) + '.getAttribute("aria-pressed")==="true"';
+  await e(by("join-decks-4") + ".click()");
+  await until(pressed("join-decks-4"));
+  await e(by("start-splitDecks") + ".click()");
+  await until(pressed("start-max-4"));
+  await e(by("start-max-2") + ".click()");
+  await until(pressed("start-default-2"));
+  assert.ok(await e(by("start-default-4") + ".disabled"));
+  await e(by("start-max-4") + ".click()");
+  await until(pressed("start-max-4"));
+  assert.ok(await e(pressed("start-default-2")));
+  await shot("room-allocation");
+  const startup = 'dialog[open][aria-label="Startup room"]';
+  const openStartup = async () => {
+    await e(by("edit-startup-room") + ".click()");
+    await until(`!!document.querySelector('${startup} .startupEditor')`);
+    assert.ok(
+      await e(`(()=>{
+      const panel=document.querySelector('${startup}');
+      const body=panel.querySelector('.popScroll');
+      const action=panel.querySelector('.settingsActions');
+      const box=panel.getBoundingClientRect();
+      return !panel.closest('.roomButtons') && box.top>=0 && box.bottom<=innerHeight+1 &&
+        body.scrollWidth<=body.clientWidth+1 && action.offsetTop>panel.querySelector('.roomVisibility').offsetTop;
+    })()`),
+    );
+  };
+  await openStartup();
+  assert.equal(
+    await e(by("startup-listed") + '.getAttribute("aria-pressed")'),
+    "true",
+  );
+  assert.ok(await e(pressed("startup-default-2")));
+  await e(by("startup-default-4") + ".click()");
+  await until(pressed("startup-default-4"));
+  await e(by("startup-private") + ".click()");
+  await delay(230);
+  await shot("room-startup");
+  await e(
+    `document.querySelector('${startup} .settingsActions .bare').click()`,
+  );
+  await until(`!document.querySelector('${startup}')`);
+  assert.equal(
+    await e(publicChoice + '.getAttribute("aria-pressed")'),
+    "true",
+    "cancel changed current room",
+  );
+  assert.ok(await e(pressed("start-default-2")));
+
   await e(privateChoice + ".click()");
   await until(privateChoice + '.getAttribute("aria-pressed")==="true"');
   assert.equal(await e('calls.includes("manage")'), false);
@@ -263,6 +312,16 @@ try {
   );
   await e(by("enter-room") + '.scrollIntoView({block:"center"})');
   await shot("room-join-large");
+  await openStartup();
+  await e(by("save-startup-room") + '.scrollIntoView({block:"nearest"})');
+  await checkPadding('[data-id="save-startup-room"]');
+  await shot("room-startup-large");
+  await e(by("save-startup-room") + ".click()");
+  await until(`!document.querySelector('${startup}')`);
+  assert.ok(
+    await e(`!!document.querySelector('dialog[open] form.roomStart')`),
+    "saving a startup preset must not start a room",
+  );
   assert.deepEqual(edge.logs, []);
   console.log(
     "Room sections, timestamps across midnight and active vs past timing gaps passed.",

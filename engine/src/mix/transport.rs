@@ -4,7 +4,8 @@
 use super::*;
 
 /// The pointer sends an absolute frame and a small interpolation window.
-/// A release may instead request a short reverse coast at the supplied speed.
+/// On release, frames is the reverse coast duration. Zero preserves the
+/// original 400 ms release in earlier recordings.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PointerMove {
     pub frames: u16,
@@ -21,7 +22,8 @@ pub struct PointerTail {
 
 const LEASE: u32 = 4320;
 const SPIN_STEP: u32 = 240;
-const SPIN_STEPS: u8 = 80;
+const DEFAULT_SPIN_STEPS: u8 = 80;
+const MAX_SPIN_STEPS: u8 = 200;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Jog {
@@ -91,7 +93,7 @@ impl Jog {
                     && self.scratch
                     && self.frames != 0
                     && t.level <= 100
-                    && t.coast <= SPIN_STEPS
+                    && t.coast <= MAX_SPIN_STEPS
                     && self.frames + u32::from(t.rest) <= LEASE
                     && (t.coast == 0 || (self.frames <= SPIN_STEP && t.rest == 0))
             })
@@ -241,11 +243,22 @@ impl Deck {
         Ok(())
     }
 
-    pub(super) fn backspin(&mut self, at: u64, speed: f64, level: u8) -> Result<()> {
+    pub(super) fn backspin(&mut self, at: u64, speed: f64, p: PointerMove) -> Result<()> {
         ensure!(
-            level <= 100 && (-7.0..=-1.0).contains(&speed),
+            !p.overview && p.level <= 100 && (-7.0..=-1.0).contains(&speed),
             "Invalid backspin"
         );
+        let frames = u32::from(p.frames);
+        let coast = if frames == 0 {
+            DEFAULT_SPIN_STEPS
+        } else {
+            let steps = frames / SPIN_STEP;
+            ensure!(
+                steps * SPIN_STEP == frames && (20..=u32::from(MAX_SPIN_STEPS)).contains(&steps),
+                "Choose a backspin between 100 and 1000 ms"
+            );
+            steps as u8
+        };
         ensure!(at < self.length as u64, "Outside the track");
         ensure!(
             self.jog.pointer || !self.jog.moving(),
@@ -255,9 +268,9 @@ impl Deck {
         self.pos = at as f64;
         self.jog.frames = SPIN_STEP;
         self.jog.tail = Some(PointerTail {
-            level,
+            level: p.level,
             rest: 0,
-            coast: SPIN_STEPS,
+            coast,
         });
         Ok(())
     }

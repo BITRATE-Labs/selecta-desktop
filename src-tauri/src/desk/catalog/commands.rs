@@ -145,7 +145,7 @@ impl Desk {
         // presentation in another playlist. Undo can also restore notes
         // that aren't in the window anymore. Reload those from the shelf.
         let local = match v["action"].as_str() {
-            Some("insert") => v["labels"].as_object().is_none_or(|m| m.is_empty()),
+            Some("create" | "insert") => v["labels"].as_object().is_none_or(|m| m.is_empty()),
             Some("restore") => v["notes"].as_object().is_none_or(|m| m.is_empty()),
             Some(
                 "place" | "move" | "include" | "exclude" | "remove_at" | "remove_rows" | "replace"
@@ -156,7 +156,11 @@ impl Desk {
         if local {
             let mut last = self.last_placement.lock();
             let generation = self.generation.fetch_add(1, Ordering::Release) + 1;
-            *last = Some((generation, key.clone()));
+            *last = Some(Placement {
+                generation,
+                key: key.clone(),
+                created: v["action"] == "create",
+            });
         } else {
             self.generation.fetch_add(1, Ordering::Relaxed);
         }

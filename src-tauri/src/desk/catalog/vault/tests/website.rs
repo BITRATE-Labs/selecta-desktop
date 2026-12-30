@@ -490,6 +490,59 @@ fn two_members_become_friends_and_part() {
     assert!(state["incoming"] == json!([]) && state["friends"] == json!([]));
 }
 
+#[test]
+#[ignore = "needs the website's desktop bridge"]
+fn a_new_empty_playlist_can_be_shared_by_one_private_link() {
+    let _turn = TURN.lock();
+    let web = Website::start();
+    let owner = web.signed_in("owner");
+    owner
+        .send(
+            "playlist",
+            json!({"action":"create","name":"Practice","ids":[]}),
+        )
+        .unwrap();
+    let key = owner.desk.collection()["catalog"]["playlists"][0]["key"].clone();
+    let list = owner
+        .send(
+            "selecta_send",
+            json!({"key":key,"name":"Practice",
+       "requestId":"test-empty-playlist-create","items":[]}),
+        )
+        .unwrap();
+    let id = &list["source"];
+    let link = |action: &str| {
+        owner.selecta(json!({"op":"friend_playlist_link", "member":owner.me(), "action":action, "crateId":id, "expectedRevision":list["revision"]}))
+    };
+    let create = || {
+        let response = link("create");
+        let url = Url::parse(response["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.path(), "/share/playlist");
+        assert!(url.query().is_none());
+        json!({"code":url.fragment().unwrap()})
+    };
+    let revoked = create();
+    assert_eq!(link("revoke")["revoked"], 1);
+    assert!(
+        web.try_as("guest", "mutation", "playlists:claimInvite", revoked)
+            .is_none()
+    );
+    let claim = create();
+    assert_eq!(
+        &web.tell("guest", "playlists:claimInvite", claim.clone()),
+        id
+    );
+    let guest = web.signed_in("guest");
+    let view = guest.selecta(json!({"op":"get","crateId":id}));
+    assert_eq!(view["itemCount"], 0);
+    assert_eq!(view["role"], "viewer");
+    assert_eq!(view["canEdit"], false);
+    assert!(
+        web.try_as("stranger", "mutation", "playlists:claimInvite", claim)
+            .is_none()
+    );
+}
+
 fn verify_viewer_access(owner: &App, viewer: &App) {
     let song = owner.song("Example - Test.wav", 1, seed());
     owner.vault(json!({"op":"keep","ids":[song]}));

@@ -284,7 +284,9 @@ try {
   // Faults. OBS never holds a face.
   await click('[data-agent="visuals.open"]');
   await click('[data-agent="visuals.layout"]');
-  await e(`document.querySelector(".vlItem:last-child button").click()`);
+  const selectCamera = () =>
+    click('.vlItem:has([aria-label="Hide layer Webcam1"]) .vlPick');
+  await selectCamera();
   await says("Camera live");
   await clears("Pulled out", () =>
     e(
@@ -307,7 +309,7 @@ try {
   await delay(1100);
   same(await running(), 0, "adding a layer never goes live by itself");
   await press("Undo");
-  await e(`document.querySelector(".vlItem:last-child button").click()`);
+  await selectCamera();
   await e(`fault="NotReadableError"`);
   await press("Go live", ".cameraFields");
   await says("Another program is using the camera");
@@ -404,7 +406,10 @@ try {
       !written.includes(JSON.stringify(word).slice(1, -1)),
       "a layout or request names the camera",
     );
-  same(r.desk.exported.layout.zones.at(-1).content, "webcam");
+  same(
+    r.desk.exported.layout.zones.find((z) => z.id === "Webcam1")?.content,
+    "webcam",
+  );
 
   // The window closes: OBS clears by itself.
   await take();

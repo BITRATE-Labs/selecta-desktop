@@ -14,6 +14,7 @@ import { LoadOptions, PickupSettings } from "./pickup-settings";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { send, type Library, type Snapshot, type Midi } from "./api";
 import { callBP, type Activity } from "./beatport";
+import { setSettings } from "./settings-store";
 import { NameStep, saveName } from "./name-step";
 import { Pop } from "./widgets";
 import { SelectaMark } from "./selecta-mark";
@@ -374,8 +375,40 @@ function Wizard(props: SetupProps) {
   );
 }
 
+function DeckWorkflow({
+  count: visible,
+  select,
+}: {
+  count?: number;
+  select: (n: number) => void;
+}) {
+  return (
+    <fieldset className="deckPresets">
+      <legend>How many decks do you mix with?</legend>
+      {[2, 4].map((count) => (
+        <label key={count}>
+          <input
+            type="radio"
+            name="setup-decks"
+            aria-label={count + " decks"}
+            data-id={"setup-decks-" + count}
+            checked={visible === count}
+            onChange={() => select(count)}
+          />
+          <strong>{count} decks</strong>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function FirstRun(props: SetupProps) {
   const { step, finish, next } = props;
+  const [count, select] = useState<number>();
+  const saveWorkflow = () => {
+    if (count)
+      setSettings({ "view.deckCount": count, "room.joinDecks": String(count) });
+  };
   if (step === "welcome")
     return (
       <Pop
@@ -393,12 +426,18 @@ export function FirstRun(props: SetupProps) {
         }
       >
         <NameStep
-          done={finish}
+          done={() => {
+            saveWorkflow();
+            finish();
+          }}
           customize={(name) => {
+            saveWorkflow();
             saveName(name);
             next(1);
           }}
-        />
+        >
+          <DeckWorkflow count={count} select={select} />
+        </NameStep>
       </Pop>
     );
 

@@ -89,7 +89,7 @@ try {
   await until(has(".audioNotice") + "&&" + has("[data-id=crash-notice]"));
 
   assert.equal(await e(has(feature)), false);
-  // Welcome asks for the DJ name only. Nothing it does changes Live load.
+  // Welcome can set a deck workflow without changing Live load.
   const stored = `localStorage.getItem("selecta-room-name")||""`;
   const live = `JSON.parse(localStorage["test.settings"]).values["load.mode"] ?? "default"`;
   const type = (text) => call("Input.insertText", { text });
@@ -153,6 +153,8 @@ try {
     [
       ["Close", false],
       ["DJ name", false],
+      ["2 decks", false],
+      ["4 decks", false],
       ["Open decks", false],
       ["Customize", false],
     ],
@@ -172,7 +174,7 @@ try {
       const name=form.querySelector("input");
       const rect=el=>el.getBoundingClientRect();
       const a=primary.getBoundingClientRect(),b=customize.getBoundingClientRect();
-      return {caption:form.innerText.trim(),prominent:a.width>b.width&&a.height>=44,
+      return {height:innerHeight,last:b.bottom,caption:form.querySelector(".welcomeActions").innerText.trim(),prominent:a.width>b.width&&a.height>=44,
         brand:welcome?.innerText==="Welcome to"&&brand?.innerText==="Selecta"&&!!mark&&
           rect(welcome).bottom<=rect(brand).top+1&&rect(mark).right<rect(brand).right&&
           rect(name).top-rect(brand).bottom>=8&&
@@ -206,6 +208,15 @@ try {
     await size(width, height);
     await open("?fresh&text=" + scale);
     await until(has("dialog[open] .welcomeName"));
+    assert.deepEqual(
+      await e(
+        `[...document.querySelectorAll(".deckPresets label")].map(l=>[l.innerText.trim(),l.offsetHeight>=44,l.scrollWidth<=l.clientWidth&&l.querySelector("input").getBoundingClientRect().right<l.querySelector("strong").getBoundingClientRect().left])`,
+      ),
+      [
+        ["2 decks", true, true],
+        ["4 decks", true, true],
+      ],
+    );
     await shot(
       width === 760
         ? "welcome-compact"
@@ -235,8 +246,18 @@ try {
       "document.activeElement.scrollWidth<=document.activeElement.clientWidth",
     ),
   );
+  await click("[data-id=setup-decks-2]");
   await button("Open decks");
   await done("x".repeat(28), before);
+  await until(
+    `JSON.parse(localStorage["test.settings"]).values["view.deckCount"]===2`,
+  );
+  assert.equal(
+    await e(
+      'JSON.parse(localStorage["test.settings"]).values["room.joinDecks"]',
+    ),
+    "2",
+  );
 
   // Closing keeps nothing that was typed.
   before = await welcome();
@@ -272,8 +293,12 @@ try {
   // Customize keeps the typed name and shows the existing controls without changing them.
   before = await welcome();
   await type("DJ Honey");
+  await click("[data-id=setup-decks-4]");
   await shot("welcome-name");
   await button("Customize");
+  await until(
+    `JSON.parse(localStorage["test.settings"]).values["room.joinDecks"]==="4"`,
+  );
   await until(has("dialog[open] .setupGuide"));
   await shot("welcome-customize");
   assert.equal(await e(stored), "DJ Honey");

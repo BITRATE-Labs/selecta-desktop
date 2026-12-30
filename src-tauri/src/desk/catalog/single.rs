@@ -23,6 +23,8 @@ fn resolve(
     let raw = loc.strip_prefix("file://localhost/").unwrap_or(loc);
     let provider = if let Some(id) = exchange::spotify_track(loc) {
         Some(format!("ref:spotify:{id}"))
+    } else if let Some(id) = exchange::tidal_track(loc) {
+        Some(format!("ref:tidal:{id}"))
     } else if let Some(id) = raw.strip_prefix("soundcloud:tracks:") {
         (!id.is_empty()
             && !id.starts_with('0')

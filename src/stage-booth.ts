@@ -1,5 +1,7 @@
 import type { DeckView } from "./stage-draw";
 import type { Layout, Zone } from "./stage-layout";
+import { face, ink, platterNumber } from "./stage-canvas";
+import { headline } from "./stage-track-card";
 import { music } from "./stage-music";
 
 const turn = 2 * Math.PI;
@@ -90,6 +92,8 @@ export function drawPlayer(
   color: string,
   w: number,
   h: number,
+  zone: Zone,
+  title?: string,
 ) {
   const loaded = !!d.id && d.length > 0;
   const onAir =
@@ -108,6 +112,8 @@ export function drawPlayer(
   ctx.fillStyle = night;
   ctx.fillRect(0, 0, 212, 116);
   const tint = loaded ? color : "#59617a";
+  ctx.save();
+  if (title) ctx.scale(0.55, 0.55);
   ctx.lineWidth = 9;
   ctx.strokeStyle = "#25283e";
   ctx.beginPath();
@@ -120,24 +126,53 @@ export function drawPlayer(
     ctx.arc(49, 49, 35, angle - 0.25 * turn, angle);
     ctx.stroke();
   }
+  ctx.font = face(46, 700);
+  ctx.fillStyle = tint;
+  platterNumber(ctx, d.index + 1, 49, 49);
+  ctx.restore();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = '700 46px "Segoe UI", sans-serif';
-  ctx.fillStyle = tint;
-  ctx.fillText(String(d.index + 1), 49, 48);
-  ctx.fillStyle = loaded ? pearl : tint;
-  ctx.font = '700 48px "Segoe UI", sans-serif';
-  ctx.fillText(
-    loaded && d.bpm > 0 ? String(Math.round(d.bpm)) : "--",
-    150,
-    29,
-    104,
-  );
-  ctx.fillStyle = onAir ? tint : "#1a1f36";
-  ctx.fillRect(98, 55, 104, 35);
-  ctx.fillStyle = onAir ? night : tint;
-  ctx.font = '700 29px "Segoe UI", sans-serif';
-  ctx.fillText(state, 150, 71, 96);
+  if (title) {
+    ctx.fillStyle = pearl;
+    ctx.font = face(30, 700);
+    ctx.fillText(d.bpm > 0 ? String(Math.round(d.bpm)) : "--", 87, 26);
+    ctx.fillStyle = onAir ? tint : "#1a1f36";
+    ctx.fillRect(122, 10, 80, 32);
+    ctx.fillStyle = onAir ? night : tint;
+    ctx.font = face(20, 700);
+    ctx.fillText(state, 162, 26);
+    const { rows, size } = headline(
+      ctx,
+      title,
+      192,
+      zone.titleLines,
+      Math.round(20 * zone.titleScale),
+      43,
+    );
+    ctx.fillStyle = ink;
+    ctx.font = face(size, 750);
+    rows.forEach((row, index) =>
+      ctx.fillText(
+        row,
+        106,
+        73 + (index - (rows.length - 1) / 2) * size * 1.08,
+      ),
+    );
+  } else {
+    ctx.fillStyle = loaded ? pearl : tint;
+    ctx.font = '700 48px "Segoe UI", sans-serif';
+    ctx.fillText(
+      loaded && d.bpm > 0 ? String(Math.round(d.bpm)) : "--",
+      150,
+      29,
+      104,
+    );
+    ctx.fillStyle = onAir ? tint : "#1a1f36";
+    ctx.fillRect(98, 55, 104, 35);
+    ctx.fillStyle = onAir ? night : tint;
+    ctx.font = '700 29px "Segoe UI", sans-serif';
+    ctx.fillText(state, 150, 71, 96);
+  }
   ctx.fillStyle = "#25283e";
   ctx.fillRect(10, 99, 192, 10);
   if (loaded) {

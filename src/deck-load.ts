@@ -69,13 +69,17 @@ export const asksFirst = (song: Song, s: Snapshot) =>
   !sharedOrigin(song) &&
   !!(song.privateTrack || song.privateList);
 
-type Replacement = { before: number; mute: boolean };
+export type LoadReplacement = {
+  before: number;
+  mute: boolean;
+  offMasterOnly?: boolean;
+};
 
 function loadRefusal(
   d: Deck,
   s: Snapshot,
   smart: boolean,
-  replace?: Replacement,
+  replace?: LoadReplacement,
 ) {
   if (
     replace &&
@@ -96,7 +100,7 @@ type LoadRequest = {
   d: Deck;
   emptyOnly: boolean;
   smart: boolean;
-  replace?: Replacement;
+  replace?: LoadReplacement;
   startAtZero: boolean;
   soloFader: boolean;
 };
@@ -118,6 +122,7 @@ function loadLocal({
       epoch: sourceEpoch(song.id),
       before: d.rev,
       replace: !!replace,
+      offMasterOnly: replace?.offMasterOnly,
       muteOnLoad: !!replace?.mute,
       startAtZero,
       emptyOnly,
@@ -133,6 +138,7 @@ function loadLocal({
       empty_only: emptyOnly,
       smart_before: smart ? d.rev : undefined,
       replace_before: replace?.before,
+      off_master_only: replace?.offMasterOnly,
       mute_on_load: !!replace?.mute,
       start_at_zero: startAtZero,
     },
@@ -141,14 +147,10 @@ function loadLocal({
 
 function loadShared(
   owner: NonNullable<ReturnType<typeof sharedOrigin>>["owner"],
-  { song, i, d, replace }: LoadRequest,
+  { song, i, replace }: LoadRequest,
 ) {
-  if (replace || d.playing)
-    return Promise.reject(
-      new Error("Pause this deck before loading a shared track"),
-    );
   const id = borrowedCopy(song)?.file ?? song.id;
-  return sharedLoad(owner, id, i).then(() => id);
+  return sharedLoad(owner, id, i, replace).then(() => id);
 }
 
 /** Resolves to the file for the deck. None if the load was refused or replaced,
@@ -159,7 +161,7 @@ export function load(
   s: Snapshot,
   emptyOnly = false,
   smart = false,
-  replace?: Replacement,
+  replace?: LoadReplacement,
   startAtZero = false,
   confirmed?: (id?: string | null) => void,
   soloFader = false,
@@ -193,10 +195,6 @@ function requestTrack(
 
   if (shared) return loadShared(shared.owner, request);
   const elsewhere = isComputer(song.id);
-  if (elsewhere && (replace || d.playing))
-    return Promise.reject(
-      new Error("Pause this deck before loading a track from another computer"),
-    );
   if (asksFirst(song, s)) {
     window.dispatchEvent(
       new CustomEvent("share-edit", {
@@ -222,6 +220,9 @@ function requestTrack(
       before: d.rev,
       emptyOnly,
       smart,
+      replace: !!replace,
+      offMasterOnly: replace?.offMasterOnly,
+      muteOnLoad: !!replace?.mute,
       soloFader: request.soloFader,
     });
 

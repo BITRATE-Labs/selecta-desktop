@@ -35,7 +35,17 @@ export class SessionLoads {
   private context?: string;
   private finished?: string;
   current?: LoadLog;
+  // Opening History before the first load must keep the same selection.
+  // Only a real load creates a persisted session.
+  private pendingKey?: string;
+  get currentKey() {
+    return (
+      this.current?.key ??
+      (this.pendingKey ??= "session:" + crypto.randomUUID())
+    );
+  }
   reset() {
+    this.pendingKey = undefined;
     this.current = undefined;
     this.finished = undefined;
     this.previous = [];
@@ -81,7 +91,7 @@ export class SessionLoads {
       if (same && !detail) continue;
       if (!next)
         next = {
-          key: "session:" + crypto.randomUUID(),
+          key: this.currentKey,
           started: Date.now(),
           ids: [],
           takes: [],

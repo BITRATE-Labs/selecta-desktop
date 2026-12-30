@@ -88,6 +88,16 @@ test("the shipped WASM maps each controller onto checked desk commands and retur
       edit: { action: "assign", layout: { left: [5, 1], right: [8, 4] } },
     });
     assert.deepEqual(mapped.routing?.slots, [4, 7, 0, 3]);
+    const follow = (deck: number, from: number) =>
+      decode({
+        op: "route",
+        edit: { action: "follow", side: 0, deck, from },
+      });
+    const from = mapped.routing!.active[0] === 0 ? 5 : 1;
+    const to = from === 1 ? 5 : 1;
+    assert.deepEqual(follow(to, from).routing?.slots, [0, 7, 4, 3]);
+    assert.deepEqual(follow(from, from).routing?.slots, [0, 7, 4, 3]);
+    assert.deepEqual(follow(from, to).routing?.slots, [4, 7, 0, 3]);
     for (const [i, letter] of [..."ehad"].entries()) {
       input([0x90 + i, layer, 127]);
       assert.equal(
@@ -97,7 +107,27 @@ test("the shipped WASM maps each controller onto checked desk commands and retur
       if (!az) input([0xb0 + i, 19, 10]);
       const fader = input(az ? [0xb4, 17 + i, 0] : [0xb0 + i, 51, 0]).gesture;
       assert.equal(fader?.target, letter + ".fader");
-      if (az) assert.equal(fader?.value, 1);
+      if (az) {
+        assert.equal(fader?.value, 0);
+        for (const level of [16, 64, 127, 0]) {
+          assert.equal(
+            input([0xb4, 17 + i, level]).gesture?.value,
+            level / 127,
+          );
+        }
+      }
+    }
+    if (az) {
+      for (const level of [0, 64, 127]) {
+        for (const [cc, target] of [
+          [11, "mix.cross"],
+          [24, "mix.master"],
+        ] as const) {
+          const axis = input([0xb4, cc, level]).gesture!;
+          assert.equal(axis.target, target);
+          assert.equal(axis.value, level / 127);
+        }
+      }
     }
     const projected = control.observe(
       ask({ cmd: "snapshot", navigation: true }),
@@ -117,9 +147,67 @@ test("the shipped WASM maps each controller onto checked desk commands and retur
     const name = az ? model : "DDJ-" + model;
     assert.equal(decode({ op: "detect", name }).model, model);
     const init = decode({ op: "connect", name });
+    const first = decode({
+      op: "input",
+      bytes: [0xb0, 34, 68],
+      now: 0,
+      measure: { side: null, ticks: 0 },
+    });
+    assert.deepEqual(first.turn, { side: 0, ticks: 4 });
+    assert.equal(first.gesture, undefined);
+    for (const bytes of [
+      [0x90, 0, 127],
+      [0xb1, 34, 69],
+      [0xb0, 19, 127],
+    ]) {
+      const next = decode({ op: "input", bytes, now: 1, measure: first.turn });
+      assert.deepEqual(next.turn, first.turn);
+      assert.equal(next.gesture, undefined);
+    }
+    assert.deepEqual(
+      decode({
+        op: "input",
+        bytes: [0xb0, 33, 63],
+        now: 2,
+        measure: first.turn,
+      }).turn,
+      { side: 0, ticks: 3 },
+    );
     assert.equal(init.model, model);
     if (az) assert.deepEqual(init.messages, []);
     if (model === "FLX10") checkRepeatButtons();
+    if (model !== "FLX2") {
+      const perDeck = model === "FLX10" || model === "1000";
+      const status = az ? 0x90 : 0x96;
+      const note = az ? 51 : perDeck ? 70 : 65;
+      const turn = decode({
+        op: "input",
+        bytes: az ? [0xb0, 79, 1] : [0xb6, 64, 1],
+        now: 3,
+      });
+      assert.equal(turn.gesture?.target, "mix.browse", model);
+      const press = decode({ op: "input", bytes: [status, note, 127], now: 4 });
+      assert.equal(
+        press.gesture?.target,
+        az ? "mix.browsepress" : perDeck ? "a.load" : "mix.browsepush",
+        model,
+      );
+      assert.equal(
+        decode({ op: "input", bytes: [status - 0x10, note, 0], now: 5 })
+          .gesture,
+        undefined,
+      );
+      if (az || perDeck || model === "FLX6" || model === "GRV6") {
+        const back = az ? 50 : 101;
+        assert.equal(
+          decode({ op: "input", bytes: [status, back, 127], now: 6 }).gesture
+            ?.target,
+          "mix.backview",
+          model,
+        );
+        decode({ op: "input", bytes: [status, back, 0], now: 7 });
+      }
+    }
     const snapshot = ask({ cmd: "snapshot", navigation: true });
     const panel = control.observe(snapshot);
     const lights = decode({ op: "feedback", panel }).messages;

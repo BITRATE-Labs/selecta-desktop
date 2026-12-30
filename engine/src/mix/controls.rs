@@ -68,6 +68,7 @@ impl Board {
     }
 
     fn check_gesture(&self, who: Actor, m: &Change) -> Result<()> {
+        ensure!(!m.rim_only || m.op == Wheel, "Expected a jog wheel move");
         ensure!(
             m.destination.is_none_or(|j| m.replaces_partner()
                 && m.partner.is_some()
@@ -110,6 +111,13 @@ impl Board {
             m.cut.is_none() || m.op == Sample,
             "Unexpected sampler source"
         );
+        if m.off_master_only {
+            ensure!(
+                (m.op == Pause || (m.op == Select && m.replace_before.is_some()))
+                    && !self.on_master(i),
+                "This deck is on Master. Choose the track again."
+            );
+        }
         if m.op.output_setting() {
             return self.adjust_output(&m);
         }
@@ -419,6 +427,11 @@ impl Board {
         let i = m.side;
         let linked = matches!(m.op, LoopOut | Wheel) && self.holds_phase(i);
         let d = &mut self.decks[i];
+        // A pause, platter touch or reverse may have won the race while a
+        // pointer move was queued. A late bend must never audition a deck.
+        if m.rim_only && !d.can_bend() {
+            return Ok(());
+        }
         ensure!(
             d.ready(),
             "Audio isn't ready for this edit. Wait for Ready and press again"
@@ -492,6 +505,10 @@ impl Board {
 }
 
 impl Deck {
+    fn can_bend(&self) -> bool {
+        self.playing && !self.holding && !self.jog.touch && !self.jog.reverse && !self.jog.pointer
+    }
+
     /// Loading or ejecting clears the transport, keeping only the strip
     /// and the deck's tempo-fader lock.
     fn vacated(&self, rev: u64) -> Self {
@@ -745,7 +762,7 @@ impl Deck {
 
     fn finish_drag(&mut self, m: &Change) -> Result<()> {
         if let (Some(at), Some(p)) = (m.scrub_end, m.pointer_move) {
-            return self.backspin(at, m.value, p.level);
+            return self.backspin(at, m.value, p);
         }
         if let Some(at) = m.scrub_end
             && !(self.jog.slip && self.playing)

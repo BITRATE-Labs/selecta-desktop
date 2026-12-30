@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
-import { clock, issue, type Listen } from "./api";
+import { issue, type Listen } from "./api";
+import { recordingClock as clock } from "./mix-labels";
 import { replaySpace } from "./replay-transport";
 import { current } from "./motion";
 import { now, reviewFrame } from "./transport-view";

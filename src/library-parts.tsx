@@ -21,7 +21,7 @@ import { OpenTags } from "./tag-review";
 import { OpenTrackTags } from "./track-tag-editor";
 import { taggable } from "./track-tags";
 import { Analysis } from "./waiting-tempo";
-import { canReanalyze, reanalysisStatus } from "./reanalysis";
+import { canReanalyze, canRevealTrack, reanalysisStatus } from "./reanalysis";
 import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import { useState, type ReactNode, useContext } from "react";
@@ -46,7 +46,7 @@ import { saveAddition } from "./track-drag";
 import { supplied } from "./elsewhere";
 import { withAdditions } from "./playlist-additions";
 import { playlistTracks } from "./library-notes";
-import { exactId, rowSource } from "./rekordbox";
+import { exactId, rowSource, selectedEpoch } from "./rekordbox";
 import { practiceLists } from "./demo-library";
 import { links, type Playlist } from "./music";
 import { Icon } from "./icons";
@@ -128,6 +128,7 @@ function buildIndex(lib: Library) {
 }
 
 type TrackProps = {
+  deckAction?: ReactNode;
   room?: Map<string, RoomSource>;
   at: Point;
   occurrence?: number;
@@ -283,6 +284,7 @@ function computerActions(actions: TrackActions, removeRow: ReactNode) {
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         <strong>{song.title}</strong>
+        {actions.deckAction}
         {issue && <small>{issue}</small>}
         <TrackVisibility {...actions} />
         {!issue && loadButtons(actions)}
@@ -414,6 +416,23 @@ function trackTools({
         )}
       {!bulk && !browserMusic.selectaFiles && canReanalyze(song, lib) && (
         <Reanalyze song={song} close={close} />
+      )}
+      {!bulk && !browserMusic.selectaFiles && canRevealTrack(song, lib) && (
+        <button
+          type="button"
+          className="bare"
+          data-id="reveal-track"
+          onClick={() => {
+            close();
+            const id = song.nativeRow ?? song.id;
+            void send("reveal_track", {
+              id,
+              epoch: selectedEpoch(lib, id),
+            }).catch(complain);
+          }}
+        >
+          <Icon name="folder" size={14} /> Show in File Explorer
+        </button>
       )}
       {!song.unavailable && !song.remote && (
         <button
@@ -687,6 +706,7 @@ function vaultActions(actions: TrackActions, downloads: string[]) {
     <Flyout at={at} label="Vault track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        {actions.deckAction}
         {!bulk && loadButtons(actions)}
         {playlistPicker(actions)}
         <button
@@ -759,6 +779,7 @@ export function TrackOptions(props: TrackProps) {
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        {actions.deckAction}
         {sharedPlaylistPicker(actions)}
         {trackTools(actions)}
         <TrackVisibility {...actions} />

@@ -116,7 +116,7 @@ try {
   await land(2, false);
   assert.equal(await selected(), 7);
   await e(
-    "snap.view.board.decks[1].playing=true;snap.view.board.decks[1].fader=0;wake()",
+    "snap.view.board.decks[1].playing=true;snap.view.board.decks[1].fader=1;wake()",
   );
   await delay(150);
   await midi(["load", 1]);

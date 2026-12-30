@@ -114,6 +114,28 @@ test("returning to practice closes the live portion", async () => {
   );
 });
 
+test("A later tap of Performance never replaces a longer set with a few seconds", () => {
+  for (const stop of [false, true]) {
+    const db = storage();
+    queueLabel(db, take.name, "Performance", 30 * hz);
+    queueLabel(db, take.name, "Practice", 145 * hz);
+    queueLabel(db, take.name, "Performance", 190 * hz);
+    if (stop) queueLabel(db, take.name, "Practice", 194 * hz);
+    applyPendingLabel(db, take);
+    const [saved] = readSets(db);
+    assert.deepEqual([saved.start, saved.end], [30 * hz, 145 * hz]);
+    assert.equal(saved.mode, "Performance");
+  }
+});
+test("A longer later set wins without including the intervening practice", () => {
+  const db = storage();
+  queueLabel(db, take.name, "Performance", 0);
+  queueLabel(db, take.name, "Practice", 4 * hz);
+  queueLabel(db, take.name, "Performance", 70 * hz);
+  applyPendingLabel(db, take);
+  const [saved] = readSets(db);
+  assert.deepEqual([saved.start, saved.end], [70 * hz, 160 * hz]);
+});
 test("opening a just closed performance consumes its pending label before background indexing", async () => {
   const db = storage();
   queueLabel(db, take.name, "Performance", 90 * hz);

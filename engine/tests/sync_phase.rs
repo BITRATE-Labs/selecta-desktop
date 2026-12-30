@@ -682,6 +682,32 @@ fn nudging_and_rejoining_a_half_time_pair_leaves_the_other_deck_alone() {
 }
 
 #[test]
+fn an_out_of_range_handoff_preserves_the_playing_rate_and_the_fader_position() {
+    for (master, source) in [(140., 174.), (174., 140.)] {
+        let mut b = Board::default();
+        checked_load(&mut b, 0, master, true, false, false);
+        checked_load(&mut b, 1, source, true, true, false);
+        for i in [0, 1] {
+            act(&mut b, i, Op::Fader, 1.);
+            act(&mut b, i, Op::Play, 1.);
+        }
+        b.advance(48000);
+        assert_eq!(b.tempo(1), Some(master));
+        act(&mut b, 0, Op::Pause, 0.);
+        assert_eq!(b.tempo_master, Some(1));
+        assert_eq!(b.tempo(1), Some(master));
+        assert_eq!(b.decks[1].held_bpm, Some(master));
+        assert_eq!(b.decks[1].pitch, 0.);
+        assert!((b.speed(1) - master / source).abs() < 1e-8);
+        assert!((b.speed(1) - 1.).abs() * 100. > b.decks[1].range);
+        act(&mut b, 1, Op::Range, 100.);
+        assert_eq!(b.tempo(1), Some(master));
+        act(&mut b, 1, Op::ResetPitch, 0.);
+        assert_eq!(b.tempo(1), Some(source));
+    }
+}
+
+#[test]
 fn a_master_change_between_half_and_double_changes_nothing_you_hear() {
     for (first, second) in [(174., 87.), (87., 174.)] {
         let mut b = pair(first, second);

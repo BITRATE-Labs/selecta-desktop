@@ -155,11 +155,21 @@ impl Store {
             listener: Mutex::default(),
             published: read(root, PROGRAM)
                 .map(|mut shows| {
-                    // Window sharing lasts only for this app session. Keep
-                    // the private draft intact for the next explicit Take.
-                    if let Some(zones) = shows.pointer_mut("/orbit/layout/zones").and_then(Value::as_array_mut) {
+                    // A fresh session needs an explicit Take for each venue.
+                    // Leave private drafts untouched.
+                    for venue in visuals_status::VENUES {
+                        let Some(zones) = shows
+                            .get_mut(venue)
+                            .and_then(|show| show.pointer_mut("/layout/zones"))
+                            .and_then(Value::as_array_mut)
+                        else {
+                            continue;
+                        };
                         for zone in zones {
-                            if zone["id"] == "laptop" && zone["content"] == "window" {
+                            if zone["content"] == "spout" {
+                                zone["bypassed"] = json!(true);
+                            }
+                            if venue == "orbit" && zone["id"] == "laptop" && zone["content"] == "window" {
                                 zone["content"] = json!("mirror");
                                 zone["split"] = json!("dj");
                             }

@@ -15,12 +15,34 @@
 }
 .timeline {
   container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+}
+main.reviewMode
+  .workspaceBody:has(> .timeline[data-expanded="true"])
+  > :is(.performance, .divider) {
+  display: none;
+}
+.timeline > :not(.reviewDetails) {
+  flex: none;
 }
 .reviewDetails {
   display: grid;
-  grid-template-columns: minmax(28rem, 31%) minmax(0, 1fr);
-  gap: 1.8rem;
-  align-items: start;
+  grid-template-columns: minmax(0, 1.6fr) minmax(29rem, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1.2rem;
+  flex: 1 0 20rem;
+  margin-top: 0.6rem;
+}
+.reviewDetails .reviewTracks {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.reviewDetails .reviewTracks ol {
+  max-height: none;
+  flex: 1 0 6rem;
 }
 .reviewDetails > .audit:only-child {
   grid-column: 1/-1;
@@ -32,7 +54,8 @@
   border-radius: 4px;
   overflow: hidden;
 }
-.reviewTracks :is(header, footer) {
+.reviewTracks :is(.tracklistHeading, .tracklistActions) {
+  flex: none;
   display: flex;
   gap: 0.6rem;
   align-items: center;
@@ -41,6 +64,7 @@
 }
 .reviewTracks h3 {
   font-size: 1.45rem;
+  min-width: max-content;
   margin: 0;
   flex: 1;
 }
@@ -48,11 +72,40 @@
 .reviewTracks p {
   color: var(--muted);
 }
-.reviewTracks header b {
+.reviewTracks .tracklistHeading b {
   font-size: 1.14rem;
   color: var(--accent);
 }
-.reviewTracks header button {
+.tracklistScope {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.tracklistScope .joined {
+  flex-wrap: wrap;
+}
+.tracklistScope .joined button,
+.tracklistHeading button.bare {
+  padding: 0.5rem 0.9rem;
+  font-size: 1.2rem;
+}
+.tracklistScope .joined button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+  background: #17363a;
+  z-index: 1;
+}
+.tracklistScope small {
+  margin-left: auto;
+}
+.tracklistHeading h3 small {
+  margin-left: 0.6rem;
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+.reviewTracks .tracklistHeading button {
   font-size: 1.15rem;
 }
 .reviewTracks p {
@@ -129,19 +182,25 @@
 .reviewTracks li[data-omitted="true"] strong {
   text-decoration: line-through;
 }
-.reviewTracks footer {
+.reviewTracks .tracklistActions {
   border-top: 1px solid var(--line);
 }
-.reviewTracks footer small {
+.reviewTracks .tracklistActions small {
   flex: 1;
   min-width: 8rem;
 }
-.reviewTracks footer button {
+.reviewTracks .tracklistActions button {
   padding: 0.55rem 0.85rem;
   font-size: 1.2rem;
 }
-@container (max-width:95rem) {
-  .reviewDetails {
+@container (max-width:78rem) {
+  .timeline .reviewDetails {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .reviewDetails .reviewTracks ol {
+    flex: 0 1 auto;
+    max-height: 36vh;
   }
 }

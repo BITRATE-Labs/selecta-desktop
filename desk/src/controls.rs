@@ -240,7 +240,18 @@ fn can_replace(d: &Deck) -> bool {
 }
 
 fn check_replacement(s: &Session, m: &Change, before: u64) -> Result<()> {
-    let d = s.planned().decks[m.side];
+    let plan = s.planned();
+    let d = plan.decks[m.side];
+    if m.off_master_only {
+        let live = s.live.lock();
+        let board = &live.mix.board;
+        ensure!(
+            board.decks[m.side].rev == before
+                && !plan.on_master(m.side)
+                && !board.on_master(m.side),
+            "The mix changed. Choose the track again."
+        );
+    }
     let status = s.status.lock();
     ensure!(
         status.online
@@ -382,7 +393,23 @@ fn prepare_room_load(s: &Session, m: &mut Change) -> Result<()> {
             d.rev == before && d.playing,
             "Deck changed. Choose the track again."
         );
-        s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
+        // New clocks check the route again and reserve the file before
+        // committing any part of the replacement.
+        if s.status
+            .lock()
+            .group
+            .as_ref()
+            .is_some_and(|g| g.network.minor >= selecta_room::version::GUARDED_LOAD)
+        {
+            return Ok(());
+        }
+        // An older clock can check a closed fader in the load itself.
+        if m.off_master_only {
+            ensure!(d.fader == 0., "The mix changed. Choose the track again.");
+        } else {
+            s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
+        }
+        m.off_master_only = false;
         if m.mute_on_load {
             s.request(Change::new(m.side, Op::Fader, 0.).on(&d))?;
         }

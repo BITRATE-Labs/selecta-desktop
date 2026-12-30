@@ -62,6 +62,7 @@ mod tests {
             downbeat: 0.,
             cues: vec![],
             odd: false,
+            three_two: None,
         };
         let trim = Trim::new(1105, 1152, 44100).unwrap();
         let at = |ms: f64| (marks.grid + 4. * beat(marks.bpm) + ms * HZ / 1000.).round() as u64;

@@ -141,6 +141,26 @@ fn loop_buttons_mark_real_edges_then_half_and_double() {
     assert!(!deck(&l).looping());
 }
 #[test]
+fn beat_fx_display_follows_the_processing_clock() {
+    let mut l = source(96000);
+    act(&mut l, Op::Play, 1.);
+    let b = &mut l.mix.board;
+    b.decks[0].marks.bpm = 128.;
+    b.decks[1] = b.decks[0];
+    b.decks[1].playing = false;
+    b.decks[1].marks.bpm = 174.;
+    b.beat_fx.target = 1;
+    assert_eq!(b.beat_fx_bpm(), 174.);
+    b.decks[1].no_tempo = true;
+    assert_eq!(b.beat_fx_bpm(), 128.);
+    b.decks[1].no_tempo = false;
+    for destination in [DECKS, SAMPLER, MIC] {
+        b.beat_fx.target = destination;
+        assert_eq!(b.beat_fx_bpm(), 128.);
+    }
+}
+
+#[test]
 fn fourteen_effects_run_on_channels_and_master_and_never_lift_private_cue() {
     let mut hashes = std::collections::HashSet::new();
     for effect in 0..14 {

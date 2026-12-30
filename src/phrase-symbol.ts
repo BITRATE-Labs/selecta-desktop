@@ -30,17 +30,22 @@ export const phraseSymbols = {
   bass: { ink: "#64ffcd", direction: 0 },
 } as const;
 
+export function markerPixel(px: number, scale = 1) {
+  return Math.round(px * scale) / scale;
+}
+
 export function phraseBar(
   phase: Phase,
   px: number,
   width: number,
   overview: boolean,
+  scale = 1,
 ) {
   const { direction } = phraseSymbols[phase];
   const thickness = direction ? (overview ? 2 : 3) : 1;
   const left = Math.min(
     width - thickness,
-    Math.max(0, Math.round(px) - (thickness >> 1)),
+    Math.max(0, markerPixel(px, scale) - (thickness >> 1)),
   );
   const arm = direction * (overview ? 6 : 9);
   return { left, thickness, arm };

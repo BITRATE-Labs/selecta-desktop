@@ -41,6 +41,7 @@ export function mixerCommands(
   pair: [Side, Side],
   q: (side: Side) => boolean,
   autoMix: ReturnType<typeof useAutoMix>,
+  cancelStarts: (unload: boolean) => void,
 ) {
   const phone = (op: "blend" | "level" | "master", value = 0) => {
     if (s && !s.review)
@@ -60,38 +61,37 @@ export function mixerCommands(
       const d = s.view.board.decks[i];
       return d.length && mayUse(d, s);
     });
-    for (const i of mine) {
+    if (mine.length === 2) {
+      void issue("mix_pair", {
+        action: "bass",
+        decks: mine.map((side) => {
+          const d = s.view.board.decks[side];
+          return [side, d.id, d.rev];
+        }),
+        on: a.low >= b.low ? pair[1] : pair[0],
+        next_beat: mine.some(q),
+      });
+    } else if (mine.length === 1) {
+      const i = mine[0];
       const d = s.view.board.decks[i];
-      const up =
-        mine.length === 1 ? d.low === 0 : (i === pair[1]) === a.low >= b.low;
-      act(i, d, "low", Number(up), q(i));
+      act(i, d, "low", Number(d.low === 0), q(i));
     }
   }
 
-  function stopAll(eject = false) {
-    if (!s) return;
+  function stopAll(unload = false) {
+    if (!s || s.review) return;
+    cancelStarts(unload);
     const b = s.view.board;
     if (autoMix.on) autoMix.toggle();
-    if (!eject && b.sampler?.mask) act(0, b.decks[0], "sample", 0);
-    const mine = sides.filter(
-      (i) => b.decks[i].id !== blank && b.decks[i].owner === s.room?.role,
-    );
-    for (const i of mine) if (b.decks[i].length) act(i, b.decks[i], "pause");
-    if (!eject) return;
-    for (const i of mine) {
-      const { id, rev } = b.decks[i];
-      // As in Stop & eject: the desk may not have seen the pause yet.
-      void issue("control", {
-        change: {
-          op: "unload",
-          side: i,
-          id,
-          rev,
-          replace_before: rev,
-          value: 1,
-        },
-      });
-    }
+    const sampler = !unload && !!b.sampler?.mask;
+    const decks = sides.flatMap((side) => {
+      const { id, owner, length, rev } = b.decks[side];
+      if (id === blank || owner !== s.room?.role || (!unload && !length))
+        return [];
+      return [[side, id, rev]];
+    });
+    if (decks.length || sampler)
+      void issue("stop_all", { decks, sampler, unload });
   }
   const playAll =
     s && !s.review && sides.some((i) => paused(s, i))

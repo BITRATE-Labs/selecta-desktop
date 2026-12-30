@@ -1,3 +1,4 @@
+import { deckLimits, type RoomAllocation } from "./room-deck-policy";
 import { contacts } from "./room-social-session";
 import { myRoomTheme } from "./theme-session";
 import { displayName, followIdentity, rememberColor } from "./room-identity";
@@ -37,8 +38,12 @@ export const setListing = (name: string | null) =>
   manage({ action: "listing", name });
 export const setOpenControl = (enabled: boolean) =>
   manage({ action: "open_control", enabled });
-export const setSplitDecks = (enabled: boolean) =>
-  manage({ action: "split_decks", enabled });
+export const setSplitDecks = (enabled: boolean, allocation: RoomAllocation) =>
+  manage({
+    action: "split_decks",
+    enabled,
+    ...(enabled && { deck_limits: deckLimits(allocation) }),
+  });
 export const setThemeOffer = (enabled: boolean) =>
   manage({ action: "theme", theme: enabled ? myRoomTheme() : null });
 export const setLibraryPrompt = (enabled: boolean) =>
@@ -135,7 +140,7 @@ function startRoom(next: Feed) {
       next.settings.open_control !== l.openControl
     )
       void setOpenControl(l.openControl);
-    if (l.splitDecks) void setSplitDecks(true);
+    if (l.splitDecks) void setSplitDecks(true, l);
     inviteGuests(l, next.settings);
     if (l.listed) void setListing(djName(l.name) || next.name);
     else if (l.showFriends) {

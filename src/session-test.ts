@@ -48,7 +48,7 @@ export async function circle(
       () => document.querySelector(".recordedMaster"),
       "local master fallback",
     );
-    await click("entry0");
+    await h.visitEntry(0);
     await click("listen");
     const a = await until("review playback", (s) => s.review?.playing);
     await sleep(380);
@@ -165,7 +165,11 @@ export async function circle(
   await until("connected", (s) => s.room?.online && !!s.room.group);
   if (!i) {
     await send("qa_invite");
-    await wait(() => document.querySelector(".roomInvite"), "clock started");
+    // Local room clocks have no public invite button.
+    await wait(
+      () => document.querySelector('.roomHeading [data-online="true"]'),
+      "connected room header",
+    );
     close();
   }
   await barrier("joined");
@@ -213,6 +217,8 @@ export async function circle(
   const sync = await snap();
   check(!sync.record, "recording started with room membership");
   notes.role = sync.room?.role;
+  // The independent sample comparison uses the dry sum of the four files.
+  await h.referenceMix(i === 0);
   await barrier("recorders");
   if (i !== 3) {
     await click("record");
@@ -423,7 +429,21 @@ export async function circle(
   }
   await until("handed deck", (s) => s.view.board.decks[0].low === 0);
   await sleep(650);
+  // After accepting deck 1, the fourth DJ owns both outside decks.
+  await barrier("before-stop-all");
+  if (i === 3) await click("stop-all");
+  await until("only decks 2 and 3 still playing", (s) => {
+    const [a, b, c, d] = s.view.board.decks;
+    return !a.playing && b.playing && c.playing && !d.playing;
+  });
+  await sleep(220);
   const end: Snapshot = await snap();
+  check(
+    end.view.board.decks
+      .slice(0, 4)
+      .every((d, n) => d.playing === (n === 1 || n === 2)),
+    "Stop all changed the other DJs' decks or allowed a restart",
+  );
   notes.starts = end.view.board.decks.slice(0, 4).map((d) => d.starts);
   notes.edits = end.view.board.decks.slice(0, 4).map((d) => d.id);
   notes.misses = end.room!.group!.misses;

@@ -501,10 +501,16 @@ export async function start(onLoad?: (l: Load) => void) {
   const { values } = await ask<{ values: Record<string, unknown> }>({
     cmd: "settings",
   });
-  controllers = installMidi(module, ask, {
-    mode: values["pickup.mode"] as PickupPreferences["mode"],
-    overrides: values["pickup.overrides"] as PickupPreferences["overrides"],
-  });
+  controllers = installMidi(
+    module,
+    ask,
+    {
+      mode: values["pickup.mode"] as PickupPreferences["mode"],
+      overrides: values["pickup.overrides"] as PickupPreferences["overrides"],
+      curves: values["pickup.curves"] as PickupPreferences["curves"],
+    },
+    values,
+  );
   outputsToClose.push(
     installVisualHost(ctx, worklet, () => ask<void>({ cmd: "stop_previews" })),
   );

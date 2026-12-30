@@ -1,6 +1,12 @@
 import { useLayoutEffect, useState } from "react";
-import { bindingName, modeOf } from "./midi-targets";
-import { type MapStatus, custom } from "./midi-bindings";
+import {
+  bindingName,
+  modeOf,
+  baseTarget,
+  padSlot,
+  sameSlot,
+} from "./midi-targets";
+import { type MapStatus, custom, learnTarget } from "./midi-bindings";
 type Rect = {
   key: string;
   x: number;
@@ -31,16 +37,15 @@ export function hit(el: HTMLElement): Rect | undefined {
 }
 export function Outlines({
   status,
-  zone,
   select,
   point,
 }: {
   status: MapStatus;
-  zone: string;
-  select: (target: string) => void;
+  select: (target: string, physical: string) => void;
   point: (text: string) => void;
 }) {
   const [boxes, set] = useState<Rect[]>([]);
+  const [hovered, highlight] = useState("");
   useLayoutEffect(() => {
     const frame = document.querySelector(".desk");
     if (!frame) return;
@@ -61,45 +66,65 @@ export function Outlines({
       window.removeEventListener("resize", measure);
     };
   }, []);
-  const selected = status.session?.target;
+  const selected =
+    status.session?.candidate?.target ?? status.session?.target ?? "";
+  const scoped = Object.keys(status.bindings).filter((k) => k.includes("@"));
+  const marked = new Set(scoped.map(padSlot));
   return (
     <div
       className="mapBoxes"
       role="group"
       aria-label="Pick a control on the decks"
     >
-      {boxes
-        .flatMap((box) => {
-          if (zone !== "left" && zone !== "right")
-            return !zone || box.key.startsWith(zone + ".") ? [box] : [];
-          const deck = status.selected?.[zone === "left" ? 0 : 1];
-          return deck != null && box.key.startsWith("abcdefgh"[deck] + ".")
-            ? [{ ...box, key: zone + box.key.slice(1) }]
-            : [];
-        })
-        .map(({ key, x, y, w, h, round, context }) => {
-          const label = bindingName(key);
-          const focus = () => point(label + (context ? " · " + context : ""));
-          return (
-            <button
-              key={key}
-              data-id={"target-" + key}
-              aria-label={label}
-              aria-pressed={key === selected}
-              className={[
-                "mapPick",
-                round ? "round" : "",
-                custom(status, key) ? "custom" : "",
-              ].join(" ")}
-              style={{ left: x, top: y, width: w, height: h }}
-              onMouseEnter={focus}
-              onMouseLeave={() => point("")}
-              onFocus={focus}
-              onBlur={() => point("")}
-              onClick={() => select(key)}
-            />
-          );
-        })}
+      {boxes.map(({ key: physical, x, y, w, h, round, context }) => {
+        const bare = baseTarget(physical);
+        const scope = sameSlot(
+          selected.slice(selected.indexOf(".")),
+          bare.slice(bare.indexOf(".")),
+        )
+          ? selected.slice(baseTarget(selected).length)
+          : "";
+        const actual = bare + scope;
+        const key = sameSlot(selected, actual)
+          ? selected
+          : learnTarget(status, actual);
+        const label = bindingName(key);
+        const focus = () => {
+          highlight(key);
+          point(label + (context ? " · " + context : ""));
+        };
+        const blur = () => {
+          highlight("");
+          point("");
+        };
+        return (
+          <button
+            key={physical}
+            data-id={"target-" + physical}
+            data-binding={key}
+            aria-label={
+              key === physical ? label : bindingName(physical) + ", " + label
+            }
+            aria-pressed={sameSlot(key, selected)}
+            className={[
+              "mapPick",
+              hovered === key ? "matching" : "",
+              round ? "round" : "",
+              custom(status, key) ||
+              marked.has(padSlot(key)) ||
+              marked.has(padSlot(physical))
+                ? "custom"
+                : "",
+            ].join(" ")}
+            style={{ left: x, top: y, width: w, height: h }}
+            onMouseEnter={focus}
+            onMouseLeave={blur}
+            onFocus={focus}
+            onBlur={blur}
+            onClick={() => select(key, physical)}
+          />
+        );
+      })}
     </div>
   );
 }

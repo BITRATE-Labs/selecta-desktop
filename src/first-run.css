@@ -70,14 +70,14 @@ dialog[data-dismissal]:has(.setupWelcome) > .popHead {
 }
 .welcome.setupWelcome {
   flex: none;
-  margin-block: min(4.25rem, 6vh) auto;
-  font-size: clamp(10px, 1rem, 3vh);
+  margin-block: min(3rem, 3vh) auto;
+  font-size: clamp(10px, 1rem, 2vh);
   padding-bottom: clamp(0px, 6vh - 28px, 1.5rem);
 }
 dialog .setupWelcome.welcome input.welcomeName {
   margin-block: 0 min(1rem, 2vh);
   padding-bottom: min(0.6rem, 1vh);
-  font-size: min(5.8em, 9.6vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
+  font-size: min(5.8em, 8vh, calc(min(90rem, 86vw) / (var(--chars) * 0.6)));
 }
 .setupWelcome input::placeholder {
   color: #8491a3;
@@ -88,7 +88,7 @@ dialog .setupWelcome.welcome input.welcomeName {
   gap: 1em;
   min-width: 0;
   margin: 0 auto;
-  width: min(74em, 100%);
+  width: min(30em, 100%);
   padding: 0;
   border: 0;
 }
@@ -99,13 +99,14 @@ dialog .setupWelcome.welcome input.welcomeName {
   font-weight: 550;
 }
 dialog .setupWelcome .deckPresets label {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-content: start;
+  display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 0.65em 0.9em;
+  justify-content: center;
+  gap: 0.75em;
+  min-height: 44px;
   margin: 0;
-  padding: 1.55em;
+  padding: 1em 0.65em;
   font-size: 1em;
   text-align: left;
   white-space: normal;
@@ -137,13 +138,7 @@ dialog .deckPresets input[type="radio"] {
   font-size: 1.75em;
   color: var(--ink);
 }
-.deckPresets span {
-  grid-column: 1 / -1;
-  font-size: 1.35em;
-  line-height: 1.42;
-  color: #bdcbd9;
-}
-@media (max-width: 580px) {
+@media (max-width: 340px) {
   .deckPresets {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -159,18 +154,11 @@ dialog .deckPresets input[type="radio"] {
     font-size: min(2.1rem, 6vh);
   }
   .welcome.setupWelcome {
+    margin-block-start: 8px;
     padding-bottom: 0;
   }
   .deckPresets legend {
     padding-block: 0 0.4em;
-  }
-  dialog .setupWelcome .deckPresets label {
-    gap: 0.3em 0.7em;
-    padding: 0.9em;
-  }
-  .deckPresets span {
-    font-size: 1.16em;
-    line-height: 1.28;
   }
   .welcome.setupWelcome .welcomeActions {
     gap: 0;

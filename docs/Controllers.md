@@ -43,6 +43,10 @@ Key Sync and Booth level work in the desktop app. Selecta leaves Gate Cue, micro
 
 ## Browse and load
 
+If the deck is playing through Master, turn the selector to choose **Load**, **Mute & load** or **Cancel**, then press it. **Mute & load** lowers the channel fader to zero. The selector starts on **Cancel**. Back or Escape also cancels.
+
+A deck cut from Master can load immediately. To confirm every replacement of a playing track, turn off **Skip load confirmation for decks off Master** under **Settings › Decks**.
+
 Turn Browse to select a track and press its deck's Load button. In a list sorted by **#**, the next track is then selected. **Select the next track after loading** in Settings, Controller turns this off. Use **MIDI Learn** for [a spare fader or another controller](MIDI%20Learn.md). The replacement takes over from the original. Fader start is off by default.
 
 ## DDJ-FLX4

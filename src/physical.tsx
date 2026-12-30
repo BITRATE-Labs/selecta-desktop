@@ -5,8 +5,9 @@ import {
   type ComponentProps,
   type CSSProperties,
 } from "react";
+import { response, type ResponseCurve } from "./input-curves";
 import { useChoices } from "./control-choices";
-import { lockedTarget, mismatch, policyFor } from "./pickup-rules";
+import { lockedTarget, mismatch, pickupHint, policyFor } from "./pickup-rules";
 import type { MidiPosition } from "./api";
 export const PhysicalContext = createContext<{
   positions?: Record<string, MidiPosition>;
@@ -31,28 +32,18 @@ export function useLocked(key: string) {
   const { mapped } = useContext(PhysicalContext);
   return lockedTarget(policyFor(useChoices(), key), mapped, key);
 }
-function pickupHint(
-  behavior: MidiPosition["pickup"],
-  ghost: number,
-  value: number,
-) {
-  if (behavior === "zero") return "Catch · Bring the fader to zero first";
-  if (behavior === "instant")
-    return "Instant · The next movement sets the live value";
-  return ghost < value
-    ? "Catch · Raise the controller to meet the live value"
-    : "Catch · Lower the controller to meet the live value";
-}
-
 export function usePhysical(
   key: string | undefined,
   value: number,
   parked = false,
+  curve?: ResponseCurve,
 ) {
   const { positions, mapped } = useContext(PhysicalContext);
   const p = useChoices();
   const pos = key ? positions?.[key] : undefined;
-  const ghost = p.ghosts ? mismatch(pos, value, parked) : undefined;
+  const physical =
+    pos && curve ? { ...pos, value: response(pos.value, curve, true) } : pos;
+  const ghost = p.ghosts ? mismatch(physical, value, parked) : undefined;
   const locked = !!key && lockedTarget(policyFor(p, key), mapped, key);
   const behavior = pos?.pickup ?? (pos?.waiting ? "catch" : "instant");
   const pickup =
@@ -63,7 +54,7 @@ export function usePhysical(
         : "catch";
   const hint = [
     locked && "Hardware only",
-    ghost !== undefined && pickupHint(behavior, ghost, value),
+    ghost !== undefined && pickupHint(key, behavior, ghost, value),
   ]
     .filter(Boolean)
     .join(" · ");

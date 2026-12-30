@@ -20,6 +20,10 @@ pub fn from<T>(input: InputSource, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+pub(crate) fn current() -> InputSource {
+    ORIGIN.get()
+}
+
 pub fn tag(mut change: Change) -> Change {
     if ORIGIN.get() != InputSource::Unknown {
         change.input = ORIGIN.get();

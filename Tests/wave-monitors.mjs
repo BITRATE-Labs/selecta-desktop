@@ -89,9 +89,16 @@ export async function checkMonitors(suite) {
   await expect(`(()=> {
     const paths = q=>[...document.querySelectorAll(q+" .spectrumCurve g path")];
     const [cut,lift] = paths(".deckProgram");
-    return Math.abs(cut.getPointAtLength(0).y-lift.getPointAtLength(0).y-21)<0.15 &&
+    return Math.abs(cut.getPointAtLength(0).y-lift.getPointAtLength(0).y-22.75)<0.15 &&
       paths("#master-panel").every((p,i)=>p.getAttribute("d")===[cut,lift][i].getAttribute("d"));
   })()`);
+  await e(`Object.assign(snap.view.board.output,{rider:true,rider_max:1});
+    Object.assign(snap.view.levels,{rider:6.1,rider_state:"cutting",limiting:1.1,bands:[[0,0,0],[0,0,0],[0,0,0]]});snap.token++`);
+  await expect(`[".deckProgram","#master-panel"].every(q=>{
+    const [cut,lift] = document.querySelectorAll(q+" .spectrumCurve g path");
+    return Math.abs(cut.getPointAtLength(0).y-lift.getPointAtLength(0).y-25.2)<0.15;
+  })`);
+  await shot("master-auto-gain");
   await key("Escape");
   await expect("!document.querySelector('#master-panel')");
   for (const w of [1366, 1024, 1920]) {

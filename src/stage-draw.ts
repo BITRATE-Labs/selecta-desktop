@@ -94,6 +94,7 @@ export type Scene = {
   chrome?: ReturnType<typeof chromeRenderer>;
   /** A null local capture is explicitly off. Never consult the desktop feed. */
   windowFrame?: ImageBitmap | HTMLCanvasElement | null;
+  spoutFrame?: ImageBitmap;
   webcamFrame?: { canvas: HTMLCanvasElement; number: number } | null;
   image: (src: string) => CanvasImageSource | undefined;
   /** A playing clip with a frame to show, or why there is none. */
@@ -315,6 +316,18 @@ function media(
         (h - logo.height * scale) / 2,
         logo.width * scale,
         logo.height * scale,
+      );
+    }
+    case "spout": {
+      const frame = s.spoutFrame;
+      if (!frame) return;
+      return drawMedia(
+        ctx,
+        frame,
+        mediaRect(zone, layout.zones, frame.width, frame.height),
+        zone,
+        music,
+        s.t,
       );
     }
     case "window": {

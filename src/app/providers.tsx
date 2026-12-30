@@ -2,6 +2,8 @@ import { Suspense, lazy } from "react";
 import { type Song, type Side, type Snapshot, type Library } from "../api";
 import { type EntryPoint } from "../beatport";
 import { Selecta } from "../selecta";
+import { SelectaSurface } from "../selecta-surface";
+import { browserMusic } from "../browser-music";
 import { firstFreeDeck } from "../panels";
 
 import type { Panel } from "./panels";
@@ -40,6 +42,7 @@ export function ProviderDialogs({
   camelot: boolean;
 }) {
   const review = s.review;
+  const BrowserCloud = browserMusic.selectaCloudPane;
   const beatportPanel = (initial: EntryPoint, back: () => void) => (
     <Suspense fallback={null}>
       <Beatport
@@ -62,16 +65,25 @@ export function ProviderDialogs({
   return (
     <>
       {modal === "beatport" && !review && beatportPanel(entryPoint, close)}
-      {modal === "selecta" && !review && (
-        <Selecta
-          libraryHost={libraryHost}
-          close={close}
-          reload={reload}
-          recording={beatportPanel}
-          catalog={lib.catalog}
-          openPlaylist={openPlaylist}
-        />
-      )}
+      {modal === "selecta" &&
+        !review &&
+        libraryHost &&
+        (BrowserCloud ? (
+          <SelectaSurface host={libraryHost} close={close} signIn={false}>
+            <Suspense fallback={<p role="status">Opening Cloud…</p>}>
+              <BrowserCloud close={close} />
+            </Suspense>
+          </SelectaSurface>
+        ) : (
+          <Selecta
+            libraryHost={libraryHost}
+            close={close}
+            reload={reload}
+            recording={beatportPanel}
+            catalog={lib.catalog}
+            openPlaylist={openPlaylist}
+          />
+        ))}
     </>
   );
 }

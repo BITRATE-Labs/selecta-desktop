@@ -101,6 +101,24 @@ export function initialSet(
     accepted: [],
   };
 }
+// Earlier recordings kept only the last Performance interval. A quick mode
+// switch could make hours of music look like a few seconds. Widen the preview
+// only when the rest of the recording contains a sustained mix. Never write
+// this suggestion back over a saved range.
+export function previewFullRecording(
+  saved: SetDraft,
+  passages: Review["passages"],
+) {
+  return (
+    saved.mode === "Performance" &&
+    saved.automatic !== false &&
+    !saved.verified &&
+    !saved.accepted.length &&
+    saved.end - saved.start < saved.edge * 48000 &&
+    sustainedMix(setEntries(passages, { start: 0, end: saved.frames }))
+  );
+}
+
 export function learnedPairs(rows: Saved[]) {
   const pairs = new Map<string, Pair>();
   for (const r of rows)

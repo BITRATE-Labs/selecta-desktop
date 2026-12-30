@@ -144,12 +144,7 @@ impl Mixer {
         let fx_parts = b.beat_fx.parts;
         let base = std::array::from_fn::<_, DECKS, _>(|i| b.base_speed(i));
         let rates = std::array::from_fn::<_, DECKS, _>(|i| b.decks[i].velocity(base[i]));
-        let source = if b.beat_fx.target < DECKS {
-            b.beat_fx.target
-        } else {
-            b.clock_deck().unwrap_or(0)
-        };
-        let fx_bpm = b.effect_bpm(source);
+        let fx_bpm = b.beat_fx_bpm();
         let gains = std::array::from_fn::<_, DECKS, _>(|i| b.channel_gain(i));
         let fx = b.fx;
         let enabled = std::array::from_fn::<_, DECKS, _>(|i| {

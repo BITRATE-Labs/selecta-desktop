@@ -21,7 +21,40 @@ type Pointer = {
   width: number;
   checking?: boolean[];
   primary?: Landing;
+  previews?: number[];
 };
+export const previewCount = 5;
+const previewPixels = 56;
+
+export function guideOpacity(pixels: number) {
+  return Math.max(0, 1 - Math.abs(pixels) / previewPixels) ** 1.4;
+}
+
+// Keep a small set of distinct lines ordered by pointer distance. A marker
+// and a projected phrase frequently identify the very same screen pixel.
+function addPreview(
+  rows: number[],
+  destination: number,
+  at: number,
+  pixel: number,
+) {
+  const distance = Math.abs(destination - at);
+  if (distance >= previewPixels * pixel) return;
+  if (
+    rows.length === previewCount &&
+    distance >= Math.abs(rows[previewCount - 1] - at)
+  )
+    return;
+  let n = rows.length;
+  for (let j = 0; j < rows.length; j++) {
+    const other = rows[j];
+    if (Math.abs(other - destination) < 3 * pixel) return;
+    if (n === rows.length && distance < Math.abs(other - at)) n = j;
+  }
+  if (n >= previewCount) return;
+  rows.splice(n, 0, destination);
+  if (rows.length > previewCount) rows.pop();
+}
 
 // A section can start on a different bar from the beginning of the file.
 // Carry its phase through gaps in the analysis. Bass hits and hype markers
@@ -56,8 +89,9 @@ export function overviewSnap(
   side: Side,
   points: (i: Side) => Point[],
   hz: number,
-  { at, width, checking, primary }: Pointer,
+  { at, width, checking, primary, previews }: Pointer,
 ): Landing | undefined {
+  if (previews) previews.length = 0;
   const target = decks[side];
   const available = (i: Side) => {
     const d = decks[i];
@@ -80,30 +114,59 @@ export function overviewSnap(
   const pixel = target.length / width;
   // The button compares future cues from the current playhead. The pointer
   // has a different origin, but a direct hit on that line still means it.
-  if (
+  const hit =
     primary &&
     primary.side !== side &&
     available(primary.side) &&
     decks[primary.side].playing &&
     Math.abs(primary.destination - at) <= pixel
-  )
-    return primary;
+      ? primary
+      : undefined;
+  if (hit && !previews) return hit;
   const tolerance = 8 * pixel;
+  const cues: number[] = [];
+  let direct: Landing | undefined;
   const pair = snapAcrossDecks(
     decks,
     master,
     side,
     (i) => (available(i) ? points(i) : []),
     hz,
-    { at, tolerance },
+    {
+      at,
+      tolerance,
+      preview: {
+        radius: (previews ? previewPixels * pixel : tolerance) + tolerance,
+        add(ref, reference, targetAt, destination) {
+          cues.push(destination);
+          if (previews) addPreview(previews, destination, at, pixel);
+          const distance = Math.abs(destination - at);
+          if (
+            distance <= pixel &&
+            (!direct || distance < Math.abs(direct.destination - at))
+          )
+            direct = {
+              side: decks.indexOf(ref) as Side,
+              at: reference,
+              targetAt,
+              destination,
+            };
+        },
+      },
+    },
   );
-  if (pair)
-    return {
-      side: pair.side,
-      at: points(pair.side)[pair.index[0]].at,
-      targetAt: pair.targetAt,
-      destination: pair.destination,
-    };
+  const cue =
+    hit ??
+    direct ??
+    (pair
+      ? {
+          side: pair.side,
+          at: points(pair.side)[pair.index[0]].at,
+          targetAt: pair.targetAt,
+          destination: pair.destination,
+        }
+      : undefined);
+  if (!previews && cue) return cue;
 
   const tempo = effectiveBpm(decks, side);
   const beat = (60 * hz) / target.marks.bpm;
@@ -136,30 +199,49 @@ export function overviewSnap(
       refBeat,
     );
     const offset = (ref.pos - anchor) * ratio;
-    const value = boundary(
-      target,
-      points(side),
-      at - offset,
-      phrase / half,
-      beat,
-    );
-    const destination = value + offset;
-    const distance = Math.abs(destination - at);
-    if (!(
-      destination >= 0 &&
-      destination < target.length &&
-      distance <= tolerance
-    ))
-      continue;
-    const cost =
-      distance / tolerance +
-      (ref.fader === 0 ? 2 : 0) +
-      (master === i ? 0 : 0.1);
-    if (cost >= score) continue;
-    score = cost;
-    // A virtual boundary can be just outside an edit. The equivalent pair
-    // at the moving playhead is always inside both recordings.
-    best = { side: i, at: ref.pos, targetAt: destination, destination };
+    const step = phrase / half;
+    const nearby = previews
+      ? Math.min(previewCount, Math.ceil((previewPixels * pixel) / step))
+      : 0;
+    for (let n = -nearby; n <= nearby; n++) {
+      const grid = boundary(
+        target,
+        points(side),
+        at - offset + n * step,
+        step,
+        beat,
+      );
+      const destination = grid + offset;
+      const distance = Math.abs(destination - at);
+      if (!(destination >= 0 && destination < target.length)) continue;
+      // A click on a real cue takes precedence. Don't show an adjacent grid
+      // line that would hand the click to that cue or to another section.
+      if (
+        distance >= previewPixels * pixel ||
+        cues.some((p) => Math.abs(p - destination) <= tolerance) ||
+        Math.abs(boundary(target, points(side), grid, step, beat) - grid) > 1
+      )
+        continue;
+      if (previews) addPreview(previews, destination, at, pixel);
+      if (n !== 0 || distance > tolerance) continue;
+      const cost =
+        distance / tolerance +
+        (ref.fader === 0 ? 2 : 0) +
+        (master === i ? 0 : 0.1);
+      if (cost >= score) continue;
+      score = cost;
+      // A virtual boundary can be just outside an edit. The equivalent pair
+      // at the moving playhead is always inside both recordings.
+      best = { side: i, at: ref.pos, targetAt: destination, destination };
+    }
   }
-  return best;
+  const selected = cue ?? best;
+  if (selected && previews) {
+    for (let n = previews.length - 1; n >= 0; n--)
+      if (Math.abs(previews[n] - selected.destination) < 3 * pixel)
+        previews.splice(n, 1);
+    previews.unshift(selected.destination);
+    if (previews.length > previewCount) previews.pop();
+  }
+  return selected;
 }

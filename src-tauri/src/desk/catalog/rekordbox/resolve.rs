@@ -445,6 +445,7 @@ impl Desk {
         change.empty_only = v["emptyOnly"] == true;
         change.smart_before = (v["smart"] == true).then_some(before);
         change.replace_before = (v["replace"] == true).then_some(before);
+        change.off_master_only = v["offMasterOnly"] == true;
         change.mute_on_load = v["muteOnLoad"] == true;
         change.solo_fader = v["soloFader"] == true;
         change.start_at_zero = v["startAtZero"] == true;

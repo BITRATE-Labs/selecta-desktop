@@ -56,11 +56,15 @@ impl Midi {
         self.observe_input(at, port, msg);
         // A controller that connects reports every position. Nobody moved them.
         let offer = !self.pickup.lock().dumping(at);
-        let Some(g) = self.state.lock().read(port, msg, offer) else {
+        let Some(mut g) = self.state.lock().read(port, msg, offer) else {
             return Ok(());
         };
-        if aside {
-            self.pickup.lock().observe(port, &g);
+        {
+            let mut pickup = self.pickup.lock();
+            pickup.preferences.shape_input(&mut g);
+            if aside {
+                pickup.observe(port, &g);
+            }
         }
         if g.target == "mix.mic" && self.mic_report(desk, at, g.value, aside) {
             return Ok(());

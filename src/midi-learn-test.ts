@@ -257,9 +257,10 @@ export async function learnTest(
   await click("target-c.padhold1");
   await tx(spare, ...hit(33));
   await click("assign-binding");
-  await click("scope-mix");
-  check(!find("target-a.play") && find("target-mix.master"), "zone filter");
-  await click("scope-all");
+  check(
+    !find("scope-all") && find("target-a.play") && find("target-mix.master"),
+    "visible deck and mixer targets",
+  );
   h.input(find("find-binding") as HTMLInputElement, "Deck 2 fader");
   await click("binding-b.fader");
   h.input(find("find-binding") as HTMLInputElement, "");

@@ -30,13 +30,109 @@ const page = {
     next: null,
   },
 };
-const populate = () => {
+const populate = (offer = page) => {
   const c = new RoomCopies();
   c.index(grant, "DJ");
   c.request(async () => {});
-  assert.ok(c.accept(page));
+  assert.ok(c.accept(offer));
   return c;
 };
+
+const recording = {
+  title: "Signal",
+  artist: "North, South",
+  mix: "Club Mix",
+  ms: 170420,
+  isrc: "ZZABC1600123",
+  tidal: "461",
+  spotify: "x".repeat(22),
+};
+const music = {
+  id: "ref:tidal:461",
+  unavailable: "Missing",
+  title: "Signal (Club Mix)",
+  artist: "South; North",
+  meta: { TotalTime: "171.2", ISRC: "ZZ-ABC-16-00123" },
+};
+const withCredits = (...items) =>
+  populate({
+    ...page,
+    page: {
+      ...page.page,
+      rows: items.map((recording, i) => ({
+        number: 0,
+        seconds: 170,
+        id: (i + 1).toString().repeat(64),
+        recording,
+      })),
+    },
+  });
+test("shared libraries and specific shared playlists can fill a missing file, export or linked row", () => {
+  const c = withCredits(recording);
+  const file = "1".repeat(64);
+  for (const song of [
+    music,
+    { ...music, id: "ref:spotify:" + recording.spotify },
+    { ...music, id: "waiting:07", meta: { TotalTime: "170.3" } },
+    {
+      ...music,
+      id: "rb:5",
+      nativeRow: "rb:5",
+      meta: { Location: "tidal:track:461" },
+    },
+    { ...music, id: file, away: "another" },
+    { ...music, id: "rb:2", fileId: file },
+  ]) {
+    const resolved = c.resolve(song);
+    assert.equal(resolved.id, song.id);
+    assert.equal(borrowedCopy(resolved)?.file, file);
+    assert.equal(sharedOrigin(resolved)?.owner, "host");
+    c.index(grant, "DJ");
+    assert.equal(c.resolve(resolved), song);
+    c.request(async () => {});
+    c.accept({
+      ...page,
+      page: {
+        ...page.page,
+        rows: [{ number: 0, seconds: 170, id: file, recording }],
+      },
+    });
+  }
+});
+test("matching requires a unique version, honors all private flags and keeps local and Vault copies", () => {
+  const c = withCredits(recording);
+  for (const change of [
+    { title: "Signal" },
+    { artist: "North" },
+    { id: "ref:tidal:938" },
+    { id: "ref:beatport:22" },
+    { fileId: "5".repeat(64) },
+    { meta: { ISRC: "ZZABC1600124" } },
+    { meta: { TotalTime: "173" } },
+    { privateTrack: true },
+    { privateList: true },
+    { inheritedLock: true },
+    { vaultEntry: "mine" },
+    { unavailable: undefined },
+    { remote: true },
+    { friendPlay: {} },
+    { id: "waiting:1", meta: {} },
+    { id: "waiting:1", artist: "", meta: { TotalTime: "170" } },
+  ]) {
+    const song = { ...music, ...change };
+    assert.equal(c.resolve(song), song, JSON.stringify(change));
+  }
+  const weak = { ...music, id: "waiting:1", meta: { TotalTime: "171" } };
+  assert.equal(
+    withCredits(recording, { ...recording, ms: 171200 }).resolve(weak),
+    weak,
+  );
+  assert.equal(withCredits({ ...recording, ms: 0 }).resolve(weak), weak);
+  for (const change of [{ privateList: true }, { inheritedLock: true }]) {
+    const bp = { ...row, ...change };
+    assert.equal(populate().resolve(bp), bp);
+  }
+});
 
 test("a room copy fills each occurrence without replacing a local playlist identity, position or note", () => {
   const c = populate();

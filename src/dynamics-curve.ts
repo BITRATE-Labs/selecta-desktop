@@ -1,15 +1,39 @@
 import type { Levels, MasterBus } from "./desk-snapshot.ts";
 
-// In Full mix the same gain change applies across the spectrum.
+// Auto gain precedes the split. The final limiter acts on the recombined
+// signal. Neither is included in a band's compressor or limiter meters.
+export function masterAdjustment(
+  output: MasterBus | undefined,
+  levels: Levels,
+) {
+  const bypass = output?.limiter === false;
+  const active = !bypass && output?.rider;
+  const rider = active ? (levels.rider ?? 0) : 0;
+  const lift = Math.max(0, -rider);
+  // The band peak and current slow lift may come from different instants.
+  const available = active ? Math.max(0, (output.rider_max ?? 12) - lift) : 12;
+  const cut = bypass ? 0 : Math.max(0, rider) + (levels.limiting ?? 0);
+  return { bypass, lift, available, cut };
+}
+
 export function masterDynamics(output: MasterBus | undefined, levels: Levels) {
   if (!output || output.legacy) return;
-  if (output.multiband) return levels.bands;
-  if (!output.upward && !output.compressor && !output.limiter) return;
-  const full = [
-    levels.boost ?? 0,
-    levels.compression ?? 0,
-    levels.limiting ?? 0,
+  const { lift, available, cut } = masterAdjustment(output, levels);
+  const combined = (boost = 0, compression = 0, limiting = 0) => [
+    lift + Math.min(available, boost),
+    compression,
+    limiting + cut,
   ];
+  if (output.multiband) {
+    if (!lift && !cut && !output.rider) return levels.bands;
+    return [0, 1, 2].map((i) => {
+      const band = levels.bands?.[i];
+      return combined(band?.[0], band?.[1], band?.[2]);
+    });
+  }
+  if (!output.upward && !output.compressor && !output.limiter && !output.rider)
+    return;
+  const full = combined(levels.boost, levels.compression);
   return [full, full, full];
 }
 

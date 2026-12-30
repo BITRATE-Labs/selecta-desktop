@@ -4,6 +4,20 @@ import { sections } from "./anatomy.ts";
 
 export const phraseBeats = 64;
 
+// Both the whole-track guide and the scrolling painter sample these same
+// stops. Only send positions to the painter, never the song or cue text.
+export type CallStops = {
+  markers: number[];
+  offset: number;
+  length: number;
+};
+
+export type DetailCalls = {
+  stops: CallStops;
+  hideBack: boolean;
+  hideNext: boolean;
+};
+
 export function phraseCall(d: Deck, prefs: DeckSettings) {
   return !!(
     prefs.phrase_call &&
@@ -20,17 +34,13 @@ export function callPositions(
   song: Song | undefined,
   prefs: DeckSettings,
   hz: number,
-) {
+): CallStops {
   const beat = (60 * hz) / d.marks.bpm;
-  const inside = (n: number) => (n >= 0 && n < d.length ? n : undefined);
-  if (phraseCall(d, prefs)) {
-    const offset = beat * phraseBeats;
-    return (head: number, forward: boolean) =>
-      inside(head + (forward ? offset : -offset));
-  }
+  if (phraseCall(d, prefs))
+    return { markers: [], offset: beat * phraseBeats, length: d.length };
   const stops = new Set<number>();
   const add = (at: number) => {
-    if (inside(at) != null) stops.add(at);
+    if (at >= 0 && at < d.length) stops.add(at);
   };
   if (prefs.stop_memory !== false) {
     for (const key of ["cue", "drop"] as const) {
@@ -74,16 +84,26 @@ export function callPositions(
       }
     }
   }
-  const ordered = [...stops].sort((a, b) => a - b);
-  return (head: number, forward: boolean) => {
-    let left = 0,
-      right = ordered.length;
-    while (left < right) {
-      const mid = (left + right) >>> 1;
-      if (forward ? ordered[mid] <= head + 1 : ordered[mid] < head - 1)
-        left = mid + 1;
-      else right = mid;
-    }
-    return ordered[forward ? left : left - 1];
+  return {
+    markers: [...stops].sort((a, b) => a - b),
+    offset: 0,
+    length: d.length,
   };
+}
+
+export function callAt(stops: CallStops, head: number, forward: boolean) {
+  const { markers, offset, length } = stops;
+  if (offset) {
+    const at = head + (forward ? offset : -offset);
+    return at >= 0 && at < length ? at : undefined;
+  }
+  let left = 0,
+    right = markers.length;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
+    if (forward ? markers[mid] <= head + 1 : markers[mid] < head - 1)
+      left = mid + 1;
+    else right = mid;
+  }
+  return markers[forward ? left : left - 1];
 }

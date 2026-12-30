@@ -227,7 +227,7 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             0x09 => "shiftsmartfader",
             // Mobile-only hardware switch. Expose its state in Check controls.
             0x6d => "mobilemono",
-            0x41 => "backview",
+            0x41 => "browsepush",
             0x42 => "view",
             0x46 | 0x47 | 0x68 | 0x7a => {
                 side = if matches!(n, 0x46 | 0x68) { "a" } else { "b" };

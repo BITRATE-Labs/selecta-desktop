@@ -7,6 +7,7 @@
 //   ?test=1         every zone as a labelled box, for UV calibration
 //   ?demo=1         a 64-beat rehearsal; add &beat=28 to hold a frame
 import { WindowFrames } from "./stage-window";
+import { SpoutFrames } from "./stage-spout";
 import { connectStream, type StreamBridge } from "./stage-broadcast";
 import { analyse, music } from "./stage-music";
 import {
@@ -273,10 +274,13 @@ const tracks = stageTracks(demo);
 let visibleMonitor = true;
 let animation = 0;
 const windows = new WindowFrames();
+const spout = new SpoutFrames();
+let previewKey: string | undefined;
 // OBS keeps its browser source alive after the application exits.
 function clearLiveOutput() {
   program.clear();
   windows.read(false, now());
+  spout.stop();
   packet = undefined;
   frame = undefined;
   heardAt = -Infinity;
@@ -479,17 +483,26 @@ function renderable(
 /** Draws the layout. True when it is a picture of the music. */
 function drawPicture(t: number): boolean {
   reportPreview(t);
-  if (!drawable(t)) return false;
+  if (!drawable(t)) {
+    spout.stop();
+    return false;
+  }
   const scene = program.current?.layout ?? layout;
   const windowFrame = cameraAndWindow(t, scene);
   const w = scene?.w ?? (venue === "orbit" ? 1920 : 1280),
     h = scene?.h ?? (venue === "orbit" ? 1080 : 720);
   resize(w, h);
-  if (!renderable(scene, w, h, t)) return false;
+  if (!renderable(scene, w, h, t)) {
+    spout.stop();
+    return false;
+  }
   drawLayout(t, scene, windowFrame);
   return true;
 }
 
+function showsInput(zone: Layout["zones"][number]) {
+  return zone.content === "spout" && !zone.bypassed && zone.opacity > 0;
+}
 function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
   const active = program.current;
   const { w, h } = scene;
@@ -511,6 +524,14 @@ function drawLayout(t: number, scene: Layout, windowFrame?: ImageBitmap) {
     performance: preview,
     monitorScale: embedded ? Math.min(1, width / w) : undefined,
     windowFrame,
+    spoutFrame: spout.read(
+      !demo &&
+        !test &&
+        (live || (monitor && !!previewKey)) &&
+        (scene.zones.some(showsInput) ||
+          !!program.outgoing?.layout.zones.some(showsInput)),
+      monitor ? previewKey : undefined,
+    ),
     frame,
     t,
     count: p?.count ?? 0,
@@ -540,7 +561,12 @@ function listenForDraft() {
   let revision = 0;
   window.addEventListener("message", (event) => {
     const channel = event.ports[0];
-    if (event.source !== window.parent || !channel || !event.data) return;
+    if (event.source !== window.parent || !event.data) return;
+    if (typeof event.data.spoutPreview === "string") {
+      previewKey = event.data.spoutPreview;
+      return;
+    }
+    if (!channel) return;
     port?.close();
     port = channel;
     preview?.reset();
@@ -550,6 +576,7 @@ function listenForDraft() {
     // A hidden copy of Program only keeps the phrase clock. It needs no
     // extra graphics context, media decoder or camera subscription.
     if (event.data.clockOnly) {
+      spout.stop();
       program.clear();
       channel.postMessage({ ok: true });
       return;
@@ -558,7 +585,10 @@ function listenForDraft() {
     if (
       test !== calibrating ||
       program.current?.layout.zones.some(
-        (zone) => zone.content === "webcam" || zone.content === "window",
+        (zone) =>
+          zone.content === "webcam" ||
+          zone.content === "window" ||
+          zone.content === "spout",
       )
     )
       program.clear();
@@ -583,6 +613,7 @@ function watchPreview() {
   new IntersectionObserver(([entry]) => {
     const resume = entry.isIntersecting && !visibleMonitor;
     visibleMonitor = entry.isIntersecting;
+    if (!visibleMonitor) spout.stop();
     if (resume) {
       preview?.reset();
       animation = requestAnimationFrame(paint);

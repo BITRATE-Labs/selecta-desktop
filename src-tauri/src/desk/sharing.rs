@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use selecta_desk::sharing::{
-    CopyRequest, Item, Message, PAGE_BYTES, PAGE_TRACKS, Rights, RoomCopy, first_page, valid_page,
+    CopyRequest, Item, Message, PAGE_BYTES, PAGE_TRACKS, Rights, first_page, valid_page,
 };
 #[derive(Default)]
 struct Peer {
@@ -34,7 +34,7 @@ struct Peer {
     revision: u64,
     fetching: HashMap<String, usize>,
     copies: CopyRequest,
-    offered: Option<Vec<RoomCopy>>,
+    offered: Option<copies::Offers>,
     preview: Option<Id>,
     download: Option<(Id, audio::Download, Instant)>,
 }

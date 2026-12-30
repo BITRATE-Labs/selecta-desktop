@@ -7,6 +7,7 @@ use super::{
     routing::{Handoff, Layout, Routing},
 };
 use anyhow::{Context, ensure};
+use selecta_desk::jog::Turn;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -26,6 +27,7 @@ enum Request {
     Input {
         bytes: Vec<u8>,
         now: f64,
+        measure: Option<Turn>,
     },
     Feedback {
         panel: Box<Panel>,
@@ -35,11 +37,25 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum Edit {
-    Room { slots: Option<Vec<usize>> },
-    Assign { layout: Layout },
+    Room {
+        slots: Option<Vec<usize>>,
+    },
+    Assign {
+        layout: Layout,
+    },
     Reset,
-    Next { side: usize },
-    Select { side: usize, deck: usize },
+    Next {
+        side: usize,
+    },
+    Select {
+        side: usize,
+        deck: usize,
+    },
+    Follow {
+        side: usize,
+        deck: usize,
+        from: usize,
+    },
 }
 #[derive(Default, Serialize)]
 pub(super) struct Reply {
@@ -47,11 +63,15 @@ pub(super) struct Reply {
     model: Option<&'static str>,
     messages: Vec<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    turn: Option<Turn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     gesture: Option<Gesture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     routing: Option<Routing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handoff: Option<Handoff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sampler: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channels: Option<super::routing::Channels>,
 }
@@ -125,6 +145,13 @@ impl Controller {
             Edit::Reset => next.reset(Some(self.decoder.model())),
             Edit::Select { side, deck } => next.select(side, Some(deck))?,
             Edit::Next { side } => next.select(side, None)?,
+            Edit::Follow { side, deck, from } => {
+                let Some(h) = next.follow(side, deck, from) else {
+                    reply.routing = Some(next);
+                    return Ok(());
+                };
+                h
+            }
         };
         self.handoff(next, h, reply);
         Ok(())
@@ -205,17 +232,28 @@ fn decode_input(
     state: &mut Option<Controller>,
     bytes: &[u8],
     now: f64,
+    measure: Option<Turn>,
     clock: impl FnOnce(f64) -> Instant,
     reply: &mut Reply,
 ) -> anyhow::Result<()> {
+    if let Some(mut turn) = measure {
+        turn.read(bytes);
+        reply.turn = Some(turn);
+        return Ok(());
+    }
     ensure!(
         now.is_finite() && (0.0..1e14).contains(&now),
         "Invalid MIDI timestamp"
     );
     if let Some(c) = state {
         reply.model = Some(c.decoder.model().name());
+        let sampler = c.decoder.sampler();
         if let Some(e) = packet::decode(Some(&mut c.decoder), &mut c.held, "", bytes, clock(now)) {
             c.input(e, reply);
+        }
+        // The FLX6 selector can switch strip 4 without emitting a gesture.
+        if sampler != c.decoder.sampler() {
+            reply.sampler = Some(c.decoder.sampler());
         }
     }
     Ok(())
@@ -245,7 +283,11 @@ pub(super) fn request(
                 reply.messages = messages(&controller.lights);
             }
         }
-        Request::Input { bytes, now } => decode_input(state, &bytes, now, clock, &mut reply)?,
+        Request::Input {
+            bytes,
+            now,
+            measure,
+        } => decode_input(state, &bytes, now, measure, clock, &mut reply)?,
         Request::Feedback { panel } => {
             if let Some(c) = state {
                 c.feedback(*panel, &mut reply)?;

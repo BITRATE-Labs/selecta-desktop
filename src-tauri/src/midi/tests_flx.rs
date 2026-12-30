@@ -535,7 +535,7 @@ fn separate_controller_edits_never_restore_a_stale_form() {
         assert!(prefs.remaining);
     }
     assert!(prefs.automatic && prefs.feedback && !prefs.fader_start);
-    assert_eq!(prefs.ticks, 2400);
+    assert_eq!(prefs.jog.ticks, 2400);
     assert!(parse(r#"{"ticks":0}"#).apply(prefs).is_err());
     assert!(
         serde_json::from_value::<Setting>(serde_json::to_value(Preferences::default()).unwrap())
@@ -543,7 +543,7 @@ fn separate_controller_edits_never_restore_a_stale_form() {
     );
     let stored = serde_json::to_vec(&prefs).unwrap();
     let saved: Preferences = serde_json::from_slice(&stored).unwrap();
-    assert!(saved.remaining && !saved.fader_start && saved.ticks == 2400);
+    assert!(saved.remaining && !saved.fader_start && saved.jog.ticks == 2400);
 }
 
 #[test]

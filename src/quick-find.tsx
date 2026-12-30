@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { displayKey, tempo } from "./music";
 import { shownTitle } from "./track-columns";
+import { displayed, creditOf } from "./display-credits";
 import { providerReference } from "./deck-drop";
 import { supplied } from "./elsewhere";
 import { offline } from "./computers";
@@ -177,8 +178,8 @@ function resultLabel(hit: Hit) {
   if (hit.kind === "track")
     return (
       <span>
-        <b>{shownTitle(hit.song)}</b>
-        <small>{hit.song.artist}</small>
+        <b>{shownTitle(displayed(hit.song))}</b>
+        <small>{creditOf(hit.song).artist}</small>
       </span>
     );
   if (hit.kind === "list")

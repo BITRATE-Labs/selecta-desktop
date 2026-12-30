@@ -2,7 +2,7 @@ use super::*;
 mod destinations;
 mod lab;
 pub(super) struct Fake {
-    store: visuals::Store,
+    pub(super) store: visuals::Store,
     camera: Arc<camera::Camera>,
     start: Instant,
     samples: Vec<[f32; 2]>,

@@ -34,6 +34,10 @@ function detailed(base) {
  }
  return out.buffer;
 }
+if(ask.has("ungridded")){
+ const deck=snap.view.board.decks[0];
+ Object.assign(deck,{has_grid:false,marks:{bpm:116,grid:0,cue:0,drop:0}});
+}
 window.here=+(ask.get("here")??0);window.reads=0;window.lost=0;window.fail=0;
 const inner=window.__TAURI_INTERNALS__.invoke;
 window.motionChanges=[];
@@ -93,6 +97,31 @@ try {
     return out;
   };
   await installDesk(call, mock + waves);
+  // Silence and an uncertain tempo are independent. A missing grid must
+  // never suppress the music in either the scrolling view or the overview.
+  await open("3band", 64000, 0, 16, "&ungridded");
+  await shot("no-grid");
+  for (const [i, data] of (await pixels()).entries()) {
+    const coverage = await e(`(async()=>{
+      const img=await createImageBitmap(new Blob([Uint8Array.from(atob("${data}"),c=>c.charCodeAt(0))]));
+      const {width:w,height:h}=img;
+      const ctx=new OffscreenCanvas(w,h).getContext("2d");
+      ctx.drawImage(img,0,0); img.close();
+      const raw=ctx.getImageData(0,0,w,h).data;
+      let count=0;
+      for(let x=0;x<w;x++){
+        for(let y=0;y<h;y++){
+          const p=(y*w+x)*4;
+          if(raw[p+2]>145&&raw[p+2]-raw[p]>85||raw[p]>175&&raw[p]-raw[p+2]>100){count++;break}
+        }
+      }
+      return count/w;
+    })()`);
+    assert.ok(
+      coverage > 0.4,
+      `${decks[i]} has music in only ${coverage} of its columns without a grid`,
+    );
+  }
   await open("rgb", 64000, 0, 16);
   const beatsShown =
     "+document.querySelector('[data-point=wave0]').dataset.beats";

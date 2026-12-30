@@ -245,7 +245,12 @@ impl Sharing {
             let s = mode.session()?;
             ensure!(s.library_generation() == room, "Room changed");
             let side = field(v, "side")?;
-            s.request_library_load(who, side, field(v, "id")?)?;
+            s.request_library_track(
+                who,
+                side,
+                field(v, "id")?,
+                serde_json::from_value(v["replace"].clone())?,
+            )?;
             // Never `noted`: end an earlier smart load's catch here.
             desk.midi.catch_at_zero(side, false);
             return Ok(());

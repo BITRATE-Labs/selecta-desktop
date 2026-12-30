@@ -6,6 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Run the patched decoder sample comparison in workspace tests.
+#[path = "../../vendor/opus-decoder/src/celt/kiss_fft.rs"]
+mod opus_transform;
+
 #[test]
 fn display_wave_keeps_short_hits_between_the_regular_swings() {
     let mut audio = vec![[0.; 2]; 48000];

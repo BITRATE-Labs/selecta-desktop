@@ -68,6 +68,15 @@ export function blocked(cmd: string, params: Record<string, unknown>) {
       ["level", "blend"].includes(String(params.op)) &&
       isLocked(params.op === "blend" ? "mix.blend" : "mix.phones")
     );
+  if (cmd === "mix_pair") {
+    const key = params.action === "bass" ? "low" : "fader";
+    return (
+      Array.isArray(params.decks) &&
+      params.decks.some(
+        (edit) => Array.isArray(edit) && isLocked(controlKey(edit[0], key)),
+      )
+    );
+  }
   if (cmd !== "control") return false;
   const c = params.change as { op: string; side: number } | undefined;
   return !!c && isLocked(controlKey(c.side, c.op));

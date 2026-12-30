@@ -274,6 +274,7 @@ fn a_new_clock_gives_everyone_time_to_settle() -> Result<()> {
         crate::stage::bridge::State {
             visits: Default::default(),
             split_decks: None,
+            deck_limits: None,
             open_control: true,
             loaded_by: Default::default(),
             cue_maps: Default::default(),
@@ -288,6 +289,7 @@ fn a_new_clock_gives_everyone_time_to_settle() -> Result<()> {
             order: c.order,
             first_seq: c.journal.front().map_or(0, |m| m.event.seq),
             future: vec![],
+            paired_bass: Default::default(),
             tickets: vec![],
             used: vec![],
         },

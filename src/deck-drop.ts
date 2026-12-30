@@ -1,6 +1,7 @@
 import type { Side, Song } from "./api";
 
 export function providerReference(id: string) {
+  if (/^ref:tidal:[1-9]\d{0,18}$/.test(id)) return "TIDAL";
   if (/^ref:spotify:[a-zA-Z0-9]{22}$/.test(id)) return "Spotify";
   if (/^ref:soundcloud:[1-9]\d{0,18}$/.test(id)) return "SoundCloud";
   if (/^ref:beatport:[1-9]\d{0,9}$/.test(id)) return "Beatport";

@@ -182,7 +182,7 @@ mod tests {
             "a.bankjump":{"port":"az","status":144,"number":37},
             (hot):{"port":"az","status":144,"number":34},
             "a.padhold1":{"port":"az","status":149,"number":9},
-            "a.fader":{"port":"az","status":180,"number":17,"reverse":true},
+            "a.fader":{"port":"az","status":180,"number":17},
             "b.sync":{"port":"spare","status":145,"number":13}
         }))?;
         let mut m = Mapping {
@@ -248,7 +248,7 @@ mod tests {
         let mut m = learned(&path, "a.loop")?;
         let b = m.controls.remove("a.loop").unwrap();
         m.controls.insert("a.bankhot".into(), b);
-        m.controls.get_mut("a.fader").unwrap().reverse = false;
+        m.controls.get_mut("a.fader").unwrap().reverse = true;
         m.check_profile(&path);
         assert_eq!(m.upgrade.as_ref().unwrap().changes[0].target, "a.fader");
         assert!(m.apply_profile(&path, true).is_err());

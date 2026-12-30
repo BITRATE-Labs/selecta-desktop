@@ -112,52 +112,58 @@ impl Coordinator {
     pub(super) fn planned(&self) -> Board {
         self.live.lock().mix.forecast().2
     }
-    fn request(&mut self, mut r: Request) -> Result<()> {
+    fn request(&mut self, r: Request) -> Result<()> {
         ensure!(
             self.online,
             "Waiting for your friend to reconnect. Press again after reconnecting"
         );
-        if !r.also_play.is_empty() {
-            ensure!(
-                self.role == Actor::Solo,
-                "Only the room clock can start decks together"
-            );
-            return self.seated(None, None, |seat| {
-                for m in std::iter::once(r.m).chain(r.also_play.iter().copied()) {
-                    let d = seat.board.decks[m.side];
-                    if (m.id, m.rev) == (d.id, d.rev)
-                        && !d.playing
-                        && !d.holding
-                        && !d.jog.moving()
-                        && d.ready()
-                    {
-                        seat.press(Actor::Solo, m)?;
+        let (mut m, at, retry, _sample) = match r {
+            Request::One {
+                m,
+                at,
+                retry,
+                _sample,
+            } => (m, at, retry, _sample),
+            Request::Transport(press) => {
+                ensure!(
+                    self.role == Actor::Solo,
+                    "Only the room clock can move decks together"
+                );
+                let timed = matches!(
+                    press.action,
+                    Transport::SwapBass {
+                        next_beat: true,
+                        ..
                     }
-                }
-                Ok(())
-            })?;
-        }
-        if r.m.op == Op::Select {
+                )
+                .then(|| {
+                    let mut m = Change::new(0, Op::Low, 0.);
+                    m.next_beat = true;
+                    m
+                });
+                return self.seated(timed.as_ref(), None, |seat| seat.transport(&press))?;
+            }
+        };
+        if m.op == Op::Select {
             let board = self.planned();
-            number_selection(&mut r.m, &mut self.issued, &board)?;
+            number_selection(&mut m, &mut self.issued, &board)?;
         }
         if self.role == Actor::Friend {
             self.ticket += 1;
-            self.send(Wire::Request {
-                ticket: self.ticket,
-                change: r.m,
-                at: r.at,
-            })?;
-            if r.retry {
+            let send = || {
                 self.send(Wire::Request {
                     ticket: self.ticket,
-                    change: r.m,
-                    at: r.at,
-                })?;
+                    change: m,
+                    at,
+                })
+            };
+            send()?;
+            if retry {
+                send()?;
             }
             Ok(())
         } else {
-            self.commit(self.role, r.m, r.at)
+            self.commit(self.role, m, at)
         }
     }
     pub(super) fn commit(&mut self, who: Actor, m: Change, target: Option<u64>) -> Result<()> {

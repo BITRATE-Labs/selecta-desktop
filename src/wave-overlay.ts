@@ -1,5 +1,6 @@
-import { phraseSymbols, phraseBar } from "./phrase-symbol";
+import { markerPixel, phraseSymbols, phraseBar } from "./phrase-symbol";
 import type { Lane } from "./wave-painter";
+import { callAt, type DetailCalls } from "./call-positions";
 import { cueColor, cueText, cuePaths, type CueArt } from "./cue-art";
 import {
   mixDiamonds,
@@ -70,6 +71,16 @@ function sameRows<T>(
 export function sameOverlay(a: Lane, b: Lane) {
   return (
     a.cue === b.cue &&
+    (a.calls === b.calls ||
+      (a.calls?.hideBack === b.calls?.hideBack &&
+        a.calls?.hideNext === b.calls?.hideNext &&
+        a.calls?.stops.offset === b.calls?.stops.offset &&
+        a.calls?.stops.length === b.calls?.stops.length &&
+        sameRows(
+          a.calls?.stops.markers,
+          b.calls?.stops.markers,
+          (x, y) => x === y,
+        ))) &&
     sameRows(
       a.mixTags,
       b.mixTags,
@@ -86,6 +97,39 @@ export function sameOverlay(a: Lane, b: Lane) {
     sameRows(a.sections, b.sections, sameSection) &&
     sameRows(a.points, b.points, samePoint)
   );
+}
+
+// A CALL belongs to the same frame and position as the cue or phrase.
+// Rounding it inside the cached strip and again on screen would make it
+// wobble by a pixel beside closely spaced markers.
+function paintCalls(
+  { ctx, lane, x: position }: View,
+  { stops, hideBack, hideNext }: DetailCalls,
+  head: number,
+) {
+  const { w, h, span, scale, playhead = 0.5 } = lane;
+  function draw(forward: boolean) {
+    const at = callAt(stops, head, forward);
+    if (at == null) return;
+    // Phrase mode is relative to the needle and stays still as the strip moves.
+    const px = stops.offset
+      ? w * (playhead + (forward ? stops.offset : -stops.offset) / span)
+      : position(at);
+    if (px < 0 || px >= w) return;
+    const x = markerPixel(px, scale);
+    ctx.fillStyle = "#07122399";
+    ctx.fillRect(x - 1, h * 0.2 - 1, 3, h * 0.8 + 1);
+    ctx.fillStyle = forward ? "#73ebd2" : "#f5b66b";
+    ctx.fillRect(x, h * 0.2, 1, h * 0.8);
+    const edge = forward ? x : x + 1;
+    ctx.beginPath();
+    ctx.moveTo(edge, h - 9);
+    ctx.lineTo(edge + (forward ? 5 : -5), h - 5);
+    ctx.lineTo(edge, h - 1);
+    ctx.fill();
+  }
+  if (!hideBack) draw(false);
+  if (!hideNext) draw(true);
 }
 
 type Marks = Pick<
@@ -164,7 +208,7 @@ export class WaveOverlay {
     return this.window;
   }
 
-  draw(ctx: Context, lane: Lane, from: number) {
+  draw(ctx: Context, lane: Lane, from: number, head = 0) {
     const { span, w, h, markers } = lane;
     const x = (v: number) => ((v - from) * w) / span;
     const view = { ctx, lane, x };
@@ -178,14 +222,14 @@ export class WaveOverlay {
       if (marks.notes) paintNotes(view, marks.notes);
       else paintPoints(view, marks.points);
       paintCue(view);
+      if (!lane.overview && marks.notes)
+        for (const n of marks.notes) {
+          const px = x(n.at);
+          if (n.width && px < w && px + n.width > 0) drawTag(ctx, n, px, h);
+        }
+      if (lane.mixTags?.length) paintMix(view, lane.mixTags);
     }
-    if (!markers) return;
-    if (!lane.overview && marks.notes)
-      for (const n of marks.notes) {
-        const px = x(n.at);
-        if (n.width && px < w && px + n.width > 0) drawTag(ctx, n, px, h);
-      }
-    if (lane.mixTags?.length) paintMix(view, lane.mixTags);
+    if (lane.calls) paintCalls(view, lane.calls, head);
   }
 }
 
@@ -333,12 +377,18 @@ function paintBass(ctx: Context, px: number, bass: number, h: number) {
 }
 
 function paintPhrase(
-  { ctx, lane: { overview, w, h } }: View,
+  { ctx, lane: { overview, w, h, scale } }: View,
   px: number,
   ink: string,
   p: WaveSection,
 ) {
-  const { left, thickness, arm } = phraseBar(p.phase, px, w, overview);
+  const { left, thickness, arm } = phraseBar(
+    p.phase,
+    px,
+    w,
+    overview,
+    overview ? 1 : scale,
+  );
   const alpha = ctx.globalAlpha;
   // A narrow dark edge keeps even a one-pixel phrase visible on white peaks.
   ctx.fillStyle = "#070d18a6";

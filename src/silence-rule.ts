@@ -18,21 +18,26 @@ export const crossGain = (cross: number, assign: Deck["assign"]) =>
   1 + Math.min(cross * assign, 0);
 
 // A line or phono input reaches the mix whatever its deck is doing.
-const heard = (b: Board, d: Deck, line: boolean) =>
+const heard = (b: Board, d: Deck, line: boolean, floor = closed) =>
   (line || (d.playing && !d.holding)) &&
-  d.trim > closed &&
-  d.fader * crossGain(b.cross, d.assign) > closed &&
-  b.master > closed;
+  d.trim > floor &&
+  d.fader * crossGain(b.cross, d.assign) > floor &&
+  b.master > floor;
 
 // Use the signal path, not a sample of the meters: a quiet beat is still
 // playing. A channel assigned to an external input is not playing its file.
-export function onMaster(b: Board, side: number, line: (i: Side) => boolean) {
+export function onMaster(
+  b: Board,
+  side: number,
+  line: (i: Side) => boolean,
+  floor = closed,
+) {
   const d = b.decks[side];
   return (
     d.length > 0 &&
     !d.key_preview &&
     d.parts !== 0 &&
-    heard(b, d, false) &&
+    heard(b, d, false, floor) &&
     !line(side as Side)
   );
 }

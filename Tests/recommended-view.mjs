@@ -160,6 +160,18 @@ async function checkSourcePicker() {
   await key("Enter");
   await until("source(1).innerText.includes('All tracks')");
   assert.equal(await e("first(1)"), previous);
+  await e("source(1).click()");
+  await until("!!active()");
+  await call("Input.insertText", { text: "singles" });
+  await until("options().length===1");
+  await key("Enter");
+  await until("source(1).innerText.includes('Singles')");
+  await hit('[data-id="clear-filters-1"]');
+  await until(
+    "source(1).innerText.includes('All tracks') && first(1) === " +
+      JSON.stringify(previous),
+  );
+  assert.ok(await e("!!bar(0).querySelector('.heldTarget')"));
   assert.deepEqual(await e("sent.filter(r=>r.cmd==='control')"), []);
 }
 try {

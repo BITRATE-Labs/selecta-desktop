@@ -1,6 +1,7 @@
 import { localStorage } from "./window-storage.ts";
 import { getSetting, setSettings } from "./settings-store.ts";
-export type Listing = {
+import type { RoomAllocation } from "./room-deck-policy.ts";
+export type Listing = RoomAllocation & {
   name: string;
   listed: boolean;
   requests: boolean;
@@ -30,6 +31,8 @@ export function roomDefaults(): Listing {
     reactions: getSetting("room.reactions"),
     openControl: getSetting("room.openControl"),
     splitDecks: getSetting("room.splitDecks"),
+    defaultDecks: getSetting("room.defaultDecks"),
+    maxDecks: getSetting("room.maxDecks"),
     allowCursors: getSetting("room.allowCursors"),
     ...(getSetting("room.askLibrary") && { askLibrary: true }),
     ...(getSetting("room.offerTheme") && { offerTheme: true }),

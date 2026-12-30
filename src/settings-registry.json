@@ -214,6 +214,14 @@
     "page": "decks",
     "usage": true
   },
+  "load.offMaster": {
+    "label": "Skip load confirmation for decks off Master",
+    "words": "replace playing track channel muted cue fader protect warning",
+    "section": "decks",
+    "default": true,
+    "page": "decks",
+    "usage": true
+  },
   "load.muted": {
     "label": "Smart mute",
     "words": "start muted live load waveform snap fader down silent catch volume zero",
@@ -406,6 +414,14 @@
   "controller.selectNext": {
     "label": "Select the next track after loading",
     "words": "auto advance highlight browse midi choose song",
+    "section": "controller",
+    "default": true,
+    "page": "controller",
+    "usage": true
+  },
+  "controller.smartSwap": {
+    "label": "Smart Swap · Follow the deck after a drop or Smart Load",
+    "words": "automatically switch controller sides deck select left right platter MIDI focus drag",
     "section": "controller",
     "default": true,
     "page": "controller",
@@ -707,6 +723,66 @@
     "default": 20,
     "min": 0,
     "max": 100,
+    "page": "layout.Waves"
+  },
+  "gesture.dragThreshold": {
+    "section": "general",
+    "open": "layout",
+    "label": "Drag threshold",
+    "words": "dead zone pointer jitter click distance mouse trackpad drag calibration",
+    "default": 3,
+    "min": 1,
+    "max": 20,
+    "page": "layout.Waves"
+  },
+  "gesture.scrubGain": {
+    "section": "general",
+    "open": "layout",
+    "label": "Scrub sensitivity",
+    "words": "waveform jog platter drag speed calibration mouse travel",
+    "default": 100,
+    "min": 25,
+    "max": 250,
+    "page": "layout.Waves"
+  },
+  "gesture.rimGain": {
+    "section": "general",
+    "open": "layout",
+    "label": "Fine jog sensitivity",
+    "words": "jog wheel rim nudge pitch bend shift fine drag calibration strength",
+    "default": 100,
+    "min": 10,
+    "max": 300,
+    "page": "layout.Waves"
+  },
+  "gesture.flickSpeed": {
+    "section": "general",
+    "open": "layout",
+    "label": "Flick threshold",
+    "words": "backspin gesture trigger velocity calibration",
+    "default": 650,
+    "min": 150,
+    "max": 3500,
+    "page": "layout.Waves"
+  },
+  "gesture.spinGain": {
+    "section": "general",
+    "open": "layout",
+    "label": "Backspin strength",
+    "words": "jog scratch flick fast slow reverse speed",
+    "default": 100,
+    "min": 25,
+    "max": 140,
+    "page": "layout.Waves"
+  },
+  "gesture.spinTime": {
+    "section": "general",
+    "open": "layout",
+    "label": "Backspin length",
+    "words": "jog platter spin friction release duration coast",
+    "default": 400,
+    "min": 100,
+    "max": 1000,
     "page": "layout.Waves"
   },
   "gesture.backspin": {
@@ -1624,10 +1700,33 @@
     "usage": true,
     "native": true
   },
+  "midi.rim_gain": {
+    "label": "Jog rim sensitivity",
+    "words": "wheel bend nudge fine timing",
+    "page": "midi",
+    "native": true
+  },
+  "midi.platter_gain": {
+    "label": "Jog platter sensitivity",
+    "words": "scratch scrub wheel backspin",
+    "page": "midi",
+    "native": true
+  },
+  "midi.jog_dead_zone": {
+    "label": "Jog dead zone",
+    "words": "wheel sensitivity calibration noise",
+    "page": "midi",
+    "native": true
+  },
   "pickup.mode": {
     "label": "Knobs and faders",
     "page": "controller",
     "usage": true,
+    "native": true
+  },
+  "pickup.curves": {
+    "label": "MIDI response curves and crossfader",
+    "page": "controller",
     "native": true
   },
   "pickup.overrides": {
@@ -2011,6 +2110,24 @@
     "label": "Assign decks to each DJ on join",
     "default": false,
     "hold": true
+  },
+  "room.joinDecks": {
+    "label": "Decks when joining",
+    "words": "B2B assign per DJ controller preference two four room default",
+    "section": "rooms",
+    "page": "rooms",
+    "default": "room",
+    "values": ["room", "2", "4"]
+  },
+  "room.defaultDecks": {
+    "label": "Default decks per DJ",
+    "default": 4,
+    "values": [2, 4]
+  },
+  "room.maxDecks": {
+    "label": "Maximum decks per DJ",
+    "default": 4,
+    "values": [2, 4]
   },
   "room.deckView": {
     "label": "Other DJs’ decks",

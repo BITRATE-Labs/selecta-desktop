@@ -2,6 +2,7 @@
 // track actions and playlist tree, with an in-memory Tauri substitute.
 import assert from "node:assert/strict";
 import { log } from "node:console";
+import process from "node:process";
 import { build } from "esbuild";
 import { mkdtemp, writeFile, mkdir, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -211,6 +212,33 @@ async function pickPlaylist(ui) {
   await select("vault-cancel");
   assert.equal(await evaluate("proof.kept.length"), 1);
 }
+async function inviteLink({ select, text, wait, evaluate }) {
+  await select("copy-playlist-link");
+  await wait(
+    "proof.copiedInvite && document.querySelector('.selInvite [role=status]')?.innerText==='Link copied'",
+  );
+  await evaluate("proof.denyCopy=true");
+  await select("copy-playlist-link");
+  await wait(
+    "document.querySelector('.selInvite [role=status]')?.innerText.includes('Select and copy')",
+  );
+  await evaluate("proof.denyCopy=false");
+  assert.ok(
+    await evaluate(
+      "document.querySelector('.selInvite input[readonly]')?.value==='SYNTHETIC INVITE'",
+    ),
+  );
+  await text("Revoke unused links");
+  await select("revoke-playlist-links");
+  await wait(
+    "document.querySelector('.selInvite [role=status]')?.innerText==='Unused links revoked' && !document.querySelector('.selInvite input')",
+  );
+  assert.deepEqual(await evaluate("proof.invites"), [
+    ["create", "own", 7, "self"],
+    ["create", "own", 7, "self"],
+    ["revoke", "own", 7, "self"],
+  ]);
+}
 async function share({ select, text, click, wait, evaluate }) {
   await select("selecta-friends");
   await text("Accept");
@@ -225,6 +253,7 @@ async function share({ select, text, click, wait, evaluate }) {
   await select("selecta-open-0");
   await click(".selShare summary");
   await wait("document.querySelectorAll('.selShare option').length===2");
+  await inviteLink({ select, text, wait, evaluate });
   await evaluate(
     "(()=>{const e=document.querySelector('.selShare select');e.value='demo-friend';e.dispatchEvent(new Event('change',{bubbles:true}))})()",
   );
@@ -276,6 +305,31 @@ try {
   await visitLibrary(ui);
   await pickPlaylist(ui);
   await share(ui);
+  await ui.evaluate(
+    "document.querySelector('dialog').dispatchEvent(new Event('cancel',{cancelable:true}))",
+  );
+  await ui.wait("!document.querySelector('dialog')");
+  await ui.select("example-share");
+  await ui.click(".shareInAccount summary");
+  await ui.wait(
+    "!!document.querySelector('.shareInAccount [data-id=selecta-connect]')",
+  );
+  await ui.select("selecta-connect");
+  await ui.wait("!!document.querySelector('[data-id=sync-to-share]')");
+  assert.deepEqual(await ui.evaluate("proof.sent"), []);
+  await ui.select("sync-to-share");
+  await ui.select("copy-playlist-link");
+  await ui.wait("proof.invites.length===4");
+  assert.deepEqual(await ui.evaluate("proof.sent"), [
+    ["self", "mine-new", [], null],
+  ]);
+  assert.deepEqual(await ui.evaluate("proof.invites.at(-1)"), [
+    "create",
+    "invited",
+    1,
+    "self",
+  ]);
+  assert.deepEqual(await ui.evaluate("proof.unexpected"), []);
   assert.deepEqual(
     edge.logs.filter((message) => message.includes("Uncaught")),
     [],

@@ -86,6 +86,21 @@ try {
   await delay(300);
   assert.equal(await e('controls("play").length'), 1);
   await shot("on");
+  for (const id of ["stop-all", "unload-all"]) {
+    await open();
+    await select();
+    await e('document.querySelector("[data-id=' + id + ']").click()');
+    await e("land()");
+    await quiet();
+    assert.equal(
+      await e("auto().ariaPressed"),
+      "true",
+      "cancel only the pending start",
+    );
+    await select(1);
+    await e("land(1)");
+    await until('controls("play").length===1');
+  }
   await open();
   await select();
   await e("auto().click()");

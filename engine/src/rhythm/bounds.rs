@@ -119,6 +119,7 @@ impl Measured {
         if bpm != self.raw.bpm {
             let grid = self.raw.downbeat_for(bpm);
             let a = Arc::make_mut(&mut self.raw);
+            a.three_two = None;
             a.bpm = bpm;
             a.grid = grid.round() as u64;
         }
@@ -183,6 +184,7 @@ mod tests {
             downbeat: 1.,
             cues: vec![],
             odd: true,
+            three_two: None,
         };
         let range = BpmRange {
             min: None,
@@ -206,6 +208,7 @@ mod tests {
                 downbeat: 0.,
                 cues: vec![],
                 odd: false,
+                three_two: None,
             };
             assert!(BpmRange::default().measured(a).is_none());
         }

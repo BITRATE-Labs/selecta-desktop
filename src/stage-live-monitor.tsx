@@ -1,4 +1,5 @@
 import { useSetting, setSetting } from "./settings-store";
+import { send } from "./api";
 import {
   useEffect,
   useLayoutEffect,
@@ -261,6 +262,30 @@ function DesktopPreview({
   const url = /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\/$/i.test(base)
     ? base + "?monitor=1&fps=" + fps
     : "";
+  const input = !!(
+    loaded &&
+    url &&
+    !clockOnly &&
+    (layout as VisualScene | undefined)?.zones.some(
+      (z) => z.content === "spout" && !z.bypassed && z.opacity !== 0,
+    )
+  );
+  useEffect(() => {
+    if (!input) return;
+    let active = true;
+    void send<{ key: string }>("stage", { spoutInput: "preview" })
+      .then(({ key }) => {
+        if (active && key)
+          frame.current?.contentWindow?.postMessage(
+            { spoutPreview: key },
+            new URL(url).origin,
+          );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [input, loaded, url]);
   const draft = JSON.stringify(layout);
   useLayoutEffect(() => {
     callbacks.current.onReady?.(false);

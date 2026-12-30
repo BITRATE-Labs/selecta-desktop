@@ -94,6 +94,7 @@ export type RoomSettings = {
   cursors?: boolean;
   open_control?: boolean;
   split_decks?: Partial<Record<string, number[]>>;
+  deck_limits?: import("./room-deck-policy").DeckLimits;
   auto_approve?: boolean;
   ask_library?: boolean;
   theme?: import("./room-colors").RoomTheme | null;

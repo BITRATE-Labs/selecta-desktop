@@ -182,7 +182,7 @@ function requireSyncSession(
 export async function sync(
   changed: () => void,
   first?: string[],
-  follow?: { member: string; signal: AbortSignal },
+  follow?: { member: string; signal: AbortSignal; createEmpty?: boolean },
 ) {
   const started = session;
   try {
@@ -212,6 +212,7 @@ export async function sync(
         controller,
         !!first,
         follow ? first : undefined,
+        follow?.createEmpty === true,
       );
       if (follow && state.problems.length)
         throw new Error(state.problems.join(" · "));
@@ -231,6 +232,7 @@ async function exchange(
   controller: AbortController,
   selectedOnly: boolean,
   followed?: string[],
+  createEmpty = false,
 ) {
   const { signal } = controller;
   const { waiting, wait } = queue(member);
@@ -395,7 +397,14 @@ async function exchange(
     await keepMissing(ids, link);
     const plan = planSend(ids, known(), playlist, link, rows);
     // Sending one that is the same already only links the two.
-    if (plan.same ? link : !playlist && !plan.items.length) return;
+    // A DJ can explicitly start sharing a new, empty playlist. A list with
+    // only unavailable or private entries must never become an empty copy.
+    if (
+      plan.same
+        ? link
+        : !playlist && !plan.items.length && !(createEmpty && !ids.length)
+    )
+      return;
     await commitPlan(list, plan, playlist);
   }
   /** A second computer often has the same playlist already. */
@@ -464,8 +473,11 @@ async function exchange(
         (await both(list, link, followed ? heads.get(link.source) : undefined))
       )
         return;
-      for (const p of fresh())
-        if (alike(p.name, list.name) && (await join(list, p))) return;
+      // Sharing a new list must not grant access to a similarly named one.
+      if (!createEmpty) {
+        for (const p of fresh())
+          if (alike(p.name, list.name) && (await join(list, p))) return;
+      }
       await push(list);
     };
     const chosen = new Set<string>();

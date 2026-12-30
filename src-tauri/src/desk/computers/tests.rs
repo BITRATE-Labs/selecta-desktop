@@ -206,7 +206,22 @@ fn a_remote_load_holds_a_free_deck_and_never_replaces_a_changed_one() -> Result<
         })
         .unwrap_err();
     assert!(error.to_string().contains("deck changed"), "{error}");
-    assert!(desk.reserve_computer(&onto).is_err(), "Pause it first");
+    assert!(
+        desk.reserve_computer(&onto).is_err(),
+        "Only a deliberate replacement can take a playing deck"
+    );
+    let replace = json!({"side":0,"before":rev(),"replace":true,"muteOnLoad":true});
+    let waiting = desk.reserve_computer(&replace)?;
+    assert!(
+        desk.load_copy(&replace, waiting, |_| bail!("Offline"))
+            .is_err()
+    );
+    assert!(desk.mode.lock().session()?.planned().decks[0].playing);
+    let waiting = desk.reserve_computer(&replace)?;
+    desk.load_copy(&replace, waiting, |_| Ok(a))?;
+    loaded(&desk, 0, a);
+    let after = desk.mode.lock().session()?.planned().decks[0];
+    assert!(!after.playing && after.fader == 0.);
     // A failed copy frees its deck.
     let next = desk.reserve_computer(&free)?;
     let side = next.side;

@@ -49,6 +49,9 @@ for scenario in ["controls", "response"]:
             % (info["under20"], max(upper), max(result["inputThroughMix"]))
         )
     else:
+        left, right = result["stopFrames"]
+        assert left == right and left > 0
+        print(f"Stop all advanced both decks by {left} frames")
         take = folder / "Takes" / result["audioOnly"]
         assert (take / "master.wav").stat().st_size > 48000 * 3
         assert all(

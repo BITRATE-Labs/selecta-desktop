@@ -9,7 +9,12 @@ import {
   readingTime,
 } from "../src/transport-view.ts";
 import { DeskRefresh } from "../src/desk-view.ts";
-import { pointerTravel } from "../src/scratch.ts";
+import {
+  pointerTravel,
+  rimImpulse,
+  flickTracker,
+  spinSpeed,
+} from "../src/scratch.ts";
 import { checkRoomLoad } from "./player.mjs";
 const head = {
   id: "cut",
@@ -340,6 +345,21 @@ for (const fault of [
   const small = pointerTravel(10, 10, 480000, 8000, true, true, 0);
   assert.equal(small.move(50, 299999, 20), 1930);
   assert.equal(small.move(10, 1000, 1000), 10);
+  const tuned = pointerTravel(400, 240000, 480000, 180, false, false, 0, 50);
+  assert.equal(tuned.move(600, 0, 20), 222000);
+  assert.equal(tuned.coast(20, 650, 50), -2.5);
+  assert.equal(tuned.coast(20, 650, 140), -7);
+  assert.equal(rimImpulse(10, false), -240);
+  assert.equal(rimImpulse(10, true, 50), 120);
+  assert.equal(rimImpulse(100000, true), 2160);
+  assert.equal(rimImpulse(-100000, true), -2160);
+  const sample = flickTracker(10, 0);
+  sample.move(46, 60);
+  assert.equal(sample.speed(60), 600);
+  assert.equal(spinSpeed(sample.speed(60), 650, 100), 0);
+  assert.ok(spinSpeed(sample.speed(60), 550, 100) < 0);
+  sample.move(45, 61);
+  assert.equal(sample.speed(62), 0);
 }
 
 console.log(

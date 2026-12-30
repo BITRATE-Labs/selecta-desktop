@@ -130,7 +130,7 @@ pub fn retry_candidate(mut e: Entry, notes: Option<&Edits>) -> (Entry, [bool; 2]
     }
     if e.meta
         .get(Entry::GRID_TRIED)
-        .is_some_and(|s| s == Entry::GRID_UNCERTAIN)
+        .is_some_and(|s| s == Entry::GRID_UNCERTAIN || s == "uncertain-v2")
     {
         e.meta.remove(Entry::GRID_TRIED);
     }
@@ -265,6 +265,7 @@ mod tests {
                 downbeat: 1.,
                 cues: vec![],
                 odd: false,
+                three_two: None,
             })
             .unwrap()
     }
@@ -286,6 +287,30 @@ mod tests {
         // A deck that is sure later still gives it its grid.
         assert!(fill(&mut unsure, None, Some(&sure(128.)), None));
         assert_eq!(unsure.marks.bpm, 128.);
+    }
+
+    #[test]
+    fn only_unresolved_two_for_three_candidates_get_a_single_retry() {
+        let mut tagged = row();
+        tagged
+            .meta
+            .insert(Entry::GRID_TRIED.into(), "uncertain-v2".into());
+        tagged.marks.bpm = 116.;
+        assert!(!wanted(&tagged, None)[0]);
+        tagged.tagged = true;
+        assert!(wanted(&tagged, None)[0]);
+        let manual = Edits {
+            manual: true,
+            pinned: [Field::Grid].into(),
+            ..Default::default()
+        };
+        assert!(!wanted(&tagged, Some(&manual))[0]);
+        tagged.marks.bpm = 174.;
+        assert!(!wanted(&tagged, None)[0]);
+        tagged.marks.bpm = 116.;
+        assert!(fill(&mut tagged, None, None, None));
+        assert!(!wanted(&tagged, None)[0]);
+        assert!(!fill(&mut tagged, None, None, None));
     }
 
     #[test]

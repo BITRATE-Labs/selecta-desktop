@@ -179,6 +179,7 @@ struct Pending {
 }
 #[derive(Clone, Copy)]
 struct LibraryRequest {
+    replace: Option<LibraryReplacement>,
     owner: Actor,
     id: Id,
     rev: u64,
@@ -294,6 +295,8 @@ struct Clock {
     journal: VecDeque<Move>,
     air: mic::Air,
     future: BTreeMap<(u64, u64), (Actor, Change)>,
+    // Two consecutive moves, validated together again when their beat arrives.
+    paired_bass: HashSet<u64>,
     order: u64,
     roster_changed: bool,
     load_changed: bool,
@@ -649,7 +652,12 @@ impl Clock {
         p.backfill.clear();
         p.checking.clear();
         p.hints = [None; 2];
-        self.future.retain(|_, (a, _)| *a != who);
+        self.future.retain(|&(_, order), (a, _)| {
+            if *a == who {
+                self.paired_bass.remove(&order);
+            }
+            *a != who
+        });
         self.cancel_waits(who);
         self.leave_mic(who);
         self.dirty = true;

@@ -13,6 +13,16 @@ export function clock(frame: number, precise = false) {
     (precise ? "." + String(ms % 1000).padStart(3, "0") : "")
   );
 }
+export function recordingClock(frame: number, precise = false) {
+  const stamp = clock(frame, precise);
+  const mins = Number(stamp.slice(0, stamp.indexOf(":")));
+  return mins < 60
+    ? stamp
+    : Math.floor(mins / 60) +
+        ":" +
+        String(mins % 60).padStart(2, "0") +
+        stamp.slice(stamp.indexOf(":"));
+}
 export const db = (v: number) =>
   v > 0 ? (20 * Math.log10(v)).toFixed(1) + " dB" : "−∞ dB";
 

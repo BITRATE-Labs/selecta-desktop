@@ -58,6 +58,7 @@ const kinds = [
   "Logo",
   "Clip",
   "Webcam",
+  "Spout",
   "Waveform",
   "Track",
   "Playing",
@@ -79,6 +80,7 @@ function layerRect(kind: LayerKind, w: number, h: number) {
     case "Waveform":
       return [0, h * 0.9, w, h * 0.1];
     case "Clip":
+    case "Spout":
       return [0, 0, w, h];
   }
 }
@@ -571,9 +573,10 @@ export function VisualLayout({
                 </button>
               )}
               {kinds.map((kind) =>
-                kind === "Chrome" &&
-                (browserVisualMedia() ||
-                  !media.includes("chrome-logo.png")) ? null : (
+                (kind === "Spout" && browserVisualMedia()) ||
+                (kind === "Chrome" &&
+                  (browserVisualMedia() ||
+                    !media.includes("chrome-logo.png"))) ? null : (
                   <button
                     key={kind}
                     data-hint={

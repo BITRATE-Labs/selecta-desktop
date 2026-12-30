@@ -14,7 +14,13 @@ import { RoomPointers } from "../pointers";
 import { RoomMessages } from "../room-annotations";
 import { useAnalysis } from "../use-phrases";
 import { browserMusic } from "../browser-music";
-import { useState, useRef, useEffect, useCallback } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+} from "react";
 import {
   type Song,
   songMap,
@@ -191,6 +197,19 @@ export function App({
   const selection = useDeckSelection(pairOptions);
   const { pair, editSample, editPage } = selection;
   const { shown: browsing, slide } = useSlide(layout.library);
+  const cloudOpen = modal === "selecta";
+  // Account and Vault shortcuts can also arrive while the library is folded.
+  useLayoutEffect(() => {
+    if (cloudOpen && !layout.library && !s?.review)
+      patch({ library: true }, true);
+  }, [cloudOpen, layout.library, patch, s?.review]);
+  const selectLibrary = (tab: "library" | "cloud") => {
+    const cloud = tab === "cloud";
+    const fold = layout.library && cloud === cloudOpen;
+    if (cloud && !fold) setPanel("selecta");
+    else if (cloudOpen) setPanel("");
+    if (fold || !layout.library) patch({ library: !fold });
+  };
   const openXml = useCallback(() => show("xml"), [show]);
   const openMusic = useCallback(() => show("music"), [show]);
   const closePrefs = useCallback(() => preferences(undefined), [preferences]);
@@ -221,7 +240,7 @@ export function App({
   } = useLoadChoices(s, analyzed, autoMix);
   const { mixHistory, sessionPlays, played, setPlayed, playedRows } =
     useHistory(lib);
-  const { put, replacement, origins } = useLoads(
+  const { put, replacement, navigateLoad, origins, cancelStarts } = useLoads(
     s,
     latest,
     browser,
@@ -291,7 +310,7 @@ export function App({
   useTrial(s, lib, feed.launched);
   useEndedRoom(s, menuOpen, show);
 
-  const mixer = mixerCommands(s, pair, q, autoMix);
+  const mixer = mixerCommands(s, pair, q, autoMix, cancelStarts);
   const { cue, bass, playAll, stopAll } = mixer;
   const keyState = useKeyState();
   function openPlaylist(source: string) {
@@ -313,7 +332,8 @@ export function App({
     byId,
     latest,
     {
-      load: (side, track) => put(side, track, "midi"),
+      load: (side, track, state) => put(side, track, "midi", undefined, state),
+      navigateLoad,
       snap: snapGesture,
       bass,
     },
@@ -444,7 +464,9 @@ export function App({
   const menuItems = {
     File: menus.fileMenu(show, openSettings),
     Profiles: profiles.items,
-    View: menus.viewMenu(s, deskView, show, preferences),
+    View: menus.viewMenu(s, deskView, show, preferences, cloudOpen, () =>
+      selectLibrary("library"),
+    ),
     Decks: menus.decksMenu(
       reviewing,
       shown,
@@ -632,6 +654,8 @@ export function App({
                     <Footer browsing={browsing} review={review}>
                       <LibraryBar
                         s={s}
+                        cloudOpen={cloudOpen}
+                        selectLibrary={selectLibrary}
                         browsing={browsing}
                         view={deskView}
                         autoMix={autoMix}

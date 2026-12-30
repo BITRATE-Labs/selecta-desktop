@@ -113,8 +113,14 @@ try {
   );
   await wait();
   await shot("expanded");
-  await e(fold + ".click()");
+  await e(`${fold}.closest(".deck").querySelector(".trackInfo").dispatchEvent(
+    new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:600,clientY:400})
+  )`);
+  const collapse = by("toggle-deck-controls");
+  await until(`${collapse}?.textContent === 'Collapse deck 2'`);
+  await e(collapse + ".click()");
   await until(`${count(".thinChannel")}===4`);
+  assert.ok(await e(`${fold}.innerText.includes("Expand")`));
   await e(by("room") + ".click()");
   await until("!!" + by("room-settings"));
   await e(by("room-settings") + '.querySelector("summary").click()');

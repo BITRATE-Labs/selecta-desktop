@@ -6,14 +6,13 @@
 @container deck (min-width: 76rem) and (min-height: 13.5rem) {
   .deck .instruments.withBank:has(.widePads) {
     grid-template-columns:
-      var(--transport) clamp(31rem, 33cqw, 41rem) var(--tools)
+      var(--transport) min(var(--bank-limit), clamp(31rem, 33cqw, 41rem)) var(
+        --tools
+      )
       minmax(0, 1fr);
   }
   .deck .instruments.withBank:has(.widePads) .bank {
     grid-column: 2;
-  }
-  .deck .instruments.withBank:has(.widePads) .bankModes {
-    max-width: none;
   }
   .deck .instruments.withBank:has(.widePads) .loopPads {
     grid-column: 2/5;
@@ -34,7 +33,8 @@
     display: grid;
     container: quick / size;
     min-width: 0;
-    grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
+    grid-template-rows: var(--bank-rows);
+    max-inline-size: min(var(--bank-limit), 45rem);
     gap: var(--pad-gap);
   }
   .bankCaption {
@@ -53,7 +53,7 @@
     color: var(--muted);
   }
   .quickBank .bankKeys button {
-    font-size: clamp(10px, min(1.35rem, 6.7cqw, 22cqh), 18px);
+    font-size: max(10px, min(1em, 7.35cqw, 22cqh));
     background: #222a35;
     border-color: #374352;
   }
@@ -84,9 +84,6 @@
   }
 }
 @container deck (min-width: 76rem) and (min-height: 22rem) {
-  .deck .instruments.withBank:has(.widePads) {
-    --transport: clamp(72px, 37cqh, 104px);
-  }
   .deck .instruments.withBank:has(.widePads) .transport .play > svg {
     width: min(58cqw, 40cqh, 51px);
   }

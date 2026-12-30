@@ -1,5 +1,5 @@
 // Deck panels, track cards and waveform strips use the same scrolling painter.
-import { cardInfo } from "./stage-track-card";
+import { cardInfo, headline } from "./stage-track-card";
 import { drawPlayer } from "./stage-booth";
 import { nowPlaying } from "./stage-now-playing";
 import {
@@ -13,6 +13,7 @@ import {
   label,
   MIN,
   pill,
+  platterNumber,
   soft,
   type Ctx,
 } from "./stage-canvas";
@@ -100,10 +101,7 @@ function ring(
   else {
     ctx.fillStyle = soft;
     ctx.font = face(Math.max(MIN, inner * 0.9), 700);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(number), cx, cy + inner * 0.05);
-    ctx.textAlign = "left";
+    platterNumber(ctx, number, cx, cy);
   }
   ctx.restore();
   if (!d?.id) return;
@@ -141,7 +139,7 @@ function visible(d: DeckView, zone: Zone) {
     (zone.titles === "always" || d.heard)
   );
 }
-function title(d: DeckView, zone: Zone) {
+export function deckTitle(d: DeckView, zone: Zone) {
   if (!d.id) return { text: "No track", color: dim };
   if (zone.titles === "never" || (zone.titles === "audible" && !d.heard))
     return { text: "Up next", color: dim };
@@ -209,8 +207,47 @@ export function drawDeck(
     );
     return;
   }
-  if (h < 150 || w < 240) return drawPlayer(ctx, d, color, w, h);
+  if (h < 150 || w < 240)
+    return drawPlayer(
+      ctx,
+      d,
+      color,
+      w,
+      h,
+      zone,
+      visible(d, zone) ? d.title : undefined,
+    );
   deckDetails(ctx, zone, s, d, index, color, w, h, band, pad);
+}
+
+function drawTitle(
+  ctx: Ctx,
+  zone: Zone,
+  name: ReturnType<typeof deckTitle>,
+  x: number,
+  top: number,
+  width: number,
+  size: number,
+  height: number,
+) {
+  const text = headline(
+    ctx,
+    name.text,
+    width,
+    zone.titleLines,
+    Math.round(size),
+    Math.max(12, height),
+  );
+  const step = text.size * 1.08;
+  ctx.fillStyle = name.color;
+  ctx.font = face(text.size, 750);
+  ctx.textBaseline = "middle";
+  for (const row of text.rows) {
+    ctx.fillText(row, x, top + step / 2);
+    top += step;
+  }
+  ctx.textBaseline = "alphabetic";
+  return top;
 }
 
 function deckDetails(
@@ -230,7 +267,7 @@ function deckDetails(
   const top = band + pad,
     H = h - top - pad;
   const st = state(d, color);
-  const name = title(d, zone);
+  const name = deckTitle(d, zone);
   const bpm = d.id && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
   const wide = w >= 1.6 * h;
   const S = Math.floor(wide ? H : Math.min(H * 0.55, w * 0.5));
@@ -247,7 +284,7 @@ function deckDetails(
     cw = w - x0 - pad;
   if (wide) {
     const fb = Math.max(MIN, H * 0.27),
-      ft = Math.max(MIN, H * 0.17),
+      ft = Math.max(14, H * 0.14) * zone.titleScale,
       fp = Math.max(MIN, H * 0.14);
     let y = top + fb * 0.8;
     const used = label(ctx, bpm, x0, y, cw * 0.6, fb, "#ffffff", MIN, 700);
@@ -255,10 +292,18 @@ function deckDetails(
     const bw = ctx.measureText(bpm).width;
     if (d.key)
       label(ctx, d.key, x0 + bw + pad, y, cw - bw - pad, fb * 0.72, soft);
-    y += pad + ft;
-    label(ctx, name.text, x0, y, cw, ft, name.color);
-    y += pad;
     const ph = fp + 12;
+    y =
+      drawTitle(
+        ctx,
+        zone,
+        name,
+        x0,
+        y + pad,
+        cw,
+        ft,
+        top + H - y - ph - 3 * pad - 12,
+      ) + pad;
     let px = x0;
     if (st) {
       ctx.font = face(fp, 700);
@@ -281,7 +326,7 @@ function deckDetails(
   const fb = Math.min(Math.max(MIN, H * 0.22), S * 0.42),
     fk = Math.max(MIN, fb * 0.72),
     fp = MIN,
-    ft = Math.max(MIN, H * 0.12);
+    ft = Math.max(14, H * 0.105) * zone.titleScale;
   let y = top + fb * 0.8;
   label(ctx, bpm, x0, y, cw, fb, "#ffffff", MIN, 700);
   y += pad * 0.5 + fk * 0.9;
@@ -298,9 +343,17 @@ function deckDetails(
     ctx.fillText(fit(ctx, st.text, pw - 12), x0 + 10, py + ph / 2 + 1);
     ctx.textBaseline = "alphabetic";
   }
-  y = top + S + pad + ft * 0.8;
-  label(ctx, name.text, pad, y, w - pad * 2, ft, name.color);
-  y += ft * 0.2 + pad;
+  y =
+    drawTitle(
+      ctx,
+      zone,
+      name,
+      pad,
+      top + S + pad,
+      w - 2 * pad,
+      ft,
+      H - S - 3 * pad - 24,
+    ) + pad;
   progress(ctx, d, color, pad, y, w - pad * 2, 12);
   y += 12 + pad;
   if (d.id)
@@ -369,7 +422,7 @@ function trackCard(
     area,
     h - stripe,
     color,
-    loaded ? title(d, zone).text : "Empty",
+    loaded ? deckTitle(d, zone).text : "Empty",
     show ? d.artist || "" : "",
     credit,
     show ? d.cover : undefined,

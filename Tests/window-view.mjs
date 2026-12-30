@@ -339,17 +339,33 @@ try {
   assert.deepEqual(await e("lastStart.decks.map(d=>d[0])"), [2, 3]);
   await e("void (lastStart = null)");
   await click("stop-all");
-  await delay(300);
-  assert.deepEqual(await e(moves), [
-    [0, "sample"],
-    ...[0, 1, 2, 3].map((i) => [i, "pause"]),
+  await until("window.stops?.length === 1");
+  assert.deepEqual(
+    await e("stops[0].decks"),
+    await e("[0,1,2,3].map(i=>[i,id(i),1])"),
+  );
+  assert.deepEqual(await e("[stops[0].sampler,stops[0].unload]"), [
+    true,
+    false,
   ]);
+  assert.deepEqual(await e(moves), [], "stop is one transport press");
   await e("joinRoom()");
   await e(
     "void (snap.room.group.settings.open_control=true,snap.view.board.decks[0].playing=true,snap.view.board.decks[1].playing=true,snap.view.board.decks[2].owner='dj-1',snap.token++,sent.length=0)",
   );
   await delay(400);
   await shot("window-practice");
+  await key("x", "KeyX");
+  await until("window.mixPairs?.length === 1");
+  assert.deepEqual(
+    await e("mixPairs[0].decks"),
+    await e("[0,1].map(i=>[i,id(i),1])"),
+  );
+  assert.deepEqual(await e("[mixPairs[0].action,mixPairs[0].on,sent.length]"), [
+    "bass",
+    1,
+    0,
+  ]);
   // Open control does not give Play all another DJ's stopped deck. Skip
   // decks already playing and pending audio, even beyond the visible pair.
   await e(`void (snap.view.board.decks[2].playing=false,
@@ -374,19 +390,19 @@ try {
     "Hosted by Selecta",
   );
   await click("unload-all");
-  await delay(400);
-  // All pauses first: linked decks still pause together then.
-  assert.deepEqual(await e(moves), [
-    [0, "pause"],
-    [2, "pause"],
-    [0, "unload"],
-    [2, "unload"],
+  await until("window.stops.length === 2");
+  assert.deepEqual(
+    await e("stops[1].decks"),
+    await e("[[0,id(0),1],[2,id(2),1]]"),
+  );
+  assert.deepEqual(await e("[stops[1].sampler,stops[1].unload]"), [
+    false,
+    true,
   ]);
-  // The room may not have answered the pause yet. Only this gets past that.
-  assert.ok(
-    await e(
-      `sent.slice(2).every(({change:c})=>c.value===1&&c.replace_before===c.rev)`,
-    ),
+  assert.deepEqual(
+    await e(moves),
+    [],
+    "paused before eject inside the same command",
   );
   await click("toolbar-performance");
   await until(`!document.querySelector("[data-id=stop-all]")`);
@@ -401,6 +417,19 @@ try {
   await e("void (snap.checking[2]=true,snap.token++)");
   await until('document.querySelector("[data-id=play-all]").disabled');
   await click("toolbar-practice");
+
+  // A hardware lock on the second EQ must also protect the first channel.
+  await e('localStorage.removeItem("test.settings")');
+  await open("?library=60&playing&locked");
+  await e(
+    "void (snap.view.board.decks.forEach(d=>d.owner='solo'),snap.midi_targets=['b.low'],snap.token++)",
+  );
+  await delay(400);
+  await key("x", "KeyX");
+  await until("document.body.innerText.includes('locked to hardware')");
+  assert.deepEqual(await e("[window.mixPairs?.length??0,sent.length]"), [0, 0]);
+
+  await e('localStorage.removeItem("test.settings")');
 
   // The lanes keep running while the library slides, also on a slow PC with a
   // 4K window. The decks take their new size before or after, not during.
@@ -461,7 +490,7 @@ try {
     assert.deepEqual(
       await e(
         // The existing deck playback lights run independently of the slide.
-        "document.getAnimations().filter(a=>!(a.animationName==='sweepPlay' && a.effect.target.matches('.playGlint'))).map(a=>a.transitionProperty??a.animationName)",
+        "document.getAnimations().filter(a=>!(a.id==='sweepPlay' && a.effect.target.matches('.playGlint'))).map(a=>a.transitionProperty??a.animationName)",
       ),
       ["transform"],
     );

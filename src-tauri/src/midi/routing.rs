@@ -14,7 +14,7 @@ pub(super) struct Layout {
 }
 impl Layout {
     pub fn factory(model: Option<Model>) -> Self {
-        if model.is_some_and(|m| m.decks() == 4) {
+        if model.is_none_or(|m| m.decks() == 4) {
             Self {
                 left: vec![1, 3],
                 right: vec![2, 4],
@@ -266,6 +266,18 @@ impl Routing {
     }
     fn position(&self, side: usize, deck: usize) -> Option<usize> {
         self.layout.list(side).iter().position(|n| *n == deck)
+    }
+    /// A completed software load must never undo a more recent manual choice.
+    /// Use the configured side, including room overrides, never deck parity.
+    pub fn follow(&mut self, side: usize, deck: usize, from: usize) -> Option<Handoff> {
+        if side >= 2
+            || self.selected()[side] + 1 != from
+            || from == deck
+            || self.position(side ^ 1, deck).is_some()
+        {
+            return None;
+        }
+        self.select(side, Some(deck)).ok()
     }
     pub fn select(&mut self, side: usize, number: Option<usize>) -> Result<Handoff> {
         ensure!(side < 2, "Choose left or right");

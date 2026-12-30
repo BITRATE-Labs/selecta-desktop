@@ -11,6 +11,7 @@ mod mic;
 mod paired;
 pub mod parts;
 mod performance;
+mod queue;
 pub use external::{ExternalFrame, LineFeed, LocalControls};
 pub use mic::{Coder, MicSend, OnAir, SPOKEN, Spoken};
 pub use paired::Partner;
@@ -273,6 +274,9 @@ pub struct Change {
     /// The DJ's wheel setting. Earlier takes have no rim grace period.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jog_breaks_sync: Option<bool>,
+    /// Fine waveform drags may bend a running deck, never start a scratch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rim_only: bool,
     /// Final pointer target. Cancelled gestures and older takes release in place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scrub_end: Option<u64>,
@@ -306,6 +310,9 @@ pub struct Change {
     /// Explicit confirmation on the local deck. Rooms expand it into existing controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replace_before: Option<u64>,
+    /// Automatic replacement must still be off Master when applied.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off_master_only: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mute_on_load: bool,
     /// A direct software gesture on a desk without a channel fader.
@@ -401,6 +408,7 @@ impl Change {
             loop_end: None,
             hot_cue: false,
             jog_breaks_sync: None,
+            rim_only: false,
             scrub_end: None,
             pointer_move: None,
             automatic_grid: false,
@@ -417,6 +425,7 @@ impl Change {
             empty_only: false,
             smart_before: None,
             replace_before: None,
+            off_master_only: false,
             mute_on_load: false,
             solo_fader: false,
             play_if_idle: false,
@@ -689,6 +698,15 @@ impl Board {
     }
     pub fn base_speed(&self, i: usize) -> f64 {
         self.bpm(i) / self.decks[i].marks.bpm
+    }
+    /// Clock used by the Beat FX processor and the mixer display.
+    pub fn beat_fx_bpm(&self) -> f64 {
+        let source = if self.beat_fx.target < DECKS {
+            self.beat_fx.target
+        } else {
+            self.clock_deck().unwrap_or(0)
+        };
+        self.effect_bpm(source).max(30.)
     }
     // Wide can park the transport at zero. Delays and scratch effects
     // still need a finite beat interval while the platter is stopped.
@@ -1350,36 +1368,6 @@ impl Mixer {
             reader.modern = version >= 4;
             reader.synth.replay_version(version);
         }
-    }
-    /// Last accepted action, including actions waiting in the audio queue.
-    pub fn accepted_sequence(&self) -> u64 {
-        self.pending.back().map_or(self.seq, |p| p.event.seq)
-    }
-    pub fn forecast(&self) -> (u64, u64, Board, [Option<Arc<Clip>>; DECKS]) {
-        if let Some(x) = self.pending.back() {
-            (x.event.at, x.event.seq, x.event.board, x.clips.clone())
-        } else {
-            (self.frame, self.seq, self.board, self.clips.clone())
-        }
-    }
-    pub fn pending(&self) -> impl Iterator<Item = Event> + '_ {
-        self.pending.iter().map(|x| x.event)
-    }
-    pub fn queue(&mut self, p: Prepared) -> Result<()> {
-        p.validate()?;
-        ensure!(
-            self.kit.prepared(&p.event.board.sampler),
-            "The sample is still loading. Press the pad again when ready"
-        );
-        let e = p.event;
-        ensure!(self.pending.len() < 1024, "Control queue full");
-        let (_, seq, _, _) = self.forecast();
-        ensure!(
-            e.seq > seq && self.pending.back().is_none_or(|v| v.event.at <= e.at),
-            "Obsolete event"
-        );
-        self.pending.push_back(p);
-        Ok(())
     }
     /// Begin at `frame` of a room whose first move was at frame 0. Auto gain
     /// measures in steps counted from that move, not from this mix's start.

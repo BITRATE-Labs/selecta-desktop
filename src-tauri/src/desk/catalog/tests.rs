@@ -468,7 +468,7 @@ fn flx4_rim_and_platter_follow_the_djs_jog_preference() -> Result<()> {
             assert!(Instant::now() < deadline, "Platter did not settle");
             thread::sleep(Duration::from_millis(1));
         };
-        let distance = 10. * HZ * 1.8 / desk.midi.prefs().ticks as f64;
+        let distance = 10. * HZ * 1.8 / desk.midi.prefs().jog.ticks as f64;
         assert!((held.pos - turn.pos - distance).abs() < 0.01);
         assert_eq!(turn.sync, !release);
         send([0x91, 0x36, 0])?;

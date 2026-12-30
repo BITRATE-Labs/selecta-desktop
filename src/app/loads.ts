@@ -3,6 +3,8 @@ import { playFromFriend } from "../friend-client";
 import { isLocked, softwareFader } from "../control-choices";
 import { controlKey } from "../pickup-rules";
 import { MixHistory, loadedPick } from "../smart-load";
+import { SmartSwap, type SwapAnswer } from "../smart-swap";
+import { getSetting } from "../settings-store";
 import { samePick, takePick, type QueuePick } from "../queue-pick";
 import { controllerLoads } from "../select-next";
 import { useAutoMix } from "../use-auto-mix";
@@ -47,17 +49,16 @@ import { rememberRow, type LoadedRow } from "../library-notes";
 
 import type { RefObject } from "react";
 import type { ShowPanel } from "./panels";
+import {
+  type AskReplace,
+  type Replacement,
+  inMix,
+  stale,
+  useReplacement,
+} from "./load-prompt";
+import type { LoadReplacement } from "../deck-load";
 
 type Gesture = "double" | "shift" | "queue" | "drop" | "paused" | "midi";
-type Replacement = {
-  side: Side;
-  song: Song;
-  before: number;
-  id: string;
-  invite?: string;
-  align?: boolean;
-  midi?: boolean;
-};
 type PickRequest = {
   id: string;
   before: number;
@@ -65,67 +66,39 @@ type PickRequest = {
   queue?: QueuePick;
 };
 type DropMap = ReturnType<typeof useDropAlign>;
-type AskReplace = (replacement?: Replacement) => void;
 type Recovery = {
   linkRecording: (track: Song) => void;
   show: ShowPanel;
   openBeatport: (request: EntryPoint) => void;
 };
 
-function useReplacement() {
-  const [replace, askReplace] = useState<Replacement>();
-  useEffect(() => {
-    if (!replace) return;
-    const cancel = () => askReplace(undefined);
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        cancel();
-      }
-    };
-    window.addEventListener("keydown", escape, true);
-    const timer = window.setTimeout(cancel, 10000);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [replace]);
-  return { replace, askReplace };
-}
-
-function stale(s: Snapshot | undefined, replace: Replacement) {
-  const d = s && (s.plan ?? s.view.board).decks[replace.side];
-  return !!(
-    !s ||
-    s.review ||
-    !d?.playing ||
-    d.id !== replace.id ||
-    d.rev !== replace.before ||
-    s.room?.invite !== replace.invite ||
-    !canRequestLoad(d, s) ||
-    s.checking?.[replace.side] ||
-    external(s.audio, replace.side)
-  );
-}
-
 function useOrigins(
   latest: RefObject<Snapshot | undefined>,
   browser: RefObject<BrowserApi | null>,
 ) {
+  const [swaps] = useState(() => new SmartSwap());
   const settleLoads = useCallback(() => {
     const now = latest.current;
+    swaps.settle(now, getSetting("controller.smartSwap"), (edit) => {
+      void send("midi_decks", edit).catch(complain);
+    });
     if (!now || now.review) return controllerLoads.clear();
     const landed = controllerLoads.settle(
       now.view.board.decks,
       (i) => !!loadError(now, i),
     );
     for (const row of landed) browser.current?.passed(row);
-  }, [latest, browser]);
+  }, [latest, browser, swaps]);
   // A deck holds the address of its playlist note only for this load.
   const [origins, remember] = useState<Partial<Record<Side, LoadedRow>>>({});
   const trackLoad = useCallback(
-    (side: Side, song: Song, now: Snapshot, midi: boolean) => {
+    (
+      side: Side,
+      song: Song,
+      now: Snapshot,
+      midi: boolean,
+      swap?: SwapAnswer,
+    ) => {
       const { rev } = (now.plan ?? now.view.board).decks[side];
       const send = () => (midi ? controllerLoads.sent(side, rev) : undefined);
       const asks = asksFirst(song, now);
@@ -137,6 +110,8 @@ function useOrigins(
             !next && !old[side] ? old : { ...old, [side]: next },
           );
         }
+        swap?.(id);
+        if (swap && !midi) settleLoads();
         if (!midi) return;
         const load = asks ? send() : sent;
         if (load) controllerLoads.answered(load, id ?? undefined);
@@ -145,7 +120,7 @@ function useOrigins(
     },
     [settleLoads],
   );
-  return { origins, trackLoad, settleLoads };
+  return { origins, trackLoad, settleLoads, swaps };
 }
 
 function glowDeck(side: Side) {
@@ -248,10 +223,12 @@ function recover(
 }
 
 type Intent = {
+  swap?: SwapAnswer;
   requested?: Side;
   gesture?: Gesture;
   align: boolean;
   elsewhere: boolean;
+  replacement?: LoadReplacement;
 };
 function acceptsGesture(gesture: Gesture | undefined, snapshot?: Snapshot) {
   return gesture !== "shift" || !!snapshot?.deck_settings.smart_load;
@@ -273,10 +250,11 @@ function requestDeck(
   now: Snapshot,
   t: Song,
   requested: Side,
-  { align, elsewhere, gesture }: Intent,
+  intent: Intent,
   ask: () => boolean,
   askReplace: AskReplace,
 ) {
+  const { align, gesture } = intent;
   const d = (now.plan ?? now.view.board).decks[requested];
   if (
     !canRequestLoad(d, now) ||
@@ -286,18 +264,22 @@ function requestDeck(
     complain(loadBlock(d, now, requested) || "Deck unavailable");
     return "blocked";
   }
-  if (d.playing && elsewhere) {
-    complain(
-      t.vaultEntry
-        ? "Pause this deck before loading from Vault"
-        : isComputer(t.id)
-          ? "Pause this deck before loading a track from another computer"
-          : "Pause this deck before loading a shared track",
-    );
+  const oldClock = (now.room?.group?.network?.minor ?? Infinity) < 24;
+  if (d.playing && sharedOrigin(t) && oldClock) {
+    complain("Pause this deck to load a shared track in an older room");
     return "blocked";
   }
   if (!mayUse(d, now) && ask()) return "handled";
-  if (d.playing) {
+  // Vault files are checked again once the audio is available.
+  if (d.playing && !t.vaultEntry && !t.friendPlay) {
+    if (
+      getSetting("load.offMaster") &&
+      (!oldClock || d.fader === 0) &&
+      !inMix(now, requested)
+    ) {
+      intent.replacement = { before: d.rev, mute: false, offMasterOnly: true };
+      return;
+    }
     askReplace({
       align,
       side: requested,
@@ -331,6 +313,7 @@ function smartDeck(
       mayUse(plan.decks[n], now),
     // A track from elsewhere only loads on a stopped deck.
     !elsewhere &&
+      getSetting("load.offMaster") &&
       (now.room.role === "solo" ||
         now.room.group?.settings?.open_control != null),
   );
@@ -371,6 +354,7 @@ type LoadState = {
 };
 
 type LoadOptions = {
+  swap?: SwapAnswer;
   align: boolean;
   midi: boolean;
   smart?: boolean;
@@ -378,7 +362,7 @@ type LoadOptions = {
   free?: boolean;
   pick?: PickRequest;
   autoplay?: ReturnType<ReturnType<typeof useAutoplay>>;
-  replacement?: { before: number; mute: boolean };
+  replacement?: LoadReplacement;
 };
 
 function startFromBeginning(
@@ -403,6 +387,7 @@ function startLoad(
     smart = false,
     smartMute = false,
     free = false,
+    swap,
     pick,
     autoplay,
     replacement,
@@ -412,7 +397,7 @@ function startLoad(
   const pending = align
     ? armDrop(dropped.current, i, t, now, smartMute)
     : undefined;
-  const track = trackLoad(i, t, now, midi);
+  const track = trackLoad(i, t, now, midi, swap);
   load(
     i,
     t,
@@ -472,6 +457,8 @@ function sendToDeck(
     now.deck_settings.smart_load;
   const autoplay = double ? start(i) : undefined;
   startLoad(state, i, t, now, {
+    swap: intent.swap,
+    replacement: intent.replacement,
     align,
     midi: gesture === "midi",
     smart,
@@ -485,21 +472,14 @@ function sendToDeck(
 
 function confirmReplacement(
   state: LoadState,
-  now: Snapshot | undefined,
+  swaps: SmartSwap,
+  now: Snapshot,
   replace: Replacement,
   mute: boolean,
   autoMix: ReturnType<typeof useAutoMix>,
   prepareLoad: boolean,
 ) {
   const i = replace.side;
-  if (
-    !now ||
-    now.review ||
-    now.room?.invite !== replace.invite ||
-    now.checking?.[i] ||
-    external(now.audio, i)
-  )
-    return;
   if (mute && isLocked(controlKey(i, "fader"))) {
     complain("Channel fader is locked to hardware.");
     return;
@@ -507,6 +487,11 @@ function confirmReplacement(
   if (autoMix.on) autoMix.toggle();
   state.smartPicks.current.delete(i);
   startLoad(state, i, replace.song, now, {
+    swap: swaps.begin(
+      now,
+      i,
+      !replace.midi && getSetting("controller.smartSwap"),
+    ),
     align: prepareLoad && !!replace.align,
     midi: !!replace.midi,
     replacement: { before: replace.before, mute },
@@ -524,7 +509,7 @@ function sameDestination(
   const deck = (s.plan ?? s.view.board).decks[i];
   return (
     !!deck &&
-    !deck.playing &&
+    deck.playing === before.playing &&
     deck.id === before.id &&
     deck.rev === before.rev &&
     mayUse(deck, s)
@@ -542,9 +527,12 @@ export function useLoads(
   autoMix: ReturnType<typeof useAutoMix>,
   { linkRecording, show, openBeatport }: Recovery,
 ) {
-  const { replace, askReplace } = useReplacement();
+  const { replace, choice, askReplace, navigate, answer } = useReplacement();
   const autoplay = useAutoplay(s, dropped, autoMix.on);
-  const { origins, trackLoad, settleLoads } = useOrigins(latest, browser);
+  const { origins, trackLoad, settleLoads, swaps } = useOrigins(
+    latest,
+    browser,
+  );
   const { smartPicks, currentQueue } = useLoadFeedback(
     s,
     latest,
@@ -560,9 +548,11 @@ export function useLoads(
       requested: Side | undefined,
       row?: Song,
       gesture?: Gesture,
+      previous?: Pick<Intent, "swap">,
+      controllerState?: Snapshot,
     ): boolean | undefined => {
       const t = row && supplied(row);
-      const now = latest.current;
+      const now = controllerState ?? latest.current;
       if (!acceptsGesture(gesture, now)) return;
       if (
         t &&
@@ -595,6 +585,20 @@ export function useLoads(
         complain("You can play a friend’s Vault track on solo decks.");
         return;
       }
+      const manual =
+        requested !== undefined ||
+        (now.deck_settings.smart_load &&
+          (gesture === "shift" || gesture === "double"));
+      intent.swap = previous
+        ? previous.swap
+        : swaps.begin(
+            now,
+            i,
+            getSetting("controller.smartSwap") &&
+              manual &&
+              gesture !== "queue" &&
+              gesture !== "midi",
+          );
       if (t.vaultEntry || t.friendPlay) {
         const before = (now.plan ?? now.view.board).decks[i];
         const token = {};
@@ -610,9 +614,10 @@ export function useLoads(
               return;
             }
             // A download can take a whole phrase. Never start a late track live.
-            put(i, song, "paused");
+            put(i, song, "paused", { swap: intent.swap });
           })
           .catch((e) => {
+            intent.swap?.();
             if (fetching.current.get(i) === token) {
               fetching.current.delete(i);
               complain(e);
@@ -638,6 +643,7 @@ export function useLoads(
       prepareLoad,
       shown,
       trackLoad,
+      swaps,
       latest,
       linkRecording,
       show,
@@ -646,24 +652,38 @@ export function useLoads(
       currentQueue,
     ],
   );
+  function accept(now: Snapshot, track: Replacement, mute: boolean) {
+    autoplay();
+    confirmReplacement(
+      { dropped, smartPicks, trackLoad },
+      swaps,
+      now,
+      track,
+      mute,
+      autoMix,
+      prepareLoad,
+    );
+  }
   const replacement = (i: Side) =>
-    replace?.side === i
+    replace?.side === i && s && choice
       ? {
           title: replace.song.title,
-          cancel: () => askReplace(undefined),
-          confirm: (mute: boolean) => {
-            askReplace(undefined);
-            autoplay();
-            confirmReplacement(
-              { dropped, smartPicks, trackLoad },
-              latest.current,
-              replace,
-              mute,
-              autoMix,
-              prepareLoad,
-            );
-          },
+          inMix: inMix(s, i),
+          choice,
+          cancel: () => answer(latest.current, replace, "cancel", accept),
+          confirm: (mute: boolean) =>
+            answer(latest.current, replace, mute ? "mute" : "load", accept),
         }
       : undefined;
-  return { put, replacement, origins };
+  const navigateLoad = (
+    command: NonNullable<Snapshot["navigation"]>[number],
+    state: Snapshot,
+  ) => navigate(command, state, accept);
+  function cancelStarts(unload: boolean) {
+    autoplay();
+    dropped.current.clear();
+    // A pending cloud fetch can finish in the cache after Unload all.
+    if (unload) fetching.current.clear();
+  }
+  return { put, replacement, navigateLoad, origins, cancelStarts };
 }

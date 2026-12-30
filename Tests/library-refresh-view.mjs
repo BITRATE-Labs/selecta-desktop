@@ -134,11 +134,14 @@ try {
     await e('(12004).toLocaleString()+" hidden"'),
   ]);
 
-  // Clear the filter first, then clear the remaining search.
-  await e("reset(0).click()");
-  await results(1, 12004, "Clear search");
+  // One reset clears both the search and BPM in just the requested pane.
   await e("reset(0).click()");
   await results(12005, 0, "Clear filters", true);
+  assert.deepEqual(
+    await e(`[find(0,'input[aria-label="Search"]').value,
+    find(0,'.quick .bpmFilter input').value, find(1,'.quick .bpmFilter input').value]`),
+    ["", "", "174"],
+  );
   assert.equal(await e('find(0,".trackCell").innerText'), "A new Orchard Wire");
 
   // Count playlist occurrences, including repeats. Missing files have a
@@ -147,6 +150,8 @@ try {
   await results(3, 0, "Clear filters", true);
   await type(0, "Search", "Late Signal");
   await results(1, 2, "Clear search");
+  await e('find(0,"[data-id=clear-filters-0]").click()');
+  await results(3, 0, "Clear filters", true);
   await type(0, "Search", "No such artist");
   await results(0, 3, "Clear search");
   assert.ok(await e('find(0,".songs").innerText.includes("No matches")'));
@@ -170,8 +175,6 @@ try {
   await results(4, 0, "Clear filters");
   await type(0, "Search", "Late Signal");
   await results(1, 3, "Clear filters");
-  await e("reset(0).click()");
-  await results(1, 2, "Clear search");
   await e("reset(0).click()");
   await results(3, 0, "Clear filters", true);
   await e('find(0,"[data-source=mine-2]").click()');

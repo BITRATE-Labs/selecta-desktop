@@ -56,9 +56,12 @@ const sourceNames = new Map([
 
 export type BrowserApi = Omit<
   PaneApi,
-  "encoder" | "expand" | "source" | "hasSources"
+  "encoder" | "expand" | "source" | "hasSources" | "press"
 > & {
   encoder: (by: number) => void;
+  /** A shared browser knob can enter a pane, source or playlist. Only a
+   * deck-specific press has a destination for a track. */
+  press: (side?: Side) => Song | undefined;
   folders: () => void;
   roomDrop: (token: string) => Song | undefined;
   observeFocus: (field: Element | null) => void;
@@ -259,7 +262,7 @@ export const Browser = memo(function Browser({
         if (l === "playlists" && apis.current[active.current]?.expand()) return;
         if (l === "sources") apis.current[active.current]?.source(0, true);
         go(descend(l, canChoose()));
-        return l === "tracks"
+        return l === "tracks" && side !== undefined
           ? apis.current[active.current]?.press(side)
           : undefined;
       },

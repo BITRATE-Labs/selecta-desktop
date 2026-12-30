@@ -7,6 +7,7 @@ import {
   type Snapshot,
 } from "./api";
 import { LiveStrip, type TitleOf } from "./live-strip";
+import { midiModelLabel } from "./midi-models";
 import { Pop } from "./widgets";
 import { developmentBuild, installation } from "./flags";
 import { Icon } from "./icons";
@@ -276,7 +277,8 @@ export function Diagnostics({
                   <strong>Controller input</strong>
                   <small>
                     {m.inputs} MIDI {m.inputs === 1 ? "input" : "inputs"} ·{" "}
-                    {m.learned} learned{m.model ? " · DDJ-" + m.model : ""}
+                    {m.learned} learned
+                    {m.model ? " · " + midiModelLabel(m.model) : ""}
                   </small>
                 </div>
                 {m.listening ? (

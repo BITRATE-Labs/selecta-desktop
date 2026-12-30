@@ -1,4 +1,28 @@
 import { choiceKeys, defaultValue } from "./settings-values.ts";
+import type { MidiPosition } from "./api";
+export function pickupHint(
+  key: string | undefined,
+  behavior: MidiPosition["pickup"],
+  ghost: number,
+  value: number,
+) {
+  if (behavior === "zero") return "Catch · Bring the fader to zero first";
+  if (behavior === "instant")
+    return "Instant · The next movement sets the live value";
+  const increase = ghost < value;
+  if (key === "mix.cross")
+    return increase ? "Catch · Slide right" : "Catch · Slide left";
+  if (key?.endsWith(".pitch"))
+    return increase
+      ? "Catch · Slide the tempo fader down"
+      : "Catch · Slide the tempo fader up";
+  if (key?.endsWith(".fader"))
+    return increase
+      ? "Catch · Raise the channel fader"
+      : "Catch · Lower the channel fader";
+  return increase ? "Catch · Turn clockwise" : "Catch · Turn counterclockwise";
+}
+
 export type Policy = "assist" | "manual" | "hardware";
 export const startPoints = {
   beginning: "Beginning of track",

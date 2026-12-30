@@ -1,3 +1,18 @@
+.cloudLibrary > .inlineVault {
+  flex: 1;
+  min-height: 0;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  width: min(100%, 900px);
+  overflow: auto;
+}
+.inlineVault :is(.cloudLogin, .cloudApproval) {
+  width: min(100%, 420px);
+  align-self: center;
+}
 dialog.vault[open] {
   display: flex;
   flex-direction: column;
@@ -7,55 +22,55 @@ dialog.vault[open] {
   max-height: 80vh;
   overflow: auto;
 }
-dialog.vault header,
-dialog.vault div {
+:is(dialog.vault, .inlineVault) header,
+:is(dialog.vault, .inlineVault) div {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
-dialog.vault header {
+:is(dialog.vault, .inlineVault) header {
   font-size: 1.7rem;
 }
-dialog.vault label,
-dialog.vault form {
+:is(dialog.vault, .inlineVault) label,
+:is(dialog.vault, .inlineVault) form {
   display: grid;
   gap: 8px;
 }
-dialog.vault button {
+:is(dialog.vault, .inlineVault) button {
   flex-shrink: 0;
   overflow-wrap: anywhere;
   white-space: normal;
 }
-dialog.vault p {
+:is(dialog.vault, .inlineVault) p {
   margin: 0;
   line-height: 1.5;
 }
-dialog.vault a {
+:is(dialog.vault, .inlineVault) a {
   color: var(--accent);
 }
 
-dialog.vault section {
+:is(dialog.vault, .inlineVault) section {
   display: grid;
   gap: 12px;
 }
-dialog.vault output {
+:is(dialog.vault, .inlineVault) output {
   font: bold 2rem monospace;
   text-align: center;
   letter-spacing: 0.09em;
 }
-dialog.vault div {
+:is(dialog.vault, .inlineVault) div {
   gap: 8px;
   flex-wrap: wrap;
 }
-dialog.vault strong,
-dialog.vault span,
-dialog.vault p {
+:is(dialog.vault, .inlineVault) strong,
+:is(dialog.vault, .inlineVault) span,
+:is(dialog.vault, .inlineVault) p {
   overflow-wrap: anywhere;
 }
-dialog.vault .vaultTrack span {
+:is(dialog.vault, .inlineVault) .vaultTrack span {
   flex: 1 1 140px;
 }
-dialog.vault input[type="file"] {
+:is(dialog.vault, .inlineVault) input[type="file"] {
   max-width: 100%;
   width: 100%;
 }
@@ -63,52 +78,52 @@ dialog.vault[open]:has(.cloudLogin, .cloudApproval) {
   width: min(400px, 92vw);
   gap: 16px;
 }
-dialog.vault .cloudLogin div {
+:is(dialog.vault, .inlineVault) .cloudLogin div {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0;
   border-bottom: 1px solid var(--line);
 }
-dialog.vault .cloudLogin div button {
+:is(dialog.vault, .inlineVault) .cloudLogin div button {
   border: 0;
   border-radius: 0;
   background: transparent;
   border-bottom: 2px solid transparent;
 }
-dialog.vault .cloudLogin div button:hover {
+:is(dialog.vault, .inlineVault) .cloudLogin div button:hover {
   color: var(--accent);
 }
-dialog.vault .cloudLogin button[aria-pressed="true"] {
+:is(dialog.vault, .inlineVault) .cloudLogin button[aria-pressed="true"] {
   color: var(--accent);
   border-color: currentColor;
   background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
-dialog.vault .cloudLogin button {
+:is(dialog.vault, .inlineVault) .cloudLogin button {
   min-height: 36px;
 }
-dialog.vault .cloudLogin small {
+:is(dialog.vault, .inlineVault) .cloudLogin small {
   line-height: 1.5;
   color: var(--muted);
 }
-dialog.vault .cloudApproval output {
+:is(dialog.vault, .inlineVault) .cloudApproval output {
   padding: 12px;
   color: var(--accent);
   background: var(--dark);
   border: 1px solid var(--line);
   user-select: all;
 }
-dialog.vault p[role="status"]:empty {
+:is(dialog.vault, .inlineVault) p[role="status"]:empty {
   display: none;
 }
-dialog.vault .cloudStatus {
+:is(dialog.vault, .inlineVault) .cloudStatus {
   padding: 10px 0;
   border-block: 1px solid var(--line);
 }
-dialog.vault .cloudStatus span {
+:is(dialog.vault, .inlineVault) .cloudStatus span {
   display: grid;
   gap: 4px;
   flex: 1 1 160px;
 }
-dialog.vault .cloudStatus small {
+:is(dialog.vault, .inlineVault) .cloudStatus small {
   color: var(--muted);
 }

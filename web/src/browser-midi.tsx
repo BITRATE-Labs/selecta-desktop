@@ -1,4 +1,11 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { send } from "../../src/api";
+import {
+  JogTuning,
+  type Turn,
+  type JogSettings,
+  type JogChange,
+} from "../../src/jog-tuning";
 import type {
   Snapshot,
   PickupPreferences,
@@ -51,6 +58,7 @@ export function installMidi(
   module: WebAssembly.Module,
   ask: (req: Record<string, unknown>) => Promise<unknown>,
   initial?: PickupPreferences,
+  values: Record<string, unknown> = {},
 ) {
   let instance: PracticeDesk | undefined;
   const encoder = new TextEncoder(),
@@ -75,11 +83,48 @@ export function installMidi(
   control.setPickup(pickup);
   midi.read = () => pickup;
   midi.write = async (input) => {
-    const next = pickupPreferences(input);
+    const next = pickupPreferences({ curves: pickup.curves, ...input });
     await ask({ cmd: "midi_pickup", ...next });
     pickup = next;
     control.setPickup(next);
   };
+  const notify = () => {
+    version++;
+    subscribers.forEach((fn) => fn());
+  };
+  let jog: JogSettings = {
+    ticks: Number(values["midi.ticks"] ?? 3600),
+    rim_gain: Number(values["midi.rim_gain"] ?? 100),
+    platter_gain: Number(values["midi.platter_gain"] ?? 100),
+    jog_dead_zone: Number(values["midi.jog_dead_zone"] ?? 0),
+  };
+  midi.options = async (settings) => {
+    jog = (await ask({ cmd: "midi_options", settings })) as JogSettings;
+    notify();
+  };
+  let turn: Turn | undefined;
+  let redraw = 0;
+  function cancelTurn() {
+    if (!turn) return;
+    turn = undefined;
+    cancelAnimationFrame(redraw);
+    redraw = 0;
+    notify();
+  }
+  const change = (settings: JogChange) => {
+    void send("midi_options", { settings }).catch((e) => notice(String(e)));
+  };
+  function calibrate(step: "start" | "use" | "cancel") {
+    if (step === "start") {
+      if (!ports.connected) return;
+      control.release();
+      turn = { side: null, ticks: 0 };
+      notify();
+      return;
+    }
+    if (step === "use" && turn) change({ ticks: Math.abs(turn.ticks) });
+    cancelTurn();
+  }
   let active = false;
   let targets: string[] = [];
   const ports = new MidiPorts(
@@ -88,14 +133,32 @@ export function installMidi(
         module,
         crypto.getRandomValues(new Uint8Array(32)),
       );
-      const result = instance.midi(encoder.encode(JSON.stringify(req)));
+      const input =
+        turn && req.op === "input" ? { ...req, measure: turn } : req;
+      const result = instance.midi(encoder.encode(JSON.stringify(input)));
       if (!result.ok) throw Error(decoder.decode(result.data));
-      return JSON.parse(decoder.decode(result.data)) as Response;
+      const reply = JSON.parse(decoder.decode(result.data)) as Response;
+      if (turn && reply.turn) {
+        turn = reply.turn;
+        if (!redraw)
+          redraw = requestAnimationFrame(() => {
+            redraw = 0;
+            notify();
+          });
+      }
+      return reply;
     },
     (gesture) => control.accept(gesture),
-    () => control.release(),
     () => {
-      targets = midiTargets(ports.connected?.model, ports.routing?.slots);
+      cancelTurn();
+      control.release();
+    },
+    () => {
+      targets = midiTargets(
+        ports.connected?.model,
+        ports.routing?.slots,
+        ports.sampler,
+      );
       if (active !== !!ports.connected) {
         active = !!ports.connected;
         notice(
@@ -104,8 +167,7 @@ export function installMidi(
             : ports.error || "Controller disconnected",
         );
       }
-      version++;
-      subscribers.forEach((fn) => fn());
+      notify();
     },
     (handoff) => control.handoff(handoff),
     { read: (key) => load<DeckLayout>(key), write: keep },
@@ -126,6 +188,7 @@ export function installMidi(
   window.addEventListener("pagehide", stop);
   function ControllerPanel({ close }: { close: () => void }) {
     useSyncExternalStore(subscribe, () => version);
+    useEffect(() => cancelTurn, []);
     const connection = ports.connected;
     const [pending, setPending] = useState(false),
       [sync, setSync] = useState(false),
@@ -190,10 +253,25 @@ export function installMidi(
                   key={connection.input.id}
                   model={connection.model as MidiModel}
                   routing={ports.routing}
+                  disabled={!!turn}
                   change={(edit) => ports.change(edit, connection.input)}
                 />
               )}
               <PickupSettings />
+              <details
+                onToggle={(e) => {
+                  if (!e.currentTarget.open) cancelTurn();
+                }}
+              >
+                <summary>Jog sensitivity</summary>
+                <JogTuning
+                  settings={jog}
+                  turn={turn}
+                  online={!!connection}
+                  change={change}
+                  calibrate={calibrate}
+                />
+              </details>
               {(error || ports.error) && (
                 <span role="alert">{error || ports.error}</span>
               )}
@@ -212,6 +290,7 @@ export function installMidi(
       s.midi_targets = targets;
       s.midi_channels = ports.channels;
       const route = ports.routing;
+      s.midi_layout = route?.layout;
       s.midi_sides = route
         ? [route.slots[route.active[0]], route.slots[route.active[1]]]
         : undefined;

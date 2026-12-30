@@ -1,22 +1,16 @@
 import type { Library, Song } from "./api";
-import { credits, title } from "./beatport-matches.ts";
+import {
+  recordingCode,
+  recordingDetails as details,
+} from "./playlist-recording.ts";
 import type { PlaylistTrack } from "./spotify-playlists.ts";
 
 export type Pick = {
   song: Song;
-  reason: "Spotify ID" | "Recording code" | "Track details" | "Beatport";
+  reason:
+    "Spotify ID" | "TIDAL ID" | "Recording code" | "Track details" | "Beatport";
 };
 export type Choice = { row: PlaylistTrack; picks: Pick[]; selected?: Pick };
-
-const recordingCode = (value?: string) =>
-  value?.replace(/-/g, "").toUpperCase();
-const details = (name: string, artist: string, version?: string) => {
-  const by = credits(artist),
-    track = title(name, version);
-  return by && by !== "unknownartist" && track && track !== "unknowntitle"
-    ? by + "/" + track
-    : "";
-};
 
 // Build once for the selected file. Never search the whole library per row.
 // Don't infer a version from a title stem, genre or similar duration.
@@ -47,13 +41,14 @@ export function playlistLookup(library: Library) {
       continue;
     seen.add(song.id);
     index(song.meta?.SpotifyID, song);
+    index(song.meta?.TIDALID, song);
     index(recordingCode(song.meta?.ISRC), song);
     index(details(song.title, song.artist, song.meta?.Mix), song);
   }
   return (row: PlaylistTrack): Choice => {
     const label = details(row.title, row.artist);
     const options = new Set<Song>();
-    for (const key of [row.spotify, row.isrc, label]) {
+    for (const key of [row.spotify, row.tidal, row.isrc, label]) {
       if (key) for (const song of candidates.get(key) ?? []) options.add(song);
     }
     const picks: Pick[] = [];
@@ -63,24 +58,30 @@ export function playlistLookup(library: Library) {
       const duration = Number(song.meta?.TotalTime);
       if (row.isrc && code && row.isrc !== code) continue;
       if (id && row.spotify && id !== row.spotify) continue;
+      if (row.tidal && song.meta?.TIDALID && song.meta.TIDALID !== row.tidal)
+        continue;
       if (duration > 0 && row.seconds && Math.abs(duration - row.seconds) > 2)
         continue;
       if (label && label !== details(song.title, song.artist, song.meta?.Mix))
         continue;
-      const provider = !!row.spotify && id === row.spotify;
+      const provider =
+        row.spotify && id === row.spotify
+          ? "Spotify ID"
+          : row.tidal && row.tidal === song.meta?.TIDALID
+            ? "TIDAL ID"
+            : undefined;
       const isrc = !!code && code === row.isrc;
       if (!label && !provider && !isrc) continue;
       const reason = song.id.startsWith("bp:")
         ? "Beatport"
-        : provider
-          ? "Spotify ID"
-          : isrc
-            ? "Recording code"
-            : "Track details";
+        : (provider ?? (isrc ? "Recording code" : "Track details"));
       picks.push({ song, reason });
     }
     const exact = picks.filter(
-      (p) => p.reason === "Spotify ID" || p.reason === "Recording code",
+      (p) =>
+        p.reason === "Spotify ID" ||
+        p.reason === "TIDAL ID" ||
+        p.reason === "Recording code",
     );
     return { row, picks, selected: exact.length === 1 ? exact[0] : undefined };
   };
@@ -123,7 +124,9 @@ export async function playlistRequest(
       ? "ref:beatport:" + song.beatport!.id
       : row.spotify
         ? "ref:spotify:" + row.spotify
-        : waiting();
+        : row.tidal
+          ? "ref:tidal:" + row.tidal
+          : waiting();
     ids.push(id);
     labels[id] = {
       title: row.title,

@@ -28,7 +28,7 @@ function label(started: number, name?: string) {
 }
 type HistoryList = { key: string; name: string; started: number };
 function historyLists({
-  now,
+  currentKey,
   logs,
   saved,
   recorded,
@@ -38,9 +38,10 @@ function historyLists({
     sets: HistoryList[] = [];
   for (const item of logs.values()) {
     for (const take of item.takes) covered.add(take);
+    if (item.key === currentKey) continue;
     sessions.push({
       key: item.key,
-      name: label(item.started, item.key === now?.key ? "Current session" : ""),
+      name: label(item.started),
       started: item.started,
     });
   }
@@ -73,7 +74,13 @@ function historyLists({
     });
   }
   const newest = (a: HistoryList, b: HistoryList) => b.started - a.started;
-  return { sessions: sessions.sort(newest), sets: sets.sort(newest) };
+  sessions.sort(newest);
+  sessions.unshift({
+    key: currentKey,
+    name: "Current session",
+    started: logs.get(currentKey)?.started ?? 0,
+  });
+  return { sessions, sets: sets.sort(newest) };
 }
 export function useHistoryLists(enabled: boolean) {
   const index = useHistoryIndex(enabled);

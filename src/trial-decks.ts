@@ -3,6 +3,7 @@ import {
   ab,
   check,
   click,
+  cueSecondDeck,
   input,
   key,
   layoutCheck,
@@ -84,6 +85,31 @@ async function filterTempo(search: HTMLInputElement, notes: Report) {
   input(dom('input[aria-label="Target BPM"]'), "");
 }
 
+async function simultaneousStop(notes: Report) {
+  // Both demo tracks run at their native 174 BPM. The source offsets differ,
+  // but the distance travelled between two common snapshots must be equal.
+  await click("play-all");
+  const running = ab(
+    await until("both decks playing", (s) => ab(s).every((d) => d.playing)),
+  );
+  await sleep(120);
+  await click("stop-all");
+  const stopped = ab(
+    await until("both decks stopped", (s) => ab(s).every((d) => !d.playing)),
+  );
+  const frames = stopped.map((d, i) => d.pos - running[i].pos);
+  notes.stopFrames = frames;
+  check(
+    frames[0] > 0 && frames[0] === frames[1],
+    "Stop all split the decks across audio samples",
+  );
+  await sleep(150);
+  check(
+    ab(await snap()).every((d, i) => !d.playing && d.pos === stopped[i].pos),
+    "A deck moved after Stop all",
+  );
+}
+
 async function filterKeys(list: Library, notes: Report) {
   await click("demo");
   await until("initial pair", (s) => ab(s).every((d) => d.length));
@@ -137,6 +163,7 @@ async function filterKeys(list: Library, notes: Report) {
   keyFilter.click();
   picker.querySelector<HTMLButtonElement>('[data-key=""]')!.click();
   await wait(() => amount() === list.songs.length, "reset filters");
+  await simultaneousStop(notes);
   await click("demo");
   const reloaded = await until("reload by exact hash", (s) =>
     ab(s).every((d) => d.rev === 2 && d.length),
@@ -255,6 +282,7 @@ export async function controls(notes: Report) {
   notes.checked = [
     "artist, title, BPM and key filters",
     "grid anchor",
+    "Stop all on one audio sample",
     "duplicate title",
     "8 bar jump, loop, countdown, nudge",
     "parked pitch and range",
@@ -271,11 +299,7 @@ export async function response(notes: Report) {
     ab(s).every((d) => d.length),
   );
   const cue = pair.view.board.decks[1].marks.cue;
-  await click("cue1");
-  await until(
-    "only headphones",
-    (s) => s.view.phones.cue[1] && s.view.board.decks[1].fader === 0,
-  );
+  await cueSecondDeck();
   const times: number[] = [],
     toRust: number[] = [],
     toMix: number[] = [];

@@ -2,6 +2,7 @@ import {
   act,
   blank,
   incoming,
+  knownBpm,
   letter,
   mayAsk,
   mayUse,
@@ -10,6 +11,7 @@ import {
   type Side,
   type Song,
 } from "./api";
+import { tempo } from "./music";
 import type { Layout } from "./layout";
 import { jogLayer } from "./deck-order";
 import { roomInterruption } from "./room-control";
@@ -36,6 +38,8 @@ export type StripProps = {
   canLoad: boolean;
   replacement?: {
     title: string;
+    inMix: boolean;
+    choice: "load" | "mute" | "cancel";
     cancel: () => void;
     confirm: (mute: boolean) => void;
   };
@@ -72,6 +76,32 @@ function controls(s: Snapshot, i: Side, d: Deck, ready: boolean) {
   };
 }
 
+// The fader can be parked while following, or stay behind when a synced
+// deck takes over as master. Keep the displayed rate tied to the mix.
+function tempoReading({ s, i }: StripProps, d: Deck) {
+  const playing = d.length ? knownBpm(s.view.board, i) : undefined;
+  const pitch =
+    playing != null && d.marks.bpm > 0
+      ? (playing / d.marks.bpm - 1) * 100
+      : NaN;
+  const outside =
+    Math.abs(pitch) > d.range + 1e-7 ? (pitch < 0 ? "low" : "high") : undefined;
+  const delta = outside
+    ? (pitch < 0 ? "−" : "+") + Math.abs(pitch).toFixed(2) + "%"
+    : undefined;
+  const hint = outside
+    ? tempo(playing) +
+      " BPM · " +
+      delta +
+      " from " +
+      tempo(d.marks.bpm) +
+      " BPM · Outside ±" +
+      d.range +
+      "%"
+    : undefined;
+  return { playing, pitch, outside, delta, hint };
+}
+
 // Each strip uses one snapshot for the deck, its controls and the revision
 // sent by a gesture. Keep the original props and audio data by reference.
 export function deckState(props: StripProps) {
@@ -94,6 +124,7 @@ export function deckState(props: StripProps) {
     props,
     d,
     name: letter(i),
+    tempoReading: tempoReading(props, d),
     jog: jogLayer(i, s.pads.layer, !!s.review, s.midi_sides),
     ready,
     empty: d.id === blank,

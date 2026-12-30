@@ -14,6 +14,7 @@ const scene =
 {
   catalog.jumps=[-1,1,-4,4,-16,16,-64,64];
   snap.pads.banks.fill("jump");
+  for (const deck of snap.view.board.decks) deck.owner="solo";
   snap.view.board.decks[1].playing=false;
   snap.view.board.decks[3].playing=true;
   songs[0].title="Up";
@@ -46,8 +47,10 @@ const scene =
   });
   window.deckOrder=()=>Array.from(document.querySelectorAll(".deckColumn .deck"),deck=>{
       const r=box(deck), play=box(deck.querySelector(".play")), pads=box(deck.querySelector(".bankModes")),rail=box(deck.querySelector(".tempoRail"));
+      const badge=box(deck.querySelector(".deckNo")), eject=box(deck.querySelector(".eject")), info=box(deck.querySelector(".trackInfo"));
       const left=r.left<innerWidth*.5;
-      return {left, inward:left?play.x>pads.x && pads.x>rail.x : play.x<pads.x && pads.x<rail.x};
+      const ejectInside=left? info.right<=eject.left && eject.right<=badge.left : badge.right<=eject.left && eject.right<=info.left;
+      return {left, ejectInside, inward:left?play.x>pads.x && pads.x>rail.x : play.x<pads.x && pads.x<rail.x};
     });
 }`;
 const press = async (id) => {
@@ -100,7 +103,7 @@ try {
     const decks = await e("deckOrder()");
     assert.equal(decks.length, 4);
     assert.ok(
-      decks.every((k) => k.inward),
+      decks.every((k) => k.inward && k.ejectInside),
       JSON.stringify(decks),
     );
     if (w > 760)

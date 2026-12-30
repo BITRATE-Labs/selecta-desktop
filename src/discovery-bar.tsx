@@ -79,7 +79,7 @@ export function DiscoveryBar({
           />
         </>
       )}
-      {reason && !playlist.active && (
+      {reason && !playlist.selection && (
         <span
           className="recommendationReason"
           data-agent-secret

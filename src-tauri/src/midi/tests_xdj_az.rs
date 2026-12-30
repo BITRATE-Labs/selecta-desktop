@@ -151,7 +151,7 @@ fn az_pitch_only_uses_fresh_pairs_and_keeps_the_browser_on_channel_one() {
     }
     for (n, label) in [
         (50, "mix.backview"),
-        (51, "mix.view"),
+        (51, "mix.browsepress"),
         (95, "mix.prevpane"),
         (97, "mix.nextpane"),
     ] {
@@ -161,7 +161,7 @@ fn az_pitch_only_uses_fresh_pairs_and_keeps_the_browser_on_channel_one() {
 }
 
 #[test]
-fn az_channel_faders_reverse_and_cc_buttons_toggle_once() {
+fn az_channel_faders_open_upwards_and_cc_buttons_toggle_once() {
     let mut m = rig();
     let mut cc = |n, v| m.parse("controller", &[0xb4, n, v]);
     for (id, targets) in [
@@ -180,7 +180,7 @@ fn az_channel_faders_reverse_and_cc_buttons_toggle_once() {
         {
             let high = cc(n, 127).unwrap();
             assert_eq!(high.target, format!("{side}.{target}"));
-            assert_eq!(high.value, if target == "fader" { 0. } else { 1. });
+            assert_eq!(high.value, 1.);
             assert!(!high.fine);
             assert_eq!(cc(n, 0).unwrap().value, 1. - high.value);
         }
@@ -206,6 +206,11 @@ fn az_channel_faders_reverse_and_cc_buttons_toggle_once() {
         let g = cc(n, 0).unwrap();
         assert_eq!(g.target, format!("mix.{target}"));
         assert_eq!(g.value, 0.);
+    }
+    for n in [17, 18, 19, 20, 11, 24] {
+        for v in [0, 1, 31, 64, 96, 126, 127, 64, 0] {
+            assert_eq!(cc(n, v).unwrap().value, f64::from(v) / 127.);
+        }
     }
     for (n, target) in [
         (74, "mastercue"),

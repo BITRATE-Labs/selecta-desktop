@@ -60,14 +60,12 @@ export const place = (x: Found) =>
       : sections.find(([key]) => key === x.section)?.[1];
 /** The Customize tab for a setting that opens it. */
 export const layoutTab = (x: Setting): Pane =>
+  x.key.startsWith("gesture.") ||
   [
     "view.waveColor",
     "view.vocalColor",
     "view.barColor",
     "view.needleColor",
-    "gesture.fine",
-    "gesture.scratchLevel",
-    "gesture.backspin",
     "view.overviewHeight",
     "view.waveHeight",
     "view.playhead",

@@ -3,6 +3,7 @@ export const browserMusic = globalThis as typeof globalThis & {
   selectaMidi?: import("react").ComponentType<{ close: () => void }>;
   selectaService?: (source: "selecta" | "beatport") => void;
   selectaVaultAvailable?: boolean;
+  selectaCloudPane?: import("react").ComponentType<{ close: () => void }>;
   selectaComputer?: () => void;
   selectaFiles?: () => void;
 };

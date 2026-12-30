@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["vendor/maolan-asio", "vendor/symphonia-bundle-mp3"]
+exclude = ["vendor/maolan-asio", "vendor/symphonia-bundle-mp3", "vendor/opus-decoder"]
 members = ["engine", "room", "desk", "src-tauri", "web/wasm"]
 default-members = ["engine", "room", "desk"]
 
@@ -28,11 +28,17 @@ selecta-desk = { path = "desk" }
 [patch.crates-io]
 symphonia-bundle-mp3 = { path = "vendor/symphonia-bundle-mp3" }
 
+# Reuse CELT coefficients without changing decoded samples.
+opus-decoder = { path = "vendor/opus-decoder" }
+
 [profile.dev]
 debug = 0
 
 [profile.dev.package.selecta-engine]
 opt-level = 2
+
+[profile.dev.package.opus-decoder]
+opt-level = 3
 
 [profile.dev.package.rustfft]
 opt-level = 2

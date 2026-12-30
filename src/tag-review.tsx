@@ -92,6 +92,7 @@ export function TrackDetails({
             form="editor-form"
             readOnly={!edit.available}
             {...(id === "key" ? keyHint(fields.key) : {})}
+            aria-invalid={id === "key" && edit.keyError ? true : undefined}
             value={fields[id]}
             placeholder={id === "title" ? "Untitled" : "Unknown"}
             required={id === "title"}
@@ -152,6 +153,8 @@ function useSuggestedTags(song: Song, finding: Finding) {
   return { suggestion, proposedTitle, proposedArtist, proposedGenre };
 }
 
+const wheelKey = /^(?:[1-9]|1[0-2])[AB]$/;
+
 function KeyChoice({
   value: key,
   setKey,
@@ -161,7 +164,7 @@ function KeyChoice({
 }) {
   const pair = keyPairs.find((p) => p.split("/").includes(key))?.split("/");
   const other = pair?.find((k) => k !== key);
-  const validKey = /^(?:[1-9]|1[0-2])[AB]$/.test(key);
+  const validKey = wheelKey.test(key);
   return (
     <div className="tagEnergy">
       <label>
@@ -220,17 +223,14 @@ function tagPatch(
 ) {
   const { title, artist, key, energy, genre } = values;
   const patch: LocalTags = {};
-  const nextKey = key === initial.key ? current.key : key;
+  const nextKey = displayKey(key === initial.key ? current.key : key);
   const nextTitle = (title === initial.title ? current.title : title).trim();
   const nextArtist = (
     artist === initial.artist ? current.artist : artist
   ).trim();
   const nextGenre = (genre === initial.genre ? current.genre : genre).trim();
   const nextEnergy = energy === initial.energy ? current.energy : energy;
-  if (
-    /^(?:[1-9]|1[0-2])[AB]$/.test(nextKey) &&
-    nextKey !== displayKey(original.key || "")
-  )
+  if (wheelKey.test(nextKey) && nextKey !== displayKey(original.key || ""))
     patch.key = nextKey;
   if (nextTitle !== original.title) patch.title = nextTitle;
   if (nextArtist !== original.artist) patch.artist = nextArtist;
@@ -312,7 +312,11 @@ export function useTrackInfo({
       wait(false);
     }
   }
-  const valid = !!available && validCredit(original, values);
+  const keyError =
+    key !== initial.key && !!key.trim() && !wheelKey.test(displayKey(key))
+      ? "Enter a key such as Am or 8A."
+      : "";
+  const valid = !!available && !keyError && validCredit(original, values);
   const dirty = dirtyTags(values, initial) || link !== initialLink;
   function reset() {
     setLink(initialLink);
@@ -416,7 +420,8 @@ export function useTrackInfo({
   }
 
   function reviewError(editor?: GridEditor) {
-    if (failure || editor?.error) return failure || editor?.error;
+    if (failure || editor?.error || keyError)
+      return failure || editor?.error || keyError;
     return available ? "" : "Track changed. Reopen it from the library.";
   }
   function actions(editor?: GridEditor) {
@@ -501,7 +506,7 @@ export function useTrackInfo({
           onChange={(e) => setGenre(e.target.value)}
         />
       </label>
-      {single && <KeyChoice value={key} setKey={setKey} />}
+      {single && <KeyChoice value={displayKey(key)} setKey={setKey} />}
       <div className="tagEnergy">
         <label>
           Energy
@@ -541,6 +546,7 @@ export function useTrackInfo({
     valid,
     busy,
     available,
+    keyError,
     fields: { title, artist, key },
     change: (name: "title" | "artist" | "key", value: string) =>
       ({ title: setTitle, artist: setArtist, key: setKey })[name](value),

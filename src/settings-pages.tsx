@@ -3,6 +3,7 @@ import { AppearanceSettings } from "./theme";
 import { setSetting, useSetting } from "./settings-store";
 import { PadTabsEditor, usePadTabs } from "./pad-tabs";
 import { padNames } from "./pad-banks";
+import { JoinDecks } from "./room-deck-options";
 import { StartupSettings } from "./startup-room";
 import { AnalyticsPreferences, analyticsConfigured } from "./analytics-ui";
 import { DuplicateSetting } from "./playlist-duplicates";
@@ -278,6 +279,12 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
         <DeckDefaults settings={s.deck_settings} />
       </Row>
       <Switch
+        k="load.offMaster"
+        id="load-off-master"
+        checked={useSetting("load.offMaster")}
+        change={(on) => setSetting("load.offMaster", on)}
+      />
+      <Switch
         k="snap_cue"
         id="snap-cue"
         checked={s.deck_settings.snap_cue ?? false}
@@ -360,9 +367,15 @@ function AudioOptions({ s, show }: Pick<Props, "s" | "show">) {
 function ControllerOptions({ show }: Pick<Props, "show">) {
   return (
     <>
-      <Row id="controller.policy controller.custom controller.ghosts controller.selectNext controller.pickup pickup.mode pickup.overrides">
+      <Row id="controller.policy controller.custom controller.ghosts controller.selectNext controller.pickup pickup.mode pickup.overrides pickup.curves">
         <PickupSettings />
       </Row>
+      <Switch
+        k="controller.smartSwap"
+        id="controller-smart-swap"
+        checked={useSetting("controller.smartSwap")}
+        change={(on) => setSetting("controller.smartSwap", on)}
+      />
       <Switch
         k="labs.controllerBack"
         id="controller-back-sources"
@@ -436,6 +449,9 @@ function RoomOptions({
 }: Pick<Props, "show" | "preload" | "onPreload">) {
   return (
     <>
+      <Row id="room.joinDecks">
+        <JoinDecks />
+      </Row>
       <Switch
         k="previews"
         id="auto-preview"

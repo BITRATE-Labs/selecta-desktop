@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Friend, ShareRule, SharingState } from "./sharing";
 import { Pop } from "./widgets";
 import { SharingScope } from "./sharing-scope";
+import { PlaylistSharing } from "./playlist-sharing";
+import { browserMusic } from "./browser-music";
 import "./sharing-panel.css";
 
 const columns = [
@@ -248,6 +250,11 @@ export function SharingPanel({
           rules={rules}
           choose={setScope}
         />
+        {scope !== "all" &&
+          scope !== "mine-queue" &&
+          !browserMusic.selectaService && (
+            <PlaylistSharing key={scope} scope={scope} />
+          )}
         {scope.startsWith("mine-") ? (
           <p>
             Changes go straight to this playlist. Removing an entry keeps the

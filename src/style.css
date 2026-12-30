@@ -1,5 +1,6 @@
 @import "./equipment.css";
 @import "./decks.css";
+@import "./deck-controls.css";
 @import "./library.css";
 @import "./panels.css";
 
@@ -423,7 +424,7 @@ main.reviewMode,
 main.reviewMode:is([data-decks="6"], [data-decks="8"]):not(.full) {
   --ceiling: clamp(
     355px,
-    calc(100vh - var(--dev-height, 0px) - 386px),
+    calc(100vh - var(--dev-height, 0px) - max(510px, 50vh)),
     calc(890px * var(--space-scale))
   );
 }
@@ -1076,8 +1077,21 @@ footer[data-without~="help"] > .shortcutGuide span,
 footer[data-without~="monitor"] .monitorPicker span,
 footer[data-without~="monitor"] .speakerLevel button span,
 footer[data-without~="mark"] > [data-id="mark-mix"] span,
-footer[data-without~="library"] > [data-id="toggleLibrary"] span {
+footer[data-without~="library"] .librarySwitch span {
   display: none;
+}
+footer .librarySwitch {
+  flex: none;
+}
+footer .librarySwitch .bare {
+  border: 1px solid var(--line);
+  gap: 5px;
+}
+footer .librarySwitch .bare[aria-pressed="true"] {
+  position: relative;
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #163334;
 }
 .footerDisplay {
   display: flex;
@@ -1215,7 +1229,7 @@ body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
   footer.browsing[data-without~="padding"] > .stemSlot {
     flex-basis: 20%;
   }
-  footer > :is([data-id="toggleLibrary"], [data-id="mark-mix"]) span {
+  footer > :is(.librarySwitch, [data-id="mark-mix"]) span {
     display: none;
   }
   footer > .audioDetail:not(.bad) {

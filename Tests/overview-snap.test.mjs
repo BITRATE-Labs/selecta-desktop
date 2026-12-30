@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SnapGuide } from "../src/snap-guide.ts";
-import { overviewSnap } from "../src/snap-overview.ts";
+import {
+  guideOpacity,
+  overviewSnap,
+  previewCount,
+} from "../src/snap-overview.ts";
+import { snapHead } from "../src/snap-motion.ts";
+import { position } from "../src/transport-view.ts";
 
 const hz = 48000;
 const deck = (i, seconds, playing = i === 0, bpm = 120) => ({
@@ -40,6 +46,112 @@ test("the eight-pixel overview window follows the reference phase through gaps i
   // Half phrases are useful when there is room to leave free seeks between them.
   assert.equal(near(decks, 91).destination, 91.125 * hz);
   assert.equal(near(decks, 91, 200), undefined);
+});
+
+test("several distant guides fade into view without taking a free seek", () => {
+  const decks = pair(),
+    previews = [];
+  const pick = (at) =>
+    overviewSnap(decks, 0, 1, () => [], hz, {
+      at: at * hz,
+      width: 480,
+      previews,
+    });
+  assert.equal(pick(82.25), undefined);
+  assert.equal(previews.length, 4);
+  assert.deepEqual(
+    previews.map((p) => p / hz).sort((a, b) => a - b),
+    [58.25, 74.25, 90.25, 106.25],
+  );
+  assert.equal(pick(74.25).destination, previews[0]);
+  for (let x = 1; x <= 56; x++) {
+    assert.ok(guideOpacity(x) < guideOpacity(x - 1));
+    assert.equal(guideOpacity(-x), guideOpacity(x));
+  }
+  assert.equal(guideOpacity(0), 1);
+  assert.equal(guideOpacity(57), 0);
+  decks[0].playing = false;
+  assert.equal(pick(74.25), undefined);
+  assert.deepEqual(previews, []);
+});
+
+test("every displayed line in a dense mix is distinct and can be clicked at its own position", () => {
+  const decks = [deck(0, 40.125), deck(1, 160)];
+  for (const d of decks) d.length = 300 * hz;
+  const points = [
+    [50, 85, 119, 140, 179, 210, 256],
+    [52, 79, 109, 114, 149, 178, 199, 210, 256, 277],
+  ].map((rows) =>
+    rows.map((t, n) => ({
+      role: n % 3 ? "phrase" : "drop",
+      at: t * hz,
+      key: "marker-" + n,
+    })),
+  );
+  const width = 473,
+    pixel = decks[1].length / width;
+  const pick = (at, previews) =>
+    overviewSnap(decks, 0, 1, (i) => points[i], hz, { width, at, previews });
+  const previews = [];
+  for (let t = 0; t < 300; t += 0.5) {
+    const position = t * hz;
+    const hit = pick(position, previews);
+    assert.ok(previews.length <= previewCount);
+    assert.equal(hit?.destination, pick(position)?.destination);
+    if (hit) assert.equal(hit.destination, previews[0]);
+    for (const [i, p] of previews.entries()) {
+      assert.ok(
+        previews.slice(0, i).every((q) => Math.abs(q - p) >= 3 * pixel),
+      );
+      assert.ok(Math.abs(p - position) < 56 * pixel);
+      assert.equal(pick(p)?.destination, p);
+    }
+  }
+});
+
+test("pending snap follows the same clock from the first draw to the projection horizon", () => {
+  const decks = [deck(0, 40.125), deck(1, 160, false, 100)];
+  Object.assign(decks[1], { sync: true, leader: 0 });
+  const guide = new SnapGuide(hz);
+  const tracks = [70, 156].map((t) => ({
+    mine: { cues: [{ at: t * hz, key: "entry" }] },
+  }));
+  guide.update({ decks, tempo_master: 0 }, tracks, new Map());
+  const frame = {
+    decks: [
+      { ...decks[0], speed: 1, remaining: 0 },
+      { ...decks[1], speed: 0 },
+    ],
+    history: [80, 0],
+    when: 1000,
+  };
+  guide.advance(frame, 1040);
+  const pick = guide.near(1, 121 * hz, 500);
+  const motion = guide.motion(1, pick);
+  assert.equal(motion.align.at, 70 * hz);
+  assert.equal(motion.value, 156 * hz);
+  const head = snapHead(motion, frame);
+  assert.equal(head.history, 80);
+  assert.equal(head.speed, 1.2);
+  for (const ms of [-70, 0, 40, 100, 180, 360]) {
+    guide.advance(frame, frame.when + ms);
+    const selected = guide.near(1, 121 * hz, 500);
+    const expected = position(head, ms, decks[1].length, head.history);
+    assert.ok(Math.abs(expected - selected.destination) < 1e-6);
+  }
+  for (const edit of [
+    { id: "other" },
+    { rev: 2 },
+    { starts: 2 },
+    { speed: 0 },
+    { remaining: 8 },
+    { loop_in: 5, loop_out: 6 },
+  ]) {
+    assert.equal(
+      snapHead(motion, { ...frame, decks: [{ ...frame.decks[0], ...edit }] }),
+      undefined,
+    );
+  }
 });
 
 test("a saved cue pair can reach before the current playhead and wins over the plain grid", () => {

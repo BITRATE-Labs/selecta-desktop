@@ -33,10 +33,23 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
     let songs = desk.lib.list();
     let first = songs[1].id;
     let next = songs[0].id;
+    let before = desk.generation.load(Ordering::Acquire);
+    let create_start = std::time::Instant::now();
     let created = desk.library_request(
         "playlist",
         &json!({"action":"create","name":"Friday","id":first}),
     )?;
+    let added = desk.playlist_delta(before).expect("new playlist");
+    eprintln!(
+        "Playlist create for {count} songs took {:?}, {} response bytes",
+        create_start.elapsed(),
+        added.to_string().len()
+    );
+    assert_eq!(added["created"], true);
+    assert_eq!(added["placement"]["key"], created["created"]);
+    assert_eq!(added["placement"]["ids"], json!([first]));
+    assert_eq!(added["placement"]["rows"].as_array().unwrap().len(), 1);
+    assert!(added.to_string().len() < 512);
     let start = std::time::Instant::now();
     desk.library_request(
         "playlist",
@@ -45,6 +58,7 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
     let elapsed = start.elapsed();
     let version = desk.generation.load(Ordering::Acquire);
     let delta = desk.playlist_delta(version - 1).unwrap();
+    assert_eq!(delta["created"], false);
     assert_eq!(delta["placement"]["ids"], json!([first, next]));
     assert_eq!(delta["placement"]["key"], created["created"]);
     assert!(desk.playlist_delta(version - 2).is_none());
@@ -75,6 +89,28 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
     );
     assert_eq!(saved.entries[0].meta["genre"], "Liquid");
     assert!(bytes.len() < serde_json::to_vec_pretty(&saved)?.len());
+    Ok(())
+}
+
+#[test]
+fn empty_playlists_arrive_alone_unless_they_are_private() -> Result<()> {
+    let (_root, desk) = crate::desk::agent::tests::desk("new-list");
+    for private in [false, true] {
+        let before = desk.generation.load(Ordering::Acquire);
+        let made = desk.library_request(
+            "playlist",
+            &json!({"action":"create", "name":format!("List {before}"), "private":private}),
+        )?;
+        let delta = desk.playlist_delta(before);
+        if private {
+            assert!(delta.is_none());
+        } else {
+            let added = delta.expect("new empty playlist");
+            assert_eq!(added["placement"]["key"], made["created"]);
+            assert_eq!(added["placement"]["ids"], json!([]));
+            assert_eq!(added["placement"]["rows"], json!([]));
+        }
+    }
     Ok(())
 }
 
@@ -191,6 +227,46 @@ fn private_crates_block_the_same_edit_from_any_view_and_survive_restart() {
     assert!(!c.automatic(x) && c.automatic(y));
     c.previews_off = true;
     assert!(!c.automatic(y) && !c.protected(y));
+}
+
+#[test]
+fn tidal_export_keeps_repeats_and_drops_share_parameters() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let desk = Desk::new(
+        root.path().join("Data"),
+        root.path().to_owned(),
+        "playlist-test".into(),
+    )?;
+    let xml = root.path().join("example.xml");
+    fs::write(
+        &xml,
+        r#"<DJ_PLAYLISTS><COLLECTION Entries="2">
+        <TRACK TrackID="1" Name="Example" Artist="Test" Location="file://localhost/tidal%3Atrack%3A459"/>
+        <TRACK TrackID="2" Name="Example" Artist="Test" Location="https://tidal.com/browse/album/9801/track/459?ref=discard"/>
+        </COLLECTION><PLAYLISTS><NODE Name="ROOT" Type="0">
+        <NODE Type="1" Name="Test playlist"><TRACK Key="1"/><TRACK Key="2"/></NODE>
+        </NODE></PLAYLISTS></DJ_PLAYLISTS>"#,
+    )?;
+    let plan = desk.preview_playlist(xml.clone())?;
+    assert_eq!(plan["lists"][0]["references"], 2);
+    accept(&desk, &plan, 0)?;
+    let key = "ref:tidal:459";
+    let data = desk.data.lock();
+    assert_eq!(data.catalog.playlists[0].ids, [key, key]);
+    assert_eq!(data.catalog.playlist_references[key]["title"], "Example");
+    assert!(desk.lib.list().is_empty());
+    let review = crate::exchange::prepare(&xml, |_, _| Ok(()))?;
+    assert!(review.audio.is_empty());
+    for wrong in [
+        "tidal:album:6",
+        "tidal:track:0",
+        "https://tidal.com.bad/track/1",
+        "https://tidal.com/track/42/audio",
+        "tidal:track:../../5",
+    ] {
+        assert_eq!(crate::exchange::tidal_track(wrong), None);
+    }
+    Ok(())
 }
 
 #[test]

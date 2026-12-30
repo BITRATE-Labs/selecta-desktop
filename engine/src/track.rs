@@ -146,12 +146,14 @@ impl Entry {
     }
     /// Retry earlier inconclusive measurements once with the revised detector.
     pub fn wants_grid(&self) -> bool {
-        !self.gridded()
-            && matches!(
-                self.meta.get(Self::GRID_TRIED).map(String::as_str),
-                None | Some("uncertain")
-            )
-            && self.measurable()
+        let pending = match self.meta.get(Self::GRID_TRIED).map(String::as_str) {
+            None | Some("uncertain") => true,
+            // Only the 2:3 tag conflict can change in this pass. The fast
+            // candidate spans 120 to 200 BPM and tags can be rounded.
+            Some("uncertain-v2") => self.tagged && (79.0..=135.0).contains(&self.marks.bpm),
+            _ => false,
+        };
+        !self.gridded() && pending && self.measurable()
     }
     /// Revisit inconclusive results from before the section check once.
     pub fn wants_key(&self) -> bool {
@@ -163,7 +165,7 @@ impl Entry {
             && self.measurable()
     }
     pub const GRID_TRIED: &str = "GridAnalysis";
-    pub const GRID_UNCERTAIN: &str = "uncertain-v2";
+    pub const GRID_UNCERTAIN: &str = "uncertain-v3";
     pub const KEY_TRIED: &str = "KeyAnalysis";
     /// Seconds: no jingle, and no recording of a whole night.
     pub const MEASURED: (f64, f64) = (24., 1600.);

@@ -1,0 +1,44 @@
+.roomAllocation {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.8rem 0 0.8rem 1rem;
+  border-left: 2px solid var(--accent);
+}
+.roomDeckChoice {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.2rem;
+  font-size: clamp(12px, 1.4rem, 17px);
+  text-align: left;
+  color: #c8d3e1;
+}
+.roomDeckChoice .joined {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  background: #0d1219;
+  padding: 3px;
+  border-radius: 5px;
+}
+.roomDeckChoice .joined button {
+  font-size: inherit;
+  min-width: 2.6em;
+  min-height: 28px;
+  padding: 0.3em 0.6em;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #bfcddc;
+}
+.roomDeckChoice .joined button:enabled:hover {
+  background: #2c3744;
+  color: var(--ink);
+}
+.roomDeckChoice .joined button[aria-pressed="true"] {
+  color: #0a1a1e;
+  background: var(--accent);
+}

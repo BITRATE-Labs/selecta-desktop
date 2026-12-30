@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SnapGuide } from "../src/snap-guide.ts";
+import { callAt } from "../src/call-positions.ts";
 import { buttonSnap, landmarks, effectiveBpm } from "../src/smart-snap.ts";
 
 const hz = 48000;
@@ -33,13 +34,45 @@ function results() {
   return { guide, runs: () => runs };
 }
 
+test("CALL stops survive a measure crossing and change only on edits or a mode change", () => {
+  const { guide } = results();
+  const lead = deck(0, true, 31);
+  lead.marks.cue = 32 * hz;
+  lead.marks.drop = 34.125 * hz;
+  const board = { decks: [lead, deck(1, false)], tempo_master: 0 };
+  const update = (prefs = {}) => {
+    guide.update(globalThis.structuredClone(board), [], tags, prefs);
+    guide.advance(undefined, 0);
+    return guide.calls(0);
+  };
+  const stops = update();
+  const copy = globalThis.structuredClone(stops);
+  assert.equal(callAt(copy, 31 * hz, true), 32 * hz);
+  lead.pos = 33 * hz;
+  assert.equal(update(), stops);
+  assert.equal(callAt(copy, lead.pos, false), 32 * hz);
+  assert.equal(callAt(copy, lead.pos, true), 34.125 * hz);
+  lead.marks.drop = 36 * hz;
+  assert.equal(callAt(update(), lead.pos, true), 36 * hz);
+  assert.equal(
+    callAt(update({ stop_memory: false }), lead.pos, true),
+    undefined,
+  );
+  const moving = update({ phrase_call: true });
+  assert.equal(callAt(moving, lead.pos, true), 65 * hz);
+  assert.equal(callAt(moving, lead.pos, false), hz);
+  assert.equal(callAt(moving, lead.length - 2 * hz, true), undefined);
+  lead.playing = false;
+  assert.equal(callAt(update({ phrase_call: true }), lead.pos, true), 36 * hz);
+});
+
 test("a scrolling target follows transport packets without looking up cue pairs each time", () => {
   const { guide, runs } = results();
   const decks = [deck(0, true), deck(1, false)];
   const board = { decks, tempo_master: 0 },
     tracks = [cues(45), cues(54)];
   for (let i = 0; i < 480; i++) {
-    if (!(i % 6)) guide.update(structuredClone(board), tracks, tags);
+    if (!(i % 6)) guide.update(globalThis.structuredClone(board), tracks, tags);
     guide.advance(
       {
         decks: [

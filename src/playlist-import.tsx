@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { browserMusic } from "./browser-music";
-import { SpotifyFiles, SpotifyPlaylists } from "./spotify-import";
-import type { SpotifyList } from "./spotify-playlists";
+import { PlaylistFiles, ReviewPlaylists } from "./spotify-import";
+import type { ExportedPlaylist } from "./spotify-playlists";
 import { complain, send, type Library } from "./api";
 import type { PlaylistReview } from "./explorer";
 import { Pop } from "./widgets";
@@ -21,7 +21,7 @@ export function PlaylistSource({
   lib: Library;
   imported: (key: string) => void;
 }) {
-  const [files, open] = useState<SpotifyList[]>();
+  const [files, open] = useState<ExportedPlaylist[]>();
   const [sets, show] = useState<SetInfo[]>();
   const [link, edit] = useState("");
   const [busy, wait] = useState("");
@@ -53,7 +53,7 @@ export function PlaylistSource({
   }
   return createPortal(
     <Pop
-      title={files ? "Spotify playlists" : "Import playlist"}
+      title={files ? "Review playlists" : "Import playlist"}
       dismissal={busy === "Creating playlist…" ? "locked" : "any"}
       close={() => {
         dismissed.current = true;
@@ -64,7 +64,7 @@ export function PlaylistSource({
         className={files ? "playlistReview spotifyReview" : "playlistReview"}
       >
         {files ? (
-          <SpotifyPlaylists
+          <ReviewPlaylists
             lists={files}
             back={() => {
               open(undefined);
@@ -80,7 +80,7 @@ export function PlaylistSource({
           />
         ) : (
           <>
-            <SpotifyFiles run={load} open={open} busy={!!busy} />
+            <PlaylistFiles run={load} open={open} busy={!!busy} />
             {!browserMusic.selectaFiles && (
               <>
                 <strong>Other playlist files</strong>

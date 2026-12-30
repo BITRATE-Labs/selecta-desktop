@@ -1,4 +1,5 @@
 import type { Deck, Song } from "./api";
+import { songMap, type Library } from "./library-data.ts";
 import type { Playlist } from "./music";
 
 /** The underlying position is for edits and numbering. The row key survives
@@ -124,6 +125,36 @@ export function placedRows(
 }
 
 export type PlaylistGroup = { key: string; name: string };
+
+export type Placement = {
+  generation: number;
+  placement: Parameters<typeof placedRows>[1];
+  created?: boolean;
+};
+
+/** Apply a single committed change. A skipped generation or missing song
+ * requires the full collection, as does removing a remote reference. */
+export function updatedPlaylists(base: Library, change: Placement) {
+  if (
+    !base.catalog ||
+    base.generation === undefined ||
+    change.generation !== base.generation + 1
+  )
+    return;
+  const lists = base.catalog.playlists;
+  const { placement, created } = change;
+  const prior = lists.find((list) => list.key === placement.key);
+  if (created ? !!prior : !prior) return;
+  const songs = songMap(base.songs);
+  if (
+    prior?.ids.some((id) => songs.get(id)?.unavailable) ||
+    placement.ids.some((id) => !songs.has(id))
+  )
+    return;
+  // New local playlists are prepended at the root by the shelf.
+  if (created) return [{ ...placement, folder: [] }, ...lists];
+  return lists.map((list) => placedRows(list, placement));
+}
 
 /** A deleted folder releases its playlists to the top level. */
 export function ownGroups(lists: Playlist[], folders: PlaylistGroup[] = []) {

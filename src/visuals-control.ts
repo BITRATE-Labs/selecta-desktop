@@ -261,10 +261,13 @@ export function useVisuals(listenerRoom?: string) {
       introducesCapture(scene, program?.layout, "window"),
     newWebcam = (scene: VisualScene) =>
       introducesCapture(scene, program?.layout, "webcam"),
+    newSpout = (scene: VisualScene) =>
+      introducesCapture(scene, program?.layout, "spout"),
     needsOwnTake = (scene: VisualScene) =>
       (venue === "simple" &&
         (listener.pending ||
           (!!scene.streamPreset && !program?.layout.streamPreset))) ||
+      newSpout(scene) ||
       (capture.host ? hasCapture(scene) : newWindow(scene) || newWebcam(scene));
   useCameraNeed(loaded, shows);
   const signature = useMemo(() => JSON.stringify(draft), [draft]);
@@ -894,6 +897,7 @@ export function useVisuals(listenerRoom?: string) {
     active,
     needsOwnTake,
     newWebcam,
+    newSpout,
     newWindow,
     listener,
     publish: takePreview,

@@ -14,6 +14,17 @@ use std::{
     time::Instant,
 };
 
+pub(super) mod pads;
+
+fn deck_selector(model: Model, key: &Key) -> bool {
+    let address = (key.status, key.number);
+    if model == Model::XdjAz {
+        matches!(address, (0x90..=0x93, 21) | (0xb0..=0xb3, 100))
+    } else {
+        model.decks() == 4 && matches!(address, (0x90..=0x93, 60) | (0x92 | 0x93, 114))
+    }
+}
+
 type Controls = BTreeMap<String, Binding>;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Binding {
@@ -28,7 +39,8 @@ pub struct Binding {
 
 pub(crate) fn shape(target: &str) -> Option<&'static str> {
     static ACTIONS: OnceLock<Value> = OnceLock::new();
-    let (side, action) = target.split_once('.')?;
+    let (base, _) = pads::split(target)?;
+    let (side, action) = base.split_once('.')?;
     let group = match side {
         "mix" => "mix",
         "left" | "right" => "deck",
@@ -40,7 +52,7 @@ pub(crate) fn shape(target: &str) -> Option<&'static str> {
     });
     list.get(group)?.get(action)?.as_str()
 }
-fn alias(target: &str) -> Option<String> {
+pub(super) fn alias(target: &str) -> Option<String> {
     let (deck, action) = target.split_once('.')?;
     let (other, id) = if let Some(id) = action.strip_prefix("padhold") {
         ("pad", id)
@@ -59,6 +71,7 @@ pub(super) fn ticket() -> u32 {
 #[derive(Clone, Debug, Serialize)]
 struct Candidate {
     key: Key,
+    target: String,
     fine: bool,
     value: f64,
     conflict: Option<String>,
@@ -74,6 +87,10 @@ pub struct Session {
     listening: bool,
 }
 impl Session {
+    fn listens_to(&self, port: &str) -> bool {
+        self.listening && (self.source.is_empty() || self.source == port)
+    }
+
     fn new(target: &str, source: &str) -> Self {
         Self {
             ticket: ticket(),
@@ -83,6 +100,14 @@ impl Session {
             notice: "",
             listening: !target.is_empty(),
         }
+    }
+    fn selected(&self, action: &str) -> &str {
+        if action == "assign"
+            && let Some(c) = &self.candidate
+        {
+            return &c.target;
+        }
+        &self.target
     }
     pub(super) fn interrupted(&mut self) {
         self.ticket = ticket();
@@ -152,6 +177,12 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
                     number,
                 };
                 if let Some(g) = model.native(&key, &flx10::Wire::plain(number, 127)) {
+                    if Mapping::is_pad(&g.target)
+                        && let Some(bank) = g.bank
+                    {
+                        map.entry(pads::qualified(&g.target, bank))
+                            .or_insert((status, number));
+                    }
                     map.entry(g.target).or_insert((status, number));
                 }
             }
@@ -162,50 +193,88 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
 impl Mapping {
     pub(super) fn observe(&mut self, key: &Key, wire: &flx10::Wire, old: bool) {
         let Some(m) = self.learn.as_mut() else { return };
-        if !m.listening || (!m.source.is_empty() && m.source != key.port) {
+        if !m.listens_to(&key.port) {
             return;
         }
-        if self.flx.get(&key.port).is_some_and(|d| {
-            let address = (key.status, key.number);
-            if d.model() == Model::XdjAz {
-                matches!(address, (0x90..=0x93, 21) | (0xb0..=0xb3, 100))
-            } else {
-                d.model().decks() == 4 && matches!(address, (0x90..=0x93, 60) | (0x92 | 0x93, 114))
-            }
-        }) {
+        if self
+            .flx
+            .get(&key.port)
+            .is_some_and(|d| deck_selector(d.model(), key))
+        {
             m.notice =
                 "Deck Select follows the order in Deck assignments. Choose another button here.";
+            return;
+        }
+        let (base, _) = pads::split(&m.target).expect("validated control");
+        let pad = Self::is_pad(base);
+        let native = self.flx.get(&key.port).and_then(|d| d.native(key, wire));
+        // Some mixer buttons use CC instead of notes and only decode on
+        // press. Check the address on release too, before learning a level.
+        if m.candidate.is_none()
+            && key.status & 0xf0 == 0xb0
+            && shape(&m.target) == Some("axis")
+            && self
+                .flx
+                .get(&key.port)
+                .and_then(|d| d.native(key, &flx10::Wire::plain(key.number, 127)))
+                .is_some_and(|g| !super::pickup::axis(&g.target))
+        {
+            m.notice = "Move a knob or fader to set this level.";
+            return;
+        }
+        // A DJ may switch modes after arming Learn. Wait for the actual pad.
+        if pad
+            && m.candidate.is_none()
+            && native.as_ref().is_some_and(|g| {
+                g.target.split_once('.').is_some_and(|(_, action)| {
+                    action.starts_with("bank") || matches!(action, "page" | "pageflip")
+                })
+            })
+        {
+            m.notice = "Press a pad in the selected mode.";
             return;
         }
         if !m.accepts(key, wire, old) {
             return;
         }
+        let (base, explicit) = pads::split(&m.target).expect("validated control");
+        let detected = native
+            .as_ref()
+            .filter(|g| Self::is_pad(&g.target))
+            .and_then(|g| g.bank);
+        let target = match (pad, explicit.or(detected)) {
+            (true, Some(bank)) => pads::qualified(base, bank),
+            _ => m.target.clone(),
+        };
         let existing = self.controls.iter().find(|(_, b)| b.key == *key);
         let factory = existing.is_none() && self.flx.contains_key(&key.port);
         let conflict = existing
-            .map(|(name, _)| name.clone())
+            .map(|(name, b)| self.stored_target(name, b))
             .or_else(|| {
-                if !factory {
+                let physical = native?;
+                let routed = self.routing.target(&physical.target, true);
+                let routed = detected
+                    .map(|bank| pads::qualified(&routed, bank))
+                    .unwrap_or(routed);
+                if self.controls.iter().any(|(k, b)| {
+                    matches_action(
+                        &self.routing.target(&self.stored_target(k, b), false),
+                        &routed,
+                    )
+                }) {
                     return None;
                 }
-                let physical = self.flx.get(&key.port)?.native(key, wire)?.target;
-                let target = self.routing.target(&physical, true);
-                if self
-                    .controls
-                    .keys()
-                    .any(|k| matches_action(&self.routing.target(k, false), &target))
-                {
-                    return None;
-                }
-                Some(target)
+                Some(routed)
             })
-            .filter(|target| {
-                !matches_action(target, &m.target)
-                    && !(factory && matches_action(target, &self.routing.target(&m.target, false)))
+            .filter(|other| {
+                !matches_action(other, &target)
+                    && !(factory && matches_action(other, &self.routing.target(&target, false)))
             });
+        let m = self.learn.as_mut().expect("learning");
         m.notice = "";
         m.candidate = Some(Candidate {
             key: key.clone(),
+            target,
             value: wire.amount,
             fine: wire.fine,
             conflict,
@@ -214,10 +283,13 @@ impl Mapping {
     }
     fn proposed(&self, action: &str, reverse: bool, replace: bool) -> Result<Controls> {
         let m = self.learn.as_ref().context("Open MIDI Learn first")?;
-        let target = &m.target;
+        let target = m.selected(action);
         let kind = shape(target).context("Choose a control")?;
         let mut next = self.controls.clone();
-        let existing = next.keys().find(|k| matches_action(k, target)).cloned();
+        let existing = next
+            .iter()
+            .find(|(k, b)| matches_action(&self.stored_target(k, b), target))
+            .map(|(k, _)| k.clone());
         if action == "remove" {
             next.remove(&existing.context("This control has no custom binding")?);
             return Ok(next);
@@ -246,7 +318,7 @@ impl Mapping {
         }
         next.retain(|_, b| b.key != c.key);
         next.insert(
-            target.clone(),
+            target.to_owned(),
             Binding {
                 key: c.key.clone(),
                 reverse,
@@ -276,7 +348,13 @@ impl Midi {
         let state = self.state.lock();
         let mut result = json!({"session":state.learn, "ports":ports});
         if detail {
-            result["bindings"] = json!(state.controls);
+            result["bindings"] = json!(
+                state
+                    .controls
+                    .iter()
+                    .map(|(name, b)| (state.stored_target(name, b), b))
+                    .collect::<BTreeMap<_, _>>()
+            );
             result["flx"] = json!(state.flx.keys().collect::<Vec<_>>());
             let model = state.flx.values().next().map(|d| d.model());
             result["model"] = json!(model);
@@ -382,7 +460,7 @@ impl Midi {
                     let temp = self.path.with_extension("tmp");
                     fs::write(&temp, serde_json::to_vec_pretty(&next)?)?;
                     fs::rename(temp, &self.path)?;
-                    let mut selected = Session::new(&previous.target, &previous.source);
+                    let mut selected = Session::new(previous.selected(action), &previous.source);
                     selected.listening = false;
                     let mut m = self.state.lock();
                     // Another knob or fader has this control now.

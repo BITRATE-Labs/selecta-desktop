@@ -1,4 +1,5 @@
 import test from "node:test";
+const { AbortController } = globalThis;
 import assert from "node:assert/strict";
 import {
   checkedTracks,

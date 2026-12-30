@@ -7,6 +7,7 @@ import {
   type PickupPreferences,
   type PickupMode,
 } from "./api";
+import { InputCurve } from "./input-curve";
 import { bindingName } from "./midi-targets";
 import { useChoices, changeChoices } from "./control-choices";
 import { startPoints, type Policy } from "./pickup-rules";
@@ -199,7 +200,10 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
   const mode = useNativeSetting("pickup.mode") as PickupMode | undefined;
   const overrides = useNativeSetting("pickup.overrides") as
     PickupPreferences["overrides"] | undefined;
-  const prefs = mode && overrides ? { mode, overrides } : initial;
+  const curves = useNativeSetting(
+    "pickup.curves",
+  ) as PickupPreferences["curves"];
+  const prefs = mode && overrides ? { mode, overrides, curves } : initial;
   const [key, choose] = useState("a.fader");
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
@@ -244,7 +248,11 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
         onChange={(e) => {
           const policy = e.currentTarget.value as Policy;
           void save(
-            { mode: policy === "manual" ? "catch" : "instant", overrides: {} },
+            {
+              mode: policy === "manual" ? "catch" : "instant",
+              overrides: {},
+              curves: prefs?.curves,
+            },
             policy,
           );
         }}
@@ -318,7 +326,9 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
                   .map((k) => (
                     <option key={k} value={k}>
                       {bindingName(k)}
-                      {p.custom[k] || prefs.overrides[k] ? " *" : ""}
+                      {p.custom[k] || prefs.overrides[k] || prefs.curves?.[k]
+                        ? " *"
+                        : ""}
                     </option>
                   ))}
               </select>
@@ -357,6 +367,18 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
                 {modes}
               </select>
             </label>
+            <InputCurve
+              key={key}
+              control={key}
+              value={prefs.curves?.[key]}
+              disabled={busy}
+              apply={(points) => {
+                const curves = { ...prefs.curves };
+                if (points) curves[key] = points;
+                else delete curves[key];
+                void save({ ...prefs, curves });
+              }}
+            />
           </details>
         </>
       )}

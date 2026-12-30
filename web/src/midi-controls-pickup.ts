@@ -1,4 +1,10 @@
 import type { Snapshot, PickupPreferences } from "../../src/api";
+import {
+  inputValue,
+  validCurve,
+  type ControlCurves,
+} from "../../src/input-curves.ts";
+import type { Gesture } from "./midi-controls-actions.ts";
 import { heardByRoom } from "../../src/pickup-rules.ts";
 import { withDjs } from "../../src/room-control.ts";
 import { midiDecks } from "../../src/midi-models.ts";
@@ -8,18 +14,21 @@ const mixNames = ["cross", "master", "beatdepth", "phones", "blend"];
 export function midiTargets(
   model?: string,
   slots: readonly number[] = [0, 1, 2, 3],
+  sampler = false,
 ) {
   const channels = midiDecks(model);
   if (!channels) return [];
   const strips =
     model === "FLX2" ? deckNames.filter((name) => name !== "trim") : deckNames;
   const master = model === "FLX2" ? ["cross", "master", "phones"] : mixNames;
-  const decks = [...new Set(slots.slice(0, channels))]
-    .map((side) => "abcdefgh"[side])
-    .flatMap((side) => strips.map((name) => side + "." + name));
+  const samplerStrip = model === "FLX6" && sampler;
+  const decks = [...new Set(slots.slice(0, channels))].flatMap((side) => {
+    const names = samplerStrip && side === slots[3] ? ["pitch"] : strips;
+    return names.map((name) => "abcdefgh"[side] + "." + name);
+  });
   return decks.concat(
     master.map((name) => "mix." + name),
-    model === "FLX6" || model === "FLX10" ? ["mix.samplelevel"] : [],
+    samplerStrip || model === "FLX10" ? ["mix.samplelevel"] : [],
   );
 }
 const continuous = new Set([
@@ -121,7 +130,13 @@ export function pickupPreferences(
   for (const [key, value] of Object.entries(input?.overrides ?? {}))
     if (continuous.has(key) && (value === "catch" || value === "instant"))
       overrides[key] = value;
-  return { mode, overrides };
+  const curves: ControlCurves = {};
+  for (const [key, points] of Object.entries(input?.curves ?? {}))
+    if (continuous.has(key) && validCurve(key, points))
+      curves[key] = [...points];
+  return Object.keys(curves).length
+    ? { mode, overrides, curves }
+    : { mode, overrides };
 }
 
 function crossedTarget(
@@ -177,8 +192,12 @@ export class Pickup {
         (c.op === "fader" && c.value === 0) ||
         (c.op === "select" && c.mute_on_load))
     ) {
-      this.muted.add(key);
       const prior = this.positions.get(key);
+      if (prior && near(prior.value, 0)) {
+        this.muted.delete(key);
+        return;
+      }
+      this.muted.add(key);
       if (prior) {
         prior.waiting = true;
         prior.pending = [];
@@ -186,6 +205,12 @@ export class Pickup {
     } else if (c.op === "fader" || c.op === "unload" || c.op === "select") {
       this.muted.delete(key);
     }
+  }
+  samplerChanged(side: number) {
+    this.positions.delete("mix.samplelevel");
+    for (const name of deckNames)
+      if (name !== "pitch")
+        this.positions.delete("abcdefgh"[side] + "." + name);
   }
   reassign(mask: number) {
     for (let side = 0; side < 8; side++)
@@ -198,10 +223,27 @@ export class Pickup {
         }
       }
   }
+  shapeInput(g: Gesture): Gesture {
+    const curve = this.pickup.curves?.[g.target];
+    return curve
+      ? {
+          ...g,
+          value: inputValue(g.target, g.value, g.fine, curve),
+          fine: true,
+        }
+      : g;
+  }
   configure(input: PickupPreferences, snapshot?: Snapshot) {
     const last = this.pickup;
     this.pickup = pickupPreferences(input);
     for (const [target, position] of this.positions) {
+      if (
+        last.curves?.[target]?.join() !== this.pickup.curves?.[target]?.join()
+      ) {
+        this.positions.delete(target);
+        this.reassigned.add(target);
+        continue;
+      }
       if (chosen(last, target) === chosen(this.pickup, target)) continue;
       // The room's rule holds whatever the setting says.
       if (withDjs(snapshot?.room) && heardByRoom(target)) continue;
@@ -265,7 +307,7 @@ export class Pickup {
       const waiting = catchUp && (p.waiting || !tracks(p, live, now));
       s.midi_positions[target] = {
         value: p.value,
-        pickup: catchUp ? "catch" : "instant",
+        pickup: this.muted.has(target) ? "zero" : catchUp ? "catch" : "instant",
         waiting,
         moving: !waiting && moving(p, live, now),
       };

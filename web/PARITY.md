@@ -152,6 +152,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `caption` | page | Direct command. A tab has no window: the window buttons are hidden and dragging the title bar does nothing. |
 | `import` | page | A folder you pick, remembered where the browser can (Chromium), or its files for this visit. Read on this computer on Workers, never uploaded or changed. |
 | `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
+| `reveal_track` | never | Only the desktop can select a local file in Explorer. |
 | `reference_file` | later | Select a local file for a reference in a private desktop playlist. |
 | `soundcloud_search` | never | The desktop opens SoundCloud search in the default browser. |
 | `soundcloud_connect` | later | SoundCloud account connection uses the desktop sign-in callback. |
@@ -176,7 +177,9 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `library_index` | later | Automatic library discovery and live database links need Selecta for Windows. |
 | `cues` | desk | Memory cues, saved and hot cues, names and colours (the shared `catalog` module), saved in IndexedDB. |
 | `pads` | desk | Beat jump sizes, saved in IndexedDB. |
-| `play_all` | desk | Starts the selected ready decks together through the shared transport. A changed track cancels the whole request. |
+| `mix_pair` | desk | Swap bass or change both Auto Mix faders on the same frame. |
+| `play_all` | desk | Starts the selected ready decks together. Skips edits that changed. |
+| `stop_all` | desk | Pauses or unloads the DJ's selected decks together. Skips edits that changed. |
 | `dual` | desk | Links transport, jogs, loops and jumps on decks 1 and 3 or 2 and 4. |
 | `computers` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
 | `pick_computer` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
@@ -241,7 +244,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `midi_patch` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `midi_check` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `calibrate` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
-| `midi_options` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_options` | page | Calibrate jog turns, rim and platter sensitivity and dead zone with the same decoder as desktop. Port settings and custom mapping are desktop only. |
 | `binding` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `diagnostics` | later | Diagnostics are not available in the browser yet. |
 | `host` | never | Hosting a room's clock in a tab is not planned (see Hosting). Needs Selecta for Windows. |
@@ -328,7 +331,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Area | Commands | What the browser needs |
 | --- | --- | --- |
 | Rooms | `host` `room` `join` `offline` `cancel_room` `manage` `lead` `react` `annotate` `preview` `pointer` `public_rooms` | Listening, reactions and requests to play: **done** (sans-IO `listen.rs`). Taking a deck: **done** (S3: the desktop's member run by `PolledRoom`, sockets on a Worker). Hosting a clock in a tab: not planned (see Hosting). |
-| Decks and mixer | `control` `play_all` `phones` `edit` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. The page connects the private headphone bus only after output selection. |
+| Decks and mixer | `control` `play_all` `stop_all` `mix_pair` `phones` `edit` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. The page connects the private headphone bus only after output selection. |
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_at` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
 | Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `review_range` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Browser Record saves clean stereo master audio to IndexedDB with flags, playback, seeking and WAV download. Desktop replay commands and generated tracklists remain separate. |

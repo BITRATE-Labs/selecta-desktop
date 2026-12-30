@@ -15,6 +15,64 @@ fn eight() -> Result<Arc<Desk>> {
 }
 
 #[test]
+fn a_loaded_track_follows_only_its_assigned_side_and_respects_a_manual_change() -> Result<()> {
+    let desk = assigned_flx4(&[8, 2, 6], &[5, 3, 6])?;
+    let follow = |side, from, deck| {
+        desk.dispatch(
+            json!({"cmd":"midi_decks","action":"follow","side":side,"from":from,"deck":deck}),
+        )
+    };
+    assert_eq!(
+        desk.snapshot(false)["midi_layout"]["left"],
+        json!([8, 2, 6])
+    );
+    follow(0, 8, 2)?;
+    assert_eq!(desk.snapshot(false)["midi_sides"], json!([1, 4]));
+    follow(0, 8, 8)?;
+    follow(1, 5, 6)?;
+    follow(1, 5, 8)?;
+    assert_eq!(desk.snapshot(false)["midi_sides"], json!([1, 4]));
+    desk.midi
+        .test_message(&desk, "lab-alt", vec![[0x90, 11, 127]])?;
+    let b = wait_for_midi(&desk, 1);
+    assert!(b.decks[1].playing && !b.decks[7].playing);
+    next(&desk, 1)?;
+    follow(1, 5, 5)?;
+    assert_eq!(desk.snapshot(false)["midi_sides"], json!([1, 2]));
+    Ok(())
+}
+
+#[test]
+fn az_channel_travel_reaches_the_mixer_without_reversing_master_or_cross() -> Result<()> {
+    let desk = eight()?;
+    connect(&desk, "XDJ-AZ")?;
+    desk.dispatch(json!({"cmd":"midi_pickup","mode":"instant","overrides":{}}))?;
+    let mut moves = 0;
+    for level in [16, 100, 127, 0] {
+        let expected = f32::from(level) / 127.;
+        for cc in [17, 18, 19, 20, 24, 11] {
+            desk.midi
+                .test_message(&desk, "lab-alt", vec![[0xb4, cc, level]])?;
+            moves += 1;
+            let board = wait_for_midi(&desk, moves);
+            let (actual, target) = match cc {
+                24 => (board.master, expected * 1.5),
+                11 => (
+                    board.cross,
+                    crate::midi::bipolar(f64::from(level) / 127.) as f32,
+                ),
+                _ => (board.decks[usize::from(cc - 17)].fader, expected),
+            };
+            assert!(
+                (actual - target).abs() < 1e-5,
+                "CC {cc} at {level}: {actual} instead of {target}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn az_hardware_can_switch_from_jump_to_hot_cues_and_back_on_both_layers() -> Result<()> {
     let desk = eight()?;
     connect(&desk, "XDJ-AZ")?;

@@ -400,8 +400,8 @@
   cursor: default;
   touch-action: auto;
 }
-.channelGain output,
-.cross output {
+.channelGain .rail output,
+.cross .rail output {
   position: absolute;
   z-index: 2;
   background: #050a10e6;

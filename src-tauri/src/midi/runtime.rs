@@ -3,6 +3,7 @@
 use super::{Desk, Midi, Model, Port, feedback, profile, sweep};
 use anyhow::{Context, Result, ensure};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use selecta_desk::jog::{JogChange, JogSettings, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -23,7 +24,8 @@ pub struct Preferences {
     pub remaining: bool,
     pub jog_media: bool,
     pub fader_start: bool,
-    pub ticks: u32,
+    #[serde(flatten)]
+    pub jog: JogSettings,
 }
 // A panel may still have the previous poll when two controls are adjusted.
 // Accept one intent at a time instead of an entire stale snapshot.
@@ -35,7 +37,8 @@ pub(crate) enum Setting {
     Remaining(bool),
     JogMedia(bool),
     FaderStart(bool),
-    Ticks(u32),
+    #[serde(untagged)]
+    Jog(JogChange),
 }
 impl Setting {
     pub(super) fn apply(self, mut current: Preferences) -> Result<Preferences> {
@@ -45,13 +48,7 @@ impl Setting {
             Self::Remaining(on) => current.remaining = on,
             Self::JogMedia(on) => current.jog_media = on,
             Self::FaderStart(on) => current.fader_start = on,
-            Self::Ticks(n) => {
-                ensure!(
-                    (120..=24000).contains(&n),
-                    "Use 120 to 24000 jog counts per turn"
-                );
-                current.ticks = n;
-            }
+            Self::Jog(change) => current.jog = current.jog.apply(change)?,
         }
         Ok(current)
     }
@@ -64,7 +61,7 @@ impl Default for Preferences {
             remaining: false,
             jog_media: true,
             fader_start: false,
-            ticks: 3600,
+            jog: JogSettings::default(),
         }
     }
 }
@@ -177,21 +174,6 @@ impl Output {
         Ok(normal)
     }
 }
-#[derive(Default, Serialize, Clone, Copy)]
-struct Turn {
-    side: Option<u8>,
-    ticks: i32,
-}
-impl Turn {
-    fn read(&mut self, msg: &[u8]) {
-        if let [s @ 0xb0..=0xb3, 0x21..=0x23, v @ 0..=127] = msg {
-            let delta = i32::from(*v) - 64;
-            if delta != 0 && *self.side.get_or_insert(s & 3) == s & 3 {
-                self.ticks = self.ticks.saturating_add(delta)
-            }
-        }
-    }
-}
 #[derive(Default, Serialize, Clone)]
 pub(super) struct Status {
     turn: Option<Turn>,
@@ -286,6 +268,9 @@ impl Midi {
                 .record_options("midi.", &previous, &settings);
             *self.settings.lock() = settings;
         }
+        if matches!(change, Setting::Jog(_)) {
+            desk.pads.lock().turn_filters = Default::default();
+        }
         if matches!(change, Setting::Automatic(_) | Setting::Feedback(_)) && !Self::isolated(desk) {
             self.runtime.lock().stopped = false;
             self.rescan(desk)?;
@@ -325,7 +310,7 @@ impl Midi {
                 self.give_back(desk);
                 *s = Instant::now();
                 drop(s);
-                return self.configure(desk, Setting::Ticks(measured));
+                return self.configure(desk, Setting::Jog(JogChange::Ticks(measured)));
             }
             "cancel" => {
                 // The MIDI panel sends cancel on every close.

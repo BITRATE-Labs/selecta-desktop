@@ -1,8 +1,11 @@
 import { deckTarget, type DropDeck } from "./track-placement";
 import { deckKey, withKey } from "./shortcuts";
 import { stripTree, leaves } from "./workspace-splits";
+import { useNativeSetting } from "./settings-store";
+import { validCurve, type ControlCurves } from "./input-curves";
 import { useLocked } from "./physical";
 import { useFaderFlash } from "./fader-flash";
+import { masterAdjustment } from "./dynamics-curve";
 import { useVisibleSides } from "./deck-count";
 import { orderedChannels } from "./room-decks";
 import { useDeckPresentation, useRoomView } from "./deck-presentation";
@@ -240,16 +243,10 @@ function Channel({
 }
 
 function masterGain({ board: { output }, levels }: Snapshot["view"]) {
-  const bypass = output?.limiter === false;
-  const ride = !bypass && output?.rider ? (levels.rider ?? 0) : 0;
-  const reduction =
-    (levels.limiting ?? 0) + (levels.compression ?? 0) + Math.max(0, ride);
-  // Boost is a peak over the display interval. Reserve current slow gain
-  // before combining them, so readings from different instants don't add up.
-  const slow = Math.max(0, -ride);
-  const available = output?.rider ? Math.max(0, output.rider_max - slow) : 12;
+  const { bypass, lift, cut, available } = masterAdjustment(output, levels);
+  const reduction = cut + (levels.compression ?? 0);
   const boost =
-    slow +
+    lift +
     (!bypass && output?.upward ? Math.min(available, levels.boost ?? 0) : 0);
   const lifting = boost >= 0.05;
   const reducing = reduction >= 0.05 && !bypass;
@@ -337,6 +334,8 @@ export function Mixer({
       </button>
     );
   };
+  const curves = useNativeSetting("pickup.curves") as ControlCurves | undefined;
+  const crossCurve = curves?.["mix.cross"];
   const crossLocked = useLocked("mix.cross");
   const disabled = !!s.review || !!listening(s);
   const inUse = b.decks.findIndex(
@@ -641,6 +640,9 @@ export function Mixer({
                 name="Crossfader"
                 signal="cross"
                 v={b.cross}
+                curve={
+                  validCurve("mix.cross", crossCurve) ? crossCurve : undefined
+                }
                 min={-1}
                 zero={0}
                 units="cross"

@@ -1,3 +1,4 @@
+import { response, type ResponseCurve } from "./input-curves";
 import { usePhysical } from "./physical";
 import {
   memo,
@@ -474,6 +475,8 @@ const Knob = memo(function Knob(props: Props) {
 });
 
 type FaderProps = Props & {
+  curve?: ResponseCurve;
+  readout?: string;
   onReset?: () => void;
   pickup?: number;
   parked?: boolean;
@@ -484,6 +487,18 @@ type FaderProps = Props & {
 export function Fader({ on, onReset, ...props }: FaderProps) {
   const move = useControlAction(on);
   const reset = useControlAction(onReset);
+  if (props.curve) {
+    const { curve, v, min = 0, max = 1 } = props;
+    const range = max - min;
+    return (
+      <Rail
+        {...props}
+        v={min + response((v - min) / range, curve, true) * range}
+        on={(x) => move(min + response((x - min) / range, curve) * range)}
+        onReset={onReset && reset}
+      />
+    );
+  }
   return <Rail {...props} on={move} onReset={onReset && reset} />;
 }
 function railClass({ vertical, pitch, small }: FaderProps) {
@@ -514,6 +529,7 @@ const Rail = memo(function Rail(props: FaderProps) {
     attr["data-midi"],
     fraction,
     props.parked,
+    props.curve,
   );
   const muted = props.muted || locked;
   const reset = () => {
@@ -528,7 +544,9 @@ const Rail = memo(function Rail(props: FaderProps) {
       className={railClass(props)}
       {...attr}
       data-disabled={muted || undefined}
-      data-hint={hint || attr["data-hint"]}
+      data-hint={
+        [props.hint, hint].filter(Boolean).join(" · ") || attr["data-hint"]
+      }
       data-offset={ghost != null || undefined}
       data-pickup={pickup}
       aria-description={
@@ -540,7 +558,7 @@ const Rail = memo(function Rail(props: FaderProps) {
       }
     >
       <span>{props.face ?? name}</span>
-      <output>{value}</output>
+      <output>{props.readout ?? value}</output>
       <div className="railBase">
         <i className="scale" />
         <i className="track" />

@@ -34,6 +34,8 @@ pub enum Manage {
     },
     SplitDecks {
         enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deck_limits: Option<DeckLimits>,
     },
     RequestDecks {
         preferred: Vec<usize>,
@@ -120,6 +122,13 @@ pub struct RoomTheme {
 }
 
 /// Room settings everyone sees in the roster.
+/// Count of automatic assignments per DJ, independent of deck control rights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeckLimits {
+    pub default: usize,
+    pub max: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// The public name while listed.
@@ -131,6 +140,8 @@ pub struct Settings {
     /// change hands without moving anyone's mixer or controller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_decks: Option<BTreeMap<Actor, Vec<usize>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_limits: Option<DeckLimits>,
     pub deck_grants: Vec<Actor>,
     pub auto_approve: bool,
     #[serde(default)]
@@ -169,6 +180,7 @@ impl Default for Settings {
             listed: String::new(),
             open_control: true,
             split_decks: None,
+            deck_limits: None,
             deck_grants: Vec::new(),
             auto_approve: false,
             ask_library: false,

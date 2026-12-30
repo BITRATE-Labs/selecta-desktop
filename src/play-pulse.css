@@ -6,7 +6,7 @@
   display: grid;
   place-items: center;
   position: absolute;
-  inset: 15% 13%;
+  inset: clamp(3px, 8cqmin, 9px);
   border-radius: 4px;
   background: #082c2340;
   opacity: 0;
@@ -47,19 +47,13 @@
   }
   .playGlint {
     position: absolute;
-    inset: 0;
-    animation: sweepPlay 1800ms linear infinite;
-  }
-  .playGlint::before {
-    content: "";
-    position: absolute;
-    left: 50%;
-    bottom: 50%;
+    left: 0;
+    top: 0;
     width: clamp(5px, 12cqmin, 10px);
-    height: 76cqmax;
-    translate: -50% 0;
-    rotate: -77deg;
-    transform-origin: 50% 100%;
+    height: clamp(9px, 24cqmin, 16px);
+    translate: -50% -50%;
+    transform: translate(-80px, -80px);
+    border-radius: 42%;
     background: white;
     box-shadow:
       -4px 0 6px 2px #ffffffb0,
@@ -69,10 +63,5 @@
   }
   .playRing.play:has(.playPulse) > svg {
     position: relative;
-  }
-}
-@keyframes sweepPlay {
-  to {
-    transform: rotate(1turn);
   }
 }

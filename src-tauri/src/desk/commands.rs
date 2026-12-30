@@ -21,21 +21,13 @@ fn done(result: Result<()>) -> Result<Value> {
 impl Desk {
     pub(super) fn command(self: &Arc<Self>, v: Value) -> Result<Value> {
         let cmd = v["cmd"].as_str().context("Missing command")?;
-        // The rest of the desk stays with the DJ during a control check.
-        if matches!(
-            cmd,
-            "devices" | "midi_patch" | "midi_options" | "learn" | "unbind"
-        ) {
-            ensure!(!self.midi.checking(), "Finish checking controls first");
-        }
+        self.check_controller_access(cmd)?;
         match cmd {
             "snapshot" => Ok(self.snapshot(v["navigation"] == true)),
-            "control" => {
-                let approval = ShareOnce::requested(&v)?;
-                let change = field(&v, "change")?;
-                done(self.smart_load(&v, || self.control_in(change, approval)))
-            }
+            "control" => self.control_command(&v),
             "play_all" => done(self.core.play_all(self.as_ref(), &v)),
+            "mix_pair" => done(self.core.mix_pair(self.as_ref(), &v)),
+            "stop_all" => done(self.core.stop_all(self.as_ref(), &v)),
             "phones" => done(self.phones(v)),
             "voice_key" => self.voice_key(v.get("key"), v["anywhere"] == true),
             "shown" => self.shown_command(&v),
@@ -43,6 +35,23 @@ impl Desk {
             _ if cmd.starts_with("qa_") => self.rehearsal_command(cmd, &v),
             _ => self.playback_command(cmd, &v),
         }
+    }
+
+    fn control_command(self: &Arc<Self>, v: &Value) -> Result<Value> {
+        let approval = ShareOnce::requested(v)?;
+        let change = field(v, "change")?;
+        done(self.smart_load(v, || self.control_in(change, approval)))
+    }
+
+    fn check_controller_access(&self, cmd: &str) -> Result<()> {
+        // The rest of the desk stays with the DJ during a control check.
+        if matches!(
+            cmd,
+            "devices" | "midi_patch" | "midi_options" | "learn" | "unbind"
+        ) {
+            ensure!(!self.midi.checking(), "Finish checking controls first");
+        }
+        Ok(())
     }
 
     // Polled throughout a call. Releasing Talk must never wait for a file or device.
@@ -117,6 +126,8 @@ impl Desk {
                 Ok(Value::Null)
             }
             "native_resolve" => self.resolve_native(v),
+            #[cfg(windows)]
+            "reveal_track" => self.reveal_track(&field::<String>(v, "id")?, v["epoch"].as_u64()),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
             | "track_tags" | "cues" | "pads" | "bank" | "pad" => self.library_request(cmd, v),
             #[cfg(windows)]

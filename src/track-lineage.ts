@@ -1,4 +1,5 @@
 import type { Song } from "./api";
+import { displayed } from "./display-credits.ts";
 
 export type TrackVersion = {
   kind: string;
@@ -212,7 +213,8 @@ const cache = new WeakMap<
     value: TrackLineage;
   }
 >();
-export function lineageOf(song: Input): TrackLineage {
+export function lineageOf(input: Input): TrackLineage {
+  const song = displayed(input);
   const { artist, title, path } = song,
     mix = song.meta?.Mix,
     remixer = song.meta?.Remixer;

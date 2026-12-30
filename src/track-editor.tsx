@@ -650,6 +650,7 @@ export function Edit({
 
   async function save(mode?: "align" | "keep") {
     if (busy || info.busy || awaiting) return;
+    if (info.keyError) return;
     if (info.dirty && !info.valid) {
       showInfo(true);
       return warn("Check the track title, artist and genres.");
@@ -792,9 +793,9 @@ export function Edit({
             />
           )}
         </div>
-        {error && (
+        {(info.keyError || error) && (
           <div role="alert" className="bad">
-            {error}
+            {info.keyError || error}
           </div>
         )}
       </form>
@@ -849,7 +850,7 @@ export function Edit({
           className="primary"
           form="editor-form"
           data-id="saveEdit"
-          disabled={busy || awaiting}
+          disabled={busy || awaiting || !!info.keyError}
         >
           Save grid & cues
         </button>

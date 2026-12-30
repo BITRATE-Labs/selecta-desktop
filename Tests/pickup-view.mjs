@@ -95,7 +95,59 @@ try {
     })()`);
     assert.ok(pixels >= 16, mode + " visible at the physical depth");
   }
-  await e('document.querySelector("#beatTools").hidePopover()');
+  await e(`snap.view.board.beat_fx = {
+    effect: 0, target: 1, step: 3, depth: 0.42, on: true, elapsed: 0
+  }; snap.beat_fx_bpm = 174; snap.token++`);
+  await until(
+    'document.querySelector(".fxLevel output")?.textContent === "42%"',
+  );
+  const readFx = (q, property) =>
+    e(`document.querySelector('#beatTools ${q}').${property}`);
+  assert.equal(await readFx("[data-id=beat-on]", "ariaPressed"), "true");
+  assert.equal(
+    await readFx("[data-id=beat-select]", "selectedOptions[0].label"),
+    "Low Cut Echo",
+  );
+  assert.equal(
+    await readFx(
+      ".fxChoice label:last-child select",
+      "selectedOptions[0].label",
+    ),
+    "Deck 2",
+  );
+  assert.equal(await readFx(".fxClock strong", "textContent"), "172 ms");
+  assert.equal(await readFx(".fxClock small", "textContent"), "174 BPM");
+  assert.equal(await readFx(".fxPickup", "textContent"), "Instant · Knob 70%");
+  assert.equal(
+    await readFx(".depth .rotor", 'getAttribute("aria-valuenow")'),
+    "0.42",
+  );
+  assert.ok(
+    await readFx(
+      ".fxLevel output",
+      "checkVisibility({ opacityProperty: true, visibilityProperty: true })",
+    ),
+  );
+  await shot("beat-fx");
+  const size = () => e('document.querySelector("#beatTools").offsetHeight');
+  const height = await size();
+  await e('snap.midi_positions["mix.beatdepth"].value=0.42; snap.token++');
+  await until('!document.querySelector("#beatTools .fxPickup")');
+  assert.equal(await size(), height);
+  await e("snap.pads.beat_blocked=true; snap.token++");
+  await until('!!document.querySelector("#beatTools .fxBlocked")');
+  await call("Emulation.setDeviceMetricsOverride", {
+    width: 1060,
+    height: 650,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await until(
+    'document.querySelector("#beatTools").getBoundingClientRect().bottom <= innerHeight',
+  );
+  await shot("beat-fx-compact");
+  await e('document.querySelector("#beatTools .modalDismiss").click()');
+  await until('!document.querySelector("#beatTools:popover-open")');
   await e(
     'snap.midi_positions["b.fader"]={...waiting,pickup:"zero"};snap.token++',
   );

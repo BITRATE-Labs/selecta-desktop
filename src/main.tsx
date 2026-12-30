@@ -77,6 +77,8 @@ function viewMenu(
   { view: mode, layout, patch, preset, selectPreset, selectView }: ViewControl,
   show: ShowPanel,
   preferences: Preferences,
+  cloudOpen: boolean,
+  toggleLibrary: () => void,
 ): Items {
   const review = s.review;
   const viewChoices: View[] = ["stack", "mix", "browse"];
@@ -108,9 +110,9 @@ function viewMenu(
     })),
     {
       name: "Library",
-      selected: layout.library,
+      selected: layout.library && !cloudOpen,
       unavailable: !!review,
-      run: () => patch({ library: !layout.library }),
+      run: toggleLibrary,
     },
     {
       name: layout.locked ? "Unlock layout sizes" : "Lock layout sizes",

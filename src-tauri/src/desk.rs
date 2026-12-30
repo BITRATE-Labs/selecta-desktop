@@ -244,7 +244,7 @@ pub struct Desk {
     phrase_lines: Mutex<[selecta_desk::catalog::PhraseLines; DECKS]>,
     /// Those that only gave a linked row the identity of its file.
     opened: AtomicU64,
-    last_placement: Mutex<Option<(u64, String)>>,
+    last_placement: Mutex<Option<catalog::Placement>>,
 }
 // QueryPerformanceCounter spans processes. The isolated recorder reads the
 // same counter via Python's perf_counter_ns on Windows.

@@ -22,6 +22,9 @@ row to the agent's command check at Full and fails when the answer differs.
 | `control` | route | `POST /do` and `POST /load` send engine changes (Play). |
 | `phones` | route | `POST /do` named command: cue, master, sample, blend, level. |
 | `midi_view` | route | `POST /do` named command: quantize per deck. |
+| `stop_all` | full | `POST /do` at Full with `decks` as `[side, id, revision]` triples. `sampler` also stops pads. `unload` ejects instead. |
+| `mix_pair` | full | `POST /do` with two `[side, id, revision]` entries in `decks`. For `action: "bass"` specify `on` and optionally `next_beat`. For a solo `fade` pass both current faders in `before` and both desired `levels`. |
+| `reveal_track` | full | `POST /do` with a local library row ID to select its file in Explorer. Pass `epoch` for a linked library row. |
 | `play_all` | full | `POST /do` at Full with the side, track ID and revision of each ready deck. |
 | `dual` | route | `POST /do` named command. |
 | `snapshot` | route | `GET /state` reads the same desk without draining the screen's levels. `POST /do` is refused. |

@@ -1,0 +1,75 @@
+.inputCurve {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 6px;
+}
+.curveTop,
+.curveBottom,
+.curveTop [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.curveTop strong,
+.curveBottom output {
+  margin-right: auto;
+}
+.curveBottom output {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.curveTop button[aria-pressed="true"] {
+  background: #193737;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.curvePlot {
+  position: relative;
+  height: clamp(118px, 11em, 195px);
+  background: #0d131b;
+  margin: 6px 12px;
+  outline: 1px solid var(--line);
+}
+.curvePlot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+dialog .curvePlot .curvePoint {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: none;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.curvePlot .curvePoint::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: #142932;
+}
+.curvePlot .curvePoint[data-fixed] {
+  cursor: default;
+  opacity: 1;
+}
+.curvePlot .curvePoint[data-fixed]::before {
+  border-radius: 2px;
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+}
+.curvePlot .curvePoint:is(:focus-visible, :hover, :active):enabled::before {
+  background: var(--accent);
+}

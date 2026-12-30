@@ -229,12 +229,7 @@ export function PerformancePads({
   return (
     <div
       data-pointer-group="pads"
-      style={
-        {
-          "--pad-count": visible.length,
-          "--bank-width": 33 + Math.max(0, visible.length - 4) * 6.75 + "rem",
-        } as CSSProperties
-      }
+      style={{ "--pad-count": visible.length } as CSSProperties}
       className={"bank " + bank + (shifted ? " shifted" : "")}
       onContextMenu={(e) => {
         e.stopPropagation();

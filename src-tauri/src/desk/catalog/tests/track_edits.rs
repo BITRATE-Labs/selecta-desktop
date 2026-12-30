@@ -418,12 +418,26 @@ fn live_load_rechecks_the_target_and_resolves_the_file_before_muting() -> Result
     row.replace_before = Some(d.rev + 1);
     assert!(desk.control(row).is_err());
     row.replace_before = Some(d.rev);
+    let mut automatic = row;
+    automatic.off_master_only = true;
+    automatic.mute_on_load = false;
+    assert!(desk.control(automatic).is_err());
+    assert!(current().playing && current().fader > 0.);
     let mut missing = row;
     missing.id = Id([77; 32]);
     assert!(desk.control(missing).is_err());
     assert!(current().playing && current().fader > 0.);
     desk.control(row)?;
     wait(&|| current().rev > d.rev && current().ready());
+    assert!(!current().playing);
+    assert_eq!(current().fader, 0.);
+
+    let loaded = current();
+    desk.control(Change::new(0, Op::Play, 0.).on(&loaded))?;
+    wait(&|| current().playing);
+    automatic.replace_before = Some(loaded.rev);
+    desk.control(automatic)?;
+    wait(&|| current().rev > loaded.rev && current().ready());
     assert!(!current().playing);
     assert_eq!(current().fader, 0.);
 

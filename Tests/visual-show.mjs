@@ -357,10 +357,13 @@ assert.deepEqual(
 assert.equal(hasWebcam(booth), true);
 assert.equal(hasWebcam(orbit), false);
 assert.equal(hasWebcam(undefined), false);
-for (const kind of ["webcam", "window"]) {
+for (const kind of ["webcam", "window", "spout"]) {
   const visible = { zones: [{ id: "laptop", content: kind }] };
   const hidden = { zones: [{ ...visible.zones[0], bypassed: true }] };
   assert.equal(introducesCapture(visible, hidden, kind), true);
+  const transparent = { zones: [{ ...visible.zones[0], opacity: 0 }] };
+  assert.equal(introducesCapture(visible, transparent, kind), true);
+  assert.equal(introducesCapture(transparent, visible, kind), false);
   assert.equal(introducesCapture(hidden, undefined, kind), true);
   assert.equal(introducesCapture(hidden, visible, kind), false);
   assert.equal(introducesCapture(hidden, hidden, kind), false);

@@ -153,12 +153,8 @@ try {
 
   // A fresh profile can create its first playlist in Selecta.
   await open("");
-  same(await row(), []);
-  same(
-    await e(`document.querySelector("#sources-0 .listHeading").textContent`),
-    "Playlists",
-  );
-  same(await rows(), ["Selecta | 0"]);
+  same(await row(), ["you", "history"]);
+  same(await rows(2), ["Selecta | 0", "History"]);
   await click('#sources-0 [data-section="you"]');
   await until('!!document.querySelector("[data-id=playlist-name]")');
 
@@ -188,6 +184,18 @@ try {
   await burst(["backview"], ["backview"]);
   same(await driven("controllerPane"), "0");
   await selectionOutline(edge.page, ".shelf.controllerPane");
+  await burst(["backview"], ["backview"], ["browse"]);
+  same(await driven("controllerPane"), "1");
+  await knob("browsepress");
+  same(await driven("controllerTree"), "1");
+  await burst(["browsepress"], ["browsepress"]);
+  same(await e("!!document.querySelector('[data-pane=\"1\"] .search')"), true);
+  same(await e("sent.some(r=>r.change?.op==='select')"), false);
+  same(await e("document.querySelectorAll('.shelf').length"), 2);
+  await knob("view");
+  await until("!document.querySelector('.shelf')");
+  await knob("browsepress");
+  await until("document.querySelectorAll('.shelf').length===2");
   await sourceOption(true);
   await open(linked);
   await click('#sources-0 [data-section="xml"]');
@@ -221,22 +229,22 @@ try {
   await knob("backview");
   same([await driven("controllerSources"), await at()], ["0", "beatport"]);
   await knob("browse", 8);
-  same(await at(), "paths");
+  same(await at(), "history");
   await burst(["backview"], ["browse"]);
   same(await driven("controllerPane"), "1");
-  await knob("load");
+  await knob("browsepress");
   same(await driven("controllerSources"), "1");
   await knob("load");
   same(await driven("controllerTree"), "1");
-  // No extra level in a pane without a source row.
+  // History is available even with no local playlists.
   await open("");
-  await burst(["backview"], ["backview"]);
+  await burst(["backview"], ["backview"], ["backview"]);
   same(await driven("controllerPane"), "0");
   await sourceOption(false);
 
   // Alone: every playlist of the DJ's own, then the next source.
   await open(linked);
-  same(await row(), ["you", "xml", "beatport", "paths"]);
+  same(await row(), ["you", "xml", "beatport", "paths", "history"]);
   same(await at(), "you");
   const all = await rows();
   same(all.slice(0, 4), [
@@ -309,7 +317,7 @@ try {
   await branch("Month 0");
   await branch("Year 0");
   await scrolled(1e6);
-  same(await at(), "paths");
+  same(await at(), "history");
   await scrolled(0);
   same(await at(), "you");
   // The list slides into place, unless the DJ wants no motion.
@@ -360,8 +368,10 @@ try {
     `document.querySelector('#sources-0 .sourceRow [aria-pressed="true"]').focus()`,
   );
   await press("ArrowLeft");
+  same(await at(), "history");
+  same(await e("document.activeElement.dataset.pick"), "history");
+  await press("ArrowLeft");
   same(await at(), "paths");
-  same(await e("document.activeElement.dataset.pick"), "paths");
   // With text in it, the arrows belong to the text.
   await type("fri");
   await press("ArrowRight");
@@ -440,7 +450,7 @@ try {
   await width(200);
   same(await row(), [
     ...["you", alex, "room-dj:dj-3:Mira", jonas],
-    ...["xml", "beatport", "paths"],
+    ...["xml", "beatport", "paths", "history"],
   ]);
   same((await rows()).slice(14, 18), [
     ...["Requests", "A | Alex | 17", "All tracks", "Warm up"],
@@ -587,11 +597,11 @@ try {
   await until("lent.length===0");
   await width(460);
   const keys = await row();
-  same(keys.length, 16);
+  same(keys.length, 17);
   const art = await e(
     `[...document.querySelectorAll("#sources-0 .sourceRow button svg")].map(s=>s.innerHTML)`,
   );
-  same([art.length, new Set(art).size], [15, 15]);
+  same([art.length, new Set(art).size], [16, 16]);
   same(
     await e(
       `document.querySelectorAll('#sources-0 [data-pick="you"][aria-label="Selecta"] [data-mark="selecta"] rect').length`,

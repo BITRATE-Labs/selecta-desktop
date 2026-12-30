@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canReanalyze, reanalysisStatus } from "../src/reanalysis.ts";
+import {
+  canReanalyze,
+  canRevealTrack,
+  reanalysisStatus,
+} from "../src/reanalysis.ts";
 import { gridHint } from "../src/room-cues.ts";
 
 const song = {
@@ -12,6 +16,33 @@ const song = {
   meta: { GridAnalysis: "uncertain-v2" },
 };
 const lib = { demos: [], practice: [] };
+
+test("File Explorer accepts imported and linked files, never a remote or missing copy", () => {
+  assert.ok(canRevealTrack(song, lib));
+  assert.ok(
+    canRevealTrack({ ...song, vaulted: true, privateTrack: true }, lib),
+  );
+  assert.ok(
+    canRevealTrack(
+      { ...song, id: "linked", nativeRow: "linked", source: {} },
+      lib,
+    ),
+  );
+  for (const change of [
+    { id: "ref:beatport:1" },
+    { path: "" },
+    { unavailable: "missing" },
+    { remote: true },
+    { away: "elsewhere" },
+    { supplier: "remote" },
+    { room_row: "row" },
+    { vaultEntry: "online" },
+    { friendPlay: {} },
+  ])
+    assert.equal(canRevealTrack({ ...song, ...change }, lib), false);
+  for (const source of ["demos", "practice"])
+    assert.equal(canRevealTrack(song, { ...lib, [source]: [song.id] }), false);
+});
 
 test("only an owned local recording can request reanalysis", () => {
   assert.ok(canReanalyze(song, lib));
@@ -35,7 +66,7 @@ test("only an owned local recording can request reanalysis", () => {
 
 test("a tempo tag cannot mask a missing beatgrid or an uncertain result", () => {
   const status = (row) => reanalysisStatus(row, false, false, false);
-  for (const GridAnalysis of ["uncertain", "uncertain-v2"]) {
+  for (const GridAnalysis of ["uncertain", "uncertain-v2", "uncertain-v3"]) {
     const tagged = { ...song, meta: { GridAnalysis } };
     assert.match(status(tagged), /Tempo only.*uncertain.*Grid & cues/);
     assert.equal(status(tagged), gridHint(tagged, false));

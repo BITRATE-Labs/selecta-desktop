@@ -1,7 +1,10 @@
+import { createPortal } from "react-dom";
+import { Pop } from "./pop";
+import { DeckAllocation } from "./room-deck-options";
 import { RoomVisibility } from "./room-visibility";
 import { myRoomTheme } from "./theme-session";
 import { useEffect, useRef, useState } from "react";
-import { send, type Library, type Snapshot } from "./api";
+import { complain, send, type Library, type Snapshot } from "./api";
 import { savedName } from "./name-step";
 import { setupHistory } from "./first-run";
 import { djName, nameLimit } from "./shell-rules";
@@ -30,6 +33,8 @@ function defaults(): Preset {
     autoApprove: false,
     openControl: false,
     splitDecks: false,
+    defaultDecks: 4,
+    maxDecks: 4,
     allowCursors: getSetting("room.allowCursors"),
     reactions: true,
   };
@@ -62,58 +67,75 @@ function Editor({
   initial,
   enabled = true,
   close,
+  saved,
 }: {
   initial: Preset;
   enabled?: boolean;
   close?: () => void;
+  saved?: () => void;
 }) {
   const [p, set] = useState(initial);
   const [on, enable] = useState(enabled);
   const [persisted, setPersisted] = useState(enabled);
+  const [saving, wait] = useState(false);
   const [status, report] = useState("");
   const valid = readPreset(p);
   async function save() {
-    if (on && !valid) return;
+    if (saving || (on && !valid)) return;
+    wait(true);
     try {
       setSetting("room.startup", on ? valid : null);
       await settingsSaved();
+      if (saved) {
+        saved();
+        return;
+      }
       setPersisted(on);
       report(on ? "Startup room saved" : "Selecta will open solo");
     } catch {
       report("Could not save startup settings.");
+    } finally {
+      wait(false);
     }
   }
   return (
-    <div className="startupEditor" onChange={() => report("")}>
+    <fieldset
+      className="startupEditor startOptions"
+      onChange={() => report("")}
+      disabled={saving}
+    >
       {!close && (
-        <label>
-          Start a room when Selecta opens
+        <label className="check">
           <input
             type="checkbox"
             checked={on}
             onChange={(e) => enable(e.target.checked)}
           />
+          Start a room when Selecta opens
         </label>
       )}
       {on && (
         <>
-          <label>
-            DJ name
-            <input
-              maxLength={nameLimit}
-              value={p.dj}
-              onChange={(e) => set({ ...p, dj: e.target.value })}
-            />
-          </label>
-          <label>
-            Room name
-            <input
-              maxLength={nameLimit}
-              value={p.name}
-              onChange={(e) => set({ ...p, name: e.target.value })}
-            />
-          </label>
+          <div className="startupNames">
+            <label>
+              DJ name
+              <input
+                maxLength={nameLimit}
+                value={p.dj}
+                onChange={(e) => set({ ...p, dj: e.target.value })}
+              />
+            </label>
+            <label>
+              Room name
+              <input
+                maxLength={nameLimit}
+                value={p.name}
+                onChange={(e) => set({ ...p, name: e.target.value })}
+              />
+            </label>
+          </div>
           <RoomVisibility
+            prefix="startup"
             listed={p.listed}
             change={(listed) => set({ ...p, listed })}
           />
@@ -135,14 +157,6 @@ function Editor({
             </select>
           </label>
           <label>
-            Assign decks to each DJ on join
-            <input
-              type="checkbox"
-              checked={!!p.splitDecks}
-              onChange={(e) => set({ ...p, splitDecks: e.target.checked })}
-            />
-          </label>
-          <label>
             Deck control
             <select
               value={p.openControl ? "all" : "assigned"}
@@ -154,55 +168,69 @@ function Editor({
               <option value="all">All decks</option>
             </select>
           </label>
-          <label>
-            Offer my theme to guests
+          <label className="check">
             <input
               type="checkbox"
-              checked={!!p.offerTheme}
-              onChange={(e) => set({ ...p, offerTheme: e.target.checked })}
+              data-id="startup-splitDecks"
+              checked={!!p.splitDecks}
+              onChange={(e) =>
+                set({
+                  defaultDecks: 4,
+                  maxDecks: 4,
+                  ...p,
+                  splitDecks: e.target.checked,
+                })
+              }
             />
+            Assign decks to each DJ on join
           </label>
-          <label>
-            Ask joining DJs to share their libraries
-            <input
-              type="checkbox"
-              checked={!!p.askLibrary}
-              onChange={(e) => set({ ...p, askLibrary: e.target.checked })}
+          {p.splitDecks && (
+            <DeckAllocation
+              prefix="startup"
+              value={p}
+              change={(next) => set({ ...p, ...next })}
             />
-          </label>
-          <label>
-            Allow room cursors
-            <input
-              type="checkbox"
-              checked={p.allowCursors ?? true}
-              onChange={(e) => set({ ...p, allowCursors: e.target.checked })}
-            />
-          </label>
-          <label>
-            Allow reactions
-            <input
-              type="checkbox"
-              checked={p.reactions}
-              onChange={(e) => set({ ...p, reactions: e.target.checked })}
-            />
-          </label>
+          )}
+          {(
+            [
+              ["offerTheme", "Offer my theme to guests"],
+              ["askLibrary", "Ask joining DJs to share their libraries"],
+              ["allowCursors", "Allow room cursors"],
+              ["reactions", "Allow reactions"],
+            ] as const
+          ).map(([key, label]) => (
+            <label className="check" key={key}>
+              <input
+                type="checkbox"
+                checked={p[key] ?? key === "allowCursors"}
+                onChange={(e) => set({ ...p, [key]: e.target.checked })}
+              />
+              {label}
+            </label>
+          ))}
           {p.autoApprove && <ShareWarning />}
         </>
       )}
       {(on || persisted || status) && (
         <div className="settingsActions">
-          <button type="button" disabled={on && !valid} onClick={save}>
-            {on ? "Save startup room" : "Save"}
-          </button>
+          {status && <span role="status">{status}</span>}
           {close && (
-            <button type="button" onClick={close}>
-              Close
+            <button type="button" className="bare" onClick={close}>
+              Cancel
             </button>
           )}
-          <span role="status">{status}</span>
+          <button
+            type="button"
+            className="primary"
+            data-id="save-startup-room"
+            disabled={on && !valid}
+            onClick={save}
+          >
+            {on ? "Save startup room" : "Save"}
+          </button>
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 export function StartupSettings() {
@@ -217,20 +245,37 @@ export function SaveStartupRoom({
   name: string;
 }) {
   const [edit, set] = useState(false);
-  return edit ? (
-    <Editor
-      initial={{
-        ...defaults(),
-        ...listing,
-        dj: name,
-        name: listing.name || name,
-      }}
-      close={() => set(false)}
-    />
-  ) : (
-    <button type="button" className="bare" onClick={() => set(true)}>
-      Save as startup room
-    </button>
+  const close = () => set(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="bare"
+        data-id="edit-startup-room"
+        onClick={() => set(true)}
+      >
+        Save as startup room
+      </button>
+      {edit &&
+        createPortal(
+          <Pop title="Startup room" close={close} scrollBody>
+            <Editor
+              initial={{
+                ...defaults(),
+                ...listing,
+                dj: name,
+                name: listing.name || name,
+              }}
+              close={close}
+              saved={() => {
+                close();
+                complain("Startup room saved");
+              }}
+            />
+          </Pop>,
+          document.body,
+        )}
+    </>
   );
 }
 

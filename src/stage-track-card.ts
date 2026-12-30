@@ -23,7 +23,14 @@ function wrap(ctx: Ctx, text: string, width: number, count: number) {
     const prefix = chars.slice(0, lo).join("");
     const space =
       rest[prefix.length] === " " ? prefix.length : prefix.lastIndexOf(" ");
-    const end = space > 0 ? space : prefix.length;
+    // Keep the mix name together when it fits on the next line.
+    const group = Math.max(prefix.lastIndexOf(" ("), prefix.lastIndexOf(" ["));
+    const end =
+      group > 0 && ctx.measureText(rest.slice(group + 1)).width <= width
+        ? group
+        : space > 0
+          ? space
+          : prefix.length;
     result.push(rest.slice(0, end));
     rest = rest.slice(end).trimStart();
   }
@@ -33,7 +40,7 @@ function wrap(ctx: Ctx, text: string, width: number, count: number) {
 
 type Lines = { rows: string[]; size: number };
 const cached = new WeakMap<Ctx, Map<string, Lines>>();
-function headline(
+export function headline(
   ctx: Ctx,
   text: string,
   width: number,

@@ -13,6 +13,7 @@ import { visualsName } from "./visuals-text";
 import { MonitorPicker, showsProgram, WaveMonitor } from "./desk-monitor";
 import { ProgramMonitor } from "./visual-outputs";
 import { validMedia } from "./visual-show";
+import { StopSpout } from "./spout-controls";
 import { CameraButton, CameraProblem } from "./camera-controls";
 import { browserCapture, hasCapture } from "./visual-capture";
 import { useVisuals, type VisualDesk } from "./visuals-control";
@@ -70,6 +71,7 @@ function Take({ desk }: { desk: VisualDesk }) {
     draft,
     newWindow,
     newWebcam,
+    newSpout,
     publish,
     stopAuto,
     warn,
@@ -113,10 +115,12 @@ function Take({ desk }: { desk: VisualDesk }) {
     <button
       type="button"
       className="vjTake"
-      data-agent-secret={desk.listener.pending || undefined}
+      data-agent-secret={desk.listener.pending || newSpout(draft) || undefined}
       disabled={!active}
       onClick={(e) => {
         stopAuto();
+        if (newSpout(draft) && !e.nativeEvent.isTrusted)
+          return warn("Choose Take to show the Spout input.");
         if (newWebcam(draft) && !e.nativeEvent.isTrusted)
           return warn("A webcam layer needs your own Take.");
         void publish(draft);
@@ -127,7 +131,9 @@ function Take({ desk }: { desk: VisualDesk }) {
         ? "Take & share window"
         : newWebcam(draft)
           ? "Take & show webcam"
-          : "Take"}
+          : newSpout(draft)
+            ? "Take & show Spout"
+            : "Take"}
     </button>
   );
 }
@@ -238,6 +244,7 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
       </select>
       <span className="vjStatus" />
       <CameraButton />
+      <StopSpout />
       <StopSharing desk={desk} />
       {open && !obs && <StreamAlert />}
       <button disabled={!canUndo} onClick={undo}>
@@ -465,6 +472,7 @@ export function Visuals({
           document.body,
         )}
       {!open && <CameraButton />}
+      {!open && <StopSpout />}
       {!open && <StopSharing desk={desk} />}
       {loaded && !open && (
         <div className="vjQuick">

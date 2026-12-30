@@ -73,6 +73,19 @@ try {
   await delay(100);
   const before = await e("libraryState()");
   assert.ok(before[1] > 0 && before[2]);
+  const tabs = () =>
+    e('["toggleLibrary","toggleCloud"].map(id=>el(id)?.ariaPressed)');
+  assert.deepEqual(await tabs(), ["true", "false"]);
+  await e(
+    'window.dialogsWhileSwitching=[];new MutationObserver(changes=>{for(const c of changes)for(const n of c.addedNodes)if(n.matches?.("dialog"))dialogsWhileSwitching.push(n.outerHTML.slice(0,80))}).observe(document.body,{childList:true,subtree:true})',
+  );
+  await click("toggleCloud");
+  await until('!!q(".cloudLibrary") && !!el("cloud-show-0")');
+  assert.deepEqual(await tabs(), ["false", "true"]);
+  await click("toggleLibrary");
+  await until('!q(".cloudLibrary") && !q(".paneGrid").inert');
+  assert.deepEqual(await e("libraryState()"), before);
+  assert.deepEqual(await tabs(), ["true", "false"]);
   await click("cloud-playlists");
   await until('!!el("cloud-show-0")');
   assert.ok(
@@ -127,6 +140,20 @@ try {
   await click("vault-activity");
   await click("vault-browse-tracks");
   await until('!q(".cloudLibrary") && !!q(".vaultBar")');
+  await click("toggleLibrary");
+  await until('!q(".crate")');
+  assert.deepEqual(await tabs(), ["false", "false"]);
+  await click("toggleCloud");
+  await until('!!q(".crate > .cloudLibrary")');
+  assert.deepEqual(await tabs(), ["false", "true"]);
+  await click("toggleCloud");
+  await until('!q(".crate")');
+  assert.deepEqual(await tabs(), ["false", "false"]);
+  await click("vault-activity");
+  await until('!!q(".crate > .cloudLibrary")');
+  await click("toggleLibrary");
+  await until('!!q(".paneGrid") && !q(".cloudLibrary")');
+  assert.deepEqual(await e("dialogsWhileSwitching"), []);
   assert.ok(await e("snap.view.board.decks[0].playing"));
   assert.deepEqual(await e("unexpected"), []);
   assert.deepEqual(edge.logs, []);

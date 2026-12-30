@@ -12,15 +12,10 @@ import { songMap, type Snapshot, type Library, send, complain } from "../api";
 import { reconcilePlays } from "../music";
 import { browse } from "../rekordbox";
 import { withTrackTags } from "../track-tags";
-import { placedRows } from "../library-notes";
+import { updatedPlaylists, type Placement } from "../library-notes";
 import { useEnrichment } from "../enrichment";
 import { applyTags, readTags, linkedTags, type LocalTags } from "../local-tags";
 import type { RefObject } from "react";
-
-type Placement = {
-  generation: number;
-  placement: Parameters<typeof placedRows>[1];
-};
 
 function savedTags() {
   try {
@@ -59,27 +54,6 @@ export function useLibrary() {
   return { lib, rawLibrary, library, setTags };
 }
 
-function applies(
-  base: Library,
-  response: Library | Placement,
-): response is Placement {
-  if (
-    !("placement" in response) ||
-    base.generation === undefined ||
-    response.generation !== base.generation + 1
-  )
-    return false;
-  const { key, ids } = response.placement;
-  const prior = base.catalog?.playlists.find((l) => l.key === key);
-  if (!prior) return false;
-  // The last occurrence of a remote reference may have left the library.
-  const songs = songMap(base.songs);
-  return (
-    prior.ids.every((id) => !songs.get(id)?.unavailable) &&
-    ids.every((id) => songs.has(id))
-  );
-}
-
 export function useLibraryRead(
   { rawLibrary, library }: ReturnType<typeof useLibrary>,
   latest: RefObject<Snapshot | undefined>,
@@ -101,15 +75,15 @@ export function useLibraryRead(
         base.catalog ? { since: base.generation } : {},
       );
       if (serial !== request.current) return;
-      if (applies(base, response)) {
+      const playlists =
+        "placement" in response && updatedPlaylists(base, response);
+      if (playlists) {
         library((prev) => ({
           ...prev,
           generation: response.generation,
           catalog: {
             ...base.catalog!,
-            playlists: base.catalog!.playlists.map((l) =>
-              placedRows(l, response.placement),
-            ),
+            playlists,
           },
         }));
         return;

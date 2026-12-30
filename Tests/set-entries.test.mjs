@@ -6,7 +6,12 @@ import {
   sustainedMix,
 } from "../src/set-entries.ts";
 import { SessionLoads } from "../src/session-loads.ts";
-import { initialSet, readSets, saveSet } from "../src/set-history.ts";
+import {
+  initialSet,
+  previewFullRecording,
+  readSets,
+  saveSet,
+} from "../src/set-history.ts";
 import { labelSet } from "../src/session-label.ts";
 
 const hz = 48000;
@@ -20,6 +25,27 @@ const span = (id, start, end, side = 0, bars) => ({
 const full = { start: 0, end: 7200 * hz };
 const ids = (rows) => rows.map((row) => row.id);
 
+test("A stray Performance interval previews the whole mix without rewriting a deliberate clip", () => {
+  const mix = Array.from({ length: 15 }, (_, i) =>
+    span(String(i), i * 90, i * 90 + 92, i % 2, 50),
+  );
+  const tiny = {
+    mode: "Performance",
+    frames: 1400 * hz,
+    start: 400 * hz,
+    end: 404 * hz,
+    edge: 30,
+    accepted: [],
+  };
+  assert.equal(previewFullRecording(tiny, mix), true);
+  assert.equal(previewFullRecording({ ...tiny, automatic: true }, mix), true);
+  assert.equal(previewFullRecording({ ...tiny, automatic: false }, mix), false);
+  assert.equal(previewFullRecording({ ...tiny, verified: [4] }, mix), false);
+  assert.equal(previewFullRecording({ ...tiny, accepted: ["a"] }, mix), false);
+  assert.equal(previewFullRecording({ ...tiny, mode: "Practice" }, mix), false);
+  assert.equal(previewFullRecording(tiny, mix.slice(0, 2)), false);
+  assert.equal(previewFullRecording({ ...tiny, end: 1200 * hz }, mix), false);
+});
 test("Count musical bars on Master, including Sync and a partial trim", () => {
   const passages = [
     span("fast", 0, 1.33, 0, 1),

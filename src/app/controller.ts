@@ -27,7 +27,8 @@ function browse(
 ) {
   if (!api) patch({ library: true }, true);
   else if (op === "browse") api.encoder(value);
-  else if (op === "backview") api.folders();
+  else if (op === "backview" || op === "browsepush") api.folders();
+  else if (op === "browsepress") api.press();
   else api.stepPane(op === "nextpane" ? 1 : -1);
 }
 
@@ -66,10 +67,11 @@ function pressDeck(
   side: Side,
   api: BrowserApi | null,
   actions: Actions,
+  state: Snapshot,
   patch: DeskView["patch"],
 ) {
   const track = api?.press(side);
-  if (track) actions.load(side, track);
+  if (track) actions.load(side, track, state);
   else if (!api) patch({ library: true }, true);
 }
 
@@ -107,7 +109,9 @@ type Actions = {
   load: (
     side: Side,
     track: NonNullable<ReturnType<BrowserApi["press"]>>,
+    state: Snapshot,
   ) => void;
+  navigateLoad: (command: Navigation, state: Snapshot) => boolean;
   bass: () => void;
   snap: RefObject<SnapGesture | undefined>;
 };
@@ -144,6 +148,7 @@ export function useController(
           continue;
         const { op, side } = command,
           api = browser.current;
+        if (actions.navigateLoad(command, state)) continue;
         // While browsing the cloud there is no visible local selection to load.
         if (modal === "selecta" && op !== "smart_snap" && op !== "swap")
           continue;
@@ -151,11 +156,13 @@ export function useController(
           case "prevpane":
           case "nextpane":
           case "backview":
+          case "browsepush":
+          case "browsepress":
           case "browse":
             browse(command, api, view.patch);
             break;
           case "load":
-            pressDeck(side, api, actions, view.patch);
+            pressDeck(side, api, actions, state, view.patch);
             break;
           case "smart_snap":
             controllerSnap(command, state, actions);

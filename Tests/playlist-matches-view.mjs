@@ -24,6 +24,11 @@ const fixture =
  second.ids=[ids[3]];
  catalog.playlists.push({key:"mine-none",name:"For later",folder:[],ids:[]});
  catalog.linked.lists[1].ids = [ids[1]];
+ if(location.search.includes("pickerFit")) {
+   catalog.linked.lists[0].name = "The longest playlist name in the library " + "test ".repeat(60);
+   catalog.linked.lists[0].folder = ["Deeply nested folder ".repeat(8)];
+   catalog.linked.lists[0].ids = Array.from({length:1400},()=>ids[1]);
+ }
  const mark=(a,b,offMaster=false)=>[{id:ids[a],at:210},{id:ids[b],at:100,offMaster}];
  localStorage.setItem("selecta-mix-marks-v1",JSON.stringify([
    mark(0,4),mark(1,4),mark(2,4),mark(2,5),mark(2,5),mark(0,6,true),mark(3,7)
@@ -138,9 +143,132 @@ async function checkMatches() {
   await delay(240);
   assert.deepEqual(await e("matchesIn()"), list);
 }
-async function picker() {
+const openPicker = async () => {
   await click("[data-id=playlist-target]");
   await until("document.activeElement?.getAttribute('role')==='combobox'");
+};
+async function assertPickerFits() {
+  const geometry = await e(`(() => {
+    const dialog = document.querySelector("dialog[open]");
+    const find = (s) => dialog.querySelector(s);
+    const bounds = dialog.getBoundingClientRect();
+    const close = find(".modalDismiss").getBoundingClientRect();
+    const search = find(".playlistSearch input").getBoundingClientRect();
+    const options = find('[role=listbox]');
+    const row = options.querySelector('[role=option]').getBoundingClientRect();
+    const scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--text-scale'));
+    return {
+      right: Math.abs(bounds.right-close.right-dialog.clientLeft),
+      top: Math.abs(close.top-bounds.top-dialog.clientTop),
+      overflow: [dialog,find(".playlistChoices"),options].map(n=>n.scrollWidth-n.clientWidth),
+      heightOverflow:dialog.scrollHeight-dialog.clientHeight,
+      gutter: [search.left-bounds.left, bounds.right-search.right],
+      height:row.height/scale,
+      width:bounds.width,
+      rows:options.querySelectorAll('[role=option]').length,
+      body:options.clientHeight,
+      viewport:bounds.top>=0 && bounds.bottom<=innerHeight+1,
+      selected:find('[role=option][aria-current=true]')?.querySelector("b").innerText,
+    };
+  })()`);
+  assert.ok(geometry.right < 1 && geometry.top < 1, JSON.stringify(geometry));
+  assert.ok(
+    geometry.viewport && geometry.heightOverflow <= 1,
+    JSON.stringify(geometry),
+  );
+  assert.ok(
+    geometry.overflow.every((n) => n <= 1),
+    JSON.stringify(geometry),
+  );
+  assert.ok(
+    geometry.gutter.every((n) => n >= 10 && n <= 20),
+    JSON.stringify(geometry),
+  );
+  assert.ok(
+    geometry.height <= 33 && geometry.body >= 52 && geometry.width <= 510,
+    JSON.stringify(geometry),
+  );
+  assert.ok(
+    geometry.rows <= 12 && geometry.selected === "Friday night",
+    JSON.stringify(geometry),
+  );
+}
+
+async function clearActions() {
+  await forFirst();
+  await openPicker();
+  await call("Input.insertText", { text: "not in this library" });
+  await until("!!document.querySelector('.playlistChoices [role=status]')");
+  const clear = await e(`(()=>{
+    const n=document.querySelector('.playlistSearch button');
+    const rect=n.getBoundingClientRect();
+    const x=rect.x+rect.width/2, y=rect.y+rect.height/2;
+    return {hit:n.contains(document.elementFromPoint(x,y)),x,y};
+  })()`);
+  assert.ok(clear.hit, "search input covered the clear button");
+  for (const type of ["mousePressed", "mouseReleased"])
+    await call("Input.dispatchMouseEvent", {
+      type,
+      button: "left",
+      clickCount: 1,
+      x: clear.x,
+      y: clear.y,
+    });
+  await until(
+    "document.activeElement?.role==='combobox' && document.activeElement.value==='' && !!document.querySelector('.playlistChoices [aria-current=true]')",
+  );
+  await key("End", "End", 35);
+  await until(
+    "document.querySelector('.playlistChoices [aria-selected=true]')?.ariaPosInSet===document.querySelector('.playlistChoices [role=option]')?.ariaSetSize",
+  );
+  await key("Home", "Home", 36);
+  await until(
+    "document.querySelector('.playlistChoices [aria-selected=true]')?.ariaPosInSet==='1'",
+  );
+  await e("document.querySelector('dialog[open] .modalDismiss').click()");
+  await until(
+    "!document.querySelector('dialog[open]') && currentLabel()==='Friday night'",
+  );
+  await click("[data-id=clear-recommended-playlist]");
+  await until(
+    "!currentLabel() && by('[aria-label=\"Follow Master\"]').ariaPressed==='true'",
+  );
+  await forFirst();
+  await openPicker();
+  await e(
+    "document.querySelector('[data-id=clear-playlist-selection]').click()",
+  );
+  await until("!currentLabel() && !document.querySelector('dialog[open]')");
+  await forFirst();
+  await e("by('.search input').focus()");
+  await call("Input.insertText", { text: "no such track" });
+  await until("!by('.song') && !!by('.resetResults button:enabled')");
+  await click("[data-id=clear-filters-0]");
+  await until(
+    "!currentLabel() && by('.search input').value==='' && by('[data-id=clear-filters-0]').disabled && !!by('.song')",
+  );
+  assert.equal(await e("added.length"), 0);
+}
+async function pickerSizes() {
+  for (const [w, h, scale] of [
+    [1412, 1047, 125],
+    [760, 400, 225],
+    [1100, 720, 80],
+  ]) {
+    await size(w, h);
+    await navigate("library=42&playing&pickerFit&text=" + scale);
+    await until("window.runs&&!!by('[data-source=mine-1]')");
+    await forFirst();
+    await openPicker();
+    await shot("picker-" + scale);
+    await assertPickerFits();
+    await key("Escape", "Escape", 27);
+    await until("!document.querySelector('dialog[open]')");
+  }
+  await size(1100, 720);
+}
+async function picker() {
+  await openPicker();
   await call("Input.insertText", { text: "Warm up" });
   await until(
     "document.querySelectorAll('.playlistChoices [role=option]').length===1",
@@ -159,6 +287,8 @@ try {
   await checkMatches();
   await until("fits()");
   await shot("playlist");
+  await clearActions();
+  await forFirst();
   await click("[data-id=add-recommendation]");
   await until("added.length===1");
   assert.deepEqual(await e("added.map(({key,ids})=>[key,ids])"), [
@@ -192,6 +322,7 @@ try {
   await until("currentLabel() && fits()");
   await shot("narrow");
   assert.equal(await e('sent.some(r=>r.cmd==="control")'), false);
+  await pickerSizes();
   await largeLibrary();
   console.log(
     "Playlist matches, mix partners, filters, append, keyboard picker and return to Master passed",

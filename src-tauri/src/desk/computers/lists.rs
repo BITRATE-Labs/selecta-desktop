@@ -57,15 +57,7 @@ fn hex_key(key: &str) -> bool {
 fn native(key: &str) -> bool {
     key.strip_prefix("mine-").is_some_and(hex_key)
 }
-fn reference(id: &str) -> bool {
-    let Some(n) = id
-        .strip_prefix("ref:beatport:")
-        .or_else(|| id.strip_prefix("ref:soundcloud:"))
-    else {
-        return false;
-    };
-    (1..=19).contains(&n.len()) && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
-}
+use selecta_room::playlists::provider_reference as reference;
 fn source_id(s: &str) -> bool {
     notes::valid_key(s) && !s.contains(['\\', '/'])
 }

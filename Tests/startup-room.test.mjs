@@ -111,6 +111,33 @@ test("startup confirms automatic deck assignment before publishing", async () =>
   );
   assert.deepEqual(f.sent.slice(-2), ["split_decks", "listing"]);
 });
+test("new startup rooms require the requested assignment limit before listing", async () => {
+  const p = { ...preset, splitDecks: true, defaultDecks: 2, maxDecks: 4 };
+  assert.deepEqual(readPreset(p), p);
+  assert.equal(readPreset({ ...p, defaultDecks: 4, maxDecks: 2 }), null);
+  assert.equal(readPreset({ ...p, maxDecks: 3 }), null);
+  for (const confirmed of [false, true]) {
+    const f = fixture();
+    const apply = () =>
+      configureRoom(
+        p,
+        "expected",
+        async () => f.s,
+        async (change) => {
+          await f.change(change);
+          if (change.action === "split_decks") {
+            f.settings.split_decks = {};
+            assert.deepEqual(change.deck_limits, { default: 2, max: 4 });
+            if (confirmed) f.settings.deck_limits = change.deck_limits;
+          }
+        },
+        async () => {},
+      );
+    if (confirmed) await apply();
+    else await assert.rejects(apply(), /unconfirmed/);
+    assert.equal(f.sent.includes("listing"), confirmed);
+  }
+});
 test("a startup room waits for the offered palette before listing", async () => {
   const opts = { ...preset, offerTheme: true, askLibrary: true };
   assert.deepEqual(readPreset(opts), opts);

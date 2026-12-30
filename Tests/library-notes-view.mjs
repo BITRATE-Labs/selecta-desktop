@@ -1,3 +1,4 @@
+/* global window, Event, localStorage, structuredClone, process, console */
 // Real library rows, deck and settings in an isolated window with a fake desk.
 // Run after building the desktop frontend.
 import assert from "node:assert/strict";
@@ -27,6 +28,8 @@ function fixture() {
     wake();
   });
   let cat;
+  let createdAt;
+  window.libraryReads = { full: 0, delta: 0 };
   function saveNote(q) {
     ops.push(q);
     if (window.refuse) throw "Busy";
@@ -40,6 +43,19 @@ function fixture() {
     ops.push(q);
     const list = cat.playlists.find((l) => l.key === q.key);
     switch (q.action) {
+      case "create": {
+        const key = "mine-new";
+        cat.playlists.unshift({
+          key,
+          name: q.name,
+          ids: [],
+          rows: [],
+          folder: [],
+        });
+        createdAt = snap.generation;
+        edit();
+        return { created: key };
+      }
       case "remove_rows":
         for (const [index] of q.rows.toSorted(([i], [j]) => j - i)) {
           list.ids.splice(index, 1);
@@ -106,10 +122,24 @@ function fixture() {
       return null;
     }
     if (kind === "cues" && q.action === "note") return saveNote(q);
+    if (kind === "reveal_track") {
+      ops.push(q);
+      return null;
+    }
     if (kind === "playlist") return playlist(q);
+    if (kind === "library" && createdAt != null && createdAt === q.since) {
+      window.libraryReads.delta++;
+      const { key, name, ids, rows } = cat.playlists[0];
+      return {
+        generation: snap.generation,
+        created: true,
+        placement: { key, name, ids, rows },
+      };
+    }
     const r = await invoke(cmd, a);
     if (kind === "settings") return { ...r, defaults };
     if (kind !== "library") return r;
+    window.libraryReads.full++;
     if (!cat) {
       cat = window.cat = structuredClone(r.catalog);
       const list = cat.playlists[0],
@@ -201,7 +231,8 @@ try {
     url:
       "http://127.0.0.1:" +
       server.address().port +
-      "/index.html?empty&library=24",
+      "/index.html?empty&library=" +
+      (Number(process.argv[3]) || 24),
   });
   await wait(node(pane + '[data-source="mine-1"]'));
   await click(pane + byId("columns"));
@@ -367,6 +398,13 @@ try {
     await delay(120);
   };
   await shows(list2 + " .playlistOrigin", "Other computer");
+  await menu(row(2));
+  await click(byId("reveal-track"));
+  const reveal = await last();
+  assert.equal(reveal.cmd, "reveal_track");
+  assert.equal(reveal.id, await e("cat.playlists[0].ids[1]"));
+  assert.ok(!("path" in reveal));
+  await wait("!" + node(byId("reveal-track")));
   await click(pane + byId("add-list"));
   await click(byId("new-folder"));
   await input(byId("folder-name"), "Dance");
@@ -417,6 +455,29 @@ try {
   assert.equal(merged.key, "mine-2");
   assert.equal(merged.from, "mine-1");
   assert.equal(await e("!!" + node(list2 + " .playlistOrigin")), false);
+
+  const reads = await e("libraryReads.full");
+  await click(pane + byId("add-list"));
+  await click(byId("new-list"));
+  await input(byId("playlist-name"), "Fresh list");
+  const created = node(pane + '[data-list="mine-new"]');
+  await e(`(() => {
+    const start = performance.now();
+    const observer = new MutationObserver(() => {
+      if (!${created}) return;
+      observer.disconnect();
+      requestAnimationFrame(() => { window.createMs = performance.now() - start });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    ${node(byId("save-list"))}.click();
+  })()`);
+  await wait("window.createMs !== undefined");
+  console.log(
+    "New playlist visible in",
+    await e("Math.round(createMs)"),
+    "ms on the fixture desk",
+  );
+  assert.deepEqual(await e("libraryReads"), { full: reads, delta: 1 });
 
   const button = (label) =>
     "[...document.querySelectorAll('button')].find(b=>b.innerText.includes(" +

@@ -7,6 +7,7 @@ import { readRecordedSet } from "./recordings";
 import { ReviewTracks } from "./review-tracks";
 import { labelSet, type SessionTake } from "./session-label";
 import { initialSet, readSets } from "./set-history";
+import { useReviewRange } from "./review-range";
 import { localStorage } from "./window-storage";
 
 type ListProps = {
@@ -16,13 +17,7 @@ type ListProps = {
 };
 
 export function AudioTracklist({ take, lib, jump }: ListProps) {
-  const [range, change] = useState(() => {
-    try {
-      return initialSet(take, readSets());
-    } catch {
-      return initialSet(take, []);
-    }
-  });
+  const { range, select, saveRange: change } = useReviewRange(take);
   const set = range.mode === "Performance";
   function mark() {
     try {
@@ -49,6 +44,7 @@ export function AudioTracklist({ take, lib, jump }: ListProps) {
         <ReviewTracks
           meta={take}
           range={range}
+          choice={select}
           onSave={change}
           songs={songMap(lib.songs)}
           player={jump}

@@ -95,8 +95,7 @@ async function reviewDecks({ h, notes, ids }: Workspace) {
   await click("open-" + saved.name);
   await until("read-only", (s) => s.review);
   for (const i of sides) {
-    await click("entries" + i);
-    await click("entry0");
+    await h.visitEntry(0, i);
     const shot = await until(
       "audible " + letter(i),
       (s) =>
@@ -121,8 +120,7 @@ async function reviewDecks({ h, notes, ids }: Workspace) {
 
 async function reviewNotes({ h, notes, tag, context }: Workspace) {
   const { click, until, wait, input } = h;
-  await click("entries2");
-  await click("entry0");
+  await h.visitEntry(0, 2);
   await until("first moment", (s) => s.review?.cursor === notes.first3);
   await click("favorite");
   await click("notes");
@@ -132,7 +130,7 @@ async function reviewNotes({ h, notes, tag, context }: Workspace) {
   );
   await click("saveNote");
   await wait(() => !document.querySelector(byId("noteText")), "note closed");
-  await click("entry1");
+  await h.visitEntry(1);
   const later = await until(
     "second moment",
     (s) => s.review && s.review.cursor > Number(notes.first3),
@@ -222,8 +220,11 @@ async function recordFour({ h, ids, notes, list, checkZoom, tag }: Workspace) {
     "rapid fader motion",
     (s) => Math.abs(s.view.board.decks[3].fader - 0.65) < 1e-5,
   );
-  channel(3, 0);
-  await until("fader closed", (s) => s.view.board.decks[3].fader === 0);
+  // Loading a track can raise its channel. Set the reference mix explicitly.
+  for (const i of sides) channel(i, i === 0 ? 1 : 0);
+  await until("only deck 1 open", (s) =>
+    sides.every((i) => s.view.board.decks[i].fader === (i === 0 ? 1 : 0)),
+  );
   notes.dragUpdates = 102;
   await h.referenceMix();
   await until("four authored cues", (s) =>
@@ -284,7 +285,7 @@ async function recordFour({ h, ids, notes, list, checkZoom, tag }: Workspace) {
       .every((d, i) => d.starts === 1 && d.id === ids[i]),
     "duplicate start",
   );
-  for (const i of sides) await click("play" + i);
+  await click("stop-all");
   await until("paused", (s) => s.view.board.decks.every((d) => !d.playing));
   await click("capture");
   const record = await wait(

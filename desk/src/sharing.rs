@@ -91,14 +91,42 @@ pub fn valid_page(offset: usize, tracks: &[Track], next: Option<usize>) -> bool 
                 && t.marks.validate(MAX_FRAMES).is_ok()
         })
 }
-/// Just enough to recognise a playable catalogue reference. Keep the
-/// source, the buyer's account and all local tags on the owner's desk.
-#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+/// Public recording credits only. Do not serialize full library metadata here.
+#[derive(Clone, Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct Recording {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub artist: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mix: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub isrc: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub spotify: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tidal: String,
+    pub ms: u32,
+}
+
+impl Recording {
+    // Allow for JSON escaping and multibyte names. A long credit is omitted
+    // in full rather than clipping the version that distinguishes two edits.
+    pub fn fits(&self) -> bool {
+        serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= 272)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct RoomCopy {
+    /// Zero for a recording with no established Beatport binding.
     pub number: u64,
     pub id: Id,
     /// Zero when no reliable duration is available.
     pub seconds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<Recording>,
 }
 
 /// A page is small enough to fit between control changes on a slow link.
@@ -115,6 +143,7 @@ impl CopyRequest {
         self.expected = Some((revision, 0));
         Message::FindCopies {
             revision,
+            recordings: true,
             offset: 0,
         }
     }
@@ -143,15 +172,17 @@ impl CopyPage {
             && self
                 .next
                 .is_none_or(|n| n < COPY_LIMIT && n == self.offset + COPY_PAGE)
-            && self
-                .rows
-                .iter()
-                .all(|row| (1..=9_999_999_999).contains(&row.number))
+            && self.rows.iter().all(|row| {
+                row.number <= 9_999_999_999
+                    && (row.number != 0 || row.recording.is_some())
+                    && row.recording.as_ref().is_none_or(Recording::fits)
+            })
     }
 
     pub fn following(&self) -> Option<Message> {
         self.next.map(|offset| Message::FindCopies {
             revision: self.revision,
+            recordings: true,
             offset,
         })
     }
@@ -244,6 +275,9 @@ pub enum Message {
     FindCopies {
         revision: u64,
         offset: usize,
+        /// Older desks understand only positive store numbers.
+        #[serde(default)]
+        recordings: bool,
     },
     Copies(CopyPage),
     Fetch {
@@ -314,6 +348,56 @@ mod copy_tests {
     use super::*;
 
     #[test]
+    fn recording_pages_fit_and_old_requests_still_ask_for_store_numbers_only() {
+        let mut row = RoomCopy {
+            number: 9_999_999_999,
+            id: Id([0xfe; 32]),
+            seconds: 86_400,
+            recording: Some(Recording {
+                ms: 86_399_999,
+                title: "x".repeat(243),
+                ..Default::default()
+            }),
+        };
+        assert!(row.recording.as_ref().unwrap().fits());
+        let page = CopyPage {
+            revision: u64::MAX,
+            offset: 199_808,
+            rows: vec![row.clone(); COPY_PAGE],
+            next: Some(199_936),
+        };
+        assert!(page.valid());
+        assert!(serde_json::to_vec(&Message::Copies(page)).unwrap().len() < PAGE_BYTES);
+        row.recording.as_mut().unwrap().artist = "x".repeat(80);
+        assert!(
+            !CopyPage {
+                revision: 1,
+                offset: 0,
+                rows: vec![row],
+                next: None
+            }
+            .valid()
+        );
+        let mut old = serde_json::to_value(CopyRequest::default().start(6)).unwrap();
+        let obj = old.as_object_mut().unwrap();
+        if obj.contains_key("recordings") {
+            obj.remove("recordings");
+        } else {
+            obj.values_mut()
+                .find_map(|v| v.as_object_mut())
+                .unwrap()
+                .remove("recordings");
+        }
+        assert!(matches!(
+            serde_json::from_value(old).unwrap(),
+            Message::FindCopies {
+                recordings: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn unsolicited_stale_or_repeated_copy_pages_cannot_fill_a_playlist() {
         let mut request = CopyRequest::default();
         let mut page = CopyPage {
@@ -324,6 +408,7 @@ mod copy_tests {
                     number: 9_999_999_999,
                     id: Id([3; 32]),
                     seconds: 163,
+                    recording: None,
                 };
                 COPY_PAGE
             ],
@@ -347,6 +432,7 @@ mod copy_tests {
             page.following(),
             Some(Message::FindCopies {
                 revision: 4,
+                recordings: true,
                 offset: COPY_PAGE
             })
         ));

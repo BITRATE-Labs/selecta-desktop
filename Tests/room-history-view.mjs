@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import console from "node:console";
 import { mock } from "./fake-desk.mjs";
 import { openDesk } from "./view-fixture.mjs";
 
@@ -31,6 +32,11 @@ window.enterTestRoom=()=>{
 window.sampleIds=songs.map(s=>s.id);
 window.firstTitle=songs[0].title;
 window.histCase=ask.get("historyCase");
+if(window.histCase==="room") {
+  const copy = structuredClone(snap.view.board.decks);
+  for(const deck of snap.view.board.decks) {deck.length=0;deck.id=blank;}
+  window.firstLoad=()=>{snap.view.board.decks=copy;snap.token++;};
+}
 `;
 
 async function open() {
@@ -46,7 +52,12 @@ try {
   await open();
   assert.equal(await e(`all('${sessions}').length`), 1);
   const first = await e(`q('${sessions}').dataset.source`);
+  assert.match(await e(`q('${sessions}').innerText`), /Current session/);
   await e(`q('${sessions}').click()`);
+  await until(`all('${tracks}').length===0`);
+  await e("firstLoad();true");
+  assert.equal(await e(`q('${sessions}').dataset.source`), first);
+  assert.equal(await e(`all('${sessions}').length`), 1);
   await until(`all('${tracks}').length===4`);
   await e("enterTestRoom();loadGuest('a'.repeat(64),'Guest example',1);true");
   await until(
@@ -72,6 +83,14 @@ try {
   await until("window.histCase==='reopen'");
   await open();
   await until(`all('${sessions}').some(row=>row.dataset.source==='${first}')`);
+  assert.match(await e(`q('${sessions}').innerText`), /Current session/);
+  assert.equal(
+    await e(
+      `all('${sessions}').filter(row=>row.innerText.includes("Current session")).length`,
+    ),
+    1,
+  );
+  assert.equal(await e(`all('${sessions}').length`), 2);
   await e(
     `all('${sessions}').find(row=>row.dataset.source==='${first}').click()`,
   );

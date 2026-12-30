@@ -179,6 +179,19 @@ impl Board {
         let d = &self.decks[i];
         d.fader * (1. + (self.cross * f32::from(d.assign)).min(0.))
     }
+    /// Check the signal path, including a quiet part of a track. Even a
+    /// slightly open channel needs confirmation before it can be replaced.
+    pub fn on_master(&self, i: usize) -> bool {
+        let d = &self.decks[i];
+        d.playing
+            && !d.holding
+            && !d.key_preview
+            && d.parts != 0
+            && d.trim > 0.
+            && self.master > 0.
+            && self.channel_gain(i) > 0.
+    }
+
     fn live_tempo(&self, i: usize) -> bool {
         let d = &self.decks[i];
         d.running() && d.trim > 0. && d.parts != 0 && self.channel_gain(i) > 0.

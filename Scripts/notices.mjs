@@ -6,7 +6,7 @@ const m = JSON.parse(
   fs.readFileSync("work/metadata.json", "utf8").replace(/^\uFEFF/, ""),
 );
 const lock = JSON.parse(fs.readFileSync("package-lock.json"));
-const vendored = ["maolan-asio", "symphonia-bundle-mp3"];
+const vendored = ["maolan-asio", "symphonia-bundle-mp3", "opus-decoder"];
 const pkgs = m.packages.filter((x) => x.source || vendored.includes(x.name));
 const notices = [];
 const trial = process.argv[2];
@@ -61,6 +61,13 @@ for (const p of pkgs) {
       mpl,
       "Selecta changes one comparison in src/layer3/mod.rs, marked there. The changed source is in vendor/symphonia-bundle-mp3 at https://github.com/BITRATE-Labs/selecta-desktop.",
     );
+  if (p.name === "opus-decoder" && !p.source) {
+    if (!files.includes("LICENSE-APACHE") || !files.includes("LICENSE-libopus"))
+      throw Error("Missing Opus notices");
+    texts.push(
+      "Selecta caches CELT transform coefficients and removes file logging in vendor/opus-decoder/src/celt.",
+    );
+  }
   if (!texts.length) {
     if (p.license === "MPL-2.0") texts.push(mpl);
     else if (p.name.startsWith("webview2-com"))
@@ -69,20 +76,7 @@ for (const p of pkgs) {
       texts.push(read("Scripts/Notices/alloc-stdlib.txt"));
     else if (p.name === "dasp_sample")
       texts.push(read("Scripts/Notices/dasp.txt"));
-    else if (p.name === "opus-decoder" && p.version === "0.1.1") {
-      // This release declares MIT OR Apache-2.0 but omits the text files.
-      // Use the unmodified Apache 2.0 text in the local dependency tree.
-      texts.push(
-        read(
-          path.join(
-            dirOf(pkgs.find((p) => p.name === "anyhow")),
-            "LICENSE-APACHE",
-          ),
-        ),
-        "Upstream libopus notice (Xiph.Org, v1.5.2)\n" +
-          read("Scripts/Notices/libopus.txt"),
-      );
-    } else throw Error("Missing " + title);
+    else throw Error("Missing " + title);
   }
   add(title, texts.join("\n\n"));
   manifest.push({

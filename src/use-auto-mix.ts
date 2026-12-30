@@ -188,11 +188,16 @@ export function useAutoMix(
             until: now + 1000,
           };
           dispatch(
-            change(m.target, "fader", action.level).then(() =>
-              run.current === r
-                ? change(m.source, "fader", action.from)
-                : undefined,
-            ),
+            send("mix_pair", {
+              action: "fade",
+              decks: [m.source, m.target].map((side) => [
+                side,
+                decks[side].id,
+                decks[side].rev,
+              ]),
+              before: [a.fader, decks[m.target].fader],
+              levels: [action.from, action.level],
+            }),
           );
           break;
         case "done":

@@ -422,7 +422,7 @@ To find music for a whole playlist, open its menu and choose **Recommend tracks*
 
 **Recommended** favors combinations you marked and considers the selected track’s key, tempo, artist and genre. Hover over a title to see why it came up. If two tracks have each worked with at least two of the same partners, Selecta gives that pairing a smaller boost. Marking the same pair repeatedly counts once.
 
-Use **Filters** to narrow the list by genre, date, key or tempo. At the end of the results or when nothing matches, use **Clear filters**. With just a search left, use **Clear search**.
+Use **Filters** to narrow the list by genre, date, key or tempo. Use **Clear filters** to reset the search and filters in that pane, including any playlist chosen for recommendations. The × beside a search or playlist clears just that choice.
 
 To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. Choose the **Selecta** icon to jump to your playlists. **All tracks** shows one copy of matching recordings. The original files and playlist entries stay where they are.
 

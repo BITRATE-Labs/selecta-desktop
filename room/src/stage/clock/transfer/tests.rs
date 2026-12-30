@@ -9,27 +9,12 @@ mod playing_seek_tests;
 mod test_guests;
 #[path = "test_room.rs"]
 mod test_room;
+#[path = "transport_tests.rs"]
+mod transport_tests;
 use test_room::*;
 
 const OWNER: Actor = Actor::Dj(1);
 const FRIEND: Actor = Actor::Dj(2);
-#[test]
-fn eight_distinct_decks_play_on_one_room_clock() -> Result<()> {
-    let mut c = room();
-    for i in 0..DECKS {
-        let who = if i % 2 == 0 { OWNER } else { FRIEND };
-        let key = select(&mut c, who, i, (i + 1) as u8)?;
-        publish(&mut c, key, 0..12)?;
-        act(&mut c, who, i, Op::Play, 0.)?;
-    }
-    c.advance(960)?;
-    for (i, deck) in c.board.decks.iter().enumerate() {
-        assert_eq!(deck.id, Id([(i + 1) as u8; 32]));
-        assert!(deck.playing && deck.pos == 960.);
-    }
-    Ok(())
-}
-
 #[test]
 fn cue_maps_belong_to_the_selection_even_when_audio_is_cached() -> Result<()> {
     let mut c = room();

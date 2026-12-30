@@ -214,52 +214,55 @@ export function deckInstruments(state: DeckState, marks: ReactNode) {
   } = state;
   return (
     <div
+      className={noWave ? "instrumentFrame fills" : "instrumentFrame"}
       inert={locked}
-      className={
-        "instruments " +
-        (noWave ? "fills" : "") +
-        (layout.pads ? " withBank" : "") +
-        (jumpsByTime ? " byTime" : " byPads")
-      }
     >
-      {layout.pads && (
-        <PerformancePads
-          s={s}
-          i={i}
-          song={song}
-          jumps={jumps}
-          settings={settings}
-          cues={cues}
-        />
-      )}
-      {layout.pads && layout.widePads && <WidePads state={state} />}
-      {!jumpsByTime && marks}
-      <LoopPads state={state} />
       <div
-        data-pointer-group="transport"
-        className="transport"
-        data-transport={layout.transport}
+        className={
+          "instruments" +
+          (layout.pads ? " withBank" : "") +
+          (jumpsByTime ? " byTime" : " byPads")
+        }
       >
-        {layout.transport === "snap" && (
-          <TransportSnap
-            i={i}
+        {layout.pads && (
+          <PerformancePads
             s={s}
-            songs={songs}
-            disabled={readOnly || !ready}
+            i={i}
+            song={song}
+            jumps={jumps}
+            settings={settings}
+            cues={cues}
           />
         )}
-        {cueButton(state)}
-        {playButton(state)}
+        {layout.pads && layout.widePads && <WidePads state={state} />}
+        {!jumpsByTime && marks}
+        <LoopPads state={state} />
+        <div
+          data-pointer-group="transport"
+          className="transport"
+          data-transport={layout.transport}
+        >
+          {layout.transport === "snap" && (
+            <TransportSnap
+              i={i}
+              s={s}
+              songs={songs}
+              disabled={readOnly || !ready}
+            />
+          )}
+          {cueButton(state)}
+          {playButton(state)}
+        </div>
+        <TimingTools
+          s={s}
+          i={i}
+          songs={songs}
+          disabled={readOnly}
+          layout={layout}
+          quant={quant}
+          setQuant={setQuant}
+        />
       </div>
-      <TimingTools
-        s={s}
-        i={i}
-        songs={songs}
-        disabled={readOnly}
-        layout={layout}
-        quant={quant}
-        setQuant={setQuant}
-      />
     </div>
   );
 }
@@ -274,17 +277,22 @@ export function tempoRail(state: DeckState) {
   } = state;
   const which = cssSide(i);
   const following = d.sync && d.leader !== i;
-  const heldTempo =
-    following || d.held_bpm == null
-      ? NaN
-      : (d.held_bpm / d.marks.bpm - 1) * 100;
+  const { pitch, outside, delta, hint: warning } = state.tempoReading;
+  const changed = Math.abs(pitch - d.pitch) > 0.005;
+  const direction = following
+    ? "Following deck " + (d.leader + 1)
+    : "Widen the range to pick up the playing tempo";
   return (
-    <div data-pointer-group="pitch" className="tempoRail">
+    <div
+      data-pointer-group="pitch"
+      className="tempoRail"
+      data-outside={outside}
+    >
       <select
         disabled={readOnly}
         data-midi={cssSide(i) + ".range"}
         aria-label={"Tempo range " + name}
-        data-hint="Tempo range"
+        data-hint={warning ? warning + " · " + direction : "Tempo range"}
         value={d.range}
         onChange={(e) => go("range", +e.target.value)}
       >
@@ -315,12 +323,9 @@ export function tempoRail(state: DeckState) {
       <Fader
         name={following ? "Parked" : "Tempo"}
         parked={!!following}
-        pickup={
-          Math.abs(heldTempo) <= d.range &&
-          Math.abs(heldTempo - d.pitch) > 0.005
-            ? heldTempo
-            : undefined
-        }
+        pickup={!outside && changed ? pitch : undefined}
+        readout={delta}
+        hint={warning ? warning + " · " + direction : undefined}
         onReset={() => go("reset_pitch")}
         v={d.pitch}
         min={-d.range}

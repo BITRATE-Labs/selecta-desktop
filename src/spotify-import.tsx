@@ -8,7 +8,10 @@ import {
   type Choice,
   type Pick,
 } from "./spotify-matches";
-import { readSpotifyExports, type SpotifyList } from "./spotify-playlists";
+import {
+  readPlaylistExports,
+  type ExportedPlaylist,
+} from "./spotify-playlists";
 
 type ImportProps = {
   lib: Library;
@@ -18,14 +21,14 @@ type ImportProps = {
 };
 const batch = 40;
 
-export function SpotifyFiles({ open, run, busy }: PickProps) {
+export function PlaylistFiles({ open, run, busy }: PickProps) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <strong>Spotify playlists</strong>
+      <strong>TIDAL and Spotify</strong>
       <p>
-        Choose Playlist.json from your Spotify data export or a CSV. Selecta
-        looks for recordings in your library.
+        Match a playlist CSV or Spotify Playlist.json to recordings in your
+        library.
       </p>
       <input
         hidden
@@ -33,13 +36,13 @@ export function SpotifyFiles({ open, run, busy }: PickProps) {
         ref={input}
         accept=".json,.csv"
         multiple
-        aria-label="Spotify playlist files"
+        aria-label="Playlist export files"
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
           if (files.length)
             void run("Reading playlists…", async () =>
-              open(await readSpotifyExports(files)),
+              open(await readPlaylistExports(files)),
             );
         }}
       />
@@ -48,24 +51,24 @@ export function SpotifyFiles({ open, run, busy }: PickProps) {
         disabled={busy}
         onClick={() => input.current?.click()}
       >
-        Choose Spotify export…
+        Choose playlist export…
       </button>
     </>
   );
 }
 type PickProps = {
-  open: (lists: SpotifyList[]) => void;
+  open: (lists: ExportedPlaylist[]) => void;
   busy: boolean;
   run: ImportProps["run"];
 };
 
-export function SpotifyPlaylists({
+export function ReviewPlaylists({
   lists,
   back,
   ...props
-}: ImportProps & { lists: SpotifyList[]; back: () => void }) {
+}: ImportProps & { lists: ExportedPlaylist[]; back: () => void }) {
   const [query, search] = useState("");
-  const [list, select] = useState<SpotifyList | undefined>(
+  const [list, select] = useState<ExportedPlaylist | undefined>(
     lists.length === 1 ? lists[0] : undefined,
   );
   const [page, go] = useState(0);
@@ -89,7 +92,7 @@ export function SpotifyPlaylists({
       <input
         type="search"
         placeholder="Find a playlist"
-        aria-label="Find a Spotify playlist"
+        aria-label="Find a playlist"
         value={query}
         onChange={(e) => {
           search(e.target.value);
@@ -99,7 +102,7 @@ export function SpotifyPlaylists({
       <div
         className="referenceMatches"
         role="group"
-        aria-label="Spotify playlists"
+        aria-label="Review playlists"
       >
         {shown.slice(page, page + batch).map((l, i) => (
           <button key={page + i} onClick={() => select(l)}>
@@ -155,7 +158,7 @@ function Review({
   imported,
 }: ImportProps & {
   lookup: ReturnType<typeof playlistLookup>;
-  list: SpotifyList;
+  list: ExportedPlaylist;
   back: () => void;
 }) {
   const [name, edit] = useState(list.name.slice(0, 120));
@@ -262,8 +265,8 @@ function Review({
         <p>No tracks in this playlist.</p>
       ) : (
         <p>
-          References keep their place until a recording is available. Spotify
-          audio stays on Spotify.
+          Tracks without a match stay in the playlist until you link a
+          recording.
         </p>
       )}
       {!browserMusic.selectaFiles && (

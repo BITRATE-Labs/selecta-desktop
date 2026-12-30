@@ -32,7 +32,8 @@ try {
       const d=b.decks[c.side];
       if(c.op==="select")Object.assign(d,{id:c.id,rev:d.rev+1,length:48000*300,starts:0,pos:0,
         has_grid:!ask.has("unmatched"),owner:"solo",fader:c.mute_on_load?0:d.fader});
-      else Object.assign(d,{sync:true,leader:0});
+      else if (ask.has("refused")) throw Error("Sync refused");
+      else if (!ask.has("silent")) Object.assign(d,{sync:true,leader:0});
       snap.token++;
       return null;
     };`,
@@ -45,6 +46,8 @@ try {
     "all",
     "empty&lead&paused",
     "empty&lead&unmatched",
+    "empty&lead&refused",
+    "empty&lead&silent",
     "empty&lead",
   ]) {
     await call("Page.navigate", {
@@ -62,6 +65,16 @@ try {
       assert.ok(start.change.mute_on_load && start.catch);
       assert.equal(start.change.side, 1);
     } else {
+      if (query.includes("refused") || query.includes("silent")) {
+        await until('sent.some(r=>r.change.op==="sync")');
+        if (query.includes("refused"))
+          await until('notices.some(n=>n.includes("Sync refused"))');
+        else await new Promise((resolve) => setTimeout(resolve, 1650));
+        await read(
+          "void (Object.assign(b.decks[1], {sync:true, leader:0}), snap.token++)",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 280));
+      }
       if (query.includes("unmatched"))
         await until('notices.some(n=>n.includes("No beat grid"))');
       assert.equal(

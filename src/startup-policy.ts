@@ -1,6 +1,11 @@
 import type { RoomTheme } from "./room-colors";
 import type { Snapshot } from "./api";
 import type { Listing } from "./room-preferences";
+import {
+  deckLimits,
+  validAllocation,
+  type DeckLimits,
+} from "./room-deck-policy.ts";
 import { djName } from "./shell-rules.ts";
 
 export type Preset = Omit<Listing, "splitDecks"> & {
@@ -22,11 +27,14 @@ function invitationOptions({
   allowCursors,
   offerTheme,
   splitDecks,
+  defaultDecks,
+  maxDecks,
 }: Partial<Preset>) {
   if (
     !optionalToggle(askLibrary) ||
     !optionalToggle(allowCursors) ||
     !optionalToggle(offerTheme) ||
+    !validAllocation({ defaultDecks, maxDecks }) ||
     !optionalToggle(splitDecks)
   )
     return null;
@@ -35,6 +43,7 @@ function invitationOptions({
     ...(askLibrary !== undefined && { askLibrary }),
     ...(allowCursors !== undefined && { allowCursors }),
     ...(splitDecks !== undefined && { splitDecks }),
+    ...(defaultDecks !== undefined && { defaultDecks, maxDecks }),
   };
 }
 
@@ -92,15 +101,11 @@ export function idleDesk(s: Snapshot) {
 }
 
 type Change =
+  | { action: "split_decks"; enabled: boolean; deck_limits?: DeckLimits }
   | { action: "theme"; theme: RoomTheme | null }
   | { action: "settings"; requests: boolean; reactions: boolean }
   | {
-      action:
-        | "auto_approve"
-        | "open_control"
-        | "split_decks"
-        | "ask_library"
-        | "cursors";
+      action: "auto_approve" | "open_control" | "ask_library" | "cursors";
       enabled: boolean;
     }
   | { action: "listing" | "listener_code"; name: string };
@@ -154,8 +159,13 @@ async function sendOptions(
       throw Error("This room version can’t turn off cursors for everyone.");
     await send({ action: "cursors", enabled: p.allowCursors ?? true });
   }
-  if ((initial.split_decks != null) !== !!p.splitDecks)
-    await send({ action: "split_decks", enabled: !!p.splitDecks });
+  if (!splitMatches(initial, p))
+    await send({
+      action: "split_decks",
+      enabled: !!p.splitDecks,
+      ...(p.splitDecks &&
+        p.defaultDecks !== undefined && { deck_limits: deckLimits(p) }),
+    });
   if (!!initial.ask_library !== !!p.askLibrary) {
     if (initial.ask_library == null)
       throw Error("Room sharing prompt unavailable");
@@ -167,6 +177,16 @@ async function sendOptions(
   }
   if (initial.auto_approve !== p.autoApprove)
     await send({ action: "auto_approve", enabled: p.autoApprove });
+}
+
+function splitMatches(settings: ReturnType<typeof ownerSettings>, p: Preset) {
+  if (!p.splitDecks) return settings.split_decks == null;
+  return (
+    settings.split_decks != null &&
+    (p.defaultDecks === undefined ||
+      (settings.deck_limits?.default === p.defaultDecks &&
+        settings.deck_limits.max === p.maxDecks))
+  );
 }
 
 // The network acknowledges management commands in a later roster. Never
@@ -188,7 +208,7 @@ export async function configureRoom(
     x.reactions === p.reactions &&
     x.open_control === p.openControl &&
     (x.cursors ?? true) === (p.allowCursors ?? true) &&
-    (x.split_decks != null) === !!p.splitDecks &&
+    splitMatches(x, p) &&
     !!x.ask_library === !!p.askLibrary &&
     paletteId(x.theme) === paletteId(theme) &&
     x.auto_approve === p.autoApprove;

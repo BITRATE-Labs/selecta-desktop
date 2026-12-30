@@ -442,6 +442,21 @@ footer .zoom button {
   padding-bottom: var(--even);
   color: var(--ink);
 }
+.tempo[data-outside] {
+  align-items: center;
+}
+.tempo[data-outside] strong,
+.tempoDelta,
+.tempoRail[data-outside] .rail output {
+  color: var(--amber);
+}
+.tempoDelta {
+  font-size: clamp(10px, 1.12rem, 13px);
+  line-height: 1.3;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .tempo.unset {
   gap: 5px;
   align-items: center;
@@ -647,45 +662,12 @@ footer .zoom button {
 .phase i:first-of-type {
   width: 13px;
 }
-.deck .instruments {
-  --space: clamp(4px, 1.35cqw, 12px);
-  --pad-gap: clamp(2px, 1.5cqh, 6px);
-  --transport: clamp(30px, min(12cqw, 27cqh), 68px);
-  --tools: clamp(90px, 27cqw, 168px);
-  display: grid;
-  grid-template-columns: var(--transport) minmax(0, 1fr) var(--tools);
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: var(--pad-gap) var(--space);
-  flex: 0 1 auto;
-  height: clamp(60px, 42cqh, 166px);
-  border: 0;
-  padding: var(--pad-gap) calc(var(--space) * 1.3);
-  /* Three rows of pads, two gaps and both edges. */
-  min-height: calc(49px + 4 * var(--pad-gap));
-  min-width: 0;
-}
-.deck .instruments.fills {
-  flex: 1;
-  height: auto;
-  max-height: 184px;
-  margin-block: auto;
-}
-/* The title, timing and waveform have their own minimums. Reserve two
-   usable rows below them before expanding the overview into spare space. */
-@container deckFrame (min-height: 186px) {
-  main.deckOverview:not(.deckDetail) .instruments.withBank {
-    min-height: min(41cqh, 74cqh - 68px, 66px + 2.2rem);
-  }
-}
-.deck:has(.tempoRail) .instruments {
-  padding-right: var(--space);
-}
 .instruments button,
 .instruments select {
   min-height: 0;
   min-width: 0;
   padding: 0 4px;
-  font-size: 1.15rem;
+  font-size: var(--control-text, 1.15rem);
   gap: 3px;
   height: 100%;
   display: inline-flex;
@@ -697,7 +679,7 @@ footer .zoom button {
   display: block;
   font-weight: 500;
   padding: 0 2px;
-  font-size: 1.1rem;
+  font-size: var(--control-text, 1.1rem);
 }
 .transport {
   grid-column: 1;
@@ -771,16 +753,19 @@ footer .zoom button {
   grid-column: 2;
   grid-row: 1/4;
   display: grid;
-  grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
+  grid-template-rows: var(--bank-rows);
   gap: var(--pad-gap);
   min-width: 0;
   /* The bank spans fixed grid rows. Size labels against those rows even
      when the header, wave height or additional loop controls change. */
   container: bank / size;
 }
-/* Tabs stay within reach of Play. Only the pad rows span the full width. */
+/* Mode labels share a font and a per-tab width budget. */
 .bankModes {
-  max-width: calc(var(--bank-width) - 4px);
+  --tab-tool: clamp(18px, min(1.8rem, 9cqw), 38px);
+  font-size: min(1.2rem, 4.95cqw, 19cqh, 20px);
+  width: 100%;
+  max-width: calc(var(--pad-count) * (5.5em + 1px) + 3 * var(--tab-tool) + 2px);
 }
 .bankModes,
 .bankKeys {
@@ -790,11 +775,14 @@ footer .zoom button {
   min-width: 0;
 }
 .bankModes {
-  grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) 19px 18px 20px;
+  grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) repeat(
+      3,
+      var(--tab-tool)
+    );
   gap: 1px;
 }
 .bankModes button {
-  font-size: calc(clamp(10px, 5cqw, 12px) * var(--text-scale));
+  font-size: inherit;
   font-weight: 500;
   padding: 0 1px 3px;
   border-radius: 3px;
@@ -814,7 +802,7 @@ footer .zoom button {
 }
 .bankKeys button {
   font:
-    650 calc(clamp(11px, 5.5cqw, 15px) * var(--text-scale))/1 "Segoe UI",
+    650 max(10px, min(1em, 7.35cqw, 22cqh))/1 "Segoe UI",
     sans-serif;
   font-variant-numeric: tabular-nums;
   color: #e9eff6;
@@ -899,14 +887,8 @@ footer .zoom button {
   grid-row: 4;
   max-height: 34px;
 }
-.instruments.withBank:has(.loopPads) {
-  grid-template-rows: repeat(4, minmax(0, 1fr));
-}
 .instruments:not(.withBank) .loopPads {
   grid-row: 2;
-}
-.instruments:has(.bank):not(:has(.markPads, .helpers)) .bank {
-  grid-column: 2/4;
 }
 .loopPads > .joined {
   flex: 1;
@@ -961,6 +943,32 @@ main:not(.values) .tempoRail .rail output {
   border-radius: 2px;
   background: #0a111b;
   pointer-events: none;
+}
+.tempoRail[data-outside] select {
+  background: #362815;
+  border-color: #ab8142;
+  color: var(--amber);
+}
+.tempoRail[data-outside] .railBase::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: -6px 0 auto;
+  height: 7px;
+  background: var(--amber);
+  clip-path: polygon(
+    0 70%,
+    34% 70%,
+    50% 0,
+    66% 70%,
+    100% 70%,
+    100% 100%,
+    0 100%
+  );
+}
+.tempoRail[data-outside="high"] .railBase::after {
+  inset: auto 0 -6px;
+  transform: rotate(180deg);
 }
 .tempoRail .rail .cap {
   height: 15px;
@@ -1053,12 +1061,9 @@ main:not(.values) .tempoRail .rail output {
   .timingLine {
     min-height: 18px;
   }
-  .deck .instruments {
+  .instrumentFrame {
     --pad-gap: 2px;
-  }
-  .instruments button:not(.playRing),
-  .instruments select {
-    font-size: 1.05rem;
+    --control-text: 1.05rem;
   }
   .playRing {
     border-width: 1px;
@@ -1071,9 +1076,8 @@ main:not(.values) .tempoRail .rail output {
   }
 }
 @container deck (min-height:235px) {
-  .instruments button:not(.playRing),
-  .instruments select {
-    font-size: 1.3rem;
+  .instrumentFrame {
+    --control-text: 1.3rem;
   }
   .timingLine time {
     font-size: 1.4rem;
@@ -1224,6 +1228,46 @@ main:not(.values) .tempoRail .rail output {
   justify-content: center;
   font-weight: 700;
 }
+.liveReplace.loadPrompt {
+  width: min(23rem, 98%);
+  padding: 8px;
+  border-color: #53667a;
+}
+.loadReason {
+  display: block;
+  color: var(--amber);
+  font-weight: 650;
+  font-size: clamp(11px, min(1.15rem, 5.3cqw), 16px);
+  line-height: 1.25;
+  padding: 0 4px 2px;
+}
+.loadPrompt strong {
+  line-height: 1.25;
+  font-size: clamp(12px, min(1.35rem, 5.5cqw), 18px);
+}
+.loadPrompt > div {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) 32px;
+}
+.loadPrompt button {
+  font-size: clamp(10px, min(1.15rem, 4.75cqw), 16px);
+  padding-inline: 4px;
+}
+.loadPrompt button[data-current] {
+  border-color: var(--accent);
+  background: #203d40;
+  color: var(--accent);
+}
+@container deckFrame (height < 120px) {
+  .liveReplace.loadPrompt {
+    padding: 4px;
+  }
+  .loadPrompt strong {
+    display: none;
+  }
+  .loadPrompt button {
+    min-height: 26px;
+  }
+}
 @container deck (height < 78px) {
   .liveReplace strong {
     display: none;
@@ -1238,16 +1282,6 @@ main:not(.values) .tempoRail .rail output {
 
 /* Keep Cue level with the mode tabs and Play level with both pad rows. */
 .deck
-  .instruments:has(
-    .transport:is(
-      [data-transport="wide"],
-      [data-transport="minimal"],
-      [data-transport="snap"]
-    )
-  ) {
-  --transport: clamp(38px, 11cqw, 76px);
-}
-.deck
   .instruments
   .transport:is(
     [data-transport="wide"],
@@ -1256,8 +1290,9 @@ main:not(.values) .tempoRail .rail output {
   ) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
-  gap: clamp(5px, 3cqh, 8px);
+  grid-template-rows: var(--bank-rows);
+  padding-block: 2px;
+  gap: var(--pad-gap);
 }
 .deck .instruments .transport[data-transport="minimal"] {
   grid-template-rows: minmax(0, 1fr);

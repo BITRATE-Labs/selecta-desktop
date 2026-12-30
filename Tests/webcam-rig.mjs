@@ -50,7 +50,7 @@ function bins(seed) {
   return out;
 }
 
-export async function rig(folder, { video, flags = [], media } = {}) {
+export async function rig(folder, { video, flags = [], media, input } = {}) {
   mkdirSync(folder, { recursive: true });
   const desk = {
     camera: { on: false, start: false },
@@ -106,7 +106,10 @@ export async function rig(folder, { video, flags = [], media } = {}) {
     };
   };
   const commands = {
-    stage: () => ({ enabled: true, url: stage, clients: desk.pages }),
+    stage: (req) =>
+      req.spoutInput && input
+        ? input.command(req)
+        : { enabled: true, url: stage, clients: desk.pages },
     camera({ action, on }) {
       if (action === "open") desk.camera.on = true;
       if (action === "close") {
@@ -224,6 +227,7 @@ export async function rig(folder, { video, flags = [], media } = {}) {
     if (!url.pathname.startsWith("/" + token))
       return file(join(dist, decodeURIComponent(url.pathname)));
     const rest = decodeURIComponent(url.pathname.slice(token.length + 2));
+    if (rest === "spout" && input) return input.frame(req, res);
     return stageResource(rest, res, file, send);
   }).listen(0, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));

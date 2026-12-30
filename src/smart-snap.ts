@@ -64,13 +64,22 @@ export function snapOrigin(d: Deck) {
   return !d.playing && d.starts === 0 && d.pos === d.marks.cue ? 0 : d.pos;
 }
 
+type SnapClick = {
+  at: number;
+  tolerance: number;
+  preview?: {
+    radius: number;
+    add: (ref: Deck, at: number, targetAt: number, destination: number) => void;
+  };
+};
+
 export function snapAcrossDecks(
   decks: Deck[],
   master: Side | null | undefined,
   side: Side,
   points: (i: Side) => Point[],
   hz: number,
-  click?: { at: number; tolerance: number },
+  click?: SnapClick,
   schedule?: SnapSchedule,
 ) {
   const d = decks[side];
@@ -306,7 +315,7 @@ export function smartSnap(
   masterBpm: number,
   followerBpm: number,
   hz: number,
-  click?: { at: number; tolerance: number },
+  click?: SnapClick,
   schedule?: SnapSchedule,
 ) {
   const speedA = masterBpm / master.marks.bpm,
@@ -348,15 +357,30 @@ export function smartSnap(
         const delta =
           (b.at - follower.marks.grid) / step - aBeats * Math.max(count, 1);
         targetAt -= (delta - Math.ceil(delta - 0.5)) * step;
-        if (targetAt < origin || targetAt >= follower.length) continue;
+        if (
+          (!click?.preview && targetAt < origin) ||
+          targetAt >= follower.length
+        )
+          continue;
         if (follower.playing) schedule?.before((targetAt - origin) / speedB);
       }
       const destination = targetAt - ((a.at - master.pos) * speedB) / speedA;
       if (destination < 0) schedule?.before(-destination / speedB);
-      if (destination < 0 || destination >= follower.length || b.at <= origin)
-        continue;
+      if (destination < 0 || destination >= follower.length) continue;
       // Compare the click to the projected playhead, not to a cue flag.
-      if (click && Math.abs(destination - origin) > click.tolerance) continue;
+      if (click) {
+        const distance = Math.abs(destination - origin);
+        // Share one traversal and the same beat correction with the overview.
+        // Dim, distant guides do not expand the click's scoring window.
+        if (
+          click.preview &&
+          b.at > destination &&
+          distance < click.preview.radius
+        )
+          click.preview.add(master, a.at, targetAt, destination);
+        if (distance > click.tolerance || targetAt < origin) continue;
+      }
+      if (b.at <= origin) continue;
       const lead = (secondsA * masterBpm) / 60,
         follow = (b.at - origin) / speedB / beat;
       const { marked, delayed, manual, bonus, reason } = affinity(

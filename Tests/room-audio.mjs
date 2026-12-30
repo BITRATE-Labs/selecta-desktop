@@ -190,6 +190,7 @@ const fourFormats = {
   positions: [0, 0, 720000, 0],
   faders: [0.45, 0.74, 0.45, 0.45],
   lowCut: [0, 1],
+  stopTogether: [0, 3],
   privateEntrance: true,
 };
 export function measure(
@@ -211,6 +212,9 @@ export function measure(
     assert.equal(matches.length, 1);
     return matches[0].at;
   };
+  const stops = members.map((_, i) =>
+    plan.stopTogether?.includes(i) ? oneMove("pause", i, 0) : Infinity,
+  );
   const on = members.map((_, i) => oneMove("fader", i, plan.faders[i]));
   const cut = members.map((_, i) =>
     plan.lowCut.includes(i) ? oneMove("low", i, 0) : Infinity,
@@ -229,12 +233,12 @@ export function measure(
     expected.fill(0);
     for (let end = frame + row.n; frame < end; frame++) {
       if (frame >= starts[1].at && frame < on[1]) soloCue++;
-      if (starts.every((s) => frame >= s.at)) four++;
+      if (starts.every((s, i) => frame >= s.at && frame < stops[i])) four++;
       for (let ch = 0; ch < 2; ch++) {
         let sum = 0;
         for (let i = 0; i < 4; i++) {
           const delta = frame - starts[i].at;
-          if (delta < 0) continue;
+          if (delta < 0 || frame >= stops[i]) continue;
           const x = data[i][2 * (starts[i].position + delta) + ch];
           const j = 2 * i + ch;
           bass[j] += alpha * (x - bass[j]);

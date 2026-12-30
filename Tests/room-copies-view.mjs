@@ -11,11 +11,13 @@ const server = await desk.serve();
 let edge;
 const link = "ref:beatport:7";
 const file = "a".repeat(64);
+const exported = "ref:tidal:123";
+const alternate = "b".repeat(64);
 const source = `${mock}
 {
   const ref = "${link}";
-  catalog.playlists[0].ids=[ref, songs[1].id,ref];
-  catalog.playlist_references={[ref]:{title:"Radio Signal",artist:"Source",bpm:"126",key:"4A"}};
+  catalog.playlists[0].ids=[ref, songs[1].id,ref,"${exported}"];
+  catalog.playlist_references={"${exported}":{title:"Held Line",artist:"Signal",seconds:"220"},[ref]:{title:"Radio Signal",artist:"Source",bpm:"126",key:"4A"}};
   catalog.beatport.sets={"bp-playlist-1":{key:"bp-playlist-1",name:"Store picks",items:[{id:"7",title:"Radio Signal",artist:"Source",label:"",isrc:"",key:"4A",bpm:126,seconds:281}]}};
   window.edit=()=>catalog.playlists[0].ids;
   window.asked=[];
@@ -28,7 +30,8 @@ const source = `${mock}
     if(q?.cmd==="sharing"&&q.action!=="poll")asked.push(q);
     if(q?.cmd==="sharing"&&q.action==="copies")
       lent.push({op:"copies",owner:q.owner,page:{revision:window.version,offset:0,next:null,rows:[
-        {number:7,id:"${file}",seconds:281}
+        {number:7,id:"${file}",seconds:281},
+        {number:0,id:"${alternate}",seconds:221,recording:{title:"Held Line",artist:"Signal",ms:220760}}
       ]}});
     return original(cmd,a);
   };
@@ -70,6 +73,9 @@ try {
   assert.equal(await e(count(track + ".missing")), 0);
   assert.equal(await e("asked.filter(x=>x.action==='copies').length"), 1);
   assert.equal(await e("asked.some(x=>x.action==='fetch')"), false);
+  const tidal = pane + '[data-track="' + exported + '"]';
+  const lentTidal = tidal + ' [aria-label="Shared by Alex"]';
+  await until(count(lentTidal) + "===1");
   await shot("shared-track");
   await e(
     q(track) +
@@ -96,7 +102,13 @@ try {
   await until(count(track) + "===0");
   await click("[data-id=clear-filters-0]");
   await until(count(available) + "===2");
+  await e(
+    q(tidal) +
+      '.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true}))',
+  );
+  await until("asked.some(x=>x.action==='load'&&x.id==='" + alternate + "')");
   await e("version=3;allow(version,false)");
+  await until(count(lentTidal) + "===0");
   await until(count(available) + "===0");
   assert.deepEqual(await e("edit()"), saved);
   assert.ok(!(await e("asked.some(q=>q.action==='download')")));

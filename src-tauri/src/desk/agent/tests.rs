@@ -496,6 +496,8 @@ fn an_agent_never_turns_the_webcam_on_or_takes_its_layer_live() {
                 "layout":{"size":[1280,720],"zones":[{"id":"a","content":content}]}})
         };
         assert!(named("visuals", &take("webcam"), level).is_err());
+        assert!(named("visuals", &take("spout"), level).is_err());
+        assert!(named("stage", &json!({"spoutInput":"connect"}), level).is_err());
         if level == Level::Full {
             assert!(named("visuals", &take("show"), level).is_ok());
         }

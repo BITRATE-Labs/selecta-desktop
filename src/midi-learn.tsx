@@ -8,11 +8,19 @@ import {
   Bindings,
   type MapStatus,
   custom,
-  native,
-  zones,
+  currentInput,
+  followingDecks,
+  sideTarget,
   zoneName,
 } from "./midi-bindings";
-import { bindingName, modeOf } from "./midi-targets";
+import {
+  bindingName,
+  modeOf,
+  padScope,
+  padTarget,
+  learnBanks,
+} from "./midi-targets";
+import { padNames } from "./pad-banks";
 import { Outlines } from "./midi-outlines";
 import { LiveStrip, type TitleOf } from "./live-strip";
 
@@ -28,12 +36,67 @@ const ask = (action: string, args: Record<string, unknown> = {}) =>
   send<MapStatus>("binding", { action, ...args });
 function bindingInfo(status?: MapStatus) {
   const m = status?.session;
-  const key = m?.target ?? "";
+  const key = m?.candidate?.target ?? m?.target ?? "";
   const current = key && status ? custom(status, key) : undefined;
-  const original = key && status ? native(status, key) : undefined;
+  const original = key && status ? currentInput(status, key) : undefined;
   const proposed = m?.candidate;
-  const label = key ? bindingName(key).split(" · ").slice(1).join(" · ") : "";
+  const parts = bindingName(key).split(" · ");
+  const label = !key
+    ? ""
+    : padTarget(key)
+      ? parts[1]
+      : parts.slice(1).join(" · ");
   return { m, key, current, original, proposed, label };
+}
+
+function PadMode({
+  target,
+  disabled,
+  select,
+}: {
+  target: string;
+  disabled: boolean;
+  select: (key: string) => void;
+}) {
+  const { base, mode, page } = padScope(target);
+  return (
+    <div className="learnBank">
+      <label htmlFor="learn-mode">Pad mode</label>
+      <select
+        id="learn-mode"
+        data-id="learn-mode"
+        disabled={disabled}
+        value={mode}
+        onChange={(e) =>
+          select(
+            e.target.value ? base + "@" + e.target.value + ":" + page : base,
+          )
+        }
+      >
+        <option value="">Automatic</option>
+        {learnBanks.map((name, n) => (
+          <option key={name} value={n}>
+            {padNames[name]}
+          </option>
+        ))}
+      </select>
+      {mode && (
+        <div className="segment" role="group" aria-label="Pad page">
+          {["0", "1"].map((n) => (
+            <button
+              key={n}
+              data-id={"learn-page-" + n}
+              aria-pressed={page === n}
+              disabled={disabled}
+              onClick={() => select(base + "@" + mode + ":" + n)}
+            >
+              Page {Number(n) + 1}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function LearnDecks({ s, title, close, settings, initial }: Props) {
@@ -42,7 +105,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
   const [status, update] = useState<MapStatus>();
   const currentStatus = useRef(status);
   currentStatus.current = status;
-  const [zone, focus] = useState("");
+  const [clicked, rememberDeck] = useState("");
   const [hover, point] = useState("");
   const [busy, working] = useState(true);
   const [error, fail] = useState("");
@@ -104,14 +167,19 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
           const previous = currentStatus.current;
           if (previous && previous.session?.ticket !== next.session.ticket) {
             const target = next.session.target;
-            focus("");
+            rememberDeck("");
             point("");
             confirm(false);
             flip(!!custom(previous, target)?.reverse);
             say("");
             fail("");
           }
-          update((old) => old && { ...old, ...next });
+          if (
+            !previous ||
+            JSON.stringify(previous.session) !== JSON.stringify(next.session) ||
+            JSON.stringify(previous.ports) !== JSON.stringify(next.ports)
+          )
+            update((old) => old && { ...old, ...next });
         }
       } catch (e) {
         if (!disposed) fail(String(e));
@@ -129,15 +197,21 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
   const conflict = proposed?.conflict;
   const awaiting = !!m?.listening && !proposed;
   const zoneOf = key.split(".")[0];
-  const hand = status?.selected?.findIndex((i) => "abcdefgh"[i] === zoneOf);
-  const side = hand === 0 ? "left" : hand === 1 ? "right" : undefined;
-  const slot =
-    zoneOf === "left"
-      ? status?.selected?.[0]
-      : zoneOf === "right"
-        ? status?.selected?.[1]
-        : undefined;
-  const alternative = side ?? (slot != null ? "abcdefgh"[slot] : undefined);
+  const group = status ? followingDecks(status, key) : [];
+  const linked = status && sideTarget(status, key);
+  const currentDeck = (status?.selected?.[zoneOf === "left" ? 0 : 1] ?? -1) + 1;
+  const clickedDeck = clicked
+    ? "abcdefgh".indexOf(clicked.split(".")[0]) + 1
+    : 0;
+  const deck = group.includes(clickedDeck)
+    ? clickedDeck
+    : group.includes(currentDeck)
+      ? currentDeck
+      : group[0];
+  const fixed = deck
+    ? "abcdefgh"[deck - 1] + key.slice(zoneOf.length)
+    : undefined;
+  const restoreSide = status && linked && custom(status, linked);
   async function end(next: () => void) {
     if (busy) return;
     requests.current++;
@@ -181,10 +255,9 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
     if (port && !status?.ports.some((p) => p.id === port)) port = "";
     void act("select", { target, port, listen: listen && !!target });
   }
-  function changeZone(value: string) {
-    if (busy) return;
-    focus(value);
-    if (value && key && !key.startsWith(value + ".")) select("");
+  function choose(target: string, physical = "") {
+    rememberDeck(physical);
+    select(target, !status || !custom(status, target));
   }
   const save = () =>
     act("assign", { reverse, replace: !!conflict }, "Binding saved");
@@ -247,7 +320,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
               aria-pressed={key === "mix.next" + hand}
               aria-label={"Learn next deck on " + hand}
               onClick={() => {
-                focus(hand);
+                rememberDeck("");
                 select("mix.next" + hand);
               }}
             >
@@ -278,20 +351,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
         </div>
         {status && (
           <div className="mapOptions">
-            <div className="mapZones" role="group" aria-label="Show controls">
-              {zones.map((z) => (
-                <button
-                  key={z}
-                  className="bare"
-                  data-id={"scope-" + (z || "all")}
-                  aria-pressed={zone === z}
-                  onClick={() => changeZone(z)}
-                >
-                  {zoneName(z)}
-                </button>
-              ))}
-            </div>
-            <strong>
+            <strong className="mapHint" data-hint-clip>
               {hover || (key ? bindingName(key) : "Select an outlined control")}
             </strong>
             <div className="mapKey">
@@ -311,7 +371,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
         </div>
       ) : (
         <>
-          <Outlines status={status} zone={zone} select={select} point={point} />
+          <Outlines status={status} select={choose} point={point} />
           <div className="mapBottom">
             <LiveStrip s={s} title={title}>
               Your controller can’t move the mix.
@@ -326,22 +386,32 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                     <h3 data-id="mapping-label" data-hint-clip>
                       {label}
                     </h3>
-                    {alternative &&
-                      modeOf(alternative + key.slice(zoneOf.length)) && (
-                        <button
-                          className="bare"
-                          data-id="map-scope-change"
-                          disabled={busy || pending}
-                          onClick={() => {
-                            focus(alternative);
-                            select(alternative + key.slice(zoneOf.length));
-                          }}
-                        >
-                          {side
-                            ? "Follow " + side + " side"
-                            : zoneName(alternative) + " only"}
-                        </button>
-                      )}
+                    {fixed && (
+                      <button
+                        className="bare mapUnlink"
+                        data-id="map-unlink"
+                        data-hint={
+                          "Bind only " +
+                          zoneName(fixed[0]) +
+                          " to a separate input"
+                        }
+                        disabled={busy || pending}
+                        onClick={() => choose(fixed, fixed)}
+                      >
+                        Unlink {zoneName(fixed[0]).toLowerCase()}
+                      </button>
+                    )}
+                    {linked && !current && (
+                      <button
+                        className="bare"
+                        data-id="map-link"
+                        disabled={busy || pending}
+                        onClick={() => choose(linked, key)}
+                      >
+                        <Icon name="link" size={15} /> Link to{" "}
+                        {linked.split(".")[0]}
+                      </button>
+                    )}
                     {!awaiting && feedback && (
                       <span className="savedLabel" role="status">
                         <Icon name="check" size={15} />
@@ -357,6 +427,27 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                       <Icon name="close" size={16} />
                     </button>
                   </div>
+                  {(group.length > 0 || padTarget(key)) && (
+                    <div className="mapRouting">
+                      {group.length > 0 && (
+                        <div className="mapLinked" data-id="linked-decks">
+                          <Icon name="link" size={14} />
+                          <span>
+                            {group.length === 1 ? "Deck " : "Decks "}
+                            {group.join(" / ")}
+                          </span>
+                          {!padTarget(key) && <span>Follows Deck Select</span>}
+                        </div>
+                      )}
+                      {padTarget(key) && (
+                        <PadMode
+                          target={key}
+                          disabled={busy || pending}
+                          select={(k) => choose(k, clicked)}
+                        />
+                      )}
+                    </div>
+                  )}
                   <div className="mapCompare">
                     <Address
                       status={status}
@@ -430,7 +521,11 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                   )}
                   {remove && (
                     <p className="moveWarning" role="alert">
-                      Remove your binding?
+                      {restoreSide && linked
+                        ? "Remove this binding and follow the " +
+                          linked.split(".")[0] +
+                          " side?"
+                        : "Remove your binding?"}
                     </p>
                   )}
                   {m?.notice && <p role="status">{m.notice}</p>}
@@ -477,16 +572,29 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                                 }).then(() => confirm(true));
                             }}
                           >
-                            Remove
+                            {restoreSide ? "Relink" : "Remove"}
                           </button>
                         )}
                         <span className="grow" />
+                        {padTarget(key) &&
+                          key.includes("@") &&
+                          !proposed &&
+                          !awaiting && (
+                            <button
+                              data-id="next-pad-mode"
+                              className="bare"
+                              disabled={busy}
+                              onClick={() => select(padScope(key).base)}
+                            >
+                              Learn another mode
+                            </button>
+                          )}
                         {proposed && (
                           <>
                             <button
                               className="bare"
                               data-id="retry-binding"
-                              onClick={() => select(key)}
+                              onClick={() => select(m?.target || key)}
                             >
                               Try again
                             </button>
@@ -561,11 +669,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                 </p>
               )}
             </section>
-            <Bindings
-              zone={zone}
-              status={status}
-              select={(t) => select(t, !custom(status, t))}
-            />
+            <Bindings status={status} select={choose} />
           </div>
         </>
       )}

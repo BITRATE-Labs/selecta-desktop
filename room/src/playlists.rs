@@ -23,6 +23,23 @@ pub struct List {
     pub group: String,
 }
 
+/// Playlist references can travel as labels, never as files or playback URLs.
+pub fn provider_reference(key: &str) -> bool {
+    let Some((provider, id)) = key.strip_prefix("ref:").and_then(|s| s.split_once(':')) else {
+        return false;
+    };
+    let limit = match provider {
+        "beatport" => 10,
+        "soundcloud" | "tidal" => 19,
+        "spotify" => return id.len() == 22 && id.bytes().all(|c| c.is_ascii_alphanumeric()),
+        _ => return false,
+    };
+    !id.is_empty()
+        && id.len() <= limit
+        && !id.starts_with('0')
+        && id.bytes().all(|c| c.is_ascii_digit())
+}
+
 /// The same recording added on two computers gets the same first key.
 /// A second copy takes the first free occurrence, even after a reorder.
 pub fn row_key(track: &str, occurrence: u64) -> String {

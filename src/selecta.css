@@ -580,6 +580,21 @@ dialog .selecta .vaultChoices label:not(.check) {
   min-width: 0;
   max-width: 22em;
 }
+.selInvite {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.selInvite small {
+  color: var(--muted);
+}
+.selInvite .selLine {
+  flex-wrap: wrap;
+}
+.selInvite input {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
 .selecta .joined {
   flex-wrap: wrap;
 }

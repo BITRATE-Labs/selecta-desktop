@@ -1,6 +1,10 @@
 import type { Library, Song, Side } from "./api";
 import type { Folder } from "./selecta-data";
 import { links, privateTracks } from "./library-catalog.ts";
+import {
+  fileIdPattern as exact,
+  isPlaylistReference,
+} from "./playlist-recording.ts";
 
 export type Access = "off" | "matches" | "browse";
 export type Friend = {
@@ -68,7 +72,6 @@ export type FriendClient = {
   discard: (id: string) => void;
 };
 
-const exact = /^(?!0{64})[a-f0-9]{64}$/;
 function credit(s: Song): Credit | undefined {
   const artist = s.artist.trim(),
     name = s.title.trim(),
@@ -281,15 +284,7 @@ export function missingTracks(lib: Library) {
     if (exact.test(song.id)) missing.set(song.id, { fileSha: song.id });
     else if (song.fileId && exact.test(song.fileId))
       missing.set(song.id, { fileSha: song.fileId });
-    else if (
-      /^(ref:(spotify|beatport|soundcloud):|waiting:|bp:|cloud:)/.test(
-        song.id,
-      ) ||
-      (song.nativeRow &&
-        /^spotify:(?:track:|\/\/)|^https:\/\/open\.spotify\.com\/track\//i.test(
-          song.meta?.Location ?? "",
-        ))
-    ) {
+    else if (isPlaylistReference(song)) {
       const info = credit(song);
       if (info) missing.set(song.id, info);
     }

@@ -1,4 +1,4 @@
-dialog[data-dismissal] {
+:is(dialog[data-dismissal], .beatTools) {
   --dismiss-width: 42px;
   --dismiss-space: calc(var(--dismiss-width) + 10px);
 }
@@ -28,7 +28,7 @@ dialog:has(> .popScroll) > .popHead {
   padding: 0 var(--pop-inset, 25px) 26px;
 }
 
-dialog[data-dismissal] button.modalDismiss {
+:is(dialog[data-dismissal], .beatTools) button.modalDismiss {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
@@ -49,11 +49,12 @@ dialog[data-dismissal] button.modalDismiss {
   color: #d3dbe6;
   box-shadow: none;
 }
-dialog[data-dismissal] button.modalDismiss:is(:hover, :focus-visible):enabled {
+:is(dialog[data-dismissal], .beatTools)
+  button.modalDismiss:is(:hover, :focus-visible):enabled {
   background: #3a4859;
   color: #fff;
 }
-dialog[data-dismissal] button.modalDismiss:focus-visible {
+:is(dialog[data-dismissal], .beatTools) button.modalDismiss:focus-visible {
   outline: 2px solid var(--accent, #7de9dc);
   outline-offset: -2px;
 }

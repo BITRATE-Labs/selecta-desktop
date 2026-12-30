@@ -710,9 +710,9 @@ export async function tempoTest(
         configurable: true,
       });
       try {
-        pointer(surface, "down", origin, true, true);
+        pointer(surface, "down", origin, true);
         if (mode === "detail") {
-          pointer(surface, "move", origin - 186, true, true);
+          pointer(surface, "move", origin - 186, true);
           const moving = await until(
             "held jog",
             (s) => !!s.view.board.decks[i].jog?.touch,
@@ -725,21 +725,21 @@ export async function tempoTest(
               Math.abs(held.pos - moving.view.board.decks[i].pos) < 12000,
             "pointer drifted while held",
           );
-          pointer(surface, "move", origin, true, true);
+          pointer(surface, "move", origin, true);
           await until(
-            "fine scrub",
+            "scrub back",
             (s) =>
               s.view.board.decks[i].jog?.velocity === 0 &&
               s.view.board.decks[i].pos < held.pos,
           );
         } else {
-          pointer(surface, "move", origin - 41, true, true);
+          pointer(surface, "move", origin - 41, true);
           await until(
             "track overview scrub",
             (s) => s.view.board.decks[i].jog?.touch,
           );
         }
-        pointer(surface, "up", origin - 41, false, true);
+        pointer(surface, "up", origin - 41);
       } finally {
         Reflect.deleteProperty(surface, "setPointerCapture");
       }

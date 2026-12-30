@@ -109,6 +109,16 @@ export async function live(i: Side, k: string, v = 0) {
     change: { side: i, id: d.id, rev: d.rev, op: k, value: v },
   });
 }
+// Demo loads may lift a closed channel. Set the headphone route
+// explicitly, as a DJ would, before measuring a silent master.
+export async function cueSecondDeck() {
+  await live(1, "fader", 0);
+  if (!(await snap()).view.phones.cue[1]) await click("cue1");
+  await until(
+    "only headphones",
+    (s) => s.view.phones.cue[1] && s.view.board.decks[1].fader === 0,
+  );
+}
 // Compare the original WAV sum and exact stop samples without master
 // processing. In a room the host sets the shared bus for both readers.
 export async function referenceMix(host = true) {
@@ -174,7 +184,36 @@ export const joinPeer = () =>
     .then(() => true)
     .catch(() => false);
 
+export async function visitEntry(index: number, side?: Side) {
+  const heading = await wait(
+    () => document.querySelector<HTMLElement>(selector("entry-details")),
+    "entry list",
+  );
+  if (!heading.closest("details")?.open) heading.click();
+  if (side != null) await click("entries" + side);
+  const menu = await wait(
+    () => {
+      const el = document.querySelector<HTMLSelectElement>(
+        selector("deck-entry"),
+      );
+      return el?.querySelector('option[value="' + index + '"]') ? el : null;
+    },
+    "entry " + (index + 1),
+  );
+  menu.value = String(index);
+  const time = menu.selectedOptions[0].text.split(" · ")[0];
+  menu.dispatchEvent(new Event("change", { bubbles: true }));
+  // The engine can finish a seek between paints. Wait until the screen shows
+  // the selected entry before marking that position as a favorite.
+  await wait(
+    () =>
+      document.querySelector(selector("replay-clock"))?.textContent === time,
+    "review clock at " + time,
+  );
+}
+
 export const harness = {
+  visitEntry,
   loadRow,
   lib,
   snap,

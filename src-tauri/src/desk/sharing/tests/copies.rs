@@ -70,24 +70,36 @@ fn load_a_shared_store_match_without_opening_the_other_library() -> Result<()> {
             "cmd":"sharing","action":"copies","owner":who,"room":room
         }))
     };
-    let load = |side: usize| {
+    let load = |id: &Value, side: usize| {
         guest.dispatch(json!({
-            "cmd":"sharing","action":"load","owner":who,"room":room,"id":home.own,"side":side
+            "cmd":"sharing","action":"load","owner":who,"room":room,"id":id,"side":side
         }))
+    };
+    let check_copy = |id: &Value, local: Id| -> Result<()> {
+        load(id, 0)?;
+        wait_for_load(owner, &guest, local)
     };
     request()?;
     let offered = exchange(owner, &guest, |event| event["op"] == "copies")?;
     let rows = offered["page"]["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 2);
+    let linked = rows.iter().find(|r| r["number"] == 0).unwrap();
+    assert_eq!(linked["recording"]["title"], "linked");
+    assert_ne!(linked["id"], json!(home.linked));
+    assert!(owner.lib.lookup(home.linked).is_err());
+    assert!(
+        rows.iter()
+            .all(|r| r["recording"].get("Location").is_none())
+    );
     assert_eq!(rows[0]["number"], 51);
     assert_eq!(rows[0]["id"], json!(home.own));
-    load(0)?;
-    wait_for_load(owner, &guest, home.own)?;
+    check_copy(&rows[0]["id"], home.own)?;
+    check_copy(&linked["id"], home.linked)?;
     revoke_library(owner, &guest)?;
     request()?;
     let empty = exchange(owner, &guest, |e| e["op"] == "copies")?;
     assert_eq!(empty["page"]["rows"], json!([]));
-    load(1)?;
+    load(&rows[0]["id"], 1)?;
     exchange(owner, &guest, |e| e["op"] == "refused")?;
     assert_ne!(guest.mode.lock().session()?.planned().decks[1].id, home.own);
     Ok(())

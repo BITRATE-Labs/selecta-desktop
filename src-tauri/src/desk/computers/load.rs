@@ -37,8 +37,8 @@ impl Desk {
         };
         let d = s.planned().decks[side];
         ensure!(
-            !d.playing,
-            "Pause this deck before loading a track from another computer"
+            d.playing == (v["replace"] == true),
+            "The deck changed. Choose the track again."
         );
         ensure!(
             !d.holding && !d.jog.moving() && d.rev == before,
@@ -140,7 +140,7 @@ impl Desk {
         let s = ready.context("The deck changed")?;
         let d = s.planned().decks[side];
         ensure!(
-            !d.playing && !d.holding && !d.jog.moving(),
+            d.playing == (v["replace"] == true) && !d.holding && !d.jog.moving(),
             "The deck changed"
         );
         let mut change = Change::new(side, Op::Select, 0.);
@@ -148,6 +148,8 @@ impl Desk {
         change.marks = Some(self.lib.lookup(id)?.marks);
         change.empty_only = v["emptyOnly"] == true;
         change.smart_before = (v["smart"] == true).then_some(r.before);
+        change.replace_before = (v["replace"] == true).then_some(r.before);
+        change.off_master_only = v["offMasterOnly"] == true;
         change.mute_on_load = v["muteOnLoad"] == true;
         change.solo_fader = v["soloFader"] == true;
         // The DJ agreed to this row before its exact file was known.

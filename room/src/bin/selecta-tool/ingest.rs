@@ -41,7 +41,7 @@ struct Destination {
 impl Book {
     fn resolve(&mut self, app: &std::path::Path, item: &Value) -> Result<(String, &'static str)> {
         match serde_json::from_value(item.clone())
-            .context("Supply an absolute path or provider and numeric ID string")?
+            .context("Supply an absolute path or provider and track ID string")?
         {
             Item::Local { path } => self.local_audio(app, path),
             Item::Reference {
@@ -110,16 +110,9 @@ impl Book {
         title: &str,
         artist: &str,
     ) -> Result<(String, &'static str)> {
-        let limit = match provider {
-            "beatport" => 10,
-            "soundcloud" => 19,
-            _ => bail!("Unsupported provider"),
-        };
+        let key = format!("ref:{provider}:{id}");
         ensure!(
-            !id.is_empty()
-                && id.len() <= limit
-                && !id.starts_with('0')
-                && id.bytes().all(|c| c.is_ascii_digit()),
+            selecta_room::playlists::provider_reference(&key),
             "Invalid provider track ID"
         );
         ensure!(
@@ -128,7 +121,6 @@ impl Book {
                 .all(|s| s.len() <= 512 && !s.chars().any(char::is_control)),
             "Invalid track label"
         );
-        let key = format!("ref:{provider}:{id}");
         let label = &mut self.data["catalog"]["playlist_references"][&key];
         if label.is_null() {
             *label = json!({"title":title,"artist":artist});

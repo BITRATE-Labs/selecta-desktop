@@ -59,6 +59,9 @@ export function readMenu(markdown: string) {
 // The browser installs these handlers when the desk starts.
 export const midi: {
   read?: () => PickupPreferences;
+  options?: (
+    settings: import("../../src/jog-tuning").JogChange,
+  ) => Promise<void>;
   write?: (value: PickupPreferences) => Promise<void>;
   decks?: (
     edit: import("../../src/controller-decks").OrderChange,
@@ -107,6 +110,11 @@ export const page: Record<string, (args: Record<string, unknown>) => unknown> =
         (args.req as { choice: import("../../src/api").Choice }).choice,
       ),
     midi: () => ({ pickup: midi.read!() }),
+    midi_options: (args) =>
+      midi.options!(
+        (args.req as { settings: import("../../src/jog-tuning").JogChange })
+          .settings,
+      ),
     midi_pickup: (args) => midi.write!(args.req as PickupPreferences),
     midi_decks: (args) =>
       midi.decks!(args.req as import("../../src/controller-decks").OrderChange),

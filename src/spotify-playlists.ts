@@ -4,10 +4,11 @@ export type PlaylistTrack = {
   title: string;
   artist: string;
   spotify?: string;
+  tidal?: string;
   isrc?: string;
   seconds?: number;
 };
-export type SpotifyList = {
+export type ExportedPlaylist = {
   name: string;
   tracks: PlaylistTrack[];
   skipped: number;
@@ -19,7 +20,17 @@ const text = (s: unknown) =>
         .trim()
         .slice(0, 320)
     : "";
-const bad = "Choose a Spotify Playlist JSON file or a track list CSV.";
+const bad =
+  "Choose a playlist CSV with title and artist columns or a Spotify Playlist.json file.";
+
+// Track links in an export identify a recording. Never follow a link or keep
+// its query string, which can contain account or sharing information.
+export function tidalTrack(raw: unknown) {
+  if (typeof raw !== "string") return;
+  return /^(?:tidal:tracks?:|https:\/\/(?:www\.|listen\.)?tidal\.com\/(?:browse\/)?(?:album\/[1-9]\d{0,18}\/)?track\/)([1-9]\d{0,18})\/?(?:[?#].*)?$/i.exec(
+    raw.trim(),
+  )?.[1];
+}
 
 export function spotifyTrack(raw: unknown) {
   if (typeof raw !== "string") return;
@@ -31,19 +42,18 @@ export function spotifyTrack(raw: unknown) {
 function readTrack(
   title: unknown,
   artist: unknown,
-  uri: unknown,
+  identity: { spotify?: string; tidal?: string },
   code?: unknown,
   ms?: unknown,
 ): PlaylistTrack | undefined {
-  const spotify = spotifyTrack(uri);
   const isrc = text(code).replace(/-/g, "").toUpperCase();
   const seconds =
     typeof ms === "number" || typeof ms === "string" ? Number(ms) / 1000 : 0;
-  if (!text(title) && !spotify) return;
+  if (!text(title) && !identity.spotify && !identity.tidal) return;
   return {
     title: text(title) || "Unknown title",
     artist: text(artist),
-    ...(spotify && { spotify }),
+    ...identity,
     ...(/^[A-Z]{2}[A-Z\d]{3}\d{7}$/.test(isrc) && { isrc }),
     ...(seconds > 0 && seconds < 86400 && { seconds }),
   };
@@ -54,7 +64,7 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function fromAccount(source: unknown): SpotifyList | undefined {
+function fromAccount(source: unknown): ExportedPlaylist | undefined {
   const row = object(source);
   if (!row || !Array.isArray(row.items)) return;
   const tracks: PlaylistTrack[] = [];
@@ -62,10 +72,11 @@ function fromAccount(source: unknown): SpotifyList | undefined {
     const content = object(item);
     const t = object(content?.track) ?? object(content?.localTrack);
     if (!t) continue;
+    const spotify = spotifyTrack(t.trackUri);
     const track = readTrack(
       t.trackName,
       t.artistName,
-      t.trackUri,
+      spotify ? { spotify } : {},
       t.isrc,
       t.durationMs,
     );
@@ -79,7 +90,7 @@ function fromAccount(source: unknown): SpotifyList | undefined {
 }
 
 // A quoted title can contain a comma, a quote or a newline.
-function* csv(input: string) {
+function* csv(input: string, separator: string) {
   let value = "",
     quoted = false;
   let fields: string[] = [];
@@ -90,11 +101,11 @@ function* csv(input: string) {
         value += '"';
         i++;
       } else quoted = !quoted;
-    } else if (!quoted && (c === "," || c === "\n" || c === "\r")) {
+    } else if (!quoted && (c === separator || c === "\n" || c === "\r")) {
       if (fields.length > 256) throw Error(bad);
       fields.push(value);
       value = "";
-      if (c !== ",") {
+      if (c !== separator) {
         if (fields.length > 1 || fields[0]) yield fields;
         fields = [];
         if (c === "\r" && input[i + 1] === "\n") i++;
@@ -106,8 +117,32 @@ function* csv(input: string) {
   if (fields.length || value) yield [...fields, value];
 }
 
+function csvIdentity(platform: string, id: string, link: string) {
+  const service = platform?.trim().toLowerCase();
+  const raw = id?.trim();
+  const spotify = spotifyTrack(link);
+  const tidal = tidalTrack(link);
+  // A mismatched ID or service should never silently select a recording.
+  if (service === "tidal") {
+    const tagged = /^[1-9]\d{0,18}$/.test(raw || "") ? raw : undefined;
+    if (spotify || (tidal && raw && tidal !== raw)) return {};
+    return tidal || tagged ? { tidal: tidal || tagged } : {};
+  }
+  if (service === "spotify") {
+    const tagged = /^[a-zA-Z0-9]{22}$/.test(raw || "") ? raw : undefined;
+    if (tidal || (spotify && raw && spotify !== raw)) return {};
+    return spotify || tagged ? { spotify: spotify || tagged } : {};
+  }
+  if (service) return {};
+  return spotify ? { spotify } : tidal ? { tidal } : {};
+}
+
 function fromCsv(source: string, name: string) {
-  const reader = csv(source);
+  const separator = source
+    .slice(0, 65536)
+    .match(/^[^,;\t|\r\n]*([,;\t|])/u)?.[1];
+  if (!separator) throw Error(bad);
+  const reader = csv(source, separator);
   const first = reader.next();
   if (first.done) throw Error(bad);
   const headings = first.value.map((k) => k.trim().toLowerCase());
@@ -115,9 +150,30 @@ function fromCsv(source: string, name: string) {
     headings.findIndex((k) => keys.includes(k));
   const title = field("track name", "track title", "title");
   const artist = field("artist name(s)", "artist name", "artist", "artists");
-  const id = field("track uri", "spotify uri", "track url", "spotify url");
+  const url = field(
+    "track uri",
+    "spotify uri",
+    "track url",
+    "spotify url",
+    "tidal url",
+    "url",
+    "link",
+  );
+  const platform = field("platform", "service");
+  const id = field("trackid", "track id", "track_id");
   const code = field("isrc");
-  const length = field("duration (ms)", "track duration (ms)", "duration_ms");
+  const length = field(
+    "duration (ms)",
+    "track duration (ms)",
+    "duration_ms",
+    "duration ms",
+  );
+  const seconds = field(
+    "duration",
+    "duration (s)",
+    "duration (seconds)",
+    "duration_s",
+  );
   if (title < 0 || artist < 0) throw Error(bad);
   const tracks: PlaylistTrack[] = [];
   let skipped = 0;
@@ -127,24 +183,24 @@ function fromCsv(source: string, name: string) {
     const track = readTrack(
       data[title],
       data[artist]?.replace(/;\s*/g, ", "),
-      data[id],
+      csvIdentity(data[platform], data[id], data[url]),
       data[code],
-      data[length],
+      data[length] || Number(data[seconds]) * 1000,
     );
     if (track) tracks.push(track);
     else skipped++;
   }
   return {
-    name: text(name.replace(/\.csv$/i, "")) || "Spotify playlist",
+    name: text(name.replace(/\.csv$/i, "")) || "Playlist",
     tracks,
     skipped,
   };
 }
 
-export function spotifyExport(
+export function playlistExport(
   text: string,
   filename = "Playlist.json",
-): SpotifyList[] {
+): ExportedPlaylist[] {
   const source = text.replace(/^\uFEFF/, "").trim();
   if (/\.csv$/i.test(filename)) return [fromCsv(source, filename)];
   let item: unknown;
@@ -155,20 +211,22 @@ export function spotifyExport(
   }
   const lists = object(item)?.playlists;
   if (!Array.isArray(lists)) throw Error(bad);
-  const result = lists.map(fromAccount).filter((x): x is SpotifyList => !!x);
+  const result = lists
+    .map(fromAccount)
+    .filter((x): x is ExportedPlaylist => !!x);
   if (!result.length) throw Error("No playlists in this file.");
   return result;
 }
-export async function readSpotifyExports(files: File[]) {
+export async function readPlaylistExports(files: File[]) {
   if (
     !files.length ||
     files.length > 64 ||
     files.reduce((n, f) => n + f.size, 0) > 32 * 1024 * 1024
   )
     throw Error("Choose up to 32 MB of playlist files at a time.");
-  const result: SpotifyList[] = [];
+  const result: ExportedPlaylist[] = [];
   for (const file of files) {
-    for (const list of spotifyExport(await file.text(), file.name))
+    for (const list of playlistExport(await file.text(), file.name))
       result.push(list);
   }
   if (result.reduce((n, l) => n + l.tracks.length, 0) > 100000)

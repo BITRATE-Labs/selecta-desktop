@@ -11,6 +11,7 @@ use selecta_desk::{
     catalog::{self, Local},
     field,
     grids::{self, Queue},
+    jog::JogSettings,
     preferences::{Profile, Saved as Document, Store},
     session,
 };
@@ -65,6 +66,7 @@ enum Mode {
 struct Pickup {
     mode: Mode,
     overrides: std::collections::BTreeMap<String, Mode>,
+    curves: std::collections::BTreeMap<String, [u8; 5]>,
 }
 
 /// Each visit has its own read permission. If an exact file was also
@@ -160,6 +162,7 @@ struct Capture {
 pub struct Desk {
     sample_source: Option<Arc<Clip>>,
     core: Core,
+    jog: JogSettings,
     play_tx: crossbeam_channel::Sender<Id>,
     play_rx: crossbeam_channel::Receiver<Id>,
     play_counts: HashMap<Id, u64>,
@@ -304,9 +307,11 @@ impl Desk {
             })
         };
         value.import::<Pickup>("pickup.", None);
+        value.import::<JogSettings>("midi.", None);
         let saved = Saved::default();
         let preferences = Profile::new(value, Box::new(saved.clone()));
         preferences.section::<Pickup>("pickup.");
+        let jog = preferences.section::<JogSettings>("midi.");
         let value = preferences.get();
         let session = Session::polled(lib.clone(), value.offline(), Faults::default());
         let (play_tx, play_rx) = crossbeam_channel::bounded(256);
@@ -322,6 +327,7 @@ impl Desk {
             speakers: Speakers::new(RATE, value.speakers),
             listener_volume: None,
             core,
+            jog,
             saved,
             edited: false,
             demo_edits,

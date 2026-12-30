@@ -294,7 +294,12 @@ fn clean_layout(layout: &mut Value, program: bool) -> Result<()> {
                 zone.as_object_mut().unwrap().remove(field);
             }
         }
-        if program && matches!(zone["content"].as_str(), Some("webcam" | "window")) {
+        if program
+            && matches!(
+                zone["content"].as_str(),
+                Some("webcam" | "window" | "spout")
+            )
+        {
             keep(
                 zone,
                 &["id", "rect", "uv", "inset", "rotate", "flip", "overlay"],

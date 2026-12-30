@@ -1,4 +1,5 @@
 import type { Song } from "./api";
+import { manualCredit } from "./display-credits.ts";
 export type LocalTags = {
   title?: string;
   artist?: string;
@@ -93,7 +94,7 @@ export function applyTags(
   if (song.remote || !tags.size) return song;
   const edit = tags.get(tagKey(song));
   if (!edit) return song;
-  return {
+  const result = {
     ...song,
     title: edit.title ?? song.title,
     key: edit.key ?? song.key,
@@ -101,4 +102,7 @@ export function applyTags(
     energy: edit.energy ?? song.energy,
     meta: edit.genre ? { ...song.meta, Genre: edit.genre } : song.meta,
   };
+  return edit.title != null || edit.artist != null
+    ? manualCredit(result)
+    : result;
 }

@@ -58,7 +58,21 @@ function approvalTab() {
   };
 }
 
-function Vault({ dialog }: { dialog: HTMLDialogElement }) {
+export function CloudPane({ close }: { close: () => void }) {
+  return (
+    <section className="vault inlineVault">
+      <Vault close={close} />
+    </section>
+  );
+}
+
+function Vault({
+  dialog,
+  close,
+}: {
+  dialog?: HTMLDialogElement;
+  close: () => void;
+}) {
   const [account, setAccount] = useState(signedIn);
   const [sharing, setSharing] = useState(false);
   const [flow, setFlow] = useState<LoginChoice["flow"]>("sign-in");
@@ -72,8 +86,8 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
   const [leaving, leave] = useState(!account && hasVaultTracks());
   const working = useRef(false);
   const dismissal = busy && !approval ? "locked" : "any";
-  const close = () => dialog.close();
-  useDismissal(dialog, close, dismissal);
+  const inline = useRef<HTMLDialogElement | null>(null);
+  useDismissal(dialog ?? inline, close, dismissal);
   useEffect(() => () => login.current?.abort(), []);
 
   async function run(label: string, fn: () => Promise<void>) {
@@ -167,7 +181,7 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
     void run("Opening " + entry.filename + "…", async () => {
       const read = () => download(account, entry);
       await chooseVault(undefined, entry.fileSha, read, side);
-      if (side !== undefined) dialog.close();
+      if (side !== undefined) close();
       else setNotice(entry.filename + " added to Library for this visit.");
     });
   }
@@ -257,10 +271,12 @@ function Vault({ dialog }: { dialog: HTMLDialogElement }) {
 
   return (
     <>
-      <header>
-        <strong>Selecta Cloud</strong>
-        <DialogClose close={close} policy={dismissal} />
-      </header>
+      {dialog && (
+        <header>
+          <strong>Selecta Cloud</strong>
+          <DialogClose close={close} policy={dismissal} />
+        </header>
+      )}
       {leaving ? (
         <>
           <p>
@@ -490,7 +506,9 @@ function VaultTracks({
 }
 
 export function openVault() {
-  musicDialog("Selecta Cloud", (dialog) => <Vault dialog={dialog} />);
+  musicDialog("Selecta Cloud", (dialog) => (
+    <Vault dialog={dialog} close={() => dialog.close()} />
+  ));
 }
 
 let signedOutOnHide = false;

@@ -1,5 +1,6 @@
 import { atScreen, horizon, type WaveId, type Anchor } from "./transport-view";
 import type { CueArt } from "./cue-art";
+import type { DetailCalls } from "./call-positions";
 import { swatchInk, type Hex } from "./color-value.ts";
 import {
   bandHeights,
@@ -35,6 +36,7 @@ export type Lane = WaveId & {
   grid: number;
   color: string;
   cue: number;
+  calls?: DetailCalls;
   markers: boolean;
   sections?: WaveSection[];
   mixTags?: {
@@ -496,7 +498,7 @@ export class Painter {
     ctx.drawImage(this.tile!, this.first - start, 0);
     if (length) {
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      this.overlay.draw(ctx, lane, from);
+      this.overlay.draw(ctx, lane, from, p);
     }
     return { moving, painted: true, p, side };
   }

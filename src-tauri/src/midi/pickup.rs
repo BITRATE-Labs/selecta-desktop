@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod curve;
 mod telemetry;
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +25,7 @@ enum Mode {
 pub(super) struct Preferences {
     mode: Mode,
     overrides: BTreeMap<String, Mode>,
+    curves: BTreeMap<String, [u8; 5]>,
 }
 impl Preferences {
     fn catch(&self, key: &str) -> bool {
@@ -157,7 +159,8 @@ pub(super) struct Pickup {
     pub(super) switches: BTreeMap<String, f64>,
 }
 impl Pickup {
-    pub(super) fn new(preferences: Preferences) -> Self {
+    pub(super) fn new(mut preferences: Preferences) -> Self {
+        preferences.curves.retain(|k, v| curve::valid(k, v));
         Self {
             preferences,
             ..Self::default()
@@ -305,18 +308,26 @@ impl Pickup {
     }
 }
 
-fn axis(key: &str) -> bool {
+pub(super) fn axis(key: &str) -> bool {
     key == "mix.miclevel" || learn::shape(key) == Some("axis")
 }
 impl Midi {
     pub(crate) fn configure_pickup(&self, value: &Value) -> Result<()> {
-        let preferences: Preferences = serde_json::from_value(value.clone())?;
+        let mut preferences: Preferences = serde_json::from_value(value.clone())?;
+        ensure!(
+            preferences.curves.iter().all(|(k, v)| curve::valid(k, v)),
+            "Invalid control curve"
+        );
         ensure!(
             preferences.overrides.keys().all(|key| axis(key)),
             "Unknown MIDI axis"
         );
         let _write = self.writer.lock();
         let mut state = self.pickup.lock();
+        // Older callers that only set the takeover rule leave curves alone.
+        if value.get("curves").is_none() {
+            preferences.curves.clone_from(&state.preferences.curves);
+        }
         let previous = std::mem::replace(&mut state.preferences, preferences);
         self.preferences
             .record_options("pickup.", &previous, &state.preferences);
@@ -324,8 +335,17 @@ impl Midi {
             preferences,
             positions,
             room,
+            reassigned,
             ..
         } = &mut *state;
+        // Never interpret a different response curve as a physical sweep.
+        positions.retain(|key, _| {
+            let changed = previous.curves.get(key) != preferences.curves.get(key);
+            if changed {
+                reassigned.insert(key.clone());
+            }
+            !changed
+        });
         for (key, p) in positions {
             // The room's rule holds whatever the setting says.
             if *room && shared(key) {

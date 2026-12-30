@@ -53,11 +53,17 @@ const proof = (globalThis.proof = {
   reviewed: [],
   kept: [],
   grants: [],
+  invites: [],
+  sent: [],
   unexpected: [],
 });
 Object.defineProperty(globalThis.navigator, "clipboard", {
   value: {
     async writeText(text) {
+      if (text === "SYNTHETIC INVITE" && !proof.denyCopy) {
+        proof.copiedInvite = true;
+        return;
+      }
       if (text !== "TEST ONLY") throw Error("Wrong sign-in code");
       if (proof.denyCopy) throw Error("Clipboard unavailable");
       await new Promise((resolve) => globalThis.setTimeout(resolve, 30));
@@ -90,6 +96,13 @@ function signIn(op) {
         configured: true,
         vault: true,
         member: "self",
+        scopes: [
+          "library:read",
+          "vault:read",
+          "vault:write",
+          "playlists:read",
+          "playlists:write",
+        ],
       });
     default:
       return unexpected(op);
@@ -162,6 +175,16 @@ function people(req) {
         page: viewer ? [{ ...other, role: "viewer" }] : [],
         isDone: true,
       };
+    case "friend_playlist_link":
+      proof.invites.push([
+        req.action,
+        req.crateId,
+        req.expectedRevision,
+        req.member,
+      ]);
+      return req.action === "create"
+        ? { url: "SYNTHETIC INVITE" }
+        : { revoked: 1 };
     case "friend_grant":
       proof.grants.push([
         req.share,
@@ -203,6 +226,15 @@ function selecta(req) {
         isDone: true,
       };
     case "get":
+      if (req.crateId === "invited")
+        return {
+          ...mine,
+          id: "invited",
+          revision: 1,
+          items: [],
+          targets: [],
+          itemCount: 0,
+        };
       return req.crateId === "own" ? mine : playlist;
     case "track":
       return null;
@@ -218,6 +250,12 @@ export async function invoke(command, { req, action } = {}) {
       return library;
     case "selecta":
       return selecta(req);
+    case "selecta_send": {
+      proof.sent.push([req.member, req.key, req.items, req.crateId ?? null]);
+      const link = { source: "invited", revision: 1, rows: [] };
+      library.catalog.selecta_links[req.key] = link;
+      return link;
+    }
     case "selecta_vault":
       return vault(req);
     default:

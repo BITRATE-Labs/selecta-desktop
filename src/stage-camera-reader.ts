@@ -1,25 +1,42 @@
 // The camera's picture stream for a Stage page in OBS.
 const LIMIT = 2_000_000;
 
-/** Reads `u32 length + JPEG`, over and over. Length 0 is "no picture". */
+/** Reassemble a length-prefixed stream without copying a partially read
+ * picture every time another network chunk arrives. Zero clears the frame. */
 export class FrameReader {
-  private held = new Uint8Array();
+  private header = new Uint8Array(4);
+  private picture?: Uint8Array<ArrayBuffer>;
+  private offset = 0;
+  private limit: number;
 
+  private heartbeatBytes?: number;
+  constructor(limit = LIMIT, heartbeatBytes?: number) {
+    this.limit = limit;
+    this.heartbeatBytes = heartbeatBytes;
+  }
   /** The newest complete picture, null for none, undefined if nothing ended. */
   push(chunk: Uint8Array): Uint8Array<ArrayBuffer> | null | undefined {
-    const all = new Uint8Array(this.held.length + chunk.length);
-    all.set(this.held);
-    all.set(chunk, this.held.length);
-    let at = 0,
-      newest: Uint8Array<ArrayBuffer> | null | undefined;
-    while (all.length - at >= 4) {
-      const size = new DataView(all.buffer, at).getUint32(0);
-      if (size > LIMIT) throw Error("Wrong camera picture size");
-      if (all.length - at < 4 + size) break;
-      newest = size ? all.subarray(at + 4, at + 4 + size) : null;
-      at += 4 + size;
+    let newest: Uint8Array<ArrayBuffer> | null | undefined;
+    for (let at = 0; at < chunk.length;) {
+      const target = this.picture ?? this.header;
+      const n = Math.min(target.length - this.offset, chunk.length - at);
+      target.set(chunk.subarray(at, at + n), this.offset);
+      at += n;
+      this.offset += n;
+      if (this.offset !== target.length) continue;
+      this.offset = 0;
+      if (this.picture) {
+        // A keepalive can arrive in the same chunk as the only picture
+        // of a still scene. It must not replace that picture or a clear.
+        if (this.picture.length !== this.heartbeatBytes) newest = this.picture;
+        this.picture = undefined;
+      } else {
+        const size = new DataView(this.header.buffer).getUint32(0);
+        if (size > this.limit) throw Error("Wrong camera picture size");
+        if (size) this.picture = new Uint8Array(size);
+        else newest = null;
+      }
     }
-    this.held = all.subarray(at);
     return newest;
   }
 }

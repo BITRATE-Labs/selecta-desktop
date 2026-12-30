@@ -9,10 +9,46 @@ import {
   noteText,
   playlistTracks,
   placedRows,
+  updatedPlaylists,
   rememberRow,
   restoreRows,
   ownGroups,
 } from "../src/library-notes.ts";
+
+test("creating a playlist keeps the collection and prior playlists in place", () => {
+  const previous = {
+    key: "mine-a",
+    ids: ["a"],
+    rows: ["a0"],
+    notes: { a0: "Intro" },
+  };
+  const base = {
+    generation: 4,
+    songs: [{ id: "a" }],
+    catalog: { playlists: [previous] },
+  };
+  const change = {
+    generation: 5,
+    created: true,
+    placement: { key: "mine-b", name: "New", ids: [], rows: [] },
+  };
+  const added = updatedPlaylists(base, change);
+  assert.deepEqual(added[0], { ...change.placement, folder: [] });
+  assert.equal(added[1], previous);
+  assert.equal(base.catalog.playlists.length, 1);
+  const seeded = { ...change.placement, ids: ["a", "a"], rows: ["b0", "b1"] };
+  assert.deepEqual(
+    updatedPlaylists(base, { ...change, placement: seeded })[0].rows,
+    seeded.rows,
+  );
+  for (const other of [
+    { generation: 6 },
+    { created: false },
+    { placement: previous },
+    { placement: { ...seeded, ids: ["missing"] } },
+  ])
+    assert.equal(updatedPlaylists(base, { ...change, ...other }), undefined);
+});
 
 test("store receipts stay out of inherited notes and leave personal notes alone", () => {
   for (const text of [

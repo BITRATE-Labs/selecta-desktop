@@ -35,6 +35,24 @@ fn profile() -> Result<(tempfile::TempDir, Arc<Desk>, PathBuf)> {
     Ok((root, desk, db))
 }
 
+#[cfg(windows)]
+#[test]
+fn reveal_linked_rows_checks_the_exact_edition_and_skips_import() -> Result<()> {
+    let (_root, desk, _db) = profile()?;
+    let before = desk.lib.entries.read().len();
+    let epoch = desk.native.editions()[0].epoch;
+    assert_eq!(
+        desk.reveal_path("rb:2", Some(epoch))?,
+        desk.root.join("b.wav")
+    );
+    assert!(desk.reveal_path("rb:3", Some(epoch)).is_err());
+    assert!(desk.reveal_path("rb:2", None).is_err());
+    desk.native.clear();
+    assert!(desk.reveal_path("rb:2", Some(epoch)).is_err());
+    assert_eq!(desk.lib.entries.read().len(), before);
+    Ok(())
+}
+
 fn write_linked_cue_fixture(db: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut index: Value = serde_json::from_slice(&fs::read(db)?)?;
     index["analysis"] = json!({"rb:1":"ANLZ0001.DAT"});

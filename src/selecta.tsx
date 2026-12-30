@@ -621,8 +621,7 @@ export function Selecta({
     );
   }
 
-  const host =
-    !keep && !reviewWhole && (!state || state.configured) ? libraryHost : null;
+  const host = !keep && !reviewWhole ? libraryHost : null;
   const listing = !!page && !selected;
   const paused = cloud.sessionPaused || cloud.plan.paused;
   return (

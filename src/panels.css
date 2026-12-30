@@ -550,23 +550,17 @@ dialog:has(.recordingList) {
   touch-action: none;
   height: 16px;
 }
-.timeline[data-pending="true"] :is(.passages, .audit) {
+.timeline[data-pending="true"] .reviewDetails {
   display: none;
 }
 .timeline .passages {
-  gap: 6px;
-  padding: 3px 0 5px;
-  overflow-x: auto;
-  white-space: nowrap;
+  gap: 0.7rem;
+  padding: 0.2rem 0 0.8rem;
+  flex-wrap: wrap;
 }
-.passages b {
-  color: #bdc8d5;
-  letter-spacing: 0.4px;
-  font-size: 1rem;
-  margin: 0 4px;
-}
-.passages button,
+.passages .joined button,
 .passages select,
+.entryNavigation button,
 .moveList button,
 .audit select,
 .audit .skip {
@@ -575,32 +569,57 @@ dialog:has(.recordingList) {
   min-height: 22px;
   flex: none;
 }
-.passages .joined {
-  flex: none;
-}
 .passages select {
-  max-width: 250px;
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.entryNavigation {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 100%;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.entryNavigation button {
+  min-width: 3rem;
+  font-size: 1.6rem;
 }
 .audit {
-  display: flex;
-  gap: 24px;
-  border-top: 1px solid var(--line);
-  padding-top: 7px;
-  margin-top: 2px;
-}
-.audit > div {
   min-width: 0;
-  overflow-x: auto;
-  flex: 1.5;
+  overflow: auto;
 }
-.audit > div:nth-child(2) {
-  flex: 1;
+.audit > details {
+  padding: 0 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #191f27;
+}
+.audit > details + details {
+  margin-top: 0.6rem;
+}
+.audit > details > summary {
+  padding: 0.85rem 0;
+  cursor: pointer;
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+.audit > details > summary:hover,
+.audit > details[open] > summary {
+  color: var(--accent);
+}
+.audit > details[open] {
+  padding-bottom: 0.7rem;
+}
+.audit .measurementTable {
+  overflow-x: auto;
+}
+.audit .split {
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
 }
 .audit .skip {
   color: var(--amber);
-}
-.audit h3 {
-  font-size: 1.3rem;
 }
 .audit p {
   font-size: 1.15rem;

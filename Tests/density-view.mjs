@@ -236,14 +236,35 @@ try {
     const box = selector => strip.querySelector(selector).getBoundingClientRect();
     const bank = box(".bank"), keys = box(".bankKeys"), tabs = box(".bankModes");
     return keys.width >= bank.width - 5 && tabs.width <= keys.width + 1 &&
-      bank.width > strip.clientWidth * 0.72 &&
+      bank.width >= 300 &&
+      [...strip.querySelectorAll(".bankKeys button")].every(button =>
+        button.getBoundingClientRect().width <= 6.8 * parseFloat(getComputedStyle(button).fontSize)
+      ) &&
       [...strip.querySelectorAll(".bankKeys button, .bankModes .bankTab")].every(button =>
         parseFloat(getComputedStyle(button).fontSize) < button.getBoundingClientRect().height * 0.78
       );
   })`),
-    "Leave space around pad labels and fill the area between Play and Sync",
+    "Leave space around pad labels without stretching them across a wide deck",
   );
   await shot("wide-pad-height");
+  await navigate("library=100&decks=2&text=100");
+  await until("!!window.over && !!over() && !!qid('play0')");
+  await measure(3840, 1600);
+  await shot("wide-pad-limits");
+  const bounds =
+    await e(`[...document.querySelectorAll(".instruments.withBank .bankKeys button")].map(button => {
+      const box = button.getBoundingClientRect(), font = parseFloat(getComputedStyle(button).fontSize);
+      return [box.width,box.height,font];
+    })`);
+  assert.ok(
+    bounds.length > 0 &&
+      bounds.every(
+        ([width, height, font]) =>
+          width <= 6.8 * font && height <= 2.25 * font && height >= 25,
+      ),
+    "Cap pad width and height independently at normal text size " +
+      JSON.stringify(bounds.slice(0, 2)),
+  );
   for (const pct of [80, 160, 225]) {
     await navigate("library=100&decks=4&text=" + pct);
     await until(

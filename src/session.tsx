@@ -1,6 +1,7 @@
 import { contacts } from "./room-social-session";
 import { FriendRooms } from "./room-social";
 import { Activity, RoomHeader } from "./room-activity";
+import { JoinDecks } from "./room-deck-options";
 import { SaveStartupRoom } from "./startup-room";
 import { guestPreview, initialRoomVolume } from "./guest-preview";
 import { mayCloseRoom } from "./room-control";
@@ -721,6 +722,7 @@ export function RoomSetup({
                 <span>Share vrdex.net/{profile.slug}</span>
               </label>
             )}
+            <JoinDecks />
             <section className="joinRoom">
               <h3>
                 <label htmlFor="room-code">Join with a code</label>

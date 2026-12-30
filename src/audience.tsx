@@ -3,6 +3,7 @@ import { useContext, useState } from "react";
 import { useSetting, setSetting } from "./settings-store";
 import { LiveFriends } from "./room-social";
 import { LiveVisibility } from "./room-visibility";
+import { DeckAllocation } from "./room-deck-options";
 import { rememberRoom, roomDefaults } from "./room-preferences";
 import { Icon } from "./icons";
 import {
@@ -177,6 +178,9 @@ function DeskFeedback({
       {messages && !writing && me && (
         <RoomPen
           key={me.role}
+          me={me.role}
+          marks={group?.annotations}
+          visible={show}
           color={djColor(me)}
           armed={drawing}
           arm={arm}
@@ -264,7 +268,7 @@ function OwnerOptions({ s }: { s: RoomSettings }) {
       )}
       <label
         className="check"
-        data-hint="Give each joining DJ two or four free decks to match their controller. Sharing stays available."
+        data-hint="Use each DJ’s preference up to the room limit. Existing assignments stay in place."
       >
         <input
           type="checkbox"
@@ -272,11 +276,24 @@ function OwnerOptions({ s }: { s: RoomSettings }) {
           checked={s.split_decks != null}
           onChange={(e) => {
             rememberRoom({ splitDecks: e.target.checked });
-            void setSplitDecks(e.target.checked);
+            void setSplitDecks(e.target.checked, roomDefaults());
           }}
         />
         Assign decks to each DJ on join
       </label>
+      {s.split_decks && s.deck_limits && (
+        <DeckAllocation
+          prefix="room"
+          value={{
+            defaultDecks: s.deck_limits.default,
+            maxDecks: s.deck_limits.max,
+          }}
+          change={(next) => {
+            rememberRoom(next);
+            void setSplitDecks(true, next);
+          }}
+        />
+      )}
       {s.open_control != null && (
         <label className="check">
           <input

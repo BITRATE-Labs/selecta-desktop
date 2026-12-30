@@ -7,7 +7,34 @@ export type SessionTake = Pick<Review, "name" | "info" | "passages">;
 export type SessionMode = Exclude<SetDraft["mode"], "Review">;
 type DB = Pick<Storage, "getItem" | "setItem">;
 const queueKey = "selecta-recording-labels-v1";
-type LiveWindow = { start: number; end?: number };
+type FinishedWindow = { start: number; end: number };
+type LiveWindow = { start: number; end?: number; previous?: FinishedWindow };
+function validInterval(row: unknown, open = false) {
+  if (
+    !row ||
+    typeof row !== "object" ||
+    !("start" in row) ||
+    typeof row.start !== "number" ||
+    !Number.isSafeInteger(row.start) ||
+    row.start < 0
+  )
+    return false;
+  if (!("end" in row)) return open;
+  return (
+    typeof row.end === "number" &&
+    Number.isSafeInteger(row.end) &&
+    row.end > row.start
+  );
+}
+// Keep separate shows separate. A brief switch back to Performance at the
+// end of the session must not replace a longer, already completed interval.
+function longestWindow(
+  { start, previous }: LiveWindow,
+  end: number,
+): FinishedWindow | undefined {
+  if (previous && previous.end - previous.start >= end - start) return previous;
+  return end > start ? { start, end } : undefined;
+}
 function pending(db: DB): Record<string, SessionMode | LiveWindow> {
   const rows = JSON.parse(db.getItem(queueKey) ?? "{}");
   if (
@@ -21,14 +48,8 @@ function pending(db: DB): Record<string, SessionMode | LiveWindow> {
           mode === "Performance" ||
           (mode &&
             typeof mode === "object" &&
-            "start" in mode &&
-            typeof mode.start === "number" &&
-            Number.isSafeInteger(mode.start) &&
-            mode.start >= 0 &&
-            (!("end" in mode) ||
-              (typeof mode.end === "number" &&
-                Number.isSafeInteger(mode.end) &&
-                mode.end > mode.start)))),
+            validInterval(mode, true) &&
+            (!("previous" in mode) || validInterval(mode.previous)))),
     )
   )
     throw Error("Unreadable recording labels.");
@@ -42,9 +63,15 @@ export function queueLabel(db: DB, name: string, mode: SessionMode, frame = 0) {
   if (prior === mode) return;
   if (typeof prior === "object" && prior.end === undefined) {
     if (mode === "Performance") return;
-    labels[name] = frame > prior.start ? { ...prior, end: frame } : "Practice";
+    labels[name] = longestWindow(prior, frame) ?? "Practice";
   } else if (mode === "Performance") {
-    labels[name] = { start: frame };
+    labels[name] = {
+      start: frame,
+      previous:
+        typeof prior === "object" && prior.end !== undefined
+          ? { start: prior.start, end: prior.end }
+          : undefined,
+    };
   } else {
     if (typeof prior === "object") return;
     labels[name] = mode;
@@ -99,7 +126,14 @@ export function applyPendingLabel(db: DB, take: SessionTake) {
   const label = labels[take.name];
   if (!label) return;
   if (typeof label === "string") labelSet(db, take, label, true);
-  else labelSet(db, take, "Performance", true, label);
+  else {
+    const window = longestWindow(
+      label,
+      Math.min(take.info.frames, label.end ?? take.info.frames),
+    );
+    if (window) labelSet(db, take, "Performance", true, window);
+    else labelSet(db, take, "Practice", true);
+  }
   delete labels[take.name];
   db.setItem(queueKey, JSON.stringify(labels));
 }

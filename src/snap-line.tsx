@@ -10,11 +10,13 @@ import {
 } from "react";
 import { HZ, issue, mayUse, type Side, type Snapshot, type Song } from "./api";
 import { snapStart } from "./control-choices";
-import type { Landing } from "./snap-overview";
+import { callAt, type CallStops, type DetailCalls } from "./call-positions";
+import { guideOpacity, previewCount, type Landing } from "./snap-overview";
 import { MixContext } from "./mix-context";
 import { listen, current } from "./motion";
 import { now } from "./transport-view";
 import { SnapGuide } from "./snap-guide";
+import type { WaveClick } from "./wave-gesture";
 import { NavigationHints, type Targets } from "./navigation-hints";
 import { roomInterruption } from "./room-control";
 
@@ -25,24 +27,24 @@ type Line = {
   playhead: number;
   overview: boolean;
   pointer?: RefObject<OverviewPointer | null>;
+  detailCalls?: (calls?: DetailCalls) => void;
 };
-type Click = number | { at: number; done: Promise<true | void> };
 export type OverviewPointer = {
   move: (at?: number, shift?: boolean) => void;
   seek: (at: number) => number | undefined;
-  click: (at: number) => Click | undefined;
+  click: (at: number) => WaveClick | undefined;
 };
-type Paint = (
-  position?: number,
-  head?: number,
-  back?: number,
-  next?: number,
-) => void;
+type Paint = (position?: number, head?: number, stops?: CallStops) => void;
 type Register = (paint: Paint, side: Side) => () => void;
 type Guides = {
   register: Register;
-  near: (i: Side, at: number, width: number) => Landing | undefined;
-  click: (i: Side, pick: Landing) => Click;
+  near: (
+    i: Side,
+    at: number,
+    width: number,
+    previews?: number[],
+  ) => Landing | undefined;
+  click: (i: Side, pick: Landing) => WaveClick;
 };
 const Guides = createContext<Guides | null>(null);
 
@@ -107,8 +109,7 @@ export function SnapLines({
       paint(
         snapping.current ? guide.destination(i) : undefined,
         guide.head(i),
-        guide.call(i, false),
-        guide.call(i, true),
+        guide.calls(i),
       );
   });
   // Use the same display timestamp as the wave painter. One animation
@@ -144,7 +145,7 @@ export function SnapLines({
   });
   const [guides] = useState<Guides>(() => ({
     register,
-    near(i, at, width) {
+    near(i, at, width, previews) {
       const { s } = latest.current;
       const board = s.view.board;
       if (
@@ -153,7 +154,7 @@ export function SnapLines({
         (s.plan && !sameTracks(board, s.plan))
       )
         return;
-      return guide.near(i, at, width, s.checking);
+      return guide.near(i, at, width, s.checking, previews);
     },
     click(side, pick) {
       const { s, autoMix } = latest.current;
@@ -161,8 +162,26 @@ export function SnapLines({
       const at = Math.min(d.length - 1, Math.round(pick.destination));
       const { live, muted } = snapStart(s, side, autoMix);
       if (!d.playing && !live) return at;
-      const leader = pick.side,
-        ref = s.view.board.decks[leader];
+      const motion = guide.motion(side, pick);
+      // A deck can mount before the first transport packet. Hold the guide
+      // at its snapshot position until the audio clock becomes available.
+      if (!current())
+        motion.fallback = {
+          when: now(),
+          reach: 0,
+          at: s.view.at,
+          levels: s.view.levels,
+          decks: s.view.board.decks.map(({ id, rev, pos, starts }) => ({
+            id,
+            rev,
+            pos,
+            starts,
+            speed: 0,
+            remaining: 0,
+            loop_in: 0,
+            loop_out: 0,
+          })),
+        };
       const done = issue("control", {
         catch: muted,
         change: {
@@ -172,11 +191,11 @@ export function SnapLines({
           op: "align_point",
           overview_snap: d.playing ? "playing" : "paused",
           mute_on_load: muted,
-          value: pick.targetAt,
-          align: { leader, id: ref.id, rev: ref.rev, at: pick.at },
+          value: motion.value,
+          align: motion.align,
         },
       });
-      return { at, done };
+      return { at, done, motion };
     },
   }));
   useLayoutEffect(() => {
@@ -214,6 +233,7 @@ export function SnapLine({
   playhead,
   overview,
   pointer,
+  detailCalls,
 }: Line) {
   const guides = useContext(Guides);
   const ref = useRef<HTMLSpanElement>(null);
@@ -222,15 +242,7 @@ export function SnapLine({
   const following = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (
-      !guides ||
-      !element ||
-      !previous.current ||
-      !following.current ||
-      !width ||
-      !(span > 0)
-    )
-      return;
+    if (!guides || !element || !width || !(span > 0)) return;
     const scale = window.devicePixelRatio || 1;
     const line = (el: HTMLSpanElement, smooth = false) => {
       let last: number | undefined;
@@ -256,19 +268,38 @@ export function SnapLine({
       };
     };
     const snap = line(element, true),
-      back = line(previous.current),
-      next = line(following.current);
-    const preview = hover.current && line(hover.current, true);
+      back = previous.current && line(previous.current),
+      next = following.current && line(following.current);
+    const previews =
+      hover.current &&
+      Array.from(hover.current.children, (el) => {
+        const mark = el as HTMLSpanElement;
+        const draw = line(mark, true);
+        let last: number | undefined;
+        return (position: number | undefined, cursor: number | undefined) => {
+          const x = draw(position, 0);
+          if (x < 0 || cursor == null) return;
+          const opacity =
+            Math.round(guideOpacity(x - (cursor * width) / span) * 100) / 100;
+          if (last !== opacity) mark.style.opacity = String(opacity);
+          last = opacity;
+        };
+      });
+    const positions: number[] = [];
     let cursor: number | undefined,
       bypass = false;
     let shown: Landing | undefined;
     const pick = (at: number) =>
       at === cursor && !bypass ? shown : guides.near(side, at, width);
     const redraw = () => {
-      if (!preview) return;
+      if (!previews) return;
+      positions.length = 0;
       shown =
-        bypass || cursor == null ? undefined : guides.near(side, cursor, width);
-      preview(shown?.destination, 0);
+        bypass || cursor == null
+          ? undefined
+          : guides.near(side, cursor, width, positions);
+      for (let i = 0; i < previews.length; i++)
+        previews[i](positions[i], cursor);
     };
     const move = (at?: number, shift = false) => {
       cursor = at;
@@ -295,45 +326,80 @@ export function SnapLine({
       window.addEventListener("keydown", shift);
       window.addEventListener("keyup", shift);
     }
-    const paint: Paint = (position, head = 0, before, after) => {
+    // A detail lane paints CALL on its own clock. Publish only a new stop
+    // list or a change in which marker the blue sync guide covers.
+    let last: DetailCalls | undefined;
+    const paint: Paint = (position, head = 0, stops) => {
       const x = snap(position, head);
-      back(before, head, x < 0 ? undefined : x);
-      next(after, head, x < 0 ? undefined : x);
+      if (detailCalls) {
+        if (!stops) {
+          if (last) detailCalls(undefined);
+          last = undefined;
+          return;
+        }
+        const covered = (forward: boolean) => {
+          if (x < 0 || position == null) return false;
+          const at = callAt(stops, head, forward);
+          return at != null && Math.abs(at - position) * width < 2 * span;
+        };
+        const hideBack = covered(false),
+          hideNext = covered(true);
+        if (
+          last?.stops !== stops ||
+          last.hideBack !== hideBack ||
+          last.hideNext !== hideNext
+        ) {
+          last = { stops, hideBack, hideNext };
+          detailCalls(last);
+        }
+        return;
+      }
+      const avoid = x < 0 ? undefined : x;
+      back?.(stops && callAt(stops, head, false), head, avoid);
+      next?.(stops && callAt(stops, head, true), head, avoid);
       redraw();
     };
     const unregister = guides.register(paint, side);
     return () => {
       unregister();
+      if (last) detailCalls?.();
       if (!pointer) return;
       pointer.current = null;
       window.removeEventListener("blur", clear);
       window.removeEventListener("keydown", shift);
       window.removeEventListener("keyup", shift);
     };
-  }, [guides, side, width, span, playhead, overview, pointer]);
+  }, [guides, side, width, span, playhead, overview, pointer, detailCalls]);
   return guides && width > 0 && span > 0 ? (
     <>
-      <span
-        className="callLanding previousCall"
-        aria-hidden="true"
-        hidden
-        ref={previous}
-      />
-      <span
-        className="callLanding nextCall"
-        aria-hidden="true"
-        hidden
-        ref={following}
-      />
+      {overview && (
+        <>
+          <span
+            className="callLanding previousCall"
+            aria-hidden="true"
+            hidden
+            ref={previous}
+          />
+          <span
+            className="callLanding nextCall"
+            aria-hidden="true"
+            hidden
+            ref={following}
+          />
+        </>
+      )}
       <span className="snapLanding" aria-hidden="true" hidden ref={ref} />
       {pointer && (
-        <span
-          className="snapLanding overviewSnap"
-          style={{ zIndex: 1 }}
-          aria-hidden="true"
-          hidden
-          ref={hover}
-        />
+        <span ref={hover} aria-hidden="true" style={{ display: "contents" }}>
+          {Array.from({ length: previewCount }, (_, n) => (
+            <span
+              key={n}
+              className="snapLanding overviewSnap"
+              style={{ zIndex: 1 }}
+              hidden
+            />
+          ))}
+        </span>
       )}
     </>
   ) : null;

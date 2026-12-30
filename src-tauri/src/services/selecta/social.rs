@@ -8,6 +8,24 @@ fn ident<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     Ok(given)
 }
 
+fn link_request(v: &Value) -> Result<Value> {
+    let action = text(v, "action")?;
+    ensure!(
+        matches!(action, "create" | "revoke"),
+        "Choose a link action"
+    );
+    let revision = v["expectedRevision"]
+        .as_u64()
+        .context("Refresh the playlist.")?;
+    Ok(json!({"crateId":ident(v, "crateId")?, "expectedRevision":revision, "action":action}))
+}
+fn valid_link_code(code: &str) -> bool {
+    code.len() == 32
+        && code
+            .bytes()
+            .all(|c| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&c))
+}
+
 fn friend_code(input: &str) -> Result<&str> {
     let pasted = input.trim();
     let code = if let Some(tail) = pasted.strip_prefix("https://trackselecta.com/friend/") {
@@ -83,6 +101,7 @@ impl Session {
             "friend_vault_list" => self.post("api/friends/vault/list", &v["args"]),
             "friend_vault_match" => self.post("api/friends/vault/match", &v["args"]),
             "friend_grant" => self.change_viewer(v),
+            "friend_playlist_link" => self.playlist_link(v),
             "friend_viewers" => {
                 let mut body = pagination(v)?;
                 body["crateId"] = json!(ident(v, "crateId")?);
@@ -91,6 +110,22 @@ impl Session {
             _ => self.friends(op, v),
         }
     }
+    fn playlist_link(&self, v: &Value) -> Result<Value> {
+        let body = link_request(v)?;
+        let reply = self.post("api/playlists/inviteLink", &body)?;
+        if body["action"] == "revoke" {
+            let count = reply["revoked"]
+                .as_u64()
+                .context("Check the playlist links.")?;
+            return Ok(json!({"revoked":count}));
+        }
+        let code = text(&reply, "code")?;
+        ensure!(valid_link_code(code), "Check the playlist link.");
+        let mut url = self.site.web.join("share/playlist")?;
+        url.set_fragment(Some(code));
+        Ok(json!({"url":url.as_str()}))
+    }
+
     /// Only the owner can change access. A member who is no longer a friend
     /// must still appear in the list and be removable.
     fn change_viewer(&self, v: &Value) -> Result<Value> {
@@ -140,6 +175,23 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playlist_invitations_only_grant_view_access() {
+        let mut request = json!({"crateId":"test-list", "expectedRevision":3,"action":"create","role":"editor","redirect":"ignored"});
+        assert_eq!(
+            link_request(&request).unwrap(),
+            json!({"crateId":"test-list","expectedRevision":3,"action":"create"})
+        );
+        request["action"] = json!("edit");
+        assert!(link_request(&request).is_err());
+        request["action"] = json!("revoke");
+        assert!(link_request(&request).is_ok());
+        request["expectedRevision"] = json!(-1);
+        assert!(link_request(&request).is_err());
+        assert!(valid_link_code(&"7".repeat(32)));
+        assert!(!valid_link_code(&"O".repeat(32)));
+        assert!(!valid_link_code("../untrusted"));
+    }
     #[test]
     fn pasted_friend_links_are_limited_to_the_website() {
         assert_eq!(

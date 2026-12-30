@@ -64,12 +64,14 @@ export const hasWebcam = (s?: VisualScene) =>
 export function introducesCapture(
   next: VisualScene,
   live: VisualScene | undefined,
-  kind: "webcam" | "window",
+  kind: "webcam" | "window" | "spout",
 ) {
   const incoming = next.zones.filter((z) => z.content === kind);
   const current = live?.zones.filter((z) => z.content === kind);
   if (!current?.length) return incoming.length > 0;
-  return incoming.some((z) => !z.bypassed) && current.every((z) => z.bypassed);
+  const visible = (z: VisualScene["zones"][number]) =>
+    !z.bypassed && z.opacity !== 0;
+  return incoming.some(visible) && !current.some(visible);
 }
 /** A reserved strip and old name plates are not editable picture layers. */
 export const layersOf = (s: VisualScene) =>
@@ -89,6 +91,7 @@ export const sceneTargets = (s: VisualScene) =>
           "chrome",
           "mark",
           "webcam",
+          "spout",
         ].includes(z.content) &&
         !(z.overlay && z.content === "image"),
     )
@@ -100,7 +103,9 @@ export const shaderId = (name: string) =>
 export const cueOf = (z: VisualScene["zones"][number]) =>
   z.content === "shader"
     ? "+" + (typeof z.scene === "string" ? z.scene : "auto")
-    : typeof z.src === "string" && z.content !== "webcam"
+    : typeof z.src === "string" &&
+        z.content !== "webcam" &&
+        z.content !== "spout"
       ? z.src
       : undefined;
 /** The surfaces a tile goes to: the selected ones, but on a single screen the
@@ -122,7 +127,7 @@ export function footage(scene: VisualScene, selected: string[]) {
     (z) =>
       z.id !== "dmx" &&
       selected.includes(z.id) &&
-      ["clip", "image", "webcam"].includes(z.content),
+      ["clip", "image", "webcam", "spout"].includes(z.content),
   );
 }
 /** Everything the one Intensity control reaches. */
@@ -170,7 +175,11 @@ export function assign(
   // A cue never takes the DJ's own place. Layout can still change it.
   ids = ids.filter((id) =>
     s.zones.some(
-      (z) => z.id === id && z.content !== "webcam" && z.content !== "mark",
+      (z) =>
+        z.id === id &&
+        z.content !== "webcam" &&
+        z.content !== "spout" &&
+        z.content !== "mark",
     ),
   );
   const scene = shaderId(file);
@@ -338,6 +347,8 @@ function checkOutput(layout: VisualScene, venue: Venue) {
 
 function checkSources(layout: VisualScene, inventory: Inventory) {
   for (const zone of layout.zones) {
+    if (zone.content === "spout")
+      throw Error("A Spout input needs the DJ’s own Take");
     if (zone.content === "window")
       throw Error("Window sharing requires a manual Take");
     if (zone.content === "webcam")

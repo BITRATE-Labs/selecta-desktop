@@ -488,12 +488,15 @@ impl Clock {
                 self.load_changed = true;
             }
             Manage::DeckAccess { target, enabled } => self.deck_access(who, target, enabled)?,
-            Manage::SplitDecks { enabled } => {
+            Manage::SplitDecks {
+                enabled,
+                deck_limits,
+            } => {
                 ensure!(
                     access == Access::Owner,
                     "Only the owner can split the decks"
                 );
-                self.split_decks(enabled)?;
+                self.split_decks(enabled, deck_limits)?;
             }
             Manage::RequestDecks { preferred } => {
                 ensure!(access != Access::Listener, "Join as a DJ first");

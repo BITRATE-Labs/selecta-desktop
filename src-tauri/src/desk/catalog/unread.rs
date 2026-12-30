@@ -78,28 +78,37 @@ impl Desk {
             .map(|(key, _)| key.clone())
             .collect()
     }
-    /// How a linked row looks to another DJ. Nothing if its file is missing.
-    pub(in crate::desk) fn unread_track(&self, key: &str, id: Id) -> Option<Track> {
+    /// Borrow the tags only for a file that can be opened on this computer.
+    pub(in crate::desk) fn with_unread_fields<T>(
+        &self,
+        key: &str,
+        read: impl FnOnce(&crate::exchange::Fields) -> T,
+    ) -> Option<T> {
         let editions = self.native.editions();
         let (edition, path) = find(&editions, key)?;
-        let fields = &edition.index.items[key].fields;
-        let text = |k: &str, n| label(fields.get(k).map_or("", String::as_str), n);
-        let number = |k: &str| fields.get(k)?.parse::<f64>().ok().filter(|n| *n > 0.);
-        let bpm = number("AverageBpm").filter(|n| (30.0..=360.).contains(n));
-        local(self, path).then(|| Track {
-            id,
-            room_row: None,
-            supplier: None,
-            title: text("Name", 160),
-            artist: text("Artist", 160),
-            key: text("Tonality", 24),
-            marks: Marks {
-                bpm: bpm.unwrap_or(Marks::default().bpm),
-                ..Marks::default()
-            },
-            tagged: bpm.is_some(),
-            has_grid: false,
-            seconds: number("TotalTime"),
+        local(self, path).then(|| read(&edition.index.items[key].fields))
+    }
+    /// How a linked row looks to another DJ. Nothing if its file is missing.
+    pub(in crate::desk) fn unread_track(&self, key: &str, id: Id) -> Option<Track> {
+        self.with_unread_fields(key, |fields| {
+            let text = |k: &str, n| label(fields.get(k).map_or("", String::as_str), n);
+            let number = |k: &str| fields.get(k)?.parse::<f64>().ok().filter(|n| *n > 0.);
+            let bpm = number("AverageBpm").filter(|n| (30.0..=360.).contains(n));
+            Track {
+                id,
+                room_row: None,
+                supplier: None,
+                title: text("Name", 160),
+                artist: text("Artist", 160),
+                key: text("Tonality", 24),
+                marks: Marks {
+                    bpm: bpm.unwrap_or(Marks::default().bpm),
+                    ..Marks::default()
+                },
+                tagged: bpm.is_some(),
+                has_grid: false,
+                seconds: number("TotalTime"),
+            }
         })
     }
     /// Whether a DJ may ask for a linked row, by the lists that hold it.

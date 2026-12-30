@@ -1,5 +1,7 @@
 // In-memory bridge only. Two independent test logins and one generated tone.
 import assert from "node:assert/strict";
+import console from "node:console";
+import { URL } from "node:url";
 async function prepare({ base, native, fixture }) {
   assert.equal(new URL(base).hostname, "127.0.0.1");
   const call = async (path, body, key) => {
@@ -75,7 +77,7 @@ async function prepare({ base, native, fixture }) {
   return (mode) => change({ memberId: friend, mode });
 }
 
-async function matchImported(tools) {
+async function matchImported(tools, useTidal = false) {
   const { click, see, element, evaluate, read, until, openAccount, logs } =
     tools;
   const code = "AbCdEfGhIjKlMnOpQrStUv";
@@ -89,25 +91,33 @@ async function matchImported(tools) {
     trackName: "Shared Tone (VIP)",
     trackUri: "spotify:track:" + code.toLowerCase(),
   };
-  const data = JSON.stringify({
-    playlists: [
-      {
-        name: "Reference set",
-        items: [{ track }, { track: other }, { track }],
-      },
-    ],
-  });
+  const name = useTidal ? "Second set" : "Reference set";
+  const data = useTidal
+    ? [
+        "title,artist,platform,trackId,duration,url",
+        "Shared Tone,Test Player,tidal,991,47,https://tidal.com/track/991?ref=drop",
+        "Shared Tone (VIP),Test Player,tidal,992,47,",
+        "Shared Tone,Test Player,tidal,991,47,",
+      ].join("\n")
+    : JSON.stringify({
+        playlists: [
+          {
+            name: "Reference set",
+            items: [{ track }, { track: other }, { track }],
+          },
+        ],
+      });
   await click("dialog.vault .modalDismiss");
   await see("!" + element("dialog.vault"), "closed account for import");
   const add = '[data-pane="0"] [data-id=add-list]';
   if (await evaluate("!!" + element(add))) await click(add);
   await see(element("[data-id=import-list]"), "import option");
   await click("[data-id=import-list]");
-  const input = element('input[aria-label="Spotify playlist files"]');
+  const input = element('input[aria-label="Playlist export files"]');
   await see(input, "choose a playlist export");
   await evaluate(`(()=>{
     const input=${input}, data=new DataTransfer();
-    data.items.add(new File([${JSON.stringify(data)}],"Playlist.json",{type:"application/json"}));
+    data.items.add(new File([${JSON.stringify(data)}],${JSON.stringify(useTidal ? name + ".csv" : "Playlist.json")}));
     input.files=data.files;
     input.dispatchEvent(new Event("change",{bubbles:true}));
   })()`);
@@ -118,11 +128,13 @@ async function matchImported(tools) {
   await click(".spotifyReview button.primary");
   await see("!" + element(".spotifyReview"), "playlist creation");
   const list = async () =>
-    (await read("library")).catalog.playlists.find(
-      (row) => row.name === "Reference set",
-    );
-  const id = "ref:spotify:" + code,
-    expected = [id, "ref:spotify:" + code.toLowerCase(), id];
+    (await read("library")).catalog.playlists.find((row) => row.name === name);
+  const id = useTidal ? "ref:tidal:991" : "ref:spotify:" + code,
+    expected = [
+      id,
+      useTidal ? "ref:tidal:992" : "ref:spotify:" + code.toLowerCase(),
+      id,
+    ];
   const matching = element('[data-track="' + id + '"]');
   await see(
     matching + "?.getAttribute('aria-label').includes('Play from provider')",
@@ -136,13 +148,16 @@ async function matchImported(tools) {
     ),
     false,
   );
+  const previous = (await read("snapshot")).view.board.decks.map((d) => d.rev);
   const before = logs.filter((row) => row === "friend-play 200").length;
   await evaluate(
     matching + ".dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))",
   );
   await until(
     "play a playlist match on the free deck",
-    (s) => s.view.board.decks[0].length > 0,
+    (s) =>
+      s.view.board.decks.some((d, i) => d.length && d.rev !== previous[i]) &&
+      logs.filter((row) => row === "friend-play 200").length >= before + 2,
   );
   assert.equal(
     logs.filter((row) => row === "friend-play 200").length,
@@ -156,10 +171,11 @@ async function matchImported(tools) {
     "matches-only access",
   );
   return async () => {
-    await see(
-      matching + "?.getAttribute('aria-label').includes('No local audio')",
-      "unavailable playlist reference",
-    );
+    if (useTidal)
+      await see(
+        matching + "?.getAttribute('aria-label').includes('No local audio')",
+        "unavailable playlist reference",
+      );
     assert.deepEqual((await list()).ids, expected);
   };
 }
@@ -250,6 +266,7 @@ export async function checkFriends(tools) {
   );
   assert(!(await evaluate("!!" + button("Browse their Vault"))));
   const retained = await matchImported(tools);
+  const retainedTidal = await matchImported(tools, true);
   await allow("off");
   await press("Refresh");
   await see(
@@ -258,6 +275,7 @@ export async function checkFriends(tools) {
       ".textContent.includes('Matches shared with you')",
     "revoked permission",
   );
+  await retainedTidal();
   await retained();
   await press("Back");
   await restart();

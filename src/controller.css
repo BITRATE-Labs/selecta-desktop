@@ -102,8 +102,7 @@
   margin: 0 0 18px;
 }
 .flx header,
-.flxOptions,
-.calibrate {
+.flxOptions {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -131,12 +130,6 @@
 }
 .flx summary:hover {
   color: white;
-}
-.flx .calibrate label {
-  margin-bottom: 5px;
-}
-.calibrate button {
-  margin-top: 18px;
 }
 .flx p {
   line-height: 1.45;
@@ -239,37 +232,110 @@
   font-size: 1.2rem;
   color: #c3d0dd;
 }
+#beatTools.beatTools {
+  width: min(334px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  font-variant-numeric: tabular-nums;
+}
+#beatTools .beatHead {
+  padding-right: calc(var(--dismiss-width) - 2px);
+  gap: 12px;
+  justify-content: flex-start;
+}
+#beatTools .beatHead .enable {
+  min-width: 62px;
+  font-weight: 700;
+}
+.fxChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+}
 .fxChoice label {
   display: grid;
   gap: 5px;
+  min-width: 0;
 }
 .fxChoice select {
-  width: 108px;
-  height: 29px;
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  font-weight: 600;
 }
-.fxChoice label:first-child select {
-  width: 156px;
+.fxBlocked {
+  color: var(--amber);
+  padding: 0;
+  margin: 8px 0 0;
+  font-size: 1.2rem;
 }
 .beatTime {
   margin: 12px 0;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px minmax(0, 1.35fr);
+  gap: 6px;
 }
 .beatTime button {
-  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 1.6rem;
 }
-.beatTime span {
-  width: 77px;
+.beatTime > strong {
   text-align: center;
-  font-size: 1.3rem;
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 1.25rem;
 }
-.beatTime .enable {
-  width: 108px;
-  margin-left: 2px;
+.fxClock {
+  display: grid;
+  text-align: end;
+  justify-items: end;
+  gap: 1px;
+  line-height: 1.2;
+}
+.fxClock small {
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.beatTools .depth {
+  border-top: 1px solid #38434f;
+  padding-top: 10px;
+  gap: 12px;
+  --knob: 52px;
+  --color: #ffbf74;
+}
+#beatTools .dialTitle {
+  display: none;
+}
+.depth > div:last-child {
+  min-width: 0;
+  min-height: 62px;
+  align-content: center;
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.fxLevel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: #c3d0dd;
+  font-size: 1.2rem;
+}
+.fxLevel output {
+  color: var(--color);
+  font-weight: 700;
+  font-size: 1.5rem;
 }
 .beatTools .depth input {
-  flex: 1;
-  accent-color: #ffbf74;
+  accent-color: var(--color);
   min-width: 0;
+  margin: 0;
+  height: 20px;
+}
+.fxPickup {
+  color: var(--pickup);
+  font-size: 1.1rem;
 }
 .bank.fx .bankKeys button,
 .bank.fx2 .bankKeys button,
@@ -347,20 +413,6 @@
   min-width: 0;
   border: 0;
 }
-.flx .reading {
-  margin: 10px 0;
-  background: #1c2934;
-  padding: 12px 14px;
-  border-radius: 5px;
-}
-.flx .reading strong {
-  color: #95f0db;
-  font-variant-numeric: tabular-nums;
-}
-.flx .reading p {
-  margin: 0 0 10px;
-}
-
 .bank.shifted .bankKeys button {
   border-color: #ffc271;
   color: #ffcf91;

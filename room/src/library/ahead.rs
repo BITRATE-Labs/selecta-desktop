@@ -279,6 +279,7 @@ mod tests {
             downbeat: 1.,
             cues: vec![],
             odd: true,
+            three_two: None,
         };
         lib.measured(id, Some(result.clone()));
         let fast = lib.first_grid(id).unwrap();

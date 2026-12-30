@@ -24,6 +24,7 @@ export const contents = [
   "mark",
   // The DJ's camera. The layout says how it looks, never which camera it is.
   "webcam",
+  "spout",
   // Reserved: parsed and shown as a labelled placeholder.
   "video",
 ] as const;

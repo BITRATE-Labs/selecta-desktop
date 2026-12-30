@@ -3,6 +3,7 @@ import type { MidiModel } from "./midi-models";
 import type { Marks, Song } from "./library-data";
 
 export type Side = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type DeckLayout = { left: number[]; right: number[] };
 export type DeckSlots<T> = T[];
 export type Role = "solo" | "host" | "friend" | "system" | `dj-${number}`;
 export type Access = "owner" | "moderator" | "member" | "listener";
@@ -530,6 +531,7 @@ export type PickupMode = "catch" | "instant";
 export type PickupPreferences = {
   mode: PickupMode;
   overrides: Record<string, PickupMode>;
+  curves?: import("./input-curves").ControlCurves;
 };
 export type MidiPosition = {
   value: number;
@@ -580,12 +582,14 @@ export type Snapshot = {
   controller?: MidiModel | null;
   /** Current left and right platters. Indexed like the board, local to this DJ. */
   midi_sides?: [Side, Side];
+  midi_layout?: DeckLayout;
   midi_channels?: { preferred: Side[]; custom: boolean; room?: Side[] };
   midi_positions?: Record<string, MidiPosition>;
   /** MIDI Learn or a check has the controller. It moves nothing meanwhile. */
   controller_aside?: boolean;
   controller_review?: number;
   midi_targets?: string[];
+  beat_fx_bpm?: number;
   obs?: { connected: boolean; missed: number };
   stems?: {
     available: boolean;
@@ -613,6 +617,7 @@ export type Snapshot = {
     layer_key: [boolean, boolean];
     shift: DeckSlots<boolean>;
     bend_only: DeckSlots<boolean>;
+    beat_blocked?: boolean;
     /** Browser feedback for the Shift Link lamp. Desktop draws it directly. */
     guidance?: boolean;
   };

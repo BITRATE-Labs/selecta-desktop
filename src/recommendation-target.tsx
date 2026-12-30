@@ -100,7 +100,7 @@ export function RecommendationTarget({ pinned, choose, playlist }: Target) {
     <div className="recommendFor" role="group" aria-label="Recommend for">
       <button
         type="button"
-        aria-pressed={!pinned && !playlist.active}
+        aria-pressed={!pinned && !playlist.selection}
         aria-label="Follow Master"
         data-hint="Follow Master"
         onClick={() => choose()}

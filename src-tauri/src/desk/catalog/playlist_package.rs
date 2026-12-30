@@ -124,19 +124,7 @@ impl Analysis {
     }
 }
 
-pub(super) fn provider(id: &str) -> bool {
-    let (digits, limit) = if let Some(raw) = id.strip_prefix("ref:soundcloud:") {
-        (raw, 19)
-    } else if let Some(raw) = id.strip_prefix("ref:beatport:") {
-        (raw, 10)
-    } else {
-        return false;
-    };
-    !digits.is_empty()
-        && digits.len() <= limit
-        && !digits.starts_with('0')
-        && digits.bytes().all(|b| b.is_ascii_digit())
-}
+use selecta_room::playlists::provider_reference as provider;
 fn filename(id: &str, path: &Path) -> Result<String> {
     ensure!(music_file(path), "Unsupported audio type");
     let ext = path
@@ -590,6 +578,8 @@ mod tests {
             missing.clone(),
             id.to_string(),
             "ref:soundcloud:77".into(),
+            "ref:tidal:459".into(),
+            "ref:spotify:AbCdEfGhIjKlMnOpQrStUv".into(),
         ];
         {
             let mut data = desk.data.lock();
@@ -614,7 +604,7 @@ mod tests {
                 let path = root.path().join(format!("{audio}-{analysis}.selecta"));
                 let summary = desk.export_package("mine-test", audio, analysis, &path)?;
                 assert_eq!(summary["files"], usize::from(audio));
-                assert_eq!(summary["references"], 2);
+                assert_eq!(summary["references"], 4);
                 assert_eq!(summary["missing"], 1);
                 let manifest = review(&path)?;
                 assert_eq!(

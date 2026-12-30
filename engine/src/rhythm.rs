@@ -43,6 +43,28 @@ pub struct Analysis {
     /// The phrases start an odd number of bars after the grid line.
     #[serde(default)]
     pub odd: bool,
+    /// Only used when a tag specifies two beats for every three detected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub three_two: Option<ThreeTwo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreeTwo {
+    Faster,
+    Slower { grid: u64 },
+}
+
+fn compare_bars(pulse: f32, downbeat: f32, slower: (f64, f32, bool)) -> Option<ThreeTwo> {
+    let (grid, weaker, confirmed) = slower;
+    if confirmed {
+        return Some(ThreeTwo::Slower {
+            grid: grid.round() as u64,
+        });
+    }
+    // A strong subdivision can repeat without defining a bar. Only
+    // override its tag with a clear bar against a nearly flat vote.
+    (pulse >= 0.2 && downbeat >= 0.2 && weaker < 0.05).then_some(ThreeTwo::Faster)
 }
 
 #[derive(Default, Clone, Copy)]
@@ -477,30 +499,23 @@ pub fn cues_for_grid(
 pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysis> {
     let (data, dt) = envelope(peaks, stride, frames)?;
     let corr = periodicity(&data, dt);
-    let (bpm, pulse) = rate(&corr, dt)?;
+    let tempo::Tempo {
+        bpm,
+        pulse,
+        slower_pulse,
+    } = rate(&corr, dt)?;
+    let (grid, downbeat, recommended) = bar_at(peaks, stride, frames, &data, bpm, pulse)?;
     let step = beat(bpm);
-    let period = step / stride as f64;
-    let (tick, strength) = phases(&data, period, phase::opening_tick(peaks, stride, step));
-    if strength < 0.2 {
-        return None;
-    }
-    let start = phase::onset(tick, step);
-    let beats = aggregate(&data, start / stride as f64, period);
-    let (offset, downbeat) = first_in_bar(&beats, start);
-    // Resolve the downbeat before rounding small negative near-zero
-    // offsets. At a track start with a clear transient the first detected
-    // pulse may be just before frame zero.
-    let mut grid = (start + offset as f64 * step).max(0.);
-    if grid > 4. * step - 0.014 * HZ {
-        grid = 0.;
-    }
-    let agg = aggregate(&data, grid / stride as f64, period);
+    let agg = aggregate(&data, grid / stride as f64, step / stride as f64);
     let (phase, cues) = phrases(&agg, grid, step, None);
-    // Agreement matters more than a single very strong snare or bass hit.
-    // Compare beat phase across thirds, making the offset local to each
-    // window. A loose intro may abstain. Never fit a live edit to this result.
-    let recommended =
-        frames >= 24 * HZ as usize && phase::confirmed(&data, period, step, tick, pulse, downbeat);
+    // The tempo search can favor a fast pulse over a strong slower count.
+    // Check the slower bar on its own onsets, using the same envelope.
+    let three_two = if recommended && bpm >= 120. && slower_pulse >= 0.15_f32.max(0.85 * pulse) {
+        bar_at(peaks, stride, frames, &data, bpm * 2. / 3., slower_pulse)
+            .and_then(|slower| compare_bars(pulse, downbeat, slower))
+    } else {
+        None
+    };
     Some(Analysis {
         bpm,
         grid: grid.round() as u64,
@@ -509,7 +524,40 @@ pub fn detect(peaks: &[[u8; 4]], stride: usize, frames: usize) -> Option<Analysi
         downbeat,
         cues,
         odd: phase % 2 == 1,
+        three_two,
     })
+}
+
+fn bar_at(
+    peaks: &[[u8; 4]],
+    stride: usize,
+    frames: usize,
+    data: &[Band],
+    bpm: f64,
+    pulse: f32,
+) -> Option<(f64, f32, bool)> {
+    let step = beat(bpm);
+    let period = step / stride as f64;
+    let (tick, strength) = phases(data, period, phase::opening_tick(peaks, stride, step));
+    if strength < 0.2 {
+        return None;
+    }
+    let start = phase::onset(tick, step);
+    let beats = aggregate(data, start / stride as f64, period);
+    let (offset, downbeat) = first_in_bar(&beats, start);
+    // Resolve the downbeat before rounding small negative near-zero
+    // offsets. At a track start with a clear transient the first detected
+    // pulse may be just before frame zero.
+    let mut grid = (start + offset as f64 * step).max(0.);
+    if grid > 4. * step - 0.014 * HZ {
+        grid = 0.;
+    }
+    // Agreement matters more than a single very strong snare or bass hit.
+    // Compare beat phase across thirds, making the offset local to each
+    // window. A loose intro may abstain. Never fit a live edit to this result.
+    let recommended =
+        frames >= 24 * HZ as usize && phase::confirmed(data, period, step, tick, pulse, downbeat);
+    Some((grid, downbeat, recommended))
 }
 
 impl Analysis {
@@ -520,8 +568,7 @@ impl Analysis {
     }
     /// The grid for a track that has none, if it is sure. 87 and 174 count
     /// the same music. Keep the tag's count and the measured precision.
-    /// A tag in a simple ratio to the measured
-    /// tempo leaves the question open: no grid. Any other tag is wrong.
+    /// Other simple ratios require independent confirmation of the tagged bar.
     pub fn grid_on(&self, e: &crate::Entry) -> Option<crate::Marks> {
         if !self.recommended || !e.takes_grid() {
             return None;
@@ -532,7 +579,14 @@ impl Analysis {
         }
         let tag = e.marks.bpm;
         let counts = |r: &f64| (self.bpm * r - tag).abs() <= 1.;
-        if [2. / 3., 1.5, 0.75, 4. / 3., 0.8, 1.25].iter().any(counts) {
+        if counts(&(2. / 3.)) {
+            if let ThreeTwo::Slower { grid } = self.three_two? {
+                found.grid = grid as f64;
+                found.bpm = self.bpm * 2. / 3.;
+            }
+            return Some(found);
+        }
+        if [1.5, 0.75, 4. / 3., 0.8, 1.25].iter().any(counts) {
             return None;
         }
         let Some(ratio) = [1., 0.5, 2.].into_iter().find(counts) else {
@@ -555,6 +609,21 @@ impl Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_triplet_pulse_needs_bar_evidence_before_settling_a_tag_conflict() {
+        assert_eq!(
+            compare_bars(0.32, 0.26, (8_000., 0.03, false)),
+            Some(ThreeTwo::Faster)
+        );
+        assert_eq!(compare_bars(0.32, 0.26, (8_000., 0.09, false)), None);
+        assert_eq!(compare_bars(0.32, 0.16, (8_000., 0.03, false)), None);
+        assert_eq!(compare_bars(0.14, 0.26, (8_000., 0.03, false)), None);
+        assert_eq!(
+            compare_bars(0.32, 0.26, (8_000., 0.12, true)),
+            Some(ThreeTwo::Slower { grid: 8_000 })
+        );
+    }
 
     #[test]
     fn the_phrase_starts_with_the_section_before_the_accent() {

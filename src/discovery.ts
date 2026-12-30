@@ -73,7 +73,7 @@ export const badgeDetails = {
   marked: "Marked mix",
   release: "New release",
   added: "Recently added",
-  practice: "Practice set only",
+  practice: "Played in practice, never live",
 } as const;
 export type Badge = keyof typeof badgeDetails;
 export const historyFilters = {

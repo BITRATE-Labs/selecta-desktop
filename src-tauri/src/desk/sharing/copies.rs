@@ -3,8 +3,86 @@
 //! A hint is not a grant. A deck load still checks the file and current policy.
 use super::*;
 use crate::exchange::beatport::{self, Choices, links::number_id};
-use selecta_desk::sharing::{COPY_LIMIT, COPY_PAGE, CopyPage, RoomCopy};
+use selecta_desk::sharing::{COPY_LIMIT, COPY_PAGE, CopyPage, Recording, RoomCopy};
 use std::collections::{BTreeMap, HashSet};
+
+pub(super) struct Offers {
+    recordings: bool,
+    items: Vec<(u64, String)>,
+}
+
+fn recording(title: &str, artist: &str, meta: &crate::exchange::Fields, ms: u32) -> Recording {
+    let code = |field: &str, limit: usize| {
+        meta.get(field)
+            .filter(|s| s.len() <= limit && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut r = Recording {
+        ms,
+        ..Default::default()
+    };
+    if let Some(raw) = meta.get("ISRC").filter(|s| s.len() <= 16) {
+        let id = raw.replace('-', "").to_ascii_uppercase();
+        if id.len() == 12
+            && id.bytes().enumerate().all(|(i, b)| match i {
+                0..=1 => b.is_ascii_uppercase(),
+                2..=4 => b.is_ascii_alphanumeric(),
+                _ => b.is_ascii_digit(),
+            })
+        {
+            r.isrc = id;
+        }
+    }
+    let spotify = code("SpotifyID", 22);
+    if spotify.len() == 22 {
+        r.spotify = spotify;
+    }
+    let tidal = code("TIDALID", 19);
+    if !tidal.starts_with('0') && tidal.bytes().all(|b| b.is_ascii_digit()) {
+        r.tidal = tidal;
+    }
+    let mix = meta.get("Mix").map_or("", String::as_str);
+    if [title, artist, mix]
+        .iter()
+        .all(|s| catalogue::label(s, 160) == s.trim())
+    {
+        r.title = title.trim().into();
+        r.artist = artist.trim().into();
+        r.mix = mix.trim().into();
+        if r.fits() {
+            return r;
+        }
+    }
+    // Keep exact file matches. Without the full version, don't offer
+    // partial recording credits or provider IDs for a different edit.
+    Recording {
+        ms,
+        ..Default::default()
+    }
+}
+
+fn offer(
+    id: Id,
+    title: &str,
+    artist: &str,
+    meta: &crate::exchange::Fields,
+    number: u64,
+    recordings: bool,
+) -> RoomCopy {
+    let duration = meta
+        .get("TotalTime")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && (0.0..86400.0).contains(d))
+        .unwrap_or_default();
+    RoomCopy {
+        number,
+        id,
+        seconds: duration.round() as u32,
+        recording: recordings
+            .then(|| recording(title, artist, meta, (duration * 1000.).round() as u32)),
+    }
+}
 
 fn number(key: &str) -> Option<u64> {
     number_id(key)?.parse().ok()
@@ -59,47 +137,47 @@ impl Sharing {
         rights.browse && rights.dj
     }
 
-    fn copies(&self, desk: &Desk, who: Actor) -> Vec<RoomCopy> {
-        let data = desk.data.lock();
-        let c = &data.catalog;
-        let permitted = |scope: &str| self.allowed_copies(who, scope);
-        let scopes = (!permitted("all")).then(|| {
-            c.public_lists()
-                .filter(|list| permitted(&list.key))
-                .flat_map(|list| c.shared_rows(&list.key, &desk.native))
-                .collect::<HashSet<_>>()
-        });
-        if scopes.as_ref().is_some_and(HashSet::is_empty) {
-            return vec![];
-        }
-        let excluded = c.excluded_edits();
-        let entries = desk.lib.entries.read();
-        let selected = bindings(&c.beatport, entries.values());
-        selected
+    fn copies(&self, desk: &Desk, who: Actor, recordings: bool) -> Vec<(u64, String)> {
+        let (scopes, selected) = {
+            let data = desk.data.lock();
+            let c = &data.catalog;
+            let scopes = (!self.allowed_copies(who, "all")).then(|| {
+                c.public_lists()
+                    .filter(|list| self.allowed_copies(who, &list.key))
+                    .flat_map(|list| c.shared_rows(&list.key, &desk.native))
+                    .collect::<HashSet<_>>()
+            });
+            if scopes.as_ref().is_some_and(HashSet::is_empty) {
+                return vec![];
+            }
+            let entries = desk.lib.entries.read();
+            (scopes, bindings(&c.beatport, entries.values()))
+        };
+        // Apply the same exclusions and linked file privacy as browsing.
+        // Sending the index never opens audio or imports a linked file.
+        let mut available: HashSet<_> = desk
+            .shared_tracks("all")
             .into_iter()
-            .filter_map(|(number, edit)| {
-                let id = edit?;
-                let token = id.to_string();
-                if excluded.contains(&token)
-                    || scopes.as_ref().is_some_and(|ids| !ids.contains(&token))
-                {
-                    return None;
-                }
-                let e = entries.get(&id)?;
-                let seconds = e
-                    .meta
-                    .get("TotalTime")
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .unwrap_or_default()
-                    .round() as u32;
-                Some(RoomCopy {
-                    number,
-                    id,
-                    seconds,
-                })
-            })
+            .filter(|key| scopes.as_ref().is_none_or(|allowed| allowed.contains(key)))
+            .collect();
+        let mut items: Vec<_> = selected
+            .into_iter()
+            .filter_map(|(n, id)| Some((n, id?.to_string())))
+            .filter(|(_, key)| available.contains(key))
             .take(COPY_LIMIT)
-            .collect()
+            .collect();
+        if recordings && items.len() < COPY_LIMIT {
+            for (_, key) in &items {
+                available.remove(key);
+            }
+            items.extend(
+                available
+                    .into_iter()
+                    .take(COPY_LIMIT - items.len())
+                    .map(|key| (0, key)),
+            );
+        }
+        items
     }
 
     pub(super) fn offer_copies(
@@ -108,29 +186,43 @@ impl Sharing {
         who: Actor,
         revision: u64,
         offset: usize,
+        recordings: bool,
     ) -> Result<()> {
         if revision != self.revision {
             return Ok(());
         }
         if offset == 0 && self.peers[&who].offered.is_none() {
-            let copies = self.copies(desk, who);
-            self.peers.get_mut(&who).unwrap().offered = Some(copies);
+            let items = self.copies(desk, who, recordings);
+            self.peers.get_mut(&who).unwrap().offered = Some(Offers { recordings, items });
         }
         let offers = self.peers[&who]
             .offered
             .as_ref()
             .context("Refresh shared playlists")?;
+        ensure!(recordings == offers.recordings, "Refresh shared playlists");
+        let offers = &offers.items;
         ensure!(
             offset <= offers.len() && offset.is_multiple_of(COPY_PAGE),
             "Invalid copy page"
         );
         // Keep filesystem checks outside the library lock and bounded to a page.
-        let rows = offers[offset..]
-            .iter()
-            .take(COPY_PAGE)
-            .filter(|item| catalogue::entry(desk, item.id).is_some())
-            .copied()
-            .collect();
+        let mut rows = Vec::with_capacity(COPY_PAGE);
+        for (n, key) in offers[offset..].iter().take(COPY_PAGE) {
+            if let Ok(id) = Id::try_from(key.clone()) {
+                if let Some(e) = catalogue::entry(desk, id) {
+                    rows.push(offer(id, &e.title, &e.artist, &e.meta, *n, recordings));
+                }
+            } else if recordings && let Some(identity) = &self.identity {
+                let id = identity.row(key);
+                if let Some(copy) = desk.with_unread_fields(key, |meta| {
+                    let text = |k: &str| meta.get(k).map_or("", String::as_str);
+                    offer(id, text("Name"), text("Artist"), meta, 0, true)
+                }) {
+                    self.unread.entry(id).or_insert_with(|| key.clone());
+                    rows.push(copy);
+                }
+            }
+        }
         let end = offset + COPY_PAGE;
         let next = (end < offers.len()).then_some(end);
         send_to(
@@ -163,7 +255,17 @@ mod tests {
         let desk = &home.desk;
         let actor = Actor::Dj(1);
         let mut state = test_sharing();
-        let offered = |state: &Sharing| state.copies(desk, actor);
+        let offered = |state: &Sharing| {
+            state
+                .copies(desk, actor, false)
+                .into_iter()
+                .filter_map(|(n, key)| {
+                    let id = Id::try_from(key).ok()?;
+                    catalogue::entry(desk, id)
+                        .map(|e| offer(id, &e.title, &e.artist, &e.meta, n, false))
+                })
+                .collect::<Vec<_>>()
+        };
         assert!(offered(&state).is_empty());
         desk.data
             .lock()
@@ -203,6 +305,69 @@ mod tests {
         desk.library_request("privacy", &json!({"id":home.own,"private":true}))?;
         assert!(offered(&state).is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn recordings_follow_the_library_or_specific_playlist_grant_and_exclude_private_files()
+    -> Result<()> {
+        let home = computers::tests::home(2);
+        let desk = &home.desk;
+        let who = Actor::Dj(1);
+        let mut state = test_sharing();
+        let own = (0, home.own.to_string());
+        assert!(state.copies(desk, who, false).is_empty());
+        assert_eq!(
+            state
+                .copies(desk, who, true)
+                .into_iter()
+                .collect::<HashSet<_>>(),
+            HashSet::from([own.clone(), (0, "rb:1".into())])
+        );
+        state.room_share = false;
+        state.policy.rules.push(Rule {
+            scope: "mine-1".into(),
+            audience: "room".into(),
+            rights: Rights {
+                browse: true,
+                ..Default::default()
+            },
+        });
+        desk.data
+            .lock()
+            .catalog
+            .playlists
+            .push(serde_json::from_value(
+                json!({"key":"mine-1","name":"Shared","folder":[],"ids":[home.own,home.own]}),
+            )?);
+        assert!(state.copies(desk, who, true).is_empty());
+        state.policy.rules.last_mut().unwrap().rights.dj = true;
+        assert_eq!(state.copies(desk, who, true), [own]);
+        desk.library_request("privacy", &json!({"id":home.own,"private":true}))?;
+        assert!(state.copies(desk, who, true).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn credits_keep_the_mix_but_never_publish_the_file_path_or_freeform_metadata() {
+        let mut fields = crate::exchange::Fields::new();
+        fields.insert("Note".into(), "private".into());
+        fields.insert("Mix".into(), "Radio".into());
+        fields.insert("ISRC".into(), "AA-ABC-22-12345".into());
+        fields.insert("TIDALID".into(), "123".into());
+        fields.insert("SpotifyID".into(), "not a track id".into());
+        let record = recording("Track", "Artist", &fields, 210100);
+        assert_eq!(
+            json!(record),
+            json!({"title":"Track","artist":"Artist","isrc":"AAABC2212345","mix":"Radio","tidal":"123","ms":210100})
+        );
+        assert_eq!(
+            recording("/private/song", "Artist", &fields, 0),
+            Recording::default()
+        );
+        assert_eq!(
+            recording(&"X".repeat(180), "Artist", &fields, 0),
+            Recording::default()
+        );
     }
 
     #[test]

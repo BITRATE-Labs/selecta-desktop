@@ -4,7 +4,9 @@ type Source = "mouse" | "touch" | "pen" | "keyboard";
 type Params = Record<string, unknown>;
 const actions = new Set([
   "control",
+  "mix_pair",
   "play_all",
+  "stop_all",
   "phones",
   "mixer",
   "pad",

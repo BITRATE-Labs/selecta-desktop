@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useRoomView } from "../deck-presentation";
 import { type Song, type Side, type Snapshot, type Library } from "../api";
 import { OpenBeatport, type EntryPoint } from "../beatport";
 import { BufferHints } from "../buffer-hint-feed";
@@ -7,7 +8,7 @@ import { TrackOptions, ListEdit } from "../library-parts";
 import type { deckTracks, deckSongs } from "./deck-tracks";
 import type { useLoads } from "./loads";
 
-type Selected = { song: Song; at: { x: number; y: number } };
+type Selected = { deck: Side; song: Song; at: { x: number; y: number } };
 
 export function useTrackMenu() {
   const [trackMenu, showTrackMenu] = useState<Selected>();
@@ -28,12 +29,29 @@ export function TrackMenu({
   put: ReturnType<typeof useLoads>["put"];
   openBeatport: (entry?: EntryPoint) => void;
 }) {
+  const density = useRoomView();
+  const deck = trackMenu?.deck;
+  const fold =
+    deck !== undefined && !!(density.others & (1 << deck)) ? (
+      <button
+        type="button"
+        className="bare"
+        data-id="toggle-deck-controls"
+        onClick={() => {
+          density.toggle(deck);
+          showTrackMenu(undefined);
+        }}
+      >
+        {density.folded & (1 << deck) ? "Expand" : "Collapse"} deck {deck + 1}
+      </button>
+    ) : null;
   return (
     <>
       <OpenBeatport.Provider value={openBeatport}>
         {trackMenu && (
           <TrackOptions
             at={trackMenu.at}
+            deckAction={fold}
             song={trackMenu.song}
             close={() => showTrackMenu(undefined)}
             source=""

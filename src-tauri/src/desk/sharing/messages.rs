@@ -85,9 +85,11 @@ impl Sharing {
                 ensure!(revision == self.revision && offset > 0, "List changed");
                 self.index(desk, who, offset)
             }
-            Message::FindCopies { revision, offset } => {
-                self.offer_copies(desk, who, revision, offset)
-            }
+            Message::FindCopies {
+                revision,
+                offset,
+                recordings,
+            } => self.offer_copies(desk, who, revision, offset, recordings),
             Message::Fetch {
                 key,
                 revision,

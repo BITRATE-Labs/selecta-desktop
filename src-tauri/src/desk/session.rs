@@ -5,6 +5,19 @@ use std::{
     net::Ipv4Addr,
     process::{Command, Stdio},
 };
+
+fn same_deck_policy(policy: &Value, settings: &selecta_room::stage::Settings) -> bool {
+    let assigned = policy["splitDecks"] == true;
+    if assigned != settings.split_decks.is_some() {
+        return false;
+    }
+    !assigned
+        || policy.get("defaultDecks").is_none()
+        || settings.deck_limits.is_some_and(|limits| {
+            policy["defaultDecks"] == limits.default && policy["maxDecks"] == limits.max
+        })
+}
+
 // On Windows the unnamed temporary file is deleted when the final handle
 // closes. The clock inherits that handle as its unused stdin, so a crash or
 // desktop restart cannot orphan an invite or lose track of a running clock.
@@ -205,7 +218,7 @@ impl Desk {
                     settings.listing.is_none()
                         && settings.listed == "Listener code off"
                         && policy["openControl"] == settings.open_control
-                        && (policy["splitDecks"] == true) == settings.split_decks.is_some()
+                        && same_deck_policy(policy, settings)
                         && policy["autoApprove"] == settings.auto_approve
                         && policy["askLibrary"].as_bool().unwrap_or(false) == settings.ask_library
                         && policy["allowCursors"].as_bool().unwrap_or(true)

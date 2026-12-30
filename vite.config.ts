@@ -10,7 +10,7 @@ export default defineConfig({
   experimental: {
     // Stage loads its workers beside the script under the same token path.
     renderBuiltUrl: (file) =>
-      /(?:mark|stage-camera)-worker/.test(file)
+      /(?:mark|stage-camera|stage-spout)-worker/.test(file)
         ? { relative: true }
         : undefined,
   },

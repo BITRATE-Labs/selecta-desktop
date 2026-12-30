@@ -299,7 +299,7 @@ function titleMarks(
           data-hint={reference + " · " + t.unavailable}
           data-hint-soon
         >
-          {reference === "Spotify" ? (
+          {reference === "Spotify" || reference === "TIDAL" ? (
             <Icon name="disc" size={14} />
           ) : (
             <SourceMark

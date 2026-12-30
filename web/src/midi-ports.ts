@@ -1,7 +1,13 @@
+import type { Turn } from "../../src/jog-tuning";
 import type { Gesture } from "./midi-controls";
 import type { DeckLayout, DeckRouting, Snapshot } from "../../src/api";
 import type { OrderChange } from "../../src/controller-decks";
-export type Handoff = { release: number; pickup: number; moved: number };
+export type Handoff = {
+  release: number;
+  pickup: number;
+  moved: number;
+  samplerStrip?: number;
+};
 type RouteStore = {
   read: (key: string) => Promise<DeckLayout | undefined>;
   write: (key: string, layout: DeckLayout | undefined) => Promise<void>;
@@ -10,15 +16,17 @@ export type Request =
   | { op: "detect"; name: string }
   | { op: "connect"; name: string; layout?: DeckLayout }
   | { op: "route"; edit: OrderChange }
-  | { op: "input"; bytes: number[]; now: number }
+  | { op: "input"; bytes: number[]; now: number; measure?: Turn }
   | { op: "feedback"; panel: unknown }
   | { op: "disconnect" };
 export type Response = {
   model?: string;
   gesture?: Gesture;
+  turn?: Turn;
   channels?: Snapshot["midi_channels"];
   routing?: DeckRouting;
   handoff?: Handoff;
+  sampler?: boolean;
   messages: number[][];
 };
 type Pair = { input: MIDIInput; output?: MIDIOutput; model: string };
@@ -38,6 +46,7 @@ export class MidiPorts {
   private storage?: RouteStore;
   channels?: Snapshot["midi_channels"];
   routing?: DeckRouting;
+  sampler = false;
   error = "";
   constructor(
     decode: (req: Request) => Response,
@@ -182,12 +191,20 @@ export class MidiPorts {
     this.changed();
   }
   private updateRouting(result: Response) {
-    if (result.handoff) this.handoff?.(result.handoff);
+    const switching =
+      result.sampler !== undefined && result.sampler !== this.sampler;
     if (result.routing) {
       this.routing = result.routing;
       this.channels = result.channels;
-      this.changed();
     }
+    if (switching) {
+      this.sampler = !!result.sampler;
+      this.handoff?.({
+        ...(result.handoff ?? { release: 0, pickup: 0, moved: 0 }),
+        samplerStrip: this.routing?.slots[3] ?? 3,
+      });
+    } else if (result.handoff) this.handoff?.(result.handoff);
+    if (result.routing || switching) this.changed();
   }
   async change(edit: OrderChange, input = this.active?.input) {
     const pair = this.active;
@@ -244,6 +261,7 @@ export class MidiPorts {
     }
     this.active = undefined;
     this.routing = undefined;
+    this.sampler = false;
     this.channels = undefined;
     void pair.input.close().catch(() => {});
     void pair.output?.close().catch(() => {});

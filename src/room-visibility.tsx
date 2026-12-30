@@ -7,9 +7,11 @@ import "./room-visibility.css";
 export function RoomVisibility({
   listed,
   change,
+  prefix = "start",
 }: {
   listed: boolean;
   change: (value: boolean) => void;
+  prefix?: "start" | "startup";
 }) {
   return (
     <div className="roomVisibility">
@@ -23,7 +25,7 @@ export function RoomVisibility({
         <button
           type="button"
           className="bare"
-          data-id="start-private"
+          data-id={prefix + "-private"}
           aria-pressed={!listed}
           data-hint="Only people with an invite or listener code can join"
           onClick={() => {
@@ -36,7 +38,7 @@ export function RoomVisibility({
         <button
           type="button"
           className="bare"
-          data-id="start-listed"
+          data-id={prefix + "-listed"}
           aria-pressed={listed}
           data-hint="Anyone can find this room and listen"
           onClick={() => {

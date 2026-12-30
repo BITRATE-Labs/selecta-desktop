@@ -180,6 +180,12 @@ dialog.annotationComposer[open] {
 .sharedInk {
   overflow: visible;
 }
+.pendingInk {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
 :is(.roomPen, .sharedInk) polyline {
   vector-effect: non-scaling-stroke;
   stroke-width: 3px;
@@ -209,7 +215,15 @@ dialog.annotationComposer[open] {
   animation-duration: 3s;
 }
 .roomMessages .inkPin {
-  animation-duration: 4.5s;
+  animation: inkLife 4.5s ease-out forwards;
+}
+@keyframes inkLife {
+  89% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 .roomMessages .sharedMark {
   animation: none;

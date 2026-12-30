@@ -7,6 +7,187 @@ fn pending(name: &str, source: &str) -> Mapping {
 }
 
 #[test]
+fn az_mixer_buttons_and_selectors_cannot_be_learned_as_volume() {
+    let mut m = pending("mix.master", "az");
+    m.flx.insert("az".into(), Model::XdjAz.decoder());
+    for n in [
+        70, 71, 72, 73, 74, 76, 77, 85, 86, 87, 105, 107, 114, 55, 34,
+    ] {
+        for value in [127, 0] {
+            m.parse("az", &[0xb4, n, value]);
+            assert!(
+                m.learn.as_ref().unwrap().candidate.is_none(),
+                "cc {n}, {value}"
+            );
+        }
+    }
+    m.parse("az", &[0xb4, 17, 0]);
+    assert_eq!(
+        m.learn
+            .as_ref()
+            .unwrap()
+            .candidate
+            .as_ref()
+            .unwrap()
+            .key
+            .number,
+        17
+    );
+}
+
+#[test]
+fn az_relearns_all_eight_pads_without_erasing_other_modes_or_pages() {
+    let mut m = Mapping::default();
+    m.flx.insert("az".into(), Model::XdjAz.decoder());
+    let banks = [
+        (34, 0, 0, 0),
+        (37, 9, 2, 0),
+        (41, 17, 2, 1),
+        (36, 4, 1, 0),
+        (35, 2, 6, 0),
+        (39, 13, 6, 1),
+        (40, 15, 7, 0),
+    ];
+    for (selector, offset, mode, page) in banks {
+        for slot in 0..8 {
+            let target = format!("left.padhold{}", slot + 1);
+            let channel = 0x95 + slot / 4 * 4;
+            let note = slot % 4 * 19 + offset;
+            m.learn = Some(Session::new(&target, "az"));
+            m.parse("az", &[0x90, selector, 127]);
+            assert!(m.learn.as_ref().unwrap().candidate.is_none());
+            m.parse("az", &[channel, note, 127]);
+            m.parse("az", &[channel - 0x10, note, 0]);
+            assert_eq!(
+                m.learn.as_ref().unwrap().selected("assign"),
+                format!("{target}@{mode}:{page}")
+            );
+            m.accept_fixture();
+        }
+    }
+    assert_eq!(m.controls.len(), 56);
+    let saved = serde_json::to_vec(&m.controls).unwrap();
+    let mut m = Mapping {
+        controls: serde_json::from_slice(&saved).unwrap(),
+        ..Default::default()
+    };
+    m.flx.insert("az".into(), Model::XdjAz.decoder());
+    for side in [1, 3, 1] {
+        m.routing.select(0, Some(side)).unwrap();
+        for (_, offset, mode, page) in banks {
+            for slot in 0..8 {
+                let channel = 0x95 + slot / 4 * 4;
+                let note = slot % 4 * 19 + offset;
+                let on = m.parse("az", &[channel, note, 127]).unwrap();
+                assert_eq!(
+                    on.target,
+                    format!("{}.padhold{}", if side == 1 { 'a' } else { 'c' }, slot + 1)
+                );
+                assert_eq!(on.bank, Some((mode, page)));
+                assert!(on.down);
+                assert!(m.parse("az", &[channel, note, 127]).is_none());
+                let off = m.parse("az", &[channel - 16, note, 64]).unwrap();
+                assert!(!off.down);
+                assert_eq!((off.target, off.bank), (on.target, on.bank));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_custom_pad_can_be_unlinked_by_bank_and_relinked_without_losing_other_pages() {
+    let mut m = pending("left.padhold2@2:0", "custom");
+    for (index, target) in [
+        "left.padhold2@2:0",
+        "left.padhold2@2:1",
+        "left.padhold2@0:0",
+        "c.pad2@0:0",
+    ]
+    .iter()
+    .enumerate()
+    {
+        m.learn = Some(Session::new(target, "custom"));
+        m.parse("custom", &[0x92, index as u8, 127]);
+        m.parse("custom", &[0x82, index as u8, 0]);
+        m.accept_fixture();
+    }
+    m.routing.select(0, Some(3)).unwrap();
+    assert!(m.parse("custom", &[0x92, 2, 127]).is_none());
+    assert!(m.parse("custom", &[0x82, 2, 0]).is_none());
+    for (note, bank) in [(0, (2, 0)), (1, (2, 1)), (3, (0, 0))] {
+        let hit = m.parse("custom", &[0x92, note, 127]).unwrap();
+        assert_eq!(hit.bank, Some(bank));
+        assert!(hit.target.starts_with("c."));
+        assert!(!m.parse("custom", &[0x82, note, 0]).unwrap().down);
+    }
+    m.learn = Some(Session::new("c.padhold2@0:0", ""));
+    m.controls = m.proposed("remove", false, false).unwrap();
+    m.learn = None;
+    assert_eq!(
+        m.parse("custom", &[0x92, 2, 127]).unwrap().target,
+        "c.padhold2"
+    );
+    for invalid in [
+        "a.play@0:0",
+        "b.pad9@0:0",
+        "a.padhold1@8:0",
+        "a.pad1@2:2",
+        "left.pad2@2",
+        "mix.master@0:0",
+    ] {
+        assert!(shape(invalid).is_none(), "{invalid}");
+    }
+}
+
+#[test]
+fn a_legacy_pad_remains_available_when_a_second_bank_is_taught() {
+    let mut m = pending("a.padhold1", "az");
+    m.flx.insert("az".into(), Model::XdjAz.decoder());
+    m.controls =
+        serde_json::from_str(r#"{"a.pad1":{"port":"az","status":149,"number":0}}"#).unwrap();
+    m.parse("az", &[0x95, 9, 127]);
+    m.parse("az", &[0x85, 9, 0]);
+    m.accept_fixture();
+    assert_eq!(m.controls.len(), 2);
+    assert_eq!(m.parse("az", &[0x95, 0, 127]).unwrap().bank, Some((0, 0)));
+    m.parse("az", &[0x85, 0, 0]);
+    m.learn = Some(Session::new("a.padhold1@0:0", "az"));
+    m.controls = m.proposed("remove", false, false).unwrap();
+    assert_eq!(m.controls.len(), 1);
+    assert!(m.controls.contains_key("a.padhold1@2:0"));
+}
+
+#[test]
+fn a_fixed_pad_overrides_just_that_deck_in_a_following_binding() {
+    let mut m = pending("left.padhold1", "spare");
+    m.parse("spare", &[0x90, 70, 127]);
+    m.accept_fixture();
+    assert_eq!(
+        m.parse("spare", &[0x80, 70, 0]).unwrap().target,
+        "a.padhold1"
+    );
+    m.learn = Some(Session::new("c.pad1", "spare"));
+    m.parse("spare", &[0x90, 71, 127]);
+    m.accept_fixture();
+    m.parse("spare", &[0x80, 71, 0]);
+    m.routing.select(0, Some(3)).unwrap();
+    assert!(m.parse("spare", &[0x90, 70, 127]).is_none());
+    assert!(m.parse("spare", &[0x80, 70, 0]).is_none());
+    assert_eq!(m.parse("spare", &[0x90, 71, 127]).unwrap().target, "c.pad1");
+    m.controls.remove("c.pad1");
+    assert_eq!(
+        m.parse("spare", &[0x90, 70, 127]).unwrap().target,
+        "c.padhold1"
+    );
+    m.parse("spare", &[0x80, 70, 0]);
+    m.routing.select(0, Some(1)).unwrap();
+    assert_eq!(
+        m.parse("spare", &[0x90, 70, 127]).unwrap().target,
+        "a.padhold1"
+    );
+}
+
+#[test]
 fn learns_without_modifying_live_routing_until_explicit_commit() {
     let mut m = pending("a.low", "spare");
     for (id, msg) in [

@@ -177,6 +177,34 @@ try {
     [true, 1200.375, 172],
   );
 
+  // Typed note names and wheel settings refer to the same key, also
+  // when editing the downbeat and saving both changes together.
+  await open("from=manual&same");
+  await type('.editorMeta input[name="key"]', "Am");
+  await type('input[name="grid"]', "0.02");
+  await click('[data-id="saveEdit"]');
+  await until("!!window.saved");
+  assert.equal(await e("saved.marks.grid"), 960);
+  await edit();
+  assert.equal(
+    await e(`${$('.editorMeta input[name="key"]')}.value`),
+    "8A",
+    "the A minor edit survived saving the grid",
+  );
+  await type('.editorMeta input[name="key"]', "13A");
+  assert.ok(await e(`${$('[data-id="saveEdit"]')}.disabled`));
+  assert.equal(
+    await e(
+      `${$('.editorMeta input[name="key"]')}.getAttribute("aria-invalid")`,
+    ),
+    "true",
+  );
+  await type('.editorMeta input[name="key"]', "1m");
+  assert.ok(!(await e(`${$('[data-id="saveEdit"]')}.disabled`)));
+  await click('[data-id="editor-info"]');
+  assert.equal(await e(`${$('select[name="key"]')}.value`), "8A");
+  await e('localStorage.removeItem("selecta-track-tags-v1")');
+
   // Library and deck actions open one editor. A file edit has no live side.
   await call("Page.navigate", {
     url: `http://127.0.0.1:${port}/index.html?library=1&from=rekordbox&sources`,

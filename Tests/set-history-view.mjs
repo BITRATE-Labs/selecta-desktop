@@ -80,11 +80,11 @@ try {
   await until("!!q('.reviewTracks li')");
   const count = () => e("document.querySelectorAll('.reviewTracks li').length");
   assert.equal(await count(), 2);
-  await e("q('.reviewTracks header button').click()");
+  await e("q('.reviewTracks .tracklistHeading button').click()");
   await until("document.querySelectorAll('.reviewTracks li').length===3");
   await e("q('.reviewTracks li:nth-child(2) input').click()");
   await press("verify-set");
-  await until("!!q('.reviewTracks header b')");
+  await until("!!q('.reviewTracks .tracklistHeading b')");
   await press("rename-take-1770000000000-1234");
   await e(`const field=q('.audioTracklist input[type=text],.audioTracklist input:not([type])');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'Summer set');

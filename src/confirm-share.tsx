@@ -1,3 +1,4 @@
+import type { LoadReplacement } from "./deck-load";
 import { isComputer } from "./computer-rows";
 import { computerLoad } from "./computers";
 import { resolveRow, rowSource } from "./rekordbox";
@@ -19,7 +20,7 @@ type Ask = {
   before: number;
   emptyOnly?: boolean;
   smart?: boolean;
-  replace?: { before: number; mute: boolean };
+  replace?: LoadReplacement;
   epoch?: number;
   startAtZero?: boolean;
   confirmed?: (id?: string | null) => void;
@@ -114,6 +115,9 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                   before: ask.before,
                   emptyOnly: ask.emptyOnly,
                   smart: ask.smart,
+                  replace: !!ask.replace,
+                  offMasterOnly: ask.replace?.offMasterOnly,
+                  muteOnLoad: !!ask.replace?.mute,
                   ...permission,
                 });
               }
@@ -126,6 +130,7 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                   emptyOnly: ask.emptyOnly,
                   smart: ask.smart,
                   replace: !!ask.replace,
+                  offMasterOnly: ask.replace?.offMasterOnly,
                   muteOnLoad: !!ask.replace?.mute,
                   startAtZero: ask.startAtZero,
                   allowEdit: exact,
@@ -141,6 +146,7 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                   empty_only: ask.emptyOnly,
                   smart_before: ask.smart ? ask.before : undefined,
                   replace_before: ask.replace?.before,
+                  off_master_only: ask.replace?.offMasterOnly,
                   mute_on_load: !!ask.replace?.mute,
                   start_at_zero: ask.startAtZero,
                 },

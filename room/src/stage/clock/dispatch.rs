@@ -1,4 +1,5 @@
 use super::*;
+mod loads;
 
 /// Older moves in one answer, about 40 KB. The room's timing waits behind them.
 const OLDER: usize = 8;
@@ -74,9 +75,14 @@ impl Clock {
             .first_key_value()
             .is_some_and(|((t, _), _)| *t <= at)
         {
-            let ((t, _), (who, m)) = self.future.pop_first().unwrap();
+            let ((t, order), (who, m)) = self.future.pop_first().unwrap();
             self.advance_to(t);
-            if let Err(e) = self.action(who, m, None, 0) {
+            let result = if self.paired_bass.remove(&order) {
+                self.queued_bass(who, t, order, m)
+            } else {
+                self.action(who, m, None, 0)
+            };
+            if let Err(e) = result {
                 self.notice(who, e)
             }
         }
@@ -278,7 +284,10 @@ impl Clock {
 
     fn live_command(&mut self, who: Actor, msg: Msg) -> Result<()> {
         match msg {
-            Msg::Library(..) | Msg::LibraryRequest(..) | Msg::LibraryApproval { .. } => {
+            Msg::Library(..)
+            | Msg::LibraryRequest(..)
+            | Msg::LibraryReplace(..)
+            | Msg::LibraryApproval { .. } => {
                 return self.library_command(who, msg);
             }
             Msg::Manage(choice) => {
@@ -308,10 +317,34 @@ impl Clock {
                 card,
                 reason,
             } => return self.preview(who, ticket, card, reason),
+            Msg::Transport { ticket, press } => return self.request_transport(who, ticket, press),
             Msg::Action { ticket, m, card } => {
                 return self.request_press(who, ticket, *m, card.map(|c| *c));
             }
             _ => bail!("Unexpected room operation"),
+        }
+        Ok(())
+    }
+
+    fn request_transport(&mut self, who: Actor, ticket: u64, press: DeckPress) -> Result<()> {
+        if !self.accept_ticket(who, ticket) {
+            return Ok(());
+        }
+        let moves = press.changes(&self.board, who)?;
+        if press.action.paired() {
+            ensure!(
+                matches!(press.action, Transport::SwapBass { .. }),
+                "Invalid room mixer action"
+            );
+            return self.bass_pair(who, moves[0], moves[1], true);
+        }
+        for m in moves {
+            if m.op == Op::Pause {
+                self.cancel_start(m.side);
+            }
+            if let Err(e) = self.action(who, m, None, ticket) {
+                self.notice(who, e);
+            }
         }
         Ok(())
     }
@@ -333,21 +366,10 @@ impl Clock {
                 self.participants[&to].send(&Msg::Library(who, body));
             }
             Msg::LibraryRequest(owner, side, id, rev) => {
-                self.check_library_pair(who, owner)?;
-                ensure!(
-                    side < DECKS && self.board.decks[side].rev == rev,
-                    "Deck changed"
-                );
-                let next = rev.checked_add(1).context("Selection counter exhausted")?;
-                self.trial(who, Change::select(side, id, Marks::default(), next))?;
-                self.participants.get_mut(&who).unwrap().library_requests[side] =
-                    Some(LibraryRequest {
-                        owner,
-                        id,
-                        rev,
-                        until: self.now + 30 * RATE as u64,
-                    });
-                self.participants[&owner].send(&Msg::LibraryRequest(who, side, id, rev));
+                self.ask_for_track(who, owner, side, id, rev, None)?;
+            }
+            Msg::LibraryReplace(owner, side, id, replace) => {
+                self.ask_for_track(who, owner, side, id, replace.before, Some(replace))?;
             }
             Msg::LibraryApproval {
                 ticket,
@@ -359,8 +381,8 @@ impl Clock {
                 no_tempo,
             } => {
                 ensure!(self.accept_ticket(who, ticket), "Expired approval");
-                let revision = self.requested(who, requester, side, card.id)?;
-                let mut m = Change::select(side, card.id, *marks, revision + 1);
+                let request = self.requested(who, requester, side, card.id)?;
+                let mut m = request.select(side, *marks);
                 m.has_grid = Some(has_grid);
                 m.no_tempo = no_tempo;
                 self.load_from(requester, who, m, *card, ticket)?;
@@ -369,7 +391,13 @@ impl Clock {
         }
         Ok(())
     }
-    fn requested(&mut self, who: Actor, requester: Actor, side: usize, id: Id) -> Result<u64> {
+    fn requested(
+        &mut self,
+        who: Actor,
+        requester: Actor,
+        side: usize,
+        id: Id,
+    ) -> Result<LibraryRequest> {
         self.check_library_pair(who, requester)?;
         let pending = self
             .participants
@@ -387,7 +415,7 @@ impl Clock {
             })
             .context("This DJ's request expired or changed")?;
         *pending = None;
-        Ok(request.rev)
+        Ok(request)
     }
 
     fn preview(
@@ -429,6 +457,48 @@ impl Clock {
             self.dirty = true;
         }
         Ok(())
+    }
+
+    fn queued_bass(&mut self, who: Actor, at: u64, order: u64, first: Change) -> Result<()> {
+        let key = (at, order.checked_add(1).context("Invalid beat order")?);
+        let &(other, second) = self.future.get(&key).context("Missing bass control")?;
+        ensure!(
+            who == other
+                && first.op == Op::Low
+                && second.op == Op::Low
+                && first.side < DECKS
+                && second.side < DECKS
+                && first.side != second.side,
+            "Invalid bass controls"
+        );
+        self.future.remove(&key);
+        self.bass_pair(who, first, second, false)
+    }
+
+    fn bass_pair(
+        &mut self,
+        who: Actor,
+        first: Change,
+        second: Change,
+        schedule: bool,
+    ) -> Result<()> {
+        // Check both edits before cutting either channel. The two ordinary
+        // commits keep the same room frame and replay on older clients.
+        self.trial_on(self.trial(who, first)?, who, second)?;
+        if schedule {
+            let delay = self.board.press_delay(&first)?;
+            if delay > 0 {
+                ensure!(self.future.len() <= 1022, "Too many pending beat gestures");
+                self.paired_bass.insert(self.order + 1);
+                for m in [first, second] {
+                    self.order += 1;
+                    self.future.insert((self.now + delay, self.order), (who, m));
+                }
+                return Ok(());
+            }
+        }
+        self.commit(who, first)?;
+        self.commit(who, second)
     }
 
     fn request_press(
@@ -487,9 +557,13 @@ impl Clock {
         ticket: u64,
     ) -> Result<()> {
         let i = m.side;
-        self.trial(who, m)?;
-        self.interrupt("The track changed. Pass the clock once it’s ready.");
+        let mut m = m;
+        let controls = self.prepare_load(who, &mut m)?;
         let key = self.reserve(source, card, Reason::Load, ticket)?;
+        self.interrupt("The track changed. Pass the clock once it’s ready.");
+        for control in controls {
+            self.commit(who, control)?;
+        }
         self.tracks[i] = Some(key);
         self.cue_maps[i] = (Some(source), None);
         self.loaded_by[i] = self.participants[&who].person.name.clone();

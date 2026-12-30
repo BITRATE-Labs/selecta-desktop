@@ -1,4 +1,6 @@
 use super::*;
+#[path = "assignment_tests.rs"]
+mod assignment_tests;
 const OWNER: Actor = Actor::Dj(1);
 const DJ: Actor = Actor::Dj(2);
 const MOD: Actor = Actor::Dj(3);
@@ -38,49 +40,6 @@ fn only_live_owner_or_current_dj_leader_can_end_the_room() -> Result<()> {
     assert!(hosted.command(DJ, close(0)).is_err());
     hosted.command(OWNER, close(0))?;
     assert!(hosted.turn.finished);
-    Ok(())
-}
-
-#[test]
-fn split_decks_follow_channels_and_hold_places_through_reconnect() -> Result<()> {
-    let mut c = setup(5);
-    let last = Actor::Dj(5);
-    let ask = |preferred: &[usize]| Manage::RequestDecks {
-        preferred: preferred.to_vec(),
-    };
-    assert!(c.manage(OWNER, ask(&[0, 1])).is_err());
-    assert!(c.manage(DJ, Manage::SplitDecks { enabled: true }).is_err());
-    c.manage(OWNER, Manage::SplitDecks { enabled: true })?;
-    assert!(c.manage(DJ, ask(&[0, 8])).is_err());
-    assert!(c.manage(DJ, ask(&[0, 1, 2, 3, 4])).is_err());
-    c.manage(OWNER, ask(&[4, 7, 0, 3]))?;
-    c.manage(DJ, ask(&[0, 1]))?;
-    c.manage(MOD, ask(&[0, 1, 2, 3]))?;
-    c.manage(EXTRA, ask(&[0, 1]))?;
-    let seats = c.settings.split_decks.as_ref().unwrap();
-    assert_eq!(seats[&OWNER], [4, 7, 0, 3]);
-    assert_eq!(seats[&DJ], [1, 2]);
-    assert_eq!(seats[&MOD], [5, 6]);
-    assert!(seats[&EXTRA].is_empty());
-    let copy: Settings = serde_json::from_value(serde_json::to_value(&c.settings)?)?;
-    assert_eq!(copy, c.settings);
-    assert_eq!(c.board.decks[4].owner, Some(OWNER));
-    assert!(c.shared_control(DJ));
-    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
-    assert!(!c.shared_control(DJ));
-    assert!(c.trial(DJ, Change::new(4, Op::Fader, 0.5)).is_err());
-    c.participants.get_mut(&last).unwrap().person.access = Access::Listener;
-    assert!(c.manage(last, ask(&[0, 1])).is_err());
-    c.disconnect(2, false);
-    c.manage(EXTRA, ask(&[1, 2]))?;
-    assert!(c.settings.split_decks.as_ref().unwrap()[&EXTRA].is_empty());
-    c.depart(DJ);
-    c.manage(EXTRA, ask(&[2, 1]))?;
-    assert_eq!(c.settings.split_decks.as_ref().unwrap()[&EXTRA], [2, 1]);
-    c.manage(OWNER, Manage::SplitDecks { enabled: false })?;
-    assert!(c.settings.split_decks.is_none());
-    assert!(c.board.decks.iter().all(|d| d.owner.is_none()));
-    assert!(!c.settings.open_control);
     Ok(())
 }
 

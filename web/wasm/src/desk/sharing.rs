@@ -49,7 +49,12 @@ impl Peer {
                 owner,
                 self.fetch(v["key"].as_str().context("Choose a playlist")?)?,
             ),
-            "load" => s.request_library_load(owner, field(v, "side")?, field(v, "id")?),
+            "load" => s.request_library_track(
+                owner,
+                field(v, "side")?,
+                field(v, "id")?,
+                serde_json::from_value(v["replace"].clone())?,
+            ),
             "preview" => {
                 let id = field(v, "id")?;
                 send(s, owner, Message::Listen { id })?;

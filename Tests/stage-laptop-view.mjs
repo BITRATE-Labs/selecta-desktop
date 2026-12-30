@@ -36,7 +36,7 @@ await component(
     frames.push([source===art?"art":source instanceof OffscreenCanvas&&source.width===1024?"shell":"wave",...args]);
     draw(source,...args);
  };
- window.paint=({kind="laptop",beat=39,count=8,opts={},multi=false,hidden=false,heard=true,scale=1,missing=false,title="City Lights (Extended Mix)",artist="North Line",width,height}={})=>{
+ window.paint=({kind="laptop",beat=39,count=8,opts={},multi=false,hidden=false,heard=true,scale=1,missing=false,title="City Lights (Extended Mix)",artist="North Line",standard=false,width,height}={})=>{
    const l=parseLayout(${orbit});
    const z={...l.zones.find(v=>v.id===kind),...opts};
    const w=width??z.w,h=height??z.h;
@@ -50,7 +50,7 @@ await component(
      return {...d,heard,bins:missing?undefined:d.bins};
    }};
    words=[];frames=[];
-   if(kind==="laptop")performanceView(c,z,scene,w,h,l);else drawDeck(c,{...z,display:"track"},scene,w,h,l);
+   if(kind==="laptop")performanceView(c,z,scene,w,h,l);else drawDeck(c,standard ? z : {...z,display:"track"},scene,w,h,l);
    return {words,frames};
  };
  window.pixels=(top,bottom)=>{const bytes=c.getImageData(0,top,canvas.width,bottom-top).data;
@@ -73,11 +73,21 @@ await component(
     assert.equal(first.frames.filter((a) => a[0] === "wave").length, 4);
     assert.equal(first.frames.filter((a) => a[0] === "shell").length, 1);
     assert(!first.frames.some((a) => a[0] === "art"));
+    assert.equal(
+      first.words.filter(([v]) => v.includes("City Lights")).length,
+      4,
+    );
     assert(
       !first.words.some(([v]) =>
-        /City Lights|North Line|Guest name|Mixer/.test(v),
+        /North Line|Guest name|Mixer|^PLAY$|^CUE$/.test(v),
       ),
     );
+    for (const [, x, right, y, bottom] of first.words.filter(([v]) =>
+      v.includes("City Lights"),
+    )) {
+      const left = x >= 310 ? 310 : 1;
+      assert(x > left + 14 && right < left + 131 && y >= 110 && bottom <= 175);
+    }
     const pixels = () =>
       read("[pixels(14,110),pixels(111,213),pixels(215,300)]");
     const a = await pixels();
@@ -92,6 +102,70 @@ await component(
     await paint({ scale: 2 / 3 });
     await shot("laptop-720");
     const card = (extra = {}) => paint({ kind: "deck-2", ...extra });
+    const standard = await card({ standard: true });
+    await shot("orbit-player");
+    assert.equal(
+      standard.words
+        .slice(3)
+        .map(([v]) => v)
+        .join(" "),
+      "City Lights (Extended Mix)",
+    );
+    for (const hidden of [false, true]) {
+      for (const scale of [2 / 3, 1, 1.25, 2]) {
+        for (let deck = 0; deck < 8; deck++) {
+          const result = await card({
+            standard: true,
+            hidden,
+            scale,
+            opts: { deck },
+          });
+          const [digit, left, right, top, bottom] = result.words[0];
+          assert.equal(digit, String(deck + 1));
+          assert(
+            Math.abs((left + right) / 2 - 49) < 0.1,
+            "Digit off center horizontally: " + digit,
+          );
+          assert(
+            Math.abs((top + bottom) / 2 - 49) < 0.1,
+            "Digit off center vertically: " + digit,
+          );
+        }
+      }
+    }
+    assert.deepEqual(
+      standard.words.slice(3).map(([v]) => v),
+      ["City Lights", "(Extended Mix)"],
+    );
+    for (const opts of [
+      { hidden: true },
+      { heard: false },
+      { opts: { titles: "never" } },
+    ]) {
+      for (const result of [
+        await paint(opts),
+        await card({ ...opts, standard: true }),
+      ])
+        assert(!result.words.some(([v]) => /City Lights|North Line/.test(v)));
+    }
+    for (const titleLines of [1, 2, 3]) {
+      const result = await card({
+        standard: true,
+        opts: { titleLines, titleScale: 1.5 },
+        title: "Signal Fire ".repeat(10),
+      });
+      assert.equal(result.words.length, 3 + titleLines);
+      assert(
+        result.words
+          .slice(3)
+          .every(
+            ([, x, right, y, bottom]) =>
+              x >= 8 && right <= 204 && y >= 48 && bottom <= 99,
+          ),
+      );
+    }
+    await card({ standard: true, scale: 2 / 3 });
+    await shot("orbit-player-720");
     const solo = await card();
     await shot("card");
     assert.equal(solo.words.length, 3);

@@ -1,5 +1,29 @@
 import controls from "./midi-actions.json";
 import { letter } from "./api";
+import { padNames } from "./pad-banks";
+
+// Same order as Bank::from_mode in the shared desk.
+export const learnBanks = [
+  "hot",
+  "fx",
+  "jump",
+  "sampler",
+  "keyboard",
+  "fx2",
+  "loop",
+  "key",
+] as const;
+export const padTarget = (key: string) =>
+  /\.(?:padhold|pad|shiftpad)[1-8](?:@[0-7]:[01])?$/.test(key);
+export const baseTarget = (key: string) => key.split("@")[0];
+export const padSlot = (key: string) =>
+  baseTarget(key).replace(".padhold", ".pad");
+export const sameSlot = (a: string, b: string) => padSlot(a) === padSlot(b);
+export function padScope(key: string) {
+  const [base, scope] = key.split("@");
+  const [mode = "", page = "0"] = scope?.split(":") ?? [];
+  return { base, mode, page };
+}
 export const targets = [..."abcdefgh", "left", "right"]
   .flatMap((side) =>
     Object.keys(controls.deck)
@@ -8,7 +32,7 @@ export const targets = [..."abcdefgh", "left", "right"]
   )
   .concat(Object.keys(controls.mix).map((k) => "mix." + k));
 export const modeOf = (target: string) => {
-  const [zone, name] = target.split(".");
+  const [zone, name] = baseTarget(target).split(".");
   return (
     (zone === "mix" ? controls.mix : controls.deck) as Record<string, string>
   )[name];
@@ -99,9 +123,11 @@ export const midiNames: Record<string, string> = {
   michigh: "Mic high",
   page: "Pad page",
   browse: "Browse",
+  browsepress: "Confirm browser selection",
+  browsepush: "Browse folders / confirm load",
   zoom: "Waveform zoom",
-  backview: "Back",
-  view: "View",
+  backview: "Back in library",
+  view: "Show or hide library",
   fullview: "Expand library",
   beatselect: "Effect selector",
   beattarget: "Beat FX destination",
@@ -183,6 +209,16 @@ export function zoneName(zone: string) {
   return zone ? "Deck " + letter("abcdefgh".indexOf(zone)) : "All";
 }
 export function bindingName(key: string) {
-  const [deck, control] = key.split(".");
+  const { base, mode, page } = padScope(key);
+  const [deck, control] = base.split(".");
+  if (mode && padTarget(key)) {
+    const name = (midiNames[control] ?? control).split(" · ")[0];
+    return [
+      zoneName(deck),
+      name,
+      padNames[learnBanks[Number(mode)]],
+      "Page " + (Number(page) + 1),
+    ].join(" · ");
+  }
   return zoneName(deck) + " · " + (midiNames[control] ?? control);
 }

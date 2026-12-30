@@ -499,6 +499,47 @@ impl Exported {
     }
 }
 
+pub(crate) fn tidal_track(location: &str) -> Option<&str> {
+    let raw = location
+        .strip_prefix("file://localhost/")
+        .unwrap_or(location);
+    let code = raw
+        .strip_prefix("tidal:track:")
+        .or_else(|| raw.strip_prefix("tidal:tracks:"))
+        .or_else(|| raw.strip_prefix("tidal%3Atrack%3A"))
+        .or_else(|| raw.strip_prefix("tidal%3atrack%3a"))
+        .or_else(|| {
+            let path = [
+                "https://tidal.com/",
+                "https://listen.tidal.com/",
+                "https://www.tidal.com/",
+            ]
+            .into_iter()
+            .find_map(|prefix| raw.strip_prefix(prefix))?;
+            let path = path.strip_prefix("browse/").unwrap_or(path);
+            let path = if let Some(album) = path.strip_prefix("album/") {
+                let (number, track) = album.split_once('/')?;
+                if number.is_empty()
+                    || number.len() > 19
+                    || number.starts_with('0')
+                    || !number.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                track
+            } else {
+                path
+            };
+            Some(
+                path.strip_prefix("track/")?
+                    .split(['?', '#'])
+                    .next()?
+                    .trim_end_matches('/'),
+            )
+        })?;
+    selecta_room::playlists::provider_reference(&format!("ref:tidal:{code}")).then_some(code)
+}
+
 pub(crate) fn spotify_track(location: &str) -> Option<&str> {
     let raw = location
         .strip_prefix("file://localhost/")
@@ -518,6 +559,26 @@ pub(crate) fn spotify_track(location: &str) -> Option<&str> {
                 })
         })?;
     (code.len() == 22 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(code)
+}
+
+// Only the parsed locator can grant an XML row a provider identity.
+fn audio_for_row(fields: &mut Fields, location: &str) -> Result<Entry> {
+    fields.retain(|key, _| !key.starts_with("Beatport") && key != "SpotifyID" && key != "TIDALID");
+    if let Some(id) = beatport::links::from_xml(location) {
+        fields.remove("Location");
+        fields.insert("BeatportID".into(), id);
+    } else if let Some(code) = spotify_track(location) {
+        fields.remove("Location");
+        fields.insert("SpotifyID".into(), code.to_string());
+        anyhow::bail!("Spotify link · No local audio");
+    } else if let Some(code) = tidal_track(location) {
+        fields.remove("Location");
+        fields.insert("TIDALID".into(), code.to_string());
+        anyhow::bail!("TIDAL link · No local audio");
+    }
+    let path = local(location)?;
+    ensure!(path.is_file(), "File not found");
+    scan(&path)
 }
 
 pub fn prepare(
@@ -540,36 +601,16 @@ pub fn prepare(
         progress(i, total)?;
         let track_id = get(&track.fields, "TrackID").to_string();
         let location = get(&track.fields, "Location").to_owned();
-        // Only the parsed locator can grant an XML row a provider identity.
-        track
-            .fields
-            .retain(|key, _| !key.starts_with("Beatport") && key != "SpotifyID");
-        if let Some(id) = beatport::links::from_xml(&location) {
-            track.fields.remove("Location");
-            track.fields.insert("BeatportID".into(), id);
-        } else if let Some(code) = spotify_track(&location) {
-            track.fields.remove("Location");
-            track.fields.insert("SpotifyID".into(), code.to_string());
-        }
-        let id = if track.fields.contains_key("SpotifyID") {
-            source.missing += 1;
-            track.issue = "Spotify link · No local audio".into();
-            format!("unavailable-{i}-{track_id}")
-        } else {
-            match local(&location).and_then(|path| {
-                ensure!(path.is_file(), "File not found");
-                scan(&path)
-            }) {
-                Ok(e) => {
-                    let key = e.id.to_string();
-                    audio.push(e);
-                    key
-                }
-                Err(error) => {
-                    source.missing += 1;
-                    track.issue = error.to_string();
-                    format!("unavailable-{i}-{track_id}")
-                }
+        let id = match audio_for_row(&mut track.fields, &location) {
+            Ok(entry) => {
+                let key = entry.id.to_string();
+                audio.push(entry);
+                key
+            }
+            Err(error) => {
+                source.missing += 1;
+                track.issue = error.to_string();
+                format!("unavailable-{i}-{track_id}")
             }
         };
         if !track_id.is_empty() {

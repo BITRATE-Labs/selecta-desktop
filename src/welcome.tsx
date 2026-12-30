@@ -28,6 +28,7 @@ export function NameGate({
   );
 }
 
+import { DeckAllocation } from "./room-deck-options";
 import { InviteFriends } from "./room-social";
 export function StartOptions({
   showFriends,
@@ -82,6 +83,13 @@ export function StartOptions({
       />
       {!value.listed && <InviteFriends checked={showFriends} change={share} />}
       {check("splitDecks", "Assign decks to each DJ on join")}
+      {value.splitDecks && (
+        <DeckAllocation
+          prefix="start"
+          value={value}
+          change={(next) => change({ ...value, ...next })}
+        />
+      )}
       {check("openControl", "Let all DJs control every deck")}
       <details className="moreRoomSettings">
         <summary>Room options</summary>

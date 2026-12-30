@@ -151,6 +151,37 @@ impl Midi {
         self.apply_route(desk, next, h);
         Ok(())
     }
+    fn save_assignment(
+        &self,
+        desk: &Desk,
+        mut next: Routing,
+        model: Option<Model>,
+        v: &Value,
+    ) -> Result<()> {
+        let h = if v["action"] == "reset" {
+            next.reset(model)
+        } else {
+            let layout: Layout = serde_json::from_value(v["layout"].clone())?;
+            layout.validate()?;
+            next.assign(layout)
+        };
+        let _write = self.writer.lock();
+        self.state.lock().store(&self.path, &next.layout)?;
+        self.apply_route(desk, next, h);
+        Ok(())
+    }
+
+    fn follow_load(&self, desk: &Desk, mut next: Routing, v: &Value) -> Result<()> {
+        if let Some(h) = next.follow(
+            serde_json::from_value(v["side"].clone())?,
+            serde_json::from_value(v["deck"].clone())?,
+            serde_json::from_value(v["from"].clone())?,
+        ) {
+            self.apply_route(desk, next, h);
+        }
+        Ok(())
+    }
+
     pub(crate) fn assign_decks(&self, desk: &Desk, v: &Value) -> Result<Value> {
         let mut since = self.serial.lock();
         ensure!(
@@ -168,17 +199,9 @@ impl Midi {
                 self.apply_route(desk, next, h);
             }
             Some("assign" | "reset") => {
-                let h = if v["action"] == "reset" {
-                    next.reset(device.map(|d| d.model))
-                } else {
-                    let layout: Layout = serde_json::from_value(v["layout"].clone())?;
-                    layout.validate()?;
-                    next.assign(layout)
-                };
-                let _write = self.writer.lock();
-                self.state.lock().store(&self.path, &next.layout)?;
-                self.apply_route(desk, next, h);
+                self.save_assignment(desk, next, device.map(|d| d.model), v)?
             }
+            Some("follow") => self.follow_load(desk, next, v)?,
             Some("select" | "next") => {
                 let side = serde_json::from_value(v["side"].clone())?;
                 let number = if v["action"] == "select" {

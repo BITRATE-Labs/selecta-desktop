@@ -1,4 +1,5 @@
 import { useBarFit } from "./fit-bar";
+import { browserMusic } from "./browser-music";
 import { MonitorPicker } from "./desk-monitor";
 import { InstallStatus } from "./build-status";
 import { autoplayBlock } from "./autoplay";
@@ -26,14 +27,20 @@ import type { useDeckSelection } from "./app/view";
 
 type DeskView = ReturnType<typeof useLayout>;
 type AutoMix = ReturnType<typeof useAutoMix>;
+type LibraryTabs = {
+  cloudOpen: boolean;
+  selectLibrary: (tab: "library" | "cloud") => void;
+};
 
 function LibraryControls({
   review,
   browsing,
   autoMix,
-  view: { layout, patch },
+  view: { layout },
+  cloudOpen,
+  selectLibrary,
   setLayoutSlot,
-}: {
+}: LibraryTabs & {
   review: Snapshot["review"];
   browsing: boolean;
   autoMix: AutoMix;
@@ -55,19 +62,44 @@ function LibraryControls({
         </button>
       )}
       {!review && (
-        <button
-          className="bare"
-          data-id="toggleLibrary"
-          data-agent="toggleLibrary"
-          aria-label="Library"
-          aria-pressed={layout.library}
-          onClick={() => patch({ library: !layout.library })}
+        <div
+          className="joined librarySwitch"
+          role="group"
+          aria-label="Library panel"
         >
-          <Icon name="library" />
-          <span>Library</span>
-        </button>
+          <button
+            className="bare"
+            data-id="toggleLibrary"
+            data-agent="toggleLibrary"
+            aria-label="Library"
+            data-hint={
+              layout.library && !cloudOpen ? "Hide library" : "Show library"
+            }
+            aria-pressed={layout.library && !cloudOpen}
+            onClick={() => selectLibrary("library")}
+          >
+            <Icon name="library" />
+            <span>Library</span>
+          </button>
+          {(!browserMusic.selectaFiles ||
+            browserMusic.selectaVaultAvailable) && (
+            <button
+              className="bare"
+              data-id="toggleCloud"
+              aria-label="Selecta Cloud"
+              data-hint={
+                cloudOpen ? "Hide Selecta Cloud" : "Show Selecta Cloud"
+              }
+              aria-pressed={layout.library && cloudOpen}
+              onClick={() => selectLibrary("cloud")}
+            >
+              <Icon name="cloud" />
+              <span>Cloud</span>
+            </button>
+          )}
+        </div>
       )}
-      {browsing && !review && (
+      {browsing && !review && !cloudOpen && (
         <div className="libraryLayoutSlot" ref={setLayoutSlot} />
       )}
     </>
@@ -274,6 +306,8 @@ function Autoplay({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
 export function LibraryBar({
   s,
   browsing,
+  cloudOpen,
+  selectLibrary,
   view,
   autoMix,
   setLayoutSlot,
@@ -282,7 +316,7 @@ export function LibraryBar({
   liveLoad,
   muteLoad,
   changeLive,
-}: {
+}: LibraryTabs & {
   s: Snapshot;
   browsing: boolean;
   view: DeskView;
@@ -301,6 +335,8 @@ export function LibraryBar({
     <>
       <LibraryControls
         review={review}
+        cloudOpen={cloudOpen}
+        selectLibrary={selectLibrary}
         browsing={browsing}
         autoMix={autoMix}
         view={view}

@@ -135,10 +135,14 @@ const split =
     });
   };
 
-function wheel({ d, name, x, go }: Control) {
+function wheel({ d, name, x, go, request, send, now }: Control) {
   if (!d.length) return;
   if (name === "bend" && d.jog?.touch) go("let_go");
-  return go("wheel", (x * 48000 * 1.8) / 3600);
+  send({
+    ...request("wheel", x),
+    turn_ms: now,
+    platter: !d.playing || (name === "wheel" && !!d.jog?.touch),
+  });
 }
 
 function scan({ d, x, go }: Control) {

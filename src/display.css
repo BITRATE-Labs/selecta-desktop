@@ -182,12 +182,6 @@ footer {
 .deck .instruments .playRing {
   font-size: clamp(8px, calc(var(--ring) * 0.257), 2rem);
 }
-.deck .bankKeys button {
-  font-size: clamp(10px, min(1.35rem, 7.35cqw, 22cqh), 18px);
-}
-.bank .bankModes button {
-  font-size: min(1.15rem, 4.95cqw, 19cqh, 15px);
-}
 @container deck (max-height:185px) {
   :root:not([data-text="normal"]) .trackInfo > div {
     font-size: min(1.1rem, 11.8px);
@@ -214,11 +208,6 @@ footer {
   .mixerColumns {
     --channel-heading: clamp(24px, 6cqh, 36px);
     --channel-padding: 6px;
-  }
-}
-@container deck (min-height:235px) {
-  .deck .instruments.fills {
-    max-height: 245px;
   }
 }
 @media (max-height: 630px) {
@@ -256,9 +245,6 @@ footer {
 }
 :root:not([data-text="normal"]) .deck .tempo small {
   font-size: min(0.95rem, 7.5cqh);
-}
-:root:not([data-text="normal"]) .deck .bankKeys button {
-  font-size: min(1.5rem, 7.35cqw, 22cqh, 25px);
 }
 :root:not([data-text="normal"]) .deck .bankModes button {
   line-height: 1;
@@ -324,23 +310,6 @@ footer {
   }
 }
 @container deck (min-width:750px) {
-  .deck .instruments {
-    --tools: min(26cqw, 21rem, 300px);
-    --transport: clamp(60px, 25cqh, 100px);
-  }
-
-  .deck .bank .bankKeys button {
-    font-size: min(1.5rem, 22cqh, 26px);
-  }
-  .deck .bank .bankModes button {
-    font-size: min(1.2rem, 4.5cqw, 19cqh, 22px);
-  }
-  .deck .instruments .bankModes {
-    grid-template-columns: repeat(var(--pad-count), minmax(0, 1fr)) repeat(
-        3,
-        clamp(22px, 1.8rem, 42px)
-      );
-  }
   .deckHead {
     padding-inline: 12px;
     gap: 14px;

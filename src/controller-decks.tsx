@@ -8,7 +8,8 @@ export type OrderChange =
   | { action: "assign"; layout: DeckLayout }
   | { action: "reset" }
   | { action: "next"; side: number }
-  | { action: "select"; side: number; deck: number };
+  | { action: "select"; side: number; deck: number }
+  | { action: "follow"; side: number; deck: number; from: number };
 
 const hands = ["left", "right"] as const;
 const name = { left: "Left", right: "Right" };

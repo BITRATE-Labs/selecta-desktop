@@ -107,12 +107,18 @@ for name, r in reports.items():
     )
     book = read(take / "room.json")
     assert set(ids) <= {t["id"] for t in book["tracks"]}
-    info = next(t for t in book["tracks"] if t["id"] == ids[0])
-    assert (info["title"], info["artist"], info["key"]) == (
-        "Same title",
-        "Signal one",
-        "Dm",
-    ), info
+    # The first DJ approved a private load without opting into sharing tags.
+    tracks = {t["id"]: t for t in book["tracks"]}
+    private = tracks[ids[0]]
+    assert private["masked"] and (private["title"], private["artist"], private["key"]) == (
+        "Private track", "", "Dm"
+    ), private
+    assert "Signal one" not in json.dumps(book)
+    for i in range(1, len(names)):
+        shared = tracks[ids[i]]
+        assert not shared.get("masked") and (shared["title"], shared["artist"]) == (
+            "Same title", "Signal " + names[i]
+        ), shared
     assert {t["name"] for t in book["people"]} == set(names)
     assert "selecta2/" not in json.dumps(book) and "Input" not in json.dumps(book)
     info = read(take / "take.json")
@@ -156,12 +162,16 @@ steps = [
     ("claim", target, target, None),
 ]
 handoff_frames = {}
+stop_frames = {}
 for name, report in reports.items():
     log = root / name / "Takes" / report["take"] / "moves.jsonl"
-    passes = [
-        ev for ev in map(json.loads, log.read_text(encoding="utf8").splitlines())
-        if ev["change"]["op"] in {"offer", "decline", "claim"}
-    ]
+    moves = [json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
+    passes = [ev for ev in moves if ev["change"]["op"] in {"offer", "decline", "claim"}]
+    pauses = [ev for ev in moves if ev["change"]["op"] == "pause"]
+    assert sorted(ev["change"]["side"] for ev in pauses) == [0, 3], name
+    assert all(ev["who"] == target for ev in pauses)
+    assert pauses[0]["at"] == pauses[1]["at"] > passes[-1]["at"], name
+    stop_frames[name] = pauses[0]["at"] + waves[name][0]
     frames = []
     for n, (ev, step) in enumerate(zip(passes, steps, strict=True)):
         c = ev["change"]
@@ -174,6 +184,7 @@ for name, report in reports.items():
         frames.append(ev["at"] + waves[name][0])
     handoff_frames[name] = frames
 assert all(f == handoff_frames["one"] for f in handoff_frames.values())
+assert len(set(stop_frames.values())) == 1, stop_frames
 
 common = same_audio(waves)
 early = same_audio({name: waves[name] for name in names[:3]})
@@ -210,6 +221,7 @@ result = {
     "m3u8": True,
     "presses": len(kicks),
     "handoff_frames": handoff_frames,
+    "stop_frames": stop_frames,
     "cue_only_frames": opened - first,
     "reconnects": 1,
     "delays_ms": [1, 13, 5, 8],

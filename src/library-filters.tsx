@@ -129,9 +129,11 @@ function Tolerance({
 function filtersActive({
   settings: { p },
   source: { source },
-  tracks: { setFilter, missingShown },
+  tracks: { setFilter, missingShown, playlistKey, scopeKey },
 }: PaneView) {
   return !!(
+    playlistKey ||
+    scopeKey ||
     setFilter !== "all" ||
     (source === "recommended" && (p.rankingMode ?? "normal") !== "normal") ||
     p.followKey ||
@@ -197,12 +199,19 @@ function useFilterControls(view: PaneView) {
       window.removeEventListener("resize", place);
     };
   }, [showOptions]);
-  const enabled = filtersActive(view);
+  const enabled = filtersActive(view) || p.pct !== "6";
+  const canClear = enabled || !!p.search;
   const clearFilters = () => {
     showMissing(false);
+    if (view.tracks.playlistKey) view.tracks.pin(undefined);
     update({
+      search: "",
       ...(source === "recommended"
-        ? { setFilter: "all" as const, rankingMode: "normal" as const }
+        ? {
+            setFilter: "all" as const,
+            rankingMode: "normal" as const,
+            recommendationScope: "",
+          }
         : {}),
       ...clearBrowseFilters,
       pct: "6",
@@ -231,6 +240,7 @@ function useFilterControls(view: PaneView) {
     editTags,
     settings,
     enabled,
+    canClear,
     clearFilters,
     master,
   };
@@ -398,7 +408,7 @@ function quickFilters(view: PaneView, controls: FilterControls) {
         data-id={"clear-filters-" + number}
         data-agent={"library." + (number + 1) + ".clear-filters"}
         data-hint="Clear filters"
-        disabled={!enabled && p.pct === "6"}
+        disabled={!controls.canClear}
         onClick={clearFilters}
       >
         <Icon name="clearFilter" size={16} />
@@ -671,7 +681,9 @@ function filterCard(view: PaneView, controls: FilterControls) {
                 Tags…
               </button>
             )}
-            <button onClick={clearFilters}>Clear filters</button>
+            <button disabled={!controls.canClear} onClick={clearFilters}>
+              Clear filters
+            </button>
             <span className="grow" />
             <button
               data-id="applyFilters"
@@ -690,11 +702,7 @@ function filterCard(view: PaneView, controls: FilterControls) {
 function resetResults(view: PaneView, controls: FilterControls) {
   const { number } = view.props;
   const { filteredOut } = view.tracks;
-  // The crossed funnel keeps the search term. With just a search left,
-  // offer the same action as the X in the input.
-  const { p, update } = view.settings;
-  const filtered = controls.enabled || p.pct !== "6";
-  const clearSearch = !filtered && !!p.search;
+  const clearSearch = !controls.enabled && !!view.settings.p.search;
   const countId =
     view.source.source === "recommended" ? undefined : "filtered-out-" + number;
   return (
@@ -703,10 +711,8 @@ function resetResults(view: PaneView, controls: FilterControls) {
         className={filteredOut ? "bare" : "bare muted"}
         data-id={"reset-results-" + number}
         aria-describedby={countId}
-        disabled={!filtered && !clearSearch}
-        onClick={
-          clearSearch ? () => update({ search: "" }) : controls.clearFilters
-        }
+        disabled={!controls.canClear}
+        onClick={controls.clearFilters}
       >
         <Icon name={clearSearch ? "close" : "clearFilter"} size={15} />
         {clearSearch ? "Clear search" : "Clear filters"}

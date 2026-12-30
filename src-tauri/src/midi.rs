@@ -89,7 +89,7 @@ impl Mapping {
     }
     fn target(&self, key: &Key) -> Option<String> {
         if let Some((target, _)) = self.controls.iter().find(|(_, b)| b.key == *key) {
-            return Some(self.routing.target(target, false));
+            return Some(self.routing.target(learn::pads::split(target)?.0, false));
         }
         let wire = flx10::Wire::plain(key.number, 127);
         Some(
@@ -121,13 +121,7 @@ impl Mapping {
         if self.controls.is_empty() {
             return false;
         }
-        let covers = |target: &str| {
-            self.controls.get(target).is_some_and(|binding| {
-                // Generic keys follow the on-screen mode. A factory pad has
-                // a distinct note per bank, and replaces just that bank.
-                bank.is_none_or(|b| self.pad_bank(&binding.key).is_none_or(|v| v == b))
-            })
-        };
+        let covers = |target: &str| self.bound(target, bank);
         if covers(&self.routing.target(native, true)) {
             return true;
         }
@@ -156,6 +150,44 @@ impl Mapping {
             decoder.reset();
         }
     }
+    fn learned_gesture(
+        &self,
+        target: &str,
+        binding: &learn::Binding,
+        wire: &flx10::Wire,
+        old: bool,
+        down: bool,
+    ) -> Option<Gesture> {
+        let shape = learn::shape(target)?;
+        let button = shape != "axis";
+        let (target, bank) = self.pad_address(target, binding)?;
+        if button && (old == down || (!down && shape != "hold" && bank.is_none())) {
+            return None;
+        }
+        let mut g = Gesture {
+            other: None,
+            target: target.to_owned(),
+            value: if binding.reverse && !button {
+                1. - wire.amount
+            } else {
+                wire.amount
+            },
+            down,
+            bank,
+            fine: wire.fine,
+        };
+        self.routing.route(&mut g, false);
+        // Unlinking one deck overrides its side only for this action.
+        // Removing the fixed assignment restores the shared control.
+        if (target.starts_with("left.") || target.starts_with("right."))
+            && (self.bound(&g.target, g.bank)
+                || learn::alias(&g.target).is_some_and(|name| self.bound(&name, g.bank)))
+        {
+            return None;
+        }
+        Some(g)
+    }
+
     fn decode(&mut self, port: &str, msg: &[u8], offer: bool) -> Option<Gesture> {
         let packet::Event { k, wire, old, down } = packet::decode(
             self.flx.get_mut(port),
@@ -177,30 +209,7 @@ impl Mapping {
             self.observe(&k, &wire, old);
         }
         if let Some((target, binding)) = self.controls.iter().find(|(_, b)| b.key == k) {
-            let shape = learn::shape(target)?;
-            let button = shape != "axis";
-            let bank = if Self::is_pad(target) {
-                self.pad_bank(&k)
-            } else {
-                None
-            };
-            if button && (old == down || (!down && shape != "hold" && bank.is_none())) {
-                return None;
-            }
-            let mut g = Gesture {
-                other: None,
-                target: target.clone(),
-                value: if binding.reverse && !button {
-                    1. - wire.amount
-                } else {
-                    wire.amount
-                },
-                down,
-                bank,
-                fine: wire.fine,
-            };
-            self.routing.route(&mut g, false);
-            return Some(g);
+            return self.learned_gesture(target, binding, &wire, old, down);
         }
         let decoder = self.flx.get(port)?;
         let model = decoder.model();

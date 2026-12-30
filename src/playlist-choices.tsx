@@ -1,5 +1,6 @@
 import {
   useId,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,15 +22,19 @@ export type PlaylistOption = {
   status?: string;
 };
 
-export function PlaylistChoices({
+export function PlaylistChoices<T extends PlaylistOption>({
+  rank = rankTree,
   all,
+  compact = false,
   scopeKey,
   choose,
   label,
   placeholder,
   empty,
 }: {
-  all: PlaylistOption[];
+  all: T[];
+  rank?: (rows: readonly T[], q: string) => readonly T[];
+  compact?: boolean;
   scopeKey: string;
   choose: (key: string) => void;
   label: string;
@@ -38,27 +43,45 @@ export function PlaylistChoices({
 }) {
   const id = useId();
   const [query, search] = useState("");
-  const found = useMemo(() => rankTree(all, query), [all, query]);
-  const [current, select] = useState(() =>
-    Math.max(
-      0,
-      all.findIndex((row) => row.key === scopeKey),
-    ),
+  const found = useMemo(() => rank(all, query), [all, query, rank]);
+  const selected = useMemo(
+    () =>
+      Math.max(
+        0,
+        all.findIndex((row) => row.key === scopeKey),
+      ),
+    [all, scopeKey],
   );
+  const [current, select] = useState(selected);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+  }, []);
+  const changeQuery = (next: string) => {
+    search(next);
+    select(next ? 0 : selected);
+  };
   const list = useRef<HTMLDivElement>(null);
   const [top, scroll] = useState(0);
-  const height = Math.ceil(useTextScale() * 38);
+  const limit = compact ? 8 : 6;
+  const height = Math.max(26, Math.ceil(useTextScale() * (compact ? 28 : 38)));
   const index = Math.min(current, found.length - 1);
   const first = Math.max(0, Math.min(top, found.length - 1) - 2);
-  const visible = found.slice(first, first + 10);
+  const visible = found.slice(first, first + limit + 4);
 
   useLayoutEffect(() => {
     const el = list.current!;
-    const at = Math.max(0, index) * height;
-    if (at < el.scrollTop) el.scrollTop = at;
-    if (at + height > el.scrollTop + el.clientHeight)
-      el.scrollTop = at + height - el.clientHeight;
-    scroll(Math.floor(el.scrollTop / height));
+    const reveal = () => {
+      const at = Math.max(0, index) * height;
+      if (at < el.scrollTop) el.scrollTop = at;
+      if (at + height > el.scrollTop + el.clientHeight)
+        el.scrollTop = at + height - el.clientHeight;
+      scroll(Math.floor(el.scrollTop / height));
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [index, height, query]);
 
   function keys(e: KeyboardEvent<HTMLInputElement>) {
@@ -74,11 +97,15 @@ export function PlaylistChoices({
   }
 
   return (
-    <div className="playlistChoices">
-      <label>
+    <div
+      className="playlistChoices"
+      data-compact={compact || undefined}
+      data-agent-secret
+    >
+      <div className="playlistSearch">
         <Icon name="search" size={15} />
         <input
-          autoFocus
+          ref={field}
           autoComplete="off"
           spellCheck={false}
           role="combobox"
@@ -91,20 +118,31 @@ export function PlaylistChoices({
             visible[index - first] ? id + "-" + index : undefined
           }
           value={query}
-          onChange={(e) => {
-            search(e.currentTarget.value);
-            select(0);
-          }}
+          onChange={(e) => changeQuery(e.currentTarget.value)}
           onKeyDown={keys}
         />
-      </label>
+        {query && (
+          <button
+            className="bare"
+            type="button"
+            aria-label="Clear playlist search"
+            data-hint="Clear search"
+            onClick={() => {
+              changeQuery("");
+              field.current?.focus({ preventScroll: true });
+            }}
+          >
+            <Icon name="close" size={15} />
+          </button>
+        )}
+      </div>
       <div
         ref={list}
         role="listbox"
         id={id}
         aria-label={label}
         // Keep the field still while typing, even when the menu opens above it.
-        style={{ height: Math.min(6, all.length) * height }}
+        style={{ height: Math.min(limit, Math.max(1, all.length)) * height }}
         tabIndex={-1}
         onScroll={(e) => scroll(Math.floor(e.currentTarget.scrollTop / height))}
       >
@@ -127,7 +165,10 @@ export function PlaylistChoices({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(row.key)}
             >
-              <Icon name={row.icon} />
+              <Icon
+                name={compact && row.key === scopeKey ? "check" : row.icon}
+                size={compact ? 15 : undefined}
+              />
               <span>
                 <b dir="auto" data-hint-clip>
                   {row.name}
@@ -137,10 +178,12 @@ export function PlaylistChoices({
               {row.status && <small className="listStatus">{row.status}</small>}
               {row.entries != null && (
                 <small className="listCount">
-                  {row.entries} {row.entries === 1 ? "track" : "tracks"}
+                  {compact
+                    ? row.entries.toLocaleString()
+                    : row.entries + (row.entries === 1 ? " track" : " tracks")}
                 </small>
               )}
-              {row.key === scopeKey && <Icon name="check" />}
+              {!compact && row.key === scopeKey && <Icon name="check" />}
             </button>
           ))}
         </div>

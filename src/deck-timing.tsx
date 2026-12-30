@@ -171,7 +171,8 @@ export function deckTiming(
           data-hint={viewHint}
           onClick={() => density.toggle(i)}
         >
-          <Icon name={folded ? "plus" : "minus"} size={14} />
+          <Icon name="down" size={14} />
+          <span>{folded ? "Expand" : "Collapse"}</span>
         </button>
       )}
     </div>

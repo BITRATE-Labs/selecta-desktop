@@ -51,6 +51,7 @@ function clean(
       zone.group = z.group;
     if (z.content === "window")
       Object.assign(zone, { content: "mirror", split: "dj" });
+    if (z.content === "spout") zone.bypassed = true;
     if (z.content === "text") zone.text = "Text";
     copyMedia(z, zone, media);
     return zone;

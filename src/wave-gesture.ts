@@ -3,8 +3,9 @@ import { act, issue, type Deck, type Side } from "./api";
 import type { Layout, Update } from "./layout";
 
 import { changeScale } from "./visible-audio";
-import { pointerTravel } from "./scratch";
+import { pointerTravel, rimImpulse } from "./scratch";
 import { followPointer } from "./wave-follow";
+import type { SnapMotion } from "./snap-motion";
 import { getSetting } from "./settings-store";
 export function useWaveZoom(
   { zoom, detail }: Layout,
@@ -51,14 +52,15 @@ export function useWaveZoom(
 }
 
 type Position = Pick<PointerEvent, "clientX" | "clientY">;
+export type WaveClick =
+  number | { at: number; done: Promise<true | void>; motion: SnapMotion };
 type Grip = {
   pointer: number;
   fine: boolean;
+  rim: boolean;
   move: (position: Position, at: number) => void;
   end: (
-    click?: (
-      playing: boolean,
-    ) => number | { at: number; done: Promise<true | void> } | undefined,
+    click?: (playing: boolean) => WaveClick | undefined,
     release?: Position,
     releaseAt?: number,
     snap?: (at: number) => number | undefined,
@@ -72,6 +74,13 @@ export function useScrub(
   disabled: boolean,
 ) {
   const active = useRef<Grip | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (
+      (!d.playing || d.holding || d.jog?.touch || d.jog?.reverse) &&
+      active.current?.rim
+    )
+      active.current.end();
+  }, [d.playing, d.holding, d.jog?.touch, d.jog?.reverse]);
   useLayoutEffect(() => {
     const cancel = () => active.current?.end();
     window.addEventListener("blur", cancel);
@@ -96,8 +105,11 @@ export function useScrub(
     ) {
       active.current?.end();
       const fine = getSetting("gesture.fine") !== shift;
+      const rim = fine && d.playing && !passive;
       const level = getSetting("gesture.scratchLevel");
       const spin = getSetting("gesture.backspin");
+      const gain = getSetting(fine ? "gesture.rimGain" : "gesture.scrubGain");
+      const threshold = getSetting("gesture.dragThreshold");
       const travel = pointerTravel(
         start,
         from,
@@ -106,13 +118,14 @@ export function useScrub(
         overview,
         fine,
         performance.now(),
+        gain,
       );
       // A paused overview is a position picker. No jog command, preview
       // sound or keepalive, even if the track starts during the gesture.
       const silent = overview && !d.playing;
       // A vertical flick in a paused overview must never become a live start.
       const moved = (p: Position) =>
-        Math.abs(p.clientX - start) >= 3 ||
+        Math.abs(p.clientX - start) >= threshold ||
         (silent && Math.abs(p.clientY - top) >= 3);
       const follow = followPointer(i, d);
       const commands = new AbortController();
@@ -123,6 +136,39 @@ export function useScrub(
         lastAt = -1,
         when = -Infinity,
         interval = 16;
+      // Keep just the unsent distance while the desk is busy. Never pin a
+      // playing waveform to an absolute frame or renew an idle rim gesture.
+      let lastX = start,
+        nextX = start,
+        pending = false;
+      const bend = () => {
+        scheduled = 0;
+        if (lastX === nextX || pending) return;
+        const value = rimImpulse(nextX - lastX, overview, gain);
+        lastX = nextX;
+        if (!sent) follow.resume();
+        sent = true;
+        pending = true;
+        void issue(
+          "control",
+          {
+            change: {
+              op: "wheel",
+              side: i,
+              id: d.id,
+              rev: d.rev,
+              value,
+              rim_only: true,
+            },
+          },
+          undefined,
+          commands.signal,
+        ).finally(() => {
+          pending = false;
+          if (!commands.signal.aborted && nextX !== lastX && !scheduled)
+            scheduled = requestAnimationFrame(bend);
+        });
+      };
       const tick = () => {
         scheduled = 0;
         if (active.current !== grip) return;
@@ -163,8 +209,17 @@ export function useScrub(
       const grip: Grip = {
         pointer,
         fine,
+        rim,
         move(next, absolute) {
           if (passive || (!dragged && !moved(next))) return;
+          if (rim) {
+            nextX = next.clientX;
+            if (!dragged) bend();
+            else if (!pending && !scheduled)
+              scheduled = requestAnimationFrame(bend);
+            dragged = true;
+            return;
+          }
           at = travel.move(next.clientX, absolute, performance.now());
           dragged = true;
           if (!scheduled) {
@@ -176,10 +231,16 @@ export function useScrub(
           if (active.current !== grip) return;
           active.current = undefined;
           cancelAnimationFrame(scheduled);
+          scheduled = 0;
+          if (rim && click && release && (dragged || moved(release))) {
+            nextX = release.clientX;
+            bend();
+            return;
+          }
           commands.abort();
           if (!click || !release) {
             follow.clear();
-            if (sent) void act(i, d, "end_scrub");
+            if (sent && !rim) void act(i, d, "end_scrub");
             return;
           }
           if (!passive && (dragged || moved(release))) {
@@ -190,7 +251,13 @@ export function useScrub(
               follow.release(at, act(i, d, "seek", at));
               return;
             }
-            const speed = spin ? travel.coast(now) : 0;
+            const speed = spin
+              ? travel.coast(
+                  now,
+                  getSetting("gesture.flickSpeed"),
+                  getSetting("gesture.spinGain"),
+                )
+              : 0;
             const done = issue("control", {
               change: {
                 op: "end_scrub",
@@ -200,7 +267,12 @@ export function useScrub(
                 value: speed,
                 scrub_end: at,
                 ...(speed && {
-                  pointer_move: { frames: 0, level, overview: false },
+                  pointer_move: {
+                    frames:
+                      Math.round(getSetting("gesture.spinTime") / 5) * 240,
+                    level,
+                    overview: false,
+                  },
                 }),
               },
             });
@@ -210,11 +282,15 @@ export function useScrub(
           }
           const target = click(d.playing);
           if (target !== undefined) {
-            const { at, done } =
+            const { at, done, motion } =
               typeof target === "number"
-                ? { at: target, done: act(i, d, "seek", target) }
+                ? {
+                    at: target,
+                    done: act(i, d, "seek", target),
+                    motion: undefined,
+                  }
                 : target;
-            if (!passive) follow.release(at, done);
+            if (!passive) follow.release(at, done, motion);
           }
         },
       };

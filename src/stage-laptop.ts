@@ -1,5 +1,6 @@
 import { colorOf, dark, face, ink, soft, type Ctx } from "./stage-canvas";
-import { wave } from "./stage-decks";
+import { deckTitle, wave } from "./stage-decks";
+import { headline } from "./stage-track-card";
 import type { DeckView, Scene } from "./stage-draw";
 import type { Layout, Zone } from "./stage-layout";
 
@@ -165,7 +166,13 @@ function shell() {
   return backdrop;
 }
 
-function player(c: Ctx, i: number, d: DeckView | undefined, color: string) {
+function player(
+  c: Ctx,
+  i: number,
+  d: DeckView | undefined,
+  color: string,
+  zone: Zone,
+) {
   const x = i % 2 ? 310 : 1,
     y = i < 2 ? 111 : 163;
   const loaded = !!d?.id && d.length > 0;
@@ -202,12 +209,17 @@ function player(c: Ctx, i: number, d: DeckView | undefined, color: string) {
   c.fillRect(x + 2, y + 17, 197 * position, 2);
   c.fillStyle = ink;
   c.fillRect(x + 2 + 197 * position, y + 14, 1, 7);
+  const name = deckTitle(d, zone);
+  const { rows, size } = headline(c, name.text, 110, 1, 7, 9);
+  c.font = face(size, 750);
+  c.fillStyle = name.color;
+  c.fillText(rows[0] ?? "", x + 17, y + 9);
   c.font = face(7, 700);
-  c.fillText(d.playing ? "PLAY" : "CUE", x + 17, y + 9);
+  c.fillStyle = ink;
   const t = Math.max(0, Math.floor(d.pos / 48000));
   c.fillText(
     Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"),
-    x + 43,
+    x + 131,
     y + 9,
   );
   if (d.bpm > 0) c.fillText(Math.round(d.bpm) + " BPM", x + 162, y + 9);
@@ -248,7 +260,7 @@ export function laptopDesk(
     c.fillStyle = dark;
     c.font = face(10, 800);
     c.fillText(String(i + 1), 6, y + 15);
-    player(c, i, d, color);
+    player(c, i, d, color, z);
   }
   c.restore();
 }

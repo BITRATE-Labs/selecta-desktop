@@ -47,6 +47,32 @@ test("an empty packet means no picture, and a huge one is an error", () => {
   );
 });
 
+test("Spout preserves a still frame or a clear before a coalesced heartbeat", () => {
+  const length = 4 + 1920 * 1080 * 4;
+  const reader = new FrameReader(length, 1);
+  const data = new Uint8Array(4 + length);
+  const dims = new DataView(data.buffer);
+  dims.setUint32(0, length);
+  dims.setUint16(4, 1920);
+  dims.setUint16(6, 1080);
+  data[length + 3] = 127;
+  for (let off = 0; off < data.length - 1; off += 4096) {
+    assert.equal(
+      reader.push(data.subarray(off, Math.min(off + 4096, data.length - 1))),
+      undefined,
+    );
+  }
+  const held = reader.push(join(data.subarray(-1), packet(0)));
+  assert.equal(held.length, length);
+  assert.equal(held.at(-1), 127);
+  assert.equal(reader.push(packet(0)), undefined);
+  assert.equal(reader.push(join(packet(), packet(0))), null);
+  assert.deepEqual([...reader.push(packet(4, 3, 2, 1))], [4, 3, 2, 1]);
+  assert.deepEqual([...held.subarray(0, 4)], [7, 128, 4, 56]);
+  dims.setUint32(0, length + 1);
+  assert.throws(() => reader.push(data.subarray(0, 4)), /size/);
+});
+
 test("a busy page gets the newest picture next, and never a queue", () => {
   const got = [];
   const out = new Newest((item) => got.push(item));

@@ -61,7 +61,7 @@
     display: none;
   }
   .deck .bank .bankModes button {
-    font-size: min(0.95rem, 8cqw, 19cqh);
+    font-size: max(8px, min(0.95rem, 8cqw, 19cqh));
     padding-bottom: 1px;
     line-height: 1;
   }

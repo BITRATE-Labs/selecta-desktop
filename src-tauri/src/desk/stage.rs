@@ -8,6 +8,7 @@ use super::{
 mod http;
 mod monitor;
 mod spout;
+pub(super) mod spout_input;
 use http::{image_type, missing, reply, serve};
 mod window;
 use std::{
@@ -98,6 +99,7 @@ struct Shared {
     folder: PathBuf,
     assets: Assets,
     window: window::Feed,
+    spout_input: spout_input::Input,
 }
 pub(super) struct Link {
     addr: String,
@@ -214,6 +216,7 @@ impl Link {
             folder,
             assets,
             window,
+            spout_input: Default::default(),
         });
         let worker = shared.clone();
         let task = thread::Builder::new()
@@ -571,6 +574,14 @@ impl Desk {
         );
         self.agent.check_action(v)?;
         let mut slot = self.stage.lock();
+        if v.get("spoutInput").is_some() {
+            return slot
+                .as_ref()
+                .context("Open Visuals first")?
+                .shared
+                .spout_input
+                .command(v);
+        }
         if v.get("preview").is_some() || v.get("dismiss").is_some() {
             return self.preview_request(&mut slot, v, assets, app);
         }

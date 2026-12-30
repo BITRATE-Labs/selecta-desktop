@@ -21,7 +21,7 @@ import {
   roomBrowser,
   type ElsewhereList,
 } from "./shared-browser";
-import { missingNumber, roomCopies, type CopyPage } from "./room-copies";
+import { missingRecording, roomCopies, type CopyPage } from "./room-copies";
 import { SharingPanel } from "./sharing-panel";
 
 type Access = {
@@ -281,7 +281,7 @@ export function useRoomAudio(rows: Song[], localList: boolean) {
   const all = useSharedCrates();
   const shared = localList && all.length > 0;
   const wanted = useMemo(
-    () => shared && rows.some(missingNumber),
+    () => shared && rows.some(missingRecording),
     [rows, shared],
   );
   useEffect(() => {
@@ -341,8 +341,13 @@ export function sharedTracks({
     look();
   });
 }
-export async function sharedLoad(owner: Role, id: string, side: Side) {
-  await request("load", { owner, id, side });
+export async function sharedLoad(
+  owner: Role,
+  id: string,
+  side: Side,
+  replace?: import("./deck-load").LoadReplacement,
+) {
+  await request("load", { owner, id, side, replace });
 }
 export async function sharedPreview(owner: Role, id: string) {
   audio ??= new AudioContext();

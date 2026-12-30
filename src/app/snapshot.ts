@@ -2,7 +2,7 @@ import { runAgentRequest } from "../agent-app";
 import { deskActivity, onIdleChange, slowReads } from "../activity";
 import { voiceSnapshot } from "../voice-store";
 import { micMeters } from "../audio-routing";
-import { refreshSettings } from "../settings-store";
+import { refreshSettings, getSetting } from "../settings-store";
 import { useRef, useEffect } from "react";
 import {
   settingsChanged,
@@ -54,7 +54,9 @@ function refreshPreferences(
   return revision;
 }
 
-const followRoom = roomDeckSync(send, complain);
+const followRoom = roomDeckSync(send, complain, () =>
+  getSetting("room.joinDecks"),
+);
 function showRoom(x: Snapshot, last: RefObject<number>) {
   roomSnapshot(x.room, x.view.board.decks);
   followRoom(x, performance.now());

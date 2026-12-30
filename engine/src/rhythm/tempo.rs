@@ -14,7 +14,13 @@ fn tempo_weight(bpm: f32) -> f32 {
     }
 }
 
-pub(super) fn rate(corr: &[f32], dt: f32) -> Option<(f64, f32)> {
+pub(super) struct Tempo {
+    pub bpm: f64,
+    pub pulse: f32,
+    pub slower_pulse: f32,
+}
+
+pub(super) fn rate(corr: &[f32], dt: f32) -> Option<Tempo> {
     let at = |lag: f32| {
         let i = lag as usize;
         if i + 1 >= corr.len() / 2 {
@@ -86,7 +92,11 @@ pub(super) fn rate(corr: &[f32], dt: f32) -> Option<(f64, f32)> {
         }
     });
     let bpm = (bpm as f64 * 100.).round() / 100.;
-    Some((bpm, pulse(bpm as f32)))
+    Some(Tempo {
+        bpm,
+        pulse: pulse(bpm as f32),
+        slower_pulse: pulse((bpm * 2. / 3.) as f32),
+    })
 }
 
 // The broad search counts many short lags, whose strongest bin can be a

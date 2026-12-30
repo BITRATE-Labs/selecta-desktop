@@ -2,7 +2,6 @@ import { bandChange, masterDynamics } from "./dynamics-curve";
 import {
   memo,
   useEffect,
-  useId,
   useRef,
   useState,
   type PointerEvent,
@@ -224,7 +223,6 @@ const SpectrumPlot = memo(function SpectrumPlot({
     lower = useRef<SVGPathElement>(null);
   const line = useRef<SVGPathElement>(null);
   const fill = useRef<SVGPathElement>(null);
-  const gradient = useId();
   useEffect(() => {
     const bins = area.current!.querySelectorAll("i");
     let previous: typeof quiet | undefined;
@@ -302,13 +300,7 @@ const SpectrumPlot = memo(function SpectrumPlot({
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          <defs>
-            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop stopColor="currentColor" stopOpacity=".42" />
-              <stop offset="1" stopColor="currentColor" stopOpacity=".04" />
-            </linearGradient>
-          </defs>
-          <path ref={fill} fill={"url(#" + gradient + ")"} />
+          <path ref={fill} fill="currentColor" fillOpacity=".14" />
           <path
             ref={line}
             opacity={dynamics ? 0 : 1}

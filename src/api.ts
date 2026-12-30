@@ -8,6 +8,7 @@ import { refreshSettings } from "./settings-store";
 import type { PhraseMarker, Song } from "./library-data";
 import type {
   Side,
+  DeckLayout,
   Role,
   Person,
   RoomCard,
@@ -22,7 +23,7 @@ import type {
   Snapshot,
 } from "./desk-snapshot";
 import { displayKey, filterKeys } from "./music";
-import { shownTitle } from "./track-columns";
+import { creditQuery } from "./credit-search";
 import { stamp } from "./input-source";
 import { invoke } from "@tauri-apps/api/core";
 export * from "./desk-snapshot";
@@ -201,10 +202,9 @@ export type Review = {
   }[];
   complete: boolean;
 };
-export type ControllerSettings = {
+export type ControllerSettings = import("./jog-tuning").JogSettings & {
   automatic: boolean;
   feedback: boolean;
-  ticks: number;
   remaining: boolean;
   jog_media: boolean;
   fader_start: boolean;
@@ -234,7 +234,6 @@ export type JumpCheck = {
   taps: Tap[];
 };
 export type { MidiModel };
-export type DeckLayout = { left: number[]; right: number[] };
 export type DeckRouting = {
   layout: DeckLayout;
   room?: Side[];
@@ -343,6 +342,8 @@ export function issue(
           !slider &&
           (cmd === "control" ||
             cmd === "play_all" ||
+            cmd === "stop_all" ||
+            cmd === "mix_pair" ||
             cmd === "phones" ||
             cmd === "mixer" ||
             cmd === "listen" ||
@@ -449,11 +450,11 @@ export function filterTracks(
   tempo: string,
   pct: string,
 ) {
-  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const query = creditQuery(search);
   const chosen = filterKeys(key);
   const bpm = Number(tempo),
     limit = (bpm * Number(pct)) / 100;
-  if (!words.length && !chosen && !bpm) return rows;
+  if (query.empty && !chosen && !bpm) return rows;
   const equivalent = new Map<string, boolean>();
   return rows.filter((s) => {
     if (bpm && (!s.tagged || Math.abs(s.marks.bpm - bpm) > limit)) return false;
@@ -462,18 +463,17 @@ export function filterTracks(
         equivalent.set(s.key, chosen.includes(displayKey(s.key).toLowerCase()));
       if (!equivalent.get(s.key)) return false;
     }
-    if (!words.length) return true;
-    const text = [
-      s.artist,
-      shownTitle(s),
-      s.tagGroups?.map((t) => t.name).join(" "),
-      importedComment(s),
-      s.notes?.track,
-      s.listRow?.note,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return words.every((w) => text.includes(w));
+    return (
+      query.empty ||
+      query.matches(s, () =>
+        [
+          s.tagGroups?.map((t) => t.name).join(" "),
+          importedComment(s),
+          s.notes?.track,
+          s.listRow?.note,
+        ].join(" "),
+      )
+    );
   });
 }
 

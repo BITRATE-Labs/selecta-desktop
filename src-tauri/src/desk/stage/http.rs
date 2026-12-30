@@ -55,6 +55,9 @@ pub(super) fn serve<S: Source>(
     let (head, tail) = rest.split_once('/').unwrap_or((rest, ""));
     match (head, tail) {
         ("window.jpg", "") => window::serve(&mut stream, shared, source),
+        ("spout", "") => {
+            spout_input::serve(stream, shared, source, request.field("x-selecta-preview"))
+        }
         ("state", "") => open_page(stream, shared, source, query),
         ("seen", "") => seen(&mut stream, shared, query),
         ("camera", "") => {

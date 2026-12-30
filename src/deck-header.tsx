@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { useEffect, useRef, useState } from "react";
 import {
   blank,
@@ -6,7 +7,6 @@ import {
   issue,
   incoming,
   roleName,
-  knownBpm,
   letter,
   listening,
   mayUse,
@@ -97,7 +97,7 @@ function confirmation(state: DeckState, eject: Eject) {
             }
           }}
         >
-          <strong>{song?.title ?? "Deck " + name}</strong>
+          <strong>{(song && creditOf(song).title) ?? "Deck " + name}</strong>
           <div>
             <button
               autoFocus
@@ -130,28 +130,36 @@ function confirmation(state: DeckState, eject: Eject) {
       )}
       {replacement && !locked && (
         <div
-          className="liveReplace"
+          className="liveReplace loadPrompt"
           role="group"
           aria-label={"Replace track on deck " + name}
         >
+          <span className="loadReason" role="status">
+            Deck {name} {replacement.inMix ? "is on Master" : "is playing"}
+          </span>
           <strong data-hint={replacement.title}>{replacement.title}</strong>
           <div>
             <button
-              className="primary"
+              data-current={replacement.choice === "load" || undefined}
               data-id={"replace-live-" + i}
-              data-hint="Stops this track"
+              data-hint="Stop the current track and load this one"
               onClick={() => replacement.confirm(false)}
             >
               Load
             </button>
             <button
+              data-current={replacement.choice === "mute" || undefined}
               data-id={"mute-load-" + i}
-              data-hint="Stops this track, fader to zero"
+              data-hint="Lower the channel fader to zero and load this track"
               onClick={() => replacement.confirm(true)}
             >
               Mute &amp; load
             </button>
-            <button aria-label="Cancel load" onClick={replacement.cancel}>
+            <button
+              data-current={replacement.choice === "cancel" || undefined}
+              aria-label="Cancel load"
+              onClick={replacement.cancel}
+            >
               <Icon name="close" size={16} />
             </button>
           </div>
@@ -366,7 +374,7 @@ function trackDetails(state: DeckState) {
     <div>
       <SharedAudio state={state} />
       <span className="trackArtist" data-hint-clip>
-        {song?.artist || "Unknown artist"}
+        {(song && creditOf(song).artist) || "Unknown artist"}
       </span>
       <b {...keyHint(key, layout.camelot, shift)}>
         {displayKey(key, layout.camelot, shift) || "–"}
@@ -429,7 +437,8 @@ function trackInfo(state: DeckState) {
       ) : (
         <>
           <h2 data-hint-clip>
-            {song?.title || (room?.group ? "Preparing track…" : "Edit missing")}
+            {(song && creditOf(song).title) ||
+              (room?.group ? "Preparing track…" : "Edit missing")}
           </h2>
           {(ready || song) && trackDetails(state)}
         </>
@@ -442,31 +451,39 @@ type Grid = ReturnType<typeof gridReview>;
 function tempoAndGrid(state: DeckState, pendingGrid: Grid) {
   const {
     props: { s, i, song, layout, edit },
+    tempoReading: reading,
     d,
     name,
     ready,
     readOnly,
   } = state;
-  const b = s.view.board;
   return (
     <>
       <div
+        data-outside={reading.outside}
         className={"tempo" + (ready ? "" : " unset")}
         data-hint={
           ready
             ? (d.no_tempo
                 ? ""
-                : "Original tempo " + tempo(d.marks.bpm) + " BPM · ") +
+                : (reading.hint ??
+                    "Original tempo " + tempo(d.marks.bpm) + " BPM") + " · ") +
               gridHint(song, d.has_grid)
             : undefined
         }
       >
         {ready ? (
-          <strong>{tempo(knownBpm(b, i))}</strong>
+          <strong>{tempo(reading.playing)}</strong>
         ) : (
           <i aria-hidden="true" />
         )}
-        <small>BPM</small>
+        {reading.delta ? (
+          <span className="tempoDelta" aria-label={reading.hint}>
+            {reading.delta}
+          </span>
+        ) : (
+          <small>BPM</small>
+        )}
       </div>
       {(layout.parts ||
         (i < 4 && s.pads.dual[i & 1]) ||
@@ -541,9 +558,9 @@ export function DeckHeader({
       >
         {cloneButton(state)}
         {cloneMenu(state, sides)}
+        {ejectButton(state, eject)}
         {ready && draggableSong && <Cover key={d.id} id={d.id} />}
         {trackInfo(state)}
-        {ejectButton(state, eject)}
         {tempoAndGrid(state, pendingGrid)}
       </div>
     </>

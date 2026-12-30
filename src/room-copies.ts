@@ -3,7 +3,29 @@ import type { SharedIndex } from "./sharing";
 import { lent } from "./shared-browser.ts";
 import { personKey } from "./source-sections.ts";
 
-type Recording = { id: string; number: number; seconds: number };
+import {
+  fileIdPattern,
+  isPlaylistReference,
+  recordingCode,
+  recordingDetails,
+} from "./playlist-recording.ts";
+import { spotifyTrack, tidalTrack } from "./spotify-playlists.ts";
+
+type Credit = {
+  title?: string;
+  artist?: string;
+  mix?: string;
+  spotify?: string;
+  tidal?: string;
+  isrc?: string;
+  ms: number;
+};
+type Recording = {
+  id: string;
+  number: number;
+  seconds: number;
+  recording?: Credit;
+};
 export type CopyPage = {
   op: "copies";
   owner: Role;
@@ -22,7 +44,7 @@ type Grant = {
   complete: boolean;
   requested: boolean;
   offset: number | null;
-  files: Map<number, Recording>;
+  files: Map<string, Recording[]>;
 };
 
 const supplied = new WeakMap<
@@ -34,8 +56,7 @@ export const originalRow = (song: Song) => borrowedCopy(song)?.original ?? song;
 
 // Only a real provider reference or an existing catalogue binding. A title,
 // artist or numeric filename cannot distinguish two versions of a record.
-export function missingNumber(row: Song) {
-  if (!row.unavailable || row.privateTrack || row.remote || row.away) return;
+function missingNumber(row: Song) {
   const reference = /^(?:bp:|ref:beatport:)([1-9]\d{0,9})$/.exec(row.id)?.[1];
   const number = row.beatport?.id ?? reference;
   if (!number || (reference && reference !== number)) return;
@@ -44,12 +65,93 @@ export function missingNumber(row: Song) {
   return Number(number);
 }
 
-function sameLength(song: Song, file: Recording) {
-  const duration = Number(song.meta?.TotalTime);
-  // The catalogue reports seconds, while a file can include encoder padding.
+function creditKeys(r: Credit) {
+  const keys: string[] = [];
+  if (r.spotify && /^[a-zA-Z0-9]{22}$/.test(r.spotify))
+    keys.push("spotify:" + r.spotify);
+  if (r.tidal && /^[1-9]\d{0,18}$/.test(r.tidal)) keys.push("tidal:" + r.tidal);
+  if (r.isrc && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(r.isrc))
+    keys.push("code:" + r.isrc);
+  const label = recordingDetails(r.title ?? "", r.artist ?? "", r.mix);
+  if (label && r.ms > 0) keys.push("credits:" + label);
+  return keys;
+}
+
+function wanted(song: Song) {
+  if (
+    !song.unavailable ||
+    song.privateTrack ||
+    song.privateList ||
+    song.inheritedLock ||
+    song.remote ||
+    song.friendPlay ||
+    song.vaultEntry
+  )
+    return;
+  const id = fileIdPattern.test(song.id) ? song.id : song.fileId;
+  if (id && fileIdPattern.test(id)) return { keys: [id] };
+  if (song.roomContribution || song.away) return;
+  const ms = Math.round(Number(song.meta?.TotalTime) * 1000) || 0;
+  // Keep explicit Beatport splits, corrections and rejected bindings intact.
+  if (song.beatport || /^(bp:|ref:beatport:)/.test(song.id)) {
+    const number = missingNumber(song);
+    return number
+      ? { keys: ["bp:" + number], credit: { ms } as Credit }
+      : undefined;
+  }
+  if (!isPlaylistReference(song) && !(song.nativeRow && song.listRow)) return;
+  const meta = song.meta;
+  const credit: Credit = {
+    title: song.title,
+    artist: song.artist,
+    mix: meta?.Mix,
+    spotify: song.id.startsWith("ref:spotify:")
+      ? song.id.slice(12)
+      : (meta?.SpotifyID ?? spotifyTrack(meta?.Location)),
+    tidal: song.id.startsWith("ref:tidal:")
+      ? song.id.slice(10)
+      : (meta?.TIDALID ?? tidalTrack(meta?.Location)),
+    isrc: recordingCode(meta?.ISRC),
+    ms,
+  };
+  const keys = creditKeys(credit);
+  return keys.length ? { keys, credit } : undefined;
+}
+export const missingRecording = (song: Song) => !!wanted(song);
+
+function agrees(key: string, ref: Credit | undefined, file: Recording) {
+  if (!ref) return true;
+  const r = file.recording,
+    ms = r?.ms || file.seconds * 1000;
+  if (ms > 0 && ref.ms > 0 && Math.abs(ms - ref.ms) > 2000) return false;
+  if (key.startsWith("bp:")) return true;
+  if (!r) return false;
+  for (const field of ["spotify", "tidal", "isrc"] as const)
+    if (ref[field] && r[field] && ref[field] !== r[field]) return false;
+  const label = recordingDetails(ref.title ?? "", ref.artist ?? "", ref.mix);
   return (
-    !file.seconds || !(duration > 0) || Math.abs(file.seconds - duration) <= 2
+    !label || label === recordingDetails(r.title ?? "", r.artist ?? "", r.mix)
   );
+}
+
+function borrow(
+  original: Song,
+  owner: Role,
+  name: string,
+  file: string,
+  seconds?: number,
+) {
+  const from = { owner, name, key: personKey({ owner, name }) };
+  const meta =
+    seconds && !Number(original.meta?.TotalTime)
+      ? { ...original.meta, TotalTime: String(seconds) }
+      : original.meta;
+  const row = lent(
+    { ...original, remote: true, from, meta, unavailable: undefined },
+    owner,
+  );
+  supplied.set(row, { original, name, file });
+  return row;
 }
 
 /** A grant lives only until the first page of a replacement index. Unlike
@@ -118,8 +220,15 @@ export class RoomCopies {
     )
       return false;
     for (const file of page.rows) {
-      if (/^[a-f0-9]{64}$/.test(file.id) && !grant.files.has(file.number))
-        grant.files.set(file.number, file);
+      if (!fileIdPattern.test(file.id)) continue;
+      const keys = [file.id];
+      if (file.number) keys.push("bp:" + file.number);
+      if (file.recording) keys.push(...creditKeys(file.recording));
+      for (const key of keys) {
+        const entries = grant.files.get(key);
+        if (entries) entries.push(file);
+        else grant.files.set(key, [file]);
+      }
     }
     grant.offset = page.next;
     return page.next == null;
@@ -128,39 +237,34 @@ export class RoomCopies {
   resolve(song: Song): Song {
     // Recheck on the actual click, including drags started before revocation.
     const original = originalRow(song);
-    if (
-      original.roomContribution &&
-      original.unavailable &&
-      !original.privateTrack &&
-      !original.privateList
-    ) {
-      const current = this.exact.get(original.id);
-      if (!current) return original;
-      const { owner, name } = current;
-      const from = { owner, name, key: personKey(current) };
-      const row = lent(
-        { ...original, remote: true, from, unavailable: undefined },
-        owner,
-      );
-      supplied.set(row, { original, name, file: original.id });
-      return row;
-    }
-    const number = missingNumber(original);
-    if (number === undefined) return original;
-    for (const [owner, { files, name, offset }] of this.grants) {
-      const file = files.get(number);
-      if (offset !== null || !file || !sameLength(original, file)) continue;
-      const from = { owner, name, key: personKey({ owner, name }) };
-      const meta =
-        file.seconds && !Number(original.meta?.TotalTime)
-          ? { ...original.meta, TotalTime: String(file.seconds) }
-          : original.meta;
-      const row = lent(
-        { ...original, remote: true, from, meta, unavailable: undefined },
-        owner,
-      );
-      supplied.set(row, { original, name, file: file.id });
-      return row;
+    const ref = wanted(original);
+    if (!ref) return original;
+    const current = this.exact.get(ref.keys[0]);
+    if (current)
+      return borrow(original, current.owner, current.name, ref.keys[0]);
+    for (const key of ref.keys) {
+      let match: { owner: Role; name: string; file: Recording } | undefined;
+      for (const [owner, grant] of this.grants) {
+        if (grant.offset !== null) continue;
+        for (const file of grant.files.get(key) ?? []) {
+          if (!agrees(key, ref.credit, file)) continue;
+          // Do not silently choose between different files when all we have
+          // is a credit and duration. The same recording can have two hosts.
+          if (match && match.file.id !== file.id && key.startsWith("credits:"))
+            return original;
+          match ??= { owner, name: grant.name, file };
+        }
+      }
+      if (match) {
+        const { owner, name, file } = match;
+        return borrow(
+          original,
+          owner,
+          name,
+          file.id,
+          (file.recording?.ms ?? 0) / 1000 || file.seconds,
+        );
+      }
     }
     return original;
   }

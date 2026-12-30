@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers";
 import {
   orderedChannels,
   roomDeckRequest,
@@ -44,6 +45,51 @@ test("controller channels, keyboard fallback, pending joins, review and listener
   s.room.online = true;
   s.room.group.people[0].access = "listener";
   assert.equal(roomDeckRequest(s), undefined);
+});
+
+test("personal preference wins within room limits without changing physical channel count", () => {
+  const s = desk([4, 7]);
+  const settings = s.room.group.settings;
+  settings.deck_limits = { default: 4, max: 4 };
+  assert.deepEqual(roomDeckRequest(s).change.preferred, [4, 7, 0, 1]);
+  assert.deepEqual(roomDeckRequest(s, "2").change.preferred, [4, 7]);
+  settings.deck_limits.default = 2;
+  assert.deepEqual(roomDeckRequest(s, "4").change.preferred, [4, 7, 0, 1]);
+  settings.deck_limits.max = 2;
+  assert.deepEqual(roomDeckRequest(s, "4").change.preferred, [4, 7]);
+  settings.split_decks["dj-2"] = [4, 7];
+  assert.deepEqual(roomDeckRequest(s, "4").slots, [4, 7]);
+  s.midi_channels.room = [4, 7];
+  assert.equal(roomDeckRequest(s, "4"), undefined);
+  settings.deck_limits = { default: 4, max: 4 };
+  settings.split_decks["dj-2"] = [4, 7, 2, 3];
+  assert.equal(roomDeckRequest(s), undefined);
+  delete settings.split_decks["dj-2"];
+  delete s.midi_channels;
+  assert.deepEqual(roomDeckRequest(s).change.preferred, [0, 1, 2, 3]);
+});
+
+test("a change to the join preference applies on the next join", async () => {
+  const s = desk([0, 1]),
+    sent = [];
+  let choice = "2";
+  const tick = roomDeckSync(
+    async (cmd, args) => sent.push(args.change.preferred),
+    assert.fail,
+    () => choice,
+  );
+  tick(s, 0);
+  await new Promise((resolve) => setImmediate(resolve));
+  choice = "4";
+  tick(s, 5000);
+  await new Promise((resolve) => setImmediate(resolve));
+  tick({ ...s, room: undefined }, 6000);
+  tick(s, 6100);
+  assert.deepEqual(sent, [
+    [0, 1],
+    [0, 1],
+    [0, 1, 2, 3],
+  ]);
 });
 
 test("screen positions and controller routes are independent outside a room", () => {
@@ -109,8 +155,9 @@ test("a saved mapping stays in charge across overlapping assignments and loads",
   );
   assert.equal(otherDecks(s) & 1, 0);
   assert.ok(otherDecks(s) & 2);
+  assert.equal(otherDecks(s) & (1 << 5), 0, "unused decks have no other DJ");
   s.view.board.decks[1].owner = s.room.role;
-  assert.ok(otherDecks(s) & 2);
+  assert.equal(otherDecks(s) & 2, 0, "taking a deck reveals its controls");
   assert.equal(otherDecks({ ...s, review: true }), 0);
 });
 

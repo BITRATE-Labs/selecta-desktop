@@ -1,6 +1,9 @@
-import { PhysicalRange } from "./physical";
+import { PhysicalRange, usePhysical } from "./physical";
+import { Dial } from "./widgets";
+import { DialogClose } from "./modal";
 import { midiModelLabel, preliminary } from "./midi-models";
-import { useRef, useEffect, useState } from "react";
+import { useRoomPopover } from "./use-room-popover";
+import { JogTuning } from "./jog-tuning";
 import {
   act,
   slide,
@@ -16,7 +19,7 @@ import { SendParts } from "./track-parts";
 import { beatNames, lengths, partNames } from "./mix-labels";
 export function BeatFx({ s }: { s: Snapshot }) {
   const visible = useVisibleSides();
-  const ref = useRef<HTMLDivElement>(null);
+  const { trigger, panel } = useRoomPopover("below");
   const {
     decks,
     beat_fx: fx = {
@@ -40,14 +43,22 @@ export function BeatFx({ s }: { s: Snapshot }) {
   const change = (op: string, value = 0) =>
     act(0, decks[0], "beat_" + op, value);
   const disabled = !!s.review;
+  const bpm = s.beat_fx_bpm;
+  const period =
+    bpm && bpm > 0 ? Math.round((60000 * 2 ** (fx.step - 4)) / bpm) : null;
+  const depth = Math.round(fx.depth * 100) + "%";
+  const { ghost, pickup } = usePhysical("mix.beatdepth", fx.depth);
+  const setDepth = (value: number) => slide(0, decks[0], "beat_depth", value);
   const label =
     (fx.on ? "On" : "Off") +
     " · " +
     effect +
     " · " +
     lengths[fx.step] +
-    " beat · " +
+    (fx.step > 4 ? " beats · " : " beat · ") +
     target +
+    " · " +
+    depth +
     ((s.view.board.beat_fx?.parts ?? 7) !== 7
       ? " · " + partNames(s.view.board.beat_fx!.parts!)
       : "");
@@ -64,28 +75,7 @@ export function BeatFx({ s }: { s: Snapshot }) {
         aria-label={"Beat FX · " + label}
         data-hint={label}
         popoverTarget="beatTools"
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const style = ref.current?.style;
-          if (style) {
-            const drop = innerHeight - rect.bottom >= 294;
-            const center = e.currentTarget
-              .closest(".mixer")
-              ?.getBoundingClientRect();
-            style.left =
-              Math.min(
-                innerWidth - 318,
-                Math.max(
-                  8,
-                  drop ? rect.right - 284 : (center?.right ?? rect.right) + 8,
-                ),
-              ) + "px";
-            style.top = drop
-              ? rect.bottom + 8 + "px"
-              : Math.min(innerHeight - 297, Math.max(8, rect.bottom - 286)) +
-                "px";
-          }
-        }}
+        ref={trigger}
       >
         <Icon name="waves" size={15} />
         <span>Beat FX</span>
@@ -94,20 +84,26 @@ export function BeatFx({ s }: { s: Snapshot }) {
         popover="auto"
         id="beatTools"
         className="beatTools"
-        ref={ref}
+        ref={panel}
         role="group"
         aria-label="Beat FX"
       >
         <div className="beatHead">
           <strong>Beat FX</strong>
           <button
-            className="bare"
-            aria-label="Close Beat FX"
-            popoverTarget="beatTools"
-            popoverTargetAction="hide"
+            data-id="beat-on"
+            className="enable"
+            aria-label="Enable Beat FX"
+            aria-pressed={fx.on}
+            disabled={disabled}
+            onClick={() => change("toggle")}
           >
-            <Icon name="close" />
+            {fx.on ? "On" : "Off"}
           </button>
+          <DialogClose
+            label="Close Beat FX"
+            close={() => panel.current?.hidePopover()}
+          />
         </div>
         <fieldset disabled={disabled}>
           <div className="fxChoice">
@@ -158,6 +154,11 @@ export function BeatFx({ s }: { s: Snapshot }) {
               </select>
             </label>
           </div>
+          {s.pads.beat_blocked && !disabled && (
+            <p className="fxBlocked" role="status">
+              Controller set to Mic · No mic assigned
+            </p>
+          )}
           <div className="beatTime">
             <button
               aria-label="Shorter Beat FX"
@@ -166,40 +167,55 @@ export function BeatFx({ s }: { s: Snapshot }) {
             >
               −
             </button>
-            <span>
+            <strong>
               {lengths[fx.step]} {fx.step > 4 ? "beats" : "beat"}
-            </span>
+            </strong>
             <button
               aria-label="Longer Beat FX"
-              disabled={fx.step === 8}
+              disabled={fx.step === lengths.length - 1}
               onClick={() => change("step", 1)}
             >
               +
             </button>
-            <button
-              data-id="beat-on"
-              className="enable"
-              aria-pressed={fx.on}
-              onClick={() => change("toggle")}
-            >
-              {fx.on ? "On" : "Off"}
-            </button>
+            {period !== null && bpm != null && (
+              <span className="fxClock">
+                <strong>{period} ms</strong>
+                <small>{Number(bpm.toFixed(1))} BPM</small>
+              </span>
+            )}
           </div>
-          <label className="depth">
-            Depth
-            <PhysicalRange
-              target="mix.beatdepth"
-              type="range"
-              aria-label="Beat effect depth"
-              min={0}
-              max={1}
-              step="any"
-              value={fx.depth}
-              onChange={(e) =>
-                slide(0, decks[0], "beat_depth", +e.currentTarget.value)
-              }
+          <div className="depth">
+            <Dial
+              name="Level / Depth"
+              signal="beatdepth"
+              v={fx.depth}
+              zero={0.5}
+              muted={disabled}
+              on={setDepth}
             />
-          </label>
+            <div>
+              <div className="fxLevel">
+                <span>Level / Depth</span>
+                <output>{depth}</output>
+              </div>
+              <PhysicalRange
+                target="mix.beatdepth"
+                type="range"
+                aria-label="Beat effect depth"
+                min={0}
+                max={1}
+                step="any"
+                value={fx.depth}
+                onChange={(e) => setDepth(+e.currentTarget.value)}
+              />
+              {ghost != null && (
+                <small data-pickup={pickup} className="fxPickup">
+                  {pickup === "catch" ? "Catch" : "Instant"} · Knob{" "}
+                  {Math.round(ghost * 100)}%
+                </small>
+              )}
+            </div>
+          </div>
           <SendParts s={s} />
         </fieldset>
       </div>
@@ -222,11 +238,8 @@ export function ControllerProfile({
   onPorts,
 }: Props & { onPorts: () => void }) {
   const { settings, profile } = m;
-  const [ticks, type] = useState(String(settings.ticks));
-  useEffect(() => type(String(settings.ticks)), [settings.ticks]);
   const online = profile.device,
-    turn = profile.turn,
-    count = Math.abs(turn?.ticks ?? 0);
+    turn = profile.turn;
   return (
     <section className="flx" data-id="flx-profile">
       <header>
@@ -327,71 +340,13 @@ export function ControllerProfile({
             Enable fader start
           </label>
         )}
-        {turn ? (
-          <div className="reading">
-            <p role="status">Turn one jog wheel once</p>
-            <div className="line">
-              <strong>
-                {turn.side == null
-                  ? "Waiting for a turn"
-                  : "Deck " + letter(turn.side) + " · " + count + " counts"}
-              </strong>
-              <span className="grow" />
-              <button data-id="flx-discard" onClick={() => calibrate("cancel")}>
-                Cancel
-              </button>
-              <button
-                data-id="flx-use"
-                disabled={count < 120 || count > 24000}
-                className="primary"
-                onClick={() => calibrate("use")}
-              >
-                Use turn
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="calibrate">
-            <label>
-              Jog counts per turn
-              <input
-                data-id="flx-ticks"
-                type="number"
-                min={120}
-                max={24000}
-                step={1}
-                value={ticks}
-                onChange={(e) => type(e.target.value)}
-              />
-            </label>
-            <button
-              disabled={
-                !Number.isInteger(+ticks) ||
-                +ticks < 120 ||
-                +ticks > 24000 ||
-                +ticks === settings.ticks
-              }
-              onClick={() => change({ ticks: +ticks })}
-            >
-              Apply
-            </button>
-            <button
-              onClick={() => {
-                type("3600");
-                change({ ticks: 3600 });
-              }}
-            >
-              Reset
-            </button>
-            <button
-              data-id="flx-measure"
-              disabled={!online}
-              onClick={() => calibrate("start")}
-            >
-              Measure a turn
-            </button>
-          </div>
-        )}
+        <JogTuning
+          settings={settings}
+          turn={turn}
+          online={!!online}
+          change={change}
+          calibrate={calibrate}
+        />
       </details>
       {!turn && <MidiPorts m={m} onApply={onPorts} />}
     </section>

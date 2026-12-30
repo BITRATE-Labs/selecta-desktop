@@ -29,6 +29,44 @@ pub(super) fn guest() -> Result<(Client, SessionLink, Arc<socket::Outbox>)> {
 }
 
 #[test]
+fn transport_uses_one_ticket_or_ordinary_moves_on_an_older_clock() -> Result<()> {
+    let (mut client, mut link, sent) = guest()?;
+    let who = client.status.lock().role;
+    let press = DeckPress {
+        decks: (0..4)
+            .map(|i| {
+                let id = Id([i as u8 + 12; 32]);
+                client.live.lock().mix.board.decks[i] = Deck {
+                    id,
+                    owner: Some(who),
+                    rev: 1,
+                    length: 48000,
+                    playing: true,
+                    ..Deck::default()
+                };
+                (i, id, 1)
+            })
+            .collect(),
+        action: Transport::Stop { sampler: false },
+        input: InputSource::Mouse,
+    };
+    client.action(&link, Local::Transport(press.clone()))?;
+    assert!(
+        matches!(serde_json::from_slice::<Msg>(&sent.pop(true).unwrap())?,Msg::Transport{press,..} if press.decks.len()==4)
+    );
+    assert!(sent.pop(true).is_none());
+    link.control.peer.network.minor = 23;
+    client.action(&link, Local::Transport(press))?;
+    for side in 0..4 {
+        assert!(
+            matches!(serde_json::from_slice::<Msg>(&sent.pop(true).unwrap())?, Msg::Action{m,..} if m.side==side && m.op == Op::Pause)
+        );
+    }
+    assert!(sent.pop(true).is_none());
+    Ok(())
+}
+
+#[test]
 fn a_private_load_removes_labels_before_writing_to_the_socket() -> Result<()> {
     let (mut client, link, sent) = guest()?;
     let id = Id([43; 32]);

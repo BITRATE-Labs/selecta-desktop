@@ -74,6 +74,7 @@ impl Midi {
                     .any(|k| k.starts_with("left.") || k.starts_with("right."))
             {
                 result["midi_sides"] = json!(state.routing.selected());
+                result["midi_layout"] = json!(state.routing.layout);
                 result["midi_channels"] = json!(
                     state
                         .routing

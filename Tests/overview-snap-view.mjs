@@ -34,9 +34,26 @@ const code =
     const box=overview(), line=box?.querySelector(".overviewSnap:not([hidden])");
     return line ? line.getBoundingClientRect().x-box.getBoundingClientRect().x : null;
   };
+  window.guides=()=>Array.from(overview().querySelectorAll(".overviewSnap:not([hidden])"), el=>({
+    x:el.getBoundingClientRect().x-overview().getBoundingClientRect().x,
+    opacity:Number(getComputedStyle(el).opacity),
+    inert:getComputedStyle(el).pointerEvents==="none"
+  }));
   window.live=()=>document.querySelector('[data-id=live-load]');
   window.refresh=()=>{snap.token++;dispatchEvent(new Event("desk-changed"))};
   window.actions=()=>sent.filter(r=>r.change?.side===1);
+  window.waveSets=0;
+  window.waveClears=0;
+  const send=Worker.prototype.postMessage;
+  Worker.prototype.postMessage=function(message,...extra){
+    if(message?.op==="set" && message.lane)waveSets++;
+    return send.call(this,message,...extra);
+  };
+  const clear=CanvasRenderingContext2D.prototype.clearRect;
+  CanvasRenderingContext2D.prototype.clearRect=function(...args){
+    if(this.canvas.closest(".wave.overview"))waveClears++;
+    return clear.apply(this,args);
+  };
 `;
 try {
   await install(code);
@@ -73,7 +90,24 @@ try {
     await until("guide()!=null && Math.abs(guide()-" + offset + ")<1");
   }
 
-  await mouse("mouseMoved", x(104.125) + 3);
+  const readLine = async (pixels) => {
+    await mouse("mouseMoved", x(104.125) + pixels);
+    const lines = await e("guides()");
+    assert.ok(lines.length > 1 && lines.every((g) => g.inert));
+    const near = lines.find((g) => Math.abs(g.x - (104.125 * width) / 300) < 1);
+    assert.ok(near, JSON.stringify(lines));
+    return near.opacity;
+  };
+  await e(
+    "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))",
+  );
+  await e("waveClears=0;waveSets=0");
+  const far = await readLine(38);
+  const middle = await readLine(15);
+  const close = await readLine(3);
+  assert.ok(far > 0 && far < middle && middle < close && close <= 1);
+  assert.deepEqual(await e("[waveSets,waveClears]"), [0, 0]);
+  console.log("Overview opacity at 38, 15 and 3 pixels", far, middle, close);
   await at(104.125);
   await e("lead.pos+=48000; refresh()");
   await at(105.125);
@@ -112,7 +146,7 @@ try {
   );
   assert.equal(await e("guide()"), null);
   await mouse("mouseMoved", x(114.125));
-  assert.equal(await e("guide()"), null);
+  assert.ok((await e("guides()")).length > 1);
   assert.equal((await click(x(114.125))).change.op, "seek");
 
   await e("live().click()");

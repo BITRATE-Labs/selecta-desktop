@@ -137,9 +137,6 @@
   min-width: 0;
   gap: 4px;
 }
-.recommendationSources label svg {
-  z-index: 6;
-}
 .recommendationSources .playlistChoices [role="listbox"] {
   max-height: 40vh;
 }

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Selecta } from "../../src/selecta";
+import { PlaylistSharing } from "../../src/playlist-sharing";
 import { TrackOptions, SourceTree } from "../../src/library-parts";
 import { useSelectaAccount } from "../../src/selecta-account";
 import { song, library } from "./account-desk.mjs";
@@ -14,6 +15,7 @@ function App() {
   const [show, open] = useState(false);
   const [menu, track] = useState(false);
   const [enabled, enable] = useState(false);
+  const [sharing, share] = useState(false);
   useSelectaAccount(() => open(true), enabled);
   return (
     <>
@@ -23,6 +25,22 @@ function App() {
       <button data-id="track" onClick={() => track(true)}>
         Track menu
       </button>
+      <button
+        data-id="example-share"
+        onClick={() => {
+          library.catalog.playlists.push({
+            key: "mine-new",
+            name: "My playlist",
+            ids: [],
+            rows: [],
+            folder: [],
+          });
+          share(true);
+        }}
+      >
+        Share empty playlist
+      </button>
+      {sharing && <PlaylistSharing scope="mine-new" />}
       <SourceTree
         id="sources-1"
         hidden={false}

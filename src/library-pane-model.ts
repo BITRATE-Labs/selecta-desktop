@@ -416,7 +416,7 @@ function useRecommendationTarget(
   ]);
   const suggestions = usePlaylistRanking(request);
   const recommendFor = useCallback(
-    (playlist: string) => {
+    (playlist?: string) => {
       pin(playlist);
       update({
         ...(source !== "recommended" && {
@@ -438,6 +438,7 @@ function useRecommendationTarget(
     groups,
     pinned,
     pin,
+    playlistKey: key,
     suggestions,
     seed,
     recommendFor,
@@ -462,6 +463,7 @@ function usePaneTracks(
     pin,
     suggestions,
     seed,
+    playlistKey,
     recommendFor,
   } = useRecommendationTarget(props, settings, origin, setFilter);
   const target = pinned ?? mix.reference;
@@ -654,6 +656,7 @@ function usePaneTracks(
     pin,
     suggestions,
     seed,
+    playlistKey,
     recommendFor,
     addingPlaying,
     setAddingPlaying,

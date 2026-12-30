@@ -1,5 +1,6 @@
 import { deckCounts, validSlots } from "./deck-order";
 import { DockControls, ScreenOrder } from "./screen-order";
+import { DragPreferences } from "./wave-tuning";
 import { useVisibleSides } from "./deck-count";
 import { PadTabsEditor } from "./pad-tabs";
 import { localStorage } from "./window-storage.ts";
@@ -35,10 +36,8 @@ import {
 import {
   getSetting,
   seen,
-  setSetting,
   setSettings,
   subscribeSettings,
-  useSetting,
 } from "./settings-store";
 import { Reset, reset } from "./reset-setting";
 import { keys, withKey } from "./shortcuts";
@@ -799,64 +798,6 @@ export function Visibility({
   );
 }
 /** One show/hide switch for the current view. */
-function DragPreferences() {
-  const fine = useSetting("gesture.fine");
-  const level = useSetting("gesture.scratchLevel");
-  const spin = useSetting("gesture.backspin");
-  return (
-    <>
-      <div className="prefChoice">
-        <label>
-          Waveform drag
-          <select
-            aria-label="Waveform drag"
-            value={fine ? "fine" : "normal"}
-            onChange={(e) =>
-              setSetting("gesture.fine", e.target.value === "fine")
-            }
-          >
-            <option value="normal">Scrub</option>
-            <option value="fine">Fine jog</option>
-          </select>
-        </label>
-        <Reset name="gesture.fine" />
-      </div>
-      <small>
-        Hold Shift to {fine ? "scrub" : "fine-tune the position"}. Drag a paused
-        deck overview silently.
-      </small>
-      <div className="prefChoice">
-        <label>
-          Scratch volume {level}%
-          <input
-            type="range"
-            aria-label="Scratch volume"
-            aria-valuetext={level + "%"}
-            min={0}
-            max={100}
-            value={level}
-            onChange={(e) =>
-              setSetting("gesture.scratchLevel", e.target.valueAsNumber)
-            }
-          />
-        </label>
-        <Reset name="gesture.scratchLevel" />
-      </div>
-      <div className="prefChoice">
-        <label data-hint="Flick a scrolling waveform to the right in Scrub mode">
-          Backspin on flick
-          <input
-            type="checkbox"
-            checked={spin}
-            onChange={(e) => setSetting("gesture.backspin", e.target.checked)}
-          />
-        </label>
-        <Reset name="gesture.backspin" />
-      </div>
-    </>
-  );
-}
-
 export function Toggle({
   k,
   label,

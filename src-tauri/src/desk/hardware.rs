@@ -534,6 +534,15 @@ impl Desk {
         self.control(Change::new(0, Op::SelectFx, f64::from(selected.index())))
     }
 
+    fn jog_distance(&self, i: usize, d: &Deck, name: &str, x: f64) -> Result<Option<f64>> {
+        if name == "bend" && d.jog.touch {
+            self.control(Change::new(i, Op::LetGo, 0.).on(d))?;
+        }
+        let platter = !d.playing || (name == "wheel" && d.jog.touch);
+        let jog = self.midi.prefs().jog;
+        Ok(self.pads.lock().turn_filters[i].motion(Instant::now(), jog, platter, x))
+    }
+
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
         let i = if side == "mix" {
@@ -654,8 +663,8 @@ impl Desk {
             }
             "touch" if self.pads.lock().bend_only[i] => return Ok(()),
             "micbutton" => return self.midi_mic_button(),
-            "browse" | "zoom" | "view" | "backview" | "fullview" | "load" | "prevpane"
-            | "nextpane" | "guidance" => {
+            "browse" | "browsepress" | "browsepush" | "zoom" | "view" | "backview" | "fullview"
+            | "load" | "prevpane" | "nextpane" | "guidance" => {
                 self.midi.navigate(name, i, x as i32);
                 return Ok(());
             }
@@ -789,15 +798,15 @@ impl Desk {
             "right4" => (Op::BeatJump, 4.),
             "left16" => (Op::BeatJump, -16.),
             "right16" => (Op::BeatJump, 16.),
-            "touch" => (Op::Touch, if g.down { 1. } else { 0. }),
+            "touch" => {
+                self.pads.lock().turn_filters[i] = Default::default();
+                (Op::Touch, if g.down { 1. } else { 0. })
+            }
             "wheel" | "bend" => {
-                if name == "bend" && d.jog.touch {
-                    self.control(Change::new(i, Op::LetGo, 0.).on(&d))?;
-                }
-                (
-                    Op::Wheel,
-                    x * HZ * 1.8 / self.midi.prefs().ticks.clamp(120, 24000) as f64,
-                )
+                let Some(distance) = self.jog_distance(i, &d, name, x)? else {
+                    return Ok(());
+                };
+                (Op::Wheel, distance)
             }
             "scan" => (
                 Op::Seek,

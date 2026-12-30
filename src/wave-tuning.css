@@ -1,0 +1,72 @@
+.waveTuning {
+  margin-bottom: 4px;
+}
+.waveTuning summary {
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+}
+.waveTuning > .prefChoice {
+  margin-inline: calc(-1 * var(--row-inset));
+  padding-inline: var(--row-inset);
+}
+.prefBody .tuningRow label {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1.25fr) minmax(5rem, 1fr);
+}
+.prefBody .tuningRow input[type="range"] {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+}
+.tuningRow output {
+  color: var(--muted);
+  font-size: 0.94em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.wavePractice {
+  margin-top: 7px;
+  padding: 6px 10px 2px;
+  border: 1px solid #344252;
+  background: #111820;
+  border-radius: 4px;
+}
+.wavePractice p {
+  line-height: 1.4;
+  margin: 7px 0;
+}
+.practiceStrip {
+  display: flex;
+  position: relative;
+  background: #202b37;
+  height: 44px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.practiceStrip > span:not(.practiceHead) {
+  flex: 1;
+  border-left: 1px solid #8194a8;
+  padding: 4px 7px;
+  color: #c5d0dd;
+  font-size: 0.93em;
+}
+.practiceHead {
+  left: 50%;
+  position: absolute;
+  width: 2px;
+  height: 100%;
+  background: var(--accent);
+}
+.practiceResult {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+}
+.practiceResult small {
+  color: var(--muted);
+}

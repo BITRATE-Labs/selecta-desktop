@@ -284,6 +284,7 @@ impl Clock {
         let state = State {
             visits: self.visits.entries.clone(),
             split_decks: self.settings.split_decks.clone(),
+            deck_limits: self.settings.deck_limits,
             open_control: self.settings.open_control,
             loaded_by: self.loaded_by.clone(),
             cue_maps: self.cue_maps.clone(),
@@ -297,6 +298,7 @@ impl Clock {
             next_poll: self.members.next_poll,
             order: self.order,
             first_seq: self.journal.front().map_or(0, |m| m.event.seq),
+            paired_bass: self.paired_bass.clone(),
             future: self
                 .future
                 .iter()
@@ -372,8 +374,10 @@ impl Clock {
         self.members.next_poll = state.next_poll;
         self.visits.entries = state.visits;
         self.settings.split_decks = state.split_decks;
+        self.settings.deck_limits = state.deck_limits;
         self.settings.open_control = state.open_control;
         self.visits.changed = true;
+        self.paired_bass = state.paired_bass;
         for (at, i, who, m) in state.future {
             self.future.insert((at, i), (who, m));
         }

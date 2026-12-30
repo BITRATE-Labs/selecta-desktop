@@ -15,8 +15,10 @@ const flags = [
   "load.practicePlay",
   "load.firstAtZero",
   "load.muted",
+  "load.offMaster",
   "controller.ghosts",
   "controller.selectNext",
+  "controller.smartSwap",
 ] as const;
 const controls = [
   "snap_cue",
