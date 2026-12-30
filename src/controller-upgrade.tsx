@@ -30,7 +30,9 @@ export function ControllerUpgrade({
   const [review, show] = useState<Review>();
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
-  const live = !!s.room || s.view.board.decks.some((d) => d.playing);
+  const live =
+    (!!s.room && s.room.role !== "solo") ||
+    s.view.board.decks.some((d) => d.playing);
   useEffect(() => {
     let current = true;
     void send<{ mapping: { upgrade?: Review } }>("midi")
@@ -142,7 +144,7 @@ export function ControllerOffer({ s, ready }: { s: Snapshot; ready: boolean }) {
     !!ticket &&
     ready &&
     !s.review &&
-    !s.room &&
+    (!s.room || s.room.role === "solo") &&
     !s.controller_aside &&
     !s.view.board.decks.some((d) => d.playing);
   useEffect(() => {
