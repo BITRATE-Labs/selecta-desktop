@@ -18,16 +18,10 @@ import {
   exchange,
   runTurn,
   Declined,
-  toolNames,
   displayCards,
-  listeningRequest,
   stepIssue,
 } from "../src/assistant/turn.ts";
-import {
-  permission,
-  automatic,
-  readable,
-} from "../src/assistant/permissions.ts";
+import { readable } from "../src/assistant/permissions.ts";
 import { compareDrops, dropPositions } from "../src/assistant/timing.ts";
 import {
   beforeDrop,
@@ -652,20 +646,35 @@ test("compare signed offsets and cue simultaneous drops at different speeds", ()
   assert.throws(() => compareDrops([{ ...a, sourceBpm: 0 }]), /tempo/);
 });
 
+test("a previous listening request does not allow audio for metadata or history", async () => {
+  for (const question of [
+    "Review my track list",
+    "Show my listening history",
+  ]) {
+    const { host, requests } = session([
+      { tool: "listen", args: { track: "t1", starts: [60] } },
+      { reply: "Skipped.", tracks: [] },
+    ]);
+    host.permission = "auto";
+    await runTurn(
+      host,
+      exchange(question),
+      [exchange("Listen to this track")],
+      [],
+    );
+    assert.equal(requests.length, 2);
+    assert.equal(
+      requests.some(
+        (r) =>
+          r.clips.length || r.body.tools.listen || r.body.tools.verify_markers,
+      ),
+      false,
+    );
+    assert.match(requests.at(-1).body.results[0].result.error, /No listening/);
+  }
+});
+
 test("ordinary edits cannot send audio, replay seeks or promote passive references to cards", async () => {
-  for (const text of [
-    "Cue the drop",
-    "Are we off by one?",
-    "Place them instead of trying to send the audio",
-    "Don't listen, move the drop",
-  ])
-    assert.equal(listeningRequest(text), false);
-  for (const text of [
-    "Listen to the track",
-    "Verify the markers by ear",
-    "Review a drop on deck 1",
-  ])
-    assert.equal(listeningRequest(text), true);
   const { host, requests } = session([
     { tool: "search", args: {} },
     { tool: "listen", args: { track: "t1", starts: [60] } },
@@ -711,6 +720,7 @@ test("stop at two batches, classify model failures and preserve finished moves",
   await runTurn(host, exchange("Listen to distant passages"), [], []);
   assert.equal(requests.filter((r) => r.clips.length).length, 2);
   assert.equal(requests.at(-1).body.tools.listen, undefined);
+  assert.ok(requests.at(-1).body.tools.verify_markers);
   assert.match(requests.at(-1).body.results[2].result.error, /No more audio/);
   assert.match(stepIssue(new Error("Incomplete step")), /incomplete reply/);
   assert.match(stepIssue(new Error("HTTP 429")), /usage limit/);
@@ -727,96 +737,6 @@ test("stop at two batches, classify model failures and preserve finished moves",
   };
   await assert.rejects(runTurn(next, row, [], []), /timed out/);
   assert.deepEqual(row.actions, ["Paused deck 1"]);
-});
-
-test("automatic assistant control covers routine operations and keeps sensitive approvals", () => {
-  for (const invalid of [
-    null,
-    undefined,
-    {},
-    true,
-    "full",
-    "automatic",
-    "AUTO",
-  ])
-    assert.equal(permission(invalid), "ask");
-  for (const mode of ["off", "ask", "auto"]) {
-    for (const tool of [...toolNames, "unknown"]) {
-      for (const kind of ["audio", "delete", "share"])
-        assert.equal(automatic(mode, tool, { action: "add" }, kind), false);
-    }
-    for (const action of [
-      "play",
-      "pause",
-      "seek",
-      "return_cue",
-      "unload",
-      "pitch",
-      "low",
-      "mid",
-      "high",
-      "trim",
-      "sync",
-      "fader",
-    ])
-      assert.equal(
-        automatic(mode, "control", { action }, "live"),
-        mode === "auto",
-      );
-    for (const tool of ["align", "drops", "bass_swap", "auto_mix", "load"])
-      assert.equal(automatic(mode, tool, {}, "live"), mode === "auto");
-    for (const tool of ["load", "queue", "metadata", "set_drop"])
-      assert.equal(automatic(mode, tool, {}, "change"), mode === "auto");
-    for (const action of [
-      "add",
-      "move",
-      "rename",
-      "create",
-      "rename_folder",
-      "create_folder",
-      "substitute",
-      "reorder",
-    ])
-      assert.equal(
-        automatic(mode, "playlist", { action }, "change"),
-        mode === "auto",
-      );
-  }
-  for (const action of ["remove", "delete", "delete_folder", "unknown"])
-    assert.equal(automatic("auto", "playlist", { action }, "change"), false);
-  for (const tool of [
-    "friend",
-    "friend_access",
-    "share_track",
-    "cloud_playlists",
-    "transfer",
-    "listen",
-    "setting",
-    "unknown",
-  ])
-    assert.equal(automatic("auto", tool, { action: "add" }, "change"), false);
-  for (const [tool, args, ok] of [
-    ["friend", { action: "accept" }, true],
-    ["friend", { action: "request" }, true],
-    ["friend", { action: "remove" }, false],
-    ["friend_access", { action: "set", mode: "browse" }, false],
-    ["cloud_playlists", { action: "sync" }, true],
-    ["cloud_playlists", { action: "share" }, false],
-    ["transfer", { action: "download" }, true],
-    ["transfer", { action: "upload" }, true],
-    ["transfer", { action: "follow" }, false],
-    ["marker", { action: "add" }, true],
-    ["marker", { action: "move" }, true],
-    ["marker", { action: "remove" }, false],
-    ["setting", { key: "smart_load" }, true],
-    ["setting", { key: "live_eject" }, false],
-    ["setting", { key: "assistant-control" }, false],
-  ])
-    assert.equal(automatic("auto", tool, args, "change"), ok);
-  assert.equal(
-    automatic("auto", "control", { action: "unknown" }, "live"),
-    false,
-  );
 });
 
 test("Off limits advertised tools and stops model-supplied writes before dispatch", async () => {

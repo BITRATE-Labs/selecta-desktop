@@ -246,6 +246,20 @@ export async function checkControls(desk) {
     await e(q("[data-id=assistant-audio]") + ".ariaPressed"),
     "true",
   );
+  // A remembered grant must not let a follow-up search send excerpts.
+  await send(
+    "Review my track list",
+    'tool("listen",{track:"t1",starts:[60]}),final("Checked the list.")',
+  );
+  await done("Checked the list.");
+  assert.equal(
+    await e("asked.some(a=>a.clips.length || a.context.tools.listen)"),
+    false,
+  );
+  assert.match(
+    await e("asked.at(-1).context.results[0].result.error"),
+    /No listening/,
+  );
   await click("[data-id=assistant-audio]");
   assert.equal(
     await e(q("[data-id=assistant-audio]") + ".ariaPressed"),

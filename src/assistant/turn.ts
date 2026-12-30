@@ -182,22 +182,33 @@ export function displayCards(row: Exchange) {
     : emptyCards;
 }
 
-// An audio review is opt-in for this request, even with a remembered grant.
-// Never infer consent to send a clip from a deck command or past messages.
+// A remembered grant skips the prompt only for a new listening request.
+// Search terms, quoted titles and listening history do not request audio.
+const declineAudio =
+  /\b(?:no|not|never|without|skip|avoid|instead of|don'?t|stop)\b.{0,100}\b(?:listen\w*|hear\w*|audio|clips?|excerpts?|astra|by ear|review|verify|recheck|send\w*|uploads?)\b/;
+const audioCommand =
+  /^(?:listen(?:$|[.!?]| (?:to|for|and|from|at|again|closely)\b)|(?:send|analy[sz]e|review|check) (?:the |this )?(?:audio|excerpts?)\b|(?:audio|listening) (?:review|analysis)\b)/;
+const reviewPoint =
+  /^(?:review|verify|recheck) (?:(?:the|my|a|an|this|these|those|both|all|first|second|last|next|primary|one|two|three|four|\d+) ){0,5}(?:drops?|markers?|phrases?|cues?|intro|outro|break|build|bass)\b(?=$|[.!?,:]| (?:on|in|from|for|at|of|against|and|with|by)\b)/;
+
 export function listeningRequest(text: string) {
-  const q = text.replaceAll("’", "'").toLowerCase();
-  if (
-    /\b(?:no|never|without|skip|avoid|instead of|don'?t|do not|stop)\b.{0,55}\b(?:listen\w*|hear\w*|audio|clips?|excerpts?|astra|by ear)\b/s.test(
-      q,
-    )
-  )
+  const q = text
+    .toLowerCase()
+    .replaceAll("’", "'")
+    .replace(/["“][^"”]*["”]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (declineAudio.test(q) || /\b(?:metadata|text|timing) only\b/.test(q))
     return false;
+  const command = q.replace(
+    /^(?:(?:please|(?:can|could|will|would) you|i want you to) ){1,3}/,
+    "",
+  );
   return (
-    /\b(?:listen(?:ing)?|by ear|hear(?:ing)?|send (?:the )?(?:audio|excerpts?)|audio (?:review|analysis)|analyse (?:the )?audio|analyze (?:the )?audio)\b/.test(
-      q,
-    ) ||
-    /\b(?:review|verify|recheck)\b.{0,60}\b(?:drop|markers?|phrases?|track|anatomy|analysis|cue|intro|outro|break|build|bass)\b/s.test(
-      q,
+    audioCommand.test(command) ||
+    reviewPoint.test(command) ||
+    /^(?:check|compare|verify|review|adjust|analy[sz]e)\b.{0,80}\bby ear\b/.test(
+      command,
     )
   );
 }
@@ -357,6 +368,114 @@ function nextStep(host: Host, request: Request) {
       .finally(() => signal.removeEventListener("abort", abort));
   });
 }
+type Operations = {
+  heard: WindowSpec[];
+  listening: boolean;
+  batches: number;
+  attempted: Map<string, unknown>;
+};
+const maxBatches = 2;
+function available(mode: Permission | undefined, state: Operations) {
+  if (mode === "off") return readOnly;
+  if (!state.listening)
+    return { ...options, listen: undefined, verify_markers: undefined };
+  // Results from the last batch can still be verified.
+  return state.batches < maxBatches
+    ? options
+    : { ...options, listen: undefined };
+}
+
+function commandFailure(tool: string, e: unknown) {
+  if (e instanceof Declined) throw e;
+  if (
+    /Assistant limit|429|401|403|timeout|timed out|access changed|account changed/i.test(
+      failure(e),
+    )
+  )
+    return new Guidance(stepIssue(e));
+  if (["drops", "control", "load", "align"].includes(tool))
+    return new Guidance(
+      "The desk could not confirm the deck move. Check playback and deck ownership.",
+    );
+  if (
+    ["marker", "set_drop", "inspect", "listen", "verify_markers"].includes(tool)
+  )
+    return new Guidance(
+      "The desk could not confirm this track’s markers. Check the saved analysis.",
+    );
+  return new Guidance(
+    toolTitle(tool) + " failed. Check the current selection.",
+  );
+}
+
+async function performStep(
+  host: Host,
+  row: Exchange,
+  state: Operations,
+  tool: string,
+  args: Args,
+): Promise<Output> {
+  host.progress(toolTitle(tool));
+  row.tools.push(Object.hasOwn(options, tool) ? tool : "unknown");
+  const before = row.actions.length;
+  const { attempted, heard } = state;
+  let key: string | undefined;
+  try {
+    const input = object(args);
+    if (tool === "listen" && host.permission !== "off") {
+      requireThat(
+        state.listening,
+        "No listening requested. Use desk, inspect, drops or set_drop without audio.",
+      );
+      requireThat(
+        state.batches < maxBatches,
+        "Use the excerpts already heard. No more audio this turn.",
+      );
+    }
+    key = operationKey(tool, input);
+    if (key && attempted.has(key))
+      return {
+        result: {
+          skipped: "Already attempted. Do not repeat this action.",
+          previous: attempted.get(key),
+        },
+      };
+    const output = await toolCall(host, tool, input, heard);
+    if (key) attempted.set(key, output.result);
+    if (output.clips?.length) state.batches++;
+    return output;
+  } catch (e) {
+    check(host.signal);
+    if (!(e instanceof Guidance)) throw commandFailure(tool, e);
+    if (before === row.actions.length) return { result: { error: e.message } };
+    const result = { error: e.message, completed: row.actions.slice(before) };
+    if (key) attempted.set(key, result);
+    return { result };
+  }
+}
+
+async function ask(host: Host, request: Request) {
+  try {
+    const response = await nextStep(host, request);
+    check(host.signal);
+    return response;
+  } catch (e) {
+    check(host.signal);
+    if (e instanceof Guidance || e instanceof Declined) throw e;
+    throw new Guidance(stepIssue(e, !!request.clips.length));
+  }
+}
+function stepProgress(step: number, clips: WindowSpec[]) {
+  if (clips.length) return "Listening to excerpts";
+  return step ? "Reviewing results" : "Thinking";
+}
+
+function recordOutput(row: Exchange, output: Output) {
+  if (output.receipt) row.actions.push(output.receipt);
+  if (output.reviews) (row.reviews ??= []).push(...output.reviews);
+  return output.clips ?? [];
+}
+
 export async function runTurn(
   host: Host,
   row: Exchange,
@@ -370,30 +489,21 @@ export async function runTurn(
   );
   const results: unknown[] = [];
   let clips: WindowSpec[] = [];
-  const heard: WindowSpec[] = [];
-  const listening = listeningRequest(row.question);
-  const attempted = new Map<string, unknown>();
-  let batches = 0;
+  const state: Operations = {
+    heard: [],
+    listening: listeningRequest(row.question),
+    batches: 0,
+    attempted: new Map(),
+  };
   for (let i = 0; i < limit; i++) {
     check(signal);
-    host.progress(
-      clips.length
-        ? "Listening to excerpts"
-        : i
-          ? "Reviewing results"
-          : "Thinking",
-    );
+    host.progress(stepProgress(i, clips));
     const request = context({
       request: label(row.question, 4000),
       history,
       changes: i ? [] : changes,
       gapMinutes: !i && minutes >= 30 ? minutes : undefined,
-      tools:
-        host.permission === "off"
-          ? readOnly
-          : listening && batches < 2
-            ? options
-            : { ...options, listen: undefined, verify_markers: undefined },
+      tools: available(host.permission, state),
       ...(host.permission === "off" && { control: disabled }),
       desk: host.desk(),
       results,
@@ -401,17 +511,8 @@ export async function runTurn(
       instructions:
         "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
     });
-    let response: Response;
-    try {
-      response = await nextStep(host, { context: request, clips });
-    } catch (e) {
-      check(signal);
-      if (e instanceof Guidance || e instanceof Declined) throw e;
-      throw new Guidance(stepIssue(e, !!clips.length));
-    }
-    check(signal);
-    heard.push(...clips);
-    clips = [];
+    const response = await ask(host, { context: request, clips });
+    state.heard.push(...clips);
     if ("reply" in response) {
       row.answer = response.reply;
       row.cards = dir.cards(response.tracks);
@@ -419,89 +520,9 @@ export async function runTurn(
     }
     const { tool, args } = response;
     if (i === limit - 1) break;
-    host.progress(toolTitle(tool));
-    row.tools.push(Object.hasOwn(options, tool) ? tool : "unknown");
-    let output: Output;
-    const before = row.actions.length;
-    try {
-      const input = object(args);
-      if (tool === "listen" && host.permission !== "off") {
-        requireThat(
-          listening,
-          "No listening requested. Use desk, inspect, drops or set_drop without audio.",
-        );
-        requireThat(
-          batches < 2,
-          "Use the excerpts already heard. No more audio this turn.",
-        );
-      }
-      const key = operationKey(tool, input);
-      if (key && attempted.has(key)) {
-        output = {
-          result: {
-            skipped: "Already attempted. Do not repeat this action.",
-            previous: attempted.get(key),
-          },
-        };
-      } else {
-        output = await toolCall(host, tool, input, heard);
-        if (key) attempted.set(key, output.result);
-        if (output.clips?.length) batches++;
-      }
-    } catch (e) {
-      if (!(e instanceof Guidance)) {
-        check(signal);
-        if (e instanceof Declined) throw e;
-        const message = failure(e);
-        if (
-          /Assistant limit|429|401|403|timeout|timed out|access changed|account changed/i.test(
-            message,
-          )
-        )
-          throw new Guidance(stepIssue(e));
-        if (
-          tool === "drops" ||
-          tool === "control" ||
-          tool === "load" ||
-          tool === "align"
-        )
-          throw new Guidance(
-            "The desk could not confirm the deck move. Check playback and deck ownership.",
-          );
-        if (
-          tool === "marker" ||
-          tool === "set_drop" ||
-          tool === "inspect" ||
-          tool === "listen"
-        )
-          throw new Guidance(
-            "The desk could not confirm this track’s markers. Check the saved analysis.",
-          );
-        throw new Guidance(
-          toolTitle(tool) + " failed. Check the current selection.",
-        );
-      }
-      if (args && typeof args === "object" && before < row.actions.length) {
-        const key = operationKey(tool, args);
-        if (key)
-          attempted.set(key, {
-            error: e.message,
-            completed: row.actions.slice(before),
-          });
-      }
-      output = {
-        result: {
-          error: e.message,
-          ...(before < row.actions.length && {
-            completed: row.actions.slice(before),
-          }),
-        },
-      };
-    }
-    if (output.receipt) row.actions.push(output.receipt);
-    if (output.reviews) (row.reviews ??= []).push(...output.reviews);
+    const output = await performStep(host, row, state, tool, args);
+    clips = recordOutput(row, output);
     check(signal);
-    clips = output.clips ?? [];
     results.push({ tool, args, result: output.result });
   }
   throw new Guidance(

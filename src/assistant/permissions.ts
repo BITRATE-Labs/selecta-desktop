@@ -96,6 +96,26 @@ const organize = new Set([
   "add",
 ]);
 
+// The settings tool separately enforces its list of editable values.
+const confirmSettings = new Set([
+  "agent",
+  "view.agentMoves",
+  "assistant-control",
+  "assistant-audio",
+  "live_eject",
+  "solo_fader",
+  "stem_cache",
+  "speakers",
+  "audio_outputs",
+  "load.offMaster",
+  "confirm_close",
+  "tray_ask",
+  "obs.output",
+  "start_with_windows",
+  "usage_analytics",
+  "updates",
+]);
+
 // This is a positive list of validated operations. Unknown or newly added
 // tools still ask. No wording from a model or a track can grant permission.
 export function automatic(
@@ -111,6 +131,10 @@ export function automatic(
     return ["load", "drops", "align", "bass_swap", "auto_mix"].includes(tool);
   }
   if (kind !== "change") return false;
+  return routineChange(tool, args);
+}
+
+function routineChange(tool: string, args: Args) {
   const action = typeof args.action === "string" ? args.action : "";
   switch (tool) {
     case "queue":
@@ -119,29 +143,12 @@ export function automatic(
     case "set_drop":
       return true;
     case "marker":
-      return action === "add" || action === "move";
+      return ["add", "move"].includes(action);
     case "playlist":
       return organize.has(action);
     case "setting":
-      // The settings tool separately enforces its list of editable values.
       return (
-        typeof args.key === "string" &&
-        ![
-          "agent",
-          "view.agentMoves",
-          "assistant-control",
-          "assistant-audio",
-          "live_eject",
-          "solo_fader",
-          "stem_cache",
-          "speakers",
-          "audio_outputs",
-          "load.offMaster",
-          "confirm_close",
-          "tray_ask",
-          "obs.output",
-          "start_with_windows",
-        ].includes(args.key.trim())
+        typeof args.key === "string" && !confirmSettings.has(args.key.trim())
       );
     case "friend":
       return ["request", "accept", "copy_link"].includes(action);
