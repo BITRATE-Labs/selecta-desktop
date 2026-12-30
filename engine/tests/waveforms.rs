@@ -168,3 +168,58 @@ fn measure_waveform_refresh() {
     }
     measure("remote half", 120, &|| remote.wave());
 }
+
+#[test]
+fn a_waveform_sent_ahead_replaces_the_outline_part_by_part() {
+    // Long enough for several parts, with bins that straddle pages.
+    let frames = 120 * 64000 + 77;
+    let whole = track(frames);
+    let parts = Clip::wave_parts(frames);
+    assert_eq!(parts, whole.peaks.len().div_ceil(8000));
+    let room = Clip::paged(whole.id, frames, vec![[200, 90, 40, 20]; 512]).unwrap();
+    assert!(whole.wave_part(parts).is_none() && room.wave_part(0).is_none());
+    let at = |part: usize| part * 8000..((part + 1) * 8000).min(whole.peaks.len());
+    for part in [parts / 2, 0] {
+        room.publish_wave(part, &whole.wave_part(part).unwrap())
+            .unwrap();
+        let drawn = room.picture();
+        assert_eq!(drawn.peaks[at(part)], whole.peaks[at(part)]);
+        assert_eq!(drawn.swings[at(part)], whole.swings[at(part)]);
+        assert!(!drawn.whole);
+    }
+    // Nothing changes where only the outline is known.
+    assert_eq!(room.picture().peaks[at(1)][0], [200, 90, 40, 20]);
+    let mut wave = room.wave();
+    assert_eq!(wave.len() % 6, 1);
+    // The sound itself still draws what has not come.
+    let page = at(1).start * Clip::peak_stride(frames) / PAGE + 2;
+    for i in page - 1..=page + 1 {
+        room.publish(i, whole.page(i).unwrap().into()).unwrap();
+    }
+    room.measure(page);
+    let bin = page * PAGE / Clip::peak_stride(frames) + 1;
+    assert_eq!(room.picture().peaks[bin], whole.peaks[bin]);
+    for part in 0..parts {
+        room.publish_wave(part, &whole.wave_part(part).unwrap())
+            .unwrap();
+    }
+    wave = room.wave();
+    assert_eq!(wave, whole.wave());
+    assert!(room.picture().whole && room.arriving());
+    // The window goes on asking: an own copy has a finer trace.
+    assert_eq!(room.display_wave(), [whole.wave(), vec![1]].concat());
+    // A DJ who has it can pass it on.
+    assert_eq!(room.wave_part(1), whole.wave_part(1));
+    for (part, bytes) in [
+        (0, vec![0; 7]),
+        (parts, vec![]),
+        (usize::MAX, vec![0; 48000]),
+    ] {
+        assert!(room.publish_wave(part, &bytes).is_err());
+    }
+    let own = Arc::new(track(frames));
+    room.adopt(own.clone()).unwrap();
+    assert!(room.display_wave() == own.display_wave());
+    assert_eq!(Clip::wave_part_at(frames, 0), 0);
+    assert_eq!(Clip::wave_part_at(frames, usize::MAX), parts - 1);
+}

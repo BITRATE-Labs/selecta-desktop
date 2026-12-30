@@ -39,6 +39,32 @@ pub(super) fn inspect(b: &[u8]) -> Result<(Key, usize)> {
         u32::from_le_bytes(b[8..12].try_into()?) as usize,
     ))
 }
+/// Parts of a waveform use page numbers from here on.
+pub(super) const WAVE: usize = 1 << 24;
+const WAVE_KIND: u8 = 6;
+pub(super) fn is_wave(b: &[u8]) -> bool {
+    b.get(12) == Some(&WAVE_KIND)
+}
+/// Without `part` when the supplier has no finished waveform.
+pub(super) fn pack_wave(key: Key, page: usize, part: Option<Vec<u8>>) -> Bytes {
+    let part = part.unwrap_or_default();
+    let mut b = Vec::with_capacity(13 + part.len());
+    b.extend(key.to_le_bytes());
+    b.extend((page as u32).to_le_bytes());
+    b.push(WAVE_KIND);
+    b.extend(part);
+    b.into()
+}
+/// The part's number, and what it holds.
+pub(super) fn wave<'a>(b: &'a [u8], spec: &Spec) -> Result<(usize, &'a [u8])> {
+    let (key, page) = inspect(b)?;
+    let part = page.checked_sub(WAVE).context("Invalid waveform part")?;
+    ensure!(
+        is_wave(b) && spec.key == key && part < Clip::wave_parts(spec.frames),
+        "Obsolete waveform part"
+    );
+    Ok((part, &b[13..]))
+}
 pub(super) fn overview(c: &Clip) -> Vec<[u8; 4]> {
     let stride = c.peaks.len().div_ceil(8192).max(1);
     c.peaks

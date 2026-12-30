@@ -206,6 +206,8 @@ struct Peer {
     live_at: u64,
     next_spare: u64,
     has: HashMap<Key, Vec<bool>>,
+    /// The parts of each waveform this DJ has, one bit each.
+    waves: HashMap<Key, u64>,
     /// Older pages this DJ still needs to replay the set exactly.
     backfill: media::Backfill,
     /// Tracks this DJ compares with a file of their own, and until when the

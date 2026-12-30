@@ -90,6 +90,15 @@ impl Client {
         let Some(clip) = self.clips.get(&key) else {
             return Ok(());
         };
+        if let Some(part) = page.checked_sub(media::WAVE) {
+            ensure!(
+                part < Clip::wave_parts(clip.frames()),
+                "Waveform part outside track"
+            );
+            let bytes = media::pack_wave(key, page, clip.wave_part(part));
+            self.status.lock().group.as_mut().unwrap().sent += bytes.len() as u64;
+            return link.bulk.bytes(socket::Packet::page(key, bytes));
+        }
         if self
             .streams
             .get(&key)

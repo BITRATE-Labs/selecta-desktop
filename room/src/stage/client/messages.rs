@@ -13,9 +13,15 @@ impl Client {
             self.timing_copy(copy);
             return Ok(());
         }
-        let (key, _) = media::inspect(&b)?;
-        if !self.specs.contains_key(&key) {
+        let (key, page) = media::inspect(&b)?;
+        let Some(spec) = self.specs.get(&key) else {
             return Ok(());
+        };
+        if media::is_wave(&b) {
+            let (part, bytes) = media::wave(&b, spec)?;
+            self.clips[&key].publish_wave(part, bytes)?;
+            self.status.lock().group.as_mut().unwrap().received += b.len() as u64;
+            return link.control.send(&Msg::Have(key, page, digest));
         }
         self.downloaded(link, media::Download::read(&b, digest)?)
     }

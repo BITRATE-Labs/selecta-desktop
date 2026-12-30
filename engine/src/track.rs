@@ -225,6 +225,8 @@ pub struct Picture<'a> {
     /// No sound of a room track is missing any more.
     pub whole: bool,
 }
+/// Bins in one part of a waveform sent ahead of its sound.
+const WAVE_BINS: usize = 8000;
 enum PictureSource<'a> {
     Local(&'a Clip),
     Room(&'a RoomPages, usize),
@@ -326,25 +328,42 @@ impl Clip {
             if let Some((a, b)) = page.get() {
                 peaks[first..end].copy_from_slice(a);
                 swings[first..end].copy_from_slice(b);
-            } else {
-                whole = false;
-                // Expand each preview bin as a run. Its group can straddle a
-                // page boundary, or contain one fewer sample than its neighbour.
-                let count = self.peaks.len().max(1);
-                let mut group = first * count / n;
-                while first < end {
-                    let stop = ((group + 1) * n).div_ceil(count).min(end);
-                    let peak = self.peaks.get(group).copied().unwrap_or_default();
-                    let reach = (u16::from(peak[0]) * 127 / 255) as u8;
-                    peaks[first..stop].fill(peak);
-                    swings[first..stop].fill([128 + reach, 128 - reach]);
-                    first = stop;
-                    group += 1;
-                }
+                first = end;
             }
-            first = end;
+            while first < end {
+                let part = first / WAVE_BINS;
+                let stop = ((part + 1) * WAVE_BINS).min(end);
+                // The supplier's own waveform, where it came ahead of the sound.
+                if let Some((a, b)) = p.sent[part].get() {
+                    let from = first % WAVE_BINS;
+                    let to = from + stop - first;
+                    peaks[first..stop].copy_from_slice(&a[from..to]);
+                    swings[first..stop].copy_from_slice(&b[from..to]);
+                } else {
+                    whole = false;
+                    self.draw_outline(first..stop, peaks, swings);
+                }
+                first = stop;
+            }
         }
         whole
+    }
+    /// Expand each preview bin as a run. Its group can straddle a page
+    /// boundary, or contain one fewer sample than its neighbour.
+    fn draw_outline(&self, bins: Range<usize>, peaks: &mut [[u8; 4]], swings: &mut [[u8; 2]]) {
+        let n = peaks.len();
+        let count = self.peaks.len().max(1);
+        let mut first = bins.start;
+        let mut group = first * count / n;
+        while first < bins.end {
+            let stop = ((group + 1) * n).div_ceil(count).min(bins.end);
+            let peak = self.peaks.get(group).copied().unwrap_or_default();
+            let reach = (u16::from(peak[0]) * 127 / 255) as u8;
+            peaks[first..stop].fill(peak);
+            swings[first..stop].fill([128 + reach, 128 - reach]);
+            first = stop;
+            group += 1;
+        }
     }
     /// `picture` as the window reads it. Four bytes for each bin, then two for
     /// each bin, and one more at the end while sound is still on its way.
@@ -368,10 +387,16 @@ impl Clip {
     /// Compute off the audio thread and cap the extra trace at 1,024,000 bytes.
     pub fn display_wave(&self) -> Vec<u8> {
         if let Some(pages) = &self.pages {
-            return pages
-                .own
-                .get()
-                .map_or_else(|| self.wave(), |clip| clip.display_wave());
+            if let Some(own) = pages.own.get() {
+                return own.display_wave();
+            }
+            let mut out = self.wave();
+            // The waveform can be complete before the sound. This computer's
+            // own copy may still bring the finer trace, so ask again.
+            if out.len().is_multiple_of(6) && pages.pages.iter().any(|p| p.get().is_none()) {
+                out.push(1);
+            }
+            return out;
         }
         if self.data.is_empty() || self.peaks.is_empty() {
             return self.wave();
@@ -777,9 +802,49 @@ struct RoomPages {
     own: std::sync::OnceLock<Arc<Clip>>,
     /// `peaks` and `swings` of the bins that start in each page.
     bins: Vec<std::sync::OnceLock<PageBins>>,
+    /// The supplier's `peaks` and `swings`, `WAVE_BINS` at a time.
+    sent: Vec<std::sync::OnceLock<PageBins>>,
     misses: std::sync::atomic::AtomicU64,
 }
 impl Clip {
+    /// How many parts the waveform of a track this long travels in.
+    pub fn wave_parts(frames: usize) -> usize {
+        Self::bins(frames).div_ceil(WAVE_BINS)
+    }
+    fn bins(frames: usize) -> usize {
+        frames.div_ceil(Self::peak_stride(frames))
+    }
+    /// The part that shows this frame.
+    pub fn wave_part_at(frames: usize, at: usize) -> usize {
+        at.min(frames.saturating_sub(1)) / Self::peak_stride(frames) / WAVE_BINS
+    }
+    /// One part of the finished waveform, if this computer has all of it.
+    pub fn wave_part(&self, part: usize) -> Option<Vec<u8>> {
+        let picture = self.picture();
+        let from = part.checked_mul(WAVE_BINS)?;
+        let to = (from + WAVE_BINS).min(picture.peaks.len());
+        (picture.whole && from < to).then(|| {
+            let peaks = picture.peaks[from..to].as_flattened();
+            [peaks, picture.swings[from..to].as_flattened()].concat()
+        })
+    }
+    /// A part of the supplier's waveform arrived.
+    pub fn publish_wave(&self, part: usize, bytes: &[u8]) -> Result<()> {
+        let p = self
+            .pages
+            .as_ref()
+            .ok_or_else(|| anyhow!("Cannot change a local track"))?;
+        let from = part.saturating_mul(WAVE_BINS);
+        let count = Self::bins(p.frames).saturating_sub(from).min(WAVE_BINS);
+        ensure!(
+            count > 0 && bytes.len() == 6 * count,
+            "Invalid waveform part"
+        );
+        let (peaks, swings) = bytes.split_at(4 * count);
+        // A reconnect can bring the same part again.
+        let _ = p.sent[part].set((peaks.as_chunks().0.into(), swings.as_chunks().0.into()));
+        Ok(())
+    }
     pub fn paged(id: Id, frames: usize, peaks: Vec<[u8; 4]>) -> Result<Self> {
         ensure!((1..=MAX_FRAMES).contains(&frames), "Invalid room duration");
         #[cfg(not(target_arch = "wasm32"))]
@@ -799,6 +864,9 @@ impl Clip {
                     .collect(),
                 own: Default::default(),
                 bins: (0..frames.div_ceil(PAGE))
+                    .map(|_| Default::default())
+                    .collect(),
+                sent: (0..Self::wave_parts(frames))
                     .map(|_| Default::default())
                     .collect(),
                 misses: Default::default(),
@@ -864,7 +932,10 @@ impl Clip {
     fn measure_page(&self, p: &RoomPages, i: usize) {
         const RUN_UP: usize = 2048;
         let around = i.saturating_sub(1)..=(i + 1).min(p.pages.len() - 1);
-        if p.bins[i].get().is_some() || around.into_iter().any(|n| self.page(n).is_none()) {
+        if p.bins[i].get().is_some()
+            || p.sent.iter().all(|part| part.get().is_some())
+            || around.into_iter().any(|n| self.page(n).is_none())
+        {
             return;
         }
         let stride = Self::peak_stride(p.frames);

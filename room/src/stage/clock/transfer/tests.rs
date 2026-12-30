@@ -11,6 +11,8 @@ mod test_guests;
 mod test_room;
 #[path = "transport_tests.rs"]
 mod transport_tests;
+#[path = "waveform_tests.rs"]
+mod waveform_tests;
 use test_room::*;
 
 const OWNER: Actor = Actor::Dj(1);

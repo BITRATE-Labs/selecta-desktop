@@ -6,6 +6,7 @@ mod delivery;
 mod handoff;
 mod priority;
 mod regions;
+mod waveform;
 use handoff::Page;
 pub(super) use regions::Regions;
 #[cfg(test)]
@@ -32,6 +33,9 @@ pub(super) struct Slot {
     /// The supplier is itself fetching the audio from a linked computer.
     /// Its own deck needs the same protection against a gap as every guest.
     streaming: bool,
+    /// Parts of the supplier's waveform, and whether it has none to send.
+    wave: HashMap<usize, (Bytes, Id)>,
+    no_wave: bool,
 }
 impl Slot {
     pub fn new(card: Card, source: Actor, opened: u64, selected: bool) -> Self {
@@ -50,6 +54,8 @@ impl Slot {
             selected,
             mixed: false,
             streaming: false,
+            wave: HashMap::new(),
+            no_wave: false,
         }
     }
     pub(super) fn loaded(&self, i: usize) -> bool {
@@ -128,6 +134,7 @@ impl Clock {
             self.cache.remove(&key);
             for p in self.participants.values_mut() {
                 p.has.remove(&key);
+                p.waves.remove(&key);
                 p.backfill.retain(|(k, _)| *k != key);
                 p.checking.remove(&key);
                 p.issued.retain(self.now, |k| k != key);
@@ -242,6 +249,19 @@ impl Clock {
             "Only the track supplier can send this block"
         );
         let spec = slot.spec.as_ref().context("No track description")?;
+        if media::is_wave(&bytes) {
+            let (part, wave) = media::wave(&bytes, spec)?;
+            let p = self.participants.get_mut(&who).unwrap();
+            p.issued.size((key, page), bytes.len());
+            p.issued.arrived((key, page), self.now);
+            if wave.is_empty() {
+                slot.no_wave = true;
+            } else {
+                slot.wave.entry(part).or_insert((bytes, digest));
+            }
+            self.dirty = true;
+            return Ok(());
+        }
         media::valid(&bytes, spec)?;
         let p = self.participants.get_mut(&who).unwrap();
         p.issued.size((key, page), bytes.len());
@@ -298,6 +318,15 @@ impl Clock {
             return Ok(());
         }
         if p.receiving.arrived((key, page), self.now).is_none() {
+            return Ok(());
+        }
+        if let Some(part) = page.checked_sub(media::WAVE) {
+            ensure!(
+                slot.wave.get(&part).is_some_and(|(_, d)| *d == digest),
+                "Received waveform hash mismatch"
+            );
+            *p.waves.entry(key).or_default() |= 1 << part;
+            self.dirty = true;
             return Ok(());
         }
         ensure!(

@@ -159,6 +159,7 @@ impl Clock {
         let listens = peer.person.access == Access::Listener;
         if std::mem::replace(&mut peer.listens, listens) && !listens {
             peer.has.clear();
+            peer.waves.clear();
         }
         peer.left = None;
         peer.rtt_usual = None;

@@ -599,7 +599,7 @@ impl Pump {
     fn decode(&self, bytes: Vec<u8>) -> Result<Input> {
         Ok(if self.bulk {
             let digest = media::digest(&bytes);
-            if self.download && timing::Report::read(&bytes).is_none() {
+            if self.download && !media::is_wave(&bytes) && timing::Report::read(&bytes).is_none() {
                 return Ok(Input::Download(
                     self.pair,
                     media::Download::read(&bytes, digest)?,

@@ -44,12 +44,20 @@ impl Clock {
         self.admit();
         let spacing = self.update_backfill();
         if !self.delivered() {
+            let mut drawn = false;
             for need in self.priority() {
+                // What a deck needs to start or keep going comes first.
+                if need.spare && !std::mem::replace(&mut drawn, true) {
+                    self.send_waves(spacing.ordinary);
+                }
                 if self.cache[&need.key].loaded(need.page) {
                     self.send_page(need, spacing);
                 } else {
                     self.pull_page(need);
                 }
+            }
+            if !drawn {
+                self.send_waves(spacing.ordinary);
             }
         }
         if self.now >= self.background + FILL_INTERVAL {

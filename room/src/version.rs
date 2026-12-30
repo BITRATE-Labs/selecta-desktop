@@ -7,6 +7,7 @@ use std::fmt;
 pub const APP: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const GROUP_TRANSPORT: u16 = 24;
 pub const GUARDED_LOAD: u16 = 24;
+pub(crate) const WAVEFORMS: u16 = 25;
 pub const ROOM: Network = Network {
     major: 2,
     // Raise the minor for a change both sides can do without. Raise the
@@ -30,7 +31,9 @@ pub const ROOM: Network = Network {
     // 2.24 groups transport presses and checks replacements before stopping
     // the previous track, including after a library approval. The clock still
     // sends ordinary moves to every participant, including 2.23 clients.
-    minor: 24,
+    // 2.25 sends the finished waveform ahead of most of the sound. A 2.23 or
+    // 2.24 client draws the outline until each page arrives, as before.
+    minor: 25,
     min_minor: 23,
 };
 

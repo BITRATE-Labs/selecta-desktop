@@ -640,3 +640,35 @@ fn the_room_goes_on_when_a_guest_leaves_mid_decode() -> Result<()> {
     supplier.0.request(supplier.0.change(0, Op::Play, 0.))?;
     supplier.wait("play", |s| s.live.lock().mix.board.decks[0].playing)
 }
+
+#[test]
+fn a_distant_dj_sees_the_whole_waveform_long_before_the_whole_track() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let e = song(dir.path(), "a.wav", wav)?;
+    let invite = open(Relay::bind(Ipv4Addr::LOCALHOST, 0)?);
+    let supplier = Dj::join(&invite, "A", &[&e])?;
+    let guest = Dj::far(&invite, "B", &[], 135)?;
+    supplier.load(0, &e)?;
+    let clip = || guest.view().clips.get(&e.id).cloned();
+    guest.wait("waveform", |s| {
+        let clip = s
+            .status
+            .lock()
+            .group
+            .as_ref()
+            .unwrap()
+            .clips
+            .get(&e.id)
+            .cloned();
+        clip.is_some_and(|c| c.picture().whole)
+    })?;
+    let clip = clip().unwrap();
+    let pages = clip.frames().div_ceil(PAGE);
+    let here = (0..pages).filter(|&i| clip.page(i).is_some()).count();
+    println!("{here} of {pages} pages when the waveform was complete");
+    assert!(here < pages / 2, "{here} of {pages} pages were needed");
+    assert_eq!(clip.wave(), decode(&e)?.wave());
+    guest.whole(0)?;
+    assert_eq!(clip.wave(), decode(&e)?.wave());
+    Ok(())
+}
