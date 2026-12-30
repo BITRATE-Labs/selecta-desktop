@@ -93,7 +93,7 @@ For a local trial before approval, use `./Scripts/stable.ps1 -Action Build -Test
 
 **Retried tests.** Only the timing tests named in [nextest.toml](../.config/nextest.toml) may run again, twice at most. The run page lists each one.
 
-**Website.** A release never deploys it. After publishing and merging to main, start **Windows offline mixer** on main with **Deploy** ticked.
+**Website and room relay.** Every push to main, including a merged pull request, [deploys changed services](../web/README.md#deployment-from-github) after checks pass. The website waits for the desktop downloads. Publishing a stable release already on main starts a fresh check of main.
 
 Desktop updates require no Selecta member token. When a separate account website deployment changes signed-in access, open the [member read check](https://trackselecta.com/library/release-check) in a signed-in browser. Only `SELECTA member reads passed.` confirms success. Never ask for or save a session token.
 
@@ -157,10 +157,10 @@ One-time setup, in the Cloudflare account that owns basicbit.net:
 1. Upgrade the account to Workers Paid.
 2. Make sure no DNS record exists for `selecta-rooms.basicbit.net`. Deploying creates it.
 3. Choose an operator token and store it: `npx wrangler secret put ADMIN_TOKEN --config Rooms/wrangler.jsonc`.
-4. Deploy from the repository root: `npx wrangler deploy --config Rooms/wrangler.jsonc`. This adds the custom domain, the `Directory` object and the two new rate limits. Changing the source here never deploys it.
-5. Check it: `curl https://selecta-rooms.basicbit.net/health` returns `{"service":"selecta-rooms","relay":2}`, and `curl https://selecta-rooms.basicbit.net/v1/rooms` returns `{"rooms":[]}`.
+4. Deploy from the repository root: `npx wrangler deploy --config Rooms/wrangler.jsonc`. This adds the custom domain, the `Directory` object and the two new rate limits.
+5. Check it: `curl https://selecta-rooms.basicbit.net/health` returns a relay version of 2 and `listenerCodes` set to `true`. The `/v1/rooms` response has a `rooms` array.
 
-Nothing watches the deployed relay. Cloudflare's Workers dashboard shows its requests, errors and logs.
+Each successful main build checks the live relay’s health, public directory and listener lookup. Cloudflare’s Workers dashboard shows requests, errors and logs.
 
 Operator controls, all with `-H "authorization: Bearer $TOKEN"` against `POST /v1/admin`:
 

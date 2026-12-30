@@ -1,0 +1,31 @@
+name: Check services after publication
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  retry:
+    name: Recheck main after the downloads become public
+    if: github.repository == 'BITRATE-Labs/selecta-desktop' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # Never check out a tag with deployment credentials. If publication
+      # came first, the merge into main will build and deploy the new site.
+      - name: Start a checked main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)
+          case "$status" in
+            identical|ahead)
+              gh workflow run check.yml --repo "$GITHUB_REPOSITORY" --ref main -f deploy_website=true
+              ;;
+            behind|diverged)
+              echo "::notice::The released commit is outside main. The next main push will check and deploy its own files."
+              ;;
+            *) exit 1 ;;
+          esac

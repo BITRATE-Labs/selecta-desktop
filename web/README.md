@@ -92,11 +92,13 @@ The browser's mix is not bit-identical to the desktop's. Its floating-point math
 
 ## Deployment from GitHub
 
-Start the Windows offline mixer workflow on main and tick **Deploy**. It publishes the web build after all checks pass. A push or a release never deploys the site. The download page links to the desktop version in `web/vite.config.ts`. The job stops while that GitHub release is not published, or if main has moved on, and the old site stays.
+**Windows offline mixer** checks every push to main, including merges. After the checks pass, the deployment job builds the relay from the same commit and uses the tested website artifact. Before each deployment it checks that main still points to that commit. A service with the same bundle, configuration and assets as its last deployment only gets a health check. A website change alone leaves rooms connected.
+
+The relay deploys first. The workflow checks for private listener codes and tests both directory routes. The website waits until the downloads in `web/dist/download.html` are public. If publication comes later, publishing a stable release already on main triggers another run on main. If the release comes first, merging it into main starts the run. To retry manually, run **Windows offline mixer** on main with the deployment box checked.
 
 The GitHub environment `selecta-web` allows only the main branch. It supplies the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN` for the Wrangler step. Use a dedicated Workers deploy token scoped to the hosting account and zone.
 
-After publishing, the job compares the live home page, `/app`, `/download` and `/listener.wasm` with the uploaded files. A failed comparison flags the release for investigation. It does not roll back the Worker. The relay and desktop have separate release processes.
+The job compares the live home page, `/app`, `/download`, `/listener.wasm` and the optional Vault worker with the tested files. A mismatch fails the job. Inspect the last deployment before retrying. The workflow leaves staged rollouts alone and never rolls back automatically.
 
 ## Manual deployment and live room tests
 

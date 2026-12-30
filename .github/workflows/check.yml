@@ -2,8 +2,8 @@ name: Windows offline mixer
 # Five parallel jobs on every branch push and pull request. A push to
 # release/<version> also builds the files release.yml signs later. Tags are not
 # checked again: release.yml accepts only a commit that passed here.
-# The website is deployed only when a person starts this workflow on main and
-# ticks the box.
+# Passing main builds reconcile both Workers. Production credentials stay
+# in a separate job restricted to main. A published release retries main.
 on:
   push:
     branches: ['**']
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_website:
-        description: Deploy selecta.basicbit.net after the checks pass (main only)
+        description: Check and deploy the room relay and website after tests (main only)
         type: boolean
         default: false
 concurrency:
@@ -54,8 +54,7 @@ jobs:
           npm run web:build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run web:check
-      # A main push also stages the website for a manual Wrangler deploy.
-      # Publishing still requires a separate operator action.
+      # Publish the exact artifact checked by this run.
       - name: Save the tested website
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_website)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -218,12 +217,12 @@ jobs:
             (($release | not) and .value.result == "skipped" and (.key == "candidate" or .key == "attest")))' <<< "$NEEDS"
 
   deploy:
-    name: Publish Selecta web
+    name: Publish the room relay and website
     needs: gate
     # A skipped release build upstream would otherwise skip this job too.
-    if: ${{ !cancelled() && needs.gate.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.deploy_website && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && github.repository == 'BITRATE-Labs/selecta-desktop' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_website) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: selecta-web
       url: https://selecta.basicbit.net
@@ -239,9 +238,24 @@ jobs:
         with:
           name: selecta-web-${{ github.run_id }}
           path: web/dist
+      - name: Build the relay from the tested revision
+        run: |
+          mkdir -p "$RUNNER_TEMP/cf"
+          cp Scripts/hosting/package{,-lock}.json "$RUNNER_TEMP/cf/"
+          npm ci --prefix "$RUNNER_TEMP/cf" --ignore-scripts --no-audit --no-fund
+          "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --dry-run --config Rooms/wrangler.jsonc --outdir "$RUNNER_TEMP/rooms-bundle"
+      - name: Check and deploy the room relay
+        id: relay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node Scripts/deploy-worker.mjs rooms
       - name: Check the update notes before publishing the app
+        if: steps.relay.outputs.status != 'stale'
         run: node Scripts/notes.mjs --check-web
-      - name: Prepare Wrangler and check the artifact
+      - name: Check the website artifact
+        if: steps.relay.outputs.status != 'stale'
         env:
           SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
         run: |
@@ -254,10 +268,11 @@ jobs:
           else
             test ! -f web/dist/vault-transfer.js
           fi
-          npm install --prefix "$RUNNER_TEMP/cf" --ignore-scripts --no-audit --no-fund wrangler@4.176.0
+          "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --dry-run --config web/wrangler.jsonc --outdir "$RUNNER_TEMP/web-bundle" --var "SELECTA_VAULT_SHA256:${SELECTA_VAULT_SHA256:-disabled}"
       # The download page names the desktop version of this commit. Publish that
-      # GitHub release first, then run this job again.
+      # GitHub release first. Publication retries the latest main build.
       - name: Check that the downloads on the website exist
+        if: steps.relay.outputs.status != 'stale'
         run: |
           links=$(grep -o 'https://github.com/[^"]*/releases/[^"]*' web/dist/download.html | sort -u)
           test -n "$links"
@@ -267,29 +282,17 @@ jobs:
               exit 1
             }
           done
-      - name: Check that main still points to this commit
-        id: head
+      - name: Deploy the tested website
+        id: website
+        if: steps.relay.outputs.status != 'stale'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [[ "$head" == "$GITHUB_SHA" ]]; then
-            echo 'current=true' >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Skipping stale build. Current main is $head."
-          fi
-      - name: Deploy static assets to selecta-web
-        if: steps.head.outputs.current == 'true'
-        env:
           SELECTA_VAULT_SHA256: ${{ vars.SELECTA_VAULT_SHA256 }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          : "${CLOUDFLARE_ACCOUNT_ID:?Missing selecta-web account ID}"
-          : "${CLOUDFLARE_API_TOKEN:?Missing selecta-web token}"
-          "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --config web/wrangler.jsonc --var "SELECTA_VAULT_SHA256:${SELECTA_VAULT_SHA256:-disabled}"
+        run: node Scripts/deploy-worker.mjs web
       - name: Verify the pages and the listener on the live domain
-        if: steps.head.outputs.current == 'true'
+        if: steps.website.outputs.status == 'deployed' || steps.website.outputs.status == 'unchanged'
         run: |
           files=(index.html app.html download.html listener.wasm)
           if [[ -f web/dist/vault-transfer.js ]]; then files+=(vault-transfer.js); fi
