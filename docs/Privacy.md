@@ -21,7 +21,7 @@ When you send a message, Selecta sends your question, recent conversation, deck 
 
 When you ask for a set, the desk can check recent sessions and a temporary, read-only copy of a linked Rekordbox library. It keeps the load lists and dates local. The model can see how many days you loaded a suggested track and whether you loaded it near a theme track or saved it in a matching playlist.
 
-Selecta asks before sending audio. You can see the track and exact time ranges before you decide. Each request can include up to four excerpts of up to 12 seconds each. The assistant cannot open your microphone.
+Ordinary requests use the saved beatgrid and markers without sending audio. For a listening review, check the track and time ranges, then choose **Send once** or **Always allow**. The **Audio** button controls this saved permission for your account on this device. Turn it off to ask again. A review can send up to two groups of four excerpts to OpenAI, each excerpt up to 12 seconds. The assistant cannot open your microphone.
 
 The desk keeps the last 80 exchanges and your feedback in this profile for your signed-in account. **Clear chat** removes them here. Signing out hides the conversation until you sign back in. **Copy eval** puts a single exchange, its track IDs and its feedback on your clipboard. The service records the time, account and sign-in key identifier for each model request to enforce usage limits. Its usage log contains no chat text or audio.
 

@@ -27,12 +27,14 @@ export function TrackHandle({
   className,
   children,
   locked,
+  load,
 }: {
   song: Song;
   deck?: Side;
   className: string;
   children?: ReactNode;
   locked?: boolean;
+  load?: (song: Song) => void;
 }) {
   const open = useContext(OpenTrack);
   const moved = useRef(false);
@@ -56,6 +58,10 @@ export function TrackHandle({
     e.stopPropagation();
     e.preventDefault();
     if (moved.current && e.detail) return;
+    if (load && e.type === "click") {
+      if (e.detail <= 1) load(song);
+      return;
+    }
     const { left, bottom } = e.currentTarget.getBoundingClientRect();
     const at =
       e.clientX || e.clientY
@@ -68,7 +74,10 @@ export function TrackHandle({
       type="button"
       className={"bare " + className}
       draggable
-      aria-label={`Track options for ${title}${artist ? " by " + artist : ""}`}
+      aria-label={`${load ? "Smart Load" : "Track options for"} ${title}${artist ? " by " + artist : ""}`}
+      data-hint={
+        load ? "Smart Load · Right-click for track options" : undefined
+      }
       onPointerDown={(e) => {
         e.stopPropagation();
         moved.current = false;

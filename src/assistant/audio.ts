@@ -2,6 +2,7 @@ import type { Deck, Song, PhraseMarker } from "../api";
 import { phraseStart } from "../anatomy.ts";
 import { isDrop } from "../drop-timing.ts";
 import {
+  count,
   frames,
   hz,
   items,
@@ -33,6 +34,70 @@ export function beforeDrop({ song, deck }: AnalysisFile, count: number) {
     "This track does not have enough lead-in before its drop.",
   );
   return at;
+}
+
+// A placement is a DJ edit. Only a listening review can create evidence.
+export function placeDrop({ song, deck }: AnalysisFile, a: Args) {
+  only(a, "track at offsetPhrases keepOriginal");
+  requireThat(
+    (a.at != null) !== (a.offsetPhrases != null),
+    "Choose either a time or a phrase offset.",
+  );
+  requireThat(a.keepOriginal == null || typeof a.keepOriginal === "boolean");
+  const rows = song.phrases ?? [];
+  const current = song.primary_drop ?? rows.find(isDrop)?.at ?? deck.marks.drop;
+  const beat = (60 * hz) / deck.marks.bpm;
+  requireThat(
+    beat > 0 && Number.isFinite(beat) && deck.has_grid !== false,
+    "Set a beatgrid before editing the drop.",
+  );
+  const offset =
+    a.offsetPhrases == null ? undefined : count(a.offsetPhrases, -8, 8);
+  if (offset != null)
+    requireThat(
+      offset && current > 0 && current < deck.length,
+      "Choose a nonzero phrase offset from a known drop.",
+    );
+  const wanted =
+    offset == null ? frames(a.at) : Math.round(current + offset * 64 * beat);
+  requireThat(
+    wanted >= 0 && wanted < deck.length,
+    "That drop would be outside the track.",
+  );
+  // Bind to the existing frame. Recomputing a grid point in seconds can put
+  // two different markers a sample apart, or on top of a bass delay.
+  const row = rows
+    .filter((p) => Math.abs(p.at - wanted) <= beat / 16)
+    .sort((a, b) => Math.abs(a.at - wanted) - Math.abs(b.at - wanted))[0];
+  const at = row?.at ?? wanted;
+  requireThat(
+    !row || row.kind === "drop" || row.kind === "phrase",
+    "A named section already starts there. Ask before changing its type.",
+  );
+  requireThat(
+    !rows.some((p) => p !== row && p.at <= at && (p.bass_at ?? p.at) >= at),
+    "That point overlaps another marker or bass hit.",
+  );
+  const prior = rows.find((p) => p.at === current && p.kind === "drop");
+  const next: PhraseMarker = { ...row, at, kind: "drop", origin: "manual" };
+  const keep = a.keepOriginal !== false;
+  const from = current > 0 && current !== at ? current : undefined;
+  const title = "Set primary drop at " + seconds(at) + "s";
+  return {
+    action: "set_drop",
+    row,
+    next,
+    primary: true,
+    prior,
+    keep,
+    from,
+    title,
+    evidence:
+      from == null
+        ? ""
+        : (keep ? "Keep" : "Remove") + " the drop at " + seconds(from) + "s.",
+    reviewed: false,
+  };
 }
 
 export function windows(id: string, length: number, a: Args) {
@@ -71,7 +136,7 @@ export function markerChange(
   a: Args,
   heard: WindowSpec[],
 ) {
-  only(a, "track action at to kind primary evidence");
+  only(a, "track action at to kind primary evidence basis");
   const action = oneOf(a.action, ["verify", "move", "remove", "add"]);
   const rows = song.phrases ?? [];
   const at = frames(a.at);
@@ -97,11 +162,17 @@ export function markerChange(
     to < deck.length && from < deck.length,
     "That point is outside the track.",
   );
+  const reviewed = oneOf(a.basis ?? "audio", ["audio", "manual"]) === "audio";
   requireThat(
-    covered(from, song.id, heard, deck.length) &&
-      covered(to, song.id, heard, deck.length),
-    "Listen across the original and proposed times first.",
+    reviewed || action !== "verify",
+    "Verification needs audio evidence.",
   );
+  if (reviewed)
+    requireThat(
+      covered(from, song.id, heard, deck.length) &&
+        covered(to, song.id, heard, deck.length),
+      "Listen across the original and proposed times first.",
+    );
   requireThat(a.primary == null || typeof a.primary === "boolean");
   const primary =
     a.primary === true ||
@@ -113,7 +184,7 @@ export function markerChange(
       (kind === "drop" && action !== "remove" && action !== "verify"),
     "Only a new or moved drop can become primary.",
   );
-  const evidence = word(a.evidence, 500);
+  const evidence = reviewed ? word(a.evidence, 500) : "";
   const next: PhraseMarker | undefined =
     action === "remove"
       ? undefined
@@ -148,5 +219,6 @@ export function markerChange(
     to,
     title,
     evidence,
+    reviewed,
   };
 }

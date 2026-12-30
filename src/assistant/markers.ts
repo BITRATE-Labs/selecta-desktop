@@ -3,7 +3,7 @@ import { shiftMarkers, trackOverrides } from "../anatomy-edits";
 import { phraseDraft, revisePhrase, saveMarkers } from "../marker-actions";
 import { exactId } from "../rekordbox";
 import { landmarks } from "../smart-snap";
-import { markerChange, windows, type AnalysisFile } from "./audio";
+import { markerChange, placeDrop, windows, type AnalysisFile } from "./audio";
 import {
   hz,
   only,
@@ -26,7 +26,7 @@ export async function analysis(
   const t = local(desk.dir, ref),
     id = await exactId(t.id);
   desk.account.valid();
-  const { deck, ...details } = await send<
+  const data = await send<
     Pick<
       Song,
       | "analysis"
@@ -37,6 +37,8 @@ export async function analysis(
     > & { deck: Deck }
   >("analysis", { id, library: true });
   desk.account.valid();
+  requireThat(data?.deck, "The desk could not read this track’s analysis.");
+  const { deck, ...details } = data;
   const song = local(desk.dir, ref);
   requireThat(song.path === t.path && deck.id === id && deck.length > 0, stale);
   return { song: { ...song, id, ...details, marks: deck.marks }, deck };
@@ -104,6 +106,19 @@ export function markerTools(desk: Desk) {
     }
     if (tool === "listen") {
       const clips = windows(id, deck.length, a);
+      requireThat(
+        clips.every(
+          (clip, n) =>
+            ![...heard, ...clips.slice(0, n)].some(
+              (old) =>
+                old.id === clip.id &&
+                Math.min(clip.at + clip.length, old.at + old.length) -
+                  Math.max(clip.at, old.at) >=
+                  Math.min(clip.length, old.length) * 0.8,
+            ),
+        ),
+        "This passage was already requested. Use the existing evidence.",
+      );
       const ranges = clips.map(
         (c) => seconds(c.at) + "s to " + seconds(c.at + c.length) + "s",
       );
@@ -113,7 +128,7 @@ export function markerTools(desk: Desk) {
         lines: [
           nameOf(song),
           ...ranges,
-          "Only these sections go to OpenAI for this step.",
+          "Always allow also covers future excerpts on this account. Turn Audio off to ask again.",
         ],
       });
       requireThat(
@@ -130,10 +145,11 @@ export function markerTools(desk: Desk) {
         clips,
       };
     }
-    requireThat(
-      inspected.get(id) === revision(file),
-      "Inspect the current markers first.",
-    );
+    if (tool !== "set_drop")
+      requireThat(
+        inspected.get(id) === revision(file),
+        "Inspect the current markers first.",
+      );
     const finding = (
       point: NonNullable<Song["phrases"]>[number],
       evidence: string,
@@ -158,11 +174,9 @@ export function markerTools(desk: Desk) {
       );
       return { result: { reviewed: reviews.map((r) => r.at) }, reviews };
     }
-    const { action, row, next, primary, title, evidence } = markerChange(
-      file,
-      a,
-      heard,
-    );
+    const placement = tool === "set_drop" ? placeDrop(file, a) : undefined;
+    const { action, row, next, primary, title, evidence, reviewed } =
+      placement ?? markerChange(file, a, heard);
     if (action === "verify")
       return {
         result: { reviewed: seconds(row!.at) },
@@ -181,7 +195,26 @@ export function markerTools(desk: Desk) {
       trackOverrides(song, drop, (60 * hz) / bpm),
       drop,
     );
-    let change = revisePhrase(draft, row, next, primary);
+    if (
+      placement &&
+      placement.from == null &&
+      placement.prior &&
+      song.primary_drop === next?.at
+    )
+      return {
+        result: { unchanged: true, primaryDrop: seconds(placement.prior.at) },
+      };
+    let base = draft;
+    if (placement?.from != null) {
+      const { prior, keep, from } = placement;
+      const original = prior ?? {
+        at: from,
+        kind: "drop" as const,
+        origin: "manual" as const,
+      };
+      base = revisePhrase(draft, prior, keep ? original : undefined);
+    }
+    let change = revisePhrase(base, row, next, primary);
     if (row && next && row.at !== next.at) {
       const rows = song.phrases ?? [];
       const shifted = shiftMarkers(
@@ -195,20 +228,21 @@ export function markerTools(desk: Desk) {
       requireThat(shifted, "Keep this marker between the adjacent sections.");
       change = revisePhrase(shifted, { ...row, at: next.at }, next, primary);
     }
-    const lines = [nameOf(song), evidence];
-    if (row?.bass_at != null)
+    const lines = [nameOf(song), evidence].filter(Boolean);
+    if (row?.bass_at != null && row.bass_at !== next?.bass_at)
       lines.push(
         next?.bass_at != null
           ? `Bass moves to ${seconds(next.bass_at)}s`
           : "This removes the bass marker too.",
       );
-    if (change.primary !== draft.primary)
+    if (!placement && change.primary !== draft.primary)
       lines.push(
         change.primary == null
           ? "Clear the primary drop."
           : "Set this as the primary drop.",
       );
-    await approve({ kind: next ? "change" : "delete", title, lines });
+    const removing = !next || (placement?.from != null && !placement.keep);
+    await approve({ kind: removing ? "delete" : "change", title, lines });
     requireThat(
       revision(await analysis(desk, a.track)) === revision(file),
       stale,
@@ -233,16 +267,44 @@ export function markerTools(desk: Desk) {
     const changed = edited.song.phrases?.find(
       (p) => next && p.at === next.at && p.kind === next.kind,
     );
+    const hasOriginal =
+      placement?.from != null &&
+      edited.song.phrases?.some(
+        (p) => p.at === placement.from && p.kind === "drop",
+      );
+    requireThat(
+      (next
+        ? changed
+        : !edited.song.phrases?.some(
+            (p) => p.at === row?.at && p.kind === row?.kind,
+          )) &&
+        (!primary || edited.song.primary_drop === next?.at) &&
+        (placement?.from == null || !!hasOriginal === placement.keep),
+      "The saved markers differ from the requested edit. Check the track or use Undo.",
+    );
+    const savedEdit = receipt(title + " · " + nameOf(song));
     return {
-      ...receipt(title + " · " + nameOf(song)),
-      reviews: changed
-        ? [
-            {
-              ...finding(changed, evidence),
-              key: reviewKey(edited.deck, changed),
-            },
-          ]
-        : undefined,
+      ...savedEdit,
+      result: {
+        ...savedEdit.result,
+        saved: true,
+        ...(placement && {
+          previousPrimaryDrop:
+            placement.from == null ? undefined : seconds(placement.from),
+          savedPrimaryDrop: seconds(placement.next.at),
+          originalKept: !!hasOriginal,
+          reusedMarker: placement.row?.kind,
+        }),
+      },
+      reviews:
+        changed && reviewed
+          ? [
+              {
+                ...finding(changed, evidence),
+                key: reviewKey(edited.deck, changed),
+              },
+            ]
+          : undefined,
     };
   };
 }

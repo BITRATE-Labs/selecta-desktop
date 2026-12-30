@@ -60,7 +60,8 @@ export const scene =
           const d=snap.view.board.decks[action.side];
           if(!req.approved||d.id!==action.id||d.rev!==action.rev)throw Error("Stale edit");
           if(action.op==="seek")d.pos=action.value;
-          if(action.op==="align_point")d.playing=true;
+          if(action.op==="align_point"||action.op==="play")d.playing=true;
+          if(action.op==="pause")d.playing=false;
         }
         snap.token++;
         return {ok:true};

@@ -26,7 +26,7 @@ export async function checkClear(desk) {
   await size(760, 432);
   await until("report('.askPanel').bottom <= 432");
   const trash = await e("report(" + JSON.stringify(clearChat) + ")");
-  const close = await e("report('.askHeader button:last-child')");
+  const close = await e("report('.askHeader > button:last-child')");
   const panel = await e("report('.askPanel')");
   assert.ok(trash.width >= 32 && trash.height >= 32);
   assert.equal(trash.y, close.y);

@@ -14,8 +14,27 @@ import {
 import { Directory, visible } from "../src/assistant/library.ts";
 import { buildSet, recommendTracks } from "../src/assistant/sets.ts";
 import { connections } from "../src/assistant/rehearsals.ts";
-import { exchange, runTurn, Declined } from "../src/assistant/turn.ts";
-import { beforeDrop, markerChange, windows } from "../src/assistant/audio.ts";
+import {
+  exchange,
+  runTurn,
+  Declined,
+  toolNames,
+  displayCards,
+  listeningRequest,
+  stepIssue,
+} from "../src/assistant/turn.ts";
+import {
+  permission,
+  automatic,
+  readable,
+} from "../src/assistant/permissions.ts";
+import { compareDrops, dropPositions } from "../src/assistant/timing.ts";
+import {
+  beforeDrop,
+  markerChange,
+  placeDrop,
+  windows,
+} from "../src/assistant/audio.ts";
 import { Changes } from "../src/assistant/events.ts";
 import { evaluation, grade } from "../src/assistant/eval.ts";
 import { scoreSet } from "./assistant-score.mjs";
@@ -562,6 +581,321 @@ function session(steps) {
     },
   };
 }
+test("promote an existing phrase at the exact frame and keep the original drop with its delayed bass", () => {
+  const f = file();
+  const original = f.song.phrases[1];
+  const earlier = Math.round(original.at - (64 * 60 * hz) / 174) - 1;
+  const existing = { at: earlier, kind: "phrase", origin: "detected" };
+  f.song.phrases.splice(1, 0, existing);
+  f.song.primary_drop = original.at;
+  const change = placeDrop(f, { offsetPhrases: -1 });
+  assert.equal(change.from, original.at);
+  assert.equal(change.row, existing);
+  assert.equal(change.prior, original);
+  assert.equal(change.keep, true);
+  assert.equal(change.reviewed, false);
+  assert.deepEqual(change.next, {
+    at: earlier,
+    kind: "drop",
+    origin: "manual",
+  });
+  assert.equal(placeDrop(f, { at: earlier / hz + 0.005 }).next.at, earlier);
+  assert.throws(() => placeDrop(f, { at: 37 }), /named section/);
+  assert.throws(() => placeDrop(f, { at: 61 }), /overlaps/);
+  assert.throws(() => placeDrop(f, { at: 98, offsetPhrases: 1 }), /either/);
+  assert.throws(() => placeDrop(f, { offsetPhrases: -3 }), /outside/);
+  assert.throws(() => placeDrop(f, { offsetPhrases: 0 }), /nonzero/);
+  const manual = markerChange(
+    f,
+    { action: "move", at: 60, to: 70, basis: "manual" },
+    [],
+  );
+  assert.equal(manual.reviewed, false);
+  assert.equal(manual.next.bass_at, 72 * hz);
+  assert.throws(
+    () => markerChange(f, { action: "verify", at: 60, basis: "manual" }, []),
+    /evidence/,
+  );
+});
+
+test("compare signed offsets and cue simultaneous drops at different speeds", () => {
+  const a = {
+    deck: 2,
+    position: 48 * hz,
+    drop: 80 * hz,
+    sourceBpm: 120,
+    tempo: 120,
+    playing: true,
+  };
+  const b = {
+    deck: 3,
+    position: 35 * hz,
+    drop: 100 * hz,
+    sourceBpm: 60,
+    tempo: 120,
+    playing: true,
+  };
+  const diff = compareDrops([a, b]);
+  assert.equal(diff[1].laterThanFirstBeats, 1);
+  assert.equal(diff[1].laterThanFirstSeconds, 0.5);
+  const positions = dropPositions([a, b], 1);
+  assert.deepEqual(positions, [48 * hz, 36 * hz]);
+  assert.equal(
+    compareDrops([a, { ...b, position: positions[1] }])[1].laterThanFirstBeats,
+    0,
+  );
+  assert.equal(
+    compareDrops([{ ...a, position: 81 * hz }])[0].secondsToDrop,
+    -1,
+  );
+  assert.throws(() => dropPositions([a, b], 2), /deck 3/i);
+  assert.throws(() => compareDrops([{ ...a, sourceBpm: 0 }]), /tempo/);
+});
+
+test("ordinary edits cannot send audio, replay seeks or promote passive references to cards", async () => {
+  for (const text of [
+    "Cue the drop",
+    "Are we off by one?",
+    "Place them instead of trying to send the audio",
+    "Don't listen, move the drop",
+  ])
+    assert.equal(listeningRequest(text), false);
+  for (const text of [
+    "Listen to the track",
+    "Verify the markers by ear",
+    "Review a drop on deck 1",
+  ])
+    assert.equal(listeningRequest(text), true);
+  const { host, requests } = session([
+    { tool: "search", args: {} },
+    { tool: "listen", args: { track: "t1", starts: [60] } },
+    { tool: "control", args: { action: "seek", deck: 2, value: 24 } },
+    { tool: "control", args: { value: 24, deck: 2, action: "seek" } },
+    { reply: "Moved.", tracks: ["t1"] },
+  ]);
+  const row = exchange("Just cue the second deck without audio");
+  let performed = 0;
+  host.perform = async (tool) => {
+    assert.equal(tool, "control");
+    performed++;
+    return { result: { moved: true }, receipt: "Moved deck 2" };
+  };
+  await runTurn(host, row, [], []);
+  assert.equal(performed, 1);
+  assert.equal(
+    requests.some((r) => r.body.tools.listen || r.clips.length),
+    false,
+  );
+  assert.match(requests.at(-1).body.results[1].result.error, /No listening/);
+  assert.deepEqual(displayCards(row), []);
+  assert.deepEqual(
+    displayCards({ ...row, tools: ["search"], actions: [] }),
+    row.cards,
+  );
+  assert.deepEqual(
+    displayCards({ ...row, tools: ["inspect"], actions: [] }),
+    [],
+  );
+  assert.deepEqual(displayCards({ ...row, tools: ["show_tracks"] }), row.cards);
+});
+test("stop at two batches, classify model failures and preserve finished moves", async () => {
+  const { host, requests } = session(
+    [1, 2, 3]
+      .map((n) => ({ tool: "listen", args: { track: "t1", starts: [n * 10] } }))
+      .concat({ reply: "OK", tracks: [] }),
+  );
+  host.perform = async (_, args) => ({
+    result: {},
+    clips: windows("a", 60 * hz, args),
+  });
+  await runTurn(host, exchange("Listen to distant passages"), [], []);
+  assert.equal(requests.filter((r) => r.clips.length).length, 2);
+  assert.equal(requests.at(-1).body.tools.listen, undefined);
+  assert.match(requests.at(-1).body.results[2].result.error, /No more audio/);
+  assert.match(stepIssue(new Error("Incomplete step")), /incomplete reply/);
+  assert.match(stepIssue(new Error("HTTP 429")), /usage limit/);
+  assert.ok(!stepIssue(new Error("secret name")).includes("secret name"));
+  const next = session([
+    { tool: "control", args: { deck: 1, action: "pause" } },
+  ]).host;
+  const row = exchange("Pause deck 1");
+  next.perform = async () => {
+    next.step = async () => {
+      throw Error("timeout");
+    };
+    return { result: { ok: true }, receipt: "Paused deck 1" };
+  };
+  await assert.rejects(runTurn(next, row, [], []), /timed out/);
+  assert.deepEqual(row.actions, ["Paused deck 1"]);
+});
+
+test("automatic assistant control covers routine operations and keeps sensitive approvals", () => {
+  for (const invalid of [
+    null,
+    undefined,
+    {},
+    true,
+    "full",
+    "automatic",
+    "AUTO",
+  ])
+    assert.equal(permission(invalid), "ask");
+  for (const mode of ["off", "ask", "auto"]) {
+    for (const tool of [...toolNames, "unknown"]) {
+      for (const kind of ["audio", "delete", "share"])
+        assert.equal(automatic(mode, tool, { action: "add" }, kind), false);
+    }
+    for (const action of [
+      "play",
+      "pause",
+      "seek",
+      "return_cue",
+      "unload",
+      "pitch",
+      "low",
+      "mid",
+      "high",
+      "trim",
+      "sync",
+      "fader",
+    ])
+      assert.equal(
+        automatic(mode, "control", { action }, "live"),
+        mode === "auto",
+      );
+    for (const tool of ["align", "drops", "bass_swap", "auto_mix", "load"])
+      assert.equal(automatic(mode, tool, {}, "live"), mode === "auto");
+    for (const tool of ["load", "queue", "metadata", "set_drop"])
+      assert.equal(automatic(mode, tool, {}, "change"), mode === "auto");
+    for (const action of [
+      "add",
+      "move",
+      "rename",
+      "create",
+      "rename_folder",
+      "create_folder",
+      "substitute",
+      "reorder",
+    ])
+      assert.equal(
+        automatic(mode, "playlist", { action }, "change"),
+        mode === "auto",
+      );
+  }
+  for (const action of ["remove", "delete", "delete_folder", "unknown"])
+    assert.equal(automatic("auto", "playlist", { action }, "change"), false);
+  for (const tool of [
+    "friend",
+    "friend_access",
+    "share_track",
+    "cloud_playlists",
+    "transfer",
+    "listen",
+    "setting",
+    "unknown",
+  ])
+    assert.equal(automatic("auto", tool, { action: "add" }, "change"), false);
+  for (const [tool, args, ok] of [
+    ["friend", { action: "accept" }, true],
+    ["friend", { action: "request" }, true],
+    ["friend", { action: "remove" }, false],
+    ["friend_access", { action: "set", mode: "browse" }, false],
+    ["cloud_playlists", { action: "sync" }, true],
+    ["cloud_playlists", { action: "share" }, false],
+    ["transfer", { action: "download" }, true],
+    ["transfer", { action: "upload" }, true],
+    ["transfer", { action: "follow" }, false],
+    ["marker", { action: "add" }, true],
+    ["marker", { action: "move" }, true],
+    ["marker", { action: "remove" }, false],
+    ["setting", { key: "smart_load" }, true],
+    ["setting", { key: "live_eject" }, false],
+    ["setting", { key: "assistant-control" }, false],
+  ])
+    assert.equal(automatic("auto", tool, args, "change"), ok);
+  assert.equal(
+    automatic("auto", "control", { action: "unknown" }, "live"),
+    false,
+  );
+});
+
+test("Off limits advertised tools and stops model-supplied writes before dispatch", async () => {
+  for (const [tool, action, permitted] of [
+    ["drops", "cue", "compare"],
+    ["friend_access", "set", "list"],
+    ["transfer", "upload", "status"],
+    ["share_track", "share", "list"],
+    ["cloud_playlists", "sync", "contents"],
+  ]) {
+    assert.equal(readable(tool, { action: permitted }), true);
+    assert.equal(readable(tool, { action }), false);
+    assert.equal(readable(tool, { action: [permitted] }), false);
+  }
+  const attempts = [
+    { tool: "load", args: { tracks: ["t1"] } },
+    { tool: "setting", args: { key: "assistant-control", value: "auto" } },
+    { tool: "control", args: { action: "play", deck: 1, approved: true } },
+    { tool: "transfer", args: { action: "upload" } },
+    { tool: "listen", args: { track: "t1", starts: [0] } },
+    { tool: "share_track", args: { action: "revoke" } },
+    { tool: "cloud_playlists", args: { action: "share" } },
+  ];
+  const { host, requests } = session([
+    ...attempts,
+    { reply: "Read only.", tracks: [] },
+  ]);
+  host.permission = "off";
+  await runTurn(host, exchange("Look around"), [], []);
+  const { tools, results } = requests.at(-1).body;
+  assert.deepEqual(Object.keys(tools).sort(), [
+    "build_set",
+    "cloud_playlists",
+    "contents",
+    "desk",
+    "drops",
+    "friend_access",
+    "inspect",
+    "people",
+    "playlists",
+    "recommend",
+    "search",
+    "settings",
+    "share_track",
+    "show_tracks",
+    "transfer",
+    "vault",
+  ]);
+  assert.equal(results.length, attempts.length);
+  for (const { result } of results)
+    assert.match(result.error, /control is off/i);
+});
+
+test("automatic permission still uses the signed-in authorization path", async () => {
+  const { host } = session([
+    { tool: "control", args: { deck: 1, action: "pause" } },
+    { tool: "share_track", args: { action: "share" } },
+    { reply: "Done", tracks: [] },
+  ]);
+  host.permission = "auto";
+  const checks = [];
+  host.perform = async (tool, _args, approve) => {
+    await approve({
+      kind: tool === "control" ? "live" : "share",
+      title: "Control",
+      lines: [],
+    });
+    return { result: { ok: true } };
+  };
+  host.propose = async (choice, automatic) => {
+    checks.push([choice.kind, automatic]);
+  };
+  await runTurn(host, exchange("Pause and share"), [], []);
+  assert.deepEqual(checks, [
+    ["live", true],
+    ["share", false],
+  ]);
+});
+
 test("a bounded model turn shows real cards, respects a long gap and exports a graded interaction", async () => {
   const { host, requests } = session([
     { tool: "search", args: { query: "exercise" } },

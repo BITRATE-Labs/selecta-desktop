@@ -3,6 +3,7 @@ import { validFindings } from "./findings";
 import type { Status } from "../selecta-account";
 import { send } from "../api";
 import { localStorage } from "../window-storage";
+import { permission, type Permission } from "./permissions";
 import { check, type Exchange, type Request, type Response } from "./turn";
 
 type Session = { member: string; scopes: string[] };
@@ -73,6 +74,51 @@ export function account(owner: Session, signal: AbortSignal) {
   };
 }
 export type Account = ReturnType<typeof account>;
+
+const controlKey = (member: string) => "selecta-assistant-control-v1:" + member;
+export function controlMode(member: string): Permission {
+  try {
+    return permission(localStorage.getItem(controlKey(member)));
+  } catch {
+    return "ask";
+  }
+}
+export function saveControl(owner: Session, mode: Permission) {
+  if (owner !== session) return false;
+  const name = controlKey(owner.member);
+  try {
+    if (mode === "ask") localStorage.removeItem(name);
+    else localStorage.setItem(name, mode);
+    return true;
+  } catch {
+    // Avoid restoring a previous Auto-allow choice when storage is full.
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      /* Storage unavailable. */
+    }
+    return false;
+  }
+}
+
+const audioKey = (member: string) => "selecta-assistant-audio-v1:" + member;
+export function allowsAudio(member: string) {
+  try {
+    return localStorage.getItem(audioKey(member)) === "allow";
+  } catch {
+    return false;
+  }
+}
+export function saveAudio(owner: Session, allowed: boolean) {
+  if (owner !== session) return false;
+  try {
+    if (allowed) localStorage.setItem(audioKey(owner.member), "allow");
+    else localStorage.removeItem(audioKey(owner.member));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const key = (member: string) => "selecta-assistant-v1:" + member;
 export const retain = (rows: Exchange[]) => rows.slice(-80);

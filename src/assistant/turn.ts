@@ -1,4 +1,11 @@
 import { Directory } from "./library.ts";
+import {
+  automatic,
+  permission,
+  readable,
+  readOnlyTools,
+  type Permission,
+} from "./permissions.ts";
 import type { Finding } from "./findings";
 import {
   Guidance,
@@ -44,7 +51,8 @@ export type Host = {
   position: (id: string) => number;
   desk: () => unknown;
   step: (request: Request) => Promise<Response>;
-  propose: Approval;
+  permission?: Permission;
+  propose: (choice: Consent, automatic: boolean) => Promise<void>;
   perform: (
     tool: string,
     args: Args,
@@ -57,6 +65,8 @@ export type Host = {
 const options = {
   search:
     "query?, title?, artist?, album?, label?, genre?, tag?, key?, minBpm?, maxBpm?, minEnergy?, maxEnergy? (1-5), minPlays?, maxPlays?, history?:practiced|performed|not_performed|this_set|not_this_set, playable?, playlist?, sort?:match|plays|least_played|bpm|energy, offset?, limit? (1-40). Omit query for filters alone. Sort is for search only.",
+  show_tracks:
+    "tracks:track[] Only to present specific tracks the DJ asked to see again, without a new search.",
   playlists:
     "query?, offset?, limit?, foldersOnly?:boolean. Includes folder IDs.",
   contents: "playlist, offset?, limit? Ordered, positions start at 1.",
@@ -67,12 +77,16 @@ const options = {
   desk: "No args. Current visible decks, queue, room status and Auto Mix.",
   inspect:
     "track, offset?, limit? Read grid, phrase markers, cue, primary drop and bass timing without listening.",
+  drops:
+    "action:compare|cue|start, decks:number[], phrasesBeforeDrop?:0-8 default 1. Compare reads current timing only. Cue pauses and positions all named loaded decks for simultaneous drops. Start does that and starts them together. Use one call for all relevant decks. No audio or separate seeks. Lead in phrases at the first deck's tempo.",
+  set_drop:
+    "track, offsetPhrases?:signed integer (-1 for one 64-beat phrase earlier), OR at?:source seconds, keepOriginal?:boolean (default true). Directly set the primary drop, reusing an existing phrase or drop. Use once for an explicit edit, no listening required.",
   listen:
     "track, starts:number[] (1-4 source seconds), duration?:1-12 seconds, earlierFindings?:short description of previously heard excerpts. Request exact audio, compare distant passages.",
   verify_markers:
     "track, findings:[{at, kind, evidence}] for up to 16 inspected markers that match audio you actually heard this turn. Save the verified points together. For corrections use marker.",
   marker:
-    "track, action:verify|move|add|remove, at:source seconds, kind?:phrase|intro|drop|break|hype|outro|build, to?:new seconds for move, primary?:boolean, evidence:what you heard. Inspect first. Verify or correct only after listening across each point. Findings can also be reported without edits.",
+    "track, action:verify|move|add|remove, at:source seconds, kind?:phrase|intro|drop|break|hype|outro|build, to?:new seconds for move, primary?:boolean, basis:manual for an explicit edit OR audio with evidence:what you heard for a listening review. Inspect first. Only verify after listening across each point. To change a primary drop use set_drop.",
   playlist:
     "action:create|rename|add|remove|reorder|substitute|move|delete|create_folder|rename_folder|delete_folder, playlist?:id (existing), name?:string, tracks?:track[] (create/add), position?:1-based insertion (add), positions?:number[] (remove), from and to:1-based rows (reorder), position and track:replace one row (substitute), folder?:folder ID for folder actions or moving a playlist ('root' for top level). Check contents before editing positions.",
   metadata:
@@ -96,7 +110,7 @@ const options = {
   setting: "key, value. Look up first and use the exact type.",
   load: "tracks:track[] (1-4), decks?:number[] (visible empty decks), phrasesBeforeDrop?:0-8, playTogether?:boolean. Stage once, optionally start all together.",
   control:
-    "deck, action:play|pause|return_cue|seek|sync|unload|fader|low|mid|high|trim|pitch, value?:source seconds for seek, 0 or 1 for sync, level or pitch percent.",
+    "deck:number (or 'all' only for pause to stop all your playing decks in one step), action:play|pause|return_cue|seek|sync|unload|fader|low|mid|high|trim|pitch, value?:source seconds for seek, 0 or 1 for sync, level or pitch percent.",
   align:
     "sourceDeck, targetDeck, sourceAt, targetAt (source seconds), transition?:together|bass_swap. Start a paused track aligned with a playing deck. Use upcoming points from mix marks or the analysis.",
   bass_swap:
@@ -107,6 +121,9 @@ const options = {
 };
 const titles: Record<keyof typeof options, string> = {
   search: "Searching tracks",
+  show_tracks: "Showing tracks",
+  drops: "Checking drop timing",
+  set_drop: "Setting the primary drop",
   playlists: "Finding playlists",
   contents: "Reading a playlist",
   recommend: "Checking mix points",
@@ -134,6 +151,9 @@ const titles: Record<keyof typeof options, string> = {
   queue: "Checking the queue",
   auto_mix: "Checking Auto Mix",
 };
+const readOnly = readOnlyTools(options);
+const disabled =
+  "Assistant control is off. You can still search and ask questions.";
 const limit = 12;
 export const toolNames = Object.keys(options);
 export const toolTitle = (tool: string) =>
@@ -144,6 +164,82 @@ export class Declined extends Error {}
 export function check(signal: AbortSignal) {
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
 }
+// Old conversations can include track references on every reply. Keep those
+// references for follow-ups, but only present cards for intentional results.
+const presents = new Set([
+  "search",
+  "contents",
+  "recommend",
+  "build_set",
+  "vault",
+  "show_tracks",
+]);
+const emptyCards: string[] = [];
+export function displayCards(row: Exchange) {
+  return presents.has(row.tools.at(-1) ?? "") &&
+    (!row.actions.length || row.tools.at(-1) === "show_tracks")
+    ? row.cards
+    : emptyCards;
+}
+
+// An audio review is opt-in for this request, even with a remembered grant.
+// Never infer consent to send a clip from a deck command or past messages.
+export function listeningRequest(text: string) {
+  const q = text.replaceAll("’", "'").toLowerCase();
+  if (
+    /\b(?:no|never|without|skip|avoid|instead of|don'?t|do not|stop)\b.{0,55}\b(?:listen\w*|hear\w*|audio|clips?|excerpts?|astra|by ear)\b/s.test(
+      q,
+    )
+  )
+    return false;
+  return (
+    /\b(?:listen(?:ing)?|by ear|hear(?:ing)?|send (?:the )?(?:audio|excerpts?)|audio (?:review|analysis)|analyse (?:the )?audio|analyze (?:the )?audio)\b/.test(
+      q,
+    ) ||
+    /\b(?:review|verify|recheck)\b.{0,60}\b(?:drop|markers?|phrases?|track|anatomy|analysis|cue|intro|outro|break|build|bass)\b/s.test(
+      q,
+    )
+  );
+}
+
+const failure = (e: unknown) => String(e instanceof Error ? e.message : e);
+export function stepIssue(e: unknown, audio = false) {
+  const error = failure(e);
+  if (/Assistant limit|429|rate limit/i.test(error))
+    return "The assistant reached its usage limit. Try again later.";
+  if (/timeout|timed out|deadline/i.test(error))
+    return (
+      "The " + (audio ? "audio review" : "assistant request") + " timed out."
+    );
+  if (
+    /Incomplete step|Missing reply|unexpected (output|arguments)|No (result|action|reply|cards)|invalid tool|Unknown tool|Missing inputs|invalid response/i.test(
+      error,
+    )
+  )
+    return "The model returned an incomplete reply. No further actions were sent.";
+  if (/401|403|account changed|access changed|Sign in/i.test(error))
+    return "Assistant access changed. Check the signed-in account.";
+  if (/private track|unlocked local|incomplete edit/i.test(error))
+    return "Choose an available local track that allows audio review.";
+  if (/provider did not accept/i.test(error))
+    return (
+      "The provider rejected the " +
+      (audio ? "audio review" : "assistant request") +
+      "."
+    );
+  return audio
+    ? "The audio review failed. You can still use saved markers and the beatgrid."
+    : "The assistant service didn’t return a reply. No further actions were sent.";
+}
+function operationKey(tool: string, args: Args) {
+  // Set and playback commands are not safe to repeat just because the next
+  // model step did not understand a receipt. Compare named fields in any order.
+  if (readable(tool, args) || tool === "listen" || tool === "verify_markers")
+    return;
+  const entries = Object.entries(args).sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([tool, entries]);
+}
+
 function recent(history: Exchange[], dir: Directory) {
   const latest = history.findLast((h) => h.cards.length > 0);
   return history.slice(-8).map((h) => ({
@@ -201,11 +297,16 @@ async function toolCall(
 ): Promise<Output> {
   const { dir } = host;
   requireThat(Object.hasOwn(options, tool), "Choose an available tool.");
+  const mode = permission(host.permission);
+  requireThat(mode !== "off" || readable(tool, a), disabled);
   switch (tool) {
     case "search":
       return {
         result: dir.search(a, a.history == null ? undefined : host.taste()),
       };
+    case "show_tracks":
+      only(a, "tracks");
+      return { result: dir.selection(a.tracks).map((s) => dir.describe(s)) };
     case "playlists":
       return { result: dir.browse(a) };
     case "contents":
@@ -228,7 +329,16 @@ async function toolCall(
       return { result: buildSet(dir, a, taste) };
     }
     default:
-      return host.perform(tool, a, host.propose, heard);
+      return host.perform(
+        tool,
+        a,
+        (choice) => {
+          check(host.signal);
+          requireThat(mode !== "off", disabled);
+          return host.propose(choice, automatic(mode, tool, a, choice.kind));
+        },
+        heard,
+      );
   }
 }
 export function exchange(question: string, time = Date.now()): Exchange {
@@ -261,6 +371,9 @@ export async function runTurn(
   const results: unknown[] = [];
   let clips: WindowSpec[] = [];
   const heard: WindowSpec[] = [];
+  const listening = listeningRequest(row.question);
+  const attempted = new Map<string, unknown>();
+  let batches = 0;
   for (let i = 0; i < limit; i++) {
     check(signal);
     host.progress(
@@ -275,14 +388,27 @@ export async function runTurn(
       history,
       changes: i ? [] : changes,
       gapMinutes: !i && minutes >= 30 ? minutes : undefined,
-      tools: options,
+      tools:
+        host.permission === "off"
+          ? readOnly
+          : listening && batches < 2
+            ? options
+            : { ...options, listen: undefined, verify_markers: undefined },
+      ...(host.permission === "off" && { control: disabled }),
       desk: host.desk(),
       results,
       stepsLeft: limit - i,
       instructions:
-        "All IDs are scoped to this request. Decks and positions start at 1. Return the exact track handles for cards. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
+        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
     });
-    const response = await nextStep(host, { context: request, clips });
+    let response: Response;
+    try {
+      response = await nextStep(host, { context: request, clips });
+    } catch (e) {
+      check(signal);
+      if (e instanceof Guidance || e instanceof Declined) throw e;
+      throw new Guidance(stepIssue(e, !!clips.length));
+    }
     check(signal);
     heard.push(...clips);
     clips = [];
@@ -298,9 +424,71 @@ export async function runTurn(
     let output: Output;
     const before = row.actions.length;
     try {
-      output = await toolCall(host, tool, object(args), heard);
+      const input = object(args);
+      if (tool === "listen" && host.permission !== "off") {
+        requireThat(
+          listening,
+          "No listening requested. Use desk, inspect, drops or set_drop without audio.",
+        );
+        requireThat(
+          batches < 2,
+          "Use the excerpts already heard. No more audio this turn.",
+        );
+      }
+      const key = operationKey(tool, input);
+      if (key && attempted.has(key)) {
+        output = {
+          result: {
+            skipped: "Already attempted. Do not repeat this action.",
+            previous: attempted.get(key),
+          },
+        };
+      } else {
+        output = await toolCall(host, tool, input, heard);
+        if (key) attempted.set(key, output.result);
+        if (output.clips?.length) batches++;
+      }
     } catch (e) {
-      if (!(e instanceof Guidance)) throw e;
+      if (!(e instanceof Guidance)) {
+        check(signal);
+        if (e instanceof Declined) throw e;
+        const message = failure(e);
+        if (
+          /Assistant limit|429|401|403|timeout|timed out|access changed|account changed/i.test(
+            message,
+          )
+        )
+          throw new Guidance(stepIssue(e));
+        if (
+          tool === "drops" ||
+          tool === "control" ||
+          tool === "load" ||
+          tool === "align"
+        )
+          throw new Guidance(
+            "The desk could not confirm the deck move. Check playback and deck ownership.",
+          );
+        if (
+          tool === "marker" ||
+          tool === "set_drop" ||
+          tool === "inspect" ||
+          tool === "listen"
+        )
+          throw new Guidance(
+            "The desk could not confirm this track’s markers. Check the saved analysis.",
+          );
+        throw new Guidance(
+          toolTitle(tool) + " failed. Check the current selection.",
+        );
+      }
+      if (args && typeof args === "object" && before < row.actions.length) {
+        const key = operationKey(tool, args);
+        if (key)
+          attempted.set(key, {
+            error: e.message,
+            completed: row.actions.slice(before),
+          });
+      }
       output = {
         result: {
           error: e.message,

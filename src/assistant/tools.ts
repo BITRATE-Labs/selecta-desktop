@@ -5,9 +5,10 @@ import { collection, deskSummary, taste, type State, type Desk } from "./desk";
 import { markerTools } from "./markers";
 import { editList, editMetadata } from "./edits";
 import { settingTools } from "./settings";
-import { autoMix, control, load, mix } from "./play";
+import { autoMix, control, drops, load, mix } from "./play";
 import { account, type Account, type useAssistantSession } from "./session";
-import type { Host } from "./turn";
+import type { Approval, Host } from "./turn";
+import type { Permission } from "./permissions";
 import { Guidance } from "./input";
 import { peopleTools } from "./people";
 import { vaultTools } from "./vault";
@@ -41,9 +42,10 @@ export function connect(
   read: () => State,
   signal: AbortSignal,
   progress: Host["progress"],
-  propose: Host["propose"],
+  propose: Approval,
   record: (action: string) => void,
   links: string[] = [],
+  permission: Permission = "ask",
 ): Host {
   const user = account(owner, signal);
   let recent: ReturnType<typeof recentLoads> | undefined;
@@ -60,9 +62,10 @@ export function connect(
     signal,
     step: user.step,
     progress,
-    propose: async (choice) => {
+    permission,
+    propose: async (choice, automatic) => {
       user.valid();
-      await propose(choice);
+      if (!automatic) await propose(choice);
       user.valid();
       if (!(await user.access()))
         throw new Guidance("Access changed. Sign in to Selecta again.");
@@ -93,6 +96,7 @@ export function connect(
         case "inspect":
         case "listen":
         case "verify_markers":
+        case "set_drop":
         case "marker":
           return markers(tool, a, approve, heard);
         case "playlist":
@@ -119,6 +123,8 @@ export function connect(
           return playlists(a, approve);
         case "control":
           return control(desk, a, approve);
+        case "drops":
+          return drops(desk, a, approve);
         case "load":
           return load(desk, a, approve);
         case "align":

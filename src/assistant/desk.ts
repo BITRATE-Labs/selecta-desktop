@@ -1,5 +1,5 @@
 import type { Side, Song, Library, Snapshot } from "../api";
-import { blank, external, mayUse } from "../api";
+import { blank, bpm, external, mayUse } from "../api";
 import { libraryIndex } from "../library-parts";
 import { onMaster } from "../silence-rule";
 import { queueKey } from "../smart-load";
@@ -93,6 +93,9 @@ export function deskSummary({ read, dir }: Desk) {
     decks: shown.map((i) => {
       const d = s.view.board.decks[i];
       const t = index.track(d.id);
+      const song = state.songs[i];
+      const drop =
+        (song?.id === d.id ? song.primary_drop : undefined) ?? d.marks.drop;
       return {
         deck: i + 1,
         track: t ? dir.describe(t) : d.id === blank ? null : "unavailable",
@@ -102,6 +105,12 @@ export function deskSummary({ read, dir }: Desk) {
         ...(t
           ? {
               position: seconds(d.pos),
+              tempo:
+                !d.no_tempo && d.marks.bpm > 0
+                  ? bpm(s.view.board, i)
+                  : undefined,
+              primaryDrop: drop > 0 ? seconds(drop) : undefined,
+              looping: d.loop_out > d.loop_in,
               duration: seconds(d.length),
               fader: d.fader,
               bass: d.low,
@@ -128,7 +137,13 @@ export const receipt = (text: string) => ({
   receipt: text,
 });
 export async function refresh(desk: Desk) {
+  const previous = desk.read().lib;
   await desk.read().reload();
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  desk.account.valid();
+  // reload queues a render. Reading the old catalog here can lose the undo
+  // row or the marker changes needed by the next step.
+  const until = performance.now() + 3000;
+  do {
+    await new Promise<void>((resolve) => setTimeout(resolve, 16));
+    desk.account.valid();
+  } while (desk.read().lib === previous && performance.now() < until);
 }

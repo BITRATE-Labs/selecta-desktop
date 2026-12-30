@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { openDesk } from "./view-fixture.mjs";
 import { scene, chatControls } from "./assistant-fixture.mjs";
 import { checkClear, clearChat } from "./assistant-clear.mjs";
+import { checkControls } from "./assistant-controls.mjs";
 
 const desk = await openDesk("assistant");
 const { install, e, until, call, size, shot, dispose, edge } = desk;
@@ -55,7 +56,15 @@ try {
     return [card.draggable,d.getData("application/x-selecta-desktop-track")===songs[0].id];
   })()`);
   assert.deepEqual(drag, [true, true]);
-  await click(".askTrack span");
+  await e(
+    q(".askTrack span") +
+      '.dispatchEvent(new MouseEvent("click",{bubbles:true,detail:1}))',
+  );
+  assert.equal(await e("writes.length"), 0);
+  await e(
+    q(".askTrack span") +
+      '.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:230,clientY:180}))',
+  );
   await until('!!document.querySelector(".trackOptions [data-load]")');
   for (const type of ["keyDown", "keyUp"])
     await call("Input.dispatchKeyEvent", {
@@ -91,19 +100,38 @@ try {
   }
   assert.deepEqual(
     await e(
-      `Array.from(document.querySelectorAll(".askRate button[aria-pressed]"),b=>[b.textContent,b.getAttribute("aria-label")])`,
+      `Array.from(document.querySelectorAll(".askRate button[aria-pressed]"),b=>[b.querySelector('svg')?.getAttribute('width'),b.getAttribute("aria-label")])`,
     ),
     [
-      ["👍", "Helpful"],
-      ["👎", "Missed it"],
+      ["14", "Helpful"],
+      ["14", "Missed it"],
     ],
   );
+  await e(
+    'Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copied=text}}})',
+  );
+  await call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 30, y: 30 });
+  await until(
+    'getComputedStyle(document.querySelector(".askCopy")).opacity==="0"',
+  );
+  const reply = await e('report(".askExchange p:not(.askQuestion)")');
+  await call("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: reply.x + 5,
+    y: reply.y + 4,
+  });
+  await until(
+    'getComputedStyle(document.querySelector(".askCopy")).opacity==="1"',
+  );
+  await shot("assistant-hover");
+  await click(".askCopy");
+  await until('window.copied==="Two local matches."');
   await click('.askRate button[aria-label="Missed it"]');
   assert.equal(
     await e(
-      'document.querySelector(".askRate button[aria-pressed=true]").textContent',
+      'document.querySelector(".askRate button[aria-pressed=true]").ariaLabel',
     ),
-    "👎",
+    "Missed it",
   );
   await click(".askRate button");
   await shot("assistant-feedback");
@@ -138,7 +166,7 @@ try {
   await done("Smart loading is off.");
   assert.equal(await e("setting"), false);
   await send(
-    "Check the first drop",
+    "Listen to the first drop",
     `tool("inspect",{track:"t1"}),tool("listen",{track:"t1",starts:[60,121],duration:10}),tool("marker",{track:"t1",action:"verify",at:66,evidence:"A clear impact at the marker."}),final("I checked the drop.")`,
   );
   await until("!!" + q(confirm));
@@ -222,11 +250,11 @@ try {
     `tool("inspect",{track:"t1"}),tool("listen",{track:"t1",starts:[61,120],duration:10}),tool("verify_markers",{track:"t1",findings:[{at:66,kind:"drop",evidence:"A sharp onset."},{at:125,kind:"break",evidence:"Percussion stops."}]}),final("Checked both.")`,
   );
   await until("!!" + q(confirm));
-  await click(confirm);
+  await click("[data-id=assistant-audio-once]");
   await done("Checked both.");
   assert.match(await e(q(".askReviews") + ".innerText"), /2 markers reviewed/);
   await send(
-    "Adjust the first drop",
+    "Listen and adjust the first drop",
     `tool("inspect",{track:"t1"}),tool("listen",{track:"t1",starts:[61,89],duration:10}),tool("marker",{track:"t1",action:"move",at:66,to:94,kind:"drop",evidence:"The later impact begins the main section."}),final("Drop moved.")`,
   );
   await until("!!" + q(confirm));
@@ -304,8 +332,9 @@ try {
     positions,
     Array(3).fill(Math.round((66 - (64 * 60) / 174) * 48000)),
   );
+  await checkControls(desk);
   console.log(
-    "Assistant membership, cards, approvals, excerpts, takeover, Stop, persistence and grouped playback passed.",
+    "Assistant membership, Smart Load, controls, approvals, excerpts, takeover, Stop, persistence and grouped playback passed.",
   );
 } catch (error) {
   console.log(

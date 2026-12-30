@@ -95,7 +95,7 @@ footer:has(> .askToggle) {
   --action-size: max(34px, 2.45rem);
   flex: none;
   gap: 4px;
-  padding-left: 12px;
+  padding-left: 6px;
   border-bottom: 1px solid var(--line);
 }
 .askHeader .askAction {
@@ -115,13 +115,36 @@ footer:has(> .askToggle) {
 .askHeader .askAction:focus-visible {
   outline-offset: -3px;
 }
-.askHeader strong {
-  flex: 1;
-  font-size: 1.4rem;
+.askModes {
+  display: flex;
+  gap: 1px;
+  background: var(--dark);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px;
+  margin-right: auto;
 }
-.askHeader > svg {
+.askHeader button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 5px;
+  white-space: nowrap;
+  color: var(--muted);
+  gap: 4px;
+}
+.askHeader .askModes button {
+  min-height: 23px;
+  padding-inline: 6px;
+}
+.askHeader .askModes [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--dark);
+  border-color: var(--accent);
+}
+.askHeader button.askAudio[aria-pressed="true"] {
   color: var(--accent);
-  margin-right: 2px;
+  border-color: var(--accent);
 }
 .askLog {
   min-height: 0;
@@ -223,27 +246,44 @@ footer:has(> .askToggle) {
   color: var(--muted);
 }
 .askRate {
-  margin-top: 6px;
-  gap: 1px;
+  margin-top: 4px;
+  gap: 2px;
 }
 .askRate span {
-  margin-right: auto;
+  margin-right: 4px;
 }
 .askRate button.bare {
   min-height: 22px;
+  min-width: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: inherit;
   color: var(--muted);
-  padding: 2px 5px;
-}
-.askRate button.bare[aria-pressed] {
-  min-width: 28px;
-  min-height: 26px;
-  font-size: 1.35rem;
+  padding: 3px;
+  background: transparent;
   border: 1px solid transparent;
 }
+.askRate [aria-pressed] + [aria-pressed] svg {
+  transform: rotate(180deg);
+}
+.askRate button.bare:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  color: var(--ink);
+  background: #ffffff12;
+}
 .askRate button.bare[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--dark);
+  border-color: #ffffff36;
+}
+@media (hover: hover) {
+  .askCopy {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .askExchange:is(:hover, :focus-within) .askCopy,
+  .askCopy[data-active="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .askFeedback {
   background: var(--dark);

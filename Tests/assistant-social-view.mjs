@@ -137,9 +137,9 @@ async function approval(expected, apply = true) {
   );
   await click(apply ? confirm : ".askConfirm button");
 }
-const run = async (message, tools, expected) => {
+const run = async (message, tools, expected, auto = false) => {
   await send(message, tools + ',final("Result ' + expected + '")');
-  await approval(expected);
+  if (!auto) await approval(expected);
   await done("Result " + expected);
 };
 const findFriend = 'tool("people",{kind:"friend"})';
@@ -206,10 +206,14 @@ try {
   assert.equal(await e("!!" + q(menu)), false);
   await boot("cloud");
   await open();
+  // Routine management runs immediately. Granting access and removals still ask.
+  await click("[data-id=assistant-mode-auto]");
+  await until(q("[data-id=assistant-mode-auto]") + '.ariaPressed==="true"');
   await run(
     "Accept the incoming request",
     'tool("people",{kind:"incoming"}),tool("friend",{action:"accept",person:"u1"})',
     "Accept friend request",
+    true,
   );
   assert.equal(await e("writes.at(-1).requestId"), "pending-123");
   await send(
@@ -223,6 +227,7 @@ try {
     "Request https://trackselecta.com/friend/test-opaque-id",
     'tool("people",{kind:"link"}),tool("friend",{action:"request",person:"u1"})',
     "Send a friend request",
+    true,
   );
   assert.equal(await e("writes.at(-1).code"), "test-opaque-id");
   await run(
@@ -239,12 +244,14 @@ try {
     "Download Cloud Edit",
     'tool("vault",{}),tool("transfer",{action:"download",files:["v2"]})',
     "Download to this computer",
+    true,
   );
   assert.deepEqual(await e("writes.at(-1).edit.downloads"), ["entry-other"]);
   await run(
     "Upload Calibration Two",
     'tool("search",{query:"Calibration Two"}),tool("transfer",{action:"upload",tracks:["t2"]})',
     "Upload to your Vault",
+    true,
   );
   assert.deepEqual(await e("writes.at(-1).edit.uploads"), ["2".repeat(64)]);
   await run(

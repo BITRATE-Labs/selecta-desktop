@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import type { Song } from "../api";
 import { Icon } from "../icons";
 import { SelectaMark } from "../selecta-mark";
 import { TrackHandle } from "../track-handle";
@@ -15,12 +16,24 @@ import { displayKey } from "../music";
 import { collection, observe, type State } from "./desk";
 import { Changes } from "./events";
 import { showReviews } from "./review-state";
-import { account, previous, retain, save } from "./session";
+import {
+  account,
+  previous,
+  retain,
+  save,
+  controlMode,
+  saveControl,
+  allowsAudio,
+  saveAudio,
+} from "./session";
+import { permission } from "./permissions";
 import { connect, type Owner } from "./tools";
 import {
   Declined,
   exchange,
+  displayCards,
   runTurn,
+  stepIssue,
   type Consent,
   type Exchange,
   type Feedback,
@@ -30,12 +43,25 @@ import { Guidance } from "./input";
 import { playable } from "./library";
 import "./panel.css";
 
-type Pending = { choice: Consent; answer: (yes: boolean) => void };
+type Pending = {
+  choice: Consent;
+  answer: (yes: boolean, rememberAudio?: boolean) => void;
+};
+const modes = [
+  ["off", "Off", "Search and answers only"],
+  ["ask", "Ask every time", "Review each action"],
+  [
+    "auto",
+    "Auto-allow",
+    "Run actions immediately. Confirm removals, sharing and sensitive changes.",
+  ],
+] as const;
 type Context = {
   owner: Owner;
   live: RefObject<State>;
   changes: Changes;
   lib: State["lib"];
+  load?: (song: Song) => void;
 };
 export default function Panel({
   owner,
@@ -50,7 +76,18 @@ export default function Panel({
     live.current = state;
     changes.observe(observe(state));
   }, [state, changes]);
-  return <Gate owner={owner} live={live} changes={changes} lib={state.lib} />;
+  const load = useCallback((song: Song) => {
+    live.current.put(undefined, song, "double");
+  }, []);
+  return (
+    <Gate
+      owner={owner}
+      live={live}
+      changes={changes}
+      lib={state.lib}
+      load={state.s.deck_settings.smart_load ? load : undefined}
+    />
+  );
 }
 const Gate = memo(function Gate(props: Context) {
   const { owner } = props;
@@ -111,16 +148,25 @@ function Notice({ pending }: { pending: Pending }) {
         <button type="button" onClick={() => answer(false)}>
           Cancel
         </button>
+        {choice.kind === "audio" && (
+          <button
+            type="button"
+            data-id="assistant-audio-once"
+            onClick={() => answer(true)}
+          >
+            Send once
+          </button>
+        )}
         <button
           type="button"
           className={choice.kind === "delete" ? "bad" : "lit"}
           data-id="assistant-approve"
-          onClick={() => answer(true)}
+          onClick={() => answer(true, choice.kind === "audio")}
         >
           {choice.kind === "share"
             ? "Share download"
             : choice.kind === "audio"
-              ? "Send excerpts"
+              ? "Always allow"
               : choice.kind === "delete"
                 ? "Confirm removal"
                 : choice.kind === "live"
@@ -129,6 +175,39 @@ function Notice({ pending }: { pending: Pending }) {
         </button>
       </div>
     </section>
+  );
+}
+
+function CopyReply({ text }: { text: string }) {
+  const [result, show] = useState("");
+  useEffect(() => {
+    if (!result) return;
+    const id = window.setTimeout(() => show(""), 1600);
+    return () => window.clearTimeout(id);
+  }, [result]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      show("Copied");
+    } catch {
+      show("Copy failed");
+    }
+  }
+  return (
+    <button
+      type="button"
+      className="bare askCopy"
+      aria-label={result || "Copy reply"}
+      data-hint={result || "Copy reply"}
+      data-active={!!result}
+      onClick={copy}
+    >
+      {result === "Copy failed" ? (
+        result
+      ) : (
+        <Icon name={result ? "check" : "copy"} size={14} />
+      )}
+    </button>
   );
 }
 
@@ -172,9 +251,10 @@ function Rate({
               copiedToClipboard("");
             }}
           >
-            {helpful ? "👍" : "👎"}
+            <Icon name="thumb" size={14} />
           </button>
         ))}
+        <CopyReply text={row.answer} />
         {row.feedback && (
           <button type="button" className="bare" onClick={() => edit(!editing)}>
             {editing ? "Done" : "Feedback"}
@@ -216,10 +296,8 @@ function Rate({
 const Cards = memo(function Cards({
   lib,
   ids,
-}: {
-  lib: State["lib"];
-  ids: string[];
-}) {
+  load,
+}: Pick<Context, "lib" | "load"> & { ids: string[] }) {
   if (!ids.length) return null;
   const index = collection(lib);
   return (
@@ -242,7 +320,12 @@ const Cards = memo(function Cards({
           .filter(Boolean)
           .join(" · ");
         return (
-          <TrackHandle key={id} song={song} className="askTrack">
+          <TrackHandle
+            key={id}
+            song={song}
+            className="askTrack"
+            load={playable(song) ? load : undefined}
+          >
             {detail && <small dir="auto">{detail}</small>}
           </TrackHandle>
         );
@@ -256,15 +339,14 @@ function problem(error: unknown, stopped: boolean) {
   if (stopped)
     return "Stopped. Check the desk for any actions already in progress.";
   if (error instanceof Guidance) return error.message;
-  if (String(error).includes("Assistant limit"))
-    return "The assistant reached its usage limit. Try again later.";
-  return "I couldn’t finish that step. Check your connection and the desk before retrying.";
+  return stepIssue(error);
 }
 
 function Chat({
   owner,
   live,
   lib,
+  load,
   changes,
   open,
   toggle,
@@ -276,6 +358,11 @@ function Chat({
   }, [rows]);
   const [draft, type] = useState("");
   const [saved, savedHere] = useState(true);
+  const [mode, setMode] = useState(() => controlMode(owner.member));
+  const [modeSaved, savedMode] = useState(true);
+  const [audio, setAudio] = useState(() => allowsAudio(owner.member));
+  const [audioSaved, savedAudio] = useState(true);
+  const audioAllowed = useRef(audio);
   const [clearing, clear] = useState<false | "confirm" | "failed">(false);
   const clearButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -330,6 +417,20 @@ function Chat({
     running.current?.abort();
     confirm(undefined);
   }
+  function changeMode(value: string) {
+    const next = permission(value);
+    if (mode === next) return;
+    // A new setting applies to future requests. Changing it can never approve
+    // a pending prompt or let a previous model reply through.
+    stop();
+    setMode(next);
+    savedMode(saveControl(owner, next));
+  }
+  function changeAudio(allow: boolean) {
+    audioAllowed.current = allow;
+    setAudio(allow);
+    savedAudio(saveAudio(owner, allow));
+  }
   async function ask() {
     const text = draft.trim();
     if (!text || running.current) return;
@@ -350,14 +451,19 @@ function Chat({
     progress("Thinking");
     const propose = (choice: Consent) =>
       new Promise<void>((resolve, reject) => {
+        if (choice.kind === "audio" && audioAllowed.current) {
+          resolve();
+          return;
+        }
         const abort = () => reject(new DOMException("Stopped", "AbortError"));
         signal.addEventListener("abort", abort, { once: true });
         confirm({
           choice,
-          answer: (yes) => {
+          answer: (yes, rememberAudio) => {
             signal.removeEventListener("abort", abort);
             confirm(undefined);
-            if (yes) {
+            if (yes && !signal.aborted) {
+              if (rememberAudio && choice.kind === "audio") changeAudio(true);
               progress(
                 choice.kind === "audio" ? "Preparing audio" : "Applying change",
               );
@@ -375,6 +481,7 @@ function Chat({
         propose,
         (action) => row.actions.push(action),
         links,
+        mode,
       );
       await runTurn(host, row, rows, changes.take());
     } catch (error) {
@@ -427,8 +534,48 @@ function Chat({
       }}
     >
       <div className="askHeader">
-        <Icon name="waves" size={18} />
-        <strong>Assistant</strong>
+        <div
+          className="askModes"
+          role="group"
+          aria-label="Assistant control"
+          data-id="assistant-control"
+        >
+          {modes.map(([key, name, hint]) => (
+            <button
+              key={key}
+              type="button"
+              className={mode === key ? "primary" : "bare"}
+              data-id={"assistant-mode-" + key}
+              data-hint={hint}
+              aria-pressed={mode === key}
+              onClick={() => changeMode(key)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="bare askAudio"
+          data-id="assistant-audio"
+          disabled={mode === "off" || !!pending}
+          aria-pressed={audio && mode !== "off"}
+          aria-label="Always allow audio excerpts"
+          data-hint={
+            mode === "off"
+              ? "Audio is off"
+              : audio
+                ? "Ask before sending excerpts to Astra"
+                : "Allow Astra to hear track excerpts without asking"
+          }
+          onClick={() => {
+            if (audio) stop();
+            changeAudio(!audio);
+          }}
+        >
+          <Icon name="waves" size={14} />
+          Audio
+        </button>
         <button
           ref={clearButton}
           type="button"
@@ -496,7 +643,7 @@ function Chat({
                 ))}
               </details>
             )}
-            <Cards lib={lib} ids={row.cards} />
+            <Cards lib={lib} ids={displayCards(row)} load={load} />
             {!busy && (
               <Rate
                 row={row}
@@ -527,6 +674,9 @@ function Chat({
             </button>
           </div>
         )
+      )}
+      {(!modeSaved || !audioSaved) && (
+        <p role="alert">Permission changed for this session only.</p>
       )}
       {!saved && (
         <p role="alert">

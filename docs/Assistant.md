@@ -2,25 +2,39 @@
 
 Sign in to Selecta. If your account has an invitation, allow the assistant on the sign-in page. If you signed in before you received the invitation, sign in again. Choose **Ask** on the desk. Close the panel to get back to the decks. Your conversation is there when you reopen it on this profile.
 
+## Choose what Ask can do
+
+Choose a mode at the top of **Ask**. Selecta remembers it for your signed-in account in this profile.
+
+- **Off** keeps search, questions and set drafts available. Ask cannot change the desk or send audio.
+- **Ask every time** is the default. Review each proposed action before it runs.
+- **Auto-allow** runs deck commands and transitions, updates the queue, edits markers and tags, manages playlists and changes ordinary settings. It can send or accept friend requests and start transfers to and from your Vault. Removals, sharing, new access grants and sensitive settings still ask.
+
+Changing modes stops the current request. It leaves completed changes in place. The separate **Agent control** setting for external apps stays as you set it.
+
 ## Find music and build a set
 
-Try “Find local tracks between 170 and 176 BPM in 8A” or “Show the first ten tracks in that playlist.” Filter by title, artist, label, album, genre, tag, energy or play count. You can narrow the results to tracks you practiced, performed or played in this set. Click the title or artist on a result to open track options. Drag the whole card onto a deck or playlist. Waveform titles work the same way.
+Try “Find local tracks between 170 and 176 BPM in 8A” or “Show the first ten tracks in that playlist.” Filter by title, artist, label, album, genre, tag, energy or play count. You can narrow the results to tracks you practiced, performed or played in this set. Click a playable result to Smart Load it. When Smart deck loading is off, clicking opens track options. Right-click for options at any time. Drag a result or waveform title onto a specific deck or playlist.
 
 Ask for a draft before saving it. For example, “Build a 20-track set using the current track as a starting point. Prefer pairs with saved mix marks.” Ask for substitutions, then ask to save the result as a playlist or append it to the play queue. Check the list and order before applying it.
 
 For an artist-inspired set, Selecta looks for matching playlists, recent sessions and saved mixes. It can read load history from a connected Rekordbox database. It counts a loop once per day. Loading two tracks in sequence can suggest an order, but it cannot confirm that you played them together. Ask for a specific playlist if you want every pick to come from that list.
 
-You can create, rename or remove a folder, file playlists in it, or rename a playlist. Ask to insert, move, substitute or remove tracks by row number. A substitution keeps the note at that position. Selecta offers **Undo** for row moves, substitutions and removals. Removing playlist rows leaves the files alone. To find a setting, ask what it does and which values it allows. Selecta shows the proposed change before applying it.
+You can create, rename or remove a folder, file playlists in it, or rename a playlist. Ask to insert, move, substitute or remove tracks by row number. A substitution keeps the note at that position. Selecta offers **Undo** for row moves, substitutions and removals. Removing playlist rows leaves the files alone. To find a setting, ask what it does and which values it allows. In **Ask every time**, check the proposed value before applying it.
 
 ## Check a marker
 
-1. Ask “Check the first drop on deck 1. Compare it with the later drop.”
-2. Check the track and time ranges. **Send excerpts** sends only those sections to Astra for this step. It can ask for another group of excerpts. **Cancel** stops the turn.
-3. Review the findings. Selecta measures changes in level and bass in those excerpts. Loudness alone cannot identify a drop. A proposed correction shows the old and new times. Moving or removing a marker needs a separate confirmation.
+Ask “Move the primary drop one phrase earlier and keep both markers.” Selecta uses the beatgrid, reuses a phrase already at the target and checks the saved result. **Undo** restores the original markers. These edits need no audio.
+
+For a listening review, ask “Listen to the first drop on deck 1 and compare it with the later drop.” Check the proposed time ranges. **Send once** sends just that group of excerpts to Astra. **Always allow** remembers your choice on this account and device. Turn **Audio** off to ask again. A review can use up to two groups of excerpts. Only reviewed markers get listening notes.
 
 Open **Reviewed by Astra** in the marker list for the evidence. This note belongs to the conversation. It only appears when the recording, grid, marker and bass timing match. A thumbs down on the review hides the note. Clearing the chat removes review notes but leaves saved edits in place.
 
 ## Play and mix
+
+“Stop all tracks” pauses the playing decks you control in one request. With **Ask every time**, review the deck numbers together. If a track changes while you decide, ask again.
+
+Ask “Are the drops on decks 2 and 3 a beat apart?” to check the difference at the current tempos. Ask “Cue both one phrase before the drop” to pause and line them up. Add “and start them together” for group playback. Selecta uses the first deck’s tempo to calculate the lead time and checks every selected deck before starting.
 
 Ask to load up to four tracks on empty decks, optionally a phrase before each drop, and start them together. Check that each track has a beatgrid and enough lead-in. Staging will stop if someone takes a deck.
 
@@ -38,7 +52,7 @@ The other DJ can download it from **Shared tracks** in Vault. To withdraw the do
 
 ## Give feedback and check a new result
 
-Choose 👍 or 👎 on a reply. Add a note if you want to record why. **Copy eval** copies the selected exchange, including the question, reply, ordered track IDs, actions and feedback. Keep it private. Save it outside the repository. Run the same question again and save that export separately.
+Hover over a reply or focus its buttons to copy the answer. Choose thumbs up or down to grade it. Add a note if you want to record why. **Copy eval** copies the selected exchange, including the question, reply, ordered track IDs, actions and feedback. Keep it private. Save it outside the repository. Run the same question again and save that export separately.
 
 With the project's Node version, compare two exports locally.
 
