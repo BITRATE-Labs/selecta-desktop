@@ -19,6 +19,25 @@ fn beatport_paths_use_store_credits_then_a_clean_fallback() {
 }
 
 #[test]
+fn vault_pagination_ends_only_when_both_cursors_finish_or_stall() {
+    let end = Value::Null;
+    let f = json!("folder");
+    let e = json!("entry");
+    let folders = json!({"nextFolderCursor": f});
+    let entries = json!({"nextEntryCursor": e});
+    assert_eq!(
+        next_cursors(&folders, &end, &end),
+        Some((f.clone(), end.clone()))
+    );
+    assert_eq!(
+        next_cursors(&entries, &f, &end),
+        Some((end.clone(), e.clone()))
+    );
+    assert_eq!(next_cursors(&entries, &end, &e), None);
+    assert_eq!(next_cursors(&json!({}), &f, &e), None);
+}
+
+#[test]
 fn directly_shared_entries_are_private_and_deduplicated_against_folder_grants() {
     let row = json!({"owner":"Member","entryId":"one","fileId":"a","fileSha":"aa".repeat(32),"filename":"edit.wav","sizeBytes":12});
     let page = json!({"page":[row,row],"cursor":null});

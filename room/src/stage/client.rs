@@ -822,31 +822,37 @@ impl Client {
             let _ = retired.try_send(mix.into());
         }
     }
+    fn finish_source(
+        &mut self,
+        link: &SessionLink,
+        key: Key,
+        result: Result<Arc<Clip>>,
+    ) -> Result<()> {
+        let c = match result {
+            Ok(c) => c,
+            Err(e) => {
+                let problem = crate::library::file_problem(&e);
+                if let Some(source) = self.authorized.get_mut(&key) {
+                    source.problem = problem;
+                }
+                if let Some(reason) = problem {
+                    self.notice(reason);
+                } else {
+                    self.notice(format!("Could not prepare your track ({e})"));
+                }
+                return link.control.send(&Msg::Failed(key, String::new()));
+            }
+        };
+        let spec = self.spec(key, &c);
+        self.sources.insert(key, c);
+        link.control.send(&Msg::Publish(spec))?;
+        self.own_copies(link)
+    }
     fn complete(&mut self, link: &SessionLink, d: Done) -> Result<()> {
         match d {
             Done::Handoff(id, r) => self.staged(link, id, r)?,
             Done::Own(job, step) if job.current() => self.matched(link, job.id, step)?,
-            Done::Source(key, job, c) if job.current() => {
-                let c = match c {
-                    Ok(c) => c,
-                    Err(e) => {
-                        let problem = crate::library::file_problem(&e);
-                        if let Some(source) = self.authorized.get_mut(&key) {
-                            source.problem = problem;
-                        }
-                        if let Some(reason) = problem {
-                            self.notice(reason);
-                        } else {
-                            self.notice(format!("Could not prepare your track ({e})"));
-                        }
-                        return link.control.send(&Msg::Failed(key, String::new()));
-                    }
-                };
-                let spec = self.spec(key, &c);
-                self.sources.insert(key, c);
-                link.control.send(&Msg::Publish(spec))?;
-                self.own_copies(link)?;
-            }
+            Done::Source(key, job, c) if job.current() => self.finish_source(link, key, c)?,
             Done::Warm(pair, result) if pair == link.pair => {
                 let mut mix = result?;
                 while let Some(p) = self.waiting.pop_front() {

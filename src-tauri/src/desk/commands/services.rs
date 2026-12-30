@@ -93,6 +93,25 @@ impl Desk {
         Ok(json!(self.lib.offer_borrowed(side, row, clip, id)?))
     }
 
+    fn selecta_action(self: &Arc<Self>, v: &Value) -> Result<Value> {
+        match v["op"].as_str() {
+            Some("friend_track_share") => {
+                self.check_track_share(v)?;
+                self.services.handle("selecta", v)
+            }
+            Some("friend_vault_refresh") => {
+                self.check_friend_page(v)?;
+                self.services.handle("selecta", v)
+            }
+            Some("friend_vault_play") => self.borrow_track(v),
+            Some("friend_vault_discard") => {
+                self.lib.discard_borrowed(field(v, "id")?);
+                Ok(Value::Null)
+            }
+            _ => self.services.handle("selecta", v),
+        }
+    }
+
     pub(super) fn account_action(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
         let _working = self.account_work.read();
         if let Some(owner) = v["member"].as_str() {
@@ -102,19 +121,7 @@ impl Desk {
             );
         }
         let result = match cmd {
-            "selecta" if v["op"] == "friend_track_share" => {
-                self.check_track_share(v)?;
-                self.services.handle(cmd, v)
-            }
-            "selecta" if v["op"] == "friend_vault_refresh" => {
-                self.check_friend_page(v)?;
-                self.services.handle(cmd, v)
-            }
-            "selecta" if v["op"] == "friend_vault_play" => self.borrow_track(v),
-            "selecta" if v["op"] == "friend_vault_discard" => {
-                self.lib.discard_borrowed(field(v, "id")?);
-                Ok(Value::Null)
-            }
+            "selecta" => self.selecta_action(v),
             "selecta_apply" => self.apply_selecta(v),
             "selecta_send" => self.send_selecta(v),
             "selecta_download" => self.get_group_file(v),

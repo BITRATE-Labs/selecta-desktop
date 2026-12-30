@@ -50,24 +50,12 @@ fn handshake_heartbeat_visibility_and_clear() -> Result<()> {
     let a = example();
     assert_eq!(s.update(a.clone(), now)?, "connecting");
     assert!(s.pipe.output.is_empty());
-    s.receive(FRAME, br#"{"cmd":"SET_ACTIVITY","nonce":"0"}"#)?;
-    assert!(s.waiting.is_some());
     send(&mut s.pipe.input, PING, b"12")?;
     send(&mut s.pipe.input, FRAME, READY)?;
     assert_eq!(s.update(a.clone(), now)?, "connecting");
     assert_eq!(decode(&mut s.pipe.output, PONG)?, 12);
     let msg = decode(&mut s.pipe.output, FRAME)?;
     assert_eq!(msg["cmd"], "SET_ACTIVITY");
-    for reply in [
-        READY,
-        br#"{"cmd":"SET_ACTIVITY","nonce":"2"}"#,
-        br#"{"cmd":"SET_ACTIVITY","nonce":1}"#,
-        br#"{"cmd":"SET_ACTIVITY","nonce":"01"}"#,
-        br#"{"cmd":"SET_ACTIVITY","nonce":"+1"}"#,
-    ] {
-        s.receive(FRAME, reply)?;
-        assert!(s.waiting.is_some());
-    }
     assert_eq!(
         msg["args"]["activity"],
         json!({"type":0,"details":"DJing in Test room","state":"Duo · Tune",
@@ -96,6 +84,29 @@ fn handshake_heartbeat_visibility_and_clear() -> Result<()> {
     );
     s.clear();
     assert!(s.pipe.output.is_empty());
+    Ok(())
+}
+
+#[test]
+fn only_the_current_activity_reply_finishes_an_update() -> Result<()> {
+    let now = Instant::now();
+    let mut s = Session::open(Mock::default(), "example", now)?;
+    s.receive(FRAME, br#"{"cmd":"SET_ACTIVITY","nonce":"0"}"#)?;
+    assert!(s.waiting.is_some());
+    s.receive(FRAME, READY)?;
+    s.update(example(), now)?;
+    for reply in [
+        READY,
+        br#"{"cmd":"SET_ACTIVITY","nonce":"2"}"#,
+        br#"{"cmd":"SET_ACTIVITY","nonce":1}"#,
+        br#"{"cmd":"SET_ACTIVITY","nonce":"01"}"#,
+        br#"{"cmd":"SET_ACTIVITY","nonce":"+1"}"#,
+    ] {
+        s.receive(FRAME, reply)?;
+        assert!(s.waiting.is_some());
+    }
+    s.receive(FRAME, br#"{"cmd":"SET_ACTIVITY","nonce":"1"}"#)?;
+    assert!(s.waiting.is_none());
     Ok(())
 }
 

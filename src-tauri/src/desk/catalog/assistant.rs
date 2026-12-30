@@ -59,6 +59,47 @@ impl Desk {
         Ok(clips)
     }
 
+    fn assistant_step(&self, member: &str, v: &Value) -> Result<Value> {
+        let context = v["context"]
+            .as_str()
+            .filter(|c| c.len() <= 192000)
+            .context("Shorten the question")?;
+        let windows = v["clips"].as_array().context("Choose audio windows")?;
+        if !windows.is_empty() {
+            ensure!(
+                v["approved"] == true && self.services.assistant(member, None)?["enabled"] == true,
+                "Approve this audio selection first"
+            );
+        }
+        let clips = self.assistant_audio(windows)?;
+        self.services
+            .assistant(member, Some(&json!({"context":context,"clips":clips})))
+    }
+
+    fn assistant_history(&self, member: &str, v: &Value) -> Result<Value> {
+        ensure!(self.qa.is_empty(), "Test profiles stay offline");
+        let epoch = field::<u64>(v, "epoch")?;
+        let current = || {
+            self.native
+                .state
+                .lock()
+                .clone()
+                .filter(|e| e.epoch == epoch)
+        };
+        let library = current().context("The linked library changed")?;
+        let rows = crate::exchange::snapshot::sessions(
+            &self.app_dir,
+            &self.root,
+            &library.file,
+            &library.stamp,
+        )?;
+        ensure!(
+            current().is_some() && self.services.selecta_member().as_deref() == Some(member),
+            "The account or linked library changed"
+        );
+        Ok(rows)
+    }
+
     pub(in crate::desk) fn assistant_request(self: &Arc<Self>, v: &Value) -> Result<Value> {
         let member = v["member"].as_str().context("Sign in to Selecta")?;
         let op = v["op"].as_str().context("Choose an assistant action")?;
@@ -66,22 +107,7 @@ impl Desk {
             return self.services.assistant(member, None);
         }
         if op == "assistant_step" {
-            let context = v["context"]
-                .as_str()
-                .filter(|c| c.len() <= 192000)
-                .context("Shorten the question")?;
-            let windows = v["clips"].as_array().context("Choose audio windows")?;
-            if !windows.is_empty() {
-                ensure!(
-                    v["approved"] == true
-                        && self.services.assistant(member, None)?["enabled"] == true,
-                    "Approve this audio selection first"
-                );
-            }
-            let clips = self.assistant_audio(windows)?;
-            return self
-                .services
-                .assistant(member, Some(&json!({"context":context,"clips":clips})));
+            return self.assistant_step(member, v);
         }
         ensure!(
             self.services.assistant(member, None)?["enabled"] == true,
@@ -92,30 +118,7 @@ impl Desk {
             "The account changed"
         );
         match op {
-            "assistant_history" => {
-                ensure!(self.qa.is_empty(), "Test profiles stay offline");
-                let epoch = field::<u64>(v, "epoch")?;
-                let current = || {
-                    self.native
-                        .state
-                        .lock()
-                        .clone()
-                        .filter(|e| e.epoch == epoch)
-                };
-                let library = current().context("The linked library changed")?;
-                let rows = crate::exchange::snapshot::sessions(
-                    &self.app_dir,
-                    &self.root,
-                    &library.file,
-                    &library.stamp,
-                )?;
-                ensure!(
-                    current().is_some()
-                        && self.services.selecta_member().as_deref() == Some(member),
-                    "The account or linked library changed"
-                );
-                Ok(rows)
-            }
+            "assistant_history" => self.assistant_history(member, v),
             "assistant_settings" => self.assistant_settings(None),
             "assistant_setting" if v["approved"] == true => self.assistant_settings(Some(v)),
             "assistant_moves" if v["approved"] == true => self.assistant_moves(v),

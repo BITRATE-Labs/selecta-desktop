@@ -237,6 +237,13 @@ impl Site {
     }
 }
 type PendingFolder = (Option<String>, String, Option<String>);
+
+// Files received from other members and descendants of the private folder
+// keep their privacy even after a download.
+fn private_folder(name: &str, owner: Option<&str>) -> bool {
+    owner.is_some() || name.split(" / ").any(|part| part == PRIVATE_FOLDER)
+}
+
 fn find_folders(
     rows: &[Value],
     name: Option<&str>,
@@ -318,6 +325,16 @@ fn direct_entries(
     Ok(())
 }
 
+// One half can finish before the other. Restarting it is safe because
+// the listing tracks seen entries and folders across both cursors.
+fn next_cursors(page: &Value, folders: &Value, entries: &Value) -> Option<(Value, Value)> {
+    let next = (&page["nextFolderCursor"], &page["nextEntryCursor"]);
+    if (next.0.is_null() && next.1.is_null()) || next == (folders, entries) {
+        return None;
+    }
+    Some((next.0.clone(), next.1.clone()))
+}
+
 impl Services {
     fn vault_page(
         &self,
@@ -340,64 +357,13 @@ impl Services {
         }
         again(|| self.selecta_post("api/vault/list", &body))
     }
-    pub fn vault_list(&self) -> Result<Listing> {
-        let mut out = Listing {
-            folders: vec![],
-            complete: true,
-        };
-        // The root lists folders only, so it stays out of the result.
-        let mut waiting = vec![(None, String::new(), None)];
-        let mut seen = HashSet::new();
-        let mut pages = 0;
-        let mut shared = Value::Null;
-        while let Some((folder, name, owner)) = waiting.pop() {
-            let mut entries = vec![];
-            let (mut more_folders, mut more_entries) = (Value::Null, Value::Null);
-            loop {
-                if pages == PAGES || seen.len() >= MAX_ROWS {
-                    out.complete = false;
-                    break;
-                }
-                pages += 1;
-                let mut page = self.vault_page(folder.as_deref(), &more_folders, &more_entries)?;
-                if pages == 1 && page.get("sharedTracks").is_some() {
-                    shared = page["sharedTracks"].take();
-                }
-                let rows = |key: &str| {
-                    page[key]
-                        .as_array()
-                        .context("Selecta returned an incomplete vault")
-                };
-                out.complete &= page["incomplete"] != true;
-                find_folders(
-                    rows("folders")?,
-                    folder.as_ref().map(|_| name.as_str()),
-                    &mut seen,
-                    &mut waiting,
-                )?;
-                find_files(
-                    rows("entries")?,
-                    owner.is_some() || name.split(" / ").any(|part| part == PRIVATE_FOLDER),
-                    &mut seen,
-                    &mut entries,
-                )?;
-                let next = (&page["nextFolderCursor"], &page["nextEntryCursor"]);
-                if (next.0.is_null() && next.1.is_null()) || next == (&more_folders, &more_entries)
-                {
-                    break;
-                }
-                // A finished half starts over beside the other one. `seen`
-                // drops what it repeats.
-                (more_folders, more_entries) = (next.0.clone(), next.1.clone());
-            }
-            if folder.is_some() {
-                out.folders.push(Folder {
-                    name,
-                    owner,
-                    entries,
-                });
-            }
-        }
+    fn append_shared_tracks(
+        &self,
+        mut shared: Value,
+        mut pages: usize,
+        seen: &mut HashSet<String>,
+        out: &mut Listing,
+    ) -> Result<()> {
         // A direct share never grants the rest of its folder. Show these
         // files separately and keep downloaded copies marked private.
         let mut received = std::collections::BTreeMap::new();
@@ -406,7 +372,7 @@ impl Services {
                 out.complete = false;
                 break;
             }
-            direct_entries(&shared, &mut received, &mut seen)?;
+            direct_entries(&shared, &mut received, seen)?;
             let Some(cursor) = shared["cursor"].as_str() else {
                 break;
             };
@@ -426,6 +392,63 @@ impl Services {
                 });
             }
         }
+        Ok(())
+    }
+
+    pub fn vault_list(&self) -> Result<Listing> {
+        let mut out = Listing {
+            folders: vec![],
+            complete: true,
+        };
+        // The root lists folders only, so it stays out of the result.
+        let mut waiting = vec![(None, String::new(), None)];
+        let mut seen = HashSet::new();
+        let mut pages = 0;
+        let mut shared = Value::Null;
+        while let Some((folder, name, owner)) = waiting.pop() {
+            let private = private_folder(&name, owner.as_deref());
+            let mut entries = vec![];
+            let (mut more_folders, mut more_entries) = (Value::Null, Value::Null);
+            loop {
+                if pages == PAGES || seen.len() >= MAX_ROWS {
+                    out.complete = false;
+                    break;
+                }
+                pages += 1;
+                let mut page = self.vault_page(folder.as_deref(), &more_folders, &more_entries)?;
+                if pages == 1 {
+                    shared = page
+                        .get_mut("sharedTracks")
+                        .map(Value::take)
+                        .unwrap_or_default();
+                }
+                let rows = |key: &str| {
+                    page[key]
+                        .as_array()
+                        .context("Selecta returned an incomplete vault")
+                };
+                out.complete &= page["incomplete"] != true;
+                find_folders(
+                    rows("folders")?,
+                    folder.as_ref().map(|_| name.as_str()),
+                    &mut seen,
+                    &mut waiting,
+                )?;
+                find_files(rows("entries")?, private, &mut seen, &mut entries)?;
+                let Some(next) = next_cursors(&page, &more_folders, &more_entries) else {
+                    break;
+                };
+                (more_folders, more_entries) = next;
+            }
+            if folder.is_some() {
+                out.folders.push(Folder {
+                    name,
+                    owner,
+                    entries,
+                });
+            }
+        }
+        self.append_shared_tracks(shared, pages, &mut seen, &mut out)?;
         out.folders
             .sort_by_key(|f| (f.owner.clone(), f.name.to_lowercase()));
         Ok(out)

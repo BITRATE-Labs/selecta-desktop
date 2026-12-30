@@ -91,6 +91,22 @@ impl Session {
     }
     pub(super) fn social(&self, op: &str, v: &Value) -> Result<Value> {
         match op {
+            "friend_room_update" => self.post("api/friends/rooms/update", &v["args"]),
+            "friend_room_list" => self.post("api/friends/rooms/list", &json!({})),
+            "friend_room_identify" => self.post("api/friends/rooms/identify", &v["args"]),
+            "friend_room_request" => self.post("api/friends/rooms/request", &v["args"]),
+            "friend_grant" => self.change_viewer(v),
+            "friend_playlist_link" => self.playlist_link(v),
+            "friend_viewers" => {
+                let mut body = pagination(v)?;
+                body["crateId"] = json!(ident(v, "crateId")?);
+                self.post("api/playlists/collaborators", &body)
+            }
+            _ => self.shared_music(op, v),
+        }
+    }
+    fn shared_music(&self, op: &str, v: &Value) -> Result<Value> {
+        match op {
             "friend_track_identify" => self.post(
                 "api/friends/tracks/identify",
                 &json!({
@@ -100,22 +116,11 @@ impl Session {
             "friend_track_grants" => self.post("api/friends/tracks/grants", &v["args"]),
             "friend_track_share" => self.post("api/friends/tracks/share", &v["args"]),
             "friend_track_revoke" => self.post("api/friends/tracks/revoke", &v["args"]),
-            "friend_room_update" => self.post("api/friends/rooms/update", &v["args"]),
-            "friend_room_list" => self.post("api/friends/rooms/list", &json!({})),
-            "friend_room_identify" => self.post("api/friends/rooms/identify", &v["args"]),
-            "friend_room_request" => self.post("api/friends/rooms/request", &v["args"]),
             "friend_vault_state" => self.post("api/friends/vault/state", &json!({})),
             "friend_vault_set" => self.post("api/friends/vault/set", &v["args"]),
             "friend_vault_refresh" => self.post("api/friends/vault/refresh", &v["args"]),
             "friend_vault_list" => self.post("api/friends/vault/list", &v["args"]),
             "friend_vault_match" => self.post("api/friends/vault/match", &v["args"]),
-            "friend_grant" => self.change_viewer(v),
-            "friend_playlist_link" => self.playlist_link(v),
-            "friend_viewers" => {
-                let mut body = pagination(v)?;
-                body["crateId"] = json!(ident(v, "crateId")?);
-                self.post("api/playlists/collaborators", &body)
-            }
             _ => self.friends(op, v),
         }
     }

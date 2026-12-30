@@ -53,6 +53,12 @@ fn private_request(cmd: &str, v: &Value) -> Option<&'static str> {
         {
             "pairing opens a whole library to another computer. The DJ does it in Settings"
         }
+        _ => return None,
+    })
+}
+
+fn reporting_request(cmd: &str, v: &Value) -> Option<&'static str> {
+    Some(match cmd {
         "usage_set" if !v["choice"]["project_token"].is_null() => {
             "the analytics project token is a secret"
         }
@@ -128,6 +134,7 @@ fn window_request(cmd: &str, v: &Value) -> Option<&'static str> {
 /// own access, the window's internals and test hooks.
 pub(super) fn never(cmd: &str, v: &Value) -> Option<&'static str> {
     if let Some(why) = private_request(cmd, v)
+        .or_else(|| reporting_request(cmd, v))
         .or_else(|| live_input(cmd, v))
         .or_else(|| window_request(cmd, v))
     {

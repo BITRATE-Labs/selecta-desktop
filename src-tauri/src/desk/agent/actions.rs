@@ -20,6 +20,32 @@ fn named_target(cmd: &str, a: &Value) -> Option<String> {
         _ => None,
     }
 }
+fn check_playback(a: &Value, m: &Change, trial: &Board) -> Result<()> {
+    if let Some(playing) = a["expected_playing"].as_bool() {
+        ensure!(
+            trial.decks[m.side].playing == playing,
+            "Playback changed before the move"
+        );
+        if m.op == Op::AlignPoint {
+            let point = m.align.context("Choose an alignment point")?;
+            let leader = trial
+                .decks
+                .get(point.leader)
+                .context("Choose a reference deck")?;
+            let follower = &trial.decks[m.side];
+            ensure!(
+                leader.playing && !follower.playing && leader.pos < point.at,
+                "The deck or alignment point changed"
+            );
+            let expected: [f32; 4] = field(a, "expected_mix")?;
+            ensure!(
+                [leader.fader, leader.low, follower.fader, follower.low] == expected,
+                "A fader or bass level changed"
+            );
+        }
+    }
+    Ok(())
+}
 fn kept(m: &Change, board: &Board) -> bool {
     m.op == Op::Unload && (board.decks[m.side].id, board.decks[m.side].rev) == (m.id, m.rev)
 }
@@ -154,29 +180,7 @@ impl Desk {
             return Err(fail(anyhow!("{:?} {why}", m.op)));
         }
         ensure!(m.side < trial.decks.len(), "Action {}: unknown deck", n + 1);
-        if let Some(playing) = a["expected_playing"].as_bool() {
-            ensure!(
-                trial.decks[m.side].playing == playing,
-                "Playback changed before the move"
-            );
-            if m.op == Op::AlignPoint {
-                let point = m.align.context("Choose an alignment point")?;
-                let leader = trial
-                    .decks
-                    .get(point.leader)
-                    .context("Choose a reference deck")?;
-                let follower = &trial.decks[m.side];
-                ensure!(
-                    leader.playing && !follower.playing && leader.pos < point.at,
-                    "The deck or alignment point changed"
-                );
-                let expected: [f32; 4] = field(a, "expected_mix")?;
-                ensure!(
-                    [leader.fader, leader.low, follower.fader, follower.low] == expected,
-                    "A fader or bass level changed"
-                );
-            }
-        }
+        check_playback(a, &m, trial)?;
         if m.op != Op::Select && m.id == Id::default() {
             m = m.on(&trial.decks[m.side]);
         }
