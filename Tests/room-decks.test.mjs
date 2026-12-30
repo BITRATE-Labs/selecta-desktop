@@ -92,6 +92,41 @@ test("a change to the join preference applies on the next join", async () => {
   ]);
 });
 
+test("a rapid rejoin gets the new deck preference even while the old request is outstanding", async () => {
+  const s = desk([0, 1]);
+  const requests = [];
+  let preference = "2";
+  let finish;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const tick = roomDeckSync(
+    async (_cmd, args) => {
+      requests.push(args.change.preferred);
+      await pending;
+    },
+    assert.fail,
+    () => preference,
+  );
+
+  tick(s, 0);
+  preference = "4";
+  tick(
+    { ...s, room: { ...s.room, group: { ...s.room.group, ended: true } } },
+    1,
+  );
+  tick(s, 2);
+  assert.equal(requests.length, 1);
+  preference = "2";
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  tick(s, 3);
+  assert.deepEqual(requests, [
+    [0, 1],
+    [0, 1, 2, 3],
+  ]);
+});
+
 test("screen positions and controller routes are independent outside a room", () => {
   const s = desk([4, 7, 0, 3]);
   delete s.room;

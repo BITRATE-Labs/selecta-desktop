@@ -141,6 +141,25 @@ function useLocalInk(marks: RoomMessage[] | undefined, me: Role) {
   return { pending, commit };
 }
 
+function acceptsPen(target: Element) {
+  return (
+    !!target.closest("main[data-decks]") &&
+    !target.closest(
+      "dialog, [popover], [contenteditable], input:not([type=range]), textarea, select, [inert], .vjDesk, .cloudLibrary, .trackDestination, .chatDock",
+    ) &&
+    !document.querySelector("dialog[open], [popover]:popover-open")
+  );
+}
+
+// Let the library claim a real Alt-drag for a paused load.
+function hasAltDrag(target: Element) {
+  return (
+    target.closest(".playlistItem") ||
+    (target.closest('[draggable="true"]') &&
+      !target.closest('button, input, a, [role="button"]'))
+  );
+}
+
 // Capture the stroke on the paper, even if Alt is released over a transport
 // button. A track drag stays with the library unless it's just a click.
 export const RoomPen = memo(function RoomPen({
@@ -232,22 +251,9 @@ export const RoomPen = memo(function RoomPen({
           e.ctrlKey
         )
           return;
-        if (
-          !target.closest("main[data-decks]") ||
-          target.closest(
-            "dialog, [popover], [contenteditable], input:not([type=range]), textarea, select, [inert], .vjDesk, .cloudLibrary, .trackDestination, .chatDock",
-          ) ||
-          document.querySelector("dialog[open], [popover]:popover-open")
-        )
-          return;
-        // Alt-drag loads a track paused. Let the existing drag handler
-        // decide when a real drag starts, and claim only the plain click.
-        if (
-          !e.shiftKey &&
-          (target.closest(".playlistItem") ||
-            (target.closest('[draggable="true"]') &&
-              !target.closest('button, input, a, [role="button"]')))
-        ) {
+
+        if (!acceptsPen(target)) return;
+        if (!e.shiftKey && hasAltDrag(target)) {
           tap = [e.clientX, e.clientY];
           return;
         }

@@ -193,6 +193,21 @@ const fourFormats = {
   stopTogether: [0, 3],
   privateEntrance: true,
 };
+
+const meterKeys = ["a", "b", "c", "d", "master", "phones"];
+function meterError(row, expected) {
+  let maxLevel = 0;
+  for (const [i, key] of meterKeys.entries()) {
+    const error = Math.abs(expected[i] - row.levels[key]);
+    if (!(error < 0.000035))
+      throw Error(
+        "Unexpected " + key + " meter at " + row.at + " error " + error,
+      );
+    maxLevel = Math.max(maxLevel, error);
+  }
+
+  return maxLevel;
+}
 export function measure(
   { sources, data, clicks, meters, audio },
   plan = fourFormats,
@@ -222,7 +237,6 @@ export function measure(
   const alpha = 1 - Math.exp((-2 * Math.PI * 160) / 48000);
   const bass = new Float64Array(8);
   const expected = new Float64Array(6);
-  const keys = ["a", "b", "c", "d", "master", "phones"];
   let frame = 0,
     four = 0,
     soloCue = 0,
@@ -263,14 +277,7 @@ export function measure(
         maxSample = Math.max(maxSample, error);
       }
     }
-    for (const [i, key] of keys.entries()) {
-      const error = Math.abs(expected[i] - row.levels[key]);
-      if (!(error < 0.000035))
-        throw Error(
-          "Unexpected " + key + " meter at " + row.at + " error " + error,
-        );
-      maxLevel = Math.max(maxLevel, error);
-    }
+    maxLevel = Math.max(maxLevel, meterError(row, expected));
   }
   assert.equal(frame * 2, audio.length);
   assert(plan.privateEntrance ? soloCue > 12000 : soloCue === 0);

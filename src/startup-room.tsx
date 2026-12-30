@@ -63,6 +63,11 @@ function ShareWarning() {
   );
 }
 
+function requestMode(p: Preset) {
+  if (!p.requests) return "off";
+  return p.autoApprove ? "auto" : "ask";
+}
+
 function Editor({
   initial,
   enabled = true,
@@ -142,7 +147,7 @@ function Editor({
           <label>
             Requests to DJ
             <select
-              value={!p.requests ? "off" : p.autoApprove ? "auto" : "ask"}
+              value={requestMode(p)}
               onChange={(e) =>
                 set({
                   ...p,

@@ -66,6 +66,25 @@ function knownDevices(state: SharingState, rules: ShareRule[]) {
   return devices;
 }
 
+function PlaylistAccess({ scope }: { scope: string }) {
+  return (
+    <>
+      {scope !== "all" &&
+        scope !== "mine-queue" &&
+        !browserMusic.selectaService && (
+          <PlaylistSharing key={scope} scope={scope} />
+        )}
+      {scope.startsWith("mine-") ? (
+        <p>
+          Changes go straight to this playlist. Removing an entry keeps the file
+          in your library.
+        </p>
+      ) : (
+        <p>Hidden playlists still share their songs through All tracks.</p>
+      )}
+    </>
+  );
+}
 export function SharingPanel({
   scope: initial,
   state,
@@ -250,19 +269,8 @@ export function SharingPanel({
           rules={rules}
           choose={setScope}
         />
-        {scope !== "all" &&
-          scope !== "mine-queue" &&
-          !browserMusic.selectaService && (
-            <PlaylistSharing key={scope} scope={scope} />
-          )}
-        {scope.startsWith("mine-") ? (
-          <p>
-            Changes go straight to this playlist. Removing an entry keeps the
-            file in your library.
-          </p>
-        ) : (
-          <p>Hidden playlists still share their songs through All tracks.</p>
-        )}
+
+        <PlaylistAccess scope={scope} />
         {!!state.contributions && (
           <p className="line">
             You’re sharing playback of {state.contributions}{" "}

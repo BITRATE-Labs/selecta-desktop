@@ -12,6 +12,31 @@ function clickButton(selector: string) {
   check(b && b.matches(":enabled"), "Missing button " + selector);
   b.click();
 }
+
+async function checkGroupStop(
+  h: typeof harness,
+  i: Side,
+  barrier: (key: string) => Promise<void>,
+) {
+  const { click, until, sleep, snap } = h;
+  // After accepting deck 1, the fourth DJ owns both outside decks.
+  await barrier("before-stop-all");
+  if (i === 3) await click("stop-all");
+  await until("only decks 2 and 3 still playing", (s) => {
+    const [a, b, c, d] = s.view.board.decks;
+    return !a.playing && b.playing && c.playing && !d.playing;
+  });
+  await sleep(220);
+  const end: Snapshot = await snap();
+  check(
+    end.view.board.decks
+      .slice(0, 4)
+      .every((d, n) => d.playing === (n === 1 || n === 2)),
+    "Stop all changed the other DJs' decks or allowed a restart",
+  );
+
+  return end;
+}
 export async function circle(
   name: string,
   notes: Record<string, unknown>,
@@ -429,21 +454,7 @@ export async function circle(
   }
   await until("handed deck", (s) => s.view.board.decks[0].low === 0);
   await sleep(650);
-  // After accepting deck 1, the fourth DJ owns both outside decks.
-  await barrier("before-stop-all");
-  if (i === 3) await click("stop-all");
-  await until("only decks 2 and 3 still playing", (s) => {
-    const [a, b, c, d] = s.view.board.decks;
-    return !a.playing && b.playing && c.playing && !d.playing;
-  });
-  await sleep(220);
-  const end: Snapshot = await snap();
-  check(
-    end.view.board.decks
-      .slice(0, 4)
-      .every((d, n) => d.playing === (n === 1 || n === 2)),
-    "Stop all changed the other DJs' decks or allowed a restart",
-  );
+  const end = await checkGroupStop(h, i, barrier);
   notes.starts = end.view.board.decks.slice(0, 4).map((d) => d.starts);
   notes.edits = end.view.board.decks.slice(0, 4).map((d) => d.id);
   notes.misses = end.room!.group!.misses;

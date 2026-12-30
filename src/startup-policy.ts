@@ -140,6 +140,14 @@ function paletteId(theme?: RoomTheme | null) {
     : "";
 }
 
+function sendDeckLimits(p: Preset, send: Send) {
+  return send({
+    action: "split_decks",
+    enabled: !!p.splitDecks,
+    ...(p.splitDecks &&
+      p.defaultDecks !== undefined && { deck_limits: deckLimits(p) }),
+  });
+}
 async function sendOptions(
   initial: ReturnType<typeof ownerSettings>,
   p: Preset,
@@ -159,13 +167,7 @@ async function sendOptions(
       throw Error("This room version can’t turn off cursors for everyone.");
     await send({ action: "cursors", enabled: p.allowCursors ?? true });
   }
-  if (!splitMatches(initial, p))
-    await send({
-      action: "split_decks",
-      enabled: !!p.splitDecks,
-      ...(p.splitDecks &&
-        p.defaultDecks !== undefined && { deck_limits: deckLimits(p) }),
-    });
+  if (!splitMatches(initial, p)) await sendDeckLimits(p, send);
   if (!!initial.ask_library !== !!p.askLibrary) {
     if (initial.ask_library == null)
       throw Error("Room sharing prompt unavailable");
