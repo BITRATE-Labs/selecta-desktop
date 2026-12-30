@@ -66,6 +66,67 @@ export function CloudPane({ close }: { close: () => void }) {
   );
 }
 
+function UploadTrack({
+  busy,
+  save,
+}: {
+  busy: boolean;
+  save: (file: File) => void;
+}) {
+  return (
+    <label>
+      Upload a track to Selecta private
+      <input
+        type="file"
+        data-id="vault-file"
+        accept=".wav,.wave,.flac,.mp3"
+        disabled={busy}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) save(file);
+        }}
+      />
+      <small>
+        WAV, MP3 or FLAC, up to 128 MB. Only the file you choose is uploaded.
+      </small>
+    </label>
+  );
+}
+function ConfirmSignOut({
+  busy,
+  cancel,
+  disconnect,
+}: {
+  busy: boolean;
+  cancel?: (value: boolean) => void;
+  disconnect: () => void;
+}) {
+  return (
+    <>
+      <p>
+        Signing out clears Vault tracks from this tab, closes the decks and
+        leaves any room.
+      </p>
+      {currentCloud()?.unsaved && (
+        <p>
+          Changes that haven’t synced will be lost. Cancel to finish syncing.
+        </p>
+      )}
+      <div>
+        {cancel && (
+          <button disabled={busy} onClick={() => cancel(false)}>
+            Cancel
+          </button>
+        )}
+        <button disabled={busy} onClick={disconnect}>
+          Sign out and close decks
+        </button>
+      </div>
+    </>
+  );
+}
+
 function Vault({
   dialog,
   close,
@@ -269,6 +330,59 @@ function Vault({
     );
   }
 
+  function content() {
+    if (leaving)
+      return (
+        <ConfirmSignOut
+          busy={busy}
+          cancel={account ? leave : undefined}
+          disconnect={disconnect}
+        />
+      );
+    if (!account) return signInControls();
+    if (sharing && account.friends)
+      return <FriendSharing back={() => setSharing(false)} close={close} />;
+    const library = account.sync && currentCloud();
+    return (
+      <>
+        <div>
+          <strong>{account.name || "My Vault"}</strong>
+          {account.friends && (
+            <button
+              type="button"
+              disabled={busy}
+              data-id="friend-vault"
+              onClick={() => setSharing(true)}
+            >
+              Vault access
+            </button>
+          )}
+          <button
+            disabled={busy}
+            onClick={() => (hasVaultTracks() ? leave(true) : disconnect())}
+          >
+            Sign out
+          </button>
+        </div>
+        {library && <CloudStatus library={library} />}
+        {account.write ? (
+          <UploadTrack busy={busy} save={save} />
+        ) : (
+          <p>Read only. Sign in again to upload music.</p>
+        )}
+        <VaultTracks
+          busy={busy}
+          folder={folder}
+          page={page}
+          select={select}
+          browse={(next, more) =>
+            void run("Loading…", () => browse(next, more))
+          }
+        />
+      </>
+    );
+  }
+
   return (
     <>
       {dialog && (
@@ -277,90 +391,7 @@ function Vault({
           <DialogClose close={close} policy={dismissal} />
         </header>
       )}
-      {leaving ? (
-        <>
-          <p>
-            Signing out clears Vault tracks from this tab, closes the decks and
-            leaves any room.
-          </p>
-          {currentCloud()?.unsaved && (
-            <p>
-              Changes that haven’t synced will be lost. Cancel to finish
-              syncing.
-            </p>
-          )}
-          <div>
-            {account && (
-              <button disabled={busy} onClick={() => leave(false)}>
-                Cancel
-              </button>
-            )}
-            <button disabled={busy} onClick={disconnect}>
-              Sign out and close decks
-            </button>
-          </div>
-        </>
-      ) : !account ? (
-        signInControls()
-      ) : sharing && account.friends ? (
-        <FriendSharing back={() => setSharing(false)} close={close} />
-      ) : (
-        <>
-          <div>
-            <strong>{account.name || "My Vault"}</strong>
-            {account.friends && (
-              <button
-                type="button"
-                disabled={busy}
-                data-id="friend-vault"
-                onClick={() => setSharing(true)}
-              >
-                Vault access
-              </button>
-            )}
-            <button
-              disabled={busy}
-              onClick={() => (hasVaultTracks() ? leave(true) : disconnect())}
-            >
-              Sign out
-            </button>
-          </div>
-          {account.sync && currentCloud() && (
-            <CloudStatus library={currentCloud()!} />
-          )}
-          {account.write ? (
-            <label>
-              Upload a track to Selecta private
-              <input
-                type="file"
-                data-id="vault-file"
-                accept=".wav,.wave,.flac,.mp3"
-                disabled={busy}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file) save(file);
-                }}
-              />
-              <small>
-                WAV, MP3 or FLAC, up to 128 MB. Only the file you choose is
-                uploaded.
-              </small>
-            </label>
-          ) : (
-            <p>Read only. To upload, sign in again and allow Upload audio.</p>
-          )}
-          <VaultTracks
-            busy={busy}
-            folder={folder}
-            page={page}
-            select={select}
-            browse={(next, more) =>
-              void run("Loading…", () => browse(next, more))
-            }
-          />
-        </>
-      )}
+      {content()}
       <p role="status">{notice}</p>
     </>
   );

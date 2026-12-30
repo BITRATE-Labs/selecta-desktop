@@ -55,6 +55,7 @@ const source =
     if(r.cmd!=="selecta_vault")return prior(cmd,args);
     seen.push(r.op);
     if(r.op==="plan"){
+      if(ask.has("defer"))await new Promise(done=>window.resumePlan=done);
       if(r.edit){edits.push(r.edit);Object.assign(plan,r.edit)}
       return structuredClone(plan);
     }
@@ -148,10 +149,25 @@ try {
     );
   };
 
+  // A reconnect while the saved pause is being read must not start a listing.
+  await open("paused&defer");
+  await e("new Promise(done=>setTimeout(done,50))");
+  assert.deepEqual(await e("seen"), ["plan"]);
+  await e("resumePlan()");
+  await until("!!badge().dataset.paused");
+
   for (const mode of ["off", "paused"]) {
     await open(mode);
     assert.equal(await e("!!badge().dataset.paused"), mode === "paused");
-    assert.deepEqual(await e("seen"), ["plan"]);
+    if (mode === "off") {
+      // A signed-in desk loads its playable Vault inventory once even with
+      // no uploads or playlist sync selected. A second reconnect uses it.
+      await until("!!window.resume");
+      await e("resume()");
+      await e('dispatchEvent(new Event("online"))');
+      await e("new Promise(done=>setTimeout(done,50))");
+      assert.deepEqual(await e("seen"), ["plan", "list"]);
+    } else assert.deepEqual(await e("seen"), ["plan"]);
     await e('document.querySelector("[data-id=background-work]").click()');
     await until('!!work("open-vault")');
     if (mode === "paused") {

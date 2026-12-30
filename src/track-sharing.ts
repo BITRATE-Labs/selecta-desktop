@@ -49,7 +49,7 @@ export async function vaultCall<T>(
 export function requireAccount(member: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const current = vaultState();
-  if (current.member !== member || !current.share)
+  if (current.member !== member || current.friendAccess !== "edit")
     throw Error("The Selecta account changed.");
 }
 

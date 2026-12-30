@@ -1,5 +1,7 @@
 import type { Library, Song } from "./api";
 import {
+  lockedRecording,
+  conflictingCodes,
   recordingCode,
   recordingDetails as details,
 } from "./playlist-recording.ts";
@@ -11,6 +13,50 @@ export type Pick = {
     "Spotify ID" | "TIDAL ID" | "Recording code" | "Track details" | "Beatport";
 };
 export type Choice = { row: PlaylistTrack; picks: Pick[]; selected?: Pick };
+
+function available(song: Song) {
+  if (song.remote || song.away !== undefined || lockedRecording(song))
+    return false;
+  if (song.beatport && /^bp:[1-9]\d{0,9}$/.test(song.id)) return true;
+  return (
+    !song.unavailable && (!!song.nativeRow || /^[a-f0-9]{64}$/i.test(song.id))
+  );
+}
+
+function sameDuration(song: Song, seconds?: number) {
+  const duration = Number(song.meta?.TotalTime);
+  return !(duration > 0 && seconds && Math.abs(duration - seconds) > 2);
+}
+
+function match(
+  row: PlaylistTrack,
+  song: Song,
+  label: string,
+): Pick["reason"] | undefined {
+  const spotify = song.meta?.SpotifyID,
+    tidal = song.meta?.TIDALID,
+    isrc = recordingCode(song.meta?.ISRC);
+  if (conflictingCodes(row, { spotify, tidal, isrc })) return;
+  if (!sameDuration(song, row.seconds)) return;
+  if (label && label !== details(song.title, song.artist, song.meta?.Mix))
+    return;
+
+  const reason = exactReason(row, spotify, tidal, isrc);
+  if (!label && !reason) return;
+  if (song.id.startsWith("bp:")) return "Beatport";
+  return reason ?? "Track details";
+}
+
+function exactReason(
+  row: PlaylistTrack,
+  spotify?: string,
+  tidal?: string,
+  isrc?: string,
+) {
+  if (spotify && row.spotify === spotify) return "Spotify ID";
+  if (tidal && row.tidal === tidal) return "TIDAL ID";
+  if (isrc && row.isrc === isrc) return "Recording code";
+}
 
 // Build once for the selected file. Never search the whole library per row.
 // Don't infer a version from a title stem, genre or similar duration.
@@ -24,21 +70,7 @@ export function playlistLookup(library: Library) {
     else candidates.set(key, [song]);
   };
   for (const song of [...library.songs, ...(library.beatport?.tracks ?? [])]) {
-    if (
-      seen.has(song.id) ||
-      song.remote ||
-      song.away !== undefined ||
-      song.privateTrack ||
-      song.privateList
-    )
-      continue;
-    const beatport = !!song.beatport && /^bp:[1-9]\d{0,9}$/.test(song.id);
-    if (
-      !beatport &&
-      (song.unavailable ||
-        (!song.nativeRow && !/^[a-f0-9]{64}$/i.test(song.id)))
-    )
-      continue;
+    if (seen.has(song.id) || !available(song)) continue;
     seen.add(song.id);
     index(song.meta?.SpotifyID, song);
     index(song.meta?.TIDALID, song);
@@ -53,29 +85,8 @@ export function playlistLookup(library: Library) {
     }
     const picks: Pick[] = [];
     for (const song of options) {
-      const id = song.meta?.SpotifyID,
-        code = recordingCode(song.meta?.ISRC);
-      const duration = Number(song.meta?.TotalTime);
-      if (row.isrc && code && row.isrc !== code) continue;
-      if (id && row.spotify && id !== row.spotify) continue;
-      if (row.tidal && song.meta?.TIDALID && song.meta.TIDALID !== row.tidal)
-        continue;
-      if (duration > 0 && row.seconds && Math.abs(duration - row.seconds) > 2)
-        continue;
-      if (label && label !== details(song.title, song.artist, song.meta?.Mix))
-        continue;
-      const provider =
-        row.spotify && id === row.spotify
-          ? "Spotify ID"
-          : row.tidal && row.tidal === song.meta?.TIDALID
-            ? "TIDAL ID"
-            : undefined;
-      const isrc = !!code && code === row.isrc;
-      if (!label && !provider && !isrc) continue;
-      const reason = song.id.startsWith("bp:")
-        ? "Beatport"
-        : (provider ?? (isrc ? "Recording code" : "Track details"));
-      picks.push({ song, reason });
+      const reason = match(row, song, label);
+      if (reason) picks.push({ song, reason });
     }
     const exact = picks.filter(
       (p) =>
@@ -94,6 +105,13 @@ function waiting() {
       n.toString(16).padStart(2, "0"),
     ).join("")
   );
+}
+
+function reference(row: PlaylistTrack, song?: Song) {
+  if (song) return "ref:beatport:" + song.beatport!.id;
+  if (row.spotify) return "ref:spotify:" + row.spotify;
+  if (row.tidal) return "ref:tidal:" + row.tidal;
+  return waiting();
 }
 
 export async function playlistRequest(
@@ -120,13 +138,7 @@ export async function playlistRequest(
       ids.push(id);
       continue;
     }
-    const id = song
-      ? "ref:beatport:" + song.beatport!.id
-      : row.spotify
-        ? "ref:spotify:" + row.spotify
-        : row.tidal
-          ? "ref:tidal:" + row.tidal
-          : waiting();
+    const id = reference(row, song);
     ids.push(id);
     labels[id] = {
       title: row.title,

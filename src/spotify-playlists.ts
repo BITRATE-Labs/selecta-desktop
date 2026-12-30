@@ -117,6 +117,17 @@ function* csv(input: string, separator: string) {
   if (fields.length || value) yield [...fields, value];
 }
 
+function taggedId(
+  link: string | undefined,
+  raw: string,
+  otherLink: string | undefined,
+  valid: RegExp,
+) {
+  if (otherLink || (link && raw && link !== raw)) return;
+  if (link) return link;
+  return valid.test(raw || "") ? raw : undefined;
+}
+
 function csvIdentity(platform: string, id: string, link: string) {
   const service = platform?.trim().toLowerCase();
   const raw = id?.trim();
@@ -124,14 +135,12 @@ function csvIdentity(platform: string, id: string, link: string) {
   const tidal = tidalTrack(link);
   // A mismatched ID or service should never silently select a recording.
   if (service === "tidal") {
-    const tagged = /^[1-9]\d{0,18}$/.test(raw || "") ? raw : undefined;
-    if (spotify || (tidal && raw && tidal !== raw)) return {};
-    return tidal || tagged ? { tidal: tidal || tagged } : {};
+    const value = taggedId(tidal, raw, spotify, /^[1-9]\d{0,18}$/);
+    return value ? { tidal: value } : {};
   }
   if (service === "spotify") {
-    const tagged = /^[a-zA-Z0-9]{22}$/.test(raw || "") ? raw : undefined;
-    if (tidal || (spotify && raw && spotify !== raw)) return {};
-    return spotify || tagged ? { spotify: spotify || tagged } : {};
+    const value = taggedId(spotify, raw, tidal, /^[a-zA-Z0-9]{22}$/);
+    return value ? { spotify: value } : {};
   }
   if (service) return {};
   return spotify ? { spotify } : tidal ? { tidal } : {};

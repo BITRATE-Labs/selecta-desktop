@@ -203,6 +203,9 @@ test("matches reject other versions, inconsistent codes, streamed and private ro
     local,
     { ...local, id: "1".repeat(64), title: title + " (Extended Mix)" },
     { ...local, id: "a".repeat(64), privateTrack: true },
+    { ...local, id: "2".repeat(64), inheritedLock: true },
+    { ...local, id: "3".repeat(64), privateList: true },
+    { ...local, id: "4".repeat(64), lockReason: "private" },
     { ...local, id: "b".repeat(64), remote: true },
     {
       ...local,

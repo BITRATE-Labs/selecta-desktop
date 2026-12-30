@@ -63,6 +63,34 @@ async function index(epoch: number): Promise<Shelf> {
   });
 }
 
+function sourceShelf(name: SourceName, epoch: number) {
+  let shelf = active.get(name);
+  if (shelf?.epoch !== epoch) {
+    shelf = {
+      epoch,
+      pending: index(epoch).catch((e) => {
+        if (active.get(name)?.epoch === epoch) active.delete(name);
+        throw e;
+      }),
+    };
+    active.set(name, shelf);
+  }
+  return shelf;
+}
+
+function jacketIndex(covers: string[], rebound: (key: string) => string) {
+  const jackets = new Map<string, string>();
+  for (const row of covers) jackets.set(rebound(row), row);
+  return jackets;
+}
+
+function removeDetached(current: ReturnType<typeof links>) {
+  for (const name of active.keys()) {
+    if (!current.some((s) => s.key === name && s.link.native))
+      active.delete(name);
+  }
+}
+
 export async function browse(raw: Library) {
   const lib = decorate(raw),
     catalog = lib.catalog;
@@ -71,10 +99,7 @@ export async function browse(raw: Library) {
     return attachBeatport(lib);
   }
   const current = links(catalog);
-  for (const name of active.keys()) {
-    if (!current.some((s) => s.key === name && s.link.native))
-      active.delete(name);
-  }
+  removeDetached(current);
   const locked = new Set(catalog.private_lists);
   const have = new Set(lib.songs.map((s) => s.id));
   const bindings = { ...catalog.native_ids };
@@ -86,27 +111,14 @@ export async function browse(raw: Library) {
       continue;
     }
     const { epoch } = summary;
-    let shelf = active.get(name);
-    if (shelf?.epoch !== epoch) {
-      shelf = {
-        epoch,
-        pending: index(epoch).catch((e) => {
-          if (active.get(name)?.epoch === epoch) active.delete(name);
-          throw e;
-        }),
-      };
-      active.set(name, shelf);
-    }
+    const shelf = sourceShelf(name, epoch);
     const original = await shelf.pending;
     const from = linkSource(name);
     if (name !== "xml")
       Object.assign(bindings, catalog.collections?.[name]?.ids);
     const rebound = (key: string) => bindings[key]?.id ?? key;
-    if (name === "xml" && original.covers) {
-      const jackets = new Map<string, string>();
-      for (const row of original.covers) jackets.set(rebound(row), row);
-      shelf.jackets = jackets;
-    }
+    if (name === "xml" && original.covers)
+      shelf.jackets = jacketIndex(original.covers, rebound);
     const privateRows = new Set<string>();
     link.outline = original.outline;
     link.lists = original.lists.map((list) => {

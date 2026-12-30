@@ -37,7 +37,7 @@ export type Progress = FileProgress & {
 };
 type Cloud = {
   member?: string;
-  share?: boolean;
+  friendAccess?: "read" | "edit";
   plan: Plan;
   planReady: boolean;
   ready: boolean;
@@ -53,7 +53,7 @@ type Cloud = {
 };
 const initial: Cloud = {
   member: undefined,
-  share: false,
+  friendAccess: undefined,
   shelf: undefined,
   plan: emptyPlan,
   planReady: false,
@@ -91,7 +91,7 @@ export const useVault = () => useSyncExternalStore(subscribe, visible);
 export const vaultState = visible;
 export const useShareMember = () =>
   useSyncExternalStore(subscribe, () =>
-    visible().share ? visible().member : undefined,
+    visible().friendAccess === "edit" ? visible().member : undefined,
   );
 // Only mounted panes showing the Vault need to repaint for a listing change.
 export const useShelf = (active: boolean) =>
@@ -121,6 +121,8 @@ let again = false;
 let editing = 0;
 function schedule(delay = 0) {
   if (
+    suspended ||
+    !cloud.planReady ||
     editing ||
     !cloud.member ||
     cloud.sessionPaused ||
@@ -213,6 +215,27 @@ export function toggleVaultPause() {
     : chooseVault({ paused: true });
 }
 
+function friendAccessFor(scopes: Status["scopes"]) {
+  if (!scopes?.includes("friends:read") || !scopes.includes("vault:read"))
+    return;
+  return scopes.includes("friends:write") && scopes.includes("vault:write")
+    ? "edit"
+    : "read";
+}
+
+function friendShelf() {
+  return cloud.shelf?.complete ? Promise.resolve(cloud.shelf) : refreshVault();
+}
+
+function connectAccess(
+  member: string | undefined,
+  access: Cloud["friendAccess"],
+) {
+  if (!member || !access) return connectFriends();
+  const edit = access === "edit";
+  connectFriends(desktopFriends(member), edit, edit ? friendShelf : undefined);
+}
+
 export function vaultAccount(info: Status) {
   assistantSession(info);
   const member =
@@ -222,39 +245,21 @@ export function vaultAccount(info: Status) {
       !info.lab &&
       info.member) ||
     undefined;
-  const share =
-    !!member &&
-    ["friends:read", "friends:write", "vault:read", "vault:write"].every(
-      (scope) => info.scopes?.includes(scope),
-    );
-  if (member === cloud.member && cloud.ready && share === cloud.share) {
-    if (suspended) {
+  const friendAccess = member ? friendAccessFor(info.scopes) : undefined;
+  if (member === cloud.member && cloud.ready) {
+    // Friend permissions can change without ending the signed-in session.
+    // Keep the user's local transfer pause and the queue intact.
+    const changed = cloud.friendAccess !== friendAccess;
+    if (changed) connectAccess(member, friendAccess);
+    if (suspended || changed) {
       suspended = false;
-      publish({});
+      publish({ friendAccess });
     }
     return;
   }
   reset();
-  if (
-    member &&
-    info.scopes?.includes("friends:read") &&
-    info.scopes.includes("vault:read")
-  ) {
-    const edit =
-      info.scopes.includes("friends:write") &&
-      info.scopes.includes("vault:write");
-    connectFriends(
-      desktopFriends(member),
-      edit,
-      edit
-        ? () =>
-            cloud.shelf?.complete
-              ? Promise.resolve(cloud.shelf)
-              : refreshVault()
-        : undefined,
-    );
-  }
-  publish({ member, share, ready: true });
+  if (friendAccess) connectAccess(member, friendAccess);
+  publish({ member, friendAccess, ready: true });
   loadVaultPlan();
 }
 export function loadVaultPlan() {
@@ -367,7 +372,16 @@ export function refreshVault() {
 
 async function run() {
   const { plan, member } = cloud;
-  if (editing || !member || trial || cloud.sessionPaused || plan.paused) return;
+  if (
+    suspended ||
+    !cloud.planReady ||
+    editing ||
+    !member ||
+    trial ||
+    cloud.sessionPaused ||
+    plan.paused
+  )
+    return;
   if (!pending(plan)) {
     if (!cloud.shelf) await refreshVault().catch(() => {});
     return;

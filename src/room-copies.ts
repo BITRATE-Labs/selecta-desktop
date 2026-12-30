@@ -4,6 +4,8 @@ import { lent } from "./shared-browser.ts";
 import { personKey } from "./source-sections.ts";
 
 import {
+  lockedRecording,
+  conflictingCodes,
   fileIdPattern,
   isPlaylistReference,
   recordingCode,
@@ -77,31 +79,9 @@ function creditKeys(r: Credit) {
   return keys;
 }
 
-function wanted(song: Song) {
-  if (
-    !song.unavailable ||
-    song.privateTrack ||
-    song.privateList ||
-    song.inheritedLock ||
-    song.remote ||
-    song.friendPlay ||
-    song.vaultEntry
-  )
-    return;
-  const id = fileIdPattern.test(song.id) ? song.id : song.fileId;
-  if (id && fileIdPattern.test(id)) return { keys: [id] };
-  if (song.roomContribution || song.away) return;
-  const ms = Math.round(Number(song.meta?.TotalTime) * 1000) || 0;
-  // Keep explicit Beatport splits, corrections and rejected bindings intact.
-  if (song.beatport || /^(bp:|ref:beatport:)/.test(song.id)) {
-    const number = missingNumber(song);
-    return number
-      ? { keys: ["bp:" + number], credit: { ms } as Credit }
-      : undefined;
-  }
-  if (!isPlaylistReference(song) && !(song.nativeRow && song.listRow)) return;
+function playlistCredit(song: Song, ms: number): Credit {
   const meta = song.meta;
-  const credit: Credit = {
+  return {
     title: song.title,
     artist: song.artist,
     mix: meta?.Mix,
@@ -114,6 +94,40 @@ function wanted(song: Song) {
     isrc: recordingCode(meta?.ISRC),
     ms,
   };
+}
+
+function needsCopy(song: Song) {
+  return (
+    song.unavailable &&
+    !lockedRecording(song) &&
+    !song.remote &&
+    !song.friendPlay &&
+    !song.vaultEntry
+  );
+}
+
+function wantedFile(song: Song) {
+  if (fileIdPattern.test(song.id)) return song.id;
+  return song.fileId && fileIdPattern.test(song.fileId)
+    ? song.fileId
+    : undefined;
+}
+
+function wanted(song: Song) {
+  if (!needsCopy(song)) return;
+  const id = wantedFile(song);
+  if (id) return { keys: [id] };
+  if (song.roomContribution || song.away) return;
+  const ms = Math.round(Number(song.meta?.TotalTime) * 1000) || 0;
+  // Keep explicit Beatport splits, corrections and rejected bindings intact.
+  if (song.beatport || /^(bp:|ref:beatport:)/.test(song.id)) {
+    const number = missingNumber(song);
+    return number
+      ? { keys: ["bp:" + number], credit: { ms } as Credit }
+      : undefined;
+  }
+  if (!isPlaylistReference(song) && !(song.nativeRow && song.listRow)) return;
+  const credit = playlistCredit(song, ms);
   const keys = creditKeys(credit);
   return keys.length ? { keys, credit } : undefined;
 }
@@ -126,8 +140,7 @@ function agrees(key: string, ref: Credit | undefined, file: Recording) {
   if (ms > 0 && ref.ms > 0 && Math.abs(ms - ref.ms) > 2000) return false;
   if (key.startsWith("bp:")) return true;
   if (!r) return false;
-  for (const field of ["spotify", "tidal", "isrc"] as const)
-    if (ref[field] && r[field] && ref[field] !== r[field]) return false;
+  if (conflictingCodes(ref, r)) return false;
   const label = recordingDetails(ref.title ?? "", ref.artist ?? "", ref.mix);
   return (
     !label || label === recordingDetails(r.title ?? "", r.artist ?? "", r.mix)
@@ -234,6 +247,22 @@ export class RoomCopies {
     return page.next == null;
   }
 
+  private match(key: string, credit?: Credit) {
+    let match: { owner: Role; name: string; file: Recording } | undefined;
+    for (const [owner, grant] of this.grants) {
+      if (grant.offset !== null) continue;
+      for (const file of grant.files.get(key) ?? []) {
+        if (!agrees(key, credit, file)) continue;
+        // Do not silently choose between different files when all we have
+        // is a credit and duration. The same recording can have two hosts.
+        if (match && match.file.id !== file.id && key.startsWith("credits:"))
+          return;
+        match ??= { owner, name: grant.name, file };
+      }
+    }
+    return match;
+  }
+
   resolve(song: Song): Song {
     // Recheck on the actual click, including drags started before revocation.
     const original = originalRow(song);
@@ -243,18 +272,7 @@ export class RoomCopies {
     if (current)
       return borrow(original, current.owner, current.name, ref.keys[0]);
     for (const key of ref.keys) {
-      let match: { owner: Role; name: string; file: Recording } | undefined;
-      for (const [owner, grant] of this.grants) {
-        if (grant.offset !== null) continue;
-        for (const file of grant.files.get(key) ?? []) {
-          if (!agrees(key, ref.credit, file)) continue;
-          // Do not silently choose between different files when all we have
-          // is a credit and duration. The same recording can have two hosts.
-          if (match && match.file.id !== file.id && key.startsWith("credits:"))
-            return original;
-          match ??= { owner, name: grant.name, file };
-        }
-      }
+      const match = this.match(key, ref.credit);
       if (match) {
         const { owner, name, file } = match;
         return borrow(

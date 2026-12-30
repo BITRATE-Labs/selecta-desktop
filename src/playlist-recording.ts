@@ -8,6 +8,26 @@ export const fileIdPattern = /^(?!0{64})[a-f0-9]{64}$/;
 export const recordingCode = (value?: string) =>
   value?.replace(/-/g, "").toUpperCase();
 
+export function lockedRecording(song: Song) {
+  return !!(
+    song.privateTrack ||
+    song.privateList ||
+    song.inheritedLock ||
+    song.lockReason
+  );
+}
+
+type Codes = { spotify?: string; tidal?: string; isrc?: string };
+
+// Missing identifiers can be filled in by another source. Conflicting ones
+// mean the two releases cannot be silently substituted for each other.
+export function conflictingCodes(a: Codes, b: Codes) {
+  for (const field of ["spotify", "tidal", "isrc"] as const) {
+    if (a[field] && b[field] && a[field] !== b[field]) return true;
+  }
+  return false;
+}
+
 export function recordingDetails(
   name: string,
   artist: string,

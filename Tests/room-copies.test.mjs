@@ -112,6 +112,7 @@ test("matching requires a unique version, honors all private flags and keeps loc
     { privateTrack: true },
     { privateList: true },
     { inheritedLock: true },
+    { lockReason: "private" },
     { vaultEntry: "mine" },
     { unavailable: undefined },
     { remote: true },

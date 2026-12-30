@@ -3,6 +3,10 @@ import { fromFilename } from "./metadata-cleanup.ts";
 import type { Folder, Stored } from "./selecta-data";
 
 const origin = { key: "vault", name: "Selecta Vault" };
+function fileTitle(row: Stored) {
+  const file = row.name.split(/[\\/]/).pop() ?? row.name;
+  return file.replace(/\.(wav|aiff?|aifc|flac|mp3|m4a|ogg)$/i, "");
+}
 export function cloudTrack(row: Stored): Song {
   const {
     artist = "",
@@ -12,7 +16,6 @@ export function cloudTrack(row: Stored): Song {
     musicalKey = "",
   } = row.credit ?? {};
   const credit = fromFilename(row.name, artist, title);
-  const file = row.name.split(/[\\/]/).pop() ?? row.name;
   return {
     id: row.id,
     vaultEntry: row.entry,
@@ -23,10 +26,7 @@ export function cloudTrack(row: Stored): Song {
     path: "",
     from: origin,
     artist: artist || credit?.artist || "",
-    title:
-      title ||
-      credit?.title ||
-      file.replace(/\.(wav|aiff?|aifc|flac|mp3|m4a|ogg)$/i, ""),
+    title: title || credit?.title || fileTitle(row),
     tagged: bpm !== undefined,
     key: musicalKey,
     ...(durationMs && { meta: { TotalTime: String(durationMs / 1000) } }),

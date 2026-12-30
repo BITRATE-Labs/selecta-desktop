@@ -13,6 +13,7 @@ const { outputFiles } = await build({
   stdin: {
     resolveDir: import.meta.dirname,
     contents: `export * from "../src/selecta-sync";
+export { refreshFriends } from "../src/friend-client";
                export * as vault from "../src/vault-state";`,
   },
   bundle: true,
@@ -48,7 +49,7 @@ const { outputFiles } = await build({
     },
   ],
 });
-const { sync, useSync, vault } = await import(
+const { sync, useSync, vault, refreshFriends } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
@@ -542,6 +543,53 @@ test("a pending selection belongs only to the account that queued it", async () 
   pc.answers["selecta/session"] = () => ({ ...account(), member: "first" });
   await pc.sync();
   assert.deepEqual(there(web), ["ab"]);
+});
+
+test("gaining and losing friend access on one account preserves the local transfer pause", async (t) => {
+  const pc = computer(website(), "ab");
+  const session = {
+    configured: true,
+    vault: true,
+    member: "session-test",
+    scopes: pc.answers["selecta/session"]().scopes,
+  };
+  let reads = 0;
+  pc.answers["selecta/session"] = () => session;
+  pc.answers["selecta_vault/plan"] = () => ({
+    paused: true,
+    whole: false,
+    uploads: [],
+    downloads: [],
+    playlists: [],
+  });
+  pc.answers["selecta_vault/hold_sync"] = () => {};
+  pc.answers["selecta_vault/stop"] = () => {};
+  pc.answers["selecta/friend_vault_state"] = () => {
+    reads++;
+    return { enabled: false, friends: [] };
+  };
+  globalThis.window = new globalThis.EventTarget();
+  await pc.sync();
+  const close = vault.startVault();
+  t.after(async () => {
+    await vault.setVaultPaused(false);
+    close();
+    delete globalThis.window;
+  });
+  await nextTurn();
+  await vault.setVaultPaused(true);
+  const read = [...session.scopes, "friends:read"];
+  vault.vaultAccount({ ...session, scopes: read });
+  assert.equal(reads, 1);
+  assert.equal(vault.useShareMember(), undefined);
+  vault.vaultAccount(session);
+  await refreshFriends();
+  assert.equal(reads, 1);
+  vault.vaultAccount({ ...session, scopes: [...read, "friends:write"] });
+  assert.equal(vault.useShareMember(), session.member);
+  vault.vaultAccount({ ...session, scopes: read });
+  assert.equal(vault.useShareMember(), undefined);
+  assert.equal(vault.useVault().sessionPaused, true);
 });
 
 test("a temporary pause survives recording review but never follows a different account", async (t) => {
