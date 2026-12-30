@@ -16,6 +16,7 @@ export function cloudTrack(row: Stored): Song {
   return {
     id: row.id,
     vaultEntry: row.entry,
+    ...(row.shareable && { vaultShareable: true }),
     vaultFile: row.credit ? row.file : undefined,
     vaulted: true,
     remote: true,

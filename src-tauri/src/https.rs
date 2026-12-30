@@ -179,7 +179,7 @@ pub fn member(
                 token,
                 reasons: true,
                 // The service reads a whole upload back before it answers.
-                patient: target.path() == "/api/vault/private",
+                patient: matches!(target.path(), "/api/vault/private" | "/api/agent/step"),
                 ..Default::default()
             },
             max,

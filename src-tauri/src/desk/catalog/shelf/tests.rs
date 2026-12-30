@@ -23,6 +23,46 @@ fn host(dir: &Path) -> Result<Arc<Desk>> {
 }
 
 #[test]
+fn substituting_an_occurrence_checks_the_row_and_preserves_its_note() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let desk = host(dir.path())?;
+    let [a, b] = [Id([7; 32]), Id([8; 32])];
+    for id in [a, b] {
+        let entry: Entry =
+            serde_json::from_value(json!({"id":id,"path":"Track.wav","title":"Test",
+            "artist":"","key":"","marks":Marks::default(),"tagged":true}))?;
+        desk.lib.entries.write().insert(id, entry);
+    }
+    let send = |v: Value| desk.library_request("playlist", &v);
+    let key = desk.data.lock().catalog.playlists[0].key.clone();
+    send(json!({"action":"replace","key":key,"ids":[a,a]}))?;
+    let before = desk.data.lock().catalog.playlists[0].clone();
+    desk.library_request(
+        "cues",
+        &json!({"action":"note","list":key,"row":before.rows[1],"was":"","text":"Long intro"}),
+    )?;
+    let mut edit = json!({"action":"substitute","key":key,"index":1,"id":a,"row":before.rows[0],"replacement":b});
+    assert!(send(edit.clone()).is_err());
+    assert_eq!(desk.data.lock().catalog.playlists[0], before);
+    edit["row"] = json!(before.rows[1]);
+    send(edit.clone())?;
+    assert!(send(edit).is_err());
+    let after = desk.data.lock().catalog.playlists[0].clone();
+    assert_eq!(after.ids, [a.to_string(), b.to_string()]);
+    assert_eq!(after.rows[0], before.rows[0]);
+    assert_ne!(after.rows[1], before.rows[1]);
+    let reverse = json!({"action":"substitute","key":key,"index":1,"id":b,"row":after.rows[1],"replacement":a});
+    assert!(send(reverse.clone()).is_err());
+    let mut undo = reverse;
+    undo["allow_duplicates"] = json!(true);
+    send(undo)?;
+    let data = desk.data.lock();
+    assert_eq!(data.catalog.playlists[0], before);
+    assert_eq!(data.catalog.shelf[&key].rows[1].note, "Long intro");
+    Ok(())
+}
+
+#[test]
 fn playlist_commands_copy_linked_notes_by_occurrence_without_editing_the_source() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let desk = host(dir.path())?;

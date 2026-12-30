@@ -58,7 +58,8 @@ import {
 } from "./load-prompt";
 import type { LoadReplacement } from "../deck-load";
 
-type Gesture = "double" | "shift" | "queue" | "drop" | "paused" | "midi";
+type Gesture =
+  "double" | "shift" | "queue" | "drop" | "paused" | "midi" | "stage";
 type PickRequest = {
   id: string;
   before: number;
@@ -242,7 +243,8 @@ function loadIntent(
 ): Intent {
   const elsewhere =
     !!sharedOrigin(t) || isComputer(t.id) || !!t.vaultEntry || !!t.friendPlay;
-  const align = prepareLoad && gesture !== "paused" && !elsewhere;
+  const align =
+    prepareLoad && gesture !== "paused" && gesture !== "stage" && !elsewhere;
   return { requested, gesture, align, elsewhere };
 }
 
@@ -474,7 +476,7 @@ function sendToDeck(
     smart,
     autoplay,
     smartMute: double && !autoplay,
-    free: requested === undefined && !smart,
+    free: gesture === "stage" || (requested === undefined && !smart),
     pick,
   });
   return true;
@@ -542,6 +544,7 @@ function beginSwap(
     getSetting("controller.smartSwap") &&
       manual &&
       gesture !== "queue" &&
+      gesture !== "stage" &&
       gesture !== "midi",
   );
 }
@@ -630,6 +633,23 @@ export function useLoads(
       const t = row && supplied(row);
       const now = controllerState ?? latest.current;
       if (!acceptsGesture(gesture, now)) return;
+      // Staging several tracks targets specific empty decks. Reserve emptiness
+      // through the engine too, even if another load arrives after this check.
+      if (
+        gesture === "stage" &&
+        (!now ||
+          requested === undefined ||
+          firstFreeDeck(now, [requested]) !== requested ||
+          !t?.path ||
+          !!t.unavailable ||
+          t.vaultEntry ||
+          t.friendPlay ||
+          t.remote ||
+          sharedOrigin(t) ||
+          isComputer(t.id) ||
+          asksFirst(t, now))
+      )
+        return;
       if (
         t &&
         recover(row, t, requested, now, { linkRecording, show, openBeatport })

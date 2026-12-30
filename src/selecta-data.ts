@@ -390,6 +390,7 @@ function creditFor(row: unknown): VaultCredit | undefined {
 }
 export type Stored = {
   credit?: VaultCredit;
+  shareable?: boolean;
   entry: string;
   name: string;
   size: number;
@@ -421,6 +422,7 @@ export function readVault(raw: unknown) {
             id: sha,
             file: id(e.file),
             here: e.here === true,
+            ...(e.shareable === true && f.owner == null && { shareable: true }),
             ...(e.credit != null && { credit: creditFor(e.credit) }),
           };
         }),

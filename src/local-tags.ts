@@ -75,15 +75,27 @@ export function saveTags(
   patch?: LocalTags,
   bindings?: Bindings,
 ) {
-  if (song.remote || !song.id || (patch && !valid(patch)))
-    throw Error("Invalid track tags");
+  return saveTagEdits(store, [{ song, patch }], bindings);
+}
+
+// Validate a batch and write once. A bad edit cannot leave a half-tagged crate.
+export function saveTagEdits(
+  store: Store,
+  edits: { song: Song; patch?: LocalTags }[],
+  bindings?: Bindings,
+) {
   const next = readTags(store);
-  if (bindings && !song.nativeRow)
-    for (const [alias, entry] of Object.entries(bindings)) {
-      if (entry.id === song.id) next.delete(JSON.stringify([alias, song.path]));
-    }
-  if (patch && Object.keys(patch).length) next.set(tagKey(song), patch);
-  else next.delete(tagKey(song));
+  for (const { song, patch } of edits) {
+    if (song.remote || !song.id || (patch && !valid(patch)))
+      throw Error("Invalid track tags");
+    if (bindings && !song.nativeRow)
+      for (const [alias, entry] of Object.entries(bindings)) {
+        if (entry.id === song.id)
+          next.delete(JSON.stringify([alias, song.path]));
+      }
+    if (patch && Object.keys(patch).length) next.set(tagKey(song), patch);
+    else next.delete(tagKey(song));
+  }
   store.setItem(storageKey, JSON.stringify([...next]));
   return next;
 }

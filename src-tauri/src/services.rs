@@ -61,6 +61,13 @@ impl Services {
         }
     }
     /// The account this app is signed in to, as the service names it.
+    pub fn assistant(&self, member: &str, input: Option<&Value>) -> Result<Value> {
+        ensure!(
+            matches!(self.mode, Mode::Online),
+            "Assistant needs an online profile"
+        );
+        self.selecta.assistant(member, input)
+    }
     pub fn selecta_member(&self) -> Option<String> {
         self.selecta.member()
     }

@@ -2,6 +2,7 @@
 mod additions;
 pub(super) mod alike;
 mod analysis;
+mod assistant;
 pub(super) mod beatport;
 mod commands;
 mod external;
@@ -540,6 +541,7 @@ impl Catalog {
         use selecta_room::playlists::Edit;
         match v["action"].as_str() {
             Some("folder_move") => return self.move_to_folder(v),
+            Some("substitute") => return self.substitute_row(v, lib),
             Some("merge") => return self.merge_lists(v),
             _ => {}
         }

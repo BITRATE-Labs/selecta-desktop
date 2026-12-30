@@ -386,6 +386,9 @@ impl Desk {
                     checked.insert(entry.entry.clone(), entry.id);
                 }
                 view["here"] = json!(here);
+                if !entry.private && folder.owner.is_none() {
+                    view["shareable"] = json!(true);
+                }
             }
         }
         self.vault.lock().checked = checked;
@@ -434,6 +437,28 @@ impl Desk {
         );
         Ok(())
     }
+    /// A signed-in owner may explicitly grant one download, even when the
+    /// only remaining copy is in their Vault. Never forward a borrowed file.
+    pub(in crate::desk) fn check_track_share(&self, v: &Value) -> Result<()> {
+        let owner: String = field(v, "member")?;
+        let entry: String = field(&v["args"], "entryId")?;
+        let id: Id = field(&v["args"], "fileSha")?;
+        ensure!(
+            self.vault
+                .lock()
+                .shelf
+                .iter()
+                .any(|file| { file.entry == entry && file.id == id && !file.private }),
+            "Refresh your Vault and choose one of your own tracks."
+        );
+        let data = self.data.lock();
+        ensure!(
+            data.catalog.selecta_owner.as_ref() == Some(&owner) && !data.catalog.protected(id),
+            "Track access changed. Check your Vault again."
+        );
+        Ok(())
+    }
+
     fn queue_selected(&self, v: &Value) -> Result<()> {
         self.vault_ready()?;
         let ids: Vec<Id> = field(v, "ids")?;

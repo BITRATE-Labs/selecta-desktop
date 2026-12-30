@@ -349,18 +349,66 @@ impl Desk {
             .collect()
     }
 
-    /// `GET /settings`: desk keys, feature flags, and the window's `view.*`
-    /// keys when the window answers.
-    pub(super) fn agent_settings(&self, shared: &Shared) -> Result<(Value, String)> {
+    fn desk_settings(&self) -> Vec<Value> {
         let values = self.setting_values();
-        let mut rows: Vec<Value> = KEYS
-            .iter()
+        KEYS.iter()
             .map(|key| {
                 let mut r = row(key);
                 r["value"] = values[key.key].clone();
                 r
             })
+            .collect()
+    }
+
+    // The in-app chat never opens the external control server. Keep account,
+    // device, reporting, and external access choices out of its tool results.
+    pub(in crate::desk) fn assistant_settings(
+        self: &Arc<Self>,
+        edit: Option<&Value>,
+    ) -> Result<Value> {
+        let rows: Vec<_> = self
+            .desk_settings()
+            .into_iter()
+            .filter(|r| {
+                !matches!(
+                    r["key"].as_str(),
+                    Some(
+                        "agent"
+                            | "audio_outputs"
+                            | "usage_analytics"
+                            | "updates"
+                            | "start_with_windows"
+                    )
+                )
+            })
             .collect();
+        let Some(edit) = edit else {
+            return Ok(json!(rows));
+        };
+        let key = edit["key"].as_str().context("Choose a setting")?;
+        let current = rows
+            .iter()
+            .find(|row| row["key"] == key)
+            .context("Unavailable setting")?;
+        ensure!(
+            current["value"] == edit["before"],
+            "That setting changed. Review it again."
+        );
+        let cmd = command(key, &edit["value"], Full, false, &current["value"])?
+            .context("Unavailable setting")?;
+        self.agent_act(cmd)?;
+        let target = KEYS
+            .iter()
+            .find(|k| k.key == key && !k.flash.is_empty())
+            .map(|k| k.flash.to_owned());
+        self.agent.flash(target, None);
+        Ok(json!({"value": self.setting_values()[key]}))
+    }
+
+    /// `GET /settings`: desk keys, feature flags, and the window's `view.*`
+    /// keys when the window answers.
+    pub(super) fn agent_settings(&self, shared: &Shared) -> Result<(Value, String)> {
+        let mut rows = self.desk_settings();
         rows.extend(self.feature_rows());
         let view = self
             .agent

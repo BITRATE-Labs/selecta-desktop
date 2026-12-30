@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { assistantSession } from "./assistant/session";
 import {
   connectFriends,
   desktopFriends,
@@ -36,6 +37,7 @@ export type Progress = FileProgress & {
 };
 type Cloud = {
   member?: string;
+  share?: boolean;
   plan: Plan;
   planReady: boolean;
   ready: boolean;
@@ -51,6 +53,7 @@ type Cloud = {
 };
 const initial: Cloud = {
   member: undefined,
+  share: false,
   shelf: undefined,
   plan: emptyPlan,
   planReady: false,
@@ -85,6 +88,11 @@ function publish(next: Partial<Cloud>) {
 }
 const visible = () => (suspended ? initial : cloud);
 export const useVault = () => useSyncExternalStore(subscribe, visible);
+export const vaultState = visible;
+export const useShareMember = () =>
+  useSyncExternalStore(subscribe, () =>
+    visible().share ? visible().member : undefined,
+  );
 // Only mounted panes showing the Vault need to repaint for a listing change.
 export const useShelf = (active: boolean) =>
   useSyncExternalStore(subscribe, () => (active ? visible().shelf : undefined));
@@ -206,9 +214,20 @@ export function toggleVaultPause() {
 }
 
 export function vaultAccount(info: Status) {
+  assistantSession(info);
   const member =
-    (info.configured && info.vault && !info.lab && info.member) || undefined;
-  if (member === cloud.member && cloud.ready) {
+    (info.configured &&
+      info.vault &&
+      !info.revoked &&
+      !info.lab &&
+      info.member) ||
+    undefined;
+  const share =
+    !!member &&
+    ["friends:read", "friends:write", "vault:read", "vault:write"].every(
+      (scope) => info.scopes?.includes(scope),
+    );
+  if (member === cloud.member && cloud.ready && share === cloud.share) {
     if (suspended) {
       suspended = false;
       publish({});
@@ -235,7 +254,7 @@ export function vaultAccount(info: Status) {
         : undefined,
     );
   }
-  publish({ member, ready: true });
+  publish({ member, share, ready: true });
   loadVaultPlan();
 }
 export function loadVaultPlan() {
@@ -267,6 +286,7 @@ export function startVault() {
   window.addEventListener("online", checkVault);
   return () => {
     window.removeEventListener("online", checkVault);
+    assistantSession();
     // Recording review temporarily unmounts the live desk. Keep paused
     // callers and their queue parked until the same account returns.
     if (cloud.sessionPaused) {

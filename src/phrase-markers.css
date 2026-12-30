@@ -1,3 +1,14 @@
+.phraseFinding {
+  color: var(--accent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.phraseFinding summary {
+  cursor: pointer;
+}
+.phraseFinding small {
+  color: var(--muted);
+}
 .phraseDiamond {
   display: inline-block;
   box-sizing: border-box;

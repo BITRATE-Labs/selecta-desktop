@@ -1,0 +1,134 @@
+import type { Side, Song, Library, Snapshot } from "../api";
+import { blank, external, mayUse } from "../api";
+import { libraryIndex } from "../library-parts";
+import { onMaster } from "../silence-rule";
+import { queueKey } from "../smart-load";
+import { savedMixes } from "../mix-context";
+import { recordingHistory } from "../set-history";
+import type { LocalTags } from "../local-tags";
+import type { useLoads } from "../app/loads";
+import type { useAutoMix } from "../use-auto-mix";
+import { visible, Directory, type Index } from "./library";
+import { requireThat, seconds } from "./input";
+import type { Account } from "./session";
+import type { Observation } from "./events";
+export type State = {
+  s: Snapshot;
+  lib: Library;
+  shown: Side[];
+  songs: (Song | undefined)[];
+  auto: ReturnType<typeof useAutoMix>;
+  put: ReturnType<typeof useLoads>["put"];
+  reload: () => Promise<unknown>;
+  setTags: (tags: Map<string, LocalTags>) => void;
+  played: ReadonlySet<string>;
+};
+export type Desk = {
+  dir: Directory;
+  read: () => State;
+  account: Account;
+  signal: AbortSignal;
+  record: (action: string) => void;
+};
+const cache = new WeakMap<Library, Index>();
+export function collection(lib: Library) {
+  let index = cache.get(lib);
+  if (!index) {
+    const { items, byList } = libraryIndex(lib);
+    index = visible({ lib, rows: items, lists: byList });
+    cache.set(lib, index);
+  }
+  return index;
+}
+export function taste({ lib, played }: State) {
+  return {
+    groups: savedMixes(),
+    history: recordingHistory(libraryIndex(lib).recordingId),
+    played,
+  };
+}
+export const master = ({ s }: State, i: Side) =>
+  onMaster(s.view.board, i, (j) => external(s.audio, j));
+const counts = new WeakMap<Library, Map<string, number>>();
+export function observe(state: State): Observation {
+  const { s, auto, lib } = state;
+  let lists = counts.get(lib);
+  if (!lists) {
+    lists = new Map(lib.catalog?.playlists.map((l) => [l.key, l.ids.length]));
+    counts.set(lib, lists);
+  }
+  return {
+    decks: s.view.board.decks.map((d, i) => ({
+      id: d.id !== blank ? d.id : undefined,
+      master: master(state, i as Side),
+    })),
+    room:
+      s.room?.role === "solo"
+        ? "solo"
+        : s.room?.online
+          ? "connected"
+          : "offline",
+    auto: auto.on,
+    lists,
+    settings: [
+      s.deck_settings.smart_load,
+      s.deck_settings.sync,
+      s.deck_settings.lock,
+      s.deck_settings.live_eject,
+      s.deck_settings.studio,
+    ].join("/"),
+  };
+}
+export function deskSummary({ read, dir }: Desk) {
+  const state = read(),
+    { s, shown } = state,
+    index = dir.read();
+  const queue = index.lists.find((l) => l.key === queueKey);
+  return {
+    room: observe(state).room,
+    autoMix: state.auto.on,
+    queue: queue
+      ? { playlist: dir.playlists.show(queue.key), count: queue.ids.length }
+      : null,
+    decks: shown.map((i) => {
+      const d = s.view.board.decks[i];
+      const t = index.track(d.id);
+      return {
+        deck: i + 1,
+        track: t ? dir.describe(t) : d.id === blank ? null : "unavailable",
+        available: mayUse(d, s) && !external(s.audio, i) && !d.offered,
+        playing: d.playing,
+        master: master(state, i),
+        ...(t
+          ? {
+              position: seconds(d.pos),
+              duration: seconds(d.length),
+              fader: d.fader,
+              bass: d.low,
+              sync: d.sync,
+              pitch: d.pitch,
+            }
+          : {}),
+      };
+    }),
+  };
+}
+export const stale =
+  "The selection changed. Check the current state before continuing.";
+export function local(dir: Directory, ref: unknown) {
+  const song = dir.track(ref);
+  requireThat(
+    song.path && !song.unavailable && !song.vaultEntry,
+    "Choose a playable file on this computer.",
+  );
+  return song;
+}
+export const receipt = (text: string) => ({
+  result: { completed: text },
+  receipt: text,
+});
+export async function refresh(desk: Desk) {
+  await desk.read().reload();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  desk.account.valid();
+}

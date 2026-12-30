@@ -329,6 +329,33 @@ impl Session {
         }
         serde_json::from_slice(&bytes).context("Selecta returned incomplete data")
     }
+    /// Bind the whole step to the connection that owns this conversation. A late
+    /// reply cannot be applied to a different sign-in, even after a reconnect.
+    pub(super) fn assistant(&self, member: &str, input: Option<&Value>) -> Result<Value> {
+        let (connection, rev) = self.connected()?;
+        let Connection::Member(client) = connection.as_ref() else {
+            bail!("Test profiles stay offline")
+        };
+        ensure!(
+            client.member.as_deref() == Some(member) && client.allows("agent:chat"),
+            "This sign-in does not have assistant access"
+        );
+        let path = if input.is_some() {
+            "api/agent/step"
+        } else {
+            "api/agent/access"
+        };
+        let target = self.site.api.join(path)?;
+        match self.call(client, rev, &target, Some(input.unwrap_or(&json!({})))) {
+            Err(e) => match e.downcast_ref::<Refusal>().map(|r| r.status) {
+                Some(401 | 403 | 404) => Ok(json!({"enabled": false})),
+                Some(429) => bail!("Assistant limit reached. Try again later."),
+                Some(503) => bail!("The assistant couldn’t finish this step. Try again."),
+                _ => Err(e),
+            },
+            ok => ok,
+        }
+    }
     pub(super) fn post(&self, path: &str, body: &Value) -> Result<Value> {
         let (connection, rev) = self.connected()?;
         let Connection::Member(client) = connection.as_ref() else {

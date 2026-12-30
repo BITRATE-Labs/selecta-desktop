@@ -1,6 +1,6 @@
 import { bars } from "./logo-bars";
 
-/** Shared geometry. Only the welcome heading animates these bars. */
+/** Shared geometry for the brand, welcome heading and assistant. */
 export function SelectaMark({ className }: { className?: string }) {
   return (
     <svg

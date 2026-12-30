@@ -120,6 +120,7 @@ fn staged(
 fn reader(
     app: &Path,
     scratch: &Path,
+    sessions: bool,
     mut progress: impl FnMut(usize, usize) -> Result<()>,
 ) -> Result<()> {
     let exe = app.join("LibraryReader.exe");
@@ -133,8 +134,11 @@ fn reader(
         const BELOW_NORMAL: u32 = 0x00004000;
         command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL);
     }
+    command.arg(scratch);
+    if sessions {
+        command.arg("--sessions");
+    }
     let mut child = command
-        .arg(scratch)
         .current_dir(scratch)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -241,7 +245,7 @@ pub fn read(
         fs::read(db)?
     } else {
         staged(db, stage.path(), stamp, &mut progress)?;
-        reader(app, stage.path(), &mut progress)?;
+        reader(app, stage.path(), false, &mut progress)?;
         fs::read(stage.path().join("library.json"))?
     };
     stage.close()?;
@@ -251,6 +255,37 @@ pub fn read(
         "Rekordbox changed while reading. Try again after saving."
     );
     Ok((index, bytes))
+}
+
+// Only an invited set request opens history. The normal catalog and its
+// saved index do not acquire listening history or pay for a second read.
+pub(crate) fn sessions(
+    app: &Path,
+    root: &Path,
+    db: &Path,
+    stamp: &str,
+) -> Result<serde_json::Value> {
+    let stage = tempfile::Builder::new()
+        .prefix("selecta-library-")
+        .tempdir_in(root)?;
+    ensure!(
+        fingerprint(db)? == stamp,
+        "Refresh the linked library first"
+    );
+    staged(db, stage.path(), stamp, &mut |_, _| Ok(()))?;
+    reader(app, stage.path(), true, |_, _| Ok(()))?;
+    let path = stage.path().join("library.json");
+    ensure!(
+        fs::metadata(&path)?.len() <= 4_000_000,
+        "History is too large"
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    stage.close()?;
+    ensure!(
+        rows.is_array() && fingerprint(db)? == stamp,
+        "Refresh the linked library first"
+    );
+    Ok(rows)
 }
 
 impl Default for Index {

@@ -1,5 +1,98 @@
 use super::*;
 
+fn load_for_assistant(desk: &Arc<Desk>, id: Id, side: usize) -> Result<u64> {
+    let (loaded, _) = desk.agent_load(&json!({"id":id,"deck":side+1}))?;
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        // The plan receives Ready before the audio thread applies the load.
+        let d = desk.mode.lock().session()?.live.lock().mix.board.decks[side];
+        if d.id == id && d.ready() && Some(d.rev) == loaded["rev"].as_u64() {
+            return Ok(d.rev);
+        }
+        ensure!(Instant::now() < until, "Deck never became ready");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn assistant_moves_require_the_exact_paused_edit_and_respect_the_desk() -> Result<()> {
+    let (_root, desk) = desk("assistant");
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    let rev = load_for_assistant(&desk, id, 0)?;
+    let change =
+        json!({"side":0,"op":"seek","id":id,"rev":rev,"value":3000,"expected_playing":false});
+    for (field, value) in [
+        ("expected_playing", json!(true)),
+        ("id", json!(Id::default())),
+        ("op", json!("mic")),
+        ("op", json!("select")),
+        ("rev", json!(9999)),
+        ("cmd", json!("playlist")),
+    ] {
+        let mut invalid = change.clone();
+        invalid[field] = value;
+        assert!(
+            desk.assistant_moves(&json!({"actions":[change,invalid]}))
+                .is_err()
+        );
+    }
+    let pos = || desk.mode.lock().session().unwrap().planned().decks[0].pos;
+    assert_ne!(pos(), 3000.);
+    let answer = desk.assistant_moves(&json!({"actions":[change]}))?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(pos(), 3000.);
+    for op in [
+        "assistant_access",
+        "assistant_step",
+        "assistant_moves",
+        "assistant_history",
+        "assistant_settings",
+        "assistant_setting",
+    ] {
+        assert!(named("selecta", &json!({"op":op}), Level::Full).is_err());
+    }
+    assert!(desk.dispatch(json!({"cmd":"selecta","op":"assistant_moves","member":"unknown","approved":true,"actions":[change]})).is_err());
+    Ok(())
+}
+
+#[test]
+fn assistant_alignment_requires_the_reviewed_levels_and_both_current_decks() -> Result<()> {
+    let (_root, desk) = desk("assistant-align");
+    let ids: Vec<_> = desk.lib.entries.read().keys().copied().collect();
+    let leader = load_for_assistant(&desk, ids[0], 0)?;
+    let target = load_for_assistant(&desk, ids[1], 1)?;
+    let planned = || desk.mode.lock().session().unwrap().planned();
+    let decks = planned().decks;
+    let levels = [decks[0].fader, decks[0].low, decks[1].fader, decks[1].low];
+    let play =
+        json!({"op":"play","side":0,"id":ids[0],"rev":leader,"value":0,"expected_playing":false});
+    let align = json!({"op":"align_point","side":1,"id":ids[1],"rev":target,"value":54000,
+        "expected_playing":false,"expected_mix":levels,
+        "align":{"leader":0,"id":ids[0],"rev":leader,"at":48000}});
+    assert!(desk.assistant_moves(&json!({"actions":[align]})).is_err());
+    for (pos, level) in levels.iter().enumerate() {
+        let mut stale = align.clone();
+        stale["expected_mix"][pos] = json!(level + 0.1);
+        assert!(
+            desk.assistant_moves(&json!({"actions":[play, stale]}))
+                .is_err()
+        );
+        assert!(!planned().decks[0].playing);
+    }
+    let mut late = align.clone();
+    late["align"]["at"] = json!(0);
+    assert!(
+        desk.assistant_moves(&json!({"actions":[play,late]}))
+            .is_err()
+    );
+    let result = desk.assistant_moves(&json!({"actions":[play,align]}))?;
+    assert_eq!(result["ok"], true, "{result}");
+    let decks = planned().decks;
+    assert!(decks[0].playing && decks[1].playing);
+    assert!((decks[1].pos - decks[0].pos - 6000.).abs() < 2.);
+    Ok(())
+}
+
 #[test]
 fn levels_gate_requests_and_off_or_stop_rotate_the_address() {
     let (root, desk) = desk("gate");

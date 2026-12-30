@@ -102,6 +102,10 @@ impl Desk {
             );
         }
         let result = match cmd {
+            "selecta" if v["op"] == "friend_track_share" => {
+                self.check_track_share(v)?;
+                self.services.handle(cmd, v)
+            }
             "selecta" if v["op"] == "friend_vault_refresh" => {
                 self.check_friend_page(v)?;
                 self.services.handle(cmd, v)

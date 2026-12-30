@@ -187,7 +187,34 @@ def build_index(fetch):
             "smart":smart, "skipped_refs":skipped}
 
 
-def read_copy(file):
+def recent_sessions(fetch):
+    from datetime import date
+    # A load list is ordered evidence, not a public set. Keep missing rows
+    # in place, and return no names, paths or external addresses.
+    histories = []
+    for row in fetch("history", "ID Attribute DateCreated"):
+        if row.Attribute or not row.DateCreated:
+            continue
+        try:
+            day = date.fromisoformat(str(row.DateCreated)[:10])
+        except ValueError:
+            continue
+        histories.append(((day - date(1970, 1, 1)).days * 86400000, str(row.ID)))
+    latest = sorted(histories, reverse=True)[:200]
+    if not latest:
+        return []
+    ordered = defaultdict(list)
+    for row in fetch("history_songs", "HistoryID ContentID TrackNo ID", [k for _, k in latest]):
+        code = str(row.ContentID)
+        ident = "rb:" + code if re.fullmatch(r"[0-9]{1,20}", code) else None
+        ordered[str(row.HistoryID)].append((_number(row.TrackNo), str(row.ID), ident))
+    return [
+        {"started": started, "ids": [item[2] for item in sorted(ordered[key])[-500:]]}
+        for started, key in latest if len(ordered[key]) >= 2
+    ]
+
+
+def read_copy(file, sessions=False):
     from pyrekordbox import Rekordbox6Database
     from sqlalchemy import text
     db = Rekordbox6Database(path=file, db_dir=file.parent)
@@ -197,19 +224,22 @@ def read_copy(file):
         if db.session.execute(text("PRAGMA query_only")).scalar() != 1:
             raise RuntimeError("Query-only mode unavailable")
 
-        def fetch(table, columns):
+        def fetch(table, columns, histories=None):
             query = getattr(db,"get_"+table)()
             entity = query.column_descriptions[0]["entity"]
+            if histories is not None:
+                query = query.filter(entity.HistoryID.in_(histories))
             selected = [getattr(entity, name) for name in columns.split()]
             return query.filter(entity.rb_local_deleted == 0).with_entities(*selected).yield_per(1000)
-        return build_index(fetch)
+        return recent_sessions(fetch) if sessions else build_index(fetch)
     finally:
         db.close()
         engine.dispose()
 
 
 def main():
-    if len(sys.argv)!=2:
+    sessions = sys.argv[2:] == ["--sessions"]
+    if len(sys.argv) != 2 and not sessions:
         return 2
     scratch=Path(sys.argv[1]).resolve()
     file=scratch/"master.db"
@@ -221,7 +251,7 @@ def main():
     os.environ["OPENBLAS_NUM_THREADS"]="1"
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            result=read_copy(file)
+            result=read_copy(file, sessions)
             with (scratch/"library.json").open("x",encoding="utf8") as out:
                 json.dump(result,out,separators=(",",":"),ensure_ascii=False)
         return 0

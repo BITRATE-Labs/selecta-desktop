@@ -543,6 +543,83 @@ fn a_new_empty_playlist_can_be_shared_by_one_private_link() {
     );
 }
 
+#[test]
+#[ignore = "needs the website's desktop bridge"]
+fn a_room_contact_can_receive_one_track_and_the_owner_can_revoke_it() {
+    let _turn = TURN.lock();
+    let web = Website::start();
+    let owner = web.signed_in("sender");
+    let viewer = web.signed_in("receiver");
+    let song = owner.song("Example - Test.wav", 1, seed());
+    let extra = owner.song("Example - Another.wav", 1, seed());
+    owner.vault(json!({"op":"keep","member":owner.me(),"ids":[song,extra]}));
+    let files = owner.vault(json!({"op":"list","member":owner.me()}));
+    let row = files["folders"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == song.to_string())
+        .unwrap();
+    assert_eq!(row["shareable"], true);
+    let entry = &row["entry"];
+    let card = "b4".repeat(24);
+    viewer.selecta(
+        json!({"member":viewer.me(),"op":"friend_room_update","args":{"card":card,"listing":null}}),
+    );
+    let contact = owner
+        .selecta(json!({"member":owner.me(),"op":"friend_room_identify","args":{"card":card}}));
+    assert_eq!(contact["memberId"], viewer.me());
+    let mut grant = json!({"op":"friend_track_share","member":owner.me(),"args":{
+        "entryId":entry,"fileSha":song,"target":{
+            "memberId":contact["memberId"],"displayName":contact["displayName"],"proof":{"card":card}
+        }
+    }});
+    grant["args"]["fileSha"] = json!(extra);
+    assert!(owner.send("selecta", grant.clone()).is_err());
+    grant["args"]["fileSha"] = json!(song);
+    owner
+        .send("privacy", json!({"id":song,"private":true}))
+        .unwrap();
+    assert!(owner.send("selecta", grant.clone()).is_err());
+    owner
+        .send("privacy", json!({"id":song,"private":false}))
+        .unwrap();
+    let granted = owner.selecta(grant.clone());
+    let list = viewer.vault(json!({"op":"list","member":viewer.me()}));
+    let shared = &list["folders"][0];
+    assert_eq!(shared["name"], "Shared tracks");
+    assert_eq!(shared["owner"], "sender");
+    assert_eq!(shared["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(&shared["entries"][0]["entry"], entry);
+    assert!(shared["entries"][0].get("shareable").is_none());
+    viewer.vault(json!({"op":"get","member":viewer.me(),"entries":[entry]}));
+    assert!(viewer.desk.lib.lookup(song).is_ok());
+    assert!(viewer.desk.data.lock().catalog.protected(song));
+    assert!(viewer.desk.lib.lookup(extra).is_err());
+    let mut forward = grant.clone();
+    forward["member"] = json!(viewer.me());
+    assert!(viewer.send("selecta", forward).is_err());
+    let close =
+        json!({"member":viewer.me(),"op":"friend_room_update","args":{"card":card,"close":true}});
+    viewer.selecta(close);
+    let grants=owner.selecta(json!({"member":owner.me(),"op":"friend_track_grants","args":{"cursor":null,"entryId":entry}}));
+    assert_eq!(grants["page"][0]["shareId"], granted["shareId"]);
+    owner.selecta(
+        json!({"member":owner.me(),"op":"friend_track_revoke","args":{
+            "entryId":entry,"memberId":viewer.me(),"shareId":granted["shareId"]
+        }}),
+    );
+    assert_eq!(
+        viewer
+            .refused("api/vault/download", json!({"entryId":entry}))
+            .0,
+        404
+    );
+    assert!(owner.send("selecta", grant).is_err());
+    assert_eq!(viewer.vault(json!({"op":"list"}))["folders"], json!([]));
+    assert!(viewer.desk.lib.lookup(song).is_ok());
+}
+
 fn verify_viewer_access(owner: &App, viewer: &App) {
     let song = owner.song("Example - Test.wav", 1, seed());
     owner.vault(json!({"op":"keep","ids":[song]}));

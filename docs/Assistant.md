@@ -1,0 +1,57 @@
+# Using the assistant on Windows
+
+Sign in to Selecta. If your account has an invitation, allow the assistant on the sign-in page. If you signed in before you received the invitation, sign in again. Choose **Ask** on the desk. Close the panel to get back to the decks. Your conversation is there when you reopen it on this profile.
+
+## Find music and build a set
+
+Try “Find local tracks between 170 and 176 BPM in 8A” or “Show the first ten tracks in that playlist.” Filter by title, artist, label, album, genre, tag, energy or play count. You can narrow the results to tracks you practiced, performed or played in this set. Click the title or artist on a result to open track options. Drag the whole card onto a deck or playlist. Waveform titles work the same way.
+
+Ask for a draft before saving it. For example, “Build a 20-track set using the current track as a starting point. Prefer pairs with saved mix marks.” Ask for substitutions, then ask to save the result as a playlist or append it to the play queue. Check the list and order before applying it.
+
+For an artist-inspired set, Selecta looks for matching playlists, recent sessions and saved mixes. It can read load history from a connected Rekordbox database. It counts a loop once per day. Loading two tracks in sequence can suggest an order, but it cannot confirm that you played them together. Ask for a specific playlist if you want every pick to come from that list.
+
+You can create, rename or remove a folder, file playlists in it, or rename a playlist. Ask to insert, move, substitute or remove tracks by row number. A substitution keeps the note at that position. Selecta offers **Undo** for row moves, substitutions and removals. Removing playlist rows leaves the files alone. To find a setting, ask what it does and which values it allows. Selecta shows the proposed change before applying it.
+
+## Check a marker
+
+1. Ask “Check the first drop on deck 1. Compare it with the later drop.”
+2. Check the track and time ranges. **Send excerpts** sends only those sections to Astra for this step. It can ask for another group of excerpts. **Cancel** stops the turn.
+3. Review the findings. Selecta measures changes in level and bass in those excerpts. Loudness alone cannot identify a drop. A proposed correction shows the old and new times. Moving or removing a marker needs a separate confirmation.
+
+Open **Reviewed by Astra** in the marker list for the evidence. This note belongs to the conversation. It only appears when the recording, grid, marker and bass timing match. A thumbs down on the review hides the note. Clearing the chat removes review notes but leaves saved edits in place.
+
+## Play and mix
+
+Ask to load up to four tracks on empty decks, optionally a phrase before each drop, and start them together. Check that each track has a beatgrid and enough lead-in. Staging will stop if someone takes a deck.
+
+Ask for recommendations from the playing track to see why a pair fits. With an outgoing track playing and the next track paused, specify a future point on the first and the matching point on the second. You can also request a bass swap there or on the next beat. Check the decks, times and levels before choosing **Run now**.
+
+**Auto Mix** uses the play queue and the desk's two-deck controls. It continues after you close chat. Turn it off on the desk or ask the assistant to stop it. **Stop** in chat ends the current request. It cannot undo actions already sent to the desk.
+
+## Friends and Vault
+
+Ask about incoming requests, send a request to a DJ offering a room contact, or paste a Selecta friend link. You can manage friend playback, sync or share playlists, search Vault, and queue uploads or downloads. Transfers may still be waiting or paused. Check their status in Vault.
+
+To send a file, right-click a track you own and choose **Share track…**. This works without an assistant invitation. Pick a friend, a DJ offering a room contact, or paste a Selecta friend link. Check the account behind the name before sharing. If needed, **Upload and share** puts the file in your Vault first.
+
+The other DJ can download it from **Shared tracks** in Vault. To withdraw the download, reopen **Share track…**, find the account under **Can download** and choose **Remove…**. Ending the friendship or leaving the room does not withdraw downloads. The recipient can keep copies they already saved. See [Privacy](Privacy.md).
+
+## Give feedback and check a new result
+
+Choose 👍 or 👎 on a reply. Add a note if you want to record why. **Copy eval** copies the selected exchange, including the question, reply, ordered track IDs, actions and feedback. Keep it private. Save it outside the repository. Run the same question again and save that export separately.
+
+With the project's Node version, compare two exports locally.
+
+```sh
+node Tests/assistant-eval.mjs reference.json candidate.json
+```
+
+A positive rating seeds expectations for tools, completed actions, marker reviews and track cards. For a missed answer, edit `expected` first. You can require `tools`, `minimumActions`, `minimumCards`, `minimumReviews`, `actionIncludes`, `requiredTracks` or answer text in `includes`. Use `forbidden`, `maximumSteps` and `noChanges` to catch unwanted work. The command reports unmet expectations and exits with a failure.
+
+For set building, use the **Copy eval** export for the draft or save an ordered JSON array of track IDs. Save the performed set as an array of IDs from the same catalog. Use the proposed set first, then the set you performed. Keep the performed order out of the prompt.
+
+```sh
+node Tests/assistant-eval.mjs --set proposed.json performed.json
+```
+
+The score counts distinct matches, tracks in the same relative order and exact adjacent transitions. It cannot tell you whether a different transition sounded better. Both commands run offline.

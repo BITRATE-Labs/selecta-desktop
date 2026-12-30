@@ -313,6 +313,53 @@ impl Catalog {
         Ok(())
     }
 
+    // Replace one occurrence under the same lock as a drag. A different
+    // recording needs its own sync key. Carry the note at that position.
+    pub(super) fn substitute_row(&mut self, v: &Value, lib: &Library) -> Result<String> {
+        let key: String = field(v, "key")?;
+        let row: String = field(v, "row")?;
+        let index: usize = field(v, "index")?;
+        let id: String = field(v, "id")?;
+        let replacement: Id = field(v, "replacement")?;
+        ensure!(
+            lib.entries.read().contains_key(&replacement) && !self.protected(replacement),
+            "Choose an available local track"
+        );
+        ensure!(!self.is_private(&key), "The playlist is private");
+        let list = self
+            .playlists
+            .iter_mut()
+            .find(|l| l.key == key)
+            .context("Select a playlist")?;
+        ensure!(
+            !row.is_empty()
+                && list.rows.get(index) == Some(&row)
+                && list.ids.get(index) == Some(&id),
+            "The playlist changed. Choose the row again"
+        );
+        let next = replacement.to_string();
+        ensure!(
+            next != id && (v["allow_duplicates"] == true || !list.ids.contains(&next)),
+            "That track is already in the playlist"
+        );
+        let note = self
+            .shelf
+            .get(&key)
+            .and_then(|s| s.rows.iter().find(|r| r.key == row))
+            .map(|r| r.note.clone())
+            .filter(|s| !s.is_empty());
+        list.ids[index] = next;
+        list.rows[index].clear();
+        list.number_rows();
+        if let Some(note) = note {
+            self.list_notes = Some((
+                key.clone(),
+                HashMap::from([(list.rows[index].clone(), note)]),
+            ));
+        }
+        Ok(key)
+    }
+
     pub(super) fn edit_folder(&mut self, v: &Value) -> Result<String> {
         let create = v["action"] == "folder_new";
         let key = if create {

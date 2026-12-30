@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useRoomView } from "../deck-presentation";
-import { type Song, type Side, type Snapshot, type Library } from "../api";
+import type { Side, Snapshot, Library } from "../api";
 import { OpenBeatport, type EntryPoint } from "../beatport";
 import { BufferHints } from "../buffer-hint-feed";
 import { TrackOptions, ListEdit } from "../library-parts";
@@ -8,10 +8,10 @@ import { TrackOptions, ListEdit } from "../library-parts";
 import type { deckTracks, deckSongs } from "./deck-tracks";
 import type { useLoads } from "./loads";
 
-type Selected = { deck: Side; song: Song; at: { x: number; y: number } };
+import type { TrackSelection } from "../track-handle";
 
 export function useTrackMenu() {
-  const [trackMenu, showTrackMenu] = useState<Selected>();
+  const [trackMenu, showTrackMenu] = useState<TrackSelection>();
   const [newList, setNewList] = useState<string>();
   return { trackMenu, showTrackMenu, newList, setNewList };
 }

@@ -1,0 +1,707 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import {
+  reviewKey,
+  findings,
+  validFindings,
+} from "../src/assistant/findings.ts";
+import { Directory, visible } from "../src/assistant/library.ts";
+import { buildSet, recommendTracks } from "../src/assistant/sets.ts";
+import { connections } from "../src/assistant/rehearsals.ts";
+import { exchange, runTurn, Declined } from "../src/assistant/turn.ts";
+import { beforeDrop, markerChange, windows } from "../src/assistant/audio.ts";
+import { Changes } from "../src/assistant/events.ts";
+import { evaluation, grade } from "../src/assistant/eval.ts";
+import { scoreSet } from "./assistant-score.mjs";
+import { saveTagEdits, readTags } from "../src/local-tags.ts";
+const hz = 48000;
+function song(n, extra = {}) {
+  const id = String(n).padStart(6, "0");
+  return {
+    id,
+    title: "Exercise " + n,
+    artist: "Test act " + n,
+    key: "8A",
+    marks: { grid: 0, bpm: 174, cue: 0, drop: 60 * hz },
+    tagged: true,
+    path: "hidden-location",
+    meta: { Genre: "Drum & Bass", TotalTime: "200" },
+    phrases: [{ kind: "drop", origin: "detected", at: (60 + n) * hz }],
+    ...extra,
+  };
+}
+function library(songs, playlists = [], catalog = {}) {
+  const lib = { songs, catalog: { playlists, ...catalog } };
+  const index = visible({
+    lib,
+    rows: new Map(songs.map((t) => [t.id, t])),
+    lists: new Map(playlists.map((l) => [l.key, l])),
+  });
+  return new Directory(() => index);
+}
+test("find tracks across accents, BPM, DnB, tags, version words and key without disclosing private rows", () => {
+  const list = [
+    song(0, { title: "Étude (Club Edit)", tags: [{ name: "Bounce" }] }),
+    song(1, { title: "Etude", key: "3A" }),
+    song(2, { title: "Etude", friendPlay: {} }),
+    song(3, { remote: true }),
+    song(4, { room_row: "row" }),
+    song(5, { privateTrack: true }),
+    song(6, { inheritedLock: true }),
+    song(7, { privateList: true }),
+    song(8, { supplier: "visitor" }),
+    song(9, { away: "dj" }),
+    song(10),
+    song(11),
+    song(12),
+    song(13, { unavailable: "missing" }),
+    song(14, { title: "Public https://example.invalid/secret" }),
+  ];
+  const dir = library(list, [], {
+    private_tracks: [list[10].id],
+    private_from: { [list[11].id]: "another" },
+    lock_sources: { [list[12].id]: "track" },
+  });
+  const result = dir.search({
+    query: "club etude",
+    artist: "act 0",
+    minBpm: 173,
+    maxBpm: 175,
+    genre: "DnB",
+    tag: "Bounce",
+    key: "8A",
+  });
+  assert.equal(result.total, 1);
+  assert.equal(result.rows[0].title, "Étude (Club Edit)");
+  const all = dir.search({});
+  assert.equal(all.total, 4);
+  assert.equal(dir.search({ playable: false }).total, 1);
+  const text = JSON.stringify(all);
+  for (const secret of ["hidden-location", "secret", list[0].id])
+    assert.ok(!text.includes(secret));
+  assert.throws(() => dir.track(list[0].id));
+  assert.deepEqual(dir.cards(["t1", "t1", "bogus"]), [list[0].id]);
+  assert.throws(() => dir.search({ minBpm: 200, maxBpm: 100 }));
+  assert.throws(() => dir.search({ sortBy: "title" }));
+});
+test("rank full names and whole words ahead of substrings before limiting results", () => {
+  const names = [
+    song(0, { title: "Moonlight", artist: "Samples", sourcePlays: 80 }),
+    song(1, { title: "Blue Moon", artist: "Sample Club" }),
+    song(2, { title: "Moon (Dub)", artist: "Example" }),
+    song(3, { title: "Móon", artist: "Sample" }),
+  ];
+  const dir = library(names);
+  for (const fields of [{ title: "moon" }, { query: "moon" }]) {
+    const first = dir.search({ ...fields, limit: 1 });
+    assert.equal(first.total, 4);
+    assert.equal(first.rows[0].title, "Móon");
+    const rest = dir.search({ ...fields, offset: first.next });
+    assert.deepEqual(
+      rest.rows.map((s) => s.title),
+      ["Moon (Dub)", "Blue Moon", "Moonlight"],
+    );
+  }
+  const artists = dir.search({ artist: "sample" });
+  assert.deepEqual(
+    artists.rows.map((s) => s.artist),
+    ["Sample", "Sample Club", "Samples"],
+  );
+  assert.equal(dir.search({ title: "moon", sort: "plays" }).rows[0].plays, 80);
+  assert.equal(dir.search({}).rows[0].title, "Moonlight");
+});
+test("track filters combine play history, energy, album and label, and hiding a copy covers Vault IDs", () => {
+  const first = song(1, {
+    recordingId: "work",
+    energy: 4,
+    sourcePlays: 11,
+    meta: { Album: "Café", Label: "Fixture Audio" },
+  });
+  const second = song(2, { energy: 3, recordingPlays: 7 });
+  const last = song(3, { privateTrack: true, fileId: "locked-file" });
+  const index = library([first, second, last, song(4)], [], {
+    native_ids: { [last.id]: { id: "linked-file" } },
+  });
+  const taste = {
+    played: new Set([first.id]),
+    history: { practiced: new Set([first.id]), performed: new Set(["work"]) },
+  };
+  assert.deepEqual(
+    index
+      .search(
+        {
+          history: "performed",
+          minEnergy: 4,
+          minPlays: 11,
+          album: "cafe",
+          label: "audio",
+        },
+        taste,
+      )
+      .rows.map((t) => t.plays),
+    [11],
+  );
+  assert.equal(index.search({ history: "practiced" }, taste).total, 1);
+  assert.equal(index.search({ history: "this_set" }, taste).total, 1);
+  assert.equal(
+    index.search({ history: "not_this_set", maxEnergy: 4 }, taste).total,
+    1,
+  );
+  assert.deepEqual(
+    index
+      .search({ history: "not_performed", sort: "least_played" }, taste)
+      .rows.map((t) => t.plays),
+    [0, 7],
+  );
+  assert.throws(() => index.search({ history: "performed" }));
+  assert.throws(() => index.search({ minEnergy: 5, maxEnergy: 3 }));
+  for (const id of [last.id, "linked-file", "locked-file"])
+    assert.equal(index.read().permitted(id), false);
+});
+test("folder browsing includes group names and pages beyond the first forty", () => {
+  const folders = Array.from({ length: 46 }, (_, i) => ({
+    key: "test" + i,
+    name: "Group " + i,
+  }));
+  const index = library(
+    [song(0)],
+    [
+      {
+        key: "session",
+        folder: [],
+        group: folders[42].key,
+        ids: [],
+        name: "Session",
+      },
+    ],
+    { folders },
+  );
+  assert.equal(index.browse({ query: "Group 42" }).rows[0].folder, "Group 42");
+  assert.equal(index.browse({ foldersOnly: true, offset: 40 }).rows.length, 6);
+});
+test("playlist positions keep duplicates and unavailable entries, and paginate without exposing a locked list", () => {
+  const a = song(0),
+    b = song(1);
+  const index = library(
+    [a, b],
+    [
+      {
+        key: "mine",
+        name: "Tests",
+        folder: ["Set"],
+        ids: [a.id, b.id, a.id, "unknown"],
+      },
+      { key: "other", name: "Hidden", folder: [], ids: [b.id] },
+    ],
+    { private_lists: ["other"] },
+  );
+  assert.deepEqual(
+    index.browse({ query: "set" }).rows.map((l) => l.name),
+    ["Tests"],
+  );
+  const page = index.contents({ playlist: "p1", limit: 2 });
+  assert.equal(page.total, 4);
+  assert.equal(page.rows[1].unavailable, true);
+  const next = index.contents({ playlist: "p1", offset: page.next });
+  assert.equal(next.rows[0].position, 3);
+  assert.equal(next.rows[0].id, page.rows[0].id);
+  assert.throws(() => index.contents({ playlist: "other" }));
+  assert.equal(index.search({ playlist: "p1" }).total, 2);
+});
+test("a saved mix reports both source points separately from Smart Snap suggestions", () => {
+  const a = song(0),
+    b = song(1),
+    c = song(2);
+  const dir = library([a, b, c]);
+  const t = dir.describe(a);
+  const { rows } = recommendTracks(
+    dir,
+    { track: t.id },
+    {
+      groups: [
+        [
+          { id: a.id, at: 34 * hz },
+          { id: b.id, at: 50 * hz },
+        ],
+      ],
+    },
+  );
+  const pair = rows.find((r) => r.title === b.title);
+  assert.ok(pair.reason);
+  assert.equal(pair.mixMarks[0].source, 34);
+  assert.equal(pair.mixMarks[0].target, 50);
+  assert.deepEqual(pair.dropSuggestion, { source: 60, target: 61 });
+  assert.ok(!rows.find((r) => r.title === c.title).mixMarks);
+  assert.ok(!rows.some((r) => r.id === t.id));
+});
+test("a set draft uses distinct playable recordings and honors exclusions", () => {
+  const rows = Array.from({ length: 45 }, (_, i) =>
+    song(i, {
+      artist: i < 5 ? "Seed" : "Guest " + i,
+      recordingId: "version" + (i >> 1),
+    }),
+  );
+  const dir = library(rows);
+  const avoid = dir.describe(rows[0]).id;
+  const result = buildSet(
+    dir,
+    { theme: "Seed", count: 12, exclude: [avoid], genre: "D&B" },
+    { groups: [] },
+  );
+  const keys = result.rows.map((r) => dir.track(r.id).recordingId);
+  assert.equal(new Set(keys).size, 12);
+  assert.ok(!keys.includes("version0"));
+  assert.ok(result.rows.every((r) => r.reason));
+  assert.throws(() =>
+    buildSet(dir, { count: 12, theme: "Unknown" }, { groups: [] }),
+  );
+  assert.throws(() =>
+    buildSet(dir, { count: 101, theme: "Seed" }, { groups: [] }),
+  );
+});
+test("set drafts favor recent runs, keep edits distinct and show the right mix", () => {
+  const lead = song(0, { artist: "Anchor" });
+  const neighbor = song(3, { title: "Exercise 3", sourcePlays: 1 });
+  const copy = song(4, {
+    artist: neighbor.artist,
+    title: "Exercise 3 (Original Mix)",
+  });
+  const vip = song(5, {
+    artist: neighbor.artist,
+    title: "Exercise 3",
+    meta: { Mix: "VIP" },
+  });
+  const dir = library([lead, copy, vip, neighbor, song(9)]);
+  const day = 86400000;
+  const taste = {
+    groups: [],
+    sessions: [
+      { started: day, ids: [lead.id, song(9).id] },
+      { started: 100 * day, ids: [lead.id, neighbor.id, vip.id] },
+    ],
+  };
+  const draft = buildSet(dir, { count: 3, theme: "Anchor" }, taste);
+  assert.deepEqual(dir.cards(draft.rows.map((t) => t.id)), [
+    lead.id,
+    neighbor.id,
+    vip.id,
+  ]);
+  assert.equal(draft.rows[1].loadDays, 1);
+  assert.equal(draft.rows[1].loadedNearTheme, true);
+  assert.equal(draft.rows[2].title, "Exercise 3 (VIP)");
+  assert.equal(dir.search({ title: "Exercise 3 VIP" }).total, 1);
+  assert.equal(buildSet(dir, { count: 5, theme: "Anchor" }, taste).count, 4);
+});
+
+test("session evidence counts a day once and never joins across a gap or a private song", () => {
+  const lead = song(0),
+    next = song(1),
+    hidden = song(2, { privateTrack: true });
+  const dir = library([lead, next, hidden]);
+  const rows = [
+    { started: 7, ids: [lead.id, hidden.id, next.id, lead.id, null, next.id] },
+  ];
+  const evidence = connections(dir, rows, [lead, next], new Set([lead.id]), "");
+  assert.equal(evidence.get(lead.id).days, 1);
+  assert.equal(evidence.get(lead.id).next.has(next.id), false);
+  assert.equal(evidence.get(next.id).next.has(lead.id), true);
+  assert.equal(evidence.has(hidden.id), false);
+  assert.deepEqual(
+    connections(dir, [...rows, ...rows], [lead, next], new Set([lead.id]), ""),
+    evidence,
+  );
+});
+
+test("provider history supports a unique playable copy but cannot replace a selected file", () => {
+  const seed = song(1, { artist: "Anchor" });
+  const linked = song(2, { beatport: { id: "12345", state: "matched" } });
+  const provider = song(3, {
+    id: "rb:3",
+    path: "",
+    unavailable: "Stream",
+    meta: { BeatportID: "12345" },
+  });
+  const hand = song(4, { artist: "Exercise", title: "Variant" });
+  const other = song(5, {
+    path: "",
+    artist: "Exercise",
+    title: "Variant (Original Mix)",
+  });
+  const rows = [seed, linked, provider, hand, other];
+  const list = {
+    key: "set",
+    name: "Anchor prep",
+    folder: [],
+    ids: [seed.id, provider.id],
+  };
+  const dir = library(rows, [list]);
+  const sessions = [{ started: 1, ids: [seed.id, provider.id, other.id] }];
+  const evidence = connections(
+    dir,
+    sessions,
+    [seed, linked, hand],
+    new Set([seed.id]),
+    "Anchor",
+  );
+  assert.equal(evidence.get(linked.id).playlist, true);
+  assert.equal(evidence.get(hand.id).days, 1);
+  assert.equal(evidence.has(provider.id), false);
+  const twin = song(6, { artist: hand.artist, title: hand.title });
+  assert.equal(
+    connections(
+      dir,
+      sessions,
+      [seed, linked, hand, twin],
+      new Set([seed.id]),
+      "",
+    ).has(hand.id),
+    false,
+  );
+  const result = buildSet(
+    dir,
+    { theme: "Anchor", count: 3 },
+    { groups: [], sessions },
+  );
+  assert.ok(result.rows.every((r) => r.playable));
+  assert.ok(!dir.cards(result.rows.map((r) => r.id)).includes(provider.id));
+});
+
+test("order scoring caps repeat credit and separates transitions from overlap", () => {
+  const result = scoreSet(["a", "a", "b", "c"], ["c", "b", "c", "a"]);
+  assert.equal(result.hits, 3);
+  assert.equal(result.inOrder, 2);
+  assert.equal(result.directedPairs, 1);
+  assert.equal(result.possiblePairs, 3);
+  assert.equal(scoreSet(["a", "a", "a"], ["a"]).hits, 1);
+});
+function file() {
+  const song0 = song(0, {
+    phrases: [
+      { kind: "build", at: 37 * hz, origin: "detected" },
+      { kind: "drop", at: 60 * hz, origin: "detected", bass_at: 62 * hz },
+    ],
+  });
+  return {
+    song: song0,
+    deck: { id: song0.id, length: 190 * hz, marks: song0.marks },
+  };
+}
+test("a marker review belongs to one recording, grid, section and bass hit", () => {
+  const { deck, song } = file();
+  const point = song.phrases[1];
+  const key = reviewKey(deck, point);
+  const review = {
+    key,
+    track: song.title,
+    kind: point.kind,
+    at: 60,
+    evidence: "Kick enters.",
+  };
+  const row = { ...exchange("Check the drop"), reviews: [review] };
+  assert.ok(validFindings(row.reviews));
+  assert.equal(validFindings([{ ...review, at: NaN }]), false);
+  assert.equal(validFindings([{ ...review, key: null }]), false);
+  assert.equal(validFindings(Array(193).fill(review)), false);
+  assert.equal(validFindings([null]), false);
+  const seen = findings([row]);
+  assert.equal(seen.get(reviewKey(deck, { ...point })), review.evidence);
+  for (const change of [
+    { at: point.at + 1 },
+    { kind: "break" },
+    { bass_at: point.bass_at + 1 },
+    { bass_at: null },
+  ])
+    assert.equal(seen.has(reviewKey(deck, { ...point, ...change })), false);
+  for (const change of [
+    { id: "other" },
+    { length: deck.length - 1 },
+    { marks: { ...deck.marks, bpm: 173 } },
+    { marks: { ...deck.marks, grid: 22 } },
+  ])
+    assert.equal(seen.has(reviewKey({ ...deck, ...change }, point)), false);
+  const rejected = { ...row, feedback: { helpful: false } };
+  assert.equal(findings([row, rejected]).size, 0);
+  assert.equal(findings([rejected, row]).get(key), review.evidence);
+  assert.equal(findings([]).size, 0);
+});
+test("listen across both points before a marker correction, preserving bass delay", () => {
+  const data = file(),
+    id = data.song.id;
+  const clips = windows(id, data.deck.length, {
+    starts: [54, 110, 187],
+    duration: 10,
+  });
+  assert.equal(clips[2].length, 3 * hz);
+  const request = {
+    action: "move",
+    at: 60,
+    to: 115,
+    evidence: "A stronger downbeat in the second passage",
+  };
+  assert.throws(() => markerChange(data, request, clips.slice(0, 1)), /Listen/);
+  assert.throws(
+    () =>
+      markerChange(
+        data,
+        request,
+        clips.map((c) => ({ ...c, id: "another" })),
+      ),
+    /Listen/,
+  );
+  const edit = markerChange(data, request, clips);
+  assert.equal(edit.next.bass_at, 117 * hz);
+  assert.equal(edit.primary, true);
+  assert.throws(() =>
+    windows(id, data.deck.length, { starts: [1, 2, 3, 4, 5] }),
+  );
+  assert.throws(() => windows(id, data.deck.length, { starts: [189.5] }));
+  assert.throws(() =>
+    windows(id, data.deck.length, { starts: [0], duration: 13 }),
+  );
+  assert.throws(
+    () => markerChange(data, { ...request, at: 70 }, clips),
+    /exact/,
+  );
+});
+test("stage before a drop using the actual analyzed phrase and refuse insufficient lead-in", () => {
+  const data = file();
+  assert.equal(beforeDrop(data, 1), 37 * hz);
+  assert.equal(beforeDrop(data, 0), 60 * hz);
+  assert.throws(() => beforeDrop(data, 4), /lead-in/);
+  assert.throws(
+    () => beforeDrop({ ...data, deck: { ...data.deck, has_grid: false } }, 1),
+    /beatgrid/,
+  );
+});
+test("desk changes ignore ticks and repeat fader opens, and are consumed once", () => {
+  const events = new Changes();
+  const s = {
+    decks: [{ master: false }],
+    room: "solo",
+    auto: false,
+    lists: new Map(),
+    settings: "same",
+  };
+  events.observe(s);
+  events.observe({ ...s, decks: [{ id: "a", master: false }] });
+  events.observe({ ...s, decks: [{ id: "a", master: true }] });
+  events.observe({ ...s, decks: [{ id: "a", master: false }] });
+  events.observe({ ...s, decks: [{ id: "a", master: true }] });
+  events.observe({
+    ...s,
+    lists: new Map([["test", 1]]),
+    room: "connected",
+    auto: true,
+  });
+  const seen = events.take();
+  assert.equal(seen.filter((e) => e.includes("first reached")).length, 1);
+  for (const word of [
+    "loaded",
+    "ejected",
+    "playlist entries",
+    "connected",
+    "Auto Mix",
+  ])
+    assert.ok(seen.some((e) => e.includes(word)));
+  assert.deepEqual(events.take(), []);
+});
+test("invalid batch tags never partially persist", () => {
+  let disk = null,
+    writes = 0;
+  const store = {
+    getItem: () => disk,
+    setItem: (_, value) => {
+      disk = value;
+      writes++;
+    },
+  };
+  const valid = { song: song(1), patch: { genre: "Jungle" } };
+  assert.throws(() =>
+    saveTagEdits(store, [valid, { song: song(2), patch: { energy: 9 } }]),
+  );
+  assert.equal(writes, 0);
+  saveTagEdits(store, [valid, { song: song(2), patch: { energy: 4 } }]);
+  assert.equal(writes, 1);
+  assert.equal(readTags(store).size, 2);
+});
+function session(steps) {
+  const requests = [],
+    songs = [song(0), song(1)];
+  const dir = library(songs);
+  const controller = new globalThis.AbortController();
+  return {
+    requests,
+    controller,
+    host: {
+      dir,
+      signal: controller.signal,
+      desk: () => ({ decks: [] }),
+      taste: () => ({ groups: [] }),
+      position: () => 0,
+      progress: () => {},
+      step: async ({ context, clips }) => {
+        requests.push({
+          body: JSON.parse(context),
+          clips,
+          length: context.length,
+        });
+        return steps.shift();
+      },
+      propose: () => {
+        throw new Declined();
+      },
+      perform: () => {
+        throw Error("unexpected action");
+      },
+    },
+  };
+}
+test("a bounded model turn shows real cards, respects a long gap and exports a graded interaction", async () => {
+  const { host, requests } = session([
+    { tool: "search", args: { query: "exercise" } },
+    { reply: "Two tracks", tracks: ["t1", "t2", "t999"] },
+  ]);
+  const row = exchange("Find tracks", 1000 * 60 * 65);
+  await runTurn(host, row, [exchange("Previous", 1)], ["Room joined"]);
+  assert.equal(requests[0].body.gapMinutes, 64);
+  assert.equal(requests[1].body.gapMinutes, undefined);
+  assert.deepEqual(requests[1].body.changes, []);
+  assert.equal(row.cards.length, 2);
+  row.feedback = { helpful: true, note: "Keep both versions" };
+  const sample = evaluation(row);
+  assert.ok(!JSON.stringify(sample).includes("Previous"));
+  assert.deepEqual(grade(row, sample.expected), []);
+  assert.equal(
+    grade(row, { minimumCards: 3, tools: ["recommend"], forbidden: ["search"] })
+      .length,
+    3,
+  );
+});
+test("only set building reads load history and returns aggregate evidence to the model", async () => {
+  const { host, requests } = session([
+    { tool: "search", args: { query: "Exercise" } },
+    { tool: "build_set", args: { theme: "Exercise", count: 2 } },
+    { reply: "Draft", tracks: ["t1", "t2"] },
+  ]);
+  let reads = 0;
+  host.setTaste = async () => {
+    reads++;
+    return {
+      groups: [],
+      sessions: [
+        { started: 1734567800000, ids: ["000000", "000001", "private-gap"] },
+      ],
+    };
+  };
+  const row = exchange("Suggest two tracks");
+  await runTurn(host, row, [], []);
+  assert.equal(reads, 1);
+  assert.equal(requests.at(-1).body.results.at(-1).result.rows[0].loadDays, 1);
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /1734567800000|private-gap|hidden-location/,
+  );
+  assert.equal(row.cards.length, 2);
+});
+
+test("offline eval scores saved outcomes, rejects a missing edit and grades ordered track IDs", () => {
+  const script = fileURLToPath(
+    new globalThis.URL("./assistant-eval.mjs", import.meta.url),
+  );
+  const directory = mkdtempSync(join(tmpdir(), "selecta-eval-"));
+  const reference = join(directory, "reference.json");
+  const sample = join(directory, "sample.json");
+  const run = (a, b, set = false) => {
+    writeFileSync(reference, JSON.stringify(a));
+    writeFileSync(sample, JSON.stringify(b));
+    return spawnSync(
+      process.execPath,
+      [script, ...(set ? ["--set"] : []), reference, sample],
+      { encoding: "utf8" },
+    );
+  };
+  try {
+    const result = evaluation({
+      ...exchange("Correct the first drop"),
+      answer: "Moved",
+      feedback: { helpful: true },
+      actions: ["Move drop to 60s"],
+      reviews: [{}],
+      tools: ["inspect", "listen", "marker"],
+    });
+    const expected = {
+      ...result,
+      expected: { ...result.expected, actionIncludes: ["drop to 60s"] },
+    };
+    const good = run(expected, result);
+    assert.equal(good.status, 0, good.stderr);
+    const failed = run(expected, {
+      ...result,
+      observed: { ...result.observed, actions: [], reviewCount: 0 },
+    });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /Too few reviewed markers/);
+    assert.match(failed.stderr, /Too few completed actions/);
+    assert.match(failed.stderr, /Missing action drop to 60s/);
+    assert.equal(
+      run(expected, { ...result, question: "Something else" }).status,
+      1,
+    );
+    assert.equal(run({ ...result, expected: {} }, result).status, 1);
+    const score = run(["a", "b", "c"], ["b", "c", "a", "d"], true);
+    assert.equal(score.status, 0, score.stderr);
+    assert.equal(JSON.parse(score.stdout).directedPairs, 1);
+    const cards = evaluation({ ...exchange("Set"), cards: ["a", "b", "c"] });
+    const saved = run(cards, ["a", "c"], true);
+    assert.equal(saved.status, 0, saved.stderr);
+    assert.equal(JSON.parse(saved.stdout).hits, 2);
+    assert.deepEqual(grade(cards.observed, { requiredTracks: ["a", "d"] }), [
+      "Missing track d",
+    ]);
+    assert.equal(run(["a"], [null], true).status, 1);
+  } finally {
+    unlinkSync(reference);
+    unlinkSync(sample);
+    rmdirSync(directory);
+  }
+});
+test("approval refusal stops the turn, and stopping during a model request cannot run a late action", async () => {
+  const { host, requests } = session([
+    { tool: "playlist", args: { action: "delete" } },
+  ]);
+  host.perform = async (_, args, approve) => {
+    await approve(args);
+    throw Error("continued");
+  };
+  await assert.rejects(runTurn(host, exchange("Test"), [], []), Declined);
+  assert.equal(requests.length, 1);
+  const { host: late, controller } = session([]);
+  late.step = async () => {
+    controller.abort();
+    return { tool: "control", args: { action: "play" } };
+  };
+  await assert.rejects(runTurn(late, exchange("Play"), [], []), {
+    name: "AbortError",
+  });
+});
+test("repeated unknown tools, oversized histories and many observations stay bounded", async () => {
+  const { host, requests } = session(
+    Array.from({ length: 20 }, () => ({ tool: "unknown", args: {} })),
+  );
+  const history = Array.from({ length: 80 }, () => ({
+    ...exchange("a".repeat(3000)),
+    answer: "b".repeat(7000),
+  }));
+  await assert.rejects(
+    runTurn(host, exchange("Continue"), history, []),
+    /step limit/,
+  );
+  assert.equal(requests.length, 12);
+  assert.ok(requests.every((r) => r.length <= 48000));
+});

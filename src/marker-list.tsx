@@ -12,6 +12,8 @@ import {
   type Removal,
 } from "./marker-removal";
 import { PhrasePin } from "./phrase-pin";
+import { reviewKey } from "./assistant/findings";
+import { useReviews } from "./assistant/review-state";
 import { CueMenu, type CueHit } from "./cue-menu";
 import type { MouseEvent } from "react";
 import { RestoreImport, type SourceTiming } from "./restore-import";
@@ -162,6 +164,7 @@ export function MarkerList({
   const { at } = cursor;
   const cursorTime = time(at);
   const { length, rev } = d;
+  const reviewed = useReviews();
   const { id } = song;
   const { rows: savedRows, edits } = useAnatomy(song, d, true);
   const { rows, beat } = previewGrid ?? {
@@ -515,6 +518,10 @@ export function MarkerList({
 
   function phraseCard(p: PhraseMarker) {
     const name = phraseName(p);
+    const finding =
+      !readOnly && !previewing && reviewed.size
+        ? reviewed.get(reviewKey(d, p))
+        : undefined;
     const part = sectionAt(parts, p.at);
     const end = phraseEnd(p.at, part);
     const moved = shiftMarkers(draft, rows, index, at, length, scope);
@@ -533,6 +540,12 @@ export function MarkerList({
     return (
       <>
         <MarkerName name={name} close={() => select(undefined)} />
+        {finding && (
+          <details data-agent-secret="" className="phraseFinding">
+            <summary>Reviewed by Astra</summary>
+            <small>{finding}</small>
+          </details>
+        )}
         {previewing && !phrases && (
           <small>Save or reset the grid to edit phrases.</small>
         )}

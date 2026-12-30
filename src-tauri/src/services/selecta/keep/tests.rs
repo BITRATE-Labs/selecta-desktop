@@ -19,6 +19,23 @@ fn beatport_paths_use_store_credits_then_a_clean_fallback() {
 }
 
 #[test]
+fn directly_shared_entries_are_private_and_deduplicated_against_folder_grants() {
+    let row = json!({"owner":"Member","entryId":"one","fileId":"a","fileSha":"aa".repeat(32),"filename":"edit.wav","sizeBytes":12});
+    let page = json!({"page":[row,row],"cursor":null});
+    let mut files = std::collections::BTreeMap::new();
+    let mut seen = HashSet::new();
+    direct_entries(&page, &mut files, &mut seen).unwrap();
+    let rows = &files["Member"];
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].private);
+    assert_eq!(rows[0].entry, "one");
+    let mut from_folder = std::collections::BTreeMap::new();
+    direct_entries(&page, &mut from_folder, &mut seen).unwrap();
+    assert!(from_folder["Member"].is_empty());
+    assert!(direct_entries(&json!({}), &mut files, &mut seen).is_err());
+}
+
+#[test]
 fn vault_credit_is_bounded_and_does_not_forward_unrelated_fields() {
     let input = json!({"entryId":"one","fileId":"a","fileSha":"aa".repeat(32),"filename":"test.wav","credit":{"artist":"Studio","title":"Example","bpm":174.25,"durationMs":185000,"musicalKey":"7A","comment":"Omitted"}});
     for shared in [false, true] {

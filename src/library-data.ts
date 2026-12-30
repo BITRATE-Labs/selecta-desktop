@@ -78,6 +78,7 @@ export type Song = {
   vaulted?: boolean;
   /** An exact edit available for download from the signed-in Vault. */
   vaultEntry?: string;
+  vaultShareable?: boolean;
   /** A playback offer only. Never a file to upload, save, or send to a room. */
   friendPlay?: import("./friend-vault").Borrowed;
   /** The matching item in the signed-in member's Selecta library. */

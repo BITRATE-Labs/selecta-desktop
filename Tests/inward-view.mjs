@@ -87,6 +87,49 @@ try {
   await install(scene);
   await navigate("library=300&playing");
   await until('document.querySelectorAll(".waveName").length===4');
+  await size(1366, 768);
+  await until('document.querySelector(".waveName span")?.offsetWidth>0');
+  const { x, y, id, side } = await e(`(() => {
+    const artist = document.querySelector(".waveName span");
+    const side = Number(artist.closest(".wideWave").querySelector(".waveId").textContent) - 1;
+    const {left,top,width,height} = artist.getBoundingClientRect();
+    window.fromWave = [];
+    addEventListener("dragover", e => fromWave.push([e.dataTransfer.getData("application/x-selecta-desktop-track"), ...e.dataTransfer.types]),true);
+    sent.length=0;
+    return {x:left+width/2,y:top+height/2,id:snap.view.board.decks[side].id,side};
+  })()`);
+  const mouse = (type, dx = 0) =>
+    call("Input.dispatchMouseEvent", {
+      type,
+      x: x + dx,
+      y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  await mouse("mousePressed");
+  await mouse("mouseReleased");
+  await until('!!document.querySelector(".trackOptions [data-load]")');
+  for (const type of ["keyDown", "keyUp"])
+    await call("Input.dispatchKeyEvent", {
+      type,
+      key: "Escape",
+      code: "Escape",
+      windowsVirtualKeyCode: 27,
+    });
+  await until('!document.querySelector(".trackOptions")');
+  await mouse("mousePressed");
+  await mouse("mouseMoved", -16);
+  await until("fromWave.length>0");
+  await mouse("mouseReleased", -16);
+  assert.equal(await e("fromWave[0][0]"), id);
+  assert.ok(
+    (await e("fromWave[0]")).includes(
+      "application/x-selecta-desktop-deck-" + side,
+    ),
+  );
+  assert.equal(await e('!!document.querySelector(".trackOptions")'), false);
+  assert.deepEqual(await e("sent.map(r=>r.change.op)"), []);
   for (const [w, h] of [
     [1366, 768],
     [760, 432],

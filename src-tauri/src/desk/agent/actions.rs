@@ -54,6 +54,47 @@ impl Desk {
         Ok(answer)
     }
 
+    /// Named commands, loads and account changes never come from model arguments.
+    /// Each move must still refer to exactly the deck the DJ approved.
+    pub(in crate::desk) fn assistant_moves(self: &Arc<Self>, v: &Value) -> Result<Value> {
+        let actions = v["actions"].as_array().context("Choose a move")?;
+        ensure!(
+            (1..=ACTIONS).contains(&actions.len()),
+            "Check the number of moves"
+        );
+        for a in actions {
+            ensure!(
+                a.get("cmd").is_none()
+                    && field::<Id>(a, "id")? != Id::default()
+                    && a["rev"].is_u64()
+                    && a["expected_playing"].is_boolean()
+                    && !a["hot_cue"].as_bool().unwrap_or(false)
+                    && !a["mute_on_load"].as_bool().unwrap_or(false)
+                    && matches!(
+                        a["op"].as_str(),
+                        Some(
+                            "play"
+                                | "pause"
+                                | "return_cue"
+                                | "seek"
+                                | "sync"
+                                | "align_point"
+                                | "fader"
+                                | "low"
+                                | "mid"
+                                | "high"
+                                | "trim"
+                                | "pitch"
+                                | "unload"
+                        )
+                    ),
+                "Unsupported assistant move"
+            );
+        }
+        let plans = self.agent_plans(actions, Level::Play)?;
+        self.apply_actions(&plans, None).map(|(v, _)| v)
+    }
+
     pub(super) fn agent_do(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
         let actions = v["actions"]
             .as_array()
@@ -113,6 +154,29 @@ impl Desk {
             return Err(fail(anyhow!("{:?} {why}", m.op)));
         }
         ensure!(m.side < trial.decks.len(), "Action {}: unknown deck", n + 1);
+        if let Some(playing) = a["expected_playing"].as_bool() {
+            ensure!(
+                trial.decks[m.side].playing == playing,
+                "Playback changed before the move"
+            );
+            if m.op == Op::AlignPoint {
+                let point = m.align.context("Choose an alignment point")?;
+                let leader = trial
+                    .decks
+                    .get(point.leader)
+                    .context("Choose a reference deck")?;
+                let follower = &trial.decks[m.side];
+                ensure!(
+                    leader.playing && !follower.playing && leader.pos < point.at,
+                    "The deck or alignment point changed"
+                );
+                let expected: [f32; 4] = field(a, "expected_mix")?;
+                ensure!(
+                    [leader.fader, leader.low, follower.fader, follower.low] == expected,
+                    "A fader or bass level changed"
+                );
+            }
+        }
         if m.op != Op::Select && m.id == Id::default() {
             m = m.on(&trial.decks[m.side]);
         }

@@ -189,6 +189,13 @@ impl Desk {
 
     fn account_command(self: &Arc<Self>, cmd: &str, v: &Value) -> Result<Value> {
         match cmd {
+            "selecta"
+                if v["op"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("assistant_")) =>
+            {
+                self.assistant_request(v)
+            }
             "selecta" if v["op"] == "sign_in" || v["op"] == "poll" => self.sign_in(cmd, v),
             "selecta" if v["op"] == "disconnect" => {
                 let result = self.services.handle(cmd, v);

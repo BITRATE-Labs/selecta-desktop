@@ -76,6 +76,19 @@
   position: static;
   transform: none;
 }
+button.waveName {
+  pointer-events: auto;
+  cursor: grab;
+  font: inherit;
+  text-align: left;
+  height: auto;
+  min-height: 0;
+  border: 0;
+}
+button.waveName:is(:hover, :focus-visible) {
+  background: #172532;
+  outline: 1px solid #73ded5;
+}
 .waveName {
   display: grid;
   min-width: 0;
@@ -85,7 +98,7 @@
   border-radius: 3px;
 }
 .waveName strong,
-.waveName span {
+.waveName > span {
   min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -94,12 +107,12 @@
 .waveName strong {
   color: #f3f7ff;
 }
-.waveName span {
+.waveName > span {
   color: #bccbde;
   font-size: 0.9em;
 }
 @container lane (height < 33px) {
-  .waveName span {
+  .waveName > span {
     display: none;
   }
 }

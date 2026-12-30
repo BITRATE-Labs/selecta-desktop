@@ -93,3 +93,22 @@ assert masked["rb:8"]["fields"]["Name"] == "Rekordbox track 8"
 assert masked["rb:8"]["fields"]["AverageBpm"] == "175.0"
 assert "$A7:" not in json.dumps(masked)
 assert "XML" in masked["rb:8"]["issue"]
+
+rows["history"] = [
+    {"ID": 1, "DateCreated": "2025-06-01", "Attribute": 0},
+    {"ID": 2, "DateCreated": "2025-05-19", "Attribute": 1},
+    {"ID": 3, "DateCreated": "Unknown", "Attribute": 0},
+]
+rows["history_songs"] = [
+    {"ID": n, "HistoryID": 1, "TrackNo": n, "ContentID": value}
+    for n, value in [(4, 8), (1, 8), (3, "missing"), (2, 5)]
+]
+def fetch_history(table, columns, histories=None):
+    if table == "history_songs":
+        assert histories == ["1"]
+    return fetch(table, columns)
+
+assert reader["recent_sessions"](fetch_history) == [
+    {"started": 1748736000000, "ids": ["rb:8", "rb:5", None, "rb:8"]}
+]
+assert "sessions" not in snapshot

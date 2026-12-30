@@ -1,5 +1,5 @@
 import { creditOf } from "./display-credits";
-import { TrackName } from "./track-name";
+import { TrackHandle } from "./track-handle";
 import { SnapLine, type OverviewPointer } from "./snap-line";
 import type { DetailCalls } from "./call-positions";
 import { defaultValue } from "./settings-values";
@@ -614,6 +614,7 @@ export function Wave({
         playhead={playhead}
         back={view.trackOffset}
         song={visible ? song : undefined}
+        locked={readonly || preparing}
       />
     );
   }
@@ -919,9 +920,11 @@ function WaveIdentity({
   song,
   playhead,
   back,
+  locked,
 }: {
   i: Side;
   song?: Song;
+  locked: boolean;
   playhead: number;
   back: number;
 }) {
@@ -936,14 +939,12 @@ function WaveIdentity({
       }
     >
       {song && creditOf(song).title && (
-        <span className="waveName" aria-hidden>
-          <strong dir="auto">
-            <TrackName song={song} />
-          </strong>
-          {creditOf(song).artist && (
-            <span dir="auto">{creditOf(song).artist}</span>
-          )}
-        </span>
+        <TrackHandle
+          className="waveName"
+          deck={i}
+          song={song}
+          locked={locked}
+        />
       )}
       <b className="waveId">{letter(i)}</b>
     </span>

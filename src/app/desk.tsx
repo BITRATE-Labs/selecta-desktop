@@ -7,6 +7,7 @@ import { PhysicalContext } from "../physical";
 import { seen } from "../settings-store";
 import { deskInvite } from "../room-link";
 import { useAutoMix } from "../use-auto-mix";
+import { Assistant } from "../assistant/entry";
 import { orderedChannels } from "../room-decks";
 import { deckOrder, customPositions } from "../deck-order";
 import { DeskProviders } from "../desk-providers";
@@ -107,6 +108,8 @@ import {
 import { useLoadChoices, useHistory, useExample } from "./load-state";
 import { useTrackMenu, TrackMenu, DeckBuffers } from "./track-menu";
 import { LibraryEditor } from "./library-editor";
+import { OpenTrack } from "../track-handle";
+import { TrackSharing } from "../share-track";
 
 export function App({
   menus,
@@ -666,6 +669,19 @@ export function App({
                         muteLoad={muteLoad}
                         changeLive={changeLive}
                       />
+                      {!review && !listener && (
+                        <Assistant
+                          s={s}
+                          lib={lib}
+                          shown={shown}
+                          songs={songs}
+                          auto={autoMix}
+                          put={put}
+                          reload={reload}
+                          setTags={collection.setTags}
+                          played={playedRows}
+                        />
+                      )}
                       <Countdown
                         s={s}
                         view={deskView}
@@ -867,7 +883,13 @@ export function App({
                 enabled={!review && !listener}
                 reload={reload}
               >
-                <LibraryNotes>{desk}</LibraryNotes>
+                <OpenTrack.Provider
+                  value={review || listener ? null : trackMenu.showTrackMenu}
+                >
+                  <TrackSharing room={s.room} enabled={!review && !listener}>
+                    <LibraryNotes>{desk}</LibraryNotes>
+                  </TrackSharing>
+                </OpenTrack.Provider>
               </DeckCueHost>
             </PlacementHost>
           </PersonalTags>

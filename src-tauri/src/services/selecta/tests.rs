@@ -14,6 +14,7 @@ const CLOUD: &str = "https://fixture-only.convex.cloud";
 struct Fake {
     asked: Mutex<Value>,
     approved: AtomicBool,
+    invited: AtomicBool,
     expired: AtomicBool,
     revoked: AtomicBool,
     broken: AtomicU32,
@@ -65,8 +66,20 @@ impl Fake {
         match path {
             "/api/key/context" => json(json!({
                 "memberId":"member","displayName":"Test DJ","canContribute":true,
-                "scopes":["playlists:read","playlists:write"],
+                "scopes": if self.invited.load(Ordering::SeqCst) {
+                    vec!["playlists:read","playlists:write","agent:chat"]
+                } else {
+                    vec!["playlists:read","playlists:write"]
+                },
             })),
+            "/api/agent/access" => json(json!({"enabled": self.invited.load(Ordering::SeqCst)})),
+            "/api/agent/step" => {
+                if self.invited.load(Ordering::SeqCst) {
+                    json(json!({"reply":body["context"],"tracks":[]}))
+                } else {
+                    plain(403, "unavailable")
+                }
+            }
             "/api/key/revoke" => {
                 self.revoked.store(true, Ordering::SeqCst);
                 json(json!({"ok":true}))
@@ -187,6 +200,42 @@ fn approved(fake: &Arc<Fake>, session: &Session) {
     let state = ask(session, json!({"op":"poll"})).unwrap();
     assert_eq!(state["name"], "Test DJ");
 }
+#[test]
+fn assistant_is_bound_to_the_current_scoped_member_and_live_invitation() -> Result<()> {
+    let fake = Arc::new(Fake::default());
+    let s = session(&fake, None);
+    let request = json!({"context":"test question","clips":[]});
+    assert!(s.assistant("member", Some(&request)).is_err());
+    approved(&fake, &s);
+    assert!(s.assistant("member", None).is_err());
+    // A new invitation alone cannot silently add scope to an existing key.
+    fake.invited.store(true, Ordering::SeqCst);
+    assert!(s.assistant("member", None).is_err());
+    let next = session(&fake, None);
+    approved(&fake, &next);
+    assert!(next.assistant("another", None).is_err());
+    assert_eq!(next.assistant("member", None)?["enabled"], true);
+    assert_eq!(
+        next.assistant("member", Some(&request))?["reply"],
+        "test question"
+    );
+    fake.broken.store(429, Ordering::SeqCst);
+    assert!(
+        next.assistant("member", Some(&request))
+            .unwrap_err()
+            .to_string()
+            .contains("limit")
+    );
+    fake.broken.store(0, Ordering::SeqCst);
+    fake.invited.store(false, Ordering::SeqCst);
+    assert_eq!(next.assistant("member", Some(&request))?["enabled"], false);
+    assert_eq!(next.member().as_deref(), Some("member"));
+    fake.revoked.store(true, Ordering::SeqCst);
+    assert_eq!(next.assistant("member", None)?["enabled"], false);
+    assert_eq!(next.member(), None);
+    Ok(())
+}
+
 fn settles(what: impl Fn() -> bool) {
     for _ in 0..100 {
         if what() {
@@ -205,7 +254,9 @@ fn a_browser_approval_signs_in_without_sending_the_key() {
     assert_eq!(state["configured"], false);
     let asked = fake.asked.lock().clone();
     assert_eq!(asked["client"], "desktop");
-    assert_eq!(asked["scopes"].as_array().unwrap().len(), 7);
+    let scopes = asked["scopes"].as_array().unwrap();
+    assert_eq!(scopes.len(), 8);
+    assert!(scopes.contains(&json!("agent:chat")));
     let key = s.state.lock().pending.as_ref().unwrap().key.clone();
     assert!(!asked.to_string().contains(key.as_str()));
     assert_eq!(asked["prefix"], key[..11]);

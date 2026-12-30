@@ -4,14 +4,28 @@ You can use Selecta without an account. This page lists what leaves your compute
 
 ## What stays on your computer
 
-- Your library: folders, playlists, cues, tags and settings.
-- Your music files. Selecta reads them where they are. The sharing and sync options below can send copies.
+- Your library includes folders, playlists, cues, tags and settings. You can send selected details through the features below.
+- Your music files. Selecta reads them where they are. Sharing and sync can send copies. The assistant can send excerpts with your approval.
 - Recordings and replays. You can send a selected stereo mix to your own SoundCloud account as described below.
 - History. This profile keeps dated sessions, loaded track IDs, recording names and confirmed set lists. A WAV-only recording can have a separate local file with track IDs, deck numbers, times and bar counts. In a browser, recordings and session history use site storage. Clearing site data removes them.
 - Logs and crash reports.
 - Sound fingerprints help your cues follow a file when its tags change and identify copies of the same recording. If you link your own computers, Selecta shares an exact sound identifier with them to find matching files.
 
 All of this lives in the **Data** folder: `%LOCALAPPDATA%\Selecta\Data` for the installed copy, or **Data** beside `Selecta.exe` for a portable copy. [Installation](Installation.md#which-copy-am-i-using) has the details.
+
+## Assistant on Windows
+
+Invited members can allow the DJ assistant when signing in. The desk checks access with Selecta. Opening the chat does not ask the model a question.
+
+When you send a message, Selecta sends your question, recent conversation, deck status, selected settings and relevant library results to OpenAI. Results can include track and artist names, playlist names and timing information. If you ask about people or cloud files, results can also include display names, friendship status, access settings and Vault filenames. The desk resolves Selecta friend links locally and sends the model a placeholder for each link. The desk leaves out private tracks, borrowed audio and file paths when it prepares results. Keep private information out of your own messages.
+
+When you ask for a set, the desk can check recent sessions and a temporary, read-only copy of a linked Rekordbox library. It keeps the load lists and dates local. The model can see how many days you loaded a suggested track and whether you loaded it near a theme track or saved it in a matching playlist.
+
+Selecta asks before sending audio. You can see the track and exact time ranges before you decide. Each request can include up to four excerpts of up to 12 seconds each. The assistant cannot open your microphone.
+
+The desk keeps the last 80 exchanges and your feedback in this profile for your signed-in account. **Clear chat** removes them here. Signing out hides the conversation until you sign back in. **Copy eval** puts a single exchange, its track IDs and its feedback on your clipboard. The service records the time, account and sign-in key identifier for each model request to enforce usage limits. Its usage log contains no chat text or audio.
+
+See [Using the assistant](Assistant.md) for controls and examples.
 
 ## Your webcam
 
@@ -87,6 +101,8 @@ Sharing a playlist or folder doesn’t give other DJs access to the audio you up
 **Check release** opens a review on the website. Starting an optional catalogue check sends the displayed artist, title and available recording details such as duration or ISRC for lookup. The search excludes file paths, audio, playlist memberships, cues and personal annotations. It can suggest corrections. Saving is a separate step.
 
 Selecta account **Friends** uses the contacts on the website. Sending a friend request shares your profile with that person. Sharing a playlist shows the recipient the names and order of the tracks. Removing a friend leaves existing playlists shared until you remove access to each playlist. Account Friends do not join a room or receive a room invitation automatically.
+
+**Share track** grants one signed-in recipient a download of the selected file. You can choose a friend, a DJ offering a room contact or someone whose Selecta friend link you have. Selecta verifies the account behind the contact. If the file needs uploading, you can see that before confirming. The recipient sees your display name and the track details, which may include the filename. They can save a private copy. To withdraw future access, use **Remove…** in the sharing window. Leaving a room or removing a friend does not cancel this permission. Copies already saved are outside your control.
 
 ## Browser Vault
 

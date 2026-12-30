@@ -117,6 +117,32 @@ export async function loadSession(key: string): Promise<SessionTracks> {
   return { ids: ids ?? [], details };
 }
 
+// Set suggestions only need the order of local loads. Do not replay takes,
+// fetch recordings or pass room credits to the caller.
+export async function recentLoads() {
+  const index = await read<LogIndex[]>("index").catch(() => []);
+  const past = index
+    .filter((row) => row.key !== loads.currentKey && row.count >= 2)
+    .sort((a, b) => b.started - a.started)
+    .slice(0, 100);
+  const sessions = await Promise.all(
+    past.map(async ({ key, started }) => {
+      const ids = await read<string[]>("tracks", key).catch(() => []);
+      return { started, ids: Array.isArray(ids) ? ids.slice(-500) : [] };
+    }),
+  );
+  const saved = new Set(past.flatMap((row) => row.takes));
+  for (const row of readSets())
+    if (
+      row.mode !== "Review" &&
+      row.started &&
+      row.tracks &&
+      !saved.has(row.name)
+    )
+      sessions.push({ started: row.started, ids: row.tracks.slice(-500) });
+  return sessions;
+}
+
 function save(row: LoadLog) {
   const { ids, details, ...meta } = row;
   const index = { ...meta, count: ids.length };

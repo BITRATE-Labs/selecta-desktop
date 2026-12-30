@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 /// Everything the desktop can use. The member may untick any in the browser.
-const SCOPES: [&str; 7] = [
+const SCOPES: [&str; 8] = [
     "library:read",
     "vault:read",
     "vault:write",
@@ -15,6 +15,7 @@ const SCOPES: [&str; 7] = [
     "playlists:write",
     "friends:read",
     "friends:write",
+    "agent:chat",
 ];
 const APPROVAL: Duration = Duration::from_secs(305);
 

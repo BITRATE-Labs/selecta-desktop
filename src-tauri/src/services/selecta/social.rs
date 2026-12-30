@@ -91,6 +91,15 @@ impl Session {
     }
     pub(super) fn social(&self, op: &str, v: &Value) -> Result<Value> {
         match op {
+            "friend_track_identify" => self.post(
+                "api/friends/tracks/identify",
+                &json!({
+                    "code":friend_code(text(v, "code")?)?
+                }),
+            ),
+            "friend_track_grants" => self.post("api/friends/tracks/grants", &v["args"]),
+            "friend_track_share" => self.post("api/friends/tracks/share", &v["args"]),
+            "friend_track_revoke" => self.post("api/friends/tracks/revoke", &v["args"]),
             "friend_room_update" => self.post("api/friends/rooms/update", &v["args"]),
             "friend_room_list" => self.post("api/friends/rooms/list", &json!({})),
             "friend_room_identify" => self.post("api/friends/rooms/identify", &v["args"]),

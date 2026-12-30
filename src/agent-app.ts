@@ -36,6 +36,7 @@ type Prefs = {
   write: (values: Record<string, unknown>) => void;
 };
 let prefs: Prefs | undefined;
+export const windowPrefs = () => prefs;
 export function registerPrefs(handler: Prefs) {
   prefs = handler;
   return () => {

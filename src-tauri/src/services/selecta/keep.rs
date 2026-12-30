@@ -297,6 +297,27 @@ fn find_files(
     Ok(())
 }
 
+fn direct_entries(
+    shared: &Value,
+    received: &mut std::collections::BTreeMap<String, Vec<Stored>>,
+    seen: &mut HashSet<String>,
+) -> Result<()> {
+    let page = shared["page"]
+        .as_array()
+        .context("Refresh the shared tracks.")?;
+    ensure!(page.len() <= 50, "Refresh the shared tracks.");
+    for row in page {
+        let owner = named(&row["owner"]);
+        find_files(
+            std::slice::from_ref(row),
+            true,
+            seen,
+            received.entry(owner).or_default(),
+        )?;
+    }
+    Ok(())
+}
+
 impl Services {
     fn vault_page(
         &self,
@@ -305,6 +326,9 @@ impl Services {
         more_entries: &Value,
     ) -> Result<Value> {
         let mut body = json!({});
+        if folder.is_none() && more_folders.is_null() && more_entries.is_null() {
+            body["sharedTracks"] = json!(true);
+        }
         for (key, value) in [
             ("folderId", &json!(folder)),
             ("folderCursor", more_folders),
@@ -325,6 +349,7 @@ impl Services {
         let mut waiting = vec![(None, String::new(), None)];
         let mut seen = HashSet::new();
         let mut pages = 0;
+        let mut shared = Value::Null;
         while let Some((folder, name, owner)) = waiting.pop() {
             let mut entries = vec![];
             let (mut more_folders, mut more_entries) = (Value::Null, Value::Null);
@@ -334,7 +359,10 @@ impl Services {
                     break;
                 }
                 pages += 1;
-                let page = self.vault_page(folder.as_deref(), &more_folders, &more_entries)?;
+                let mut page = self.vault_page(folder.as_deref(), &more_folders, &more_entries)?;
+                if pages == 1 && page.get("sharedTracks").is_some() {
+                    shared = page["sharedTracks"].take();
+                }
                 let rows = |key: &str| {
                     page[key]
                         .as_array()
@@ -366,6 +394,34 @@ impl Services {
                 out.folders.push(Folder {
                     name,
                     owner,
+                    entries,
+                });
+            }
+        }
+        // A direct share never grants the rest of its folder. Show these
+        // files separately and keep downloaded copies marked private.
+        let mut received = std::collections::BTreeMap::new();
+        while !shared.is_null() {
+            if pages >= PAGES || seen.len() >= MAX_ROWS {
+                out.complete = false;
+                break;
+            }
+            direct_entries(&shared, &mut received, &mut seen)?;
+            let Some(cursor) = shared["cursor"].as_str() else {
+                break;
+            };
+            pages += 1;
+            let next = again(|| {
+                self.selecta_post("api/friends/tracks/received", &json!({"cursor":cursor}))
+            })?;
+            ensure!(next["cursor"] != cursor, "Refresh the shared tracks.");
+            shared = next;
+        }
+        for (owner, entries) in received {
+            if !entries.is_empty() {
+                out.folders.push(Folder {
+                    name: "Shared tracks".into(),
+                    owner: Some(owner),
                     entries,
                 });
             }

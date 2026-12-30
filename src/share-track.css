@@ -1,0 +1,65 @@
+dialog:has(.shareTrack) {
+  width: min(440px, 94vw);
+}
+.shareTrack {
+  width: 100%;
+  min-width: min(31rem, 65vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 2px 6px;
+  overflow-wrap: anywhere;
+  font-size: 1.35rem;
+  line-height: 1.45;
+}
+.shareTrack .shareCredit,
+.shareTrack .shareCheck {
+  display: grid;
+  gap: 3px;
+}
+.shareTrack .shareCredit {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.shareTrack small,
+.shareTrack .shareCheck span {
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+.shareTrack h3 {
+  font-size: 1.2rem;
+  color: var(--muted);
+  margin: 0 0 3px;
+}
+.shareTrack form,
+.shareControls,
+.shareTrack .shareRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shareControls {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.shareTrack input {
+  flex: 1;
+  min-width: 0;
+}
+.shareTrack .shareRow {
+  width: 100%;
+  justify-content: space-between;
+  text-align: start;
+  white-space: normal;
+  min-height: 32px;
+  padding: 4px 6px;
+}
+.shareTrack .shareRow svg {
+  flex: none;
+}
+.shareTrack [role="status"] {
+  color: var(--accent);
+}
+.shareTrack [role="alert"] {
+  color: var(--ink);
+}

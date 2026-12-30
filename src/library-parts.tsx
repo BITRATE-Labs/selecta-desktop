@@ -15,6 +15,7 @@ export { contribute };
 import type { RoomSource } from "./shared-browser";
 import { isComputer } from "./computer-rows";
 import { sourceAccess } from "./playable-sources";
+import { ShareTrackButton } from "./share-track";
 import { offline } from "./computers";
 import { addTracks, removeRows } from "./track-selection";
 import { OpenTags } from "./tag-review";
@@ -288,6 +289,9 @@ function computerActions(actions: TrackActions, removeRow: ReactNode) {
         {issue && <small>{issue}</small>}
         <TrackVisibility {...actions} />
         {!issue && loadButtons(actions)}
+        {!issue && !actions.bulk && (
+          <ShareTrackButton song={song} close={close} />
+        )}
         {removeRow}
       </div>
     </Flyout>
@@ -710,6 +714,7 @@ function vaultActions(actions: TrackActions, downloads: string[]) {
         {actions.deckAction}
         {!bulk && loadButtons(actions)}
         {playlistPicker(actions)}
+        {!bulk && <ShareTrackButton song={song} close={close} />}
         <button
           type="button"
           className="bare"
@@ -785,6 +790,7 @@ export function TrackOptions(props: TrackProps) {
         {trackTools(actions)}
         <TrackVisibility {...actions} />
         {keepTracksButton(actions, keepInVault)}
+        {!bulk && <ShareTrackButton song={song} close={close} />}
         {!song.unavailable && !song.remote && playlistPicker(actions)}
         {!bulk && trackDetails(actions, removeRow)}
       </div>

@@ -1,0 +1,371 @@
+footer button.bare.askToggle {
+  position: relative;
+  flex: none;
+  gap: 5px;
+  color: var(--ink);
+  background: color-mix(in srgb, #997aff 8%, var(--panel));
+  border-color: color-mix(in srgb, #997aff 34%, var(--line));
+  font-weight: 650;
+}
+footer .askToggle [data-mark] {
+  width: 19px;
+  height: 19px;
+}
+footer button.bare.askToggle:hover,
+footer button.bare.askToggle[aria-pressed="true"] {
+  background: color-mix(in srgb, #997aff 22%, var(--panel));
+  border-color: #a689ff;
+}
+footer .askToggle[data-review]::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffbf65;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .askToggle[data-busy] rect {
+    animation: askBeat 0.75s ease-in-out infinite alternate;
+    transform-origin: center;
+  }
+  .askToggle[data-busy] rect:nth-child(even) {
+    animation-direction: alternate-reverse;
+  }
+}
+@keyframes askBeat {
+  to {
+    transform: scaleY(0.58);
+  }
+}
+footer:has(> .askToggle) {
+  anchor-name: --ask-footer;
+}
+.askPanel {
+  position: fixed;
+  position-anchor: --ask-footer;
+  z-index: 50;
+  right: 10px;
+  bottom: 36px;
+  bottom: calc(anchor(top, 28px) + 7px);
+  width: min(37rem, calc(100vw - 20px));
+  height: min(61rem, calc(100dvh - 82px));
+  max-height: calc(
+    100dvh - var(--bar, 42px) - anchor-size(height, 28px) - 14px
+  );
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 1.3rem;
+  line-height: 1.45;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 8px 28px #0007;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.askPanel button {
+  font-size: 1.2rem;
+  line-height: 1.35;
+  white-space: normal;
+  min-height: 26px;
+  padding: 3px 8px;
+}
+.askPanel svg,
+.askSpin {
+  flex: none;
+}
+.askHeader,
+.askStatus,
+.askRate,
+.askConfirm > div,
+.askFeedback > div,
+.askClear > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.askHeader {
+  --action-size: max(34px, 2.45rem);
+  flex: none;
+  gap: 4px;
+  padding-left: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.askHeader .askAction {
+  flex: none;
+  width: var(--action-size);
+  height: var(--action-size);
+  padding: 0;
+  border-radius: 4px;
+}
+.askHeader .askAction:last-child {
+  border-radius: 0 0 0 4px;
+}
+.askHeader .askAction[aria-expanded="true"] {
+  background: var(--dark);
+  color: var(--red);
+}
+.askHeader .askAction:focus-visible {
+  outline-offset: -3px;
+}
+.askHeader strong {
+  flex: 1;
+  font-size: 1.4rem;
+}
+.askHeader > svg {
+  color: var(--accent);
+  margin-right: 2px;
+}
+.askLog {
+  min-height: 0;
+  /* Only the transcript gives up space for the confirmation controls. */
+  flex: 1 1 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+}
+.askIntro {
+  display: grid;
+  gap: 8px;
+}
+.askIntro button.bare {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--dark);
+}
+.askIntro button:hover,
+.askPanel button.askTrack:hover {
+  border-color: var(--accent);
+}
+.askIntro svg {
+  color: var(--muted);
+}
+.askExchange + .askExchange,
+.askExchange + .askQuestion {
+  margin-top: 18px;
+}
+.askPanel p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.askPanel .askQuestion {
+  width: fit-content;
+  max-width: 94%;
+  background: var(--dark);
+  padding: 7px 11px;
+  border-radius: 6px;
+  margin: 0 0 10px auto;
+}
+.askReceipt {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  font-size: 1.2rem;
+  color: var(--accent);
+  padding-bottom: 6px;
+}
+.askReviews {
+  margin-top: 6px;
+  font-size: 1.2rem;
+}
+.askReviews summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.askReviews p {
+  padding-top: 5px;
+}
+.askTracks {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0;
+}
+.askPanel .askTrack {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--dark);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  color: var(--ink);
+  padding: 8px 11px;
+  text-align: start;
+  font-size: 1.3rem;
+  line-height: 1.4;
+  white-space: normal;
+  user-select: none;
+}
+.askPanel button.askTrack {
+  cursor: grab;
+}
+.askTrack > span {
+  color: var(--ink);
+}
+.askTrack small,
+.askRate,
+.askFeedback,
+.askMissing {
+  font-size: 1.15rem;
+  color: var(--muted);
+}
+.askRate {
+  margin-top: 6px;
+  gap: 1px;
+}
+.askRate span {
+  margin-right: auto;
+}
+.askRate button.bare {
+  min-height: 22px;
+  font-size: inherit;
+  color: var(--muted);
+  padding: 2px 5px;
+}
+.askRate button.bare[aria-pressed] {
+  min-width: 28px;
+  min-height: 26px;
+  font-size: 1.35rem;
+  border: 1px solid transparent;
+}
+.askRate button.bare[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--dark);
+}
+.askFeedback {
+  background: var(--dark);
+  padding: 6px 8px;
+}
+.askFeedback div {
+  justify-content: space-between;
+}
+.askConfirm,
+.askClear {
+  flex: none;
+  background: var(--dark);
+  padding: 10px 14px;
+  border-block: 1px solid var(--line);
+  max-height: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: auto;
+}
+.askConfirm ul {
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-size: 1.2rem;
+}
+.askConfirm li + li {
+  margin-top: 4px;
+}
+.askConfirm > div,
+.askClear > div {
+  flex: none;
+  justify-content: end;
+}
+.askClear {
+  border-top: 0;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.askClear button {
+  min-height: 30px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+.askStatus {
+  flex: none;
+  padding: 7px 14px;
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+.askStatus button {
+  margin-left: auto;
+}
+.askPanel form {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex: none;
+  margin: 8px 12px 12px;
+  padding: 6px 8px;
+  background: var(--dark);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.askPanel form:focus-within {
+  border-color: var(--accent);
+}
+.askPanel form button {
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  min-width: 28px;
+}
+.askPanel form button:enabled {
+  background: var(--accent);
+  color: var(--dark);
+}
+.askPanel textarea {
+  width: 100%;
+  padding: 3px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  outline: 0;
+  font: inherit;
+  line-height: 1.4;
+  resize: none;
+  min-width: 0;
+}
+.askPanel textarea::placeholder {
+  color: var(--muted);
+}
+.askSpin {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: askBusy 0.9s linear infinite;
+}
+@keyframes askBusy {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .askSpin {
+    animation: none;
+  }
+}
+@media (max-width: 1100px) {
+  footer .askToggle span {
+    display: none;
+  }
+}
+@media (max-height: 510px) {
+  .askLog {
+    padding: 8px;
+  }
+  .askPanel form {
+    margin-top: 4px;
+  }
+}
