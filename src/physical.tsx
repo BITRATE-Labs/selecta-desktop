@@ -32,6 +32,9 @@ export function useLocked(key: string) {
   const { mapped } = useContext(PhysicalContext);
   return lockedTarget(policyFor(useChoices(), key), mapped, key);
 }
+function pickupMode(position: MidiPosition | undefined) {
+  return position?.pickup ?? (position?.waiting ? "catch" : "instant");
+}
 export function usePhysical(
   key: string | undefined,
   value: number,
@@ -45,7 +48,7 @@ export function usePhysical(
     pos && curve ? { ...pos, value: response(pos.value, curve, true) } : pos;
   const ghost = p.ghosts ? mismatch(physical, value, parked) : undefined;
   const locked = !!key && lockedTarget(policyFor(p, key), mapped, key);
-  const behavior = pos?.pickup ?? (pos?.waiting ? "catch" : "instant");
+  const behavior = pickupMode(pos);
   const pickup =
     ghost === undefined
       ? undefined

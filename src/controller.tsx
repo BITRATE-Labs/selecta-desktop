@@ -22,6 +22,60 @@ import { MidiPorts } from "./midi-ports";
 import { Icon } from "./icons";
 import { SendParts } from "./track-parts";
 import { beatNames, lengths, partNames } from "./mix-labels";
+
+function fxTargets(s: Snapshot, selected: number) {
+  const { decks } = s.view.board;
+  const labels = [
+    ...decks.map((_, i) => "Deck " + letter(i)),
+    "Master",
+    "Sampler",
+  ];
+  const { microphone, asio } = s.audio.choice;
+  if (microphone || asio?.mic != null || selected === labels.length)
+    labels.push("Mic");
+  return labels;
+}
+
+function BeatTime({
+  bpm,
+  step,
+  change,
+}: {
+  bpm?: number;
+  step: number;
+  change: (op: string, value: number) => void;
+}) {
+  const period =
+    bpm && bpm > 0 ? Math.round((60000 * 2 ** (step - 4)) / bpm) : null;
+
+  return (
+    <div className="beatTime">
+      <button
+        aria-label="Shorter Beat FX"
+        disabled={step === 0}
+        onClick={() => change("step", -1)}
+      >
+        −
+      </button>
+      <strong>
+        {lengths[step]} {step > 4 ? "beats" : "beat"}
+      </strong>
+      <button
+        aria-label="Longer Beat FX"
+        disabled={step === lengths.length - 1}
+        onClick={() => change("step", 1)}
+      >
+        +
+      </button>
+      {period !== null && bpm != null && (
+        <span className="fxClock">
+          <strong>{period} ms</strong>
+          <small>{Number(bpm.toFixed(1))} BPM</small>
+        </span>
+      )}
+    </div>
+  );
+}
 export function BeatFx({ s }: { s: Snapshot }) {
   const visible = useVisibleSides();
   const { trigger, panel } = useRoomPopover("below");
@@ -36,21 +90,13 @@ export function BeatFx({ s }: { s: Snapshot }) {
       elapsed: 0,
     },
   } = s.view.board;
-  const effect = beatNames[fx.effect],
-    target =
-      fx.target === decks.length
-        ? "Master"
-        : fx.target === decks.length + 1
-          ? "Sampler"
-          : fx.target === decks.length + 2
-            ? "Mic"
-            : "Deck " + letter(fx.target);
+  const effect = beatNames[fx.effect];
+  const targets = fxTargets(s, fx.target);
+  const target = targets[fx.target];
+  const parts = s.view.board.beat_fx?.parts ?? 7;
   const change = (op: string, value = 0) =>
     act(0, decks[0], "beat_" + op, value);
   const disabled = !!s.review;
-  const bpm = s.beat_fx_bpm;
-  const period =
-    bpm && bpm > 0 ? Math.round((60000 * 2 ** (fx.step - 4)) / bpm) : null;
   const depth = Math.round(fx.depth * 100) + "%";
   const { ghost, pickup } = usePhysical("mix.beatdepth", fx.depth);
   const setDepth = (value: number) => slide(0, decks[0], "beat_depth", value);
@@ -64,9 +110,7 @@ export function BeatFx({ s }: { s: Snapshot }) {
     target +
     " · " +
     depth +
-    ((s.view.board.beat_fx?.parts ?? 7) !== 7
-      ? " · " + partNames(s.view.board.beat_fx!.parts!)
-      : "");
+    (parts !== 7 ? " · " + partNames(parts) : "");
   return (
     <>
       <button
@@ -75,7 +119,7 @@ export function BeatFx({ s }: { s: Snapshot }) {
         className={
           "beatOpen" +
           (fx.on ? " engaged" : "") +
-          ((s.view.board.beat_fx?.parts ?? 7) !== 7 ? " splitSend" : "")
+          (parts !== 7 ? " splitSend" : "")
         }
         aria-label={"Beat FX · " + label}
         data-hint={label}
@@ -138,16 +182,7 @@ export function BeatFx({ s }: { s: Snapshot }) {
                   change("target", Number(e.currentTarget.value))
                 }
               >
-                {[
-                  ...decks.map((_, i) => "Deck " + letter(i)),
-                  "Master",
-                  "Sampler",
-                  ...(s.audio.choice.microphone ||
-                  s.audio.choice.asio?.mic != null ||
-                  fx.target === decks.length + 2
-                    ? ["Mic"]
-                    : []),
-                ].map((n, i) =>
+                {targets.map((n, i) =>
                   i >= decks.length ||
                   visible.some((side) => side === i) ||
                   fx.target === i ? (
@@ -164,31 +199,7 @@ export function BeatFx({ s }: { s: Snapshot }) {
               Controller set to Mic · No mic assigned
             </p>
           )}
-          <div className="beatTime">
-            <button
-              aria-label="Shorter Beat FX"
-              disabled={fx.step === 0}
-              onClick={() => change("step", -1)}
-            >
-              −
-            </button>
-            <strong>
-              {lengths[fx.step]} {fx.step > 4 ? "beats" : "beat"}
-            </strong>
-            <button
-              aria-label="Longer Beat FX"
-              disabled={fx.step === lengths.length - 1}
-              onClick={() => change("step", 1)}
-            >
-              +
-            </button>
-            {period !== null && bpm != null && (
-              <span className="fxClock">
-                <strong>{period} ms</strong>
-                <small>{Number(bpm.toFixed(1))} BPM</small>
-              </span>
-            )}
-          </div>
+          <BeatTime bpm={s.beat_fx_bpm} step={fx.step} change={change} />
           <div className="depth">
             <Dial
               name="Level / Depth"

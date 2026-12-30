@@ -510,6 +510,11 @@ function railClass({ vertical, pitch, small }: FaderProps) {
   );
 }
 
+function capStyle(fraction: number, pitch?: boolean) {
+  return {
+    "--fill": 100 * (pitch ? 1 - fraction : fraction) + "%",
+  } as CSSProperties;
+}
 const Rail = memo(function Rail(props: FaderProps) {
   const { pitch, name, vertical } = props;
   const {
@@ -537,8 +542,6 @@ const Rail = memo(function Rail(props: FaderProps) {
     if (props.onReset) props.onReset();
     else change(zero);
   };
-  const fill = 100 * (pitch ? 1 - fraction : fraction);
-  const style = { "--fill": fill + "%" } as CSSProperties;
   return (
     <label
       className={railClass(props)}
@@ -574,16 +577,12 @@ const Rail = memo(function Rail(props: FaderProps) {
             }}
           />
         )}
-        <b className="cap" style={style} />
+        <b className="cap" style={capStyle(fraction, pitch)} />
         {ghost != null && (
           <b
             aria-hidden="true"
             className="cap ghostCap"
-            style={
-              {
-                "--fill": 100 * (pitch ? 1 - ghost : ghost) + "%",
-              } as CSSProperties
-            }
+            style={capStyle(ghost, pitch)}
           />
         )}
         <input

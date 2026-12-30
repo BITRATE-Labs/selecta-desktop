@@ -95,13 +95,7 @@ export async function learnTest(
     await click("map-decks");
     await wait(() => find("target-b.fader"), "learning on the real mixer");
   };
-  await screen(1920, 1080, 1.25);
-  await click("demo");
-  await until(
-    "pair loaded",
-    (s) => s.view.board.decks[0].length && s.view.board.decks[1].length,
-  );
-  if (name === "mapping-review") {
+  async function checkRestoredMapping() {
     const state = await read();
     check(
       state.bindings["b.fader"]?.reverse &&
@@ -132,8 +126,14 @@ export async function learnTest(
     check(near(await fader(), (91 * 128) / 16383), "removed input moved fader");
     check(!(await read()).bindings["b.fader"], "binding survived deletion");
     notes.restored = true;
-    return;
   }
+  await screen(1920, 1080, 1.25);
+  await click("demo");
+  await until(
+    "pair loaded",
+    (s) => s.view.board.decks[0].length && s.view.board.decks[1].length,
+  );
+  if (name === "mapping-review") return checkRestoredMapping();
   const pack = await h.lib();
   for (const i of [2, 3] as const) await h.loadRow(i, pack.practice![i - 2]);
   await until("four decks", (s) =>

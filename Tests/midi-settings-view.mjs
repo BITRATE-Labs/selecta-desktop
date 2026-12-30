@@ -14,6 +14,7 @@ try {
     window.btn = id => document.querySelector('[data-id="' + id + '"]');
     window.byText = text => [...document.querySelectorAll('button')].find(b=>b.innerText.includes(text));
     window.mappingTest = { session:null, ports:[{id:"input",label:"MIDI controller"}], bindings:{}, factory:{}, flx:[], selected:[0,1], layout:{left:[1,3],right:[2,4]} };
+window.mappingScans=0;
     let mapTicket=0;
     window.turn=null;
     window.knobs={automatic:true,feedback:true,ticks:3600,rim_gain:100,platter_gain:100,jog_dead_zone:0};
@@ -36,7 +37,12 @@ try {
         if(r.action==="select"||r.action==="open") cfg.session={ target:r.target||"", source:"", ticket:++mapTicket, listening:r.listen??!!r.target };
         if (r.action==="close") cfg.session=null;
         if (r.action==="keep_profile" || r.action==="use_profile") { window.mapChoice=r.action; window.offer=false; }
-        return structuredClone(cfg);
+if(r.action==="status")return structuredClone({ports:cfg.ports,session:cfg.session});
+const value=structuredClone(cfg);
+value.bindings=new Proxy(value.bindings,{ownKeys(bindings) {
+window.mappingScans++;return Reflect.ownKeys(bindings);
+}});
+return value;
       }
       const res=await invokeDesk(cmd,a);
       if (r?.cmd==="snapshot" && window.offer) res.controller_review=9;
@@ -141,6 +147,35 @@ try {
   await until("mappingTest.session?.target==='right.padhold1'");
   await press("target-b.fader");
   await until("mappingTest.session?.target==='b.fader'");
+  // A status poll contains only ports and the current session. Hot plugging must
+  // replace the built-in mapping without an explicit rescan.
+  await e(`Object.assign(mappingTest,{
+ ports:[{id:'other',label:'Replacement input'}], flx:['other'],
+ factory:{'a.play':[144,0],'a.sync':[144,31],'b.sync':[145,31]},
+ bindings:{'c.play':{port:'other',status:144,number:31}},
+});`);
+  await until("btn('binding-a.play')?.innerText.includes('Replacement input')");
+  assert.equal(await e("!!btn('binding-a.sync')"), false);
+  assert.equal(await e("!!btn('binding-b.sync')"), true);
+  await e("window.mappingScans=0");
+  for (const [id, side] of [
+    ["b", "Right"],
+    ["a", "Left"],
+  ]) {
+    await e(
+      `btn('target-${id}.play').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))`,
+    );
+    await until(
+      `document.querySelector('.mapHint').textContent.startsWith('${side}')`,
+    );
+  }
+  assert.equal(
+    await e("window.mappingScans"),
+    0,
+    "hover rescanned the binding table",
+  );
+  await press("binding-b.sync");
+  await until("mappingTest.session?.target==='b.sync'");
   await press("learn-done");
   await until("!document.querySelector('.mapDesk')");
   await e("window.offer=true");

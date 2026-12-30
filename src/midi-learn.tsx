@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { send, complain, type Snapshot } from "./api";
 import { DialogClose, useDismissal } from "./modal";
 import { WindowTools } from "./window-tools";
@@ -99,6 +99,253 @@ function PadMode({
   );
 }
 
+// Status is a small heartbeat. Port changes invalidate the cached device
+// profile as well as the list of input names.
+async function nextBinding(previous?: MapStatus) {
+  const change = await send<Reply>("binding", { action: "status" });
+  if (!change.session) return null;
+  if (
+    !previous ||
+    change.session.ticket !== previous.session?.ticket ||
+    JSON.stringify(previous.ports) !== JSON.stringify(change.ports)
+  )
+    return ask("inspect");
+  if (JSON.stringify(previous.session) !== JSON.stringify(change.session))
+    return { ...previous, session: change.session };
+}
+
+function deckRoute(
+  status: MapStatus | undefined,
+  key: string,
+  clicked: string,
+) {
+  const zoneOf = key.split(".")[0];
+  const group = status ? followingDecks(status, key) : [];
+  const linked = status && sideTarget(status, key);
+  const currentDeck = (status?.selected?.[zoneOf === "left" ? 0 : 1] ?? -1) + 1;
+  const clickedDeck = clicked
+    ? "abcdefgh".indexOf(clicked.split(".")[0]) + 1
+    : 0;
+  const deck = group.includes(clickedDeck)
+    ? clickedDeck
+    : group.includes(currentDeck)
+      ? currentDeck
+      : group[0];
+  const fixed = deck
+    ? "abcdefgh"[deck - 1] + key.slice(zoneOf.length)
+    : undefined;
+  const restoreSide = status && linked && custom(status, linked);
+
+  return { zoneOf, group, linked, fixed, restoreSide };
+}
+
+type Info = ReturnType<typeof bindingInfo>;
+type Route = ReturnType<typeof deckRoute>;
+type Choose = (target: string, physical?: string) => void;
+type Select = (target: string, listen?: boolean, port?: string) => void;
+
+function Target({
+  info,
+  route,
+  clicked,
+  feedback,
+  disabled,
+  choose,
+  clear,
+}: {
+  info: Info;
+  route: Route;
+  clicked: string;
+  feedback: string;
+  disabled: boolean;
+  choose: Choose;
+  clear: () => void;
+}) {
+  const { current, key, label } = info;
+  const { zoneOf, fixed, linked, group } = route;
+  return (
+    <>
+      <div className="mapFocus">
+        <small className={"bindDeck " + zoneOf}>{zoneName(zoneOf)}</small>
+        <h3 data-id="mapping-label" data-hint-clip>
+          {label}
+        </h3>
+        {fixed && (
+          <button
+            className="bare mapUnlink"
+            data-id="map-unlink"
+            data-hint={
+              "Bind only " + zoneName(fixed[0]) + " to a separate input"
+            }
+            disabled={disabled}
+            onClick={() => choose(fixed, fixed)}
+          >
+            Unlink {zoneName(fixed[0]).toLowerCase()}
+          </button>
+        )}
+        {linked && !current && (
+          <button
+            className="bare"
+            data-id="map-link"
+            disabled={disabled}
+            onClick={() => choose(linked, key)}
+          >
+            <Icon name="link" size={15} /> Link to {linked.split(".")[0]}
+          </button>
+        )}
+        {feedback && (
+          <span className="savedLabel" role="status">
+            <Icon name="check" size={15} />
+            {feedback}
+          </span>
+        )}
+        <button
+          className="bare"
+          data-id="learn-clear"
+          aria-label="Clear selection"
+          onClick={clear}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+      {(group.length > 0 || padTarget(key)) && (
+        <div className="mapRouting">
+          {group.length > 0 && (
+            <div className="mapLinked" data-id="linked-decks">
+              <Icon name="link" size={14} />
+              <span>
+                {group.length === 1 ? "Deck " : "Decks "}
+                {group.join(" / ")}
+              </span>
+              {!padTarget(key) && <span>Follows Deck Select</span>}
+            </div>
+          )}
+          {padTarget(key) && (
+            <PadMode
+              target={key}
+              disabled={disabled}
+              select={(k) => choose(k, clicked)}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Listening({ status, info }: { status: MapStatus; info: Info }) {
+  const { key, m } = info;
+  const axis = modeOf(key) === "axis";
+
+  return (
+    <div className="inputBlock waiting">
+      <small>
+        <i />
+        Listening
+      </small>
+      <strong>
+        {!status.ports.length
+          ? "Connect a controller"
+          : axis
+            ? "Move a knob or fader"
+            : "Press a button or pad"}
+      </strong>
+      <span>
+        {status.ports.find((p) => p.id === m?.source)?.label ||
+          "Any connected input"}
+      </span>
+    </div>
+  );
+}
+function CompareInputs({
+  info,
+  status,
+  select,
+}: {
+  info: Info;
+  status: MapStatus;
+  select: Select;
+}) {
+  const { m, key, current, original, proposed } = info;
+  const awaiting = !!m?.listening && !proposed;
+  return (
+    <div className="mapCompare">
+      <Address
+        status={status}
+        input={current ?? original}
+        label={
+          current ? "Your binding" : original ? "Built-in" : "Current input"
+        }
+      />
+      <Icon name="arrow" size={17} />
+      {proposed ? (
+        <Address
+          status={status}
+          label="New input"
+          input={proposed.key}
+          fine={proposed.fine}
+        />
+      ) : awaiting ? (
+        <Listening status={status} info={info} />
+      ) : (
+        <div className="inputBlock">
+          <small>{current ? "Edit binding" : "Learn input"}</small>
+          <button
+            className="bare"
+            data-id="change-input"
+            onClick={() => select(key)}
+          >
+            {current ? "Change input" : "Choose input"}
+            <Icon name="arrow" size={13} />
+          </button>
+        </div>
+      )}
+      {proposed && (
+        <div className="mapLevel">
+          <i style={{ width: 100 * proposed.value + "%" }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PendingAssignment({
+  info,
+  busy,
+  save,
+  select,
+}: {
+  info: Info;
+  busy: boolean;
+  save: () => void;
+  select: Select;
+}) {
+  const { m, key, proposed, current, original } = info;
+  const conflict = proposed?.conflict;
+  return (
+    <>
+      <button
+        className="bare"
+        data-id="retry-binding"
+        onClick={() => select(m?.target || key)}
+      >
+        Try again
+      </button>
+      <button
+        data-id="assign-binding"
+        className={conflict ? "moveBinding" : "primary"}
+        onClick={save}
+        disabled={busy}
+      >
+        {conflict
+          ? "Move binding"
+          : current || original
+            ? "Replace binding"
+            : "Assign"}
+      </button>
+    </>
+  );
+}
 export function LearnDecks({ s, title, close, settings, initial }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const requests = useRef(0);
@@ -157,29 +404,24 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
       const seq = requests.current;
       reading = true;
       try {
-        const next = await send<Reply>("binding", { action: "status" });
-        if (disposed || seq !== requests.current) return;
-        if (!next.session) {
+        const previous = currentStatus.current;
+        const next = await nextBinding(previous);
+        if (next === undefined || disposed || seq !== requests.current) return;
+        if (!next?.session) {
           // The desk gave the controller back by itself.
           active.current = false;
           finished.current();
         } else {
-          const previous = currentStatus.current;
           if (previous && previous.session?.ticket !== next.session.ticket) {
             const target = next.session.target;
             rememberDeck("");
             point("");
             confirm(false);
-            flip(!!custom(previous, target)?.reverse);
+            flip(!!custom(next, target)?.reverse);
             say("");
             fail("");
           }
-          if (
-            !previous ||
-            JSON.stringify(previous.session) !== JSON.stringify(next.session) ||
-            JSON.stringify(previous.ports) !== JSON.stringify(next.ports)
-          )
-            update((old) => old && { ...old, ...next });
+          update(next);
         }
       } catch (e) {
         if (!disposed) fail(String(e));
@@ -192,26 +434,18 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
       clearInterval(id);
     };
   }, [busy]);
-  const { m, key, current, original, proposed, label } = bindingInfo(status);
+
+  const info = useMemo(() => bindingInfo(status), [status]);
+  const { m, key, current, original, proposed } = info;
   const axis = modeOf(key) === "axis";
   const conflict = proposed?.conflict;
   const awaiting = !!m?.listening && !proposed;
-  const zoneOf = key.split(".")[0];
-  const group = status ? followingDecks(status, key) : [];
-  const linked = status && sideTarget(status, key);
-  const currentDeck = (status?.selected?.[zoneOf === "left" ? 0 : 1] ?? -1) + 1;
-  const clickedDeck = clicked
-    ? "abcdefgh".indexOf(clicked.split(".")[0]) + 1
-    : 0;
-  const deck = group.includes(clickedDeck)
-    ? clickedDeck
-    : group.includes(currentDeck)
-      ? currentDeck
-      : group[0];
-  const fixed = deck
-    ? "abcdefgh"[deck - 1] + key.slice(zoneOf.length)
-    : undefined;
-  const restoreSide = status && linked && custom(status, linked);
+
+  const route = useMemo(
+    () => deckRoute(status, key, clicked),
+    [status, key, clicked],
+  );
+  const { linked, restoreSide } = route;
   async function end(next: () => void) {
     if (busy) return;
     requests.current++;
@@ -379,134 +613,16 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
             <section className="mapInspector" aria-label="Assignment">
               {key ? (
                 <>
-                  <div className="mapFocus">
-                    <small className={"bindDeck " + zoneOf}>
-                      {zoneName(zoneOf)}
-                    </small>
-                    <h3 data-id="mapping-label" data-hint-clip>
-                      {label}
-                    </h3>
-                    {fixed && (
-                      <button
-                        className="bare mapUnlink"
-                        data-id="map-unlink"
-                        data-hint={
-                          "Bind only " +
-                          zoneName(fixed[0]) +
-                          " to a separate input"
-                        }
-                        disabled={busy || pending}
-                        onClick={() => choose(fixed, fixed)}
-                      >
-                        Unlink {zoneName(fixed[0]).toLowerCase()}
-                      </button>
-                    )}
-                    {linked && !current && (
-                      <button
-                        className="bare"
-                        data-id="map-link"
-                        disabled={busy || pending}
-                        onClick={() => choose(linked, key)}
-                      >
-                        <Icon name="link" size={15} /> Link to{" "}
-                        {linked.split(".")[0]}
-                      </button>
-                    )}
-                    {!awaiting && feedback && (
-                      <span className="savedLabel" role="status">
-                        <Icon name="check" size={15} />
-                        {feedback}
-                      </span>
-                    )}
-                    <button
-                      className="bare"
-                      data-id="learn-clear"
-                      aria-label="Clear selection"
-                      onClick={() => select("")}
-                    >
-                      <Icon name="close" size={16} />
-                    </button>
-                  </div>
-                  {(group.length > 0 || padTarget(key)) && (
-                    <div className="mapRouting">
-                      {group.length > 0 && (
-                        <div className="mapLinked" data-id="linked-decks">
-                          <Icon name="link" size={14} />
-                          <span>
-                            {group.length === 1 ? "Deck " : "Decks "}
-                            {group.join(" / ")}
-                          </span>
-                          {!padTarget(key) && <span>Follows Deck Select</span>}
-                        </div>
-                      )}
-                      {padTarget(key) && (
-                        <PadMode
-                          target={key}
-                          disabled={busy || pending}
-                          select={(k) => choose(k, clicked)}
-                        />
-                      )}
-                    </div>
-                  )}
-                  <div className="mapCompare">
-                    <Address
-                      status={status}
-                      input={current ?? original}
-                      label={
-                        current
-                          ? "Your binding"
-                          : original
-                            ? "Built-in"
-                            : "Current input"
-                      }
-                    />
-                    <Icon name="arrow" size={17} />
-                    {proposed ? (
-                      <Address
-                        status={status}
-                        label="New input"
-                        input={proposed.key}
-                        fine={proposed.fine}
-                      />
-                    ) : awaiting ? (
-                      <div className="inputBlock waiting">
-                        <small>
-                          <i />
-                          Listening
-                        </small>
-                        <strong>
-                          {!status.ports.length
-                            ? "Connect a controller"
-                            : axis
-                              ? "Move a knob or fader"
-                              : "Press a button or pad"}
-                        </strong>
-                        <span>
-                          {status.ports.find((p) => p.id === m?.source)
-                            ?.label || "Any connected input"}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="inputBlock">
-                        <small>
-                          {current ? "Edit binding" : "Learn input"}
-                        </small>
-                        <button
-                          className="bare"
-                          data-id="change-input"
-                          onClick={() => select(key)}
-                        >
-                          {current ? "Change input" : "Choose input"}
-                          <Icon name="arrow" size={13} />
-                        </button>
-                      </div>
-                    )}
-                    {proposed && (
-                      <div className="mapLevel">
-                        <i style={{ width: 100 * proposed.value + "%" }} />
-                      </div>
-                    )}
-                  </div>
+                  <Target
+                    info={info}
+                    route={route}
+                    clicked={clicked}
+                    feedback={awaiting ? "" : feedback}
+                    disabled={busy || pending}
+                    choose={choose}
+                    clear={() => select("")}
+                  />
+                  <CompareInputs info={info} status={status} select={select} />
                   {conflict && (
                     <p
                       role="alert"
@@ -590,27 +706,12 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                             </button>
                           )}
                         {proposed && (
-                          <>
-                            <button
-                              className="bare"
-                              data-id="retry-binding"
-                              onClick={() => select(m?.target || key)}
-                            >
-                              Try again
-                            </button>
-                            <button
-                              data-id="assign-binding"
-                              className={conflict ? "moveBinding" : "primary"}
-                              onClick={save}
-                              disabled={busy}
-                            >
-                              {conflict
-                                ? "Move binding"
-                                : current || original
-                                  ? "Replace binding"
-                                  : "Assign"}
-                            </button>
-                          </>
+                          <PendingAssignment
+                            info={info}
+                            busy={busy}
+                            save={save}
+                            select={select}
+                          />
                         )}
                         {!proposed &&
                           current &&

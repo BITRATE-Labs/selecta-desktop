@@ -175,23 +175,30 @@ function pendingMoves(
   return pending;
 }
 
+type FaderMove = {
+  op?: string;
+  side: number;
+  value?: number;
+  mute_on_load?: boolean;
+};
+
+function mutesFader(change: FaderMove) {
+  if (change.op === "fader") return change.value === 0;
+  return (
+    (change.op === "align_point" || change.op === "select") &&
+    change.mute_on_load === true
+  );
+}
 export class Pickup {
   private pickup = pickupPreferences();
   private positions = new Map<string, Position>();
   private reassigned = new Set<string>();
   private muted = new Set<string>();
   softwareMove(change: unknown, pickup: boolean) {
-    const c = change as
-      | { op?: string; side: number; value: number; mute_on_load?: boolean }
-      | undefined;
+    const c = change as FaderMove | undefined;
     if (!c || !Number.isInteger(c.side) || c.side < 0 || c.side >= 8) return;
     const key = "abcdefgh"[c.side] + ".fader";
-    if (
-      pickup &&
-      ((c.op === "align_point" && c.mute_on_load) ||
-        (c.op === "fader" && c.value === 0) ||
-        (c.op === "select" && c.mute_on_load))
-    ) {
+    if (pickup && mutesFader(c)) {
       const prior = this.positions.get(key);
       if (prior && near(prior.value, 0)) {
         this.muted.delete(key);

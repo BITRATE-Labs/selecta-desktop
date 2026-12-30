@@ -274,6 +274,42 @@ function gainClass(
   return peak >= 1 ? "bad" : "";
 }
 
+function StripLabels({
+  layout,
+  folded,
+  count,
+}: {
+  layout: Layout;
+  folded: number;
+  count: number;
+}) {
+  if (
+    !layout.mixer ||
+    folded ||
+    count <= 2 ||
+    layout.knobLabels !== "shared" ||
+    layout.values ||
+    !(layout.gain || layout.eq || layout.color)
+  )
+    return null;
+  return (
+    <>
+      {["left", "right"].map((side) => (
+        <div className={"pairLegend " + side} key={side} aria-hidden="true">
+          {layout.gain && <span>Trim</span>}
+          {layout.eq && (
+            <>
+              <span className="sharedBand">H</span>
+              <span className="sharedBand">M</span>
+              <span className="sharedBand">L</span>
+            </>
+          )}
+          {layout.color && <span>FX</span>}
+        </div>
+      ))}
+    </>
+  );
+}
 export function Mixer({
   dropDeck,
   selectBus,
@@ -595,25 +631,7 @@ export function Mixer({
         }
       >
         {columns.map((i) => (i === "monitor" ? monitor : strip(i)))}
-        {layout.mixer &&
-          !folded &&
-          order.length > 2 &&
-          layout.knobLabels === "shared" &&
-          !layout.values &&
-          (layout.gain || layout.eq || layout.color) &&
-          ["left", "right"].map((side) => (
-            <div className={"pairLegend " + side} key={side} aria-hidden="true">
-              {layout.gain && <span>Trim</span>}
-              {layout.eq && (
-                <>
-                  <span className="sharedBand">H</span>
-                  <span className="sharedBand">M</span>
-                  <span className="sharedBand">L</span>
-                </>
-              )}
-              {layout.color && <span>FX</span>}
-            </div>
-          ))}
+        <StripLabels layout={layout} folded={folded} count={order.length} />
       </div>
       {(layout.cross || layout.color || layout.beatFx) && layout.mixer && (
         <div data-pointer-group="cross" className="cross">

@@ -540,11 +540,11 @@ test("with other DJs in the room, shared controls catch whatever the setting", (
   send("mix.blend", 0.1);
   assert.equal(requests.length, 2, "only this DJ hears these");
 });
-test("a muted waveform snap requires physical zero even in Instant mode", () => {
+function checkMutedLoad(op: "align_point" | "select") {
   const { controller, snapshot, requests, send, deck } = pickupRig();
   controller.setPickup({ mode: "instant", overrides: {} });
   controller.observe(snapshot);
-  const snap = { op: "align_point", side: 0, mute_on_load: true };
+  const snap = { op, side: 0, mute_on_load: true };
   send("a.fader", 0.8);
   controller.softwareMove(snap, true);
   send("a.fader", 0.8);
@@ -560,6 +560,12 @@ test("a muted waveform snap requires physical zero even in Instant mode", () => 
   controller.softwareMove({ op: "fader", side: 0, value: 0.3 }, false);
   send("a.fader", 0.6);
   assert.equal(requests.length, 4);
+}
+test("a muted waveform snap requires physical zero even in Instant mode", () => {
+  checkMutedLoad("align_point");
+});
+test("muting on load also requires the channel fader to reach zero", () => {
+  checkMutedLoad("select");
 });
 test("a physical fader already at zero can rise on the first move after a muted start", () => {
   const { controller, requests, send, deck } = pickupRig();
