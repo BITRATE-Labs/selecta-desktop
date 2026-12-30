@@ -48,6 +48,63 @@ function sample(row) {
 
 const percent = (n, total) =>
   total ? Math.round((10000 * n) / total) / 100 : null;
+function remember(groups, entry) {
+  const key = JSON.stringify(entry.group);
+  if (!groups.has(key)) groups.set(key, new Map());
+  const latest = groups.get(key);
+  const old = latest.get(entry.id);
+  if (
+    !old ||
+    entry.at > old.at ||
+    (entry.at === old.at &&
+      entry.counts.artwork_checked > old.counts.artwork_checked)
+  )
+    latest.set(entry.id, entry);
+}
+
+function summarize(key, latest) {
+  const totals = {};
+  let complete = 0,
+    missing = 0,
+    repeated = 0;
+  for (const { counts } of latest.values()) {
+    for (const field of libraryFields)
+      if (field !== "rules_version")
+        totals[field] = (totals[field] ?? 0) + counts[field];
+    if (counts.artwork_checked === counts.artwork_files) complete++;
+    if (counts.artist_missing_after > 0) missing++;
+    if (counts.artist_repeated_after > 0) repeated++;
+  }
+  const found = totals.artwork_found + totals.artwork_matched;
+  return {
+    ...JSON.parse(key),
+    reporting_ids: latest.size,
+    completed_scans: complete,
+    ids_with_missing_artists: missing,
+    ids_with_repeated_artists: repeated,
+    ...totals,
+    artwork_pending: totals.artwork_files - totals.artwork_checked,
+    artwork_absent: totals.artwork_checked - found - totals.artwork_failed,
+    artwork_coverage_pct: percent(found, totals.artwork_checked),
+    artist_missing_before_pct: percent(
+      totals.artist_missing_before,
+      totals.tracks,
+    ),
+    artist_missing_after_pct: percent(
+      totals.artist_missing_after,
+      totals.tracks,
+    ),
+    artist_repeated_before_pct: percent(
+      totals.artist_repeated_before,
+      totals.tracks,
+    ),
+    artist_repeated_after_pct: percent(
+      totals.artist_repeated_after,
+      totals.tracks,
+    ),
+  };
+}
+
 function aggregate(records) {
   const groups = new Map();
   let invalid = 0;
@@ -58,62 +115,11 @@ function aggregate(records) {
       invalid++;
       continue;
     }
-    const key = JSON.stringify(entry.group);
-    if (!groups.has(key)) groups.set(key, new Map());
-    const latest = groups.get(key);
-    const old = latest.get(entry.id);
-    if (
-      !old ||
-      entry.at > old.at ||
-      (entry.at === old.at &&
-        entry.counts.artwork_checked > old.counts.artwork_checked)
-    )
-      latest.set(entry.id, entry);
+    remember(groups, entry);
   }
-  const summaries = [];
-  for (const key of [...groups.keys()].sort()) {
-    const latest = groups.get(key);
-    const totals = {};
-    let complete = 0,
-      missing = 0,
-      repeated = 0;
-    for (const { counts } of latest.values()) {
-      for (const field of libraryFields)
-        if (field !== "rules_version")
-          totals[field] = (totals[field] ?? 0) + counts[field];
-      if (counts.artwork_checked === counts.artwork_files) complete++;
-      if (counts.artist_missing_after > 0) missing++;
-      if (counts.artist_repeated_after > 0) repeated++;
-    }
-    const found = totals.artwork_found + totals.artwork_matched;
-    summaries.push({
-      ...JSON.parse(key),
-      reporting_ids: latest.size,
-      completed_scans: complete,
-      ids_with_missing_artists: missing,
-      ids_with_repeated_artists: repeated,
-      ...totals,
-      artwork_pending: totals.artwork_files - totals.artwork_checked,
-      artwork_absent: totals.artwork_checked - found - totals.artwork_failed,
-      artwork_coverage_pct: percent(found, totals.artwork_checked),
-      artist_missing_before_pct: percent(
-        totals.artist_missing_before,
-        totals.tracks,
-      ),
-      artist_missing_after_pct: percent(
-        totals.artist_missing_after,
-        totals.tracks,
-      ),
-      artist_repeated_before_pct: percent(
-        totals.artist_repeated_before,
-        totals.tracks,
-      ),
-      artist_repeated_after_pct: percent(
-        totals.artist_repeated_after,
-        totals.tracks,
-      ),
-    });
-  }
+  const summaries = [...groups.keys()]
+    .sort()
+    .map((key) => summarize(key, groups.get(key)));
   return { invalid_reports: invalid, summaries };
 }
 

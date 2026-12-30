@@ -187,6 +187,14 @@ function listCount(
   );
 }
 
+function rekordboxInstalled(lib: Library) {
+  return !!(
+    lib.discovery?.installed ||
+    lib.discovery?.files.length ||
+    lib.discovery?.database
+  );
+}
+
 export function useSourceEntries(
   lib: Library,
   practice: Playlist[],
@@ -230,11 +238,7 @@ export function useSourceEntries(
     natives = lib.catalog?.playlists,
     others = lib.catalog?.collections;
 
-  const installed = !!(
-    lib.discovery?.installed ||
-    lib.discovery?.files.length ||
-    lib.discovery?.database
-  );
+  const installed = rekordboxInstalled(lib);
   const showPractice =
     source.startsWith("practice-") || (!natives?.length && !connected);
   const crowd = useMemo(() => {

@@ -2,6 +2,7 @@ import type { Song } from "./api";
 import { creditGaps } from "./metadata-cleanup.ts";
 import { displayed } from "./display-credits.ts";
 import { titleParts } from "./track-columns.ts";
+import { libraryFile } from "./playable-sources.ts";
 
 export function emptyHealth() {
   return {
@@ -38,16 +39,7 @@ export function countTrack(
   projected: Song,
   reviewed: boolean,
 ) {
-  if (
-    !raw.id ||
-    raw.remote ||
-    raw.away ||
-    raw.friendPlay ||
-    raw.roomContribution ||
-    raw.unavailable ||
-    raw.vaultEntry
-  )
-    return;
+  if (!libraryFile(raw)) return;
   const view = displayed(projected);
   const title = titleParts(projected);
   stats.tracks++;

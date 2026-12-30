@@ -648,6 +648,20 @@ export function Edit({
       reviews.keep(song.id, { key: gridKey(song.analysis) });
   }
 
+  async function commitChanges(links: typeof edit.links) {
+    saving(true);
+    try {
+      if (gridDirty || !info.dirty) await saveGrid(links);
+      updateReview();
+      if (info.dirty) info.persist();
+      if (gridDirty) await updated();
+      close();
+    } catch (e) {
+      warn(String(e));
+      saving(false);
+    }
+  }
+
   async function save(mode?: "align" | "keep") {
     if (busy || info.busy || awaiting) return;
     if (info.keyError) return;
@@ -661,17 +675,7 @@ export function Edit({
     ask(false);
     const links = mode ? edit.project(mode) : edit.links;
     if (mode) edit.chooseTiming(mode);
-    saving(true);
-    try {
-      if (gridDirty || !info.dirty) await saveGrid(links);
-      updateReview();
-      if (info.dirty) info.persist();
-      if (gridDirty) await updated();
-      close();
-    } catch (e) {
-      warn(String(e));
-      saving(false);
-    }
+    await commitChanges(links);
   }
   function trackHeading() {
     return (

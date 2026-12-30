@@ -99,35 +99,28 @@ function fixture() {
     edit();
     return null;
   }
-  window.__TAURI_INTERNALS__.invoke = async (cmd, a) => {
-    const q = a?.req,
-      kind = q?.cmd,
-      c = q?.change;
-    if (kind === "control" && c.op === "select") {
-      ops.push(q);
-      const d = snap.view.board.decks[c.side];
-      d.id = c.id;
-      d.rev++;
-      d.length = 48000 * 300;
-      wake();
-      return null;
-    }
-    if (kind === "deck_setting") {
-      ops.push(q);
-      const settings = JSON.parse(localStorage["test.settings"]);
-      settings.values[q.setting] = q.on;
-      localStorage["test.settings"] = JSON.stringify(settings);
-      snap.deck_settings[q.setting] = q.on;
-      wake();
-      return null;
-    }
-    if (kind === "cues" && q.action === "note") return saveNote(q);
-    if (kind === "reveal_track") {
-      ops.push(q);
-      return null;
-    }
-    if (kind === "playlist") return playlist(q);
-    if (kind === "library" && createdAt != null && createdAt === q.since) {
+  function selectDeck(q, c) {
+    ops.push(q);
+    const d = snap.view.board.decks[c.side];
+    d.id = c.id;
+    d.rev++;
+    d.length = 48000 * 300;
+    wake();
+    return null;
+  }
+
+  function deckSetting(q) {
+    ops.push(q);
+    const settings = JSON.parse(localStorage["test.settings"]);
+    settings.values[q.setting] = q.on;
+    localStorage["test.settings"] = JSON.stringify(settings);
+    snap.deck_settings[q.setting] = q.on;
+    wake();
+    return null;
+  }
+
+  async function library(cmd, a, q) {
+    if (createdAt != null && createdAt === q.since) {
       window.libraryReads.delta++;
       const { key, name, ids, rows } = cat.playlists[0];
       return {
@@ -137,8 +130,6 @@ function fixture() {
       };
     }
     const r = await invoke(cmd, a);
-    if (kind === "settings") return { ...r, defaults };
-    if (kind !== "library") return r;
     window.libraryReads.full++;
     if (!cat) {
       cat = window.cat = structuredClone(r.catalog);
@@ -160,6 +151,23 @@ function fixture() {
       };
     }
     return { ...r, generation: snap.generation, catalog: structuredClone(cat) };
+  }
+
+  window.__TAURI_INTERNALS__.invoke = async (cmd, a) => {
+    const q = a?.req,
+      kind = q?.cmd,
+      c = q?.change;
+    if (kind === "control" && c.op === "select") return selectDeck(q, c);
+    if (kind === "deck_setting") return deckSetting(q);
+    if (kind === "cues" && q.action === "note") return saveNote(q);
+    if (kind === "reveal_track") {
+      ops.push(q);
+      return null;
+    }
+    if (kind === "playlist") return playlist(q);
+    if (kind === "library") return library(cmd, a, q);
+    const r = await invoke(cmd, a);
+    return kind === "settings" ? { ...r, defaults } : r;
   };
 }
 

@@ -1,5 +1,6 @@
 import type { Song } from "./api";
 import type { CoverRequest } from "./cover-cache.ts";
+import { libraryFile } from "./playable-sources.ts";
 
 export type CoverStats = {
   files: number;
@@ -9,18 +10,9 @@ export type CoverStats = {
   unreadable: number;
 };
 const publicCopy = (s: Song) =>
-  !s.privateTrack && !s.privateList && !s.inheritedLock;
+  !s.privateTrack && !s.privateList && !s.inheritedLock && !s.lockReason;
 export function canReadPicture(s: Song) {
-  return (
-    !!s.id &&
-    !s.remote &&
-    !s.away &&
-    !s.friendPlay &&
-    !s.vaultEntry &&
-    !s.roomContribution &&
-    !s.unavailable &&
-    !!s.path
-  );
+  return libraryFile(s) && !!s.path;
 }
 
 // Metadata written on a different edition is not enough. Only reuse artwork
@@ -42,14 +34,14 @@ function release(song: Song) {
   return JSON.stringify([album, label, year]);
 }
 
-export function artworkCopies(
+function albumCovers(
   files: Song[],
   found: ReadonlyMap<string, boolean>,
-  pairs: readonly [string, string][],
+  eligible: Set<string>,
 ) {
   const fallback = new Map<string, string>();
   const albums = new Map<string, string>();
-  const eligible = new Set<string>();
+
   for (const s of files) {
     if (!publicCopy(s) || !canReadPicture(s)) continue;
     eligible.add(s.id);
@@ -59,10 +51,20 @@ export function artworkCopies(
   }
   for (const s of files) {
     if (!eligible.has(s.id) || found.get(s.id) !== false) continue;
-    const album = release(s),
-      cover = album && albums.get(album);
+    const album = release(s);
+    const cover = album && albums.get(album);
     if (cover) fallback.set(s.id, cover);
   }
+  return fallback;
+}
+
+export function artworkCopies(
+  files: Song[],
+  found: ReadonlyMap<string, boolean>,
+  pairs: readonly [string, string][],
+) {
+  const eligible = new Set<string>();
+  const fallback = albumCovers(files, found, eligible);
   for (const [a, b] of pairs) {
     if (!eligible.has(a) || !eligible.has(b)) continue;
     if (found.get(a) === false && found.get(b)) fallback.set(a, b);
@@ -101,6 +103,16 @@ type Work = {
   progress: (stats: CoverStats) => void;
 };
 
+async function readCover(work: Work, req: CoverRequest, signal: AbortSignal) {
+  await work.wait();
+  if (signal.aborted) return;
+  try {
+    return !!(await work.load(req));
+  } catch {
+    return undefined;
+  }
+}
+
 export async function scanCovers(
   songs: Song[],
   pairs: readonly [string, string][],
@@ -133,16 +145,10 @@ export async function scanCovers(
   work.progress({ ...result });
   for (const req of queued) {
     if (signal.aborted) return;
-    await work.wait();
+    const loaded = await readCover(work, req, signal);
     if (signal.aborted) return;
-    try {
-      const url = await work.load(req);
-      if (signal.aborted) return;
-      count(req, !!url);
-    } catch {
-      if (signal.aborted) return;
-      result.unreadable++;
-    }
+    if (loaded === undefined) result.unreadable++;
+    else count(req, loaded);
     if (++result.checked % 32 === 0) work.progress({ ...result });
   }
   if (signal.aborted) return;

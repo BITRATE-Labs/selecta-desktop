@@ -286,6 +286,24 @@ function usePersonalTracks(
   }, [lib, room.sources, lists, list]);
 }
 
+function usePersonalSource(props: PanelProps, source: string) {
+  const hidden = useHidden(props.lib);
+  const favorites = useFavorites(props.lib);
+  const chosen =
+    source === "hidden"
+      ? hidden
+      : source === "favorites"
+        ? favorites
+        : undefined;
+  const personal = usePersonalTracks(props, chosen);
+  return {
+    hidden,
+    favorites,
+    personal,
+    recovery: source === "hidden" ? personal : undefined,
+  };
+}
+
 function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
   const { lib, room, catalog, keys: localKeys, camelot } = props;
   const openBeatport = useContext(OpenBeatport);
@@ -299,17 +317,10 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     p.source === "vault" && !browserMusic.selectaFiles,
     catalog.items,
   );
-  const hidden = useHidden(lib);
-  const favorites = useFavorites(lib);
-  const personal = usePersonalTracks(
+  const { hidden, favorites, personal, recovery } = usePersonalSource(
     props,
-    p.source === "hidden"
-      ? hidden
-      : p.source === "favorites"
-        ? favorites
-        : undefined,
+    p.source,
   );
-  const recovery = p.source === "hidden" ? personal : undefined;
   const history = useHistorySource(p.source, catalog.items);
   const listed = remote ?? machine ?? vault ?? personal ?? history;
   const keys = useMemo(
@@ -455,6 +466,19 @@ function useRecommendationTarget(
     seed,
     recommendFor,
   };
+}
+
+function showUnavailable(
+  source: string,
+  catalog: PanelProps["catalog"],
+  recovery: PaneSource["recovery"],
+) {
+  // The tree's own lists of unavailable tracks always show them.
+  return (
+    !!recovery ||
+    historyKey(source) ||
+    (catalog.hasSource(source) && source.endsWith("missing"))
+  );
 }
 
 function usePaneTracks(
@@ -633,11 +657,7 @@ function usePaneTracks(
     [available, p.key, p.pct, p.search, p.tempo],
   );
   const missingShown = useMissing();
-  // The tree's own lists of unavailable tracks always show them.
-  const alwaysShowMissing =
-    !!recovery ||
-    historyKey(source) ||
-    (catalog.hasSource(source) && source.endsWith("missing"));
+  const alwaysShowMissing = showUnavailable(source, catalog, recovery);
   const { rows: eligible, missing } = useMemo(
     () =>
       alwaysShowMissing

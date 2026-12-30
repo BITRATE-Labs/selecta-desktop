@@ -362,66 +362,12 @@ function Reanalyze({ song, close }: Pick<TrackActions, "song" | "close">) {
   );
 }
 
-function trackTools({
-  song,
-  lib,
-  bulk,
-  put,
-  close,
-  reviewTags,
-  editTrackTags,
-  lists,
-}: TrackActions) {
+function fileTools({ song, lib, bulk, close }: TrackActions) {
+  if (bulk || browserMusic.selectaFiles) return;
   return (
     <>
-      {!bulk &&
-        song.unavailable &&
-        providerReference(song.id) &&
-        !browserMusic.selectaFiles && (
-          <button
-            className="bare"
-            onClick={() => {
-              close();
-              put(undefined, song);
-            }}
-          >
-            <Icon name="folder" size={15} /> Link local audio…
-          </button>
-        )}
-      {editTrackTags && (bulk ?? [song]).every(taggable) && (
-        <button
-          type="button"
-          className="bare"
-          data-id="tag-tracks"
-          onClick={() => {
-            close();
-            editTrackTags(bulk ?? [song]);
-          }}
-        >
-          <Icon name="tag" size={14} />{" "}
-          {bulk ? "Tag selected tracks…" : "Tags…"}
-        </button>
-      )}
-      {reviewTags &&
-        !(bulk ?? [song]).some((t) => t.remote || t.unavailable) && (
-          <button
-            type="button"
-            className="bare"
-            onClick={() => {
-              close();
-              reviewTags([
-                ...new Map((bulk ?? [song]).map((t) => [t.id, t])).values(),
-              ]);
-            }}
-          >
-            <Icon name="text" size={14} />
-            {bulk ? "Review track info…" : "Edit track info…"}
-          </button>
-        )}
-      {!bulk && !browserMusic.selectaFiles && canReanalyze(song, lib) && (
-        <Reanalyze song={song} close={close} />
-      )}
-      {!bulk && !browserMusic.selectaFiles && canRevealTrack(song, lib) && (
+      {canReanalyze(song, lib) && <Reanalyze song={song} close={close} />}
+      {canRevealTrack(song, lib) && (
         <button
           type="button"
           className="bare"
@@ -438,6 +384,57 @@ function trackTools({
           <Icon name="folder" size={14} /> Show in File Explorer
         </button>
       )}
+    </>
+  );
+}
+
+function trackTools(actions: TrackActions) {
+  const { song, bulk, put, close, reviewTags, editTrackTags, lists } = actions;
+  const selected = bulk ?? [song];
+  return (
+    <>
+      {!bulk &&
+        song.unavailable &&
+        providerReference(song.id) &&
+        !browserMusic.selectaFiles && (
+          <button
+            className="bare"
+            onClick={() => {
+              close();
+              put(undefined, song);
+            }}
+          >
+            <Icon name="folder" size={15} /> Link local audio…
+          </button>
+        )}
+      {editTrackTags && selected.every(taggable) && (
+        <button
+          type="button"
+          className="bare"
+          data-id="tag-tracks"
+          onClick={() => {
+            close();
+            editTrackTags(selected);
+          }}
+        >
+          <Icon name="tag" size={14} />{" "}
+          {bulk ? "Tag selected tracks…" : "Tags…"}
+        </button>
+      )}
+      {reviewTags && !selected.some((t) => t.remote || t.unavailable) && (
+        <button
+          type="button"
+          className="bare"
+          onClick={() => {
+            close();
+            reviewTags([...new Map(selected.map((t) => [t.id, t])).values()]);
+          }}
+        >
+          <Icon name="text" size={14} />
+          {bulk ? "Review track info…" : "Edit track info…"}
+        </button>
+      )}
+      {fileTools(actions)}
       {!song.unavailable && !song.remote && (
         <button
           type="button"
@@ -452,7 +449,7 @@ function trackTools({
                 folder: [],
                 ids: [],
               },
-              bulk ?? [song],
+              selected,
             ).catch(complain);
           }}
         >

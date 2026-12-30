@@ -126,6 +126,20 @@ function Tolerance({
   );
 }
 
+function browseFiltersActive(p: PaneView["settings"]["p"]) {
+  return !!(
+    p.followKey ||
+    p.followTempo ||
+    p.key ||
+    p.tempo ||
+    p.gridReview ||
+    p.localOnly ||
+    p.genre ||
+    p.energy ||
+    p.period !== "any" ||
+    p.quality !== "any"
+  );
+}
 function filtersActive({
   settings: { p },
   source: { source },
@@ -136,17 +150,8 @@ function filtersActive({
     scopeKey ||
     setFilter !== "all" ||
     (source === "recommended" && (p.rankingMode ?? "normal") !== "normal") ||
-    p.followKey ||
-    p.followTempo ||
-    p.key ||
-    p.tempo ||
-    p.gridReview ||
     missingShown ||
-    p.localOnly ||
-    p.genre ||
-    p.energy ||
-    p.period !== "any" ||
-    p.quality !== "any"
+    browseFiltersActive(p)
   );
 }
 

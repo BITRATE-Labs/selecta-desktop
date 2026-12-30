@@ -263,6 +263,9 @@ function reviewLabel(
   return count === 1 ? "Save changes" : "Save tags";
 }
 
+function invalidKey(key: string, initial: string) {
+  return key !== initial && !!key.trim() && !wheelKey.test(displayKey(key));
+}
 export function useTrackInfo({
   copies,
   bindings,
@@ -314,10 +317,9 @@ export function useTrackInfo({
       wait(false);
     }
   }
-  const keyError =
-    key !== initial.key && !!key.trim() && !wheelKey.test(displayKey(key))
-      ? "Enter a key such as Am or 8A."
-      : "";
+  const keyError = invalidKey(key, initial.key)
+    ? "Enter a key such as Am or 8A."
+    : "";
   const valid = !!available && !keyError && validCredit(original, values);
   const dirty = dirtyTags(values, initial) || link !== initialLink;
   function reset() {

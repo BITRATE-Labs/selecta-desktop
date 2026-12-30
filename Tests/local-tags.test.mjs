@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyTags, readTags, saveTags, tagKey } from "../src/local-tags.ts";
+import {
+  applyTags,
+  readTags,
+  saveTags,
+  saveTagEdits,
+  tagKey,
+} from "../src/local-tags.ts";
 const song = {
   id: "one",
   title: "Old",
@@ -93,6 +99,44 @@ test("an imported row keeps its edits when linked to a file and restores cleanly
   saveTags(store, bound, undefined, links);
   assert.equal(projected(bound).title, "Old");
   assert.equal(readTags(store).size, 0);
+});
+test("a batch visits bindings once and respects later overrides of a specific copy", () => {
+  let stored;
+  const store = {
+    getItem: () => stored,
+    setItem: (_, v) => {
+      stored = v;
+    },
+  };
+  const songs = Array.from({ length: 100 }, (_, i) => ({
+    ...song,
+    id: "f" + i,
+    path: "track" + i,
+  }));
+  const imports = songs.map((s, i) => ({ ...s, nativeRow: "source:" + i }));
+  const links = Object.fromEntries(
+    imports.map((s) => [s.nativeRow, { id: s.id }]),
+  );
+  let reads = 0;
+  const bindings = new Proxy(links, {
+    ownKeys(obj) {
+      reads++;
+      return Reflect.ownKeys(obj);
+    },
+  });
+  saveTagEdits(
+    store,
+    imports.map((song) => ({ song, patch })),
+    bindings,
+  );
+  assert.equal(reads, 0);
+  const current = saveTagEdits(
+    store,
+    [...songs.map((song) => ({ song })), { song: imports[0], patch }],
+    bindings,
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual([...current], [[tagKey(imports[0]), patch]]);
 });
 test("rejects quota errors and never writes remote overrides", () => {
   let calls = 0;

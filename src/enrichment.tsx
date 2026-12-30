@@ -175,6 +175,16 @@ async function review(
   });
 }
 
+function needsReview(song: Song, row?: Enrichment) {
+  const gaps = creditGaps(song);
+  return (
+    gaps.artist ||
+    gaps.title ||
+    row?.fields.title?.review ||
+    row?.fields.artist?.review
+  );
+}
+
 export function useEnrichment(lib: Library, snapshot?: Snapshot) {
   const latest = useRef(snapshot);
   useEffect(() => {
@@ -290,14 +300,7 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
           const view = projected.get(song) ?? song;
           countTrack(health, song, view, !!row?.model);
           if (!row?.model) {
-            const gaps = creditGaps(song);
-            (gaps.artist ||
-            gaps.title ||
-            row?.fields.title?.review ||
-            row?.fields.artist?.review
-              ? first
-              : rest
-            ).push(song);
+            (needsReview(song, row) ? first : rest).push(song);
           }
         },
       );

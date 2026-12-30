@@ -411,14 +411,17 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
       ),
     );
   }
+  function historyRow(row: Extract<Entry, { kind: "history" }>) {
+    return item(
+      row.key,
+      row.name,
+      row.key.startsWith("set:") ? "check" : "clock",
+    );
+  }
   function render(row: (typeof view.entries)[number]) {
     switch (row.kind) {
       case "history":
-        return item(
-          row.key,
-          row.name,
-          row.key.startsWith("set:") ? "check" : "clock",
-        );
+        return historyRow(row);
       case "room":
         return roomRow(row);
       case "section":

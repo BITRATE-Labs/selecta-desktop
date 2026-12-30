@@ -31,6 +31,16 @@ export function sourceKind(song: Song): SourceKind {
   return "device";
 }
 export const onDevice = (song: Song) => sourceKind(song) === "device";
+// Background scans count playable files in this library, never a temporary
+// reference supplied by a room or another account.
+export function libraryFile(song: Song) {
+  return (
+    !!song.id &&
+    onDevice(song) &&
+    !song.roomContribution &&
+    song.supplier === undefined
+  );
+}
 export const inCollection = (song: Song) =>
   !!song.vaultEntry ||
   !!song.friendPlay ||

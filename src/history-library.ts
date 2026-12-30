@@ -27,34 +27,12 @@ function label(started: number, name?: string) {
   return name ? name + " · " + date : date;
 }
 type HistoryList = { key: string; name: string; started: number };
-function historyLists({
-  currentKey,
-  logs,
-  saved,
-  recorded,
-}: ReturnType<typeof historyIndex>) {
-  const covered = new Set<string>();
-  const sessions: HistoryList[] = [],
-    sets: HistoryList[] = [];
-  for (const item of logs.values()) {
-    for (const take of item.takes) covered.add(take);
-    if (item.key === currentKey) continue;
-    sessions.push({
-      key: item.key,
-      name: label(item.started),
-      started: item.started,
-    });
-  }
+function verifiedSets(
+  saved: ReturnType<typeof historyIndex>["saved"],
+  recorded: ReturnType<typeof historyIndex>["recorded"],
+) {
+  const sets: HistoryList[] = [];
   const recordedByKey = new Map(recorded.map((t) => [t.name, t]));
-  for (const take of recorded) {
-    if (take.name === "example" || covered.has(take.name)) continue;
-    const started = time(take.name, take.info.started);
-    sessions.push({
-      key: "replay:" + take.name,
-      name: label(started, takeTitle(take)),
-      started,
-    });
-  }
   for (const row of saved) {
     if (
       row.mode !== "Performance" ||
@@ -73,6 +51,34 @@ function historyLists({
       started,
     });
   }
+  return sets;
+}
+function historyLists({
+  currentKey,
+  logs,
+  saved,
+  recorded,
+}: ReturnType<typeof historyIndex>) {
+  const covered = new Set<string>();
+  const sessions: HistoryList[] = [];
+  for (const item of logs.values()) {
+    for (const take of item.takes) covered.add(take);
+    if (item.key === currentKey) continue;
+    sessions.push({
+      key: item.key,
+      name: label(item.started),
+      started: item.started,
+    });
+  }
+  for (const take of recorded) {
+    if (take.name === "example" || covered.has(take.name)) continue;
+    const started = time(take.name, take.info.started);
+    sessions.push({
+      key: "replay:" + take.name,
+      name: label(started, takeTitle(take)),
+      started,
+    });
+  }
   const newest = (a: HistoryList, b: HistoryList) => b.started - a.started;
   sessions.sort(newest);
   sessions.unshift({
@@ -80,7 +86,7 @@ function historyLists({
     name: "Current session",
     started: logs.get(currentKey)?.started ?? 0,
   });
-  return { sessions, sets: sets.sort(newest) };
+  return { sessions, sets: verifiedSets(saved, recorded).sort(newest) };
 }
 export function useHistoryLists(enabled: boolean) {
   const index = useHistoryIndex(enabled);

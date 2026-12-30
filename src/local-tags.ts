@@ -78,21 +78,34 @@ export function saveTags(
   return saveTagEdits(store, [{ song, patch }], bindings);
 }
 
+type TagEdit = { song: Song; patch?: LocalTags };
+
+// A batch may include hundreds of tracks. Visit the collection bindings once,
+// then clear aliases in edit order so the last explicit edit still wins.
+function editedAliases(edits: TagEdit[], bindings?: Bindings) {
+  if (!bindings) return;
+  const aliases = new Map<string, string[]>();
+  for (const { song } of edits) if (!song.nativeRow) aliases.set(song.id, []);
+  if (!aliases.size) return;
+  for (const [alias, entry] of Object.entries(bindings))
+    aliases.get(entry.id)?.push(alias);
+  return aliases;
+}
+
 // Validate a batch and write once. A bad edit cannot leave a half-tagged crate.
 export function saveTagEdits(
   store: Store,
-  edits: { song: Song; patch?: LocalTags }[],
+  edits: TagEdit[],
   bindings?: Bindings,
 ) {
   const next = readTags(store);
+  const aliases = editedAliases(edits, bindings);
   for (const { song, patch } of edits) {
     if (song.remote || !song.id || (patch && !valid(patch)))
       throw Error("Invalid track tags");
-    if (bindings && !song.nativeRow)
-      for (const [alias, entry] of Object.entries(bindings)) {
-        if (entry.id === song.id)
-          next.delete(JSON.stringify([alias, song.path]));
-      }
+    if (!song.nativeRow)
+      for (const alias of aliases?.get(song.id) ?? [])
+        next.delete(JSON.stringify([alias, song.path]));
     if (patch && Object.keys(patch).length) next.set(tagKey(song), patch);
     else next.delete(tagKey(song));
   }
