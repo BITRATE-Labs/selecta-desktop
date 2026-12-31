@@ -29,7 +29,9 @@ export function hit(el: HTMLElement): Rect | undefined {
     y: r.top,
     w: r.width,
     h: r.height,
-    round: face.matches('.rotor, [data-transport="traditional"] .playRing'),
+    round: face.matches(
+      '.rotor, [data-transport="traditional"] :is(.hold, .play.lit)',
+    ),
     context: key.includes(".padhold")
       ? el.getAttribute("aria-label") || el.textContent || ""
       : "",

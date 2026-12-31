@@ -21,7 +21,8 @@
 //! connected), `friend` (a second desktop DJ joins), `handoff` (the host
 //! passes the clock to the friend), `remove <name>` (that DJ leaves and the
 //! room code changes), `invite`. It prints every committed event as
-//! `EVENT <json>`.
+//! `EVENT <json>`. With `SELECTA_FRIEND_TRACK` set, that track is one from a
+//! friend's Vault.
 use anyhow::{Context, Result};
 use selecta_engine::{Actor, Change, Entry, Event, Id, Op};
 use selecta_room::{
@@ -96,8 +97,16 @@ impl Fixture {
         if let Some(e) = &self.shared {
             lib.entries.write().insert(e.id, e.clone());
         }
-        let host = if let Some(a) = &self.own {
-            lib.entries.write().insert(a.id, a.clone());
+        let mut own = self.own.clone();
+        let host = if let Some(a) = &mut own {
+            if std::env::var_os("SELECTA_FRIEND_TRACK").is_some() {
+                // As from a friend's Vault: only this load knows the track.
+                let clip = selecta_engine::decode(a)?;
+                a.title = "Friend row".into();
+                *a = lib.offer_borrowed(0, a.clone(), clip, Id(rand::random()))?;
+            } else {
+                lib.entries.write().insert(a.id, a.clone());
+            }
             let host = Host::start(lib, Playout::Internet, self.listing.is_some())?;
             // Recorded from before deck A loads.
             *host.master.lock() = Some((0, vec![]));
@@ -114,7 +123,7 @@ impl Fixture {
         };
 
         watch_events(&host.session);
-        if let Some(a) = &self.own {
+        if let Some(a) = &own {
             host.press(|_| Change::select(0, a.id, a.marks, 0))?;
             host.wait("deck A ready", 60., |s| {
                 let v = s.status.lock().group.clone().unwrap_or_default();
@@ -319,7 +328,9 @@ impl Changes {
                 match &m.message {
                     Annotation::Chat { .. }
                     | Annotation::ClearDrawings { .. }
+                    | Annotation::DeleteChat { .. }
                     | Annotation::Dismiss { .. }
+                    | Annotation::Ping { .. }
                     | Annotation::SetPin { .. } => {
                         anyhow::bail!("Chat and editing actions should never appear as notes")
                     }
@@ -574,6 +585,7 @@ impl Controls<'_> {
                 ["pin"] => s.annotate(Annotation::Drawing {
                     places: vec![(0, 240, 360)],
                     points: vec![(-350, 100), (40, -100), (350, 100)],
+                    times: vec![0, 350, 350],
                     pinned: true,
                 }),
                 ["clear-pins"] => s.annotate(Annotation::ClearDrawings {

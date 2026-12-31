@@ -1,3 +1,4 @@
+import { readVrdexAccount } from "./vrdex-account.ts";
 import { useSyncExternalStore } from "react";
 import { assistantSession } from "./assistant/session";
 import {
@@ -17,6 +18,7 @@ import {
   syncTransfer,
   type Batch,
   type FileProgress,
+  type Skip,
 } from "./sync-pause";
 import {
   checking,
@@ -46,6 +48,8 @@ type Cloud = {
   listing: boolean;
   problem: string;
   note: string;
+  /** Left out of the last sync. */
+  skipped: Skip[];
   working: boolean;
   batch?: Batch;
   reporting: boolean;
@@ -63,6 +67,7 @@ const initial: Cloud = {
   listing: false,
   problem: "",
   note: "",
+  skipped: [],
   working: false,
   batch: undefined,
   reporting: false,
@@ -81,9 +86,9 @@ function publish(next: Partial<Cloud>) {
   const previous = cloud.shelf;
   cloud = { ...cloud, ...next };
   if (cloud.member) {
-    pauseFriends(
-      !cloud.planReady || cloud.sessionPaused || cloud.plan.paused || suspended,
-    );
+    // Saying which tracks are open moves no files, so the saved pause of the
+    // sync doesn't stop it. A pause of all background work does.
+    pauseFriends(!cloud.planReady || cloud.sessionPaused || suspended);
     if (cloud.shelf !== previous) updateFriendShelf();
   }
   for (const fn of observers) fn();
@@ -147,7 +152,8 @@ export function checkVault() {
   schedule();
 }
 export function libraryForVaultChanged() {
-  schedule(8000);
+  // Unlike a check that was asked for, never a second one after this.
+  schedule(1);
 }
 
 function reset() {
@@ -258,6 +264,7 @@ export function sharingSession(info: Status) {
 }
 
 export function vaultAccount(info: Status) {
+  readVrdexAccount(info);
   assistantSession(info);
   const { member, friendAccess, signInToShare } = sharingSession(info);
   if (member === cloud.member && cloud.ready) {
@@ -291,12 +298,25 @@ export function loadVaultPlan() {
   );
 }
 
-/** Only the live desktop owns background work. Reading session and plan is local. */
+/** Only the live desktop owns background work. Reading session and plan is local.
+ * A signed-in account is then read once from the website. */
 export function startVault() {
   const current = generation;
+  let mounted = true;
+  // An invitation shows up without a visit to the account window. One look.
+  // Being out of reach is no news.
+  async function look() {
+    const checked = generation;
+    const fresh = await send<Status>("selecta", { op: "account" }).catch(() =>
+      send<Status>("selecta", { op: "session" }),
+    );
+    if (mounted && checked === generation && fresh) vaultAccount(fresh);
+  }
   void send<Status>("selecta", { op: "session" }).then(
     (info) => {
-      if (current === generation && info) vaultAccount(info);
+      if (current !== generation || !info) return;
+      vaultAccount(info);
+      if (info.configured && !info.lab) look().catch(() => {});
     },
     () => {
       if (current === generation) publish({ ready: true });
@@ -304,6 +324,7 @@ export function startVault() {
   );
   window.addEventListener("online", checkVault);
   return () => {
+    mounted = false;
     window.removeEventListener("online", checkVault);
     assistantSession();
     // Recording review temporarily unmounts the live desk. Keep paused
@@ -428,14 +449,18 @@ async function run() {
             },
             batch,
           );
-          if (!signal.aborted) libraryChanged();
           return moves;
         } finally {
           if (trial === token) publish({ batch: undefined, reporting: false });
         }
       },
       lists: shareable,
-      follow: (keys) => sync(libraryChanged, keys, { member, signal }),
+      follow: async (keys, folders) =>
+        (await sync(libraryChanged, keys, { member, signal, folders })) ?? {
+          skipped: [],
+          uploaded: false,
+        },
+      skipped: (skipped) => publish({ skipped }),
     });
     if (!signal.aborted) publish({ note: "Up to date" });
   } catch (e) {
@@ -455,6 +480,34 @@ async function run() {
 
 export function vaultProgress(member: string) {
   return request<Progress>(member, "progress");
+}
+
+/** Take one track that somebody shared off this member's list. */
+export async function dismissShare(shareId: string) {
+  const { member } = cloud;
+  if (!member) throw new Error("Sign in to Selecta first.");
+  const current = generation;
+  await send("selecta", {
+    op: "friend_track_dismiss",
+    member,
+    args: { shareId },
+  });
+  if (current !== generation || !cloud.shelf) return;
+  const gone = cloud.shelf.folders.flatMap((folder) =>
+    folder.entries.flatMap((row) => (row.share === shareId ? row.entry : [])),
+  );
+  publish({
+    shelf: {
+      ...cloud.shelf,
+      folders: cloud.shelf.folders.map((folder) => ({
+        ...folder,
+        entries: folder.entries.filter((row) => row.share !== shareId),
+      })),
+    },
+  });
+  // It can no longer arrive, so stop waiting for it.
+  if (gone.some((entry) => cloud.plan.downloads.includes(entry)))
+    await chooseVault({ downloaded: gone });
 }
 
 /** Download and verify an exact edit through the same queue used by Sync. */

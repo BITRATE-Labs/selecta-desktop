@@ -3,17 +3,19 @@ import { complain, send } from "./api";
 import { Row, label } from "./settings-rows";
 
 const key = "discord.activity";
-const options = ["Off", "Room", "Room + track"];
+const options = ["Off", "On", "On + track"];
 const states = {
-  idle: "Waiting for a public set",
+  idle: "Connecting…",
   connecting: "Connecting…",
   offline: "Discord unavailable",
-  live: "Connected to Discord",
+  live: "Connecting…",
 };
 type Presence = {
   available: boolean;
   preferences: { enabled: boolean; tracks: boolean };
   status: keyof typeof states;
+  /** What Discord accepted, under the app's name. */
+  shown: string[] | null;
 };
 
 export function DiscordActivity() {
@@ -63,11 +65,7 @@ export function DiscordActivity() {
       <div className="settingLine discordActivity">
         <span>
           {label(key)}
-          <small>
-            {value.available
-              ? "Public rooms only · Includes a Join button"
-              : "Unavailable in this build"}
-          </small>
+          {!value.available && <small>Unavailable in this build</small>}
         </span>
         {value.available && (
           <div className="discordModes" role="group" aria-label={label(key)}>
@@ -85,7 +83,13 @@ export function DiscordActivity() {
             ))}
           </div>
         )}
-        {active && <small role="status">{states[value.status]}</small>}
+        {active && (
+          <small role="status" data-agent-secret>
+            {value.shown
+              ? ["On Discord: Selecta", ...value.shown].join(" · ")
+              : states[value.status]}
+          </small>
+        )}
       </div>
     </Row>
   );

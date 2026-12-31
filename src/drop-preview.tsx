@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { createPortal } from "react-dom";
 import {
   createContext,
@@ -241,7 +242,7 @@ export function DropPreview({
 function clipProblem(ref?: Deck, song?: Song, source?: Row, candidate?: Row) {
   if (!ref) return "Choose a loaded reference deck.";
   if (!song) return "Select a track to preview.";
-  if (song.unavailable || song.remote)
+  if (song.unavailable || song.remote || song.friendPlay)
     return "Choose a track with local audio.";
   return source?.error || candidate?.error;
 }
@@ -249,7 +250,9 @@ function clipProblem(ref?: Deck, song?: Song, source?: Row, candidate?: Row) {
 function usePreviewClips(ref?: Deck, song?: Song) {
   const source = useClip(ref?.id ?? "");
   const candidate = useClip(
-    song && !song.unavailable && !song.remote ? song.id : "",
+    song && !song.unavailable && !song.remote && !song.friendPlay
+      ? song.id
+      : "",
     song,
   );
   const problem = clipProblem(ref, song, source, candidate);
@@ -587,7 +590,7 @@ function Pair({
         name="Reference"
       />
       <Line
-        title={song.title}
+        title={creditOf(song).title}
         rows={right}
         sound={b}
         at={targetAt}
@@ -608,10 +611,7 @@ function Pair({
               key={m.at + "/" + m.targetAt}
               aria-pressed={m.at === at && m.targetAt === targetAt}
               data-hint={
-                "Reference " +
-                clock(m.at, true) +
-                " · Candidate " +
-                clock(m.targetAt, true)
+                "Reference " + clock(m.at) + " · Candidate " + clock(m.targetAt)
               }
               onClick={() => {
                 pick(m.at);

@@ -4,7 +4,7 @@ use selecta_engine::{audio_id, scan};
 use std::time::Instant;
 fn main() {
     for path in std::env::args().skip(1) {
-        match audio_id::audio_facts(path.as_ref()) {
+        match audio_id::audio_facts(path.as_ref(), &|| true) {
             Ok(facts) => println!("{path}\t{}", serde_json::to_string(&facts).unwrap()),
             Err(e) => println!("{path}\t{e:#}"),
         }

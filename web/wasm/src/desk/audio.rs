@@ -45,10 +45,6 @@ impl Desk {
             analysis: Option<rhythm::Analysis>,
         }
         if let Ok(offer) = serde_json::from_slice::<Borrowed>(analysis) {
-            ensure!(
-                self.core.mode.lock().session()?.status.lock().role == Actor::Solo,
-                "Friend playback is for solo decks"
-            );
             let mut entry = offer.borrowed;
             let clip = Clip::with_wave(entry.id, data, wave)?;
             if let Some(marks) = offer
@@ -79,7 +75,7 @@ impl Desk {
     }
 
     /// The browser owns the WAV decoder. Check its local route on the audio
-    /// thread, including a room still being joined and a muted playing deck.
+    /// thread, including a muted playing deck.
     pub fn preview_level(&self, phones: bool) -> f32 {
         if phones != self.separate {
             return -1.;
@@ -88,16 +84,6 @@ impl Desk {
         let Ok(s) = mode.session() else { return -1. };
         if phones {
             return s.live.lock().mix.phones.level;
-        }
-        {
-            let status = s.status.lock();
-            if self.joining.is_some()
-                || s.net().is_some()
-                || status.role != Actor::Solo
-                || status.group.is_some()
-            {
-                return -1.;
-            }
         }
         let live = s.live.lock();
         if live.idle_for_clip() {

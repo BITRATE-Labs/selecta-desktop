@@ -7,6 +7,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    time::Instant,
 };
 
 /// Each member's key names them.
@@ -25,19 +26,40 @@ pub(crate) struct Held {
     pub mute_commit: bool,
     /// Refuse the next commit as damaged.
     pub refuse_commit: bool,
+    /// Answer so many commits with a server error.
+    pub fail_commit: usize,
+    /// Store larger files in parts of this size.
+    pub part: Option<usize>,
+    /// Change a byte of the next file that arrives.
+    pub damage: bool,
     /// Hang up during the next file, either way, after this many bytes.
     pub cut: Option<usize>,
+    /// Let so many files through before that.
+    pub skip: usize,
     pub no_ranges: bool,
     /// Milliseconds for each 64 KiB sent or received.
     pub slow: u64,
+    /// Milliseconds before each answer.
+    pub delay: u64,
+    /// Uploads on their way and their bytes: now, and the most so far.
+    now: [usize; 2],
+    pub most: [usize; 2],
+    /// Bytes a second that all transfers share.
+    pub rate: Option<u64>,
+    /// Rows on each page of a listing after the first.
+    pub more: usize,
     /// Hang up on every request, as a lost connection does.
     pub down: bool,
     pub detail: Value,
+    /// This exact file is not accepted.
+    pub taken_down: Option<String>,
     /// Vault folders this member has shared on the website.
     pub shared: Vec<&'static str>,
 }
 pub(crate) struct Fake {
     pub held: Mutex<Held>,
+    /// When the shared line is free again.
+    line: Mutex<Option<Instant>>,
     base: Url,
 }
 fn hash(bytes: &[u8]) -> String {
@@ -64,6 +86,43 @@ fn fields(v: &Value) -> Vec<String> {
 }
 
 impl Held {
+    fn next_cut(&mut self) -> Option<usize> {
+        if self.cut.is_some() && self.skip > 0 {
+            self.skip -= 1;
+            return None;
+        }
+        self.cut.take()
+    }
+    /// Delete what a session holds.
+    fn let_go(&mut self, session: &str) {
+        let s = self.sessions.get_mut(session).unwrap();
+        let parts = s["parts"].take();
+        let parts = parts.as_object().into_iter().flatten();
+        let parts = parts.map(|(_, row)| row[0].as_str().unwrap().to_owned());
+        let single = s["stored"].take().as_str().map(str::to_owned);
+        for stored in parts.chain(single).collect::<Vec<_>>() {
+            self.objects.remove(&stored);
+        }
+        self.sessions.get_mut(session).unwrap()["parts"] = json!({});
+    }
+    fn attach_part(&mut self, base: &Url, body: &Value, session: &str) -> Option<Reply> {
+        let s = self.sessions.get_mut(session)?;
+        let number = |v: &Value| v.as_u64().map(|n| n as usize);
+        let (size, part) = (number(&s["size"])?, number(&s["part"])?);
+        let (n, stored) = (number(&body["index"])?, body["stored"].as_str()?);
+        let bytes = &self.objects[stored];
+        let reason = if bytes.len() != (size - n * part).min(part) {
+            "wrongPart"
+        } else if body["sha"] != hash(bytes) {
+            "digestMismatch"
+        } else {
+            s["parts"][n.to_string()] = json!([stored, body["sha"]]);
+            let next = base.join("api/storage/upload?token=t").unwrap();
+            return Some(json(json!({"ok":true,"uploadUrl":next})));
+        };
+        self.objects.remove(stored);
+        Some(json(json!({"ok":false,"reason":reason})))
+    }
     fn name(&mut self, kind: &str) -> String {
         self.count += 1;
         format!("{kind}{}", self.count)
@@ -77,6 +136,7 @@ impl Held {
                 "folder-private"
             })),
             "start" => return self.start_upload(base, body),
+            "attach" if !body["index"].is_null() => return self.attach_part(base, body, &session),
             "attach" => {
                 let stored = body["stored"].as_str()?;
                 assert!(self.objects.contains_key(stored));
@@ -89,9 +149,7 @@ impl Held {
                 if !s["entry"].is_null() {
                     return Some(refusal(409, "alreadyCommitted"));
                 }
-                if let Some(stored) = s["stored"].as_str() {
-                    self.objects.remove(stored);
-                }
+                self.let_go(&session);
                 json(Value::Null)
             }
             _ => return None,
@@ -120,15 +178,42 @@ impl Held {
         if self.shared.contains(&folder) {
             return Some(refusal(400, "folderShared"));
         }
-        let key = self.name("session");
         let sha = body["track"]["fileSha"].as_str()?.to_owned();
-        self.sessions
-            .insert(key.clone(), json!({"fileSha":sha,"folder":folder}));
-        Some(json(json!({
+        if self.taken_down.as_ref() == Some(&sha) {
+            return Some(refusal(400, "takenDown"));
+        }
+        let size = body["sizeBytes"].as_u64()? as usize;
+        let part = self.part.filter(|part| size > *part);
+        let fresh = json!({"fileSha":sha,"folder":folder,"size":size,"part":part,"parts":{}});
+        let same = |s: &Value| {
+            let is = |k: &str| s[k] == fresh[k];
+            s["entry"].is_null() && ["fileSha", "folder", "size", "part"].into_iter().all(is)
+        };
+        let open = self
+            .sessions
+            .iter()
+            .find(|(_, s)| part.is_some() && same(s));
+        let key = match open.map(|(key, _)| key.clone()) {
+            Some(key) => key,
+            None => {
+                let key = self.name("session");
+                self.sessions.insert(key.clone(), fresh);
+                key
+            }
+        };
+        let mut session = json!({
             "sessionId":key,"blobSecret":secret(&sha),"keyVersion":1,"fileSha":sha,
             "chunkSizeBytes":vault::CHUNK,
             "uploadUrl":base.join("api/storage/upload?token=t").unwrap(),
-        })))
+        });
+        if part.is_some() {
+            let parts = self.sessions[&key]["parts"].as_object()?;
+            let mut done: Vec<usize> = parts.keys().map(|n| n.parse().unwrap()).collect();
+            done.sort_unstable();
+            session["partSizeBytes"] = json!(part);
+            session["partsDone"] = json!(done);
+        }
+        Some(json(session))
     }
     fn commit_upload(&mut self, base: &Url, body: &Value, session: &str) -> Option<Reply> {
         assert_eq!(
@@ -143,39 +228,72 @@ impl Held {
             ]
         );
         let s = self.sessions.get(session)?.clone();
-        if let Some(entry) = s["entry"].as_str() {
-            return Some(json(json!({"ok":true,"entryId":entry})));
+        if self.fail_commit > 0 {
+            self.fail_commit -= 1;
+            return Some(refusal(500, "busy"));
         }
-        let stored = s["stored"].as_str()?;
+        if let Some(entry) = s["entry"].as_str() {
+            let file = format!("file-{entry}");
+            return Some(json(json!({"ok":true,"entryId":entry,"fileId":file})));
+        }
         if self.shared.iter().any(|f| s["folder"] == *f) {
-            self.objects.remove(stored);
+            self.let_go(session);
             return Some(refusal(400, "folderShared"));
         }
-        let object = &self.objects[stored];
-        if std::mem::take(&mut self.refuse_commit) || body["ciphertextSha"] != hash(object) {
-            self.objects.remove(stored);
+        let size = s["size"].as_u64()? as usize;
+        let link = |stored: &str| base.join(&format!("api/storage/{stored}?sig=s")).unwrap();
+        let (mut url, mut urls) = (Value::Null, Value::Null);
+        let sha = if let Some(part) = s["part"].as_u64() {
+            // Written out here again, as the website does it.
+            let mut all = b"selecta/parts/v1".to_vec();
+            all.extend(part.to_be_bytes());
+            all.extend((size as u64).to_be_bytes());
+            let mut links = vec![];
+            for n in 0..size.div_ceil(part as usize) {
+                let row = &s["parts"][n.to_string()];
+                let Some(stored) = row[0].as_str() else {
+                    return Some(refusal(400, "partsMissing"));
+                };
+                all.extend(hex::decode(row[1].as_str()?).unwrap());
+                links.push(link(stored));
+            }
+            urls = json!(links);
+            hash(&all)
+        } else {
+            let stored = s["stored"].as_str()?;
+            url = json!(link(stored));
+            assert_eq!(self.objects[stored].len(), size);
+            hash(&self.objects[stored])
+        };
+        if std::mem::take(&mut self.refuse_commit) || body["ciphertextSha"] != sha {
+            self.let_go(session);
             return Some(json(json!({"ok":false,"reason":"digestMismatch"})));
         }
         assert_eq!(
             body["chunkTags"].as_array()?.len(),
-            object.len().div_ceil(vault::CHUNK)
+            size.div_ceil(vault::CHUNK)
         );
-        let size = object.len();
         let entry = self.name("entry");
         self.sessions.get_mut(session)?["entry"] = json!(entry);
-        self.entries.push(json!({
+        let file = format!("file-{entry}");
+        let mut row = json!({
             "entryId":entry,"filename":body["filename"],"uploadedAt":1,
-            "sizeBytes":size,"fileSha":s["fileSha"],"fileId":format!("file-{entry}"),
+            "sizeBytes":size,"fileSha":s["fileSha"],"fileId":file,
             "folder":s["folder"],
             "grant":{
-                "url":base.join(&format!("api/storage/{stored}?sig=s")).unwrap(),
+                "url":url,
                 "filename":body["filename"],"fileSha":s["fileSha"],"keyVersion":1,
                 "blobSecret":secret(s["fileSha"].as_str()?),"sizeBytes":size,
                 "chunkSizeBytes":vault::CHUNK,"chunkTags":body["chunkTags"],
                 "ciphertextSha":body["ciphertextSha"],
             },
-        }));
-        Some(json(json!({"ok":true,"entryId":entry})))
+        });
+        if !urls.is_null() {
+            row["grant"]["partSizeBytes"] = s["part"].clone();
+            row["grant"]["partUrls"] = urls;
+        }
+        self.entries.push(row);
+        Some(json(json!({"ok":true,"entryId":entry,"fileId":file})))
     }
     fn answer(&mut self, _who: &str, base: &Url, path: &str, body: &Value) -> Reply {
         match path {
@@ -221,12 +339,13 @@ impl Held {
                         row.retain(|k, _| k != "grant" && k != "folder");
                         e
                     });
-                let row = rows.next();
+                let size = 1 + self.more;
+                let page: Vec<_> = rows.by_ref().take(size).collect();
                 let more = rows.next().is_some();
                 json(json!({
-                    "folders":[],"entries":Vec::from_iter(row),"incomplete":false,
+                    "folders":[],"entries":page,"incomplete":false,
                     "nextFolderCursor":null,
-                    "nextEntryCursor":if more {json!((at + 1).to_string())} else {Value::Null},
+                    "nextEntryCursor":if more {json!((at + size).to_string())} else {Value::Null},
                 }))
             }
             "/api/vault/download" => self
@@ -247,6 +366,22 @@ impl Held {
         }
     }
 }
+/// Counts one upload while it travels, also one that breaks off.
+struct Travelling<'a>(&'a Fake, usize);
+impl<'a> Travelling<'a> {
+    fn new(fake: &'a Fake, bytes: usize) -> Self {
+        let held = &mut *fake.held.lock();
+        held.now = [held.now[0] + 1, held.now[1] + bytes];
+        held.most = [0, 1].map(|n| held.most[n].max(held.now[n]));
+        Self(fake, bytes)
+    }
+}
+impl Drop for Travelling<'_> {
+    fn drop(&mut self) {
+        let now = &mut self.0.held.lock().now;
+        *now = [now[0] - 1, now[1] - self.1];
+    }
+}
 /// An app that reaches the website and its storage at one local address.
 pub(crate) fn signed_out(base: &Url) -> Services {
     let mut selecta = Session::new(false, None);
@@ -261,6 +396,7 @@ pub(crate) fn signed_out(base: &Url) -> Services {
     Services {
         mode: Mode::Online,
         selecta,
+        logos: Default::default(),
     }
 }
 impl Services {
@@ -269,6 +405,10 @@ impl Services {
         let state = self.selecta.state.lock();
         state.pending.as_ref().unwrap().page.clone()
     }
+    /// The page that adds these permissions to the key in use.
+    pub(crate) fn allow_page(&self, scopes: &[&str]) -> Result<Url> {
+        self.selecta.allow_page(&json!({"scopes":scopes}))
+    }
 }
 impl Fake {
     pub fn start() -> Arc<Self> {
@@ -276,6 +416,7 @@ impl Fake {
         let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         let fake = Arc::new(Self {
             held: Mutex::default(),
+            line: Mutex::default(),
             base,
         });
         let server = fake.clone();
@@ -290,6 +431,12 @@ impl Fake {
     }
     pub fn services(&self) -> Services {
         self.member(OWNER)
+    }
+    /// The same app with another way to reach storage.
+    pub fn uploading(&self, upload: Upload) -> Services {
+        let mut app = self.services();
+        Arc::get_mut(&mut app.selecta.site).unwrap().upload = upload;
+        app
     }
     /// A signed-in member of this stand-in.
     pub fn member(&self, who: &str) -> Services {
@@ -337,7 +484,7 @@ impl Fake {
         path: String,
         bearer: String,
         from: usize,
-        body: Vec<u8>,
+        mut body: Vec<u8>,
     ) -> Option<(u32, Vec<u8>, Option<usize>)> {
         let mut held = self.held.lock();
         let json_body = serde_json::from_slice(&body).unwrap_or_default();
@@ -349,12 +496,15 @@ impl Fake {
             assert_eq!(bearer, "", "the member key must not go to storage");
             if object == "upload" {
                 let key = held.name("object");
+                if std::mem::take(&mut held.damage) {
+                    body[9] ^= 1;
+                }
                 held.objects.insert(key.clone(), body);
                 let (status, reply) = json(json!({"storageId":key}));
                 (status, reply, None)
             } else {
                 let bytes = held.objects[object].clone();
-                let cut = held.cut.take();
+                let cut = held.next_cut();
                 if from > 0 && !held.no_ranges {
                     (206, bytes[from..].to_vec(), cut)
                 } else {
@@ -372,12 +522,27 @@ impl Fake {
             (status, reply, None)
         })
     }
+    /// One part of a file on its way, after what everybody else is sending.
+    fn travel(&self, bytes: usize, slow: Duration) {
+        thread::sleep(slow);
+        let Some(rate) = self.held.lock().rate else {
+            return;
+        };
+        let end = {
+            let mut line = self.line.lock();
+            let now = Instant::now();
+            let start = line.map_or(now, |free| free.max(now));
+            *line.insert(start + Duration::from_secs_f64(bytes as f64 / rate as f64))
+        };
+        thread::sleep(end.saturating_duration_since(Instant::now()));
+    }
     fn serve(&self, mut stream: TcpStream) -> std::io::Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         let (path, bearer, length, from) = Self::headers(&mut reader)?;
         let slow = Duration::from_millis(self.held.lock().slow);
+        let travels = (path == "/api/storage/upload").then(|| Travelling::new(self, length));
         if path == "/api/storage/upload"
-            && let Some(cut) = self.held.lock().cut.take()
+            && let Some(cut) = self.held.lock().next_cut()
         {
             return reader.read_exact(&mut vec![0; cut]);
         }
@@ -385,12 +550,15 @@ impl Fake {
         for part in body.chunks_mut(65536) {
             reader.read_exact(part)?;
             if path.starts_with("/api/storage/") {
-                thread::sleep(slow);
+                self.travel(part.len(), slow);
             }
         }
+        let delay = self.held.lock().delay;
+        thread::sleep(Duration::from_millis(delay));
         let Some((status, reply, cut)) = self.reply(path.clone(), bearer, from, body) else {
             return Ok(());
         };
+        drop(travels);
         write!(
             stream,
             "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -400,7 +568,7 @@ impl Fake {
         for part in reply.chunks(65536) {
             stream.write_all(part)?;
             if path.starts_with("/api/storage/") {
-                thread::sleep(slow);
+                self.travel(part.len(), slow);
             }
         }
         Ok(())

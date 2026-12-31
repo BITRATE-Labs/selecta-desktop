@@ -1,10 +1,11 @@
 import type { Library, Song, Side } from "./api";
-import type { Folder } from "./selecta-data";
+import type { Folder, Stored } from "./selecta-data";
 import { links, privateTracks } from "./library-catalog.ts";
 import {
   fileIdPattern as exact,
   isPlaylistReference,
   recordingOf,
+  setApart,
 } from "./playlist-recording.ts";
 import { artistKeys, titleKey } from "./recording-match.ts";
 
@@ -15,23 +16,19 @@ export type Friend = {
   mode: Access;
   override: Access | null;
   incoming: Access;
+  /** When their open tracks last changed. An earlier answer is then asked again. */
+  changed?: number;
 };
-type Publication = {
-  digest: string;
-  total: number;
-  processed: number;
-  available: number;
-  checkedAt: number;
-  here: boolean;
-  active: boolean;
-};
+/** What this app can open. */
+export type Player = { formats: string[]; maxBytes: number };
 export type Friends = {
   all: Access;
   enabled: boolean;
   version: number;
   revision: number;
   friends: Friend[];
-  index: Publication | null;
+  /** The formats the service can tell apart. An older service doesn't say. */
+  formats?: string[];
 };
 export type AccessChange =
   { all: Access } | { memberId: string; mode: Access | null } | { stop: true };
@@ -44,9 +41,11 @@ type Credit = {
   tidal?: string;
   durationMs?: number;
 };
-type Shareable = Credit & { entryId: string; fileSha: string };
-type Reference = Credit | { fileId: string } | { fileSha: string };
+export type Shareable = Credit & { entryId: string; fileSha: string };
+export type Reference = Credit | { fileId: string } | { fileSha: string };
 export type Target = { ownerId: string; copyId: string; reference?: Reference };
+/** Of the DJ's own row. A room shows these, never the friend's file name. */
+export type Names = Pick<Song, "title" | "artist">;
 export type Borrowed = { target: Target; from: string };
 export function stillOffered(state: Friends | undefined, offer: Borrowed) {
   const permission = state?.friends.find(
@@ -69,13 +68,20 @@ export type FriendClient = {
     operation: "list" | "update" | "identify" | "request",
     args: object,
   ) => Promise<T>;
+  member?: string;
+  player: Player;
   request: <T>(
-    operation: "list" | "match" | "state" | "set" | "refresh",
+    operation: "list" | "match" | "state" | "set" | "tracks",
     args: object,
   ) => Promise<T>;
-  play: (side: Side, target: Target) => Promise<Song>;
+  play: (side: Side, target: Target, names: Names) => Promise<Song>;
   discard: (id: string) => void;
 };
+
+const readable = (title: string, artist: string) =>
+  title.length <= 300 &&
+  artist.length <= 300 &&
+  !/[\p{Cc}\p{Bidi_Control}]/u.test(title + artist);
 
 function credit(s: Song): Credit | undefined {
   const artist = s.artist.trim(),
@@ -84,12 +90,7 @@ function credit(s: Song): Credit | undefined {
   const title =
     mix && titleKey(name, mix) !== titleKey(name) ? `${name} (${mix})` : name;
   if (!titleKey(title) || !artistKeys(artist).size) return;
-  if (
-    title.length > 300 ||
-    artist.length > 300 ||
-    /[\p{Cc}\p{Bidi_Control}]/u.test(title + artist)
-  )
-    return;
+  if (!readable(title, artist)) return;
   const { isrc, beatport, spotify, tidal, seconds = 0 } = recordingOf(s);
   const durationMs = Math.round(seconds * 1000);
   return {
@@ -125,6 +126,27 @@ export function blockedTracks(lib: Library) {
     if (song.fileId && blocked.has(song.id)) blocked.add(song.fileId);
   }
   return blocked;
+}
+
+// A track added on the website has its own names there and needs no file here.
+function listedCredit({ id, credit }: Stored, blocked: Set<string>) {
+  if (!credit || blocked.has(id)) return;
+  const { title, artist, durationMs } = credit;
+  if (!title || !artist || !titleKey(title) || !artistKeys(artist).size) return;
+  if (!readable(title, artist)) return;
+  return { title, artist, ...(durationMs && { durationMs }) };
+}
+
+/** Private files that are in the Vault. The service never hears of any other. */
+export function lockedFiles(
+  lib: Library,
+  folders: Folder[] = [],
+  blocked = blockedTracks(lib),
+) {
+  const kept = new Set(lib.catalog?.selecta_vault);
+  for (const folder of folders)
+    if (folder.owner === null) for (const e of folder.entries) kept.add(e.id);
+  return [...kept].filter((id) => blocked.has(id) && exact.test(id)).sort();
 }
 
 // Never derive a credit from a path. An exact unlocked local copy is
@@ -163,8 +185,8 @@ export function checkedTracks(
     )
       continue;
     for (const e of folder.entries) {
-      if (e.here === false) continue;
-      const entry = playable.get(e.id);
+      const entry =
+        e.here === false ? listedCredit(e, blocked) : playable.get(e.id);
       if (!entry) continue;
       targets.push({ ...entry, entryId: e.entry, fileSha: e.id });
     }
@@ -182,51 +204,6 @@ export async function fingerprint(values: unknown[]) {
   return Array.from(new Uint8Array(hash), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
-}
-
-export async function publishCopies(
-  client: FriendClient,
-  state: Friends,
-  tracks: Shareable[],
-  signal: AbortSignal,
-  progress?: (n: number) => void,
-) {
-  if (!state.enabled || (state.index && !state.index.here)) return;
-  const digest = await fingerprint(tracks);
-  const total = tracks.length;
-  const same = state.index?.digest === digest && state.index.total === total;
-  if (
-    same &&
-    state.index?.active &&
-    Date.now() - state.index.checkedAt < 6 * 3600_000
-  )
-    return digest;
-  let offset = same ? (state.index?.processed ?? 0) : 0,
-    version = state.version;
-  do {
-    signal.throwIfAborted();
-    const batch = tracks.slice(offset, offset + 48);
-    const result = await client.request<{ version: number; processed: number }>(
-      "refresh",
-      {
-        expectedRevision: state.revision,
-        expectedVersion: version,
-        digest,
-        total,
-        offset,
-        tracks: batch,
-      },
-    );
-    if (
-      result.processed !== offset + batch.length ||
-      !Number.isSafeInteger(result.version)
-    )
-      throw Error("Check friend access again.");
-    offset = result.processed;
-    version = result.version;
-    progress?.(offset);
-  } while (offset < total);
-  return digest;
 }
 
 export function missingHistory(rows: readonly Song[]) {
@@ -279,7 +256,11 @@ export function missingTracks(lib: Library) {
     if (exact.test(song.id)) missing.set(song.id, { fileSha: song.id });
     else if (song.fileId && exact.test(song.fileId))
       missing.set(song.id, { fileSha: song.fileId });
-    else if (isPlaylistReference(song)) {
+    // A row from another computer of this DJ waits for that one.
+    else if (
+      isPlaylistReference(song) ||
+      (song.away === undefined && !setApart(song))
+    ) {
       const info = credit(song);
       if (info) missing.set(song.id, info);
     }
@@ -289,52 +270,110 @@ export function missingTracks(lib: Library) {
 
 // A library change asks for every row again. Large streaming playlists would
 // repeat dozens of requests, so keep each answer, also a miss, for a while.
-export type Answers = Map<string, { copyId: string | null; until: number }>;
+type Answer = {
+  copyId: string | null;
+  until: number;
+  changed?: number;
+  problem?: string;
+};
+export type Answers = Map<string, Answer>;
 const KEEP_ANSWER = 600_000;
+const KEEP_FAILURE = 60_000;
 const PAGE = 48;
+
+export const playerArgs = ({ player }: FriendClient, formats?: string[]) =>
+  formats && { player };
+const answerKey = (friend: Friend, reference: Reference) =>
+  JSON.stringify([friend.memberId, friend.incoming, reference]);
+
+/** The next look says so on the row, unless another friend has the track. */
+export function loadFailed(answers: Answers, friend: Friend, target: Target) {
+  if (!target.reference) return;
+  answers.set(answerKey(friend, target.reference), {
+    copyId: null,
+    until: Date.now() + KEEP_FAILURE,
+    changed: friend.changed,
+    problem: "Couldn’t load from " + friend.displayName + "’s Vault",
+  });
+}
+
+export type Found = {
+  rows: Map<string, Borrowed>;
+  /** Why a row that might have a copy has none. */
+  problems: Map<string, string>;
+  /** Some questions got no answer. */
+  again: boolean;
+};
+type Asked = [id: string, reference: Reference];
 
 export async function findFriendCopies(
   client: FriendClient,
-  people: Friend[],
+  access: Pick<Friends, "friends" | "formats">,
   missing: Map<string, Reference>,
   signal: AbortSignal,
   answers: Answers = new Map(),
   now = Date.now(),
 ) {
-  const result = new Map<string, Borrowed>();
-  for (const friend of people) {
-    if (friend.incoming === "off") continue;
+  const found: Found = { rows: new Map(), problems: new Map(), again: false };
+  async function ask(friend: Friend, part: Asked[]) {
     const ownerId = friend.memberId;
-    const key = (reference: Reference) =>
-      JSON.stringify([ownerId, friend.incoming, reference]);
-    const accept = (id: string, reference: Reference, copyId: string | null) =>
-      copyId &&
-      result.set(id, {
-        target: { ownerId, copyId, reference },
-        from: friend.displayName,
-      });
-    const rows = [...missing.entries()].filter(([id, reference]) => {
-      if (result.has(id)) return false;
-      const known = answers.get(key(reference));
-      if (!known || known.until <= now) return true;
-      accept(id, reference, known.copyId);
-      return false;
+    const references = part.map(([, reference]) => reference);
+    const copies = await client.request<(string | null)[]>("match", {
+      ownerId,
+      references,
+      ...playerArgs(client, access.formats),
     });
+    if (copies.length !== part.length) throw Error("Incomplete answer");
+    const { changed } = friend;
+    references.forEach((reference, i) =>
+      answers.set(answerKey(friend, reference), {
+        copyId: copies[i] ?? null,
+        until: now + KEEP_ANSWER,
+        changed,
+      }),
+    );
+  }
+  for (const friend of access.friends) {
+    if (friend.incoming === "off") continue;
+    const answer = (reference: Reference) =>
+      answers.get(answerKey(friend, reference));
+    const wanted = [...missing].filter(([id]) => !found.rows.has(id));
+    const rows = wanted.filter(([, reference]) => {
+      const known = answer(reference);
+      return !known || known.until <= now || known.changed !== friend.changed;
+    });
+    const silent = new Set<string>();
     for (let i = 0; i < rows.length; i += PAGE) {
       signal.throwIfAborted();
       const part = rows.slice(i, i + PAGE);
-      const references = part.map(([, ref]) => ref);
-      const matches = await client.request<(string | null)[]>("match", {
-        ownerId,
-        references,
-      });
-      if (matches.length !== part.length) throw Error("Refresh friend access.");
-      part.forEach(([id, reference], j) => {
-        const copyId = matches[j] ?? null;
-        answers.set(key(reference), { copyId, until: now + KEEP_ANSWER });
-        accept(id, reference, copyId);
-      });
+      try {
+        // Without a connection every other page would wait for its own error.
+        if (silent.size) throw Error("No answer");
+        await ask(friend, part);
+      } catch {
+        signal.throwIfAborted();
+        found.again = true;
+        for (const [id] of part) silent.add(id);
+      }
+    }
+    for (const [id, reference] of wanted) {
+      const known = answer(reference);
+      // An earlier copy is still the best guess when nobody answers.
+      if (known?.copyId) {
+        const target = {
+          ownerId: friend.memberId,
+          copyId: known.copyId,
+          reference,
+        };
+        found.rows.set(id, { target, from: friend.displayName });
+        found.problems.delete(id);
+      } else if (known?.problem) found.problems.set(id, known.problem);
+      else if (!known && silent.has(id))
+        found.problems.set(
+          id,
+          "Couldn’t check " + friend.displayName + "’s Vault",
+        );
     }
   }
-  return result;
+  return found;
 }

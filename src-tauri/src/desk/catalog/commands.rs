@@ -154,10 +154,7 @@ impl Desk {
             _ => false,
         };
         if local {
-            let mut last = self.last_placement.lock();
-            let generation = self.generation.fetch_add(1, Ordering::Release) + 1;
-            *last = Some(Placement {
-                generation,
+            self.generation.name(Named::List {
                 key: key.clone(),
                 created: v["action"] == "create",
             });
@@ -217,10 +214,12 @@ impl Desk {
             let mut data = self.data.lock();
             data.catalog.settle()?;
             data.catalog.row_note(v, &self.native)?;
+            self.save_soon();
         } else {
-            self.data.lock().catalog.track_note(v)?;
+            let mut data = self.data.lock();
+            data.catalog.track_note(v)?;
+            self.save_named(&data, Named::Own(field(v, "id")?));
         }
-        self.save_soon();
         Ok(Value::Null)
     }
 
@@ -236,8 +235,7 @@ impl Desk {
                 let mut data = self.data.lock();
                 let reply = data.catalog.put(d, v)?;
                 self.follow_samples(&mut data);
-                drop(data);
-                self.save_soon();
+                self.save_named(&data, Named::Own(d.id.to_string()));
                 return Ok(reply);
             }
             Some("go") => {

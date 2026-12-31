@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { playerArgs } from "./friend-vault";
+import { Empty } from "./empty";
 import {
-  appliedAccess,
+  changeAccess,
   offeredTrack,
   refreshFriends,
   useFriendVault,
@@ -18,8 +20,8 @@ import "./friend-sharing.css";
 type Navigation = { back: () => void; close: () => void };
 const options = {
   off: "Off",
-  matches: "Matches only",
-  browse: "Browse and play",
+  matches: "In their playlists",
+  browse: "Whole list",
 } as const;
 function Permission({
   friend,
@@ -68,9 +70,14 @@ function Permission({
 function Borrow({
   friend,
   client,
+  formats,
   back,
   close,
-}: { friend: Friend; client: FriendClient } & Navigation) {
+}: {
+  friend: Friend;
+  client: FriendClient;
+  formats?: string[];
+} & Navigation) {
   const [search, type] = useState("");
   const [pages, go] = useState<(string | null)[]>([null]);
   const [page, show] = useState<FriendPage>();
@@ -84,6 +91,7 @@ function Borrow({
             ownerId: friend.memberId,
             cursor: pages.at(-1),
             search: search.trim(),
+            ...playerArgs(client, formats),
           })
           .then(
             (data) => {
@@ -100,7 +108,7 @@ function Borrow({
       active = false;
       clearTimeout(timer);
     };
-  }, [client, friend.memberId, pages, search]);
+  }, [client, formats, friend.memberId, pages, search]);
   function select(page: (string | null)[]) {
     go(page);
     show(undefined);
@@ -125,19 +133,13 @@ function Borrow({
           }}
         />
       </div>
-      <p>
-        Choose a deck to play a track in this solo session. It won’t be saved to
-        your library.
-      </p>
       <section className="sharingList">
         {error ? (
-          <p role="alert">
-            This list is unavailable. Check your friend’s access and try again.
-          </p>
+          <Empty state="failed" name="This list is unavailable" />
         ) : !page ? (
-          <p role="status">Checking tracks…</p>
+          <Empty state="busy" name="Loading tracks…" />
         ) : !page.tracks.length ? (
-          <p role="status">No tracks on this page.</p>
+          <Empty icon="song" name="No tracks" />
         ) : (
           page.tracks.map((track) => (
             <div className="sharingRow" key={track.copyId}>
@@ -188,17 +190,8 @@ function Borrow({
     </section>
   );
 }
-function coverage(value: Friends, desktop: boolean) {
-  const seen = value.index;
-  if (!value.enabled) return "Sharing is off.";
-  if (seen?.active)
-    return seen.available.toLocaleString() + " tracks available to friends.";
-  if (!desktop || (seen && !seen.here))
-    return "Open Selecta on your desktop to check which tracks can be shared.";
-  return "Tracks will be available after Selecta checks your library.";
-}
 export function FriendSharing({ back, close }: Navigation) {
-  const { session, value, busy, paused, problem } = useFriendVault();
+  const { session, value, problem } = useFriendVault();
   const [saving, save] = useState(false);
   const [error, fail] = useState(false);
   const [selected, view] = useState<string>();
@@ -213,14 +206,9 @@ export function FriendSharing({ back, close }: Navigation) {
     fail(false);
     confirm(false);
     try {
-      const next = await session.client.request<Friends>("set", {
-        expectedRevision: value.revision,
-        change,
-      });
-      appliedAccess(session.client, next);
+      await changeAccess(change);
     } catch {
       fail(true);
-      await refreshFriends();
     } finally {
       save(false);
     }
@@ -233,6 +221,7 @@ export function FriendSharing({ back, close }: Navigation) {
       <Borrow
         friend={friend}
         client={session.client}
+        formats={value?.formats}
         close={close}
         back={() => view(undefined)}
       />
@@ -263,40 +252,21 @@ export function FriendSharing({ back, close }: Navigation) {
         )}
       </div>
       {!session ? (
-        <p>Sign in with access to friends and Vault to manage sharing.</p>
+        <Empty icon="lock" name="No access to friends and Vault" />
       ) : !value ? (
-        <p role="status">
-          {problem
-            ? "Couldn’t check sharing. Refresh to try again."
-            : "Checking access…"}
-        </p>
+        <Empty
+          state={problem ? "failed" : "busy"}
+          name={problem ? "Couldn’t check sharing" : "Checking access…"}
+        />
       ) : (
         <>
-          <p>
-            Matches only lets friends play a track when they know its artist and
-            title or exact file. Browse and play also shows them your track
-            list. Downloads stay separate.
-          </p>
           <div className="sharingRow">
-            <span>
-              <strong>All friends</strong>
-              <small>Default for current and new friends</small>
-            </span>
+            <strong>All friends</strong>
             <Permission value={value} change={change} busy={locked} />
           </div>
-          {value.enabled && (
-            <p>
-              Your desktop checks synced tracks before sharing them. Private
-              tracks and private playlists stay hidden.
-            </p>
-          )}
           <div className="sharingRow">
             <p role="status">
-              {problem
-                ? "Couldn’t check shared tracks. Refresh to try again."
-                : paused && value.enabled
-                  ? "Sync is paused. New locks still restrict access."
-                  : busy || coverage(value, !!session.read)}
+              {problem ? "Couldn’t reach Selecta. Trying again…" : ""}
             </p>
             {value.enabled && session.edit && !stop && (
               <button
@@ -326,12 +296,7 @@ export function FriendSharing({ back, close }: Navigation) {
               </>
             )}
           </div>
-          {!session.edit && (
-            <p>
-              Sign in with permission to edit friends and Vault to change
-              access.
-            </p>
-          )}
+          {!session.edit && <p>Sign in again to change access.</p>}
           {error && (
             <p role="alert">
               Couldn’t save that change. Check the current settings and try
@@ -352,11 +317,10 @@ export function FriendSharing({ back, close }: Navigation) {
           </div>
           <section className="sharingList">
             {!visible?.length && (
-              <p>
-                {value.friends.length
-                  ? "No friends found."
-                  : "Add a friend to choose their access."}
-              </p>
+              <Empty
+                icon="people"
+                name={value.friends.length ? "No matches" : "No friends yet"}
+              />
             )}
             {visible?.map((f) => (
               <div key={f.memberId} className="sharingRow">
@@ -376,9 +340,7 @@ export function FriendSharing({ back, close }: Navigation) {
                     Browse their Vault
                   </button>
                 ) : (
-                  f.incoming === "matches" && (
-                    <small>Matches shared with you</small>
-                  )
+                  f.incoming === "matches" && <small>Shared with you</small>
                 )}
                 <Permission
                   friend={f}

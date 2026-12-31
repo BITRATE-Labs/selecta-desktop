@@ -9,16 +9,6 @@
 .phraseFinding small {
   color: var(--muted);
 }
-.phraseDiamond {
-  display: inline-block;
-  box-sizing: border-box;
-  width: 8px;
-  height: 8px;
-  flex: none;
-  transform: rotate(45deg);
-  background: #0a2130;
-  border: 1.6px solid #64ffcd;
-}
 .editorControls,
 .gridDraft {
   display: flex;
@@ -36,88 +26,6 @@
 }
 .gridDraft > span:last-of-type {
   margin-right: auto;
-}
-@media (max-width: 800px) {
-  .gridDraft {
-    gap: 6px;
-    font-size: 0.94em;
-  }
-}
-.markerBar,
-.markerFilters,
-.editorAdd,
-.markerTitle,
-.markerTitle label,
-.markerTitle label span,
-.markerRow,
-.markerActions,
-.markerMemory,
-.markerInk,
-.markerIcons,
-.editorEntries .editorEntry,
-.editorEntries .editorShow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.markerBar {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.editorAdd {
-  flex: 1 1 15em;
-  max-width: 32em;
-}
-.editorAdd > input {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.editorAdd > button {
-  flex: none;
-}
-.markerFilters {
-  gap: 0;
-}
-.markerFilters button,
-.markerShow button {
-  border-radius: 0;
-}
-.markerFilters button:first-child {
-  border-radius: 4px 0 0 4px;
-}
-.markerFilters button:last-child {
-  border-radius: 0 4px 4px 0;
-}
-.markerFilters button[aria-pressed="true"],
-.markerShow button[aria-pressed="true"],
-.markerMemory:has(input:checked) {
-  color: #88f4e6;
-  border-color: #338781;
-  background: #163738;
-}
-.markerBody {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
-  gap: 12px;
-  --list-height: clamp(
-    150px,
-    min(65vh - 268px, 100vh - var(--top) - 60rem),
-    408px
-  );
-}
-.markerBody:has(.markerCard) {
-  grid-template-columns: minmax(0, 1fr) minmax(356px, 38%);
-}
-.markerCard,
-.editorCues .editorEntries {
-  max-height: var(--list-height);
-  overflow: auto;
-  overscroll-behavior: contain;
-  min-width: 0;
-  scrollbar-width: thin;
 }
 .editorEntries .editorEntry {
   padding: 4px;
@@ -194,9 +102,6 @@ dialog:has(> .markerRemoval) {
   padding: 10px;
   color: #b0c7dd;
 }
-.originalMemory {
-  flex-wrap: wrap;
-}
 .markerChoices > .samplerLine {
   flex-basis: 100%;
 }
@@ -204,11 +109,6 @@ dialog:has(> .markerRemoval) {
   flex: 1 1 10em;
   justify-content: flex-start;
   gap: 10px;
-}
-.editorShow i,
-.markerTitle i {
-  display: flex;
-  align-items: center;
 }
 .editorShow .phrasePin {
   flex: none;
@@ -238,199 +138,4 @@ dialog:has(> .markerRemoval) {
 }
 .restoreSource p {
   margin: 5px 0 12px;
-}
-.markerCard {
-  align-self: start;
-  background: #1a212c;
-  color: #e9f0fc;
-  border: 1px solid #45576b;
-  border-radius: 5px;
-  padding: 10px 12px;
-  font-size: max(12px, 0.95em);
-}
-.markerCard fieldset {
-  border: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  min-width: 0;
-  padding: 0;
-  margin: 8px 0 0;
-}
-.markerCard small,
-.markerTitle label,
-.markerRow > span:first-child {
-  color: #b0c7dd;
-}
-dialog:has(.editorHeading) .markerCard label:not(.check) {
-  flex-direction: row;
-  margin: 0;
-  font-size: inherit;
-}
-dialog:has(.editorHeading) .markerNote label:not(.check) {
-  display: block;
-}
-dialog:has(.editorHeading) .markerCard .markerRow select {
-  width: auto;
-}
-dialog:has(.editorHeading) .markerBar select {
-  width: auto;
-}
-.markerTitle label,
-.markerTitle label span,
-.markerRow time,
-.markerRow select {
-  flex: 1;
-}
-.markerTitle label span {
-  position: relative;
-}
-.markerTitle i {
-  position: absolute;
-  left: 9px;
-  pointer-events: none;
-}
-.markerTitle .phraseDiamond {
-  left: 12px;
-}
-.markerTitle label {
-  gap: 12px;
-}
-dialog .markerTitle label span input[aria-label="Name"] {
-  margin: 0;
-  width: 100%;
-  padding-left: 31px;
-  color: #f4f8ff;
-  font-size: 1.12em;
-  font-weight: 700;
-}
-.markerTitle input[readonly] {
-  opacity: 0.76;
-}
-.markerMemory {
-  padding: 4px 10px;
-  justify-content: space-between;
-  color: #cbdaed;
-  background: #272f3c;
-  border: 1px solid #364050;
-  border-radius: 3px;
-  cursor: pointer;
-}
-.markerMemory input[type="checkbox"] {
-  cursor: inherit;
-  accent-color: #5bdec4;
-  width: 17px;
-  height: 17px;
-  margin: 0;
-}
-.markerRow {
-  gap: 4px;
-}
-.markerRow > span:first-child {
-  min-width: 42px;
-}
-.markerRow small {
-  flex: none;
-}
-.markerActions {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.markerCard .markerActions:last-child {
-  border-top: 1px solid #344354;
-  padding-top: 8px;
-}
-dialog:has(.editorHeading) .markerCard button {
-  padding: 3px 6px;
-  min-height: 26px;
-  border-radius: 3px;
-}
-.markerCard .markerPads {
-  gap: 3px;
-}
-.markerPads button,
-.markerShow button,
-.markerInk button,
-.markerIcons button {
-  flex: 1;
-  min-width: 0;
-}
-dialog:has(.editorHeading) .markerPads button {
-  padding: 2px 0;
-  border-bottom-width: 3px;
-  font-size: 0.95em;
-  font-variant-numeric: tabular-nums;
-}
-.markerPads button:first-of-type {
-  flex: 1.8;
-}
-.markerPads button:disabled {
-  opacity: 0.78;
-}
-.markerPads button[aria-pressed="true"] {
-  color: #6effdd;
-  border-color: #83dcd6;
-}
-.markerNote textarea {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  resize: vertical;
-  min-height: 44px;
-  background: #0d1017;
-  border: 1px solid #344253;
-  border-radius: 3px;
-  color: inherit;
-  font: inherit;
-}
-.markerNote textarea:focus {
-  outline: 1px solid #5ad6c4;
-}
-.markerInk,
-.markerIcons {
-  gap: 3px;
-}
-dialog:has(.editorHeading) .markerCard :is(.markerInk, .markerIcons) button {
-  background: transparent;
-  box-shadow: none;
-  border: 1px solid transparent;
-  padding: 0;
-  color: inherit;
-}
-dialog:has(.editorHeading)
-  .markerCard
-  :is(.markerInk, .markerIcons)
-  button:is(:hover, [aria-pressed="true"]) {
-  border-color: #d4e4f7;
-}
-.markerInk i {
-  width: min(100%, 25px);
-  height: 24px;
-  display: grid;
-  place-items: center;
-  color: #0a1015;
-  border-radius: 2px;
-}
-@media (max-width: 800px) {
-  .markerBody:has(.markerCard) {
-    grid-template-columns: minmax(0, 1fr) minmax(330px, 47%);
-  }
-  .editorEntries .editorEntry {
-    flex-wrap: wrap;
-  }
-  .cueChoice,
-  .editorEntries .editorShow {
-    flex-basis: 100%;
-  }
-  .editorAdd {
-    min-width: 15em;
-  }
-}
-@media (max-width: 620px) {
-  .markerBody:has(.markerCard) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .markerBody:has(.markerCard) .editorEntries {
-    max-height: 140px;
-  }
 }

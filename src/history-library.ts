@@ -4,7 +4,6 @@ import type { RoomCard } from "./desk-snapshot";
 import type { SessionTracks } from "./session-loads";
 import { sourceIndex, historyTracks } from "./playable-sources";
 import { useHistoryOffers } from "./friend-client";
-import { useSharingRoom } from "./sharing";
 import { historyIndex, loadSession, useHistoryIndex } from "./history-store";
 import { takeTitle } from "./recording-title";
 
@@ -34,11 +33,7 @@ function verifiedSets(
   const sets: HistoryList[] = [];
   const recordedByKey = new Map(recorded.map((t) => [t.name, t]));
   for (const row of saved) {
-    if (
-      row.mode !== "Performance" ||
-      !row.verified?.length ||
-      !row.tracks?.length
-    )
+    if (row.set !== true || !row.verified?.length || !row.tracks?.length)
       continue;
     const take = recordedByKey.get(row.name);
     const started = time(row.name, row.started ?? take?.info.started);
@@ -103,7 +98,7 @@ async function contents(key: string): Promise<Contents> {
   const name = key.slice(key.indexOf(":") + 1);
   if (key.startsWith("set:")) {
     const set = saved.find(
-      (s) => s.name === name && s.mode === "Performance" && s.verified?.length,
+      (s) => s.name === name && s.set === true && s.verified?.length,
     );
     return { ids: set?.tracks ?? [] };
   }
@@ -156,6 +151,5 @@ export function useHistorySource(
       );
     return historyTracks({ ids: result.ids, details }, source, resolve);
   }, [source, resolve, result]);
-  const room = useSharingRoom();
-  return useHistoryOffers(view, !room);
+  return useHistoryOffers(view);
 }

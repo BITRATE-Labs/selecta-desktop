@@ -1,4 +1,5 @@
 import type { Board, Snapshot } from "./api";
+import { withPeople } from "./room-control.ts";
 
 // Shared by the desk and the public room list. Only the deadline moves on
 // pointer motion. A single timer checks it, even during a long drag.
@@ -87,7 +88,7 @@ function performing(s: Snapshot) {
 
 function sharingOrImporting(s: Snapshot) {
   return !!(
-    (s.room && s.room.role !== "solo") ||
+    withPeople(s.room) ||
     s.room?.arriving?.some(Boolean) ||
     s.importing.active ||
     s.copying?.some(Boolean) ||
