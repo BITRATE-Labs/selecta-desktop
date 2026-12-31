@@ -23,7 +23,7 @@ import { TitleLogo } from "./title-logo";
 import { request } from "./window-tools";
 import { useUpdates } from "./updates";
 import { useUnseenNotes } from "./whats-new";
-import { PlayRequests } from "./audience";
+import { JoinAttention, JoinRequests } from "./join-requests";
 import { keys, withKey } from "./shortcuts";
 import { useBarFit } from "./fit-bar";
 import "./caption.css";
@@ -80,7 +80,7 @@ function WindowMenu() {
 // What the bar does without when it is full, first to last. caption.css says
 // what each one is. The window buttons do not depend on this.
 const spare =
-  "names words menus clip panels visuals modes clock labels signs icons".split(
+  "names words menus clip panels visuals modes clock labels signs icons reactions".split(
     " ",
   );
 // Renders nothing until a newer version is known. Never forces a restart.
@@ -206,7 +206,8 @@ export function Caption({
         </button>
       </div>
       {children}
-      <PlayRequests />
+      <JoinRequests bar />
+      <JoinAttention />
       <UpdateButton open={openUpdate} />
     </header>
   );

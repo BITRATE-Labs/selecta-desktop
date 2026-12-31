@@ -22,7 +22,7 @@ export function gridHint(song: Song | undefined, confirmed?: boolean) {
   if (confirmed === false && song?.meta?.GridAnalysis?.startsWith("uncertain"))
     return (
       (song.tagged ? "Tempo only. " : "") +
-      "Beatgrid uncertain. Set the first beat in Grid & cues."
+      "Beatgrid uncertain. Set the first beat in Grid."
     );
   if (confirmed === false)
     return song?.tagged === false

@@ -169,6 +169,29 @@ impl Entry {
     pub const GRID_TRIED: &str = "GridAnalysis";
     pub const GRID_UNCERTAIN: &str = "uncertain-v3";
     pub const KEY_TRIED: &str = "KeyAnalysis";
+    /// `Clip::loudness` in LUFS, or why there is none.
+    pub const LOUDNESS: &str = "Loudness";
+    pub fn loudness(&self) -> Option<f32> {
+        self.meta.get(Self::LOUDNESS)?.parse().ok()
+    }
+    pub fn wants_loudness(&self) -> bool {
+        !self.meta.contains_key(Self::LOUDNESS) && self.measurable()
+    }
+    /// The sound is the same as in `old`.
+    pub fn inherit_loudness(&mut self, old: &Entry) {
+        if let Some(value) = old.meta.get(Self::LOUDNESS) {
+            self.meta.insert(Self::LOUDNESS.into(), value.clone());
+        }
+    }
+    /// Keep what was measured, or that it was tried. True when the row changed.
+    pub fn keep_loudness(&mut self, found: Option<f32>) -> bool {
+        let new = !self.meta.contains_key(Self::LOUDNESS);
+        if new {
+            let value = found.map_or("unknown".into(), |x| format!("{x:.2}"));
+            self.meta.insert(Self::LOUDNESS.into(), value);
+        }
+        new
+    }
     /// Seconds: no jingle, and no recording of a whole night.
     pub const MEASURED: (f64, f64) = (24., 1600.);
     fn measurable(&self) -> bool {
@@ -193,6 +216,7 @@ pub struct Clip {
     pub lost: usize,
     pages: Option<RoomPages>,
     pub(crate) detail: detail::Store,
+    loudness: std::sync::OnceLock<Option<f32>>,
 }
 #[cfg(not(target_arch = "wasm32"))]
 type Sound = (Vec<Stereo>, Option<RoomPages>, detail::Store);
@@ -235,11 +259,22 @@ impl Clip {
     pub fn new(id: Id, data: Vec<Stereo>) -> Self {
         Self::analyze(id, data, None, &|| true).expect("uninterrupted analysis")
     }
-    /// A decoded clip with its `wave` measured where it was decoded (the
+    /// What `with_wave` takes: the waveform, then the loudness.
+    pub fn measured_wave(&self) -> Vec<u8> {
+        let mut wave = self.wave();
+        let loudness = self.find_loudness(None).unwrap_or(f32::NAN);
+        wave.extend(loudness.to_le_bytes());
+        wave
+    }
+    /// A decoded clip with its `measured_wave` from where it was decoded (the
     /// browser decodes in a Worker and hands both to the audio thread).
     pub fn with_wave(id: Id, data: Vec<Stereo>, wave: &[u8]) -> Result<Self> {
         let bins = data.len().div_ceil(Self::peak_stride(data.len()));
-        ensure!(wave.len() == 6 * bins, "Waveform does not match the audio");
+        let (wave, loudness) = wave
+            .split_last_chunk()
+            .filter(|(wave, _)| wave.len() == 6 * bins)
+            .ok_or_else(|| anyhow!("Waveform does not match the audio"))?;
+        let loudness = f32::from_le_bytes(*loudness);
         let (peaks, swings) = wave.split_at(4 * bins);
         Ok(Self {
             id,
@@ -250,6 +285,7 @@ impl Clip {
             lost: 0,
             pages: None,
             detail: Default::default(),
+            loudness: Some(loudness).filter(|x| x.is_finite()).into(),
         })
     }
     pub fn peak_stride(frames: usize) -> usize {
@@ -276,6 +312,7 @@ impl Clip {
             lost: 0,
             pages: None,
             detail: Default::default(),
+            loudness: Default::default(),
         })
     }
     /// Local copies (including an adopted track) and exact pictures sent by
@@ -748,6 +785,7 @@ impl FileExcerpt {
                 lost: 0,
                 pages: None,
                 detail: Default::default(),
+                loudness: Default::default(),
             }),
             start,
             frames: audio.frames,
@@ -807,6 +845,16 @@ struct RoomPages {
     misses: std::sync::atomic::AtomicU64,
 }
 impl Clip {
+    /// In LUFS, once `find_loudness` ran. Never measures, so any thread may ask.
+    pub fn loudness(&self) -> Option<f32> {
+        self.loudness.get().copied().flatten()
+    }
+    /// Take the loudness this recording is known to have, or measure it.
+    pub fn find_loudness(&self, known: Option<f32>) -> Option<f32> {
+        *self
+            .loudness
+            .get_or_init(|| known.or_else(|| loudness::measure(&self.data)))
+    }
     /// How many parts the waveform of a track this long travels in.
     pub fn wave_parts(frames: usize) -> usize {
         Self::bins(frames).div_ceil(WAVE_BINS)
@@ -857,6 +905,7 @@ impl Clip {
             swings: Vec::new(),
             lost: 0,
             detail: Default::default(),
+            loudness: Default::default(),
             pages: Some(RoomPages {
                 frames,
                 pages: (0..frames.div_ceil(PAGE))

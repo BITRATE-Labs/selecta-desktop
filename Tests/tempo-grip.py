@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from room_lab import digest, read, run_desktops
+from take_log import log_rows
 
 
 def main(root, app):
@@ -16,7 +17,7 @@ def main(root, app):
     recording, = (root / "grip" / "Takes").iterdir()
     info = read(recording / "take.json")
     assert info["version"] >= 9 and info["wav"] and info["replay"]
-    moves = [json.loads(line) for line in (recording / "moves.jsonl").read_text().splitlines()]
+    moves = log_rows(recording / "moves.jsonl")
     started = next(i for i, m in enumerate(moves) if m["change"]["op"] == "play")
     steps = [row for row in moves[:started] if row["change"]["op"] == "scrub_to"]
     landings = [row for row in moves[:started] if row["change"]["op"] == "end_scrub"]

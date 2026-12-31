@@ -4,7 +4,6 @@ import { ChatHost, useChatDock } from "../room-chat-dock";
 import { jogLayer } from "../deck-order";
 import { AgentFlashes } from "../agent-flash";
 import {
-  type Song,
   cssSide,
   type Side,
   type Snapshot,
@@ -14,7 +13,8 @@ import {
   waveDeck,
 } from "../api";
 import { PlayheadGrip, Wave } from "../waves";
-import { Strip, deckLoad, owned } from "../deck";
+import { deckLoad, owned } from "../deck";
+import type { StripProps } from "../deck-state";
 import type { useExplorer } from "../explorer";
 import { Mixer } from "../mixer";
 import { useLayout } from "../layout";
@@ -57,14 +57,10 @@ type DeckProps = DeckLoading & {
   q: (side: Side) => boolean;
   replacement: ReturnType<typeof useLoads>["replacement"];
   editPage: (page: number) => void;
-  showTrackMenu: (target: {
-    deck: Side;
-    song: Song;
-    at: { x: number; y: number };
-  }) => void;
+  showTrackMenu: (target: { deck: Side; at: { x: number; y: number } }) => void;
 };
 
-export function deckColumn({
+export function deckStrips({
   s,
   songs,
   layout,
@@ -79,42 +75,35 @@ export function deckColumn({
   editPage,
   showTrackMenu,
 }: DeckProps) {
-  const review = s.review;
-  const deck = (i: Side) => (
-    <Strip
-      trackActions={(song, at) => showTrackMenu({ deck: i, song, at })}
-      key={(review?.key || "live") + i}
-      s={s}
-      i={i}
-      song={deckSong(i)}
-      songs={songs}
-      jumps={
-        s.pads.pages[i]
-          ? (lib.catalog?.jumps2 ?? alternateJumps)
-          : (lib.catalog?.jumps ?? standardJumps)
-      }
-      settings={(page) => {
-        editPage(page);
-        show("jumps");
-      }}
-      cues={() => {
-        if (songs[i]?.remote)
-          return complain("Cues need your own copy of this track");
-        show(("cues" + i) as Panel);
-      }}
-      edit={() => show(("edit" + i) as Panel)}
-      cue={cue}
-      layout={layout}
-      stacked={stacked}
-      load={loadTrack}
-      dropFiles={dropFiles}
-      canLoad={can(i)}
-      replacement={replacement(i)}
-      quant={!!q(i)}
-      setQuant={() => issue("midi_view", { side: i, quant: !q(i) })}
-    />
-  );
-  return deck;
+  return (i: Side): StripProps => ({
+    openMenu: (at) => showTrackMenu({ deck: i, at }),
+    s,
+    i,
+    song: deckSong(i),
+    songs,
+    jumps: s.pads.pages[i]
+      ? (lib.catalog?.jumps2 ?? alternateJumps)
+      : (lib.catalog?.jumps ?? standardJumps),
+    settings: (page) => {
+      editPage(page);
+      show("jumps");
+    },
+    cues: () => {
+      if (songs[i]?.remote)
+        return complain("Cues need your own copy of this track");
+      show(("cues" + i) as Panel);
+    },
+    edit: () => show(("edit" + i) as Panel),
+    cue,
+    layout,
+    stacked,
+    load: loadTrack,
+    dropFiles,
+    canLoad: can(i),
+    replacement: replacement(i),
+    quant: !!q(i),
+    setQuant: () => issue("midi_view", { side: i, quant: !q(i) }),
+  });
 }
 
 export function StackedWaves({
@@ -226,7 +215,7 @@ export function Workspace({
   order: Side[];
   mixer: ReturnType<typeof mixerCommands>;
   show: ShowPanel;
-  deck: ReturnType<typeof deckColumn>;
+  deck: (i: Side) => ReactNode;
   children: ReactNode;
   header: ReactNode;
   footer: ReactNode;

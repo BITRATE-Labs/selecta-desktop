@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { logText } from "./take-log.mjs";
 const dir = process.argv[2];
 const text = (p) => fs.readFileSync(path.join(dir, p), "utf8");
 const read = (p) => JSON.parse(text(p));
@@ -11,7 +12,7 @@ const fresh = read("fresh.json"),
   resume = read("resume.json");
 const start = Number(text("fresh-clock.txt"));
 const rows = (name) =>
-  text("Takes/" + fresh.saved.name + "/" + name + ".jsonl")
+  logText(path.join(dir, "Takes", fresh.saved.name, name + ".jsonl"))
     .trim()
     .split(/\r?\n/)
     .map((x) => JSON.parse(x));

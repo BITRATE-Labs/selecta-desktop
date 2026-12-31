@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Empty } from "./empty";
 import {
   appliedAccess,
   offeredTrack,
@@ -131,13 +132,11 @@ function Borrow({
       </p>
       <section className="sharingList">
         {error ? (
-          <p role="alert">
-            This list is unavailable. Check your friend’s access and try again.
-          </p>
+          <Empty state="failed" name="This list is unavailable" />
         ) : !page ? (
-          <p role="status">Checking tracks…</p>
+          <Empty state="busy" name="Loading tracks…" />
         ) : !page.tracks.length ? (
-          <p role="status">No tracks on this page.</p>
+          <Empty icon="song" name="No tracks" />
         ) : (
           page.tracks.map((track) => (
             <div className="sharingRow" key={track.copyId}>
@@ -263,13 +262,12 @@ export function FriendSharing({ back, close }: Navigation) {
         )}
       </div>
       {!session ? (
-        <p>Sign in with access to friends and Vault to manage sharing.</p>
+        <Empty icon="lock" name="No access to friends and Vault" />
       ) : !value ? (
-        <p role="status">
-          {problem
-            ? "Couldn’t check sharing. Refresh to try again."
-            : "Checking access…"}
-        </p>
+        <Empty
+          state={problem ? "failed" : "busy"}
+          name={problem ? "Couldn’t check sharing" : "Checking access…"}
+        />
       ) : (
         <>
           <p>
@@ -352,11 +350,10 @@ export function FriendSharing({ back, close }: Navigation) {
           </div>
           <section className="sharingList">
             {!visible?.length && (
-              <p>
-                {value.friends.length
-                  ? "No friends found."
-                  : "Add a friend to choose their access."}
-              </p>
+              <Empty
+                icon="people"
+                name={value.friends.length ? "No matches" : "No friends yet"}
+              />
             )}
             {visible?.map((f) => (
               <div key={f.memberId} className="sharingRow">

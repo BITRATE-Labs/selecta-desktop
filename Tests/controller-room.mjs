@@ -6,10 +6,12 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { expectedSource } from "./expected-source.mjs";
+import { logText } from "./take-log.mjs";
 const read = (...args) => fs.readFileSync(path.join(...args), "utf8").trim();
 const json = (...args) => JSON.parse(read(...args));
 const jsonl = (...args) =>
-  read(...args)
+  logText(path.join(...args))
+    .trim()
     .split(/\r?\n/)
     .map(JSON.parse);
 export function roomEvidence(root, app) {

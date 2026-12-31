@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { type Song, HZ, clock } from "./api";
 import { recoveryDeck } from "./deck-drop";
 import { displayKey, keyHint, tempo } from "./music";
@@ -98,7 +99,12 @@ export function OnlinePlaylists({ browser }: Props) {
           <Icon name="arrow" />
         </button>
       ))}
-      {!busy && !playlists?.rows.length && <p>No playlists found.</p>}
+      {!playlists?.rows.length &&
+        (busy ? (
+          <Empty state="busy" name="Loading playlists…" />
+        ) : (
+          <Empty icon="playlist" name="No playlists" />
+        ))}
       <Pager browser={browser} localPage={false} />
     </div>
   );
@@ -235,28 +241,30 @@ function EmptyTracks({ browser }: Props) {
   const problem = sync?.problems.find((p) => p.name === activeSource?.name);
 
   return (
-    <div className="bpEmpty">
-      <Icon name={tab === "search" ? "search" : "disc"} size={32} />
-
-      <h3>{noTracksLabel(browser, unread, !!problem)}</h3>
-      {unread ? (
-        problem && <p>{problem.message}</p>
-      ) : tab === "local" && !tracks.length ? (
-        <>
-          <button
-            disabled={busy || task?.active}
-            className="primary"
-            data-id="bp-music-folders"
-            onClick={() => showFolders(true)}
-          >
-            <Icon name="folder" />
-            Music folders…
-          </button>
-        </>
+    <Empty
+      icon={tab === "search" ? "search" : "disc"}
+      state={
+        unread && problem
+          ? "failed"
+          : tab === "local" && !tracks.length && sync?.running && "busy"
+      }
+      name={noTracksLabel(browser, unread, !!problem)}
+      note={unread && problem?.message}
+    >
+      {unread ? null : tab === "local" && !tracks.length ? (
+        <button
+          disabled={busy || task?.active}
+          className="primary"
+          data-id="bp-music-folders"
+          onClick={() => showFolders(true)}
+        >
+          <Icon name="folder" />
+          Music folders…
+        </button>
       ) : tab === "local" ? (
         <button onClick={reset}>Clear filters</button>
       ) : null}
-    </div>
+    </Empty>
   );
 }
 

@@ -4,8 +4,10 @@ pub mod automation;
 mod clock;
 pub mod excerpt;
 mod export;
+mod flac;
 mod history;
 mod live;
+pub mod pack;
 mod player;
 mod recorder;
 mod sparse;
@@ -14,6 +16,7 @@ use crate::mix::continuation::Pointer;
 use anyhow::{Context, Result, anyhow, ensure};
 pub use clock::{ClockWait, Playout, RoomClock};
 use crossbeam_channel::Sender;
+use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 pub use recorder::Recorder;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -27,7 +30,9 @@ use std::{
 /// From version 7 the writer joins level rows, writes nothing while nothing
 /// plays, and leaves out screens that only show the decks playing on.
 /// From version 8 Sync holds at any distance between two tempos.
-const REPLAY_VERSION: u32 = 9;
+/// Version 10 can have decks with a `match_gain`, which older apps ignore, and
+/// compresses the logs as they are written.
+const REPLAY_VERSION: u32 = 10;
 /// The most one WAV file holds, a little under 4 GiB.
 const PIECE_FRAMES: u64 = (u32::MAX as u64 - 4096) / 8;
 /// The longest a level row of sound lasts: 50 ms.
@@ -287,55 +292,84 @@ fn expand_legacy_row(row: &mut serde_json::Value) -> Result<()> {
 
 type KeepReading<'a> = Option<&'a (dyn Fn() -> bool + Sync)>;
 
-fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
-    lines_into(file, bytes, version, Vec::push, None)
+/// A log being written: rows of JSON, compressed as they come.
+type Log = BufWriter<GzEncoder<File>>;
+fn create_log(path: &Path) -> std::io::Result<Log> {
+    let file = GzEncoder::new(File::create(path)?, Compression::default());
+    Ok(BufWriter::with_capacity(128 << 10, file))
+}
+fn end_log(log: Log) -> std::io::Result<File> {
+    log.into_inner().map_err(|e| e.into_error())?.finish()
+}
+fn packed_name(name: &str) -> String {
+    format!("{name}.gz")
+}
+/// Up to a recovery checkpoint the stream is whole, but it has no end.
+struct Committed<R>(R);
+impl<R: Read> Read for Committed<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(out) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(0),
+            other => other,
+        }
+    }
+}
+/// A log of a recording, as text. Older versions wrote it uncompressed.
+/// `bytes` counts what is in the file.
+pub fn open_log(root: &Path, name: &str, bytes: u64) -> std::io::Result<Box<dyn Read>> {
+    match File::open(root.join(name)) {
+        Ok(file) => return Ok(Box::new(file.take(bytes))),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        Err(_) => {}
+    }
+    // Packing removes the text only once this one is in place, so look second.
+    let file = BufReader::new(File::open(root.join(packed_name(name)))?);
+    Ok(if bytes == u64::MAX {
+        Box::new(GzDecoder::new(file))
+    } else {
+        Box::new(Committed(GzDecoder::new(file.take(bytes))))
+    })
+}
+fn has_log(root: &Path, name: &str) -> bool {
+    root.join(name).is_file() || root.join(packed_name(name)).is_file()
+}
+
+fn lines<T: DeserializeOwned + Send>(
+    root: &Path,
+    name: &str,
+    bytes: u64,
+    version: u32,
+) -> Result<Vec<T>> {
+    lines_into(root, name, bytes, version, Vec::push, None)
 }
 /// `add` may join a row to the one before it, so that a long take from an
 /// older version never has to fit in memory row by row.
 fn lines_into<T: DeserializeOwned + Send>(
-    file: &Path,
+    root: &Path,
+    name: &str,
     bytes: u64,
     version: u32,
     add: fn(&mut Vec<T>, T),
     keep: KeepReading<'_>,
 ) -> Result<Vec<T>> {
-    use std::io::{Seek, SeekFrom};
-    let len = File::open(file)?.metadata()?.len().min(bytes);
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(if keep.is_some() { 2 } else { 6 })
-        .min(len.div_ceil(2 << 20) as usize)
-        .max(1);
-    // Each reader owns rows whose first byte falls in its partition. Finish
-    // the last row across a split, but never read past a recovery checkpoint.
-    let read = |i: usize| -> Result<Vec<T>> {
-        let start = len * i as u64 / workers as u64;
-        let end = len * (i + 1) as u64 / workers as u64;
-        let offset = start.saturating_sub(1);
-        let mut input = File::open(file)?;
-        input.seek(SeekFrom::Start(offset))?;
-        let mut reader = BufReader::with_capacity(128 << 10, input.take(len - offset));
-        let mut pos = offset;
-        if start > 0 {
-            pos += reader.skip_until(b'\n')? as u64;
-        }
+    const PART: u64 = 1 << 20;
+    let mut input = BufReader::with_capacity(128 << 10, open_log(root, name, bytes)?);
+    // Whole rows, about a megabyte at a time. Empty at the end.
+    let mut part = || -> Result<Vec<u8>> {
+        // The listener may already have closed a multi-gigabyte set.
+        ensure!(keep.is_none_or(|live| live()), "Recording closed");
+        let mut text = Vec::with_capacity(PART as usize + (16 << 10));
+        input.by_ref().take(PART).read_to_end(&mut text)?;
+        input.read_until(b'\n', &mut text)?;
+        Ok(text)
+    };
+    let parse = |text: &[u8]| -> Result<Vec<T>> {
         let mut rows = Vec::new();
-        let mut line = String::new();
-        let mut check = pos;
-        while pos < end {
-            // The listener may already have closed a multi-gigabyte set.
-            if pos >= check {
-                ensure!(keep.is_none_or(|live| live()), "Recording closed");
-                check = pos.saturating_add(1 << 20);
-            }
-            line.clear();
-            let count = reader.read_line(&mut line)?;
-            ensure!(count > 0, "Recording changed during replay load");
-            pos += count as u64;
+        for line in text.trim_ascii_end().split(|b| *b == b'\n') {
             let row = if version >= 6 {
-                serde_json::from_str(&line)?
+                serde_json::from_slice(line)?
             } else {
-                let mut row = serde_json::from_str(&line)?;
+                let mut row = serde_json::from_slice(line)?;
                 expand_legacy_row(&mut row)?;
                 serde_json::from_value(row)?
             };
@@ -343,15 +377,51 @@ fn lines_into<T: DeserializeOwned + Send>(
         }
         Ok(rows)
     };
-    if workers == 1 {
-        return read(0);
+    let first = part()?;
+    if first.is_empty() {
+        return Ok(Vec::new());
     }
+    if (first.len() as u64) < PART {
+        return parse(&first);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(if keep.is_some() { 2 } else { 5 });
     std::thread::scope(|scope| {
-        let parts: Vec<_> = (1..workers).map(|i| scope.spawn(move || read(i))).collect();
-        let mut rows = read(0)?;
-        for part in parts {
-            for row in part.join().map_err(|_| anyhow!("Replay reader failed"))?? {
-                add(&mut rows, row);
+        let (send, parts) = crossbeam_channel::bounded::<(usize, Vec<u8>)>(workers);
+        let readers: Vec<_> = (0..workers)
+            .map(|_| {
+                let parts = parts.clone();
+                scope.spawn(move || {
+                    let rows = parts.iter().map(|(i, text)| Ok((i, parse(&text)?)));
+                    rows.collect::<Result<Vec<_>>>()
+                })
+            })
+            .collect();
+        drop(parts);
+        let mut text = first;
+        let mut count = 0;
+        // Without a reader left, one of them has the error.
+        while !text.is_empty() && send.send((count, text)).is_ok() {
+            count += 1;
+            text = part()?;
+        }
+        drop(send);
+        let mut done = Vec::with_capacity(count);
+        for reader in readers {
+            done.extend(
+                reader
+                    .join()
+                    .map_err(|_| anyhow!("Replay reader failed"))??,
+            );
+        }
+        done.sort_unstable_by_key(|(i, _)| *i);
+        let mut rows = Vec::new();
+        for (_, part) in done {
+            if rows.is_empty() {
+                rows = part;
+            } else {
+                part.into_iter().for_each(|row| add(&mut rows, row));
             }
         }
         Ok(rows)
@@ -473,16 +543,29 @@ pub struct Player {
 
 #[test]
 fn parallel_log_preserves_order_and_checkpoint_boundary() {
-    let path = std::env::temp_dir().join(format!("selecta-log-{}.jsonl", std::process::id()));
-    let mut log = String::new();
+    let root = std::env::temp_dir().join(format!("selecta-log-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir(&root).unwrap();
+    let mut text = String::new();
     for i in 0..600_000 {
-        log.push_str(&format!("{i}\r\n"));
+        text.push_str(&format!("{i}\r\n"));
     }
-    let limit = log.len() as u64;
-    log.push_str("broken");
-    fs::write(&path, log).unwrap();
-    let values = lines::<usize>(&path, limit, 6).unwrap();
-    assert!(values.into_iter().eq(0..600_000));
-    assert!(lines::<usize>(&path, u64::MAX, 6).is_err());
-    fs::remove_file(path).unwrap();
+    let limit = text.len() as u64;
+    fs::write(root.join("old.jsonl"), text.clone() + "broken").unwrap();
+    let mut log = create_log(&root.join("new.jsonl.gz")).unwrap();
+    log.write_all(text.as_bytes()).unwrap();
+    log.flush().unwrap();
+    let packed = fs::metadata(root.join("new.jsonl.gz")).unwrap().len();
+    log.write_all(b"broken").unwrap();
+    end_log(log).unwrap();
+    for (name, limit) in [("old.jsonl", limit), ("new.jsonl", packed)] {
+        let values = lines::<usize>(&root, name, limit, 6).unwrap();
+        assert!(values.into_iter().eq(0..600_000), "{name}");
+        assert!(lines::<usize>(&root, name, u64::MAX, 6).is_err());
+    }
+    // A finished log that lost its end is damaged, not shorter.
+    let whole = fs::read(root.join("new.jsonl.gz")).unwrap();
+    fs::write(root.join("new.jsonl.gz"), &whole[..packed as usize]).unwrap();
+    assert!(lines::<usize>(&root, "new.jsonl", u64::MAX, 6).is_err());
+    fs::remove_dir_all(root).unwrap();
 }
