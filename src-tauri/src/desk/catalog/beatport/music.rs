@@ -111,7 +111,7 @@ impl Desk {
         let Mode::Active(s) = &*mode else {
             return false;
         };
-        if s.status.lock().role != Actor::Solo {
+        if s.status.lock().with_people() {
             return false;
         }
         let live = s.live.lock();

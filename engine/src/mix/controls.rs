@@ -246,7 +246,7 @@ impl Board {
             "Release Cue and the waveform first"
         );
         ensure!(
-            !d.playing || (m.value == 1. && who == Actor::Solo),
+            !d.playing || m.value == 1.,
             "Pause this deck before ejecting"
         );
         let rev = d.rev.checked_add(1).context("Deck revision exhausted")?;

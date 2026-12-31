@@ -296,6 +296,53 @@ fn a_load_opens_only_the_first_track_of_a_solo_desk() -> Result<()> {
 }
 
 #[test]
+fn an_eject_skips_the_question_until_another_dj_is_here() -> Result<()> {
+    use selecta_room::stage::{Access, Person};
+    let me = Actor::Dj(1);
+    let person = |role, access| Person {
+        role,
+        access,
+        ..Person::default()
+    };
+    let alone = vec![person(me, Access::Owner)];
+    let with = |role, access| [alone.clone(), vec![person(role, access)]].concat();
+    // Who is here, whether that is another DJ, whether it is anybody.
+    for (people, djs, anybody) in [
+        (vec![], false, true),
+        (alone.clone(), false, false),
+        (with(Actor::Dj(2), Access::Listener), false, true),
+        (with(Actor::Dj(2), Access::Member), true, true),
+    ] {
+        let core = ready();
+        let host = Host::default();
+        {
+            let mode = core.mode.lock();
+            let s = mode.session()?;
+            {
+                let deck = &mut s.live.lock().mix.board.decks[0];
+                deck.playing = true;
+                deck.owner = Some(me);
+            }
+            let mut status = s.status.lock();
+            status.role = me;
+            status.group.get_or_insert_default().people = people;
+            assert_eq!((status.with_djs(), status.with_people()), (djs, anybody));
+        }
+        let eject = Change::new(0, Op::Unload, 1.).on(&core.prepared(0)?);
+        let refused = |core: &Core| {
+            core.control(&host, eject)
+                .err()
+                .is_some_and(|e| e.to_string().contains("Pause this deck"))
+        };
+        assert!(refused(&core), "the DJ did not choose this");
+        core.preferences
+            .change(preferences::Choice::LiveEject, true);
+        assert_eq!(refused(&core), djs);
+    }
+    Ok(())
+}
+
+#[test]
 fn play_all_only_submits_paused_edits_owned_by_the_dj() -> Result<()> {
     let core = ready();
     let host = Host::default();

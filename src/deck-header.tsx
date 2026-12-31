@@ -28,6 +28,7 @@ import { here } from "./crate";
 import type { DeckState, StripProps } from "./deck-state";
 import type { gridReview } from "./grid-review";
 import { Icon } from "./icons";
+import { withDjs } from "./room-control";
 import { displayKey, keyHint, keyboardNotes, tempo } from "./music";
 import { gridHint } from "./room-cues";
 import { startRowDrag } from "./row-drag";
@@ -59,7 +60,6 @@ export function ejectWays(state: DeckState) {
     empty,
     d,
   } = state;
-  const room = s.room;
   // The open load prompt already decides about the playing track.
   const ejectBlocked = ejectBusy(state) || (d.playing && !!replacement);
   const ejectKey =
@@ -67,7 +67,7 @@ export function ejectWays(state: DeckState) {
     !s.review &&
     !ejectBlocked &&
     d.playing &&
-    !(room?.role === "solo" && s.deck_settings.live_eject)
+    !(s.deck_settings.live_eject && !withDjs(s.room))
       ? i + ":" + d.id + ":" + d.rev
       : undefined;
   // Stops first. The group command does both in one step, also in a room.

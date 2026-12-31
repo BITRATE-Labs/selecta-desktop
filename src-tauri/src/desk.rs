@@ -439,7 +439,7 @@ impl Desk {
             .try_lock_for(std::time::Duration::from_millis(100));
         room |= mode.is_none();
         if let Some(Ok(s)) = mode.as_ref().map(|m| m.session()) {
-            room |= s.status.lock().role != Actor::Solo;
+            room |= s.status.lock().with_people();
             let live = s.live.lock();
             if live.mix.board.decks.iter().any(|d| d.playing) {
                 found.push("a deck is playing");

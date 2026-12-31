@@ -109,9 +109,14 @@ test("confirmation captures exactly the playing decks and the current take", () 
     updateBlock({ ...s, importing: { active: true } }, false),
     /import/,
   );
-  for (const room of [{ role: "host" }, { role: "solo", group: {} }]) {
+  for (const room of [
+    { role: "host" },
+    { role: "dj-1", group: { people: [{ role: "dj-1" }, { role: "dj-2" }] } },
+  ]) {
     assert.match(updateBlock({ ...s, room }, false), /room/);
   }
+  const alone = { role: "dj-1", group: { people: [{ role: "dj-1" }] } };
+  assert.equal(updateBlock({ ...s, room: alone }, false), "");
 });
 
 test("an explicit Update prepares the reviewed release before restarting", async () => {

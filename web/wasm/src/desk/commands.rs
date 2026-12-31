@@ -109,10 +109,6 @@ impl Desk {
         );
         let mode = self.core.mode.lock();
         let session = mode.session()?;
-        ensure!(
-            session.status.lock().role == Actor::Solo,
-            "Leave the room to preview auto cues"
-        );
         if v["library"] == true {
             let clip = self.core.lib.load(preview.id)?;
             session.live.lock().listen_to_library_cue(preview, clip)?;

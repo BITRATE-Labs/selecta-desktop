@@ -8,6 +8,7 @@ import { VisualLayout } from "./visual-layout";
 import { ObsConnect, StreamAlert, useVisualsStatus } from "./obs-connect";
 import { BroadcastButton, StreamControls } from "./streaming";
 import { PerformancePrompt } from "./perform-live";
+import { PerformanceSetup } from "./performance-setup";
 import { browserStage } from "./stage-live-adapter";
 import { Destinations } from "./destinations";
 import { Icon } from "./icons";
@@ -468,6 +469,7 @@ export function Visuals({
   return (
     <>
       <PerformancePrompt />
+      <PerformanceSetup desk={desk} />
       <DeckMonitor desk={desk} output={output} host={monitorHost} />
       <OpenVisuals workspace={workspace} />
       {!open && workspace.lighting.on && (

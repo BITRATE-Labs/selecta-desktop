@@ -410,7 +410,7 @@ fn within(
 }
 
 impl Desk {
-    /// Playing, recording or in a room: copies slow down.
+    /// Playing, recording or with others in a room: copies slow down.
     fn in_a_set(&self) -> bool {
         if keeping_time_for_others() {
             return true;
@@ -418,7 +418,7 @@ impl Desk {
         let Mode::Active(s) = &*self.mode.lock() else {
             return false;
         };
-        if s.status.lock().role != Actor::Solo {
+        if s.status.lock().with_people() {
             return true;
         }
         let live = s.live.lock();

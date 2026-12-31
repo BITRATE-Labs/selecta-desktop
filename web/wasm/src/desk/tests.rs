@@ -511,11 +511,9 @@ fn recording_preview_never_follows_a_new_route_or_an_active_mix() {
     assert!(desk.preview_level(false) < 0.);
     desk.separate = false;
     assert!(desk.preview_level(true) < 0.);
-    desk.joining = Some(1);
-    assert!(desk.preview_level(false) < 0.);
-    desk.joining = None;
+    // A room changes nothing: only this browser hears it.
     desk.core.mode.lock().session().unwrap().status.lock().role = Actor::Host;
-    assert!(desk.preview_level(false) < 0.);
+    assert_eq!(desk.preview_level(false), 0.25);
 }
 
 #[test]

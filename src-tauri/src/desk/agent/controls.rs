@@ -71,7 +71,7 @@ macro_rules! descriptions {
 descriptions! {
     Select => (r("select", D, "load", None, "reject", true, "Load {id}. Prefer POST /load"), Some("load")),
     Unload => (r("unload", D, "press", Some((0., 1.)), "reject", true,
-        "Eject your deck, also in a room; 1 ejects a playing deck, solo only, if live eject is on"), Some("load")),
+        "Eject your deck, also in a room; 1 ejects a playing deck if live eject is on and no other DJ is here"), Some("load")),
     Ready => (r("ready", D, "frames", None, "reject", false,
         "Internal: the engine reports a decoded edit"), None),
     Claim => (r("claim", D, "press", None, "reject", false, "Deck handoff between DJs"), None),

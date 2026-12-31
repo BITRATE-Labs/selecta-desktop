@@ -105,7 +105,8 @@ impl Core {
         // Permission is for this explicit eject only. Loads, doubles,
         // MIDI and other peers still cannot replace a playing track.
         let current = s.planned().decks[m.side];
-        if !self.preferences.get().live_eject && m.replace_before != Some(current.rev) {
+        let skips = self.preferences.get().live_eject && !s.status.lock().with_djs();
+        if !skips && m.replace_before != Some(current.rev) {
             m.value = 0.;
         }
         ensure!(

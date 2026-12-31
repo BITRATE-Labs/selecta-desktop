@@ -7,7 +7,7 @@ import type { DeckState } from "./deck-state";
 import { Icon } from "./icons";
 import { CueButton } from "./mixer";
 import { phaseAt } from "./music";
-import { PassDeck } from "./pass-deck";
+import { PassDeck, showsOwner } from "./pass-deck";
 import { ChannelMeter } from "./widgets";
 
 function DropDistance({ d, drop }: { d: Deck; drop: number }) {
@@ -157,7 +157,7 @@ export function deckTiming(
       <DeckSilence s={s} i={i} />
       {dropCount(state)}
       {ready && d.has_grid !== false && beatPhase(d)}
-      {room && room.role !== "solo" && (
+      {showsOwner(room, d) && (
         <PassDeck key={d.id + "." + d.rev} i={i} room={room} d={d} />
       )}
       {!layout.mixer && (

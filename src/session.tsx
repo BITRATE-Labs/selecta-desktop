@@ -4,7 +4,7 @@ import { Activity, RoomHeader } from "./room-activity";
 import { JoinDecks } from "./room-deck-options";
 import { SaveStartupRoom } from "./startup-room";
 import { guestPreview, initialRoomVolume } from "./guest-preview";
-import { mayCloseRoom } from "./room-control";
+import { mayCloseRoom, withPeople } from "./room-control";
 import {
   desktopInvite,
   djLink,
@@ -517,9 +517,12 @@ export function RoomSetup({
     if (joining && r.online && r.group) close();
   }, [joining, r.online, r.group, close]);
   const tracks = !!pending?.decks.some(Boolean);
-  const partial = r.group?.decks.some(
-    (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
-  );
+  const company = withPeople(r);
+  const partial =
+    company &&
+    r.group?.decks.some(
+      (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
+    );
   async function enter(
     cmd: string,
     code = invite,
@@ -931,7 +934,7 @@ export function RoomSetup({
             </div>
           ) : (
             <div className="roomButtons actionBar">
-              {!confirmLeave && canClose && (
+              {!confirmLeave && canClose && company && (
                 <button
                   className="bare roomDanger"
                   data-id="close-room"

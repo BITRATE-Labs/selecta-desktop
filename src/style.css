@@ -710,21 +710,21 @@ header nav {
   position: relative;
   isolation: isolate;
   padding: 2px;
-  border-radius: 5px;
-  background: #0c1118;
-  box-shadow: inset 0 0 0 1px #343e4c;
+  border-radius: 7px;
+  background: var(--dark);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 .recordModes::before {
   content: "";
   position: absolute;
   inset: 2px 50% 2px 2px;
-  background: #1b393c;
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 1px #387271;
+  background: color-mix(in srgb, var(--ink) 30%, var(--dark));
+  border-radius: 5px;
   z-index: -1;
 }
 .recordModes[data-performance="true"]::before {
   transform: translateX(100%);
+  background: var(--accent);
 }
 @media (prefers-reduced-motion: no-preference) {
   .recordModes::before {
@@ -733,19 +733,25 @@ header nav {
 }
 .recordModes button {
   background: transparent;
-  color: var(--muted);
+  color: var(--ink);
   border: 0;
-  min-height: 24px;
+  min-height: 27px;
+  padding-inline: 11px;
+  font-weight: 650;
+}
+.recordModes[data-performance="true"] button {
+  color: var(--muted);
 }
 .recordModes button:hover {
-  color: white;
-  background: #ffffff0a;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
-.recordModes button[aria-pressed="true"] {
-  color: var(--accent);
+.recordModes[data-performance="true"] button[aria-pressed="true"] {
+  color: var(--desk-onAccent, #081711);
 }
 .recordModes small {
   display: none;
+  color: inherit;
   font-size: inherit;
 }
 .practiceTools {
@@ -753,6 +759,9 @@ header nav {
 }
 .practiceTools button.bare {
   padding-inline: 5px;
+}
+.practiceTools .performanceSetup {
+  gap: 5px;
 }
 .recordFlags {
   display: flex;

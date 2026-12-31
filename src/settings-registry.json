@@ -628,7 +628,7 @@
     "usage": true
   },
   "live_eject": {
-    "label": "Skip confirmation when ejecting a playing track (Solo)",
+    "label": "Skip confirmation when ejecting a playing track (no other DJ)",
     "words": "eject",
     "section": "decks",
     "advanced": true,

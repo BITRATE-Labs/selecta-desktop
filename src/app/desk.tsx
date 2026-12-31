@@ -230,7 +230,7 @@ export function App({
   } = useDeskView(s, lib);
   const { layout, patch, style, preset } = deskView;
   const prefs = usePreferences();
-  const profiles = useProfiles();
+  const profiles = useProfiles(s);
   const { customize, preferences, settings, setSettings, openSettings } = prefs;
   const selection = useDeckSelection(pairOptions);
   const { pair, editSample, editPage } = selection;

@@ -51,9 +51,8 @@ function previewRoute(snapshot: Snapshot) {
     !hasInputs(audio) &&
     !board.sampler?.mask &&
     board.decks.every((d) => !d.playing && !d.jog?.frames);
-  const solo = !snapshot.room || snapshot.room.role === "solo";
-  const available = solo && audio.running && (separate || idle);
-  return { solo, separate, available };
+  const available = audio.running && (separate || idle);
+  return { separate, available };
 }
 
 export function useMarkerAudition(
@@ -70,7 +69,7 @@ export function useMarkerAudition(
     cue_preview: playing,
   } = snapshot;
   const { id, rev } = file ?? board.decks[side];
-  const { solo, separate, available } = previewRoute(snapshot);
+  const { separate, available } = previewRoute(snapshot);
   const request = useRef(0);
   const [selected, select] = useState<{
     token: number;
@@ -149,11 +148,9 @@ export function useMarkerAudition(
     if (!e.repeat) control.current?.click();
   });
 
-  const unavailable = !solo
-    ? "Preview is available in solo mode"
-    : !audio.running
-      ? "Open an audio output to listen"
-      : "Use separate headphones to listen during a mix";
+  const unavailable = audio.running
+    ? "Use separate headphones to listen during a mix"
+    : "Open an audio output to listen";
   const previewButton = (
     <button
       type="button"

@@ -545,20 +545,24 @@ fn eject_is_explicit_owner_only_preserves_levels_and_cannot_target_a_newer_edit(
 }
 
 #[test]
-fn a_dj_in_a_room_ejects_only_their_own_paused_deck() {
+fn a_dj_in_a_room_ejects_only_their_own_deck() {
     let mut b = pair();
     b.decks[2].owner = Some(Actor::Dj(1));
     b.decks[2].playing = true;
     let live = Change::new(2, Op::Unload, 1.).on(&b.decks[2]);
-    assert!(b.apply(Actor::Dj(1), live).is_err(), "never a playing deck");
-    b.decks[2].playing = false;
     let eject = Change::new(2, Op::Unload, 0.).on(&b.decks[2]);
-    for other in [Actor::Dj(2), Actor::Solo] {
-        assert!(b.apply(other, eject).is_err());
-        assert!(b.apply_shared(other, eject).is_err());
+    assert!(b.apply(Actor::Dj(1), eject).is_err(), "it plays");
+    for playing in [true, false] {
+        b.decks[2].playing = playing;
+        for other in [Actor::Dj(2), Actor::Solo] {
+            assert!(b.apply(other, live).is_err());
+            assert!(b.apply_shared(other, live).is_err());
+        }
+        let mut b = b;
+        b.apply(Actor::Dj(1), if playing { live } else { eject })
+            .unwrap();
+        assert_eq!((b.decks[2].id, b.decks[2].owner), (Id::default(), None));
     }
-    b.apply(Actor::Dj(1), eject).unwrap();
-    assert_eq!((b.decks[2].id, b.decks[2].owner), (Id::default(), None));
 }
 
 #[test]

@@ -16,6 +16,7 @@ import { Icon } from "./icons";
 import { useBroadcastActive } from "./broadcast";
 import { restartWarning, updateButton } from "./shell-rules";
 import { acceptUpdate, localSession, updateBlock } from "./update-approval";
+import { inEmptyRoom, leaveAndRestart } from "./empty-room";
 import { Pop } from "./widgets";
 import "./updates.css";
 
@@ -195,11 +196,17 @@ function askAtLaunch(on: boolean) {
 }
 async function restart(
   digest: string,
+  s: Snapshot,
   endSession?: ReturnType<typeof localSession>,
 ) {
   put({ restarting: true, failure: undefined });
+  const start = (endSession?: ReturnType<typeof localSession>) =>
+    send("updates", { action: "restart", digest, endSession });
   try {
-    await send("updates", { action: "restart", digest, endSession });
+    // Leaving ends what plays, so only what the DJ confirmed may be playing.
+    if (inEmptyRoom(s.room) && sameSession(localSession(s), endSession))
+      await leaveAndRestart(start);
+    else await start(endSession);
     // The usual close path: the room clock guard and recording flush.
     await invoke("caption", { action: "close" });
   } catch (e) {
@@ -211,10 +218,15 @@ async function restart(
 }
 function useUpdateApproval(
   state: UpdateState | undefined,
+  s: Snapshot,
   quiet: boolean,
   blocked: boolean,
   close: () => void,
 ) {
+  const latest = useRef(s);
+  useEffect(() => {
+    latest.current = s;
+  });
   const [wanted, want] = useState(false);
   const [error, warn] = useState("");
   const approved = useRef(false);
@@ -240,7 +252,7 @@ function useUpdateApproval(
         duringSession,
         approved: () => (approved.current ? store.state : undefined),
         prepare: (digest) => run("prepare", { digest, duringSession }),
-        restart: () => restart(digest),
+        restart: () => restart(digest, latest.current),
       });
     } catch (e) {
       warn(String(e));
@@ -285,7 +297,7 @@ function useRestartNow(s: Snapshot, streaming: boolean | undefined) {
       const now = localSession(latest.current.s);
       if (updateBlock(latest.current.s, latest.current.streaming)) return;
       if (now && !sameSession(now, session)) ask(now);
-      else await restart(digest, now);
+      else await restart(digest, latest.current.s, now);
     } catch (e) {
       warn(String(e));
     } finally {
@@ -345,6 +357,7 @@ export function UpdateOffer({
   const block = updateBlock(s, streaming);
   const { wanted, error, update } = useUpdateApproval(
     state,
+    s,
     quiet,
     !!block,
     close,
@@ -419,7 +432,7 @@ export function UpdateOffer({
             data-agent-secret={confirm || undefined}
             disabled={busy || !!block}
             onClick={() =>
-              void (ready ? restart(digest, session) : update(!!session))
+              void (ready ? restart(digest, s, session) : update(!!session))
             }
           >
             {ready ? "Restart" : "Update"}

@@ -146,11 +146,10 @@ impl Desk {
             let cut: SampleCut = field(v, "cut")?;
             let separate: bool = field(v, "separate")?;
             ensure!(separate == self.separate, "Check the preview output again");
-            let solo = s.status.lock().role == Actor::Solo;
             let mut live = s.live.lock();
             ensure!(
-                separate || (solo && live.idle_for_preview()),
-                "Preview needs separate headphones while playing or in a room"
+                separate || live.idle_for_preview(),
+                "Preview needs separate headphones while playing"
             );
             live.audition = Some(Audition::new(source(cut.source)?, cut, separate)?);
             return Ok(json!(separate));

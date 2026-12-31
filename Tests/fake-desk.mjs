@@ -38,6 +38,7 @@ if(ask.has("fresh"))localStorage.clear();else {
  localStorage.setItem("selecta-setup-v1","done");
  if(!ask.has("features"))localStorage.setItem("selecta.feature.vault-sync-v1","done");
 }
+if(ask.has("firstset"))localStorage.removeItem("selecta-performance-setup-v1");else if(window===top)localStorage.setItem("selecta-performance-setup-v1","done");
 if(ask.has("name"))localStorage.setItem("selecta-room-name",ask.get("name"));
 if(ask.has("startroom"))localStorage.setItem("selecta-startup-room-v1",JSON.stringify({version:1,dj:"BASIC",name:"BASIC",listed:false,requests:true,autoApprove:false,openControl:false,reactions:true}));
 localStorage.setItem("selecta.text.v1",ask.get("text")??"100");

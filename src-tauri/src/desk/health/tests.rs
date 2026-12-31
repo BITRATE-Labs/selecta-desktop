@@ -251,6 +251,16 @@ fn space_backlog_battery_and_memory() {
         n.power.saver = true;
     };
     assert!(s.run(90, parked).is_empty());
+    let alone = |n: &mut Numbers| {
+        parked(n);
+        (n.online, n.alone) = (true, true);
+    };
+    assert!(s.run(90, alone).is_empty(), "nor in an empty room");
+    let company = |n: &mut Numbers| {
+        parked(n);
+        n.online = true;
+    };
+    assert!(!s.run(90, company).is_empty());
 }
 
 #[test]

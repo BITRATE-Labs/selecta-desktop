@@ -1,5 +1,5 @@
 import { Empty } from "./empty";
-import { mayEditMixer } from "./room-control";
+import { mayEditMixer, withPeople } from "./room-control";
 import { AutoGain } from "./auto-gain";
 import { Strip } from "./output-strip";
 export { Reduction, riderStatus } from "./output-strip";
@@ -20,7 +20,7 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
   const m = board.output;
   const master = tab === "master";
   const cueActive = monitoringCue(s);
-  const group = s.room?.group;
+  const company = withPeople(s.room);
   const blocked = master && !mayEditMixer(s);
   const disabled = !!s.review || !!blocked;
   const send = (op: string) => (value: number) =>
@@ -40,14 +40,14 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
         <Empty icon="mix" name="No master effects in this recording" />
       ) : (
         <>
-          {master && !s.review && (blocked || group) && (
+          {master && !s.review && (blocked || company) && (
             <p>
               {blocked
                 ? "Take a deck to adjust the room mix."
                 : "Everyone hears these changes."}
             </p>
           )}
-          {!master && !!group && (
+          {!master && company && (
             <p>Only you hear this {cueActive ? "headphone" : "speaker"} EQ.</p>
           )}
           <div className="soundStrip">

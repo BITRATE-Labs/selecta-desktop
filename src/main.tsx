@@ -5,6 +5,7 @@ import { DeskTheme } from "./theme";
 
 import { analyticsConfigured } from "./analytics-ui";
 import { openSharing } from "./sharing";
+import { showPerformanceSetup } from "./performance-stream";
 import { desktopSetup } from "./first-run";
 import {
   getSetting,
@@ -392,6 +393,14 @@ function sessionMenu(
       icon: "checkpoint",
       run: (gesture) =>
         recording.setPerformance(!recording.performance, gesture),
+      unavailable: !!review,
+    },
+    {
+      name: "Performance setup…",
+      find: "visuals stream go live obs spout",
+      hidden: !on("stage"),
+      icon: "checklist",
+      run: showPerformanceSetup,
       unavailable: !!review,
     },
     {

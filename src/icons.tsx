@@ -2,6 +2,8 @@
 import { memo } from "react";
 import { cuePaths } from "./cue-art";
 const paths = {
+  checklist:
+    "M2.5 6l2 2L8 4M2.5 13l2 2L8 11M2.5 20l2 2L8 18M12 6h9.5M12 13h9.5M12 20h9.5",
   compass:
     "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM16.5 7.5l-2.8 6.2-6.2 2.8 2.8-6.2Z",
   pencil: "M4 15.8 16.8 3l4.2 4.2L8.2 20 3 21ZM14 6l4 4",

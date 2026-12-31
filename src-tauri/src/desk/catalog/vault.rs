@@ -259,11 +259,11 @@ fn vault_name(entry: &Entry) -> String {
 }
 
 impl Desk {
-    /// Recording alone is normal idle operation. Give active decks and rooms priority.
+    /// Recording alone is normal idle operation. Give active decks and other people in a room priority.
     pub(in crate::desk) fn quiet(&self) -> bool {
         let mode = self.mode.lock();
         let Ok(s) = mode.session() else { return false };
-        if s.status.lock().role != Actor::Solo || selecta_room::stage::keeping_time_for_others() {
+        if s.status.lock().with_people() || selecta_room::stage::keeping_time_for_others() {
             return false;
         }
         let l = s.live.lock();

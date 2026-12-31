@@ -417,7 +417,7 @@ thread_local! {
 }
 
 #[test]
-fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> {
+fn an_unconfirmed_audio_switch_waits_for_decks_and_inputs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let desk = Desk::new(
         dir.path().join("Data"),
@@ -451,9 +451,9 @@ fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> 
         assert_eq!((check(true), check(false)), (automatic, true));
     }
     s.live.lock().recorder = None;
-    // Settings asks about sound only. A popup or Always also protects a room.
+    // A switch is only heard here. Another DJ's playing deck still counts.
     s.status.lock().role = Actor::Host;
-    assert!(!check(true) && check(false));
+    assert!(check(true) && check(false));
     s.status.lock().role = Actor::Solo;
     desk.audio.status.lock().choice.microphone = "Mic".into();
     assert!(check(true));

@@ -11,6 +11,8 @@ import {
   roleName,
 } from "../api";
 import { LiveFlag, RecordingMode } from "../recordings";
+import { showPerformanceSetup } from "../performance-stream";
+import { on } from "../flags";
 import { browserStreamPanel } from "../stream-platform";
 import { Icon } from "../icons";
 import { browserMusic } from "../browser-music";
@@ -270,6 +272,18 @@ function RecordMode({
                 <Icon name="eject" size={17} />
               </button>
             </>
+          )}
+          {recording.performance && on("stage") && (
+            <button
+              className="bare performanceSetup"
+              data-id="performance-setup"
+              aria-label="Performance setup"
+              data-hint="Performance setup"
+              onClick={showPerformanceSetup}
+            >
+              <Icon name="checklist" size={16} />
+              <span>Setup</span>
+            </button>
           )}
         </div>
       )}

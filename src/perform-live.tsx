@@ -120,7 +120,7 @@ function GoLive({ choice }: { choice: Prompt }) {
         <p className="castDetail">
           {choice.detail ?? "Stream your master mix and current picture."}
         </p>
-        {!choice.once && (
+        {!choice.once && !choice.always && (
           <label className="check">
             <input
               data-id="cast-always"

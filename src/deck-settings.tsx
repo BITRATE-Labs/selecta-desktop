@@ -112,7 +112,7 @@ export function DeckAdvanced({ settings }: { settings: DeckSettings }) {
   return (
     <div className="deckDefaults">
       <label>
-        Skip confirmation when ejecting a playing track (Solo)
+        Skip confirmation when ejecting a playing track (no other DJ)
         <input
           data-id="live-eject"
           type="checkbox"

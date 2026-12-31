@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { act, slide, type Levels, type MasterBus, type Snapshot } from "./api";
+import { withPeople } from "./room-control";
 import { Icon } from "./icons";
 import { Amount, AutoGainMeter, riderStatus, Strip } from "./output-strip";
 
@@ -460,7 +461,7 @@ export function AutoGain({
               {...chain}
               confirm={confirm}
               ask={ask}
-              group={!!s.room?.group}
+              group={withPeople(s.room)}
             />
           </div>
           <div>
