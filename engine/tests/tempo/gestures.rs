@@ -431,3 +431,25 @@ fn parked_cues_are_safe_and_a_lost_drag_expires_at_the_same_sample() {
     b.apply(Actor::Solo, Change::new(2, Op::Scrub, -7.).on(&b.decks[2]))
         .unwrap();
 }
+
+#[test]
+fn letting_go_of_a_slow_turn_does_not_hold_the_record() {
+    let mut b = Board::default();
+    load(&mut b, 0, 174., false);
+    act(&mut b, 0, Op::Play, 1.);
+    act(&mut b, 0, Op::Touch, 1.);
+    let held = b.decks[0].pos;
+    let mut turn = Change::new(0, Op::Wheel, 120.).on(&b.decks[0]);
+    for glide in [0, 1199, 19201] {
+        turn.glide = Some(glide);
+        assert!(b.apply(Actor::Solo, turn).is_err());
+    }
+    turn.glide = Some(19_200);
+    b.apply(Actor::Solo, turn).unwrap();
+    b.advance(9_600);
+    assert!((b.decks[0].pos - held - 60.).abs() < 0.01);
+    act(&mut b, 0, Op::Touch, 0.);
+    b.advance(1_200);
+    assert!((b.decks[0].pos - held - 120.).abs() < 0.01);
+    assert!(!b.decks[0].jog.moving() && b.speed(0) == 1.);
+}

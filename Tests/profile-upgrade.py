@@ -97,6 +97,9 @@ def main():
                 "levels.jsonl",
                 "moves.jsonl",
                 "display.jsonl",
+                "levels.jsonl.gz",
+                "moves.jsonl.gz",
+                "display.jsonl.gz",
                 "master.wav",
             )
         }

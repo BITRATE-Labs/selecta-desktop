@@ -1,0 +1,91 @@
+/* Never over a deck: at the bottom of the library, oldest request lowest so
+   that the next one does not move it. */
+.joinRequests {
+  position: absolute;
+  z-index: 20;
+  right: 46px;
+  bottom: 10px;
+  width: min(520px, calc(100% - 56px));
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: #16222d;
+  box-shadow: 0 5px 18px #0008;
+  color: #f0f6fa;
+}
+.joinRequests li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 6px 10px;
+}
+.joinRequests li + li {
+  border-top: 1px solid #ffffff1f;
+}
+.joinRequests .djAvatar {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+.joinRequests .joinText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.joinRequests button {
+  flex: none;
+}
+.joinRequests li.joinMore {
+  min-height: 0;
+  color: var(--muted);
+}
+/* The decks have the whole window. The title bar is the only place left. */
+.joinRequests[data-bar] {
+  position: fixed;
+  top: 0;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  width: min(520px, calc(100vw - 320px));
+  max-height: none;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: row-reverse;
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+.joinRequests[data-bar] li {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: calc(var(--bar) - 1px);
+  padding-block: 2px;
+}
+.joinRequests[data-bar] li + li {
+  border: 0;
+}
+.joinRequests[data-bar] li.joinMore {
+  flex: none;
+  white-space: nowrap;
+}
+body:has(.workspaceBody > .crate:not(.away)):not(:has(main.mapping))
+  .joinRequests[data-bar] {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .joinRequests {
+    animation: joinRequestsIn 0.18s ease-out;
+  }
+  @keyframes joinRequestsIn {
+    from {
+      opacity: 0;
+    }
+  }
+}

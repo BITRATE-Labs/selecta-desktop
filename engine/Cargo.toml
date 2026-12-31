@@ -10,6 +10,7 @@ sha2.workspace = true
 hex.workspace = true
 base64 = "0.23"
 hound.workspace = true
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 rustfft = { version = "6.4.1", default-features = false, features = ["sse"] }
 crossbeam-channel.workspace = true
 anyhow.workspace = true

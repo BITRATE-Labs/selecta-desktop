@@ -12,7 +12,6 @@ const scene =
   mock +
   `
 snap.room.online=true;
-snap.deck_settings.solo_fader=true;
 const b=snap.view.board;
 b.decks[0].fader=.28;
 window.auto=()=>document.querySelector('footer [data-id=autoplay]');
@@ -23,7 +22,7 @@ window.moves=[];
 window.controls=op=>moves.filter(c=>c.op===op);
 window.land=(index=0)=>{
  const {side,id}=controls("select")[index], d=b.decks[side];
- Object.assign(d,{id,owner:"solo",pos:0,length:48000*160,starts:0,rev:d.rev+2,playing:false});
+ Object.assign(d,{id,owner:snap.room.role,pos:0,length:48000*160,starts:0,rev:d.rev+2,playing:false});
  snap.token++;
 };
 window.nextMode=mode=>document.querySelector('[data-id=toolbar-'+mode+']').click();
@@ -74,9 +73,7 @@ try {
   await e("land()");
   await until('controls("play").length===1');
   const play = await e('controls("play")[0]');
-  assert.ok(
-    play.play_if_idle && play.solo_fader && play.rev === 3 && play.side === 0,
-  );
+  assert.ok(play.play_if_idle && play.rev === 3 && play.side === 0);
   assert.equal(play.id, await e('controls("select")[0].id'));
   await select(1);
   // Live Load mutes only when alignment succeeds (see smart-load-view).
@@ -137,6 +134,25 @@ try {
   await open();
   await e("snap.view.phones.cue[0]=true;snap.token++");
   await delay(220);
+  await select();
+  await e("land()");
+  await quiet();
+  // The same alone in a room, and off once another DJ is there.
+  const room = async () => {
+    await open();
+    await e(
+      "joinRoom();snap.room.group.people.pop();b.decks.forEach(d=>{d.owner=null;d.rev=1});snap.token++",
+    );
+    await until("snap.room.role==='dj-1' && !auto().disabled");
+  };
+  await room();
+  await select();
+  await e("land()");
+  await until('controls("play").length===1');
+  assert.ok(await e('controls("play")[0].play_if_idle'));
+  await open();
+  await e("joinRoom();b.decks.forEach(d=>{d.owner=null;d.rev=1});snap.token++");
+  await until("snap.room.role==='dj-1' && auto().disabled");
   await select();
   await e("land()");
   await quiet();

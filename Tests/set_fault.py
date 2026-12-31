@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+from take_log import log_rows
 
 
 def read(path):
@@ -29,12 +30,11 @@ def inspect_case(folder, case):
     zero = case.get("zero")
     moves = take / "moves.jsonl"
     plays = []
-    if moves.is_file():
-        with moves.open(encoding="utf-8") as events:
-            plays = [
-                event for event in map(json.loads, events)
-                if event.get("change", {}).get("op") == "play"
-            ]
+    if moves.with_name("moves.jsonl.gz").is_file():
+        plays = [
+            event for event in log_rows(moves)
+            if event.get("change", {}).get("op") == "play"
+        ]
     if plays:
         zero = plays[0]["at"]
 

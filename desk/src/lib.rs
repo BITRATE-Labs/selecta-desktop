@@ -155,13 +155,19 @@ pub fn field<T: DeserializeOwned>(v: &Value, name: &str) -> Result<T> {
 }
 
 /// Both clients submit the same one-use decision when the supplier is another DJ.
-pub fn request_shared_track(s: &Session, owner: Actor, v: &Value) -> Result<usize> {
+pub fn request_shared_track(
+    s: &Session,
+    owner: Actor,
+    v: &Value,
+    match_loudness: bool,
+) -> Result<usize> {
     let side = field(v, "side")?;
     s.request_library_track(
         owner,
         side,
         field(v, "id")?,
         serde_json::from_value(v["replace"].clone())?,
+        match_loudness,
     )?;
     Ok(side)
 }
@@ -271,6 +277,9 @@ pub struct Pads {
     pub last_color_fx: ColorFx,
     #[serde(skip)]
     pub owners: [u8; DECKS],
+    /// The pad each deck pressed last, and when.
+    #[serde(skip)]
+    pub pressed: [Option<(usize, std::time::Instant)>; DECKS],
 }
 
 /// This computer's speaker level, ramped over 5 ms so a change never clicks.
@@ -331,8 +340,8 @@ pub trait Platform {
     }
     /// An explicit load replaces a pending check.
     fn settle(&self, _side: usize) {}
-    /// Any connected channel fader takes priority over software assistance.
-    fn has_channel_fader(&self) -> bool {
+    /// A connected controller sets this deck's channel fader.
+    fn has_channel_fader(&self, _side: usize) -> bool {
         false
     }
     /// This deck plays a switched-on line input instead of a file.

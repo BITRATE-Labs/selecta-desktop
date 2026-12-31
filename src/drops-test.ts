@@ -50,7 +50,7 @@ export async function testDrops(
       "playlist with " + ids.length + " tracks",
     );
 
-  await target("library", ".emptyLibrary");
+  await target("library", ".trackFooter .emptyState");
   const first = find(await tracks(1), "Alpha.wav");
   await send("playlist", { action: "create", name: "Friday", id: first });
   const key = (await order([first])).key;

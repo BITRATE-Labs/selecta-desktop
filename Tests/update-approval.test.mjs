@@ -103,15 +103,20 @@ test("confirmation captures exactly the playing decks and the current take", () 
     assert.deepEqual(localSession(s).recording, ["take-1", automatic]);
   }
   assert.match(updateBlock(s), /stream status/);
-  assert.match(updateBlock(s, true), /VRCDN/);
+  assert.match(updateBlock(s, true), /Stop the stream/);
   assert.match(updateBlock({ ...s, review: {} }, false), /decks/);
   assert.match(
     updateBlock({ ...s, importing: { active: true } }, false),
     /import/,
   );
-  for (const room of [{ role: "host" }, { role: "solo", group: {} }]) {
+  for (const room of [
+    { role: "host" },
+    { role: "dj-1", group: { people: [{ role: "dj-1" }, { role: "dj-2" }] } },
+  ]) {
     assert.match(updateBlock({ ...s, room }, false), /room/);
   }
+  const alone = { role: "dj-1", group: { people: [{ role: "dj-1" }] } };
+  assert.equal(updateBlock({ ...s, room: alone }, false), "");
 });
 
 test("an explicit Update prepares the reviewed release before restarting", async () => {

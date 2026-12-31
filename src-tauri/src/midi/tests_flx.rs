@@ -607,11 +607,9 @@ fn an_external_strip_owns_its_meter_until_usb_returns() {
 fn state_reply_sets_switches_selectors_and_faders_without_pressing_anything() {
     assert_eq!(
         Model::Flx10.state_request(),
-        Some(
-            &[
-                0xf0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x01, 0x00, 0x03, 0x01, 0xf7
-            ][..]
-        )
+        [[
+            0xf0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x01, 0x00, 0x03, 0x01, 0xf7
+        ]]
     );
     let mut s = registered();
     let mut got = BTreeMap::new();

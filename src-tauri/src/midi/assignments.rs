@@ -171,8 +171,15 @@ impl Midi {
         Ok(())
     }
 
-    fn follow_load(&self, desk: &Desk, mut next: Routing, v: &Value) -> Result<()> {
+    fn follow_load(
+        &self,
+        desk: &Desk,
+        mut next: Routing,
+        model: Option<Model>,
+        v: &Value,
+    ) -> Result<()> {
         if let Some(h) = next.follow(
+            model,
             serde_json::from_value(v["side"].clone())?,
             serde_json::from_value(v["deck"].clone())?,
             serde_json::from_value(v["from"].clone())?,
@@ -201,7 +208,7 @@ impl Midi {
             Some("assign" | "reset") => {
                 self.save_assignment(desk, next, device.map(|d| d.model), v)?
             }
-            Some("follow") => self.follow_load(desk, next, v)?,
+            Some("follow") => self.follow_load(desk, next, device.map(|d| d.model), v)?,
             Some("select" | "next") => {
                 let side = serde_json::from_value(v["side"].clone())?;
                 let number = if v["action"] == "select" {

@@ -26,7 +26,7 @@ export function stageable(song: Song | undefined): song is Song {
     !song.supplier
   );
 }
-function channel(state: State, i: Side) {
+export function channel(state: State, i: Side) {
   const b = state.s.view.board,
     d = b.decks[i];
   requireThat(

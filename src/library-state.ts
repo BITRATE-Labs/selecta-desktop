@@ -16,6 +16,7 @@ import {
   type KeyMode as RankingMode,
   type HistoryFilter,
 } from "./discovery";
+import type { Fit, Hand } from "./auto-panes";
 import { displayKey } from "./music";
 import type { KeyMode } from "./master-filters";
 import { automaticField } from "./column-fit";
@@ -27,11 +28,14 @@ import { localStorage } from "./window-storage";
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
 export const paneIndices = [0, 1, 2, 3] as const;
 export type Split = (typeof splits)[number];
+/** `fit` lets the space decide. */
+export type PaneLayout = Split | "fit";
 export const splitNames = {
   one: "One pane",
   splitX: "Side by side",
   splitY: "Top and bottom",
   quad: "Four panes",
+  fit: "Auto",
 };
 export const paneCount = { one: 1, splitX: 2, splitY: 2, quad: 4 };
 const windowState = storage + ".state";
@@ -100,12 +104,15 @@ const empty = (identity: number): Shelf => ({
   folds: {},
   calm: false,
 });
-type State = {
+export type State = {
   mode: Split;
   active: number;
   panes: Shelf[];
   col: number;
   row: number;
+  /** What Auto shows now, while it is on. */
+  fit?: Fit;
+  hand?: Hand;
 };
 
 function restoreFilters(d: Shelf, p: Shelf) {
@@ -161,9 +168,33 @@ function restorePane(p: Shelf, identity: number) {
     : empty(identity);
 }
 
+const validPanes = (v: unknown) =>
+  Array.isArray(v) &&
+  v.length > 0 &&
+  new Set(v).size === v.length &&
+  v.every((n) => paneIndices.includes(n));
+function restoreAuto({ fit, hand }: State): Pick<State, "fit" | "hand"> {
+  return {
+    fit:
+      fit &&
+      splits.includes(fit.space) &&
+      splits.includes(fit.mode) &&
+      validPanes(fit.shown)
+        ? fit
+        : undefined,
+    hand: Object.fromEntries(
+      Object.entries(hand ?? {}).filter(
+        ([space, panes]) =>
+          splits.some((s) => s === space) && validPanes(panes),
+      ),
+    ),
+  };
+}
+
 export function read(): State {
+  const layout = getSetting("browse.split") as PaneLayout;
   const fresh: State = {
-    mode: getSetting("browse.split") as Split,
+    mode: layout === "fit" ? "splitX" : layout,
     active: 0,
     panes: paneIndices.map((i) =>
       i === 1
@@ -200,12 +231,7 @@ export function read(): State {
     const panes = v.panes.map((p, i) =>
       restorePane(p, identities ? p.identity : i),
     );
-    return {
-      ...v,
-      mode: fresh.mode,
-      active: Math.min(v.active, paneCount[fresh.mode] - 1),
-      panes,
-    };
+    return { ...v, ...restoreAuto(v), mode: fresh.mode, panes };
   } catch {
     return fresh;
   }
@@ -235,6 +261,8 @@ export function useSavePanes(state: State) {
             col: state.col,
             row: state.row,
             active: state.active,
+            fit: state.fit,
+            hand: state.hand,
             panes: panes.map((p) => ({
               ...p,
               columns: undefined,

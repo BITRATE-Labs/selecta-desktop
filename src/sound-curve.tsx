@@ -85,6 +85,11 @@ function subscribe(bus: Bus, target: Target) {
   };
 }
 
+/** Height for a change in dB. It eases off toward the edge of the graph, where
+ * loud music already sits, and never crosses it. */
+const reach = (db: number, room: number) =>
+  room > 0 ? room * (1 - Math.exp((-3.5 * db) / room)) : 0;
+
 function runSpectrum(bus: Bus, targets: Set<Target>) {
   let active = true;
   let timer: number;
@@ -131,8 +136,10 @@ function runSpectrum(bus: Bus, targets: Set<Target>) {
         adjust(lift, i, up);
         adjust(cut, i, down);
       }
-      upPath = trace((i) => Math.max(0, height(i) - lift[i] * 3.5));
-      downPath = trace((i) => Math.min(100, height(i) + cut[i] * 3.5));
+      // The curve is the result. Show where each band came from: up from
+      // below where it was lifted, down from above where it was cut.
+      upPath = trace((i) => height(i) + reach(lift[i], 100 - height(i)));
+      downPath = trace((i) => height(i) - reach(cut[i], height(i)));
     } else {
       lift.fill(0);
       cut.fill(0);

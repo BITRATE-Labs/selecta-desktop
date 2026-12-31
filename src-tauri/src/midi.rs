@@ -8,11 +8,15 @@ pub mod feedback;
 pub mod flx10;
 mod flx4;
 mod flx6;
+mod kontrol;
+mod numark;
 mod profile;
 #[cfg(test)]
 mod tests_ddj;
 #[cfg(test)]
 mod tests_denon;
+#[cfg(test)]
+mod tests_numark;
 #[cfg(test)]
 mod tests_xdj_az;
 mod xdj_az;
@@ -52,6 +56,7 @@ pub(crate) fn deck_side(side: &str) -> Option<usize> {
 
 mod packet;
 mod pickup;
+pub(crate) use learn::actions;
 pub use packet::{Gesture, Key};
 pub(crate) use pickup::{board_axis, local_axis};
 #[derive(Default, Serialize)]
@@ -276,6 +281,9 @@ pub struct Midi {
     trace: Mutex<trace::Monitor>,
     /// When a controller screen last asked for news.
     asked: Mutex<Instant>,
+    /// A new session starts with its own mixer. The controller's positions
+    /// from before went into the old one, so they are asked for again.
+    unread: std::sync::atomic::AtomicBool,
     guard: Mutex<()>,
     navigation: Mutex<VecDeque<(Instant, Nav)>>,
     // Serializes dispatch and marks the earliest callback allowed in this mode.
@@ -333,6 +341,7 @@ impl Midi {
             check: Mutex::default(),
             trace: Mutex::default(),
             asked: Mutex::new(Instant::now()),
+            unread: false.into(),
             guard: Mutex::default(),
             navigation: Mutex::default(),
             serial: Mutex::new(Instant::now()),
