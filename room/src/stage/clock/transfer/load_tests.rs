@@ -511,3 +511,44 @@ fn a_superseded_preview_cannot_prepare_the_next_track() -> Result<()> {
     assert_eq!(c.board.decks[1].id, Id([92; 32]));
     Ok(())
 }
+
+#[test]
+fn a_closed_fader_rises_only_in_a_silent_room_and_every_engine_agrees() -> Result<()> {
+    let mut c = room();
+    for (who, side, stamp) in [(OWNER, 0, 41), (FRIEND, 1, 42)] {
+        let key = select(&mut c, who, side, stamp)?;
+        publish(&mut c, key, 0..12)?;
+    }
+    act(&mut c, FRIEND, 1, Op::Fader, 0.)?;
+    let key = select(&mut c, FRIEND, 1, 43)?;
+    publish(&mut c, key, 0..12)?;
+    let start = |c: &mut Clock| {
+        let mut m = Change::new(1, Op::Play, 0.).on(&c.board.decks[1]);
+        m.solo_fader = true;
+        let ticket = c.participants[&FRIEND].ticket + 1;
+        c.command(
+            FRIEND,
+            Msg::Action {
+                m: Box::new(m),
+                card: None,
+                ticket,
+            },
+        )
+    };
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    start(&mut c)?;
+    assert!(c.board.decks[1].playing && c.board.decks[1].fader == 0.);
+    act(&mut c, FRIEND, 1, Op::Pause, 0.)?;
+    act(&mut c, OWNER, 0, Op::Pause, 0.)?;
+    let mut peer = c.board;
+    start(&mut c)?;
+    assert_eq!(c.board.decks[1].fader, 1.);
+    // The move travels as sent. A peer that replays it gets the same mix.
+    let last = c.journal.back().unwrap().event;
+    peer.apply(
+        last.who,
+        serde_json::from_value(serde_json::to_value(last.change)?)?,
+    )?;
+    assert_eq!(peer, last.board);
+    Ok(())
+}

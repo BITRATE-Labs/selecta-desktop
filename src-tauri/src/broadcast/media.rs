@@ -26,7 +26,7 @@ pub(super) struct Clock {
     offset: f64,
 }
 impl Clock {
-    fn audio(&mut self, now: Instant) {
+    pub fn audio(&mut self, now: Instant) {
         if let Some(at) = self.at
             && now - at >= TICK
         {
@@ -74,6 +74,25 @@ impl Clock {
         self.last = Some((page_ms, ts));
         (ts, reset)
     }
+    /// The time of a picture that did not come from the page.
+    pub fn still(&mut self, now: Instant) -> u64 {
+        let ts = self.stream_ms(now).round() as u64;
+        let Some((_, last)) = &mut self.last else {
+            return ts;
+        };
+        *last = ts.max(*last);
+        *last
+    }
+}
+
+/// A keyframe that is sent again. Its delimiter tells a decoder that this is
+/// the next picture and not another part of the same one.
+pub(super) fn again(key: &[u8]) -> Vec<u8> {
+    const DELIMITER: &[u8] = &[0, 0, 0, 2, 9, 0x10];
+    if key.get(4).is_some_and(|nal| nal & 31 == 9) {
+        return key.to_vec();
+    }
+    [DELIMITER, key].concat()
 }
 
 pub(super) struct Packet {
@@ -350,6 +369,9 @@ pub(super) fn encode(outputs: &[Arc<Shared>], rx: Receiver<Block>) -> anyhow::Re
         }
         if let Some(block) = &block {
             audio.feed(outputs, now, Some(block))?;
+        }
+        for shared in outputs {
+            shared.keep_picture(now);
         }
     }
     Ok(())

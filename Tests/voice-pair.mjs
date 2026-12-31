@@ -165,7 +165,10 @@ async function open(name, seed) {
     const { data } = await call("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(shots, file + ".png"), Buffer.from(data, "base64"));
   };
-  await until("library", `!!document.querySelector(".emptyLibrary,.song")`);
+  await until(
+    "library",
+    `!!document.querySelector(".trackFooter .emptyState,.song")`,
+  );
   return { name, root, child, call, evaluate, send, until, press, shot, logs };
 }
 const results = {};

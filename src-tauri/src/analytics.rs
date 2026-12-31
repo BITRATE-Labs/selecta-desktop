@@ -65,6 +65,15 @@ fn project() -> Option<(&'static str, &'static str)> {
     let token = option_env!("VITE_SELECTA_POSTHOG_TOKEN")?;
     (token.starts_with("phc_") && opaque(token)).then_some((host, token))
 }
+/// The desk and its window each need the project, and get it separately.
+pub(crate) fn built_in() -> bool {
+    project().is_some_and(|(_, token)| {
+        crate::updates::bundled(|_, text| {
+            text.windows(token.len())
+                .any(|part| part == token.as_bytes())
+        })
+    })
+}
 fn opaque(s: &str) -> bool {
     (16..=150).contains(&s.len())
         && s.bytes()

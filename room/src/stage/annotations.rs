@@ -34,6 +34,9 @@ pub enum Annotation {
     Drawing {
         places: Vec<(u32, u16, u16)>,
         points: Vec<(i16, i16)>,
+        // How long the pen took from the point before, in ms. A temporary
+        // stroke leaves again at this pace. The pen shortens its pauses.
+        times: Vec<u16>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pinned: bool,
     },
@@ -95,7 +98,16 @@ impl Annotation {
                 include_pinned,
             } => *all || !include_pinned,
             Self::Dismiss { id } | Self::SetPin { id, .. } | Self::DeleteChat { id } => *id > 0,
-            Self::Drawing { places, points, .. } => valid_stroke(places, points),
+            Self::Drawing {
+                places,
+                points,
+                times,
+                ..
+            } => {
+                valid_stroke(places, points)
+                    && times.len() == points.len()
+                    && times.iter().map(|t| u32::from(*t)).sum::<u32>() <= MAX_LEAVING
+            }
             Self::Note { text, places, .. } => anchored(places) && valid_text(text),
             Self::Ping { places } => anchored(places),
             Self::Chat { text } => valid_text(text),
@@ -126,6 +138,12 @@ fn valid_stroke(places: &[(u32, u16, u16)], points: &[(i16, i16)]) -> bool {
 
 /// Enough for one stroke with some sixty turns. src/pen-stroke.ts sends no more.
 pub(super) const MAX_POINTS: usize = 384;
+/// A stroke rests this long, then leaves within `MAX_LEAVING` ms. The same
+/// numbers are in src/ink-leaving.ts.
+const REST: f64 = 2500.;
+const MAX_LEAVING: u32 = 4000;
+/// For the desks to finish. They take the end of a stroke away themselves.
+const GRACE: f64 = 800.;
 pub(super) const MAX_CHAT: usize = 24;
 pub(super) const MAX_PINS: usize = 24;
 pub(super) const PINS_PER_DJ: usize = 12;
@@ -172,10 +190,7 @@ impl RoomMessage {
     // The room clock owns expiry. Unnumbered events from an older clock
     // still use the local timer. A received snapshot never starts one.
     pub(super) fn visible(&self, now: f64) -> bool {
-        self.message.pinned()
-            || self
-                .seen_ms
-                .is_none_or(|t| now - t < if self.message.drawing() { 4500. } else { 7000. })
+        self.message.pinned() || self.seen_ms.is_none_or(|t| now - t < 7000.)
     }
 
     pub(super) fn append(self, list: &mut VecDeque<Self>) {
@@ -203,6 +218,34 @@ impl RoomMessage {
         }
         list.push_back(self);
     }
+}
+
+/// When each mark has gone. A stroke that follows while the one before still
+/// rests belongs to the same drawing, which leaves in reverse order.
+pub(super) fn gone_at(marks: &VecDeque<RoomMessage>) -> Vec<Option<f64>> {
+    let mut later: HashMap<Actor, (f64, f64)> = HashMap::new();
+    let mut ends = vec![None; marks.len()];
+    for (i, mark) in marks.iter().enumerate().rev() {
+        let Some(seen) = mark.seen_ms else { continue };
+        ends[i] = match &mark.message {
+            Annotation::Drawing {
+                times,
+                pinned: false,
+                ..
+            } => {
+                let start = later
+                    .get(&mark.role)
+                    .filter(|(next, _)| *next < seen + REST)
+                    .map_or(seen + REST, |(_, end)| *end);
+                let end = start + times.iter().map(|t| f64::from(*t)).sum::<f64>();
+                later.insert(mark.role, (seen, end));
+                Some(end + GRACE)
+            }
+            message if message.pinned() => None,
+            _ => Some(seen + 7000.),
+        };
+    }
+    ends
 }
 
 impl View {
@@ -321,6 +364,7 @@ mod tests {
         let stroke = |n, x| Annotation::Drawing {
             places: vec![(0, 500, 500)],
             points: vec![(x, -5000); n],
+            times: vec![9; n],
             pinned: false,
         };
         assert!(stroke(MAX_POINTS, 5000).valid());
@@ -351,9 +395,45 @@ mod tests {
         }
         assert_eq!(view.annotations.len(), 7);
         assert_eq!(view.annotations[1].id, 5);
-        view.expire_annotations(4510.);
-        assert_eq!(view.annotations.len(), 1);
-        assert!(!view.annotations[0].message.drawing());
+        let mut slow = stroke(3, 0);
+        if let Annotation::Drawing { times, .. } = &mut slow {
+            *times = vec![0, 2000, 2001];
+        }
+        assert!(!slow.valid(), "Nothing leaves for longer than four seconds");
+    }
+
+    #[test]
+    fn one_drawing_leaves_from_its_last_stroke_back_to_its_first() {
+        let mark = |dj, seen, ms, pinned| RoomMessage {
+            id: 1,
+            role: Actor::Dj(dj),
+            message: Annotation::Drawing {
+                places: vec![(0, 500, 500)],
+                points: vec![(-5, 2), (5, -2)],
+                times: vec![0, ms],
+                pinned,
+            },
+            seen_ms: Some(seen),
+        };
+        let ends = gone_at(
+            &[
+                mark(1, 0., 1000, false),
+                mark(1, 1000., 600, false),
+                mark(2, 1500., 700, false),
+                mark(1, 2000., 800, false),
+                mark(1, 2100., 900, true),
+                // The last one began to leave before this came.
+                mark(1, 5000., 500, false),
+            ]
+            .into(),
+        );
+        let ms = |at: f64| Some(at + GRACE);
+        assert_eq!(ends[3], ms(2000. + REST + 800.));
+        assert_eq!(ends[1], ms(2000. + REST + 800. + 600.));
+        assert_eq!(ends[0], ms(2000. + REST + 800. + 600. + 1000.));
+        assert_eq!(ends[2], ms(1500. + REST + 700.));
+        assert_eq!(ends[4], None);
+        assert_eq!(ends[5], ms(5000. + REST + 500.));
     }
 
     #[test]
@@ -466,6 +546,7 @@ mod tests {
                 Annotation::Drawing {
                     places: vec![(0, 500, 500)],
                     points: vec![(-5, 2), (5, -2)],
+                    times: vec![0, 700],
                     pinned: false,
                 },
             );
@@ -485,6 +566,7 @@ mod tests {
                     message: Annotation::Drawing {
                         places: vec![(0, 400, 300)],
                         points: vec![(-5, 2), (5, -2)],
+                        times: vec![0, 700],
                         pinned: true,
                     },
                     seen_ms: None,
@@ -575,8 +657,7 @@ mod tests {
         map.remove("dj_colors");
         let settings: Settings = serde_json::from_value(settings)?;
         assert!(!settings.chat_and_pins);
-        let old =
-            serde_json::json!({"kind":"drawing","places":[[0,500,500]],"points":[[-1,-2],[1,2]]});
+        let old = serde_json::json!({"kind":"drawing","places":[[0,500,500]],"points":[[-1,-2],[1,2]],"times":[0,9]});
         let stroke: Annotation = serde_json::from_value(old.clone())?;
         assert!(!stroke.extended());
         assert_eq!(serde_json::to_value(stroke)?, old);

@@ -98,6 +98,7 @@ export type PanelProps = {
   elsewhere: Map<string, ElsewhereList>;
   keys: string[];
   xml: () => void;
+  libraries: () => void;
   music: () => void;
   bind: (n: number, a: PaneApi | null) => void;
   // What the controller is driving in this pane; unset while the mouse is.

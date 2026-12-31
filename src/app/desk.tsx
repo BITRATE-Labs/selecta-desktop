@@ -241,6 +241,7 @@ export function App({
     s?.review,
   );
   const openXml = useCallback(() => show("xml"), [show]);
+  const openLibraries = useCallback(() => show("linked-libraries"), [show]);
   const openMusic = useCallback(() => show("music"), [show]);
   const closePrefs = useCallback(() => preferences(undefined), [preferences]);
   const {
@@ -630,6 +631,7 @@ export function App({
             layout,
             put,
             xml: openXml,
+            libraries: openLibraries,
             music: openMusic,
             demo: loadExample,
           }}

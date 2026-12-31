@@ -1,4 +1,5 @@
 import { creditOf } from "./display-credits";
+import { Empty } from "./empty";
 import { useVisibleSides } from "./deck-count";
 import {
   selectedPad,
@@ -127,7 +128,7 @@ function Search({
               <small>{creditOf(t).artist}</small>
             </button>
           ))}
-          {!songs.length && <p>No matching tracks</p>}
+          {!songs.length && <Empty small icon="search" name="No matches" />}
         </div>
       )}
     </div>
@@ -483,8 +484,11 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
           />
         ) : (
           <div className="cutEmpty">
-            <Icon name={loading ? "waves" : "cut"} size={34} />
-            <h3>{loading ? "Reading the waveform…" : "Choose a sound"}</h3>
+            <Empty
+              icon="cut"
+              state={loading && "busy"}
+              name={loading ? "Reading the waveform…" : "Choose a sound"}
+            />
           </div>
         )}
         <SampleActions

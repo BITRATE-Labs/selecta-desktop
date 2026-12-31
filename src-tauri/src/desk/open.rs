@@ -117,7 +117,8 @@ impl Desk {
             route.clone(),
             if tray { audio::TRAY } else { &qa },
             preferences.get().speakers,
-            microphone::saved(&root),
+            microphone::saved(&root, microphone::FILE),
+            microphone::saved(&root, microphone::OUTPUTS),
         );
         let midi = Arc::new(Midi::using(root.join("midi.json"), preferences.clone()));
         let (saver, saves) = crossbeam_channel::bounded(1);
@@ -145,11 +146,7 @@ impl Desk {
                 &app_dir,
                 tray || !qa.is_empty() || crate::candidate::active(),
             ),
-            services: crate::services::Services::new(
-                &root,
-                &qa,
-                selecta_room::version::installed(&app_dir) && !root.join(".isolated").exists(),
-            ),
+            services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
             preload: Default::default(),

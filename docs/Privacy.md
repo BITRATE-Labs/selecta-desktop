@@ -90,7 +90,7 @@ A read-only browser visit is separate from Vault and from pairing computers. Onc
 
 ## Selecta for Windows
 
-You can play music and join rooms without an account. If you choose to sign in, the website asks you to approve this computer. The app keeps a copy of the sign-in protected by your Windows account. A portable copy signs out when you quit. **Sign out** clears this computer’s access and asks the website to remove the sign-in. If that request fails, remove it under **Keys** on the website.
+You can play music and join rooms without an account. If you choose to sign in, the website asks you to approve this computer. The app keeps a copy of the sign-in protected by your Windows account. This includes a portable copy: its folder doesn’t sign anyone in on another computer or Windows account. **Sign out** clears this computer’s access and asks the website to remove the sign-in. If that request fails, remove it under **Keys** on the website.
 
 **Keep in my vault** lets you review the files before uploading. The app encrypts each file on your computer. The Selecta team manages the keys and can decrypt your uploads.
 

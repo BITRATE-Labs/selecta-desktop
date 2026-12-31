@@ -82,7 +82,7 @@ impl Default for Settings {
             live_eject: false,
             smart_load: true,
             jog_breaks_sync: false,
-            solo_fader: true,
+            solo_fader: false,
             match_loudness: true,
             snap_cue: false,
             phrase_call: false,

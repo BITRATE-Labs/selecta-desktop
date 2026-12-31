@@ -49,16 +49,16 @@ try {
     await e(`find(${pane}, '[aria-label="${name}"]').select()`);
     await call("Input.insertText", { text });
   };
-  // The list offers the reset only when it brings tracks back.
+  // With nothing hidden there is nothing to bring back, and no button.
   const results = async (shown, hidden, action) => {
     await until(
       `find(0,".rowCount")?.textContent==="${shown}" && !pane(0).matches("[aria-busy=true]")`,
     );
     assert.deepEqual(
       await e(
-        `[reset(0)?.innerText ?? null,find(0,".resetResults > span")?.textContent ?? null]`,
+        `[reset(0)?.innerText,find(0,".resetResults > span")?.textContent]`,
       ),
-      hidden
+      action
         ? [action, await e(`(${hidden}).toLocaleString()+" hidden"`)]
         : [null, null],
     );
@@ -82,16 +82,17 @@ try {
       JSON.stringify(sizes),
     );
   }
-  await until(`reset(0)?.innerText==="Clear filters" && !reset(1)`);
-  // Keep a single result in the first pane and the second one at its end,
-  // where a longer or shorter footer would move the list.
+  await type(1, "Search", "Night");
+  await until(`[0,1].every(i=>reset(i)?.innerText==="Clear filters")`);
+  // Keep a single result in the first pane and scroll the second one to
+  // where losing the footer would move the list by exactly one pixel.
   await e(`{
     const list=find(1,".songs");
-    list.scrollTop=list.scrollHeight;
+    list.scrollTop=list.scrollHeight-list.clientHeight-find(1,".resetResults").offsetHeight+1;
   }`);
-  await until("!!find(1,\"[data-position='12005']\")");
+  await until("!!find(1,\"[data-position='12000']\")");
   const before = await e(`{
-    window.nodes=[0,1].flatMap(i=>[reset(i), find(i,"[data-track]")]).filter(Boolean);
+    window.nodes=[0,1].flatMap(i=>[reset(i), find(i,"[data-track]")]);
     window.busy=[];
     window.observe=new MutationObserver(changes=>busy.push(...changes.map(m=>m.target.dataset.pane)));
     observe.observe(document.querySelector(".crate"),{subtree:true,attributeFilter:["aria-busy"]});
@@ -112,7 +113,7 @@ try {
   assert.deepEqual(await e("observe.disconnect(); busy"), []);
   assert.ok(await e("nodes.every(node=>node.isConnected)"));
   await results(1, 12004, "Clear filters");
-  assert.equal(await e("!!reset(1)"), false);
+  assert.equal(await e(`find(1,".resetResults > span").innerText`), "5 hidden");
   await e('find(1,".songs").scrollTop=find(1,".songs").scrollHeight');
   await shot("library-refresh");
 
@@ -179,15 +180,15 @@ try {
   assert.ok(
     await e(`(() => {
     const box = q => find(0, q).getBoundingClientRect();
-    const label = box(".trackFooter > p");
+    const label = box(".trackFooter > .emptyState b");
     const count = box(".resetResults > span");
     const clear = box(".resetResults button");
     const mid = r => r.y + r.height / 2;
-    return Math.abs(mid(label) - mid(clear)) < 2 &&
-      Math.abs(mid(count) - mid(clear)) < 2 && label.right < count.left &&
-      count.right < clear.left && count.left - label.right < 22;
+    return Math.abs(mid(count) - mid(clear)) < 2 && count.right < clear.left &&
+      (Math.abs(mid(label) - mid(clear)) < 2 || label.bottom < clear.top) &&
+      clear.top - label.bottom < 40;
   })()`),
-    "the empty result, count and reset action form one compact row",
+    "the empty result, count and reset action sit together",
   );
   await shot("empty-filter-results");
   await e("reset(0).click()");

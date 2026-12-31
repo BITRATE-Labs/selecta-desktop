@@ -108,9 +108,7 @@ function ChoosePlaylist({ lib, lists, selection, choose }: PlaylistChoice) {
       choose={choose}
       label="Playlists"
       placeholder="Search playlists"
-      empty={
-        all.length ? "No playlists found" : "Add tracks to a playlist first"
-      }
+      empty={all.length ? "No matches" : "No playlists yet"}
     />
   );
 }

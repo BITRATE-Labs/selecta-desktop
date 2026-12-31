@@ -1,7 +1,7 @@
 import { creditOf } from "../display-credits";
 import { useAutoplay } from "../autoplay";
 import { playFromFriend } from "../friend-client";
-import { isLocked, softwareFader } from "../control-choices";
+import { isLocked } from "../control-choices";
 import { controlKey } from "../pickup-rules";
 import { MixHistory, loadedPick } from "../smart-load";
 import { SmartSwap, type SwapAnswer } from "../smart-swap";
@@ -401,7 +401,6 @@ function startLoad(
     replacement,
     startFromBeginning(pending, now),
     track,
-    !midi && !replacement && softwareFader(),
   )
     .then((id) => {
       if (pending && id) pending.id = id;

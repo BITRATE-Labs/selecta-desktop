@@ -15,7 +15,7 @@ const source =
   mock +
   `
   snap.room.online=true;
-  const me={member:"self",configured:true,vault:true,lab:false,stays:true,
+  const me={member:"self",configured:true,vault:true,lab:false,
     scopes:["library:read","playlists:read","playlists:write","vault:read","vault:write"]};
   const prior=__TAURI_INTERNALS__.invoke;
   const plan={whole:!ask.has("playlist")&&!ask.has("off"),paused:ask.has("paused"),uploads:[],downloads:[],

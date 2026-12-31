@@ -439,8 +439,6 @@ header button[data-id="visuals"][aria-expanded="true"]:hover {
 }
 .vjEmpty {
   grid-column: 1/-1;
-  justify-self: start;
-  padding: 18px;
 }
 .vjObsMenu {
   position: relative;

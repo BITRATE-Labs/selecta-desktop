@@ -10,6 +10,7 @@ mod cuts;
 mod diagnostics;
 mod direct;
 mod discord;
+pub(crate) use discord::built_in as discord_built_in;
 mod hardware;
 mod health;
 mod loopback;
@@ -762,8 +763,8 @@ impl std::ops::Deref for Desk {
     }
 }
 impl Platform for Desk {
-    fn has_channel_fader(&self) -> bool {
-        self.midi.has_channel_fader()
+    fn has_channel_fader(&self, side: usize) -> bool {
+        self.midi.has_channel_fader(side)
     }
     fn copying(&self, side: usize) -> bool {
         self.native.pending.lock()[side].is_none() && self.awaits_copy(side)

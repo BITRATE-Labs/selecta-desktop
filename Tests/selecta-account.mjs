@@ -171,7 +171,7 @@ async function visitLibrary(ui) {
   await wait("!!document.querySelector('[data-id=selecta-allow]')");
   assert.match(
     await evaluate("document.querySelector('.allowMore').innerText"),
-    /full access to your playlists\./,
+    /full access to your playlists/,
   );
   await shot("allow");
   await select("selecta-allow");
@@ -287,7 +287,7 @@ async function share({ select, text, click, wait, evaluate }) {
   ]);
   await select("selecta-disconnect");
   await select("confirm-selecta-disconnect");
-  await wait("!!document.querySelector('.selConnect')");
+  await wait("!!document.querySelector('.signIn')");
   assert.equal(
     await evaluate(
       "document.body.innerText.includes('Practice pair') || document.body.innerText.includes('Friend example')",

@@ -230,6 +230,9 @@ pub(super) fn paused(side: usize) -> String {
         side + 1
     )
 }
+pub(super) fn late(side: usize) -> String {
+    format!("Deck {} arrives late here. The room plays on", side + 1)
+}
 // Send the touched page first, the two shoulders next, then lean into
 // playback. Never start a second sweep at zero on a seek to the middle.
 pub(super) fn near(

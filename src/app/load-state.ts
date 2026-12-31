@@ -47,7 +47,7 @@ function useFaderFeedback(s?: Snapshot) {
           }),
         );
       if (
-        s?.room?.role === "solo" &&
+        d.owner === s?.room?.role &&
         d.solo_fader === "raised" &&
         d.fader === 1 &&
         (old[side].rev !== d.rev || old[side].solo_fader !== "raised")
