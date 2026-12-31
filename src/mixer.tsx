@@ -31,7 +31,7 @@ import {
 import { Reduction, riderStatus, type Bus } from "./output";
 import { BeatFx } from "./controller";
 import { DisplayPreset, type Layout } from "./layout";
-import { useContext } from "react";
+import { Fragment, useContext } from "react";
 import { Icon } from "./icons";
 import { ChannelMeter, Dial, Fader, Meter } from "./widgets";
 
@@ -151,6 +151,11 @@ function Channel({
                   muted={muted}
                   v={d[key]}
                   signal={i + "." + key}
+                  hint={
+                    key === "trim" && d.match_gain
+                      ? loudnessHint(d.match_gain)
+                      : undefined
+                  }
                   on={(value) => slide(i, d, key, value)}
                 />
               ),
@@ -274,6 +279,10 @@ function gainClass(
   return peak >= 1 ? "bad" : "";
 }
 
+function loudnessHint(gain: number) {
+  const by = Math.round(200 * Math.log10(gain)) / 10 || 0;
+  return "Loudness " + (by > 0 ? "+" : "") + by.toFixed(1) + " dB";
+}
 function StripLabels({
   layout,
   folded,
@@ -390,7 +399,7 @@ export function Mixer({
   const compact = order.filter(slim).length;
   const band = stripTree(order, layout.mixer);
   const columns = leaves(band);
-  const strip = (i: Side) => {
+  const strip = (i: Side, column: number) => {
     if (!slim(i))
       return (
         <Channel
@@ -406,35 +415,38 @@ export function Mixer({
     const locked = !!s.review || !mayUse(b.decks[i], s);
     const target = deckTarget(dropDeck(i), locked, "channel");
     return (
-      <div
-        key={i}
-        className={"compactChannel " + cssSide(i)}
-        {...target.handlers}
-      >
-        <button
-          type="button"
-          className={"thinChannel " + cssSide(i)}
-          aria-label={"Expand deck " + letter(i)}
-          data-id={"thin-channel-" + (i + 1)}
-          data-hint={
-            "Deck " + letter(i) + " · After fader · Click for controls"
-          }
-          onClick={() => toggle(i)}
+      <Fragment key={i}>
+        <div className={"compactChannel " + cssSide(i)} {...target.handlers}>
+          <button
+            type="button"
+            className={"thinChannel " + cssSide(i)}
+            aria-label={"Expand deck " + letter(i)}
+            data-id={"thin-channel-" + (i + 1)}
+            data-hint={
+              "Deck " + letter(i) + " · After fader · Click for controls"
+            }
+            onClick={() => toggle(i)}
+          >
+            <b>{letter(i)}</b>
+          </button>
+          {target.destination}
+        </div>
+        <div
+          className="thinMeter" // Without the second line it would reach the end of the mixer.
+          style={{ gridColumn: `${column + 1} / ${column + 2}` }}
         >
-          <b>{letter(i)}</b>
           <Meter
             v={channelLevel(levels, i)}
             label={"Deck " + letter(i) + " after fader"}
           />
-        </button>
-        {target.destination}
-      </div>
+        </div>
+      </Fragment>
     );
   };
   function masterReadout() {
     return (
       <output
-        className={gainClass(gain, levels.master)}
+        className={"masterReadout " + gainClass(gain, levels.master)}
         data-id="reduction-db"
         data-hint={gainHint(gain)}
       >
@@ -444,9 +456,9 @@ export function Mixer({
             −{reduction.toFixed(1)} <b>+{boost.toFixed(1)}</b>
           </>
         ) : reducing ? (
-          "−" + reduction.toFixed(1) + " dB"
+          "−" + reduction.toFixed(1)
         ) : lifting ? (
-          boostText
+          "+" + boost.toFixed(1)
         ) : (
           db(levels.master)
         )}
@@ -594,7 +606,7 @@ export function Mixer({
       style={
         layout.mixer && compact > 0
           ? {
-              flexBasis: `min(calc(var(--mixer-w) + ${(order.length - 4) * 54 - compact * (hideMeters ? 54 : 32)}px), 40vw)`,
+              flexBasis: `min(calc(var(--mixer-w) + ${(order.length - 4) * 54 - compact * (hideMeters ? 54 : 20)}px), 40vw)`,
             }
           : undefined
       }
@@ -622,7 +634,7 @@ export function Mixer({
                       : slim(i)
                         ? hideMeters
                           ? ""
-                          : "22px"
+                          : "34px"
                         : "minmax(0,1fr)",
                   )
                   .join(" "),
@@ -630,7 +642,7 @@ export function Mixer({
             : undefined
         }
       >
-        {columns.map((i) => (i === "monitor" ? monitor : strip(i)))}
+        {columns.map((i, n) => (i === "monitor" ? monitor : strip(i, n)))}
         <StripLabels layout={layout} folded={folded} count={order.length} />
       </div>
       {(layout.cross || layout.color || layout.beatFx) && layout.mixer && (

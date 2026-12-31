@@ -173,6 +173,7 @@ impl Room {
                 peaks: media::overview(&clip),
                 audio: None,
                 grid: None,
+                match_gain: None,
             })),
         ));
         for i in 0..clip.frames().div_ceil(PAGE) {
@@ -276,7 +277,11 @@ impl Room {
     fn matches(&mut self) -> Result<()> {
         let mut l = self.c.live.lock();
         let behind = self.host() - l.mix.frame;
-        assert!(behind < 9000, "{behind} frames behind the room");
+        let usual = RTT * 24 + l.clock.as_ref().unwrap().target;
+        assert!(
+            behind < usual + RoomClock::LATE + 960,
+            "{behind} frames behind the room"
+        );
         assert_eq!(l.mix.seq, self.history.len() as u64, "every move applied");
         assert_eq!(l.mix.late, 0);
         let at = l.mix.frame;
@@ -376,12 +381,15 @@ fn moves_and_a_new_track_that_land_in_a_stall_play_at_their_frames() -> Result<(
 fn a_stall_every_second_never_ends_the_connection() -> Result<()> {
     let mut r = Room::new()?;
     for i in 0..20 {
-        r.fader(if i % 2 == 0 { 0.6 } else { 1. });
+        // These are heard now. A larger step in one move is a click itself.
+        r.fader(if i % 2 == 0 { 0.98 } else { 1. });
         r.run(1000, |t| t >= 200, |_| true)?;
     }
     r.run(1500, |_| true, |_| true)?;
-    assert_eq!(r.gaps.len(), 20, "{:?} ms", r.gaps);
-    assert!(r.gaps.iter().all(|ms| *ms < 200) && r.step < CLICK);
+    // The first leaves the music a little later, which covers the others.
+    assert_eq!(r.gaps.len(), 1, "{:?} ms", r.gaps);
+    assert!(r.gaps[0] < 200 && r.step < CLICK);
+    assert_eq!(r.c.live.lock().clock.as_ref().unwrap().recovered, 0);
     r.matches()
 }
 
@@ -397,6 +405,55 @@ fn a_stopped_sound_device_is_caught_up_with() -> Result<()> {
         r.matches()?;
     }
     Ok(())
+}
+
+// On a busy computer a device took no sound for 60 to 260 ms, and the music
+// jumped ahead by as much. It goes on where it was, and is back in time later.
+#[test]
+fn a_short_stop_of_the_sound_device_leaves_no_music_out() -> Result<()> {
+    for ms in [60, 140, 260] {
+        let mut r = Room::new()?;
+        let clock = |r: &Room| {
+            let l = r.c.live.lock();
+            let clock = l.clock.as_ref().unwrap();
+            (clock.recovered, clock.gaps, l.mix.frame, clock.ratio())
+        };
+        let before = clock(&r);
+        r.run(ms + 1500, |_| true, |t| t >= ms)?;
+        let after = clock(&r);
+        assert_eq!((after.0, after.1), (before.0, before.1), "{ms} ms");
+        let missed = (ms + 1500) * 48 - (after.2 - before.2);
+        assert!(missed.abs_diff(ms * 48) <= 480, "{missed} frames later");
+        assert!(after.3 > 1.0001 || ms == 60, "{}", after.3);
+        assert!(r.gaps.is_empty() && r.step < CLICK, "{}", r.step);
+        r.matches()?;
+    }
+    Ok(())
+}
+
+// The clock no longer stops a deck for one late DJ. That DJ's own computer is
+// silent where the sound is missing, and goes on with the room after it.
+#[test]
+fn sound_that_comes_too_late_is_a_gap_and_the_mix_goes_on() -> Result<()> {
+    let mut r = Room::new()?;
+    r.fader(0.);
+    r.track(1, 2, 97.);
+    let late = |w: &(u64, Wire)| match &w.1 {
+        Wire::Page(b) => (8..12).contains(&media::inspect(b).unwrap().1),
+        Wire::Msg(_) => false,
+    };
+    let (held, wire) = std::mem::take(&mut r.wire).into_iter().partition(late);
+    r.wire = wire;
+    r.run(2500, |_| true, |_| true)?;
+    let held: VecDeque<_> = held;
+    assert_eq!(held.len(), 4);
+    r.wire.extend(held.into_iter().map(|w| (r.ms, w.1)));
+    r.run(1500, |_| true, |_| true)?;
+    // From the third second until the pages came, half a second later.
+    assert_eq!(r.gaps.len(), 1, "{:?} ms", r.gaps);
+    println!("gap {:?} ms, step {}", r.gaps, r.step);
+    assert!(r.c.live.lock().mix.board.decks[1].playing);
+    r.matches()
 }
 
 // A computer that mixes slower than the room plays stays behind, second after
@@ -449,7 +506,7 @@ fn trouble_that_goes_on_is_logged_while_it_lasts_and_on_leaving() -> Result<()> 
     let mut lines = 0;
     for _ in 0..25 {
         let open = r.c.stall.before;
-        r.run(1000, |t| t >= 200, |_| true)?;
+        r.run(1000, |t| t >= 600, |_| true)?;
         lines += u32::from(r.c.stall.before != open);
     }
     assert_eq!(lines, 2, "one line every ten seconds");

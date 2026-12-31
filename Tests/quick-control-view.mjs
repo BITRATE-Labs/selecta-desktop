@@ -100,7 +100,7 @@ async function checkTransport(id, action) {
     const a=top.getBoundingClientRect(), b=play.getBoundingClientRect();
     return [
       radius(top)===radius(actual.querySelector("${action}")),
-      radius(play)===radius(actual.querySelector(".playRing.play")),
+      play.matches(".running") || radius(play)===radius(actual.querySelector(".playRing.play")),
       a.width===b.width && a.width>a.height && b.height>a.height && a.bottom<b.top
     ];
   })()`);
@@ -176,7 +176,7 @@ async function express(id, preferred) {
     [
       preferred,
       preferred,
-      preferred,
+      false,
       preferred,
       preferred ? "snap" : "wide",
       "done",

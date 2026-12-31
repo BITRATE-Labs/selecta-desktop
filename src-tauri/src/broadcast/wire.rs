@@ -241,6 +241,9 @@ pub(super) struct Reader<R> {
     received: u64,
     acknowledged: u64,
     window: u32,
+    /// The time of the last whole timestamp, for the tests' receiver.
+    #[cfg(test)]
+    pub at: u32,
 }
 impl<R: Read> Reader<R> {
     pub fn new(io: R) -> Self {
@@ -251,6 +254,8 @@ impl<R: Read> Reader<R> {
             received: 0,
             acknowledged: 0,
             window: 0,
+            #[cfg(test)]
+            at: 0,
         }
     }
     fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
@@ -277,7 +282,12 @@ impl<R: Read> Reader<R> {
 
     fn update_header(&mut self, head: &mut Head, fmt: u8) -> Result<()> {
         if fmt < 3 {
-            head.long = self.take::<3>()? == [255; 3];
+            let [a, b, c] = self.take()?;
+            head.long = [a, b, c] == [255; 3];
+            #[cfg(test)]
+            {
+                self.at = u32::from_be_bytes([0, a, b, c]);
+            }
         }
         if fmt < 2 {
             let [a, b, c, kind] = self.take()?;

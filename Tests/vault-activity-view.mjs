@@ -15,7 +15,7 @@ const source =
   mock +
   `
   snap.room.online=true;
-  const me={member:"self",configured:true,vault:true,lab:false,stays:true,
+  const me={member:"self",configured:true,vault:true,lab:false,
     scopes:["library:read","playlists:read","playlists:write","vault:read","vault:write"]};
   const prior=__TAURI_INTERNALS__.invoke;
   const plan={whole:!ask.has("playlist")&&!ask.has("off"),paused:ask.has("paused"),uploads:[],downloads:[],
@@ -342,6 +342,14 @@ try {
   await until(
     'document.querySelector("[data-id=vault-transfers]")?.innerText.includes("1 of 7 files complete · 63% of current file")',
   );
+  // The progress can be closed, and stays closed until the transfer ends.
+  const moves = '!!document.querySelector("[data-id=vault-transfers]")';
+  await shot("vault-progress");
+  await e('document.querySelector("[data-id=sync-hide]").click()');
+  await until("!" + moves);
+  await e("pending.transfers[0].done=80");
+  await e("new Promise(done=>setTimeout(done,900))");
+  assert.equal(await e(moves), false);
   await close();
   const polls = await e('seen.filter(op=>op==="progress").length');
   await e("new Promise(done=>setTimeout(done,650))");

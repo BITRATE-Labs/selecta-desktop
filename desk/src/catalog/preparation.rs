@@ -27,6 +27,12 @@ struct Style {
     art: CueStyle,
 }
 
+/// The account refuses a whole track over a field it doesn't know. The flag's
+/// side and the line's weight stay on this device until it stores them.
+fn known(art: CueStyle) -> CueStyle {
+    CueStyle::new(art.ink, art.icon)
+}
+
 const TIMING: [Field; 3] = [Field::Grid, Field::Cue, Field::Drop];
 
 impl Preparation {
@@ -38,7 +44,7 @@ impl Preparation {
             .iter()
             .map(|(key, &art)| Style {
                 key: key.clone(),
-                art,
+                art: known(art),
             })
             .collect();
         styles.sort_unstable_by(|a, b| a.key.cmp(&b.key));
@@ -48,7 +54,15 @@ impl Preparation {
             has_grid: entry.has_grid,
             tagged: entry.tagged,
             pinned: TIMING.into_iter().filter(|f| edits.keeps(*f)).collect(),
-            cues: edits.cues.clone(),
+            cues: edits
+                .cues
+                .iter()
+                .cloned()
+                .map(|cue| Cue {
+                    art: cue.art.map(known),
+                    ..cue
+                })
+                .collect(),
             hidden: edits.hidden.clone(),
             styles,
             phrases: edits.phrases.clone(),

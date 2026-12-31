@@ -248,10 +248,7 @@ fn refreshed_library_preserves_custom_cues_hidden_imports_and_local_lists() {
     .unwrap();
     c.local_cue(id, 7020, Some(1), "Top".into()).unwrap();
     c.local_cue(id, 8000, None, "Mine".into()).unwrap();
-    let style = CueStyle {
-        ink: Ink::Violet,
-        icon: Symbol::Drop,
-    };
+    let style = CueStyle::new(Ink::Violet, Symbol::Drop);
     let owned = c.point(id, 1).unwrap().key.clone();
     // A saved pad from before marker puts carries its look in the styles
     // map. Style the other local cue with a put to exercise both formats.
@@ -781,7 +778,8 @@ fn queued_analysis_skips_tracks_completed_or_linked_before_their_turn() -> Resul
     let song = drums(&root.path().join("Queued.wav"));
     let linked = scan(&root.path().join("One.wav"))?;
     let ids = [song.id, linked.id];
-    for row in [song, linked] {
+    for mut row in [song, linked] {
+        row.keep_loudness(Some(-4.));
         desk.lib.entries.write().insert(row.id, row);
     }
     desk.grid_jobs.lock().add(ids.to_vec());
@@ -809,8 +807,11 @@ fn a_track_is_analyzed_once_whatever_way_it_came() -> Result<()> {
     let (root, desk) = crate::desk::agent::tests::desk("analysis");
     // Neither a source nor a date says it is new, as after an agent's import.
     let plain = drums(&root.path().join("Plain.wav"));
+    let mut meta = plain.meta.clone();
+    meta.insert(Entry::LOUDNESS.into(), "-4.00".into());
     let row = |n: u8, tagged, has_grid, key: &str| Entry {
         id: Id([n; 32]),
+        meta: meta.clone(),
         path: root.path().join("gone.wav"),
         key: key.into(),
         tagged,
@@ -854,6 +855,7 @@ fn a_track_is_analyzed_once_whatever_way_it_came() -> Result<()> {
     assert_eq!(step(plain.id), Some(true));
     let found = desk.lib.lookup(plain.id)?;
     assert!(found.has_grid && (found.marks.bpm - 174.).abs() < 0.02);
+    assert!(found.loudness().is_some());
     assert!(
         desk.lib.cached(plain.id).is_none(),
         "the clip cache is the DJ's"
@@ -871,6 +873,17 @@ fn a_track_is_analyzed_once_whatever_way_it_came() -> Result<()> {
     assert_eq!(desk.lib.lookup(linked.id)?.marks, linked.marks);
     // Its drive is away. It stays open for the next start.
     assert_eq!(step(tagged.id), Some(false));
+    assert_eq!(left(), [tagged.id]);
+    // A linked track keeps its missing grid and still gets its loudness.
+    {
+        let mut entries = desk.lib.entries.write();
+        let e = entries.get_mut(&linked.id).unwrap();
+        e.meta.remove(Entry::LOUDNESS);
+    }
+    assert!(left().contains(&linked.id));
+    let (_, fields) = desk.pending_measurements(linked.id).unwrap();
+    assert_eq!(fields, [false; 2]);
+    desk.keep_loudness(linked.id, Some(-4.));
     assert_eq!(left(), [tagged.id]);
 
     // Tried without a result: remembered across a restart, not tried again.

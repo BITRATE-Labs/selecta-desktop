@@ -43,13 +43,36 @@ test("the listener link requires a current, confirmed public room", () => {
     );
 });
 
+test("DJ tiles share no pixel with the lanes, the credits or the room link", () => {
+  // Every layer is cut to its own rectangle, however many decks or DJs.
+  const older = {
+    ...streamLayout,
+    djs: undefined,
+    zones: streamLayout.zones.filter((z) => z.content !== "djs"),
+  };
+  for (const layout of [streamLayout, older]) {
+    const { zones } = parseLayout(layout);
+    const djs = zones.find((z) => z.content === "djs");
+    const link = { x: 45, y: 36, w: 1.3 * 289, h: 1.3 * 86 };
+    for (const z of [...zones.slice(1), link]) {
+      if (z === djs) continue;
+      const apart =
+        z.x + z.w <= djs.x ||
+        djs.x + djs.w <= z.x ||
+        z.y + z.h <= djs.y ||
+        djs.y + djs.h <= z.y;
+      assert.ok(apart, z.id ?? "room link");
+    }
+  }
+});
+
 test("a Stream layout contains editable layers and no listener identity", () => {
   const layout = snapshot(streamLayout, "simple");
   const parsed = parseLayout(layout);
   assert.equal(parsed.streamPreset, true);
   assert.deepEqual(
     parsed.zones.map((z) => z.content),
-    ["shader", "deck", "waveform"],
+    ["shader", "deck", "waveform", "djs"],
   );
   assert.equal(parsed.zones[1].display, "playing");
   assert.equal(parsed.zones[2].waveStyle, "mix");

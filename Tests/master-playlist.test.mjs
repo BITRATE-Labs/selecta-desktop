@@ -64,7 +64,7 @@ test("append in deck order, skipping hidden tracks, duplicate decks and bound pl
   ]) {
     const ids = ["r", "b"];
     assert.deepEqual(
-      pick({ ...p, ids }).map((t) => t.id),
+      pick({ ...p, ids }).tracks.map((t) => t.id),
       ["d", "c"],
     );
     assert.deepEqual(ids, ["r", "b"]);
@@ -80,9 +80,14 @@ test("a personal list may keep a room reference, shared lists never receive priv
   ]);
   const playing = playingOnMaster(b, [undefined, other], () => false);
   const pick = (p, r) =>
-    masterAdditions(playing, items, undefined, { has: () => false }, p, r)?.map(
-      (t) => t.id,
-    );
+    masterAdditions(
+      playing,
+      items,
+      undefined,
+      { has: () => false },
+      p,
+      r,
+    )?.tracks.map((t) => t.id);
   assert.deepEqual(pick({ key: "mine-1", ids: [] }), ["a", "b", "c"]);
   assert.deepEqual(pick({ key: "mixed", ids: [], overlay: {} }), ["a", "c"]);
   assert.equal(pick(undefined, { contribute: false }), undefined);
@@ -91,4 +96,25 @@ test("a personal list may keep a room reference, shared lists never receive priv
     pick(undefined, { contribute: true, loaded: true, tracks: [] }),
     ["c"],
   );
+});
+test("a list that has every playing track says so, one that lacks a blocked track does not", () => {
+  const items = new Map([
+    ["a", { id: "a" }],
+    ["b", { id: "b", unavailable: true }],
+  ]);
+  const done = (playing, ids) =>
+    masterAdditions(
+      playing,
+      items,
+      { r: { id: "a" } },
+      { has: () => false },
+      {
+        key: "mine-1",
+        ids,
+      },
+    ).done;
+  assert.equal(done(["a", "a"], ["r"]), true);
+  assert.equal(done(["a"], []), false);
+  assert.equal(done(["a", "b"], ["a"]), false);
+  assert.equal(done([], ["a"]), false);
 });

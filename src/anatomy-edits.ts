@@ -182,6 +182,23 @@ export type MarkerDraft = {
   primary: number | null;
   anchor: number | null;
 };
+export function revisePhrase(
+  draft: MarkerDraft,
+  row?: PhraseMarker,
+  next?: PhraseMarker,
+  primary = false,
+): MarkerDraft {
+  return {
+    edits: reviseMarker(draft.edits, row, next),
+    primary: primary
+      ? next!.at
+      : row?.at === draft.primary && next?.kind !== "drop"
+        ? null
+        : draft.primary,
+    anchor: !next && row?.at === draft.anchor ? null : draft.anchor,
+  };
+}
+
 export type MoveScope = "one" | "following" | "all";
 
 // Work from one snapshot. A shifted marker may land exactly on another

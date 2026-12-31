@@ -1,4 +1,4 @@
-import type { SavedLayout, Venue, VisualScene } from "./visual-show";
+import type { Venue, VisualScene } from "./visual-show";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
 import "./destinations.css";
@@ -22,16 +22,10 @@ export function Destinations({
   value,
   disabled,
   pick,
-  library,
 }: {
   value: Venue;
   disabled?: boolean;
   pick: (venue: Venue) => void;
-  library?: {
-    saved: SavedLayout[];
-    activeLayout?: string;
-    recall: (layout: SavedLayout) => void;
-  };
 }) {
   const option = (venue: Venue) => (
     <option key={venue} value={venue}>
@@ -43,14 +37,9 @@ export function Destinations({
       className="destinations"
       aria-label="Output layout"
       data-agent="visuals.venue"
-      value={library?.activeLayout ?? value}
+      value={value}
       disabled={disabled}
-      onChange={(e) => {
-        const choice = e.currentTarget.value;
-        if (choice === "simple" || choice === "orbit") return pick(choice);
-        const saved = library?.saved.find((item) => item.id === choice);
-        if (saved) library?.recall(saved);
-      }}
+      onChange={(e) => pick(e.currentTarget.value as Venue)}
     >
       {destinations.map(({ group, venue }) =>
         group ? (
@@ -61,20 +50,6 @@ export function Destinations({
           option(venue)
         ),
       )}
-      {library &&
-        destinations.map(({ venue }) => {
-          const items = library.saved.filter((item) => item.venue === venue);
-          if (!items.length) return null;
-          return (
-            <optgroup key={venue} label={destinationName[venue] + " · Preview"}>
-              {items.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </optgroup>
-          );
-        })}
     </select>
   );
 }
