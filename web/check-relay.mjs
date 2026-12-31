@@ -279,11 +279,9 @@ try {
       await inline(true);
       await click(A, ".room header button");
       await until(A, "!!document.querySelector('.home')");
-      // Previously shared radio fragments still start by themselves.
-      await load(A, "#listen=" + short);
-      await live(A, 30000);
-      await click(A, ".room header button");
-      await until(A, "!!document.querySelector('.home')");
+      // Older listening links open the decks as well.
+      await A.call("Page.navigate", { url: origin + "/#listen=" + short });
+      await until(A, "location.pathname === '/app'");
       await load(A);
     },
   );
@@ -360,7 +358,12 @@ try {
     await A.shot("03b-bubble-gone");
     if (!deployed) {
       const beforeDeck = hostLog.length;
-      await click(A, "[data-id=listen-react]");
+      if (
+        !(await A.evaluate(
+          "!!document.querySelector('[data-id=react-deck-0]')",
+        ))
+      )
+        await click(A, "[data-id=track-details]");
       await until(A, "!!document.querySelector('[data-id=react-deck-0]')");
       await click(A, "[data-id=react-deck-0]");
       if (await A.evaluate("!!document.querySelector('.djMessages')"))

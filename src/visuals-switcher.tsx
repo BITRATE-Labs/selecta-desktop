@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { Empty } from "./empty";
 import { DeckColors } from "./visuals-colors";
 import { DraftMonitor } from "./stage-live-monitor";
 import { Director, LayoutPicture, pictures, Thumb } from "./visual-tiles";
@@ -100,7 +101,7 @@ function Laptop({ desk }: Props) {
 }
 
 function LayoutTiles({ desk }: Props) {
-  const { view, layouts, named, activeLayout: active, recall } = desk.library;
+  const { view, layouts } = desk.library;
   const { base, told, liveSignature, selectScene, edited } = desk;
   if (view !== "layouts") return null;
   return (
@@ -138,31 +139,6 @@ function LayoutTiles({ desk }: Props) {
           </button>
         </div>
       )}
-      {named.length > 0 && (
-        <strong className="vjSavedHeading">
-          Saved layouts · Load into Preview
-        </strong>
-      )}
-      {named.map((item) => (
-        <div key={item.id} className="vjTile">
-          <button
-            type="button"
-            disabled={desk.pending}
-            aria-label={"Preview " + item.name}
-            aria-pressed={item.id === active}
-            data-hint={"Load " + item.name + " into Preview"}
-            onClick={() => recall(item)}
-          >
-            <LayoutPicture
-              layout={item.layout}
-              base={base}
-              scene={told.onScreen?.scene}
-            />
-            <span>{item.name}</span>
-            {item.id === active && <small>{edited ? "Preview" : "Live"}</small>}
-          </button>
-        </div>
-      ))}
     </>
   );
 }
@@ -214,16 +190,24 @@ function Bank({ desk }: Props) {
         <MediaTiles desk={desk} />
       )}
       {clips && !(all ? data.media : current.clips).length && (
-        <button
-          className="vjEmpty"
-          onClick={() => (data.media.length ? browse("all") : void addMedia())}
-        >
-          {data.media.length
-            ? "Choose from All media"
-            : browserVisualMedia()
-              ? "Import images, WebM or MP4"
-              : "Import WebM, PNG or WebP"}
-        </button>
+        <div className="vjEmpty">
+          <Empty
+            icon="pads"
+            name={data.media.length ? "No clips in this deck" : "No media yet"}
+            note={
+              !data.media.length &&
+              (browserVisualMedia() ? "Images, WebM, MP4" : "WebM, PNG, WebP")
+            }
+          >
+            <button
+              onClick={() =>
+                data.media.length ? browse("all") : void addMedia()
+              }
+            >
+              {data.media.length ? "All media" : "Import…"}
+            </button>
+          </Empty>
+        </div>
       )}
       <Laptop desk={desk} />
     </div>

@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { searchChord } from "./app/shortcut";
 import { useEffect, useState } from "react";
 import { clock, db, type Snapshot } from "./api";
@@ -88,7 +89,7 @@ function Results({
   go: (x: Setting) => void;
 }) {
   const found = search(query, findable(keepInTray));
-  if (!found.length) return <p>No setting matches.</p>;
+  if (!found.length) return <Empty icon="search" name="No matches" />;
   return (
     <ul className="settingsResults">
       {found.map((x) => (
@@ -150,6 +151,10 @@ function Navigation({
     <nav aria-label="Settings sections">
       <h2>Settings</h2>
       <input
+        // The dialog opens after React mounts it and focuses this field.
+        ref={(node) => {
+          if (node) node.autofocus = true;
+        }}
         type="search"
         className="settingsFind"
         data-id="settings-search"
@@ -248,6 +253,7 @@ export function Settings(props: SettingsProps) {
   return (
     <Pop
       title="Settings"
+      page
       close={close}
       heading={
         <>
@@ -258,7 +264,7 @@ export function Settings(props: SettingsProps) {
         </>
       }
     >
-      <div className="settingsPage">
+      <div className="settingsPage windowPage">
         <Navigation
           section={section}
           select={select}

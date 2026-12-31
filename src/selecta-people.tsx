@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Empty, Failed } from "./empty";
 import { send } from "./api";
 import { Icon } from "./icons";
 import { FriendSharing } from "./friend-sharing";
@@ -81,18 +82,10 @@ function Nothing<T>({
   children: (data: T) => ReactNode;
 }) {
   if (from.data) return children(from.data);
-  return (
-    <div className="selEmpty">
-      <Icon name="people" size={30} />
-      {from.problem ? (
-        <>
-          <p role="alert">{from.problem}</p>
-          <button onClick={from.reload}>Try again</button>
-        </>
-      ) : (
-        <b role="status">Loading…</b>
-      )}
-    </div>
+  return from.problem ? (
+    <Failed problem={from.problem} retry={from.reload} />
+  ) : (
+    <Empty state="busy" name="Loading friends…" />
   );
 }
 function useAct(refused: (error: unknown) => void) {
@@ -257,6 +250,11 @@ export function FriendsPanel({
           </form>
           {words}
           {friends.problem && <small role="status">{friends.problem}</small>}
+          {!state.friends.length &&
+            !state.incoming.length &&
+            !state.outgoing.length && (
+              <Empty icon="people" name="No friends yet" />
+            )}
           <ul className="selHistory selPeople" tabIndex={0}>
             {state.incoming.map((p) => row(p, true))}
             {state.friends.map((p) => (
@@ -304,9 +302,6 @@ export function FriendsPanel({
               </li>
             ))}
             {state.outgoing.map((p) => row(p, false))}
-            {!state.friends.length &&
-              !state.incoming.length &&
-              !state.outgoing.length && <li>No friends yet</li>}
           </ul>
         </>
       )}

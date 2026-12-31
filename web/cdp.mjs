@@ -47,6 +47,8 @@ export async function browser(profile, shots, extra = [], gpu = false) {
     exe,
     [
       "--headless=new",
+      // Says so to the page. Selecta's site then never opens the installed app.
+      "--enable-automation",
       // Someone may be playing on this computer.
       "--mute-audio",
       // Edge lists its tabs in Alt+Tab even without a window, and Windows
