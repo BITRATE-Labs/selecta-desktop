@@ -15,6 +15,9 @@ fn stand_in(target: &Url) -> bool {
 pub(crate) const CONNECTION_ERROR: &str =
     "The service did not respond. Check the connection and try again.";
 
+/// The service's own limit for one upload has passed.
+pub(crate) const TOO_SLOW: &str = "This file is too large for your connection right now";
+
 fn validate(target: &Url, token: Option<&str>) -> Result<()> {
     ensure!(
         (stand_in(target)
@@ -81,7 +84,7 @@ pub(crate) fn open_in_browser(url: &Url) -> Result<()> {
                     Some(
                         "www.beatport.com"
                             | "api.beatport.com"
-                            | "sandbox.vrdex.net"
+                            | "vrdex.net"
                             | "github.com"
                             | "friends.selecta.basicbit.net"
                             | "selecta.basicbit.net"
@@ -179,7 +182,8 @@ pub fn member(
                 token,
                 reasons: true,
                 // The service reads a whole upload back before it answers.
-                patient: matches!(target.path(), "/api/vault/private" | "/api/agent/step"),
+                patient: matches!(target.path(), "/api/vault/private" | "/api/agent/step")
+                    || target.query() == Some("vrdex=refresh"),
                 ..Default::default()
             },
             max,
@@ -612,7 +616,7 @@ mod windows {
                 ensure!(
                     start.elapsed() < UPLOAD_LIMIT - Duration::from_secs(8)
                         || (ok && start.elapsed() < UPLOAD_LIMIT),
-                    "This file is too large for your connection right now"
+                    TOO_SLOW
                 );
             }
             ensure!(ok, CONNECTION_ERROR);

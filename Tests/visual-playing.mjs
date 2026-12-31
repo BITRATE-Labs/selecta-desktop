@@ -37,11 +37,11 @@ export async function checkPlaying({ suite, desk, open, asked, says }) {
   same((await says("solo_dj", add)).name, "Solo One");
   const ready = 'document.querySelector(".vlWork .vjTake")?.disabled===false';
   await expect(ready);
-  // Sample the first deck badge on the actual Preview canvas.
+  // Sample the first deck's bar on the actual Preview canvas.
   await expect(`(() => {
     const canvas=document.querySelector('.vlScene iframe')?.contentDocument?.querySelector("canvas");
     if(!canvas)return false;
-    const [r,g,b]=canvas.getContext("2d").getImageData(canvas.width*.048,canvas.height*.72,1,1).data;
+    const [r,g,b]=canvas.getContext("2d").getImageData(canvas.width*.0455,canvas.height*.72,1,1).data;
     return r<120 && g>160 && b>160;
   })()`);
   await shot("playing-preview");

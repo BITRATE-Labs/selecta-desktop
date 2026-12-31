@@ -152,7 +152,7 @@ impl Desk {
             let mode = self.mode.lock();
             mode.session()
                 .ok()
-                .filter(|s| s.status.lock().role == Actor::Solo)
+                .filter(|s| !s.status.lock().with_djs())
                 .map(|s| Arc::downgrade(&s.live))
         };
         let mut state = self.preload.state.lock();
@@ -186,7 +186,7 @@ impl Desk {
         let check = || {
             let mode = self.mode.lock();
             mode.session().is_ok_and(|s| {
-                plan.session.ptr_eq(&Arc::downgrade(&s.live)) && s.status.lock().role == Actor::Solo
+                plan.session.ptr_eq(&Arc::downgrade(&s.live)) && !s.status.lock().with_djs()
             })
         };
         let last = Cell::new(Instant::now());

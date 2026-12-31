@@ -125,8 +125,8 @@ function fixture() {
       const { key, name, ids, rows } = cat.playlists[0];
       return {
         generation: snap.generation,
-        created: true,
-        placement: { key, name, ids, rows },
+        tracks: [],
+        lists: [{ key, name, ids, rows, created: true }],
       };
     }
     const r = await invoke(cmd, a);

@@ -118,6 +118,7 @@ impl Desk {
             ..
         } = *route;
         match path {
+            "visuals" if post => self.agent_visual(&input),
             "scene" | "click" | "act" | "ui" | "visuals" => self.agent_window(route, input),
             "room" => self
                 .room_view(level >= Level::Full)
@@ -158,9 +159,21 @@ impl Desk {
                 if path == "visuals" && v.is_object() {
                     v["status"] = json!(self.visuals_status.lock().status());
                     v["output"] = self.visuals_output.lock().clone();
+                    v["actions"] = json!(visuals::actions::listed());
                 }
                 (v, kind)
             })
+    }
+
+    /// The same action as its pad and its button, also with Visuals closed.
+    fn agent_visual(&self, input: &Value) -> Answer {
+        let name = input["do"]
+            .as_str()
+            .filter(|name| visuals::actions::listed().iter().any(|n| n == name))
+            .and_then(|name| name.strip_prefix("visuals."))
+            .context("Send do: one of the actions in GET /visuals")?;
+        self.visual_action(name)?;
+        Ok((json!({"done": input["do"]}), format!("visuals: {name}")))
     }
 
     fn session_endpoint(self: &Arc<Self>, route: &Route, input: Value) -> Answer {

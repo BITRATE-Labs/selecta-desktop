@@ -1,6 +1,7 @@
 import { openSheet } from "../voice-store";
 import { SharingHost } from "../sharing";
 import { RoomToast } from "../room-toast";
+import { StreamNotice } from "../streaming";
 import { UndoToast } from "../undo-toast";
 import { wavOnly, type Snapshot, type Library, send, complain } from "../api";
 import {
@@ -142,6 +143,7 @@ export function Notices({
       {live && room.online && (
         <RoomToast room={room} hidden={!!(notice || crashed)} />
       )}
+      <StreamNotice />
       <UndoToast />
       {notice ? (
         <div className="toast" role="status" onClick={() => say("")}>

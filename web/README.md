@@ -1,8 +1,31 @@
 # Selecta on the web
 
-Watch a live room in a desktop browser or take a deck as a DJ. The six-character address opens the full desk. Viewers can dismiss the welcome screen to watch silently and enable sound when ready. They can see the decks and mixer without entering a name or asking to play.
+Watch a live room in a desktop browser or take a deck as a DJ. The six-character address opens the decks, the waveforms and the mixer without a library, on a phone too. **Audio only** opens the player. Viewers can dismiss the welcome screen to watch silently and enable sound when ready. They can see the decks and mixer without entering a name or asking to play.
 
 From B2B, use **Compact decks** for a smaller view or **Listen only** for the player. **Open Decks** invites someone to enter a DJ name and ask to play. The host controls admission. Private DJ invitations still grant immediate access. From **Practice**, use **B2B** to join with a code or pick a public room. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
+
+## Links and the installed app
+
+On Windows, a room link first tries the installed Selecta (`web/src/open-app.ts`). When nothing opens within a second and a half, the browser version follows. **Open in Selecta** and **Continue in the browser** choose, and this device remembers the last choice. **Open in Selecta** stays in the welcome window, the deck view and the player. Phones, other systems and automated browsers go straight to the browser version.
+
+| Link                                              | Installed app, from 0.8.7 on           | Browser              |
+| ------------------------------------------------- | -------------------------------------- | -------------------- |
+| `/CODE`, `/#CODE`, `/#listen=CODE`, `/#join=CODE` | `selecta://join/CODE`, a listener      | decks                |
+| `/l/CODE`, `/d/CODE`                              | the same                               | player               |
+| `/j/CODE`                                         | the same, then ask to play in the room | decks with a request |
+| `/#` and a private DJ invitation                  | `selecta://join/INVITATION`, a DJ      | joins as a DJ        |
+| `/app#friend=NAME`                                | none                                   | friends              |
+
+0.8.7 opens its room window with the code filled in and waits for **Join**. While it is in a room it shows that room instead. Later versions start listening at once when nothing would stop, and ask in one window otherwise. A DJ invitation always asks. It stays in the fragment, so no server gets it.
+
+A page cannot ask a browser whether an app is installed. What it can rely on:
+
+- Chrome and Edge take one such address without a click and then [no other until the next one](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/external_protocol/external_protocol_handler.cc). The same file does nothing but write to the console when no app is registered. It drops the question when the page that asked is gone, so this page waits.
+- They ask before the first launch. The [box to always allow the site](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/externalprotocoldialogshowalwaysopencheckbox) shows by default, on https only.
+- Firefox [fails the load](https://github.com/mozilla-firefox/firefox/blob/main/uriloader/exthandler/nsExternalProtocolHandler.cpp) for an unknown scheme, which would replace a page with an error. A hidden frame keeps that out of sight. Without a click it allows one per ten seconds in frames (`dom.delay.block_external_protocol_in_iframes`).
+- A request to a local port would need the [local network permission](https://developer.chrome.com/blog/local-network-access), so there is none.
+
+`node web/check-open-app.mjs` runs the built site with a stand-in for the app. No check opens an installed Selecta.
 
 ## Link previews
 
@@ -122,6 +145,7 @@ The site uses a Cloudflare Worker with static assets (`web/wrangler.jsonc`, Work
    ```
 
    Set `VITE_SELECTA_RELAY` for the build if the relay host differs.
+
 3. Keep Cloudflare Web Analytics (automatic setup) off for `selecta.basicbit.net`. It injects a beacon script that the CSP blocks, so every page logs a CSP error.
 4. Check the deployed site and live relay. Both list a room publicly on the live relay while they run:
 

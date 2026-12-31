@@ -1,4 +1,8 @@
 import { parseLayout, type Zone } from "./stage-layout.ts";
+import first from "./stage-scenes.json" with { type: "json" };
+import simple from "./stage-simple.json" with { type: "json" };
+import orbit from "./stage-orbit.json" with { type: "json" };
+import { withLayers } from "./visual-geometry.ts";
 import { hasDmxStrip } from "./dmx.ts";
 import {
   sceneTargets,
@@ -12,7 +16,8 @@ import {
 export type { SavedLayout, SavedLayouts } from "./visual-show.ts";
 
 export type LayoutEdit =
-  | { operation: "create"; name: string; layout: VisualScene }
+  | { operation: "create"; name: string; layout: VisualScene; at?: number }
+  | { operation: "move"; id: string; at: number }
   | { operation: "rename"; id: string; name: string }
   | { operation: "update"; id: string; layout: VisualScene }
   | { operation: "delete"; id: string };
@@ -29,7 +34,7 @@ function layoutName(
   const name =
     typeof value === "string" ? value.trim().replace(/\s+/gu, " ") : "";
   if (!name || /\p{Cc}/u.test(name) || [...name].length > 64)
-    throw Error("Use a layout name of 1 to 64 characters.");
+    throw Error("Use a scene name of 1 to 64 characters.");
   const key = name.toLowerCase();
   if (
     ["full frame", "simple", "orbit"].includes(key) ||
@@ -41,7 +46,7 @@ function layoutName(
         item.name.toLowerCase() === key,
     )
   )
-    throw Error("A layout already uses that name.");
+    throw Error("A scene already uses that name.");
   return name;
 }
 
@@ -67,8 +72,7 @@ export function assertOrbitStrip(zones: Zone[]) {
 
 /** Recalling a copy changes the draft and layer selection together. */
 export function recallLayout(item: SavedLayout, venue: Venue) {
-  if (item.venue !== venue)
-    throw Error("Choose a saved layout for this destination.");
+  if (item.venue !== venue) throw Error("Choose a scene of this destination.");
   const draft = snapshot(item.layout, venue);
   return { draft, selected: sceneTargets(draft) };
 }
@@ -88,7 +92,38 @@ function checkEntry(
     !item.name.trim() ||
     (item.venue !== "simple" && item.venue !== "orbit")
   )
-    throw Error("Cannot read saved layouts.");
+    throw Error("Cannot read the scenes.");
+}
+
+/** What a new profile starts with. From then on they are scenes like any other:
+ * renaming or deleting one is final. The desk does the same, from the same file
+ * (src-tauri/src/desk/visuals/layouts.rs). */
+export function withFirstScenes(saved: SavedLayouts = noLayouts): SavedLayouts {
+  if (saved.started) return saved;
+  let { revision } = saved;
+  const items = saved.items.slice();
+  for (const { venue, name, zones } of first) {
+    if (items.some((s) => s.venue === venue && sameName(s.name, name)))
+      continue;
+    const base: unknown = venue === "simple" ? simple : orbit;
+    items.push({
+      id: "layout-" + ++revision,
+      venue: venue as Venue,
+      name,
+      layout: withLayers(base as VisualScene, zones),
+    });
+  }
+  return { revision, items, started: true };
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** "Main 2" for a copy of "Main", or the first number that is free. */
+export function freeName(name: string, taken: string[]) {
+  const stem = name.replace(/ \d+$/, "").slice(0, 58);
+  for (let n = 2; ; n++)
+    if (!taken.some((other) => sameName(other, stem + " " + n)))
+      return stem + " " + n;
 }
 
 /** A damaged collection is never treated as an empty one on the next write. */
@@ -99,7 +134,7 @@ export function readLayouts(saved: SavedLayouts = noLayouts) {
     saved.revision < 0 ||
     !Array.isArray(saved.items)
   )
-    throw Error("Cannot read saved layouts.");
+    throw Error("Cannot read the scenes.");
   const ids = new Set<string>();
   for (const item of saved.items) {
     checkEntry(item, saved.revision, ids);
@@ -121,10 +156,21 @@ export function mutateLayouts(
   if (!Number.isSafeInteger(revision + 1))
     throw Error("Invalid layout revision.");
   if (request.expectedRevision !== revision)
-    throw Error("Saved layouts changed. Review the latest list.");
+    throw Error("The scenes changed. Try again.");
   if (venue !== "simple" && venue !== "orbit")
     throw Error("Choose a destination.");
   const next = revision + 1;
+  // Each destination has its own order inside the one list.
+  const place = (list: SavedLayout[], item: SavedLayout) => {
+    const own = list.filter((other) => other.venue === venue);
+    const before = own[Number(request.at ?? own.length)];
+    const index = before ? list.indexOf(before) : list.length;
+    return {
+      ...current,
+      revision: next,
+      items: list.toSpliced(index, 0, item),
+    };
+  };
   if (operation === "create") {
     const entry = {
       id: "layout-" + next,
@@ -132,12 +178,14 @@ export function mutateLayouts(
       venue,
       layout: snapshot(request.layout, venue),
     } satisfies SavedLayout;
-    return { revision: next, items: [...items, entry] };
+    return place(items, entry);
   }
   const previous = items.find((item) => item.id === id && item.venue === venue);
-  if (!previous) throw Error("Choose a saved layout for this destination.");
+  if (!previous) throw Error("Choose a scene of this destination.");
+  const others = items.filter((item) => item !== previous);
   if (operation === "delete")
-    return { revision: next, items: items.filter((item) => item !== previous) };
+    return { ...current, revision: next, items: others };
+  if (operation === "move") return place(others, previous);
   if (operation !== "rename" && operation !== "update")
     throw Error("Unknown layout operation.");
   const replacement =
@@ -148,6 +196,7 @@ export function mutateLayouts(
         }
       : { ...previous, layout: snapshot(request.layout, venue) };
   return {
+    ...current,
     revision: next,
     items: items.map((item) => (item === previous ? replacement : item)),
   };

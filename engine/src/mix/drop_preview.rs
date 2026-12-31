@@ -85,7 +85,7 @@ impl Reader {
                 &self.source,
                 self.speed,
                 &mut self.bank,
-                0,
+                (self.deck.parts, 0),
                 false,
             )
             .combined()
@@ -117,6 +117,8 @@ pub struct DropPreview {
     eq: MonitorEq,
     gain: f32,
     blend: f32,
+    /// For the candidate, if the reference deck is matched too.
+    match_gain: f32,
 }
 
 fn validate_levels(gain: f32, blend: f32) -> Result<()> {
@@ -174,6 +176,7 @@ impl DropPreview {
             reference_start,
             candidate_start,
         };
+        let match_gain = b.loudness().map_or(1., loudness::gain);
         let source = if worklet {
             Source::Worklet(Box::new([
                 Reader::new(a, ra, reference_start),
@@ -194,6 +197,7 @@ impl DropPreview {
             eq: MonitorEq::default(),
             gain: req.gain,
             blend: req.blend,
+            match_gain,
         }))
     }
     fn prime(
@@ -260,12 +264,14 @@ impl DropPreview {
         if self.position().is_none() {
             return;
         }
-        if !mix.board.decks.get(self.request.side).is_some_and(|d| {
+        let reference = mix.board.decks.get(self.request.side).filter(|d| {
             d.ready() && d.id == self.request.reference.id && d.rev == self.request.rev
-        }) {
+        });
+        let Some(deck) = reference else {
             self.stop();
             return;
-        }
+        };
+        let [ga, gb] = deck.match_gain.map_or([1.; 2], |g| [g, self.match_gain]);
         let step = 1. / FADE as f32;
         let mut filter = self.eq.filter(&mix.phones.eq);
         for dst in out {
@@ -304,7 +310,7 @@ impl DropPreview {
                 * step;
             let gain = fade * 0.65 * mix.phones.level * self.gain;
             dst.phones = filter(std::array::from_fn(|i| {
-                gain * ((1. - self.blend) * a[i] + self.blend * b[i])
+                gain * ((1. - self.blend) * ga * a[i] + self.blend * gb * b[i])
             }))
             .map(|v| v.clamp(-1., 1.));
             self.at += 1;

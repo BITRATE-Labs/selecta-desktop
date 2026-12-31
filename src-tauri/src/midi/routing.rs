@@ -279,8 +279,18 @@ impl Routing {
     }
     /// A completed software load must never undo a more recent manual choice.
     /// Use the configured side, including room overrides, never deck parity.
-    pub fn follow(&mut self, side: usize, deck: usize, from: usize) -> Option<Handoff> {
+    /// A deck with its own strip on a four-channel controller stays there: to
+    /// follow it would trade the two strips of that side in the middle of a mix.
+    pub fn follow(
+        &mut self,
+        model: Option<Model>,
+        side: usize,
+        deck: usize,
+        from: usize,
+    ) -> Option<Handoff> {
+        let strip = |p: usize| self.slots[p] + 1 == deck;
         if side >= 2
+            || (model.is_some_and(|m| m.decks() == 4) && (strip(side) || strip(side ^ 2)))
             || self.selected()[side] + 1 != from
             || from == deck
             || self.position(side ^ 1, deck).is_some()
@@ -324,6 +334,30 @@ mod tests {
         r.follow_room(model, Some(order))?;
         assert_eq!(r.slots, [3, 2, 0, 5]);
         Ok(())
+    }
+
+    #[test]
+    fn a_load_never_trades_the_strips_of_a_four_channel_controller() {
+        let model = Some(Model::Flx10);
+        let mut r = Routing::new(Layout::factory(model));
+        assert!(r.follow(model, 1, 4, 2).is_none());
+        r.layer(3);
+        assert!(r.follow(model, 1, 2, 4).is_none());
+        assert_eq!(r.slots, [0, 1, 2, 3]);
+        // A deck without a strip still comes under the platter.
+        r.assign(Layout {
+            left: vec![1, 3, 5],
+            right: vec![2, 4],
+        });
+        assert!(r.follow(model, 0, 5, 1).is_some());
+        assert_eq!(r.selected()[0], 4);
+        // Two channels reach their other decks only by following.
+        let mut two = Routing::new(Layout {
+            left: vec![1, 3],
+            right: vec![2, 4],
+        });
+        assert!(two.follow(Some(Model::Flx4), 1, 4, 2).is_some());
+        assert_eq!(two.selected(), [0, 3]);
     }
 
     #[test]

@@ -375,6 +375,7 @@ impl Listener {
             backfill: false,
             callouts: true,
             chat_and_pins: false,
+            squeeze: true,
         };
         let Some(bytes) = self
             .guest
@@ -419,8 +420,14 @@ impl Listener {
         let Some(spec) = self.specs.get(&key) else {
             return Ok(());
         };
-        valid(b, spec)?;
         let digest = media::digest(b);
+        if media::is_wave(b) {
+            // The page draws what came with `Prepare`. Say it is here, or the
+            // clock sends it again.
+            media::wave(b, spec)?;
+            return self.send(&Msg::Have(key, page, digest), now);
+        }
+        valid(b, spec)?;
         let clip = &self.clips[&key];
         if clip.page(page).is_none() {
             clip.publish(page, unpack(b)?)?
@@ -560,6 +567,7 @@ impl Listener {
             "people": self.people.iter().map(|p| serde_json::json!({
                 "role": p.role, "name": p.name, "access": p.access,
                 "live": p.live, "connected": p.connected,
+                "color": p.color, "profile": p.profile,
             })).collect::<Vec<_>>(),
             "settings": self.settings,
             "requests": self.requests,
@@ -674,6 +682,7 @@ mod tests {
                 peaks: vec![[1, 2, 3, 4], [5, 6, 7, 8]],
                 audio: None,
                 grid: None,
+                match_gain: None,
             }),
             0.,
         )

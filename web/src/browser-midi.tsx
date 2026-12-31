@@ -159,6 +159,10 @@ export function installMidi(
         ports.routing?.slots,
         ports.sampler,
       );
+      void ask({
+        cmd: "midi_faders",
+        decks: [..."abcdefgh"].map((deck) => targets.includes(deck + ".fader")),
+      });
       if (active !== !!ports.connected) {
         active = !!ports.connected;
         notice(

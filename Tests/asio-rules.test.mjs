@@ -67,7 +67,7 @@ const desk = () => ({
   view: { board: { decks: [{ playing: false }, { playing: false }] } },
   room: { role: "solo" },
 });
-test("decks, samples, a recording and a room each count as interrupted", () => {
+test("decks, samples, and a recording each count as interrupted", () => {
   assert.equal(interruption(desk()), "");
   assert.equal(interruption({ ...desk(), room: undefined }), "");
   for (const [patch, text] of [
@@ -79,7 +79,8 @@ test("decks, samples, a recording and a room each count as interrupted", () => {
       { record: [0, false, true, true, 0], recordings: { automatic: true } },
       /^$/,
     ],
-    [{ room: { role: "host" } }, /room/],
+    // A switch is only heard on this computer.
+    [{ room: { role: "host" } }, /^$/],
   ])
     assert.match(interruption({ ...desk(), ...patch }), text);
 });
