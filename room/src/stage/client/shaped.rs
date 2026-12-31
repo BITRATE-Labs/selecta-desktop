@@ -453,8 +453,8 @@ impl Shaped {
                 Ear::Desk(d) => {
                     let (c, link) = &mut **d;
                     c.given = now;
-                    for lane in 0..2 {
-                        while let Some(b) = p.down[lane].arrived(now) {
+                    for (lane, down) in p.down.iter_mut().enumerate() {
+                        while let Some(b) = down.arrived(now) {
                             if lane == 0 {
                                 c.message(link, serde_json::from_slice(&b)?)?;
                             } else {
@@ -473,8 +473,8 @@ impl Shaped {
                 }
                 Ear::Page(d) => {
                     let (c, seals) = &mut **d;
-                    for lane in 0..2 {
-                        while let Some(b) = p.down[lane].arrived(now) {
+                    for (lane, down) in p.down.iter_mut().enumerate() {
+                        while let Some(b) = down.arrived(now) {
                             let packet = seals[lane].seal(&b)?.into_data();
                             c.receive(lane, &packet, now)?;
                         }
