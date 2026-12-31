@@ -173,6 +173,7 @@ export const RoomPen = memo(function RoomPen({
   armed,
   arm,
   canPin,
+  alone,
   compose,
 }: {
   color: Hex;
@@ -182,12 +183,15 @@ export const RoomPen = memo(function RoomPen({
   armed: DrawingMode | null;
   arm: (value: DrawingMode | null) => void;
   canPin: boolean;
+  /** Outside a room a press only pings. */
+  alone?: boolean;
   compose: (places: RoomPointer["places"]) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const { pending, commit } = useLocalInk(marks, me);
   useLayoutEffect(() => {
     const paper = surface.current!;
+    const pinging = alone || armed === "ping";
     const lines = paper.querySelectorAll(":scope > svg > path");
     let altHeld = false;
     let pointer: number | undefined;
@@ -201,7 +205,7 @@ export const RoomPen = memo(function RoomPen({
       lines.forEach((l) => l.setAttribute("d", path));
     };
     const move = (e: PointerEvent) => {
-      if (pointer !== e.pointerId || (armed === "ping" && pen.length)) return;
+      if (pointer !== e.pointerId || (pinging && pen.length)) return;
       // One event a frame carries every position the mouse reported since.
       const every = e.getCoalescedEvents();
       for (const { clientX, clientY } of every.length ? every : [e]) {
@@ -227,6 +231,7 @@ export const RoomPen = memo(function RoomPen({
     };
     const holdAt = (point: Point, e: PointerEvent) => {
       pressed = e.timeStamp;
+      if (alone) return;
       paper.style.setProperty("--hold-x", point[0] + "px");
       paper.style.setProperty("--hold-y", point[1] + "px");
       paper.dataset.holding = "";
@@ -237,7 +242,7 @@ export const RoomPen = memo(function RoomPen({
     };
     // A busy page can hear of the release before its own timer.
     const pointing = (e: MouseEvent) =>
-      e.timeStamp - pressed < holdMs ? sendPing : compose;
+      alone || e.timeStamp - pressed < holdMs ? sendPing : compose;
     const forgetTap = () => {
       if (tap) release();
       tap = undefined;
@@ -258,6 +263,20 @@ export const RoomPen = memo(function RoomPen({
     };
     const start = (e: PointerEvent) => {
       forgetTap();
+      // The middle button scrolls a track list.
+      if (
+        e.button === 1 &&
+        !armed &&
+        pointer == null &&
+        e.target instanceof Element &&
+        acceptsPen(e.target) &&
+        !e.target.closest(".crate")
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        pointAt([e.clientX, e.clientY], sendPing);
+        return;
+      }
       if (
         pointer != null ||
         !e.isPrimary ||
@@ -316,7 +335,7 @@ export const RoomPen = memo(function RoomPen({
       if (pointer !== e.pointerId) return;
       if (e.type === "pointerup") {
         move(e);
-        if (armed === "ping" || (!armed && !pinned && pen.length === 1)) {
+        if (pinging || (!armed && !pinned && pen.length === 1)) {
           pointAt(pen.points[0], armed ? sendPing : pointing(e));
         } else {
           const message = stroke(pen.points, paper, pinned);
@@ -367,7 +386,7 @@ export const RoomPen = memo(function RoomPen({
       outside.abort();
       clear();
     };
-  }, [armed, arm, canPin, compose, commit]);
+  }, [armed, arm, canPin, alone, compose, commit]);
   return createPortal(
     <div
       ref={surface}
@@ -401,7 +420,7 @@ export const RoomPen = memo(function RoomPen({
           {armed === "pin"
             ? "Draw a mark that stays until cleared"
             : armed === "ping"
-              ? "Click where the other DJs should look"
+              ? "Click to ping"
               : "Draw on the desk for the other DJs"}
           <button type="button" onClick={() => arm(null)}>
             Cancel <kbd>Esc</kbd>
