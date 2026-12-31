@@ -7,7 +7,9 @@ import { Controller } from "../src/midi-controls.ts";
 import {
   type DenonModel,
   type MidiModel,
+  type NumarkModel,
   isDenon,
+  isNumark,
   midiDecks,
   midiModelLabel,
   midiModels,
@@ -60,7 +62,7 @@ function denonControls(model: DenonModel) {
   };
 }
 type DenonControls = ReturnType<typeof denonControls>;
-type AlphaThetaModel = Exclude<MidiModel, DenonModel>;
+type AlphaThetaModel = Exclude<MidiModel, DenonModel | NumarkModel>;
 
 function browseControls(model: AlphaThetaModel) {
   if (model === "XDJ-AZ")
@@ -326,6 +328,32 @@ test("the shipped WASM maps each controller onto checked desk commands and retur
     control.release();
   }
 
+  function checkNumark(model: NumarkModel) {
+    const name = midiModelLabel(model);
+    assert.equal(decode({ op: "detect", name }).model, model);
+    const init = decode({ op: "connect", name });
+    assert.equal(init.model, model);
+    for (const m of init.messages)
+      assert.deepEqual([m[0], m.at(-1)], [0xf0, 0xf7]);
+    const input = (...bytes: number[]) =>
+      decode({ op: "input", bytes, now: 0 }).gesture;
+    const last = midiDecks(model) - 1;
+    const side = "abcd"[last];
+    assert.equal(input(0x90 + last, 0, 127)?.target, side + ".play");
+    assert.equal(input(0x80 + last, 0, 0), undefined);
+    assert.equal(input(0x9f, 2 + last, 127)?.target, side + ".load");
+    assert.equal(input(0xbf, 0, 127)?.value, -1);
+    const panel = control.observe(ask({ cmd: "snapshot", navigation: true }));
+    panel.board.decks[last].playing = true;
+    const lights = decode({ op: "feedback", panel }).messages;
+    assert.ok(
+      lights.some(([s, n, v]) => s === 0x90 + last && n === 0 && v === 127),
+      model,
+    );
+    assert.deepEqual(decode({ op: "feedback", panel }).messages, []);
+    assert.ok(decode({ op: "disconnect" }).messages.length > 0);
+  }
+
   function checkJogMeasurement() {
     const first = decode({
       op: "input",
@@ -451,6 +479,7 @@ test("the shipped WASM maps each controller onto checked desk commands and retur
   assert.equal(decode({ op: "detect", name: "DDJ-FLX6-GT" }).model, "FLX6");
   for (const model of midiModels) {
     if (isDenon(model)) checkDenon(model);
+    else if (isNumark(model)) checkNumark(model);
     else checkAlphaTheta(model);
   }
 });

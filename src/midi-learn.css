@@ -64,7 +64,6 @@ dialog.mapDesk {
 .mapActions,
 .mapFocus,
 .controllerLearn,
-.mapWelcome,
 .savedLabel,
 .moveWarning {
   display: flex;
@@ -87,7 +86,6 @@ dialog.mapDesk {
   padding-right: clamp(10px, 2vw, 44px);
 }
 .mapTitle h2 svg,
-.mapWelcome svg,
 .controllerLearn svg {
   color: var(--accent);
 }
@@ -295,18 +293,12 @@ dialog.mapDesk {
 .mapInspector > * {
   flex: none;
 }
-.mapInspector h3,
-.mapWelcome h3 {
+.mapInspector h3 {
   font-size: 1.38em;
   line-height: 1.3;
   font-weight: 650;
   margin: 0;
   color: #f4f7fc;
-}
-.mapWelcome {
-  gap: 16px;
-  max-width: 41em;
-  margin-block: auto;
 }
 .mapInspector p {
   margin: 0;
@@ -314,23 +306,12 @@ dialog.mapDesk {
   line-height: 1.42;
   color: #c5d1e0;
 }
-.mapWelcome h3 + button {
-  margin-top: 0.8em;
-}
 .waiting i {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
-}
-.welcomeIcon {
-  padding: 11px;
-  background: #122729;
-  border: 1px solid #336361;
-  border-radius: 2px;
-  display: grid;
-  place-items: center;
 }
 .mapFocus h3 {
   flex: 1;
@@ -527,13 +508,6 @@ dialog.mapDesk {
 .bindRow[aria-pressed="true"] {
   background: #253f45;
 }
-.noneFound {
-  padding-block: 12px;
-  color: #a7b7cc;
-}
-.noneFound button.bare {
-  color: var(--accent);
-}
 .mapBlocked {
   background: #141a23;
   position: absolute;
@@ -609,9 +583,6 @@ dialog.mapDesk {
     gap: 6px;
     padding: 6px;
   }
-  .mapWelcome {
-    gap: 9px;
-  }
   .bindTools {
     gap: 6px;
   }
@@ -631,8 +602,7 @@ dialog.mapDesk {
   .mapHead {
     grid-template-rows: 1fr;
   }
-  .mapOptions,
-  .welcomeIcon {
+  .mapOptions {
     display: none;
   }
 }

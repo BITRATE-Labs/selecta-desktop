@@ -197,6 +197,9 @@
   font-size: 12px;
   margin-right: 4px;
 }
+.recommendBadge[data-badge="favorite"] {
+  color: var(--amber);
+}
 
 .recommendationReason {
   color: var(--muted);

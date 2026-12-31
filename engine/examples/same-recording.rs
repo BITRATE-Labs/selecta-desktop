@@ -99,7 +99,7 @@ fn alike(files: &[(&str, &str)], out: &mut impl Write) -> Result<()> {
 fn exact(files: &[(&str, &str)], out: &mut impl Write) -> Result<()> {
     let names = each(files, |(_, path)| {
         let path = Path::new(path);
-        let file = audio_id::audio_facts(path)?.file_sha;
+        let file = audio_id::audio_facts(path, &|| true)?.file_sha;
         let mut id = [0; 32];
         hex::decode_to_slice(file, &mut id)?;
         audio_id::sound(path, selecta_engine::Id(id), &|| true)

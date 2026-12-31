@@ -1,8 +1,10 @@
-import { useState, useRef, useEffect, useSyncExternalStore } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
+import { Empty } from "./empty";
 import {
   watchPendingStream,
   pendingStreamName,
   performanceMode,
+  performanceName,
   disarmStream,
   pendingStreamAlways,
   askBeforeStreaming,
@@ -20,18 +22,31 @@ import { destinationName } from "./destinations";
 import { control, readObs, useVisualOutput } from "./obs-connect";
 import type { Venue } from "./visual-show";
 import {
+  defaultRate,
+  outputName,
+  outputsOf,
+  programLine,
+  quality,
+  services,
+  streamName,
+  transportOf,
+  type Output,
+  type Service,
+} from "./stream-services";
+import {
   type Profile,
   type Report,
+  type Transport,
   broadcast,
   onAir,
   startStage,
   transmit,
   useBroadcast,
+  useBroadcastName,
   useBroadcastState,
 } from "./broadcast";
 import {
   defaultStreamFps,
-  defaultVideoRate,
   streamFrameRates,
   videoRates,
 } from "./stage-delivery";
@@ -61,6 +76,8 @@ export function BroadcastButton({
 }) {
   const queued = useSyncExternalStore(watchPendingStream, pendingStreamName);
   const reported = useBroadcastState();
+  const live = useBroadcastName();
+  const chosen = useSyncExternalStore(watchPendingStream, performanceName);
   const mode = useSyncExternalStore(watchPendingStream, performanceMode);
   const state =
     reported ?? (mode === "always" ? "armed" : queued ? "ready" : undefined);
@@ -69,7 +86,7 @@ export function BroadcastButton({
     (!browserStreamPanel && !("__TAURI_INTERNALS__" in window))
   )
     return null;
-  const name = browserStreamPanel ? "Stream" : "VRCDN";
+  const name = browserStreamPanel ? "Stream" : live || chosen || "Stream";
   return (
     <>
       <button
@@ -88,7 +105,7 @@ export function BroadcastButton({
         aria-label={state ? name + " · " + labels[state] : name}
         onClick={open}
       >
-        {name}
+        <b className="castName">{name}</b>
         {state && " · " + labels[state]}
       </button>
       {onAir() && (
@@ -101,15 +118,11 @@ export function BroadcastButton({
           data-hint="Stop streaming"
           onClick={askToEnd}
         >
-          <Icon name="close" size={22} />
+          <Icon name="stop" size={15} fill />
         </button>
       )}
     </>
   );
-}
-
-function quality(kbps: number) {
-  return (kbps === 5000 ? "1080p" : "720p") + " · " + kbps + " kbps";
 }
 
 type FormProps = {
@@ -120,24 +133,128 @@ type FormProps = {
   saved: (data: { profiles: Profile[]; id: number }) => Promise<void>;
   cancel?: () => void;
 };
+type Draft = Output & { row: number };
+const id = (name: string, index: number) =>
+  "cast-" + name + (index ? "-" + (index + 1) : "");
+
+/** The key stays in its field. Nothing else on the page reads it. */
+function EditOutput({
+  output,
+  index,
+  used,
+  saved,
+  change,
+  remove,
+}: {
+  output: Draft;
+  index: number;
+  used: Service[];
+  saved: boolean;
+  change: (next: Draft) => void;
+  remove?: () => void;
+}) {
+  const { service, server, row } = output;
+  return (
+    <div className="castOutput">
+      <label>
+        Service
+        <select
+          data-id={id("service", index)}
+          value={service}
+          onChange={(e) => {
+            const next = e.target.value as Service;
+            change({ row, service: next, server: services[next].start });
+          }}
+        >
+          {(Object.keys(services) as Service[]).map((s) => (
+            <option
+              key={s}
+              value={s}
+              disabled={s !== service && s !== "custom" && used.includes(s)}
+            >
+              {services[s].name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {remove && (
+        <button
+          type="button"
+          className="castRemove"
+          data-id={id("drop", index)}
+          aria-label={"Remove " + services[service].name}
+          data-hint={"Remove " + services[service].name}
+          onClick={remove}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      )}
+      {server !== undefined && (
+        <label>
+          Address
+          <input
+            data-id={id("server", index)}
+            autoComplete="off"
+            spellCheck={false}
+            required
+            maxLength={512}
+            placeholder="rtmps://server/app"
+            value={server}
+            onChange={(e) => change({ ...output, server: e.target.value })}
+          />
+        </label>
+      )}
+      <label>
+        Stream key
+        <input
+          // A key typed for one service is never kept for another.
+          key={service}
+          data-id={id("key", index)}
+          name={"key" + row}
+          type="password"
+          maxLength={2048}
+          spellCheck={false}
+          autoComplete="new-password"
+          required={!saved}
+          placeholder={
+            saved
+              ? "••••••••••••"
+              : service === "custom"
+                ? "Paste your stream key"
+                : "Paste your " + services[service].name + " key"
+          }
+        />
+      </label>
+    </div>
+  );
+}
+
 function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
   const [name, setName] = useState(initial?.name ?? "");
   const [layout, setLayout] = useState(initial?.venue ?? venue);
-  const [kbps, setRate] = useState(initial?.kbps ?? defaultVideoRate);
+  const [picked, setRate] = useState(initial?.kbps);
   const [fps, setFps] = useState(initial?.fps ?? defaultStreamFps);
-  const secret = useRef<HTMLInputElement>(null);
-  function save() {
-    const input = secret.current;
-    if (!input) return;
-    const key = input.value.trim();
-    input.value = "";
+  const before = initial ? outputsOf(initial) : [];
+  const [outputs, setOutputs] = useState<Draft[]>(() =>
+    (initial ? before : [{ service: "vrcdn" } as Output]).map((o, row) => ({
+      ...o,
+      row,
+    })),
+  );
+  const used = outputs.map((o) => o.service);
+  const kbps = picked ?? defaultRate(outputs);
+  function save(form: HTMLFormElement) {
+    const typed = new FormData(form);
     const profile = {
       id: initial?.id,
       name: name.trim(),
       venue: layout,
       kbps,
       fps,
-      ...(key && { key }),
+      outputs: outputs.map(({ service, server, row }) => {
+        const key = String(typed.get("key" + row) ?? "").trim();
+        return { service, server, ...(key && { key }) };
+      }),
     };
     run(async () => saved(await broadcast("save", { profile })));
   }
@@ -146,7 +263,7 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
       autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy) save();
+        if (!busy) save(event.currentTarget);
       }}
     >
       <h3>{initial ? "Edit profile" : "New profile"}</h3>
@@ -161,21 +278,43 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      <label>
-        Stream key
-        <input
-          data-id="cast-key"
-          type="password"
-          ref={secret}
-          maxLength={2048}
-          spellCheck={false}
-          autoComplete="new-password"
-          required={!initial}
-          placeholder={
-            initial ? "Leave blank to keep your key" : "Paste your VRCDN key"
+      {outputs.map((output, index) => (
+        <EditOutput
+          key={output.row}
+          output={output}
+          index={index}
+          used={used}
+          saved={before.some(
+            (o) => o.service === output.service && o.server === output.server,
+          )}
+          change={(next) =>
+            setOutputs(outputs.map((o) => (o === output ? next : o)))
+          }
+          remove={
+            outputs.length > 1
+              ? () => setOutputs(outputs.filter((o) => o !== output))
+              : undefined
           }
         />
-      </label>
+      ))}
+      <button
+        type="button"
+        className="castAdd"
+        data-id="cast-add"
+        onClick={() => {
+          const service =
+            (Object.keys(services) as Service[]).find(
+              (s) => !used.includes(s),
+            ) ?? "custom";
+          const row = Math.max(...outputs.map((o) => o.row)) + 1;
+          setOutputs([
+            ...outputs,
+            { row, service, server: services[service].start },
+          ]);
+        }}
+      >
+        Add service
+      </button>
       <label>
         Picture
         <select
@@ -183,7 +322,7 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
           value={layout}
           onChange={(e) => {
             const next = e.target.value as Venue;
-            if (next === "simple" && kbps === 5000) setRate(defaultVideoRate);
+            if (next === "simple" && kbps === 5000) setRate(undefined);
             setLayout(next);
           }}
         >
@@ -221,7 +360,6 @@ function EditProfile({ initial, venue, busy, run, saved, cancel }: FormProps) {
           ))}
         </select>
       </label>
-      <p>Windows encrypts this profile for your account on this computer.</p>
       <div className="castActions">
         {cancel && (
           <button type="button" disabled={busy} onClick={cancel}>
@@ -278,9 +416,7 @@ function Spout({
           ? (own ? "Sending " : "Still in use by OBS · ") + name
           : own
             ? sender?.fault || "Starting " + name + "…"
-            : "Send the picture to OBS as " +
-              name +
-              ", even when VRCDN is off."}
+            : name}
       </p>
     </section>
   );
@@ -295,9 +431,71 @@ function Time({ ms }: { ms: number }) {
   );
 }
 
+function Health({
+  report,
+  outputs,
+  names,
+}: {
+  report: Report;
+  outputs: Transport[];
+  names?: string[];
+}) {
+  const each: [string, (t: Transport) => string | number][] = [
+    ["Queue", (t) => t.queue_ms + " ms"],
+    ["Reconnects", (t) => t.retries],
+    ["Video frames dropped", (t) => t.video_dropped],
+    ["Audio packets dropped", (t) => t.audio_dropped],
+  ];
+  // The picture and the sound are made once, before they split up.
+  const all: [string, string | number][] = [
+    ["Video frames skipped", report.skipped],
+    ["Audio missed", report.missed * 10 + " ms"],
+    ["Silence added", report.transport.silence * 10 + " ms"],
+  ];
+  return (
+    <details>
+      <summary>Stream health</summary>
+      <table>
+        {names && (
+          <thead>
+            <tr>
+              <td />
+              {names.map((name, i) => (
+                <th key={i} scope="col">
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {each.map(([label, value]) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              {outputs.map((o, i) => (
+                <td key={i}>{value(o)}</td>
+              ))}
+            </tr>
+          ))}
+          {all.map(([label, value]) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              <td colSpan={outputs.length}>{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 function Meter({ report }: { report: Report }) {
   const t = report.transport;
-  const waiting = t.state === "starting";
+  const names = outputsOf(report.profile).map((o) =>
+    outputName(o, report.profile),
+  );
+  const outputs = report.outputs?.length ? report.outputs : [t];
+  const several = names.length > 1 && outputs.length > 1;
   return (
     <div className="castMeter">
       <strong>{labels[t.state]}</strong>
@@ -306,28 +504,37 @@ function Meter({ report }: { report: Report }) {
           <span>
             <Time ms={t.live_ms} />
           </span>
-          <span>{t.kbps} kbps</span>
+          {!several && <span>{t.kbps} kbps</span>}
         </>
       )}
-      {t.error && <p role="alert">{t.error}</p>}
-      {waiting && <p>Preparing video and connecting to VRCDN…</p>}
+      {several && (
+        <ul className="castOutputs">
+          {outputs.map((o, i) => (
+            <li key={i} data-state={o.state}>
+              <span>{names[i]}</span>
+              <span>{labels[o.state]}</span>
+              <span>{o.state === "live" && o.kbps + " kbps"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(several ? outputs : [t]).map(
+        (o, i) =>
+          o.error && (
+            <p key={i} role="alert">
+              {o.error}
+            </p>
+          ),
+      )}
       {t.state === "live" && report.age > 2000 && (
         <p role="alert">Waiting for video…</p>
       )}
-      {!waiting && (
-        <details>
-          <summary>Stream health</summary>
-          <p>
-            Queue {t.queue_ms} ms · Reconnects {t.retries}
-          </p>
-          <p>
-            Video frames skipped {report.skipped} · Dropped {t.video_dropped}
-          </p>
-          <p>
-            Audio missed {report.missed * 10} ms · Packets dropped{" "}
-            {t.audio_dropped} · Silence added {t.silence * 10} ms
-          </p>
-        </details>
+      {t.state !== "starting" && (
+        <Health
+          report={report}
+          outputs={outputs}
+          names={several ? names : undefined}
+        />
       )}
     </div>
   );
@@ -335,12 +542,24 @@ function Meter({ report }: { report: Report }) {
 
 function Program({ profile, audio }: { profile: Profile; audio?: number }) {
   return (
-    <p className="castProgram">
-      {destinationName[profile.venue]} · {quality(profile.kbps)} ·{" "}
-      {profile.fps ?? defaultStreamFps} fps
-      <br />
-      Master audio · Stereo AAC · {audio ? audio + " kbps" : "320 kbps target"}
-    </p>
+    <div className="castProgram">
+      {audio === undefined && (
+        <ul className="castOutputs">
+          {outputsOf(profile).map((o, i) => (
+            <li key={i}>
+              <span>{outputName(o, profile)}</span>
+              <span>{transportOf(o)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p>
+        {programLine(profile)}
+        <br />
+        Master audio · Stereo AAC ·{" "}
+        {audio ? audio + " kbps" : "320 kbps target"}
+      </p>
+    </div>
   );
 }
 
@@ -361,7 +580,7 @@ function ActiveStream({
           <h3>{profile.name}</h3>
           <Program
             profile={profile}
-            audio={live.report?.transport.audio_kbps}
+            audio={live.report?.transport.audio_kbps ?? 0}
           />
         </>
       )}
@@ -378,7 +597,7 @@ function ActiveStream({
         disabled={busy}
         onClick={stop}
       >
-        Stop VRCDN
+        Stop {profile ? streamName(profile) : "stream"}
       </button>
     </>
   );
@@ -414,6 +633,18 @@ export function StreamControls(props: { venue: Venue; close: () => void }) {
         </div>
       </div>
     </Pop>
+  );
+}
+
+/** Each destination can have been refused for its own reason. */
+function Failed({ report }: { report: Report }) {
+  const reasons = report.outputs?.flatMap((o) => o.error ?? []) ?? [];
+  return [...new Set(reasons.length ? reasons : [report.transport.error])].map(
+    (reason) => (
+      <p key={reason} role="alert">
+        {reason}
+      </p>
+    ),
   );
 }
 
@@ -485,7 +716,10 @@ export function StreamPanel({
 
   function content() {
     if (active) return <ActiveStream live={live} busy={busy} stop={stop} />;
-    if (!list) return problem ? null : <p>Loading profiles…</p>;
+    if (!list)
+      return problem ? null : (
+        <Empty small state="busy" name="Loading profiles…" />
+      );
     if (!profile || page === "new" || page === "edit")
       return (
         <EditProfile
@@ -508,7 +742,7 @@ export function StreamPanel({
         <>
           <h3>Remove {profile.name}?</h3>
           <p>
-            This deletes the profile and its saved stream key from this
+            This deletes the profile and its saved stream keys from this
             computer.
           </p>
           <div className="castActions">
@@ -538,11 +772,6 @@ export function StreamPanel({
           <h3>Go live with {profile.name}?</h3>
           <StreamPreview venue={profile.venue} />
           <Program profile={profile} />
-          <p>
-            Check the live picture first. A window capture can show private
-            text. VRCDN receives your stream key and media over unencrypted
-            RTMP.
-          </p>
           <div className="castActions">
             <button disabled={busy} onClick={home}>
               Cancel
@@ -627,10 +856,10 @@ export function StreamPanel({
     );
   }
   return (
-    <Pop title="VRCDN" close={close}>
+    <Pop title="Stream" close={close}>
       <div className="castPanel" data-agent-secret>
         {live.report?.transport.state === "failed" && (
-          <p role="alert">{live.report.transport.error}</p>
+          <Failed report={live.report} />
         )}
         {content()}
         {problem && <p role="alert">{problem}</p>}

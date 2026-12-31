@@ -173,6 +173,7 @@ impl Room {
                 peaks: media::overview(&clip),
                 audio: None,
                 grid: None,
+                match_gain: None,
             })),
         ));
         for i in 0..clip.frames().div_ceil(PAGE) {
