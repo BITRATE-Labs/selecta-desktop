@@ -117,7 +117,8 @@ impl Desk {
             route.clone(),
             if tray { audio::TRAY } else { &qa },
             preferences.get().speakers,
-            microphone::saved(&root),
+            microphone::saved(&root, microphone::FILE),
+            microphone::saved(&root, microphone::OUTPUTS),
         );
         let midi = Arc::new(Midi::using(root.join("midi.json"), preferences.clone()));
         let (saver, saves) = crossbeam_channel::bounded(1);

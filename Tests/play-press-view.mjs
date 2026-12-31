@@ -93,7 +93,7 @@ try {
     // start back.
     for (const press of [presses.mouse, presses.keyboard]) {
       await rest();
-      await e("desk.wait=1200;watch()");
+      await e("desk.wait=3000;watch()");
       await press();
       await until("look()==='lit waiting'");
       await until(
@@ -104,15 +104,61 @@ try {
       await press();
       await until("look()==='dark'");
       assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play", "stop"]);
-      await e("new Promise(done=>setTimeout(done,1500))");
+      await e("new Promise(done=>setTimeout(done,3300))");
       assert.equal(await e("look()"), "dark", "the start was taken back");
     }
     await rest();
-    await e("desk.wait=600");
+    await e("desk.wait=2000");
     await presses.keyboard();
     await until("look()==='lit waiting'");
     await until("look()==='lit sounds'");
   }
+  // The corner is the state. It eases from wherever it is, never past either
+  // end, and quick presses still leave it where the deck is.
+  await call("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+  });
+  await navigate("library=20&corner");
+  await until("!!window.button?.()&&!button().disabled");
+  await rest();
+  await e(`
+    window.corner=()=>parseFloat(getComputedStyle(button()).borderRadius);
+    window.easing=()=>button().getAnimations().find(a=>a.transitionProperty==="--corner");
+    window.square=corner();
+    // Stop the next change of the corner this far in.
+    window.hold=(ms)=>{window.held=false;button().addEventListener("transitionrun",()=>{const a=easing();a.pause();a.currentTime=ms;held=true},{once:true})};
+    window.traced=[];
+    const trace=()=>{traced.push(corner());requestAnimationFrame(trace)};trace();0`);
+  await presses.keyboard();
+  await until("look()==='lit sounds'&&!easing()");
+  const [square, round] = await e("[square,corner()]");
+  assert.ok(round > square * 1.5, square + " to " + round);
+  for (const times of [2, 3, 2, 5]) {
+    for (let n = 0; n < times; n++) await presses.keyboard();
+    await e("new Promise(done=>setTimeout(done,500))");
+    await until("['dark','lit sounds'].includes(look())&&!easing()");
+    const [look, corner] = await e("[look(),corner()]");
+    assert.equal(corner, look === "dark" ? square : round);
+  }
+  const corners = await e("traced");
+  assert.ok(
+    Math.min(...corners) > square - 0.1 && Math.max(...corners) < round + 0.1,
+    "past the end: " + corners,
+  );
+  await rest();
+  await until("!easing()");
+  await e("hold(40)");
+  await presses.keyboard();
+  await until("held");
+  const midway = await e("corner()");
+  assert.ok(midway > square + 1 && midway < round - 1, "eased: " + midway);
+  await e("hold(0)");
+  await presses.keyboard();
+  await until("held&&look()==='dark'");
+  assert.ok(Math.abs((await e("corner()")) - midway) < 0.1, "no jump");
+  await e("easing().finish();0");
+  assert.equal(await e("corner()"), square);
+
   // The picture comes to rest where the sound did. It never steps back, nor
   // on by more than one frame's worth, whoever stops the deck.
   for (const room of ["", "&room"]) {

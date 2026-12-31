@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { leavingTimes } from "../src/ink-leaving.ts";
 import { PenStroke, distance, smoothPath } from "../src/pen-stroke.ts";
 
 // The path as the browser draws it, in short steps.
@@ -126,4 +127,57 @@ test("a click beside a curve measures to the curve, not between its points", () 
     ];
     assert.ok(Math.abs(distance(points, spot) - out) < 2);
   }
+});
+
+test("a stroke leaves at the pen's pace, with short pauses and bounds", () => {
+  const drawn = (reports) => {
+    const stroke = new PenStroke();
+    for (const [x, now] of reports)
+      stroke.add(x, 100 + 40 * Math.sin(x / 30), now);
+    const { times, points } = stroke;
+    assert.equal(times.length, points.length);
+    assert.equal(times[0], 0);
+    return { points, times, total: times.reduce((a, b) => a + b, 0) };
+  };
+  const line = (n, ms, from = 0) =>
+    Array.from({ length: n }, (_, i) => [
+      10 + 5 * i,
+      from + (i * ms) / (n - 1),
+    ]);
+  assert.ok(Math.abs(drawn(line(100, 1500)).total - 1500) < 40);
+  const flick = drawn(line(30, 80)).total;
+  assert.ok(flick > 550 && flick <= 600, flick + " ms for a flick");
+  const slow = drawn(line(400, 30000)).total;
+  assert.ok(slow > 3500 && slow <= 4000, slow + " ms for a long one");
+  // Ten seconds of rest in the middle count as a short one.
+  const rest = [
+    ...line(50, 700),
+    ...line(50, 700, 10700).map(([x, now]) => [x + 250, now]),
+  ];
+  assert.ok(Math.abs(drawn(rest).total - 1520) < 60);
+  // The first half was drawn three times as fast.
+  const { points, times } = drawn([
+    ...line(50, 500),
+    ...line(50, 1500, 510).map(([x, now]) => [x + 250, now]),
+  ]);
+  const half = points.findIndex(([x]) => x > 260);
+  const first = times.slice(0, half + 1).reduce((a, b) => a + b, 0);
+  assert.ok(first > 420 && first < 700, first + " ms for the fast half");
+});
+
+test("one drawing leaves in reverse order, each DJ on their own", () => {
+  const starts = leavingTimes([
+    { id: 1, role: "dj-1", seen: 0, ms: 1000 },
+    { id: 2, role: "dj-1", seen: 1000, ms: 600 },
+    { id: 3, role: "dj-2", seen: 1500, ms: 700 },
+    { id: 4, role: "dj-1", seen: 2000, ms: 800 },
+    { id: 5, role: "dj-1", seen: 5000, ms: 500 },
+  ]);
+  assert.deepEqual(Object.fromEntries(starts), {
+    4: 4500,
+    2: 5300,
+    1: 5900,
+    3: 4000,
+    5: 7500,
+  });
 });

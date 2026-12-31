@@ -5,7 +5,7 @@ import { InstallStatus } from "./build-status";
 import { autoplayBlock } from "./autoplay";
 import { useSetting, setSetting } from "./settings-store";
 import { AudienceMic } from "./audience-mic";
-import { useChoices, changeChoices, targets } from "./control-choices";
+import { useChoices, changeChoices } from "./control-choices";
 import { useAutoMix } from "./use-auto-mix";
 import { StreamAlert } from "./obs-connect";
 import { type Side, type Snapshot, db, external, issue, letter } from "./api";
@@ -208,10 +208,7 @@ function LiveEntry({ paused }: { paused: boolean }) {
 function FaderChoices({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
   const id = useId();
   const { mute, live } = useChoices();
-  const solo = s.room?.role === "solo";
-  const hardware = targets(s).some((k) => /^[a-h]\.fader$/.test(k));
   const lift = !!s.deck_settings.solo_fader;
-  if (!solo && !live) return null;
   const items = [
     ...(live
       ? [
@@ -226,20 +223,14 @@ function FaderChoices({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
           },
         ]
       : []),
-    ...(solo
-      ? [
-          {
-            label: "Raise fader",
-            on: lift && !hardware,
-            disabled: hardware,
-            hint: hardware
-              ? "Your controller sets the channel level."
-              : "When nothing else is playing, raise a closed fader on load or first Play. Moving it yourself cancels the lift.",
-            action: () =>
-              void issue("deck_setting", { setting: "solo_fader", on: !lift }),
-          },
-        ]
-      : []),
+    {
+      label: "Raise fader",
+      on: lift,
+      disabled: false,
+      hint: "Closed fader to full on Play, when nothing else plays",
+      action: () =>
+        void issue("deck_setting", { setting: "solo_fader", on: !lift }),
+    },
   ];
   const choices = items.map(({ label, on, disabled, hint, action }) => (
     <button
@@ -370,9 +361,7 @@ export function LibraryBar({
         </div>
       )}
       {!review && <FaderChoices s={s} autoMix={autoMix.on} />}
-      {!review && s.room?.role === "solo" && (
-        <Autoplay s={s} autoMix={autoMix.on} />
-      )}
+      {!review && <Autoplay s={s} autoMix={autoMix.on} />}
       <MarkMix playing={b.decks.some((deck) => deck.playing)} />
       {view.view === "stack" && layout.detail && <MonitorPicker />}
       {!!s.late && !review && s.room && s.room.role !== "solo" && (

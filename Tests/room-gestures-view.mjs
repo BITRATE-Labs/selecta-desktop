@@ -20,7 +20,7 @@ try {
     g.pings=[];
     window.asked=[];
     window.line=(id,role,points,at,pinned)=>g.annotations.push({id,role,message:{
-      kind:"drawing",places:[[0,...at]],points,...(pinned&&{pinned})}});
+      kind:"drawing",places:[[0,...at]],points,times:points.map((_,i)=>i&&4000),...(pinned&&{pinned})}});
     const invoke=window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
       if(a?.req?.cmd!=="annotate")return invoke(cmd,a);

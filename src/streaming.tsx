@@ -648,6 +648,71 @@ function Failed({ report }: { report: Report }) {
   );
 }
 
+/** Stays until the stream is well again or the DJ closes it. */
+export function StreamNotice() {
+  const live = useBroadcast();
+  const name = useBroadcastName();
+  const state = useBroadcastState();
+  const [lost, lose] = useState<Report>();
+  const [closed, close] = useState<string>();
+  const now = live.report;
+  // A start that did not work leaves nothing on the native side.
+  const report = now ?? (live.busy || live.uncertain ? undefined : lost);
+  const stopped = !!report && report.transport.state === "failed";
+  const trouble = !report
+    ? undefined
+    : stopped || state === "failed"
+      ? "stopped"
+      : state === "reconnecting"
+        ? "reconnecting"
+        : state === "live" && report.age > 5000
+          ? "picture stopped"
+          : undefined;
+  useEffect(() => {
+    if (now) lose(undefined);
+  }, [now]);
+  useEffect(() => {
+    if (!trouble) close(undefined);
+  }, [trouble]);
+  if (!report || !trouble || closed === trouble) return null;
+  const again = () =>
+    transmit(report.profile.id).catch((error) => {
+      const outputs = undefined;
+      const transport = { ...report.transport, error: String(error) };
+      lose({ ...report, outputs, transport });
+    });
+  return (
+    <div
+      className="recordStopped streamNotice"
+      data-id="stream-notice"
+      data-state={trouble}
+      data-agent-secret
+    >
+      <strong role="alert">
+        {(name ?? streamName(report.profile)) + " " + trouble}
+      </strong>
+      {trouble === "stopped" && (
+        <div>
+          <Failed report={report} />
+        </div>
+      )}
+      {stopped && (
+        <button className="castPrimary" data-id="stream-again" onClick={again}>
+          Go live
+        </button>
+      )}
+      <button
+        className="bare"
+        data-id="stream-notice-close"
+        aria-label="Close"
+        onClick={() => close(trouble)}
+      >
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+  );
+}
+
 export function StreamPanel({
   venue,
   close,

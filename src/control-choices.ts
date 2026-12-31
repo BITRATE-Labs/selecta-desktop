@@ -48,13 +48,8 @@ export function snapStarts(s: Snapshot, i: Side) {
   const loud = { ...getChoices(), mute: false };
   return liveLoadMode(loud, targets(s), i) !== "paused";
 }
-let solo = false;
 export function setMapped(s: Snapshot | undefined) {
   mapped = targets(s);
-  solo = !!s?.deck_settings?.solo_fader && !s.review && s.room?.role === "solo";
-}
-export function softwareFader() {
-  return solo && !mapped.some((key) => /^[a-h]\.fader$/.test(key));
 }
 export function isLocked(key: string) {
   return lockedTarget(policyFor(choices, key), mapped, key);

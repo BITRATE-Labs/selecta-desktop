@@ -12,6 +12,7 @@ import {
   type Deck,
   type Room,
   type RoomGroup,
+  type RoomMessage,
   type RoomPointer,
 } from "./api";
 import { swatchInk, type Hex } from "./color-value";
@@ -29,6 +30,7 @@ import {
 } from "./shell-rules";
 import { deckTone } from "./reaction-picker";
 import { djColor } from "./room-identity";
+import { leavingMs, leavingTimes } from "./ink-leaving";
 import { Ink } from "./room-drawing";
 import { MarkControls } from "./room-mark-controls";
 import { StrokeMenu } from "./room-stroke-menu";
@@ -392,9 +394,25 @@ function Pings({ group }: { group: RoomGroup }) {
   ));
 }
 
+// A stroke is as old as its first appearance here, or since it lost its pin.
+function leaving(marks: RoomMessage[], arrived: Map<number, number>) {
+  const going = marks.flatMap((mark) => {
+    const ms = leavingMs(mark);
+    if (ms === undefined) return [];
+    const { id, role } = mark;
+    const seen = arrived.get(id) ?? performance.now();
+    arrived.set(id, seen);
+    return [{ id, role, seen, ms }];
+  });
+  const here = new Set(going.map(({ id }) => id));
+  for (const id of arrived.keys()) if (!here.has(id)) arrived.delete(id);
+  return leavingTimes(going);
+}
+
 export function RoomMessages({ room, decks }: Props) {
   const show = useSetting("room.showAnnotations");
   const hidden = useSetting("room.hideReactions");
+  const arrived = useRef(new Map<number, number>());
   const g = room.group;
   if (!room.online || !g || g.ended) return null;
   const me = g.people.find((p) => p.role === room.role);
@@ -403,6 +421,7 @@ export function RoomMessages({ room, decks }: Props) {
     show && g.settings?.annotations && me.access !== "listener"
       ? g.annotations
       : undefined;
+  const leaves = leaving(marks ?? [], arrived.current);
   return createPortal(
     <>
       <div
@@ -435,7 +454,13 @@ export function RoomMessages({ room, decks }: Props) {
                 }
                 places={message.places}
               >
-                <Ink color={color} points={message.points} who={who} />
+                <Ink
+                  color={color}
+                  points={message.points}
+                  who={who}
+                  times={message.times}
+                  leaves={leaves.get(id)}
+                />
               </Pin>
             );
           }

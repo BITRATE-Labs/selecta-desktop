@@ -103,6 +103,7 @@ export type RoomAnnotation =
       pinned?: boolean;
       places: RoomPointer["places"];
       points: [number, number][];
+      times: number[];
     }
   | { kind: "cut"; deck: import("./shell-rules").DeckTarget };
 export type RoomMessage = {

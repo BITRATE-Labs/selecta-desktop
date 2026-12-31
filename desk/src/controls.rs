@@ -18,7 +18,7 @@ impl Core {
         check_access(host, s, &m, approval)?;
         self.link_layers(host, s, &mut m)?;
         check_playback(host, s, &m)?;
-        m.solo_fader = m.solo_fader && self.allow_fader_lift(host, s, &m);
+        m.solo_fader = self.allow_fader_lift(host, s, &m);
         if self.keep_listener_press(s, m) {
             return Ok(());
         }
@@ -35,21 +35,32 @@ impl Core {
         Ok(())
     }
 
-    // Recheck the real controller, input and cue routes after a slow file load.
-    fn allow_fader_lift(&self, host: &dyn Platform, s: &Session, m: &Change) -> bool {
-        let solo = s.status.lock().role == Actor::Solo;
-        solo && matches!(m.op, Op::Select | Op::Play)
-            && m.partner.is_none()
-            && self.preferences.get().solo_fader
-            && m.input != InputSource::Midi
-            && !host.has_channel_fader()
+    // Decided here for every way to load or start: mouse, keys, controller,
+    // Autoplay and Ask. The engine checks the fader and the other decks.
+    pub(super) fn allow_fader_lift(&self, host: &dyn Platform, s: &Session, m: &Change) -> bool {
+        let start = matches!(m.op, Op::Select | Op::Play)
+            || (m.hot_cue && matches!(m.op, Op::Seek | Op::CueLoop));
+        if !start || m.partner.is_some() || m.replace_before.is_some() {
+            return false;
+        }
+        let role = s.status.lock().role;
+        let decks = s.planned().decks;
+        let owner = decks[m.side].owner;
+        // Only the first track opens on load. Any later one, and a load in a
+        // room, waits for its own start: by then something else can play.
+        let first = role == Actor::Solo
+            && !(0..DECKS)
+                .any(|i| i != m.side && decks[i].id != Id::default() && decks[i].fader > 0.);
+        self.preferences.get().solo_fader
+            && (m.op != Op::Select || first)
+            && owner.is_none_or(|who| who == role)
+            && !host.has_channel_fader(m.side)
             && !(0..DECKS).any(|i| host.line(i))
             && !s.live.lock().mix.phones.cue[m.side]
     }
 
     fn can_practice_start(&self, host: &dyn Platform, s: &Session, m: &Change) -> bool {
-        let solo = s.status.lock().role == Actor::Solo;
-        solo && m.op == Op::Play
+        m.op == Op::Play
             && m.input != InputSource::Midi
             && self.preferences.practice_start()
             && !(0..DECKS).any(|i| host.line(i))

@@ -1,11 +1,22 @@
 export type Point = [number, number];
-type Knot = { x: number; y: number; debt: number; cost: number };
+type Knot = {
+  x: number;
+  y: number;
+  debt: number;
+  cost: number;
+  /** Since the knot before. */
+  ms: number;
+};
 
 // What the room accepts for one stroke (MAX_POINTS in annotations.rs).
 const maxKnots = 384;
 // Pixels between knots, and how far thinning may move the line.
 const gap = 3;
 const tolerance = 0.7;
+// A pen that rests longer than this only paused. A stroke leaves again in no
+// less and no more time than these.
+const pause = 120;
+const [shortest, longest] = [600, 4000];
 
 const mix = (a: number, b: number, c: number, d: number, t: number) => {
   const u = 1 - t;
@@ -98,6 +109,7 @@ function settle(a: Knot, b: Knot, c: Knot) {
  * line is the one already on the screen. */
 export class PenStroke {
   private knots: Knot[] = [];
+  private at = 0;
 
   get length() {
     return this.knots.length;
@@ -108,13 +120,28 @@ export class PenStroke {
     return this.knots.map(({ x, y }) => [x, y]);
   }
 
-  add(x: number, y: number) {
+  /** Milliseconds from point to point, as it leaves again. */
+  get times() {
+    const all = this.knots.map((k) => k.ms);
+    const sum = all.reduce((a, b) => a + b, 0);
+    if (!sum)
+      return all.map((_, i) => (i ? shortest / (all.length - 1) : 0) | 0);
+    const pace = Math.max(shortest, Math.min(longest, sum)) / sum;
+    return all.map((ms) => Math.floor(ms * pace));
+  }
+
+  add(x: number, y: number, now = 0) {
     const { knots } = this;
+    const ms = knots.length ? Math.max(0, Math.min(pause, now - this.at)) : 0;
+    this.at = now;
     const [last, tip] = knots.slice(-2);
     // The newest knot follows the pointer until it is far enough to stay,
     // or the pointer turns back and makes it the point of a corner.
     if (tip) {
-      if (tip.x === x && tip.y === y) return;
+      if (tip.x === x && tip.y === y) {
+        tip.ms += ms;
+        return;
+      }
       const [dx, dy] = [tip.x - last.x, tip.y - last.y];
       if (
         Math.hypot(dx, dy) < gap &&
@@ -122,10 +149,11 @@ export class PenStroke {
       ) {
         tip.x = x;
         tip.y = y;
+        tip.ms += ms;
         return;
       }
     }
-    knots.push({ x, y, debt: 0, cost: Infinity });
+    knots.push({ x, y, debt: 0, cost: Infinity, ms });
     const n = knots.length;
     if (n < 4) return;
     settle(knots[n - 4], knots[n - 3], knots[n - 2]);
@@ -148,10 +176,28 @@ export class PenStroke {
       if (!i || (least >= tolerance && knots.length <= maxKnots)) return;
       for (const near of [knots[i - 1], knots[i + 1]])
         near.debt = Math.max(near.debt, least);
+      knots[i + 1].ms += knots[i].ms;
       knots.splice(i, 1);
       price(knots, i);
     }
   }
+}
+
+/** How far along the curve each point is. */
+export function alongCurve(line: Point[]) {
+  let sum = 0;
+  return line.map((c, i) => {
+    if (!i) return 0;
+    const b = line[i - 1];
+    const [p, q] = bend(line[i - 2], b, c, line[i + 1]);
+    let [ax, ay] = b;
+    for (let step = 1; step <= 8; step++) {
+      const [x, y] = [0, 1].map((n) => mix(b[n], p[n], q[n], c[n], step / 8));
+      sum += Math.hypot(x - ax, y - ay);
+      [ax, ay] = [x, y];
+    }
+    return sum;
+  });
 }
 
 /** From a point to the nearest place on the curve through a line's points. */

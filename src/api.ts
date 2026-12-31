@@ -3,7 +3,7 @@ import { displayName } from "./room-identity";
 import type { MidiModel } from "./midi-models";
 import { trackJoin } from "./analytics-join";
 import { sharedControl } from "./room-control";
-import { blocked, softwareFader } from "./control-choices";
+import { blocked } from "./control-choices";
 import { refreshSettings } from "./settings-store";
 import type { PhraseMarker, Song } from "./library-data";
 import type {
@@ -419,7 +419,6 @@ export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
       id: d.id,
       rev: d.rev,
       next_beat: nextBeat,
-      ...(op === "play" && softwareFader() && { solo_fader: true }),
       ...(["claim", "offer", "release", "decline"].includes(op)
         ? { pass_id: d.pass_id }
         : {}),

@@ -21,6 +21,7 @@ fn draw() -> Msg {
     Msg::Annotate(Annotation::Drawing {
         places: vec![(0, 333, 666)],
         points: vec![(-102, 72), (102, -72)],
+        times: vec![0, 700],
         pinned: true,
     })
 }
@@ -163,6 +164,7 @@ fn only_moderators_and_owners_can_clear_pinned_and_temporary_drawings_together()
             Msg::Annotate(Annotation::Drawing {
                 places: vec![(0, 20, 20)],
                 points: vec![(-5, 2), (5, -2)],
+                times: vec![0, 700],
                 pinned,
             })
         };
@@ -241,6 +243,7 @@ fn short_strokes_and_full_boards_never_evict_pinned_marks() -> Result<()> {
         Msg::Annotate(Annotation::Drawing {
             places: vec![(0, 500, 500)],
             points: vec![(-2, 1), (2, -1)],
+            times: vec![0, 700],
             pinned,
         })
     };
