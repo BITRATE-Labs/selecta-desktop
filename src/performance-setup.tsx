@@ -50,7 +50,7 @@ const names = {
 const actions = {
   visuals: ["Choose visuals", "Change"],
   stream: ["Set up stream", "Open"],
-  outputs: ["Connect", "Open"],
+  outputs: ["Set up", "Open"],
 } satisfies Record<StepId, [string, string]>;
 
 /** The scene on Program, read without starting anything. */
