@@ -1,0 +1,45 @@
+.djTiles {
+  container: djs / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 4px clamp(13px, 3vw, 24px) 18px;
+  background: #151e2a;
+  list-style: none;
+}
+.djTiles li {
+  --height: 130px;
+  flex: 1 1 calc(25% - 10px);
+  height: var(--height);
+  min-width: 0;
+}
+.djTiles[data-count="1"] li,
+.djTiles[data-count="2"] li,
+.djTiles[data-count="3"] li {
+  --height: 180px;
+  flex-basis: 0;
+}
+.djTiles canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: djTile 0.45s;
+}
+@keyframes djTile {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 600px) {
+  .djTiles[data-count] li {
+    --height: 112px;
+    flex-basis: calc(50% - 10px);
+  }
+  .djTiles[data-count="1"] li {
+    --height: 150px;
+  }
+  .djTiles:has(li:nth-child(5)) li {
+    --height: 88px;
+  }
+}

@@ -10,9 +10,12 @@ export function Pop({
   scrollBody,
   close,
   space,
+  page,
   children,
 }: {
   title: string;
+  /** Fills the window. Its heading leads back, so no X beside the window's. */
+  page?: boolean;
   heading?: ReactNode;
   /** Keep the header and its controls above the content scrollbar. */
   scrollBody?: boolean;
@@ -48,7 +51,7 @@ export function Pop({
     <dialog ref={r} aria-label={title}>
       <div className="popHead">
         {heading ?? <h2>{title}</h2>}
-        <DialogClose id={closeId} close={close} policy={dismissal} />
+        {!page && <DialogClose id={closeId} close={close} policy={dismissal} />}
       </div>
       {scrollBody ? <div className="popScroll">{children}</div> : children}
       <WindowTools />

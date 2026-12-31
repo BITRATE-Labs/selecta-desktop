@@ -22,6 +22,7 @@ fn selecta_account(op: &str) -> bool {
         "connect"
             | "sign_in"
             | "open_page"
+            | "allow"
             | "poll"
             | "session"
             | "account"

@@ -11,8 +11,16 @@ impl preferences::Store for Memory {
 struct Host {
     noted: RefCell<Vec<Change>>,
     private: Option<Arc<Mutex<Status>>>,
+    fader: Option<usize>,
+    line: Option<usize>,
 }
 impl Platform for Host {
+    fn has_channel_fader(&self, side: usize) -> bool {
+        self.fader == Some(side)
+    }
+    fn line(&self, side: usize) -> bool {
+        self.line == Some(side)
+    }
     fn running(&self) -> bool {
         true
     }
@@ -156,6 +164,134 @@ fn a_practice_start_cannot_survive_a_mode_or_preference_change() -> Result<()> {
         .request(&json!({"set":{"load.practicePlay":true}}))?;
     core.control(&host, play)?;
     assert_eq!(host.noted.borrow().len(), 1);
+    // Alone in a room it works too. Until the first roster, another DJ may be here.
+    {
+        let mode = core.mode.lock();
+        let s = mode.session()?;
+        s.status.lock().role = Actor::Dj(1);
+        s.live.lock().mix.board.decks[0].owner = Some(Actor::Dj(1));
+    }
+    core.control(&host, play)?;
+    assert_eq!(host.noted.borrow().len(), 1);
+    core.mode.lock().session()?.status.lock().group = Some(Default::default());
+    core.control(&host, play)?;
+    assert_eq!(host.noted.borrow().len(), 2);
+    core.preferences
+        .request(&json!({"set":{"record.performance":true}}))?;
+    core.control(&host, play)?;
+    assert_eq!(host.noted.borrow().len(), 2);
+    Ok(())
+}
+
+/// The desk decides, whatever asks for the load or the start.
+#[test]
+fn raise_fader_follows_the_setting_the_controller_and_the_headphones_of_its_own_deck() -> Result<()>
+{
+    type Case = (&'static str, bool, fn(&Core, &mut Host));
+    let cases: [Case; 9] = [
+        ("on", true, |_, _| ()),
+        ("off", false, |core, _| {
+            core.preferences
+                .change(preferences::Choice::SoloFader, false)
+        }),
+        ("fader of this deck on a controller", false, |_, h| {
+            h.fader = Some(0)
+        }),
+        ("fader of another deck on a controller", true, |_, h| {
+            h.fader = Some(1)
+        }),
+        ("a line input", false, |_, h| h.line = Some(2)),
+        ("this deck in the headphones", false, |core, _| cue(core, 0)),
+        ("another deck in the headphones", true, |core, _| {
+            cue(core, 1)
+        }),
+        ("own deck in a room", true, |core, _| {
+            in_room(core, Actor::Dj(1))
+        }),
+        ("another DJ's deck in a room", false, |core, _| {
+            in_room(core, Actor::Dj(2))
+        }),
+    ];
+    fn cue(core: &Core, side: usize) {
+        core.mode
+            .lock()
+            .session()
+            .unwrap()
+            .live
+            .lock()
+            .mix
+            .phones
+            .cue[side] = true;
+    }
+    fn in_room(core: &Core, owner: Actor) {
+        let mode = core.mode.lock();
+        let s = mode.session().unwrap();
+        s.status.lock().role = Actor::Dj(1);
+        s.live.lock().mix.board.decks[0].owner = Some(owner);
+    }
+    let hot = |m: Change| Change { hot_cue: true, ..m };
+    for (name, allowed, prepare) in cases {
+        let core = ready();
+        assert!(!core.preferences.get().solo_fader, "off until chosen");
+        core.preferences
+            .change(preferences::Choice::SoloFader, true);
+        let mut host = Host::default();
+        prepare(&core, &mut host);
+        let d = core.mode.lock().session()?.live.lock().mix.board.decks[0];
+        let play = Change::new(0, Op::Play, 0.).on(&d);
+        let seek = Change::new(0, Op::Seek, 0.).on(&d);
+        for source in [
+            InputSource::Mouse,
+            InputSource::Keyboard,
+            InputSource::Midi,
+            InputSource::Unknown,
+        ] {
+            for (m, lifts) in [(play, true), (hot(seek), true), (seek, false)] {
+                host.noted.borrow_mut().clear();
+                // What the caller asked for doesn't matter.
+                let m = Change {
+                    solo_fader: !allowed,
+                    ..m
+                };
+                input::from(source, || core.control(&host, m))?;
+                assert_eq!(
+                    host.noted.borrow()[0].solo_fader,
+                    allowed && lifts,
+                    "{name} {source:?} {:?}",
+                    m.op
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_load_opens_only_the_first_track_of_a_solo_desk() -> Result<()> {
+    let host = Host::default();
+    let load = Change::select(1, Id([4; 32]), Marks::default(), 1);
+    for (name, role, other, allowed) in [
+        ("empty decks", Actor::Solo, None, true),
+        ("a closed track", Actor::Solo, Some(0.), true),
+        ("an open track", Actor::Solo, Some(0.4), false),
+        ("a room", Actor::Dj(1), None, false),
+    ] {
+        let core = ready();
+        core.preferences
+            .change(preferences::Choice::SoloFader, true);
+        let mode = core.mode.lock();
+        let s = mode.session()?;
+        s.status.lock().role = role;
+        let loaded = s.planned().decks[0];
+        s.live.lock().mix.board.decks[0] =
+            other.map_or_else(Deck::default, |fader| Deck { fader, ..loaded });
+        assert_eq!(core.allow_fader_lift(&host, s, &load), allowed, "{name}");
+        let replace = Change {
+            replace_before: Some(0),
+            ..load
+        };
+        assert!(!core.allow_fader_lift(&host, s, &replace), "{name}");
+    }
     Ok(())
 }
 
@@ -385,5 +521,47 @@ fn a_phrase_edit_needs_the_current_revision_and_supplier() -> Result<()> {
         core.regrid(&edit).err().unwrap().to_string(),
         "Only the track supplier can edit phrase markers"
     );
+    Ok(())
+}
+
+#[test]
+fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
+    let core = ready();
+    {
+        let mode = core.mode.lock();
+        let clip = Clip::new(Id([3; 32]), vec![[0.1; 2]; 480_000]);
+        mode.session()?.live.lock().mix.clips[0] = Some(Arc::new(clip));
+    }
+    let stops = || {
+        let head = json!(core.motion().unwrap())["decks"][0].clone();
+        (head["speed"] != 0., head["stops"].as_u64())
+    };
+    let render = |blocks: usize| {
+        let mode = core.mode.lock();
+        for _ in 0..blocks {
+            mode.session().unwrap().pump();
+            let mut out = [Output::default(); 480];
+            mode.session().unwrap().live.lock().render(&mut out);
+        }
+    };
+    let press = |op, next_beat| {
+        let mode = core.mode.lock();
+        let s = mode.session()?;
+        let mut m = s.change(0, op, 0.);
+        m.next_beat = next_beat;
+        s.request(m)?;
+        s.pump();
+        anyhow::Ok(())
+    };
+    press(Op::Play, false)?;
+    render(3);
+    assert_eq!(stops(), (true, None));
+    // The next beat at 120 BPM, seen from the third block.
+    press(Op::Pause, true)?;
+    assert_eq!(stops(), (true, Some(24_000 - 3 * 480)));
+    render(4);
+    assert_eq!(stops(), (true, Some(24_000 - 7 * 480)));
+    render(50);
+    assert_eq!(stops(), (false, None));
     Ok(())
 }

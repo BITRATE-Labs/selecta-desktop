@@ -55,7 +55,7 @@ export async function automaticLibrary(
     verify(
       !initial.songs.length &&
         !initial.catalog?.linked &&
-        find(".emptyLibrary"),
+        find(".trackFooter .emptyState"),
       "unclean first launch",
     );
     const shelves = Array.from(

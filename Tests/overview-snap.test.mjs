@@ -277,3 +277,43 @@ test("unrelated clocks and ambiguous moving masters cannot supply a second phase
     undefined,
   );
 });
+
+test("tracks with 64-beat phrases only offer whole phrases, whatever cues sit inside them", () => {
+  const beat = (60 * hz) / 174;
+  const decks = [0, 1, 2].map((i) => deck(i, 0, i < 2, 174));
+  decks[0].pos = 200 * beat;
+  decks[1].pos = 264 * beat;
+  const phrases = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({
+    at: n * 64 * beat,
+    role: ["intro", "drop", "break"][n % 3],
+  }));
+  const points = [
+    [...phrases, { at: 36 * beat }, { at: 336 * beat, key: "a", slot: 0 }],
+    [...phrases, { at: 272 * beat, role: "bass" }],
+    [...phrases, { at: 36 * beat }, { at: 224 * beat, key: "b", slot: 0 }],
+  ].map((list) => list.sort((a, b) => a.at - b.at));
+  const sweep = () => {
+    const seen = new Set();
+    for (let at = 1; at < 600; at += 1.5) {
+      const previews = [];
+      overviewSnap(decks, 0, 2, (i) => points[i], hz, {
+        at: at * beat,
+        width: 1400,
+        previews,
+      });
+      for (const p of previews) seen.add(Math.round(p / beat) % 64);
+    }
+    return [...seen];
+  };
+  assert.deepEqual(sweep(), [200 % 64]);
+  // Cues with one name are a pair the DJ made, so that line stays.
+  points[0].find((p) => p.key).label = "vocal";
+  points[2].find((p) => p.key).label = "vocal";
+  assert.deepEqual(
+    sweep().sort((a, b) => a - b),
+    [200 % 64, (224 - 336 + 200) % 64],
+  );
+  // A section halfway through a phrase brings the half phrases back.
+  points[2] = [...points[2], { at: 672 * beat, role: "break" }];
+  assert.ok(sweep().includes((200 + 32) % 64));
+});

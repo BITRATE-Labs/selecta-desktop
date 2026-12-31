@@ -19,7 +19,7 @@ use meter::{Meter, percent};
 const LOAD_HIGH: f32 = 0.7;
 const LOAD_CALM: f32 = 0.55;
 /// The device went this long without asking for sound.
-const SILENT_MS: u64 = 200;
+const SILENT_MS: u64 = 120;
 const BEHIND_MS: u64 = 1000;
 /// Sound the room held back within one second, in frames.
 const HELD: u64 = 480;
@@ -28,7 +28,9 @@ const ROOM_MEMORY: u64 = 180;
 const DISK_LOW: u64 = 60;
 const DISK_SERIOUS: u64 = 10;
 const BACKLOG: u64 = 2 * RATE as u64;
-const MEMORY_LOW: u64 = 500;
+/// Free memory below a twenty-fourth of this computer's, within these limits.
+/// The sound broke at about 150 MB, and the last gigabytes go in seconds.
+const MEMORY_LOW: [u64; 2] = [500, 4000];
 const CPU_BUSY: f32 = 0.85;
 const BUSY: Cause = ("The processor is busy", "Close other programs");
 /// Milliseconds there and back. A room within reach takes half of it.
@@ -85,7 +87,7 @@ impl Kind {
             DiskSlow => (1, 10),
             Disk => (1, 1),
             RoomLink => (1, ROOM_MEMORY as u32),
-            Memory => (30, 30),
+            Memory => (3, 30),
             Battery | PowerSaver => (5, 5),
             Window => (1, 30),
         }
@@ -114,12 +116,16 @@ struct Numbers {
     sending: bool,
     /// Frames of silence while a deck played, since joining.
     held: u64,
+    /// Frames of the room's sound left out here to catch up, since joining.
+    skipped: u64,
     incident: Option<(InterruptionKind, u64)>,
     recording: bool,
     minutes: Option<u64>,
     backlog: u64,
     free_mb: Option<u64>,
     total_mb: Option<u64>,
+    /// This process: what is in memory now, and all it has asked for.
+    own_mb: [u64; 2],
     power: Power,
     /// The whole computer, and this process without its web view.
     cpu: f32,
@@ -127,6 +133,13 @@ struct Numbers {
     late: u32,
     /// Slow reports in a row.
     slow: u32,
+}
+impl Numbers {
+    fn memory_low(&self) -> u64 {
+        let [least, most] = MEMORY_LOW;
+        self.total_mb
+            .map_or(least, |all| (all / 24).clamp(least, most))
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -163,6 +176,7 @@ struct Memories {
     overloads: u64,
     online_at: Option<u64>,
     held: u64,
+    skipped: u64,
     incident: Option<(InterruptionKind, u64)>,
     holds: VecDeque<u64>,
     /// What this computer could measure at the last of them.
@@ -184,7 +198,7 @@ impl Memories {
     fn numbers(&self, n: &Numbers) -> String {
         let b = &n.beat;
         format!(
-            "health: load worst {:.0}%, block {} {}, gap {} ms, overloads {}, saver {}, battery {}, cpu {:.0}% Selecta {:.0}%, free {} MB, playing {}, behind {} ms, window late {}",
+            "health: load worst {:.0}%, block {} {}, gap {} ms, overloads {}, saver {}, battery {}, cpu {:.0}% Selecta {:.0}%, free {} MB, Selecta {} of {} MB in memory, playing {}, behind {} ms, window late {}",
             self.worst() * 100.,
             b.block,
             if b.asio { "ASIO" } else { "Windows" },
@@ -198,6 +212,8 @@ impl Memories {
             n.cpu * 100.,
             n.own * 100.,
             n.free_mb.unwrap_or_default(),
+            n.own_mb[0],
+            n.own_mb[1],
             n.playing,
             n.behind_ms,
             n.late
@@ -216,7 +232,7 @@ impl Memories {
             Some(("Windows is saving power", unsave))
         } else if n.power.battery {
             Some(("Running on battery", "Plug in"))
-        } else if n.free_mb.is_some_and(|m| m < MEMORY_LOW) {
+        } else if n.free_mb.is_some_and(|m| m < n.memory_low()) {
             Some(("Memory is nearly full", "Close a browser or a game"))
         } else if n.cpu > CPU_BUSY {
             Some(BUSY)
@@ -550,6 +566,7 @@ impl Desk {
         let mut n = Numbers {
             free_mb: memory.map(|m| m[0] >> 20),
             total_mb: memory.map(|m| m[1] >> 20),
+            own_mb: own_memory().map(|b| b >> 20),
             power: power(),
             ..Default::default()
         };
@@ -565,6 +582,7 @@ impl Desk {
                     n.leading = g.timing.leader == Some(room.role);
                     n.behind_ms = g.behind_ms;
                     n.held = g.during_play;
+                    n.skipped = g.recovered;
                     n.incident = g.interruption.map(|i| (i.kind, i.frame));
                 }
             }
@@ -600,6 +618,23 @@ fn power() -> Power {
         saver: s.SystemStatusFlag == 1,
         charge: (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent),
     }
+}
+/// What this process has in memory, and all it has asked for, in bytes.
+#[cfg(windows)]
+fn own_memory() -> [u64; 2] {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        Threading::GetCurrentProcess,
+    };
+    let mut m = PROCESS_MEMORY_COUNTERS::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: one writable struct of the size given, and a pseudo handle.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, size) };
+    [m.WorkingSetSize as u64, m.PagefileUsage as u64]
+}
+#[cfg(not(windows))]
+fn own_memory() -> [u64; 2] {
+    [0; 2]
 }
 #[cfg(windows)]
 fn ticks(t: windows_sys::Win32::Foundation::FILETIME) -> u64 {
