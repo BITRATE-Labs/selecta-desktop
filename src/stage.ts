@@ -36,6 +36,7 @@ import {
   wearLogo,
 } from "./shader/stage";
 import { cornerMark } from "./stage-brand";
+import { stageDjsNow } from "./dj-board";
 import { codeForTake, drawListenerLink } from "./stream-layout";
 import { drawDmx, supportsDmx } from "./dmx";
 import { FlashLimiter } from "./shader/limiter";
@@ -102,6 +103,7 @@ let heardAt = -Infinity;
 
 function updateScene(p: Packet, at: number) {
   if (p.sound) hear(p.sound, at);
+  stageDjsNow(p.review === undefined ? p.djs : undefined);
   if (p.logo) wearLogo(p.logo.src, p.logo.on, p.logo.size);
   if (p.director) steer(p.director, p.leader);
   if (!visibleMonitor) program.mix();

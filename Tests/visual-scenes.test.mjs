@@ -56,7 +56,7 @@ function setup(draft, logo, available = true) {
   };
 }
 test("Live restores the existing layout, including faders and individual hidden waves", () => {
-  const wave = streamLayout.zones.at(-1);
+  const wave = streamLayout.zones.find((z) => z.content === "waveform");
   const draft = {
     ...streamLayout,
     zones: [
@@ -74,6 +74,7 @@ test("Live restores the existing layout, including faders and individual hidden 
   assert.deepEqual(desk.scene.visible, {
     room: true,
     waveforms: false,
+    djs: false,
     logo: true,
     ticker: false,
     startingSoon: true,
@@ -86,6 +87,7 @@ test("Live restores the existing layout, including faders and individual hidden 
   assert.deepEqual(desk.scene.visible, {
     room: true,
     waveforms: true,
+    djs: true,
     logo: true,
     ticker: true,
     startingSoon: false,
@@ -105,6 +107,41 @@ test("Live restores the existing layout, including faders and individual hidden 
   desk.scene.apply("starting-soon");
   desk.scene.apply("live");
   assert.equal(desk.scene.visible.ticker, false, "respect a deliberate Off");
+});
+
+test("DJs show on every stream until the DJ hides them", () => {
+  const shown = (layout) =>
+    parseLayout(layout).zones.some((z) => z.content === "djs" && z.opacity > 0);
+  const older = {
+    ...streamLayout,
+    djs: undefined,
+    zones: streamLayout.zones.filter((z) => z.content !== "djs"),
+  };
+  assert.ok(shown(streamLayout) && shown(older));
+  // Taking the layer out of the current layout is a choice too.
+  assert.ok(!shown({ ...older, djs: true }));
+  assert.ok(!shown({ ...older, streamPreset: false }));
+  const desk = setup(older);
+  assert.equal(desk.scene.visible.djs, true);
+  desk.scene.toggle("djs", false);
+  assert.equal(desk.scene.visible.djs, false);
+  assert.ok(!shown(desk.draft));
+  const shared = readLayout(exportLayout(desk.draft), desk.draft.size).layout;
+  assert.ok(!shown(shared));
+  desk.scene.toggle("djs", true);
+  assert.ok(shown(desk.draft));
+  // Any other picture gets them from the same switch.
+  for (const venue of ["simple", "orbit"]) {
+    const plain = setup(fixture(venue));
+    assert.equal(plain.scene.visible.djs, false);
+    plain.scene.toggle("djs", true);
+    assert.ok(shown(plain.draft), venue);
+  }
+  const intro = setup(older);
+  intro.scene.apply("starting-soon");
+  assert.ok(!shown(intro.draft));
+  intro.scene.apply("live");
+  assert.ok(shown(intro.draft));
 });
 
 test("scene presets never grant a room invitation and every switch is independent", () => {

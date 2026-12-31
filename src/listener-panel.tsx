@@ -1,5 +1,5 @@
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
-import { ReactionPicker, type ReactTo } from "./reaction-picker";
+import { DeckReact, ReactionPicker, type ReactTo } from "./reaction-picker";
 import "./listener-panel.css";
 
 export type ListenerTrack = {
@@ -48,17 +48,15 @@ export function ListenerPanel({
           Track details
         </button>
         {reactions}
-        {react && (
-          <ReactionPicker
-            send={react}
-            tracks={deckReactions ? tracks : undefined}
-          />
-        )}
+        {react && <ReactionPicker send={react} />}
       </div>
       <div id={id} className="listenerDetails" hidden={!open}>
         {open && (
           <>
-            <Tracks decks={tracks()} />
+            <Tracks
+              decks={tracks()}
+              react={deckReactions ? react : undefined}
+            />
             {children}
           </>
         )}
@@ -67,7 +65,13 @@ export function ListenerPanel({
   );
 }
 
-function Tracks({ decks }: { decks: (ListenerTrack | null)[] }) {
+function Tracks({
+  decks,
+  react,
+}: {
+  decks: (ListenerTrack | null)[];
+  react?: ReactTo;
+}) {
   return (
     <ul aria-label="Tracks on deck">
       {!decks.some(Boolean) && <li>No tracks loaded yet.</li>}
@@ -94,6 +98,7 @@ function Tracks({ decks }: { decks: (ListenerTrack | null)[] }) {
                     ? "Playing · No signal"
                     : "Paused"}
               </span>
+              {react && <DeckReact side={i} deck={d} send={react} />}
             </li>
           ),
       )}

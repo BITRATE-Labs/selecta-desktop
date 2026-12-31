@@ -127,7 +127,7 @@ An application ID alone does not guarantee access to full tracks. [Beatport’s 
 
 ## Bring a playlist into practice
 
-1. Open **Library → Selecta online playlists**. Choose **Sign in to Selecta**. Enter the code in your browser and approve the permissions you want. **Sign out** ends access on this computer.
+1. Open **Library → Selecta online playlists**. Choose **Sign in to Selecta**. Enter the code in your browser and approve the permissions you want. If one is missing later, choose **Allow in browser** here. **Sign out** ends access on this computer.
 2. Choose **My playlists**, **Shared with me** or **Groups**. Open a playlist. Browsing reads the order and file references. It does not download music.
 3. Check missing edits and repeats. For a Group, **Download** saves the available missing files to **Data/Selecta**. The button shows the file count and total size first. New files start private and remain on this computer after disconnecting. Stopping a batch leaves completed copies in place.
 4. Save exact matches as a local playlist. Repeats keep their places. Rename your copy, edit it offline or replace it after reviewing changes.
@@ -145,7 +145,7 @@ flowchart TD
     C -->|Skip missing rows| G
 ```
 
-A member key needs `playlists:read`. Add `library:read` for personal file matching and `vault:read` for available Group files. The app checks the specific Group entry and the full file hash before and after a transfer. The per-file limit is 1 GiB. A withdrawn entry cannot authorize a new download. Revocation leaves previously saved files alone.
+A member key needs `playlists:read`. Add `library:read` for personal file matching and `vault:read` for available Group files. The app checks the specific Group entry and the full file hash before and after a transfer. The per-file limit is 4 GiB. A withdrawn entry cannot authorize a new download. Revocation leaves previously saved files alone.
 
 For a Beatport row, **Find file** lets you choose the local recording and then return to the preview. If there is already an automatic match, select **Use this copy** to confirm it. Saving checks that the file is still linked. Other unresolved references and approximate matches stay in the preview. Group access and room membership are independent. Importing sends no changes to Selecta and a room invite never puts your music into a permanent pool.
 
@@ -155,7 +155,7 @@ Sign in from **Library → Selecta account**. Check your code, then choose **Cop
 
 Open **Vault** in the desktop library for tracks you already keep there. Filter to **Vault only** to see missing files. Download a selection or check the count and size before downloading the current view. A cloud track you drag onto a deck loads paused once the app has verified its copy. Beatport purchases show their credits when available and the store’s track number otherwise.
 
-Use **Keep in my vault** on a track or a selection to review the files first. **Sync to Vault** also lets you choose multiple playlists or the whole library. After confirmation, it includes new eligible tracks and playlist changes. Use **Pause** to stop automatic work. Local file removals leave Vault copies intact. A recording alone lets transfers continue. Transfers slow down during playback and in a room so audio takes priority.
+Use **Keep in my vault** on a track or a selection to review the files first. **Sync to Vault** also lets you choose multiple playlists or the whole library. After confirmation, it includes new eligible tracks and playlist changes. Tracks over 20 minutes stay out until you tick them there or keep one yourself. Use **Pause** to stop automatic work. Local file removals leave Vault copies intact. A recording alone lets transfers continue. Transfers slow down during playback and in a room so audio takes priority.
 
 Private tracks are skipped unless you select one on its own and explicitly allow it. Uploads use private storage and send the filename and audio details. Your annotations, tags and marker edits stay on this computer. A copy you download starts private.
 
@@ -171,13 +171,19 @@ To keep a new track, use **Upload a track to Selecta private** and choose one WA
 
 Open **Session → VRDex events and profile**. In **Event lineup**, paste a public event link. The app shows the published running order. When an organizer marks a supported player link for copying, you can copy that exact address. It checks the event again first. The schedule cannot tell you who is actually on air.
 
-In **Room profile**, paste your public profile link, check the name and choose **Use in rooms**. You can remove the link or turn off sharing when you join. Changes apply to the next room. A public link is self-selected and gives no authority over a room. Pictures start off. Turning them on lets this computer ask VRDex for public pictures. Initials work offline.
+**Room profile** holds the VRDex profile your rooms see. With a Selecta account, choose **Connect VRDex** and connect it in your browser. Selecta then uses your profile by itself. If you have several, pick one. A profile that is not public on VRDex is never used in a room. **Reconnect VRDex** appears when VRDex no longer accepts the connection.
+
+Until VRDex is connected, or without a Selecta account, you can paste your public profile link, check the name and choose **Use in rooms**. You can remove the link or turn off sharing when you join. Changes apply to the next room. A pasted link is self-selected and gives no authority over a room.
+
+Another DJ's connected account proves their profile. Selecta asks for it when you open **People** or run the Stage, and prefers it to a link they pasted. It works while that DJ allows friend requests in the room. A pasted link looks the same.
+
+**Show profile pictures** is on. This computer then asks VRDex for the public pictures and logos of the DJs in your room. Initials and names work offline.
 
 ```mermaid
 flowchart TD
     A[Session → VRDex] --> B[Look up an event]
     B --> C[Read the lineup or copy an existing player link]
-    A --> D[Choose a public profile]
+    A --> D[Connect VRDex or paste a public profile]
     D --> E{Share when joining?}
     E -->|Yes| F[Show the link in this room]
     E -->|No| G[Join with the room name only]
@@ -185,9 +191,9 @@ flowchart TD
 
 These lookups use the [VRDex public API](https://vrdex.net/api/v0/openapi.json). Public event details, individual performer sources and the final program are separate. A world display code picks public schedule information. It gives the app no right to control the world. The app cannot create a program URL, charge for a relay or start a stream. Existing one-link players and OBS can still be used separately.
 
-### Find a shared set on the test site
+### Find a shared set
 
-**My sets** uses the VRDex sandbox. Check the public handle, then choose **Find sets**. Nothing goes to the test site when you open the tab. **View sets** lists the timed slots that credit the selected profile. A shared slot appears once. An **On air** indication needs a fresh observation from the event. It expires within 15 seconds. Choose **Refresh** to check again.
+**My sets** looks up your public VRDex handle. Check it, then choose **Find sets**. Nothing is sent when you open the tab. **View sets** lists the timed slots that credit the selected profile. A shared slot appears once. An **On air** indication needs a fresh observation from the event. It expires within 15 seconds. Choose **Refresh** to check again.
 
 **Review on VRDex** checks the event, slot and profile IDs again before opening that row in your browser. If the lineup changed, pick the set again. A link to a public profile is a lookup aid. The site handles sign-in and publishing separately.
 

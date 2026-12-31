@@ -244,7 +244,7 @@ impl Live {
             self.schedule.take_over(&e.change);
             if let Some(r) = &mut self.recorder {
                 e.at = self.mix.frame;
-                e.board = self.mix.board;
+                e.board = self.mix.heard_board();
                 r.event(e);
             }
         }

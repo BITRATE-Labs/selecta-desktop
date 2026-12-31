@@ -182,7 +182,7 @@ test("diamond visibility, labels and cue visibility work independently", () => {
 test("hover and save share the visible bass hit even with its drop off-screen", () => {
   const x = (frame) => (frame - 21000) / 100;
   assert.equal(nearestSection(lane, x, 10).at, 22000);
-  assert.match(nearestSection(lane, x, 10).hint, /Bass .*drop .*detected/);
+  assert.match(nearestSection(lane, x, 10).hint, /^Bass · .*drop$/);
   assert.equal(nearestSection(lane, x, 30), undefined);
   assert.equal(
     nearestSection(lane, (at) => at / 100, 105),
@@ -352,7 +352,7 @@ test("wave labels use the shared section boundaries, including half phrases", ()
     origin: "manual",
   }));
   const labels = waveSections(rows, true, true, sections(rows, 128, 1));
-  assert.equal(sectionHint(labels[1]), "Drop 1/2 · manual");
+  assert.equal(sectionHint(labels[1]), "Drop 1/2");
   assert.deepEqual(
     labels.map((p) => p.label),
     ["Drop 1/2", "Drop 1/2", "Drop 2/2"],

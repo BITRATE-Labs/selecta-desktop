@@ -80,6 +80,10 @@ pub(super) fn serve<S: Source>(
             shared.clips.fetch_sub(one, Ordering::AcqRel);
             sent
         }
+        ("dj", logo) => match source.upgrade().and_then(|desk| desk.dj(logo)) {
+            Some(picture) => reply(&mut stream, "200 OK", picture.mime, &picture.bytes),
+            None => missing(&mut stream),
+        },
         ("wave" | "cover", _) => track(&mut stream, source, head, tail),
         _ => file(&mut stream, shared, head, tail),
     }

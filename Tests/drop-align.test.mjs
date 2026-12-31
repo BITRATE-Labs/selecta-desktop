@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dropLeader, planDrop } from "../src/drop-align.ts";
+import { leadingDecks } from "../src/silence-rule.ts";
 import { compatibleClock } from "../src/smart-snap.ts";
 const beat = 24000;
 function deck(pos = 0, drop = 128, bpm = 120) {
@@ -403,14 +404,16 @@ test("early and late imported markers preserve phase without changing track data
 });
 
 test("a double-click can keep a clock when several tracks play without an active master", () => {
-  const quiet = { ...deck(80), fader: 0 },
-    audible = deck(100),
+  const mix = { cross: 0, master: 1 },
+    open = { trim: 1, fader: 1, assign: 0, playing: true };
+  const quiet = { ...deck(80), ...open, fader: 0 },
+    audible = { ...deck(100), ...open },
     incoming = deck();
-  assert.equal(
-    dropLeader({ decks: [quiet, audible, incoming], tempo_master: 2 }, 2),
-    1,
-  );
-  assert.equal(dropLeader({ decks: [quiet, audible, incoming] }, 2), 1);
+  const decks = [quiet, audible, incoming];
+  assert.equal(dropLeader({ ...mix, decks, tempo_master: 2 }, 2), 1);
+  assert.equal(dropLeader({ ...mix, decks }, 2), 1);
+  // Nobody hears either of them: the first one that plays.
+  assert.equal(dropLeader({ ...mix, master: 0, decks }, 2), 0);
 });
 
 test("a matching named cue on another deck can rescue a load with no detected drop", () => {
@@ -716,15 +719,22 @@ test("an intro that ends just short of the line takes the half line, not 16 beat
   assert.equal(lands(rows, 141, { next }), 160);
   assert.equal(lands(rows, 157, { next }), 192);
 });
-test("a deck nobody hears only counts when no open deck fits", () => {
+test("a deck nobody hears is no reference while another one is on Master", () => {
   const rows = [...before, [192, "phrase"], [256, "break"]];
   const a = track("a", rows, 576, 150),
     quiet = track("c", rows, 576, 182),
     b = track("b", incoming, 320);
-  quiet.deck.fader = 0;
+  const open = { trim: 1, fader: 1, assign: 0 };
+  Object.assign(a.deck, open);
+  Object.assign(quiet.deck, open, { fader: 0 });
+  const board = {
+    cross: 0,
+    master: 1,
+    decks: [a.deck, quiet.deck, { ...b.deck, ...open }],
+  };
   const side = () =>
     choosePhrase(
-      [a.deck, quiet.deck, b.deck],
+      leadingDecks(board, 2),
       [a.song, quiet.song, b.song],
       2,
       0,
@@ -735,6 +745,8 @@ test("a deck nobody hears only counts when no open deck fits", () => {
     )?.side;
   assert.equal(side(), 0);
   a.song.phrases = [];
+  assert.equal(side(), undefined);
+  board.master = 0;
   assert.equal(side(), 1);
 });
 test("a paused load names its reason", () => {
