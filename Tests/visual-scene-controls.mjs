@@ -2,7 +2,7 @@ import { controls } from "../web/cdp.mjs";
 
 export async function checkSceneControls({ suite, desk, open, asked, says }) {
   const { edge, e, expect, same, resize, shot } = suite;
-  const { click } = controls(edge.page);
+  const { click, key } = controls(edge.page);
   const base = {
     id: "Picture",
     content: "blank",
@@ -30,9 +30,7 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
   const changes = () =>
     asked
       .slice(start)
-      .filter((v) =>
-        ["take", "layout", "logo", "listener_link"].includes(v.action),
-      );
+      .filter((v) => ["take", "logo", "listener_link"].includes(v.action));
   const control = (id) => `[data-id="scene-${id}"]`;
   const field = (id) => `document.querySelector('${control(id)}')`;
   const checked = (id, value) => expect(`${field(id)}?.checked===${value}`);
@@ -50,11 +48,10 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
   await click('[aria-label="Preview Two waves"]');
   await expect(`${field("room")}.disabled`);
   await checked("waveforms", true);
-  await choose("starting-soon");
-  await expect(`${field("starting-soon")}.ariaPressed==="true"`);
+  await choose("startingSoon");
+  await choose("waveforms");
   await checked("startingSoon", true);
   await checked("waveforms", false);
-  await checked("ticker", false);
   await checked("logo", false);
   await choose("logo");
   await checked("logo", true);
@@ -63,27 +60,26 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
   );
   await choose("ticker");
   await checked("ticker", true);
-  await checked("startingSoon", true);
-  await choose("waveforms");
-  await checked("waveforms", true);
-  await checked("startingSoon", true);
-  await choose("startingSoon");
-  await checked("startingSoon", false);
-  await checked("ticker", true);
-  await choose("starting-soon");
-  await checked("waveforms", false);
-  await checked("logo", true);
+  await choose("ticker");
+  await checked("ticker", false);
   await expect(ready);
   await expect(
-    'document.querySelector(".vjMix li button[aria-pressed=true] b")?.textContent==="Starting soon"',
+    '[...document.querySelectorAll(".vjMix li b")].some(b=>b.textContent==="Starting soon")',
   );
-  await shot("scene-starting-soon");
+  await sceneList({ suite, desk, click, key });
+  // The offer to undo stands over the switches until the mouse has left it.
+  await suite.call("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: 5,
+    y: 5,
+  });
+  await expect('!document.querySelector("[data-id=undo]")');
   await click('[data-agent="visuals.layout"]');
   await expect('document.querySelectorAll(".vjSceneControls").length===1');
-  await checked("startingSoon", true);
-  await choose("live");
+  await click('[aria-label="Preview Two waves"]');
   await checked("startingSoon", false);
   await checked("waveforms", true);
+  await choose("logo");
   await checked("logo", true);
   await e(`joinRoom(); snap.room.public_id="a".repeat(64);
     Object.assign(snap.room.group.settings,{listing:"Public",listed:"Listed"});snap.token++`);
@@ -104,7 +100,7 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
     );
   }
   await expect(ready);
-  await shot("scene-live");
+  await shot("scene-list");
   same(changes(), [], "The scene stays in Preview until Take");
   const take = await says("take", () => click(".vjSwitch .vjTake"));
   same(take.layout.zones[0], base);
@@ -115,4 +111,111 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
     waves.map((z) => z.rect),
   );
   same(changes().length, 1);
+
+  // One press puts a scene on air, but never the DJ's face.
+  const face = {
+    ...{ id: "Face", content: "webcam", inset: 0, overlay: true },
+    rect: [900, 40, 320, 180],
+  };
+  const { revision, items } = desk.savedLayouts;
+  desk.savedLayouts = {
+    revision: revision + 1,
+    items: [
+      ...items,
+      {
+        id: "layout-" + (revision + 1),
+        name: "Face",
+        venue: "simple",
+        layout: { ...live, zones: [base, face] },
+      },
+    ],
+  };
+  await open(1366, 768);
+  const press = (n) =>
+    suite.call("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      ...{ key: "!", code: "Digit" + n, modifiers: 8 },
+    });
+  const shown = await says("take", () => press(1));
+  same(
+    shown.layout.zones.length,
+    desk.savedLayouts.items[0].layout.zones.length,
+  );
+  const before = changes().length;
+  await e(
+    'window.dispatchEvent(new CustomEvent("visual-action",{detail:"visuals.scene-3"}))',
+  );
+  await expect(
+    'document.querySelector(".vjSwitch .vjTake")?.textContent==="Take & show webcam"',
+  );
+  same(changes().length, before);
+}
+
+/** Add, rename, reorder, duplicate, update and delete, each as the desk hears it. */
+async function sceneList({ suite, desk, click, key }) {
+  const { e, expect, same, shot } = suite;
+  const names = () => desk.savedLayouts.items.map((item) => item.name);
+  const shown = (list) =>
+    expect(
+      `JSON.stringify([...document.querySelectorAll("[data-scene]")].map(b=>b.querySelector(":scope > span:last-of-type").textContent))===${JSON.stringify(JSON.stringify(list))}`,
+    );
+  const scene = (name) => `[aria-label="Preview ${name}"]`;
+  const field = `document.querySelector('[aria-label="Scene name"]')`;
+  const type = (text) =>
+    e(
+      `{const i=${field};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,${JSON.stringify(text)});i.dispatchEvent(new Event("input",{bubbles:true}))}`,
+    );
+  const menu = async (name, item) => {
+    await e(
+      `document.querySelector('${scene(name)}').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,clientX:900,clientY:200}))`,
+    );
+    const button = `[...document.querySelectorAll(".libraryMenu button")].find(b=>b.textContent==="${item}")`;
+    await expect(`!!${button}`);
+    await e(button + ".click()");
+  };
+  // What was changed in Preview is kept only when the DJ says so.
+  await click('[data-id="update-scene"]');
+  await expect('!document.querySelector("[data-id=update-scene]")');
+  same(desk.savedLayouts.items[0].layout.zones.length, 5);
+  await click("[data-id=undo]");
+  await expect('!!document.querySelector("[data-id=update-scene]")');
+  same(desk.savedLayouts.items[0].layout.zones.length, 3);
+
+  await click('[data-id="add-scene"]');
+  await expect(`${field}?.value==="Scene 2"`);
+  await e(`${field}.focus()`);
+  await type("Doors");
+  await key("Enter");
+  await shown(["Two waves", "Doors"]);
+  same(desk.savedLayouts.items[1].layout.zones.length, 5);
+  await e(`document.querySelector('${scene("Doors")}').focus()`);
+  await key("F2");
+  await expect(`!!${field}`);
+  await type("Never");
+  await key("Escape");
+  await shown(["Two waves", "Doors"]);
+  await expect('document.querySelector(".vjDesk").ariaHidden==="false"');
+
+  await menu("Two waves", "Duplicate");
+  await expect(`${field}?.value==="Two waves 2"`);
+  await e(`${field}.focus()`);
+  await key("Enter");
+  await shown(["Two waves", "Two waves 2", "Doors"]);
+  await menu("Doors", "Move left");
+  await shown(["Two waves", "Doors", "Two waves 2"]);
+  await e(`{const from=document.querySelector('${scene("Two waves")}'),to=document.querySelector('${scene("Two waves 2")}'),
+    dataTransfer=new DataTransfer(),r=to.getBoundingClientRect();
+    from.dispatchEvent(new DragEvent("dragstart",{bubbles:true,dataTransfer}));
+    for(const type of ["dragover","drop"])to.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer,clientX:r.right-2,clientY:r.top+4}))}`);
+  await shown(["Doors", "Two waves 2", "Two waves"]);
+  await shot("scene-list-edit");
+
+  await e(`document.querySelector('${scene("Doors")}').focus()`);
+  await key("Delete");
+  await shown(["Two waves 2", "Two waves"]);
+  await click("[data-id=undo]");
+  await shown(["Doors", "Two waves 2", "Two waves"]);
+  await menu("Two waves 2", "Delete");
+  await shown(["Doors", "Two waves"]);
+  same(names(), ["Doors", "Two waves"]);
 }

@@ -21,7 +21,7 @@ fn browser_master_choice_round_trips_through_the_pages_settings_file() -> Result
         json!(live.lock().mix.board.output),
         applied["values"]["output"]
     );
-    assert_eq!(live.lock().mix.board.output.lift_max, 1.);
+    assert_eq!(live.lock().mix.board.output.lift_max, 2.);
     assert_eq!(live.lock().mix.board.output.headroom, 5.);
     let (kind, bytes) = desk.store().unwrap();
     assert_eq!(kind, 1);
@@ -511,11 +511,9 @@ fn recording_preview_never_follows_a_new_route_or_an_active_mix() {
     assert!(desk.preview_level(false) < 0.);
     desk.separate = false;
     assert!(desk.preview_level(true) < 0.);
-    desk.joining = Some(1);
-    assert!(desk.preview_level(false) < 0.);
-    desk.joining = None;
+    // A room changes nothing: only this browser hears it.
     desk.core.mode.lock().session().unwrap().status.lock().role = Actor::Host;
-    assert!(desk.preview_level(false) < 0.);
+    assert_eq!(desk.preview_level(false), 0.25);
 }
 
 #[test]
@@ -691,7 +689,7 @@ fn marker_browser_put_and_undo_persist_without_an_audio_device() -> Result<()> {
 }
 
 #[test]
-fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<()> {
+fn borrowed_playback_ends_with_its_deck_and_is_absent_from_the_catalogue() -> Result<()> {
     let (row, clip) = study(1)?;
     let mut desk = Desk::open(b"", b"", b"", b"[]")?;
     let id = Id([101; 32]);
@@ -700,12 +698,11 @@ fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<(
     // SAFETY: the page writes the same number of complete stereo frames.
     unsafe { std::ptr::copy_nonoverlapping(clip.data.as_ptr().cast(), p, clip.data.len() * 2) };
     desk.clip_fill(clip.data.len())?;
-    desk.clip_end(id, &clip.wave(), &serde_json::to_vec(&offer)?)?;
+    desk.clip_end(id, &clip.measured_wave(), &serde_json::to_vec(&offer)?)?;
     let borrowed = desk.request(json!({"cmd":"borrowed_row","id":id,"side":1}))?;
     assert_eq!(borrowed["path"], "");
-    assert!(borrowed["meta"].is_null());
+    assert_eq!(borrowed["meta"].as_object().unwrap().len(), 1);
     assert!(desk.core.lib.lookup(id).is_err());
-    assert!(desk.core.lib.borrowed_entry(0, id).is_none());
     let select = Change::select(1, id, row.marks, 0);
     desk.request(json!({"cmd":"control","change":select}))?;
     for _ in 0..200 {
@@ -714,9 +711,15 @@ fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<(
     let d = desk.core.mode.lock().session()?.planned().decks[1];
     assert!(d.ready() && d.id == id);
     assert_eq!(desk.waveform(id)?, clip.wave());
-    assert!(desk.core.lib.borrowed_entry(1, id).is_none());
-    assert!(desk.core.lib.cached(id).is_none());
     assert!(desk.core.lib.lookup(id).is_err());
+    desk.request(json!({"cmd":"borrowed_discard","id":id}))?;
+    assert!(desk.core.lib.borrowed_entry(id).is_some());
+    let eject = Change::new(1, Op::Unload, 0.).on(&d);
+    desk.request(json!({"cmd":"control","change":eject}))?;
+    for _ in 0..200 {
+        desk.render(128, 0.);
+    }
+    desk.request(json!({"cmd":"borrowed_discard","id":id}))?;
     assert!(
         desk.request(json!({"cmd":"control","change":select}))
             .is_err()
@@ -743,7 +746,7 @@ fn own_music_loads_from_a_handed_over_clip_and_keeps_its_cues() {
     // SAFETY: as the page does: write the frames where clip_begin said.
     unsafe { std::ptr::copy_nonoverlapping(clip.data.as_ptr().cast(), p, clip.data.len() * 2) };
     desk.clip_fill(clip.data.len()).unwrap();
-    desk.clip_end(id, &clip.wave(), b"null").unwrap();
+    desk.clip_end(id, &clip.measured_wave(), b"null").unwrap();
     for _ in 0..200 {
         desk.render(128, 0.);
     }

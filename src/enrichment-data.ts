@@ -27,6 +27,10 @@ export type Enrichment = {
   version: number;
   generatedAt: string;
   fields: Partial<Record<Field, Finding>>;
+  /** The file's own credits that the shown title or artist was made from. */
+  credits?: string;
+  /** The file's own genre that the shown one was made from. */
+  genre?: string;
   model?: {
     credits: string;
     versionLabel?: string;
@@ -207,6 +211,20 @@ function keepModel(
   return model;
 }
 
+// A credit can depend on the artists in the rest of the library, and that may
+// still be opening. A name once cleaned stays for the same original credits.
+function keepNames(
+  song: Song,
+  fields: Enrichment["fields"],
+  prior?: Enrichment,
+) {
+  const from = credits(song);
+  for (const k of ["title", "artist"] as const)
+    if (!fields[k] && prior?.fields[k]?.displaySafe && prior.credits === from)
+      fields[k] = prior.fields[k];
+  if (fields.title?.displaySafe || fields.artist?.displaySafe) return from;
+}
+
 export function enrich(
   song: Song,
   hints: Map<string, Hints>,
@@ -214,7 +232,9 @@ export function enrich(
   previous?: Enrichment,
   artists?: KnownArtists,
 ): Enrichment | undefined {
-  if (!song.id || song.remote || song.unavailable) return;
+  if (!song.id || song.remote) return;
+  // What is known about a file stays while its drive is away.
+  if (song.unavailable) return previous;
   const fields: Enrichment["fields"] = {};
   const entry = catalogEntry(song, hints);
   creditSuggestions(song, entry.catalog, fields, artists);
@@ -223,16 +243,27 @@ export function enrich(
   const prior = previous?.version === generation ? previous : undefined;
   keepEnergy(song, fields, previous);
   const model = keepModel(song, fields, prior);
+  const named = keepNames(song, fields, prior);
+  const genre = fields.Genre && (song.meta?.Genre ?? "");
   if (
     prior &&
     (!prior.model || model) &&
+    prior.credits === named &&
+    prior.genre === genre &&
     JSON.stringify(prior.fields) === JSON.stringify(fields)
   )
     return prior;
-  return { version: generation, generatedAt: now, fields, model };
+  return {
+    version: generation,
+    generatedAt: now,
+    fields,
+    model,
+    ...(named && { credits: named }),
+    ...(genre !== undefined && { genre }),
+  };
 }
 
-function projectedMetadata(song: Song, fields: Enrichment["fields"]) {
+function projectedMetadata(song: Song, { fields, genre }: Enrichment) {
   let meta: Song["meta"];
   for (const key of ["Genre", "ReleaseDate", "DateAdded"] as const) {
     const field = fields[key];
@@ -240,7 +271,9 @@ function projectedMetadata(song: Song, fields: Enrichment["fields"]) {
       field &&
       !field.review &&
       typeof field.value === "string" &&
-      (key === "Genre" || !date(song.meta?.[key]))
+      (key === "Genre"
+        ? genre === (song.meta?.Genre ?? "")
+        : !date(song.meta?.[key]))
     ) {
       meta ??= { ...song.meta };
       meta[key] = field.value;
@@ -249,23 +282,56 @@ function projectedMetadata(song: Song, fields: Enrichment["fields"]) {
   return meta;
 }
 
-export function project(song: Song, row?: Enrichment): Song {
-  if (!row || row.version !== generation || song.remote) return song;
+type Names = { title?: string; artist?: string; versionLabel?: string };
+/** Saved names, as far as they were made from the credits it has now. */
+export function savedNames(
+  row: Enrichment | undefined,
+  current: (credits: string) => boolean,
+): Names | undefined {
+  if (row?.version !== generation) return;
+  const { model, fields } = row;
   const checked = (key: "title" | "artist") => {
-    const f = row.fields[key];
+    const f = fields[key];
     return f?.source === "Local rules" &&
       f.displaySafe &&
       typeof f.value === "string"
       ? f.value
       : undefined;
   };
+  const versionLabel =
+    model?.versionLabel && current(model.credits)
+      ? model.versionLabel
+      : undefined;
+  if (row.credits && current(row.credits))
+    return {
+      title: checked("title"),
+      artist: checked("artist"),
+      versionLabel,
+    };
+  if (versionLabel) return { versionLabel };
+}
+/** What the rules make of the credits alone. */
+export function cleanNames(song: Song, artists?: KnownArtists): Names {
+  const { displaySafe, title, artist } = cleanupMetadata(song, artists);
+  return displaySafe ? { title, artist } : {};
+}
+
+export function project(
+  song: Song,
+  row?: Enrichment,
+  clean?: () => Names,
+): Song {
+  if (song.remote) return song;
+  let from: string | undefined;
+  const saved = savedNames(row, (c) => c === (from ??= credits(song)));
   let result = withCredit(
     song,
-    checked("title"),
-    checked("artist"),
-    row.model?.versionLabel,
+    saved?.title ?? clean?.().title,
+    saved?.artist ?? clean?.().artist,
+    saved?.versionLabel,
   );
-  const meta = projectedMetadata(song, row.fields);
+  if (row?.version !== generation) return result;
+  const meta = projectedMetadata(song, row);
   if (meta) result = { ...result, meta };
   const energy = row.fields.energy;
   if (
@@ -302,7 +368,8 @@ export async function scanSongs(
   idle: () => Promise<void>,
   visit?: (song: Song, row?: Enrichment) => void,
 ) {
-  const result = new Map<string, Enrichment>();
+  // A source that is still closed keeps what is known about its tracks.
+  const result = new Map(previous);
   const now = new Date().toISOString();
   const artists = await scanArtists(songs, signal, idle);
   if (!artists) return;
@@ -317,6 +384,7 @@ export async function scanSongs(
       const row = enrich(song, hints, now, previous.get(key), artists);
       if (row && (row.model || Object.keys(row.fields).length))
         result.set(key, row);
+      else result.delete(key);
       visit?.(song, result.get(key));
     }
     report(end);
@@ -532,6 +600,7 @@ export async function suggestMissing(
   const fields = { ...old?.fields };
   addModelCredits(song, gaps, result, fields);
   return {
+    ...old,
     version: generation,
     generatedAt: at,
     fields,

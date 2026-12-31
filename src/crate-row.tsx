@@ -3,6 +3,7 @@ import { canDragSong, elsewhere, providerReference } from "./deck-drop";
 import { badgeDetails, type Badge, type DropMatch } from "./discovery";
 import type { useTrackSelection } from "./track-selection";
 import { TrackStar, type Favorites } from "./track-visibility";
+import { MixStar } from "./mix-list";
 import { NoteButton } from "./library-note-card";
 import { noteText } from "./library-notes";
 import { startRowDrag } from "./row-drag";
@@ -25,6 +26,7 @@ import { WaitingTempo } from "./waiting-tempo";
 import { Icon } from "./icons";
 import { grabTrack, refused } from "./track-drag";
 import { Sleeve } from "./cover";
+import { FaceOf } from "./friend-face";
 import { SourcePicture } from "./source-row";
 import { audioFormat, shownTitle, trackColor } from "./track-columns";
 import { TrackName } from "./track-name";
@@ -175,8 +177,9 @@ function rowDetails(
   const badgeHint =
     badge &&
     (match
-      ? (badge === "marked" ? badgeDetails.marked + " · " : "") +
-        dropHint(match)
+      ? (badge === "marked" || badge === "favorite"
+          ? badgeDetails[badge] + " · "
+          : "") + dropHint(match)
       : badgeDetails[badge]);
   const copy = borrowedCopy(t);
   const on = sides.filter((i) => loaded[i] === (copy?.file ?? t.id));
@@ -238,6 +241,7 @@ function rowLabel(
 }
 
 function sourceMarks(t: Song, supplier: Details["supplier"]) {
+  const { friendPlay } = t;
   return (
     <>
       {(t.privateList || t.privateTrack) && (
@@ -251,7 +255,8 @@ function sourceMarks(t: Song, supplier: Details["supplier"]) {
           <Icon name="lock" size={13} />
         </span>
       )}
-      {supplier && (
+      {supplier && !(friendPlay && !friendPlay.target.reference) && (
+        // In their own library every row would say the same.
         <span
           className="sharedAudio"
           role="img"
@@ -259,7 +264,11 @@ function sourceMarks(t: Song, supplier: Details["supplier"]) {
           data-hint={supplier}
           data-hint-soon
         >
-          <Icon name="people" size={14} />
+          {friendPlay ? (
+            <FaceOf id={friendPlay.target.ownerId} name={friendPlay.from} />
+          ) : (
+            <Icon name="people" size={14} />
+          )}
         </span>
       )}
       {t.vaulted && (
@@ -313,6 +322,7 @@ function titleMarks(
       {badge && (
         <span
           className="recommendBadge"
+          data-badge={badge}
           role="img"
           aria-label={badgeHint}
           data-hint={badgeHint}
@@ -320,6 +330,7 @@ function titleMarks(
           {
             {
               marked: "◆",
+              favorite: "★",
               delayed: "⇊",
               release: "✦",
               added: "✚",
@@ -332,7 +343,7 @@ function titleMarks(
         </span>
       )}
       {sourceMarks(t, supplier)}
-      {issue && !reference && (
+      {issue && (!reference || t.friendIssue) && (
         <span data-hint={issue} aria-label={issue}>
           <Icon
             name={t.beatport ? "update" : "warning"}
@@ -385,7 +396,16 @@ function trackTitle(
       >
         <TrackName song={t} />
       </span>
-      <TrackStar song={t} favorites={favorites} active={active} />
+      {t.mixRow ? (
+        <MixStar row={t.mixRow} title={t.title} active={active} />
+      ) : (
+        <TrackStar song={t} favorites={favorites} active={active} />
+      )}
+      {t.mixRow && (
+        <span className="mixNote" data-hint={t.mixRow.note}>
+          {t.mixRow.note}
+        </span>
+      )}
       {titleMarks(t, numbers, details)}
       {!!t.tags?.length && <TagChips tags={t.tags} />}
       {t.historyDJ && (
@@ -424,7 +444,7 @@ function trackCells(t: Song, n: number, view: RowView, details: Details) {
   );
 }
 
-export function trackRow(t: Song, n: number, view: RowView) {
+export function trackRow(t: Song, n: number, view: RowView, key: string) {
   const {
     root,
     playlist,
@@ -457,7 +477,7 @@ export function trackRow(t: Song, n: number, view: RowView) {
   };
   return (
     <div
-      key={t.id + "-" + n}
+      key={key}
       className={rowClass(t, n, view, details)}
       data-position={slot + 1}
       data-addition={added || undefined}

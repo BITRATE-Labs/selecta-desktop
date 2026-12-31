@@ -1,12 +1,16 @@
 import type { Review } from "./api";
 import { initialSet, readSets, saveSet, type SetDraft } from "./set-history.ts";
 import { detectDoubles, suggestRange } from "./set-analysis.ts";
+import { setEntries, sustainedMix } from "./set-entries.ts";
 import { getSetting } from "./settings-store.ts";
 
 export type SessionTake = Pick<Review, "name" | "info" | "passages">;
 export type SessionMode = Exclude<SetDraft["mode"], "Review">;
 type DB = Pick<Storage, "getItem" | "setItem">;
-const queueKey = "selecta-recording-labels-v1";
+const queueKey = "selecta-recording-labels-v2";
+// Left by a version without set marks. These recordings keep their play
+// history and trim but never appear in Sets by themselves.
+const olderKey = "selecta-recording-labels-v1";
 type FinishedWindow = { start: number; end: number };
 type LiveWindow = { start: number; end?: number; previous?: FinishedWindow };
 function validInterval(row: unknown, open = false) {
@@ -35,8 +39,11 @@ function longestWindow(
   if (previous && previous.end - previous.start >= end - start) return previous;
   return end > start ? { start, end } : undefined;
 }
-function pending(db: DB): Record<string, SessionMode | LiveWindow> {
-  const rows = JSON.parse(db.getItem(queueKey) ?? "{}");
+function pending(
+  db: DB,
+  key = queueKey,
+): Record<string, SessionMode | LiveWindow> {
+  const rows = JSON.parse(db.getItem(key) ?? "{}");
   if (
     !rows ||
     typeof rows !== "object" ||
@@ -79,12 +86,24 @@ export function queueLabel(db: DB, name: string, mode: SessionMode, frame = 0) {
   db.setItem(queueKey, JSON.stringify(labels));
 }
 
+// Performance mode can stay on for a sound check or a single track, so the
+// recording itself has to hold a mix. In Practice the same mix is only offered.
+function automaticMark(
+  passages: Review["passages"],
+  range: { start: number; end: number },
+  mode: SessionMode,
+): SetDraft["set"] {
+  if (!sustainedMix(setEntries(passages, range))) return undefined;
+  return mode === "Performance" || "possible";
+}
+
 export function labelSet(
   db: DB,
   take: SessionTake,
   mode: SessionMode,
   automatic = false,
   live?: LiveWindow,
+  offer = automatic,
 ) {
   const { name, info, passages } = take;
   if (info.frames <= 0) return;
@@ -108,6 +127,9 @@ export function labelSet(
     ...range,
     mode,
     automatic,
+    set: automatic
+      ? offer && automaticMark(passages, { ...draft, ...range }, mode)
+      : mode === "Performance",
     minimumBars: getSetting("record.minimumBars"),
   };
   saveSet(
@@ -122,20 +144,26 @@ export function labelSet(
 // Opening a just-finished replay can beat the background importer. Use its
 // passages immediately and let either path consume the pending label once.
 export function applyPendingLabel(db: DB, take: SessionTake) {
-  const labels = pending(db);
+  applyFrom(db, take, queueKey);
+  applyFrom(db, take, olderKey);
+}
+function applyFrom(db: DB, take: SessionTake, key: string) {
+  const labels = pending(db, key);
+  const offer = key === queueKey;
   const label = labels[take.name];
   if (!label) return;
-  if (typeof label === "string") labelSet(db, take, label, true);
+  if (typeof label === "string")
+    labelSet(db, take, label, true, undefined, offer);
   else {
     const window = longestWindow(
       label,
       Math.min(take.info.frames, label.end ?? take.info.frames),
     );
-    if (window) labelSet(db, take, "Performance", true, window);
-    else labelSet(db, take, "Practice", true);
+    if (window) labelSet(db, take, "Performance", true, window, offer);
+    else labelSet(db, take, "Practice", true, undefined, offer);
   }
   delete labels[take.name];
-  db.setItem(queueKey, JSON.stringify(labels));
+  db.setItem(key, JSON.stringify(labels));
 }
 
 export async function importLabels(
@@ -143,7 +171,8 @@ export async function importLabels(
   active: string | undefined,
   load: (key: string) => Promise<SessionTake | null>,
 ) {
-  for (const name of Object.keys(pending(db))) {
+  const names = { ...pending(db, olderKey), ...pending(db) };
+  for (const name of Object.keys(names)) {
     if (name === active) continue;
     const take = await load(name);
     if (take?.name === name) applyPendingLabel(db, take);

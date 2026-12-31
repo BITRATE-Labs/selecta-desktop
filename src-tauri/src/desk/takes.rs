@@ -163,12 +163,16 @@ struct Failure {
 }
 
 pub(super) fn listed(dir: &Path) -> Result<ListedTake> {
-    let manifest = dir.join("take.json");
-    let finished = manifest.try_exists()?;
+    // Nearly every recording is finished, so this is the only file it opens.
+    let manifest = match fs::read(dir.join("take.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        manifest => Some(manifest?),
+    };
+    let finished = manifest.is_some();
     if finished || (!dir.join("incomplete.json").is_file() && dir.join("checkpoint.json").is_file())
     {
-        let info: Info = if finished {
-            serde_json::from_slice(&fs::read(manifest)?)?
+        let info: Info = if let Some(manifest) = manifest {
+            serde_json::from_slice(&manifest)?
         } else {
             let saved: Value = serde_json::from_slice(&fs::read(dir.join("checkpoint.json"))?)?;
             serde_json::from_value(saved["info"].clone())?
@@ -418,9 +422,13 @@ impl Desk {
         Ok(result)
     }
 
-    /// Choose, reset or close: `{"action":"choose"|"default"|"dismiss"}`.
+    /// Choose, reset, close or show: `{"action":"choose"|"default"|"dismiss"|"reveal"}`.
     pub(super) fn recordings(&self, v: &Value) -> Result<()> {
         let action = v["action"].as_str().unwrap_or_default();
+        #[cfg(windows)]
+        if action == "reveal" {
+            return catalog::show_in_explorer(self.take_dir(&field::<String>(v, "key")?)?);
+        }
         if action == "dismiss" {
             *self.recordings.stopped.lock() = None;
             return Ok(());
@@ -597,6 +605,61 @@ impl Desk {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    #[test]
+    fn the_list_has_every_folder_newest_first_with_its_flags() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let desk = Desk::new(
+            base.path().join("Data"),
+            base.path().to_owned(),
+            "list".into(),
+        )?;
+        let first = desk.take_folder();
+        let second = base.path().join("Second");
+        let gone = base.path().join("Unplugged");
+        *desk.recordings.saved.lock() = Saved {
+            folder: Some(second.clone()),
+            previous: vec![gone],
+        };
+        let save = |folder: &Path, name: &str, frames: u64| -> Result<()> {
+            let dir = folder.join(name);
+            fs::create_dir_all(&dir)?;
+            let info = json!({"version":9,"frames":frames,"replay":true,"wav":true,
+                "actor":"solo","room_frame":null,"started":1000});
+            fs::write(dir.join("take.json"), serde_json::to_vec(&info)?)?;
+            Ok(())
+        };
+        save(&first, "take-1000-aaaa", 10)?;
+        save(&second, "take-3000-aaaa", 30)?;
+        // The same recording copied to the new folder is listed from there.
+        save(&first, "take-2000-aaaa", 20)?;
+        save(&second, "take-2000-aaaa", 21)?;
+        // Not recordings: nothing saved yet, or a name Selecta never gives.
+        fs::create_dir_all(first.join("take-4000-aaaa"))?;
+        save(&first, "My backup", 40)?;
+        desk.data.lock().set_flag("take-1000-aaaa", 5, true);
+        desk.data.lock().set_flag("take-1000-aaaa", 11, true);
+        let rows = desk.takes()?;
+        let rows: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["name"].clone(), r["info"]["frames"].clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (json!("take-3000-aaaa"), json!(30)),
+                (json!("take-2000-aaaa"), json!(21)),
+                (json!("take-1000-aaaa"), json!(10)),
+            ]
+        );
+        assert_eq!(desk.takes()?[2]["flags"], json!([5]));
+        assert_eq!(
+            desk.takes()?[1]["folder"],
+            json!(desk.take_dir("take-2000-aaaa")?)
+        );
+        Ok(())
+    }
     #[test]
     fn session_label_reads_mix_passages_only_after_close_without_entering_review() -> Result<()> {
         let base = tempfile::tempdir_in(

@@ -1,6 +1,7 @@
 use super::*;
 use std::thread;
 mod copies;
+mod friend;
 mod large;
 mod linked;
 mod privacy;

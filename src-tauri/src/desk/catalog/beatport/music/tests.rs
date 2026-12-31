@@ -586,6 +586,31 @@ fn a_library_edit_during_a_pass_restarts_it_without_an_error() -> Result<()> {
 }
 
 #[test]
+fn a_change_that_touches_no_recording_does_not_match_everything_again() -> Result<()> {
+    let (_dir, desk, _) = lab()?;
+    signal(&desk.root.join("LibraryOne/Tracks/Still.wav"), 24, false)?;
+    trigger(&desk, "music_add", Value::Null)?;
+    let turn = || desk.beatport.music.stepped.lock().turn(&desk);
+    let matched = || {
+        let worker = desk.beatport.music.stepped.lock();
+        worker.cache.as_ref().unwrap().matched.unwrap()
+    };
+    let before = matched();
+    // A finished upload marks its track as changed.
+    desk.generation.fetch_add(1, Ordering::Relaxed);
+    desk.beatport.music.phase("idle");
+    assert!(turn());
+    assert_eq!(matched(), before);
+    // A new title is something to match.
+    let id = desk.lib.list()[0].id;
+    desk.lib.entries.write().get_mut(&id).unwrap().title = "Tides".into();
+    desk.generation.fetch_add(1, Ordering::Relaxed);
+    wait(&desk)?;
+    assert_ne!(matched().0, before.0);
+    Ok(())
+}
+
+#[test]
 fn queued_work_reorders_by_id_and_embedded_title() {
     let job = |s: &str| queue::Job::new(PathBuf::from(s), String::new());
     let mut q = queue::Queue::new(vec![

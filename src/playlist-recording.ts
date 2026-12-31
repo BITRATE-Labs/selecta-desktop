@@ -47,9 +47,11 @@ export function recordingOf(song: Song): Recording {
   };
 }
 
+/** The DJ said this store track is a different recording. */
+export const setApart = (song: Song) => storeState(song) === "separate";
+
 export function isPlaylistReference(song: Song) {
-  // The DJ said this store track is a different recording.
-  if (storeState(song) === "separate") return false;
+  if (setApart(song)) return false;
   return !!(
     providerReference(song.id) ||
     /^(waiting:|bp:|cloud:)/.test(song.id) ||

@@ -5,8 +5,7 @@ import {
   checkedTracks,
   missingTracks,
   findFriendCopies,
-  publishCopies,
-  fingerprint,
+  loadFailed,
 } from "../src/friend-vault.ts";
 import { checkSharing } from "../src/friend-check.ts";
 
@@ -30,7 +29,8 @@ const folders = (songs) => [
   },
 ];
 const signal = new AbortController().signal;
-const access = { enabled: true, version: 1, revision: 1, index: null };
+const access = { enabled: true, version: 1, revision: 1, formats: ["wav"] };
+const player = { formats: ["wav"], maxBytes: 9 };
 
 test("require a local checked copy and exclude bundled, remote, private and inherited files", () => {
   const songs = Array.from({ length: 16 }, (_, i) => local(i));
@@ -102,105 +102,111 @@ test("underlying files of linked and late-bound private rows are always withheld
   assert.deepEqual(checkedTracks(lib, folders(rows)), []);
 });
 
-test("a new lock withdraws an existing publication when sync is paused without sending private IDs", async () => {
-  const songs = [local(1), local(2)];
-  const read = async () => {
-    throw Error("A paused sync must not list folders");
+const told = () => ({ version: -1, files: new Map() });
+function service() {
+  const sent = [];
+  const client = {
+    member: "me",
+    player,
+    async request(op, body) {
+      assert.equal(op, "tracks");
+      if (client.down) throw Error("offline");
+      sent.push([body.locked, body.tracks.map((t) => t.fileSha)]);
+    },
   };
-  const index = {
-    here: true,
-    active: true,
-    total: 2,
-    processed: 2,
-    available: 2,
-    digest: await fingerprint(checkedTracks(library(songs), folders(songs))),
-  };
-  const changes = [];
+  return { client, sent, take: () => sent.splice(0) };
+}
+
+test("a lock is sent at once, alone and only for a file in the Vault", async () => {
+  const songs = [local(1), local(2), local(3)];
+  const { client, take } = service();
   const job = {
-    client: {
-      async request(op, body) {
-        changes.push({ op, body });
-        return { version: 2, processed: 0 };
-      },
-    },
-    access: { ...access, index },
-    lib: library(songs, { private_tracks: [file(2)] }),
+    client,
+    access,
     signal,
-    paused: true,
-    read,
+    told: told(),
+    paused: false,
+    remember() {},
+    read: async () => ({ complete: true, folders: folders(songs) }),
   };
-  assert.equal(
-    await checkSharing({
-      ...job,
-      access: { ...access, index: { ...index, here: false } },
-    }),
-    false,
-  );
-  assert.equal(
-    await checkSharing({
-      ...job,
-      prior: index.digest + (await fingerprint([file(2)])),
-    }),
-    false,
-  );
-  assert.equal(await checkSharing({ ...job, prior: index.digest }), true);
-  assert.deepEqual(changes, [
-    {
-      op: "refresh",
-      body: {
-        expectedRevision: 1,
-        expectedVersion: 1,
-        digest: await fingerprint([]),
-        total: 0,
-        offset: 0,
-        tracks: [],
-      },
-    },
-  ]);
+  await checkSharing({ ...job, lib: library(songs) });
+  assert.deepEqual(take(), [[[], songs.map((s) => s.id)]]);
+  await checkSharing({ ...job, lib: library(songs) });
+  assert.deepEqual(take(), []);
+
+  const locked = library(songs, {
+    private_tracks: [file(2), file(9)],
+    selecta_vault: songs.map((s) => s.id),
+  });
+  const read = async () => {
+    throw Error("A lock must not wait for the folders");
+  };
+  await checkSharing({ ...job, lib: locked, read, paused: true });
+  assert.deepEqual(take(), [[[file(2)], []]]);
+  await checkSharing({ ...job, lib: library(songs) });
+  assert.deepEqual(take(), [[[], [file(2)]]]);
+  await checkSharing({
+    ...job,
+    lib: locked,
+    access: { ...access, formats: undefined },
+  });
+  await checkSharing({
+    ...job,
+    lib: locked,
+    access: { ...access, enabled: false },
+  });
+  assert.deepEqual(take(), []);
 });
 
-test("a stopped check resumes from the server's offset and a complete one stays quiet", async () => {
+test("only changes are sent, and nothing that is merely absent is taken back", async () => {
   const songs = Array.from({ length: 51 }, (_, i) => local(i + 1));
-  const tracks = checkedTracks(library(songs), folders(songs));
-  const calls = [];
-  const stop = new AbortController();
-  const client = {
-    async request(op, body) {
-      calls.push(body);
-      stop.abort();
-      return { version: 2, processed: body.offset + body.tracks.length };
-    },
-  };
-  await publishCopies(client, { ...access, enabled: false }, tracks, signal);
-  assert.equal(calls.length, 0);
-  await assert.rejects(publishCopies(client, access, tracks, stop.signal), {
-    name: "AbortError",
-  });
-  const index = {
-    digest: calls[0].digest,
-    total: 51,
-    here: true,
-    active: false,
-    processed: 48,
-  };
-  const state = { ...access, index, version: 2 };
-  await publishCopies(client, state, tracks, signal);
-  await publishCopies(
-    client,
-    {
-      ...state,
-      index: { ...index, processed: 51, active: true, checkedAt: Date.now() },
-    },
-    tracks,
-    signal,
-  );
+  const { client, take } = service();
+  let proof;
+  const check = (rows, extra = {}) =>
+    checkSharing({
+      client,
+      access,
+      signal,
+      proof,
+      paused: false,
+      lib: library(rows),
+      read: async () => ({ complete: true, folders: folders(songs) }),
+      remember: (text) => (proof = text),
+      ...extra,
+    });
+  const state = { told: told() };
+  await check(songs, state);
   assert.deepEqual(
-    calls.map((c) => [c.offset, c.tracks.length, c.expectedVersion]),
-    [
-      [0, 48, 1],
-      [48, 3, 2],
-    ],
+    take().map(([, tracks]) => tracks.length),
+    [48, 3],
   );
+  // One edit, one file whose drive is away, and one connection that drops.
+  const edited = songs.slice(1);
+  edited[0] = { ...edited[0], title: "Edited" };
+  client.down = true;
+  await assert.rejects(check(edited, state));
+  client.down = false;
+  await check(edited, state);
+  assert.deepEqual(take(), [[[], [file(2)]]]);
+  // Quiet after a restart, whole again a week later or when sharing restarted.
+  await check(edited, { told: told() });
+  assert.deepEqual(take(), []);
+  proof = proof.split(" ")[0] + " " + (Date.now() - 8 * 24 * 3600_000);
+  await check(edited, { told: told() });
+  assert.equal(take().length, 2);
+  await check(edited, { ...state, access: { ...access, version: 2 } });
+  assert.equal(take().length, 2);
+});
+
+test("a track added on the website is open by the names it has there", () => {
+  const credit = { title: "Web", artist: "Test Player", durationMs: 1000 };
+  const entry = { entry: "w", id: file(7), here: false, credit };
+  const shelf = [{ owner: null, name: "Uploads", entries: [entry] }];
+  assert.deepEqual(checkedTracks(library([]), shelf), [
+    { ...credit, entryId: "w", fileSha: file(7) },
+  ]);
+  const locked = library([], { private_tracks: [file(7)] });
+  assert.deepEqual(checkedTracks(locked, shelf), []);
 });
 
 test("look up only missing nonprivate playlist rows, preserve edits and stop at the first permitted match", async () => {
@@ -214,6 +220,8 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
     file(10),
     "waiting:33",
     "rb:3",
+    "rb:4",
+    "pc:1:rb:5",
   ].map((id) => ({
     id,
     unavailable: "missing",
@@ -231,13 +239,21 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
   rows[7].nativeRow = "rb:3";
   rows[7].title = "Third";
   rows[7].meta.TIDALID = "123456";
+  rows[8].nativeRow = "rb:4";
+  rows[8].meta.BeatportState = "separate";
+  rows[9].away = "pc:1";
   const missing = missingTracks(
     library(rows, {
       playlists: [{ key: "p", ids: [ref, ref, rows[1].id, file(9), file(10)] }],
-      linked: { lists: [{ key: "link", ids: ["rb:1", "rb:2", "rb:3"] }] },
+      linked: {
+        lists: [
+          { key: "link", ids: ["rb:1", "rb:2", "rb:3", "rb:4", "pc:1:rb:5"] },
+        ],
+      },
     }),
   );
-  assert.deepEqual([...missing.keys()], [ref, "rb:1", file(9), "rb:3"]);
+  // "rb:2" is a file that is gone, known only by its names.
+  assert.deepEqual([...missing.keys()], [ref, "rb:1", "rb:2", file(9), "rb:3"]);
   assert.deepEqual(missing.get(ref), {
     artist: "Fixture",
     title: "Test (Club)",
@@ -246,33 +262,110 @@ test("look up only missing nonprivate playlist rows, preserve edits and stop at 
   assert.deepEqual(missing.get(file(9)), { fileSha: file(9) });
   const calls = [];
   const client = {
-    async request(op, { ownerId, references }) {
+    player,
+    async request(op, { ownerId, references, player: asked }) {
+      assert.equal(asked, player);
       calls.push([op, ownerId, references.length]);
-      return ownerId === "b" ? ["x", null, null, null] : ["y", null, "z"];
+      if (ownerId === "b") return ["x", null, null, null, null];
+      return ["y", null, null, "z"];
     },
   };
-  const people = ["off", "matches", "browse"].map((incoming, i) => ({
+  const friends = ["off", "matches", "browse"].map((incoming, i) => ({
     incoming,
     memberId: "abc"[i],
+    displayName: "abc"[i],
   }));
   const answers = new Map();
-  const find = (now) =>
-    findFriendCopies(client, people, missing, signal, answers, now);
+  const find = async (now, people = friends) =>
+    findFriendCopies(
+      client,
+      { friends: people, formats: ["wav"] },
+      missing,
+      signal,
+      answers,
+      now,
+    );
   const result = await find(0);
   const asked = [
-    ["match", "b", 4],
-    ["match", "c", 3],
+    ["match", "b", 5],
+    ["match", "c", 4],
   ];
   assert.deepEqual(calls, asked);
   assert.deepEqual(await find(599_999), result);
   assert.deepEqual(calls, asked);
-  await find(600_000);
+  // The friend opened a track, so an earlier "no" is asked again.
+  const newer = friends.map((f) => ({ ...f, changed: 5 }));
+  await find(1, newer);
   assert.deepEqual(calls, [...asked, ...asked]);
-  assert.equal(result.get("rb:3").target.copyId, "z");
-  assert.equal(result.get(ref).target.copyId, "x");
-  assert.deepEqual(result.get("rb:1").target, {
+  await find(600_001, newer);
+  assert.equal(calls.length, 6);
+  assert.equal(result.rows.get("rb:3").target.copyId, "z");
+  assert.equal(result.rows.get(ref).target.copyId, "x");
+  assert.deepEqual(result.rows.get("rb:1").target, {
     ownerId: "c",
     copyId: "y",
     reference: missing.get("rb:1"),
   });
+  assert.deepEqual([result.problems.size, result.again], [0, false]);
+});
+
+test("one request that fails hides no match, and a row says why it has none", async () => {
+  const wanted = Array.from({ length: 60 }, (_, i) => ({ title: "T" + i }));
+  const missing = new Map(wanted.map((ref, i) => ["r" + i, ref]));
+  const friend = { memberId: "b", incoming: "matches", displayName: "B" };
+  const other = { memberId: "c", incoming: "matches", displayName: "C" };
+  const answers = new Map();
+  let fails = () => false;
+  const client = {
+    player,
+    async request(op, { ownerId, references }) {
+      if (fails(ownerId, references)) throw Error("offline");
+      return references.map(({ title }) =>
+        ownerId === "b" && title !== "T59" ? "b" + title : null,
+      );
+    },
+  };
+  const find = (now, friends = [friend]) =>
+    findFriendCopies(client, { friends }, missing, signal, answers, now);
+  fails = (_, refs) => refs[0].title === "T48";
+  const half = await find(0);
+  assert.deepEqual(
+    [half.rows.size, half.problems.size, half.again],
+    [48, 12, true],
+  );
+  assert.match(half.problems.get("r50"), /check B’s Vault/);
+  fails = () => false;
+  const whole = await find(1);
+  assert.deepEqual(
+    [whole.rows.size, whole.problems.size, whole.again],
+    [59, 0, false],
+  );
+  // Nobody answers after the answers ran out. The matches stay.
+  fails = () => true;
+  const later = await find(700_000);
+  assert.deepEqual([later.rows.size, later.again], [59, true]);
+  assert.deepEqual([...later.problems.keys()], []);
+
+  // A copy that could not be loaded says so, until somebody else has one.
+  fails = () => false;
+  await find(700_001);
+  loadFailed(answers, friend, later.rows.get("r1").target);
+  const failed = await find(700_002);
+  assert.equal(failed.rows.has("r1"), false);
+  assert.match(failed.problems.get("r1"), /load from B’s Vault/);
+  const both = { ...client };
+  both.request = async (op, { ownerId, references }) =>
+    ownerId === "c"
+      ? references.map(() => "c")
+      : client.request(op, { ownerId, references });
+  const shared = await findFriendCopies(
+    both,
+    { friends: [friend, other] },
+    missing,
+    signal,
+    answers,
+    700_003,
+  );
+  assert.equal(shared.rows.get("r1").target.ownerId, "c");
+  assert.equal(shared.problems.size, 0);
 });

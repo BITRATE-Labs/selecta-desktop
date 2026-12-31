@@ -18,15 +18,9 @@ import { edit, moves, ready, permitted, until } from "./play";
 const takeover = "The decks changed. You have control.";
 const close = (a: number, b: number) => Math.abs(a - b) < 0.0001;
 export function stageable(song: Song | undefined): song is Song {
-  return (
-    !!song &&
-    playable(song) &&
-    !isComputer(song.id) &&
-    !song.friendPlay &&
-    !song.supplier
-  );
+  return !!song && playable(song) && !isComputer(song.id) && !song.supplier;
 }
-function channel(state: State, i: Side) {
+export function channel(state: State, i: Side) {
   const b = state.s.view.board,
     d = b.decks[i];
   requireThat(

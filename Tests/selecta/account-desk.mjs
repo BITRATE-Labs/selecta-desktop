@@ -27,27 +27,32 @@ export const library = {
   },
 };
 const other = { memberId: "demo-friend", displayName: "Friend example" };
-let contacts = {
+const contacts = {
   me: { memberId: "self", displayName: "Owner" },
   link: null,
-  friends: [],
-  incoming: [{ ...other, requestId: "req" }],
+  hidden: false,
+  met: [],
+  blocked: [],
+  friends: [other],
+  incoming: [],
   outgoing: [],
 };
 const signedOut = {
   configured: false,
   lab: false,
   vault: false,
-  stays: false,
   pending: null,
 };
 let account = signedOut;
+// The first sign-in leaves this out. The account window offers it then.
+const withheld = "playlists:write";
 let viewer = false;
 let revision = 7;
 const idle = { running: false, background: false, transfers: [] };
 const proof = (globalThis.proof = {
   opened: 0,
   actions: [],
+  allowing: [],
   approved: false,
   denyCopy: false,
   reviewed: [],
@@ -75,11 +80,21 @@ function unexpected(op) {
   proof.unexpected.push(op);
   throw Error("Unexpected operation " + op);
 }
-function signIn(op) {
+function readAccount() {
+  if (!account.configured || account.scopes.includes(withheld)) return account;
+  return (account = proof.allowed
+    ? { ...account, scopes: [...account.scopes, withheld], more: [] }
+    : { ...account, more: [withheld, "agent:chat"] });
+}
+function signIn(op, scopes) {
   switch (op) {
     case "account":
+      return readAccount();
     case "session":
       return account;
+    case "allow":
+      proof.allowing.push(scopes);
+      return null;
     case "sign_in":
       return (account = { ...signedOut, pending: { code: "TEST ONLY" } });
     case "open_page":
@@ -101,7 +116,7 @@ function signIn(op) {
           "vault:read",
           "vault:write",
           "playlists:read",
-          "playlists:write",
+          ...(proof.allowed ? [withheld] : []),
         ],
       });
     default:
@@ -168,8 +183,6 @@ function people(req) {
   switch (req.op) {
     case "friends":
       return contacts;
-    case "friend_accept":
-      return (contacts = { ...contacts, friends: [other], incoming: [] });
     case "friend_viewers":
       return {
         page: viewer ? [{ ...other, role: "viewer" }] : [],
@@ -239,7 +252,7 @@ function selecta(req) {
     case "track":
       return null;
     default:
-      return signIn(req.op);
+      return signIn(req.op, req.scopes);
   }
 }
 export async function invoke(command, { req, action } = {}) {

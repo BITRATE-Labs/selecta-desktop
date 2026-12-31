@@ -76,12 +76,13 @@ fn touch_stops_the_platter_and_reverse_audio_is_not_a_position_jump() {
     act(&mut l, Op::Touch, 1.);
     assert!(play(&mut l, 1500).iter().all(|s| s.master == [0.; 2]));
     assert_eq!(deck(&l).pos, 12000.);
+    // Every start and stop under the hand fades for 240 frames.
     act(&mut l, Op::Wheel, -960.);
     let a = play(&mut l, 750);
-    for (i, s) in a.iter().take(480).enumerate() {
+    for (i, s) in a.iter().enumerate().take(480).skip(240) {
         assert_eq!(s.a, signal(12000 - 2 * i));
     }
-    assert!(a[480..].iter().all(|s| s.master == [0.; 2]));
+    assert!(a[720..].iter().all(|s| s.master == [0.; 2]));
     act(&mut l, Op::Touch, 0.);
     assert_eq!(play(&mut l, 1)[0].a, signal(11040));
     assert!(deck(&l).playing);
@@ -90,7 +91,7 @@ fn touch_stops_the_platter_and_reverse_audio_is_not_a_position_jump() {
     act(&mut l, Op::Wheel, 480.);
     let a = play(&mut l, 800);
     assert_eq!(a[479].a, signal(11041 + 479));
-    assert_eq!(a[480].a, [0.; 2]);
+    assert_eq!(a[720].a, [0.; 2]);
     assert_eq!(deck(&l).pos, 11521.);
     assert!(!deck(&l).playing);
 }

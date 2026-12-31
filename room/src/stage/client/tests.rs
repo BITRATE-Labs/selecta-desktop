@@ -29,8 +29,8 @@ pub(super) fn guest() -> Result<(Client, SessionLink, Arc<socket::Outbox>)> {
 }
 
 #[test]
-fn transport_uses_one_ticket_or_ordinary_moves_on_an_older_clock() -> Result<()> {
-    let (mut client, mut link, sent) = guest()?;
+fn transport_uses_one_ticket() -> Result<()> {
+    let (mut client, link, sent) = guest()?;
     let who = client.status.lock().role;
     let press = DeckPress {
         decks: (0..4)
@@ -50,18 +50,10 @@ fn transport_uses_one_ticket_or_ordinary_moves_on_an_older_clock() -> Result<()>
         action: Transport::Stop { sampler: false },
         input: InputSource::Mouse,
     };
-    client.action(&link, Local::Transport(press.clone()))?;
+    client.action(&link, Local::Transport(press))?;
     assert!(
         matches!(serde_json::from_slice::<Msg>(&sent.pop(true).unwrap())?,Msg::Transport{press,..} if press.decks.len()==4)
     );
-    assert!(sent.pop(true).is_none());
-    link.control.peer.network.minor = 23;
-    client.action(&link, Local::Transport(press))?;
-    for side in 0..4 {
-        assert!(
-            matches!(serde_json::from_slice::<Msg>(&sent.pop(true).unwrap())?, Msg::Action{m,..} if m.side==side && m.op == Op::Pause)
-        );
-    }
     assert!(sent.pop(true).is_none());
     Ok(())
 }
@@ -126,6 +118,7 @@ fn prepare_download(c: &mut Client, link: &SessionLink) -> Result<Arc<Clip>> {
         peaks: vec![],
         audio: None,
         grid: None,
+        match_gain: None,
     };
     c.message(link, Msg::Prepare(spec))?;
     Ok(c.clips[&7].clone())
@@ -335,5 +328,61 @@ fn a_crossfader_sweep_sends_one_move_per_interval() -> Result<()> {
     c.given = 200.;
     c.settle(&link, false);
     assert_eq!(moves()?, [(Op::Low, 0.4), (Op::Low, 0.), (Op::Low, 0.3)]);
+    Ok(())
+}
+
+/// A wheel reports up to a thousand times a second. The room gets the same
+/// distance in a few moves, before anything that comes after it.
+#[test]
+fn a_turning_wheel_sends_its_distance_in_few_moves() -> Result<()> {
+    let (mut c, link, sent) = guest()?;
+    c.status.lock().online = true;
+    let turn = |v: f64, edit: &dyn Fn(&mut Change)| {
+        let mut m = Change::new(0, Op::Wheel, v);
+        edit(&mut m);
+        Local::Change(Box::new(m), Delivery::Once)
+    };
+    let press = |op| Local::Change(Box::new(Change::new(0, op, 0.)), Delivery::Once);
+    let moves = || -> Vec<(Op, f64)> {
+        let read = |b: socket::Bytes| match serde_json::from_slice(&b).unwrap() {
+            Msg::Action { m, .. } => Some((m.op, m.value)),
+            _ => None,
+        };
+        sent.try_iter().filter_map(read).collect()
+    };
+    // The first leaves at once.
+    c.local(&link, turn(3.5, &|_| ()));
+    assert_eq!(moves(), [(Op::Wheel, 3.5)]);
+    let mut out = vec![];
+    for ms in 1..=1000 {
+        c.given = f64::from(ms);
+        c.local(&link, turn(if ms % 7 == 0 { -9.25 } else { 4.5 }, &|_| ()));
+        c.settle(&link, false);
+        out.append(&mut moves());
+    }
+    c.local(&link, press(Op::LetGo));
+    out.append(&mut moves());
+    assert_eq!(out.pop(), Some((Op::LetGo, 0.)));
+    assert!((60..=68).contains(&out.len()), "{}", out.len());
+    let distance: f64 = out.iter().map(|m| m.1).sum();
+    assert_eq!(distance, 142. * -9.25 + 858. * 4.5);
+    // Turned back within one interval: nothing to say.
+    c.given += 1.;
+    c.local(&link, turn(2., &|_| ()));
+    c.given += 1.;
+    c.local(&link, turn(-2., &|_| ()));
+    c.given += 50.;
+    c.settle(&link, false);
+    assert_eq!(moves(), []);
+    // Another gesture, and a distance too long for one move, stay apart.
+    c.given += 50.;
+    for v in [1., 2., 3.] {
+        c.local(&link, turn(v, &|_| ()));
+    }
+    c.local(&link, turn(4., &|m| m.rim_only = true));
+    c.local(&link, turn(HZ, &|m| m.rim_only = true));
+    c.settle(&link, true);
+    let last: Vec<_> = moves().iter().map(|m| m.1).collect();
+    assert_eq!(last, [1., 5., 4., HZ]);
     Ok(())
 }

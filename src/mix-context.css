@@ -1,0 +1,12 @@
+[data-id="mark-mix"] > i {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  color: var(--accent);
+}
+[data-id="mark-mix"][aria-pressed] {
+  color: var(--amber);
+}
+[data-id="mark-mix"][aria-pressed] > i {
+  color: inherit;
+}

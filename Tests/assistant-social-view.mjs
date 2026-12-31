@@ -6,7 +6,7 @@ import { scene, chatControls } from "./assistant-fixture.mjs";
 
 const desk = await openDesk("assistant-social");
 const { install, e, until, size, shot, dispose, edge } = desk;
-const { q, click, send, done, toggle, confirm, boot, open } =
+const { q, click, send, done, toggle, confirm, boot, open, choose } =
   chatControls(desk);
 const social =
   scene +
@@ -83,8 +83,8 @@ if(r.op==="sign_in") waiting=true;
 if(r.op==="cancel_sign_in") waiting=false;
 if(["session","sign_in","cancel_sign_in","poll"].includes(r.op)){
 audit.push(r.op);
-if(unsigned)return {configured:false,lab:false,vault:false,stays:true,pending:waiting?{code:"TEST ONLY"}:null};
-      return {configured:true,member,lab:false,vault:true,stays:true,pending:null,
+if(unsigned)return {configured:false,lab:false,vault:false,pending:waiting?{code:"TEST ONLY"}:null};
+      return {configured:true,member,lab:false,vault:true,pending:null,
         scopes:ask.has("ordinary")?scopes:ask.has("readOnly")?["agent:chat","vault:read","friends:read"]:["agent:chat",...scopes]};
     }
     if(r.op.startsWith("assistant"))return original(cmd,a);
@@ -261,8 +261,7 @@ try {
   await boot("cloud");
   await open();
   // Routine management runs immediately. Granting access and removals still ask.
-  await click("[data-id=assistant-mode-auto]");
-  await until(q("[data-id=assistant-mode-auto]") + '.ariaPressed==="true"');
+  await choose("auto");
   await run(
     "Accept the incoming request",
     'tool("people",{kind:"incoming"}),tool("friend",{action:"accept",person:"u1"})',

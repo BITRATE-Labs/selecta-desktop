@@ -1,8 +1,17 @@
+import { Empty } from "./empty";
 import type { ElsewhereList } from "./shared-browser";
 import { isComputer } from "./computer-rows";
 import { useFavorites } from "./use-hidden";
+import { isFavorite } from "./favorite-mix";
+import { MixContext } from "./mix-context";
 import { queueKey } from "./smart-load";
-import type { DragEvent, ReactNode } from "react";
+import {
+  useContext,
+  type DragEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { FaceOf } from "./friend-face";
 import { send, complain } from "./api";
 import { browserMusic } from "./browser-music";
 import { notCached } from "./beatport";
@@ -74,6 +83,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
     controls,
   } = tree;
   const favorites = useFavorites(lib);
+  const { groups: mixes } = useContext(MixContext);
   function dropGroup(group: string) {
     return {
       onDragOver: (e: DragEvent) => {
@@ -200,7 +210,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
   function item(
     value: string,
     name: string,
-    icon: Glyph,
+    icon: Glyph | ReactElement,
     hint?: string,
     additions = false,
     partial = false,
@@ -227,8 +237,10 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
       >
         {whose ? (
           <SourcePicture source={whose.source} />
-        ) : (
+        ) : typeof icon === "string" ? (
           <Icon name={icon} size={14} />
+        ) : (
+          icon
         )}
         <span data-hint-clip>{name}</span>
         {computer && (
@@ -321,6 +333,18 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
             .join(" · "),
         )}
       </div>
+    );
+  }
+
+  function friendRow({ key, friend }: Extract<Entry, { kind: "friend" }>) {
+    const { memberId, displayName, tracks = 0 } = friend;
+    return item(
+      key,
+      displayName,
+      <span className="friendMark">
+        <FaceOf id={memberId} name={displayName} />
+      </span>,
+      tracks.toLocaleString() + (tracks === 1 ? " track" : " tracks"),
     );
   }
 
@@ -424,6 +448,8 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         return historyRow(row);
       case "room":
         return roomRow(row);
+      case "friend":
+        return friendRow(row);
       case "section":
         return sectionRow(row);
       case "branch":
@@ -461,12 +487,14 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         {item("recommended", "Recommended", "smartSnap")}
         {(favorites.size > 0 || source === "favorites") &&
           item("favorites", "Favorites", "star")}
+        {(mixes.some(isFavorite) || source === "mixes") &&
+          item("mixes", "Favorite mixes", "star")}
         {tree.keepInVault && tree.choosing && (
           <button
             type="button"
             className="bare"
             data-id="cloud-playlists"
-            data-hint="Cloud playlists, shared playlists, groups and friends"
+            data-hint="Cloud playlists, shared playlists and groups"
             onClick={() => openCloudPlaylists()}
           >
             <Icon name="playlist" />
@@ -488,7 +516,9 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         )}
       </div>
       {query && !view.total && (
-        <div className="sourceNoMatch">No playlists found</div>
+        <div className="sourceNoMatch">
+          <Empty small icon="search" name="No matches" />
+        </div>
       )}
       <div
         className="sourcesWindow"
