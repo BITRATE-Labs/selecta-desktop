@@ -245,6 +245,7 @@ impl Desk {
             // A repaired path must not replace local names or manual edits.
             entry.title.clone_from(&old.title);
             entry.artist.clone_from(&old.artist);
+            entry.inherit_loudness(old);
             if let Some(notes) = self.data.lock().catalog.local.get(&id) {
                 notes.apply(old, &mut entry);
             }

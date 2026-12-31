@@ -1,4 +1,4 @@
-import { readHex, swatchInk, type Hex } from "./color-value";
+import { readHex, type Hex } from "./color-value";
 import { readable } from "./desk-palette";
 import { colorOf, face, fit, ink, type Ctx } from "./stage-canvas";
 import type { DeckView } from "./stage-draw";
@@ -10,13 +10,11 @@ type Line = {
   font: string;
   width: number;
   fitted: string;
-  measured: number;
 };
 type Credit = {
   raw: string;
   color: Hex;
   titleColor: Hex;
-  numberColor: Hex;
   title?: Line;
   artist?: Line;
 };
@@ -35,7 +33,6 @@ export function deckInk(layout: Layout, index: number): Credit {
     raw,
     color,
     titleColor: readable(color, "#252931", 5),
-    numberColor: swatchInk(color),
   });
 }
 
@@ -53,14 +50,7 @@ function fitLine(
   const font = face(size, key === "title" ? 700 : 600);
   ctx.font = font;
   const fitted = fit(ctx, text, width);
-  return (row[key] = {
-    text,
-    size,
-    font,
-    width,
-    fitted,
-    measured: ctx.measureText(fitted).width,
-  });
+  return (row[key] = { text, size, font, width, fitted });
 }
 
 function byline(track: DeckView, showArtist: boolean) {
@@ -101,24 +91,23 @@ export function nowPlaying(
   w: number,
   h: number,
   layout: Layout,
-  inline = false,
 ) {
   if (!tracks.length || w < 32 || h < 12) return;
   const step = Math.min(w * 0.195, h / tracks.length);
   // A wide stack can fit both names on one line. Keep the smaller credit
   // readable even with eight decks or a narrow custom layer.
-  const compact = !inline && step < Math.max(36, w * 0.14);
+  const compact = step < Math.max(36, w * 0.14);
   const gap = step * 0.08;
   const height = step - gap;
-  const badge = height * (compact ? 0.79 : 0.64);
-  const inset = (height - badge) / 2;
-  const x = badge + 2 * inset;
-  const room = w - x - Math.max(inset, badge / 4);
+  const inset = height * (compact ? 0.105 : 0.18);
+  const bar = height * 0.09;
+  const x = bar + 2 * inset;
+  const room = w - x - 2 * inset;
   ctx.save();
   ctx.textBaseline = "middle";
   ctx.translate(0, h - tracks.length * step);
   for (const track of tracks) {
-    const credit = byline(track, inline || !!layout.streamPreset);
+    const credit = byline(track, !!layout.streamPreset);
     const row = deckInk(layout, track.index);
     const shared = compact && credit;
     const split = shared ? room * 0.64 : room;
@@ -140,21 +129,14 @@ export function nowPlaying(
         shared ? room - split - inset : room,
         height * (compact ? 0.49 : 0.29),
       );
-    const width = inline
-      ? x + Math.max(title.measured, artist ? artist.measured : 0) + inset
-      : w;
     ctx.fillStyle = "#070c15e8";
     ctx.beginPath();
-    ctx.roundRect(0, 0, Math.min(w, width), height, height * 0.16);
+    ctx.roundRect(0, 0, w, height, height * 0.16);
     ctx.fill();
     ctx.fillStyle = row.color;
     ctx.beginPath();
-    ctx.roundRect(inset, inset, badge, badge, badge * 0.18);
+    ctx.roundRect(inset, inset, bar, height - 2 * inset, bar / 2);
     ctx.fill();
-    ctx.fillStyle = row.numberColor;
-    ctx.font = face(badge * 0.68, 700);
-    ctx.textAlign = "center";
-    ctx.fillText(String(track.index + 1), height / 2, height * 0.49);
     drawNames(ctx, row, title, artist, x, height, room, compact);
     ctx.translate(0, step);
   }

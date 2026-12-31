@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { type PhraseMarker, type Song, clock } from "./api";
 import { label, markers, type Marker } from "./markers";
-import { memoryEdit, newMarker } from "./marker-edits";
+import { changeMarker, memoryEdit, newMarker, original } from "./marker-edits";
+import { MarkerFlag } from "./marker-flag";
 import { kinds, type MarkerDraft } from "./anatomy-edits";
 import { type Change, revisePhrase } from "./marker-actions";
 import { cueRemoval, RemovalDialog, type Removal } from "./marker-removal";
@@ -95,7 +96,7 @@ export function CueMenu({
       <section key={m.key}>
         <div className="cueHeadline">
           <span>{name}</span>
-          <time>{clock(m.at, true)}</time>
+          <time>{clock(m.at)}</time>
         </div>
         <button
           type="button"
@@ -106,6 +107,10 @@ export function CueMenu({
           <Icon name="pencil" />{" "}
           {m.memory || m.slot != null ? "Edit cue" : "Edit note"}
         </button>
+        <MarkerFlag
+          marker={m}
+          apply={(art) => apply(changeMarker(original(song, m), { art }))}
+        />
         <button
           type="button"
           className="bare removeMarker"
@@ -141,7 +146,7 @@ export function CueMenu({
       <section>
         <div className="cueHeadline">
           <span>{name}</span>
-          <time>{clock(at, true)}</time>
+          <time>{clock(at)}</time>
         </div>
         <button
           type="button"

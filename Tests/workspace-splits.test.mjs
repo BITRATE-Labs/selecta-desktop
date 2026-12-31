@@ -4,9 +4,7 @@ import {
   bands,
   deskTree,
   leaves,
-  paneTree,
   stripTree,
-  mapSplit,
   libraryPlacement,
 } from "../src/workspace-splits.ts";
 import { customPositions, swapSlots, validSlots } from "../src/deck-order.ts";
@@ -111,18 +109,7 @@ test("hidden sections collapse and narrow windows keep every control reachable",
   assert.equal(libraryPlacement("above", false, false), "above");
 });
 
-test("panes and mixer strips use nested splits and maintain reading order", () => {
-  const grid = paneTree("quad", 0.35, 0.6);
-  assert.deepEqual(leaves(grid), [0, 1, 2, 3]);
-  assert.equal(grid.axis, "y");
-  assert.deepEqual(grid.weights, [0.6, 0.4]);
-  assert.deepEqual(grid.children[0].weights, [0.35, 0.65]);
-  assert.equal(
-    mapSplit(grid, String, (n, children) => "(" + children.join(n.axis) + ")"),
-    "((0x1)y(2x3))",
-  );
-  assert.deepEqual(leaves(paneTree("splitY", 0.3, 0.6)), [0, 1]);
-  assert.deepEqual(leaves(paneTree("one", 0.3, 0.6)), [0]);
+test("mixer strips keep their reading order and tracks share the space", () => {
   assert.deepEqual(leaves(stripTree(sides, true)), [
     4,
     7,

@@ -618,6 +618,50 @@ test("a tempo fader left elsewhere never jumps after Sync", () => {
       assert.equal(requests.length, taken, mode + moves.join());
     }
 });
+test("a tempo fader cannot pull a deck back from its own tempo", () => {
+  for (const mode of ["instant", "catch"] as const) {
+    const { controller, snapshot, send, requests } = pickupRig();
+    const deck = snapshot.view.board.decks[0];
+    Object.assign(deck, { marks: { bpm: 100 }, pitch: 0 });
+    controller.setPickup({ mode, overrides: {} });
+    for (const x of [0.49, 0.5, 0.75]) send("a.pitch", x);
+    const taken = requests.length;
+    // The board still shows the old place, then the way back to zero.
+    deck.pitch = 3;
+    controller.softwareMove({ op: "reset_pitch", side: 0, value: 0 }, false);
+    send("a.pitch", 0.751);
+    send("a.pitch", 0.749);
+    Object.assign(deck, { pitch: 0, held_bpm: 103, returning: 14400 });
+    controller.softwareMove({ op: "reset_pitch", side: 0 }, false, -1000);
+    send("a.pitch", 0.751);
+    send("a.pitch", 0.748);
+    Object.assign(deck, { held_bpm: 100, returning: undefined });
+    send("a.pitch", 0.6);
+    assert.equal(requests.length, taken, mode);
+    send("a.pitch", 0.49);
+    assert.equal(requests.length, taken + 1, mode);
+  }
+});
+test("the tempo reset button turns on and off", () => {
+  const { send, requests, deck } = pickupRig();
+  const sent = () => {
+    const { op, value } = requests.at(-1)!.change as {
+      op: string;
+      value: number;
+    };
+    return [op, value];
+  };
+  for (const [state, value] of [
+    [{ tempo_lock: false }, 1],
+    [{ tempo_lock: true }, 0],
+    // Synced, so it does not play at its own tempo.
+    [{ tempo_lock: true, sync: true, leader: 1 }, 1],
+  ] as const) {
+    Object.assign(deck, state);
+    send("a.reset", 1);
+    assert.deepEqual(sent(), ["tempo_lock", value]);
+  }
+});
 test("Sync blinks on a deck moved by hand, and one press puts it back", () => {
   const { controller, snapshot, send, requests, deck } = pickupRig();
   Object.assign(snapshot.view.board, { decks: [deck, { ...deck }] });

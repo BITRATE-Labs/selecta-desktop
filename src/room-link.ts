@@ -49,8 +49,17 @@ export function deskTarget(path: string, hash: string) {
     if (room.view === "join") return "/app#open=" + room.code;
     return;
   }
-  const previous = deskInvite(hash);
+  const linked = linkedRoom(hash);
+  const previous =
+    deskInvite(hash) ?? (linked?.length === 64 ? publicCode(linked) : linked);
   if (previous) return "/app#join=" + previous;
+}
+/** The same room for the installed Selecta. A private DJ invitation stays one
+ * and goes from the page to the app without a request. */
+export function appInvite(path: string, hash: string) {
+  const code =
+    roomPath(path)?.code ?? deskTarget(path, hash)?.slice("/app#join=".length);
+  return code && desktopInvite(code);
 }
 export function pastedCode(text: string) {
   text = text.replaceAll("`", "");

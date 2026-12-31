@@ -210,6 +210,16 @@ as `visuals_output`. To change it, at Full:
 
 Selecta refuses this while OBS is live. `always` works at any time.
 
+`actions` lists what `POST /visuals` can do.
+
+### `POST $A/visuals` (Play)
+
+`{"do": "visuals.next"}` or another name from `actions`, such as
+`visuals.show-tunnel`. The pad mapped to it in MIDI Learn does the same. It
+needs no open page and changes the picture the audience sees at once.
+
+    curl "$A/visuals" -d '{"do":"visuals.show-tunnel"}'
+
 ### `POST $A/scene` (Play)
 
 Use a saved layout name from the inventory. The venue is `simple` for Full
@@ -552,7 +562,8 @@ at the first failure. Each result says `accepted` with the value read back,
 or why not. `tint` colours the flash; the default is the app's accent colour.
 
 `unload` ejects a paused deck, solo or in a room. In a room only the DJ who
-holds the deck can eject it, and a clock running an earlier version of
+holds the deck can eject it. `value: 1` ejects a playing deck when
+`live_eject` is on and no other DJ is here. A clock running an earlier version of
 Selecta refuses.
 
     curl -X POST $A/do -d '{"actions":[{"op":"play","side":0},{"op":"fader","side":0,"value":0.8}]}'

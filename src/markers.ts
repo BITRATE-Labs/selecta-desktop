@@ -115,13 +115,20 @@ const padInks = [
   "pink",
   "#b6eb58",
 ] as const;
-export function look(m: Marker): CueArt {
+export function look(
+  m: Pick<Marker, "look" | "memory" | "slot" | "end">,
+): CueArt {
   if (m.look) return m.look;
   if (!m.memory && m.slot == null) return { ink: "light", icon: "note" };
   return {
     ink: m.slot == null ? "red" : padInks[m.slot % padInks.length],
     icon: m.end == null ? "mark" : "loop",
   };
+}
+
+/** A marker with a text on its flag is bold until the DJ says otherwise. */
+export function usualWeight({ name, note, hover }: Marker) {
+  return (name || note) && !hover ? "bold" : "thin";
 }
 
 function withNotes(song: Track) {
