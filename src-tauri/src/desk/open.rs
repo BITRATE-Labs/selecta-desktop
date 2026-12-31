@@ -149,6 +149,7 @@ impl Desk {
             services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
+            packing: Default::default(),
             preload: Default::default(),
             health: Default::default(),
             obs: Mutex::default(),

@@ -260,7 +260,7 @@ fn abrupt_exit_recovers_replay_and_master_without_finalizing() {
     use std::io::Write;
     fs::OpenOptions::new()
         .append(true)
-        .open(root.join("moves.jsonl"))
+        .open(root.join("moves.jsonl.gz"))
         .unwrap()
         .write_all(b"{")
         .unwrap();
@@ -399,7 +399,7 @@ fn display_clock_and_worker_backlog_are_independent() {
         Some(Recorder::start(root2.clone(), false, true, Actor::Solo, &retry.mix).unwrap());
     retry.render(&mut out[..BLOCK]);
     retry.recorder.take().unwrap().close().unwrap();
-    assert!(root2.join("master.wav").exists() && !root2.join("levels.jsonl").exists());
+    assert!(root2.join("master.wav").exists() && !root2.join("levels.jsonl.gz").exists());
     println!(
         "800 ms writer stall. Render took {elapsed:?} for 1 s. Audio preceded display by 300 ms"
     );
@@ -506,7 +506,7 @@ fn only_an_older_recording_lets_go_of_sync_beyond_the_range() {
         let board = h.inspect(late).sound;
         (h.info.version, board.bpm(1), board.audible_handoff_only)
     };
-    assert_eq!(bpm(), (10, 128., false));
+    assert_eq!(bpm(), (11, 128., false));
     let info = root.join("take.json");
     let mut fields: serde_json::Value = serde_json::from_slice(&fs::read(&info).unwrap()).unwrap();
     for (version, speed) in [(8, 128.), (7, 174.)] {

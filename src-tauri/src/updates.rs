@@ -1,5 +1,6 @@
 //! Optional updates for installed and portable Windows copies. Only a distributor's
 //! compiled-in HTTPS feed and public key can supply a production release.
+mod cleanup;
 mod manifest;
 mod stage;
 #[cfg(test)]

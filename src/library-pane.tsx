@@ -521,7 +521,7 @@ export const WindowPane = memo(function WindowPane(props: PanelProps) {
   const syncButton = syncPlaylists(view);
   const filters = usePaneFilters(view, syncButton);
   const { treePixels, width } = useTreeWidth(view);
-  const { active, focus, activate, number } = props;
+  const { active, focus, activate, number, wide } = props;
   const { sorting } = view.tracks;
   const { remote } = view.source;
   return (
@@ -529,6 +529,7 @@ export const WindowPane = memo(function WindowPane(props: PanelProps) {
       className={
         "shelf " +
         (active ? "current" : "") +
+        (wide ? " wide" : "") +
         (focus === "panes" ? " controllerPane" : "")
       }
       aria-busy={sorting}

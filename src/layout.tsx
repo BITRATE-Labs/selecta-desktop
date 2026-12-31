@@ -243,7 +243,8 @@ export function useLayout(reviewing = false, scale = 1) {
   const view = modes[preset];
   const read = () => page(preset, view);
   const saved = useSyncExternalStore(subscribeSettings, read, read);
-  const layout = useDeskFit(saved, preset, view, scale);
+  const [expanded, expandLibrary] = useState(false);
+  const layout = useDeskFit(saved, preset, view, scale, expanded);
   useEffect(() => {
     try {
       localStorage.setItem(layoutPreset, selected);
@@ -274,7 +275,16 @@ export function useLayout(reviewing = false, scale = 1) {
       app,
     );
   };
-  const patch: Update = (values, app) => patchAt(preset, view, values, app);
+  const patch: Update = (values, app) => {
+    // A size set by hand, or hiding the library, ends the wide library.
+    if (
+      "height" in values ||
+      "waveHeight" in values ||
+      values.library === false
+    )
+      expandLibrary(false);
+    patchAt(preset, view, values, app);
+  };
   const setPrefs = (values: Record<string, unknown>) => {
     const next = checkPrefs(values);
     const at = next.preset ?? preset;
@@ -303,6 +313,7 @@ export function useLayout(reviewing = false, scale = 1) {
     preset,
     selectPreset,
     setPrefs,
+    expandLibrary,
   };
 }
 
@@ -632,7 +643,7 @@ export function LayoutPanel({
                   aria-label="Waveform height"
                   type="range"
                   min={84}
-                  max={360}
+                  max={rules["view.waveHeight"].max}
                   disabled={layout.locked}
                   value={layout.waveHeight}
                   onChange={(e) => patch({ waveHeight: +e.target.value })}

@@ -106,7 +106,7 @@ flowchart TD
 **Room 2.20** came with Selecta 0.8.1. Every computer in a room mixes the audio itself, so everyone must follow the same Sync rules. Shared playlists list tracks their owner has not opened yet, with new messages. A DJ joining from a browser gets earlier moves from the room clock to reproduce the same mix. The clock also sends the audience mic to everyone at the same point in the music. Everyone needs 2.20, including browser listeners. An older copy is told that the room needs a newer version, and a 2.20 copy says so when the host’s Selecta is older.
 
 
-New recordings use replay format 10, which keeps the loudness gain each track played with. Older recordings play without one and keep their original rules for Master, Key Lock and Sync. Opening a recording leaves the original files untouched.
+New recordings use replay format 11, which compresses the replay files as they are written. Format 10 added the loudness gain each track played with. Older recordings play without one and keep their original rules for Master, Key Lock and Sync. Opening a recording leaves its files untouched. Selecta packs only recordings of format 11 and later by itself.
 
 The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version, which goes up whenever the mix changes. App patches and room versions move independently.
 
@@ -126,7 +126,7 @@ To update from **About Selecta**, choose **Update and restart**. The window stay
 
 Use **Cancel update** to keep the current version on your next launch.
 
-Always open the original `Selecta.exe`. It checks the signature and installed files, then tries the new app alongside the old one. The new version takes over once its window opens. If a first launch fails before that, open the original again to return to the previous version. The library, MIDI settings and recordings stay in the original `Data` folder. Keep a separate backup before moving a portable installation. A rollback cannot undo edits you make to that folder.
+Always open the original `Selecta.exe`. It checks the signature and installed files, then tries the new app alongside the old one. The new version takes over once its window opens, and removes the earlier updates. The original program stays, because it starts the others. If a first launch fails before that, open the original again to return to the previous version. The library, MIDI settings and recordings stay in the original `Data` folder. Keep a separate backup before moving a portable installation. A rollback cannot undo edits you make to that folder.
 
 ## Verification
 

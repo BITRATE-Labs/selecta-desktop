@@ -859,16 +859,24 @@ impl Deck {
                 (self.pos + x.clamp(-0.25, 0.25) * beat(self.marks.bpm))
                     .clamp(0., (self.length - 1) as f64),
             ),
-            Jump => self.seek((self.pos + x * 4. * beat(self.marks.bpm)).max(0.)),
+            Jump => self.jump(m.side, x * 4.),
             BeatJump => {
                 ensure!(
                     x.abs() <= 512. && x != 0. && x.fract() == 0.,
                     "Choose a whole number of beats"
                 );
-                self.seek((self.pos + x * beat(self.marks.bpm)).max(0.))
+                self.jump(m.side, x)
             }
             _ => bail!("Unexpected position control"),
         }
+    }
+
+    fn jump(&mut self, side: usize, beats: f64) -> Result<()> {
+        let to = (self.pos + beats * beat(self.marks.bpm)).max(0.);
+        let (end, deck) = (self.length as f64, side + 1);
+        ensure!(to < end || self.pos < end, "Deck {deck} is at its end");
+        ensure!(to < end, "Deck {deck} ends before that");
+        self.seek(to)
     }
 
     fn loop_control(&mut self, m: &Change) -> Result<()> {

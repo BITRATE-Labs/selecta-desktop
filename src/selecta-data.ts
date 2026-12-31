@@ -402,11 +402,18 @@ export type Stored = {
   share?: string;
 };
 export type Folder = { name: string; owner: string | null; entries: Stored[] };
+/** What this account stores and may store. Older servers leave it out. */
+export type Usage = { usedBytes: number; limitBytes: number };
 export function readVault(raw: unknown) {
   const v = record(raw);
   valid(Array.isArray(v.folders));
+  const usage = v.usage == null ? undefined : record(v.usage);
   return {
     complete: v.complete === true,
+    usage: usage && {
+      usedBytes: number(usage.usedBytes),
+      limitBytes: number(usage.limitBytes),
+    },
     folders: v.folders.map((value): Folder => {
       const f = record(value);
       valid(Array.isArray(f.entries));

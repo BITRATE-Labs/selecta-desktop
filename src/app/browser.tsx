@@ -33,6 +33,7 @@ type LibraryProps = {
     BrowserProps,
     | "libraryHost"
     | "layoutSlot"
+    | "latest"
     | "slide"
     | "bridge"
     | "lib"

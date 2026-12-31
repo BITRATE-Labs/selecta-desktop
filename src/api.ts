@@ -150,6 +150,7 @@ export type Info = {
 export type Take = {
   name: string;
   folder: string;
+  bytes?: number;
   info:
     | (Info & { incomplete?: never })
     | {

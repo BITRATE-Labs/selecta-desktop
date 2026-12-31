@@ -19,7 +19,7 @@ const total=+ask.get("takes")||0;
 window.takes=Array.from({length:total},(_,i)=>{
   const started=Date.UTC(2026,8,30,20,14)-(i*517+(i*i*37)%240)*minute,s=lengths[i%lengths.length];
   const name="take-"+(started-1500)+"-"+(4096+i).toString(16);
-  return {name,folder:"C:/Sets/"+name,favorite:i===8?hz*30:null,flags:i===3?[hz*65,hz*7500]:[],
+  return {name,folder:"C:/Sets/"+name,bytes:s*290000,favorite:i===8?hz*30:null,flags:i===3?[hz*65,hz*7500]:[],
     info:i===12?{frames:hz*s,wav:true,replay:false,actor:null,incomplete:"The disk is full"}
       :{version:9,frames:hz*s+177,wav:i!==5,replay:i!==9,actor:i%3?"solo":"dj-1",started}};
 });
@@ -122,6 +122,10 @@ try {
     await e('item("takes-Sets").innerText.replace(/\\s+/g," ")'),
     "Sets 2",
   );
+  assert.match(
+    await e('document.querySelector(".takesSize").innerText'),
+    /^\d+\.\d GB$/,
+  );
   await shot("wide");
 
   // Columns line up in every row.
@@ -178,6 +182,11 @@ try {
     action: "reveal",
     key: await e("rows()[4].dataset.recording"),
   });
+  await click("more-" + first);
+  await click("wav-" + first);
+  await until('asked.at(-1).action==="wav"');
+  assert.equal(await e("asked.at(-1).key"), first);
+  await until("!document.body.innerText.includes('Saving WAV')");
   await click("more-" + replayOnly);
   await until(`!!item("rename-${replayOnly}")`);
   assert.equal(await e(`!!item("clip-${replayOnly}")`), false);

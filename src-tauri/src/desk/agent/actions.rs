@@ -56,6 +56,14 @@ fn kept(m: &Change, board: &Board) -> bool {
     m.op == Op::Unload && (board.decks[m.side].id, board.decks[m.side].rev) == (m.id, m.rev)
 }
 
+/// Whether this batch already asked the deck to stop.
+fn paused(plans: &[Plan], results: &[Value], side: usize) -> bool {
+    plans.iter().zip(results).any(|(plan, result)| {
+        result["accepted"] == true
+            && matches!(plan, Plan::Change(m) if m.side == side && matches!(m.op, Op::Pause | Op::ReturnCue))
+    })
+}
+
 fn with_agent<T>(operation: impl FnOnce() -> T) -> T {
     struct Reset(bool);
     impl Drop for Reset {
@@ -279,6 +287,11 @@ impl Desk {
             }
             let (outcome, target) = match plan {
                 Plan::Change(m) => {
+                    // A deck that plays is not ejected, and the pause before
+                    // this reaches the plan later: from a room after its answer.
+                    if m.op == Op::Unload && paused(plans, &results, m.side) {
+                        self.wait_for_plan(Duration::from_secs(2), |b| !b.decks[m.side].playing)?;
+                    }
                     ops.push(format!("{:?}", m.op));
                     (
                         self.agent_change(m, revision),
@@ -319,13 +332,18 @@ impl Desk {
         }
         // Other DJs' moves count in that number too, and the room clock has
         // the last word on an eject: wait for the deck itself.
-        while from.elapsed() < Duration::from_secs(2) {
-            let board = self.mode.lock().session()?.planned();
-            if !plans.iter().zip(results).any(|(plan, result)| {
-                result["accepted"] == true && matches!(plan, Plan::Change(m) if kept(m, &board))
-            }) {
-                break;
-            }
+        let left = Duration::from_secs(2).saturating_sub(from.elapsed());
+        self.wait_for_plan(left, |board| {
+            !plans.iter().zip(results).any(|(plan, result)| {
+                result["accepted"] == true && matches!(plan, Plan::Change(m) if kept(m, board))
+            })
+        })
+    }
+
+    /// Until the plan is as expected, or the time is up.
+    fn wait_for_plan(&self, time: Duration, done: impl Fn(&Board) -> bool) -> Result<()> {
+        let from = Instant::now();
+        while !done(&self.mode.lock().session()?.planned()) && from.elapsed() < time {
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())

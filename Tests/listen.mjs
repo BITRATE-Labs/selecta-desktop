@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { logText } from "./take-log.mjs";
 const [crate, take, role, firstRecorder, timing = "manual", mode] =
   process.argv.slice(2);
 const read = (p) => fs.readFileSync(path.join(take, p), "utf8");
@@ -18,7 +19,7 @@ assert(
     ["host", "friend"].includes(firstRecorder),
 );
 const records = (p) =>
-  read(p)
+  logText(path.join(take, p))
     .trim()
     .split(/\r?\n/)
     .map((row) => JSON.parse(row));

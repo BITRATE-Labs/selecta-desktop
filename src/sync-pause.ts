@@ -1,7 +1,14 @@
 import type { Moves } from "./selecta-vault";
 
 export type Reason =
-  "private" | "stored" | "missing" | "format" | "large" | "long" | "refused";
+  | "private"
+  | "stored"
+  | "missing"
+  | "format"
+  | "large"
+  | "long"
+  | "full"
+  | "refused";
 /** A track the desktop left out, and its own words for a refusal. */
 export type Skip = { id: string; name: string; reason: Reason; note?: string };
 export type FileBatch =

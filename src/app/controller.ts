@@ -17,7 +17,10 @@ import { changeScale } from "../visible-audio";
 import type { RefObject } from "react";
 import type { Panel } from "./panels";
 
-type DeskView = Pick<ReturnType<typeof useLayout>, "layout" | "patch">;
+type DeskView = Pick<
+  ReturnType<typeof useLayout>,
+  "layout" | "patch" | "expandLibrary"
+>;
 type Navigation = NonNullable<Snapshot["navigation"]>[number];
 
 function browse(
@@ -34,7 +37,7 @@ function browse(
 
 function changeView(
   { op, value }: Navigation,
-  { layout, patch }: DeskView,
+  { layout, patch, expandLibrary }: DeskView,
   zoom: number,
   maximumZoom: number,
 ) {
@@ -43,12 +46,9 @@ function changeView(
       patch({ library: !layout.library });
       break;
     case "fullview":
-      patch(
-        layout.locked
-          ? { library: true }
-          : { library: true, height: 266, waveHeight: 84 },
-        true,
-      );
+      // Once more brings the DJ's own sizes back.
+      if (!layout.locked) expandLibrary((on) => !on || !layout.library);
+      patch({ library: true }, true);
       break;
     case "guidance":
       patch({ guidance: !layout.guidance });

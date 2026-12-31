@@ -14,20 +14,13 @@ function speed({ props: { s, i }, d }: DeckState) {
 }
 
 // The direction from the centre to a point that goes around the button at an
-// even speed. While playing the button is as round as it gets, so every
-// quarter of it is a straight part, an arc and a straight part, one of them
-// empty. The next quarter is its mirror image.
-export function lap(w: number, h: number, steps = 12) {
-  const r = Math.min(w, h) / 2;
-  const [x, y, arc] = [w / 2 - r, h / 2 - r, (Math.PI * r) / 2];
+// even speed. The other quarters mirror the first, from the middle of the top
+// to the middle of the right.
+export function lap(w: number, h: number, steps = 24) {
   const angle = (share: number) => {
-    const d = share * (x + arc + y);
-    const bend = Math.min(Math.max(d - x, 0), arc) / r;
+    const d = (share * (w + h)) / 2;
     return (
-      Math.atan2(
-        Math.min(d, x) + r * Math.sin(bend),
-        y - Math.max(d - x - arc, 0) + r * Math.cos(bend),
-      ) *
+      Math.atan2(Math.min(d, w / 2), h / 2 - Math.max(d - w / 2, 0)) *
       (180 / Math.PI)
     );
   };

@@ -4,11 +4,11 @@
 mod adopt;
 mod gate;
 mod plan;
+mod room;
 use super::*;
-use crate::services::{Listing, Partial, Refusal, STAYS, Stored, Transit};
+use crate::services::{Listing, Partial, Refusal, STAYS, Stored, Transit, Usage};
 use adopt::adopt;
 use gate::{Gate, Line, WORKERS};
-use plan::Plan;
 use shared::Edits;
 use std::{
     collections::HashMap,
@@ -37,6 +37,8 @@ pub(in crate::desk) struct Vault {
     /// Files that would only be refused again, and why. Sync leaves them out
     /// until Retry or the next launch.
     refused: HashMap<Id, String>,
+    /// From the last listing, with what went up since.
+    usage: Option<Usage>,
 }
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -408,32 +410,6 @@ impl Desk {
         Ok(())
     }
 
-    /// Why sync leaves a track out, or a person's own choice can't go.
-    /// `sync` is the plan it follows.
-    fn left_out(
-        &self,
-        entry: &Entry,
-        size: Option<u64>,
-        alone: bool,
-        sync: Option<&Plan>,
-    ) -> Option<Value> {
-        let skip = self.data.lock().catalog.vault_skips(entry, size, alone);
-        let mut note = None;
-        let reason = skip.or_else(|| {
-            let plan = sync?;
-            if plan.leaves_out(entry) {
-                return Some("long");
-            }
-            note = self.vault.lock().refused.get(&entry.id).cloned();
-            note.is_some().then_some("refused")
-        })?;
-        let name = entry.label();
-        let mut out = json!({"id":entry.id,"name":name.trim_start_matches(" / "),"reason":reason});
-        if let Some(note) = note {
-            out["note"] = json!(note);
-        }
-        Some(out)
-    }
     /// Answers with the tracks that stay out and have to be named.
     fn queue_selected(&self, v: &Value) -> Result<Vec<Value>> {
         self.vault_ready()?;
@@ -444,11 +420,12 @@ impl Desk {
         ensure!(!alone || ids.len() == 1, "Choose one private track");
         let sync = v["sync"] == true && !alone;
         let plan = sync.then(|| self.followed()).transpose()?;
+        let mut left = self.vault.lock().left();
         let (mut rows, mut skipped) = (vec![], vec![]);
         for id in ids.into_iter().filter(|id| seen.insert(*id)) {
             let entry = self.lib.lookup(id)?;
             let size = file_size(&entry);
-            match self.left_out(&entry, size, alone, plan.as_ref()) {
+            match self.left_out(&entry, size, alone, plan.as_ref(), &mut left) {
                 Some(row) if matches!(row["reason"].as_str(), Some("private" | "stored")) => {}
                 Some(row) => skipped.push(row),
                 None => {
@@ -572,6 +549,7 @@ impl Desk {
             q.shelf.clear();
             q.checked.clear();
             q.refused.clear();
+            q.usage = None;
             q.sync_paused = false;
         }
         // A failed write must never put a signed-out member's cache back.
@@ -608,11 +586,11 @@ impl Desk {
             folders.flat_map(|f| &f.entries)
         };
         let mut mine: BTreeSet<_> = own().map(|e| e.id.to_string()).collect();
-        self.vault.lock().shelf = listing
-            .folders
-            .iter()
-            .flat_map(|f| f.entries.iter().cloned())
-            .collect();
+        {
+            let entries = listing.folders.iter().flat_map(|f| &f.entries);
+            let mut q = self.vault.lock();
+            (q.shelf, q.usage) = (entries.cloned().collect(), listing.usage);
+        }
         let changed = {
             let cat = &mut self.data.lock().catalog;
             cat.use_vault(&owner);
@@ -638,6 +616,7 @@ impl Desk {
         self.vault_refresh()?;
         let plan = (v["sync"] == true).then(|| self.followed()).transpose()?;
         let mut seen = std::collections::HashSet::new();
+        let mut left = self.vault.lock().left();
         let (mut ready, mut skipped) = (vec![], vec![]);
         for id in ids.iter().filter(|id| seen.insert(**id)) {
             let Ok(entry) = self.lib.lookup(*id) else {
@@ -647,7 +626,7 @@ impl Desk {
             let name = entry.label();
             let name = name.trim_start_matches(" / ");
             let size = file_size(&entry);
-            match self.left_out(&entry, size, false, plan.as_ref()) {
+            match self.left_out(&entry, size, false, plan.as_ref(), &mut left) {
                 Some(row) => skipped.push(row),
                 None => ready.push(json!({"id":id,"name":name,"size":size})),
             }
@@ -838,20 +817,26 @@ impl Desk {
     fn end_transfer(&self, number: u64, what: &What, result: Result<String>) {
         let refusal = result.as_ref().err().and_then(|e| e.downcast_ref());
         let shared = refusal.is_some_and(Refusal::folder_shared);
+        let full = refusal.is_some_and(Refusal::vault_full);
         let gone = !self.services.selecta_ready()
-            || refusal.is_some_and(|r| matches!(r.status, 401 | 403));
+            || !full && refusal.is_some_and(|r| matches!(r.status, 401 | 403));
         let mut q = self.vault.lock();
         if let Some(t) = q.working(number) {
             match result {
                 Ok(note) => {
                     (t.step, t.done, t.note) = (Step::Done, t.size, note);
+                    let added = if t.up { t.size } else { 0 };
+                    q.used(added);
+                    return;
                 }
                 Err(e) => (t.step, t.note) = (Step::Failed, format!("{e:#}")),
             }
-            if gone || shared {
+            if gone || shared || full {
                 // The next one would be refused for the same reason.
                 let note = t.note.clone();
-                let same = |t: &Transfer| gone || t.what.folder() == what.folder();
+                let same = |t: &Transfer| {
+                    gone || full && t.up || shared && t.what.folder() == what.folder()
+                };
                 let waiting = |t: &&mut Transfer| t.step == Step::Waiting && same(t);
                 for t in q.list.iter_mut().filter(waiting) {
                     (t.step, t.note) = (Step::Failed, note.clone());

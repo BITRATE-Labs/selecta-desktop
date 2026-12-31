@@ -613,6 +613,32 @@ fn assistant_moves_a_playing_deck_without_pausing_or_touching_the_others() -> Re
 }
 
 #[test]
+fn a_batch_ejects_a_deck_whose_pause_is_still_on_its_way() -> Result<()> {
+    let (_root, desk) = desk("assistant-eject");
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    let rev = load_for_assistant(&desk, id, 0)?;
+    let act = |op: &str, playing: bool| json!({"side":0,"id":id,"rev":rev,"op":op,"value":0,"expected_playing":playing});
+    let moves = |actions: Value| desk.assistant_moves(&json!({"actions":actions}));
+    assert_eq!(moves(json!([act("play", false)]))?["ok"], true);
+    // Moves that are accepted and still queue in front of the pause.
+    {
+        let mode = desk.mode.lock();
+        let s = mode.session()?;
+        let first = s.change(1, Op::Fader, 0.);
+        for n in 0..1000 {
+            s.request(Change {
+                value: f64::from(n) / 1000.,
+                ..first
+            })?;
+        }
+    }
+    let answer = moves(json!([act("pause", true), act("unload", false)]))?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(desk.mode.lock().session()?.planned().decks[0].length, 0);
+    Ok(())
+}
+
+#[test]
 fn assistant_clears_decks_in_one_batch_and_joins_a_synced_track_late() -> Result<()> {
     let (_root, desk) = desk("assistant-group");
     for e in desk.lib.entries.write().values_mut() {
@@ -661,7 +687,8 @@ fn assistant_clears_decks_in_one_batch_and_joins_a_synced_track_late() -> Result
     };
     assert!(moves(clear(false)).is_err());
     assert!(decks()[0].playing && decks().iter().take(3).all(|d| d.length > 0));
-    assert_eq!(moves(clear(true))?["ok"], true);
+    let answer = moves(clear(true))?;
+    assert_eq!(answer["ok"], true, "{answer}");
     assert!(decks().iter().take(3).all(|d| d.length == 0 && !d.playing));
     Ok(())
 }

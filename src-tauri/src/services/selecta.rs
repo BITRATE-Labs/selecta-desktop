@@ -6,7 +6,7 @@ mod keep;
 mod social;
 #[cfg(test)]
 pub(crate) use keep::fake;
-pub(crate) use keep::{Listing, Partial, STAYS, Stored, Transit};
+pub(crate) use keep::{Listing, Partial, STAYS, Stored, Transit, Usage};
 mod login;
 #[cfg(test)]
 mod tests;
@@ -115,6 +115,7 @@ impl std::fmt::Display for Refusal {
             (403, _) if self.lacks => {
                 "This sign-in doesn’t allow that yet. Open Selecta and choose Allow."
             }
+            (_, Some("vaultFull")) => "Vault full",
             (403, _) => "This Selecta account can’t make changes.",
             (404, _) => "This is no longer available on Selecta.",
             (400, Some("takenDown")) => "Selecta can’t store this recording.",
@@ -131,6 +132,9 @@ impl std::fmt::Display for Refusal {
 impl Refusal {
     pub fn folder_shared(&self) -> bool {
         self.code.as_deref() == Some("folderShared")
+    }
+    pub fn vault_full(&self) -> bool {
+        self.code.as_deref() == Some("vaultFull")
     }
 }
 impl std::error::Error for Refusal {}

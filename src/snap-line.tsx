@@ -15,6 +15,7 @@ import { guideOpacity, previewCount, type Landing } from "./snap-overview";
 import { MixContext } from "./mix-context";
 import { listen, current } from "./motion";
 import { now } from "./transport-view";
+import { glide } from "./glide";
 import { roles, whole } from "./indicators";
 import { SnapGuide } from "./snap-guide";
 import type { WaveClick } from "./wave-gesture";
@@ -253,7 +254,14 @@ export function SnapLine({
     const half = (whole(roles.guide.width, scale) >> 1) / scale;
     // A gliding guide moves by parts of a pixel. At rest it is sharp.
     let gliding = false;
+    const glides: ReturnType<typeof glide>[] = [];
     const line = (el: HTMLSpanElement) => {
+      const place = glide(
+        el,
+        `translateX(${-half}px)`,
+        `translateX(${width - half}px)`,
+      );
+      glides.push(place);
       let last: number | undefined;
       return (position: number | undefined, head: number) => {
         const fraction =
@@ -269,11 +277,11 @@ export function SnapLine({
             : gliding
               ? at
               : Math.round(at * scale) / scale;
-        if (last === x) return x;
+        // Two decks at one tempo keep the line in place, to a rounding error.
+        if (last !== undefined && Math.abs(x - last) < 0.01) return last;
         last = x;
         if (el.hidden !== x < 0) el.hidden = x < 0;
-        if (x >= 0)
-          el.style.transform = "translate3d(" + (x - half) + "px,0,0)";
+        if (x >= 0) place.to(x / width);
         return x;
       };
     };
@@ -365,6 +373,7 @@ export function SnapLine({
     const unregister = guides.register(paint, side);
     return () => {
       unregister();
+      for (const place of glides) place.stop();
       if (last) publish();
       if (!pointer) return;
       pointer.current = null;

@@ -851,7 +851,7 @@
     "page": "layout.Waves",
     "usage": true,
     "min": 84,
-    "max": 360,
+    "max": 640,
     "per": "page",
     "at": {
       "stack": 144,
@@ -2328,13 +2328,13 @@
     "label": "Library panes",
     "default": "splitX",
     "usage": true,
-    "values": ["one", "splitX", "splitY", "quad"]
+    "values": ["one", "splitX", "splitY", "quad", "fit"]
   },
   "browse.sideSplit": {
     "label": "Side library panes",
     "default": "auto",
     "usage": true,
-    "values": ["auto", "one", "splitX", "splitY", "quad"]
+    "values": ["auto", "one", "splitX", "splitY", "quad", "fit"]
   },
   "browse.columns": {
     "label": "Library columns",

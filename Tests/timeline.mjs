@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { logText } from "./take-log.mjs";
 
 const [gui, verified] = process.argv.slice(2);
 const read = (root, name) =>
@@ -20,7 +21,8 @@ const csv = (file) => {
 const rows = csv("example.csv"),
   actions = csv("example.actions.csv"),
   entries = csv("example.entries.csv");
-const original = read(verified, "levels.jsonl")
+const original = logText(path.join(verified, "levels.jsonl"))
+  .trim()
   .split(/\r?\n/)
   .map((v) => JSON.parse(v));
 const spans = entries

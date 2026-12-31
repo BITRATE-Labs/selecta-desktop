@@ -98,12 +98,14 @@ await component(
         </MonitorPane>
       </MixContext.Provider>));
       window.watchCursors=()=>{
-        for(const el of document.querySelectorAll(".overview .needle,.overview .past")){
-          Object.defineProperty(el.style,"transform",{
-            set(v){writes++;this.setProperty("transform",v)},
-            get(){return this.getPropertyValue("transform")}
-          });
-        }
+        const time=Object.getOwnPropertyDescriptor(Animation.prototype,"currentTime");
+        Object.defineProperty(Animation.prototype,"currentTime",{
+          ...time,
+          set(v){
+            if(this.effect.target.matches(".overview .needle,.overview .past"))writes++;
+            time.set.call(this,v);
+          },
+        });
       };
       let packet;
       window.__TAURI_INTERNALS__={invoke:async cmd=>{
@@ -173,7 +175,7 @@ await component(
     });
     await navigate();
     await until(
-      'document.querySelectorAll(".wave[data-bins]").length===8 && document.querySelector(".deckProgram")?.clientWidth && document.querySelector(".overview .needle")?.style.transform',
+      'document.querySelectorAll(".wave[data-bins]").length===8 && document.querySelector(".deckProgram")?.clientWidth && document.querySelector(".overview .needle")?.getAnimations().length',
     );
     await read("watchCursors();start(2)");
     await until("linked()");
@@ -201,7 +203,7 @@ await component(
       [1, 203520],
     ]);
     const cursor =
-      'document.querySelector(".overview .needle").style.transform';
+      'getComputedStyle(document.querySelector(".overview .needle")).transform';
     const before = await read(cursor);
     assert.deepEqual(await read("draw({pos:345600})"), [[0, 345600]]);
     assert.notEqual(await read(cursor), before);

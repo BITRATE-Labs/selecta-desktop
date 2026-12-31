@@ -42,6 +42,8 @@ const paths = {
   splitX: "M3 4H21V20H3ZM12 4V20",
   splitY: "M3 4H21V20H3ZM3 12H21",
   quad: "M3 4H21V20H3ZM3 12H21M12 4V20",
+  // An A in the frame of the library layouts.
+  fit: "M3 4H21V20H3ZM8 16.5L12 7.5L16 16.5M9.4 13.5H14.6",
   playlist:
     "M3 4H17M3 9H14M3 14H10M20 4V16L17 15Q12 15 12 18Q12 21 17 20Q20 20 20 16M20 4L22 5",
   // A list joined to its source by a chain link: a linked Rekordbox list.

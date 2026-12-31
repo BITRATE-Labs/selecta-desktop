@@ -28,7 +28,7 @@ python Tests/ui.py $dir fresh $firstExe
 if ($LASTEXITCODE -ne 0) {throw 'Fresh profile check failed'}
 if ($UpgradeFrom) {
     $history = @(Get-ChildItem -LiteralPath "$dir/Takes" -Recurse -File |
-        Where-Object Name -In 'take.json','moves.jsonl','levels.jsonl','display.jsonl','master.wav' |
+        Where-Object Name -In 'take.json','moves.jsonl','levels.jsonl','display.jsonl','moves.jsonl.gz','levels.jsonl.gz','display.jsonl.gz','master.wav' |
         Get-FileHash)
     if ($history.Count -lt 4) {throw 'The earlier build did not create a replay'}
 }

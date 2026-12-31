@@ -55,6 +55,8 @@ pub(crate) struct Held {
     pub taken_down: Option<String>,
     /// Vault folders this member has shared on the website.
     pub shared: Vec<&'static str>,
+    /// What this member may store. Without one, no usage is named.
+    pub limit: Option<u64>,
 }
 pub(crate) struct Fake {
     pub held: Mutex<Held>,
@@ -123,6 +125,13 @@ impl Held {
         self.objects.remove(stored);
         Some(json(json!({"ok":false,"reason":reason})))
     }
+    fn used(&self) -> u64 {
+        let sizes = self
+            .entries
+            .iter()
+            .map(|e| e["sizeBytes"].as_u64().unwrap());
+        sizes.sum()
+    }
     fn name(&mut self, kind: &str) -> String {
         self.count += 1;
         format!("{kind}{}", self.count)
@@ -183,6 +192,9 @@ impl Held {
             return Some(refusal(400, "takenDown"));
         }
         let size = body["sizeBytes"].as_u64()? as usize;
+        if self.limit.is_some_and(|l| self.used() + size as u64 > l) {
+            return Some(refusal(403, "vaultFull"));
+        }
         let part = self.part.filter(|part| size > *part);
         let fresh = json!({"fileSha":sha,"folder":folder,"size":size,"part":part,"parts":{}});
         let same = |s: &Value| {
@@ -317,6 +329,7 @@ impl Held {
                     "folders":[folders[at]],"entries":[],"incomplete":false,
                     "nextFolderCursor":if at < last {json!((at + 1).to_string())} else {Value::Null},
                     "nextEntryCursor":null,
+                    "usage":self.limit.map(|l| json!({"usedBytes":self.used(),"limitBytes":l})),
                 }))
             }
             "/api/vault/list" => {

@@ -1,6 +1,5 @@
 import type { Side } from "./api";
 import type { Layout } from "./layout";
-import type { Split } from "./library-state";
 
 // A slot names content owned by its feature. A split describes only spatial
 // relationships, so reordering it cannot remap a controller or mutate a deck.
@@ -51,22 +50,6 @@ export function bands(axis: Axis, weights: number[]) {
     gridTemplateColumns: axis === "x" ? tracks : full,
     gridTemplateRows: axis === "y" ? tracks : full,
   };
-}
-
-export function paneTree(mode: Split, col: number, row: number) {
-  const pair = (key: string, a: 0 | 2, b: 1 | 3) =>
-    split<Side>(key, "x", [a, b], [col, 1 - col]);
-  if (mode === "quad")
-    return split<Side>(
-      "library",
-      "y",
-      [pair("top", 0, 1), pair("bottom", 2, 3)],
-      [row, 1 - row],
-    );
-  if (mode === "splitX") return pair("library", 0, 1);
-  if (mode === "splitY")
-    return split<Side>("library", "y", [0, 1], [row, 1 - row]);
-  return split<Side>("library", "y", [0], [1]);
 }
 
 export function stripTree(order: Side[], visible: boolean) {
