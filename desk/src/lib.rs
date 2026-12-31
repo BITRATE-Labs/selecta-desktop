@@ -280,6 +280,9 @@ pub struct Pads {
     /// The pad each deck pressed last, and when.
     #[serde(skip)]
     pub pressed: [Option<(usize, std::time::Instant)>; DECKS],
+    /// Decks that just went on by themselves with the track they loaded.
+    #[serde(skip)]
+    pub went_on: [Option<(Id, std::time::Instant)>; DECKS],
 }
 
 /// This computer's speaker level, ramped over 5 ms so a change never clicks.

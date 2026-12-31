@@ -23,7 +23,7 @@ import {
   noMatch,
   preparedPosition,
 } from "./drop-align";
-import { leadingDecks, onlySound } from "./silence-rule";
+import { leadingDecks, onlySound, onMaster } from "./silence-rule";
 import { startChoice, type StartChoice } from "./start-choice";
 import { savedMixes } from "./mix-context";
 import { rowSource } from "./rekordbox";
@@ -193,11 +193,34 @@ function park(
   r: Request,
 ) {
   preparePaused(side, b, incoming, r);
-  if (!r.goOn || !onlySound(s.view.board, side, lines(s))) return false;
+  // The plan too: another DJ's Play may be accepted and not heard yet.
+  const alone = [s.view.board, s.plan].every(
+    (board) => !board || onlySound(board, side, lines(s)),
+  );
+  if (!r.goOn || !alone) return false;
   void issue("control", {
+    goes_on: true,
     change: { ...targetFor(side, b), op: "play", value: 0 },
   });
   return true;
+}
+
+/** A start the DJ was promised never goes away without a word. */
+function cancel(requests: DropRequests, side: Side, r: Request, s: Snapshot) {
+  requests.delete(side);
+  const decks = [s.view.board.decks[side], s.plan?.decks[side]];
+  if (r.waits && decks.every((d) => !d || (d.id === r.id && !d.playing)))
+    complain(`Deck ${side + 1} stays paused.`);
+}
+
+/** Another deck came on air while this one waited for its line. */
+function joined(s: Snapshot, side: Side, r: Request) {
+  return [s.view.board, s.plan].some((board) =>
+    board?.decks.some(
+      (_, i) =>
+        i !== side && !r.sources[i]?.playing && onMaster(board, i, lines(s)),
+    ),
+  );
 }
 
 function requestSync(
@@ -346,6 +369,10 @@ function matchReadyDeck(
       r.start,
     );
   if (pair) {
+    // Two decks that wait must not come in together.
+    if (r.waits)
+      for (const [i, other] of requests)
+        if (i !== side && other.waits) cancel(requests, i, other, s);
     alignWhenSynced(requests, side, r, s, now, r.leader, pair);
     return;
   }
@@ -367,8 +394,11 @@ function advanceDrop(
   now: number,
 ) {
   const unchanged = (i: Side) => unchangedSource(s, r, i);
-  if (!stillWanted(s, side, r, now, unchanged)) {
-    requests.delete(side);
+  if (
+    !stillWanted(s, side, r, now, unchanged) ||
+    (r.waits && joined(s, side, r))
+  ) {
+    cancel(requests, side, r, s);
     return;
   }
   const b = s.view.board.decks[side],
@@ -376,7 +406,7 @@ function advanceDrop(
   if (b.rev === r.before || !b.length || !r.id || cueInFlight(b, planned))
     return;
   if (!untouchedDeck(s, side, r) || !untouchedPlan(s, b, planned, r)) {
-    requests.delete(side);
+    cancel(requests, side, r, s);
     return;
   }
   matchReadyDeck(requests, side, r, s, songs, now, unchanged);

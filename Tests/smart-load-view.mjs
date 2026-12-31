@@ -157,6 +157,20 @@ try {
     [1, 1],
   );
 
+  // Another deck that comes on air meanwhile ends the wait, and says so.
+  await open("empty&lead&early");
+  await read(
+    `${row}.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true}))`,
+  );
+  await until('notices.includes("Deck 2 starts in 2 s.")');
+  await read(
+    "void (Object.assign(b.decks[2], {...b.decks[0], id:id(4), rev:9, assign:0}), snap.token++)",
+  );
+  await until('notices.includes("Deck 2 stays paused.")');
+  await read("void roll()");
+  await wait(400);
+  assert.equal(await read('sent.some(r=>r.change.op==="align_point")'), false);
+
   // Replacing the only deck people hear goes on with the new track.
   for (const [query, plays] of [
     ["lead&sole", 1],
@@ -186,6 +200,7 @@ try {
     const played = await read('sent.filter(r=>r.change.op==="play")');
     assert.equal(played.length, plays, query);
     if (plays) assert.equal(played[0].change.side, 0);
+    if (plays) assert.equal(played[0].goes_on, true);
   }
   assert.deepEqual(edge.logs, []);
 } finally {

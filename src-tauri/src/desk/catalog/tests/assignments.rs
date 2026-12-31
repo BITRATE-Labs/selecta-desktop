@@ -407,3 +407,23 @@ fn one_press_a_worn_pad_reports_twice_jumps_once() -> Result<()> {
     assert_eq!(last, 2., "Other pads in between always count");
     Ok(())
 }
+
+#[test]
+fn a_deck_that_went_on_by_itself_forgives_a_press_by_habit() -> Result<()> {
+    let desk = eight()?;
+    let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
+    let send = |op: &str, by_itself: bool| {
+        let d = deck();
+        desk.dispatch(json!({"cmd": "control", "goes_on": by_itself,
+            "change": {"op": op, "side": 0, "value": 0, "id": d.id, "rev": d.rev}}))?;
+        thread::sleep(Duration::from_millis(100));
+        anyhow::Ok(deck().playing)
+    };
+    assert!(send("play", true)?);
+    assert!(send("pause", false)?, "The hand was on its way to Play");
+    thread::sleep(Duration::from_millis(1000));
+    assert!(!send("pause", false)?, "Later it means Pause");
+    assert!(send("play", false)?);
+    assert!(!send("pause", false)?, "A start by hand stops at once");
+    Ok(())
+}
