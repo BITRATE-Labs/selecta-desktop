@@ -589,6 +589,20 @@ fn solo_dj_is_scoped_to_this_session_and_not_saved() {
     assert_eq!(store.solo_dj(), "");
 }
 #[test]
+fn waveform_lanes_follow_the_decks_in_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = visuals::Store::open(dir.path());
+    let set = |count: u32| store.command(dir.path(), &json!({"action":"lanes","count":count}));
+    let mut state = json!({});
+    store.write_lanes(&mut state);
+    assert!(state.get("lanes").is_none());
+    set(4).unwrap();
+    assert!(set(0).is_err() && set(17).is_err());
+    store.write_lanes(&mut state);
+    assert_eq!(state["lanes"], 4);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+#[test]
 fn djs_on_stage_are_checked_and_never_saved_or_shown_in_a_replay() {
     let dir = tempfile::tempdir().unwrap();
     let store = visuals::Store::open(dir.path());

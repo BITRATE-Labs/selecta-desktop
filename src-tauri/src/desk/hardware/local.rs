@@ -70,7 +70,7 @@ impl Desk {
             }
             _ => midi::board_axis(name, i, board),
         };
-        let held = d.held_bpm.filter(|_| name == "pitch");
+        let held = d.pickup_bpm().filter(|_| name == "pitch");
         let held = held.map(|bpm| ((bpm / d.marks.bpm - 1.) * 100. / d.range + 1.) / 2.);
         target.is_none_or(|target| self.midi.take_axis(port, g, target, held))
     }

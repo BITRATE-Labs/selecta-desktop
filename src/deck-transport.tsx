@@ -9,6 +9,8 @@ import { TransportSnap } from "./mark-call";
 import { WidePads } from "./wide-pads";
 import { PlayPulse } from "./play-pulse";
 import { PerformancePads } from "./pads";
+import { tempoLocked } from "./pickup-rules";
+import { resetHint } from "./deck-header";
 import { Fader } from "./widgets";
 
 const tempoRanges = [6, 10, 12, 16, 100];
@@ -290,6 +292,7 @@ export function tempoRail(state: DeckState) {
   } = state;
   const which = cssSide(i);
   const following = d.sync && d.leader !== i;
+  const locked = tempoLocked(d, i);
   const { pitch, outside, delta, hint: warning } = state.tempoReading;
   const changed = Math.abs(pitch - d.pitch) > 0.005;
   const direction = following
@@ -321,17 +324,16 @@ export function tempoRail(state: DeckState) {
         ))}
       </select>
       <button
-        className="tempoLock"
+        className="tempoReset"
         data-id={"tempo-lock" + i}
-        aria-label={"Lock tempo at zero on deck " + name}
-        aria-pressed={!!d.tempo_lock}
+        aria-label={"Tempo reset on deck " + name}
+        aria-pressed={locked}
         disabled={readOnly}
         data-midi={which + ".reset"}
-        data-hint={d.tempo_lock ? "Release tempo fader" : "Lock at zero"}
-        onClick={() => go("tempo_lock", d.tempo_lock ? 0 : 1)}
+        data-hint={resetHint(d, locked)}
+        onClick={() => go("tempo_lock", locked ? 0 : 1)}
       >
-        <Icon name={d.tempo_lock ? "lock" : "unlock"} size={12} />
-        0%
+        Reset
       </button>
       <Fader
         name={following ? "Parked" : "Tempo"}

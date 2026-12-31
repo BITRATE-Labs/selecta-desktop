@@ -5,6 +5,7 @@ pub(crate) mod continuation;
 mod controls;
 pub mod detail;
 mod drop_preview;
+pub use controls::TEMPO_RESET;
 pub use drop_preview::{DropPlan, DropPoint, DropPreview, DropRequest};
 mod external;
 mod mic;
@@ -29,7 +30,7 @@ pub use output::{GainResponse, MasterBus, MonitorEq, Point as EqPoint, Shape as 
 pub use performance::{KEYS, PADS};
 pub use sampler::{SAMPLER, SampleCut, Sampler};
 pub use tempo::LoadOptions;
-pub use transport::{Hand, Jog, PointerMove, PointerTail};
+pub use transport::{GLIDE, Hand, Jog, MAX_GLIDE, PointerMove, PointerTail};
 
 pub const DECKS: usize = 8;
 pub const MIC: usize = SAMPLER + 1;
@@ -274,6 +275,9 @@ pub struct Change {
     /// The DJ's wheel setting. Earlier takes have no rim grace period.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jog_breaks_sync: Option<bool>,
+    /// Frames until the wheel's next report is due. Earlier takes have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glide: Option<u16>,
     /// Fine waveform drags may bend a running deck, never start a scratch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rim_only: bool,
@@ -411,6 +415,7 @@ impl Change {
             loop_end: None,
             hot_cue: false,
             jog_breaks_sync: None,
+            glide: None,
             rim_only: false,
             scrub_end: None,
             pointer_move: None,
@@ -489,6 +494,9 @@ pub struct Deck {
     pub loose: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_bpm: Option<f64>,
+    /// Frames until `held_bpm` is back at the track's own tempo.
+    #[serde(default, skip_serializing_if = "performance::zero")]
+    pub returning: u32,
     pub assign: i8,
     pub lock: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -555,6 +563,7 @@ impl Default for Deck {
             doubling: 0,
             loose: false,
             held_bpm: None,
+            returning: 0,
             assign: 0,
             lock: false,
             tempo_lock: false,
@@ -750,6 +759,7 @@ impl Board {
             for (d, speed) in self.decks.iter_mut().zip(base) {
                 d.travel_span(speed, span);
             }
+            self.glide_tempo(span);
             self.complete_motion(moving, live, 0, None);
             left -= span;
         }
@@ -1134,6 +1144,42 @@ impl Board {
     }
 }
 
+/// A record that stops or starts under a hand would cut the wave off. What is
+/// missing at that sample fades out over 5 ms.
+#[derive(Clone, Copy, Default)]
+struct Settle {
+    on: bool,
+    hand: bool,
+    last: Stereo,
+    missing: Stereo,
+    left: u16,
+}
+impl Settle {
+    const FRAMES: u16 = 240;
+    fn waits(&self) -> bool {
+        self.hand || self.left > 0
+    }
+    #[inline]
+    fn smooth(&mut self, d: &Deck, sample: &mut Stereo) {
+        let on = d.sounding();
+        let hand = d.jog.touch || d.jog.scratch;
+        if on != self.on && (hand || self.hand && !on) {
+            self.missing = [self.last[0] - sample[0], self.last[1] - sample[1]];
+            self.left = Self::FRAMES;
+        }
+        self.on = on;
+        self.hand = hand;
+        if self.left > 0 {
+            let gain = f32::from(self.left) / f32::from(Self::FRAMES);
+            for (x, missing) in sample.iter_mut().zip(self.missing) {
+                *x += missing * gain;
+            }
+            self.left -= 1;
+        }
+        self.last = *sample;
+    }
+}
+
 #[derive(Default)]
 struct Voice {
     wet: Equalizer,
@@ -1397,6 +1443,8 @@ pub struct Mixer {
     room_mic: mic::RoomMic,
     processors: output::Processors,
     feedback_only: bool,
+    hard_stops: bool,
+    settle: [Settle; DECKS],
     line_on: [bool; DECKS],
     routes: [Option<(u8, u8, bool)>; DECKS],
     kit: sampler::Kit,
@@ -1411,6 +1459,7 @@ pub struct Mixer {
 impl Mixer {
     pub(crate) fn replay_version(&mut self, version: u32) {
         self.feedback_only = version < 9;
+        self.hard_stops = version < 10;
         for reader in &mut self.readers {
             reader.legacy = version < 3;
             reader.modern = version >= 4;
@@ -1500,6 +1549,7 @@ impl Mixer {
         self.levels = Levels::default();
         self.clips = Default::default();
         self.voices = Default::default();
+        self.settle = Default::default();
         self.routes = Default::default();
         self.line_on = Default::default();
         self.mic.clear();

@@ -25,6 +25,7 @@ import {
   StageMonitor,
   VisualLoading,
 } from "./stage-live-monitor";
+import { retired } from "./stage-layout";
 import { layerName, layersOf, type VisualScene } from "./visual-show";
 import { camera } from "./webcam";
 import { browserCapture } from "./visual-capture";
@@ -79,7 +80,7 @@ function layerRect(kind: LayerKind, w: number, h: number) {
     case "Webcam":
       return [w * 0.71, h * 0.05, w * 0.25, h * 0.25];
     case "Waveform":
-      return [0, h * 0.9, w, h * 0.1];
+      return [0, h * 0.62, w, h * 0.27];
     case "Clip":
     case "Spout":
       return [0, 0, w, h];
@@ -110,6 +111,7 @@ function newLayer(
       kind === "Playing" ? "playing" : kind === "Track" ? "track" : "standard",
     deck: "loudest",
     titles: "audible",
+    ...(kind === "Waveform" && { waveStyle: "mix", waveAlign: "bottom" }),
     blend: kind === "Clip" ? "screen" : "normal",
   };
 }
@@ -708,7 +710,7 @@ export function VisualLayout({
             data-id="stream-layout"
             aria-pressed={!!layout.streamPreset}
             disabled={desk.pending}
-            data-hint="Preview a visual with Now playing credits and waveforms"
+            data-hint="Preview a visual with waveforms"
             onClick={() => desk.selectScene(streamLayout)}
           >
             Stream layout
@@ -778,7 +780,7 @@ export function VisualLayout({
             </div>
             {test && <StageMonitor layout={stored} base={base} test />}
             {ghost.zones.map((z) => {
-              if (z.content === "badge" || z.bypassed) return null;
+              if (retired(layout, z) || z.bypassed) return null;
               const [x, y, rw, rh] = pixels(z, layout.size);
               const style = {
                 left: (x / w) * 100 + "%",

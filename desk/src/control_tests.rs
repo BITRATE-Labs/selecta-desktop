@@ -612,3 +612,20 @@ fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
     assert_eq!(stops(), (false, None));
     Ok(())
 }
+
+/// Mouse, menu, keys and controllers all take the smooth way back.
+#[test]
+fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let deck = core.prepared(0)?;
+    for (op, value, sent) in [
+        (Op::ResetPitch, 0., TEMPO_RESET),
+        (Op::TempoLock, 1., TEMPO_RESET),
+        (Op::TempoLock, 0., 0.),
+    ] {
+        core.control(&host, Change::new(0, op, value).on(&deck))?;
+        assert_eq!(host.noted.borrow().last().unwrap().value, sent);
+    }
+    Ok(())
+}

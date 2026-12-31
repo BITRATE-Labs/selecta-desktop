@@ -18,6 +18,8 @@ class Canvas {
           return (...args) => {
             drawn.push([key, ...args]);
             if (key === "measureText") return { width: args[0].length * 7 };
+            if (key === "getTransform") return { a: 1, b: 0 };
+            if (String(key).endsWith("Gradient")) return { addColorStop() {} };
           };
         },
       },
@@ -214,12 +216,9 @@ test("the stage waveform discards private flags and keeps all of the height", ()
     count: 1,
     deck: () => lane,
   });
-  assert.ok(calls("drawImage").length >= 2);
+  const [, , top, , height] = calls("drawImage").at(-1);
+  assert.deepEqual([top, height], [0, 72 - 2 * layout.zones[0].inset]);
   assert.deepEqual(words(), []);
-  assert.equal(
-    calls("translate").some(([x, y]) => x === 0 && y === 12),
-    false,
-  );
 });
 
 test("a flag goes left when it would hide the drop, unless the DJ chose a side", () => {

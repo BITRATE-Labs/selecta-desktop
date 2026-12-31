@@ -6,15 +6,15 @@ import { SaveStartupRoom } from "./startup-room";
 import { guestPreview, initialRoomVolume } from "./guest-preview";
 import { mayCloseRoom, withPeople } from "./room-control";
 import {
-  desktopInvite,
   djLink,
   deskInvite,
   roomLink,
   type RoomSurface,
   pastedCode,
   publicCode,
-  resolvePublic,
 } from "./room-link";
+import { IncomingRoom, resolveInvite } from "./incoming-room";
+import { chooseLinks, hasApp } from "./link-choice";
 import { roomDefaults, rememberRoom } from "./room-preferences";
 import { useState, useEffect, useRef } from "react";
 import { type Library, type Snapshot, type Room, send, issue } from "./api";
@@ -26,7 +26,6 @@ import { djName, nameLimit } from "./shell-rules";
 import {
   joinedWith,
   request as askToPlay,
-  listPublicRooms,
   startWith,
   type Listing,
 } from "./public-rooms";
@@ -212,19 +211,6 @@ function Invite({ room }: { room: Room }) {
     </div>
   );
 }
-async function resolveInvite(code: string) {
-  const input = pastedCode(code).trim();
-  const short = /^[a-z0-9]{6}$/i.test(input);
-  if (!short && !/^[a-f0-9]{64}$/.test(input)) return input;
-  const match = resolvePublic(
-    await listPublicRooms(short ? input.toUpperCase() : undefined),
-    input,
-  );
-  if (!match || !match.invite.startsWith("listen/"))
-    throw Error("Room unavailable. Check the code or ask for a new link.");
-  if (match.problem) throw Error(match.problem);
-  return match.invite;
-}
 function InvitePreview({
   code,
   s,
@@ -342,15 +328,13 @@ function InvitePreview({
           } else watch();
         }}
       >
-        {watching && (
+        {openDecks && (
           <p className="watchAsGuest">
-            {openDecks
-              ? offer
-                ? "Enter your DJ name to ask for a deck."
-                : room
-                  ? "Requests are closed. You can still watch the set."
-                  : "Connecting to Open Decks…"
-              : "Watch the decks and hear the set as a listener."}
+            {offer
+              ? "Enter your DJ name to ask for a deck."
+              : room
+                ? "Requests are closed. You can still watch the set."
+                : "Connecting to Open Decks…"}
           </p>
         )}
         <label>
@@ -409,10 +393,21 @@ function InvitePreview({
             Leave
           </button>
         )}
-        {!watching && desktopInvite(code) && (
-          <a className="openDesktop" href={desktopInvite(code)}>
-            Open in Selecta for Windows
-          </a>
+        {hasApp(navigator) && (
+          <button
+            type="button"
+            className="bare"
+            data-id="open-app"
+            onClick={() => {
+              // The link's own page asks for the app, away from this room.
+              chooseLinks("app");
+              location.assign(
+                (watching ? (openDecks ? "/j/" : "/") : "/#") + code,
+              );
+            }}
+          >
+            Open in Selecta
+          </button>
         )}
         {!watching && (
           <a href="/download" target="_blank" rel="noreferrer">
@@ -613,8 +608,10 @@ export function RoomSetup({
       working(false);
     }
   }
-  if (direct && browserOnly)
-    return <InvitePreview code={direct} s={s} close={close} />;
+  if (direct) {
+    const Incoming = browserOnly ? InvitePreview : IncomingRoom;
+    return <Incoming code={direct} s={s} close={close} />;
+  }
   return (
     <Pop
       title="B2B room"

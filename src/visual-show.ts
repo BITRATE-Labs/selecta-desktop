@@ -1,6 +1,11 @@
 import type { Direction } from "./shader/director";
 import type { SceneMix } from "./shader/scene-mix";
-import { parseLayout, uprightPillars, type Zone } from "./stage-layout.ts";
+import {
+  parseLayout,
+  retired,
+  uprightPillars,
+  type Zone,
+} from "./stage-layout.ts";
 import { isVisualClip, validMedia } from "./visual-media.ts";
 export { validMedia };
 
@@ -10,7 +15,6 @@ export type VisualScene = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
-  djs?: true;
   sceneMix?: SceneMix;
   size: [number, number];
   zones: Array<{
@@ -93,7 +97,7 @@ export function layerName(z: VisualScene["zones"][number]) {
 }
 
 export const layersOf = (s: VisualScene) =>
-  s.zones.filter((z) => z.id !== "dmx" && z.content !== "badge");
+  s.zones.filter((z) => z.id !== "dmx" && !retired(s, z));
 export const usesCornerMark = (s: VisualScene) =>
   s.cornerMark !== false && !s.zones.some((z) => z.content === "mark");
 export const sceneTargets = (s: VisualScene) =>

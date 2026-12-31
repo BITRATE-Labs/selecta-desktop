@@ -10,6 +10,7 @@ mod health;
 mod marks;
 mod members;
 mod mic;
+mod pace;
 pub(super) use mic::{keep, prune};
 mod samples;
 mod split;
@@ -220,6 +221,7 @@ struct Peer {
     /// The usual round trip, in ms. A shorter one counts at once. A lasting
     /// change of path becomes the new usual within seconds.
     rtt_usual: Option<u32>,
+    pace: pace::Pace,
     transfer: Option<(Key, usize, Instant)>,
     reacted: Option<u64>,
     annotated: Option<u64>,
@@ -234,7 +236,7 @@ struct Peer {
     listens: bool,
 }
 /// Frames between two pings.
-const PING: u64 = 24_000;
+const PING: u64 = 4_800;
 /// Keep the person's place while a fresh pair of sockets arrives.
 const RECONNECT: Duration = Duration::from_secs(4);
 /// Within the least reserve a guest keeps (`Playout::transit`, 56 ms).
@@ -256,7 +258,12 @@ impl Peer {
                 // The latest answer, or the next one, which is overdue.
                 self.person.rtt_ms > limit || now > self.rtt_seen + PING + u64::from(limit) * 48
             });
-        if late { 0 } else { transfer::SPARE_WINDOW }
+        if late {
+            0
+        } else {
+            let pages = self.pace.pages(self.rtt_usual.unwrap_or(0));
+            pages.clamp(1, transfer::SPARE_WINDOW)
+        }
     }
     fn has(&self, key: Key, i: usize) -> bool {
         self.has
@@ -332,6 +339,17 @@ struct Clock {
 /// Each listener costs the leader's upload and relay messages. See
 /// docs/Rooms.md before raising this.
 const MAX_LISTENERS: usize = 8;
+/// What the clock's own loop keeps between two rounds.
+struct Beat {
+    /// The last copy of the time on the audio sockets.
+    copied: u64,
+    /// When a DJ was last connected, and how long an empty room stays open.
+    seen: u64,
+    empty: u64,
+    local: Option<Actor>,
+    hosted_here: bool,
+    guard: CloseGuard,
+}
 impl Clock {
     fn new() -> Self {
         Self {
@@ -346,11 +364,14 @@ impl Clock {
         let epoch = Instant::now();
         let base = self.now;
         let pulse = self.playout.pulse();
-        let mut last_copy = base;
-        let mut seen = epoch;
-        let local = self.turn.timing.leader;
-        let hosted_here = self.turn.timing.generation > 0;
-        let mut guard = CloseGuard::default();
+        let mut beat = Beat {
+            copied: base,
+            seen: base,
+            empty: (empty_timeout.as_secs_f64() * HZ) as u64,
+            local: self.turn.timing.leader,
+            hosted_here: self.turn.timing.generation > 0,
+            guard: CloseGuard::default(),
+        };
         loop {
             if self.turn.finished {
                 // Drop the old listening socket once the final ordered frame
@@ -359,90 +380,8 @@ impl Clock {
                 break;
             }
             let now = (base + elapsed(epoch)).max(self.now);
-            // Confirm the shared timeline twice as often for the short buffer.
-            // A client's audio thread cannot consume any later command early.
-            if now >= self.last + pulse {
-                self.tick(now)?;
-                if !self.moving() {
-                    self.refresh_studio()?;
-                }
-                self.last = now;
-                self.broadcast(&Msg::Pulse(now), true);
-                // A copy every third report can bridge a delayed control
-                // socket. Never interrupt an audio upload to make room.
-                if self.playout == Playout::Internet && now - last_copy >= 3 * pulse {
-                    last_copy = now;
-                    let report = timing::Report {
-                        through: now,
-                        seq: self.seq,
-                    }
-                    .encode();
-                    for peer in self.participants.values() {
-                        if peer.person.live
-                            && peer.person.connected
-                            && Some(peer.person.role) != self.turn.timing.leader
-                            && let Some(port) = &peer.ports.bulk
-                        {
-                            port.timing(&report);
-                        }
-                    }
-                }
-            }
-            if let Some(mut frame) = self.pointers.take(now) {
-                frame.retain(|(who, _)| {
-                    self.participants
-                        .get(who)
-                        .is_some_and(|p| p.person.live && p.person.connected)
-                });
-                if !frame.is_empty()
-                    && let Ok(bytes) = socket::pack(&Msg::Pointers(frame))
-                {
-                    for peer in self
-                        .participants
-                        .values()
-                        .filter(|p| p.person.live && p.person.connected)
-                    {
-                        if let Some(port) = &peer.ports.control {
-                            port.pointer(&bytes);
-                        }
-                    }
-                }
-            }
-            if self.last_ping + PING <= now {
-                self.last_ping = now;
-                self.broadcast(&Msg::Ping(now), false);
-                self.expire();
-                if !self.has_connected_dj() {
-                    if seen.elapsed()
-                        >= empty_timeout.max(if self.next == 0 {
-                            Duration::from_secs(30)
-                        } else {
-                            Duration::ZERO
-                        })
-                    {
-                        break;
-                    }
-                } else {
-                    seen = Instant::now();
-                }
-            }
-            if (self.dirty && now >= self.last_data + 72) || now >= self.last_data + 384 {
-                self.last_data = now;
-                self.dirty = false;
-                self.distribute()?;
-            }
-            if self.roster_changed || now >= self.last_roster + 48000 {
-                self.last_roster = now;
-                self.roster_changed = false;
-                guard.update(hosted_here && self.participants.keys().any(|id| Some(*id) != local));
-                self.roster();
-            }
-            if self.load_changed || now >= self.last_load + 7200 {
-                self.expire_marks();
-                self.last_load = now;
-                self.load_changed = false;
-                self.watch();
-                self.progress();
+            if !self.beat(now, &mut beat)? {
+                break;
             }
             let wait = Duration::from_secs_f64(
                 ((self.last + pulse).saturating_sub(base + elapsed(epoch))) as f64 / HZ,
@@ -465,6 +404,97 @@ impl Clock {
             }
         }
         Ok(())
+    }
+    /// Everything that is due by now. False once the room is over.
+    fn beat(&mut self, now: u64, beat: &mut Beat) -> Result<bool> {
+        let pulse = self.playout.pulse();
+        // Confirm the shared timeline twice as often for the short buffer.
+        // A client's audio thread cannot consume any later command early.
+        if now >= self.last + pulse {
+            self.tick(now)?;
+            if !self.moving() {
+                self.refresh_studio()?;
+            }
+            self.last = now;
+            self.broadcast(&Msg::Pulse(now), true);
+            // A copy every third report can bridge a delayed control
+            // socket. Never interrupt an audio upload to make room.
+            if self.playout == Playout::Internet && now - beat.copied >= 3 * pulse {
+                beat.copied = now;
+                let report = timing::Report {
+                    through: now,
+                    seq: self.seq,
+                }
+                .encode();
+                for peer in self.participants.values() {
+                    if peer.person.live
+                        && peer.person.connected
+                        && Some(peer.person.role) != self.turn.timing.leader
+                        && let Some(port) = &peer.ports.bulk
+                    {
+                        port.timing(&report);
+                    }
+                }
+            }
+        }
+        if let Some(mut frame) = self.pointers.take(now) {
+            frame.retain(|(who, _)| {
+                self.participants
+                    .get(who)
+                    .is_some_and(|p| p.person.live && p.person.connected)
+            });
+            if !frame.is_empty()
+                && let Ok(bytes) = socket::pack(&Msg::Pointers(frame))
+            {
+                for peer in self
+                    .participants
+                    .values()
+                    .filter(|p| p.person.live && p.person.connected)
+                {
+                    if let Some(port) = &peer.ports.control {
+                        port.pointer(&bytes);
+                    }
+                }
+            }
+        }
+        if self.last_ping + PING <= now {
+            self.last_ping = now;
+            self.broadcast(&Msg::Ping(now), false);
+            self.expire();
+            if !self.has_connected_dj() {
+                let patience = beat.empty.max(if self.next == 0 {
+                    30 * u64::from(RATE)
+                } else {
+                    0
+                });
+                if now >= beat.seen + patience {
+                    return Ok(false);
+                }
+            } else {
+                beat.seen = now;
+            }
+        }
+        if (self.dirty && now >= self.last_data + 72) || now >= self.last_data + 384 {
+            self.last_data = now;
+            self.dirty = false;
+            self.distribute()?;
+        }
+        if self.roster_changed || now >= self.last_roster + 48000 {
+            self.last_roster = now;
+            self.roster_changed = false;
+            beat.guard.update(
+                beat.hosted_here && self.participants.keys().any(|id| Some(*id) != beat.local),
+            );
+            self.roster();
+        }
+        if self.load_changed || now >= self.last_load + 7200 {
+            self.expire_marks();
+            self.last_load = now;
+            self.load_changed = false;
+            self.watch();
+            self.progress();
+        }
+        Ok(true)
     }
     fn broadcast(&self, msg: &Msg, only_active: bool) {
         if let Ok(bytes) = socket::pack(msg) {
@@ -751,4 +781,57 @@ impl Clock {
 }
 fn elapsed(epoch: Instant) -> u64 {
     (epoch.elapsed().as_nanos() * u128::from(RATE) / 1_000_000_000) as u64
+}
+
+/// The room's own clock on made up time, for a simulated network.
+#[cfg(test)]
+pub(super) struct Bench(Clock, Beat);
+#[cfg(test)]
+impl Bench {
+    pub fn new() -> Self {
+        let mut clock = Clock::new();
+        clock.playout = Playout::Internet;
+        clock
+            .commit(Actor::System, Change::new(0, Op::Headroom, -6.))
+            .unwrap();
+        let beat = Beat {
+            copied: 0,
+            seen: 0,
+            empty: u64::MAX / 2,
+            local: None,
+            hosted_here: false,
+            guard: CloseGuard::default(),
+        };
+        Self(clock, beat)
+    }
+    pub fn input(&mut self, m: Input) {
+        self.0.input(m);
+    }
+    pub fn step(&mut self, now: u64) -> Result<()> {
+        self.0.tick(now)?;
+        self.0.beat(now, &mut self.1).map(drop)
+    }
+    pub fn path(&self, who: Actor) -> String {
+        let p = &self.0.participants[&who];
+        format!(
+            "{:.0} kB/s, answers {} ms usually {:?}, {} pages under way, window {}, {} kB arrived",
+            p.pace.speed() / 1000.,
+            p.person.rtt_ms,
+            p.rtt_usual,
+            p.receiving.len(),
+            p.window(true, self.0.now),
+            p.receiving.total.1 / 1000,
+        )
+    }
+    pub fn board(&self) -> &Board {
+        &self.0.board
+    }
+    /// Pages of the track on this deck that this person has.
+    pub fn holds(&self, who: Actor, side: usize) -> usize {
+        let Some(key) = self.0.tracks[side] else {
+            return 0;
+        };
+        let n = self.0.cache[&key].card.frames.div_ceil(PAGE);
+        (0..n).filter(|&j| self.0.cached_by(who, key, j)).count()
+    }
 }

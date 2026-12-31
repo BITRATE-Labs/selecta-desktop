@@ -208,6 +208,8 @@ The listener volume starts at **100%**, halfway along the slider. Move left to s
 
 The player shows a waveform, title and artist for each track you can hear. Up to four tracks stay visible through short breaks. A private or untitled track appears as **Secret song**. Listeners don’t receive covers.
 
+A room link opens the installed Selecta when there is one. It starts listening at once, or asks first when that would stop your decks, a recording or a stream, or take you out of a room. Without the app the link opens in the browser. **Open in Selecta** and **Continue in the browser** change where the next link opens on this device.
+
 Expand **Track details** to see what’s on each deck, who’s playing it and which channels you can hear. Compact links start with details open. Listening links start with details closed. Choose **React** to send a reaction without entering a name. The full DJ app has a **Watch full decks** action under track details and **Back to player** in the header.
 
 The Selecta website plays a room in a desktop browser, from the public list or with a room code. It joins as a listener, with the listener key, even with a code, and never counts in votes. No listener, on a desktop or in a browser, holds up **Ready** or pauses a deck: one whose connection falls behind hears a gap instead. Reactions work immediately. Asking to play requires a name and can briefly interrupt listening while the page rejoins. If the host accepts a request, the same page becomes the desk. A **Direct DJ access** link opens the desk as a DJ at once.

@@ -59,6 +59,8 @@ export type DeckView = {
   heard: boolean;
   /** Currently playing through both the channel and master. */
   onAir?: boolean;
+  /** How far its waveform is faded in, 0..1. */
+  lane?: number;
   /** Halo, smoothed 0..1 with a slow release. */
   glow: number;
   /** Post-fader level, smoothed (attack ~60 ms, release ~350 ms). */
@@ -87,12 +89,12 @@ export type Scene = {
   /** Separate GPU history for surfaces drawn in the same browser document. */
   shaderScope?: object;
   performance?: PreviewPerformance;
-  /** Private embedded monitors only. Program keeps full waveform detail. */
-  monitorScale?: number;
   frame?: Anchor;
   t: number;
   /** Decks the app reports; zones past this draw a placeholder. */
   count: number;
+  /** Waveform lanes: the decks the DJ has in view. */
+  lanes?: number;
   deck: (zone: Zone) => DeckView | undefined;
   background?: HTMLCanvasElement;
   /** Leave out the layout's background colour. */

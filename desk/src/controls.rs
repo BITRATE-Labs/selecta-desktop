@@ -75,6 +75,10 @@ impl Core {
         if matches!(m.op, Op::LoopIn | Op::LoopOut) {
             m.value = 1.;
         }
+        // Likewise the way back to the track's own tempo.
+        if m.op == Op::ResetPitch || (m.op == Op::TempoLock && m.value != 0.) {
+            m.value = TEMPO_RESET;
+        }
         ensure!(m.side < DECKS, "Unknown deck");
         if m.play_if_idle && !self.can_practice_start(host, s, &m) {
             return Ok(None);

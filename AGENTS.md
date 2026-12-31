@@ -18,7 +18,7 @@ Private notes belong outside this repository, in the owner's private notes. If y
 
 ## Interface design
 
-Use solid colors throughout the app, website, prototypes and link previews. No gradients, except on the Play button of a playing deck. Keep the logo's four colors distinct. Use spacing, contrast, borders and type to separate controls and show state.
+Use solid colors throughout the app, website, prototypes and link previews. No gradients and no glows. The one exception is the light that runs round the edge of a playing deck’s Play button. Corners stay small, 2 to 4 px. Keep the logo's four colors distinct. Use spacing, contrast, borders and type to separate controls and show state.
 
 ## Before a push
 

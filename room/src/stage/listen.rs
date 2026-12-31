@@ -375,6 +375,7 @@ impl Listener {
             backfill: false,
             callouts: true,
             chat_and_pins: false,
+            squeeze: true,
         };
         let Some(bytes) = self
             .guest
@@ -419,8 +420,14 @@ impl Listener {
         let Some(spec) = self.specs.get(&key) else {
             return Ok(());
         };
-        valid(b, spec)?;
         let digest = media::digest(b);
+        if media::is_wave(b) {
+            // The page draws what came with `Prepare`. Say it is here, or the
+            // clock sends it again.
+            media::wave(b, spec)?;
+            return self.send(&Msg::Have(key, page, digest), now);
+        }
+        valid(b, spec)?;
         let clip = &self.clips[&key];
         if clip.page(page).is_none() {
             clip.publish(page, unpack(b)?)?

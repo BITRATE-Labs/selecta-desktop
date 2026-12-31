@@ -227,6 +227,7 @@ impl PolledRoom {
                 backfill: false,
                 callouts: true,
                 chat_and_pins: true,
+                squeeze: true,
             },
             route,
             opened: now,

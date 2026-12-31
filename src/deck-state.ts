@@ -115,7 +115,9 @@ function tempoReading({ s, i }: StripProps, d: Deck, known: boolean) {
       d.range +
       "%"
     : undefined;
-  return { playing, pitch, outside, delta, hint };
+  // Not at the track's own tempo.
+  const away = Math.abs(pitch) > 0.005;
+  return { playing, pitch, away, outside, delta, hint };
 }
 
 // Each strip uses one snapshot for the deck, its controls and the revision

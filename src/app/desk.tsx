@@ -390,7 +390,7 @@ export function App({
       modal,
       menu,
       canSimplify,
-      simple,
+      simple: simpleView,
       settings: !!settings,
       performance: recording.performance,
     },
@@ -461,6 +461,8 @@ export function App({
         <Listener
           s={s}
           songs={songs}
+          view={deskView}
+          simple={simple}
           chooseSimple={chooseSimple}
           modal={modal}
           close={close}

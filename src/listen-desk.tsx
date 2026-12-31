@@ -32,6 +32,28 @@ const gone: Partial<Record<string, string>> = {
   full: "This room is full. Try again later.",
 };
 
+export const leaveRoom = () =>
+  void send("offline", { endShared: true })
+    .then(() => location.assign("/"))
+    .catch(complain);
+
+let level = 1;
+/** A listener's own volume. It holds between the decks and the player. */
+export function useListenerVolume() {
+  const [volume, setVolume] = useState(level);
+  useLayoutEffect(() => {
+    const listen = (value: number | null) =>
+      void issue("speakers", { listener: true, value }, "speakers");
+    listen(level);
+    return () => listen(null);
+  }, []);
+  const change = (value: number) => {
+    setVolume((level = value));
+    void issue("speakers", { value, listener: true }, "speakers");
+  };
+  return [volume, change] as const;
+}
+
 export function ListenDesk({
   s,
   songs,
@@ -45,13 +67,7 @@ export function ListenDesk({
   useLayoutEffect(() => {
     latest.current = { s, songs };
   });
-  const [volume, setVolume] = useState(1);
-  useLayoutEffect(() => {
-    const listen = (value: number | null) =>
-      void issue("speakers", { listener: true, value }, "speakers");
-    listen(1);
-    return () => listen(null);
-  }, []);
+  const [volume, change] = useListenerVolume();
   const read = useCallback((t: number) => {
     const { room, view } = latest.current.s;
     const frame = current();
@@ -80,23 +96,15 @@ export function ListenDesk({
   }, []);
   const group = s.room?.group;
   const host = group?.people.find((p) => p.access === "owner");
-  const change = (value: number) => {
-    setVolume(value);
-    void issue("speakers", { value, listener: true }, "speakers");
-  };
   const ended = group?.ended;
   const online = !!group && !!s.room?.online;
-  const leave = () =>
-    void send("offline", { endShared: true })
-      .then(() => location.assign("/"))
-      .catch(complain);
   return (
     <main className="listenPage">
       <header>
         <span className="listenBrand">
           <Logo /> Selecta
         </span>
-        <button data-id="leave-listening" onClick={leave}>
+        <button data-id="leave-listening" onClick={leaveRoom}>
           <Icon name="leave" size={16} /> Leave
         </button>
       </header>
@@ -129,7 +137,7 @@ export function ListenDesk({
         {ended ? (
           <div className="listenEnded" role="status">
             <p>{gone[ended] ?? group.phase}</p>
-            <button data-id="find-room" onClick={leave}>
+            <button data-id="find-room" onClick={leaveRoom}>
               Find another room
             </button>
           </div>

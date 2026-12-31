@@ -27,6 +27,8 @@ export type StageAdapter = {
   lighting?: import("./dmx").DmxState;
   /** Local display credit while the DJ uses Now playing. */
   soloDj?: string;
+  /** How many decks the DJ has in view. */
+  lanes?: number;
   /** Who is on stage in this session. */
   djs?: import("./dj-tile").StageDj[];
   /** Only the public room approved by the most recent manual Take. */

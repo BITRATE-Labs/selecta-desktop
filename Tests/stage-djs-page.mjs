@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import { browser } from "../web/cdp.mjs";
 import { beatFrames, demoPacket, fakeBins } from "../src/stage-demo.ts";
+import { streamDjs } from "../src/stage-layout.ts";
 import { streamLayout } from "../src/stream-layout.ts";
 import { casts, logos } from "./dj-logos.mjs";
 
@@ -25,8 +26,7 @@ const csp = /const CSP: &str = "([^"]+)"/.exec(rust)[1];
 const types = { ".js": "text/javascript", ".css": "text/css" };
 const layout = {
   ...streamLayout,
-  djs: undefined,
-  zones: streamLayout.zones.filter((z) => z.content !== "djs"),
+  zones: [...streamLayout.zones, streamDjs],
 };
 let revision = 1;
 let djs = casts.logos.slice(0, 2);

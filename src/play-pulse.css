@@ -1,48 +1,24 @@
-/* The corner is the state: square when stopped, as round as it gets while
-   playing. The ring, the dark face and the light all take it from here. */
+/* One small corner, stopped or playing. The ring, the dark face and the light
+   all take it from here. */
 @property --corner {
   syntax: "<length>";
   inherits: true;
   initial-value: 0px;
 }
 .instruments .play {
-  --round: calc(var(--ring) / 2);
-  --square: calc(var(--ring) * 0.28);
-  --corner: var(--square);
+  --corner: 4px;
   isolation: isolate;
 }
 .deck .instruments .transport .playRing.play {
   border-radius: var(--corner);
 }
-.transport:not([data-transport="traditional"]) > .play {
-  --round: min(50cqw, 34cqh);
-  --square: 6px;
-}
-.transport[data-transport="minimal"] > .play {
-  --round: min(50cqw, 50cqh - 2px);
-}
-.instruments .play:enabled:hover {
-  --corner: calc(var(--square) * 0.7 + var(--round) * 0.3);
-}
-.instruments .play.lit {
-  --corner: var(--round);
-}
-.instruments .play.lit:enabled:hover {
-  --corner: calc(var(--square) * 0.3 + var(--round) * 0.7);
-}
-/* The one gradient in the app: the face darkens toward the icon, and lets
-   some of the light through at its edge. */
+/* One green button with a slightly deeper well, and the light round its edge. */
 .play.lit::after {
   content: "";
   position: absolute;
   inset: clamp(1px, 5cqw, 4px);
-  border-radius: calc(var(--corner) - 2px - clamp(1px, 5cqw, 4px));
-  background: radial-gradient(
-    closest-side,
-    #04100b 40%,
-    #07281de0 68%,
-    #1a7a5480
-  );
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--light) 84%, #06170f);
   pointer-events: none;
 }
 .play > svg,
@@ -84,7 +60,7 @@
     overflow: hidden;
     container-type: size;
     pointer-events: none;
-    background: #38b37e;
+    background: var(--light);
     animation: playLight 140ms ease-out;
   }
   /* Half a lap of light, painted once. Its straight side runs through the

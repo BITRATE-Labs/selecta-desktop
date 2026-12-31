@@ -92,7 +92,7 @@ export const midiNames: Record<string, string> = {
   elapsed: "Elapsed time",
   remaining: "Remaining time",
   syncmaster: "Tempo source",
-  reset: "Lock tempo fader at zero",
+  reset: "Tempo reset",
   range: "Tempo range",
   keysync: "Key Sync",
   keyreset: "Reset key",

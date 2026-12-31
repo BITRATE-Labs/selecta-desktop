@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import console from "node:console";
 import { setTimeout as delay } from "node:timers/promises";
 import { mock } from "./fake-desk.mjs";
+import { controls } from "../web/cdp.mjs";
 import { openDesk } from "./view-fixture.mjs";
 
 const desk = await openDesk("auto-panes");
 const { e, size, shot, until, navigate, install, edge, dispose } = desk;
+const press = controls(edge.page).click;
 const by = (id) => `document.querySelector('[data-id="${id}"]')`;
 const click = (id) => e(`${by(id)}.click()`);
 const pane = (n) => `document.querySelector('[data-pane="${n}"]')`;
@@ -180,6 +182,11 @@ try {
   await delay(200);
   assert.equal(await panes(), "012");
   await shot("panes-by-hand");
+  // The button that opened the list closes it.
+  for (const open of [false, true]) {
+    await press('[data-id="panes-fit"]');
+    assert.equal(await e("!!document.querySelector('.panePicker')"), open);
+  }
   await click("show-pane-0");
   await delay(200);
   assert.equal(await panes(), "12");

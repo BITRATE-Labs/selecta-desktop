@@ -236,6 +236,8 @@ export type Deck = {
   /** Off the beat by hand, tempo still matched. */
   loose?: boolean;
   held_bpm?: number;
+  /** Frames until `held_bpm` is back at the track's own tempo. */
+  returning?: number;
   /** Follows its leader at 2^doubling: -1 for 87 BPM under 174. */
   doubling?: number;
   explicit_sync?: boolean;

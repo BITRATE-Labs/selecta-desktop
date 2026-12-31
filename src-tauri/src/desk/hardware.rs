@@ -498,6 +498,7 @@ impl Desk {
                 self.midi.catch_at_zero(m.side, true)
             }
             Op::Unload => self.midi.catch_at_zero(m.side, false),
+            Op::ResetPitch | Op::TempoLock => self.midi.tempo_returned(m.side),
             Op::Fader if m.input != InputSource::Midi => self.midi.catch_at_zero(m.side, false),
             _ => {}
         }
@@ -534,13 +535,19 @@ impl Desk {
         self.control(Change::new(0, Op::SelectFx, f64::from(selected.index())))
     }
 
-    fn jog_distance(&self, i: usize, d: &Deck, name: &str, x: f64) -> Result<Option<f64>> {
+    fn turn_wheel(&self, i: usize, d: &Deck, name: &str, x: f64) -> Result<()> {
         if name == "bend" && d.jog.touch {
             self.control(Change::new(i, Op::LetGo, 0.).on(d))?;
         }
         let platter = !d.playing || (name == "wheel" && d.jog.touch);
         let jog = self.midi.prefs().jog;
-        Ok(self.pads.lock().turn_filters[i].motion(Instant::now(), jog, platter, x))
+        let turn = self.pads.lock().turn_filters[i].motion(Instant::now(), jog, platter, x);
+        let Some((distance, glide)) = turn else {
+            return Ok(());
+        };
+        let mut m = Change::new(i, Op::Wheel, distance).on(d);
+        m.glide = Some(glide);
+        self.control(m)
     }
 
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
@@ -772,7 +779,7 @@ impl Desk {
             "needle" => (Op::Seek, x * (d.length - 1) as f64),
             "return" => (Op::Seek, d.marks.cue),
             "drop" => (Op::Seek, d.marks.drop),
-            "reset" => (Op::TempoLock, u8::from(!d.tempo_lock) as f64),
+            "reset" => (Op::TempoLock, u8::from(!d.tempo_locked(i)) as f64),
             "range" => (Op::Range, next_tempo_range(d.range)),
             // The same selection as clicking Master on the desk. A second
             // press must not promote a different (possibly silent) deck.
@@ -810,12 +817,7 @@ impl Desk {
                 self.pads.lock().turn_filters[i] = Default::default();
                 (Op::Touch, if g.down { 1. } else { 0. })
             }
-            "wheel" | "bend" => {
-                let Some(distance) = self.jog_distance(i, &d, name, x)? else {
-                    return Ok(());
-                };
-                (Op::Wheel, distance)
-            }
+            "wheel" | "bend" => return self.turn_wheel(i, &d, name, x),
             "scan" => (
                 Op::Seek,
                 (d.pos + x * beat(d.marks.bpm) * 0.125).clamp(0., (d.length as f64 - 1.).max(0.)),

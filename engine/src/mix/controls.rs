@@ -3,6 +3,9 @@
 use super::*;
 use Op::*;
 
+/// Reset and Lock with this value take the deck off Sync and glide to zero.
+pub const TEMPO_RESET: f64 = 2.;
+
 struct CueLanding {
     pos: f64,
     playing: bool,
@@ -83,6 +86,11 @@ impl Board {
 
     fn check_gesture(&self, who: Actor, m: &Change) -> Result<()> {
         ensure!(!m.rim_only || m.op == Wheel, "Expected a jog wheel move");
+        ensure!(
+            m.glide
+                .is_none_or(|n| (GLIDE..=MAX_GLIDE).contains(&u32::from(n))),
+            "Invalid wheel timing"
+        );
         ensure!(
             m.destination.is_none_or(|j| m.replaces_partner()
                 && m.partner.is_some()
@@ -475,6 +483,9 @@ impl Board {
             Sync => return self.set_sync(*m),
             TempoMaster => return self.choose_master(i, m.value != 0.),
             Grid => self.correct_grid(m)?,
+            // Earlier takes had other values here and stepped in one sample.
+            ResetPitch if m.value == TEMPO_RESET => self.reset_tempo(i, false),
+            TempoLock if m.value == TEMPO_RESET => self.reset_tempo(i, true),
             _ => d.trigger(who, m, linked, landing)?,
         }
         if m.op == Wheel && linked {
@@ -543,12 +554,12 @@ impl Deck {
     }
 
     /// Loading or ejecting clears the transport, keeping only the strip
-    /// and the deck's tempo-fader lock.
+    /// and, in earlier takes, the deck's tempo-fader lock.
     fn vacated(&self, rev: u64) -> Self {
         Self {
             rev,
             assign: self.assign,
-            tempo_lock: self.tempo_lock,
+            tempo_lock: self.old_tempo_lock(),
             fader: self.fader,
             trim: self.trim,
             low: self.low,
@@ -726,7 +737,13 @@ impl Deck {
             Transpose | Keyboard | PadFx => return self.note(m.op, x),
             EndScrub | ScrubTo => return self.drag(m),
             Wheel | Scrub | Touch | Reverse | Slip | LetGo => {
-                return self.wheel(m.op, x, m.jog_breaks_sync.is_some());
+                // Earlier takes had 10 ms, then 25 ms for every report.
+                let old = if m.jog_breaks_sync.is_some() {
+                    GLIDE
+                } else {
+                    480
+                };
+                return self.wheel(m.op, x, m.glide.map_or(old, u32::from));
             }
             LoopIn | LoopOut | ResizeLoop => return self.loop_edge(m.op, x, snap),
             CueLoop | Loop => return self.loop_control(m),
@@ -795,7 +812,7 @@ impl Deck {
             self.pos = at as f64;
         }
         if self.jog.pointer {
-            self.wheel(LetGo, 0., false)?;
+            self.wheel(LetGo, 0., 0)?;
         }
         Ok(())
     }
@@ -814,7 +831,7 @@ impl Deck {
             return self.pointer_target(x, p);
         }
         let speed = if x < self.pos { -1. } else { 1. };
-        self.wheel(Scrub, speed, false)?;
+        self.wheel(Scrub, speed, 0)?;
         self.pos = x;
         Ok(())
     }

@@ -279,11 +279,9 @@ try {
       await inline(true);
       await click(A, ".room header button");
       await until(A, "!!document.querySelector('.home')");
-      // Previously shared radio fragments still start by themselves.
-      await load(A, "#listen=" + short);
-      await live(A, 30000);
-      await click(A, ".room header button");
-      await until(A, "!!document.querySelector('.home')");
+      // Older listening links open the decks as well.
+      await A.call("Page.navigate", { url: origin + "/#listen=" + short });
+      await until(A, "location.pathname === '/app'");
       await load(A);
     },
   );
@@ -347,7 +345,10 @@ try {
     const from = hostLog.length;
     const t = Date.now();
     await click(A, "[data-id=listen-react]");
-    await until(A, "!!document.querySelector('.listenerPicker:popover-open')");
+    await until(
+      A,
+      "!!document.querySelector('.listenerPicker:popover-open [data-id=react-fire]')",
+    );
     await click(A, "[data-id=react-fire]");
     await until(A, "!document.querySelector('.listenerPicker:popover-open')");
     const line = await hostLine(/^REACTED Fire\s*$/, 20000, from);
@@ -370,6 +371,7 @@ try {
       await click(A, "[data-id=react-deck-0]");
       if (await A.evaluate("!!document.querySelector('.djMessages')"))
         throw Error("Listener has DJ message controls");
+      await until(A, "!!document.querySelector('[data-id=react-heart]')");
       await click(A, "[data-id=react-heart]");
       await hostLine(/^DECK_REACTION 0 Heart\s*$/, 20000, beforeDeck);
       await until(
@@ -420,15 +422,15 @@ try {
   );
   await step("asking again at once explains the wait", async () => {
     await click(A, "[data-id=request-play]");
-    await until(A, has("Please wait a minute"));
+    await until(A, has("Please wait before asking again"));
     await A.shot("07-request-cooldown");
   });
   await step("reactions off hides the picker", async () => {
     say("reactions off");
-    await until(A, "!document.querySelector('[data-id=react-fire]')");
+    await until(A, "!document.querySelector('[data-id=listen-react]')");
     await A.shot("08-reactions-off");
     say("reactions on");
-    await until(A, "!!document.querySelector('[data-id=react-fire]')");
+    await until(A, "!!document.querySelector('[data-id=listen-react]')");
   });
   await step("join a private room by code in a second tab", async () => {
     const B = await edge.open();

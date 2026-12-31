@@ -60,7 +60,6 @@ function clean(
     name: "Shared layout",
     size: scene.size,
     ...(parsed.streamPreset && { streamPreset: true }),
-    ...(scene.djs === true && { djs: true as const }),
     ...(parsed.shaderLogo === false && { shaderLogo: false }),
     ...(parsed.cornerMark === false && { cornerMark: false as const }),
     background: scene.background,
