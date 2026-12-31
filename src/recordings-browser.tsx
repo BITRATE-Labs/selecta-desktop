@@ -13,6 +13,7 @@ import { ClipEditor } from "./clip-editor";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { type Snapshot, type Take, send, complain, timeLabel } from "./api";
 import { lineOn, micOn } from "./asio-rules";
+import { memorySize } from "./load-meter";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import {
@@ -109,12 +110,14 @@ function RecordingsHeading({
   view,
   show,
   counts,
+  bytes,
   folder,
 }: {
   recordings: Snapshot["recordings"];
   view: View;
   show: (view: View) => void;
   counts?: Record<View, number>;
+  bytes: number;
   folder: (action: "choose" | "default") => Promise<void>;
 }) {
   return (
@@ -138,6 +141,11 @@ function RecordingsHeading({
         <div className="takesFolder">
           <Icon name="folder" size={14} />
           <small data-hint-clip>{recordings.folder}</small>
+          {bytes > 0 && (
+            <span className="takesSize">
+              {memorySize(Math.ceil(bytes / 2 ** 20))}
+            </span>
+          )}
           <button
             data-id="takes-folder"
             aria-label="Change… folder for new recordings"
@@ -262,6 +270,7 @@ export function Takes({
   const [pending, confirm] = useState<Pending>();
   const [error, warn] = useState("");
   const [busy, working] = useState(false);
+  const [saving, save] = useState(false);
 
   const play = playback(s);
   const { shared, current, started, music } = play;
@@ -321,6 +330,13 @@ export function Takes({
     clip: (name, at) => cut({ name, at }),
     soundcloud,
     mark: (take, set) => void mark(take, set),
+    wav: (key) => {
+      warn("");
+      save(true);
+      void send("recordings", { action: "wav", key })
+        .catch((e) => warn(String(e)))
+        .finally(() => save(false));
+    },
     reveal: (key) =>
       void send("recordings", { action: "reveal", key }).catch(complain),
   };
@@ -335,6 +351,7 @@ export function Takes({
       soundcloud: (take) => latest.current.soundcloud(take),
       mark: (take, set) => latest.current.mark(take, set),
       reveal: (name) => latest.current.reveal(name),
+      wav: (name) => latest.current.wav(name),
     }),
     [],
   );
@@ -345,6 +362,16 @@ export function Takes({
         Sets: rows.filter((r) => inSets(labelFor(labels, r))).length,
       },
     [rows, labels],
+  );
+  // Only what is in the folder shown above.
+  const bytes = useMemo(
+    () =>
+      (rows ?? [])
+        .filter(
+          (r) => r.folder.slice(0, -r.name.length - 1) === s.recordings?.folder,
+        )
+        .reduce((sum, r) => sum + (r.bytes ?? 0), 0),
+    [rows, s.recordings?.folder],
   );
   if (publish)
     return (
@@ -377,6 +404,7 @@ export function Takes({
             view={view}
             show={show}
             counts={counts}
+            bytes={bytes}
             folder={folder}
           />
         ) : undefined
@@ -387,6 +415,7 @@ export function Takes({
           {error}
         </p>
       )}
+      {saving && <p role="status">Saving WAV…</p>}
       {busy ? (
         <Empty state="busy" name="Opening recording…" />
       ) : pending ? (

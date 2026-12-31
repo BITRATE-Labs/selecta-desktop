@@ -584,7 +584,7 @@ fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
     }
     desk.recordings.place(
         folder.parent().unwrap(),
-        (1 << 30) + 444_000 * 60 * 30 + 1000,
+        (1 << 30) + 399_000 * 60 * 30 + 1000,
     );
     let v = until("full drive", &|v| {
         v.as_array()

@@ -3587,6 +3587,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "crossbeam-channel",
+ "flate2",
  "hex",
  "hound",
  "opus-decoder",

@@ -22,7 +22,7 @@ impl Desk {
     }
 
     /// Every recording by name, from the same folders as `take_dir`.
-    fn take_dirs(&self) -> Result<BTreeMap<String, PathBuf>> {
+    pub(in crate::desk) fn take_dirs(&self) -> Result<BTreeMap<String, PathBuf>> {
         let mut found = BTreeMap::new();
         if self.has_example() {
             found.insert("example".to_owned(), self.app_dir.join("Example"));
@@ -54,7 +54,8 @@ impl Desk {
             if open.as_ref() != Some(&dir)
                 && let Ok(info) = takes::listed(&dir)
             {
-                found.push((key, dir, info));
+                let bytes = takes::bytes(&dir);
+                found.push((key, dir, info, bytes));
             }
         }
         // Saves and background work hold the library for a while at a time.
@@ -62,10 +63,10 @@ impl Desk {
         let data = self.data.lock();
         let mut result: Vec<_> = found
             .into_iter()
-            .map(|(key, dir, info)| {
+            .map(|(key, dir, info, bytes)| {
                 let favorite = data.favorites.get(&key);
                 let flags = data.flags(&key, info.frames);
-                json!({"name":key,"info":info,"favorite":favorite,"flags":flags,"folder":dir})
+                json!({"name":key,"info":info,"favorite":favorite,"flags":flags,"folder":dir,"bytes":bytes})
             })
             .collect();
         drop(data);

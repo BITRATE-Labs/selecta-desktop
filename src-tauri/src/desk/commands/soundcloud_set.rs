@@ -93,7 +93,9 @@ impl Recording {
         if info.wav {
             let path = directory.join("master.wav");
             ensure!(
-                path.symlink_metadata().is_ok_and(|m| m.is_file()),
+                [&path, &path.with_extension("flac")]
+                    .iter()
+                    .any(|p| p.symlink_metadata().is_ok_and(|m| m.is_file())),
                 "The recorded master is missing."
             );
             return excerpt::RecordingAudio::from_path(&path, info.frames).map_err(|_| {

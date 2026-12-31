@@ -130,7 +130,7 @@ fn twelve_silent_hours_started_by_hand_cost_a_few_kilobytes() {
     let mut rec = live.recorder.take().unwrap();
     let silence = [Output::default(); BLOCK];
     let frames = 12 * 60 * MINUTE;
-    let before = size(&folder, "levels.jsonl");
+    let before = size(&folder, "levels.jsonl.gz");
     for _ in 0..frames / BLOCK as u64 {
         rec.block(Row::start(&live.mix, BLOCK), &silence);
         live.mix.frame += BLOCK as u64;
@@ -704,7 +704,8 @@ fn every_saved_take_opens() {
                 opened += 1;
                 let text = |r: &Row| serde_json::to_vec(r).unwrap().len() as u64 + 1;
                 let after: u64 = h.rows.iter().map(text).sum();
-                let before = fs::metadata(root.join("levels.jsonl")).unwrap().len();
+                let mut levels = open_log(&root, "levels.jsonl", u64::MAX).unwrap();
+                let before = std::io::copy(&mut levels, &mut std::io::sink()).unwrap();
                 println!(
                     "{name} v{} {:.0} min, {} passages, levels {:.0} -> {:.0} MB/h, {:.1} s",
                     info.version,

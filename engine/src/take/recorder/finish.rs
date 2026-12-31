@@ -124,7 +124,9 @@ impl WriterStats {
 fn save_room(root: &Path, notes: &RoomNotes, previews: &HashMap<Id, Vec<[u8; 4]>>) -> Result<()> {
     if !notes.people.is_empty() || !notes.phrases.is_empty() {
         fs::write(root.join("room.json"), serde_json::to_vec_pretty(notes)?)?;
-        fs::write(root.join("overviews.json"), serde_json::to_vec(previews)?)?;
+        let mut file = create_log(&root.join("overviews.json.gz"))?;
+        serde_json::to_writer(&mut file, previews)?;
+        end_log(file)?;
     }
     Ok(())
 }

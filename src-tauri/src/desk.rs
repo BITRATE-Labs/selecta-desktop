@@ -62,6 +62,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+pub(crate) use takes::packing::run as pack_recordings;
 
 fn stop_worker(stop: &AtomicBool, task: &mut Option<std::thread::JoinHandle<()>>) {
     stop.store(true, Ordering::Release);
@@ -224,6 +225,7 @@ pub struct Desk {
     _writer: fs::File,
     stems: stems::Jobs,
     recordings: takes::Recordings,
+    packing: Arc<takes::packing::Packing>,
     preload: preload::Queue,
     health: health::Health,
     obs: Mutex<Option<obs::Link>>,

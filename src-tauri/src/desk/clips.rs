@@ -4,7 +4,7 @@ mod clipboard;
 use super::*;
 use crossbeam_channel::{Sender, TrySendError, bounded};
 use excerpt::{ClipPlayer, RecordingAudio, Selection, recording_grid};
-use std::{fs::File, sync::Weak, time::Duration};
+use std::{sync::Weak, time::Duration};
 
 pub(super) struct SelectionSource {
     id: u64,
@@ -87,7 +87,7 @@ impl Desk {
             });
             if marks.is_none() && info.replay && sources.is_none() {
                 // Reading only the control log keeps the recordings list light.
-                if let Ok(moves) = File::open(dir.join("moves.jsonl")) {
+                if let Ok(moves) = open_log(&dir, "moves.jsonl", u64::MAX) {
                     use std::io::{BufRead, BufReader};
                     for line in BufReader::new(moves).lines().map_while(Result::ok) {
                         let Ok(e) = serde_json::from_str::<Event>(&line) else {

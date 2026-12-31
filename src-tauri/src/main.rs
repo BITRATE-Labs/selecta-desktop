@@ -502,10 +502,18 @@ fn start_agent_handoff(desk: &Arc<Desk>) -> anyhow::Result<()> {
             while let Some(desk) = weak.upgrade() {
                 desk.agent_handoff();
                 desk.watch_recording();
+                desk.watch_packing();
                 drop(desk);
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         })?;
+    // An exercise reads its recordings as they were written.
+    if desk.qa.is_empty() {
+        let weak = Arc::downgrade(desk);
+        std::thread::Builder::new()
+            .name("take-packer".into())
+            .spawn(move || desk::pack_recordings(weak))?;
+    }
     Ok(())
 }
 
