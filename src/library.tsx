@@ -42,7 +42,9 @@ import {
   useSavePanes,
   describePane,
 } from "./library-state";
-import { type PaneApi, usePreview } from "./library-pane-model";
+import { type PaneApi, resolveSource, usePreview } from "./library-pane-model";
+import { historyKey } from "./history-library";
+import { linkSource, type Provider } from "./library-catalog";
 import { WindowPane } from "./library-pane";
 import { AutoPanes } from "./pane-picker";
 import { touchPane, useAutoPanes } from "./use-auto-panes";
@@ -55,10 +57,24 @@ const sourceNames = new Map([
   ["mixes", "Favorite mixes"],
   ["hidden", "Hidden"],
   ["all", "All tracks"],
-  ["local", "Local"],
-  ["demo", "Practice"],
+  ["local", "My tracks"],
+  ["demo", "Demo crate"],
+  ["vault", "Vault"],
   ["beatport", "Beatport"],
 ]);
+
+/** As the playlist tree calls it. */
+function sourceName(source: string, catalog: ReturnType<typeof libraryIndex>) {
+  const name = catalog.byList.get(source)?.name ?? sourceNames.get(source);
+  if (name) return name;
+  if (historyKey(source)) return "History";
+  if (source.startsWith("room:")) return "Shared playlist";
+  if (catalog.hasSource(source))
+    return source.endsWith("missing")
+      ? "Unavailable"
+      : "All " + linkSource(source as Provider).name;
+  return source.split(/[\\/]/).findLast(Boolean) ?? source;
+}
 
 export type BrowserApi = Omit<
   PaneApi,
@@ -376,9 +392,10 @@ export const Browser = memo(function Browser({
     const far = elsewhere.get(pane.source);
     const name =
       (far?.key === "all" ? far.name : far?.title) ??
-      catalog.byList.get(pane.source)?.name ??
-      sourceNames.get(pane.source) ??
-      pane.source;
+      sourceName(
+        resolveSource({ lib, catalog }, pane, pane.source === "vault"),
+        catalog,
+      );
     return describePane(pane, name);
   }
   function adjust(i: number, value: number) {

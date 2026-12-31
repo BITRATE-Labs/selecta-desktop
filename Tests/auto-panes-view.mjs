@@ -178,6 +178,12 @@ try {
   // Panes chosen by hand belong to that size, also after a restart.
   await resize(1920, 1080);
   await click("panes-fit");
+  assert.deepEqual(
+    await e(
+      `[...document.querySelectorAll(".panePicker span")].map(s=>s.textContent)`,
+    ),
+    ["All tracks", "Friday night · night", "All tracks", "All tracks"],
+  );
   await click("show-pane-2");
   await delay(200);
   assert.equal(await panes(), "012");
