@@ -385,11 +385,19 @@ function later(a, decks) {
 }
 test("past the last marker the next bar line will do", () => {
   const decks = [playing("a", -10), source("b")];
-  const result = plan(later(blend, decks), decks);
+  const offer = later(blend, decks);
+  // The answer and the DJ's yes take a while.
+  decks[0].deck.pos += 10 * hz;
+  const result = plan(offer, decks);
   together(result, decks, { 1: decks[1].drop });
   const bars = (result.zero - decks[0].deck.marks.grid) / barsOf(174, 1);
   assert.ok(Math.abs(bars - Math.round(bars)) < 0.001, "On a bar line");
-  assert.ok(result.startsAtBar - barAt(result, decks[0].deck.pos) < 5);
+  assert.ok(result.startsAtBar - barAt(result, decks[0].deck.pos) < 9);
+  // Near the end a closer point is better than none.
+  const ending = [playing("a", -106), source("b")];
+  const short = { ...blend, decks: [{ deck: 1 }, { deck: 2 }] };
+  short.moves = [move(2, "fader", 1, -8, 8)];
+  assert.ok(plan(later(short, ending), ending));
   refused(
     () => plan(blend, [playing("a", -100), source("b")]),
     /ends too soon.*another track\.$/,

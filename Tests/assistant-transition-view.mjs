@@ -22,7 +22,7 @@ const setup =
   board.tempo_master=null;
   window.rate=1;
   [["Alpha",174,32],["Bravo",172,40],["Charlie",174,20.25],["Delta",174,32]].forEach(([name,bpm,lead],i)=>{
-    const t=songs[10+i],drop=Math.round(1234+lead*bar(bpm));
+    const t=songs[10+i],drop=Math.round(1234+lead*bar(bpm))+(i===1&&ask.has("offbeat")?7000:0);
     Object.assign(t,{title:"Plan "+name,primary_drop:drop,marks:{bpm,grid:1234,cue:0,drop}});
     t.phrases=[{at:drop,kind:"drop",origin:"manual"},{at:drop+Math.round(32*bar(bpm)),kind:"phrase",origin:"manual"}];
   });
@@ -31,9 +31,9 @@ const setup =
   window.hold="";
   const held=[];
   window.holding=()=>held.length;
-  window.release=()=>{hold="";held.splice(0).forEach(go=>go());};
+  window.release=(kind,next="")=>{hold=next;for(const h of held.splice(0))if(!kind||h.kind===kind)h.go();else held.push(h);};
   const gate=async(kind,answer)=>{
-    if(hold===kind)await new Promise(go=>held.push(go));
+    if(hold===kind)await new Promise(go=>held.push({kind,go}));
     return answer;
   };
   // What only the analysis knows. The library row and the deck show it later.
@@ -42,6 +42,13 @@ const setup =
     facts[t.id]={primary_drop:t.primary_drop,phrases:t.phrases};
     t.marks={...t.marks,drop:0};delete t.primary_drop;delete t.phrases;
   });
+  // Bravo was imported with a drop. Its measured beats are 62 ms later.
+  const imported=ask.has("imported")?songs[11]:undefined,measured=4234;
+  if(imported){
+    imported.meta={SelectaGridSource:"provider"};
+    imported.marks={...imported.marks,drop:facts[imported.id].primary_drop};
+  }
+  const shift=d=>d.marks.grid-1234;
   const shown=window.showFile;
   window.showFile=id=>({...shown(id),...facts[id]});
   const status=window.mixer={state:"idle",revision:0,finished:0,total:0};
@@ -96,7 +103,26 @@ const setup =
     snap.token++;
   },16);
   // Bars from each playing deck to its own drop.
-  window.ahead=()=>decks.slice(0,4).map(d=>d.playing?(d.marks.drop-d.pos)/bar(d.marks.bpm):null);
+  const dropOf=d=>facts[d.id]?facts[d.id].primary_drop+shift(d):d.marks.drop;
+  window.ahead=()=>decks.slice(0,4).map(d=>d.playing?(dropOf(d)-d.pos)/bar(d.marks.bpm):null);
+  // What the deck finds for the grid it has now.
+  function measure({side,id}){
+    const d=decks[side],{phrases,primary_drop}=showFile(id),by=facts[id]?shift(d):0;
+    return {
+      phrases:(phrases??[]).map(p=>({...p,at:p.at+by})),
+      primary_drop:primary_drop==null?primary_drop:primary_drop+by,
+      onGrid:true,
+      analysis:id===imported?.id?{grid:measured,bpm:d.marks.bpm,recommended:true}:null,
+    };
+  }
+  function regrid({side,id,rev,marks}){
+    const d=decks[side];
+    if(d.id!==id||d.rev!==rev||d.playing)throw Error("Stale edit");
+    if(guards(side))stop("takeover");
+    songs.find(t=>t.id===id).marks=d.marks={...d.marks,...marks};
+    snap.token++;
+    return null;
+  }
   function install(r){
     if(!r.approved||r.revision!==status.revision)throw Error("Stale plan");
     const {reference,steps,launch=[],cues=[]}=structuredClone(r);
@@ -104,6 +130,7 @@ const setup =
     const ref=current(reference);
     if(!ref.playing&&!launch.some(t=>t.side===reference.side))throw Error("Choose a running reference deck");
     launch.forEach(t=>{if(current(t).playing)throw Error("A deck in the start changed");});
+    for(const {side,...set} of r.levels)if(Object.entries(set).some(([k,v])=>Math.abs(decks[side][k]-v)>0.0001))throw Error("A planned level changed");
     const old=plans.at(-1);
     const seen=new Map();
     for(const s of [...steps].sort((a,b)=>a.start-b.start)){
@@ -169,9 +196,14 @@ const setup =
       else if(r.renew===status.revision&&sheet)sheet.until=performance.now()+12000;
       return {...status};
     }
+    if(r.cmd==="edit"&&r.automatic)return regrid(r);
+    if(r.cmd==="analysis"&&!r.library){
+      await gate("measure"+(r.side+1));
+      return measure(r);
+    }
     if(r.cmd==="analysis"&&r.library)return gate("analysis",await original(cmd,a));
     if(r.op==="assistant_plan"){
-      try{return await gate("plan",install(r));}catch(error){window.broke=String(error);throw error;}
+      try{await gate("sheet");return await gate("plan",install(r));}catch(error){window.broke=String(error);throw error;}
     }
     if(r.op!=="assistant_moves")return original(cmd,a);
     if(!r.approved||(r.revision!=null&&r.revision!==status.revision))throw Error("Stale move");
@@ -430,7 +462,7 @@ try {
     ],
   });
   const live =
-    "empty(1,2,3);on(0,10,songs[10].primary_drop-26*240*48000/174);decks[0].playing=true;decks[0].pitch=-1";
+    "empty(1,2,3);on(0,10,1234+6*240*48000/174);decks[0].playing=true;decks[0].pitch=-1";
   await prepare(live);
   ({ log, result } = await ask(
     "bring in bravo",
@@ -579,6 +611,64 @@ try {
   assert.equal(result.error, undefined, result.error);
   assert.equal(log.at(-1), "plan 12/2/5");
 
+  // The desk corrects the grid of deck 2 as it loads. The plan uses the new one.
+  await prepare("empty(0,1,2,3)", undefined, "&bare&imported");
+  ({ log, result } = await ask(
+    "triple now",
+    transition({ action: "start", ...triple() }),
+  ));
+  assert.equal(result.error, undefined, result.error);
+  assert.equal(log.filter((l) => l.startsWith("plan")).length, 1);
+  assert.equal(await e("snap.view.board.decks[1].marks.grid"), 4234);
+  await e("rate=6;0");
+  await until("snap.view.board.decks[2].playing");
+  await together(3);
+  assert.equal(await e("mixer.state"), "running");
+
+  // The DJ has just loaded deck 2 and its grid is still being checked.
+  await prepare(
+    'hold="measure2";empty(2,3);on(0,10,1234+6*240*48000/174);on(1,11,0);decks[0].playing=true;decks[1].starts=0',
+    undefined,
+    "&bare&imported",
+  );
+  await ask("plan it", transition({ action: "plan", ...join() }));
+  await click(play);
+  await until("holding()>0");
+  await delay(600);
+  assert.equal(await now(), "Starting…");
+  assert.equal(await e("plans.length"), 0);
+  await e("release()");
+  await says("deck 2 in at −16");
+  assert.equal(await e("snap.view.board.decks[1].marks.grid"), 4234);
+  await e("rate=6;0");
+  await together(2);
+  assert.equal(await e("mixer.state"), "running");
+  assert.equal(await e("plans.length"), 1);
+
+  // The desk checks deck 2 once more while it is cued.
+  await prepare(
+    "empty(1,2,3);on(0,10,1234+6*240*48000/174);decks[0].playing=true",
+    undefined,
+    "&bare&imported",
+  );
+  await ask("plan it", transition({ action: "plan", ...join() }));
+  await e('hold="pitch";0');
+  await click(play);
+  await until("holding()===1");
+  await e(
+    'hold="measure2";{const {id,rev}=snap.view.board.decks[1];__TAURI_INTERNALS__.invoke("request",{req:{cmd:"edit",automatic:true,side:1,id,rev,marks:{grid:5234}}})};0',
+  );
+  await until("holding()===2");
+  await e('release("pitch")');
+  await delay(600);
+  assert.equal(await now(), "Starting…");
+  assert.equal(await e("plans.length"), 0);
+  await e("release()");
+  await says("deck 2 in at −16");
+  await e("rate=6;0");
+  await together(2);
+  assert.equal(await e("mixer.state"), "running");
+
   // Fresh decks follow a paused one at another tempo. They get their own back.
   for (const bpm of [170, 128]) {
     await prepare(
@@ -685,27 +775,99 @@ try {
   assert.equal(await e("snap.view.board.decks.some(d=>d.playing)"), false);
   assert.match(await now(), /^The start was stopped/);
 
-  // The DJ stops the music while the deck that joins it loads.
+  // The DJ turns an EQ or stops the music while the deck that joins it loads.
+  for (const change of ["high=0.8", "playing=false"]) {
+    await prepare(live);
+    await e('hold="load";0');
+    await send(
+      "bring in bravo",
+      `${find},${transition({ action: "start", ...join() })}${end}`,
+    );
+    await until("holding()===1");
+    await e(`snap.view.board.decks[0].${change};0`);
+    await delay(150);
+    await e("release()");
+    assert.match(
+      (await answered()).error,
+      /^Deck 1 changed before the start\..*Deck 2: Plan Bravo.*, paused\.$/,
+    );
+    assert.equal(await e("plans.length"), 0);
+  }
+  await quiet();
+
+  // The same between the click on Start and the end of the reading.
   await prepare(live);
-  await e('hold="load";0');
-  await send(
-    "bring in bravo",
-    `${find},${transition({ action: "start", ...join() })}${end}`,
-  );
+  await ask("plan it", transition({ action: "plan", ...join() }));
+  await e('hold="analysis";0');
+  await click(play);
   await until("holding()===1");
-  await e("snap.view.board.decks[0].playing=false;0");
+  await e("snap.view.board.decks[0].high=0.8;0");
   await delay(150);
   await e("release()");
-  assert.match(
-    (await answered()).error,
-    /^Deck 1 changed before the start\..*Deck 2: Plan Bravo.*, paused\.$/,
+  await says("Deck 1 changed before the start. You have control.");
+
+  // The music stopped after the plan was made. Deck 2 still fades in from 0.
+  await prepare(live);
+  await ask("plan it", transition({ action: "plan", ...join() }));
+  await e("snap.view.board.decks[0].playing=false;0");
+  await delay(150);
+  await click(play);
+  await together(2);
+  assert.equal((await levels())[1][1], 0);
+  const [rise] = await e(
+    'plans[0].steps.filter(s=>s.deck.side===1&&s.control==="fader")',
   );
-  await quiet();
+  assert.deepEqual([rise.from, rise.to], [0, 1]);
+
+  // A hand on a level of deck 2 after it was set, up to the last moment.
+  for (const [kind, error] of [
+    ["measure2", /^Deck 2 changed before the start\. You have control\./],
+    ["sheet", /^The desk refused the plan\./],
+  ]) {
+    await prepare(live, undefined, "&bare");
+    await ask("plan it", transition({ action: "plan", ...join() }));
+    await e('hold="pitch";0');
+    await click(play);
+    await until("holding()===1");
+    await e(`hold="${kind}";0`);
+    if (kind === "measure2") {
+      await e(
+        "{const d=snap.view.board.decks[1];d.marks={...d.marks,grid:1237};}snap.token++;0",
+      );
+      await until("holding()===2");
+    }
+    await e(`release("pitch","${kind}")`);
+    await delay(300);
+    assert.equal(await e("holding()"), 1);
+    await e("snap.view.board.decks[1].low=0.4;0");
+    await delay(150);
+    await e("release()");
+    await until(`/${error.source}/.test(${q(line)}?.textContent)`);
+    assert.equal(await e("plans.length"), 0);
+  }
+
+  // A start that was refused keeps its fade when the music stops meanwhile.
+  await prepare(live + ";on(1,0,48000)");
+  ({ result } = await ask(
+    "bring in bravo",
+    transition({ action: "start", ...join() }),
+  ));
+  assert.match(result.error, /add replace:true/);
+  await e("snap.view.board.decks[0].playing=false;0");
+  await delay(150);
+  ({ result } = await ask(
+    "yes",
+    transition({ action: "start", replace: true }),
+  ));
+  assert.equal(result.error, undefined, result.error);
+  await together(2);
+  assert.equal((await levels())[1][1], 0);
 
   // Drops that don't meet on a beat: Tempo Sync would move the playing deck.
   await prepare(
-    live +
-      ";Object.assign(decks[0],{sync:true,leader:0,pitch:0});songs[11].primary_drop+=7000",
+    live + ";Object.assign(decks[0],{sync:true,leader:0,pitch:0})",
+    undefined,
+    "&offbeat",
   );
   ({ log, result } = await ask(
     "bring in bravo",
@@ -752,6 +914,21 @@ try {
   ));
   assert.match(result.error, /never replaces it/);
   assert.deepEqual(log, []);
+
+  // Until the DJ agrees, the EQ of the playing deck is still theirs to turn.
+  await prepare(live);
+  await choose("ask");
+  await send(
+    "bring in bravo",
+    `${find},${transition({ action: "start", ...join() })}${end}`,
+  );
+  await until("!!" + q(confirm));
+  await e("snap.view.board.decks[0].high=0.8;0");
+  await delay(150);
+  await click(confirm);
+  ({ error: result } = await answered());
+  assert.equal(result, undefined, result);
+  assert.equal(await e("plans.length"), 1);
 
   // Asking first shows the decks, and Cancel leaves them alone.
   await prepare("empty(0,2,3);on(1,0,48000)");

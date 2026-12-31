@@ -10,6 +10,8 @@ import { allowMove, solo, type MixClock } from "./mix-clock";
 import { edit, moves, same, until } from "./play";
 import {
   adjustments,
+  asAsked,
+  asDrawn,
   barAt,
   barLabel,
   describe,
@@ -45,12 +47,15 @@ export type Request = {
   replace: boolean;
   /** Given just now, so it takes the place of the plan that waits. */
   fresh?: boolean;
+  /** The decks when the DJ said yes. Until then their levels may move. */
+  agreed?: Deck[];
 };
 export type Staged = Planned & {
   files: Files;
   before: Deck[];
   consent: Consent;
   fresh?: boolean;
+  agreed?: Deck[];
 };
 
 const sideOf = (p: Part) => (p.deck - 1) as Side;
@@ -96,21 +101,6 @@ const current = (desk: Desk, side: Side): Source => ({
   ...music(desk.read(), side),
   phrases: deckSong(desk, side).phrases,
 });
-/** The desk shows the drop and phrases of a fresh deck a moment later. Its file
- * already has them, for the same grid. */
-function justLoaded(source: Source, { deck, song }: AnalysisFile): Source {
-  const { marks } = source.deck;
-  requireThat(
-    marks.bpm === deck.marks.bpm && marks.grid === deck.marks.grid,
-    `The beatgrid of ${nameOf(song)} changed as it loaded. Start again to use the new one.`,
-  );
-  return {
-    ...source,
-    drop: song.primary_drop ?? undefined,
-    phrases: song.phrases,
-    deck: { ...source.deck, marks: deck.marks },
-  };
-}
 type Look = {
   files: Files;
   /** The files are on their decks now. */
@@ -123,8 +113,7 @@ function sourceOf(desk: Desk, part: Part, { files, loaded }: Look): Source {
     file = files.get(side);
   if (file && !loaded) return fromFile(desk, part, file);
   requireThat(onDeck(desk, part), stale);
-  const live = current(desk, side);
-  const source = file ? justLoaded(live, file) : live;
+  const source = current(desk, side);
   const { deck } = source;
   // A cued deck is taken off Tempo Sync and starts from its own tempo.
   return deck.sync && !deck.playing
@@ -167,7 +156,8 @@ async function readFiles(desk: Desk, shape: Shape): Promise<Files> {
 }
 async function draw(desk: Desk, shape: Shape) {
   const files = await readFiles(desk, shape);
-  return { shape, plan: fit(desk, shape, spare(files), { files }) };
+  const plan = fit(desk, shape, spare(files), { files });
+  return { shape: asDrawn(shape, plan), plan };
 }
 
 // ---- What stands in the way ----
@@ -225,6 +215,8 @@ function checkDesk(desk: Desk, { shape, plan }: Planned) {
   }
   for (const m of plan.draft.steps) allowMove(state, m.deck.side, m.control);
 }
+const changed = (deck: number) =>
+  `Deck ${deck} changed before the start. You have control.`;
 const heardOn = [
   "fader",
   "low",
@@ -239,7 +231,7 @@ const heardOn = [
  * the decks as they are now. */
 function recheck(
   desk: Desk,
-  { shape, before }: { shape: Shape; before: Deck[] },
+  { shape, before, agreed }: Pick<Staged, "shape" | "before" | "agreed">,
   margin: number,
   look: Look,
 ) {
@@ -250,8 +242,10 @@ function recheck(
       same(old, now) &&
         old.starts === now.starts &&
         old.playing === now.playing &&
-        (!old.playing || heardOn.every((key) => old[key] === now[key])),
-      `Deck ${p.deck} changed before the start. You have control.`,
+        (!old.playing ||
+          !agreed ||
+          heardOn.every((key) => agreed[sideOf(p)][key] === now[key])),
+      changed(p.deck),
     );
   }
   const plan = fit(desk, shape, margin, look);
@@ -367,27 +361,50 @@ async function cue(desk: Desk, clock: MixClock, plan: Transition) {
   }
   return actions.filter((a) => a.op === "sync").map((a) => a.side);
 }
-async function install(
-  desk: Desk,
-  clock: MixClock,
-  { shape, files }: Staged,
-  before: Deck[],
-) {
-  const agreed = { shape, before },
-    look = { files, loaded: true };
-  const cued = recheck(desk, agreed, 2, look);
-  const freed = await cue(desk, clock, cued);
-  // The desk has moved on. Late decks may enter later, a launch stays put.
-  const plan = recheck(desk, agreed, 1, { ...look, cued });
-  requireThat(
-    plan.setup.every(
-      (s) =>
-        !plan.draft.launch.some((d) => d.side === s.deck.side) ||
-        !adjustments(s, current(desk, s.deck.side)).length,
-    ),
-    stale,
+/** The desk may still correct the grid of a deck that has not played. Its
+ * phrases appear once that is settled, for the grid it keeps. */
+const settled = (desk: Desk, shape: Shape) =>
+  until(
+    desk,
+    () => {
+      const { s, songs } = desk.read();
+      return shape.decks.map(sideOf).every((side) => {
+        const d = s.view.board.decks[side];
+        return (
+          d.playing ||
+          d.starts > 0 ||
+          (songs[side]?.id === d.id &&
+            songs[side]?.phrases != null &&
+            !s.room?.arriving?.[side])
+        );
+      });
+    },
+    20000,
   );
-  await clock.install(desk, plan.draft, clock.revision);
+async function install(desk: Desk, clock: MixClock, staged: Staged) {
+  const look = { files: staged.files, loaded: true };
+  await settled(desk, staged.shape);
+  const cued = recheck(desk, staged, 2, look);
+  const freed = await cue(desk, clock, cued);
+  // A new grid or moved cues have the deck checked again.
+  await settled(desk, staged.shape);
+  // The desk has moved on. Late decks may enter later, a launch stays put.
+  const plan = recheck(desk, staged, 1, { ...look, cued });
+  const moved = plan.setup.find((s) =>
+    adjustments(s, current(desk, s.deck.side)).some(
+      ({ op }) =>
+        op !== "seek" || plan.draft.launch.some((d) => d.side === s.deck.side),
+    ),
+  );
+  requireThat(!moved, changed((moved?.deck.side ?? 0) + 1));
+  const levels = plan.setup.map(({ deck, fader, low, mid, high }) => ({
+    side: deck.side,
+    fader,
+    low,
+    mid,
+    high,
+  }));
+  await clock.install(desk, plan.draft, clock.revision, levels);
   return { plan, freed };
 }
 
@@ -615,15 +632,27 @@ export class Transitions {
   // ---- Starting ----
 
   /** Everything that can be known before a deck is touched. */
-  async stage({ shape, replace, fresh }: Request, desk: Desk): Promise<Staged> {
+  async stage(
+    { shape, replace, fresh, agreed }: Request,
+    desk: Desk,
+  ): Promise<Staged> {
     solo(desk.read());
-    this.last = shape;
+    const shown = alike(this.pending?.shape, shape);
+    // A refused plan can be started or saved later, when something else plays.
+    this.last = shown
+      ? shape
+      : asAsked(shape, (p) =>
+          onDeck(desk, p) ? deckAt(desk, sideOf(p)) : undefined,
+        );
     checkTracks(desk, shape, replace);
     const before = desk.read().s.view.board.decks;
     const files = await readFiles(desk, shape);
-    const plan = recheck(desk, { shape, before }, spare(files), { files });
+    const plan = recheck(desk, { shape, before, agreed }, spare(files), {
+      files,
+    });
+    if (!shown) this.last = asDrawn(shape, plan);
     const consent = consentFor(desk, { shape, plan });
-    return { shape, plan, files, before, fresh, consent };
+    return { shape, plan, files, before, fresh, agreed, consent };
   }
   /** The DJ agreed. Load, cue and hand the plan to the audio clock. */
   async perform(staged: Staged, desk: Desk, clock: MixClock): Promise<Output> {
@@ -641,7 +670,7 @@ export class Transitions {
     }
     let freed: Side[];
     try {
-      const done = await install(desk, clock, staged, before);
+      const done = await install(desk, clock, { ...staged, before });
       freed = done.freed;
       this.running = { shape, plan: done.plan };
       if (staged.fresh || alike(this.pending?.shape, shape))

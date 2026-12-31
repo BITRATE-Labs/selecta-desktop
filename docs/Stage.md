@@ -21,6 +21,8 @@ Windows protects saved profiles for your sign-in. A saved key belongs to its ser
 
 Selecta encodes once, however many services a profile has. Your upload carries a full stream for each: two services at 3,500 kbps need about 7,700 kbps. Each has its own connection. If one drops, Selecta keeps trying it while the others play on, and the title bar names it. A refused key stops only that service. To use a corrected key, stop the stream and edit the profile.
 
+If the picture stops, the sound goes on and your viewers see the last picture until Selecta has a new one. A notice below the title bar shows a stream that reconnects, stops or has no new picture. After a stop, **Go live** in it starts the same profile again.
+
 **Links for VRChat.** On a PC use VRCDN's RTSPT link, `rtspt://stream.vrcdn.live/live/<name>`. Quest needs the MPEG-TS link, `https://stream.vrcdn.live/live/<name>.live.ts`. `<name>` is your stream's name at VRCDN, never the stream key. Keep the stream at 30 fps, also from OBS. [VRCDN recommends it](https://wiki.vrcdn.live/en/Known-Issues) because players drift when the stream runs far faster than the game.
 
 **Try Twitch without going live.** Add `?bandwidthtest=true` to the end of the key and go live. Your channel stays offline, and [Twitch Inspector](https://inspector.twitch.tv) shows [what arrives](https://dev.twitch.tv/docs/video-broadcast/). Paste the plain key before the show.
@@ -67,6 +69,24 @@ With Spout:
 Open **Visuals** beside the display presets. [Run visuals during a set](manual.md#run-visuals-during-a-set) covers the tiles, Take, Auto and OBS setup. A tile goes live at once: a visual, a clip, or a file under **Layouts**, your own included. What you edit in **Layout** stays private: **Preview** shows it beside the tiles until you press **Take**. **Save draft** stores both venues privately.
 
 The OBS panel adds the chosen picture with the sound, or the sound alone, and sets them right again. Verify the source preview and audio meters before switching OBS scenes. The **Live** picture shows Selecta's output and does not include OBS overlays or confirm transmission.
+
+## Scenes
+
+**Scenes** in **Visuals** and **Layout** is your own list for each destination. A new profile starts with **Main** and **Starting soon**. Rename or delete them like any other.
+
+A click loads a scene into **Preview**, and **Take** puts it on air. **Live** marks the scene that is on air exactly as you saved it.
+
+| To                    | Do this                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| Add                   | **+** keeps Preview as a new scene. Type its name.                                             |
+| Rename                | Right-click and choose **Rename**, or press F2.                                                |
+| Duplicate             | Right-click and choose **Duplicate**. The copy stands next to it.                              |
+| Reorder               | Drag it, or right-click and choose **Move left** or **Move right**.                            |
+| Delete                | Right-click and choose **Delete**, or press Delete. **Undo** brings it back to the same place. |
+| Keep what you changed | **Update** and the scene's name, shown once Preview differs. **Undo** brings the old one back. |
+| Change the message    | In **Layout**, select the **Starting soon** layer and type in **Text**.                        |
+
+Changing the list never changes what is on air.
 
 ## Are they on screen?
 

@@ -21,7 +21,7 @@ const contents = `
   import {drawScene} from "../src/stage-draw";
   import {parseLayout} from "../src/stage-layout";
   import {streamLayout, drawListenerLink} from "../src/stream-layout";
-  import {sceneControls, scenePreset} from "../src/visual-scenes";
+  import {sceneControls} from "../src/visual-scenes";
   import {cornerMark} from "../src/stage-mark";
   import {analyse,music} from "../src/stage-music";
   import {stageTracks} from "../src/stage-tracks";
@@ -64,7 +64,8 @@ const contents = `
   let next=streamLayout;
   const switches=sceneControls(next,undefined,{available:false},draft=>{next=draft},()=>{},()=>{});
   switches.toggle("ticker",true);
-  const scenes=[parseLayout(next),parseLayout(scenePreset(next,"starting-soon"))];
+  const intro={...next,zones:[next.zones[0],{id:"Soon",content:"starting-soon",rect:[0,295,1280,130],overlay:true,inset:0}]};
+  const scenes=[parseLayout(next),parseLayout(intro)];
   const log=stageTracks(false);
   const past={...packet.decks[3],id:"other",title:"Past the Horizon",artist:"Example Duo"};
   for(let ms=0;ms<=2200;ms+=100)log.rank({...packet,at:ms*48,count:1,decks:[past]},ms);

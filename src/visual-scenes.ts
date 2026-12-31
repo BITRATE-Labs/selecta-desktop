@@ -15,7 +15,6 @@ import type { Inventory, VisualScene } from "./visual-show.ts";
 
 type Layer = VisualScene["zones"][number];
 type Switch = "room" | "waveforms" | "djs" | "logo" | "ticker" | "startingSoon";
-type Preset = "live" | "starting-soon";
 type Link = {
   available: boolean;
   code?: string;
@@ -37,7 +36,6 @@ const credits = (z: Layer) => z.content === "deck" && z.display === "playing";
 type Layers = {
   present: ReadonlySet<string>;
   shown: ReadonlySet<string>;
-  playing: boolean;
   soloCredit: boolean;
   sharesWindow: boolean;
 };
@@ -48,20 +46,16 @@ export function sceneLayers({ zones }: VisualScene): Layers {
   if (cached) return cached;
   const present = new Set<string>();
   const shown = new Set<string>();
-  let playing = false,
-    soloCredit = false,
+  let soloCredit = false,
     sharesWindow = false;
   for (const zone of zones) {
     present.add(zone.content);
     if (zone.id === "laptop" && zone.content === "window") sharesWindow = true;
     if (!visible(zone)) continue;
     shown.add(zone.content);
-    if (credits(zone)) {
-      playing = true;
-      if (zone.titles !== "never") soloCredit = true;
-    }
+    if (credits(zone) && zone.titles !== "never") soloCredit = true;
   }
-  const summary = { present, shown, playing, soloCredit, sharesWindow };
+  const summary = { present, shown, soloCredit, sharesWindow };
   summaries.set(zones, summary);
   return summary;
 }
@@ -151,23 +145,15 @@ function showGroup(
   layout: VisualScene,
   matches: (z: Layer) => boolean,
   on: boolean,
-  intro = false,
 ) {
   const previous =
-    on &&
-    (intro ||
-      layout.zones.some((z) => matches(z) && z.bypassed && !!z.sceneHidden));
+    on && layout.zones.some((z) => matches(z) && z.bypassed && !!z.sceneHidden);
   let changed = false;
   const zones = layout.zones.map((z) => {
-    if (
-      !matches(z) ||
-      visible(z) === on ||
-      (previous && (intro ? z.sceneHidden !== "intro" : !z.sceneHidden))
-    )
+    if (!matches(z) || visible(z) === on || (previous && !z.sceneHidden))
       return z;
     changed = true;
-    if (!on)
-      return { ...z, bypassed: true, sceneHidden: intro ? "intro" : true };
+    if (!on) return { ...z, bypassed: true, sceneHidden: true };
     const next = { ...z };
     delete next.bypassed;
     delete next.sceneHidden;
@@ -193,18 +179,6 @@ function changeLayer(
   return key === "room" ? addRoomCode(layout) : addCaptionOrWave(layout, key);
 }
 
-export function scenePreset(layout: VisualScene, preset: Preset) {
-  const live = preset === "live";
-  let next = changeLayer(withDjs(layout), "startingSoon", !live);
-  next = changeLayer(next, "waveforms", live);
-  return showGroup(
-    next,
-    (z) => credits(z) || z.content === "last-track" || z.content === "djs",
-    live,
-    true,
-  );
-}
-
 function logoVisible(
   draft: VisualScene,
   logo: Inventory["logo"],
@@ -214,14 +188,6 @@ function logoVisible(
     return draft.shaderLogo ?? (logo.on && layers.shown.has("shader"));
   if (layers.present.has("mark")) return layers.shown.has("mark");
   return draft.cornerMark !== false && logo?.mark !== false;
-}
-
-function currentPreset(
-  shown: Record<Switch, boolean>,
-  playing: boolean,
-): Preset | undefined {
-  if (!shown.startingSoon) return shown.waveforms ? "live" : undefined;
-  if (!shown.waveforms && !shown.ticker && !playing) return "starting-soon";
 }
 
 export function sceneControls(
@@ -275,10 +241,8 @@ export function sceneControls(
     });
   }
   return {
-    preset: currentPreset(shown, layers.playing),
     visible: shown,
     disabled,
     toggle,
-    apply: (name: Preset) => update(() => scenePreset(draft, name)),
   };
 }
